@@ -195,6 +195,9 @@ OWNERS: dict[str, str | tuple[str, ...]] = {
     "NROS_ZENOH_TX_BATCH": "packages/tooling/nros-platform-config/src/platform_config.rs",
     "NROS_ZENOH_TX_SPLIT_LOCK": "packages/tooling/nros-platform-config/src/platform_config.rs",
     "NROS_ZENOH_TX_BATCH_FLUSH_MS": "packages/tooling/nros-platform-config/src/platform_config.rs",
+    # phase-581 W9 — the executor backing's linker section: env front-end,
+    # then the `[knobs.executor]` rungs, read once by nros-node.
+    "NROS_EXECUTOR_BACKING_SECTION": "packages/core/nros-node/build.rs",
 }
 
 

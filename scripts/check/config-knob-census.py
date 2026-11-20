@@ -701,23 +701,24 @@ def ladder_knobs():
     # ... -> driver` cycle. `nros-board-common` re-exports it, so consumers are
     # unchanged; this path is not, and a stale one here reports "the ladder
     # holds 0 knobs" rather than "I cannot find the file".
-    src = read(os.path.join(ROOT, "packages/tooling/nros-platform-config/src/platform_config.rs"))
+    #
+    # phase-581 W9 — the tenants are GENERATED into `tenants.rs`, one per
+    # registry tenant; the tx levers are `platform_config.rs`'s `TxKnobs` view
+    # of zenoh's `tx_*` rows, so they are counted there and not twice. A text
+    # field (`executor.backing_section`, a linker section name) sizes nothing
+    # and `explain`'s tables are sizes, so it is not counted.
+    pc = read(os.path.join(ROOT, "packages/tooling/nros-platform-config/src/platform_config.rs"))
+    gen = read(os.path.join(ROOT, "packages/tooling/nros-platform-config/src/tenants.rs"))
     total = {}
-    for struct in (
-        "TxKnobs",
-        "ExecutorKnobs",
-        "MemoryKnobs",
-        "ParamKnobs",
-        "RmwKnobs",
-        "NetKnobs",
-        "RuntimeKnobs",
-        "LogKnobs",
-        "WireKnobs",
-        "XrceKnobs",
-        "ZenohLimitKnobs",
-        "ServiceKnobs",
-    ):
-        fields = _struct_fields(src, struct)
+    tx = _struct_fields(pc, "TxKnobs")
+    if tx:
+        total["TxKnobs"] = tx
+    for m in re.finditer(r"pub struct (\w+Knobs)\s*\{(.*?)\n\}", gen, re.S):
+        struct, body = m.group(1), m.group(2)
+        fields = sorted(
+            f for f, ty in re.findall(r"(?m)^\s*pub ([a-z_][a-z0-9_]*)\s*:\s*Option<(\w+)>", body)
+            if ty != "String" and not (struct == "ZenohKnobs" and f.startswith("tx_"))
+        )
         if fields:
             total[struct] = fields
     return total
@@ -731,14 +732,13 @@ EXPLAIN_PREFIX = {
     "TxKnobs": "{rmw}.tx.",
     "ExecutorKnobs": "executor.",
     "MemoryKnobs": "memory.",
-    "ParamKnobs": "params.",
+    "ParamsKnobs": "params.",
     "RmwKnobs": "rmw.",
     "NetKnobs": "net.",
     "RuntimeKnobs": "runtime.",
     "LogKnobs": "log.",
-    "WireKnobs": "zenoh.",
+    "ZenohKnobs": "zenoh.",
     "XrceKnobs": "xrce.",
-    "ZenohLimitKnobs": "zenoh.",
     "ServiceKnobs": "service.",
 }
 
