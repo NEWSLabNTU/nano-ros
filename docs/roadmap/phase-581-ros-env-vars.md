@@ -307,7 +307,11 @@ board and RMW packages are self-contained.
   the block and a new typed field and names both; `zephyr/Kconfig` outside
   the generated blocks holds only the exempted entries; `nros knob list`
   shows the folded settings; a Zephyr `native_sim` and an `mps2_an385` image
-  have identical `.config` before and after.
+  have identical `.config` VALUES before and after (ruled 2026-11-20): every
+  symbol keeps its value, but a folded bool that is off loses its
+  `# CONFIG_X is not set` line in a `system.toml` image, because the knob
+  section is prompt-less and Kconfig writes that line only for a visible
+  symbol, so byte identity is not reachable.
 
 ### W10 - The shared run-time reader, `nros-env`
 
@@ -404,6 +408,13 @@ board and RMW packages are self-contained.
   corrected if W0 says so; RFC-0103 D2b/D6, RFC-0049, RFC-0071 D18 and
   RFC-0133 carry an "Amended by RFC-0140" note; CLAUDE.md's knob-registry
   line names the contributor files and the naming rule.
+- Cleanup left by W9 (ruled 2026-11-20): retire the two deprecated aliases
+  W9 kept live so the `.config` acceptance held, `zephyr.tier_stacks_in_dtcm`
+  (as a `kconfig:` spelling of `zephyr.sched_task_stacks_in_dtcm`) and
+  `zephyr.max_tiers` (of `zephyr.max_sched_tasks`); and merge
+  `config-names.toml`'s `[[framework]]` list into `config-exemptions.toml`,
+  which repeats five of its symbols (the Rust catalog loader reads the
+  former).
 - **Acceptance:** the book's docs gates pass; every row of the in-tree merged
   catalog appears in the generated page (checked by the generator).
 
