@@ -85,6 +85,7 @@ retired = [
     { spelling = "toml:zenoh.limits.connect_forever" },
 ]
 ladder = true
+ladder_type = "bool"
 
 [[knob]]
 key = "zenoh.connect_timeout_ms"
