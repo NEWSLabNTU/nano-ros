@@ -112,17 +112,6 @@ files = [
 
 [[bypass]]
 category = "env-row"
-name = "NROS_LOCATOR"
-reason = "run-time read of an env row outside nros-env; W12 (identity rows) moves it behind `nros_env::get` / `<nros/env.h>`"
-files = [
-    "examples/px4/cpp/bridge/src/uorb_bridge_pkg/src/UorbBridge.cpp",
-    "examples/px4/rust/companion/offboard-companion/src/main.rs",
-    "examples/px4/rust/companion/px4-probe/src/main.rs",
-    "examples/px4/rust/companion/px4-stub/src/main.rs",
-]
-
-[[bypass]]
-category = "env-row"
 name = "NROS_PROFILE_INPUTS"
 reason = "run-time read of an env row outside nros-env; W15 (operational rows) moves it behind `nros_env::get` / `<nros/env.h>`"
 files = [
@@ -161,16 +150,6 @@ name = "RMW_IMPLEMENTATION"
 reason = "run-time read of an env row outside nros-env; W14 (the IGNORE notice when it names another backend) moves it behind `nros_env::get` / `<nros/env.h>`"
 files = [
     "packages/api/nros/src/init.rs",
-]
-
-[[bypass]]
-category = "env-row"
-name = "ROS_DOMAIN_ID"
-reason = "run-time read of an env row outside nros-env; W12 (identity rows) moves it behind `nros_env::get` / `<nros/env.h>`"
-files = [
-    "examples/px4/rust/companion/offboard-companion/src/main.rs",
-    "examples/px4/rust/companion/px4-probe/src/main.rs",
-    "examples/px4/rust/companion/px4-stub/src/main.rs",
 ]
 
 [[bypass]]

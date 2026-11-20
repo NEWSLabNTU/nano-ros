@@ -54,22 +54,24 @@ static __FORCE_LINK_XRCE: fn() -> Result<(), nros_rmw_xrce_cffi::RegisterError> 
 fn main() {
     env_logger::init();
 
-    // PX4's default agent port is 8888 (`just xrce agent udp/127.0.0.1:8888`).
-    let locator = std::env::var("NROS_LOCATOR").unwrap_or_else(|_| "127.0.0.1:8888".to_string());
-    let domain_id: u32 = std::env::var("ROS_DOMAIN_ID")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0);
+    // PX4's default agent port is 8888 (`just xrce agent udp/127.0.0.1:8888`):
+    // this program's own default, below `$NROS_LOCATOR` / `$ROS_DOMAIN_ID` /
+    // `$NROS_NODE_NAME` in the one reader every nano-ros image resolves
+    // through (`nros::env`, RFC-0140 D11). A malformed `$ROS_DOMAIN_ID` stops
+    // the start rather than running on domain 0.
+    let config = nros::env::resolve_hosted(nros::BootConfig {
+        locator: Some("127.0.0.1:8888"),
+        node_name: Some("px4_offboard_companion"),
+        ..Default::default()
+    });
+    let (locator, domain_id) = (config.locator, config.domain_id);
 
     info!("PX4 XRCE companion: agent={locator} domain={domain_id}");
 
-    let config = ExecutorConfig::new(&locator)
-        .domain_id(domain_id)
-        .node_name("px4_offboard_companion");
     let mut executor: Executor = Executor::open(&config).expect("Failed to open XRCE session");
 
     let nid = executor
-        .node_builder("px4_offboard_companion")
+        .node_builder(config.node_name)
         .build()
         .expect("Failed to build node");
 
