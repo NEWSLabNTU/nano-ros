@@ -257,9 +257,9 @@ fn main() {
          \n\
          /// Slots of the parameter store this build KNOWS the image builds \
          (the contract declares a parameter, the bringup declares \
-         `param_services`, or the launch seeds a `<param>`): the stated or \
-         declared `MAX_PARAMETERS`, else a small stock carve of \
-         {STOCK_STORE_SLOTS}; 0 when no store is implied.\n\
+         `param_services`, or the launch seeds a `<param>`, \
+         `NROS_PARAMS_STORE`): the stated or declared `MAX_PARAMETERS`, else \
+         a small stock carve of {STOCK_STORE_SLOTS}; 0 when no store is implied.\n\
          ///\n\
          /// A caller that places the store in memory it already owns (the \
          executor's backing) reserves exactly this many slots. ZERO is the \
@@ -308,7 +308,7 @@ fn main() {
 ///   Zephyr west road states it as Kconfig (issue 1702), and on that road the
 ///   descriptor is not named to cargo (issue 1407), so this is its only
 ///   carrier;
-/// * `NROS_PARAM_STORE` -- the launch seeds a `<param>` (issue 1706's implied
+/// * `NROS_PARAMS_STORE` -- the launch seeds a `<param>` (issue 1706's implied
 ///   store, Kconfig on the west road), or a person states it in the
 ///   environment / an image's `[image.<id>] env` for a store only application
 ///   code reaches.
@@ -329,7 +329,7 @@ fn store_implied(params: Option<&nros_sizing_descriptor::Params>) -> bool {
     // `declared` answers exactly as it did.
     let described = params.is_some_and(|p| p.implies_store());
     let axis = nros_zephyr_build::knob("NROS_CAPABILITY_PARAM_SERVICES").stated();
-    let seed = nros_zephyr_build::knob("NROS_PARAM_STORE").stated();
+    let seed = nros_zephyr_build::knob("NROS_PARAMS_STORE").stated();
     described || axis.unwrap_or(0) != 0 || seed.unwrap_or(0) != 0
 }
 

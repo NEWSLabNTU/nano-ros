@@ -1307,14 +1307,16 @@ mod tests {
 
     /// Issue 1712 -- a C leaf's `[image.<id>] env` becomes a cargo config the
     /// cmake road passes as `--config`; transport implications come first and
-    /// the image's own row outranks them; values are TOML-escaped.
+    /// the image's own statement outranks them (since phase-581 W9 `link.ip`
+    /// is a registry row, stated under `[knobs.link]`, not as an env row);
+    /// values are TOML-escaped.
     #[test]
     fn image_env_is_written_as_an_unforced_env_table() {
         let td = leaf_dir(
             "[system]\nname = \"c\"\nrmw = \"zenoh\"\n\n\
              [image.linux]\nboard = \"linux\"\nlocator = \"serial/ttyUSB0\"\n\
-             env = { NROS_LINK_IP = \"1\", Q = \"a\\\"b\" }\n\
-             knobs = { log = { max_level = \"warn\" } }\n",
+             env = { Q = \"a\\\"b\" }\n\
+             knobs = { log = { max_level = \"warn\" }, link = { ip = 1 } }\n",
         );
         let leaf = leaf_system::read(td.path()).unwrap().unwrap();
         let layers = crate::cmd::leaf_settings::image_layers(&leaf, None).unwrap();

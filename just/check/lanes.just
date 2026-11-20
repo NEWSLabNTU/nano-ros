@@ -1629,7 +1629,7 @@ compile-smoke:
     CARGO_TARGET_DIR="$(nros_scoped_target_dir param-store)" \
         cargo check -p nros-cpp --no-default-features --features "{{C_API_SHIPPED_FEATURES}},param-store" --quiet
     # Issue 2115 -- and nros-cpp HEAP-FREE: no `alloc`, the parameter store
-    # carved from the executor backing (`NROS_PARAM_STORE=1`, issue 1812's
+    # carved from the executor backing (`NROS_PARAMS_STORE=1`, issue 1812's
     # knob). Every nros-cpp row above has `alloc` (it is in
     # `C_API_SHIPPED_FEATURES`), so this shape compiled in no lane, and it rotted
     # on two sides at once: `nros`'s capability helpers went dead
@@ -1639,7 +1639,7 @@ compile-smoke:
     # `panic-halt` because the staticlib needs a `#[panic_handler]` and
     # `panic-platform` is in the default this drops. Its own target dir
     # (issue 1382).
-    CARGO_TARGET_DIR="$(nros_scoped_target_dir nros-cpp-heap-free)" NROS_PARAM_STORE=1 \
+    CARGO_TARGET_DIR="$(nros_scoped_target_dir nros-cpp-heap-free)" NROS_PARAMS_STORE=1 \
         cargo check -p nros-cpp --no-default-features --features "panic-halt,rmw-cffi,platform-posix,param-store" --quiet
     # Issue 1468 -- and `nros-node` with each MODULE-GATING feature ALONE.
     # The workspace check above unifies features, so it builds that crate with

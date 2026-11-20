@@ -11,9 +11,9 @@
 #
 # Three rows, each a `cargo check` of `nros-node` alone, no `std`, no `alloc`:
 #
-#   1. NROS_PARAM_STORE=1 — the build KNOWS the image builds a store, so the
+#   1. NROS_PARAMS_STORE=1 — the build KNOWS the image builds a store, so the
 #      default sizing carves it and the services' home with it. Must compile.
-#   1b. NROS_PARAM_STORE=1 with `param-store` alone — a store the image
+#   1b. NROS_PARAMS_STORE=1 with `param-store` alone — a store the image
 #      holds and does not serve (issue 1856; a feature since issue 1897): the
 #      home carves the state alone. Must compile.
 #   2. No store known — nothing to carve and no heap to fall back to. Must be
@@ -33,9 +33,9 @@ source scripts/build/cargo.sh
 source scripts/lib/grep-q.sh
 
 FEATURES="rmw-cffi,param-services"
-KNOB="NROS_PARAM_STORE=1"
+KNOB="NROS_PARAMS_STORE=1"
 # The refusal must name the knob that fixes it; this is the text it is held to.
-REMEDY="NROS_PARAM_STORE=1"
+REMEDY="NROS_PARAMS_STORE=1"
 
 # The verdict on the no-store row, from cargo's exit status and its output:
 #   refused        -- failed, and the failure names the remedy (the pass)
@@ -79,7 +79,7 @@ selftest() {
 selftest
 
 echo "  - nros-node: param-services without alloc, store carved ($KNOB)"
-if ! CARGO_TARGET_DIR="$(nros_scoped_target_dir param-heap-free)" NROS_PARAM_STORE=1 \
+if ! CARGO_TARGET_DIR="$(nros_scoped_target_dir param-heap-free)" NROS_PARAMS_STORE=1 \
         cargo check --quiet -p nros-node --no-default-features --features "$FEATURES"; then
     echo "check-param-services-heap-free: nros-node does not build \`param-services\` without \`alloc\`" >&2
     echo "  over a carved store. Something on the service path reached for the heap again" >&2
@@ -92,7 +92,7 @@ fi
 # store's path may reach for the heap either. Issue 1897: "no service" is the
 # `param-store` feature now, not `NROS_CAPABILITY_PARAM_SERVICES=0`.
 echo "  - nros-node: param-store without alloc, store carved"
-if ! CARGO_TARGET_DIR="$(nros_scoped_target_dir param-heap-free-store-only)" NROS_PARAM_STORE=1 \
+if ! CARGO_TARGET_DIR="$(nros_scoped_target_dir param-heap-free-store-only)" NROS_PARAMS_STORE=1 \
         cargo check --quiet -p nros-node --no-default-features --features "rmw-cffi,param-store"; then
     echo "check-param-services-heap-free: nros-node does not build a store-only image" >&2
     echo "  (\`param-store\`) without \`alloc\` (issue 1856)." >&2
@@ -103,7 +103,7 @@ echo "  - nros-node: param-services without alloc, no store known (must be refus
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
 rc=0
-env -u NROS_PARAM_STORE CARGO_TARGET_DIR="$(nros_scoped_target_dir param-heap-free-nostore)" \
+env -u NROS_PARAMS_STORE CARGO_TARGET_DIR="$(nros_scoped_target_dir param-heap-free-nostore)" \
     cargo check --quiet -p nros-node --no-default-features --features "$FEATURES" \
     >"$log" 2>&1 || rc=$?
 case "$(refusal_verdict "$rc" "$log")" in

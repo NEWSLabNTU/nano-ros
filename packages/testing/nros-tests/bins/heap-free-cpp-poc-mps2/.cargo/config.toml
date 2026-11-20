@@ -12,4 +12,4 @@ rustflags = [
 # the store is carved from the executor backing. Without it `nros-node`
 # refuses `param-store` without `alloc` at compile time, by name.
 [env]
-NROS_PARAM_STORE = "1"
+NROS_PARAMS_STORE = "1"

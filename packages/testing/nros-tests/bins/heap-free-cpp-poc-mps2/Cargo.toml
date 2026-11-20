@@ -16,7 +16,7 @@ bench = false
 [dependencies]
 # The point of this image: `nros-cpp` WITHOUT `alloc`, with the parameter
 # store carved from the executor backing (`.cargo/config.toml`'s
-# `NROS_PARAM_STORE`). `panic-halt` because the C/C++ runtime brings the panic
+# `NROS_PARAMS_STORE`). `panic-halt` because the C/C++ runtime brings the panic
 # handler and `--no-default-features` drops `panic-platform`.
 #
 # NOT `platform-mps2-an385`: on `nros-c` that feature also turns on

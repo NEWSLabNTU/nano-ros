@@ -163,7 +163,13 @@ if [ -n "$make_bin" ]; then
     replace_or_append_arg "-DMAKE" "$make_bin"
 fi
 if [ -n "$xrce_agent_port" ]; then
-    replace_or_append_arg "-DCONFIG_NROS_XRCE_AGENT_PORT" "$xrce_agent_port"
+    # phase-581 W9 -- a system.toml image takes the port as an override (the
+    # knob is prompt-less there); the record's defines already say which.
+    case " ${extra_args[*]} " in
+        *" -DNROS_OVERRIDE_XRCE_AGENT_PORT="*)
+            replace_or_append_arg "-DNROS_OVERRIDE_XRCE_AGENT_PORT" "$xrce_agent_port" ;;
+        *) replace_or_append_arg "-DCONFIG_NROS_XRCE_AGENT_PORT" "$xrce_agent_port" ;;
+    esac
 fi
 if [ -n "$zenoh_locator" ]; then
     replace_or_append_arg "-DCONFIG_NROS_LOCATOR" "\"$zenoh_locator\""

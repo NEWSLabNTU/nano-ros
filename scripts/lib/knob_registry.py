@@ -104,10 +104,13 @@ SPELLING = {
 KNOB_FIELDS = {"key", "ladder", "retired", "instead", "only_on", "only_on_why",
                "type", "prompt", "kconfig_if", "kconfig_attrs", "help", "names",
                "scope", "class", "carries", "values", "member_kconfig"}
-STATEMENT_FIELDS = {"key", "carrier", "zephyr", "retired", "help"}
+STATEMENT_FIELDS = {"key", "carrier", "zephyr", "retired", "help",
+                    # phase-581 W9: the statement's Kconfig definition (D1),
+                    # rendered WITH its prompt -- the fragment writes it as a
+                    # conf line, and a guest sets it in prj.conf.
+                    "type", "prompt", "kconfig_if", "kconfig_attrs", "kconfig_help"}
 ENV_FIELDS = {"key", "name", "foreign", "pattern", "disposition", "stated", "parse",
               "instead", "refuse_if", "retired", "help"}
-KCONFIG_FIELDS = {"symbol", "env", "retired", "help"}
 DERIVED_SPELLINGS = ("id", "toml", "kconfig")
 
 
@@ -425,7 +428,16 @@ def _parse_file(doc, where_file, owners, file_owner, errors):
             if f in r and r[f] is not True:
                 errors.append(f"{where}: `{f}` is written only as `{f} = true`")
         _no_transitional(r, where, errors)
+        if r.get("type") is not None and not r.get("zephyr"):
+            errors.append(f"{where}: a Kconfig definition (`type`) needs `zephyr = true`")
+        if r.get("type") is not None and r.get("type") not in ("bool", "int", "hex", "string"):
+            errors.append(f"{where}: `type` is bool, int, hex or string")
         statements.append({
+            "type": r.get("type"),
+            "prompt": r.get("prompt"),
+            "kconfig_if": r.get("kconfig_if"),
+            "kconfig_attrs": list(r.get("kconfig_attrs", [])),
+            "kconfig_help": r.get("kconfig_help"),
             "key": key,
             "carrier": ("NROS_ENTRY_" + key.upper()) if r.get("carrier") else None,
             "kconfig": ("CONFIG_NROS_" + key.upper()) if r.get("zephyr") else None,
@@ -511,38 +523,13 @@ def _parse_file(doc, where_file, owners, file_owner, errors):
     if names != sorted(names):
         errors.append(f"env rows must be sorted by variable name{tag} (a merge then conflicts on one row)")
 
-    # `[[kconfig]]` (phase-581 W6): a hand-written `zephyr/Kconfig` symbol that
-    # replaced others, holding their `kconfig:` retired spellings (RFC-0140 D4:
-    # a retired spelling lives on what replaced it). Until phase-581 W9 folds
-    # the hand symbols into knob rows, this is the row that replaced them.
+    # `[[kconfig]]` (phase-581 W6) held the `kconfig:` retirements of the
+    # hand-written zephyr/Kconfig symbols until W9 folded every one into a knob
+    # row, whose `retired` list holds them now; the table is retired with them.
     hand = []
-    for i, r in enumerate(doc.get("kconfig", [])):
-        where = f"kconfig #{i + 1} ({r.get('symbol', '?')})"
-        bad = set(r) - KCONFIG_FIELDS
-        if bad:
-            errors.append(f"{where}: unknown field(s) {sorted(bad)}")
-        sym = r.get("symbol", "")
-        if not re.match(r"^CONFIG_NROS_[A-Z0-9_]+$", sym):
-            errors.append(f"{where}: `symbol` is a CONFIG_NROS_* Kconfig symbol")
-            continue
-        env = r.get("env")
-        if env is not None and not re.match(r"^NROS_[A-Z0-9_]+$", env):
-            errors.append(f"{where}: `env` is the NROS_* build variable the module forwards it as")
-        entries = _retired_entries(r.get("retired"), where, False, errors)
-        if not entries:
-            errors.append(f"{where}: a `[[kconfig]]` row exists to hold `retired` spellings")
-        for e in entries:
-            if e["road"] != "kconfig":
-                errors.append(f"{where}: `{e['road']}:{e['name']}`: a hand Kconfig symbol retires "
-                              "only `kconfig:` spellings")
-            if e["factor"] != 1:
-                errors.append(f"{where}: `{e['name']}`: a hand Kconfig rename carries no factor")
-        hand.append({"symbol": sym, "env": env, "help": r.get("help"), "retired_entries": entries})
-    syms = [h["symbol"] for h in hand]
-    if syms != sorted(syms) or len(set(syms)) != len(syms):
-        errors.append("kconfig rows must be sorted by symbol, each symbol once")
-    if hand and not is_core:
-        errors.append(f"`[[kconfig]]` rows are core's{tag}")
+    if doc.get("kconfig"):
+        errors.append(f"`[[kconfig]]` rows are retired (phase-581 W9){tag}: a hand Kconfig "
+                      "symbol is a knob row now, and its old spellings are that row's `retired`")
     return knobs, statements, envs, hand
 
 

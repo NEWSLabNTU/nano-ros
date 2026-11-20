@@ -623,7 +623,16 @@ while IFS=$'\x1f' read -r $west_leaf_vars; do
         esac
     fi
 
-    [ -z "$xrce_agent_port" ] || extra_cmake_defs="$extra_cmake_defs -DCONFIG_NROS_XRCE_AGENT_PORT=$xrce_agent_port"
+    # phase-581 W9 -- the agent port is a registry knob: prompt-less in a
+    # system.toml image, whose one command-line channel is the override; a
+    # guest (no system.toml) keeps the prompt and takes the Kconfig symbol.
+    if [ -n "$xrce_agent_port" ]; then
+        if [ -n "$row_nros_image" ] || [ -n "$row_west_image" ] || [ -f "$src_dir/system.toml" ]; then
+            extra_cmake_defs="$extra_cmake_defs -DNROS_OVERRIDE_XRCE_AGENT_PORT=$xrce_agent_port"
+        else
+            extra_cmake_defs="$extra_cmake_defs -DCONFIG_NROS_XRCE_AGENT_PORT=$xrce_agent_port"
+        fi
+    fi
     # The define that carries the locator, spelled ONCE: the build gets it and
     # the signature below records it. A rename of the Kconfig symbol (phase-581
     # W6 moved CONFIG_NROS_ZENOH_LOCATOR here) must send every leaf that carries

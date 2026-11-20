@@ -78,10 +78,13 @@ os_config = ["prj-zenoh.conf"]
 # the transport, and the symbol was compiled only with CONFIG_NET_SOCKETS.
 # `mps2-an385-serial.conf` is a delta that turns the board's networking off,
 # so it is named last, after the board package's Kconfig and the zenoh
-# fragment. The locator (uart1, the board's free UART) is the fixture row's.
+# fragment. The locator names uart1, the board's free UART; its `serial/`
+# scheme is what turns the zenoh serial link on (phase-581 W9), so the image
+# states it rather than leaving it to the fixture row alone.
 [image.mps2_serial]
 board = "mps2-an385-zephyr"
 rmw = "zenoh"
+locator = "serial/uart@40005000#baudrate=115200"
 os_config = [
     "prj-zenoh.conf",
     "../../../../../../cmake/zephyr/mps2-an385-serial.conf",

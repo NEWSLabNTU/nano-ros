@@ -360,7 +360,7 @@ KNOB_CLASS = {
     "NROS_PLATFORM_NAME": ("infra", "the ladder's own platform rung input"),
     "NROS_PX4_BRIDGE_GEN": ("infra", "codegen toggle"),
     "NROS_REPO_DIR": ("infra", "path"),
-    "NROS_TRACE": ("infra", "debug flag"),
+    "NROS_FREERTOS_TRACE": ("infra", "debug flag"),
     "NROS_ZEPHYR_WORKSPACE": ("infra", "path"),
     "NROS_ZEPHYR_VERSION": ("infra", "the selected Zephyr line (3.7 / 4.4), which picks a workspace — not a size"),
     # --- ladder: the zenoh tx tenant (phase-282), read in the build HELPER ---
@@ -430,7 +430,7 @@ KNOB_CLASS = {
     # both from the bringup (`[system] features`, a launch `<param>`); nothing
     # derives them from a type, and they size nothing on their own.
     "NROS_CAPABILITY_PARAM_SERVICES": ("infra", "a DECLARATION the build passes down, not a knob"),
-    "NROS_PARAM_STORE": ("infra", "a DECLARATION the build passes down, not a knob"),
+    "NROS_PARAMS_STORE": ("infra", "a DECLARATION the build passes down, not a knob"),
     "NROS_PICOLIBC_SYSROOT": ("infra", "path"),
     "NROS_RISCV64_PREFIX": ("infra", "toolchain prefix"),
     "NROS_SIZES_PROBE_TARGET_DIR": ("infra", "path"),
