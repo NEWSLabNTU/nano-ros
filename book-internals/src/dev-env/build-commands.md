@@ -182,7 +182,7 @@ ZENOH_CONFIG_OVERRIDE='listen/endpoints=["tls/localhost:7447"];scouting/multicas
 cd examples/linux/rust/talker
 nros build linux_tls      # its image turns on node_features = ["link-tls"]
 NROS_LOCATOR=tls/localhost:7447 \
-  ZENOH_TLS_ROOT_CA_CERTIFICATE=cert.pem \
+  ZENOH_CONFIG_OVERRIDE='transport/link/tls/root_ca_certificate="cert.pem"' \
   ./build/posix-zenoh/linux_tls_entry/target/debug/linux_tls_entry
 ```
 
@@ -202,8 +202,9 @@ cd .. && cargo build --release --features link-tls \
       --config listener/build/mps2-an385-baremetal/nros-cargo.toml
 ```
 
-The CA certificate must be passed via `ZENOH_TLS_ROOT_CA_CERTIFICATE_BASE64` at runtime
-(through the zenoh config), or embedded in the binary at build time.
+The CA certificate is the session file's
+`transport/link/tls/root_ca_certificate_base64` key, embedded in the binary at
+build time (a bare-metal image has no environment to read).
 
 ## ROS 2 Interop
 
