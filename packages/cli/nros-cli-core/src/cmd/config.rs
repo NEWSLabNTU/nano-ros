@@ -560,7 +560,7 @@ pub fn resolve_ladder(args: &ExplainArgs) -> Result<Ladder> {
     for (name, r) in tree
         .resolve_wire(
             &args.platform,
-            board.as_ref().map(|b| &b.knobs.zenoh.wire),
+            board.as_ref().map(|b| &b.knobs.zenoh),
             &env_get,
             wire_defaults,
         )
@@ -592,7 +592,7 @@ pub fn resolve_ladder(args: &ExplainArgs) -> Result<Ladder> {
     for (name, r) in tree
         .resolve_zenoh_limits(
             &args.platform,
-            board.as_ref().map(|b| &b.knobs.zenoh.limits),
+            board.as_ref().map(|b| &b.knobs.zenoh),
             &env_get,
             limit_defaults,
         )

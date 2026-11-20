@@ -943,6 +943,20 @@ the linker price them.
 '''
 
 [[knob]]
+key = "executor.backing_section"
+scope = "image"
+class = "public"
+ladder = true
+ladder_type = "string"
+help = '''
+The linker section nros-node places the executor's backing reservation
+(nros_node::executor::backing::EXECUTOR_BACKING) in, for a board whose
+fast RAM is a separate region (a DTCM). Empty, the default, leaves it in
+.bss. A board states it as `[knobs.executor] backing_section`; the value
+reaches the assembler verbatim, so it must be [A-Za-z0-9._$]+.
+'''
+
+[[knob]]
 key = "executor.extra_sessions"
 scope = "image"
 class = "public"

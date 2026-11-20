@@ -2,7 +2,7 @@
 # D7, D13 G4; phase-581 W9). `just check hand-kept-config-lists` reads it: every
 # hand Kconfig entry outside a generated block (zephyr/Kconfig,
 # integrations/nuttx/Kconfig), every typed tenant field of
-# nros-platform-config's platform_config.rs, every user-settable cmake `NROS_*`
+# nros-platform-config (generated into tenants.rs), every user-settable cmake `NROS_*`
 # cache entry or option, and every nano-ros-shaped `rerun-if-env-changed=` in a
 # build script is a registry row or an entry here. An entry with an empty reason
 # fails, and so does one that names nothing in the tree.
@@ -11,12 +11,13 @@
 #                or another project's name. Stays.
 #   [[pending]]  classified a row, not yet folded. `pending_entries` is their
 #                count and only goes down: a new name is a row or an exemption,
-#                never pending.
+#                never pending. phase-581 W9 brought it to 0, and the gate now
+#                holds it there.
 #
 # `list` is one of kconfig | tenant | cmake | build-env; a Kconfig name is
 # spelled `CONFIG_<SYMBOL>`.
 
-pending_entries = 1
+pending_entries = 0
 
 # --- exempt: kconfig -----------------------------------------------
 
@@ -351,9 +352,3 @@ reason = "a resource location (RFC-0103 D6): the PX4 bridge example's generated-
 
 
 
-# --- pending: build-env --------------------------------------------
-
-[[pending]]
-list = "build-env"
-name = "NROS_EXECUTOR_BACKING_SECTION"
-reason = "classified a row (RFC-0140 D7), not yet folded: the linker section the executor backing goes in, a board fact a user sets; as a public row it needs a stated default, which only a Kconfig definition (a new .config symbol on every Zephyr image) or a typed ladder field gives it, and the catalog's NO_DEFAULT ratchet refuses a new row without one; awaiting a ruling on which"

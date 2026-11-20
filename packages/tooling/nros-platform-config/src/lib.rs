@@ -13,3 +13,5 @@
 
 pub mod manifest;
 pub mod platform_config;
+/// The typed `[knobs]` tenants, generated from the knob registry (phase-581 W9).
+pub mod tenants;
