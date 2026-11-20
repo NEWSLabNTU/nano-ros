@@ -259,7 +259,41 @@ board and RMW packages are self-contained.
 
 ### W9 - Fold the hand-kept lists
 
-- **Status:** OPEN
+- **Status:** PARTLY DONE (2026-11-20). Landed: 56 of the 66 hand settings
+  of `zephyr/Kconfig` are registry rows rendered into the knob section (core
+  `sntp`, `trace`, `console`, `fault`, `executor.max_levels`, `boot`,
+  `heap`, `arena`, `violation`, `monitor`, `init`; the zenoh, zephyr and
+  cyclonedds packages' rows in their own `nros-knobs.toml`), the W6 `[[kconfig]]`
+  retirements of the folded symbols moved onto their rows; the hand region
+  keeps only exempted and pending entries; `Knobs::backends` and
+  `BackendKnobs` are deleted (`Knobs` is `deny_unknown_fields` again); the
+  gate `hand-kept-config-lists` is on the fast line, over both Kconfig files,
+  the typed tenant fields, the cmake cache entries and options, and the
+  build-script `rerun-if-env-changed=` names, with
+  `packages/tooling/nros-knob-catalog/config-exemptions.toml` (51 exempt,
+  34 `[[pending]]`, a count that only shrinks); the kernel heap default is
+  unconditional, and the W8 stub fixture states none. Measured on Zephyr
+  3.7: five talker images (three `native_sim/native/64`, two `mps2/an385`)
+  and a guest have the same value for every symbol before and after (0 value
+  diffs over 457 to 721 assignments each); a `system.toml` image's `.config`
+  loses its `# CONFIG_X is not set` lines for the folded bools that are off
+  (4 to 20 per image), because a prompt-less symbol is not visible. The stub
+  fixture builds with `CONFIG_HEAP_MEM_POOL_SIZE=8192` and no default of its
+  own. Data: [`data/phase-581-w9-measure.md`](data/phase-581-w9-measure.md).
+  REMAINS (each a `[[pending]]` entry with its reason): the 10 hand settings
+  with an assigner a prompt-less symbol would refuse (the four
+  `NROS_CAPABILITY_*` and `NROS_PARAMS_STORE`, which a generated west
+  application sets as cache entries; `NROS_ZENOH_LINK_SERIAL`, which three
+  conf files assign; `NROS_LOCATOR` and `NROS_DOMAIN_ID`, statement symbols
+  the fragment writes, with no generated statement block yet; the two
+  `NROS_XRCE_AGENT_*`); the 15 cmake names W0 classified as rows; 9 build
+  carriers (`NROS_DECLARED_*`, `NROS_ENTITY_APP_QUERYABLES`,
+  `NROS_ENTITY_DECLARED_DEPTHS`, `NROS_LINK_IP`, `NROS_TRACE`,
+  `NROS_EXECUTOR_BACKING_SECTION`); and the generated accessors over
+  `Knobs::registry` that replace the typed tenant structs (not started: the
+  55 tenant fields are all rows today, so the gate holds them, but the
+  structs are still hand-written). Not measured: Zephyr 4.4 (the box's
+  Python is 3.10).
 - The 68 hand settings of `zephyr/Kconfig` become rows (rendered through
   `kconfig_if` / `kconfig_attrs`); the 9 structural entries and the NuttX
   menus go into `config-exemptions.toml` with a reason each; the typed

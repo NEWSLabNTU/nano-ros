@@ -989,6 +989,25 @@ reopened Q1 with a wider scope; this revision answers Q1.
   descriptor parser skips TOML multi-line strings so a help text cannot read
   as a key. Measured on Zephyr 3.7 only
   ([data](../roadmap/data/phase-581-w8-measure.md)).
+- 2026-11-20: **phase-581 W9, first part.** D7 as implemented so far. 56 of
+  the 68 hand settings are knob rows (the count on the W8 base was 66: W8
+  rendered the RMW members), with their W6 `[[kconfig]]` retirements moved
+  onto the rows; each keeps its Kconfig definition through `type`,
+  `kconfig_if` and `kconfig_attrs`, gaining an explicit `default n` where a
+  bool had none (the generator requires a stated default) and `only_on =
+  "zephyr"` where no build script on another platform reads it. Ten stay
+  hand-written as `[[pending]]` entries, each with the assigner a prompt-less
+  symbol would refuse. G4 is `just check hand-kept-config-lists`, over the
+  four lists D7 names plus the build-script reads; its exemption file is
+  `packages/tooling/nros-knob-catalog/config-exemptions.toml`, with a
+  `[[pending]]` table whose count only shrinks (a classified row not yet
+  folded is not an exemption). `Knobs::backends` is deleted and `Knobs` is
+  `deny_unknown_fields` again. A `system.toml` image's `.config` keeps every
+  value but drops the `# CONFIG_X is not set` line of a folded bool that is
+  off, since Kconfig writes that line only for a visible symbol
+  ([data](../roadmap/data/phase-581-w9-measure.md)). The kernel heap default
+  sits outside the per-member blocks, so an RMW with its own module needs
+  none.
 
 ## Appendix A - Settings that break the rule on `origin/main` (88)
 
