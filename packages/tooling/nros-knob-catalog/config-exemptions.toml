@@ -1,0 +1,456 @@
+# Configuration names that are NOT registry rows, each with the reason (RFC-0140
+# D7, D13 G4; phase-581 W9). `just check hand-kept-config-lists` reads it: every
+# hand Kconfig entry outside a generated block (zephyr/Kconfig,
+# integrations/nuttx/Kconfig), every typed tenant field of
+# nros-platform-config's platform_config.rs, every user-settable cmake `NROS_*`
+# cache entry or option, and every nano-ros-shaped `rerun-if-env-changed=` in a
+# build script is a registry row or an entry here. An entry with an empty reason
+# fails, and so does one that names nothing in the tree.
+#
+#   [[exempt]]   not a setting: structure, a resource location, build plumbing,
+#                or another project's name. Stays.
+#   [[pending]]  classified a row, not yet folded. `pending_entries` is their
+#                count and only goes down: a new name is a row or an exemption,
+#                never pending.
+#
+# `list` is one of kconfig | tenant | cmake | build-env; a Kconfig name is
+# spelled `CONFIG_<SYMBOL>`.
+
+pending_entries = 34
+
+# --- exempt: kconfig -----------------------------------------------
+
+[[exempt]]
+list = "kconfig"
+name = "CONFIG_LINKER_SORT_BY_ALIGNMENT"
+reason = "Zephyr's own symbol; the module only adds a conditional default for its native-library build, so it is not ours to register"
+
+[[exempt]]
+list = "kconfig"
+name = "CONFIG_NROS"
+reason = "the module's own menu (zephyr/Kconfig) and the NuttX app's enable switch (integrations/nuttx/Kconfig): every other symbol sits under it, structure not a setting"
+
+[[exempt]]
+list = "kconfig"
+name = "CONFIG_NROS_API"
+reason = "the language-surface choice: structure, its members are the three `*_API` entries"
+
+[[exempt]]
+list = "kconfig"
+name = "CONFIG_NROS_CODEGEN_TOOL"
+reason = "the path of the `nros` binary the module runs to generate code: a resource location (RFC-0103 D6), not a setting"
+
+[[exempt]]
+list = "kconfig"
+name = "CONFIG_NROS_CPP_API"
+reason = "a member of the language-surface choice: which API (nros-cpp) the module builds, chosen from the package's entry language, not a value a user tunes"
+
+[[exempt]]
+list = "kconfig"
+name = "CONFIG_NROS_C_API"
+reason = "a member of the language-surface choice: which API (nros-c) the module builds, chosen from the package's entry language, not a value a user tunes"
+
+[[exempt]]
+list = "kconfig"
+name = "CONFIG_NROS_RMW_BACKEND"
+reason = "the RMW choice itself (structure); its members are rendered from each backend's descriptor between the `rmw choice members` markers (scripts/gen-rmw-choice.py, phase-581 W8)"
+
+[[exempt]]
+list = "kconfig"
+name = "CONFIG_NROS_ROS_EDITION"
+reason = "the NuttX ROS-edition choice's string form, derived from the selected member (`default \"humble\" if NROS_ROS_HUMBLE` ...), never set on its own"
+
+[[exempt]]
+list = "kconfig"
+name = "CONFIG_NROS_ROS_HUMBLE"
+reason = "a member of the NuttX app's ROS-edition choice (integrations/nuttx/Kconfig): structure, NuttX's menuconfig picks the edition here"
+
+[[exempt]]
+list = "kconfig"
+name = "CONFIG_NROS_ROS_IRON"
+reason = "a member of the NuttX app's ROS-edition choice (integrations/nuttx/Kconfig): structure, NuttX's menuconfig picks the edition here"
+
+[[exempt]]
+list = "kconfig"
+name = "CONFIG_NROS_ROS_JAZZY"
+reason = "a member of the NuttX app's ROS-edition choice (integrations/nuttx/Kconfig): structure, NuttX's menuconfig picks the edition here"
+
+[[exempt]]
+list = "kconfig"
+name = "CONFIG_NROS_RUST_API"
+reason = "a member of the language-surface choice: which API (the nros crate) the module builds, chosen from the package's entry language, not a value a user tunes"
+
+# --- exempt: cmake -------------------------------------------------
+
+[[exempt]]
+list = "cmake"
+name = "NROS_BUILD_CODEGEN"
+reason = "build plumbing, not a setting: whether the top-level project builds the codegen tool"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_CARGO_PROFILE"
+reason = "build plumbing, not a setting: the cargo profile the cmake road builds with"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_CODEGEN_CARGO_PROFILE"
+reason = "build plumbing, not a setting: the cargo profile of the codegen tool"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_CYCLONE_CMAKE_DIR"
+reason = "a resource location (RFC-0103 D6): a path to a tool, tree or file, not a setting (the Cyclone DDS CMake package directory)"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_CYCLONE_IDLC"
+reason = "a resource location (RFC-0103 D6): a path to a tool, tree or file, not a setting (the Cyclone `idlc` compiler)"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_CYCLONE_SCRIPTS_DIR"
+reason = "a resource location (RFC-0103 D6): a path to a tool, tree or file, not a setting (the Cyclone helper scripts directory)"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_HOST_IDLC"
+reason = "a resource location (RFC-0103 D6): a path to a tool, tree or file, not a setting (the host-built `idlc`)"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_NUTTX_BOARD_MAKEDEFS"
+reason = "a resource location (RFC-0103 D6): a path to a tool, tree or file, not a setting (the NuttX board's Make.defs)"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_NUTTX_CROSS"
+reason = "a resource location (RFC-0103 D6): a path to a tool, tree or file, not a setting (the NuttX cross-compiler prefix)"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_NUTTX_DEFCONFIG"
+reason = "a resource location (RFC-0103 D6): a path to a tool, tree or file, not a setting (the NuttX board defconfig)"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_NUTTX_PROVISION_SCRIPT"
+reason = "a resource location (RFC-0103 D6): a path to a tool, tree or file, not a setting (the NuttX provisioning script)"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_PLATFORM_CFFI_INCLUDE"
+reason = "a resource location (RFC-0103 D6): a path to a tool, tree or file, not a setting (the platform C ABI header directory)"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_PLATFORM_FREERTOS_INSTALL"
+reason = "build plumbing, not a setting: whether the FreeRTOS platform library installs its targets"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_PLATFORM_IMPL_DIR"
+reason = "a resource location (RFC-0103 D6): a path to a tool, tree or file, not a setting (the platform implementation sources)"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_PLATFORM_LINK_FEATURES"
+reason = "build plumbing, not a setting: the cargo features a platform module passes on, which our own cmake computes"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_PLATFORM_POSIX_C_SRC_DIR"
+reason = "a resource location (RFC-0103 D6): a path to a tool, tree or file, not a setting (the POSIX platform's C sources NuttX reuses)"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_PLATFORM_THREADX_INSTALL"
+reason = "build plumbing, not a setting: whether the ThreadX platform library installs its targets"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_REPO_DIR"
+reason = "a resource location (RFC-0103 D6): a path to a tool, tree or file, not a setting (the nano-ros checkout)"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_RMW_CFFI_DIR"
+reason = "a resource location (RFC-0103 D6): a path to a tool, tree or file, not a setting (the RMW C ABI directory)"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_RMW_COMPANION_LIBRARIES"
+reason = "build plumbing, not a setting: the libraries a backend links beside itself, which the backend's own cmake computes"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_RMW_CYCLONEDDS_BUILD_TESTS"
+reason = "build plumbing, not a setting: whether the Cyclone backend builds its own tests"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_RMW_CYCLONEDDS_DDSC_LIBRARY"
+reason = "build plumbing, not a setting: the ddsc target the Cyclone backend links, which its cmake finds"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_RMW_CYCLONEDDS_IPO"
+reason = "build plumbing, not a setting: a link-time-optimisation switch of the Cyclone backend's own build"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_RMW_CYCLONEDDS_MSG_TO_IDL"
+reason = "a resource location (RFC-0103 D6): a path to a tool, tree or file, not a setting (the msg-to-IDL converter)"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_RMW_CYCLONEDDS_RUN_SERVICE_CONCURRENT"
+reason = "build plumbing, not a setting: a switch of one of the Cyclone backend's tests"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_RMW_UORB_BUILD_PX4_GLUE"
+reason = "build plumbing, not a setting: whether the uORB backend builds its PX4 glue, which the PX4 module build sets"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_RMW_UORB_BUILD_TESTS"
+reason = "build plumbing, not a setting: whether the uORB backend builds its own tests"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_RMW_UORB_LINK_PX4"
+reason = "build plumbing, not a setting: whether the uORB backend links PX4, which the PX4 module build sets"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_RMW_UORB_SIZING_DESCRIPTOR"
+reason = "build plumbing, not a setting: the sizing descriptor the PX4 module build names (RFC-0100 D4)"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_RMW_XRCE_C_BUILD_TESTS"
+reason = "build plumbing, not a setting: whether the XRCE backend builds its own tests"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_SMOKE_FREERTOS_HEAP"
+reason = "build plumbing, not a setting: the heap of the FreeRTOS C smoke test's own build"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_SYSTEM_BRINGUP_DIR"
+reason = "build plumbing, not a setting: the bringup the Zephyr module's system generation reads, which the module computes"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_SYSTEM_DIR"
+reason = "build plumbing, not a setting: where the Zephyr module writes the generated system, which the module itself computes"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_THREADX_LLVM_AR"
+reason = "a resource location (RFC-0103 D6): a path to a tool, tree or file, not a setting (the archiver the ThreadX road uses)"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_THREADX_STRIP_SCRIPT"
+reason = "a resource location (RFC-0103 D6): a path to a tool, tree or file, not a setting (the ThreadX archive strip script)"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_XRCE_CFFI_OUT_DIR"
+reason = "build plumbing, not a setting: where the XRCE backend's cffi build writes, which its own cmake computes"
+
+# --- exempt: build-env ---------------------------------------------
+
+[[exempt]]
+list = "build-env"
+name = "NROS_PARAM_DECLARATION_REASON"
+reason = "build plumbing: the reason text cmake's entity inventory computes beside the status, never stated by anyone"
+
+[[exempt]]
+list = "build-env"
+name = "NROS_PARAM_DECLARATION_STATUS"
+reason = "build plumbing: the status cmake's entity inventory computes and hands to nros-params' build script, never stated by anyone"
+
+[[exempt]]
+list = "build-env"
+name = "NROS_PX4_BRIDGE_GEN"
+reason = "a resource location (RFC-0103 D6): the PX4 bridge example's generated-message directory, read by that example's own build script"
+
+# --- pending: kconfig ----------------------------------------------
+
+[[pending]]
+list = "kconfig"
+name = "CONFIG_NROS_CAPABILITY_LIFECYCLE"
+reason = "classified a row (RFC-0140 D7), not yet folded: a generated west application sets it as a CONFIG_ cache entry (builder/west_app.rs CAPABILITY_KCONFIG), which a prompt-less symbol would refuse"
+
+[[pending]]
+list = "kconfig"
+name = "CONFIG_NROS_CAPABILITY_PARAM_SERVICES"
+reason = "classified a row (RFC-0140 D7), not yet folded: a generated west application sets it as a CONFIG_ cache entry (builder/west_app.rs CAPABILITY_KCONFIG), which a prompt-less symbol would refuse"
+
+[[pending]]
+list = "kconfig"
+name = "CONFIG_NROS_CAPABILITY_ROSOUT"
+reason = "classified a row (RFC-0140 D7), not yet folded: a generated west application sets it as a CONFIG_ cache entry (builder/west_app.rs CAPABILITY_KCONFIG), which a prompt-less symbol would refuse"
+
+[[pending]]
+list = "kconfig"
+name = "CONFIG_NROS_CAPABILITY_SIM_TIME"
+reason = "classified a row (RFC-0140 D7), not yet folded: a generated west application sets it as a CONFIG_ cache entry (builder/west_app.rs CAPABILITY_KCONFIG), which a prompt-less symbol would refuse"
+
+[[pending]]
+list = "kconfig"
+name = "CONFIG_NROS_DOMAIN_ID"
+reason = "a statement's Kconfig symbol (RFC-0140 D1), written by the module hook's fragment from system.toml as a conf line, so it keeps its prompt; not yet rendered from its statement row (the domain_id statement)"
+
+[[pending]]
+list = "kconfig"
+name = "CONFIG_NROS_LOCATOR"
+reason = "a statement's Kconfig symbol (RFC-0140 D1), written by the module hook's fragment from system.toml as a conf line, so it keeps its prompt; not yet rendered from its statement row (the locator statement; two board confs assign it too)"
+
+[[pending]]
+list = "kconfig"
+name = "CONFIG_NROS_PARAMS_STORE"
+reason = "classified a row (RFC-0140 D7), not yet folded: a generated west application sets it as a CONFIG_ cache entry (builder/west_app.rs CAPABILITY_KCONFIG), which a prompt-less symbol would refuse; its build variable is spelled NROS_PARAM_STORE today (core's [[kconfig]] row), which the fold renames"
+
+[[pending]]
+list = "kconfig"
+name = "CONFIG_NROS_XRCE_AGENT_ADDR"
+reason = "classified a row (RFC-0140 D7), not yet folded: the XRCE half of the locator statement, split by the fragment and assigned by the nros-xrce snippet's conf, so it keeps its prompt"
+
+[[pending]]
+list = "kconfig"
+name = "CONFIG_NROS_XRCE_AGENT_PORT"
+reason = "classified a row (RFC-0140 D7), not yet folded: the XRCE half of the locator statement, split by the fragment and assigned by the nros-xrce snippet's conf and by test harnesses on the command line, so it keeps its prompt"
+
+[[pending]]
+list = "kconfig"
+name = "CONFIG_NROS_ZENOH_LINK_SERIAL"
+reason = "classified a row (RFC-0140 D7), not yet folded: three conf files assign it (the nucleo-f767zi and rpi-pico-w board prj.conf, cmake/zephyr/mps2-an385-serial.conf) and a system.toml image cannot assign a prompt-less symbol; the fold moves them to the board descriptors or to what transport = serial implies"
+
+# --- pending: cmake ------------------------------------------------
+
+[[pending]]
+list = "cmake"
+name = "NROS_BOARD_RUNNER"
+reason = "classified a row by phase-581 W0 (RFC-0140 D7); not yet folded: the board's runner"
+
+[[pending]]
+list = "cmake"
+name = "NROS_FEATURES"
+reason = "classified a row by phase-581 W0 (RFC-0140 D7); not yet folded: `[system] features`, the capability axes"
+
+[[pending]]
+list = "cmake"
+name = "NROS_LINK_IP"
+reason = "classified a row by phase-581 W0 (RFC-0140 D7); not yet folded: the IP link set, implied by `transport`"
+
+[[pending]]
+list = "cmake"
+name = "NROS_PLATFORM"
+reason = "classified a row by phase-581 W0 (RFC-0140 D7); not yet folded: the image's platform, a selection the CLI derives from the board"
+
+[[pending]]
+list = "cmake"
+name = "NROS_PLATFORM_FREERTOS_HEAP_3"
+reason = "classified a row by phase-581 W0 (RFC-0140 D7); not yet folded: the FreeRTOS heap implementation"
+
+[[pending]]
+list = "cmake"
+name = "NROS_PLATFORM_FREERTOS_WITH_BAREMETAL_COMPAT"
+reason = "classified a row by phase-581 W0 (RFC-0140 D7); not yet folded: the FreeRTOS bare-metal compatibility layer"
+
+[[pending]]
+list = "cmake"
+name = "NROS_PLATFORM_FREERTOS_WITH_NET"
+reason = "classified a row by phase-581 W0 (RFC-0140 D7); not yet folded: whether the FreeRTOS platform has a network stack"
+
+[[pending]]
+list = "cmake"
+name = "NROS_PLATFORM_THREADX_WITH_NET"
+reason = "classified a row by phase-581 W0 (RFC-0140 D7); not yet folded: whether the ThreadX platform has a network stack"
+
+[[pending]]
+list = "cmake"
+name = "NROS_RMW_CYCLONEDDS_FOREIGN_WAKE"
+reason = "classified a row by phase-581 W0 (RFC-0140 D7); not yet folded: a Cyclone backend policy on host-simulated RTOS boards"
+
+[[pending]]
+list = "cmake"
+name = "NROS_RMW_CYCLONEDDS_FOREIGN_WAKE_BRIDGE"
+reason = "classified a row by phase-581 W0 (RFC-0140 D7); not yet folded: a Cyclone backend policy on host-simulated RTOS boards"
+
+[[pending]]
+list = "cmake"
+name = "NROS_ROS_EDITION"
+reason = "classified a row by phase-581 W0 (RFC-0140 D7); not yet folded: the ROS edition the image speaks"
+
+[[pending]]
+list = "cmake"
+name = "NROS_RUST_MAIN_STACK_FLOOR"
+reason = "classified a row by phase-581 W0 (RFC-0140 D7); not yet folded: a byte count, so its row name ends in `_bytes`"
+
+[[pending]]
+list = "cmake"
+name = "NROS_S32DS_API"
+reason = "classified a row by phase-581 W0 (RFC-0140 D7); not yet folded: the S32DS integration's language API"
+
+[[pending]]
+list = "cmake"
+name = "NROS_SAFETY_E2E"
+reason = "classified a row by phase-581 W0 (RFC-0140 D7); not yet folded: the end-to-end safety capability"
+
+[[pending]]
+list = "cmake"
+name = "NROS_STACK_FLOOR"
+reason = "classified a row by phase-581 W0 (RFC-0140 D7); not yet folded: a stack floor in bytes"
+
+# --- pending: build-env --------------------------------------------
+
+[[pending]]
+list = "build-env"
+name = "NROS_DECLARED_MAX_ARRAY_LEN"
+reason = "classified a carrier row by RFC-0140 D7 (a fact the build derives and hands to a build script); not yet folded: the declared parameter array bound"
+
+[[pending]]
+list = "build-env"
+name = "NROS_DECLARED_MAX_BYTE_ARRAY_LEN"
+reason = "classified a carrier row by RFC-0140 D7 (a fact the build derives and hands to a build script); not yet folded: the declared parameter byte-array bound"
+
+[[pending]]
+list = "build-env"
+name = "NROS_DECLARED_MAX_STRING_ARRAY_LEN"
+reason = "classified a carrier row by RFC-0140 D7 (a fact the build derives and hands to a build script); not yet folded: the declared parameter string-array bound"
+
+[[pending]]
+list = "build-env"
+name = "NROS_DECLARED_MAX_STRING_VALUE_LEN"
+reason = "classified a carrier row by RFC-0140 D7 (a fact the build derives and hands to a build script); not yet folded: the declared parameter string bound"
+
+[[pending]]
+list = "build-env"
+name = "NROS_ENTITY_APP_QUERYABLES"
+reason = "classified a carrier row by RFC-0140 D7 (a fact the build derives and hands to a build script); not yet folded: the application's queryable count"
+
+[[pending]]
+list = "build-env"
+name = "NROS_ENTITY_DECLARED_DEPTHS"
+reason = "classified a carrier row by RFC-0140 D7 (a fact the build derives and hands to a build script); not yet folded: the declared subscription QoS depths"
+
+[[pending]]
+list = "build-env"
+name = "NROS_EXECUTOR_BACKING_SECTION"
+reason = "classified a row (RFC-0140 D7): the linker section the executor backing goes in, a board fact; not yet folded"
+
+[[pending]]
+list = "build-env"
+name = "NROS_LINK_IP"
+reason = "classified a carrier row (RFC-0140 D7): the IP link set `transport` implies; not yet folded"
+
+[[pending]]
+list = "build-env"
+name = "NROS_TRACE"
+reason = "classified a row (RFC-0140 D7): the FreeRTOS example's trace build switch; not yet folded"
