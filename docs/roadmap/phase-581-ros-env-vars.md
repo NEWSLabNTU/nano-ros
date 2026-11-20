@@ -452,7 +452,29 @@ board and RMW packages are self-contained.
 
 ### W13 - Batch: the middleware files and the `ZENOH_*` retirement
 
-- **Status:** OPEN (after W10)
+- **Status:** DONE (2026-11-21)
+- **Result:** the zenoh package reads its own rows through `nros-env`
+  (`nros_knob_build::emit_env` renders its `nros-knobs.toml` env rows), in
+  the Rust shim both roads link, and sweeps them where its session opens: the
+  six `ZENOH_*` refuse the open, each naming its `ZENOH_CONFIG_OVERRIDE` key.
+  `ZENOH_CONFIG_OVERRIDE` is read in `rmw_zenoh`'s syntax, each entry lowered
+  by `nros-zenoh-session-config` as the same key of a file and applied over
+  the baked table or the `ZENOH_SESSION_CONFIG_URI` file; it warns once
+  naming the baked file's keys it changed, and `ZENOH_SESSION_CONFIG_URI`
+  warns once that it replaces a baked file. `CYCLONEDDS_URI` warns once on an
+  image with a baked Cyclone file that the two compose (the backend's own
+  line; the read and the line move behind `<nros/env.h>` in W15).
+  `NROS_BRIDGE_<N>_*` read through `nros_env::resolve_named_from`, compared
+  with the `[[domain]]`; a domain that is not a number refuses. Acceptance
+  ran on C, C++ and Rust `linux` images (`tests/host_connect_facts.rs`, four
+  new tests, 7 of 7 PASS): the override acts (no `NROS_LOCATOR`, the node
+  reaches a router's graph only through it), each of the six refuses (18
+  runs), each file row warns exactly when a file was baked, and the Cyclone
+  warning says the two compose. W11's baseline 103 to 99 entries (157 to 153
+  files), the naming baseline 6 to 0. The `nano2nano` peer and TLS tests,
+  moved from `ZENOH_LISTEN` / `ZENOH_TLS_ROOT_CA_CERTIFICATE` to
+  `ZENOH_CONFIG_OVERRIDE` keys, pass. Measured in
+  [data](data/phase-581-w13-measure.md).
 - `ZENOH_SESSION_CONFIG_URI`, `ZENOH_CONFIG_OVERRIDE` (RESPECT on both roads,
   lowered by the session-file reader), `CYCLONEDDS_URI` (compare and report
   only), the six invented `ZENOH_*` REFUSED naming their

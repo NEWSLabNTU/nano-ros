@@ -12,40 +12,56 @@ The checkout's `.env` file for in-tree builds: see
 
 ## Runtime Configuration
 
-Examples use `ExecutorConfig::from_env()` for configuration:
+Read by a Linux or NuttX process. An image with no process environment
+(FreeRTOS, ThreadX, Zephyr, bare metal) uses what its `system.toml` states.
+When a variable overrides a value the image states, the process warns once,
+naming both: `ROS_DOMAIN_ID=7 overrides system.toml's domain_id=42`.
 
 | Variable                               | Description                                                     | Default              |
 |----------------------------------------|-----------------------------------------------------------------|----------------------|
 | `ROS_DOMAIN_ID`                        | ROS 2 domain ID                                                 | `0`                  |
 | `NROS_LOCATOR`                         | RMW locator (`tcp/…`, `udp/…`, `serial/…`, or `tls/…`)          | `tcp/127.0.0.1:7447` |
-| `NROS_SESSION_MODE`                    | Session mode: `client` or `peer`                                | `client`             |
-| `NROS_NODE_NAMESPACE`                  | Replaces the namespace of every node the process creates; warns once when a node stated another | the node's own       |
-| `NROS_NODE_NAME`                       | Renames the node of an image that states exactly one node (`[image] node_count`); otherwise ignored with a notice | the node's own       |
+| `NROS_SESSION_MODE`                    | Session mode: `client` or `peer`. A set value wins over the session file's `mode` | `client`             |
+| `NROS_RMW`                             | Picks the backend among the ones the image links; compared with the image's `rmw` | the image's `rmw` |
+| `NROS_NODE_NAME`                       | Renames the node of an image that states one node, warning once. In an image with several nodes, or one that does not state how many, it is ignored with a notice: name each node in `system.toml` or with a launch remap. Launch remaps written for the stated name still apply | the launch's or the application's name |
+| `NROS_NODE_NAMESPACE`                  | Puts every node of the image in this namespace, warning once when a node stated a different one | the launch's namespace |
+| `NROS_BRIDGE_<N>_LOCATOR`, `NROS_BRIDGE_<N>_DOMAIN` | The bridge binary: the locator and domain of the bridged `[[domain]]` named `<N>` (upper-cased, other characters as `_`). Warns when it differs from the `[[domain]]`; a domain that is not a number stops the bridge | the `[[domain]]`'s |
 
-`NROS_NODE_NAME` can't rename an image with two or more nodes, or one whose
-node count is unstated, such as one built without `nros build`. Name those
-nodes in `system.toml`, or with a launch remap. See
-[Linux host](../guide/platforms/linux-host.md) for the warnings each case
-prints.
+See [Linux host](../guide/platforms/linux-host.md) for the warnings
+`NROS_NODE_NAME` and `NROS_NODE_NAMESPACE` print in each case.
 
-> **Retired legacy names**: `ZENOH_LOCATOR` and `ZENOH_MODE`
+### Middleware files
+
+| Variable | Backend | What it does |
+|---|---|---|
+| `ZENOH_SESSION_CONFIG_URI` | zenoh | A zenoh session config file (json5, the file `rmw_zenoh` reads). It replaces the image's baked session file whole; when the image baked one, a warning says so |
+| `ZENOH_CONFIG_OVERRIDE` | zenoh | Key overrides in `rmw_zenoh`'s syntax, `key/path=json5value` entries separated by `;` (`mode="client";connect/endpoints=["tcp/10.0.0.1:7447"]`). Each entry is read as the same key in a session file would be, a key zenoh-pico cannot take included (refused), and applied over the session file. When it changes a key the image's file states, a warning names the key and the file's value |
+| `CYCLONEDDS_URI` | Cyclone DDS | Cyclone's own configuration. It composes with the image's baked `rmw_config` file: Cyclone applies both, a value the variable sets over the file's, and a list element (such as a peer) appended. When the image baked a file, a warning says the two compose |
+
+> **Retired names, refused at startup**: `ZENOH_LOCATOR` and `ZENOH_MODE`
 > are no longer read. Setting either is a startup ERROR naming its
 > replacement (`NROS_LOCATOR` / `NROS_SESSION_MODE`) — Rust panics in
 > `resolve_hosted` / returns `InitError::RetiredEnvVar` from `nros::init`,
 > C / C++ init returns `RCL_RET_INVALID_ARGUMENT` / `NROS_CPP_RET_INVALID_ARGUMENT`
 > and logs the reason. Refused rather than ignored: an ignored locator would
 > dial the default router and read as "no delivery".
-
-> **Retired TLS names**: `ZENOH_TLS_ROOT_CA_CERTIFICATE`,
-> `ZENOH_TLS_ROOT_CA_CERTIFICATE_BASE64` and `ZENOH_TLS_VERIFY_NAME_ON_CONNECT`
-> are retired. This release still reads them; a later one refuses them.
-> State TLS in the image's session file instead: see
-> [Configure zenoh](../guide/rmw/configure-zenoh.md), step 6.
+>
+> The six `ZENOH_*` variables nano-ros once read are refused the same way,
+> where the zenoh session opens, each naming its `ZENOH_CONFIG_OVERRIDE` key:
+>
+> | Retired | Set instead |
+> |---|---|
+> | `ZENOH_LISTEN` | `ZENOH_CONFIG_OVERRIDE='listen/endpoints=[...]'` |
+> | `ZENOH_MULTICAST_SCOUTING` | `ZENOH_CONFIG_OVERRIDE='scouting/multicast/enabled=...'` |
+> | `ZENOH_SCOUTING_TIMEOUT` | `ZENOH_CONFIG_OVERRIDE='scouting/timeout=...'` |
+> | `ZENOH_TLS_ROOT_CA_CERTIFICATE` | `ZENOH_CONFIG_OVERRIDE='transport/link/tls/root_ca_certificate=...'` |
+> | `ZENOH_TLS_ROOT_CA_CERTIFICATE_BASE64` | `ZENOH_CONFIG_OVERRIDE='transport/link/tls/root_ca_certificate_base64=...'` |
+> | `ZENOH_TLS_VERIFY_NAME_ON_CONNECT` | `ZENOH_CONFIG_OVERRIDE='transport/link/tls/verify_name_on_connect=...'` |
 
 ### TLS Notes
 
-- **POSIX**: requires `libmbedtls-dev` (install it with your host's package manager). File-path and base64 cert loading are both supported.
-- **Bare-metal**: only a base64 certificate is supported (no filesystem). The certificate is embedded at build time.
+- **POSIX**: requires `libmbedtls-dev` (install it with your host's package manager). File-path and base64 cert loading are both supported, as `transport/link/tls/*` keys of the session file or of `ZENOH_CONFIG_OVERRIDE`.
+- **Bare-metal**: only the base64 certificate is supported (no filesystem), stated in the image's session file and embedded at build time.
 - The `link-tls` Cargo feature must be enabled on both the example and the `nros` crate.
 
 ## Build-Time Configuration

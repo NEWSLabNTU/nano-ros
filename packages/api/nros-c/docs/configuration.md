@@ -9,8 +9,7 @@
 | `ROS_DOMAIN_ID` | ROS 2 domain ID | `0` |
 | `NROS_LOCATOR` | Router address (`tcp/…`, `udp/…`, or `tls/…`). The retired `ZENOH_LOCATOR` is refused at init. | `tcp/127.0.0.1:7447` |
 | `NROS_SESSION_MODE` | Session mode: `client` or `peer`. The retired `ZENOH_MODE` is refused at init. | `client` |
-| `ZENOH_TLS_ROOT_CA_CERTIFICATE` | Path to CA certificate (PEM) for TLS | — |
-| `ZENOH_TLS_ROOT_CA_CERTIFICATE_BASE64` | Base64-encoded CA cert (bare-metal) | — |
+| `ZENOH_CONFIG_OVERRIDE` | zenoh session config keys (`key/path=json5value;…`), applied over the image's session file; TLS is `transport/link/tls/root_ca_certificate="ca.pem"`. The retired `ZENOH_TLS_*`, `ZENOH_LISTEN`, `ZENOH_MULTICAST_SCOUTING` and `ZENOH_SCOUTING_TIMEOUT` are refused at session open, each naming its key | — |
 
 ## C API Buffer Tuning (NROS_*)
 
