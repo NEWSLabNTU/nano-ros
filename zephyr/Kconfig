@@ -2630,9 +2630,9 @@ config NROS_ZENOH_MULTI_THREAD
       session's background work: since zenoh-pico 1.10 (RFC-0110 D2) one
       executor thread, `zpico_exec`, runs the read path, the lease, the
       keep-alive, a reconnect and every zenoh callback, beside the tx-flush
-      task `zpico_flush` (NROS_ZENOH_TX_BATCH). Before it, `zpico_read` and
-      `zpico_lease` were two tasks. Required for non-blocking operation, and
-      required on Zephyr: an image that turns it off is refused at configure
+      task `zpico_flush` (NROS_ZENOH_TX_BATCH). Before it, the read path and
+      the lease ran on two tasks of their own. Required for non-blocking operation,
+      and required on Zephyr: an image that turns it off is refused at configure
       time, because a single-thread session states no readiness form and no
       executor could open over it. Maps to Z_FEATURE_MULTI_THREAD.
 
@@ -2899,7 +2899,7 @@ config NROS_ZENOH_SERIAL_TX_RING_BYTES
       wire time too (about 11 us a byte at 921600, 87 us at 115200).
 
       The default, 2048, holds one maximum-size frame whole
-      (_Z_SERIAL_MAX_COBS_BUF_SIZE, 1516 bytes) with room to spare, so a
+      (zenoh-pico's largest COBS frame, 1516 bytes) with room to spare, so a
       single send never waits for the wire. It used to be 256, which made
       every publish longer than that wait: on the safety island (S32K344 at
       921600) late spins of 1.4-2.8 ms (nano-ros I12). Raise it when frames
