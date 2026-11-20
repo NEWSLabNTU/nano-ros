@@ -347,6 +347,11 @@ pub fn overrides<T: PartialEq>(env: Option<T>, stated: Option<T>) -> Option<(T, 
     }
 }
 
+/// Where a statement lives, for the warning's words: `system.toml` unless a
+/// row's statement is somewhere else (the launch file's node identity, the
+/// middleware file's session mode).
+const SYSTEM_TOML: &str = "system.toml";
+
 /// Warn, once per row, that the environment overrides the statement.
 fn warn_override(
     name: &str,
@@ -354,12 +359,25 @@ fn warn_override(
     env: &dyn fmt::Display,
     stated: &dyn fmt::Display,
 ) {
+    warn_override_in(name, SYSTEM_TOML, stated_key, env, stated);
+}
+
+/// [`warn_override`], naming the place the statement lives:
+/// `NROS_SESSION_MODE=peer overrides the session file's mode=client`.
+fn warn_override_in(
+    name: &str,
+    source: &str,
+    stated_key: Option<&str>,
+    env: &dyn fmt::Display,
+    stated: &dyn fmt::Display,
+) {
     if once::first(name, WARNED) {
         nros_log::log_warn!(
             logger(),
-            "{}={} overrides system.toml's {}={}",
+            "{}={} overrides {}'s {}={}",
             name,
             env,
+            source,
             stated_key.unwrap_or("value"),
             stated
         );
@@ -384,6 +402,31 @@ pub fn resolve<T: EnvValue>(row: &EnvRow, stated: Option<T>) -> Result<Option<T>
     };
     if let Some((e, s)) = overrides(env, stated) {
         warn_override(row.name, row.stated, &e, &s);
+    }
+    Ok(env.or(stated))
+}
+
+/// [`resolve`] for a row whose statement is not in `system.toml`: `source`
+/// names where it is (`"the launch"`, `"the session file"`) and `key` what it
+/// is called there, for the warning's words
+/// (`NROS_SESSION_MODE=peer overrides the session file's mode=client`). The
+/// decision is [`resolve`]'s.
+///
+/// # Errors
+///
+/// [`Malformed`] when the set text does not parse as `T`.
+pub fn resolve_from<T: EnvValue>(
+    row: &EnvRow,
+    stated: Option<T>,
+    source: &str,
+    key: &str,
+) -> Result<Option<T>, Malformed> {
+    let env = match get(row) {
+        None => None,
+        Some(text) => T::from_env(text).map_err(|()| Malformed { name: row.name })?,
+    };
+    if let Some((e, s)) = overrides(env, stated) {
+        warn_override_in(row.name, source, Some(key), &e, &s);
     }
     Ok(env.or(stated))
 }

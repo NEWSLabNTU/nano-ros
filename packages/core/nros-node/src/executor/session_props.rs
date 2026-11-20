@@ -129,6 +129,18 @@ pub fn session_properties() -> &'static [SessionProperty] {
     unsafe { core::slice::from_raw_parts(ptr, len) }
 }
 
+/// The session mode the image's middleware file states (its baked `mode`
+/// property), `None` when it states none. What `NROS_SESSION_MODE` is compared
+/// with.
+// RFC-0140 D9.
+pub fn stated_session_mode() -> Option<&'static str> {
+    session_properties()
+        .iter()
+        .filter_map(SessionProperty::strs)
+        .find(|(k, _)| *k == "mode")
+        .map(|(_, v)| v)
+}
+
 /// Run `f` over the properties a session open hands its backend: `explicit`
 /// when the caller supplied any, else the installed table. Every road's open
 /// goes through here (`Executor::open`, the C API's `open_session`), so the
@@ -140,11 +152,20 @@ pub fn with_session_properties<R>(
     if !explicit.is_empty() {
         return f(explicit);
     }
+    // RFC-0140 D9 -- a mode the environment chose (`NROS_SESSION_MODE`) wins
+    // over the one the middleware file states, so the file's `mode` row is
+    // left out and the session's API mode decides. A backend reads a `mode`
+    // property AFTER the mode argument (zenoh: `mode: "peer"` makes a peer
+    // whatever the argument said), so passing both would let the file win.
+    let env_mode = crate::env_override::session_mode().is_some();
     let mut rows: heapless::Vec<(&'static str, &'static str), MAX_SESSION_PROPERTIES> =
         heapless::Vec::new();
     for r in session_properties() {
         // `set_session_properties` checked every row reads and the count fits.
         if let Some(kv) = r.strs() {
+            if env_mode && kv.0 == "mode" {
+                continue;
+            }
             let _ = rows.push(kv);
         }
     }

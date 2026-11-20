@@ -15,6 +15,15 @@ use core::ffi::c_char;
 /// `src` must be either null OR a valid pointer to a NUL-terminated C
 /// string. `dst` must be a valid mutable reference for `N` bytes.
 #[inline]
+/// `src` into `dst` as a NUL-terminated string, truncated at `N - 1` bytes;
+/// returns the length copied. The `&str` twin of [`copy_cstr_into`].
+pub(crate) fn copy_str_into<const N: usize>(src: &str, dst: &mut [u8; N]) -> usize {
+    let len = src.len().min(N - 1);
+    dst[..len].copy_from_slice(&src.as_bytes()[..len]);
+    dst[len] = 0;
+    len
+}
+
 pub(crate) unsafe fn copy_cstr_into<const N: usize>(
     src: *const c_char,
     dst: &mut [u8; N],

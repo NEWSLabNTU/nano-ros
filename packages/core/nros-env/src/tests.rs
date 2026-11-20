@@ -76,6 +76,29 @@ fn a_row_resolved_twice_warns_once() {
     );
 }
 
+/// A statement that lives outside `system.toml` is named where it lives, by
+/// the same once-per-row rule.
+#[test]
+fn a_statement_elsewhere_is_named_where_it_lives() {
+    capture();
+    let r = row("NROS_ENV_TEST_ELSEWHERE", Some("rmw_config"));
+    set("NROS_ENV_TEST_ELSEWHERE", "peer");
+    assert_eq!(
+        resolve_from(&r, Some("client"), "the session file", "mode"),
+        Ok(Some("peer"))
+    );
+    assert_eq!(
+        resolve_from(&r, Some("client"), "the session file", "mode"),
+        Ok(Some("peer"))
+    );
+    let warned = lines_with("NROS_ENV_TEST_ELSEWHERE=peer overrides");
+    assert_eq!(warned.len(), 1, "{warned:?}");
+    assert_eq!(
+        warned[0].2,
+        "NROS_ENV_TEST_ELSEWHERE=peer overrides the session file's mode=client"
+    );
+}
+
 /// Issue 2714's grid, per row: a warning exactly when both state a value and
 /// they differ; the environment wins whenever it is set.
 #[test]

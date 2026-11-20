@@ -1803,6 +1803,18 @@ pub unsafe extern "C" fn rclc_executor_node_init(
         }
     };
 
+    // Issue 2739 -- the struct mirrors the record, whose name and namespace
+    // the environment may have overridden (`NROS_NODE_NAME` /
+    // `NROS_NODE_NAMESPACE`), so `rcl_node_get_name` answers what the graph
+    // shows.
+    if let Some(rec) = get_executor(executor).node(node_id) {
+        node_ref.name_len = crate::util::copy_str_into(rec.name.as_str(), &mut node_ref.name);
+        if nros_node::env_override::namespace_override().is_some() {
+            node_ref.namespace_len =
+                crate::util::copy_str_into(rec.namespace.as_str(), &mut node_ref.namespace);
+        }
+    }
+
     // Persist NodeId so handle-creation paths can hit the `_on()`
     // multi-Session variants. Support pointer stays NULL on this path —
     // legacy single-Node paths key off support, multi-Node paths key

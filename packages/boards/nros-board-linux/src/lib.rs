@@ -422,10 +422,18 @@ impl BoardEntry for LinuxBoard {
 /// wins, and says so). One function, so neither funnel can skip the warning.
 /// It also hands the image's CAN frame device to the backend (RFC-0132 D4)
 /// before the executor opens, for the same reason: both funnels pass here.
+///
+/// RFC-0140 D9 (phase-581 W12): the statement the warning compares with is the
+/// baked rung plus the image's STATED backend (`DeployOverlay::rmw`, what
+/// `system.toml` says), which is not the resolver's selector: the blob carries
+/// one only for an image that registers its own backend.
 fn resolve_hosted_boot(deploy: &nros_platform::DeployOverlay) -> ::nros::ExecutorConfig<'static> {
     hand_off_can_device(deploy);
     let baked = hosted_baked_rung(deploy);
-    ::nros::env::warn_env_overrides_statement(&baked);
+    ::nros::env::warn_env_overrides_statement(&::nros::BootConfig {
+        rmw: deploy.rmw.or(baked.rmw),
+        ..baked
+    });
     ::nros::env::resolve_hosted(baked)
 }
 
