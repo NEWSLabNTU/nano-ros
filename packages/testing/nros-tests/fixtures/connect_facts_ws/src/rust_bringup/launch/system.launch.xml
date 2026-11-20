@@ -1,0 +1,8 @@
+<?xml version="1.0"?>
+<!-- The launch the [[component]] row would synthesise: one node, no namespace.
+     Authored because `rust_identity` needs a second launch file
+     (identity.launch.xml), and a bringup with a `launch/` directory gets
+     no synthesised one. Read by the `stated` and `unstated` images. -->
+<launch>
+  <node pkg="talker_pkg" exec="talker" name="talker"/>
+</launch>

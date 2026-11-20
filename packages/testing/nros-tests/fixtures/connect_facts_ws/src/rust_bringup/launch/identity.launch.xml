@@ -1,0 +1,8 @@
+<?xml version="1.0"?>
+<!-- phase-581 W12: the `rust_identity` image's launch: the node's
+     name and namespace are STATED here, so `$NROS_NODE_NAME` /
+     `$NROS_NODE_NAMESPACE` have a statement to override (issue 2739). Read by
+     `tests/host_connect_facts.rs`, which takes the values from this file. -->
+<launch>
+  <node pkg="talker_pkg" exec="talker" name="talker" namespace="/stated_ns"/>
+</launch>
