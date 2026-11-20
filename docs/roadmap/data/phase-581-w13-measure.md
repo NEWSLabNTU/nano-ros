@@ -47,7 +47,7 @@ reads the six only to refuse them. The lines printed, the same on all three:
 ## 3. The lasting tests
 
 `cargo nextest run -p nros-tests --test host_connect_facts --test-threads 1`:
-7 of 7 PASS in 54.0 s (53.9 s on the final tip) (the 3 W12 tests and the 4 below). Each line below is a
+8 of 8 PASS in 55.4 s on the final tip (the 3 W12 tests and the 5 below) (the 3 W12 tests and the 4 below). Each line below is a
 test's own record of one run.
 
 ### 3.1 `ZENOH_CONFIG_OVERRIDE` acts (`a_linux_image_acts_on_zenoh_config_override`)
@@ -101,10 +101,25 @@ PASS in 2.6 s; the same counts on C, C++ and Rust:
 The last row: over a URI file the override changes nothing the image stated,
 so only the URI warns.
 
+### 3.3a The override's `mode` against `NROS_SESSION_MODE` (`a_zenoh_config_override_mode_wins_over_nros_session_mode`)
+
+Ruled 2026-11-21: the override wins (rmw_zenoh applies it last) and warns
+once naming both when they disagree. The shim's peer decision now follows a
+`mode` property either way, as zpico does (it inserts properties after the
+mode argument). Same on C, C++ and Rust:
+
+| `NROS_SESSION_MODE` | Override | Mode warnings | Peer used |
+| --- | --- | --- | --- |
+| `client` | `mode="peer"` | 1 | yes |
+| `peer` | `mode="client"` | 1 | no |
+| `client` | `mode="client"` | 0 | no |
+
 ### 3.4 Cyclone composes (`a_cyclone_image_says_cyclonedds_uri_composes_with_its_baked_file`)
 
 `CYCLONEDDS_URI` set (the issue 1009 loopback profile, itself a
-`CYCLONEDDS_URI`). PASS in 17.3 s:
+`CYCLONEDDS_URI`), each image run in a temporary working directory (the
+baked file's `<Verbosity>warning</Verbosity>` makes hosted Cyclone open its
+default `cyclonedds.log` there). PASS in 17.3 s:
 
 | Image | Compose warnings |
 | --- | --- |
