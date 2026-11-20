@@ -495,6 +495,7 @@ nros_board_native_run_components	nros_board_native_run_components	seam	declared 
 nros_board_native_run_components_named	nros_board_native_run_components_named	seam	declared by a port seam or the C++ FFI
 nros_board_native_run_components_named_in	nros_board_native_run_components_named_in	seam	declared by a port seam or the C++ FFI
 nros_board_native_run_components_named_ns	nros_board_native_run_components_named_ns	seam	declared by a port seam or the C++ FFI
+nros_board_native_run_components_stated_in	nros_board_native_run_components_stated_in	seam	declared by a port seam or the C++ FFI
 nros_board_native_run_levels_in	nros_board_native_run_levels_in	seam	declared by a port seam or the C++ FFI
 nros_board_native_run_sched_tasks	nros_board_native_run_sched_tasks	seam	declared by a port seam or the C++ FFI
 nros_board_native_run_sched_tasks_in	nros_board_native_run_sched_tasks_in	seam	declared by a port seam or the C++ FFI

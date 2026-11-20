@@ -152,10 +152,12 @@ pub(crate) fn launch_rules_for<'r>(
     node_name: &'r str,
     namespace: &'r str,
 ) -> impl Iterator<Item = (&'r str, &'r str)> + 'r {
-    let ns = if namespace.is_empty() { "/" } else { namespace };
+    // Issue 2739 -- both sides through the environment's identity override,
+    // so a rule the launch wrote for `talker` still belongs to the node the
+    // environment renamed (`crate::env_override`).
     table.iter().filter_map(move |r| {
         let (n, rns, from, to) = r.strs()?;
-        (n == node_name && rns == ns).then_some((from, to))
+        crate::env_override::same_node(n, rns, node_name, namespace).then_some((from, to))
     })
 }
 

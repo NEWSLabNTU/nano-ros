@@ -1,0 +1,23 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-cpp"
+kind = "block"
+from = 1190
+delta = 3
+reason = "the C++ entry hands the image's stated locator, domain and RMW to the Rust side so a NROS_* identity row that overrides them warns; the C strings cross as raw pointers, read with CStr::from_ptr, through exported no_mangle entry points"
+
+[[change]]
+crate = "nros-cpp"
+kind = "fn"
+from = 51
+delta = 1
+reason = "the C++ entry hands the image's stated locator, domain and RMW to the Rust side so a NROS_* identity row that overrides them warns; the C strings cross as raw pointers, read with CStr::from_ptr, through exported no_mangle entry points"
+
+[[change]]
+crate = "nros-cpp"
+kind = "extern"
+from = 471
+delta = 3
+reason = "the C++ entry hands the image's stated locator, domain and RMW to the Rust side so a NROS_* identity row that overrides them warns; the C strings cross as raw pointers, read with CStr::from_ptr, through exported no_mangle entry points"

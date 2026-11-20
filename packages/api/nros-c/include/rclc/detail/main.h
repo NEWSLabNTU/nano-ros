@@ -108,6 +108,34 @@ NROS_PUBLIC int32_t nros_board_native_run_components_named_in(
     const char* locator, uint8_t domain_id, const char* session_name, const char* node_namespace,
     nros_c_entry_setup_fn setup, void* executor_storage, size_t storage_bytes);
 
+/* The same runner with the image's STATED backend (`rmw`, NULL or "" = not
+ * stated) beside its other statements, so `$NROS_RMW` overriding it warns
+ * once, as `$ROS_DOMAIN_ID` overriding the stated domain does. The backend the
+ * session opens with is unchanged: `rmw` is compared, never selected. Defined
+ * in nros-cpp. */
+NROS_PUBLIC int32_t nros_board_native_run_components_stated_in(
+    const char* locator, uint8_t domain_id, const char* rmw, const char* session_name,
+    const char* node_namespace, nros_c_entry_setup_fn setup, void* executor_storage,
+    size_t storage_bytes);
+
+/* A C entry built with `NROS_ENTRY_RMW` (every `nano_ros_entry()` target names
+ * its backend) states it to the runner through the call it already makes: the
+ * generated entry calls `_named_in`, and the stated backend is a macro in ITS
+ * translation unit, which the Rust runner cannot see. The same shape as
+ * `<rclc/detail/baked_rmw.h>`'s `rclc_support_init`. C only: the C++ runner
+ * states the backend itself (`rclcpp/detail/main.hpp`). `nros_cpp_ffi.h`
+ * declares the runner again, so it is included FIRST: a later include is a
+ * no-op behind its guard, where after the macro its declaration would be
+ * rewritten (the generated entry includes it, after this header). */
+#if defined(NROS_ENTRY_RMW) && !defined(__cplusplus)
+#include "rclcpp/detail/nros_cpp_ffi.h"
+#define nros_board_native_run_components_named_in(locator, domain_id, session_name,                \
+                                                  node_namespace, setup, storage, storage_bytes)   \
+    nros_board_native_run_components_stated_in((locator), (domain_id), NROS_ENTRY_RMW,             \
+                                               (session_name), (node_namespace), (setup),          \
+                                               (storage), (storage_bytes))
+#endif
+
 /* Per-sched-task spec for
  * `nros_board_native_run_sched_tasks`.
  *

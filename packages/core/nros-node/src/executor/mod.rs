@@ -233,7 +233,7 @@ pub use scheduler::{Band, BandWaitFn, BandWaiter, BandWorker, WorkerWakeFn};
 pub use launch_remap::{BadLaunchRemap, LaunchRemap, launch_remaps, set_launch_remaps};
 pub use session_props::{
     BadSessionProperties, MAX_SESSION_PROPERTIES, SessionProperty, lent_session_properties,
-    session_properties, set_session_properties, with_session_properties,
+    session_properties, set_session_properties, stated_session_mode, with_session_properties,
 };
 #[cfg(any(has_rmw, test))]
 pub use spin::SessionHandle;

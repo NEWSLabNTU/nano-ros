@@ -365,8 +365,8 @@ where
     // scheduler never lets `main` return so the loop runs for the
     // firmware lifetime.
     // Issue #98 / RFC-0045 — node name from the baked `.nros_boot_config`; locator
-    // + domain unchanged from the board Config (NOT env vars — embedded getenv has
-    // no host trampoline on QEMU).
+    // + domain unchanged from the board Config. A QEMU image has no environment;
+    // a `freertos-posix` one reads it on top (`resolve_boot`, RFC-0140 Decision 11).
     let baked = ctx
         .boot_config
         .map(::nros::BootConfig::from_baked)
@@ -378,7 +378,7 @@ where
     // `from_baked` read it, and the board dropped it here. Identity (name,
     // namespace) comes from the bake; the locator and domain stay the
     // board's, unchanged, and issue 1050's `rmw` rides the bake as before.
-    let exec_cfg = ::nros::ExecutorConfig::resolve(baked.over_board_defaults(
+    let exec_cfg = resolve_boot(baked.over_board_defaults(
         ctx.config.base.zenoh_locator,
         ctx.config.base.domain_id,
         "nros_app",
@@ -821,6 +821,28 @@ unsafe extern "C" {
 
 /// Install the park on `crt`'s executor. Advisory: a build with no wake object
 /// keeps the path it had.
+/// The boot config this board opens with: the bake over the board's
+/// defaults, and on a `freertos-posix` image (a Linux process with a C
+/// library) the process environment on top, through the same reader and
+/// ladder as a `linux` image (`nros::env::resolve_hosted`).
+///
+/// RFC-0140 Decision 11. The Rust road resolved the bake alone
+/// (`ExecutorConfig::resolve`), while the board's C / C++ road already read
+/// `$ROS_DOMAIN_ID`, `$NROS_LOCATOR` and the rest through `nros::env`, so one
+/// board answered "which domain" two ways. `threadx-linux` closed the same gap
+/// through its own `resolve_boot`. A target build (`target_os = "none"`) has no
+/// environment and resolves the bake alone.
+fn resolve_boot(baked: ::nros::BootConfig<'_>) -> ::nros::ExecutorConfig<'_> {
+    #[cfg(target_os = "linux")]
+    {
+        ::nros::env::resolve_hosted(baked)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        ::nros::ExecutorConfig::resolve(baked)
+    }
+}
+
 fn install_park(crt: &mut ::nros::node_runtime::ExecutorNodeRuntime) {
     let granularity = unsafe { nros_platform_wake_park_granularity_us() };
     let _ = ::nros::port_park::install_port_park(
@@ -1027,7 +1049,7 @@ where
     // `from_baked` read it, and the board dropped it here. Identity (name,
     // namespace) comes from the bake; the locator and domain stay the
     // board's, unchanged, and issue 1050's `rmw` rides the bake as before.
-    let exec_cfg = ::nros::ExecutorConfig::resolve(baked.over_board_defaults(
+    let exec_cfg = resolve_boot(baked.over_board_defaults(
         ctx.config.base.zenoh_locator,
         ctx.config.base.domain_id,
         "nros_app",
