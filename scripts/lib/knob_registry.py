@@ -103,7 +103,11 @@ SPELLING = {
 
 KNOB_FIELDS = {"key", "ladder", "retired", "instead", "only_on", "only_on_why",
                "type", "prompt", "kconfig_if", "kconfig_attrs", "help", "names",
-               "scope", "class", "carries", "values", "member_kconfig"}
+               "scope", "class", "carries", "values", "member_kconfig",
+               # phase-581 W9: the Rust type of a ladder row with no Kconfig
+               # `type` (`bool` or `string`; otherwise a size), for its
+               # generated field.
+               "ladder_type"}
 STATEMENT_FIELDS = {"key", "carrier", "zephyr", "retired", "help",
                     # phase-581 W9: the statement's Kconfig definition (D1),
                     # rendered WITH its prompt -- the fragment writes it as a
@@ -381,6 +385,11 @@ def _parse_file(doc, where_file, owners, file_owner, errors):
             errors.append(p)
         if "ladder" in r and r["ladder"] is not True:
             errors.append(f"{where}: `ladder` is written only as `ladder = true`")
+        if "ladder_type" in r and (r["ladder_type"] not in ("bool", "string")
+                                   or not r.get("ladder")
+                                   or "type" in r):
+            errors.append(f"{where}: `ladder_type` (`bool` or `string`) is for a "
+                          "`ladder = true` row with no Kconfig `type`")
         _no_transitional(r, where, errors)
         ident = derive_id(key)
         is_retired = r.get("class") == "retired"
