@@ -337,9 +337,9 @@ image changes.
 Measured peaks (thread analyzer / INIT_STACKS paint, the image's busiest
 act):
 
-  mr_canhubk3/s32k344, the safety island (C++, 3 nodes, serial link,
-  7 subscriptions, 2 services, 2 clients; its `b` act and a 300 ms
-  overrun act, simple-autoware-safety-island, 2026-11-02):
+  mr_canhubk3/s32k344, a C++ image (3 nodes, serial link,
+  7 subscriptions, 2 services, 2 clients; two acts, one with a 300 ms
+  overrun, 2026-11-02):
   zpico_exec 1,964 B, zpico_flush 424 B of a stated 4,096 B
   mps2_an385, C talker: zpico_exec 992 B
 
