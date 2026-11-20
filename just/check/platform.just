@@ -768,6 +768,20 @@ rmw-choice:
 hand-kept-config-lists:
     @python3 scripts/check/check-hand-kept-config-lists.py
 
+# phase-581 W11 (RFC-0140 D2, D11, D13 G3) — every environment read names a
+# registry row, a resource row, an exemption or a cargo/toolchain variable;
+# hand-written core code reads no package-owned name; an `env` row is read
+# through `nros-env` only. Reads are `getenv` / `env::var` / `env::var_os` /
+# `env_lookup` / `option_env!` / `env!`, every call of a helper that forwards a
+# name, `rerun-if-env-changed=` directives and the names a descriptor hands a
+# build script. Today's bypasses are the drop-only ratchet
+# `.config/config-reads-baseline.toml` (`--regenerate` after a fix). Buildless;
+# the self-test plants a bypassing `getenv`, an unknown watch and a core
+# `NROS_ZENOH_*` read and requires each named.
+[private]
+config-reads-through-registry:
+    @python3 scripts/check/check-config-reads-through-registry.py
+
 # guideline: GL-0121
 [group("checks")]
 kconfig-overridden-values:
