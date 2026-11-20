@@ -16,6 +16,7 @@
 
 #include "cyclone_config.hpp"  // phase-206 W1 — baked baseline + source composition
 #include "heap_budget.hpp"     // phase-454 W6.c — RFC-0100 D11, the boot assertion
+#include "cyclonedds_env.h"  // phase-581 W10 — this package's own env rows (RFC-0140 D5)
 
 #include <dds/dds.h>
 
@@ -531,6 +532,23 @@ rmw_ret_t session_create(const char* /*locator*/, uint8_t /*mode*/, uint32_t dom
     }
     const char* user_config =
         session_user_config != nullptr ? session_user_config : kUserCycloneConfig;
+
+    // RFC-0140 D4 — a retired spelling of one of this package's variables is
+    // REFUSED, never ignored: an ignored `NROS_RMW_CYCLONEDDS_SKIP_PREFIX`
+    // silently changes every topic name on the wire. The table is this
+    // package's own (`cyclonedds_env.h`, generated from its nros-knobs.toml);
+    // `env_lookup` answers NULL where the target has no environment.
+    {
+        const char* replacement = nullptr;
+        const char* retired = nros_cyclonedds_env_retired_set(env_lookup, &replacement);
+        if (retired != nullptr) {
+            fprintf(stderr,
+                    "nros-rmw-cyclonedds: %s is retired and no longer read; set %s instead "
+                    "(unset %s)\n",
+                    retired, replacement, retired);
+            return NROS_RMW_RET_INVALID_ARGUMENT;
+        }
+    }
 
     // phase-454 W6.c — RFC-0100 D11. The image's configured heap, against the
     // floor this image's own type set needs. FIRST, before a single byte is

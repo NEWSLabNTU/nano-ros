@@ -303,6 +303,7 @@ dependencies = [
  "nros-bridge",
  "nros-core",
  "nros-diagnostics",
+ "nros-env",
  "nros-log",
  "nros-macros",
  "nros-node",
@@ -428,6 +429,13 @@ name = "nros-entry-lower"
 version = "0.6.0"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "nros-env"
+version = "0.6.0"
+dependencies = [
+ "nros-log",
 ]
 
 [[package]]

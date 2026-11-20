@@ -103,15 +103,12 @@ EXEMPT = {
     # clock answers, not which RMW carries anything.
     ("packages/api/nros-c/include/rclc/detail/wall_clock_state.h", "zenoh"):
         "wall-clock source axis (RFC-0141 D1), not the RMW axis",
-    # phase-581 W6 (RFC-0140 Appendix A.3): the table is GENERATED from every
-    # `run:` retirement of the merged registry, packages' rows included, so the
-    # renamed Cyclone test controls and XRCE serial baud are refused by name at
-    # boot. A generated table, not hand-written core code reading a backend's
-    # name (RFC-0140 D2); phase-581 W10 moves package rows to their own tables.
-    ("packages/api/nros/src/retired_env.rs", "cyclonedds"):
-        "the generated refusal table for RETIRED run-time spellings (phase-581 W6)",
-    ("packages/api/nros/src/retired_env.rs", "xrce"):
-        "the generated refusal table for RETIRED run-time spellings (phase-581 W6)",
+    # RFC-0140 D11 (phase-581 W10): core's run-time rows, GENERATED, carry the
+    # same two retired spellings as `retired_env.rs` above, and the startup
+    # sweep refuses them by name. A package's retirements are in its own table
+    # (the Cyclone and XRCE ones moved there from `retired_env.rs`).
+    ("packages/core/nros-env/src/rows.rs", "zenoh"):
+        "core's generated env rows: the RETIRED `ZENOH_*` spellings they refuse (RFC-0140 D11)",
 }
 
 # path -> (offending code lines, OPEN issue, what it is). A RATCHET: a count

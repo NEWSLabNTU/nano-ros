@@ -426,6 +426,12 @@ fn a_package_knob_carries_what_its_views_render() {
         h.contains("#define NROS_ENV_NROS_ACME_TRACE \"NROS_ACME_TRACE\""),
         "{h}"
     );
+    // RFC-0140 D11 (phase-581 W10): the package's own table of the `run:`
+    // spellings it retired, and the lookup its session open refuses by.
+    assert!(
+        h.contains("static inline const char* nros_acme_env_retired_set("),
+        "{h}"
+    );
 }
 
 #[test]

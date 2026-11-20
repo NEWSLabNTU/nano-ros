@@ -289,6 +289,9 @@ nros-node = { version = "0.6.0", path = "../../core/nros-node", default-features
 # has to be the one that already knows where it is. Adds an EDGE, not a crate:
 # `nros-node` above deps `nros-log` non-optionally, so it is already in the graph.
 nros-log = { version = "0.6.0", path = "../../core/nros-log" }
+# RFC-0140 D11 -- the one run-time reader of environment variables; `env`
+# below is the boot-config ladder built on it.
+nros-env = { version = "0.6.0", path = "../../core/nros-env" }
 nros-rmw = { version = "0.6.0", path = "../../core/nros-rmw", default-features = false }
 nros-rmw-cffi = { version = "0.6.0", path = "../../rmw/cffi", default-features = false, optional = true }
 # Phase 248 C5c — the optional concrete-backend deps (`nros-rmw-zenoh`,

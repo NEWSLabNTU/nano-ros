@@ -1,0 +1,37 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros"
+kind = "block"
+from = 145
+delta = -1
+reason = "nros-env is the one run-time reader of environment rows: it calls the C library's getenv through an extern block and reads the returned C string, so the unsafe moved here from the nros crate's own env reader (one block and one extern fewer there); its tests set and clear variables with std::env::set_var, which is unsafe on edition 2024"
+
+[[change]]
+crate = "nros"
+kind = "extern"
+from = 33
+delta = -1
+reason = "nros-env is the one run-time reader of environment rows: it calls the C library's getenv through an extern block and reads the returned C string, so the unsafe moved here from the nros crate's own env reader (one block and one extern fewer there); its tests set and clear variables with std::env::set_var, which is unsafe on edition 2024"
+
+[[change]]
+crate = "nros-env"
+kind = "block"
+from = 0
+delta = 13
+reason = "nros-env is the one run-time reader of environment rows: it calls the C library's getenv through an extern block and reads the returned C string, so the unsafe moved here from the nros crate's own env reader (one block and one extern fewer there); its tests set and clear variables with std::env::set_var, which is unsafe on edition 2024"
+
+[[change]]
+crate = "nros-env"
+kind = "fn"
+from = 0
+delta = 1
+reason = "nros-env is the one run-time reader of environment rows: it calls the C library's getenv through an extern block and reads the returned C string, so the unsafe moved here from the nros crate's own env reader (one block and one extern fewer there); its tests set and clear variables with std::env::set_var, which is unsafe on edition 2024"
+
+[[change]]
+crate = "nros-env"
+kind = "extern"
+from = 0
+delta = 6
+reason = "nros-env is the one run-time reader of environment rows: it calls the C library's getenv through an extern block and reads the returned C string, so the unsafe moved here from the nros crate's own env reader (one block and one extern fewer there); its tests set and clear variables with std::env::set_var, which is unsafe on edition 2024"

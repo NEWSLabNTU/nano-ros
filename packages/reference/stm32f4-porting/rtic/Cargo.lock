@@ -402,6 +402,7 @@ version = "0.6.0"
 dependencies = [
  "log",
  "nros-core",
+ "nros-env",
  "nros-log",
  "nros-node",
  "nros-params",
@@ -446,6 +447,13 @@ dependencies = [
  "heapless",
  "log",
  "nros-serdes",
+]
+
+[[package]]
+name = "nros-env"
+version = "0.6.0"
+dependencies = [
+ "nros-log",
 ]
 
 [[package]]

@@ -587,9 +587,11 @@ where
     // overlay (`nros-board-nuttx-qemu`): its `[board.net]` default, under a
     // build-time `NROS_ENTRY_LOCATOR` / `NROS_ENTRY_DOMAIN_ID`, under the image's own
     // `system.toml` (`DeployOverlay`, through `BaseConfig::apply_overlay` —
-    // the merge every other embedded board already makes). Never the runtime
-    // env: the QEMU guest has none, so `from_env()` would fall back to
-    // loopback and never leave the guest.
+    // the merge every other embedded board already makes). Over all of them,
+    // the NuttX task's environment (RFC-0140 Decision 9, `resolve_boot`): a
+    // variable in it wins (NSH's `set` before starting an app it launches);
+    // unset, the baked value stands (`from_env()` alone would fall back to
+    // loopback and never leave the guest).
     //
     // Issue 1836 — this used to read the `NROS_LOCATOR` bake HERE and
     // nothing else, so the image's `[image.<id>] locator` reached the board
@@ -628,8 +630,7 @@ where
     let baked = boot_config
         .map(::nros::BootConfig::from_baked)
         .unwrap_or_default();
-    let exec_cfg =
-        ::nros::ExecutorConfig::resolve(baked.over_board_defaults(locator, domain_id, "nros_app"));
+    let exec_cfg = resolve_boot(baked.over_board_defaults(locator, domain_id, "nros_app"));
 
     // Explicitly register the zenoh RMW backend before opening the executor.
     // The unified-RMW `nros_rmw_register_backend!` macro is a no-op on NuttX
@@ -684,6 +685,16 @@ where
             sys::exit_process(1);
         }
     }
+}
+
+/// The boot config of both funnels: the board and image rungs above, under
+/// the NuttX task's environment (RFC-0140 Decision 9), read through the same
+/// reader and ladder as a Linux image (`nros::env::resolve_hosted`): a
+/// `ROS_DOMAIN_ID` in it (NSH's `set`, for an app NSH starts) picks the domain,
+/// and the boot line says which rung answered.
+#[cfg(target_os = "nuttx")]
+fn resolve_boot<'a>(baked: ::nros::BootConfig<'a>) -> ::nros::ExecutorConfig<'a> {
+    ::nros::env::resolve_hosted(baked)
 }
 
 // phase-296 W5.9 — NuttX kernel sporadic server, self-applied on the
@@ -976,8 +987,7 @@ where
     let baked = boot_config
         .map(::nros::BootConfig::from_baked)
         .unwrap_or_default();
-    let exec_cfg =
-        ::nros::ExecutorConfig::resolve(baked.over_board_defaults(locator, domain_id, "nros_app"));
+    let exec_cfg = resolve_boot(baked.over_board_defaults(locator, domain_id, "nros_app"));
 
     // NuttX has no linkme / `.init_array` auto-register, so the backend register
     // is explicit (mirrors `run_entry`).
