@@ -709,7 +709,10 @@ names it.
   typed tenant field, and every non-`INTERNAL` cmake `NROS_*` cache entry or
   option is a row or an entry of `config-exemptions.toml`, which carries a
   reason per entry. Reasons are free text, but an entry with an empty reason
-  fails.
+  fails. A name classified as a row but not yet folded is a `[[pending]]`
+  entry, not an exemption: its reason says what blocks the fold, the file's
+  pending count only falls, and the phase that introduces the gate must end
+  with it at zero.
 - **G5 - `retired-spellings-refused`** (replaces
   `check-retired-knob-spellings` and the alias half of
   `check-retired-runtime-aliases`). For every retired spelling, a generated
