@@ -179,7 +179,7 @@ extra storage.
 The core `ParameterServer` API works without alloc, and so do parameter
 services whenever the build knows the image builds a store: without `alloc`,
 a build that carves no store is refused at compile time, naming
-`NROS_PARAM_STORE`. There is no `std` feature. A hosted program has `std`
+`NROS_PARAMS_STORE`. There is no `std` feature. A hosted program has `std`
 itself; the `env` feature reads the process environment, and `log` routes
 nano-ros's diagnostics to the `log` logger you install.
 

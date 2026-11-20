@@ -18,7 +18,7 @@ lists the sets no `cargo clippy` site covers. A clippy site covers a build
 site when the crate, `--no-default-features` and the feature SET are the same,
 and, for a test build, the clippy site also lints the test targets (`--tests`
 or `--all-targets`). The environment the build site sets before `cargo` (for
-example `NROS_PARAM_STORE=1`) is carried, because a set may need it to
+example `NROS_PARAMS_STORE=1`) is carried, because a set may need it to
 compile at all.
 
   --list    one JSON object per uncovered set: crate, features, no_default,
@@ -334,7 +334,7 @@ def self_test() -> int:
             "test-needs-tests": recipe(
                 "cargo test -p c --features q", "cargo clippy -p c --features q -- -D warnings"
             ),
-            "env": recipe("NROS_PARAM_STORE=1 CARGO_TARGET_DIR=x cargo check -p d --features r"),
+            "env": recipe("NROS_PARAMS_STORE=1 CARGO_TARGET_DIR=x cargo check -p d --features r"),
             "comment": recipe("# cargo test -p e --features s"),
         },
         "modules": {
@@ -355,7 +355,7 @@ def self_test() -> int:
         problems.append(f"uncovered crates {sorted(got)} != ['a', 'c', 'd', 'f']")
     if "a" in got and not (got["a"]["no_default"] and got["a"]["tests"]):
         problems.append("a: --no-default-features / test build not carried")
-    if "d" in got and got["d"]["env"] != {"NROS_PARAM_STORE": "1"}:
+    if "d" in got and got["d"]["env"] != {"NROS_PARAMS_STORE": "1"}:
         problems.append(f"d: env {got['d']['env']} (CARGO_TARGET_DIR must drop, the knob stay)")
     if "f" in got and got["f"]["features"] != ["alloc", "log"]:
         problems.append("f: an inherited `{{SET}}` is not resolved")

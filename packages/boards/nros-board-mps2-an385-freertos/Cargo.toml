@@ -61,6 +61,8 @@ cc = "1"
 nros-cc-flags = { path = "../../tooling/nros-cc-flags" }
 # Phase 208.B Track A — repo-relative path resolver.
 nros-build-paths = { path = "../../tooling/nros-build-paths" }
+# phase-581 W9 -- the knob ladder, for `freertos.trace` (NROS_FREERTOS_TRACE).
+nros-zephyr-build = { path = "../../tooling/nros-zephyr-build" }
 
 [features]
 # Default keeps the historic zenoh-pico wiring active so existing
