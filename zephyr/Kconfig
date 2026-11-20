@@ -2857,13 +2857,19 @@ config NROS_ZENOH_SERIAL_RX_RING_BYTES
       (zenoh-pico src/link/transport/serial/uart_zephyr.c), whose default is the same 1024.
 
       The 1024 default is at its edge for a board that JOINS a live domain
-      at 921600 baud: an S32K344 serial image measured a high water
-      of 815-1024 with one join in five overflowing, and states 4096. A
-      board that joins an idle domain stays far below it. The default is
-      not raised here because no lane measures it; read `ring_high_water`
-      on the board and size from it. Pair it with
-      CONFIG_MAIN_THREAD_PRIORITY below the read task, which the configure
-      requires on a serial link and refuses otherwise, naming the number.
+      at 921600 baud: an S32K344 board measured a high water of 815-1024
+      with one join in five overflowing, and states 4096. A board that
+      joins an idle domain stays far below it. The default is not raised
+      here because no lane measures it; read `ring_high_water` on the
+      board and size from it.
+
+      Pair it with the main thread's priority. Zephyr's default
+      CONFIG_MAIN_THREAD_PRIORITY, 0, outranks the read task, so the ring
+      fills while main creates entities. State
+      CONFIG_MAIN_THREAD_PRIORITY=5, below the read task at the default
+      NROS_ZENOH_READ_PRIORITY on 15 preempt priorities. The configure
+      refuses a serial image whose main thread is not below the read task
+      and names the number to use.
 
 
 # prompt: Serial link: zenoh-pico's Zephyr UART link in ITCM, its buffers in DTCM
