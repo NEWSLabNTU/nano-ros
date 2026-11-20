@@ -11,6 +11,7 @@
 name = "connect_facts_cpp"
 rmw = "zenoh"
 domain_id = 0
+default_launch = "system.launch.xml"
 
 [[component]]
 pkg = "cpp_listener_pkg"
@@ -24,3 +25,12 @@ locator = "tcp/127.0.0.1:9"
 
 [image.cpp_unstated]
 board = "linux"
+
+# phase-581 W12 -- the identity rows (RFC-0140 D9, issue 2739): this image
+# states its node's name and namespace (`launch/identity.launch.xml`), its
+# backend (`[system] rmw`) and its session mode and endpoint
+# (`rmw/peer.json5`). Read by `tests/host_connect_facts.rs`.
+[image.cpp_identity]
+board = "linux"
+launch = "identity.launch.xml"
+rmw_config = "rmw/peer.json5"

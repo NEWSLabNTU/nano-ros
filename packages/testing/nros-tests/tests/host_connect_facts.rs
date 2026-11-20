@@ -15,6 +15,11 @@
 //!
 //! No router: the stated locator is a closed port, and every line read here
 //! is printed before the session opens.
+//!
+//! Phase-581 W12 (RFC-0140 D9, issue 2739) adds the identity rows on a third
+//! image per language, `<lang>_identity`: `$NROS_RMW` and `$NROS_SESSION_MODE`
+//! read without a router, `$NROS_NODE_NAME` and `$NROS_NODE_NAMESPACE` against
+//! one, through the graph (`ros2 node list`).
 
 use std::{process::Command, time::Duration};
 
@@ -235,4 +240,307 @@ fn a_linux_image_takes_its_stated_connect_facts_below_the_environment_and_warns_
             "{lang} and {first} resolve the connect facts differently"
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// phase-581 W12 -- the identity rows (RFC-0140 D9, issue 2739).
+//
+// Each language's `<lang>_identity` image states its node's name and
+// namespace (`launch/identity.launch.xml`: `<name>` under `/stated_ns`), its
+// backend (`[system] rmw = "zenoh"`), its session mode (`rmw/peer.json5`:
+// `mode: "peer"`, which this build cannot run, so the boot SAYS which mode it
+// used, and a closed-port endpoint). Per row: unset, the stated value is used;
+// set, the environment's; the warning appears exactly when both are set and
+// differ, and exactly once.
+// ---------------------------------------------------------------------------
+
+/// Every variable the identity cells set or must not inherit from the shell
+/// that runs the test.
+const IDENTITY_VARS: [&str; 7] = [
+    "ROS_DOMAIN_ID",
+    "NROS_LOCATOR",
+    "NROS_RMW",
+    "NROS_NODE_NAME",
+    "NROS_NODE_NAMESPACE",
+    "NROS_SESSION_MODE",
+    "ZENOH_SESSION_CONFIG_URI",
+];
+
+/// The node the `<lang>_identity` launch file declares, and the namespace it
+/// states, read from the file so the test cannot pass against a fixture that
+/// changed under it.
+fn identity_statement(lang: &str) -> (String, String) {
+    let path = project_root()
+        .join(WS)
+        .join(format!("src/{lang}_bringup/launch/identity.launch.xml"));
+    let text =
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    let attr = |key: &str| -> String {
+        let node = text
+            .find("<node ")
+            .map(|i| &text[i..])
+            .expect("a <node> element");
+        let at = node
+            .find(&format!(" {key}=\""))
+            .unwrap_or_else(|| panic!("{}: no `{key}` on the node", path.display()));
+        let rest = &node[at + key.len() + 3..];
+        rest[..rest.find('"').expect("a closing quote")].to_string()
+    };
+    let rmw_file = project_root()
+        .join(WS)
+        .join(format!("src/{lang}_bringup/rmw/peer.json5"));
+    let rmw = std::fs::read_to_string(&rmw_file).expect("the identity image's session file");
+    assert!(
+        rmw.contains("mode: \"peer\""),
+        "the premise: the session file states peer mode"
+    );
+    (attr("name"), attr("namespace"))
+}
+
+/// Run `bin` with `env` (everything else in [`IDENTITY_VARS`] removed) until
+/// it exits or `wait` passes, and return everything it printed.
+fn identity_run(
+    bin: &std::path::Path,
+    env: &[(&str, &str)],
+    label: &str,
+    wait: Duration,
+) -> String {
+    let mut cmd = Command::new(bin);
+    for v in IDENTITY_VARS {
+        cmd.env_remove(v);
+    }
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    let mut p =
+        ManagedProcess::spawn_image(cmd, label).unwrap_or_else(|e| panic!("spawn {label}: {e}"));
+    // A run that prints nothing is the failure, and says why.
+    match p.wait_for_all_output(wait) {
+        Ok(out) => out,
+        Err(e) => panic!("{label}: the image printed nothing ({e})"),
+    }
+}
+
+/// How many lines of `out` carry `marker`.
+fn count(out: &str, marker: &str) -> usize {
+    out.lines().filter(|l| l.contains(marker)).count()
+}
+
+/// One line per run for the record `docs/roadmap/data/phase-581-w12-measure.md`
+/// quotes: the resolved backend and its source, and how many times each
+/// warning and the peer-mode refusal were printed.
+fn record(label: &str, out: &str) {
+    let (rmw, src) = boot_rmw(out, label);
+    eprintln!(
+        "{label}: rmw {rmw} ({src}); warnings rmw={} mode={}; peer refused={}",
+        count(out, output::ENV_OVERRIDES_RMW),
+        count(out, output::ENV_OVERRIDES_SESSION_MODE),
+        count(out, output::ZENOH_PEER_MODE_UNSUPPORTED_MARKER)
+    );
+}
+
+/// The `rmw <value> (<source>)` field of the boot line.
+fn boot_rmw(out: &str, label: &str) -> (String, String) {
+    let line = out
+        .lines()
+        .find(|l| l.contains(output::BOOT_CONFIG_LINE))
+        .unwrap_or_else(|| panic!("{label}: no boot config line in:\n{out}"));
+    let rest = &line[line
+        .find(", rmw ")
+        .unwrap_or_else(|| panic!("{label}: {line}"))
+        + 6..];
+    let (v, src) = rest
+        .rsplit_once(" (")
+        .unwrap_or_else(|| panic!("{label}: no rmw source in {line:?}"));
+    (v.trim().to_string(), src.trim_end_matches(')').to_string())
+}
+
+/// `NROS_RMW` and `NROS_SESSION_MODE`, without a router: the boot line names
+/// the backend the image resolved and where from, and the session file's
+/// `mode: "peer"` is what makes the session refuse to open (this build has no
+/// multicast transport), so the refusal's presence says which mode was used.
+#[test]
+fn a_linux_image_takes_its_stated_rmw_and_session_mode_below_the_environment() {
+    const BOOT: Duration = Duration::from_secs(10);
+    for lang in ["c", "cpp", "rust"] {
+        let _ = identity_statement(lang);
+        let bin = binary(lang, "identity");
+        let rmw_warning = |out: &str| count(out, output::ENV_OVERRIDES_RMW);
+        let mode_warning = |out: &str| count(out, output::ENV_OVERRIDES_SESSION_MODE);
+        let peer = |out: &str| count(out, output::ZENOH_PEER_MODE_UNSUPPORTED_MARKER);
+
+        // Env unset: the stated backend (the only one linked) and the stated
+        // peer mode, and no warning.
+        let label = format!("{lang} identity, env unset");
+        let out = identity_run(&bin, &[], &label, BOOT);
+        record(&label, &out);
+        let (rmw, src) = boot_rmw(&out, &label);
+        assert_ne!(src, "env", "{label}: rmw {rmw} ({src})\n{out}");
+        assert!(
+            peer(&out) >= 1,
+            "{label}: the stated peer mode was not used\n{out}"
+        );
+        assert_eq!(
+            (rmw_warning(&out), mode_warning(&out)),
+            (0, 0),
+            "{label}\n{out}"
+        );
+
+        // Env equal to the statement: the env's value, no warning.
+        let label = format!("{lang} identity, env equal");
+        let out = identity_run(
+            &bin,
+            &[("NROS_RMW", "zenoh"), ("NROS_SESSION_MODE", "peer")],
+            &label,
+            BOOT,
+        );
+        record(&label, &out);
+        assert_eq!(
+            boot_rmw(&out, &label),
+            ("zenoh".into(), "env".into()),
+            "{label}\n{out}"
+        );
+        assert!(peer(&out) >= 1, "{label}\n{out}");
+        assert_eq!(
+            (rmw_warning(&out), mode_warning(&out)),
+            (0, 0),
+            "{label}\n{out}"
+        );
+
+        // `NROS_RMW` differs: the env's backend is the one asked for (and is
+        // not linked, so the session does not open), warned once.
+        let label = format!("{lang} identity, NROS_RMW differs");
+        let out = identity_run(&bin, &[("NROS_RMW", "xrce")], &label, BOOT);
+        record(&label, &out);
+        assert_eq!(
+            boot_rmw(&out, &label),
+            ("xrce".into(), "env".into()),
+            "{label}\n{out}"
+        );
+        assert_eq!(rmw_warning(&out), 1, "{label}: one rmw warning\n{out}");
+        assert!(
+            out.contains("NROS_RMW=xrce overrides system.toml's rmw=zenoh"),
+            "{label}\n{out}"
+        );
+
+        // `NROS_SESSION_MODE` differs: client wins over the file's peer, so
+        // the session tries to connect (the closed port) instead of refusing
+        // peer mode, warned once.
+        let label = format!("{lang} identity, NROS_SESSION_MODE differs");
+        let out = identity_run(&bin, &[("NROS_SESSION_MODE", "client")], &label, BOOT);
+        record(&label, &out);
+        assert_eq!(
+            peer(&out),
+            0,
+            "{label}: the file's peer mode was used\n{out}"
+        );
+        assert_eq!(mode_warning(&out), 1, "{label}: one mode warning\n{out}");
+        assert!(
+            out.contains("NROS_SESSION_MODE=client overrides the session file's mode=peer"),
+            "{label}\n{out}"
+        );
+    }
+}
+
+/// `NROS_NODE_NAME` and `NROS_NODE_NAMESPACE` (issue 2739), against a router:
+/// what the graph shows is the node's name, so the run reads it with
+/// `ros2 node list` (the node's liveliness token). The environment's locator
+/// and client mode get the image onto the router; each warns once against
+/// what the image states.
+#[test]
+fn a_linux_image_takes_its_launch_declared_node_identity_below_the_environment() {
+    nros_tests::ros2::require_ros2();
+    nros_tests::process::require_zenohd();
+    let router = nros_tests::fixtures::ZenohRouter::start_unique()
+        .unwrap_or_else(|e| nros_tests::unmet!("zenohd: {e}"));
+    let locator = router.locator();
+    for lang in ["c", "cpp", "rust"] {
+        let (name, ns) = identity_statement(lang);
+        assert_eq!(ns, "/stated_ns", "the premise");
+        let bin = binary(lang, "identity");
+        for (case, env_name, env_ns) in [
+            ("unset", None, None),
+            ("equal", Some(name.as_str()), Some(ns.as_str())),
+            ("differs", Some("renamed"), Some("/env_ns")),
+        ] {
+            let label = format!("{lang} identity, node identity {case}");
+            let mut cmd = Command::new(&bin);
+            for v in IDENTITY_VARS {
+                cmd.env_remove(v);
+            }
+            cmd.env("NROS_LOCATOR", &locator)
+                .env("NROS_SESSION_MODE", "client");
+            if let Some(n) = env_name {
+                cmd.env("NROS_NODE_NAME", n);
+            }
+            if let Some(n) = env_ns {
+                cmd.env("NROS_NODE_NAMESPACE", n);
+            }
+            let want = format!("{}/{}", env_ns.unwrap_or(&ns), env_name.unwrap_or(&name));
+            let mut p = ManagedProcess::spawn_image(cmd, &label)
+                .unwrap_or_else(|e| panic!("spawn {label}: {e}"));
+            let deadline = std::time::Instant::now() + Duration::from_secs(20);
+            let mut listing = String::new();
+            while std::time::Instant::now() < deadline {
+                listing = nros_tests::ros2::ros2_node_list(
+                    &locator,
+                    nros_tests::ros2::DEFAULT_ROS_DISTRO,
+                )
+                .unwrap_or_default();
+                if listing.lines().any(|l| l.trim() == want) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            let out = match p.wait_for_all_output(Duration::from_secs(1)) {
+                Ok(out) => out,
+                Err(e) => panic!("{label}: the image printed nothing ({e})"),
+            };
+            let nodes: Vec<&str> = listing
+                .lines()
+                .map(str::trim)
+                .filter(|l| l.starts_with('/'))
+                .collect();
+            assert!(
+                nodes.contains(&want.as_str()),
+                "{label}: the graph must show {want}; it shows {nodes:?}\n{out}"
+            );
+            if case == "differs" {
+                let stated = format!("{ns}/{name}");
+                assert!(
+                    !nodes.contains(&stated.as_str()),
+                    "{label}: the node is still on the graph as {stated}: {nodes:?}"
+                );
+            }
+            let (n_warn, ns_warn) = (
+                count(&out, output::ENV_OVERRIDES_NODE_NAME),
+                count(&out, output::ENV_OVERRIDES_NAMESPACE),
+            );
+            // The record `docs/roadmap/data/phase-581-w12-measure.md` quotes.
+            eprintln!(
+                "{label}: graph {nodes:?}; warnings name={n_warn} namespace={ns_warn} mode={}",
+                count(&out, output::ENV_OVERRIDES_SESSION_MODE)
+            );
+            let warned = usize::from(case == "differs");
+            assert_eq!((n_warn, ns_warn), (warned, warned), "{label}\n{out}");
+            if case == "differs" {
+                assert!(
+                    out.contains(&format!(
+                        "NROS_NODE_NAME=renamed overrides the launch's node name={name}"
+                    )) && out.contains(
+                        "NROS_NODE_NAMESPACE=/env_ns overrides the launch's namespace=/stated_ns"
+                    ),
+                    "{label}\n{out}"
+                );
+            }
+            // The client mode that puts it on the router overrides the file's
+            // peer, warned once however many sessions or nodes resolve it.
+            assert_eq!(
+                count(&out, output::ENV_OVERRIDES_SESSION_MODE),
+                1,
+                "{label}\n{out}"
+            );
+        }
+    }
+    drop(router);
 }
