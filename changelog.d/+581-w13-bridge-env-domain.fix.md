@@ -1,0 +1,1 @@
+The bridge binary now prints one warning when `NROS_BRIDGE_<N>_LOCATOR` or `NROS_BRIDGE_<N>_DOMAIN` overrides the locator or domain its `[[domain]]` states. A `NROS_BRIDGE_<N>_DOMAIN` that is not a number now stops the bridge with an error; it used to be ignored without a message, and the bridge ran on the configured domain.
