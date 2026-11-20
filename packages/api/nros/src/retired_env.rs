@@ -5,8 +5,9 @@
 
 //! The RETIRED runtime env aliases and their canonical names.
 //!
-//! ONE table, read by the hosted env reader (`crate::env`). It was shared by
-//! two readers until they were merged.
+//! ONE table: the view of core's `run:` retirements, which the run-time
+//! reader (`nros_env::sweep` over `nros_env::CORE_ROWS`, called by
+//! `crate::env`) refuses. A package's retirements are in its own table.
 //! A set retired name is [`BootConfigError::RetiredEnvVar`], never a silent
 //! skip: an ignored `ZENOH_LOCATOR` dials the backend's DEFAULT router, which
 //! reads as "no delivery" rather than as a configuration mistake.
@@ -18,15 +19,6 @@
 
 /// `(retired, replacement)` pairs, in the order the readers check them.
 pub const RETIRED_ENV_VARS: &[(&str, &str)] = &[
-    (
-        "NROS_CYCLONE_MATCH_TIMEOUT_MS",
-        "NROS_CYCLONEDDS_MATCH_TIMEOUT_MS",
-    ),
-    (
-        "NROS_RMW_CYCLONEDDS_SKIP_PREFIX",
-        "NROS_CYCLONEDDS_SKIP_PREFIX",
-    ),
     ("ZENOH_LOCATOR", "NROS_LOCATOR"),
     ("ZENOH_MODE", "NROS_SESSION_MODE"),
-    ("XRCE_SERIAL_BAUD", "NROS_XRCE_SERIAL_BAUD"),
 ];

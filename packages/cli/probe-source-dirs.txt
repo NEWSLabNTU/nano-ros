@@ -13,6 +13,7 @@ packages/boards/nros-board-common
 packages/cli/nros-entry-lower
 packages/cli/nros-pkg-index
 packages/core/nros-core
+packages/core/nros-env
 packages/core/nros-executor-layout
 packages/core/nros-log
 packages/core/nros-macros

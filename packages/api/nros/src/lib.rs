@@ -214,14 +214,16 @@ pub mod init;
 /// The hosted edge of configuration: every env var nano-ros
 /// honours is read here, and the core takes values.
 ///
-/// Read through the C library's `getenv`, so it needs
-/// a C library and not `std`: `target_os = "linux"` is "a C library is linked"
-/// on this tree. It exists on every Linux build, `env` or not, because the
-/// C / C++ entries of a `#![no_std]` image inside a host process
-/// (threadx-linux, freertos-posix) resolve their boot config
-/// through it. The `env` FEATURE is the user-facing half: `from_env`, `init*`,
-/// `Context::new`.
-#[cfg(target_os = "linux")]
+/// Read through the C library's `getenv` (in `nros-env`), so it needs a
+/// process with a C library and not `std`: on this tree that is
+/// `target_os = "linux"`, or `"nuttx"`. It exists on
+/// every such build, `env` or not, because the C / C++ entries of a
+/// `#![no_std]` image inside a host process (threadx-linux, freertos-posix)
+/// and the NuttX board resolve their boot config through it. The `env`
+/// FEATURE is the user-facing half: `from_env`, `init*`, `Context::new`
+/// (Linux only).
+// RFC-0140 D11 (the reader) and Decision 9 (NuttX has an environment).
+#[cfg(any(target_os = "linux", target_os = "nuttx"))]
 pub mod env;
 
 /// The boot task census of a Linux process (`/proc/self/task`), one reader
@@ -241,7 +243,7 @@ pub use retired_env::RETIRED_ENV_VARS;
 
 #[cfg(feature = "env")]
 pub use env::ExecutorConfigEnvExt;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "nuttx"))]
 pub use env::rmw_selector;
 
 pub use init::{ContextSource, InitError, InitOptions};

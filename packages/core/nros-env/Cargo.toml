@@ -1,0 +1,29 @@
+[package]
+name = "nros-env"
+version.workspace = true
+publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The one run-time reader of nano-ros environment variables: rows, the startup sweep, and the C ABI behind <nros/env.h>"
+authors.workspace = true
+homepage.workspace = true
+documentation.workspace = true
+keywords = ["ros2", "environment", "no-std", "embedded"]
+categories = ["embedded", "no-std"]
+# Metadata only, as `nros-c`'s `links` is: a dependent's build script reads
+# `DEP_NROS_ENV_INCLUDE` (the directory holding `<nros/env.h>`), and
+# `nros_knob_build::emit` renders a package's env rows as `nros_env::EnvRow`
+# statics exactly when the package depends on this crate.
+links = "nros_env"
+
+# RFC-0140 D11. `#![no_std]`, and the only dependency is the logger: a process
+# environment is read through the C library's `getenv`, which exists where the
+# target is a Linux or NuttX process and nowhere else. On every other target
+# the crate still builds (a row is data, and `get` answers "unset"), so a
+# package's rows compile into an image that has no environment to read.
+[dependencies]
+nros-log = { version = "0.6.0", path = "../nros-log" }
+
+[lints]
+workspace = true

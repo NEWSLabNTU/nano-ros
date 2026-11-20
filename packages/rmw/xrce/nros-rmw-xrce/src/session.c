@@ -13,6 +13,7 @@
 
 #include <unistd.h>
 #include "internal.h"
+#include "xrce_env.h"
 
 #include "nros/platform.h"
 #include "nros/rmw_ret.h"
@@ -930,12 +931,34 @@ static const char* locator_serial_path(const char* locator) {
     return NULL;
 }
 
+/* This package's environment read: a Linux or NuttX process has one, every
+ * other target answers NULL (RFC-0140 Decision 9, D10). */
+static const char* xrce_env_lookup(const char* name) {
+#if (defined(__linux__) || defined(__NuttX__)) && !(defined(__STDC_HOSTED__) && __STDC_HOSTED__ == 0)
+    return getenv(name);
+#else
+    (void)name;
+    return NULL;
+#endif
+}
+
 rmw_ret_t xrce_session_create(const char* locator, uint8_t mode, uint32_t domain_id,
                               const char* node_name, const rmw_session_options_t* options,
                               rmw_session_t* out) {
     /* XRCE has no discovery to restrict and no enclave. */
     (void)mode;
     if (out == NULL || node_name == NULL) {
+        return NROS_RMW_RET_INVALID_ARGUMENT;
+    }
+    /* RFC-0140 D4 — a retired spelling of one of this package's variables is
+     * REFUSED, never ignored: an ignored `XRCE_SERIAL_BAUD` opens the port at
+     * the default baud and reads as "no agent". The table is this package's
+     * own (`xrce_env.h`, generated from its nros-knobs.toml). */
+    const char* replacement = NULL;
+    const char* retired = nros_xrce_env_retired_set(xrce_env_lookup, &replacement);
+    if (retired != NULL) {
+        xrce_log_error("%s is retired and no longer read; set %s instead (unset %s)", retired,
+                       replacement, retired);
         return NROS_RMW_RET_INVALID_ARGUMENT;
     }
     /* phase-206 W3 — a property this backend cannot honour is REFUSED, not
