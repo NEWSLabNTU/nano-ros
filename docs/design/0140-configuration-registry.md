@@ -1072,6 +1072,11 @@ reopened Q1 with a wider scope; this revision answers Q1.
   accepted, and supersedes D5's image run-row table. The sweep's IGNORE
   notices are built but off (`nros_env::SWEEP_NOTICES`) until phase-581 W14
   measures them; the Cyclone and XRCE own reads stay until W15.
+- 2026-11-21: phase-581 W10 DONE. A NuttX task reads `ROS_DOMAIN_ID`
+  that NSH's `set` gave it, through `<nros/env.h>` (Decision 9), measured in
+  QEMU by the `nuttx_env_probe` fixture and `tests/nuttx_nsh_env.rs`. A
+  malformed value is -1 from `nros_env_resolve_u32` and nothing printed: the
+  caller words the refusal.
 
 ## Appendix A - Settings that break the rule on `origin/main` (88)
 
