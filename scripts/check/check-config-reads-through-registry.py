@@ -134,7 +134,10 @@ TOOLCHAIN = {
     "RUSTC": "cargo: the compiler a build script must invoke",
     "RUSTC_*": "cargo / rustup: RUSTC_WRAPPER, RUSTC_LINKER, RUSTC_SYSROOT",
     "RUSTDOC": "cargo: the rustdoc binary",
-    "DEP_*": "cargo `links` metadata: a dependency's build script states it, cargo names it",
+    "DEP_*": "cargo `links` metadata: cargo composes the name from a dependency's `links` "
+             "key and its build script's output, so it is a wire between two build scripts, "
+             "not a setting anyone states (accepted wholesale, ruled 2026-11-21, though "
+             "`DEP_NROS_*` carry nano-ros's own values)",
     "CC": "the C toolchain (the `cc` crate's convention)",
     "CXX": "the C++ toolchain (the `cc` crate's convention)",
     "AR": "the archiver (the `cc` crate's convention)",

@@ -1088,6 +1088,14 @@ reopened Q1 with a wider scope; this revision answers Q1.
   `XDG_CACHE_HOME` and `LD_LIBRARY_PATH` are accepted beside cargo's and the
   toolchain's variables. Today's bypasses are a drop-only baseline that
   phase-581 W15 empties.
+  **Ruled 2026-11-21:** both readings stand (the CLI and the test harness
+  are out of scope; an `env` row read outside `nros-env` is a bypass), the
+  four OS variables are accepted, and `DEP_*` is accepted wholesale as
+  cargo's `links` wire between build scripts. The baseline's
+  build-plumbing and resource-location entries stay in the ratchet and W15
+  decides each (an exemption with its reason, or an index resource row).
+  The zenoh connect-budget resolver moves from `nros-platform-config` into
+  the zenoh package in W15.
 
 ## Appendix A - Settings that break the rule on `origin/main` (88)
 
