@@ -308,6 +308,13 @@ build-fixtures-arm:
     NROS_CARGO_PROFILE="$(nros_cargo_platform_profile nuttx)" bash scripts/build/workspace-fixtures-build.sh nuttx rust
     CC_armv7a_nuttx_eabi=arm-none-eabi-gcc NROS_CARGO_PROFILE="$(nros_cargo_platform_profile nuttx)" bash scripts/build/workspace-fixtures-build.sh nuttx c
     CC_armv7a_nuttx_eabi=arm-none-eabi-gcc NROS_CARGO_PROFILE="$(nros_cargo_platform_profile nuttx)" bash scripts/build/workspace-fixtures-build.sh nuttx cpp
+    # phase-581 W10 — the NSH env-probe kernel (`tests/nuttx_nsh_env.rs`). A
+    # `[[compile_check_fixture]]` row (`fixture-script`, platform nuttx), which
+    # `build-test-fixtures` builds in its compile-check stage; this module's own
+    # build verb builds it too, because the nightly board job runs `just nuttx
+    # build-all` and then `just test nuttx`. It configures its OWN kernel tree
+    # (never `$nuttx_dir`), and an unchanged row is reused (`.inputsig`).
+    NROS_FIXTURE_ID=nuttx_env_probe bash scripts/build/compile-check-fixtures.sh
 
 # The riscv (QEMU rv-virt) half of this module's fixture stage — issue #405.
 #
@@ -517,7 +524,8 @@ test verbose="": build-fixtures-arm
     # `realtime_sched_tasks_e2e` holds both boards' realtime rows
     # (`workspace-*-nuttx{,-riscv}-realtime`, phase-466 W5), which no NuttX job
     # selected before. The scope deselects the sibling board's rows.
-    just _nextest-platform 'rtos_e2e realtime_sched_tasks_e2e c_riscv_nuttx_e2e' '{{verbose}}' '' 'test(Nuttx) | binary(=realtime_sched_tasks_e2e) | binary(=c_riscv_nuttx_e2e)'
+    # `nuttx_nsh_env` (phase-581 W10) is the arm board's NSH env-probe boot.
+    just _nextest-platform 'rtos_e2e realtime_sched_tasks_e2e c_riscv_nuttx_e2e nuttx_nsh_env' '{{verbose}}' '' 'test(Nuttx) | binary(=realtime_sched_tasks_e2e) | binary(=c_riscv_nuttx_e2e) | binary(=nuttx_nsh_env)'
 
 # Run all NuttX tests including networked E2E
 [group("full-matrix")]

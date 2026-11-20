@@ -1089,6 +1089,160 @@ impl QemuProcess {
     }
 }
 
+/// A guest whose console a test TYPES into: a NuttX NSH shell, driven over
+/// QEMU's stdio (phase-581 W10, `tests/nuttx_nsh_env.rs`).
+///
+/// [`QemuProcess::start`] boots through `nros run`, which gives its runner no
+/// stdin (the target is not in the terminal's foreground group, so it must not
+/// read the terminal). A guest that must read what the test types is therefore
+/// started here directly, on the SAME line `nros run` hands its runner: the
+/// board's [`nros_qemu_ladder::plan_line`] for the boot, and the QEMU binary
+/// [`qemu_system_path`] resolves. That line has `-nographic`, which puts the
+/// first UART on stdio, so a line written to stdin is typed at the guest's
+/// console and what the guest prints arrives on stdout.
+pub struct GuestConsole {
+    handle: Child,
+    stdin: std::process::ChildStdin,
+    /// What the guest printed that no [`Self::wait_for`] has returned yet,
+    /// filled by the reader threads (bounded, `crate::capture::append`).
+    pending: std::sync::Arc<std::sync::Mutex<String>>,
+    /// What the waits returned, for a failure message (bounded too).
+    seen: String,
+    cmdline: String,
+}
+
+impl GuestConsole {
+    /// Boot `binary` on `boot`'s line with a console the test can type into.
+    pub fn start(binary: &Path, boot: &crate::run::QemuBoot) -> TestResult<Self> {
+        if !binary.exists() {
+            return Err(TestError::BuildFailed(format!(
+                "Binary not found: {}",
+                binary.display()
+            )));
+        }
+        let line = nros_qemu_ladder::plan_line(&boot.args).map_err(TestError::ProcessFailed)?;
+        let elf = std::path::absolute(binary).unwrap_or_else(|_| binary.to_path_buf());
+        let mut cmd = qemu_system_cmd(&line.exe);
+        cmd.args(line.argv(&elf.display().to_string()))
+            .args(&boot.passthrough)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        #[cfg(unix)]
+        crate::process::set_orphan_group_suicide(&mut cmd);
+        let cmdline = render_command(&cmd);
+        let mut handle = cmd.spawn()?;
+        let stdin = handle
+            .stdin
+            .take()
+            .ok_or_else(|| TestError::ProcessFailed("QEMU has no stdin".into()))?;
+        let pending = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        // One reader per stream, each appending what it reads; they end when
+        // QEMU closes the stream.
+        let streams: [Option<Box<dyn Read + Send>>; 2] = [
+            handle
+                .stdout
+                .take()
+                .map(|s| Box::new(s) as Box<dyn Read + Send>),
+            handle
+                .stderr
+                .take()
+                .map(|s| Box::new(s) as Box<dyn Read + Send>),
+        ];
+        for mut stream in streams.into_iter().flatten() {
+            let sink = std::sync::Arc::clone(&pending);
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 4096];
+                while let Ok(n) = stream.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    if let Ok(mut out) = sink.lock() {
+                        crate::capture::append(&mut out, &buf[..n]);
+                    }
+                }
+            });
+        }
+        Ok(Self {
+            handle,
+            stdin,
+            pending,
+            seen: String::new(),
+            cmdline,
+        })
+    }
+
+    /// The QEMU line this guest was started with, pasteable into a shell.
+    #[must_use]
+    pub fn command_line(&self) -> &str {
+        &self.cmdline
+    }
+
+    /// Everything the guest has printed so far (bounded: a long run keeps
+    /// its tail).
+    #[must_use]
+    pub fn transcript(&self) -> String {
+        let pending = self.pending.lock().map(|o| o.clone()).unwrap_or_default();
+        format!("{}{pending}", self.seen)
+    }
+
+    /// Wait until `pattern` appears in what the guest printed since the last
+    /// wait, and return that stretch of output through the end of the line
+    /// holding the match (or through the match, when the line is still open,
+    /// as a prompt is). The next wait starts after it.
+    ///
+    /// # Errors
+    ///
+    /// [`TestError::Timeout`] when `pattern` does not appear within `timeout`,
+    /// and [`TestError::ProcessFailed`] when QEMU exits first.
+    pub fn wait_for(&mut self, pattern: &str, timeout: Duration) -> TestResult<String> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            {
+                let mut fresh = self
+                    .pending
+                    .lock()
+                    .map_err(|_| TestError::ProcessFailed("console reader panicked".into()))?;
+                if let Some(at) = fresh.find(pattern) {
+                    let after = at + pattern.len();
+                    let end = fresh[after..].find('\n').map_or(after, |i| after + i + 1);
+                    let got: String = fresh.drain(..end).collect();
+                    crate::capture::append(&mut self.seen, got.as_bytes());
+                    return Ok(got);
+                }
+            }
+            if let Ok(Some(status)) = self.handle.try_wait() {
+                return Err(TestError::ProcessFailed(format!(
+                    "QEMU exited ({status}) before printing {pattern:?}"
+                )));
+            }
+            if Instant::now() >= deadline {
+                return Err(TestError::Timeout);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// Type `line` at the guest's console, followed by a newline.
+    ///
+    /// # Errors
+    ///
+    /// The write fails (QEMU has exited).
+    pub fn send_line(&mut self, line: &str) -> TestResult<()> {
+        use std::io::Write as _;
+        self.stdin.write_all(line.as_bytes())?;
+        self.stdin.write_all(b"\n")?;
+        self.stdin.flush()?;
+        Ok(())
+    }
+}
+
+impl Drop for GuestConsole {
+    fn drop(&mut self) {
+        crate::run::stop(&mut self.handle);
+    }
+}
+
 impl Drop for QemuProcess {
     fn drop(&mut self) {
         crate::run::stop(&mut self.handle);
