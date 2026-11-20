@@ -9,6 +9,54 @@
 owner = "cyclonedds"
 
 [[knob]]
+key = "cyclonedds.config_xml"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "string"
+prompt = "Cyclone raw config XML (empty = default)"
+kconfig_if = "NROS_RMW_CYCLONEDDS"
+kconfig_attrs = [
+    "default \"\"",
+]
+retired = [{ spelling = "kconfig:CONFIG_NROS_CYCLONE_CONFIG_XML" }]
+help = '''
+Optional Cyclone DDS configuration XML blob baked at build time
+(Zephyr has no filesystem to read from at runtime, and native_sim
+has no usable environment for CYCLONEDDS_URI — issue 0367). Leave
+empty to use the platform's baked profile; set this to override
+transport / discovery / tracing settings wholesale (the blob
+REPLACES the baked profile — carry over its Sizing/Threads
+sections). Use single-quoted XML attributes
+(Address='127.0.0.1') — Kconfig strings and escaped double
+quotes do not mix.
+'''
+
+[[knob]]
+key = "cyclonedds.domain_id"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "int"
+prompt = "DDS domain ID"
+kconfig_if = "NROS_RMW_CYCLONEDDS"
+kconfig_attrs = [
+    "default NROS_DOMAIN_ID",
+    "range 0 232",
+]
+retired = [{ spelling = "kconfig:CONFIG_NROS_CYCLONE_DOMAIN_ID" }]
+help = '''
+DDS domain ID passed to dds_create_domain_with_rawconfig at init.
+Must match the ROS 2 peer's ROS_DOMAIN_ID for discovery. Defaults to
+NROS_DOMAIN_ID so the two knobs cannot split-brain (issue 0161: the
+phase-180 split silently pinned Cyclone to 0 while the 177.37 fixture
+driver baked per-role-set NROS_DOMAIN_ID values); set it explicitly
+only when the DDS domain must intentionally differ from the ROS one.
+'''
+
+[[knob]]
 key = "cyclonedds.heap_budget_bytes"
 scope = "image"
 class = "carrier"

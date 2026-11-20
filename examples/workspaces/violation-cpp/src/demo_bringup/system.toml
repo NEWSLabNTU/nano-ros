@@ -29,10 +29,15 @@ panic = "platform"
 # (issues 0129/0139); the two phase-474 knobs are the fixture's point: verdicts
 # before the handler's RUN are counted, not stored (I2), and the ring is
 # drained and logged every spin (I1) so the test can read the console line.
-env = { NROS_MONITOR_ARM_ON_CALL = "1", NROS_VIOLATION_DRAIN_REPORT = "1" }
 
 [image.zephyr.knobs.zenoh]
 socket_timeout_ms = 5
+
+[image.zephyr.knobs.monitor]
+arm_on_call = true
+
+[image.zephyr.knobs.violation]
+drain_report = true
 
 # phase-544 W2 (issue 2273) - the same image on the Zephyr Cortex-M QEMU board
 # (mps2/an385). Its own id, stating the board it is built for (the
@@ -43,7 +48,12 @@ socket_timeout_ms = 5
 board = "mps2-an385-zephyr"
 os_config = ["prj-zenoh.conf"]
 panic = "platform"
-env = { NROS_MONITOR_ARM_ON_CALL = "1", NROS_VIOLATION_DRAIN_REPORT = "1" }
 
 [image.zephyr_mps2.knobs.zenoh]
 socket_timeout_ms = 5
+
+[image.zephyr_mps2.knobs.monitor]
+arm_on_call = true
+
+[image.zephyr_mps2.knobs.violation]
+drain_report = true
