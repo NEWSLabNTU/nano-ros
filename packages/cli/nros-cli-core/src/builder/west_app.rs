@@ -207,26 +207,32 @@ pub const CAPABILITY_KCONFIG: &[(&str, &str)] = &[
 /// the axis. It implies the STORE, never the services.
 pub const PARAM_STORE_AXIS: &str = "param_store";
 
-/// Issue 1702 -- the declared capability axes as Kconfig assignments, set
-/// BEFORE `find_package(Zephyr)` in the generated application.
+/// Issue 1702 -- the declared capability axes as Kconfig values, set BEFORE
+/// `find_package(Zephyr)` in the generated application.
 ///
 /// Both capabilities allocate from the nros heap (`CONFIG_NROS_MEMORY_HEAP_BYTES`):
 /// the parameter store is ONE 285,696-byte allocation at the default sizing and
 /// the lifecycle services own a buffer pair each. Nothing connected the
 /// declaration to the heap, so an image declaring `param_services` linked and
 /// then halted at boot on the 64 KiB default. With these symbols set,
-/// `zephyr/Kconfig` derives the heap's DEFAULT from the declaration, and a value
-/// a conf fragment states still wins -- a Kconfig default is only a default.
+/// `zephyr/Kconfig` derives the heap's DEFAULT from the declaration.
 ///
-/// Zephyr reads a `CONFIG_*` CACHE variable as a command-line Kconfig
-/// assignment (`kconfig.cmake`), so this is the documented way in. Here and not
-/// on `nros build`'s `west build` line: the fixture lanes re-run an already
-/// configured build with plain `ninja`, which reconfigures from THIS file and
-/// never re-reads a `-D`, so a `-D` would lag the declaration by one `nros
-/// build`. EVERY axis is written, `n` when not declared, with `FORCE`: a cache
-/// entry outlives the line that set it, so dropping an axis must reset it.
+/// phase-581 W9 (RFC-0140 D7) -- the five symbols are registry knobs, so for an
+/// application that names its image ([`ImageStatement`]) they have no prompt
+/// and a `CONFIG_*` cache entry is the module hook's refusal. Each is stated as
+/// a `NROS_OVERRIDE_<ID>` cache entry instead, the channel every other knob of
+/// a `system.toml` image takes on the command line: the hook consumes it on
+/// this configure and renders it as the symbol's `default` in
+/// `Kconfig.from-system-toml`. The stale `CONFIG_*` / `CLI_CONFIG_*` entries an
+/// earlier configure of the same build dir cached are dropped first. A guest
+/// (no image) keeps the prompts, so it keeps the `CONFIG_*` cache form.
+///
+/// Here and not on `nros build`'s `west build` line: the fixture lanes re-run an
+/// already configured build with plain `ninja`, which reconfigures from THIS
+/// file and never re-reads a `-D`, so a `-D` would lag the declaration by one
+/// `nros build`. EVERY axis is written, `n` when not declared, with `FORCE`.
 #[must_use]
-pub fn capability_kconfig_cmake(capabilities: &[String]) -> String {
+pub fn capability_kconfig_cmake(capabilities: &[String], has_image: bool) -> String {
     let mut out = String::from(
         // History: issue 1702.
         "# The declared capability axes as Kconfig: the nros heap's\n\
@@ -239,10 +245,19 @@ pub fn capability_kconfig_cmake(capabilities: &[String]) -> String {
         let on = capabilities
             .iter()
             .any(|c| c == axis || (*axis == PARAM_STORE_AXIS && c == "params"));
-        out.push_str(&format!(
-            "set({sym} {} CACHE STRING \"declared by the bringup\" FORCE)\n",
-            if on { "y" } else { "n" }
-        ));
+        let v = if on { "y" } else { "n" };
+        let bare = sym.strip_prefix("CONFIG_").unwrap_or(sym);
+        if has_image {
+            let id = bare.strip_prefix("NROS_").unwrap_or(bare);
+            out.push_str(&format!(
+                "unset({sym} CACHE)\nunset(CLI_{sym} CACHE)\n\
+                 set(NROS_OVERRIDE_{id} {v} CACHE STRING \"declared by the bringup\" FORCE)\n"
+            ));
+        } else {
+            out.push_str(&format!(
+                "set({sym} {v} CACHE STRING \"declared by the bringup\" FORCE)\n"
+            ));
+        }
     }
     out.push('\n');
     out
@@ -819,7 +834,7 @@ fn render_cmakelists_body(app: &WestApp) -> String {
          {}\
          rust_cargo_application()\n",
         image_statement_cmake(app.image.as_ref()),
-        capability_kconfig_cmake(&app.capabilities),
+        capability_kconfig_cmake(&app.capabilities, app.image.is_some()),
         app.project,
         typesupport_cmake(&app.typesupport_packages),
     )
@@ -955,7 +970,7 @@ fn render_cmake_app(
         &c.interface_src,
     ));
     out.push_str(&image_statement_cmake(image));
-    out.push_str(&capability_kconfig_cmake(capabilities));
+    out.push_str(&capability_kconfig_cmake(capabilities, image.is_some()));
     out.push_str(&format!(
         // History: RFC-0048 (287-W6).
         "find_package(Zephyr REQUIRED HINTS $ENV{{ZEPHYR_BASE}})\nproject({project})\n\n"
@@ -1210,6 +1225,39 @@ mod tests {
             .find("set(CONFIG_NROS_CAPABILITY_LIFECYCLE y CACHE STRING")
             .expect(&s);
         assert!(lc < s.find("find_package(Zephyr REQUIRED").unwrap(), "{s}");
+    }
+
+    /// phase-581 W9 -- an application that names its image states each axis
+    /// through the override channel: the five symbols are prompt-less registry
+    /// knobs there, and a cached `CONFIG_*` would be the module hook's refusal,
+    /// so a stale one is dropped first.
+    #[test]
+    fn an_image_states_the_capability_axes_as_overrides() {
+        let s = render_cmakelists(&WestApp {
+            project: "p".to_string(),
+            capabilities: vec!["param_services".to_string()],
+            image: Some(ImageStatement {
+                system_dir: "../demo_bringup".to_string(),
+                image_id: "zephyr".to_string(),
+                language: "rust".to_string(),
+            }),
+            ..Default::default()
+        });
+        let at = |n: &str| s.find(n).unwrap_or_else(|| panic!("`{n}` missing:\n{s}"));
+        assert!(
+            at("set(NROS_OVERRIDE_CAPABILITY_PARAM_SERVICES y CACHE STRING")
+                < at("find_package(Zephyr REQUIRED")
+        );
+        assert!(at("set(NROS_OVERRIDE_PARAMS_STORE n CACHE STRING") > 0);
+        assert!(
+            at("unset(CONFIG_NROS_CAPABILITY_LIFECYCLE CACHE)")
+                < at("set(NROS_OVERRIDE_CAPABILITY_LIFECYCLE n CACHE STRING")
+        );
+        assert!(at("unset(CLI_CONFIG_NROS_CAPABILITY_LIFECYCLE CACHE)") > 0);
+        assert!(
+            !s.lines().any(|l| l.starts_with("set(CONFIG_NROS_CAPABILITY")),
+            "{s}"
+        );
     }
 
     /// Issue 1707 -- both renderers stamp the file with a digest of the rest

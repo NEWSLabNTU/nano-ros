@@ -40,7 +40,7 @@ int main(int argc, char** argv) {
         return 3;
     }
     // A parameter declared, set and read back through the node. The store is
-    // carved from the executor backing (`NROS_PARAM_STORE`), not the heap.
+    // carved from the executor backing (`NROS_PARAMS_STORE`), not the heap.
     int64_t rate = node.declare_parameter<int64_t>("rate_hz", 7);
     if (!node.set_parameter<int64_t>("rate_hz", rate * 6).ok()) {
         return 4;

@@ -9,6 +9,44 @@
 owner = "xrce"
 
 [[knob]]
+key = "xrce.agent_addr"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "string"
+prompt = "XRCE-DDS Agent address"
+kconfig_if = "NROS_RMW_XRCE"
+kconfig_attrs = [
+    "default \"127.0.0.1\"",
+]
+help = '''
+IP address of the Micro-XRCE-DDS Agent. An image with a system.toml states
+its agent as `locator = "udp/<host>:<port>"`, which renders this knob and
+xrce.agent_port; set this one only to override the locator's host for one
+image, or in an application with no system.toml.
+'''
+
+[[knob]]
+key = "xrce.agent_port"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "int"
+prompt = "XRCE-DDS Agent port"
+kconfig_if = "NROS_RMW_XRCE"
+kconfig_attrs = [
+    "default 2018",
+]
+help = '''
+UDP port of the Micro-XRCE-DDS Agent. An image with a system.toml states
+its agent as `locator = "udp/<host>:<port>"`, which renders this knob and
+xrce.agent_addr; a test harness that runs several agents passes
+-DNROS_OVERRIDE_XRCE_AGENT_PORT for one build.
+'''
+
+[[knob]]
 key = "xrce.buffer_bytes"
 scope = "image"
 class = "public"

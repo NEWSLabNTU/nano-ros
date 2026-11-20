@@ -268,7 +268,7 @@ extern void nros_board_task_stack_guard_arm(const void *stack_lowest);
 #define portTASK_SWITCH_HOOK(pxTCB) nros_board_task_stack_guard_arm((const void *)(pxTCB)->pxStack)
 #endif
 
-/* ---- Tonbandgeraet tracing (opt-in via NROS_TRACE=1) ----
+/* ---- Tonbandgeraet tracing (opt-in via NROS_FREERTOS_TRACE=1; the board build defines NROS_TRACE) ----
  * `configUSE_TRACE_FACILITY` is unconditionally on above (issue 1657), so the
  * opt-in adds only the trace hooks and the tick hook, neither of which changes
  * a kernel type's layout. */
