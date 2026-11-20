@@ -13,10 +13,12 @@ reason it is not a row:
              here: a registry knob's definition is rendered INTO the knob block
              (`just check zephyr-kconfig-knobs` refuses one outside it), so a
              hand definition outside the blocks is an exemption or nothing.
-  tenant     every field of a typed tenant struct of
-             nros-platform-config/src/platform_config.rs (`Knobs` and the
-             `*Knobs` structs it reaches; `#[serde(flatten)]` honoured): its
-             `[knobs]` path must be a ladder row's `toml` key.
+  tenant     every field of a typed tenant struct reached from `Knobs` in
+             nros-platform-config (`#[serde(flatten)]` and `from` honoured): its
+             `[knobs]` path must be a ladder row's `toml` key, and its struct
+             must be one tenants.rs GENERATES from those rows. A tenant struct
+             written by hand in platform_config.rs is a hand-kept list however
+             its fields are spelled (phase-581 W9 generated the last ones).
   cmake      every `set(NROS_* ... CACHE <type> ...)` with a type other than
              INTERNAL, and every `option(NROS_* ...)`, in a tracked *.cmake or
              CMakeLists.txt outside third-party/: the name must be a registry
@@ -55,6 +57,8 @@ REPO = cn.REPO
 EXEMPTIONS = REPO / "packages/tooling/nros-knob-catalog/config-exemptions.toml"
 KCONFIG_FILES = ("zephyr/Kconfig", "integrations/nuttx/Kconfig")
 PLATFORM_CONFIG = "packages/tooling/nros-platform-config/src/platform_config.rs"
+# The typed tenants, GENERATED from the registry's ladder rows (phase-581 W9).
+TENANTS = "packages/tooling/nros-platform-config/src/tenants.rs"
 LISTS = ("kconfig", "tenant", "cmake", "build-env")
 # The generated blocks of a Kconfig file: (begin marker, end marker).
 BLOCKS = (("# >>> knob registry >>>", "# <<< knob registry <<<"),
@@ -128,10 +132,15 @@ def _struct_fields(text):
     return out
 
 
-def tenant_fields(text, where=PLATFORM_CONFIG):
+def tenant_fields(text, where=PLATFORM_CONFIG, generated=""):
     """[(`<tenant>.<field>` path, where)] of every typed leaf field reached from
-    `Knobs`, with `#[serde(flatten)]` read as no path segment."""
-    structs = _struct_fields(text)
+    `Knobs`, with `#[serde(flatten)]` read as no path segment. `generated` is
+    the generated tenants' source: a field of a struct defined THERE is a
+    row's by construction (`where` names the generated file); one defined in
+    `text` is hand-written (`where` carries `HAND`)."""
+    gen = _struct_fields(generated) if generated else {}
+    hand = _struct_fields(text)
+    structs = {**gen, **hand}
     out = []
 
     def walk(name, prefix, seen):
@@ -141,8 +150,10 @@ def tenant_fields(text, where=PLATFORM_CONFIG):
             inner = re.sub(r"^Option<(.*)>$", r"\1", ty)
             if inner in structs and inner not in seen:
                 walk(inner, path, seen | {inner})
+            elif name in hand:
+                out.append((".".join(path), f"{where} ({name}.{field}) HAND"))
             else:
-                out.append((".".join(path), f"{where} ({name}.{field})"))
+                out.append((".".join(path), f"{TENANTS} ({name}.{field})"))
 
     for field, ty, flatten, rename in structs.get("Knobs", []):
         if field in NOT_TENANTS or ty not in structs:
@@ -195,7 +206,8 @@ def collect():
     found = {k: [] for k in LISTS}
     for f in KCONFIG_FILES:
         found["kconfig"] += kconfig_entries((REPO / f).read_text(), f)
-    found["tenant"] = tenant_fields((REPO / PLATFORM_CONFIG).read_text())
+    found["tenant"] = tenant_fields((REPO / PLATFORM_CONFIG).read_text(),
+                                    generated=(REPO / TENANTS).read_text())
     for f in git_files("*.cmake", "CMakeLists.txt", "*/CMakeLists.txt"):
         p = REPO / f
         if p.is_file():
@@ -231,6 +243,12 @@ def load_exemptions(path=EXEMPTIONS, text=None):
         problems.append(f"`pending_entries = {doc.get('pending_entries')}` but the file holds "
                         f"{n_pending} [[pending]] entries; the number only goes down, so lower "
                         "it with every fold (a new name is a row or an exemption, never pending)")
+    # phase-581 W9 ended at zero (RFC-0140 G4): the table stays so a later
+    # campaign can classify before it folds, but the ceiling is now 0.
+    if n_pending or doc.get("pending_entries", 0) != 0:
+        problems.append(f"{n_pending} [[pending]] entries: the count reached zero with "
+                        "phase-581 W9 and stays there -- fold the name into a row or "
+                        "exempt it with a reason")
     return entries, problems
 
 
@@ -244,15 +262,19 @@ def judge(found, entries, tenant_keys, names):
             present.add((lst, name))
             if (lst, name) in entries:
                 continue
-            if lst == "tenant" and name in tenant_keys:
+            if lst == "tenant" and name in tenant_keys and not where.endswith(" HAND"):
                 continue
             if lst in ("cmake", "build-env") and name in names:
                 continue
             what = {
                 "kconfig": f"hand Kconfig entry `{name}`: fold it into a registry row "
                            "(its definition is then rendered into the knob block)",
-                "tenant": f"typed tenant field `[knobs] {name}`: no ladder row has this "
-                          "`toml` key -- add the row (`ladder = true`)",
+                "tenant": (f"typed tenant field `[knobs] {name}` is written by hand: "
+                           "tenants.rs generates every tenant from its ladder rows -- "
+                           "add the row (`ladder = true`) and delete the struct")
+                if where.endswith(" HAND") else
+                f"typed tenant field `[knobs] {name}`: no ladder row has this "
+                "`toml` key -- add the row (`ladder = true`)",
                 "cmake": f"cmake cache entry / option `{name}`: no registry row or resource "
                          "variable spells it",
                 "build-env": f"build-script read `rerun-if-env-changed={name}`: no registry row "
@@ -274,15 +296,21 @@ def self_test(found, entries, tenant_keys, names):
     planted = kz.replace("# >>> knob registry >>>",
                          "config NROS_SELFTEST_PLANTED\n    int \"x\"\n\n# >>> knob registry >>>", 1)
     pc = (REPO / PLATFORM_CONFIG).read_text()
-    pc_planted = re.sub(r"(pub struct ExecutorKnobs\s*\{)",
-                        r"\1\n    pub selftest_planted: Option<usize>,", pc, count=1)
-    assert pc_planted != pc, "self-test: ExecutorKnobs not found to plant a field in"
+    gen = (REPO / TENANTS).read_text()
+    # A hand tenant struct reached from `Knobs` -- even one whose field IS a
+    # row's key (`executor.max_cbs`) -- is named; a generated one is not.
+    pc_planted = re.sub(r"(pub struct Knobs\s*\{)",
+                        r"\1\n    pub selftest: SelftestKnobs,", pc, count=1)
+    assert pc_planted != pc, "self-test: Knobs not found to plant a tenant in"
+    pc_planted += ("\npub struct SelftestKnobs {\n    pub selftest_planted: Option<usize>,\n}\n"
+                   "pub struct ExecutorKnobs {\n    pub max_cbs: Option<usize>,\n}\n")
     f2 = dict(found)
     f2["kconfig"] = [x for x in found["kconfig"] if not x[1].startswith("zephyr/Kconfig")] \
         + kconfig_entries(planted, "zephyr/Kconfig")
-    f2["tenant"] = tenant_fields(pc_planted)
+    f2["tenant"] = tenant_fields(pc_planted, generated=gen)
     out = "\n".join(judge(f2, entries, tenant_keys, names))
-    for want in ("`CONFIG_NROS_SELFTEST_PLANTED`", "`[knobs] executor.selftest_planted`"):
+    for want in ("`CONFIG_NROS_SELFTEST_PLANTED`", "`[knobs] selftest.selftest_planted`",
+                 "`[knobs] executor.max_cbs` is written by hand"):
         assert want in out, f"self-test: the planted {want} was not named:\n{out}"
     # A planted entry inside the knob block is the knob gate's business, not this one's.
     inside = kz.replace("# <<< knob registry <<<",
@@ -303,6 +331,9 @@ def self_test(found, entries, tenant_keys, names):
     _, probs = load_exemptions(text='pending_entries = 2\n[[pending]]\nlist = "cmake"\n'
                                     'name = "NROS_X"\nreason = "y"\n')
     assert any("pending_entries = 2" in p for p in probs), probs
+    _, probs = load_exemptions(text='pending_entries = 1\n[[pending]]\nlist = "cmake"\n'
+                                    'name = "NROS_X"\nreason = "y"\n')
+    assert any("reached zero" in p for p in probs), probs
     stale = judge({k: [] for k in LISTS}, {("cmake", "NROS_GONE"): "exempt"}, set(), set())
     assert any("NROS_GONE" in p and "names nothing" in p for p in stale), stale
     # cmake: INTERNAL is plumbing by construction, a typed cache entry is not.
@@ -327,11 +358,14 @@ def main():
               "name is a registry row or an exemption with a reason)", file=sys.stderr)
         print("\n".join(problems), file=sys.stderr)
         return 1
-    counts = ", ".join(f"{len(v)} {k}" for k, v in found.items())
+    n_hand = sum(1 for _, w in found["tenant"] if w.endswith(" HAND"))
+    counts = ", ".join(f"{len(v)} {k}" + (f" ({n_hand} hand-written)" if k == "tenant" else "")
+                       for k, v in found.items())
     n_ex = sum(1 for v in entries.values() if v == "exempt")
     n_pe = sum(1 for v in entries.values() if v == "pending")
-    print(f"check-hand-kept-config-lists: OK ({counts}; {n_ex} exempt, {n_pe} pending; "
-          "self-test planted a hand Kconfig entry and a typed field, both named)")
+    print(f"check-hand-kept-config-lists: OK ({counts}; "
+          f"{n_ex} exempt, {n_pe} pending; self-test planted a hand Kconfig entry, a "
+          "typed field and a hand tenant struct, all named)")
     return 0
 
 
