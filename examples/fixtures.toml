@@ -5819,6 +5819,20 @@ dir = "packages/testing/nros-tests/fixtures/threadx-linux-tick-drift"
 platform = "threadx-linux"
 output = "tick-drift"
 
+# phase-581 W10 -- a NuttX QEMU arm-virt kernel that boots to NSH with one
+# builtin, `nros_env_probe`, which prints the ROS_DOMAIN_ID nano-ros' run-time
+# reader (`nros-env`, through `<nros/env.h>`) resolves from its task's
+# environment. Built on the make road in the row's OWN kernel and apps trees
+# (`<dir>/build.sh`; never the shared kernel tree), because a `nros build`
+# image starts its app as the init task and no NSH `set` can precede it. The
+# kernel ELF is `nuttx`; `tests/nuttx_nsh_env.rs` boots it and drives NSH.
+[[compile_check_fixture]]
+id = "nuttx_env_probe"
+builder = "fixture-script"
+dir = "packages/testing/nros-tests/fixtures/nuttx-env-probe"
+platform = "nuttx"
+output = "nuttx"
+
 # --- cargo-build: the binary is the point; tests run it.
 [[compile_check_fixture]]
 id = "orch_sched_tasks_multi"

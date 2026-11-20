@@ -1,0 +1,30 @@
+#
+# phase-581 W10 -- the `nuttx_env_probe` fixture's kernel config: the
+# qemu-armv7a-nuttx board's arm fragment, with NSH as the init task and the
+# probe as one of its builtins. For this fixture only; nothing else reads it.
+#
+# NuttX's own configure (`tools/configure.sh`, through
+# `tools/process_config.sh`) expands the `#include`, and a later line wins
+# over the included one. `build.sh` stages the board's
+# `packages/boards/nros-board-nuttx-qemu/nuttx-config/arm/defconfig` beside
+# this file under the name below, so the include resolves in the stage dir,
+# and the board's own `#include` of upstream's `qemu-armv7a:nsh` resolves in
+# the kernel tree as it always does.
+
+#include "qemu-armv7a-nuttx.defconfig"
+
+# The board config starts `nros_nuttx_entry`, the entry an `nros build` image
+# defines. This image has none: NSH is the init task, so its `set` reaches
+# the tasks it starts.
+CONFIG_INIT_ENTRYPOINT="nsh_main"
+
+# NSH runs a registered app by name (both are upstream's `nsh` values; said
+# here because this fixture needs them).
+CONFIG_BUILTIN=y
+CONFIG_NSH_BUILTIN_APPS=y
+
+# The nano-ros make-road shell, and the probe (`app/`, staged as
+# `apps/external/nros-env-probe` by build.sh).
+CONFIG_NROS=y
+CONFIG_NROS_C_API=y
+CONFIG_NROS_ENV_PROBE=y

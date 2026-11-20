@@ -90,20 +90,101 @@ armv7a-nuttx-eabihf -Zbuild-std=core,alloc`: Finished, no warning, so
 armv7a-nuttx-eabihf -Zbuild-std=core,alloc`: Finished; its one warning
 (`unreachable expression` at `lib.rs:1414`) is in code W10 does not touch.
 
-The QEMU run with `ROS_DOMAIN_ID` set by NSH `set`: NOT MEASURED.
+### 4.1 The QEMU run with `ROS_DOMAIN_ID` set by NSH `set`
 
-- No NuttX kernel is provisioned in this worktree:
-  `nros locate nuttx-kernel --why` reports `$NUTTX_DIR` unset and
-  `third-party/nuttx/nuttx not initialised`. The only configured kernel on
-  the host is the main checkout's shared tree, which this work may not
-  reconfigure or build in.
-- The in-tree NuttX QEMU image runs its app as the init task
-  (`CONFIG_INIT_ENTRYPOINT="nros_nuttx_entry"` in
-  `nros-board-nuttx-qemu/nuttx-config/arm/defconfig`), so there is no NSH
-  prompt before the app starts and nothing can `set` a variable for it. The
-  measurement needs an image whose app NSH launches (an NSH entry point and
-  the app as a builtin), i.e. a kernel configured differently in a scratch
-  tree.
+The first attempt here (above, before the fixture existed) could not run it:
+the in-tree NuttX QEMU image starts its app as the init task
+(`CONFIG_INIT_ENTRYPOINT="nros_nuttx_entry"`), so no NSH prompt precedes the
+app. It is now a lasting test over its own fixture:
+
+- Fixture row `nuttx_env_probe` (`[[compile_check_fixture]]`, builder
+  `fixture-script`, platform `nuttx`, output `nuttx`):
+  `packages/testing/nros-tests/fixtures/nuttx-env-probe/build.sh` builds a
+  NuttX QEMU arm-virt kernel on the make road, in the row's own clones of the
+  kernel and apps trees (`build/compile-check-fixtures/nuttx_env_probe/trees/`,
+  never the shared kernel tree). The config is `nsh-entry.defconfig`: the
+  board's arm fragment with `CONFIG_INIT_ENTRYPOINT="nsh_main"`, NSH builtins,
+  `CONFIG_NROS` and the probe. The probe (`app/nros_env_probe_main.c`, NSH
+  builtin `nros_env_probe`) calls `nros_env_resolve_u32("ROS_DOMAIN_ID", ...)`
+  and `nros_env_get`, the C ABI of `<nros/env.h>`, linked from the image's
+  nano-ros archive.
+- Test `nuttx_nsh_env::nuttx_nsh_ros_domain_id_from_env`: boots the kernel
+  with no NIC, waits for `nsh> `, then types `set ROS_DOMAIN_ID 42`,
+  `nros_env_probe`, `unset ROS_DOMAIN_ID`, `nros_env_probe`,
+  `set ROS_DOMAIN_ID abc`, `nros_env_probe`, and compares each probe line with
+  `nros_tests::output`.
+
+Run here, in the `ros2` distrobox, against the pinned kernel and apps
+commits (`aea00d736d698994a7c0a7339b56b04af30ec21e`,
+`e4b84b29d47b98a666df524d6f2d38904c972de5`). This worktree's own submodules
+are not initialised, and the source ladder re-roots a `NUTTX_DIR` that points
+into another checkout back to this one (issue 1280), so the sources were
+`git clone --shared` copies of those commits in a directory outside any
+checkout, named by `NUTTX_DIR` / `NUTTX_APPS_DIR`. No shared kernel tree was
+configured or built in.
+
+```
+NROS_FIXTURE_ID=nuttx_env_probe bash scripts/build/compile-check-fixtures.sh
+   built .../build/compile-check-fixtures/nuttx_env_probe/nuttx (5547556 bytes)
+cargo nextest run -p nros-tests --test nuttx_nsh_env --no-fail-fast
+   PASS [ 0.716s] (1/1) nros-tests::nuttx_nsh_env nuttx_nsh_ros_domain_id_from_env
+```
+
+The console, booted by hand on the same line with the same commands typed:
+
+```
+NuttShell (NSH)
+nsh> set ROS_DOMAIN_ID 42
+nsh> nros_env_probe
+nros_env_probe: domain_id=42 (env)
+nsh> unset ROS_DOMAIN_ID
+nsh> nros_env_probe
+nros_env_probe: domain_id=0 (default)
+nsh> set ROS_DOMAIN_ID abc
+nsh> nros_env_probe
+nros_env_probe: refused ROS_DOMAIN_ID=abc: ROS_DOMAIN_ID is set but is not a decimal integer
+```
+
+Also measured:
+
+- The build stage reuses an unchanged row (`reused ... inputs unchanged
+  (.inputsig)`, 4.4 s). The row's signature covers its own directory plus 722
+  in-repo files from the build's recorded dep-info, among them
+  `packages/core/nros-env/src/*.rs`, `integrations/nuttx/*` and the board's
+  arm defconfig.
+- A forced rebuild over the kept trees after `make distclean` and a
+  reconfigure failed to LINK: the shell's `platform.c` objects were missing
+  from the image (undefined `nros_platform_clock_ns`,
+  `nros_platform_condvar_wait_until`, `nros_platform_condvar_drop`,
+  `nros_platform_condvar_signal_all`). So `build.sh` returns its trees to
+  their checkout with `git clean` instead of `make distclean`; that rebuild
+  took 69 s and the test passed on it. The distclean failure is a make-road
+  defect for a user's own tree that builds twice, and is NOT FILED here.
+- Out of lane (`NROS_TEST_COORDS` naming only `linux,rust,zenoh`), the test
+  stops at `[SKIPPED:lane] out of lane: nuttx_env_probe runs on NuttxArm`,
+  before any probe of the host.
+- The refusal line restates the ladder's wording, because
+  `nros_env_resolve_u32` answers a malformed value with -1 and prints
+  nothing. `output::ROS_DOMAIN_ID_PARSE_REFUSAL` is unit-tested equal to
+  `BootConfigError::DomainIdParse`'s text.
+
+### 4.2 On a provisioned host
+
+A host with the NuttX kernel and apps sources (`nros setup --source
+nuttx-kernel --source nuttx-apps`, or `NUTTX_DIR` / `NUTTX_APPS_DIR` naming
+trees outside any checkout), kconfig-frontends, the arm-none-eabi toolchain
+and QEMU, from the repo root after `source ./activate.sh` and
+`just setup-cli`:
+
+```
+NROS_FIXTURE_ID=nuttx_env_probe bash scripts/build/compile-check-fixtures.sh
+cargo nextest run -p nros-tests --test nuttx_nsh_env --no-fail-fast
+```
+
+Both also run inside the lanes: `just build-test-fixtures lane=<a lane with a
+nuttx coordinate>` builds the row in its compile-check stage,
+`just nuttx build-fixtures-arm` builds it by id, and `just nuttx test` runs
+`nuttx_nsh_env` beside the other NuttX targets.
 
 ## 5. Issue 2714's `host_connect_facts`
 
