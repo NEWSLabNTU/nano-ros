@@ -1,0 +1,11 @@
+# phase-581 W10 -- the `nuttx_env_probe` fixture's NSH builtin (see
+# ../build.sh). An app on the nano-ros make road: it depends on the shell and
+# calls the C ABI of `<nros/env.h>`.
+
+config NROS_ENV_PROBE
+	tristate "nano-ros environment probe"
+	default n
+	depends on NROS
+	---help---
+		An NSH builtin, `nros_env_probe`, that prints the ROS_DOMAIN_ID
+		nano-ros' run-time reader resolves from the task's environment.

@@ -325,11 +325,16 @@ board and RMW packages are self-contained.
 
 ### W10 - The shared run-time reader, `nros-env`
 
-- **Status:** OPEN, for one item: the NuttX QEMU run. It is not runnable in
-  this worktree: no NuttX kernel is provisioned here, and the in-tree NuttX
-  image starts its app as `CONFIG_INIT_ENTRYPOINT`, so reading a variable set
-  by NSH `set` needs an NSH-entry defconfig in a scratch kernel tree.
-  Landed: the crate `packages/core/nros-env` with `get`, `resolve`,
+- **Status:** OPEN, for one item: the NuttX QEMU run on a provisioned host.
+  It is a lasting test now: fixture row `nuttx_env_probe` (an NSH-entry
+  kernel built on the make road in the row's own trees, with the
+  `nros_env_probe` builtin calling `<nros/env.h>`) and test
+  `nuttx_nsh_env::nuttx_nsh_ros_domain_id_from_env` (`set ROS_DOMAIN_ID 42`
+  gives 42 from the environment, `unset` gives the default 0, `abc` is
+  refused). It passed in the W10 worktree against `git clone --shared` copies
+  of the pinned kernel and apps commits; the run to close this item is the
+  two commands in [data](data/phase-581-w10-measure.md) section 4.2 on a host
+  whose own NuttX sources are provisioned. Landed: the crate `packages/core/nros-env` with `get`, `resolve`,
   `notice_if_set`, `refuse_if_set`, `refuse_retired`, `sweep`, the
   once-per-row bitset and the C ABI behind `<nros/env.h>`; core's rows
   generated into `nros-env/src/rows.rs`; `nros::env` keeps its ladder and

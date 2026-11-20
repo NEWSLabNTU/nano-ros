@@ -1460,6 +1460,12 @@ pub const NON_CELL_TESTS: &[(&str, NonCell)] = &[
     ("no_local_axis_tables", NonCell::Static),
     ("non_goals_grep", NonCell::Static),
     (
+        "nuttx_nsh_env",
+        NonCell::Probe(
+            "NSH `set` reaching nano-ros' run-time environment reader (`<nros/env.h>`) in a NuttX arm-virt task",
+        ),
+    ),
+    (
         "nvidia_ivc_mock_wire_format",
         NonCell::Probe("the IVC mock link transport wire format, no RMW"),
     ),

@@ -753,6 +753,13 @@ slow-timeout = { period = "120s", terminate-after = 3 }
 filter = "binary(c_riscv_nuttx_e2e)"
 slow-timeout = { period = "150s", terminate-after = 2 }
 
+# phase-581 W10 — the NSH env-probe boot: one NuttX arm-virt guest with no NIC
+# (no port, so no group serialization), a cold boot to the NSH prompt and six
+# typed commands, past the default 60 s kill.
+[[profile.default.overrides]]
+filter = "binary(nuttx_nsh_env)"
+slow-timeout = { period = "120s", terminate-after = 2 }
+
 # issue 1706 — the carved-parameter-store boots: a NuttX arm-virt and an
 # rv-virt-threadx guest, each on its OWN allocator port
 # (`port_of(_, Rust, Params)` = 8270 / 9470), so no group serialization; the

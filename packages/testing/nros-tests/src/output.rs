@@ -332,6 +332,43 @@ pub fn parse_nuttx_eth0(output: &str) -> Option<[u8; 4]> {
     parts.next().is_none().then_some(out)
 }
 
+/// NuttX's NSH prompt, which the shell prints when it is ready for the next
+/// command (`nuttx_env_probe`'s kernel boots to it).
+pub const NUTTX_NSH_PROMPT: &str = "nsh> ";
+
+/// The prefix of every line the `nuttx_env_probe` fixture's NSH builtin
+/// prints (`fixtures/nuttx-env-probe/app/nros_env_probe_main.c`), one per run.
+pub const NUTTX_ENV_PROBE_PREFIX: &str = "nros_env_probe: ";
+
+/// Why the boot-config ladder refuses a `ROS_DOMAIN_ID` that is not a number
+/// (`BootConfigError::DomainIdParse`); the env probe prints the same words for
+/// the same input, because `nros_env_resolve_u32` answers it with -1 alone.
+pub const ROS_DOMAIN_ID_PARSE_REFUSAL: &str = "ROS_DOMAIN_ID is set but is not a decimal integer";
+
+/// The env probe's line for a domain id `ROS_DOMAIN_ID` gave it.
+pub fn nuttx_env_probe_env_line(domain_id: u32) -> String {
+    format!("{NUTTX_ENV_PROBE_PREFIX}domain_id={domain_id} (env)")
+}
+
+/// The env probe's line when `ROS_DOMAIN_ID` is unset: the ROS default, 0.
+pub fn nuttx_env_probe_default_line() -> String {
+    format!("{NUTTX_ENV_PROBE_PREFIX}domain_id=0 (default)")
+}
+
+/// The env probe's line when `ROS_DOMAIN_ID` holds `text`, which is not a
+/// number.
+pub fn nuttx_env_probe_refusal_line(text: &str) -> String {
+    format!("{NUTTX_ENV_PROBE_PREFIX}refused ROS_DOMAIN_ID={text}: {ROS_DOMAIN_ID_PARSE_REFUSAL}")
+}
+
+/// The first env-probe line in `output`, without its line ending.
+pub fn parse_nuttx_env_probe(output: &str) -> Option<&str> {
+    output.lines().find_map(|l| {
+        l.find(NUTTX_ENV_PROBE_PREFIX)
+            .map(|i| l[i..].trim_end_matches(['\r', '\n']))
+    })
+}
+
 /// Readiness marker of the `int32-sink` fixture bin: it prints
 /// `"Waiting for Int32 messages on <topic>..."` once its subscription is
 /// live (its boot banner also contains `"Listener"`, but this line is the
@@ -2090,6 +2127,32 @@ mod tests {
                 "idle-wake: switch_ins=6 fires=5 window_ms=5001 max_late_us=0 max_early_us=0\n"
             ),
             None
+        );
+    }
+
+    #[test]
+    fn nuttx_env_probe_lines_parse_and_the_refusal_is_the_ladders_wording() {
+        // The probe restates the ladder's reason; the ladder's own Display is
+        // the spelling it must stay equal to.
+        assert_eq!(
+            ROS_DOMAIN_ID_PARSE_REFUSAL,
+            nros::BootConfigError::DomainIdParse.to_string()
+        );
+        let shell = "nsh> nros_env_probe\r\nnros_env_probe: domain_id=42 (env)\r\nnsh> ";
+        assert_eq!(
+            parse_nuttx_env_probe(shell),
+            Some(nuttx_env_probe_env_line(42).as_str())
+        );
+        // The echoed command is not a probe line.
+        assert_eq!(parse_nuttx_env_probe("nsh> nros_env_probe\r\n"), None);
+        assert_eq!(
+            nuttx_env_probe_refusal_line("abc"),
+            "nros_env_probe: refused ROS_DOMAIN_ID=abc: \
+             ROS_DOMAIN_ID is set but is not a decimal integer"
+        );
+        assert_eq!(
+            nuttx_env_probe_default_line(),
+            "nros_env_probe: domain_id=0 (default)"
         );
     }
 

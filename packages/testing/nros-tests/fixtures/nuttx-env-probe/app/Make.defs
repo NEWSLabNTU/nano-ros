@@ -1,0 +1,4 @@
+# phase-581 W10 -- see Kconfig.
+ifneq ($(CONFIG_NROS_ENV_PROBE),)
+CONFIGURED_APPS += $(APPDIR)/external/nros-env-probe
+endif
