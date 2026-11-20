@@ -3584,16 +3584,6 @@ configdefault MAIN_STACK_SIZE
     default 32768 if NROS_RUST_API && !ARCH_POSIX
     default 16384
 
-# Issue 2202 -- the KERNEL heap. Nothing nano-ros owns allocates from it
-# (issue 1324: zenoh-pico and Rust use NROS_MEMORY_HEAP_BYTES); Zephyr's drivers
-# do. Measured with CONFIG_SYS_HEAP_RUNTIME_STATS after 20 s against a live
-# peer: native_sim's NSOS sockets peak at 232 bytes (C and C++ talker,
-# listener, service server and client); mps2_an385 and nucleo_f767zi at 0. A
-# board with a driver that allocates (a Wi-Fi chip's) states its own. It was
-# 64 KiB.
-configdefault HEAP_MEM_POOL_SIZE
-    default 8192
-
 configdefault SYSTEM_WORKQUEUE_STACK_SIZE
     default 4096
 
@@ -3722,6 +3712,24 @@ config NROS_NET_VLAN_TAG
       NET_CONFIG_INIT_TIMEOUT. Needs NET_VLAN and NET_CONFIG_SETTINGS with
       NET_CONFIG_AUTO_INIT off, as the rendered fragment states. Set by the
       rendered fragment, not by hand.
+
+# Issue 2202 -- the KERNEL heap. Nothing nano-ros owns allocates from it
+# (issue 1324: zenoh-pico and Rust use NROS_MEMORY_HEAP_BYTES); Zephyr's drivers
+# do. Measured with CONFIG_SYS_HEAP_RUNTIME_STATS after 20 s against a live
+# peer: native_sim's NSOS sockets peak at 232 bytes (C and C++ talker,
+# listener, service server and client); mps2_an385 and nucleo_f767zi at 0. A
+# board with a driver that allocates (a Wi-Fi chip's) states its own. It was
+# 64 KiB.
+#
+# phase-581 W9 -- for EVERY member of the RMW choice, not under one member's
+# `if`: what needs it is the board's driver (native_sim's NSOS socket layer
+# refuses to compile at 0), not the RMW, so an RMW that is its own Zephyr
+# module (W8) gets it without stating a heap of its own. It sits after the
+# per-member blocks because Kconfig takes the FIRST default whose condition
+# holds: the Cyclone member's larger heap above still wins for a Cyclone
+# image, and a conf assignment (the XRCE snippet's) wins over both.
+configdefault HEAP_MEM_POOL_SIZE
+    default 8192
 
 endif # NROS
 
