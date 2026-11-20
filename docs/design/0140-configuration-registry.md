@@ -466,7 +466,7 @@ every rename in Appendix A gets an automatic edit with no hand-written case.
 | cmake registry (`NanoRosKnobRegistry.cmake`) | committed | `<build>/nros/knobs/registry.cmake`, included right after the committed file |
 | Zephyr Kconfig | committed block in `zephyr/Kconfig`, plus `Kconfig.knob-prompts` for a guest | `<build>/nros/Kconfig.packages`, written by the module hook and `osource`d by the module `Kconfig` beside the existing `osource "$(KCONFIG_BINARY_DIR)/../nros/Kconfig.from-system-toml"` (line 1404). RFC-0103 D2b measured that shape on 3.7 and 4.4 |
 | C header of env names (`<nros/env_rows.h>`) | committed | `<build>/nros/knobs/<owner>_env.h` |
-| The image's run-row table (Part B's startup sweep) | n/a | generated into the image's entry, which already lists the image's backends (RFC-0071 D13); it names core rows and the linked packages' rows |
+| ~~The image's run-row table (Part B's startup sweep)~~ | n/a | Superseded (2026-11-21): the startup sweep walks core's rows, and each package sweeps its own `run:` retirements where its session opens (D11), so no per-image table is generated |
 | `nros knob list` / `show`, the book page | the book page is committed (phase-569 W2c) | `nros knob list` reads the merged catalog of the workspace (provider scan, memoised as `build/nros/providers.json` already is), with a package and root column |
 | `knob_road_coverage.tsv` | committed, written by its test | not covered: a package's road coverage is its own CI's |
 
@@ -646,8 +646,10 @@ A `#![no_std]` crate `nros-env` (in `packages/core/`, depending only on
 - `notice_if_set(row)`, `refuse_if_set(row)`;
 - a once-per-row atomic bitset, so a row warns at most once per process
   however many sessions, tiers or levels resolve it;
-- the startup sweep: the first resolve walks the image's IGNORE and REFUSE
-  rows (the generated table of D5) and every `run:` retired spelling;
+- the startup sweep: each resolve walks core's IGNORE and REFUSE rows and
+  every `run:` retired spelling of them; a package sweeps its own retired
+  spellings where its session opens (amended 2026-11-21, replacing D5's
+  per-image table). The IGNORE notices are off until phase-581 W14;
 - a C ABI (`nros_env_get`, `nros_env_resolve_str`, `nros_env_resolve_u32`,
   `nros_env_notice_if_set`) and `<nros/env.h>`, which returns NULL under
   `__STDC_HOSTED__ == 0` as `env_compat.hpp` does today, so the Cyclone C++
@@ -1054,7 +1056,7 @@ reopened Q1 with a wider scope; this revision answers Q1.
   compiled for `target_os = "nuttx"` (Decision 9) and the NuttX board
   resolves through it. `<nros/env.h>` adds `nros_env_refuse_retired` to the
   four D11 names, and is inline "unset" under `__STDC_HOSTED__ == 0`.
-  **Amended:** D5's image run-row table is not built yet; a package's
+  **Amended:** D5's image run-row table is superseded; a package's
   retired `run:` spellings are its OWN table, refused where its session
   opens: an in-tree C/C++ package gets a generated `<owner>_env.h` with its
   table and `nros_<owner>_env_retired_set()` (the out-of-tree view has the
@@ -1066,6 +1068,10 @@ reopened Q1 with a wider scope; this revision answers Q1.
   the Rust runtime would leave their standalone test executables, which
   stub the runtime, unlinkable. `BootConfigError`/`InitError` gain
   `EnvRefused` for a REFUSE row or a manual retirement.
+- 2026-11-21: W10 rulings. The per-package sweep at session open is
+  accepted, and supersedes D5's image run-row table. The sweep's IGNORE
+  notices are built but off (`nros_env::SWEEP_NOTICES`) until phase-581 W14
+  measures them; the Cyclone and XRCE own reads stay until W15.
 
 ## Appendix A - Settings that break the rule on `origin/main` (88)
 

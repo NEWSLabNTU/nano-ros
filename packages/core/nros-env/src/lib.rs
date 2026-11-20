@@ -13,8 +13,9 @@
 //! * [`notice_if_set`] and [`refuse_if_set`]: what an IGNORE and a REFUSE row
 //!   do when the variable is set;
 //! * [`sweep`]: the startup walk over a table of rows: every `run:` retired
-//!   spelling is refused naming its replacement, every IGNORE row that is set
-//!   gets its notice, every REFUSE row that is set refuses;
+//!   spelling is refused naming its replacement, every REFUSE row that is set
+//!   refuses, and (once [`SWEEP_NOTICES`] is on) every IGNORE row that is set
+//!   gets its notice;
 //! * a once-per-row atomic bitset, so a row warns, notices or refuses in the
 //!   log at most once per process, however many sessions, tiers or levels
 //!   resolve it;
@@ -454,10 +455,17 @@ pub fn refuse_retired(row: &EnvRow) -> Result<(), Refusal> {
     Ok(())
 }
 
+// phase-581 W14 flips this after measuring each notice (a sourced ROS shell
+// sets several IGNORE variables, so turning it on adds boot lines).
+/// Whether [`sweep`] prints the notice of a set IGNORE row. Off for now:
+/// [`notice_if_set`] works, but the startup sweep does not call it yet.
+pub const SWEEP_NOTICES: bool = false;
+
 // RFC-0140 D11.
 /// The startup sweep over a table of rows: every `run:` retired spelling
-/// refuses, every unconditioned IGNORE row that is set
-/// prints its notice, every unconditioned REFUSE row that is set refuses.
+/// refuses, every unconditioned REFUSE row that is set refuses, and, when
+/// [`SWEEP_NOTICES`] is on, every unconditioned IGNORE row that is set prints
+/// its notice.
 ///
 /// Walks the whole table, so each problem is logged (once per process) even
 /// after the first refusal, and returns that first refusal. Safe to call on
@@ -471,10 +479,15 @@ pub fn refuse_retired(row: &EnvRow) -> Result<(), Refusal> {
 ///
 /// The first [`Refusal`] in table order.
 pub fn sweep(table: &[&EnvRow]) -> Result<(), Refusal> {
+    sweep_with(table, SWEEP_NOTICES)
+}
+
+/// [`sweep`], with the IGNORE notices on or off.
+fn sweep_with(table: &[&EnvRow], notices: bool) -> Result<(), Refusal> {
     let mut first = Ok(());
     for row in table {
         let verdict = refuse_retired(row).and_then(|()| match row.disposition {
-            Disposition::Ignore if row.stated.is_none() => {
+            Disposition::Ignore if notices && row.stated.is_none() => {
                 notice_if_set(row);
                 Ok(())
             }
