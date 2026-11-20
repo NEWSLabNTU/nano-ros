@@ -9,8 +9,11 @@
 //! | `ROS_DOMAIN_ID` | ROS 2 domain ID | `0` |
 //! | `NROS_LOCATOR` | Router address (`tcp/…`, `udp/…`, or `tls/…`) | `tcp/127.0.0.1:7447` |
 //! | `NROS_SESSION_MODE` | Session mode: `client` or `peer` | `client` |
-//! | `ZENOH_TLS_ROOT_CA_CERTIFICATE` | Path to CA certificate (PEM) | — |
-//! | `ZENOH_TLS_ROOT_CA_CERTIFICATE_BASE64` | Base64-encoded CA cert (bare-metal) | — |
+//! | `ZENOH_CONFIG_OVERRIDE` | zenoh session config keys (`key/path=json5value;…`), e.g. `transport/link/tls/root_ca_certificate="/ca.pem"` | — |
+//!
+//! The old `ZENOH_TLS_*`, `ZENOH_LISTEN`, `ZENOH_MULTICAST_SCOUTING` and
+//! `ZENOH_SCOUTING_TIMEOUT` are refused at startup, each naming its
+//! `ZENOH_CONFIG_OVERRIDE` key.
 //!
 //! ## Buffer tuning (build-time)
 //!

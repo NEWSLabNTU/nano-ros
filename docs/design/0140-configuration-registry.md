@@ -583,11 +583,11 @@ library, or a NuttX process (Decision 9); D10 covers the rest.
 | `NROS_RMW` | RESPECT, warn on mismatch with `rmw` | An override can pick only among linked backends; a mismatch is worth a line |
 | `NROS_NODE_NAME`, `NROS_NODE_NAMESPACE` | RESPECT, warn on mismatch with the launch-declared value | A silent identity override is how a graph gets two nodes of one name. W0: read on all three Linux roads, but a component- or application-named node kept its own name (issue 2739). Fixed (`nros_node::executor::env_identity`, user ruling 2026-11-27): the namespace replaces every node's; the name renames the node only when the image states one node, and is otherwise ignored with a notice naming `system.toml` or a launch remap; launch remaps stay keyed by the stated identity |
 | `NROS_SESSION_MODE` | RESPECT, warn when the zenoh file states another `mode` | Core's `ExecutorConfig` field, so owner `session`; RFC-0109 puts the mode in the middleware file. W12: a set value wins over the file's `mode` (the session open leaves that property out) |
-| `ZENOH_SESSION_CONFIG_URI` | RESPECT, warn when the image baked a file | Replaces the baked table whole (RFC-0109 D8) |
-| `ZENOH_CONFIG_OVERRIDE` | RESPECT on both roads, lowered by the same reader as the session file; warn when it changes a key the baked file states | Decision 4: the stock spelling for key overrides |
-| `ZENOH_MULTICAST_SCOUTING`, `ZENOH_SCOUTING_TIMEOUT`, `ZENOH_LISTEN`, `ZENOH_TLS_ROOT_CA_CERTIFICATE`, `ZENOH_TLS_ROOT_CA_CERTIFICATE_BASE64`, `ZENOH_TLS_VERIFY_NAME_ON_CONNECT` | REFUSE, each naming the `ZENOH_CONFIG_OVERRIDE` key that replaces it | Decision 4: nano-ros inventions in zenoh's prefix (N6) |
-| `CYCLONEDDS_URI` | RESPECT, warn when the image baked a file, saying the two COMPOSE | Cyclone composes them (RFC-0109 D8 amendment 3) |
-| `NROS_BRIDGE_<N>_LOCATOR`, `NROS_BRIDGE_<N>_DOMAIN` | RESPECT, warn on mismatch with `[[domain]]` | A patterned row (`pattern = true`) |
+| `ZENOH_SESSION_CONFIG_URI` | RESPECT, warn when the image baked a file | Replaces the baked table whole (RFC-0109 D8). W13: read through `nros_env` in the zenoh package (both roads link it); "baked a file" is "the image's baked session table is not empty" |
+| `ZENOH_CONFIG_OVERRIDE` | RESPECT on both roads, lowered by the same reader as the session file; warn when it changes a key the baked file states | Decision 4: the stock spelling for key overrides. W13: `rmw_zenoh`'s syntax (`;`-separated `key/path=json5`), each entry lowered as the same key of a file and refused where the file's key would be, applied over the baked table or the `ZENOH_SESSION_CONFIG_URI` file, replacing the properties of the leaves it names |
+| `ZENOH_MULTICAST_SCOUTING`, `ZENOH_SCOUTING_TIMEOUT`, `ZENOH_LISTEN`, `ZENOH_TLS_ROOT_CA_CERTIFICATE`, `ZENOH_TLS_ROOT_CA_CERTIFICATE_BASE64`, `ZENOH_TLS_VERIFY_NAME_ON_CONNECT` | REFUSE, each naming the `ZENOH_CONFIG_OVERRIDE` key that replaces it | Decision 4: nano-ros inventions in zenoh's prefix (N6). W13: `run:` retired spellings of `ZENOH_CONFIG_OVERRIDE`, refused by the package's sweep where its session opens (D11) |
+| `CYCLONEDDS_URI` | RESPECT, warn when the image baked a file, saying the two COMPOSE | Cyclone composes them (RFC-0109 D8 amendment 3). W13: the warning is the backend's own line beside its read; W15 moves both behind `<nros/env.h>` |
+| `NROS_BRIDGE_<N>_LOCATOR`, `NROS_BRIDGE_<N>_DOMAIN` | RESPECT, warn on mismatch with `[[domain]]` | A patterned row (`pattern = true`). W13: `nros_env::resolve_named_from`, once per filled-in variable; a domain that is not a number refuses |
 | `ROS_LOCALHOST_ONLY`, `ROS_AUTOMATIC_DISCOVERY_RANGE`, `ROS_STATIC_PEERS` | IGNORE, notice naming the middleware file | Decision 2 |
 | `RMW_IMPLEMENTATION` | IGNORE as a selector; notice only when it maps to a backend other than the image's | Fixed map `rmw_zenoh_cpp`/`rmw_cyclonedds_cpp`/`rmw_microxrcedds` keeps the common case silent; the `Context.rmw` hint keeps reading it |
 | `ROS_NAMESPACE` | IGNORE, notice naming `NROS_NODE_NAMESPACE` | Decision 3: W0 measured stock Humble rcl, rclcpp and rclpy ignoring it (Jazzy not measured); the `ExecutorConfig::namespace` doc already says nano-ros does not read it |
@@ -1116,6 +1116,35 @@ reopened Q1 with a wider scope; this revision answers Q1.
   (`nros-board-freertos`'s `resolve_boot`), as `threadx-linux` does; like
   it, that board's baked rung is board config, so it reads the environment
   without the mismatch warning.
+- 2026-11-21: **phase-581 W13.** The middleware file rows. The zenoh
+  package reads its own rows through `nros-env`, from its `nros-knobs.toml`
+  (`nros_knob_build::emit_env`, the env rows alone, since the package's knobs
+  are resolved by `zpico-sys` / `nros-zpico-build`), in the Rust shim both
+  roads link, and sweeps them where its session opens (D11 as amended):
+  the six `ZENOH_*` nano-ros invented are `run:` retired spellings of
+  `ZENOH_CONFIG_OVERRIDE` and refuse the open, each naming its key
+  (`ZENOH_LISTEN is retired and no longer read: use
+  ZENOH_CONFIG_OVERRIDE='listen/endpoints=[...]'`; Decision 4).
+  `$ZENOH_CONFIG_OVERRIDE` is read in `rmw_zenoh`'s syntax (`;`-separated
+  `key/path=json5`, a `;` inside quotes or brackets not separating), each
+  entry lowered by `nros-zenoh-session-config` exactly as the same key of a
+  file (so a key zenoh-pico cannot take is refused, never dropped) and
+  applied over the baked table or the `$ZENOH_SESSION_CONFIG_URI` file,
+  replacing every property of the leaves it names; it warns once naming the
+  file's keys it changed. `$ZENOH_SESSION_CONFIG_URI` warns once that it
+  replaces a baked file whole. "Baked a file" is "the image's baked session
+  table is not empty", which is what the backend can see. `$CYCLONEDDS_URI`
+  is compared and reported: on an image with a baked Cyclone file it warns
+  once that the two compose; the warning is the backend's own `stderr` line
+  beside its read, which W15 moves behind `<nros/env.h>` with the package's
+  other reads. `NROS_BRIDGE_<N>_*` are read through
+  `nros_env::resolve_named_from` (a patterned row, warned once per filled-in
+  variable against the `[[domain]]`), and a domain that is not a number
+  refuses where it was dropped. `nros_env` gains `resolve_named_from` and
+  `warn_once` (a row's own words, once per process). The W11 baseline loses
+  the zenoh `dynamic` loop and the `ZENOH_SESSION_CONFIG_URI` and
+  `NROS_BRIDGE_<N>_*` entries (103 to 99 entries, 157 to 153 files); the
+  naming lint's baseline loses Appendix A.3's six (6 to 0).
 
 ## Appendix A - Settings that break the rule on `origin/main` (88)
 
