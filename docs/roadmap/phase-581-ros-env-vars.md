@@ -325,7 +325,23 @@ board and RMW packages are self-contained.
 
 ### W10 - The shared run-time reader, `nros-env`
 
-- **Status:** OPEN (after W1)
+- **Status:** OPEN (landed: the crate `packages/core/nros-env` with `get`,
+  `resolve`, `notice_if_set`, `refuse_if_set`, `refuse_retired`, `sweep`,
+  the once-per-row bitset and the C ABI behind `<nros/env.h>`; core's rows
+  generated into `nros-env/src/rows.rs`; `nros::env` keeps its ladder and
+  `report` on top of it, and issue 2714's two functions are per-row
+  `nros_env::overrides` / `nros_env::resolve` calls; the reader is compiled
+  for NuttX and the NuttX board resolves through it; the Cyclone and XRCE
+  `run:` retirements moved out of `retired_env.rs` into each package's
+  generated `<owner>_env.h`, refused where its session opens, and their two
+  `check-rmw-agnostic` exemptions are deleted; `nros_knob_build::emit`
+  renders a package's env rows as `nros_env::EnvRow` statics when the
+  package depends on `nros-env`. Measured in
+  [data](data/phase-581-w10-measure.md). Remains: the NuttX QEMU run, not
+  runnable in this worktree (no NuttX kernel provisioned, and the in-tree
+  NuttX image starts its app as `CONFIG_INIT_ENTRYPOINT`, so there is no NSH
+  prompt before it); the image's generated run-row table of D5, for which
+  each package sweeps its own rows at session open instead)
 - RFC-0140 D11: `get`, `resolve`, `notice_if_set`, `refuse_if_set`, the
   once-per-row bitset, the startup sweep over the image's generated run-row
   table and every `run:` retired spelling, the C ABI and `<nros/env.h>`;
