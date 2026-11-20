@@ -24,7 +24,7 @@ retired = [{ spelling = "kconfig:CONFIG_NROS_CYCLONE_CONFIG_XML" }]
 help = '''
 Optional Cyclone DDS configuration XML blob baked at build time
 (Zephyr has no filesystem to read from at runtime, and native_sim
-has no usable environment for CYCLONEDDS_URI — issue 0367). Leave
+has no usable environment for CYCLONEDDS_URI). Leave
 empty to use the platform's baked profile; set this to override
 transport / discovery / tracing settings wholesale (the blob
 REPLACES the baked profile — carry over its Sizing/Threads
@@ -50,8 +50,7 @@ retired = [{ spelling = "kconfig:CONFIG_NROS_CYCLONE_DOMAIN_ID" }]
 help = '''
 DDS domain ID passed to dds_create_domain_with_rawconfig at init.
 Must match the ROS 2 peer's ROS_DOMAIN_ID for discovery. Defaults to
-NROS_DOMAIN_ID so the two knobs cannot split-brain (issue 0161: the
-phase-180 split silently pinned Cyclone to 0 while the 177.37 fixture
+NROS_DOMAIN_ID so the two knobs cannot split-brain (an earlier split silently pinned Cyclone to 0 while the 177.37 fixture
 driver baked per-role-set NROS_DOMAIN_ID values); set it explicitly
 only when the DDS domain must intentionally differ from the ROS one.
 '''
