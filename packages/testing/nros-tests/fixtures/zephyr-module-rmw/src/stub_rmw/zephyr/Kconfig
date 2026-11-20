@@ -11,10 +11,6 @@ config STUB_RMW_TRANSPORT
       The stub RMW transport, compiled by this module when the image's
       `rmw` is `stub`.
 
-# The nano-ros module sizes Zephyr's kernel heap per member of its RMW choice
-# (`configdefault HEAP_MEM_POOL_SIZE` under `if NROS_RMW_ZENOH`, ...), so a
-# member from another module states its own: native_sim's NSOS socket driver
-# allocates from it and refuses to compile at 0. Zephyr's drivers peak at a few
-# hundred bytes there (zephyr/Kconfig's note, measured for zenoh).
-configdefault HEAP_MEM_POOL_SIZE
-    default 8192 if NROS_RMW_STUB
+# No kernel heap here: the nano-ros module's `configdefault HEAP_MEM_POOL_SIZE`
+# applies to every member of its RMW choice (phase-581 W9), so a member from
+# another module gets native_sim's NSOS driver its heap without stating one.
