@@ -4990,10 +4990,10 @@ mod tests {
         // phase-581 W9 -- the open backend map is gone, so `[knobs.transprot]`
         // is an unknown field again and the parse names it.
         let tmp = write_tree(&[("p", "[knobs.transprot]\ntx = {}\n")]);
-        let e = PlatformsTree::load(tmp.path())
-            .err()
-            .expect("an unknown [knobs] key is refused");
-        assert!(format!("{e}").contains("transprot"), "{e}");
+        let Err(e) = PlatformsTree::load(tmp.path()) else {
+            panic!("an unknown [knobs] key is refused");
+        };
+        assert!(e.to_string().contains("transprot"), "{e}");
     }
 
     #[test]
