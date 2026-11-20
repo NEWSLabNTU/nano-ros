@@ -2119,7 +2119,7 @@ mod tests {
                 ("xrce.subscriber_ring_depth", Int(1)),
                 ("xrce.transport_mtu", Int(512)),
             ]),
-            &env_rows(&[("NROS_BOOT_REPORT", "1")]),
+            &env_rows(&[("NROS_EXECUTOR_BACKING_SECTION", ".dtcm")]),
         )
         .unwrap();
         // The rows the retired `[image.<id>] env` spelling of these knobs
@@ -2135,7 +2135,7 @@ mod tests {
             ("NROS_XRCE_SUBSCRIBER_BUFFER_BYTES", "-1"),
             ("NROS_XRCE_SUBSCRIBER_RING_DEPTH", "1"),
             ("NROS_XRCE_TRANSPORT_MTU", "512"),
-            ("NROS_BOOT_REPORT", "1"),
+            ("NROS_EXECUTOR_BACKING_SECTION", ".dtcm"),
         ]);
         assert_eq!(from_knobs, from_env);
     }
@@ -2243,7 +2243,9 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(e.contains("NROS_ENTITY_MAX_PUBLISHERS"), "{e}");
-        assert!(registry_knob_of_env_row("NROS_BOOT_REPORT").is_none());
+        // A variable no registry row spells (phase-581 W9 made the old
+        // example, NROS_BOOT_REPORT, the knob `boot.report`).
+        assert!(registry_knob_of_env_row("NROS_EXECUTOR_BACKING_SECTION").is_none());
     }
 
     /// phase-581 W7 -- the demand-to-pool table is the registry's carrier
