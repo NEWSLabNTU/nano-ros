@@ -1042,6 +1042,30 @@ reopened Q1 with a wider scope; this revision answers Q1.
   Rust type as `ladder_type` (`bool`, `string`; otherwise a size). zenoh's
   `tx`/`wire`/`limits` sub-tables, already gone from the TOML in W5, are gone
   from the Rust too. The gate refuses a tenant struct written by hand.
+- 2026-11-20: **phase-581 W10.** D11 is built: `packages/core/nros-env`
+  (`#![no_std]`, on `nros-log`) holds the one `getenv`, `get`, `resolve`
+  (environment over the statement, one `nros.env` warning per row and
+  process), `notice_if_set`, `refuse_if_set`, `refuse_retired`, `sweep` and
+  the once-per-row atomic bitset (keyed by variable name, so a C caller and a
+  Rust row share a bit). Core's rows are generated into
+  `nros-env/src/rows.rs` (a patterned row is left to its reader). `nros::env`
+  keeps the ladder and `report`, sweeping core's rows on every hosted
+  resolve; issue 2714's two functions are per-row calls. The reader is
+  compiled for `target_os = "nuttx"` (Decision 9) and the NuttX board
+  resolves through it. `<nros/env.h>` adds `nros_env_refuse_retired` to the
+  four D11 names, and is inline "unset" under `__STDC_HOSTED__ == 0`.
+  **Amended:** D5's image run-row table is not built yet; a package's
+  retired `run:` spellings are its OWN table, refused where its session
+  opens: an in-tree C/C++ package gets a generated `<owner>_env.h` with its
+  table and `nros_<owner>_env_retired_set()` (the out-of-tree view has the
+  same shape), a Rust package gets `nros_env::EnvRow` statics from
+  `nros_knob_build::emit` when it depends on `nros-env` (seen through the
+  crate's `links` metadata). Until W15 moves the Cyclone and XRCE reads
+  behind `<nros/env.h>`, those two packages look their table up with their
+  own environment read, because a C-ABI edge from the backend archives to
+  the Rust runtime would leave their standalone test executables, which
+  stub the runtime, unlinkable. `BootConfigError`/`InitError` gain
+  `EnvRefused` for a REFUSE row or a manual retirement.
 
 ## Appendix A - Settings that break the rule on `origin/main` (88)
 
