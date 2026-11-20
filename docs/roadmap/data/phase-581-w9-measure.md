@@ -104,3 +104,41 @@ default.
 `nros knob show zenoh.lease_ms` prints the row's prompt, surface
 (`[image.<id>.knobs.zenoh] lease_ms`), package `nros_rmw_zenoh`, default
 60000 and its help.
+
+## 4. Second part (2026-11-20)
+
+The ten pending hand settings folded (the four capability axes,
+`NROS_PARAMS_STORE`, `NROS_ZENOH_LINK_SERIAL`, the two `NROS_XRCE_AGENT_*`
+as knob rows; `NROS_LOCATOR` and `NROS_DOMAIN_ID` as the `[[statement]]`
+rows' generated Kconfig section), eight build carriers as rows, fourteen
+cmake names exempt. Same method as section 1, same Zephyr 3.7 workspace,
+the configure re-run on the second part's tip, compared with the first
+part's tip and with the W8 base. The rust talker's `mps2_serial` image (a
+generated west application, so it carries the capability overrides, and the
+image whose serial link is now implied by its `serial/...` locator) joins
+the set.
+
+| image | assignments | value diffs vs first part | value diffs vs W8 base | `# is not set` lines dropped vs first part |
+| --- | --- | --- | --- | --- |
+| C talker `zephyr_zenoh` (native_sim/native/64) | 606 | 0 | 0 | 5 |
+| C talker `zephyr_xrce` | 457 | 0 | 0 | 5 |
+| C talker `zephyr_cyclonedds` | 576 | 0 | 0 | 5 |
+| C talker `mps2_zenoh` (mps2/an385) | 721 | 0 | 0 | 6 |
+| C talker `mps2_boot_report` | 609 | 0 | 0 | 6 |
+| rust talker `mps2_serial` | 511 | 0 | (not in the base set) | 5 |
+| guest `sched-task-stacks-dtcm-zephyr-mps2` | 644 | 0 | 0 | 0 (same lines, reordered) |
+
+The dropped lines are the newly prompt-less bools that are off
+(`NROS_CAPABILITY_LIFECYCLE`, `_PARAM_SERVICES`, `_ROSOUT`, `_SIM_TIME`,
+`NROS_PARAMS_STORE`, and `NROS_ZENOH_LINK_SERIAL` on the two TCP mps2
+images). `mps2_serial` still has `CONFIG_NROS_ZENOH_LINK_SERIAL=y` and
+`CONFIG_NROS_LOCATOR="serial/uart@40005000#baudrate=115200"`;
+`zephyr_xrce` still has the agent at `"127.0.0.1"`:2018 with the snippet's
+lines gone (both were the defaults). The guest's `.config` holds the same
+lines in another order, because the statement symbols moved into their
+generated section.
+
+`just check hand-kept-config-lists` on the second part's tip: 15 hand
+Kconfig entries (all exempt structure), 55 tenant fields, 111 cmake entries,
+42 build-script reads; 65 exemptions, 1 pending
+(`NROS_EXECUTOR_BACKING_SECTION`).
