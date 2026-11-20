@@ -9,6 +9,42 @@
 owner = "zenoh"
 
 [[knob]]
+key = "zenoh.auto_reconnect"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "bool"
+prompt = "zenoh-pico reopens the session automatically when the transport fails"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "default y",
+]
+help = '''
+Maps to Z_FEATURE_AUTO_RECONNECT, which zenoh-pico defaults to 1. Until
+issue 0882 there was no way for an image to say otherwise.
+
+Turning it OFF is a diagnostic and a mitigation. The reconnect runs inside
+`_zp_unicast_failed`, on the lease task, AFTER
+`_z_common_transport_clear` has destroyed the transport's mutexes and
+freed the lease task's own handle. (That was zenoh-pico before 1.10;
+since RFC-0110 D2 the lease and the reconnect are futures on the
+session's executor thread `zpico_exec`, and no task handle is freed
+under them.) On this board that reliably ends in
+
+    ASSERTION FAIL [z_spin_lock_valid(l)]  Invalid spinlock
+
+with the offending lock inside the nano-ros heap — a mutex used after the
+allocation holding it was released.
+
+With this off, a transport failure ends the session instead of trying to
+rebuild it under itself. That is a real loss of function: nothing
+re-establishes the link. Prefer fixing the ordering upstream; this exists
+so an image can choose a clean stop over an unsafe reopen while that
+fix is pending.
+'''
+
+[[knob]]
 key = "zenoh.batch_multicast_bytes"
 scope = "board"
 class = "public"
@@ -284,6 +320,66 @@ retired = [
 ladder = true
 
 [[knob]]
+key = "zenoh.lease_factor"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "int"
+prompt = "zenoh-pico lease expire factor"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "default 3",
+]
+help = '''
+Z_TRANSPORT_LEASE_EXPIRE_FACTOR — divides NROS_ZENOH_LEASE_MS to give
+the keepalive interval. 3 means one keepalive every lease/3, so three
+per lease period. Lower it to send keepalives more often against a
+peer with a short lease of its own.
+'''
+
+[[knob]]
+key = "zenoh.lease_ms"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "int"
+prompt = "zenoh-pico transport lease (ms)"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "default 60000",
+]
+help = '''
+Z_TRANSPORT_LEASE -- the session lease zenoh-pico announces: the
+router drops this image after that long with nothing from it, and
+keepalives go out every lease/NROS_ZENOH_LEASE_FACTOR to prevent it.
+
+Router silence is measured against the ROUTER's announced lease, not
+this one (issue 1731; the pinned zenoh-pico took min(router's, ours)
+for both until then, so a value below the router's cadence expired a
+router that was keeping its word). rmw_zenohd
+(DEFAULT_RMW_ZENOH_ROUTER_CONFIG.json5) announces `lease: 60000` with
+`keep_alive: 2`, an idle keepalive every 30 s, and is now judged on
+its 60000 whatever this says. The default stays 60000 because it is
+what every other ROS 2 node on that router announces, and it is the
+same number the cargo lane compiles in (nros-zpico-build, issue 0906);
+scripts/check-zenoh-lane-ownership.py holds the two together.
+
+Before this default moved (issue 1574) the Zephyr lane alone still
+compiled zenoh-pico's upstream 10000: a TCP image against a stock
+rmw_zenohd closed with Close(reason 5, EXPIRED) about 30 s after it
+opened, measured under QEMU mps2/an385.
+
+Lowering it costs keepalive traffic (one every lease/factor) and buys
+a router that notices this image's death sooner; it no longer drops
+the session on a quiet router. The cost of 60000 is detection latency
+on the ROUTER's side for an image that dies WITHOUT
+closing the link: up to 2 x lease. A closed socket is still seen at
+once.
+'''
+
+[[knob]]
 key = "zenoh.lease_priority"
 scope = "image"
 class = "retired"
@@ -292,6 +388,159 @@ retired = [{ spelling = "env:ZPICO_LEASE_TASK_PRIORITY" }]
 # executor thread, so the lease task this knob prioritised does not exist. The
 # row stays as the error table; no Kconfig symbol is defined for it any more.
 instead = "zenoh-pico 1.10 runs the lease and keep-alive on its executor thread, so there is no lease task to prioritise -- remove it, and set NROS_ZENOH_READ_PRIORITY, which now prioritises that thread"
+
+[[knob]]
+key = "zenoh.link_can"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "bool"
+prompt = "CAN / CAN FD link"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "default n",
+]
+help = '''
+Enable CAN transport for zenoh-pico (RFC-0080). The link is a
+DATAGRAM link with a 63-byte MTU on CAN FD (64-byte frame minus a
+length byte); CAN FD only, a classic interface is refused at open
+(use NROS_ZENOH_LINK_ISOTP there); zenoh's own transport
+fragments anything larger, so no segmentation layer is involved.
+
+Endpoint syntax:
+  can/<device>#id=0x100;match=0;mask=0
+
+Requires a CAN controller (CONFIG_CAN) on the board. The
+controller is the board's, not the link's (RFC-0109 D10): its
+rates come from devicetree (`bus-speed`), CAN FD from its mode,
+and nano-ros starts the `zephyr,canbus` controller before any
+session opens. A locator stating `bitrate` or `dbitrate` is
+refused. Maps to Z_FEATURE_LINK_CAN.
+'''
+
+[[knob]]
+key = "zenoh.link_isotp"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "bool"
+prompt = "CAN unicast over ISO-TP"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "default n",
+    "select ISOTP",
+]
+help = '''
+Enable CAN unicast for zenoh-pico over ISO 15765-2 (RFC-0083),
+using Zephyr's own subsys/canbus/isotp rather than a vendored
+implementation.
+
+This is a UNICAST link, unlike NROS_ZENOH_LINK_CAN. zenoh routes
+queries and liveliness to unicast faces only, so this is the link
+that carries ROS services, actions, parameters and graph
+introspection over CAN; the multicast CAN link carries topics and
+nothing built on a query. Segmentation also moves below zenoh, so
+the MTU is 4095 bytes rather than 63 -- which is what makes
+CLASSIC CAN usable, and classic CAN is most of the hardware in
+the field.
+
+A peer is addressed by a DIRECTED IDENTIFIER PAIR: this node's
+tx_id must be the other node's rx_id and vice versa. Exactly one
+peer may own the other end of a pair.
+
+Endpoint syntax:
+  isotp/<device>#tx_id=0x7E0;rx_id=0x7E8
+
+Requires a CAN controller (CONFIG_CAN) on the board, started by
+the board before the session opens (RFC-0109 D10; nano-ros starts
+the `zephyr,canbus` controller). Zephyr marks
+CONFIG_ISOTP [EXPERIMENTAL]; its own conformance and
+implementation suites pass on native_sim, with the STmin cases
+skipped -- see docs/roadmap/archived/phase-394-can-unicast-for-zenoh-pico.md.
+Maps to Z_FEATURE_LINK_ISOTP.
+'''
+
+[[knob]]
+key = "zenoh.link_tcp"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "bool"
+prompt = "TCP link"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "depends on NET_SOCKETS",
+    "default y",
+]
+help = '''
+Enable TCP transport link. This is the primary transport for
+connecting to a zenoh router.
+Maps to Z_FEATURE_LINK_TCP.
+
+phase-400 W5 — `depends on NET_SOCKETS` MIRRORS the resolver rule
+`transport.kind=tcp requires ip_stack` (RFC-0086 D2). Without it this
+symbol stayed `y` under CONFIG_NETWORKING=n and the build died in
+zenoh-pico on AF_INET / socklen_t / struct sockaddr — a config error
+surfacing as a link error two layers down. The rule LIVES in the
+resolver, because the cargo and CMake lanes have no `depends on`; this
+is the Zephyr projection of it, held by the drift test.
+'''
+
+[[knob]]
+key = "zenoh.link_udp_multicast"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "bool"
+prompt = "UDP multicast link"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "depends on NET_SOCKETS",
+    "default n",
+]
+help = '''
+Enable UDP multicast transport link.
+Maps to Z_FEATURE_LINK_UDP_MULTICAST.
+'''
+
+[[knob]]
+key = "zenoh.link_udp_unicast"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "bool"
+prompt = "UDP unicast link"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "depends on NET_SOCKETS",
+    "default n",
+]
+help = '''
+Enable UDP unicast transport link.
+Maps to Z_FEATURE_LINK_UDP_UNICAST.
+'''
+
+[[knob]]
+key = "zenoh.link_ws"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "bool"
+prompt = "WebSocket link"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "default n",
+]
+help = '''
+Enable WebSocket transport link.
+Maps to Z_FEATURE_LINK_WS.
+'''
 
 [[knob]]
 key = "zenoh.max_large_subscribers"
@@ -405,6 +654,56 @@ the one value. State it as `[image.<id>.knobs.zenoh] multicast_transport = true`
 '''
 
 [[knob]]
+key = "zenoh.multi_thread"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "bool"
+prompt = "Zenoh-pico multithreading"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "default y",
+    "# sched_get_priority_min/max are defined in lib/posix/options/sched.c,",
+    "# which is compiled only under POSIX_PRIORITY_SCHEDULING. CONFIG_POSIX_API",
+    "# does NOT select it -- it is its own option group -- so declaring POSIX_API",
+    "# gets the declarations from <sched.h> and no definitions, and the failure",
+    "# lands at LINK time in zpico.c rather than as a missing-config diagnostic.",
+    "#",
+    "# The dependency is stated here, on the symbol that both spawns the tasks",
+    "# and compiles the call: zpico_set_task_config's body is behind",
+    "# Z_FEATURE_MULTI_THREAD, which this symbol maps to. It cannot be stated in",
+    "# zpico.c instead -- zpico-sys/build.rs forwards no CONFIG_* defines to the",
+    "# shim, so an #ifdef there would read as permanently false and silently",
+    "# discard the priority the user configured, which is the failure issue 0626",
+    "# set out to remove.",
+    "#",
+    "# Issue 2189 -- conditional on POSIX_THREADS. On 4.4 POSIX_PRIORITY_SCHEDULING",
+    "# sits inside `if POSIX_SYSTEM_INTERFACES` (3.7 has no such menu), so an",
+    "# unconditional select from an image with no POSIX (CONFIG_NROS=y and",
+    "# nothing else, which defaults to zenoh with this symbol on) was a Kconfig",
+    "# warning, and 4.4 aborts on those. The scheduling calls run only for a",
+    "# zenoh task, which is a pthread, so POSIX_THREADS is the precondition the",
+    "# call actually has; it is defined on both lines and implies the menu on",
+    "# 4.4. An image without it cannot compile zenoh-pico's Zephyr port at all",
+    "# (<pthread.h>), which fails loudly at compile time, not here. Every",
+    "# multi-thread image built on either line had POSIX_THREADS=y when this",
+    "# was written (13 on 3.7, 47 on 4.4), so for them nothing changes.",
+    "select POSIX_PRIORITY_SCHEDULING if POSIX_THREADS",
+]
+help = '''
+Enable multithreading in zenoh-pico. Uses Zephyr threads for the
+session's background work: since zenoh-pico 1.10 (RFC-0110 D2) one
+executor thread, `zpico_exec`, runs the read path, the lease, the
+keep-alive, a reconnect and every zenoh callback, beside the tx-flush
+task `zpico_flush` (NROS_ZENOH_TX_BATCH). Before it, `zpico_read` and
+`zpico_lease` were two tasks. Required for non-blocking operation, and
+required on Zephyr: an image that turns it off is refused at configure
+time, because a single-thread session states no readiness form and no
+executor could open over it. Maps to Z_FEATURE_MULTI_THREAD.
+'''
+
+[[knob]]
 key = "zenoh.no_smoltcp"
 scope = "image"
 class = "carrier"
@@ -417,6 +716,23 @@ links no IP stack. Not a setting: state the transport instead.
 '''
 
 [[knob]]
+key = "zenoh.publication"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "bool"
+prompt = "Publication support"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "default y",
+]
+help = '''
+Enable zenoh-pico publication support. Required for publishers.
+Maps to Z_FEATURE_PUBLICATION.
+'''
+
+[[knob]]
 key = "zenoh.publisher_tx_buffer_bytes"
 scope = "image"
 class = "public"
@@ -425,6 +741,59 @@ retired = [
     { spelling = "toml:zenoh.publisher_tx_buffer_size" },
     { spelling = "env:NROS_ZENOH_PUBLISHER_TX_BUFFER_SIZE" },
 ]
+
+[[knob]]
+key = "zenoh.query"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "bool"
+prompt = "Query support (service client)"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "default y",
+]
+help = '''
+Enable zenoh-pico query support. Required for service clients
+and action clients.
+Maps to Z_FEATURE_QUERY.
+'''
+
+[[knob]]
+key = "zenoh.queryable"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "bool"
+prompt = "Queryable support (service server)"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "default y",
+]
+help = '''
+Enable zenoh-pico queryable support. Required for service servers
+and action servers.
+Maps to Z_FEATURE_QUERYABLE.
+'''
+
+[[knob]]
+key = "zenoh.raweth_transport"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "bool"
+prompt = "Raw Ethernet transport"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "default n",
+]
+help = '''
+Enable raw Ethernet transport (bypasses IP stack).
+Maps to Z_FEATURE_RAWETH_TRANSPORT.
+'''
 
 [[knob]]
 key = "zenoh.read_priority"
@@ -546,6 +915,264 @@ Maps to Z_RX_TASK_BUDGET_REST_US.
 '''
 
 [[knob]]
+key = "zenoh.scouting"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "bool"
+prompt = "Scouting (UDP discovery)"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "depends on NET_SOCKETS",
+    "default n",
+]
+help = '''
+Enable scouting for automatic router discovery via UDP.
+Maps to Z_FEATURE_SCOUTING.
+'''
+
+[[knob]]
+key = "zenoh.serial_fifo_rxwater"
+scope = "board"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "int"
+prompt = "Serial link: LPUART RX FIFO watermark"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "depends on NROS_ZENOH_SERIAL_FIFO_WATERMARK",
+    "range 0 3",
+    "default 1",
+]
+help = '''
+nano-ros phase-474 I14. WATER.RXWATER: RDRF (the RX interrupt) asserts
+when the RX FIFO holds MORE than this many bytes. The margin from RDRF
+to an overrun is the free FIFO slots plus the shift register, depth +
+1 - (water + 1) = depth - water characters; on the 4-deep S32K344 FIFO
+at 921600 baud (10.85 us a character) that is 44/33/22/11 us for
+0/1/2/3. 2 measured about 3x fewer RX interrupts on the safety island
+but 4 overruns a run; 1 halves them against 0 and keeps 3/4 of the
+margin. The field is 2 bits, and the value is clamped to depth - 1 at
+run time. Maps to _Z_ZEPHYR_SERIAL_LPUART_RXWATER.
+'''
+
+[[knob]]
+key = "zenoh.serial_fifo_watermark"
+scope = "board"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "bool"
+prompt = "Serial link: NXP LPUART FIFO watermarks, one interrupt per FIFO"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "depends on NROS_ZENOH_LINK_SERIAL && UART_INTERRUPT_DRIVEN",
+    "depends on UART_MCUX_LPUART && $(dt_compat_enabled,$(DT_COMPAT_NXP_LPUART))",
+    "default n",
+]
+help = '''
+nano-ros phase-474 I14. On the interrupt-driven path, when the link's
+UART is an NXP LPUART: set the RX watermark (NROS_ZENOH_SERIAL_FIFO_RXWATER)
+with the idle-empty request (FIFO.RXIDEN = 1 character), and have the
+serial ISR drain WATER.RXCOUNT bytes and fill the TX FIFO to its depth
+by register, since the mcux driver's fifo_read/fifo_fill work a byte
+at a time against RDRF/TDRE. Up to 4x fewer TX interrupts and (water
++ 1)x fewer RX interrupts at 921600 baud. The cost is overrun margin,
+so it is off by default and `_z_zephyr_serial_stats.overruns`
+(counted in the ISR on this path) is the check. A board with DMA on the link's UART should prefer
+NROS_ZENOH_SERIAL_UART_ASYNC. The UART is found by its devicetree
+node (any okay nxp,lpuart); another UART keeps the generic ISR.
+Maps to _Z_ZEPHYR_SERIAL_FIFO_WATERMARK.
+'''
+
+[[knob]]
+key = "zenoh.serial_isr_stats"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "bool"
+prompt = "Serial link: count the serial ISR's cycles and calls"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "depends on NROS_ZENOH_LINK_SERIAL && UART_INTERRUPT_DRIVEN",
+    "default n",
+]
+help = '''
+nano-ros phase-474 I13. Adds `_z_zephyr_serial_isr_cycles` and
+`_z_zephyr_serial_isr_calls` (zenoh-pico src/link/transport/serial/uart_zephyr.c),
+updated on every serial ISR, so a profiler can charge ISR time to the
+code it interrupted by reading them before and after. Two
+k_cycle_get_32 per call; off by default.
+'''
+
+[[knob]]
+key = "zenoh.serial_rx_ring_bytes"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "int"
+prompt = "Serial link: receive ring between the UART ISR and the read task (bytes)"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "depends on NROS_ZENOH_LINK_SERIAL && UART_INTERRUPT_DRIVEN",
+    "default 1024",
+    "range 64 16384",
+]
+help = '''
+With interrupt-driven RX (issue 0852) the UART ISR drains the hardware
+FIFO into this ring and zenoh-pico's read task decodes frames out of it.
+The ring holds what arrives while the read task is not running: at
+115200 baud 1024 bytes are 89 ms of line, at 921600 they are 11 ms.
+A byte that does not fit is lost, the frame it belongs to fails its CRC
+and is dropped whole, and zenoh-pico counts it in
+`_z_zephyr_serial_stats.ring_overflows` (readable over a debugger, as is
+`ring_high_water`). Raise it when that counter moves; the RAM is static.
+Maps to _Z_ZEPHYR_SERIAL_RX_RING_BYTES
+(zenoh-pico src/link/transport/serial/uart_zephyr.c), whose default is the same 1024.
+
+The 1024 default is at its edge for a board that JOINS a live domain
+at 921600 baud (issue 1534): the safety island measured a high water
+of 815-1024 with one join in five overflowing, and states 4096. A
+board that joins an idle domain stays far below it. The default is
+not raised here because no lane measures it; read `ring_high_water`
+on the board and size from it. Pair it with
+CONFIG_MAIN_THREAD_PRIORITY below the read task, which the configure
+requires on a serial link and refuses otherwise, naming the number
+(issue 2164).
+'''
+
+[[knob]]
+key = "zenoh.serial_tcm"
+scope = "board"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "bool"
+prompt = "Serial link: zenoh-pico's Zephyr UART link in ITCM, its buffers in DTCM"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "depends on NROS_ZENOH_LINK_SERIAL && CODE_DATA_RELOCATION",
+    "depends on $(dt_chosen_enabled,$(DT_CHOSEN_Z_ITCM)) && $(dt_chosen_enabled,$(DT_CHOSEN_Z_DTCM))",
+    "default n",
+]
+help = '''
+nano-ros phase-474 I13. Relocates
+zenoh-pico src/link/transport/serial/uart_zephyr.c (the serial link; it lived in
+src/system/zephyr/network.c before zenoh-pico split it out, issue 2303)
+with zephyr_code_relocate: its code (the serial ISR among it) to ITCM and
+its zero-initialised data -- the RX and TX rings
+(NROS_ZENOH_SERIAL_RX_RING_BYTES, NROS_ZENOH_SERIAL_TX_RING_BYTES) and
+the static framing buffers, about 4.5 KiB -- to DTCM. On a part whose
+SRAM is behind a D-cache (Cortex-M7) DTCM is not, so the ISR's ring
+accesses and any DMA into those buffers need no cache maintenance, and
+the SRAM they used is freed.
+
+At 921600 baud an LPUART's serial ISR runs about once a byte, and on an
+S32K344 with the ISR in flash each call cost 7-10 us. Off by default:
+it needs both TCMs, room in them, and CODE_DATA_RELOCATION.
+'''
+
+[[knob]]
+key = "zenoh.serial_tx_ring_bytes"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "int"
+prompt = "Serial link: transmit ring between the sending thread and the UART ISR (bytes)"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "depends on NROS_ZENOH_LINK_SERIAL && UART_INTERRUPT_DRIVEN",
+    "default 2048",
+    "range 32 16384",
+]
+help = '''
+With interrupt-driven TX (issue 1534) a send copies the COBS frame into
+this ring and the UART's TX interrupt drains it into the hardware FIFO.
+A send whose frame fits is a copy and a return; the wire drains it in
+the background. A send that does not fit queues what fits and sleeps
+for the rest (bounded by _Z_ZEPHYR_SERIAL_TX_TIMEOUT_MS; reliable
+traffic is never dropped to make room), and it sleeps HOLDING the
+transport's TX mutex, so every other sender -- the executor's spin
+thread publishing from a callback included -- waits for that frame's
+wire time too (about 11 us a byte at 921600, 87 us at 115200).
+
+The default, 2048, holds one maximum-size frame whole
+(_Z_SERIAL_MAX_COBS_BUF_SIZE, 1516 bytes) with room to spare, so a
+single send never waits for the wire. It used to be 256, which made
+every publish longer than that wait: on the safety island (S32K344 at
+921600) late spins of 1.4-2.8 ms (nano-ros I12). Raise it when frames
+come in bursts: `_z_zephyr_serial_tx_stats.frames_waited` counts the
+sends that did not fit whole (zero means the ring never filled), with
+`waits`, `timeouts`, `ring_high_water` and `max_frame` beside it,
+readable over a debugger. Below 1516 the ring still works, but a frame
+longer than it always waits. The RAM is static. Maps to
+_Z_ZEPHYR_SERIAL_TX_RING_BYTES
+(zenoh-pico src/link/transport/serial/uart_zephyr.c), whose default is the same 2048.
+'''
+
+[[knob]]
+key = "zenoh.serial_uart_async"
+scope = "board"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "bool"
+prompt = "Serial link: RX and TX by DMA (Zephyr async UART API)"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "depends on NROS_ZENOH_LINK_SERIAL && UART_INTERRUPT_DRIVEN && UART_ASYNC_API",
+    "depends on NROS_ZENOH_SERIAL_TCM || !DCACHE",
+    "default n",
+]
+help = '''
+nano-ros phase-474 I15 and I16, one option: the link's UART runs on
+the async API, uart_tx from the TX ring and uart_rx_enable into two
+DMA buffers feeding the RX ring, with one or two DMA interrupts per
+frame instead of one ISR per byte or FIFO. Both directions or
+neither: with both UART APIs built, a UART has one callback API at a
+time (UART_EXCLUSIVE_API_CALLBACKS; the mcux LPUART driver refuses
+uart_callback_set once the interrupt callback is set). The link falls
+back to the interrupt path when the device has no async support or
+RX DMA does not start; `_z_zephyr_serial_async_stats.active` says
+which ran. Needs `dmas` on the link's UART in the devicetree, and on
+a part with a D-cache NROS_ZENOH_SERIAL_TCM, which places the DMA
+buffers (uart_zephyr.c's bss) in DTCM.
+
+Latency: a frame's last bytes reach the reader through the driver's
+idle flush on the system workqueue, one to two system ticks after the
+line goes idle (1-2 ms at 1000 ticks/s) on Zephyr 4.4's mcux LPUART.
+Maps to _Z_ZEPHYR_SERIAL_UART_ASYNC.
+'''
+
+[[knob]]
+key = "zenoh.serial_uart_async_rx_timeout_us"
+scope = "board"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "int"
+prompt = "Serial link: async RX idle timeout (us)"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "depends on NROS_ZENOH_SERIAL_UART_ASYNC",
+    "default 25",
+    "range 1 100000",
+]
+help = '''
+The timeout passed to uart_rx_enable: how long the line stays idle
+before the driver hands over a partly filled DMA buffer. 0 is not
+allowed: on the mcux LPUART it disables that flush, and a frame would
+wait for 256 more bytes. Drivers round it up to a system tick. 25 us
+is about two characters at 921600 baud. Maps to
+_Z_ZEPHYR_SERIAL_ASYNC_RX_TIMEOUT_US.
+'''
+
+[[knob]]
 key = "zenoh.service_buffer_bytes"
 scope = "image"
 class = "carrier"
@@ -656,6 +1283,23 @@ It multiplies BOTH zenoh payload classes:
   SMALL_PAYLOADS = ZPICO_MAX_SUBSCRIBERS x DEPTH x SUBSCRIBER_BUFFER_SIZE
   LARGE_PAYLOADS = MAX_LARGE_SUBSCRIBERS x DEPTH x SUBSCRIBER_LARGE_SIZE
 Maps to ZPICO_SUBSCRIBER_RING_DEPTH.
+'''
+
+[[knob]]
+key = "zenoh.subscription"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "bool"
+prompt = "Subscription support"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "default y",
+]
+help = '''
+Enable zenoh-pico subscription support. Required for subscribers.
+Maps to Z_FEATURE_SUBSCRIPTION.
 '''
 
 [[knob]]

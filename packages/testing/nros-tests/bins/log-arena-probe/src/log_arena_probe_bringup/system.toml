@@ -23,7 +23,9 @@ domain_id = 0
 [image.linux]
 board = "linux"
 entry = "log-arena-probe"
-env = { NROS_BOOT_REPORT = "1" }
+
+[image.linux.knobs.boot]
+report = true
 
 [image.linux.knobs.log]
 dynamic_loggers = 24

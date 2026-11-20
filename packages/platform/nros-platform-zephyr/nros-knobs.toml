@@ -11,6 +11,78 @@ owner = "zephyr"
 # The application heap arena is core's `memory.heap_bytes` (RFC-0140
 # Appendix A.1), whose Kconfig definition carries this platform's defaults.
 
+# The rows below are the Zephyr module's own task, level and stack settings,
+# folded from hand-written zephyr/Kconfig entries by phase-581 W9 (RFC-0140
+# D7): each keeps its Kconfig definition (`type`, `kconfig_if`,
+# `kconfig_attrs`), rendered into the module's knob section.
+
+[[knob]]
+key = "zephyr.edma_warm_reset_quiesce"
+scope = "board"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "bool"
+prompt = "Quiesce eDMA v3 channels a warm reset left running"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "depends on DMA_MCUX_EDMA_V3",
+    "default y",
+]
+retired = [{ spelling = "kconfig:CONFIG_NROS_EDMA_WARM_RESET_QUIESCE" }]
+help = '''
+Issue 2387. A functional reset (SYSRESETREQ) of the S32K344 does not
+reset the eDMA channels, and Zephyr's eDMA v3 driver does not clear
+them at init: a channel the previous image used keeps its interrupt
+flag and request enable, and the first interrupt unlock faults in
+EDMA_HandleIRQ on a handle that does not exist yet. With this on, a
+PRE_KERNEL_2 hook disables every channel's request, clears its DONE,
+ERR and INT flags and the controller's NVIC pending bits before any
+interrupt is unlocked. No channel is in use that early.
+'''
+
+[[knob]]
+key = "zephyr.level_worker_frame_bytes"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "int"
+prompt = "nano-ros level worker frame (bytes)"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "default 13312",
+    "range 0 1048576",
+]
+retired = [{ spelling = "kconfig:CONFIG_NROS_ZEPHYR_LEVEL_WORKER_FRAME" }]
+help = '''
+The stack a level's worker uses itself, outside any callback: the
+runner's spin loop, spin_once and the transport drive under it
+(phase-509 P9, RFC-0108 D3). A level's stack is its largest member's
+stack plus this. A spawned level runs its own setup (open_level, the
+members' registration, the next level's spawn) on its own stack
+before its first pass, and that setup is the stack's peak, so the
+frame must cover it.
+
+The default is MEASURED for the C-ABI runner (every C and C++ entry;
+issue 2065): the S32K344 island (Cortex-M7, three levels of C++
+nodes, -Os), the two spawned levels' setup peaks 12,328-12,464 B and
+their steady peaks 5,584-6,920 B over 3,463-4,777 passes, across a
+normal and a 300 ms overrun act. Setup is the peak; 12,464 B rounded
+up to the next KiB is 13,312 B. It includes that fixture's own node
+registration, so it bounds the frame from above for that fixture; a
+board whose members register more measures its own (the thread
+analyzer's high-water at the first pass) and sets this.
+
+The Rust runner (nros::main!) does not read this knob: it derives
+over level_worker_frame_bytes("zephyr", LevelRunner::Rust), 51,200 B
+(issue 2065, mps2/an385 under QEMU, setup peak 50,968 B debug,
+47,456 B release; steady 5,952 B / 5,816 B).
+
+It must stay below NROS_ZEPHYR_SCHED_TASK_STACK_BYTES, whose difference
+with it is the per-callback default.
+'''
+
 [[knob]]
 key = "zephyr.log_sink_buffers"
 scope = "image"
@@ -46,4 +118,265 @@ dropped for want of a buffer.
 0 formats every record in a 1280-byte buffer on the stack of the thread that
 logged, as the sink did before this knob. A thread whose stack is sized for
 its own work (1-2 KiB) then overflows the first time it logs.
+'''
+
+[[knob]]
+key = "zephyr.max_sched_tasks"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "int"
+prompt = "nano-ros Zephyr sched task thread slots"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "default NROS_ZEPHYR_MAX_TIERS if NROS_ZEPHYR_MAX_TIERS != 0",
+    "default 4",
+    "range 1 64",
+]
+help = '''
+NROS_ZEPHYR_MAX_SCHED_TASKS in zephyr/nros_platform_zephyr_shims.c — how many
+`[tasks.*]` threads `nros_zephyr_sched_task_create` can spawn from its
+static pool. A sched_task past the pool fails to spawn and the image logs
+"pool exhausted? CONFIG_NROS_ZEPHYR_MAX_SCHED_TASKS". Total cost is
+NROS_ZEPHYR_MAX_SCHED_TASKS x NROS_ZEPHYR_SCHED_TASK_STACK_BYTES, paid only by an
+image that declares a sched_task: --gc-sections drops the pool from every
+tierless image (issue 1131 measured 87 of 91 images carrying none).
+
+The floor of 1 is the pool's own (issue 1015): zero would make the FIRST
+sched_task's spawn fail. Before this symbol existed the C define had no
+producer at all, so the diagnostic named a knob nobody could set
+(phase-412).
+'''
+
+[[knob]]
+key = "zephyr.max_tiers"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "int"
+prompt = "DEPRECATED: renamed NROS_ZEPHYR_MAX_SCHED_TASKS (0 = unset)"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "default 0",
+    "range 0 64",
+]
+help = '''
+Deprecated (phase 536): the old name of NROS_ZEPHYR_MAX_SCHED_TASKS,
+kept for one release. A non-zero value is the new symbol's default,
+and the configure warns when a .conf file sets it. State
+NROS_ZEPHYR_MAX_SCHED_TASKS instead.
+'''
+
+[[knob]]
+key = "zephyr.sched_task_stacks_in_dtcm"
+scope = "board"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "bool"
+prompt = "Place nano-ros sched task (level) stacks in DTCM"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "default NROS_ZEPHYR_TIER_STACKS_IN_DTCM",
+]
+help = '''
+Put the sched_task/level thread stacks in DTCM, beside the task stacks: the
+shim's pool (`nros_sched_task_stacks`, NROS_ZEPHYR_MAX_SCHED_TASKS slots of
+NROS_ZEPHYR_SCHED_TASK_STACK_BYTES, used by a level whose entry declares no
+stack, as every Rust `nros::main!` derived level does) and a generated
+C/C++ entry's per-level `K_THREAD_STACK_DEFINE` statics
+(<rclc/detail/sched_task_memory_zephyr.h>).
+
+Defaults to NROS_ZEPHYR_STACKS_IN_DTCM, so "stacks in DTCM" means all of
+nano-ros's stacks (issue 2084: with only the task stacks moved, the
+MR-CANHUBK344 serial Rust level image with a 64 KiB level slot
+overflowed RAM by 30,028 B while DTCM had 40 KiB free). Turn it off to
+keep level stacks in SRAM when DTCM is already claimed (a trace buffer,
+relocated .bss) and the level slots would not fit there.
+
+A Rust entry's own `SchedTaskMemory` statics (a level that declares
+`stack_bytes` on the Rust road) are not placed by this knob; they stay
+in the default section.
+
+Same requirements as NROS_ZEPHYR_STACKS_IN_DTCM: a devicetree DTCM
+region (checked at compile time) and no CONFIG_USERSPACE.
+'''
+
+[[knob]]
+key = "zephyr.sched_task_stack_bytes"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "int"
+prompt = "nano-ros Zephyr level thread stack size when no member states one (bytes)"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "default 16384",
+    "range 512 16777216",
+]
+retired = [
+    { spelling = "kconfig:CONFIG_NROS_ZEPHYR_SCHED_TASK_STACK_SIZE" },
+    { spelling = "kconfig:CONFIG_NROS_ZEPHYR_TIER_STACK_SIZE" },
+]
+help = '''
+The stack a spawned level's (or sched task's) worker thread gets when none
+of its members states a stack and the sched_task declares no `stack_bytes`
+(phase-509 P9, RFC-0108 D3). A level's stack is derived from its
+members: the largest member's stack plus the worker's own frame
+(NROS_ZEPHYR_LEVEL_WORKER_FRAME_BYTES). A member that states nothing takes
+the per-callback default, which is this value minus the worker frame,
+so an image whose members state nothing keeps exactly this stack per
+level. The entry declares each stack as a static
+(sched_task_memory_zephyr.h); the shim's fixed pool slots of this size
+serve only an entry generated before issue 1232.
+'''
+
+[[knob]]
+key = "zephyr.stacks_in_dtcm"
+scope = "board"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "bool"
+prompt = "Place nano-ros task stacks in DTCM"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "default n",
+]
+help = '''
+Put the nano-ros task stack array (`nros_thread_stacks`, the transport's
+tasks) in the SoC's data tightly-coupled memory instead of SRAM, using
+the linker region the devicetree's `zephyr,memory-region = "DTCM"`
+generates. The sched_task/level stacks follow by default through
+NROS_ZEPHYR_SCHED_TASK_STACKS_IN_DTCM.
+
+Off by default because a DTCM is a property of the part, not of Zephyr:
+a SoC without one, or one whose DTCM another component already claims,
+must keep the default placement. Enabling it on a board whose
+devicetree has no okay `zephyr,memory-region = "DTCM"` node is a
+compile error (a BUILD_ASSERT in the shim, issue 2084): without the
+region the section would be an orphan the linker places anywhere.
+Not supported with CONFIG_USERSPACE.
+
+Stacks are the ideal tenant. They are CPU-private, never the target of a
+DMA transfer, and TCM access does not contend with the system bus — so
+this is a latency improvement as well as an SRAM saving. On the
+MR-CANHUBK344 the array is 48 KiB against 128 KiB of DTCM that was
+reporting 0 %% while SRAM sat at 98.7 %%.
+
+Do NOT extend this to buffers a DMA engine touches without checking
+whether this part's TCM is reachable from the relevant bus master. On
+Cortex-M7 the TCMs hang off the CPU's private bus and typically are not.
+'''
+
+[[knob]]
+key = "zephyr.task_slots"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "int"
+prompt = "nano-ros Zephyr task stack slots"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "default 2 if NROS_RMW_ZENOH && NROS_ZENOH_TX_BATCH",
+    "default 1 if NROS_RMW_ZENOH",
+    "default 4",
+]
+help = '''
+NROS_ZEPHYR_MAX_THREADS — how many task stacks are reserved, i.e. how
+many nano-ros tasks can be ALIVE at once. A slot is released when its
+task is joined (`nros_zephyr_task_slot_release`, issue 0839), so a
+reconnect reuses the slots of the tasks it tore down rather than
+consuming new ones. `nros_zephyr_task_create` prints
+"OUT OF THREAD SLOTS" and returns -1 when none is free, and the usual
+loser is the read task (no rx, then session expiry). Total cost is
+NROS_ZEPHYR_TASK_SLOTS x NROS_ZEPHYR_TASK_STACK_BYTES.
+
+DERIVED on a zenoh image (issue 1808) from the transport's own tasks:
+a zenoh session runs ONE executor thread (RFC-0110 D2: the read path,
+the lease, the keep-alive and a reconnect are futures on it, so a
+reconnect creates no thread), plus a tx-flush task when
+NROS_ZENOH_TX_BATCH is on, and the Zephyr road compiles zenoh-pico with
+one session (`ZPICO_MAX_SESSIONS` 1). So 2 with batching and 1 without.
+SchedTask tasks do not count: they have their own pool
+(NROS_ZEPHYR_MAX_SCHED_TASKS). What does count and is not derived: one slot
+per `Executor::open_threaded` the application calls. State the knob to
+cover those. Other backends keep 4: no measurement says what they
+spawn through this pool.
+'''
+
+[[knob]]
+key = "zephyr.task_stack_bytes"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "int"
+prompt = "nano-ros Zephyr task stack size (bytes)"
+kconfig_attrs = [
+    "range 1024 1048576",
+    "default 16384",
+]
+retired = [{ spelling = "kconfig:CONFIG_NROS_ZEPHYR_TASK_STACK_SIZE" }]
+help = '''
+NROS_ZEPHYR_STACK_SIZE in zephyr/nros_platform_zephyr_shims.c -- the stack
+given to every task nano-ros creates on Zephyr through
+`nros_zephyr_task_create` (every RMW): on a zenoh image the session's
+executor thread `zpico_exec` (since zenoh-pico 1.10, RFC-0110 D2: the
+read path, the lease, the keep-alive, a reconnect and every zenoh
+callback on one stack) and the tx-flush task `zpico_flush`.
+
+Its own default, never CONFIG_MAIN_STACK_SIZE (issue 2365). It used to
+inherit main's size when left at 0, which coupled two unrelated budgets:
+raising main's stack for a reason that is only main's multiplied into
+NROS_ZEPHYR_TASK_SLOTS stacks of the same size. Issue 2359 raised the
+nucleo-f767zi main stack 16 -> 32 KiB for a Rust entry, the image grew
+48 KiB instead of 16, and the C talker overflowed RAM by 7,872 bytes;
+on mr_canhubk3/s32k344 a MAIN_STACK_SIZE 8192 -> 16384 raise overflowed
+RAM by 21,588 bytes the same way. The Cyclone image's default stays its
+historical main-stack size (the configdefault below), so no Cyclone
+image changes.
+
+Measured peaks (thread analyzer / INIT_STACKS paint, the image's busiest
+act):
+
+  mr_canhubk3/s32k344, the safety island (C++, 3 nodes, serial link,
+  7 subscriptions, 2 services, 2 clients; its `b` act and a 300 ms
+  overrun act, simple-autoware-safety-island phase 16, 2026-11-02):
+  zpico_exec 1,964 B, zpico_flush 424 B of a stated 4,096 B
+  mps2_an385, C talker (RFC-0110 results): zpico_exec 992 B
+
+zenoh-pico prints `nros: zenoh executor stack peak <used> of <size>
+bytes` once at boot where CONFIG_INIT_STACKS and CONFIG_THREAD_STACK_INFO
+are on (zpico.c, RFC-0110 D2); an image that lowers this should keep
+margin over its own measurement.
+
+OPERATOR-STATED where the default does not fit (issue 1808), as is
+CONFIG_MAIN_STACK_SIZE: a stack's depth is a property of the deepest
+call chain, not of what the image declares. Measure instead:
+CONFIG_THREAD_ANALYZER prints each thread's peak use, and a guard
+region (CONFIG_HW_STACK_PROTECTION) names the thread that overflows.
+'''
+
+[[knob]]
+key = "zephyr.tier_stacks_in_dtcm"
+scope = "board"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "bool"
+prompt = "DEPRECATED: renamed NROS_ZEPHYR_SCHED_TASK_STACKS_IN_DTCM"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "default NROS_ZEPHYR_STACKS_IN_DTCM",
+]
+help = '''
+Deprecated (phase 536): the old name of
+NROS_ZEPHYR_SCHED_TASK_STACKS_IN_DTCM, kept for one release. Its value
+is the new symbol's default, and the configure warns when a .conf file
+sets it. State NROS_ZEPHYR_SCHED_TASK_STACKS_IN_DTCM instead.
 '''
