@@ -17,7 +17,7 @@ categories = ["embedded", "no-std"]
 # The store is now carved from the executor backing, so its size is part of
 # `NROS_EXECUTOR_SIZE`, and a dependent build script that never learns the
 # store moved keeps a museum `EXECUTOR_OPAQUE_U64S` (the 0088/0268 class:
-# measured, `NROS_PARAM_STORE=1` failed nros-c's `EXECUTOR_OPAQUE_U64S too
+# measured, `NROS_PARAMS_STORE=1` failed nros-c's `EXECUTOR_OPAQUE_U64S too
 # small` assert until this channel existed).
 links = "nros_params"
 

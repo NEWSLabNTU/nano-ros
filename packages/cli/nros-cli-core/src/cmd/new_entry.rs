@@ -607,10 +607,11 @@ CONFIG_NROS_RMW_ZENOH=y
         // (`zephyr/Kconfig:878`, `:884`), whose defaults happen to be the same
         // endpoint the dead line named — so nothing was broken, and nothing
         // was configurable either.
-        "xrce" => r#"# Micro-XRCE-DDS backend.
+        // phase-581 W9 -- the agent pair is a knob now (prompt-less in this
+        // system.toml image): the image's `locator` states it, and its default
+        // is the local agent this block used to name.
+        "xrce" => r#"# Micro-XRCE-DDS backend. The agent is the image's `locator`.
 CONFIG_NROS_RMW_XRCE=y
-CONFIG_NROS_XRCE_AGENT_ADDR="127.0.0.1"
-CONFIG_NROS_XRCE_AGENT_PORT=2018
 CONFIG_MAX_PTHREAD_MUTEX_COUNT=16
 "#
         .to_string(),

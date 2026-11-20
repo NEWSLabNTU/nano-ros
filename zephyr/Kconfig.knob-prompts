@@ -13,6 +13,18 @@ config NROS_ARENA_EXHAUSTION_IS_FATAL
 config NROS_BOOT_REPORT
     bool "Write a boot self-report into RAM"
 
+config NROS_CAPABILITY_LIFECYCLE
+    bool "The image's bringup declares the lifecycle capability"
+
+config NROS_CAPABILITY_PARAM_SERVICES
+    bool "The image's bringup declares the param_services capability"
+
+config NROS_CAPABILITY_ROSOUT
+    bool "The image's bringup declares the rosout capability"
+
+config NROS_CAPABILITY_SIM_TIME
+    bool "The image's bringup declares the sim_time capability"
+
 config NROS_CLOCK_BOARD_RESYNC_INTERVAL_MS
     int "Re-ask the board's wall clock every (ms), 0 for once at boot"
 
@@ -149,6 +161,9 @@ config NROS_PARAMS_MAX_STRING_VALUE_BYTES
 config NROS_PARAMS_SERVICE_INBOX_BYTES
     int "Parameter/lifecycle service inbox slot size (bytes, -1 = derive)"
 
+config NROS_PARAMS_STORE
+    bool "The image's launch file seeds a parameter"
+
 config NROS_PUBSUB_QOS_DEPTH
     int "QoS history depth the arena budgets per subscription"
 
@@ -192,6 +207,12 @@ config NROS_CYCLONEDDS_DOMAIN_ID
 endif # NROS_RMW_CYCLONEDDS
 
 if NROS_RMW_XRCE
+
+config NROS_XRCE_AGENT_ADDR
+    string "XRCE-DDS Agent address"
+
+config NROS_XRCE_AGENT_PORT
+    int "XRCE-DDS Agent port"
 
 config NROS_XRCE_BUFFER_BYTES
     int "Per-slot static buffer size"
@@ -325,6 +346,11 @@ config NROS_ZENOH_LINK_CAN
 
 config NROS_ZENOH_LINK_ISOTP
     bool "CAN unicast over ISO-TP"
+
+config NROS_ZENOH_LINK_SERIAL
+    bool "Serial/UART link"
+    depends on SERIAL
+    depends on SERIAL_SUPPORT_INTERRUPT
 
 config NROS_ZENOH_LINK_TCP
     bool "TCP link"

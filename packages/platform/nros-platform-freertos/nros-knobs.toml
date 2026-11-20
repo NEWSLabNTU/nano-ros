@@ -28,3 +28,13 @@ stopped by the MPU. 1 keeps the guard. Unset keeps the board's own default:
 on for a board that has a guard (MPS2-AN385 guards the lowest 256 bytes of
 each task stack), off for one that does not.
 '''
+
+[[knob]]
+key = "freertos.trace"
+scope = "image"
+class = "internal"
+retired = [{ spelling = "env:NROS_TRACE" }]
+help = '''
+1 builds the FreeRTOS board's Tonbandgeraet trace hooks and library; the
+`just freertos trace` recipe sets it.
+'''

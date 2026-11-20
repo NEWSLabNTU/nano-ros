@@ -16,7 +16,7 @@
 # `list` is one of kconfig | tenant | cmake | build-env; a Kconfig name is
 # spelled `CONFIG_<SYMBOL>`.
 
-pending_entries = 34
+pending_entries = 1
 
 # --- exempt: kconfig -----------------------------------------------
 
@@ -262,6 +262,76 @@ list = "cmake"
 name = "NROS_XRCE_CFFI_OUT_DIR"
 reason = "build plumbing, not a setting: where the XRCE backend's cffi build writes, which its own cmake computes"
 
+[[exempt]]
+list = "cmake"
+name = "NROS_PLATFORM"
+reason = "the cmake road's command-line spelling of the image's platform, which an image never states: the CLI derives it from the board (RFC-0098 D3) and a cmake leaf passes it as -DNROS_PLATFORM, as -DNROS_DOMAIN_ID is that road's channel for domain_id; a selection, not a knob, so no ladder row applies"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_ROS_EDITION"
+reason = "the cmake road's command-line spelling of the ROS edition the image speaks, a selection the CLI resolves from the workspace's ROS install and passes down, not a value with a default ladder"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_FEATURES"
+reason = "the cmake road's spelling of the image's [system] features, the capability axes the bringup declares; the CLI renders it from the declaration, so it carries a statement rather than being a knob"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_SAFETY_E2E"
+reason = "the cmake spelling of the safety capability axis: cmake/NanoRosCapabilities.cmake sets it from [system] features = [\"safety\"], and nros-c / nros-cpp read it as their own option; the axis in system.toml is the statement"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_BOARD_RUNNER"
+reason = "the board descriptor's runner, published to cmake by zephyr/cmake/nano_ros_use_board.cmake: a fact the board package states in its descriptor, not an image setting"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_S32DS_API"
+reason = "the S32DS IDE integration's own language choice (integrations/s32ds/CMakeLists.txt), the counterpart of the Zephyr module's NROS_API choice, which is exempt as structure"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_STACK_FLOOR"
+reason = "a mode of the build's stack-floor check (CHECK or OFF), which a toolchain file without GCC's -fcallgraph-info turns off; a switch of a build-time check, not an image setting"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_RUST_MAIN_STACK_FLOOR"
+reason = "the Zephyr module's measured refusal threshold for a Rust entry's main stack (zephyr/CMakeLists.txt checks CONFIG_MAIN_STACK_SIZE against it): a constant of the module's check, not an image setting"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_PLATFORM_FREERTOS_HEAP_3"
+reason = "a build switch of the FreeRTOS platform library's own CMake (which heap source it compiles), set per board by the board's cmake file (cmake/board/*.cmake): a fact the board package states"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_PLATFORM_FREERTOS_WITH_NET"
+reason = "a build switch of the FreeRTOS platform library's own CMake (whether it compiles the network glue), set per board by the board's cmake file: a fact the board package states"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_PLATFORM_FREERTOS_WITH_BAREMETAL_COMPAT"
+reason = "a build switch of the FreeRTOS platform library's own CMake (its bare-metal compatibility sources), set per board by the board's cmake file: a fact the board package states"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_PLATFORM_THREADX_WITH_NET"
+reason = "a build switch of the ThreadX platform library's own CMake (whether it compiles the network glue), set per board by its cmake file: a fact the board package states"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_RMW_CYCLONEDDS_FOREIGN_WAKE"
+reason = "a build switch of the Cyclone backend's own CMake, set per board by the host-simulated RTOS boards' cmake files (cmake/board/*.cmake) because their host threads are not kernel threads: a fact the board package states"
+
+[[exempt]]
+list = "cmake"
+name = "NROS_RMW_CYCLONEDDS_FOREIGN_WAKE_BRIDGE"
+reason = "a build switch of the Cyclone backend's own CMake, set per board by the host-simulated RTOS boards' cmake files beside NROS_RMW_CYCLONEDDS_FOREIGN_WAKE: a fact the board package states"
+
 # --- exempt: build-env ---------------------------------------------
 
 [[exempt]]
@@ -279,178 +349,11 @@ list = "build-env"
 name = "NROS_PX4_BRIDGE_GEN"
 reason = "a resource location (RFC-0103 D6): the PX4 bridge example's generated-message directory, read by that example's own build script"
 
-# --- pending: kconfig ----------------------------------------------
 
-[[pending]]
-list = "kconfig"
-name = "CONFIG_NROS_CAPABILITY_LIFECYCLE"
-reason = "classified a row (RFC-0140 D7), not yet folded: a generated west application sets it as a CONFIG_ cache entry (builder/west_app.rs CAPABILITY_KCONFIG), which a prompt-less symbol would refuse"
-
-[[pending]]
-list = "kconfig"
-name = "CONFIG_NROS_CAPABILITY_PARAM_SERVICES"
-reason = "classified a row (RFC-0140 D7), not yet folded: a generated west application sets it as a CONFIG_ cache entry (builder/west_app.rs CAPABILITY_KCONFIG), which a prompt-less symbol would refuse"
-
-[[pending]]
-list = "kconfig"
-name = "CONFIG_NROS_CAPABILITY_ROSOUT"
-reason = "classified a row (RFC-0140 D7), not yet folded: a generated west application sets it as a CONFIG_ cache entry (builder/west_app.rs CAPABILITY_KCONFIG), which a prompt-less symbol would refuse"
-
-[[pending]]
-list = "kconfig"
-name = "CONFIG_NROS_CAPABILITY_SIM_TIME"
-reason = "classified a row (RFC-0140 D7), not yet folded: a generated west application sets it as a CONFIG_ cache entry (builder/west_app.rs CAPABILITY_KCONFIG), which a prompt-less symbol would refuse"
-
-[[pending]]
-list = "kconfig"
-name = "CONFIG_NROS_DOMAIN_ID"
-reason = "a statement's Kconfig symbol (RFC-0140 D1), written by the module hook's fragment from system.toml as a conf line, so it keeps its prompt; not yet rendered from its statement row (the domain_id statement)"
-
-[[pending]]
-list = "kconfig"
-name = "CONFIG_NROS_LOCATOR"
-reason = "a statement's Kconfig symbol (RFC-0140 D1), written by the module hook's fragment from system.toml as a conf line, so it keeps its prompt; not yet rendered from its statement row (the locator statement; two board confs assign it too)"
-
-[[pending]]
-list = "kconfig"
-name = "CONFIG_NROS_PARAMS_STORE"
-reason = "classified a row (RFC-0140 D7), not yet folded: a generated west application sets it as a CONFIG_ cache entry (builder/west_app.rs CAPABILITY_KCONFIG), which a prompt-less symbol would refuse; its build variable is spelled NROS_PARAM_STORE today (core's [[kconfig]] row), which the fold renames"
-
-[[pending]]
-list = "kconfig"
-name = "CONFIG_NROS_XRCE_AGENT_ADDR"
-reason = "classified a row (RFC-0140 D7), not yet folded: the XRCE half of the locator statement, split by the fragment and assigned by the nros-xrce snippet's conf, so it keeps its prompt"
-
-[[pending]]
-list = "kconfig"
-name = "CONFIG_NROS_XRCE_AGENT_PORT"
-reason = "classified a row (RFC-0140 D7), not yet folded: the XRCE half of the locator statement, split by the fragment and assigned by the nros-xrce snippet's conf and by test harnesses on the command line, so it keeps its prompt"
-
-[[pending]]
-list = "kconfig"
-name = "CONFIG_NROS_ZENOH_LINK_SERIAL"
-reason = "classified a row (RFC-0140 D7), not yet folded: three conf files assign it (the nucleo-f767zi and rpi-pico-w board prj.conf, cmake/zephyr/mps2-an385-serial.conf) and a system.toml image cannot assign a prompt-less symbol; the fold moves them to the board descriptors or to what transport = serial implies"
-
-# --- pending: cmake ------------------------------------------------
-
-[[pending]]
-list = "cmake"
-name = "NROS_BOARD_RUNNER"
-reason = "classified a row by phase-581 W0 (RFC-0140 D7); not yet folded: the board's runner"
-
-[[pending]]
-list = "cmake"
-name = "NROS_FEATURES"
-reason = "classified a row by phase-581 W0 (RFC-0140 D7); not yet folded: `[system] features`, the capability axes"
-
-[[pending]]
-list = "cmake"
-name = "NROS_LINK_IP"
-reason = "classified a row by phase-581 W0 (RFC-0140 D7); not yet folded: the IP link set, implied by `transport`"
-
-[[pending]]
-list = "cmake"
-name = "NROS_PLATFORM"
-reason = "classified a row by phase-581 W0 (RFC-0140 D7); not yet folded: the image's platform, a selection the CLI derives from the board"
-
-[[pending]]
-list = "cmake"
-name = "NROS_PLATFORM_FREERTOS_HEAP_3"
-reason = "classified a row by phase-581 W0 (RFC-0140 D7); not yet folded: the FreeRTOS heap implementation"
-
-[[pending]]
-list = "cmake"
-name = "NROS_PLATFORM_FREERTOS_WITH_BAREMETAL_COMPAT"
-reason = "classified a row by phase-581 W0 (RFC-0140 D7); not yet folded: the FreeRTOS bare-metal compatibility layer"
-
-[[pending]]
-list = "cmake"
-name = "NROS_PLATFORM_FREERTOS_WITH_NET"
-reason = "classified a row by phase-581 W0 (RFC-0140 D7); not yet folded: whether the FreeRTOS platform has a network stack"
-
-[[pending]]
-list = "cmake"
-name = "NROS_PLATFORM_THREADX_WITH_NET"
-reason = "classified a row by phase-581 W0 (RFC-0140 D7); not yet folded: whether the ThreadX platform has a network stack"
-
-[[pending]]
-list = "cmake"
-name = "NROS_RMW_CYCLONEDDS_FOREIGN_WAKE"
-reason = "classified a row by phase-581 W0 (RFC-0140 D7); not yet folded: a Cyclone backend policy on host-simulated RTOS boards"
-
-[[pending]]
-list = "cmake"
-name = "NROS_RMW_CYCLONEDDS_FOREIGN_WAKE_BRIDGE"
-reason = "classified a row by phase-581 W0 (RFC-0140 D7); not yet folded: a Cyclone backend policy on host-simulated RTOS boards"
-
-[[pending]]
-list = "cmake"
-name = "NROS_ROS_EDITION"
-reason = "classified a row by phase-581 W0 (RFC-0140 D7); not yet folded: the ROS edition the image speaks"
-
-[[pending]]
-list = "cmake"
-name = "NROS_RUST_MAIN_STACK_FLOOR"
-reason = "classified a row by phase-581 W0 (RFC-0140 D7); not yet folded: a byte count, so its row name ends in `_bytes`"
-
-[[pending]]
-list = "cmake"
-name = "NROS_S32DS_API"
-reason = "classified a row by phase-581 W0 (RFC-0140 D7); not yet folded: the S32DS integration's language API"
-
-[[pending]]
-list = "cmake"
-name = "NROS_SAFETY_E2E"
-reason = "classified a row by phase-581 W0 (RFC-0140 D7); not yet folded: the end-to-end safety capability"
-
-[[pending]]
-list = "cmake"
-name = "NROS_STACK_FLOOR"
-reason = "classified a row by phase-581 W0 (RFC-0140 D7); not yet folded: a stack floor in bytes"
 
 # --- pending: build-env --------------------------------------------
 
 [[pending]]
 list = "build-env"
-name = "NROS_DECLARED_MAX_ARRAY_LEN"
-reason = "classified a carrier row by RFC-0140 D7 (a fact the build derives and hands to a build script); not yet folded: the declared parameter array bound"
-
-[[pending]]
-list = "build-env"
-name = "NROS_DECLARED_MAX_BYTE_ARRAY_LEN"
-reason = "classified a carrier row by RFC-0140 D7 (a fact the build derives and hands to a build script); not yet folded: the declared parameter byte-array bound"
-
-[[pending]]
-list = "build-env"
-name = "NROS_DECLARED_MAX_STRING_ARRAY_LEN"
-reason = "classified a carrier row by RFC-0140 D7 (a fact the build derives and hands to a build script); not yet folded: the declared parameter string-array bound"
-
-[[pending]]
-list = "build-env"
-name = "NROS_DECLARED_MAX_STRING_VALUE_LEN"
-reason = "classified a carrier row by RFC-0140 D7 (a fact the build derives and hands to a build script); not yet folded: the declared parameter string bound"
-
-[[pending]]
-list = "build-env"
-name = "NROS_ENTITY_APP_QUERYABLES"
-reason = "classified a carrier row by RFC-0140 D7 (a fact the build derives and hands to a build script); not yet folded: the application's queryable count"
-
-[[pending]]
-list = "build-env"
-name = "NROS_ENTITY_DECLARED_DEPTHS"
-reason = "classified a carrier row by RFC-0140 D7 (a fact the build derives and hands to a build script); not yet folded: the declared subscription QoS depths"
-
-[[pending]]
-list = "build-env"
 name = "NROS_EXECUTOR_BACKING_SECTION"
-reason = "classified a row (RFC-0140 D7): the linker section the executor backing goes in, a board fact; not yet folded"
-
-[[pending]]
-list = "build-env"
-name = "NROS_LINK_IP"
-reason = "classified a carrier row (RFC-0140 D7): the IP link set `transport` implies; not yet folded"
-
-[[pending]]
-list = "build-env"
-name = "NROS_TRACE"
-reason = "classified a row (RFC-0140 D7): the FreeRTOS example's trace build switch; not yet folded"
+reason = "classified a row (RFC-0140 D7), not yet folded: the linker section the executor backing goes in, a board fact a user sets; as a public row it needs a stated default, which only a Kconfig definition (a new .config symbol on every Zephyr image) or a typed ladder field gives it, and the catalog's NO_DEFAULT ratchet refuses a new row without one; awaiting a ruling on which"

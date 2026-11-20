@@ -210,6 +210,76 @@ those. Ask the tool, which reads it from the ELF's own symbol size:
 '''
 
 [[knob]]
+key = "capability.lifecycle"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "bool"
+prompt = "The image's bringup declares the lifecycle capability"
+kconfig_attrs = [
+    "default n",
+]
+help = '''
+Set by `nros build` from the bringup's `[system] features` or its
+`[lifecycle]` block. See capability.param_services.
+'''
+
+[[knob]]
+key = "capability.param_services"
+scope = "image"
+class = "public"
+type = "bool"
+prompt = "The image's bringup declares the param_services capability"
+kconfig_attrs = [
+    "default n",
+]
+help = '''
+Set by `nros build` from the bringup's `[system] features`: a generated
+west application states it as the image's override, a system.toml image
+renders it from the declaration. Do not set it by hand: the declaration
+is the source. It exists so Kconfig defaults that depend on what the
+image DECLARES -- today only memory.heap_bytes -- can say so.
+'''
+
+[[knob]]
+key = "capability.rosout"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "bool"
+prompt = "The image's bringup declares the rosout capability"
+kconfig_attrs = [
+    "default n",
+]
+help = '''
+Set by `nros build` from the bringup's `[system] features` and its
+`node_interfaces` switch. See
+capability.param_services. A hand-written application's module
+reads it to choose the `rosout` cargo feature.
+'''
+
+[[knob]]
+key = "capability.sim_time"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "bool"
+prompt = "The image's bringup declares the sim_time capability"
+kconfig_attrs = [
+    "default n",
+]
+help = '''
+Set by `nros build` from the bringup's `[system] features` and its
+`node_interfaces` switch. See capability.param_services. A
+hand-written application's module reads it to choose the `sim-time`
+cargo feature: every node serving parameters then declares
+`use_sim_time`, and setting it true subscribes `/clock`.
+'''
+
+[[knob]]
 key = "clock.board_resync_interval_ms"
 scope = "image"
 class = "public"
@@ -487,6 +557,73 @@ retired = [{ spelling = "kconfig:CONFIG_NROS_CONSOLE_WHOLE_LINES_BUFFER" }]
 help = '''
 Thread-local storage, so every thread pays it. A longer line is sent in
 pieces, each still whole.
+'''
+
+[[knob]]
+key = "declared.max_array_len"
+scope = "image"
+class = "carrier"
+carries = "the parameter array bound the image's contract declares"
+help = '''
+The largest array a parameter the image's contract declares can hold, as
+`nros` derives it and hands it to nros-params' build script. Not a setting:
+it is derived from the declaration; params.max_array_len sizes the store.
+'''
+
+[[knob]]
+key = "declared.max_byte_array_len"
+scope = "image"
+class = "carrier"
+carries = "the parameter byte-array bound the image's contract declares"
+help = '''
+The largest byte array a parameter the image's contract declares can hold,
+as `nros` derives it for nros-params' build script. Not a setting: it is
+derived from the declaration.
+'''
+
+[[knob]]
+key = "declared.max_string_array_len"
+scope = "image"
+class = "carrier"
+carries = "the parameter string-array bound the image's contract declares"
+help = '''
+The largest string array a parameter the image's contract declares can
+hold, as `nros` derives it for nros-params' build script. Not a setting: it
+is derived from the declaration.
+'''
+
+[[knob]]
+key = "declared.max_string_value_len"
+scope = "image"
+class = "carrier"
+carries = "the parameter string bound the image's contract declares"
+help = '''
+The longest string a parameter the image's contract declares can hold, as
+`nros` derives it for nros-params' build script. Not a setting: it is
+derived from the declaration.
+'''
+
+[[knob]]
+key = "entity.app_queryables"
+scope = "image"
+class = "carrier"
+carries = "the queryables the application's components declare"
+help = '''
+The queryables the image's own components declare (service servers and
+action servers), as the entity inventory counts them for the zenoh
+backend's build script, apart from the ones nano-ros adds itself. Not a
+setting: entity.max_queryables is the demand an image states.
+'''
+
+[[knob]]
+key = "entity.declared_depths"
+scope = "image"
+class = "carrier"
+carries = "the subscription QoS depths the image's contract declares"
+help = '''
+The declared QoS depth of each subscription (`type|topic=depth` entries),
+as the entity inventory hands them to nros-node's build script. Not a
+setting: the depths are the contract's.
 '''
 
 [[knob]]
@@ -1277,6 +1414,18 @@ before initializing the RMW transport.
 '''
 
 [[knob]]
+key = "link.ip"
+scope = "image"
+class = "carrier"
+carries = "the image's locator (a serial or CAN link has no IP link)"
+help = '''
+0 drops the IP (TCP/UDP) link C of the zenoh and XRCE backends, which
+--gc-sections then removes. Set by `nros` when the image's locator is a
+serial link; the cmake road also takes it as -DNROS_LINK_IP. Not a setting:
+state the locator.
+'''
+
+[[knob]]
 key = "log.buffer_bytes"
 scope = "image"
 class = "public"
@@ -2011,6 +2160,29 @@ Must be >= 1. Maps to NROS_PARAMS_SERVICE_INBOX_DEPTH.
 '''
 
 [[knob]]
+key = "params.store"
+scope = "image"
+class = "public"
+type = "bool"
+prompt = "The image's launch file seeds a parameter"
+kconfig_attrs = [
+    "default n",
+]
+retired = [
+    { spelling = "kconfig:CONFIG_NROS_PARAM_STORE" },
+    { spelling = "env:NROS_PARAM_STORE" },
+]
+help = '''
+Set by `nros build` when a node in the image's launch file carries a
+<param>. A seed builds the parameter store through the same
+declare path a param_services image uses, so the store's heap is needed
+whether or not the bringup declares the axis. It implies the STORE, not
+the six services: declaring parameters locally is legitimate without
+them. A store reached only from application code is invisible to the
+build and is refused at run time, with the size it asked for.
+'''
+
+[[knob]]
 key = "pubsub.qos_depth"
 scope = "image"
 class = "public"
@@ -2428,6 +2600,14 @@ retired = [
     { spelling = "env:NROS_DOMAIN_ID", instead = "state `domain_id` under `[system]` (or `[image.<id>]`) in system.toml (it reaches the build as NROS_ENTRY_DOMAIN_ID), and ROS_DOMAIN_ID overrides it at run time on a target with a process environment" },
 ]
 help = "[system] / [image.<id>] domain_id. Overridden at run time by ROS_DOMAIN_ID."
+type = "int"
+prompt = "ROS 2 Domain ID"
+kconfig_attrs = [
+    "default 0",
+]
+kconfig_help = '''
+ROS 2 domain ID for topic isolation.
+'''
 
 [[statement]]
 key = "locator"
@@ -2435,6 +2615,42 @@ carrier = true
 zephyr = true
 retired = [{ spelling = "kconfig:CONFIG_NROS_ZENOH_LOCATOR" }]
 help = "[system] / [image.<id>] locator: where the image connects. Overridden at run time by NROS_LOCATOR."
+type = "string"
+prompt = "Zenoh router locator"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "default \"tcp/127.0.0.1:7447\"",
+]
+kconfig_help = '''
+Zenoh router address. Supported formats:
+  TCP:    "tcp/IP:PORT"       (e.g. "tcp/127.0.0.1:7447")
+  Serial: "serial/DEVICE#baudrate=RATE"
+
+7447 is the port `rmw_zenoh_cpp` uses on BOTH sides of a ROS 2
+deployment: it is what `ros2 run rmw_zenoh_cpp rmw_zenohd` listens on
+and what a `rmw_zenoh_cpp` node connects to, and it is what our own
+launcher defaults to (`just zenohd` -> `nros_router_exec
+"${NROS_LOCATOR:-tcp/127.0.0.1:7447}"`, `nros_router_hint`).
+
+This default was 7456, which is nothing's default but this line's. The
+two halves of our OWN documented workflow therefore disagreed: a user
+who ran `just zenohd` and then their Zephyr image got
+
+    executor open failed: Transport(ConnectionFailed)
+
+with a router running the whole time, and a `ros2 topic echo` against
+the 7456 router got "Unable to connect to a Zenoh router" from the ROS
+side for the mirror-image reason. Neither message names a port.
+
+Safe to move because a fixture that needs an isolated router ALLOCATES
+one and passes it explicitly (`west_zenoh_locator`, or the role-leaf
+formula in `scripts/build/zephyr-fixture-leaves.sh` -> a
+`-DCONFIG_NROS_LOCATOR` define), so this default is what a USER
+gets, not what the matrix runs on. Measured over the built tree when
+this changed: of 35 zephyr images carrying a locator, 34 set their own
+and 1 (`build-logging-smoke`, which publishes nothing) rode the
+default. No fixture claims 7447.
+'''
 
 [[statement]]
 key = "node_name"
@@ -2683,24 +2899,3 @@ foreign = "rust"
 disposition = "respect"
 parse = "str"
 help = "The log level of the linux board's stdout sink, Rust road only."
-
-# ---------------------------------------------------------------------------
-# Hand-written `zephyr/Kconfig` symbols that replaced others (RFC-0140 Appendix
-# A.2, phase-581 W6). Each holds the `kconfig:` spellings it retired, which the
-# module hook refuses in a conf file or a -DCONFIG_ entry, in a system.toml
-# project and in a guest, naming `symbol`. `env` is the build variable the
-# module forwards the symbol's value as, when that is not `NROS_` plus the
-# symbol (the Rust lane reads the symbol from $DOTCONFIG under it). Phase-581
-# W9 folds these symbols into knob rows. Sorted by symbol.
-
-[[kconfig]]
-symbol = "CONFIG_NROS_PARAMS_STORE"
-env = "NROS_PARAM_STORE"
-retired = [{ spelling = "kconfig:CONFIG_NROS_PARAM_STORE" }]
-
-[[kconfig]]
-symbol = "CONFIG_NROS_ZENOH_LINK_SERIAL"
-retired = [
-    { spelling = "kconfig:CONFIG_NROS_TRANSPORT_SERIAL", instead = "it only selected the zenoh serial link: state the image's transport as serial in system.toml (`[image.<id>] transport`), or set CONFIG_NROS_ZENOH_LINK_SERIAL=y in a guest's conf" },
-]
-
