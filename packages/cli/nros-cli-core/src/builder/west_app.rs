@@ -1255,7 +1255,8 @@ mod tests {
         );
         assert!(at("unset(CLI_CONFIG_NROS_CAPABILITY_LIFECYCLE CACHE)") > 0);
         assert!(
-            !s.lines().any(|l| l.starts_with("set(CONFIG_NROS_CAPABILITY")),
+            !s.lines()
+                .any(|l| l.starts_with("set(CONFIG_NROS_CAPABILITY")),
             "{s}"
         );
     }

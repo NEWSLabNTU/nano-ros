@@ -692,6 +692,10 @@ def consumed():
         text = f.read_text(errors="replace")
         if "NROS_DECLARED_" not in text:
             continue
+        # phase-581 W9 -- the knob registry's GENERATED tables name every
+        # carrier row (`declared.*`) as data; they read nothing.
+        if "@generated" in text.split("\n", 1)[0]:
+            continue
         reads, watches = reads_and_watches(text)
         for n in reads | watches:
             seen.setdefault(n, []).append((f, n in reads, n in watches))
