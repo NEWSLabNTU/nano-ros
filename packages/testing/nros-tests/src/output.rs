@@ -2767,3 +2767,26 @@ pub const ENV_OVERRIDES_NODE_NAMESPACE: &str = "'s namespace `";
 /// RFC-0140 D9 — `$NROS_SESSION_MODE` overriding the session file's `mode`:
 /// `NROS_SESSION_MODE=<env> overrides the session file's mode=<stated>`.
 pub const ENV_OVERRIDES_SESSION_MODE: &str = "overrides the session file's mode=";
+
+/// RFC-0140 D4 (phase-581 W13) — a retired variable with a manual
+/// replacement, refused at startup: `<VAR> is retired and no longer read: use
+/// <instead>` (`nros_env::Refusal`). The six `ZENOH_*` variables nano-ros
+/// invented each name their `ZENOH_CONFIG_OVERRIDE` key after it.
+pub const ENV_RETIRED_USE: &str = " is retired and no longer read: use ";
+
+/// RFC-0140 D9 (phase-581 W13) — `$ZENOH_SESSION_CONFIG_URI` set on an image
+/// that baked a session file: `ZENOH_SESSION_CONFIG_URI=<path> replaces the
+/// image's baked session file (rmw_config) whole`.
+pub const ZENOH_URI_REPLACES_BAKED_FILE: &str =
+    " replaces the image's baked session file (rmw_config) whole";
+
+/// RFC-0140 D9 (phase-581 W13) — `$ZENOH_CONFIG_OVERRIDE` changing keys the
+/// image's baked session file states: `ZENOH_CONFIG_OVERRIDE overrides the
+/// image's baked session file's <key>=<file value>, …`.
+pub const ZENOH_OVERRIDE_CHANGES_BAKED_FILE: &str =
+    "ZENOH_CONFIG_OVERRIDE overrides the image's baked session file's ";
+
+/// RFC-0140 D9 (phase-581 W13) — `$CYCLONEDDS_URI` set on an image that baked
+/// a Cyclone file: `CYCLONEDDS_URI=<v> composes with the image's baked
+/// rmw_config: Cyclone applies both, …`.
+pub const CYCLONEDDS_URI_COMPOSES: &str = " composes with the image's baked rmw_config";
