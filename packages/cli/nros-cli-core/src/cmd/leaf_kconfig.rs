@@ -1262,7 +1262,7 @@ endif # NROS
         let (_d, l) = leaf(
             "[system]\nname = \"t\"\nrmw = \"zenoh\"\n\n\
              [image.zephyr]\nboard = \"zephyr\"\nlocator = \"tcp/10.0.2.2:7447\"\n\
-             env = { NROS_EXECUTOR_BACKING_SECTION = \".dtcm\" }\n\
+             env = { APP_GREETING = \"hello\" }\n\
              knobs = { executor = { max_cbs = 13 }, entity = { max_queryables = 9 }, \
              zenoh = { tx_batch = true } }\n",
             &[],
@@ -1281,13 +1281,10 @@ endif # NROS
             "the demand is a Kconfig knob"
         );
         assert_eq!(k["CONFIG_NROS_ZENOH_TX_BATCH"], "y", "a bool takes y/n");
-        assert!(!m.contains_key("CONFIG_NROS_EXECUTOR_BACKING_SECTION"));
+        assert!(!m.contains_key("CONFIG_APP_GREETING"));
         assert_eq!(
             r.cargo_rows,
-            BTreeMap::from([(
-                "NROS_EXECUTOR_BACKING_SECTION".to_string(),
-                ".dtcm".to_string()
-            )]),
+            BTreeMap::from([("APP_GREETING".to_string(), "hello".to_string())]),
             "no Kconfig symbol: the --config file carries it"
         );
         let text = fragment_text(&l, &r).unwrap();
