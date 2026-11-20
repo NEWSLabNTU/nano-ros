@@ -108,7 +108,7 @@ differing).
 
 ## 6. The `freertos-posix` Rust road (Decision 11)
 
-Measured once, by hand: no lasting test (section 8). The rust bringup was
+Measured once, by hand: no lasting test (section 9). The rust bringup was
 given, for the run only, `[image.rust_freertos] board = "freertos-posix"`
 with `domain_id = 42` and `locator = "tcp/127.0.0.1:9"`, and a fixture row
 for it; `workspace-fixtures-build.sh freertos-posix rust` built it in 42 s.
@@ -143,15 +143,24 @@ rung is the board's config (`over_board_defaults`) whether or not
   `the_rung_hands_the_core_what_the_environment_set`.
 - `nros-c` and `nros-cpp` lib tests: 166 passed.
 
-## 8. Not done
+## 8. The PX4 examples
+
+The three Rust companions (`px4-stub`, `offboard-companion`, `px4-probe`)
+were built as `just px4 build-fixtures` builds them: `nros px4 msgs` against
+a PX4-Autopilot `msg` tree, `nros configure`, `cargo build --target-dir
+target-xrce`. All three finished (about 21 s each), no error. The worktree
+has no PX4 tree of its own, so the msg tree was the main checkout's, read
+only; the recipe itself re-roots `PX4_AUTOPILOT_DIR` onto the worktree, so
+it was run by hand. The uORB bridge builds only inside a PX4 SITL tree
+(`just px4 build-bridge-example`), which this host does not have: its edit
+was reverted, and its `NROS_LOCATOR` read stays in W11's baseline for W15.
+
+## 9. Not done
 
 - A lasting test for the `freertos-posix` Rust road. A fixture row at
   `(FreertosPosix, Rust, Zenoh, Workspace)` must be modeled by a
   `matrix::CELLS` cell (`fixture_rows_all_modeled_by_matrix`), and that cell
-  is generated from the board-support registry
-  (`packages/boards/board-support-cells.toml`), where it becomes evidence for
-  the board's Rust road in the book. That is a registry decision, left to a
-  ruling.
-- The PX4 examples (`examples/px4/rust/companion/*`, the uORB bridge) were
-  changed and not compiled here: they need `nros generate-px4-msgs` and the
-  PX4 lane.
+  is generated from the board-support registry, where it becomes evidence
+  for the board's Rust road in the book. Ruled 2026-11-21: W16 adds it with
+  that board-support row.
+- The uORB bridge (section 8): W15.

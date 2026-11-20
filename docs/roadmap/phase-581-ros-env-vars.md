@@ -416,15 +416,24 @@ board and RMW packages are self-contained.
   `mode` property is left out of the open). `NROS_RMW` is compared, never
   selected. The `freertos-posix` Rust road resolves through
   `nros::env::resolve_hosted` (Decision 11), without the warning, like
-  `threadx-linux`. The PX4 examples read through the registry, and W11's
-  baseline loses its two W12 entries (104 to 102 entries, 163 to 156 files).
+  `threadx-linux`. The three PX4 Rust companions read through
+  `nros::env::resolve_hosted` (built here against PX4's `msg` tree), so
+  W11's baseline loses the `ROS_DOMAIN_ID` entry and three of
+  `NROS_LOCATOR`'s four files (104 to 103 entries, 163 to 157 files); the
+  uORB bridge's `NROS_LOCATOR` read stays, for W15 (it builds only in a PX4
+  SITL tree).
   Acceptance ran per row on C, C++ and Rust `linux` images:
   `tests/host_connect_facts.rs` (a third image per language, `<lang>_identity`,
   and two new tests, one against a router reading the graph); the
   `freertos-posix` Rust road was measured once by hand, because a lasting
   fixture there needs a `(FreertosPosix, Rust)` matrix cell from the
-  board-support registry (left to a ruling). Measured in
-  [data](data/phase-581-w12-measure.md).
+  board-support registry (ruled 2026-11-21: W16, with that board-support
+  row). Measured in [data](data/phase-581-w12-measure.md).
+- Ruled 2026-11-21: renaming every node (stock rcl's global remap, with its
+  multi-node consequence stated in the changelog), warning only against a
+  launch-declared value, `NROS_SESSION_MODE` over the file's `mode` (a
+  behaviour change, stated as one), `NROS_RMW` compare-only, and the C
+  `main.h` macro are accepted.
 - `ROS_DOMAIN_ID`, `NROS_LOCATOR`, `NROS_RMW`, `NROS_NODE_NAME`,
   `NROS_NODE_NAMESPACE`, `NROS_SESSION_MODE` through `nros-env`, with the
   mismatch warning for the four issue 2714 did not cover; the
@@ -492,6 +501,12 @@ board and RMW packages are self-contained.
   but no `metadata` owner word exists, and adding one is a breaking registry
   change. W15 decides it in its design: a new owner word and a `listed` env
   row, or a probe that takes the path another way.
+- From W12 (ruled 2026-11-21): the PX4 uORB bridge
+  (`examples/px4/cpp/bridge/src/uorb_bridge_pkg/src/UorbBridge.cpp`) reads
+  `NROS_LOCATOR` through `<nros/env.h>`, compiled on the PX4 lane
+  (`just px4 build-bridge-example`); and the boot line names the backend
+  the same way on every road (W12 measured `(unique) (default)` on Rust and
+  `zenoh (baked)` on C/C++ for one stated `rmw`).
 - **Acceptance:** W11's baseline is empty and deleted; `NROS_ENTRY_SPIN_MS`
   has one reader; a CLI test configures an embedded image with
   `ROS_DOMAIN_ID` set and finds the note once, and with nothing set finds
@@ -507,6 +522,10 @@ board and RMW packages are self-contained.
   corrected if W0 says so; RFC-0103 D2b/D6, RFC-0049, RFC-0071 D18 and
   RFC-0133 carry an "Amended by RFC-0140" note; CLAUDE.md's knob-registry
   line names the contributor files and the naming rule.
+- From W12 (ruled 2026-11-21): add the `(FreertosPosix, Rust, Zenoh,
+  Workspace)` cell and a lasting test once its board-support row is ruled
+  (W12 measured the board's Rust road by hand,
+  [data](data/phase-581-w12-measure.md) section 6).
 - Cleanup left by W9 (ruled 2026-11-20): retire the two deprecated aliases
   W9 kept live so the `.config` acceptance held, `zephyr.tier_stacks_in_dtcm`
   (as a `kconfig:` spelling of `zephyr.sched_task_stacks_in_dtcm`) and
