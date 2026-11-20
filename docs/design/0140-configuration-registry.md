@@ -1033,6 +1033,15 @@ reopened Q1 with a wider scope; this revision answers Q1.
   `freertos.trace`) and fourteen cmake names are exempt with a reason (the
   cmake road's statement spellings, board-package switches, module check
   constants); one entry stays pending, `NROS_EXECUTOR_BACKING_SECTION`.
+- 2026-11-20: **phase-581 W9, third part.** G4 holds at zero pending:
+  `executor.backing_section` is a typed ladder field (empty default, no
+  Kconfig symbol). D7's typed tenants are generated: a ladder row is its
+  field in `nros-platform-config/src/tenants.rs`, rendered by
+  `scripts/gen-knob-registry.py` with the tenant's name list, its rung merge
+  (`or`) and its accessors; a ladder row with no Kconfig `type` states its
+  Rust type as `ladder_type` (`bool`, `string`; otherwise a size). zenoh's
+  `tx`/`wire`/`limits` sub-tables, already gone from the TOML in W5, are gone
+  from the Rust too. The gate refuses a tenant struct written by hand.
 
 ## Appendix A - Settings that break the rule on `origin/main` (88)
 

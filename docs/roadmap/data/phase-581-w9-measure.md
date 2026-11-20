@@ -142,3 +142,17 @@ generated section.
 Kconfig entries (all exempt structure), 55 tenant fields, 111 cmake entries,
 42 build-script reads; 65 exemptions, 1 pending
 (`NROS_EXECUTOR_BACKING_SECTION`).
+
+## 5. Third part (2026-11-20)
+
+`executor.backing_section` folded (a typed ladder field, no Kconfig symbol)
+and the typed tenants generated into `nros-platform-config/src/tenants.rs`.
+Same seven images, re-configured on the third part's tip: every `.config` is
+byte-identical to the second part's (0 value diffs, 0 lines changed), so
+the values against the W8 base are unchanged from section 4.
+
+`just check hand-kept-config-lists` on the third part's tip: 15 hand
+Kconfig entries (all exempt structure), 56 tenant fields (0 hand-written),
+111 cmake entries, 42 build-script reads; 65 exemptions, 0 pending.
+`nros knob list` prints 175 rows.
+
