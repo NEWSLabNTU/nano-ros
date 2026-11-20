@@ -1011,6 +1011,28 @@ reopened Q1 with a wider scope; this revision answers Q1.
   ([data](../roadmap/data/phase-581-w9-measure.md)). The kernel heap default
   sits outside the per-member blocks, so an RMW with its own module needs
   none.
+- 2026-11-20: **phase-581 W9, second part.** Every hand setting of
+  `zephyr/Kconfig` outside the exempted structure is now generated. The
+  capability axes, the parameter store, the zenoh serial link and the XRCE
+  agent pair are knob rows; a generated west application states the
+  capability axes as its image's overrides (`NROS_OVERRIDE_<ID>`) instead of
+  `CONFIG_` cache entries a prompt-less symbol would refuse; a `serial/...`
+  locator implies `CONFIG_NROS_ZENOH_LINK_SERIAL` the way it already implies
+  the cargo lanes' link knobs, replacing three conf assignments; the
+  harness passes an image's agent port as an override. `NROS_LOCATOR` and
+  `NROS_DOMAIN_ID` are statement symbols: a `[[statement]]` row may now carry
+  its Kconfig definition (`type`, `prompt`, `kconfig_if`, `kconfig_attrs`,
+  `kconfig_help`), rendered into a second generated section that keeps the
+  prompt, because the fragment writes a statement as a conf line and a guest
+  sets it in prj.conf. With no hand symbol left, the `[[kconfig]]` table is
+  retired: each rename is a `kconfig:` spelling on the row that replaced it.
+  The parameter store's build variable takes its mechanical spelling,
+  `NROS_PARAMS_STORE`. Of the classified cmake names and build carriers,
+  eight carriers are rows (the `declared.*` parameter bounds,
+  `entity.app_queryables`, `entity.declared_depths`, `link.ip`,
+  `freertos.trace`) and fourteen cmake names are exempt with a reason (the
+  cmake road's statement spellings, board-package switches, module check
+  constants); one entry stays pending, `NROS_EXECUTOR_BACKING_SECTION`.
 
 ## Appendix A - Settings that break the rule on `origin/main` (88)
 
@@ -1138,7 +1160,11 @@ As implemented (phase-581 W6): the twelve renamed or retired hand symbols
 carry their old spellings on a `[[kconfig]]` row in core's `knobs.toml` (the
 symbol that replaced them, with `env` naming the build variable the module
 forwards it as where that differs, `NROS_PARAM_STORE`), until W9 folds them
-into knob rows. `CONFIG_NROS_ZEPHYR_TIER_STACK_SIZE` was already the
+into knob rows. W9 folded them, so each old spelling is now a `kconfig:` entry
+in the `retired` list of the row that replaced it, and the `[[kconfig]]`
+table is gone. `CONFIG_NROS_TRANSPORT_SERIAL`'s replacement in a managed
+project is a `serial/...` locator, since `transport` itself was retired in
+favour of the locator's scheme (RFC-0109 D6). `CONFIG_NROS_ZEPHYR_TIER_STACK_SIZE` was already the
 deprecated alias of `CONFIG_NROS_ZEPHYR_SCHED_TASK_STACK_SIZE`, so W6 retires
 it naming `CONFIG_NROS_ZEPHYR_SCHED_TASK_STACK_BYTES` instead of renaming it
 to a `_BYTES` alias nothing would use (awaiting a ruling).
