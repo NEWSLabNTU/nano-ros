@@ -1985,7 +1985,7 @@ function(nros_resolve_knobs)
     else()
         set(_nros_store_seed 0)
     endif()
-    _nros_resolve_knob(NROS_PARAM_STORE "${_nros_store_seed}")
+    _nros_resolve_knob(NROS_PARAMS_STORE "${_nros_store_seed}")
     # phase-446 F2 -- a description's capacity. NOT derivable (the contract
     # declares no descriptions), so it rides the plain ladder like
     # NROS_EXECUTOR_PARAM_SERVICE_BUFFER_BYTES: Kconfig states it, the environment wins.

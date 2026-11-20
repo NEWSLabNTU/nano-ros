@@ -740,7 +740,7 @@ pub const PARAM_STORE_SHAPE_DEP: &str = "DEP_NROS_NODE_PARAM_STORE_SHAPE";
 /// number. When the build carves a parameter store, the store's shape sizes
 /// the executor backing. A sizes probe whose build script does not re-run when
 /// the shape moves emits a museum `NROS_EXECUTOR_SIZE` (measured:
-/// `NROS_PARAM_STORE=1` tripped nros-c's `EXECUTOR_OPAQUE_U64S too small`
+/// `NROS_PARAMS_STORE=1` tripped nros-c's `EXECUTOR_OPAQUE_U64S too small`
 /// assert). Watched explicitly, so the re-run does not depend on how cargo
 /// treats a dependency's metadata.
 pub fn watch_param_store_shape() -> String {

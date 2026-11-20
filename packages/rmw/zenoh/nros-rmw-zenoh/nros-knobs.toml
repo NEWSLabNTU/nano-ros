@@ -462,6 +462,33 @@ Maps to Z_FEATURE_LINK_ISOTP.
 '''
 
 [[knob]]
+key = "zenoh.link_serial"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "bool"
+prompt = "Serial/UART link"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "depends on SERIAL",
+    "depends on SERIAL_SUPPORT_INTERRUPT",
+    "select UART_INTERRUPT_DRIVEN",
+    "default n",
+]
+retired = [{ spelling = "kconfig:CONFIG_NROS_TRANSPORT_SERIAL", type = "bool", instead = "it only selected the zenoh serial link: give the image a `serial/...` locator in system.toml, which implies the zenoh serial link, or turn this knob on in the conf of an application with no system.toml" }]
+help = '''
+Enable serial/UART transport link.
+Maps to Z_FEATURE_LINK_SERIAL.
+
+The link receives through the UART's interrupt (zenoh-pico's RX ring),
+so it selects UART_INTERRUPT_DRIVEN and needs a UART
+driver that supports it. The polled receive path (Zephyr's polled UART read
+plus a yield) is retired: it made a serial
+session's wait a busy loop.
+'''
+
+[[knob]]
 key = "zenoh.link_tcp"
 scope = "image"
 class = "public"
