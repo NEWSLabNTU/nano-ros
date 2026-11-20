@@ -979,7 +979,7 @@ when the RX FIFO holds MORE than this many bytes. The margin from RDRF
 to an overrun is the free FIFO slots plus the shift register, depth +
 1 - (water + 1) = depth - water characters; on the 4-deep S32K344 FIFO
 at 921600 baud (10.85 us a character) that is 44/33/22/11 us for
-0/1/2/3. 2 measured about 3x fewer RX interrupts on the safety island
+0/1/2/3. 2 measured about 3x fewer RX interrupts on an S32K344 serial image
 but 4 overruns a run; 1 halves them against 0 and keeps 3/4 of the
 margin. The field is 2 bits, and the value is clamped to depth - 1 at
 run time. Maps to _Z_ZEPHYR_SERIAL_LPUART_RXWATER.
@@ -1062,7 +1062,7 @@ Maps to _Z_ZEPHYR_SERIAL_RX_RING_BYTES
 (zenoh-pico src/link/transport/serial/uart_zephyr.c), whose default is the same 1024.
 
 The 1024 default is at its edge for a board that JOINS a live domain
-at 921600 baud: the safety island measured a high water
+at 921600 baud: an S32K344 serial image measured a high water
 of 815-1024 with one join in five overflowing, and states 4096. A
 board that joins an idle domain stays far below it. The default is
 not raised here because no lane measures it; read `ring_high_water`
@@ -1130,7 +1130,7 @@ wire time too (about 11 us a byte at 921600, 87 us at 115200).
 The default, 2048, holds one maximum-size frame whole
 (zenoh-pico's largest COBS frame, 1516 bytes) with room to spare, so a
 single send never waits for the wire. It used to be 256, which made
-every publish longer than that wait: on the safety island (S32K344 at
+every publish longer than that wait: on an S32K344 serial image (at
 921600) late spins of 1.4-2.8 ms (nano-ros I12). Raise it when frames
 come in bursts: `_z_zephyr_serial_tx_stats.frames_waited` counts the
 sends that did not fit whole (zero means the ring never filled), with
