@@ -461,6 +461,23 @@ name = "nros-executor-layout"
 version = "0.6.0"
 
 [[package]]
+name = "nros-knob-build"
+version = "0.6.0"
+dependencies = [
+ "nros-knob-catalog",
+ "nros-zephyr-build",
+]
+
+[[package]]
+name = "nros-knob-catalog"
+version = "0.6.0"
+dependencies = [
+ "nros-zephyr-build",
+ "serde",
+ "toml",
+]
+
+[[package]]
 name = "nros-log"
 version = "0.6.0"
 dependencies = [
@@ -552,6 +569,8 @@ dependencies = [
  "atomic-waker",
  "heapless",
  "nros-core",
+ "nros-env",
+ "nros-knob-build",
  "nros-log",
  "nros-platform",
  "nros-platform-config",

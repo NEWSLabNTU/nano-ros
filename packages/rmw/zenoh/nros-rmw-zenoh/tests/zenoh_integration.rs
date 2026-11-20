@@ -644,56 +644,51 @@ fn test_session_open_peer_with_scouting_disabled() {
     assert_peer_open_matches_build(result);
 }
 
-/// Test that a peer session opens with ZENOH_MULTICAST_SCOUTING env var
-///
-/// Verifies that env vars are read and passed through to zenoh-pico
-/// without crashing. Peer mode doesn't require a router.
+/// RFC-0140 Decision 4 (phase-581 W13): the six `ZENOH_*` variables nano-ros
+/// invented are refused where the session opens, before anything else, each
+/// naming its `ZENOH_CONFIG_OVERRIDE` key; they used to be read as property
+/// defaults. Unset again, the open is no longer refused for that reason.
 #[test]
-fn test_session_open_with_env_scouting_disabled() {
-    // Safety: test-only env var manipulation, tests run serially via nextest
-    unsafe { std::env::set_var("ZENOH_MULTICAST_SCOUTING", "false") };
-
-    let config = TransportConfig {
-        locator: None,
-        mode: SessionMode::Peer,
-        properties: &[], // Empty — env var should fill in
-        node_name: "",
-        namespace: "",
-        domain_id: 0,
-    };
-
-    let result = ZenohTransport::open(&config);
-    // Issue 0682 — peer mode is refused BEFORE the property/env plumbing runs, so
-    // this no longer proves the env var reaches zenoh-pico; it proves the refusal.
-    // Still better than the old accept-anything arm, and the gap is recorded
-    // rather than papered over: env/property precedence needs a CLIENT-mode test.
-    assert_peer_open_matches_build(result);
-
-    unsafe { std::env::remove_var("ZENOH_MULTICAST_SCOUTING") };
-}
-
-/// Test that explicit properties take precedence over ZENOH_* env vars
-#[test]
-fn test_session_explicit_props_override_env() {
-    // Safety: test-only env var manipulation, tests run serially via nextest
-    unsafe { std::env::set_var("ZENOH_MULTICAST_SCOUTING", "true") };
-
-    // But explicitly set to "false" via properties
-    let config = TransportConfig {
-        locator: None,
-        mode: SessionMode::Peer,
-        properties: &[("multicast_scouting", "false")],
-        node_name: "",
-        namespace: "",
-        domain_id: 0,
-    };
-
-    let result = ZenohTransport::open(&config);
-    // Issue 0682 — same as above: the refusal precedes the property merge, so this
-    // asserts the refusal; precedence coverage is follow-up work.
-    assert_peer_open_matches_build(result);
-
-    unsafe { std::env::remove_var("ZENOH_MULTICAST_SCOUTING") };
+fn test_retired_zenoh_env_refuses_the_session_open() {
+    for name in [
+        "ZENOH_MULTICAST_SCOUTING",
+        "ZENOH_SCOUTING_TIMEOUT",
+        "ZENOH_LISTEN",
+        "ZENOH_TLS_ROOT_CA_CERTIFICATE",
+        "ZENOH_TLS_ROOT_CA_CERTIFICATE_BASE64",
+        "ZENOH_TLS_VERIFY_NAME_ON_CONNECT",
+    ] {
+        // Safety: test-only env var manipulation, tests run serially via nextest
+        unsafe { std::env::set_var(name, "x") };
+        let config = TransportConfig {
+            locator: None,
+            mode: SessionMode::Peer,
+            properties: &[],
+            node_name: "",
+            namespace: "",
+            domain_id: 0,
+        };
+        let result = ZenohTransport::open(&config);
+        unsafe { std::env::remove_var(name) };
+        assert!(
+            matches!(result, Err(nros_rmw::TransportError::InvalidArgument)),
+            "{name} set: the open must be refused, got {:?}",
+            result.as_ref().err()
+        );
+    }
+    let row = &nros_rmw_zenoh::env_rows::ENV_ROW_ZENOH_CONFIG_OVERRIDE;
+    assert_eq!(
+        row.retired.len(),
+        6,
+        "the six, on the row that replaced them"
+    );
+    assert!(
+        row.retired.iter().all(|r| r
+            .instead
+            .is_some_and(|i| i.starts_with("ZENOH_CONFIG_OVERRIDE='"))),
+        "each names its ZENOH_CONFIG_OVERRIDE key: {:?}",
+        row.retired
+    );
 }
 
 /// Test pub/sub loopback with multicast_scouting disabled

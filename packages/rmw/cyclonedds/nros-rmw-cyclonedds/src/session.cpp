@@ -649,8 +649,26 @@ if (NROS_CYC_COMPOSE_DOMAIN || user_config[0] != '\0') {
     // because that is how a ROS 2 user overrides a shipped config at run time
     // without rebuilding, and taking that away would be the opposite of this
     // phase's goal.
+    const char* env_uri = env_lookup("CYCLONEDDS_URI");
+    // RFC-0140 D9 (phase-581 W13) — compare and report: the variable and a
+    // baked file COMPOSE (both apply, the variable's values over the file's,
+    // a list element appended), which a ROS 2 user who expects the variable
+    // to replace the file would not guess. Once per process.
+    // phase-581 W15 moves the read behind <nros/env.h> with the rest
+    // of this package's reads, and the line to logger `nros.env`.
+    if (env_uri != nullptr && env_uri[0] != '\0' && user_config[0] != '\0') {
+        static bool warned = false;
+        if (!warned) {
+            warned = true;
+            fprintf(stderr,
+                    "nros-rmw-cyclonedds: CYCLONEDDS_URI=%s composes with the image's baked "
+                    "rmw_config: Cyclone applies both, the variable's values over the file's "
+                    "(a list element appends)\n",
+                    env_uri);
+        }
+    }
     const char* frags[4] = {kEmbeddedCycloneConfig, kKconfigCycloneConfig,
-                            user_config, env_lookup("CYCLONEDDS_URI")};
+                            user_config, env_uri};
     // Static, not a local: `session_create` runs on the app task, and 4 KiB of
     // stack is a real ask on an RTOS whose Cyclone threads are hand-sized just
     // above. Cyclone copies the string (`ddsrt_strdup` in `ddsi_config_init`),
