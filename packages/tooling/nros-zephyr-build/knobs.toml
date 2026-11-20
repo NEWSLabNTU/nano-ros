@@ -138,6 +138,78 @@ NROS_ACTION_INBOX_DEPTH.
 '''
 
 [[knob]]
+key = "arena.exhaustion_is_fatal"
+scope = "image"
+class = "public"
+type = "bool"
+prompt = "Halt through the fatal hook when the executor arena is exhausted"
+kconfig_attrs = [
+    "default y if NROS_BOOT_REPORT",
+    "default n",
+]
+help = '''
+Issue 1036 -- the executor ARENA's twin of NROS_HEAP_EXHAUSTION_IS_FATAL.
+When a registration cannot fit in the executor arena, nros-node logs
+the knob to raise, writes the failure into the boot report and then
+calls nros_platform_panic, so the board stops with the record intact.
+
+Without it the registration returns BufferTooSmall and the log line is
+the only report -- which, on a board whose console UART is not wired,
+reaches nobody, and the image runs on with an entity missing.
+
+Default y only with NROS_BOOT_REPORT, for the reason the heap knob gives.
+'''
+
+[[knob]]
+key = "boot.report"
+scope = "image"
+class = "public"
+type = "bool"
+prompt = "Write a boot self-report into RAM"
+kconfig_attrs = [
+    "default y if ARCH_POSIX",
+    "default n",
+]
+help = '''
+The image keeps one fixed-size record in RAM describing itself: the
+knobs it was COMPILED with, how far boot got, the arena allocation that
+did not fit, the platform heap's high-water mark, and how many samples
+were dropped for being bigger than their subscription buffer. Read it
+back with a debugger after halting the core:
+
+  python3 scripts/read-boot-report.py build/zephyr/zephyr.elf dump.bin
+
+For boards where no log sink reaches a human. On the MR-CANHUBK344 the
+console UART is not wired and the second UART carries the zenoh serial
+transport, so both of issue 0900's arena diagnostics -- the two messages
+written specifically to explain an arena failure -- go nowhere.
+
+Unlike a log, this survives the failure it reports. An under-sized arena
+halts DURING entity creation, before the first spin, so the advisory
+never prints; the record's last stage and failed allocation are still
+there to be read.
+
+OFF by default on a real board: an image that does not enable it is
+byte-identical to one built before the feature existed.
+
+ON by default on native_sim (ARCH_POSIX), where it is the TEST
+instrument (issue 1424): a native_sim image is a host process, so
+nros_tests reads this record out of the live process (/proc/<pid>/mem at
+the ELF's symbol) after a cell has delivered, and refuses the cell when
+CONFIG_NROS_MEMORY_HEAP_BYTES keeps less headroom over the measured heap
+peak than `read-boot-report.py --heap-headroom` allows. That is the one
+place the heap knob is compared to a measurement on every run rather than
+once by hand. It also turns NROS_HEAP_EXHAUSTION_IS_FATAL on there, so an
+exhausted heap stops the cell loudly instead of degrading it.
+
+The record's LENGTH is not stated here on purpose. It has been 60, 88 and
+92 bytes as fields were appended, and this text said 60 through two of
+those. Ask the tool, which reads it from the ELF's own symbol size:
+
+  python3 scripts/read-boot-report.py --addr-only build/zephyr/zephyr.elf
+'''
+
+[[knob]]
 key = "clock.epoch_failure"
 scope = "image"
 class = "public"
@@ -314,6 +386,64 @@ help = '''
 `never` keeps the source boot latched. `monotonic` lets a source earlier in
 clock.source that answers later replace it, provided the wall clock does
 not step backwards.
+'''
+
+[[knob]]
+key = "console.whole_lines"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "bool"
+prompt = "Send each C stdout line to printk whole, so cores never split a line"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "depends on PRINTK && PICOLIBC && THREAD_LOCAL_STORAGE",
+    "default y if SMP",
+    "default n",
+]
+help = '''
+Install a stdout hook that collects each thread's C stdout (printf,
+puts, putchar) into a per-thread line buffer and hands every complete
+line to printk as one call.
+
+Without it, an image has two writers on one console: printk (which,
+under CONFIG_LOG_PRINTK, the logging thread prints) and picolibc's
+stdout, which writes one character at a time and shares no lock with
+printk. On two cores the two paths interleave character by character,
+so a line such as `nros: core pin observed ... running_on=1` arrives
+cut in two and a test reading it line by line misses it (issue 2384).
+With the hook there is one writer: under CONFIG_LOG_PRINTK every line
+is a log message and the logging thread prints each one whole; without
+it every line is one printk call under CONFIG_PRINTK_SYNC's lock.
+
+A line longer than the buffer is sent in pieces. Output from an ISR or
+before the kernel starts bypasses the buffer, one character at a time.
+Text after the last newline stays buffered until a newline arrives.
+
+On by default for SMP images, where the split was measured. A
+uniprocessor image can still split a line when a thread is preempted
+mid-line, but that was not observed, so it is off there.
+'''
+
+[[knob]]
+key = "console.whole_lines_buffer_bytes"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "int"
+prompt = "Per-thread line buffer for NROS_CONSOLE_WHOLE_LINES (bytes)"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "depends on NROS_CONSOLE_WHOLE_LINES",
+    "range 16 1024",
+    "default 160",
+]
+retired = [{ spelling = "kconfig:CONFIG_NROS_CONSOLE_WHOLE_LINES_BUFFER" }]
+help = '''
+Thread-local storage, so every thread pays it. A longer line is sent in
+pieces, each still whole.
 '''
 
 [[knob]]
@@ -760,6 +890,31 @@ been built, and honouring it would have grown a native_sim listener's
 '''
 
 [[knob]]
+key = "executor.max_levels"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "int"
+prompt = "nano-ros executor preemption levels per core (RFC-0108)"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "default 8",
+    "range 1 32",
+]
+help = '''
+The image's cap on preemption levels (RFC-0108 D4 rule 4,
+phase-509 P5). The sched_task derivation reads it from this image's
+.config (nros dev codegen entry --dotconfig, and nros::main! through
+DOTCONFIG): one level per distinct contract rank, merged from the
+least urgent end until the count fits, every member that loses its
+rank reported as a `level-budget` degradation in
+nros_priority_plan.json. Authored sched_tasks are pins and count toward
+the cap. The Zephyr runner spawns one worker thread per level
+(phase-509 P9), so this also bounds the image's level threads.
+'''
+
+[[knob]]
 key = "executor.max_monitors"
 scope = "image"
 class = "public"
@@ -969,6 +1124,115 @@ grows by 3 x this. So raising this raises the arena; NROS_EXECUTOR_ARENA_SIZE
 gives the whole arithmetic. An image that also PINS
 NROS_EXECUTOR_ARENA_SIZE must move the two together; leaving both to
 derive is the shape that cannot disagree.
+'''
+
+[[knob]]
+key = "fault.log"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "bool"
+prompt = "Record a post-mortem fault record that survives reset"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "default n",
+]
+help = '''
+Override `k_sys_fatal_error_handler` to capture the fault reason, the
+faulting PC/LR/PSR and the thread NAME into a `.noinit` record, and print
+it on the next boot.
+
+This exists because a debugger is not a passive instrument on this class
+of board. Attaching pyocd's RTT to read the console halts the core often
+enough that a zenoh session misses its keepalives and expires, and issue
+0879 then makes that permanent. A fault you can only see by attaching a
+probe is a fault you have partly caused.
+
+The handler writes a few stores and nothing else: it runs with interrupts
+off, on a stack that may be the one that overflowed.
+
+"Which thread" is the whole question for a stack overflow, so enable
+CONFIG_THREAD_NAME alongside this or the record says "?".
+
+COVERAGE, measured on S32K344 and not a general Zephyr property: this SoC
+zeroes SRAM and both TCMs after a DESTRUCTIVE reset, below Zephyr, because
+ECC memory must be written by a 64-bit master first. A record therefore
+survives a functional reset (SYSRESETREQ) and NOT a destructive one
+(power-on, pin reset). Closing that gap needs the flash write to happen in
+the fault handler rather than at the next boot; see the file comment.
+'''
+
+[[knob]]
+key = "fault.log_flash"
+scope = "board"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "bool"
+prompt = "Also persist the fault record to the storage flash partition"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "depends on NROS_FAULT_LOG && FLASH && FLASH_MAP",
+    "default n",
+]
+help = '''
+Copy the record to flash at the next boot, from thread context where a
+flash write is safe and a failure can be reported. `.noinit` already
+survives the reset a fault produces; this adds survival across a power
+cycle, and costs no SRAM.
+
+Uses one slot at the start of `storage_partition`. A ring buffer would be
+a second thing to get wrong while debugging the first.
+'''
+
+[[knob]]
+key = "heap.exhaustion_is_fatal"
+scope = "image"
+class = "public"
+type = "bool"
+prompt = "Halt through the fatal hook when the platform heap is exhausted"
+kconfig_attrs = [
+    "default y if NROS_BOOT_REPORT",
+    "default n",
+]
+help = '''
+phase-460 W7 / issue 1425. When nros_platform_alloc cannot satisfy a
+request it writes the failure into the boot report and then calls
+nros_platform_panic, which printk()s and enters k_panic() -- so the
+image's own k_sys_fatal_error_handler runs and the board stops in a
+state a debugger can be pointed at.
+
+WHAT THIS REPLACES. Without it the call prints a HEAP EXHAUSTED line and
+returns NULL. A returned NULL is only ever handled by code that was
+WRITTEN to handle it, and on a board whose console UART is not wired the
+line goes nowhere -- so the observable outcome of an exhausted heap is an
+image that keeps running and quietly does less, which is the worst shape
+a safety image can fail in. The printk still happens; this decides
+whether anything happens after it.
+
+DEFAULT Y ONLY WITH NROS_BOOT_REPORT. An image that asked for the record
+is an image that expects to be read after it stops, so halting is what it
+wants; one that did not is a development image, where NULL-and-log is the
+behaviour it has always had and a new halt would be a surprise. Turn this
+off explicitly on an image that genuinely recovers from a failed
+allocation -- and then make sure something checks the return.
+'''
+
+[[knob]]
+key = "init.delay_ms"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "int"
+prompt = "Network initialization delay (ms)"
+kconfig_attrs = [
+    "default 2000",
+]
+help = '''
+Maximum time to wait for the network interface to come up
+before initializing the RMW transport.
 '''
 
 [[knob]]
@@ -1258,6 +1522,55 @@ declares, so no build can derive it. The defaults above are floors per
 declared capability; the measured peak, read off the boot record by
 `read-boot-report.py --heap-headroom`, is how an image is sized past
 them, and it names the value to state.
+'''
+
+[[knob]]
+key = "monitor.arm_grace_ms"
+scope = "image"
+class = "public"
+type = "int"
+prompt = "Arm contract monitors anyway this many ms after the first spin (0 = no deadline)"
+kconfig_attrs = [
+    "default 0",
+    "range 0 3600000",
+]
+help = '''
+phase-474 I2 -- a deadline for arming, counted from the executor's
+first spin. With NROS_MONITOR_ARM_ON_CALL it is the backstop for an
+application that never calls rclc_monitors_arm(); without it, it is
+a grace period for an application with no lifecycle at all. 0 means
+no deadline: armed at the first spin without ON_CALL, only by the
+call with it. A build with no clock arms at the first spin instead
+of waiting for a deadline it cannot time.
+'''
+
+[[knob]]
+key = "monitor.arm_on_call"
+scope = "image"
+class = "public"
+type = "bool"
+prompt = "Arm contract monitors only when the application calls rclc_monitors_arm()"
+kconfig_attrs = [
+    "default n",
+]
+help = '''
+phase-474 I2 -- with this off (the default) the executor's contract
+monitors judge from the first spin, which is what every image did
+before. On, they wait until the application says its start-up is
+over: rclc_monitors_arm() (C), nros::arm_monitors() (C++),
+nros::monitor::request_monitor_arming() or Executor::arm_monitors()
+(Rust) -- for example where a node's INIT/RUN state machine enters
+RUN.
+
+Verdicts before arming are COUNTED (suppressed_before_arm, in the
+executor and in the SWD record) but not stored, logged or traced:
+registration, the first join and inputs that have not started yet
+look like overruns, jitter and silence, and are not faults of the
+running system.
+
+The default is read from Kconfig only; the contract carries no key
+for it. Pair with NROS_MONITOR_ARM_GRACE_MS so an application that
+never calls is still monitored.
 '''
 
 [[knob]]
@@ -1940,6 +2253,111 @@ sample can exceed, which is a SILENT drop on the C++ arena path.
 # (their `[[env]]` rows), so a build that finds them in its shell prints a
 # note instead (phase-581 W6).
 
+[[knob]]
+key = "trace.callbacks"
+scope = "image"
+class = "public"
+only_on = "zephyr"
+only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
+type = "bool"
+prompt = "Emit callback register / start / end trace events"
+kconfig_attrs = [
+    "default n",
+]
+help = '''
+Turn on the `trace-callbacks` cargo feature, so the executor emits a
+registration event per callback at init and a start/end pair around
+every dispatch. With this off the hooks are not compiled: the feature
+is absent from the cargo feature string, so the dispatch path is the
+same code it is today rather than a branch that is never taken.
+
+What it buys: a capture attributes time to EVERY registered callback,
+including the ones nobody thought to instrument. Thread-level tracing
+cannot do this — a callback does not run on a thread of its own, it
+runs inside an executor wake as an ordinary function call, so the
+tracer sees the carrier and not the payload.
+
+Where the events GO is the consumer's business, not this symbol's.
+The core calls an installed sink (`set_trace_sink`) whose signature is
+a plain `extern "C" fn(uint32_t, uint32_t)`; nothing here presumes CTF.
+On a Zephyr image that also sets CONFIG_TRACING_CTF, the sink that the
+entry path installs (`nros_zephyr_trace_marker`, in
+`nros_platform_zephyr_shims.c`) forwards to an out-of-tree `app_marker`
+CTF event; without CONFIG_TRACING_CTF that shim is empty and the events
+cost a call and a return. Enabling this alone therefore instruments the
+executor but records nothing — pair it with a tracing backend.
+
+Cost, stated honestly: two events per dispatch, none in steady state
+for registration. The per-event cost has NOT been measured in isolation
+on any target, so this is opt-in and defaults off.
+'''
+
+[[knob]]
+key = "trace.takes"
+scope = "image"
+class = "public"
+type = "bool"
+prompt = "Trace every sample a subscription takes (marker 25, stamp 26/27)"
+kconfig_attrs = [
+    "depends on NROS_TRACE_CALLBACKS",
+    "default n",
+]
+help = '''
+phase-474 I3 -- emit a TAKE event (marker 25, `handle << 24 | take
+seq`) for every sample a subscription dispatches, before its
+callback's start (18), followed by the sample's source stamp (26 sec,
+27 nanosec) when its place is known: the type's own leading stamp on a
+typed Rust subscription, or the offset an application names with
+rclc_trace_set_take(handle, on, stamp_offset) on the C and C++ paths.
+Off by default; rclc_trace_set_take() opts single subscriptions in or
+out either way. The take-to-stamp difference is the link hop of an
+input, on the trace's own clock.
+'''
+
+[[knob]]
+key = "trace.timer_every"
+scope = "image"
+class = "public"
+type = "int"
+prompt = "Trace one timer tick in N (1 = every tick, 0 = none)"
+kconfig_attrs = [
+    "depends on NROS_TRACE_CALLBACKS",
+    "default 1",
+    "range 0 65534",
+]
+help = '''
+phase-474 I3 -- keep the start/end pair (18/19) of one timer tick in
+N, image-wide; rclc_trace_set_timer_every(handle, n) overrides it per
+timer. A RAM trace window that cannot hold every tick of every timer
+can thin the rest and keep the one whose jitter is the measurement
+whole. Subscription, service and action dispatches are always traced.
+'''
+
+[[knob]]
+key = "violation.drain_report"
+scope = "image"
+class = "public"
+type = "bool"
+prompt = "Drain the violation ring every spin and log each entry"
+kconfig_attrs = [
+    "default n",
+]
+help = '''
+phase-474 I1 -- the drain-and-report hook. At the end of every spin
+the executor drains its violation ring and logs each entry as
+"contract violation #N: <rule> <fqn> measured=.. declared=..
+(total=.. dropped=..)", replacing the plain line logged at detection.
+The sequence number and counters say how many a reader missed.
+
+Independent of it, and always on: with CONFIG_NROS_TRACE_CALLBACKS
+each stored violation is also four trace markers (ids 21-24, rule
+code, endpoint hash, measured, declared), and with
+CONFIG_NROS_BOOT_REPORT it is written into the SWD record
+NROS_VIOLATION_RECORD. On a board whose console is not wired those
+two are the channels that reach anyone; this one is for a board
+whose log does.
+'''
+
 [[statement]]
 key = "domain_id"
 carrier = true
@@ -2214,18 +2632,6 @@ help = "The log level of the linux board's stdout sink, Rust road only."
 # W9 folds these symbols into knob rows. Sorted by symbol.
 
 [[kconfig]]
-symbol = "CONFIG_NROS_CONSOLE_WHOLE_LINES_BUFFER_BYTES"
-retired = [{ spelling = "kconfig:CONFIG_NROS_CONSOLE_WHOLE_LINES_BUFFER" }]
-
-[[kconfig]]
-symbol = "CONFIG_NROS_CYCLONEDDS_CONFIG_XML"
-retired = [{ spelling = "kconfig:CONFIG_NROS_CYCLONE_CONFIG_XML" }]
-
-[[kconfig]]
-symbol = "CONFIG_NROS_CYCLONEDDS_DOMAIN_ID"
-retired = [{ spelling = "kconfig:CONFIG_NROS_CYCLONE_DOMAIN_ID" }]
-
-[[kconfig]]
 symbol = "CONFIG_NROS_PARAMS_STORE"
 env = "NROS_PARAM_STORE"
 retired = [{ spelling = "kconfig:CONFIG_NROS_PARAM_STORE" }]
@@ -2236,25 +2642,3 @@ retired = [
     { spelling = "kconfig:CONFIG_NROS_TRANSPORT_SERIAL", instead = "it only selected the zenoh serial link: state the image's transport as serial in system.toml (`[image.<id>] transport`), or set CONFIG_NROS_ZENOH_LINK_SERIAL=y in a guest's conf" },
 ]
 
-[[kconfig]]
-symbol = "CONFIG_NROS_ZEPHYR_EDMA_WARM_RESET_QUIESCE"
-retired = [{ spelling = "kconfig:CONFIG_NROS_EDMA_WARM_RESET_QUIESCE" }]
-
-[[kconfig]]
-symbol = "CONFIG_NROS_ZEPHYR_LEVEL_WORKER_FRAME_BYTES"
-retired = [{ spelling = "kconfig:CONFIG_NROS_ZEPHYR_LEVEL_WORKER_FRAME" }]
-
-[[kconfig]]
-symbol = "CONFIG_NROS_ZEPHYR_SCHED_TASK_STACK_BYTES"
-# CONFIG_NROS_ZEPHYR_TIER_STACK_SIZE was this symbol's deprecated alias (phase
-# 536, "kept for one release"); Appendix A.2 listed it for a `_BYTES` rename,
-# but a renamed deprecated alias would be a new name nothing uses, so it is
-# retired naming the symbol it was an alias of.
-retired = [
-    { spelling = "kconfig:CONFIG_NROS_ZEPHYR_SCHED_TASK_STACK_SIZE" },
-    { spelling = "kconfig:CONFIG_NROS_ZEPHYR_TIER_STACK_SIZE" },
-]
-
-[[kconfig]]
-symbol = "CONFIG_NROS_ZEPHYR_TASK_STACK_BYTES"
-retired = [{ spelling = "kconfig:CONFIG_NROS_ZEPHYR_TASK_STACK_SIZE" }]

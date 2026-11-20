@@ -622,6 +622,23 @@ const CONDITIONS: &[(&str, &str)] = &[
     ("MP_MAX_NUM_CPUS >= 8", "the image runs on 8 or more CPUs"),
     ("MP_MAX_NUM_CPUS >= 4", "the image runs on 4 or more CPUs"),
     ("MP_MAX_NUM_CPUS >= 2", "the image runs on 2 or more CPUs"),
+    // phase-581 W9 -- the conditions of the settings folded from hand-written
+    // zephyr/Kconfig entries.
+    (
+        "ARCH_POSIX",
+        "the image is a host-simulated Zephyr board (native_sim)",
+    ),
+    ("NROS_BOOT_REPORT", "the image writes a boot report"),
+    ("NROS_RMW_ZENOH", "the image uses zenoh"),
+    (
+        "NROS_RMW_ZENOH && NROS_ZENOH_TX_BATCH",
+        "the image uses zenoh with batched sends",
+    ),
+    (
+        "NROS_ZEPHYR_MAX_TIERS != 0",
+        "the deprecated zephyr.max_tiers is set",
+    ),
+    ("SMP", "the image runs on more than one core"),
     (
         "(NROS_ZENOH_LINK_SERIAL || NROS_ZENOH_LINK_CAN || NROS_ZENOH_LINK_ISOTP) && \
          !NROS_ZENOH_LINK_TCP && !NROS_ZENOH_LINK_UDP_UNICAST && \

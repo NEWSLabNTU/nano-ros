@@ -7,6 +7,12 @@
 # <build>/nros/Kconfig.from-system-toml, which that section sources, so
 # prj.conf, menuconfig and -DCONFIG_* configure the knobs as they always did.
 
+config NROS_ARENA_EXHAUSTION_IS_FATAL
+    bool "Halt through the fatal hook when the executor arena is exhausted"
+
+config NROS_BOOT_REPORT
+    bool "Write a boot self-report into RAM"
+
 config NROS_CLOCK_EPOCH_FAILURE
     string "What boot does when no wall-clock source answers"
 
@@ -77,6 +83,12 @@ config NROS_EXECUTOR_RUNTIME_REMAPS
 config NROS_EXECUTOR_SUBSCRIPTION_BUFFER_BYTES
     int "Per-subscription receive buffer size in bytes (-1 = derive)"
 
+config NROS_HEAP_EXHAUSTION_IS_FATAL
+    bool "Halt through the fatal hook when the platform heap is exhausted"
+
+config NROS_INIT_DELAY_MS
+    int "Network initialization delay (ms)"
+
 config NROS_LOG_BUFFER_BYTES
     int "nros-log per-call formatting buffer (bytes)"
 
@@ -94,6 +106,12 @@ config NROS_LOG_ROSOUT_RECORDS
 
 config NROS_MEMORY_HEAP_BYTES
     int "Application heap arena size (bytes)"
+
+config NROS_MONITOR_ARM_GRACE_MS
+    int "Arm contract monitors anyway this many ms after the first spin (0 = no deadline)"
+
+config NROS_MONITOR_ARM_ON_CALL
+    bool "Arm contract monitors only when the application calls rclc_monitors_arm()"
 
 config NROS_PARAMS_EVENTS_DEPTH
     int "/parameter_events publisher history depth"
@@ -137,8 +155,35 @@ config NROS_SNTP_SERVER
 config NROS_SNTP_TIMEOUT_MS
     int "SNTP reply timeout (ms)"
 
+config NROS_TRACE_CALLBACKS
+    bool "Emit callback register / start / end trace events"
+
+config NROS_TRACE_TAKES
+    bool "Trace every sample a subscription takes (marker 25, stamp 26/27)"
+    depends on NROS_TRACE_CALLBACKS
+
+config NROS_TRACE_TIMER_EVERY
+    int "Trace one timer tick in N (1 = every tick, 0 = none)"
+    depends on NROS_TRACE_CALLBACKS
+
+config NROS_VIOLATION_DRAIN_REPORT
+    bool "Drain the violation ring every spin and log each entry"
+
 config NROS_ZEPHYR_LOG_SINK_BUFFERS
     int "Log sink buffers (records formatted at once)"
+
+config NROS_ZEPHYR_TASK_STACK_BYTES
+    int "nano-ros Zephyr task stack size (bytes)"
+
+if NROS_RMW_CYCLONEDDS
+
+config NROS_CYCLONEDDS_CONFIG_XML
+    string "Cyclone raw config XML (empty = default)"
+
+config NROS_CYCLONEDDS_DOMAIN_ID
+    int "DDS domain ID"
+
+endif # NROS_RMW_CYCLONEDDS
 
 if NROS_RMW_XRCE
 
@@ -188,6 +233,14 @@ config NROS_ACTION_INBOX_BYTES
 config NROS_ACTION_INBOX_DEPTH
     int "Action inbox ring depth"
 
+config NROS_CONSOLE_WHOLE_LINES
+    bool "Send each C stdout line to printk whole, so cores never split a line"
+    depends on PRINTK && PICOLIBC && THREAD_LOCAL_STORAGE
+
+config NROS_CONSOLE_WHOLE_LINES_BUFFER_BYTES
+    int "Per-thread line buffer for NROS_CONSOLE_WHOLE_LINES (bytes)"
+    depends on NROS_CONSOLE_WHOLE_LINES
+
 config NROS_ENTITY_MAX_LARGE_SUBSCRIBERS
     int "Subscribers served from the large payload class (-1 = derive)"
 
@@ -206,6 +259,16 @@ config NROS_ENTITY_MAX_QUERYABLES
 config NROS_ENTITY_MAX_SUBSCRIBERS
     int "Maximum concurrent subscribers (-1 = derive)"
 
+config NROS_EXECUTOR_MAX_LEVELS
+    int "nano-ros executor preemption levels per core (RFC-0108)"
+
+config NROS_FAULT_LOG
+    bool "Record a post-mortem fault record that survives reset"
+
+config NROS_FAULT_LOG_FLASH
+    bool "Also persist the fault record to the storage flash partition"
+    depends on NROS_FAULT_LOG && FLASH && FLASH_MAP
+
 config NROS_PARAMS_SERVICE_INBOX_DEPTH
     int "Parameter/lifecycle service inbox ring depth"
 
@@ -220,6 +283,9 @@ config NROS_SERVICE_INBOX_DEPTH
 
 config NROS_SUBSCRIBER_BUFFER_BYTES
     int "Per-subscriber static buffer size (-1 = derive)"
+
+config NROS_ZENOH_AUTO_RECONNECT
+    bool "zenoh-pico reopens the session automatically when the transport fails"
 
 config NROS_ZENOH_BATCH_UNICAST_BYTES
     int "Maximum unicast batch size"
@@ -242,6 +308,48 @@ config NROS_ZENOH_GRAPH_DISCOVERY
 config NROS_ZENOH_GRAPH_MAX_ENTITIES
     int "Entities you expect on this ROS 2 domain (0 = state the bytes instead)"
 
+config NROS_ZENOH_LEASE_FACTOR
+    int "zenoh-pico lease expire factor"
+
+config NROS_ZENOH_LEASE_MS
+    int "zenoh-pico transport lease (ms)"
+
+config NROS_ZENOH_LINK_CAN
+    bool "CAN / CAN FD link"
+
+config NROS_ZENOH_LINK_ISOTP
+    bool "CAN unicast over ISO-TP"
+
+config NROS_ZENOH_LINK_TCP
+    bool "TCP link"
+    depends on NET_SOCKETS
+
+config NROS_ZENOH_LINK_UDP_MULTICAST
+    bool "UDP multicast link"
+    depends on NET_SOCKETS
+
+config NROS_ZENOH_LINK_UDP_UNICAST
+    bool "UDP unicast link"
+    depends on NET_SOCKETS
+
+config NROS_ZENOH_LINK_WS
+    bool "WebSocket link"
+
+config NROS_ZENOH_MULTI_THREAD
+    bool "Zenoh-pico multithreading"
+
+config NROS_ZENOH_PUBLICATION
+    bool "Publication support"
+
+config NROS_ZENOH_QUERY
+    bool "Query support (service client)"
+
+config NROS_ZENOH_QUERYABLE
+    bool "Queryable support (service server)"
+
+config NROS_ZENOH_RAWETH_TRANSPORT
+    bool "Raw Ethernet transport"
+
 config NROS_ZENOH_READ_PRIORITY
     int "zenoh-pico read task priority (normalised band, 0-255)"
 
@@ -250,6 +358,45 @@ config NROS_ZENOH_RX_TASK_BUDGET_FRAMES
 
 config NROS_ZENOH_RX_TASK_BUDGET_REST_US
     int "zenoh read task rest after a full budget (us, -1 = derive)"
+
+config NROS_ZENOH_SCOUTING
+    bool "Scouting (UDP discovery)"
+    depends on NET_SOCKETS
+
+config NROS_ZENOH_SERIAL_FIFO_RXWATER
+    int "Serial link: LPUART RX FIFO watermark"
+    depends on NROS_ZENOH_SERIAL_FIFO_WATERMARK
+
+config NROS_ZENOH_SERIAL_FIFO_WATERMARK
+    bool "Serial link: NXP LPUART FIFO watermarks, one interrupt per FIFO"
+    depends on NROS_ZENOH_LINK_SERIAL && UART_INTERRUPT_DRIVEN
+    depends on UART_MCUX_LPUART && $(dt_compat_enabled,$(DT_COMPAT_NXP_LPUART))
+
+config NROS_ZENOH_SERIAL_ISR_STATS
+    bool "Serial link: count the serial ISR's cycles and calls"
+    depends on NROS_ZENOH_LINK_SERIAL && UART_INTERRUPT_DRIVEN
+
+config NROS_ZENOH_SERIAL_RX_RING_BYTES
+    int "Serial link: receive ring between the UART ISR and the read task (bytes)"
+    depends on NROS_ZENOH_LINK_SERIAL && UART_INTERRUPT_DRIVEN
+
+config NROS_ZENOH_SERIAL_TCM
+    bool "Serial link: zenoh-pico's Zephyr UART link in ITCM, its buffers in DTCM"
+    depends on NROS_ZENOH_LINK_SERIAL && CODE_DATA_RELOCATION
+    depends on $(dt_chosen_enabled,$(DT_CHOSEN_Z_ITCM)) && $(dt_chosen_enabled,$(DT_CHOSEN_Z_DTCM))
+
+config NROS_ZENOH_SERIAL_TX_RING_BYTES
+    int "Serial link: transmit ring between the sending thread and the UART ISR (bytes)"
+    depends on NROS_ZENOH_LINK_SERIAL && UART_INTERRUPT_DRIVEN
+
+config NROS_ZENOH_SERIAL_UART_ASYNC
+    bool "Serial link: RX and TX by DMA (Zephyr async UART API)"
+    depends on NROS_ZENOH_LINK_SERIAL && UART_INTERRUPT_DRIVEN && UART_ASYNC_API
+    depends on NROS_ZENOH_SERIAL_TCM || !DCACHE
+
+config NROS_ZENOH_SERIAL_UART_ASYNC_RX_TIMEOUT_US
+    int "Serial link: async RX idle timeout (us)"
+    depends on NROS_ZENOH_SERIAL_UART_ASYNC
 
 config NROS_ZENOH_SERVICE_BUFFER_BYTES
     int "Per-service static buffer size (bytes; the default of NROS_SERVICE_INBOX_BYTES)"
@@ -263,6 +410,9 @@ config NROS_ZENOH_SUBSCRIBER_LARGE_BYTES
 config NROS_ZENOH_SUBSCRIBER_RING_DEPTH
     int "Receive ring depth per subscriber"
 
+config NROS_ZENOH_SUBSCRIPTION
+    bool "Subscription support"
+
 config NROS_ZENOH_TX_BATCH
     bool "zenoh-pico tx batching (one send per executor spin)"
 
@@ -273,5 +423,33 @@ config NROS_ZENOH_TX_BATCH_FLUSH_MS
 config NROS_ZENOH_TX_SPLIT_LOCK
     bool "zenoh-pico split tx locking (append while sending)"
     depends on NROS_ZENOH_TX_BATCH
+
+config NROS_ZEPHYR_EDMA_WARM_RESET_QUIESCE
+    bool "Quiesce eDMA v3 channels a warm reset left running"
+    depends on DMA_MCUX_EDMA_V3
+
+config NROS_ZEPHYR_LEVEL_WORKER_FRAME_BYTES
+    int "nano-ros level worker frame (bytes)"
+
+config NROS_ZEPHYR_MAX_SCHED_TASKS
+    int "nano-ros Zephyr sched task thread slots"
+
+config NROS_ZEPHYR_MAX_TIERS
+    int "DEPRECATED: renamed NROS_ZEPHYR_MAX_SCHED_TASKS (0 = unset)"
+
+config NROS_ZEPHYR_SCHED_TASK_STACKS_IN_DTCM
+    bool "Place nano-ros sched task (level) stacks in DTCM"
+
+config NROS_ZEPHYR_SCHED_TASK_STACK_BYTES
+    int "nano-ros Zephyr level thread stack size when no member states one (bytes)"
+
+config NROS_ZEPHYR_STACKS_IN_DTCM
+    bool "Place nano-ros task stacks in DTCM"
+
+config NROS_ZEPHYR_TASK_SLOTS
+    int "nano-ros Zephyr task stack slots"
+
+config NROS_ZEPHYR_TIER_STACKS_IN_DTCM
+    bool "DEPRECATED: renamed NROS_ZEPHYR_SCHED_TASK_STACKS_IN_DTCM"
 
 endif # NROS_RMW_ZENOH

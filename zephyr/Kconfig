@@ -113,606 +113,35 @@ config NROS_RMW_ZENOH
 endchoice
 
 # =============================================================================
-# Wall-clock epoch
+# Every other setting of this module is a registry row (phase-581 W9, RFC-0140
+# D7), its definition rendered into the generated `knob registry` section
+# below from packages/tooling/nros-zephyr-build/knobs.toml and each package's
+# nros-knobs.toml. Outside that section and the RMW choice members, this file
+# holds only what packages/tooling/nros-knob-catalog/config-exemptions.toml
+# lists, each with its reason (`just check hand-kept-config-lists`).
 # =============================================================================
+
+# Devicetree names that generated knob definitions test (the zenoh serial
+# link's TCM and LPUART rows). Defined ahead of the generated section, and of
+# the file it sources first, because a Kconfig macro must be defined before a
+# line that expands it.
 #
-# Its knobs (clock.source, clock.*, sntp.*) are defined in the generated
-# `knob registry` section near the end of this file, rendered from
-# packages/tooling/nros-zephyr-build/knobs.toml.
+# Kconfig preprocessor: a literal comma would split the macro's argument.
+# The same values arch/arm/Kconfig defines; redefining them is harmless and
+# does not depend on which file Kconfig reads first.
+DT_CHOSEN_Z_ITCM := zephyr,itcm
+DT_CHOSEN_Z_DTCM := zephyr,dtcm
 
-# =============================================================================
-# Callback-level tracing (phase-8)
-# =============================================================================
 
-config NROS_TRACE_CALLBACKS
-    bool "Emit callback register / start / end trace events"
-    help
-      Turn on the `trace-callbacks` cargo feature, so the executor emits a
-      registration event per callback at init and a start/end pair around
-      every dispatch. With this off the hooks are not compiled: the feature
-      is absent from the cargo feature string, so the dispatch path is the
-      same code it is today rather than a branch that is never taken.
-
-      What it buys: a capture attributes time to EVERY registered callback,
-      including the ones nobody thought to instrument. Thread-level tracing
-      cannot do this — a callback does not run on a thread of its own, it
-      runs inside an executor wake as an ordinary function call, so the
-      tracer sees the carrier and not the payload.
-
-      Where the events GO is the consumer's business, not this symbol's.
-      The core calls an installed sink (`set_trace_sink`) whose signature is
-      a plain `extern "C" fn(uint32_t, uint32_t)`; nothing here presumes CTF.
-      On a Zephyr image that also sets CONFIG_TRACING_CTF, the sink that the
-      entry path installs (`nros_zephyr_trace_marker`, in
-      `nros_platform_zephyr_shims.c`) forwards to the `app_marker` CTF
-      event, which nano-ros's Zephyr patch set adds to the workspace (stock
-      Zephyr has none); without CONFIG_TRACING_CTF that shim is empty and the events
-      cost a call and a return. Enabling this alone therefore instruments the
-      executor but records nothing — pair it with a tracing backend.
-
-      Cost, stated honestly: two events per dispatch, none in steady state
-      for registration. The per-event cost has NOT been measured in isolation
-      on any target, so this is opt-in and defaults off.
-
-config NROS_TRACE_TAKES
-    bool "Trace every sample a subscription takes (marker 25, stamp 26/27)"
-    depends on NROS_TRACE_CALLBACKS
-    help
-      phase-474 I3 -- emit a TAKE event (marker 25, `handle << 24 | take
-      seq`) for every sample a subscription dispatches, before its
-      callback's start (18), followed by the sample's source stamp (26 sec,
-      27 nanosec) when its place is known: the type's own leading stamp on a
-      typed Rust subscription, or the offset an application names with
-      rclc_trace_set_take(handle, on, stamp_offset) on the C and C++ paths.
-      Off by default; rclc_trace_set_take() opts single subscriptions in or
-      out either way. The take-to-stamp difference is the link hop of an
-      input, on the trace's own clock.
-
-config NROS_TRACE_TIMER_EVERY
-    int "Trace one timer tick in N (1 = every tick, 0 = none)"
-    depends on NROS_TRACE_CALLBACKS
-    default 1
-    range 0 65534
-    help
-      phase-474 I3 -- keep the start/end pair (18/19) of one timer tick in
-      N, image-wide; rclc_trace_set_timer_every(handle, n) overrides it per
-      timer. A RAM trace window that cannot hold every tick of every timer
-      can thin the rest and keep the one whose jitter is the measurement
-      whole. Subscription, service and action dispatches are always traced.
-
-# =============================================================================
-# Cyclone DDS tuning
-# =============================================================================
-
-config NROS_ZEPHYR_TASK_STACK_BYTES
-    int "nano-ros Zephyr task stack size (bytes)"
-    range 1024 1048576
-    default 16384
-    help
-      NROS_ZEPHYR_STACK_SIZE in zephyr/nros_platform_zephyr_shims.c -- the stack
-      given to every task nano-ros creates on Zephyr through
-      `nros_zephyr_task_create` (every RMW): on a zenoh image the session's
-      executor thread `zpico_exec` (since zenoh-pico 1.10, RFC-0110 D2: the
-      read path, the lease, the keep-alive, a reconnect and every zenoh
-      callback on one stack) and the tx-flush task `zpico_flush`.
-
-      Its own default, never CONFIG_MAIN_STACK_SIZE (issue 2365). It used to
-      inherit main's size when left at 0, which coupled two unrelated budgets:
-      raising main's stack for a reason that is only main's multiplied into
-      NROS_ZEPHYR_TASK_SLOTS stacks of the same size. Issue 2359 raised the
-      nucleo-f767zi main stack 16 -> 32 KiB for a Rust entry, the image grew
-      48 KiB instead of 16, and the C talker overflowed RAM by 7,872 bytes;
-      on mr_canhubk3/s32k344 a MAIN_STACK_SIZE 8192 -> 16384 raise overflowed
-      RAM by 21,588 bytes the same way. The Cyclone image's default stays its
-      historical main-stack size (the configdefault below), so no Cyclone
-      image changes.
-
-      Measured peaks (thread analyzer / INIT_STACKS paint, the image's busiest
-      act):
-
-        mr_canhubk3/s32k344, the safety island (C++, 3 nodes, serial link,
-        7 subscriptions, 2 services, 2 clients; its `b` act and a 300 ms
-        overrun act, simple-autoware-safety-island phase 16, 2026-11-02):
-        zpico_exec 1,964 B, zpico_flush 424 B of a stated 4,096 B
-        mps2_an385, C talker (RFC-0110 results): zpico_exec 992 B
-
-      zenoh-pico prints `nros: zenoh executor stack peak <used> of <size>
-      bytes` once at boot where CONFIG_INIT_STACKS and CONFIG_THREAD_STACK_INFO
-      are on (zpico.c, RFC-0110 D2); an image that lowers this should keep
-      margin over its own measurement.
-
-      OPERATOR-STATED where the default does not fit (issue 1808), as is
-      CONFIG_MAIN_STACK_SIZE: a stack's depth is a property of the deepest
-      call chain, not of what the image declares. Measure instead:
-      CONFIG_THREAD_ANALYZER prints each thread's peak use, and a guard
-      region (CONFIG_HW_STACK_PROTECTION) names the thread that overflows.
-
-if NROS_RMW_CYCLONEDDS
-
-config NROS_CYCLONEDDS_DOMAIN_ID
-    int "DDS domain ID"
-    default NROS_DOMAIN_ID
-    range 0 232
-    help
-      DDS domain ID passed to dds_create_domain_with_rawconfig at init.
-      Must match the ROS 2 peer's ROS_DOMAIN_ID for discovery. Defaults to
-      NROS_DOMAIN_ID so the two knobs cannot split-brain (issue 0161: the
-      phase-180 split silently pinned Cyclone to 0 while the 177.37 fixture
-      driver baked per-role-set NROS_DOMAIN_ID values); set it explicitly
-      only when the DDS domain must intentionally differ from the ROS one.
-
-config NROS_CYCLONEDDS_CONFIG_XML
-    string "Cyclone raw config XML (empty = default)"
-    default ""
-    help
-      Optional Cyclone DDS configuration XML blob baked at build time
-      (Zephyr has no filesystem to read from at runtime, and native_sim
-      has no usable environment for CYCLONEDDS_URI — issue 0367). Leave
-      empty to use the platform's baked profile; set this to override
-      transport / discovery / tracing settings wholesale (the blob
-      REPLACES the baked profile — carry over its Sizing/Threads
-      sections). Use single-quoted XML attributes
-      (Address='127.0.0.1') — Kconfig strings and escaped double
-      quotes do not mix.
-
-endif # NROS_RMW_CYCLONEDDS
-
-# =============================================================================
-# Zenoh-pico Feature Configuration
-# =============================================================================
-# These options control which zenoh-pico features are compiled in.
-# They map directly to Z_FEATURE_* compile definitions.
-# Defaults are set for typical ROS 2 usage; disable unused features
-# to reduce code size on constrained targets.
+# The LPUART's devicetree compatible, asked through Zephyr's own preprocessor
+# function rather than its generated `DT_HAS_NXP_LPUART_ENABLED` symbol: that
+# symbol exists only on a line whose binding is `nxp,lpuart` (4.4), and on 3.7
+# (`nxp,kinetis-lpuart`) it is undefined, which Kconfig takes as a warning and
+# check-zephyr-kconfig-symbols as a failure. The function is defined on every
+# line and is false where no `nxp,lpuart` node is okay, as the symbol was.
+DT_COMPAT_NXP_LPUART := nxp,lpuart
 
 if NROS_RMW_ZENOH
-
-config NROS_ZENOH_MULTI_THREAD
-    bool "Zenoh-pico multithreading"
-    default y
-    # sched_get_priority_min/max are defined in lib/posix/options/sched.c,
-    # which is compiled only under POSIX_PRIORITY_SCHEDULING. CONFIG_POSIX_API
-    # does NOT select it -- it is its own option group -- so declaring POSIX_API
-    # gets the declarations from <sched.h> and no definitions, and the failure
-    # lands at LINK time in zpico.c rather than as a missing-config diagnostic.
-    #
-    # The dependency is stated here, on the symbol that both spawns the tasks
-    # and compiles the call: zpico_set_task_config's body is behind
-    # Z_FEATURE_MULTI_THREAD, which this symbol maps to. It cannot be stated in
-    # zpico.c instead -- zpico-sys/build.rs forwards no CONFIG_* defines to the
-    # shim, so an #ifdef there would read as permanently false and silently
-    # discard the priority the user configured, which is the failure issue 0626
-    # set out to remove.
-    #
-    # Issue 2189 -- conditional on POSIX_THREADS. On 4.4 POSIX_PRIORITY_SCHEDULING
-    # sits inside `if POSIX_SYSTEM_INTERFACES` (3.7 has no such menu), so an
-    # unconditional select from an image with no POSIX (CONFIG_NROS=y and
-    # nothing else, which defaults to zenoh with this symbol on) was a Kconfig
-    # warning, and 4.4 aborts on those. The scheduling calls run only for a
-    # zenoh task, which is a pthread, so POSIX_THREADS is the precondition the
-    # call actually has; it is defined on both lines and implies the menu on
-    # 4.4. An image without it cannot compile zenoh-pico's Zephyr port at all
-    # (<pthread.h>), which fails loudly at compile time, not here. Every
-    # multi-thread image built on either line had POSIX_THREADS=y when this
-    # was written (13 on 3.7, 47 on 4.4), so for them nothing changes.
-    select POSIX_PRIORITY_SCHEDULING if POSIX_THREADS
-    help
-      Enable multithreading in zenoh-pico. Uses Zephyr threads for the
-      session's background work: since zenoh-pico 1.10 (RFC-0110 D2) one
-      executor thread, `zpico_exec`, runs the read path, the lease, the
-      keep-alive, a reconnect and every zenoh callback, beside the tx-flush
-      task `zpico_flush` (NROS_ZENOH_TX_BATCH). Before it, `zpico_read` and
-      `zpico_lease` were two tasks. Required for non-blocking operation, and
-      required on Zephyr: an image that turns it off is refused at configure
-      time, because a single-thread session states no readiness form and no
-      executor could open over it. Maps to Z_FEATURE_MULTI_THREAD.
-
-config NROS_CONSOLE_WHOLE_LINES
-    bool "Send each C stdout line to printk whole, so cores never split a line"
-    depends on PRINTK && PICOLIBC && THREAD_LOCAL_STORAGE
-    default y if SMP
-    help
-      Install a stdout hook that collects each thread's C stdout (printf,
-      puts, putchar) into a per-thread line buffer and hands every complete
-      line to printk as one call.
-
-      Without it, an image has two writers on one console: printk (which,
-      under CONFIG_LOG_PRINTK, the logging thread prints) and picolibc's
-      stdout, which writes one character at a time and shares no lock with
-      printk. On two cores the two paths interleave character by character,
-      so a line such as `nros: core pin observed ... running_on=1` arrives
-      cut in two and a test reading it line by line misses it (issue 2384).
-      With the hook there is one writer: under CONFIG_LOG_PRINTK every line
-      is a log message and the logging thread prints each one whole; without
-      it every line is one printk call under CONFIG_PRINTK_SYNC's lock.
-
-      A line longer than the buffer is sent in pieces. Output from an ISR or
-      before the kernel starts bypasses the buffer, one character at a time.
-      Text after the last newline stays buffered until a newline arrives.
-
-      On by default for SMP images, where the split was measured. A
-      uniprocessor image can still split a line when a thread is preempted
-      mid-line, but that was not observed, so it is off there.
-
-config NROS_CONSOLE_WHOLE_LINES_BUFFER_BYTES
-    int "Per-thread line buffer for NROS_CONSOLE_WHOLE_LINES (bytes)"
-    depends on NROS_CONSOLE_WHOLE_LINES
-    range 16 1024
-    default 160
-    help
-      Thread-local storage, so every thread pays it. A longer line is sent in
-      pieces, each still whole.
-
-config NROS_ZEPHYR_EDMA_WARM_RESET_QUIESCE
-    bool "Quiesce eDMA v3 channels a warm reset left running"
-    depends on DMA_MCUX_EDMA_V3
-    default y
-    help
-      Issue 2387. A functional reset (SYSRESETREQ) of the S32K344 does not
-      reset the eDMA channels, and Zephyr's eDMA v3 driver does not clear
-      them at init: a channel the previous image used keeps its interrupt
-      flag and request enable, and the first interrupt unlock faults in
-      EDMA_HandleIRQ on a handle that does not exist yet. With this on, a
-      PRE_KERNEL_2 hook disables every channel's request, clears its DONE,
-      ERR and INT flags and the controller's NVIC pending bits before any
-      interrupt is unlocked. No channel is in use that early.
-
-config NROS_FAULT_LOG
-    bool "Record a post-mortem fault record that survives reset"
-    default n
-    help
-      Override `k_sys_fatal_error_handler` to capture the fault reason, the
-      faulting PC/LR/PSR and the thread NAME into a `.noinit` record, and print
-      it on the next boot.
-
-      This exists because a debugger is not a passive instrument on this class
-      of board. Attaching pyocd's RTT to read the console halts the core often
-      enough that a zenoh session misses its keepalives and expires, and issue
-      0879 then makes that permanent. A fault you can only see by attaching a
-      probe is a fault you have partly caused.
-
-      The handler writes a few stores and nothing else: it runs with interrupts
-      off, on a stack that may be the one that overflowed.
-
-      "Which thread" is the whole question for a stack overflow, so enable
-      CONFIG_THREAD_NAME alongside this or the record says "?".
-
-      COVERAGE, measured on S32K344 and not a general Zephyr property: this SoC
-      zeroes SRAM and both TCMs after a DESTRUCTIVE reset, below Zephyr, because
-      ECC memory must be written by a 64-bit master first. A record therefore
-      survives a functional reset (SYSRESETREQ) and NOT a destructive one
-      (power-on, pin reset). Closing that gap needs the flash write to happen in
-      the fault handler rather than at the next boot; see the file comment.
-
-config NROS_FAULT_LOG_FLASH
-    bool "Also persist the fault record to the storage flash partition"
-    depends on NROS_FAULT_LOG && FLASH && FLASH_MAP
-    default n
-    help
-      Copy the record to flash at the next boot, from thread context where a
-      flash write is safe and a failure can be reported. `.noinit` already
-      survives the reset a fault produces; this adds survival across a power
-      cycle, and costs no SRAM.
-
-      Uses one slot at the start of `storage_partition`. A ring buffer would be
-      a second thing to get wrong while debugging the first.
-
-config NROS_ZENOH_AUTO_RECONNECT
-    bool "zenoh-pico reopens the session automatically when the transport fails"
-    default y
-    help
-      Maps to Z_FEATURE_AUTO_RECONNECT, which zenoh-pico defaults to 1. Until
-      issue 0882 there was no way for an image to say otherwise.
-
-      Turning it OFF is a diagnostic and a mitigation. The reconnect runs inside
-      `_zp_unicast_failed`, on the lease task, AFTER
-      `_z_common_transport_clear` has destroyed the transport's mutexes and
-      freed the lease task's own handle. (That was zenoh-pico before 1.10;
-      since RFC-0110 D2 the lease and the reconnect are futures on the
-      session's executor thread `zpico_exec`, and no task handle is freed
-      under them.) On this board that reliably ends in
-
-          ASSERTION FAIL [z_spin_lock_valid(l)]  Invalid spinlock
-
-      with the offending lock inside the nano-ros heap — a mutex used after the
-      allocation holding it was released.
-
-      With this off, a transport failure ends the session instead of trying to
-      rebuild it under itself. That is a real loss of function: nothing
-      re-establishes the link. Prefer fixing the ordering upstream; this exists
-      so an image can choose a clean stop over an unsafe reopen while that
-      fix is pending.
-
-config NROS_ZEPHYR_STACKS_IN_DTCM
-    bool "Place nano-ros task stacks in DTCM"
-    default n
-    help
-      Put the nano-ros task stack array (`nros_thread_stacks`, the transport's
-      tasks) in the SoC's data tightly-coupled memory instead of SRAM, using
-      the linker region the devicetree's `zephyr,memory-region = "DTCM"`
-      generates. The sched_task/level stacks follow by default through
-      NROS_ZEPHYR_SCHED_TASK_STACKS_IN_DTCM.
-
-      Off by default because a DTCM is a property of the part, not of Zephyr:
-      a SoC without one, or one whose DTCM another component already claims,
-      must keep the default placement. Enabling it on a board whose
-      devicetree has no okay `zephyr,memory-region = "DTCM"` node is a
-      compile error (a BUILD_ASSERT in the shim, issue 2084): without the
-      region the section would be an orphan the linker places anywhere.
-      Not supported with CONFIG_USERSPACE.
-
-      Stacks are the ideal tenant. They are CPU-private, never the target of a
-      DMA transfer, and TCM access does not contend with the system bus — so
-      this is a latency improvement as well as an SRAM saving. On the
-      MR-CANHUBK344 the array is 48 KiB against 128 KiB of DTCM that was
-      reporting 0 %% while SRAM sat at 98.7 %%.
-
-      Do NOT extend this to buffers a DMA engine touches without checking
-      whether this part's TCM is reachable from the relevant bus master. On
-      Cortex-M7 the TCMs hang off the CPU's private bus and typically are not.
-
-config NROS_ZEPHYR_TIER_STACKS_IN_DTCM
-    bool "DEPRECATED: renamed NROS_ZEPHYR_SCHED_TASK_STACKS_IN_DTCM"
-    default NROS_ZEPHYR_STACKS_IN_DTCM
-    help
-      Deprecated (phase 536): the old name of
-      NROS_ZEPHYR_SCHED_TASK_STACKS_IN_DTCM, kept for one release. Its value
-      is the new symbol's default, and the configure warns when a .conf file
-      sets it. State NROS_ZEPHYR_SCHED_TASK_STACKS_IN_DTCM instead.
-
-config NROS_ZEPHYR_SCHED_TASK_STACKS_IN_DTCM
-    bool "Place nano-ros sched task (level) stacks in DTCM"
-    default NROS_ZEPHYR_TIER_STACKS_IN_DTCM
-    help
-      Put the sched_task/level thread stacks in DTCM, beside the task stacks: the
-      shim's pool (`nros_sched_task_stacks`, NROS_ZEPHYR_MAX_SCHED_TASKS slots of
-      NROS_ZEPHYR_SCHED_TASK_STACK_BYTES, used by a level whose entry declares no
-      stack, as every Rust `nros::main!` derived level does) and a generated
-      C/C++ entry's per-level `K_THREAD_STACK_DEFINE` statics
-      (<rclc/detail/sched_task_memory_zephyr.h>).
-
-      Defaults to NROS_ZEPHYR_STACKS_IN_DTCM, so "stacks in DTCM" means all of
-      nano-ros's stacks (issue 2084: with only the task stacks moved, the
-      MR-CANHUBK344 serial Rust level image with a 64 KiB level slot
-      overflowed RAM by 30,028 B while DTCM had 40 KiB free). Turn it off to
-      keep level stacks in SRAM when DTCM is already claimed (a trace buffer,
-      relocated .bss) and the level slots would not fit there.
-
-      A Rust entry's own `SchedTaskMemory` statics (a level that declares
-      `stack_bytes` on the Rust road) are not placed by this knob; they stay
-      in the default section.
-
-      Same requirements as NROS_ZEPHYR_STACKS_IN_DTCM: a devicetree DTCM
-      region (checked at compile time) and no CONFIG_USERSPACE.
-
-config NROS_ZEPHYR_TASK_SLOTS
-    int "nano-ros Zephyr task stack slots"
-    default 2 if NROS_RMW_ZENOH && NROS_ZENOH_TX_BATCH
-    default 1 if NROS_RMW_ZENOH
-    default 4
-    help
-      NROS_ZEPHYR_MAX_THREADS — how many task stacks are reserved, i.e. how
-      many nano-ros tasks can be ALIVE at once. A slot is released when its
-      task is joined (`nros_zephyr_task_slot_release`, issue 0839), so a
-      reconnect reuses the slots of the tasks it tore down rather than
-      consuming new ones. `nros_zephyr_task_create` prints
-      "OUT OF THREAD SLOTS" and returns -1 when none is free, and the usual
-      loser is the read task (no rx, then session expiry). Total cost is
-      NROS_ZEPHYR_TASK_SLOTS x NROS_ZEPHYR_TASK_STACK_BYTES.
-
-      DERIVED on a zenoh image (issue 1808) from the transport's own tasks:
-      a zenoh session runs ONE executor thread (RFC-0110 D2: the read path,
-      the lease, the keep-alive and a reconnect are futures on it, so a
-      reconnect creates no thread), plus a tx-flush task when
-      NROS_ZENOH_TX_BATCH is on, and the Zephyr road compiles zenoh-pico with
-      one session (`ZPICO_MAX_SESSIONS` 1). So 2 with batching and 1 without.
-      SchedTask tasks do not count: they have their own pool
-      (NROS_ZEPHYR_MAX_SCHED_TASKS). What does count and is not derived: one slot
-      per `Executor::open_threaded` the application calls. State the knob to
-      cover those. Other backends keep 4: no measurement says what they
-      spawn through this pool.
-
-config NROS_ZEPHYR_MAX_TIERS
-    int "DEPRECATED: renamed NROS_ZEPHYR_MAX_SCHED_TASKS (0 = unset)"
-    default 0
-    range 0 64
-    help
-      Deprecated (phase 536): the old name of NROS_ZEPHYR_MAX_SCHED_TASKS,
-      kept for one release. A non-zero value is the new symbol's default,
-      and the configure warns when a .conf file sets it. State
-      NROS_ZEPHYR_MAX_SCHED_TASKS instead.
-
-config NROS_ZEPHYR_MAX_SCHED_TASKS
-    int "nano-ros Zephyr sched task thread slots"
-    default NROS_ZEPHYR_MAX_TIERS if NROS_ZEPHYR_MAX_TIERS != 0
-    default 4
-    range 1 64
-    help
-      NROS_ZEPHYR_MAX_SCHED_TASKS in zephyr/nros_platform_zephyr_shims.c — how many
-      `[tasks.*]` threads `nros_zephyr_sched_task_create` can spawn from its
-      static pool. A sched_task past the pool fails to spawn and the image logs
-      "pool exhausted? CONFIG_NROS_ZEPHYR_MAX_SCHED_TASKS". Total cost is
-      NROS_ZEPHYR_MAX_SCHED_TASKS x NROS_ZEPHYR_SCHED_TASK_STACK_BYTES, paid only by an
-      image that declares a sched_task: --gc-sections drops the pool from every
-      tierless image (issue 1131 measured 87 of 91 images carrying none).
-
-      The floor of 1 is the pool's own (issue 1015): zero would make the FIRST
-      sched_task's spawn fail. Before this symbol existed the C define had no
-      producer at all, so the diagnostic named a knob nobody could set
-      (phase-412).
-
-config NROS_ZEPHYR_SCHED_TASK_STACK_BYTES
-    int "nano-ros Zephyr level thread stack size when no member states one (bytes)"
-    default 16384
-    range 512 16777216
-    help
-      The stack a spawned level's (or sched task's) worker thread gets when none
-      of its members states a stack and the sched_task declares no `stack_bytes`
-      (phase-509 P9, RFC-0108 D3). A level's stack is derived from its
-      members: the largest member's stack plus the worker's own frame
-      (NROS_ZEPHYR_LEVEL_WORKER_FRAME_BYTES). A member that states nothing takes
-      the per-callback default, which is this value minus the worker frame,
-      so an image whose members state nothing keeps exactly this stack per
-      level. The entry declares each stack as a static
-      (sched_task_memory_zephyr.h); the shim's fixed pool slots of this size
-      serve only an entry generated before issue 1232.
-
-config NROS_ZEPHYR_LEVEL_WORKER_FRAME_BYTES
-    int "nano-ros level worker frame (bytes)"
-    default 13312
-    range 0 1048576
-    help
-      The stack a level's worker uses itself, outside any callback: the
-      runner's spin loop, spin_once and the transport drive under it
-      (phase-509 P9, RFC-0108 D3). A level's stack is its largest member's
-      stack plus this. A spawned level runs its own setup (open_level, the
-      members' registration, the next level's spawn) on its own stack
-      before its first pass, and that setup is the stack's peak, so the
-      frame must cover it.
-
-      The default is MEASURED for the C-ABI runner (every C and C++ entry;
-      issue 2065): the S32K344 island (Cortex-M7, three levels of C++
-      nodes, -Os), the two spawned levels' setup peaks 12,328-12,464 B and
-      their steady peaks 5,584-6,920 B over 3,463-4,777 passes, across a
-      normal and a 300 ms overrun act. Setup is the peak; 12,464 B rounded
-      up to the next KiB is 13,312 B. It includes that fixture's own node
-      registration, so it bounds the frame from above for that fixture; a
-      board whose members register more measures its own (the thread
-      analyzer's high-water at the first pass) and sets this.
-
-      The Rust runner (nros::main!) does not read this knob: it derives
-      over level_worker_frame_bytes("zephyr", LevelRunner::Rust), 51,200 B
-      (issue 2065, mps2/an385 under QEMU, setup peak 50,968 B debug,
-      47,456 B release; steady 5,952 B / 5,816 B).
-
-      It must stay below NROS_ZEPHYR_SCHED_TASK_STACK_BYTES, whose difference
-      with it is the per-callback default.
-
-config NROS_EXECUTOR_MAX_LEVELS
-    int "nano-ros executor preemption levels per core (RFC-0108)"
-    default 8
-    range 1 32
-    help
-      The image's cap on preemption levels (RFC-0108 D4 rule 4,
-      phase-509 P5). The sched_task derivation reads it from this image's
-      .config (nros dev codegen entry --dotconfig, and nros::main! through
-      DOTCONFIG): one level per distinct contract rank, merged from the
-      least urgent end until the count fits, every member that loses its
-      rank reported as a `level-budget` degradation in
-      nros_priority_plan.json. Authored sched_tasks are pins and count toward
-      the cap. The Zephyr runner spawns one worker thread per level
-      (phase-509 P9), so this also bounds the image's level threads.
-
-config NROS_ZENOH_LEASE_MS
-    int "zenoh-pico transport lease (ms)"
-    default 60000
-    help
-      Z_TRANSPORT_LEASE -- the session lease zenoh-pico announces: the
-      router drops this image after that long with nothing from it, and
-      keepalives go out every lease/NROS_ZENOH_LEASE_FACTOR to prevent it.
-
-      Router silence is measured against the ROUTER's announced lease, not
-      this one (issue 1731; the pinned zenoh-pico took min(router's, ours)
-      for both until then, so a value below the router's cadence expired a
-      router that was keeping its word). rmw_zenohd
-      (DEFAULT_RMW_ZENOH_ROUTER_CONFIG.json5) announces `lease: 60000` with
-      `keep_alive: 2`, an idle keepalive every 30 s, and is now judged on
-      its 60000 whatever this says. The default stays 60000 because it is
-      what every other ROS 2 node on that router announces, and it is the
-      same number the cargo lane compiles in (nros-zpico-build, issue 0906);
-      scripts/check-zenoh-lane-ownership.py holds the two together.
-
-      Before this default moved (issue 1574) the Zephyr lane alone still
-      compiled zenoh-pico's upstream 10000: a TCP image against a stock
-      rmw_zenohd closed with Close(reason 5, EXPIRED) about 30 s after it
-      opened, measured under QEMU mps2/an385.
-
-      Lowering it costs keepalive traffic (one every lease/factor) and buys
-      a router that notices this image's death sooner; it no longer drops
-      the session on a quiet router. The cost of 60000 is detection latency
-      on the ROUTER's side for an image that dies WITHOUT
-      closing the link: up to 2 x lease. A closed socket is still seen at
-      once.
-
-config NROS_ZENOH_LEASE_FACTOR
-    int "zenoh-pico lease expire factor"
-    default 3
-    help
-      Z_TRANSPORT_LEASE_EXPIRE_FACTOR — divides NROS_ZENOH_LEASE_MS to give
-      the keepalive interval. 3 means one keepalive every lease/3, so three
-      per lease period. Lower it to send keepalives more often against a
-      peer with a short lease of its own.
-
-config NROS_ZENOH_PUBLICATION
-    bool "Publication support"
-    default y
-    help
-      Enable zenoh-pico publication support. Required for publishers.
-      Maps to Z_FEATURE_PUBLICATION.
-
-config NROS_ZENOH_SUBSCRIPTION
-    bool "Subscription support"
-    default y
-    help
-      Enable zenoh-pico subscription support. Required for subscribers.
-      Maps to Z_FEATURE_SUBSCRIPTION.
-
-config NROS_ZENOH_QUERY
-    bool "Query support (service client)"
-    default y
-    help
-      Enable zenoh-pico query support. Required for service clients
-      and action clients.
-      Maps to Z_FEATURE_QUERY.
-
-config NROS_ZENOH_QUERYABLE
-    bool "Queryable support (service server)"
-    default y
-    help
-      Enable zenoh-pico queryable support. Required for service servers
-      and action servers.
-      Maps to Z_FEATURE_QUERYABLE.
-
-config NROS_ZENOH_LINK_TCP
-    bool "TCP link"
-    depends on NET_SOCKETS
-    default y
-    help
-      Enable TCP transport link. This is the primary transport for
-      connecting to a zenoh router.
-      Maps to Z_FEATURE_LINK_TCP.
-
-      phase-400 W5 — `depends on NET_SOCKETS` MIRRORS the resolver rule
-      `transport.kind=tcp requires ip_stack` (RFC-0086 D2). Without it this
-      symbol stayed `y` under CONFIG_NETWORKING=n and the build died in
-      zenoh-pico on AF_INET / socklen_t / struct sockaddr — a config error
-      surfacing as a link error two layers down. The rule LIVES in the
-      resolver, because the cargo and CMake lanes have no `depends on`; this
-      is the Zephyr projection of it, held by the drift test.
-
-config NROS_ZENOH_LINK_UDP_UNICAST
-    bool "UDP unicast link"
-    depends on NET_SOCKETS
-    default n
-    help
-      Enable UDP unicast transport link.
-      Maps to Z_FEATURE_LINK_UDP_UNICAST.
-
-config NROS_ZENOH_LINK_UDP_MULTICAST
-    bool "UDP multicast link"
-    depends on NET_SOCKETS
-    default n
-    help
-      Enable UDP multicast transport link.
-      Maps to Z_FEATURE_LINK_UDP_MULTICAST.
-
-config NROS_ZENOH_SCOUTING
-    bool "Scouting (UDP discovery)"
-    depends on NET_SOCKETS
-    default n
-    help
-      Enable scouting for automatic router discovery via UDP.
-      Maps to Z_FEATURE_SCOUTING.
 
 config NROS_ZENOH_LINK_SERIAL
     bool "Serial/UART link"
@@ -729,263 +158,6 @@ config NROS_ZENOH_LINK_SERIAL
       driver that supports it. The polled receive path (`uart_poll_in` plus
       `k_yield`) is retired (phase-521 W6, RFC-0113 D5): it made a serial
       session's wait a busy loop.
-
-config NROS_ZENOH_SERIAL_RX_RING_BYTES
-    int "Serial link: receive ring between the UART ISR and the read task (bytes)"
-    depends on NROS_ZENOH_LINK_SERIAL && UART_INTERRUPT_DRIVEN
-    default 1024
-    range 64 16384
-    help
-      With interrupt-driven RX the UART ISR drains the hardware
-      FIFO into this ring and zenoh-pico's read task decodes frames out of it.
-      The ring holds what arrives while the read task is not running: at
-      115200 baud 1024 bytes are 89 ms of line, at 921600 they are 11 ms.
-      A byte that does not fit is lost, the frame it belongs to fails its CRC
-      and is dropped whole, and zenoh-pico counts it in
-      `_z_zephyr_serial_stats.ring_overflows` (readable over a debugger, as is
-      `ring_high_water`). Raise it when that counter moves; the RAM is static.
-      Maps to _Z_ZEPHYR_SERIAL_RX_RING_BYTES (zenoh-pico
-      src/link/transport/serial/uart_zephyr.c), whose default is the same 1024.
-
-      The 1024 default holds a board that JOINS a live domain at 921600
-      baud. Measured on the safety island (S32K344, issue 2164): joining
-      while every input it subscribes to already flows (17 KB/s toward the
-      board, and 34 KB/s at three times the rate), the high water was
-      766-767 of 1024 in 14 joins and no byte was lost; a 2048 or 4096
-      ring filled to 1024-1460 instead, because the read task is woken at
-      half the ring or at a frame end, whichever comes first. An earlier
-      pin of the island saw 815-1024 with one join in five overflowing
-      (issue 1534). Read `ring_high_water` on your board and raise the
-      ring if it reaches the size.
-
-      Pair it with the main thread's priority. Zephyr's default
-      CONFIG_MAIN_THREAD_PRIORITY, 0, outranks the read task. State
-      CONFIG_MAIN_THREAD_PRIORITY=5, below the read task at the default
-      NROS_ZENOH_READ_PRIORITY on 15 preempt priorities. The configure
-      refuses a serial image whose main thread is not below the read task
-      and names the number to use.
-
-config NROS_ZENOH_SERIAL_TX_RING_BYTES
-    int "Serial link: transmit ring between the sending thread and the UART ISR (bytes)"
-    depends on NROS_ZENOH_LINK_SERIAL && UART_INTERRUPT_DRIVEN
-    default 2048
-    range 32 16384
-    help
-      With interrupt-driven TX (issue 1534) a send copies the COBS frame into
-      this ring and the UART's TX interrupt drains it into the hardware FIFO.
-      A send whose frame fits is a copy and a return; the wire drains it in
-      the background. A send that does not fit queues what fits and sleeps
-      for the rest (bounded by _Z_ZEPHYR_SERIAL_TX_TIMEOUT_MS; reliable
-      traffic is never dropped to make room), and it sleeps HOLDING the
-      transport's TX mutex, so every other sender -- the executor's spin
-      thread publishing from a callback included -- waits for that frame's
-      wire time too (about 11 us a byte at 921600, 87 us at 115200).
-
-      The default, 2048, holds one maximum-size frame whole
-      (_Z_SERIAL_MAX_COBS_BUF_SIZE, 1516 bytes) with room to spare, so a
-      single send never waits for the wire. It used to be 256, which made
-      every publish longer than that wait: on the safety island (S32K344 at
-      921600) late spins of 1.4-2.8 ms (nano-ros I12). Raise it when frames
-      come in bursts: `_z_zephyr_serial_tx_stats.frames_waited` counts the
-      sends that did not fit whole (zero means the ring never filled), with
-      `waits`, `timeouts`, `ring_high_water` and `max_frame` beside it,
-      readable over a debugger. Below 1516 the ring still works, but a frame
-      longer than it always waits. The RAM is static. Maps to
-      _Z_ZEPHYR_SERIAL_TX_RING_BYTES (zenoh-pico
-      src/link/transport/serial/uart_zephyr.c), whose default is the same 2048.
-
-# Kconfig preprocessor: a literal comma would split the macro's argument.
-# The same values arch/arm/Kconfig defines; redefining them is harmless and
-# does not depend on which file Kconfig reads first.
-DT_CHOSEN_Z_ITCM := zephyr,itcm
-DT_CHOSEN_Z_DTCM := zephyr,dtcm
-
-config NROS_ZENOH_SERIAL_TCM
-    bool "Serial link: zenoh-pico's Zephyr UART link in ITCM, its buffers in DTCM"
-    depends on NROS_ZENOH_LINK_SERIAL && CODE_DATA_RELOCATION
-    depends on $(dt_chosen_enabled,$(DT_CHOSEN_Z_ITCM)) && $(dt_chosen_enabled,$(DT_CHOSEN_Z_DTCM))
-    help
-      nano-ros phase-474 I13. Relocates zenoh-pico
-      src/link/transport/serial/uart_zephyr.c (the serial link; it lived in
-      src/system/zephyr/network.c before zenoh-pico split it out, issue 2303)
-      with zephyr_code_relocate: its code (the serial ISR among it) to ITCM and
-      its zero-initialised data -- the RX and TX rings
-      (NROS_ZENOH_SERIAL_RX_RING_BYTES, NROS_ZENOH_SERIAL_TX_RING_BYTES) and
-      the static framing buffers, about 4.5 KiB -- to DTCM. On a part whose
-      SRAM is behind a D-cache (Cortex-M7) DTCM is not, so the ISR's ring
-      accesses and any DMA into those buffers need no cache maintenance, and
-      the SRAM they used is freed.
-
-      At 921600 baud an LPUART's serial ISR runs about once a byte, and on an
-      S32K344 with the ISR in flash each call cost 7-10 us. Off by default:
-      it needs both TCMs, room in them, and CODE_DATA_RELOCATION.
-
-# The LPUART's devicetree compatible, asked through Zephyr's own preprocessor
-# function rather than its generated `DT_HAS_NXP_LPUART_ENABLED` symbol: that
-# symbol exists only on a line whose binding is `nxp,lpuart` (4.4), and on 3.7
-# (`nxp,kinetis-lpuart`) it is undefined, which Kconfig takes as a warning and
-# check-zephyr-kconfig-symbols as a failure. The function is defined on every
-# line and is false where no `nxp,lpuart` node is okay, as the symbol was.
-DT_COMPAT_NXP_LPUART := nxp,lpuart
-
-config NROS_ZENOH_SERIAL_FIFO_WATERMARK
-    bool "Serial link: NXP LPUART FIFO watermarks, one interrupt per FIFO"
-    depends on NROS_ZENOH_LINK_SERIAL && UART_INTERRUPT_DRIVEN
-    depends on UART_MCUX_LPUART && $(dt_compat_enabled,$(DT_COMPAT_NXP_LPUART))
-    help
-      nano-ros phase-474 I14. On the interrupt-driven path, when the link's
-      UART is an NXP LPUART: set the RX watermark (NROS_ZENOH_SERIAL_FIFO_RXWATER)
-      with the idle-empty request (FIFO.RXIDEN = 1 character), and have the
-      serial ISR drain WATER.RXCOUNT bytes and fill the TX FIFO to its depth
-      by register, since the mcux driver's fifo_read/fifo_fill work a byte
-      at a time against RDRF/TDRE. Up to 4x fewer TX interrupts and (water
-      + 1)x fewer RX interrupts at 921600 baud. The cost is overrun margin,
-      so it is off by default and `_z_zephyr_serial_stats.overruns`
-      (counted in the ISR on this path) is the check. A board with DMA on the link's UART should prefer
-      NROS_ZENOH_SERIAL_UART_ASYNC. The UART is found by its devicetree
-      node (any okay nxp,lpuart); another UART keeps the generic ISR.
-      Maps to _Z_ZEPHYR_SERIAL_FIFO_WATERMARK.
-
-config NROS_ZENOH_SERIAL_FIFO_RXWATER
-    int "Serial link: LPUART RX FIFO watermark"
-    depends on NROS_ZENOH_SERIAL_FIFO_WATERMARK
-    range 0 3
-    default 1
-    help
-      nano-ros phase-474 I14. WATER.RXWATER: RDRF (the RX interrupt) asserts
-      when the RX FIFO holds MORE than this many bytes. The margin from RDRF
-      to an overrun is the free FIFO slots plus the shift register, depth +
-      1 - (water + 1) = depth - water characters; on the 4-deep S32K344 FIFO
-      at 921600 baud (10.85 us a character) that is 44/33/22/11 us for
-      0/1/2/3. 2 measured about 3x fewer RX interrupts on the safety island
-      but 4 overruns a run; 1 halves them against 0 and keeps 3/4 of the
-      margin. The field is 2 bits, and the value is clamped to depth - 1 at
-      run time. Maps to _Z_ZEPHYR_SERIAL_LPUART_RXWATER.
-
-config NROS_ZENOH_SERIAL_UART_ASYNC
-    bool "Serial link: RX and TX by DMA (Zephyr async UART API)"
-    depends on NROS_ZENOH_LINK_SERIAL && UART_INTERRUPT_DRIVEN && UART_ASYNC_API
-    depends on NROS_ZENOH_SERIAL_TCM || !DCACHE
-    help
-      nano-ros phase-474 I15 and I16, one option: the link's UART runs on
-      the async API, uart_tx from the TX ring and uart_rx_enable into two
-      DMA buffers feeding the RX ring, with one or two DMA interrupts per
-      frame instead of one ISR per byte or FIFO. Both directions or
-      neither: with both UART APIs built, a UART has one callback API at a
-      time (UART_EXCLUSIVE_API_CALLBACKS; the mcux LPUART driver refuses
-      uart_callback_set once the interrupt callback is set). The link falls
-      back to the interrupt path when the device has no async support or
-      RX DMA does not start; `_z_zephyr_serial_async_stats.active` says
-      which ran. Needs `dmas` on the link's UART in the devicetree, and on
-      a part with a D-cache NROS_ZENOH_SERIAL_TCM, which places the DMA
-      buffers (uart_zephyr.c's bss) in DTCM.
-
-      Latency: a frame's last bytes reach the reader through the driver's
-      idle flush on the system workqueue, one to two system ticks after the
-      line goes idle (1-2 ms at 1000 ticks/s) on Zephyr 4.4's mcux LPUART.
-      Maps to _Z_ZEPHYR_SERIAL_UART_ASYNC.
-
-config NROS_ZENOH_SERIAL_UART_ASYNC_RX_TIMEOUT_US
-    int "Serial link: async RX idle timeout (us)"
-    depends on NROS_ZENOH_SERIAL_UART_ASYNC
-    default 25
-    range 1 100000
-    help
-      The timeout passed to uart_rx_enable: how long the line stays idle
-      before the driver hands over a partly filled DMA buffer. 0 is not
-      allowed: on the mcux LPUART it disables that flush, and a frame would
-      wait for 256 more bytes. Drivers round it up to a system tick. 25 us
-      is about two characters at 921600 baud. Maps to
-      _Z_ZEPHYR_SERIAL_ASYNC_RX_TIMEOUT_US.
-
-config NROS_ZENOH_SERIAL_ISR_STATS
-    bool "Serial link: count the serial ISR's cycles and calls"
-    depends on NROS_ZENOH_LINK_SERIAL && UART_INTERRUPT_DRIVEN
-    help
-      nano-ros phase-474 I13. Adds `_z_zephyr_serial_isr_cycles` and
-      `_z_zephyr_serial_isr_calls` (zenoh-pico src/link/transport/serial/uart_zephyr.c),
-      updated on every serial ISR, so a profiler can charge ISR time to the
-      code it interrupted by reading them before and after. Two
-      k_cycle_get_32 per call; off by default.
-
-config NROS_ZENOH_LINK_CAN
-    bool "CAN / CAN FD link"
-    default n
-    help
-      Enable CAN transport for zenoh-pico (RFC-0080). The link is a
-      DATAGRAM link with a 63-byte MTU on CAN FD (64-byte frame minus a
-      length byte); CAN FD only, a classic interface is refused at open
-      (use NROS_ZENOH_LINK_ISOTP there); zenoh's own transport
-      fragments anything larger, so no segmentation layer is involved.
-
-      Endpoint syntax:
-        can/<device>#id=0x100;match=0;mask=0
-
-      Requires a CAN controller (CONFIG_CAN) on the board. The
-      controller is the board's, not the link's (RFC-0109 D10): its
-      rates come from devicetree (`bus-speed`), CAN FD from its mode,
-      and nano-ros starts the `zephyr,canbus` controller before any
-      session opens. A locator stating `bitrate` or `dbitrate` is
-      refused. Maps to Z_FEATURE_LINK_CAN.
-
-config NROS_ZENOH_LINK_ISOTP
-    bool "CAN unicast over ISO-TP"
-    default n
-    select ISOTP
-    help
-      Enable CAN unicast for zenoh-pico over ISO 15765-2 (RFC-0083),
-      using Zephyr's own subsys/canbus/isotp rather than a vendored
-      implementation.
-
-      This is a UNICAST link, unlike NROS_ZENOH_LINK_CAN. zenoh routes
-      queries and liveliness to unicast faces only, so this is the link
-      that carries ROS services, actions, parameters and graph
-      introspection over CAN; the multicast CAN link carries topics and
-      nothing built on a query. Segmentation also moves below zenoh, so
-      the MTU is 4095 bytes rather than 63 -- which is what makes
-      CLASSIC CAN usable, and classic CAN is most of the hardware in
-      the field.
-
-      A peer is addressed by a DIRECTED IDENTIFIER PAIR: this node's
-      tx_id must be the other node's rx_id and vice versa. Exactly one
-      peer may own the other end of a pair.
-
-      Endpoint syntax:
-        isotp/<device>#tx_id=0x7E0;rx_id=0x7E8
-
-      Requires a CAN controller (CONFIG_CAN) on the board, started by
-      the board before the session opens (RFC-0109 D10; nano-ros starts
-      the `zephyr,canbus` controller). Zephyr marks
-      CONFIG_ISOTP [EXPERIMENTAL]; its own conformance and
-      implementation suites pass on native_sim, with the STmin cases
-      skipped -- see docs/roadmap/archived/phase-394-can-unicast-for-zenoh-pico.md.
-      Maps to Z_FEATURE_LINK_ISOTP.
-
-config NROS_ZENOH_LINK_WS
-    bool "WebSocket link"
-    default n
-    help
-      Enable WebSocket transport link.
-      Maps to Z_FEATURE_LINK_WS.
-
-config NROS_ZENOH_RAWETH_TRANSPORT
-    bool "Raw Ethernet transport"
-    default n
-    help
-      Enable raw Ethernet transport (bypasses IP stack).
-      Maps to Z_FEATURE_RAWETH_TRANSPORT.
-
-# =============================================================================
-# Zenoh Transport Tuning (zpico-sys)
-#
-# Its knobs are defined in the generated `knob registry` section near the end
-# of this file (phase-484 W5a): edit them in
-# packages/tooling/nros-zephyr-build/knobs.toml.
-# =============================================================================
-
-# =============================================================================
-# Zenoh Platform Configuration
-# =============================================================================
 
 config NROS_LOCATOR
     string "Zenoh router locator"
@@ -1022,10 +194,6 @@ config NROS_LOCATOR
 
 endif # NROS_RMW_ZENOH
 
-# =============================================================================
-# XRCE-DDS Transport Tuning
-# =============================================================================
-
 if NROS_RMW_XRCE
 
 config NROS_XRCE_AGENT_ADDR
@@ -1041,148 +209,6 @@ config NROS_XRCE_AGENT_PORT
       UDP port of the Micro-XRCE-DDS Agent.
 
 endif # NROS_RMW_XRCE
-
-# C API executor limits are derived from the Rust executor limits below.
-# NROS_EXECUTOR_MAX_CBS controls the total handle count for both APIs.
-
-# =============================================================================
-# Executor Limits
-# =============================================================================
-
-config NROS_BOOT_REPORT
-    bool "Write a boot self-report into RAM"
-    default y if ARCH_POSIX
-    default n
-    help
-      The image keeps one fixed-size record in RAM describing itself: the
-      knobs it was COMPILED with, how far boot got, the arena allocation that
-      did not fit, the platform heap's high-water mark, and how many samples
-      were dropped for being bigger than their subscription buffer. Read it
-      back with a debugger after halting the core:
-
-        python3 scripts/read-boot-report.py build/zephyr/zephyr.elf dump.bin
-
-      For boards where no log sink reaches a human. On the MR-CANHUBK344 the
-      console UART is not wired and the second UART carries the zenoh serial
-      transport, so both of issue 0900's arena diagnostics -- the two messages
-      written specifically to explain an arena failure -- go nowhere.
-
-      Unlike a log, this survives the failure it reports. An under-sized arena
-      halts DURING entity creation, before the first spin, so the advisory
-      never prints; the record's last stage and failed allocation are still
-      there to be read.
-
-      OFF by default on a real board: an image that does not enable it is
-      byte-identical to one built before the feature existed.
-
-      ON by default on native_sim (ARCH_POSIX), where it is the TEST
-      instrument (issue 1424): a native_sim image is a host process, so
-      nros_tests reads this record out of the live process (/proc/<pid>/mem at
-      the ELF's symbol) after a cell has delivered, and refuses the cell when
-      CONFIG_NROS_MEMORY_HEAP_BYTES keeps less headroom over the measured heap
-      peak than `read-boot-report.py --heap-headroom` allows. That is the one
-      place the heap knob is compared to a measurement on every run rather than
-      once by hand. It also turns NROS_HEAP_EXHAUSTION_IS_FATAL on there, so an
-      exhausted heap stops the cell loudly instead of degrading it.
-
-      The record's LENGTH is not stated here on purpose. It has been 60, 88 and
-      92 bytes as fields were appended, and this text said 60 through two of
-      those. Ask the tool, which reads it from the ELF's own symbol size:
-
-        python3 scripts/read-boot-report.py --addr-only build/zephyr/zephyr.elf
-
-config NROS_HEAP_EXHAUSTION_IS_FATAL
-    bool "Halt through the fatal hook when the platform heap is exhausted"
-    default y if NROS_BOOT_REPORT
-    default n
-    help
-      phase-460 W7 / issue 1425. When nros_platform_alloc cannot satisfy a
-      request it writes the failure into the boot report and then calls
-      nros_platform_panic, which printk()s and enters k_panic() -- so the
-      image's own k_sys_fatal_error_handler runs and the board stops in a
-      state a debugger can be pointed at.
-
-      WHAT THIS REPLACES. Without it the call prints a HEAP EXHAUSTED line and
-      returns NULL. A returned NULL is only ever handled by code that was
-      WRITTEN to handle it, and on a board whose console UART is not wired the
-      line goes nowhere -- so the observable outcome of an exhausted heap is an
-      image that keeps running and quietly does less, which is the worst shape
-      a safety image can fail in. The printk still happens; this decides
-      whether anything happens after it.
-
-      DEFAULT Y ONLY WITH NROS_BOOT_REPORT. An image that asked for the record
-      is an image that expects to be read after it stops, so halting is what it
-      wants; one that did not is a development image, where NULL-and-log is the
-      behaviour it has always had and a new halt would be a surprise. Turn this
-      off explicitly on an image that genuinely recovers from a failed
-      allocation -- and then make sure something checks the return.
-
-config NROS_ARENA_EXHAUSTION_IS_FATAL
-    bool "Halt through the fatal hook when the executor arena is exhausted"
-    default y if NROS_BOOT_REPORT
-    default n
-    help
-      Issue 1036 -- the executor ARENA's twin of NROS_HEAP_EXHAUSTION_IS_FATAL.
-      When a registration cannot fit in the executor arena, nros-node logs
-      the knob to raise, writes the failure into the boot report and then
-      calls nros_platform_panic, so the board stops with the record intact.
-
-      Without it the registration returns BufferTooSmall and the log line is
-      the only report -- which, on a board whose console UART is not wired,
-      reaches nobody, and the image runs on with an entity missing.
-
-      Default y only with NROS_BOOT_REPORT, for the reason the heap knob gives.
-
-config NROS_VIOLATION_DRAIN_REPORT
-    bool "Drain the violation ring every spin and log each entry"
-    help
-      phase-474 I1 -- the drain-and-report hook. At the end of every spin
-      the executor drains its violation ring and logs each entry as
-      "contract violation #N: <rule> <fqn> measured=.. declared=..
-      (total=.. dropped=..)", replacing the plain line logged at detection.
-      The sequence number and counters say how many a reader missed.
-
-      Independent of it, and always on: with CONFIG_NROS_TRACE_CALLBACKS
-      each stored violation is also four trace markers (ids 21-24, rule
-      code, endpoint hash, measured, declared), and with
-      CONFIG_NROS_BOOT_REPORT it is written into the SWD record
-      NROS_VIOLATION_RECORD. On a board whose console is not wired those
-      two are the channels that reach anyone; this one is for a board
-      whose log does.
-
-config NROS_MONITOR_ARM_ON_CALL
-    bool "Arm contract monitors only when the application calls rclc_monitors_arm()"
-    help
-      phase-474 I2 -- with this off (the default) the executor's contract
-      monitors judge from the first spin, which is what every image did
-      before. On, they wait until the application says its start-up is
-      over: rclc_monitors_arm() (C), nros::arm_monitors() (C++),
-      nros::monitor::request_monitor_arming() or Executor::arm_monitors()
-      (Rust) -- for example where a node's INIT/RUN state machine enters
-      RUN.
-
-      Verdicts before arming are COUNTED (suppressed_before_arm, in the
-      executor and in the SWD record) but not stored, logged or traced:
-      registration, the first join and inputs that have not started yet
-      look like overruns, jitter and silence, and are not faults of the
-      running system.
-
-      The default is read from Kconfig only; the contract carries no key
-      for it. Pair with NROS_MONITOR_ARM_GRACE_MS so an application that
-      never calls is still monitored.
-
-config NROS_MONITOR_ARM_GRACE_MS
-    int "Arm contract monitors anyway this many ms after the first spin (0 = no deadline)"
-    default 0
-    range 0 3600000
-    help
-      phase-474 I2 -- a deadline for arming, counted from the executor's
-      first spin. With NROS_MONITOR_ARM_ON_CALL it is the backstop for an
-      application that never calls rclc_monitors_arm(); without it, it is
-      a grace period for an application with no lifecycle at all. 0 means
-      no deadline: armed at the first spin without ON_CALL, only by the
-      call with it. A build with no clock arms at the first spin instead
-      of waiting for a deadline it cannot time.
 
 config NROS_CAPABILITY_PARAM_SERVICES
     bool "The image's bringup declares the param_services capability"
@@ -1228,30 +254,11 @@ config NROS_PARAMS_STORE
       them. A store reached only from application code is invisible to the
       build and is refused at run time, with the size it asked for.
 
-# =============================================================================
-# Logging (phase-479 W5, RFC-0102 D5)
-#
-# Its knobs are defined in the generated `knob registry` section near the end
-# of this file (phase-484 W5a): edit them in
-# packages/tooling/nros-zephyr-build/knobs.toml.
-# =============================================================================
-
-# =============================================================================
-# Common Platform Configuration
-# =============================================================================
-
 config NROS_DOMAIN_ID
     int "ROS 2 Domain ID"
     default 0
     help
       ROS 2 domain ID for topic isolation.
-
-config NROS_INIT_DELAY_MS
-    int "Network initialization delay (ms)"
-    default 2000
-    help
-      Maximum time to wait for the network interface to come up
-      before initializing the RMW transport.
 
 # =============================================================================
 # Host-side codegen tool (cross-compile fix-up)
@@ -1299,6 +306,68 @@ osource "$(KCONFIG_BINARY_DIR)/../nros/Kconfig.pthread-pools"
 #     which gives each knob back its prompt, so prj.conf, menuconfig and
 #     -DCONFIG_* work as before.
 osource "$(KCONFIG_BINARY_DIR)/../nros/Kconfig.from-system-toml"
+
+# prompt: Halt through the fatal hook when the executor arena is exhausted
+config NROS_ARENA_EXHAUSTION_IS_FATAL
+    bool
+    default y if NROS_BOOT_REPORT
+    default n
+    help
+      Issue 1036 -- the executor ARENA's twin of NROS_HEAP_EXHAUSTION_IS_FATAL.
+      When a registration cannot fit in the executor arena, nros-node logs
+      the knob to raise, writes the failure into the boot report and then
+      calls nros_platform_panic, so the board stops with the record intact.
+
+      Without it the registration returns BufferTooSmall and the log line is
+      the only report -- which, on a board whose console UART is not wired,
+      reaches nobody, and the image runs on with an entity missing.
+
+      Default y only with NROS_BOOT_REPORT, for the reason the heap knob gives.
+
+
+# prompt: Write a boot self-report into RAM
+config NROS_BOOT_REPORT
+    bool
+    default y if ARCH_POSIX
+    default n
+    help
+      The image keeps one fixed-size record in RAM describing itself: the
+      knobs it was COMPILED with, how far boot got, the arena allocation that
+      did not fit, the platform heap's high-water mark, and how many samples
+      were dropped for being bigger than their subscription buffer. Read it
+      back with a debugger after halting the core:
+
+        python3 scripts/read-boot-report.py build/zephyr/zephyr.elf dump.bin
+
+      For boards where no log sink reaches a human. On the MR-CANHUBK344 the
+      console UART is not wired and the second UART carries the zenoh serial
+      transport, so both of issue 0900's arena diagnostics -- the two messages
+      written specifically to explain an arena failure -- go nowhere.
+
+      Unlike a log, this survives the failure it reports. An under-sized arena
+      halts DURING entity creation, before the first spin, so the advisory
+      never prints; the record's last stage and failed allocation are still
+      there to be read.
+
+      OFF by default on a real board: an image that does not enable it is
+      byte-identical to one built before the feature existed.
+
+      ON by default on native_sim (ARCH_POSIX), where it is the TEST
+      instrument (issue 1424): a native_sim image is a host process, so
+      nros_tests reads this record out of the live process (/proc/<pid>/mem at
+      the ELF's symbol) after a cell has delivered, and refuses the cell when
+      CONFIG_NROS_MEMORY_HEAP_BYTES keeps less headroom over the measured heap
+      peak than `read-boot-report.py --heap-headroom` allows. That is the one
+      place the heap knob is compared to a measurement on every run rather than
+      once by hand. It also turns NROS_HEAP_EXHAUSTION_IS_FATAL on there, so an
+      exhausted heap stops the cell loudly instead of degrading it.
+
+      The record's LENGTH is not stated here on purpose. It has been 60, 88 and
+      92 bytes as fields were appended, and this text said 60 through two of
+      those. Ask the tool, which reads it from the ELF's own symbol size:
+
+        python3 scripts/read-boot-report.py --addr-only build/zephyr/zephyr.elf
+
 
 # prompt: What boot does when no wall-clock source answers
 config NROS_CLOCK_EPOCH_FAILURE
@@ -1772,6 +841,43 @@ config NROS_EXECUTOR_SUBSCRIPTION_BUFFER_BYTES
       derive is the shape that cannot disagree.
 
 
+# prompt: Halt through the fatal hook when the platform heap is exhausted
+config NROS_HEAP_EXHAUSTION_IS_FATAL
+    bool
+    default y if NROS_BOOT_REPORT
+    default n
+    help
+      phase-460 W7 / issue 1425. When nros_platform_alloc cannot satisfy a
+      request it writes the failure into the boot report and then calls
+      nros_platform_panic, which printk()s and enters k_panic() -- so the
+      image's own k_sys_fatal_error_handler runs and the board stops in a
+      state a debugger can be pointed at.
+
+      WHAT THIS REPLACES. Without it the call prints a HEAP EXHAUSTED line and
+      returns NULL. A returned NULL is only ever handled by code that was
+      WRITTEN to handle it, and on a board whose console UART is not wired the
+      line goes nowhere -- so the observable outcome of an exhausted heap is an
+      image that keeps running and quietly does less, which is the worst shape
+      a safety image can fail in. The printk still happens; this decides
+      whether anything happens after it.
+
+      DEFAULT Y ONLY WITH NROS_BOOT_REPORT. An image that asked for the record
+      is an image that expects to be read after it stops, so halting is what it
+      wants; one that did not is a development image, where NULL-and-log is the
+      behaviour it has always had and a new halt would be a surprise. Turn this
+      off explicitly on an image that genuinely recovers from a failed
+      allocation -- and then make sure something checks the return.
+
+
+# prompt: Network initialization delay (ms)
+config NROS_INIT_DELAY_MS
+    int
+    default 2000
+    help
+      Maximum time to wait for the network interface to come up
+      before initializing the RMW transport.
+
+
 # prompt: nros-log per-call formatting buffer (bytes)
 config NROS_LOG_BUFFER_BYTES
     int
@@ -1981,6 +1087,45 @@ config NROS_MEMORY_HEAP_BYTES
       declared capability; the measured peak, read off the boot record by
       `read-boot-report.py --heap-headroom`, is how an image is sized past
       them, and it names the value to state.
+
+
+# prompt: Arm contract monitors anyway this many ms after the first spin (0 = no deadline)
+config NROS_MONITOR_ARM_GRACE_MS
+    int
+    default 0
+    range 0 3600000
+    help
+      phase-474 I2 -- a deadline for arming, counted from the executor's
+      first spin. With NROS_MONITOR_ARM_ON_CALL it is the backstop for an
+      application that never calls rclc_monitors_arm(); without it, it is
+      a grace period for an application with no lifecycle at all. 0 means
+      no deadline: armed at the first spin without ON_CALL, only by the
+      call with it. A build with no clock arms at the first spin instead
+      of waiting for a deadline it cannot time.
+
+
+# prompt: Arm contract monitors only when the application calls rclc_monitors_arm()
+config NROS_MONITOR_ARM_ON_CALL
+    bool
+    default n
+    help
+      phase-474 I2 -- with this off (the default) the executor's contract
+      monitors judge from the first spin, which is what every image did
+      before. On, they wait until the application says its start-up is
+      over: rclc_monitors_arm() (C), nros::arm_monitors() (C++),
+      nros::monitor::request_monitor_arming() or Executor::arm_monitors()
+      (Rust) -- for example where a node's INIT/RUN state machine enters
+      RUN.
+
+      Verdicts before arming are COUNTED (suppressed_before_arm, in the
+      executor and in the SWD record) but not stored, logged or traced:
+      registration, the first join and inputs that have not started yet
+      look like overruns, jitter and silence, and are not faults of the
+      running system.
+
+      The default is read from Kconfig only; the contract carries no key
+      for it. Pair with NROS_MONITOR_ARM_GRACE_MS so an application that
+      never calls is still monitored.
 
 
 # prompt: /parameter_events publisher history depth
@@ -2238,6 +1383,89 @@ config NROS_SNTP_TIMEOUT_MS
       many queries boot sends.
 
 
+# prompt: Emit callback register / start / end trace events
+config NROS_TRACE_CALLBACKS
+    bool
+    default n
+    help
+      Turn on the `trace-callbacks` cargo feature, so the executor emits a
+      registration event per callback at init and a start/end pair around
+      every dispatch. With this off the hooks are not compiled: the feature
+      is absent from the cargo feature string, so the dispatch path is the
+      same code it is today rather than a branch that is never taken.
+
+      What it buys: a capture attributes time to EVERY registered callback,
+      including the ones nobody thought to instrument. Thread-level tracing
+      cannot do this — a callback does not run on a thread of its own, it
+      runs inside an executor wake as an ordinary function call, so the
+      tracer sees the carrier and not the payload.
+
+      Where the events GO is the consumer's business, not this symbol's.
+      The core calls an installed sink (`set_trace_sink`) whose signature is
+      a plain `extern "C" fn(uint32_t, uint32_t)`; nothing here presumes CTF.
+      On a Zephyr image that also sets CONFIG_TRACING_CTF, the sink that the
+      entry path installs (`nros_zephyr_trace_marker`, in
+      `nros_platform_zephyr_shims.c`) forwards to an out-of-tree `app_marker`
+      CTF event; without CONFIG_TRACING_CTF that shim is empty and the events
+      cost a call and a return. Enabling this alone therefore instruments the
+      executor but records nothing — pair it with a tracing backend.
+
+      Cost, stated honestly: two events per dispatch, none in steady state
+      for registration. The per-event cost has NOT been measured in isolation
+      on any target, so this is opt-in and defaults off.
+
+
+# prompt: Trace every sample a subscription takes (marker 25, stamp 26/27)
+config NROS_TRACE_TAKES
+    bool
+    depends on NROS_TRACE_CALLBACKS
+    default n
+    help
+      phase-474 I3 -- emit a TAKE event (marker 25, `handle << 24 | take
+      seq`) for every sample a subscription dispatches, before its
+      callback's start (18), followed by the sample's source stamp (26 sec,
+      27 nanosec) when its place is known: the type's own leading stamp on a
+      typed Rust subscription, or the offset an application names with
+      rclc_trace_set_take(handle, on, stamp_offset) on the C and C++ paths.
+      Off by default; rclc_trace_set_take() opts single subscriptions in or
+      out either way. The take-to-stamp difference is the link hop of an
+      input, on the trace's own clock.
+
+
+# prompt: Trace one timer tick in N (1 = every tick, 0 = none)
+config NROS_TRACE_TIMER_EVERY
+    int
+    depends on NROS_TRACE_CALLBACKS
+    default 1
+    range 0 65534
+    help
+      phase-474 I3 -- keep the start/end pair (18/19) of one timer tick in
+      N, image-wide; rclc_trace_set_timer_every(handle, n) overrides it per
+      timer. A RAM trace window that cannot hold every tick of every timer
+      can thin the rest and keep the one whose jitter is the measurement
+      whole. Subscription, service and action dispatches are always traced.
+
+
+# prompt: Drain the violation ring every spin and log each entry
+config NROS_VIOLATION_DRAIN_REPORT
+    bool
+    default n
+    help
+      phase-474 I1 -- the drain-and-report hook. At the end of every spin
+      the executor drains its violation ring and logs each entry as
+      "contract violation #N: <rule> <fqn> measured=.. declared=..
+      (total=.. dropped=..)", replacing the plain line logged at detection.
+      The sequence number and counters say how many a reader missed.
+
+      Independent of it, and always on: with CONFIG_NROS_TRACE_CALLBACKS
+      each stored violation is also four trace markers (ids 21-24, rule
+      code, endpoint hash, measured, declared), and with
+      CONFIG_NROS_BOOT_REPORT it is written into the SWD record
+      NROS_VIOLATION_RECORD. On a board whose console is not wired those
+      two are the channels that reach anyone; this one is for a board
+      whose log does.
+
+
 # prompt: Log sink buffers (records formatted at once)
 config NROS_ZEPHYR_LOG_SINK_BUFFERS
     int
@@ -2267,6 +1495,85 @@ config NROS_ZEPHYR_LOG_SINK_BUFFERS
       logged, as the sink did before this knob. A thread whose stack is sized for
       its own work (1-2 KiB) then overflows the first time it logs.
 
+
+# prompt: nano-ros Zephyr task stack size (bytes)
+config NROS_ZEPHYR_TASK_STACK_BYTES
+    int
+    range 1024 1048576
+    default 16384
+    help
+      NROS_ZEPHYR_STACK_SIZE in zephyr/nros_platform_zephyr_shims.c -- the stack
+      given to every task nano-ros creates on Zephyr through
+      `nros_zephyr_task_create` (every RMW): on a zenoh image the session's
+      executor thread `zpico_exec` (since zenoh-pico 1.10, RFC-0110 D2: the
+      read path, the lease, the keep-alive, a reconnect and every zenoh
+      callback on one stack) and the tx-flush task `zpico_flush`.
+
+      Its own default, never CONFIG_MAIN_STACK_SIZE (issue 2365). It used to
+      inherit main's size when left at 0, which coupled two unrelated budgets:
+      raising main's stack for a reason that is only main's multiplied into
+      NROS_ZEPHYR_TASK_SLOTS stacks of the same size. Issue 2359 raised the
+      nucleo-f767zi main stack 16 -> 32 KiB for a Rust entry, the image grew
+      48 KiB instead of 16, and the C talker overflowed RAM by 7,872 bytes;
+      on mr_canhubk3/s32k344 a MAIN_STACK_SIZE 8192 -> 16384 raise overflowed
+      RAM by 21,588 bytes the same way. The Cyclone image's default stays its
+      historical main-stack size (the configdefault below), so no Cyclone
+      image changes.
+
+      Measured peaks (thread analyzer / INIT_STACKS paint, the image's busiest
+      act):
+
+        mr_canhubk3/s32k344, the safety island (C++, 3 nodes, serial link,
+        7 subscriptions, 2 services, 2 clients; its `b` act and a 300 ms
+        overrun act, simple-autoware-safety-island phase 16, 2026-11-02):
+        zpico_exec 1,964 B, zpico_flush 424 B of a stated 4,096 B
+        mps2_an385, C talker (RFC-0110 results): zpico_exec 992 B
+
+      zenoh-pico prints `nros: zenoh executor stack peak <used> of <size>
+      bytes` once at boot where CONFIG_INIT_STACKS and CONFIG_THREAD_STACK_INFO
+      are on (zpico.c, RFC-0110 D2); an image that lowers this should keep
+      margin over its own measurement.
+
+      OPERATOR-STATED where the default does not fit (issue 1808), as is
+      CONFIG_MAIN_STACK_SIZE: a stack's depth is a property of the deepest
+      call chain, not of what the image declares. Measure instead:
+      CONFIG_THREAD_ANALYZER prints each thread's peak use, and a guard
+      region (CONFIG_HW_STACK_PROTECTION) names the thread that overflows.
+
+
+if NROS_RMW_CYCLONEDDS
+
+# prompt: Cyclone raw config XML (empty = default)
+config NROS_CYCLONEDDS_CONFIG_XML
+    string
+    default ""
+    help
+      Optional Cyclone DDS configuration XML blob baked at build time
+      (Zephyr has no filesystem to read from at runtime, and native_sim
+      has no usable environment for CYCLONEDDS_URI — issue 0367). Leave
+      empty to use the platform's baked profile; set this to override
+      transport / discovery / tracing settings wholesale (the blob
+      REPLACES the baked profile — carry over its Sizing/Threads
+      sections). Use single-quoted XML attributes
+      (Address='127.0.0.1') — Kconfig strings and escaped double
+      quotes do not mix.
+
+
+# prompt: DDS domain ID
+config NROS_CYCLONEDDS_DOMAIN_ID
+    int
+    default NROS_DOMAIN_ID
+    range 0 232
+    help
+      DDS domain ID passed to dds_create_domain_with_rawconfig at init.
+      Must match the ROS 2 peer's ROS_DOMAIN_ID for discovery. Defaults to
+      NROS_DOMAIN_ID so the two knobs cannot split-brain (issue 0161: the
+      phase-180 split silently pinned Cyclone to 0 while the 177.37 fixture
+      driver baked per-role-set NROS_DOMAIN_ID values); set it explicitly
+      only when the DDS domain must intentionally differ from the ROS one.
+
+
+endif # NROS_RMW_CYCLONEDDS
 
 if NROS_RMW_XRCE
 
@@ -2548,6 +1855,47 @@ config NROS_ACTION_INBOX_DEPTH
       NROS_ACTION_INBOX_DEPTH.
 
 
+# prompt: Send each C stdout line to printk whole, so cores never split a line
+config NROS_CONSOLE_WHOLE_LINES
+    bool
+    depends on PRINTK && PICOLIBC && THREAD_LOCAL_STORAGE
+    default y if SMP
+    default n
+    help
+      Install a stdout hook that collects each thread's C stdout (printf,
+      puts, putchar) into a per-thread line buffer and hands every complete
+      line to printk as one call.
+
+      Without it, an image has two writers on one console: printk (which,
+      under CONFIG_LOG_PRINTK, the logging thread prints) and picolibc's
+      stdout, which writes one character at a time and shares no lock with
+      printk. On two cores the two paths interleave character by character,
+      so a line such as `nros: core pin observed ... running_on=1` arrives
+      cut in two and a test reading it line by line misses it (issue 2384).
+      With the hook there is one writer: under CONFIG_LOG_PRINTK every line
+      is a log message and the logging thread prints each one whole; without
+      it every line is one printk call under CONFIG_PRINTK_SYNC's lock.
+
+      A line longer than the buffer is sent in pieces. Output from an ISR or
+      before the kernel starts bypasses the buffer, one character at a time.
+      Text after the last newline stays buffered until a newline arrives.
+
+      On by default for SMP images, where the split was measured. A
+      uniprocessor image can still split a line when a thread is preempted
+      mid-line, but that was not observed, so it is off there.
+
+
+# prompt: Per-thread line buffer for NROS_CONSOLE_WHOLE_LINES (bytes)
+config NROS_CONSOLE_WHOLE_LINES_BUFFER_BYTES
+    int
+    depends on NROS_CONSOLE_WHOLE_LINES
+    range 16 1024
+    default 160
+    help
+      Thread-local storage, so every thread pays it. A longer line is sent in
+      pieces, each still whole.
+
+
 # prompt: Subscribers served from the large payload class (-1 = derive)
 config NROS_ENTITY_MAX_LARGE_SUBSCRIBERS
     int
@@ -2699,6 +2047,67 @@ config NROS_ENTITY_MAX_SUBSCRIBERS
       carrying either must state this knob.
 
 
+# prompt: nano-ros executor preemption levels per core (RFC-0108)
+config NROS_EXECUTOR_MAX_LEVELS
+    int
+    default 8
+    range 1 32
+    help
+      The image's cap on preemption levels (RFC-0108 D4 rule 4,
+      phase-509 P5). The sched_task derivation reads it from this image's
+      .config (nros dev codegen entry --dotconfig, and nros::main! through
+      DOTCONFIG): one level per distinct contract rank, merged from the
+      least urgent end until the count fits, every member that loses its
+      rank reported as a `level-budget` degradation in
+      nros_priority_plan.json. Authored sched_tasks are pins and count toward
+      the cap. The Zephyr runner spawns one worker thread per level
+      (phase-509 P9), so this also bounds the image's level threads.
+
+
+# prompt: Record a post-mortem fault record that survives reset
+config NROS_FAULT_LOG
+    bool
+    default n
+    help
+      Override `k_sys_fatal_error_handler` to capture the fault reason, the
+      faulting PC/LR/PSR and the thread NAME into a `.noinit` record, and print
+      it on the next boot.
+
+      This exists because a debugger is not a passive instrument on this class
+      of board. Attaching pyocd's RTT to read the console halts the core often
+      enough that a zenoh session misses its keepalives and expires, and issue
+      0879 then makes that permanent. A fault you can only see by attaching a
+      probe is a fault you have partly caused.
+
+      The handler writes a few stores and nothing else: it runs with interrupts
+      off, on a stack that may be the one that overflowed.
+
+      "Which thread" is the whole question for a stack overflow, so enable
+      CONFIG_THREAD_NAME alongside this or the record says "?".
+
+      COVERAGE, measured on S32K344 and not a general Zephyr property: this SoC
+      zeroes SRAM and both TCMs after a DESTRUCTIVE reset, below Zephyr, because
+      ECC memory must be written by a 64-bit master first. A record therefore
+      survives a functional reset (SYSRESETREQ) and NOT a destructive one
+      (power-on, pin reset). Closing that gap needs the flash write to happen in
+      the fault handler rather than at the next boot; see the file comment.
+
+
+# prompt: Also persist the fault record to the storage flash partition
+config NROS_FAULT_LOG_FLASH
+    bool
+    depends on NROS_FAULT_LOG && FLASH && FLASH_MAP
+    default n
+    help
+      Copy the record to flash at the next boot, from thread context where a
+      flash write is safe and a failure can be reported. `.noinit` already
+      survives the reset a fault produces; this adds survival across a power
+      cycle, and costs no SRAM.
+
+      Uses one slot at the start of `storage_partition`. A ring buffer would be
+      a second thing to get wrong while debugging the first.
+
+
 # prompt: Parameter/lifecycle service inbox ring depth
 config NROS_PARAMS_SERVICE_INBOX_DEPTH
     int
@@ -2814,6 +2223,34 @@ config NROS_SUBSCRIBER_BUFFER_BYTES
       the crate default (1024) applies -- the configure says so and names the
       types. Deriving over the bounded subset would publish a maximum a real
       sample can exceed, which is a SILENT drop on the C++ arena path.
+
+
+# prompt: zenoh-pico reopens the session automatically when the transport fails
+config NROS_ZENOH_AUTO_RECONNECT
+    bool
+    default y
+    help
+      Maps to Z_FEATURE_AUTO_RECONNECT, which zenoh-pico defaults to 1. Until
+      issue 0882 there was no way for an image to say otherwise.
+
+      Turning it OFF is a diagnostic and a mitigation. The reconnect runs inside
+      `_zp_unicast_failed`, on the lease task, AFTER
+      `_z_common_transport_clear` has destroyed the transport's mutexes and
+      freed the lease task's own handle. (That was zenoh-pico before 1.10;
+      since RFC-0110 D2 the lease and the reconnect are futures on the
+      session's executor thread `zpico_exec`, and no task handle is freed
+      under them.) On this board that reliably ends in
+
+          ASSERTION FAIL [z_spin_lock_valid(l)]  Invalid spinlock
+
+      with the offending lock inside the nano-ros heap — a mutex used after the
+      allocation holding it was released.
+
+      With this off, a transport failure ends the session instead of trying to
+      rebuild it under itself. That is a real loss of function: nothing
+      re-establishes the link. Prefer fixing the ordering upstream; this exists
+      so an image can choose a clean stop over an unsafe reopen while that
+      fix is pending.
 
 
 # prompt: Maximum unicast batch size
@@ -2955,6 +2392,235 @@ config NROS_ZENOH_GRAPH_MAX_ENTITIES
       answer.
 
 
+# prompt: zenoh-pico lease expire factor
+config NROS_ZENOH_LEASE_FACTOR
+    int
+    default 3
+    help
+      Z_TRANSPORT_LEASE_EXPIRE_FACTOR — divides NROS_ZENOH_LEASE_MS to give
+      the keepalive interval. 3 means one keepalive every lease/3, so three
+      per lease period. Lower it to send keepalives more often against a
+      peer with a short lease of its own.
+
+
+# prompt: zenoh-pico transport lease (ms)
+config NROS_ZENOH_LEASE_MS
+    int
+    default 60000
+    help
+      Z_TRANSPORT_LEASE -- the session lease zenoh-pico announces: the
+      router drops this image after that long with nothing from it, and
+      keepalives go out every lease/NROS_ZENOH_LEASE_FACTOR to prevent it.
+
+      Router silence is measured against the ROUTER's announced lease, not
+      this one (issue 1731; the pinned zenoh-pico took min(router's, ours)
+      for both until then, so a value below the router's cadence expired a
+      router that was keeping its word). rmw_zenohd
+      (DEFAULT_RMW_ZENOH_ROUTER_CONFIG.json5) announces `lease: 60000` with
+      `keep_alive: 2`, an idle keepalive every 30 s, and is now judged on
+      its 60000 whatever this says. The default stays 60000 because it is
+      what every other ROS 2 node on that router announces, and it is the
+      same number the cargo lane compiles in (nros-zpico-build, issue 0906);
+      scripts/check-zenoh-lane-ownership.py holds the two together.
+
+      Before this default moved (issue 1574) the Zephyr lane alone still
+      compiled zenoh-pico's upstream 10000: a TCP image against a stock
+      rmw_zenohd closed with Close(reason 5, EXPIRED) about 30 s after it
+      opened, measured under QEMU mps2/an385.
+
+      Lowering it costs keepalive traffic (one every lease/factor) and buys
+      a router that notices this image's death sooner; it no longer drops
+      the session on a quiet router. The cost of 60000 is detection latency
+      on the ROUTER's side for an image that dies WITHOUT
+      closing the link: up to 2 x lease. A closed socket is still seen at
+      once.
+
+
+# prompt: CAN / CAN FD link
+config NROS_ZENOH_LINK_CAN
+    bool
+    default n
+    help
+      Enable CAN transport for zenoh-pico (RFC-0080). The link is a
+      DATAGRAM link with a 63-byte MTU on CAN FD (64-byte frame minus a
+      length byte); CAN FD only, a classic interface is refused at open
+      (use NROS_ZENOH_LINK_ISOTP there); zenoh's own transport
+      fragments anything larger, so no segmentation layer is involved.
+
+      Endpoint syntax:
+        can/<device>#id=0x100;match=0;mask=0
+
+      Requires a CAN controller (CONFIG_CAN) on the board. The
+      controller is the board's, not the link's (RFC-0109 D10): its
+      rates come from devicetree (`bus-speed`), CAN FD from its mode,
+      and nano-ros starts the `zephyr,canbus` controller before any
+      session opens. A locator stating `bitrate` or `dbitrate` is
+      refused. Maps to Z_FEATURE_LINK_CAN.
+
+
+# prompt: CAN unicast over ISO-TP
+config NROS_ZENOH_LINK_ISOTP
+    bool
+    default n
+    select ISOTP
+    help
+      Enable CAN unicast for zenoh-pico over ISO 15765-2 (RFC-0083),
+      using Zephyr's own subsys/canbus/isotp rather than a vendored
+      implementation.
+
+      This is a UNICAST link, unlike NROS_ZENOH_LINK_CAN. zenoh routes
+      queries and liveliness to unicast faces only, so this is the link
+      that carries ROS services, actions, parameters and graph
+      introspection over CAN; the multicast CAN link carries topics and
+      nothing built on a query. Segmentation also moves below zenoh, so
+      the MTU is 4095 bytes rather than 63 -- which is what makes
+      CLASSIC CAN usable, and classic CAN is most of the hardware in
+      the field.
+
+      A peer is addressed by a DIRECTED IDENTIFIER PAIR: this node's
+      tx_id must be the other node's rx_id and vice versa. Exactly one
+      peer may own the other end of a pair.
+
+      Endpoint syntax:
+        isotp/<device>#tx_id=0x7E0;rx_id=0x7E8
+
+      Requires a CAN controller (CONFIG_CAN) on the board, started by
+      the board before the session opens (RFC-0109 D10; nano-ros starts
+      the `zephyr,canbus` controller). Zephyr marks
+      CONFIG_ISOTP [EXPERIMENTAL]; its own conformance and
+      implementation suites pass on native_sim, with the STmin cases
+      skipped -- see docs/roadmap/archived/phase-394-can-unicast-for-zenoh-pico.md.
+      Maps to Z_FEATURE_LINK_ISOTP.
+
+
+# prompt: TCP link
+config NROS_ZENOH_LINK_TCP
+    bool
+    depends on NET_SOCKETS
+    default y
+    help
+      Enable TCP transport link. This is the primary transport for
+      connecting to a zenoh router.
+      Maps to Z_FEATURE_LINK_TCP.
+
+      phase-400 W5 — `depends on NET_SOCKETS` MIRRORS the resolver rule
+      `transport.kind=tcp requires ip_stack` (RFC-0086 D2). Without it this
+      symbol stayed `y` under CONFIG_NETWORKING=n and the build died in
+      zenoh-pico on AF_INET / socklen_t / struct sockaddr — a config error
+      surfacing as a link error two layers down. The rule LIVES in the
+      resolver, because the cargo and CMake lanes have no `depends on`; this
+      is the Zephyr projection of it, held by the drift test.
+
+
+# prompt: UDP multicast link
+config NROS_ZENOH_LINK_UDP_MULTICAST
+    bool
+    depends on NET_SOCKETS
+    default n
+    help
+      Enable UDP multicast transport link.
+      Maps to Z_FEATURE_LINK_UDP_MULTICAST.
+
+
+# prompt: UDP unicast link
+config NROS_ZENOH_LINK_UDP_UNICAST
+    bool
+    depends on NET_SOCKETS
+    default n
+    help
+      Enable UDP unicast transport link.
+      Maps to Z_FEATURE_LINK_UDP_UNICAST.
+
+
+# prompt: WebSocket link
+config NROS_ZENOH_LINK_WS
+    bool
+    default n
+    help
+      Enable WebSocket transport link.
+      Maps to Z_FEATURE_LINK_WS.
+
+
+# prompt: Zenoh-pico multithreading
+config NROS_ZENOH_MULTI_THREAD
+    bool
+    default y
+    # sched_get_priority_min/max are defined in lib/posix/options/sched.c,
+    # which is compiled only under POSIX_PRIORITY_SCHEDULING. CONFIG_POSIX_API
+    # does NOT select it -- it is its own option group -- so declaring POSIX_API
+    # gets the declarations from <sched.h> and no definitions, and the failure
+    # lands at LINK time in zpico.c rather than as a missing-config diagnostic.
+    #
+    # The dependency is stated here, on the symbol that both spawns the tasks
+    # and compiles the call: zpico_set_task_config's body is behind
+    # Z_FEATURE_MULTI_THREAD, which this symbol maps to. It cannot be stated in
+    # zpico.c instead -- zpico-sys/build.rs forwards no CONFIG_* defines to the
+    # shim, so an #ifdef there would read as permanently false and silently
+    # discard the priority the user configured, which is the failure issue 0626
+    # set out to remove.
+    #
+    # Issue 2189 -- conditional on POSIX_THREADS. On 4.4 POSIX_PRIORITY_SCHEDULING
+    # sits inside `if POSIX_SYSTEM_INTERFACES` (3.7 has no such menu), so an
+    # unconditional select from an image with no POSIX (CONFIG_NROS=y and
+    # nothing else, which defaults to zenoh with this symbol on) was a Kconfig
+    # warning, and 4.4 aborts on those. The scheduling calls run only for a
+    # zenoh task, which is a pthread, so POSIX_THREADS is the precondition the
+    # call actually has; it is defined on both lines and implies the menu on
+    # 4.4. An image without it cannot compile zenoh-pico's Zephyr port at all
+    # (<pthread.h>), which fails loudly at compile time, not here. Every
+    # multi-thread image built on either line had POSIX_THREADS=y when this
+    # was written (13 on 3.7, 47 on 4.4), so for them nothing changes.
+    select POSIX_PRIORITY_SCHEDULING if POSIX_THREADS
+    help
+      Enable multithreading in zenoh-pico. Uses Zephyr threads for the
+      session's background work: since zenoh-pico 1.10 (RFC-0110 D2) one
+      executor thread, `zpico_exec`, runs the read path, the lease, the
+      keep-alive, a reconnect and every zenoh callback, beside the tx-flush
+      task `zpico_flush` (NROS_ZENOH_TX_BATCH). Before it, `zpico_read` and
+      `zpico_lease` were two tasks. Required for non-blocking operation, and
+      required on Zephyr: an image that turns it off is refused at configure
+      time, because a single-thread session states no readiness form and no
+      executor could open over it. Maps to Z_FEATURE_MULTI_THREAD.
+
+
+# prompt: Publication support
+config NROS_ZENOH_PUBLICATION
+    bool
+    default y
+    help
+      Enable zenoh-pico publication support. Required for publishers.
+      Maps to Z_FEATURE_PUBLICATION.
+
+
+# prompt: Query support (service client)
+config NROS_ZENOH_QUERY
+    bool
+    default y
+    help
+      Enable zenoh-pico query support. Required for service clients
+      and action clients.
+      Maps to Z_FEATURE_QUERY.
+
+
+# prompt: Queryable support (service server)
+config NROS_ZENOH_QUERYABLE
+    bool
+    default y
+    help
+      Enable zenoh-pico queryable support. Required for service servers
+      and action servers.
+      Maps to Z_FEATURE_QUERYABLE.
+
+
+# prompt: Raw Ethernet transport
+config NROS_ZENOH_RAWETH_TRANSPORT
+    bool
+    default n
+    help
+      Enable raw Ethernet transport (bypasses IP stack).
+      Maps to Z_FEATURE_RAWETH_TRANSPORT.
+
+
 # prompt: zenoh-pico read task priority (normalised band, 0-255)
 config NROS_ZENOH_READ_PRIORITY
     int
@@ -3047,6 +2713,192 @@ config NROS_ZENOH_RX_TASK_BUDGET_REST_US
       Maps to Z_RX_TASK_BUDGET_REST_US.
 
 
+# prompt: Scouting (UDP discovery)
+config NROS_ZENOH_SCOUTING
+    bool
+    depends on NET_SOCKETS
+    default n
+    help
+      Enable scouting for automatic router discovery via UDP.
+      Maps to Z_FEATURE_SCOUTING.
+
+
+# prompt: Serial link: LPUART RX FIFO watermark
+config NROS_ZENOH_SERIAL_FIFO_RXWATER
+    int
+    depends on NROS_ZENOH_SERIAL_FIFO_WATERMARK
+    range 0 3
+    default 1
+    help
+      nano-ros phase-474 I14. WATER.RXWATER: RDRF (the RX interrupt) asserts
+      when the RX FIFO holds MORE than this many bytes. The margin from RDRF
+      to an overrun is the free FIFO slots plus the shift register, depth +
+      1 - (water + 1) = depth - water characters; on the 4-deep S32K344 FIFO
+      at 921600 baud (10.85 us a character) that is 44/33/22/11 us for
+      0/1/2/3. 2 measured about 3x fewer RX interrupts on the safety island
+      but 4 overruns a run; 1 halves them against 0 and keeps 3/4 of the
+      margin. The field is 2 bits, and the value is clamped to depth - 1 at
+      run time. Maps to _Z_ZEPHYR_SERIAL_LPUART_RXWATER.
+
+
+# prompt: Serial link: NXP LPUART FIFO watermarks, one interrupt per FIFO
+config NROS_ZENOH_SERIAL_FIFO_WATERMARK
+    bool
+    depends on NROS_ZENOH_LINK_SERIAL && UART_INTERRUPT_DRIVEN
+    depends on UART_MCUX_LPUART && $(dt_compat_enabled,$(DT_COMPAT_NXP_LPUART))
+    default n
+    help
+      nano-ros phase-474 I14. On the interrupt-driven path, when the link's
+      UART is an NXP LPUART: set the RX watermark (NROS_ZENOH_SERIAL_FIFO_RXWATER)
+      with the idle-empty request (FIFO.RXIDEN = 1 character), and have the
+      serial ISR drain WATER.RXCOUNT bytes and fill the TX FIFO to its depth
+      by register, since the mcux driver's fifo_read/fifo_fill work a byte
+      at a time against RDRF/TDRE. Up to 4x fewer TX interrupts and (water
+      + 1)x fewer RX interrupts at 921600 baud. The cost is overrun margin,
+      so it is off by default and `_z_zephyr_serial_stats.overruns`
+      (counted in the ISR on this path) is the check. A board with DMA on the link's UART should prefer
+      NROS_ZENOH_SERIAL_UART_ASYNC. The UART is found by its devicetree
+      node (any okay nxp,lpuart); another UART keeps the generic ISR.
+      Maps to _Z_ZEPHYR_SERIAL_FIFO_WATERMARK.
+
+
+# prompt: Serial link: count the serial ISR's cycles and calls
+config NROS_ZENOH_SERIAL_ISR_STATS
+    bool
+    depends on NROS_ZENOH_LINK_SERIAL && UART_INTERRUPT_DRIVEN
+    default n
+    help
+      nano-ros phase-474 I13. Adds `_z_zephyr_serial_isr_cycles` and
+      `_z_zephyr_serial_isr_calls` (zenoh-pico src/link/transport/serial/uart_zephyr.c),
+      updated on every serial ISR, so a profiler can charge ISR time to the
+      code it interrupted by reading them before and after. Two
+      k_cycle_get_32 per call; off by default.
+
+
+# prompt: Serial link: receive ring between the UART ISR and the read task (bytes)
+config NROS_ZENOH_SERIAL_RX_RING_BYTES
+    int
+    depends on NROS_ZENOH_LINK_SERIAL && UART_INTERRUPT_DRIVEN
+    default 1024
+    range 64 16384
+    help
+      With interrupt-driven RX (issue 0852) the UART ISR drains the hardware
+      FIFO into this ring and zenoh-pico's read task decodes frames out of it.
+      The ring holds what arrives while the read task is not running: at
+      115200 baud 1024 bytes are 89 ms of line, at 921600 they are 11 ms.
+      A byte that does not fit is lost, the frame it belongs to fails its CRC
+      and is dropped whole, and zenoh-pico counts it in
+      `_z_zephyr_serial_stats.ring_overflows` (readable over a debugger, as is
+      `ring_high_water`). Raise it when that counter moves; the RAM is static.
+      Maps to _Z_ZEPHYR_SERIAL_RX_RING_BYTES
+      (zenoh-pico src/link/transport/serial/uart_zephyr.c), whose default is the same 1024.
+
+      The 1024 default is at its edge for a board that JOINS a live domain
+      at 921600 baud (issue 1534): the safety island measured a high water
+      of 815-1024 with one join in five overflowing, and states 4096. A
+      board that joins an idle domain stays far below it. The default is
+      not raised here because no lane measures it; read `ring_high_water`
+      on the board and size from it. Pair it with
+      CONFIG_MAIN_THREAD_PRIORITY below the read task, which the configure
+      requires on a serial link and refuses otherwise, naming the number
+      (issue 2164).
+
+
+# prompt: Serial link: zenoh-pico's Zephyr UART link in ITCM, its buffers in DTCM
+config NROS_ZENOH_SERIAL_TCM
+    bool
+    depends on NROS_ZENOH_LINK_SERIAL && CODE_DATA_RELOCATION
+    depends on $(dt_chosen_enabled,$(DT_CHOSEN_Z_ITCM)) && $(dt_chosen_enabled,$(DT_CHOSEN_Z_DTCM))
+    default n
+    help
+      nano-ros phase-474 I13. Relocates
+      zenoh-pico src/link/transport/serial/uart_zephyr.c (the serial link; it lived in
+      src/system/zephyr/network.c before zenoh-pico split it out, issue 2303)
+      with zephyr_code_relocate: its code (the serial ISR among it) to ITCM and
+      its zero-initialised data -- the RX and TX rings
+      (NROS_ZENOH_SERIAL_RX_RING_BYTES, NROS_ZENOH_SERIAL_TX_RING_BYTES) and
+      the static framing buffers, about 4.5 KiB -- to DTCM. On a part whose
+      SRAM is behind a D-cache (Cortex-M7) DTCM is not, so the ISR's ring
+      accesses and any DMA into those buffers need no cache maintenance, and
+      the SRAM they used is freed.
+
+      At 921600 baud an LPUART's serial ISR runs about once a byte, and on an
+      S32K344 with the ISR in flash each call cost 7-10 us. Off by default:
+      it needs both TCMs, room in them, and CODE_DATA_RELOCATION.
+
+
+# prompt: Serial link: transmit ring between the sending thread and the UART ISR (bytes)
+config NROS_ZENOH_SERIAL_TX_RING_BYTES
+    int
+    depends on NROS_ZENOH_LINK_SERIAL && UART_INTERRUPT_DRIVEN
+    default 2048
+    range 32 16384
+    help
+      With interrupt-driven TX (issue 1534) a send copies the COBS frame into
+      this ring and the UART's TX interrupt drains it into the hardware FIFO.
+      A send whose frame fits is a copy and a return; the wire drains it in
+      the background. A send that does not fit queues what fits and sleeps
+      for the rest (bounded by _Z_ZEPHYR_SERIAL_TX_TIMEOUT_MS; reliable
+      traffic is never dropped to make room), and it sleeps HOLDING the
+      transport's TX mutex, so every other sender -- the executor's spin
+      thread publishing from a callback included -- waits for that frame's
+      wire time too (about 11 us a byte at 921600, 87 us at 115200).
+
+      The default, 2048, holds one maximum-size frame whole
+      (_Z_SERIAL_MAX_COBS_BUF_SIZE, 1516 bytes) with room to spare, so a
+      single send never waits for the wire. It used to be 256, which made
+      every publish longer than that wait: on the safety island (S32K344 at
+      921600) late spins of 1.4-2.8 ms (nano-ros I12). Raise it when frames
+      come in bursts: `_z_zephyr_serial_tx_stats.frames_waited` counts the
+      sends that did not fit whole (zero means the ring never filled), with
+      `waits`, `timeouts`, `ring_high_water` and `max_frame` beside it,
+      readable over a debugger. Below 1516 the ring still works, but a frame
+      longer than it always waits. The RAM is static. Maps to
+      _Z_ZEPHYR_SERIAL_TX_RING_BYTES
+      (zenoh-pico src/link/transport/serial/uart_zephyr.c), whose default is the same 2048.
+
+
+# prompt: Serial link: RX and TX by DMA (Zephyr async UART API)
+config NROS_ZENOH_SERIAL_UART_ASYNC
+    bool
+    depends on NROS_ZENOH_LINK_SERIAL && UART_INTERRUPT_DRIVEN && UART_ASYNC_API
+    depends on NROS_ZENOH_SERIAL_TCM || !DCACHE
+    default n
+    help
+      nano-ros phase-474 I15 and I16, one option: the link's UART runs on
+      the async API, uart_tx from the TX ring and uart_rx_enable into two
+      DMA buffers feeding the RX ring, with one or two DMA interrupts per
+      frame instead of one ISR per byte or FIFO. Both directions or
+      neither: with both UART APIs built, a UART has one callback API at a
+      time (UART_EXCLUSIVE_API_CALLBACKS; the mcux LPUART driver refuses
+      uart_callback_set once the interrupt callback is set). The link falls
+      back to the interrupt path when the device has no async support or
+      RX DMA does not start; `_z_zephyr_serial_async_stats.active` says
+      which ran. Needs `dmas` on the link's UART in the devicetree, and on
+      a part with a D-cache NROS_ZENOH_SERIAL_TCM, which places the DMA
+      buffers (uart_zephyr.c's bss) in DTCM.
+
+      Latency: a frame's last bytes reach the reader through the driver's
+      idle flush on the system workqueue, one to two system ticks after the
+      line goes idle (1-2 ms at 1000 ticks/s) on Zephyr 4.4's mcux LPUART.
+      Maps to _Z_ZEPHYR_SERIAL_UART_ASYNC.
+
+
+# prompt: Serial link: async RX idle timeout (us)
+config NROS_ZENOH_SERIAL_UART_ASYNC_RX_TIMEOUT_US
+    int
+    depends on NROS_ZENOH_SERIAL_UART_ASYNC
+    default 25
+    range 1 100000
+    help
+      The timeout passed to uart_rx_enable: how long the line stays idle
+      before the driver hands over a partly filled DMA buffer. 0 is not
+      allowed: on the mcux LPUART it disables that flush, and a frame would
+      wait for 256 more bytes. Drivers round it up to a system tick. 25 us
+      is about two characters at 921600 baud. Maps to
+      _Z_ZEPHYR_SERIAL_ASYNC_RX_TIMEOUT_US.
+
+
 # prompt: Per-service static buffer size (bytes; the default of NROS_SERVICE_INBOX_BYTES)
 config NROS_ZENOH_SERVICE_BUFFER_BYTES
     int
@@ -3101,6 +2953,15 @@ config NROS_ZENOH_SUBSCRIBER_RING_DEPTH
         SMALL_PAYLOADS = ZPICO_MAX_SUBSCRIBERS x DEPTH x SUBSCRIBER_BUFFER_SIZE
         LARGE_PAYLOADS = MAX_LARGE_SUBSCRIBERS x DEPTH x SUBSCRIBER_LARGE_SIZE
       Maps to ZPICO_SUBSCRIBER_RING_DEPTH.
+
+
+# prompt: Subscription support
+config NROS_ZENOH_SUBSCRIPTION
+    bool
+    default y
+    help
+      Enable zenoh-pico subscription support. Required for subscribers.
+      Maps to Z_FEATURE_SUBSCRIPTION.
 
 
 # prompt: zenoh-pico tx batching (one send per executor spin)
@@ -3158,6 +3019,203 @@ config NROS_ZENOH_TX_SPLIT_LOCK
       (drift-tested).
 
 
+# prompt: Quiesce eDMA v3 channels a warm reset left running
+config NROS_ZEPHYR_EDMA_WARM_RESET_QUIESCE
+    bool
+    depends on DMA_MCUX_EDMA_V3
+    default y
+    help
+      Issue 2387. A functional reset (SYSRESETREQ) of the S32K344 does not
+      reset the eDMA channels, and Zephyr's eDMA v3 driver does not clear
+      them at init: a channel the previous image used keeps its interrupt
+      flag and request enable, and the first interrupt unlock faults in
+      EDMA_HandleIRQ on a handle that does not exist yet. With this on, a
+      PRE_KERNEL_2 hook disables every channel's request, clears its DONE,
+      ERR and INT flags and the controller's NVIC pending bits before any
+      interrupt is unlocked. No channel is in use that early.
+
+
+# prompt: nano-ros level worker frame (bytes)
+config NROS_ZEPHYR_LEVEL_WORKER_FRAME_BYTES
+    int
+    default 13312
+    range 0 1048576
+    help
+      The stack a level's worker uses itself, outside any callback: the
+      runner's spin loop, spin_once and the transport drive under it
+      (phase-509 P9, RFC-0108 D3). A level's stack is its largest member's
+      stack plus this. A spawned level runs its own setup (open_level, the
+      members' registration, the next level's spawn) on its own stack
+      before its first pass, and that setup is the stack's peak, so the
+      frame must cover it.
+
+      The default is MEASURED for the C-ABI runner (every C and C++ entry;
+      issue 2065): the S32K344 island (Cortex-M7, three levels of C++
+      nodes, -Os), the two spawned levels' setup peaks 12,328-12,464 B and
+      their steady peaks 5,584-6,920 B over 3,463-4,777 passes, across a
+      normal and a 300 ms overrun act. Setup is the peak; 12,464 B rounded
+      up to the next KiB is 13,312 B. It includes that fixture's own node
+      registration, so it bounds the frame from above for that fixture; a
+      board whose members register more measures its own (the thread
+      analyzer's high-water at the first pass) and sets this.
+
+      The Rust runner (nros::main!) does not read this knob: it derives
+      over level_worker_frame_bytes("zephyr", LevelRunner::Rust), 51,200 B
+      (issue 2065, mps2/an385 under QEMU, setup peak 50,968 B debug,
+      47,456 B release; steady 5,952 B / 5,816 B).
+
+      It must stay below NROS_ZEPHYR_SCHED_TASK_STACK_BYTES, whose difference
+      with it is the per-callback default.
+
+
+# prompt: nano-ros Zephyr sched task thread slots
+config NROS_ZEPHYR_MAX_SCHED_TASKS
+    int
+    default NROS_ZEPHYR_MAX_TIERS if NROS_ZEPHYR_MAX_TIERS != 0
+    default 4
+    range 1 64
+    help
+      NROS_ZEPHYR_MAX_SCHED_TASKS in zephyr/nros_platform_zephyr_shims.c — how many
+      `[tasks.*]` threads `nros_zephyr_sched_task_create` can spawn from its
+      static pool. A sched_task past the pool fails to spawn and the image logs
+      "pool exhausted? CONFIG_NROS_ZEPHYR_MAX_SCHED_TASKS". Total cost is
+      NROS_ZEPHYR_MAX_SCHED_TASKS x NROS_ZEPHYR_SCHED_TASK_STACK_BYTES, paid only by an
+      image that declares a sched_task: --gc-sections drops the pool from every
+      tierless image (issue 1131 measured 87 of 91 images carrying none).
+
+      The floor of 1 is the pool's own (issue 1015): zero would make the FIRST
+      sched_task's spawn fail. Before this symbol existed the C define had no
+      producer at all, so the diagnostic named a knob nobody could set
+      (phase-412).
+
+
+# prompt: DEPRECATED: renamed NROS_ZEPHYR_MAX_SCHED_TASKS (0 = unset)
+config NROS_ZEPHYR_MAX_TIERS
+    int
+    default 0
+    range 0 64
+    help
+      Deprecated (phase 536): the old name of NROS_ZEPHYR_MAX_SCHED_TASKS,
+      kept for one release. A non-zero value is the new symbol's default,
+      and the configure warns when a .conf file sets it. State
+      NROS_ZEPHYR_MAX_SCHED_TASKS instead.
+
+
+# prompt: Place nano-ros sched task (level) stacks in DTCM
+config NROS_ZEPHYR_SCHED_TASK_STACKS_IN_DTCM
+    bool
+    default NROS_ZEPHYR_TIER_STACKS_IN_DTCM
+    help
+      Put the sched_task/level thread stacks in DTCM, beside the task stacks: the
+      shim's pool (`nros_sched_task_stacks`, NROS_ZEPHYR_MAX_SCHED_TASKS slots of
+      NROS_ZEPHYR_SCHED_TASK_STACK_BYTES, used by a level whose entry declares no
+      stack, as every Rust `nros::main!` derived level does) and a generated
+      C/C++ entry's per-level `K_THREAD_STACK_DEFINE` statics
+      (<rclc/detail/sched_task_memory_zephyr.h>).
+
+      Defaults to NROS_ZEPHYR_STACKS_IN_DTCM, so "stacks in DTCM" means all of
+      nano-ros's stacks (issue 2084: with only the task stacks moved, the
+      MR-CANHUBK344 serial Rust level image with a 64 KiB level slot
+      overflowed RAM by 30,028 B while DTCM had 40 KiB free). Turn it off to
+      keep level stacks in SRAM when DTCM is already claimed (a trace buffer,
+      relocated .bss) and the level slots would not fit there.
+
+      A Rust entry's own `SchedTaskMemory` statics (a level that declares
+      `stack_bytes` on the Rust road) are not placed by this knob; they stay
+      in the default section.
+
+      Same requirements as NROS_ZEPHYR_STACKS_IN_DTCM: a devicetree DTCM
+      region (checked at compile time) and no CONFIG_USERSPACE.
+
+
+# prompt: nano-ros Zephyr level thread stack size when no member states one (bytes)
+config NROS_ZEPHYR_SCHED_TASK_STACK_BYTES
+    int
+    default 16384
+    range 512 16777216
+    help
+      The stack a spawned level's (or sched task's) worker thread gets when none
+      of its members states a stack and the sched_task declares no `stack_bytes`
+      (phase-509 P9, RFC-0108 D3). A level's stack is derived from its
+      members: the largest member's stack plus the worker's own frame
+      (NROS_ZEPHYR_LEVEL_WORKER_FRAME_BYTES). A member that states nothing takes
+      the per-callback default, which is this value minus the worker frame,
+      so an image whose members state nothing keeps exactly this stack per
+      level. The entry declares each stack as a static
+      (sched_task_memory_zephyr.h); the shim's fixed pool slots of this size
+      serve only an entry generated before issue 1232.
+
+
+# prompt: Place nano-ros task stacks in DTCM
+config NROS_ZEPHYR_STACKS_IN_DTCM
+    bool
+    default n
+    help
+      Put the nano-ros task stack array (`nros_thread_stacks`, the transport's
+      tasks) in the SoC's data tightly-coupled memory instead of SRAM, using
+      the linker region the devicetree's `zephyr,memory-region = "DTCM"`
+      generates. The sched_task/level stacks follow by default through
+      NROS_ZEPHYR_SCHED_TASK_STACKS_IN_DTCM.
+
+      Off by default because a DTCM is a property of the part, not of Zephyr:
+      a SoC without one, or one whose DTCM another component already claims,
+      must keep the default placement. Enabling it on a board whose
+      devicetree has no okay `zephyr,memory-region = "DTCM"` node is a
+      compile error (a BUILD_ASSERT in the shim, issue 2084): without the
+      region the section would be an orphan the linker places anywhere.
+      Not supported with CONFIG_USERSPACE.
+
+      Stacks are the ideal tenant. They are CPU-private, never the target of a
+      DMA transfer, and TCM access does not contend with the system bus — so
+      this is a latency improvement as well as an SRAM saving. On the
+      MR-CANHUBK344 the array is 48 KiB against 128 KiB of DTCM that was
+      reporting 0 %% while SRAM sat at 98.7 %%.
+
+      Do NOT extend this to buffers a DMA engine touches without checking
+      whether this part's TCM is reachable from the relevant bus master. On
+      Cortex-M7 the TCMs hang off the CPU's private bus and typically are not.
+
+
+# prompt: nano-ros Zephyr task stack slots
+config NROS_ZEPHYR_TASK_SLOTS
+    int
+    default 2 if NROS_RMW_ZENOH && NROS_ZENOH_TX_BATCH
+    default 1 if NROS_RMW_ZENOH
+    default 4
+    help
+      NROS_ZEPHYR_MAX_THREADS — how many task stacks are reserved, i.e. how
+      many nano-ros tasks can be ALIVE at once. A slot is released when its
+      task is joined (`nros_zephyr_task_slot_release`, issue 0839), so a
+      reconnect reuses the slots of the tasks it tore down rather than
+      consuming new ones. `nros_zephyr_task_create` prints
+      "OUT OF THREAD SLOTS" and returns -1 when none is free, and the usual
+      loser is the read task (no rx, then session expiry). Total cost is
+      NROS_ZEPHYR_TASK_SLOTS x NROS_ZEPHYR_TASK_STACK_BYTES.
+
+      DERIVED on a zenoh image (issue 1808) from the transport's own tasks:
+      a zenoh session runs ONE executor thread (RFC-0110 D2: the read path,
+      the lease, the keep-alive and a reconnect are futures on it, so a
+      reconnect creates no thread), plus a tx-flush task when
+      NROS_ZENOH_TX_BATCH is on, and the Zephyr road compiles zenoh-pico with
+      one session (`ZPICO_MAX_SESSIONS` 1). So 2 with batching and 1 without.
+      SchedTask tasks do not count: they have their own pool
+      (NROS_ZEPHYR_MAX_SCHED_TASKS). What does count and is not derived: one slot
+      per `Executor::open_threaded` the application calls. State the knob to
+      cover those. Other backends keep 4: no measurement says what they
+      spawn through this pool.
+
+
+# prompt: DEPRECATED: renamed NROS_ZEPHYR_SCHED_TASK_STACKS_IN_DTCM
+config NROS_ZEPHYR_TIER_STACKS_IN_DTCM
+    bool
+    default NROS_ZEPHYR_STACKS_IN_DTCM
+    help
+      Deprecated (phase 536): the old name of
+      NROS_ZEPHYR_SCHED_TASK_STACKS_IN_DTCM, kept for one release. Its value
+      is the new symbol's default, and the configure warns when a .conf file
+      sets it. State NROS_ZEPHYR_SCHED_TASK_STACKS_IN_DTCM instead.
+
+
 endif # NROS_RMW_ZENOH
 
 # RETIRED Kconfig spellings. Each is defined, WITH a prompt, only so that a
@@ -3180,6 +3238,23 @@ config NROS_EPOCH_FROM_ZENOH
     bool "Retired -- setting it stops the configure"
     help
       CONFIG_NROS_EPOCH_FROM_ZENOH is retired: set clock.source to a list naming zenoh-hlc, for example zenoh-hlc,platform
+
+config NROS_CONSOLE_WHOLE_LINES_BUFFER
+    int "Retired -- setting it stops the configure"
+    default -1
+    help
+      CONFIG_NROS_CONSOLE_WHOLE_LINES_BUFFER is retired: set [image.<id>.knobs.console] whole_lines_buffer_bytes instead (CONFIG_NROS_CONSOLE_WHOLE_LINES_BUFFER_BYTES where a conf file states it)
+
+config NROS_CYCLONE_CONFIG_XML
+    string "Retired -- setting it stops the configure"
+    help
+      CONFIG_NROS_CYCLONE_CONFIG_XML is retired: set [image.<id>.knobs.cyclonedds] config_xml instead (CONFIG_NROS_CYCLONEDDS_CONFIG_XML where a conf file states it)
+
+config NROS_CYCLONE_DOMAIN_ID
+    int "Retired -- setting it stops the configure"
+    default -1
+    help
+      CONFIG_NROS_CYCLONE_DOMAIN_ID is retired: set [image.<id>.knobs.cyclonedds] domain_id instead (CONFIG_NROS_CYCLONEDDS_DOMAIN_ID where a conf file states it)
 
 config NROS_MAX_LARGE_SUBSCRIBERS
     int "Retired -- setting it stops the configure"
@@ -3402,6 +3477,35 @@ config NROS_SUBSCRIBER_RING_DEPTH
     default -1
     help
       CONFIG_NROS_SUBSCRIBER_RING_DEPTH is retired: set [image.<id>.knobs.zenoh] subscriber_ring_depth instead (CONFIG_NROS_ZENOH_SUBSCRIBER_RING_DEPTH where a conf file states it)
+
+config NROS_EDMA_WARM_RESET_QUIESCE
+    bool "Retired -- setting it stops the configure"
+    help
+      CONFIG_NROS_EDMA_WARM_RESET_QUIESCE is retired: set [image.<id>.knobs.zephyr] edma_warm_reset_quiesce instead (CONFIG_NROS_ZEPHYR_EDMA_WARM_RESET_QUIESCE where a conf file states it)
+
+config NROS_ZEPHYR_LEVEL_WORKER_FRAME
+    int "Retired -- setting it stops the configure"
+    default -1
+    help
+      CONFIG_NROS_ZEPHYR_LEVEL_WORKER_FRAME is retired: set [image.<id>.knobs.zephyr] level_worker_frame_bytes instead (CONFIG_NROS_ZEPHYR_LEVEL_WORKER_FRAME_BYTES where a conf file states it)
+
+config NROS_ZEPHYR_SCHED_TASK_STACK_SIZE
+    int "Retired -- setting it stops the configure"
+    default -1
+    help
+      CONFIG_NROS_ZEPHYR_SCHED_TASK_STACK_SIZE is retired: set [image.<id>.knobs.zephyr] sched_task_stack_bytes instead (CONFIG_NROS_ZEPHYR_SCHED_TASK_STACK_BYTES where a conf file states it)
+
+config NROS_ZEPHYR_TIER_STACK_SIZE
+    int "Retired -- setting it stops the configure"
+    default -1
+    help
+      CONFIG_NROS_ZEPHYR_TIER_STACK_SIZE is retired: set [image.<id>.knobs.zephyr] sched_task_stack_bytes instead (CONFIG_NROS_ZEPHYR_SCHED_TASK_STACK_BYTES where a conf file states it)
+
+config NROS_ZEPHYR_TASK_STACK_SIZE
+    int "Retired -- setting it stops the configure"
+    default -1
+    help
+      CONFIG_NROS_ZEPHYR_TASK_STACK_SIZE is retired: set [image.<id>.knobs.zephyr] task_stack_bytes instead (CONFIG_NROS_ZEPHYR_TASK_STACK_BYTES where a conf file states it)
 
 # <<< knob registry <<<
 
