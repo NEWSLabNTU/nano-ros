@@ -753,6 +753,20 @@ zephyr-kconfig-knobs:
 rmw-choice:
     @python3 scripts/gen-rmw-choice.py --check
 
+# phase-581 W9 (RFC-0140 D7, D13 G4) — no configuration name lives in a
+# hand-kept list. Every `config` / named `choice` outside a generated block of
+# zephyr/Kconfig and integrations/nuttx/Kconfig, every typed tenant field of
+# platform_config.rs, every user-settable cmake `NROS_*` cache entry or option,
+# and every nano-ros-shaped `rerun-if-env-changed=` in a build script is a
+# registry row or an entry of
+# `packages/tooling/nros-knob-catalog/config-exemptions.toml` with its reason.
+# Its `[[pending]]` entries (classified rows not yet folded) only shrink.
+# Buildless; the self-test plants a hand `config NROS_X` and a typed field and
+# requires both named.
+[private]
+hand-kept-config-lists:
+    @python3 scripts/check/check-hand-kept-config-lists.py
+
 # guideline: GL-0121
 [group("checks")]
 kconfig-overridden-values:
