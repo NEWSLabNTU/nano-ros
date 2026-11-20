@@ -95,6 +95,9 @@ pub mod config;
 /// over it. Rust's half of what C++ does with `NROS_SUBSCRIBE`'s
 /// `static_assert` and C with `NROS_ASSERT_DECLARED_DEPTH`.
 pub mod declared_qos;
+/// What the process environment overrode (node identity, session mode),
+/// applied where the statement lives.
+pub mod env_override;
 /// The compile-time message-format check.
 ///
 /// Gated exactly like [`session`], whose `IMAGE_SERIALIZATION_FORMAT_ID` it
@@ -304,7 +307,7 @@ pub use executor::{ENTRY_IDLE_BUDGET, ENTRY_POLL_BUDGET};
 pub use executor::{
     BadLaunchRemap, BadSessionProperties, LaunchRemap, MAX_SESSION_PROPERTIES, SessionProperty,
     launch_remaps, lent_session_properties, session_properties, set_launch_remaps,
-    set_session_properties, with_session_properties,
+    set_session_properties, stated_session_mode, with_session_properties,
 };
 
 // Re-export RMW-dependent executor types

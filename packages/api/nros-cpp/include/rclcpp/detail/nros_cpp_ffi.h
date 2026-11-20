@@ -2120,6 +2120,23 @@ int32_t nros_board_native_run_components_named_ns(const char *session_name,
 void nros_cpp_warn_env_overrides_stated(const char *locator, uint8_t domain_id);
 
 /**
+ * [`nros_cpp_warn_env_overrides_stated`] with the image's stated identity
+ * beside the connect facts: `rmw` (`NROS_ENTRY_RMW`), `node_name` and
+ * `node_namespace` (the launch-declared ones, from `.nros_boot_config`).
+ * NULL or empty is "not stated". `$NROS_RMW`, `$NROS_NODE_NAME`,
+ * `$NROS_NODE_NAMESPACE` and `$NROS_SESSION_MODE` warn once where they
+ * override a stated value, as `$ROS_DOMAIN_ID` does.
+ *
+ * # Safety
+ * Each pointer is NULL or a NUL-terminated string.
+ */
+void nros_cpp_warn_env_overrides_stated_identity(const char *locator,
+                                                 uint8_t domain_id,
+                                                 const char *rmw,
+                                                 const char *node_name,
+                                                 const char *node_namespace);
+
+/**
  * [`nros_board_native_run_components_named_ns`] over
  * CALLER-SUPPLIED executor storage: the host twin of
  * `nros_board_rtos_run_components_in`, and the runner a
@@ -2144,6 +2161,29 @@ int32_t nros_board_native_run_components_named_in(const char *locator,
                                                   int32_t (*setup)(void *executor),
                                                   void *executor_storage,
                                                   size_t storage_bytes);
+
+/**
+ * [`nros_board_native_run_components_named_in`] with the image's STATED
+ * backend (`rmw`, the entry's `NROS_ENTRY_RMW`; NULL or empty = not stated)
+ * beside its other statements, so `$NROS_RMW` overriding it warns as the other
+ * identity rows do. The selector the session
+ * opens with is unchanged: `rmw` is compared, never selected.
+ *
+ * A C entry reaches this through `<rclc/detail/main.h>`, which maps the
+ * `_named_in` call onto it when the entry was built with `NROS_ENTRY_RMW`.
+ *
+ * # Safety
+ * As [`nros_board_native_run_components_named_in`], plus: `rmw` must be NULL
+ * or a NUL-terminated string.
+ */
+int32_t nros_board_native_run_components_stated_in(const char *locator,
+                                                   uint8_t domain_id,
+                                                   const char *rmw,
+                                                   const char *session_name,
+                                                   const char *node_namespace,
+                                                   int32_t (*setup)(void *executor),
+                                                   void *executor_storage,
+                                                   size_t storage_bytes);
 
 /**
  * Typed C Entry lifecycle (unnamed variant).

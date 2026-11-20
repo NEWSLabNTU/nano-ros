@@ -2941,16 +2941,49 @@ unsafe fn stated_locator(p: *const c_char) -> *const c_char {
 /// `locator` is NULL or a NUL-terminated string.
 #[cfg(feature = "env")]
 unsafe fn warn_env_overrides_stated(locator: *const c_char, domain_id: u8) {
-    let locator = unsafe { stated_locator(locator) };
-    let locator = if locator.is_null() {
-        None
-    } else {
-        unsafe { core::ffi::CStr::from_ptr(locator) }.to_str().ok()
+    unsafe {
+        warn_env_overrides_stated_identity(
+            locator,
+            domain_id,
+            core::ptr::null(),
+            core::ptr::null(),
+            core::ptr::null(),
+        )
+    }
+}
+
+// RFC-0140 D9, phase-581 W12.
+/// [`warn_env_overrides_stated`], plus the image's stated identity:
+/// `rmw` is the stated backend
+/// (`NROS_ENTRY_RMW`), `node_name` / `node_namespace` the launch-declared ones
+/// the entry reads out of `.nros_boot_config`. NULL or empty is "not stated",
+/// so the environment setting it warns nothing.
+///
+/// # Safety
+/// Each pointer is NULL or a NUL-terminated string.
+#[cfg(feature = "env")]
+unsafe fn warn_env_overrides_stated_identity(
+    locator: *const c_char,
+    domain_id: u8,
+    rmw: *const c_char,
+    node_name: *const c_char,
+    node_namespace: *const c_char,
+) {
+    let text = |p: *const c_char| -> Option<&str> {
+        if p.is_null() {
+            return None;
+        }
+        unsafe { core::ffi::CStr::from_ptr(p) }
+            .to_str()
+            .ok()
+            .filter(|s| !s.is_empty())
     };
     ::nros::env::warn_env_overrides_statement(&::nros::BootConfig {
-        locator,
+        locator: text(unsafe { stated_locator(locator) }),
         domain_id: nros_node::baked_domain_from_c_abi(domain_id),
-        ..Default::default()
+        rmw: text(rmw),
+        node_name: text(node_name),
+        namespace: text(node_namespace),
     });
 }
 
@@ -2964,6 +2997,29 @@ unsafe fn warn_env_overrides_stated(locator: *const c_char, domain_id: u8) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nros_cpp_warn_env_overrides_stated(locator: *const c_char, domain_id: u8) {
     unsafe { warn_env_overrides_stated(locator, domain_id) }
+}
+
+/// [`nros_cpp_warn_env_overrides_stated`] with the image's stated identity
+/// beside the connect facts: `rmw` (`NROS_ENTRY_RMW`), `node_name` and
+/// `node_namespace` (the launch-declared ones, from `.nros_boot_config`).
+/// NULL or empty is "not stated". `$NROS_RMW`, `$NROS_NODE_NAME`,
+/// `$NROS_NODE_NAMESPACE` and `$NROS_SESSION_MODE` warn once where they
+/// override a stated value, as `$ROS_DOMAIN_ID` does.
+///
+/// # Safety
+/// Each pointer is NULL or a NUL-terminated string.
+#[cfg(feature = "env")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nros_cpp_warn_env_overrides_stated_identity(
+    locator: *const c_char,
+    domain_id: u8,
+    rmw: *const c_char,
+    node_name: *const c_char,
+    node_namespace: *const c_char,
+) {
+    unsafe {
+        warn_env_overrides_stated_identity(locator, domain_id, rmw, node_name, node_namespace)
+    }
 }
 
 /// [`nros_board_native_run_components_named_ns`] over
@@ -2987,6 +3043,45 @@ pub unsafe extern "C" fn nros_cpp_warn_env_overrides_stated(locator: *const c_ch
 pub unsafe extern "C" fn nros_board_native_run_components_named_in(
     locator: *const c_char,
     domain_id: u8,
+    session_name: *const c_char,
+    node_namespace: *const c_char,
+    setup: Option<unsafe extern "C" fn(executor: *mut c_void) -> i32>,
+    executor_storage: *mut c_void,
+    storage_bytes: usize,
+) -> i32 {
+    unsafe {
+        nros_board_native_run_components_stated_in(
+            locator,
+            domain_id,
+            core::ptr::null(),
+            session_name,
+            node_namespace,
+            setup,
+            executor_storage,
+            storage_bytes,
+        )
+    }
+}
+
+/// [`nros_board_native_run_components_named_in`] with the image's STATED
+/// backend (`rmw`, the entry's `NROS_ENTRY_RMW`; NULL or empty = not stated)
+/// beside its other statements, so `$NROS_RMW` overriding it warns as the other
+/// identity rows do. The selector the session
+/// opens with is unchanged: `rmw` is compared, never selected.
+///
+/// A C entry reaches this through `<rclc/detail/main.h>`, which maps the
+/// `_named_in` call onto it when the entry was built with `NROS_ENTRY_RMW`.
+///
+/// # Safety
+/// As [`nros_board_native_run_components_named_in`], plus: `rmw` must be NULL
+/// or a NUL-terminated string.
+#[cfg(all(feature = "rmw-cffi", feature = "env"))]
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn nros_board_native_run_components_stated_in(
+    locator: *const c_char,
+    domain_id: u8,
+    rmw: *const c_char,
     session_name: *const c_char,
     node_namespace: *const c_char,
     setup: Option<unsafe extern "C" fn(executor: *mut c_void) -> i32>,
@@ -3039,8 +3134,11 @@ pub unsafe extern "C" fn nros_board_native_run_components_named_in(
     nros_platform::termination::install_guard();
 
     let sptr = executor_storage;
-    // Issue 2714 -- the environment wins over the stated values, and says so.
-    unsafe { warn_env_overrides_stated(locator, domain_id) };
+    // Issue 2714 -- the environment wins over the stated values, and says so;
+    // RFC-0140 D9 -- the identity rows too.
+    unsafe {
+        warn_env_overrides_stated_identity(locator, domain_id, rmw, session_name, node_namespace)
+    };
     let rc = unsafe {
         nros_cpp_init(
             stated_locator(locator),
@@ -3408,6 +3506,25 @@ pub extern "C" fn nros_cpp_node_get_default_options() -> nros_cpp_node_options_t
 ///
 /// `MEASURED` (2026-09-25, stub backend, executor at `/island`): `_ex` with
 /// `namespace_len == 0` recorded `/island` and reported `/`.
+/// Issue 2739 — the handle's NAME is the one the record holds, which the
+/// environment may have overridden (`NROS_NODE_NAME`, RFC-0140 D9), the rule
+/// [`store_recorded_namespace`] applies to the namespace. `requested` is the
+/// fallback when the record cannot be read.
+#[cfg(feature = "rmw-cffi")]
+fn store_recorded_name(
+    executor: &CppExecutor,
+    node_id: nros_node::executor::NodeId,
+    requested: &str,
+    out: &mut nros_cpp_node_t,
+) {
+    out.name = [0u8; NROS_CPP_NAME_LEN];
+    let name = executor
+        .node(node_id)
+        .map_or(requested, |r| r.name.as_str());
+    let n = core::cmp::min(name.len(), NROS_CPP_NAME_LEN - 1);
+    out.name[..n].copy_from_slice(&name.as_bytes()[..n]);
+}
+
 #[cfg(feature = "rmw-cffi")]
 fn store_recorded_namespace(
     executor: &CppExecutor,
@@ -3541,8 +3658,7 @@ pub unsafe extern "C" fn nros_cpp_node_create(
 
     let out = unsafe { &mut *out_node };
     out.executor = executor_handle;
-    out.name = [0u8; NROS_CPP_NAME_LEN];
-    out.name[..name_str.len()].copy_from_slice(name_str.as_bytes());
+    store_recorded_name(ctx.executor, node_id, name_str, out);
     // Issue 1473 — the RESOLVED namespace, read back from the record the
     // builder just wrote, never the argument. See `store_recorded_namespace`.
     store_recorded_namespace(ctx.executor, node_id, out);
@@ -3759,8 +3875,7 @@ pub unsafe extern "C" fn nros_cpp_node_create_ex(
 
     let out = unsafe { &mut *out_node };
     out.executor = executor_handle;
-    out.name = [0u8; NROS_CPP_NAME_LEN];
-    out.name[..name_str.len()].copy_from_slice(name_str.as_bytes());
+    store_recorded_name(ctx.executor, node_id, name_str, out);
 
     // Issue 1473 — the RESOLVED namespace, read back from the record the
     // builder just wrote. This used to write the OPTIONS back (`"/"` when the
@@ -9255,8 +9370,17 @@ pub unsafe extern "C" fn nros_board_native_run_sched_tasks_in(
     // The transport's band, before the open creates its tasks.
     #[cfg(target_os = "linux")]
     native_place_transport(sched_task_slice);
-    // Issue 2714 -- the environment wins over the stated values, and says so.
-    unsafe { warn_env_overrides_stated(locator, domain_id) };
+    // Issue 2714 -- the environment wins over the stated values, and says so;
+    // RFC-0140 D9 -- the identity rows too.
+    unsafe {
+        warn_env_overrides_stated_identity(
+            locator,
+            domain_id,
+            core::ptr::null(),
+            session_name,
+            node_namespace,
+        )
+    };
     let rc = unsafe {
         nros_cpp_init(
             stated_locator(locator),
@@ -9927,8 +10051,17 @@ pub unsafe extern "C" fn nros_board_native_run_levels_in(
     // The transport's band, before the open creates its tasks.
     #[cfg(target_os = "linux")]
     native_place_transport(sched_task_slice);
-    // Issue 2714 -- the environment wins over the stated values, and says so.
-    unsafe { warn_env_overrides_stated(locator, domain_id) };
+    // Issue 2714 -- the environment wins over the stated values, and says so;
+    // RFC-0140 D9 -- the identity rows too.
+    unsafe {
+        warn_env_overrides_stated_identity(
+            locator,
+            domain_id,
+            core::ptr::null(),
+            session_name,
+            node_namespace,
+        )
+    };
     let rc = unsafe {
         match backings.as_ref() {
             Some(b) => nros_cpp_init_levels(
