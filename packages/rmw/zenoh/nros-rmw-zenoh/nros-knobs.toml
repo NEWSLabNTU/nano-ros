@@ -476,7 +476,7 @@ kconfig_attrs = [
     "select UART_INTERRUPT_DRIVEN",
     "default n",
 ]
-retired = [{ spelling = "kconfig:CONFIG_NROS_TRANSPORT_SERIAL", type = "bool", instead = "it only selected the zenoh serial link: give the image a `serial/...` locator in system.toml, which implies the zenoh serial link, or turn this knob on in the conf of an application with no system.toml" }]
+retired = [{ spelling = "kconfig:CONFIG_NROS_TRANSPORT_SERIAL", type = "bool", instead = "it only selected the zenoh serial link: give the image a `serial/...` locator in system.toml, which implies the zenoh serial link, or set CONFIG_NROS_ZENOH_LINK_SERIAL=y in the conf of an application with no system.toml" }]
 help = '''
 Enable serial/UART transport link.
 Maps to Z_FEATURE_LINK_SERIAL.

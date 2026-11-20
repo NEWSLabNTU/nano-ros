@@ -3541,7 +3541,7 @@ config NROS_GRAPH_MAX_ENTITIES
 config NROS_TRANSPORT_SERIAL
     bool "Retired -- setting it stops the configure"
     help
-      CONFIG_NROS_TRANSPORT_SERIAL is retired: it only selected the zenoh serial link: give the image a `serial/...` locator in system.toml, which implies the zenoh serial link, or turn this knob on in the conf of an application with no system.toml
+      CONFIG_NROS_TRANSPORT_SERIAL is retired: it only selected the zenoh serial link: give the image a `serial/...` locator in system.toml, which implies the zenoh serial link, or set CONFIG_NROS_ZENOH_LINK_SERIAL=y in the conf of an application with no system.toml
 
 config NROS_SERVICE_BUFFER_SIZE
     int "Retired -- setting it stops the configure"

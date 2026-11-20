@@ -564,7 +564,7 @@ set(NROS_KNOB_RETIRED_KCONFIG_MSG_NROS_GRAPH_CACHE_SIZE "CONFIG_NROS_GRAPH_CACHE
 set(NROS_KNOB_RETIRED_KCONFIG_UNSET_NROS_GRAPH_CACHE_SIZE -1)
 set(NROS_KNOB_RETIRED_KCONFIG_MSG_NROS_GRAPH_MAX_ENTITIES "CONFIG_NROS_GRAPH_MAX_ENTITIES is retired: set [image.<id>.knobs.zenoh] graph_max_entities instead (CONFIG_NROS_ZENOH_GRAPH_MAX_ENTITIES where a conf file states it)")
 set(NROS_KNOB_RETIRED_KCONFIG_UNSET_NROS_GRAPH_MAX_ENTITIES -1)
-set(NROS_KNOB_RETIRED_KCONFIG_MSG_NROS_TRANSPORT_SERIAL "CONFIG_NROS_TRANSPORT_SERIAL is retired: it only selected the zenoh serial link: give the image a `serial/...` locator in system.toml, which implies the zenoh serial link, or turn this knob on in the conf of an application with no system.toml")
+set(NROS_KNOB_RETIRED_KCONFIG_MSG_NROS_TRANSPORT_SERIAL "CONFIG_NROS_TRANSPORT_SERIAL is retired: it only selected the zenoh serial link: give the image a `serial/...` locator in system.toml, which implies the zenoh serial link, or set CONFIG_NROS_ZENOH_LINK_SERIAL=y in the conf of an application with no system.toml")
 set(NROS_KNOB_RETIRED_KCONFIG_MSG_NROS_SERVICE_BUFFER_SIZE "CONFIG_NROS_SERVICE_BUFFER_SIZE is retired: set CONFIG_NROS_ZENOH_SERVICE_BUFFER_BYTES instead (CONFIG_NROS_ZENOH_SERVICE_BUFFER_BYTES where a conf file states it)")
 set(NROS_KNOB_RETIRED_KCONFIG_UNSET_NROS_SERVICE_BUFFER_SIZE -1)
 set(NROS_KNOB_RETIRED_KCONFIG_MSG_NROS_SUBSCRIBER_LARGE_SIZE "CONFIG_NROS_SUBSCRIBER_LARGE_SIZE is retired: set [image.<id>.knobs.zenoh] subscriber_large_bytes instead (CONFIG_NROS_ZENOH_SUBSCRIBER_LARGE_BYTES where a conf file states it)")
