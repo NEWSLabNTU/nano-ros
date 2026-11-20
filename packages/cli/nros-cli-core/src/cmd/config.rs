@@ -253,12 +253,10 @@ pub fn resolve_ladder(args: &ExplainArgs) -> Result<Ladder> {
     let capabilities: Vec<String> = caps.iter().map(|(k, v)| format!("{k}={v}")).collect();
     let mut values: Vec<LadderValue> = Vec::new();
 
-    // Each backend's `[knobs.<rmw>.tx]` tenant, for every backend the
-    // descriptors announce (issue 1300, RFC-0071 D8). This printed
-    // `zenoh.tx.*` by name, for any platform and whatever it ran. A backend
-    // is listed when the knob registry has `<rmw>.tx.*` rows for it or the
-    // platform / board states its table; the others have no such tenant.
-    let plat_knobs = tree.knobs_for(&args.platform).map_err(|e| eyre!("{e}"))?;
+    // Each backend's tx tenant, for every backend the descriptors announce
+    // (issue 1300, RFC-0071 D8). This printed `zenoh.tx.*` by name, for any
+    // platform and whatever it ran. A backend is listed when the knob
+    // registry has tx rows for it; the others have no such tenant.
     let mut warnings = Vec::new();
     // RFC-0071 D14 — the backends the workspace's provider scan announces;
     // outside a workspace, nano-ros's own.
@@ -268,15 +266,12 @@ pub fn resolve_ladder(args: &ExplainArgs) -> Result<Ladder> {
     };
     for rmw in rmws.known() {
         let rmw = rmw.as_str();
-        let declared = plat_knobs.backends.contains_key(rmw)
-            || board
-                .as_ref()
-                .is_some_and(|b| b.knobs.backends.contains_key(rmw));
         // Zenoh's rows are `zenoh.tx_*` (phase-581 W5), another backend's the
-        // generic `<rmw>.tx.*`.
+        // generic `<rmw>.tx.*`. phase-581 W9 deleted the open `[knobs.<rmw>.tx]`
+        // map, so the registry is the one place a backend's tx knobs live.
         let in_registry = registry_env(&format!("{rmw}.tx"), "batch").is_some()
             || registry_env(rmw, "tx_batch").is_some();
-        if !declared && !in_registry {
+        if !in_registry {
             continue;
         }
         let mut tx = tree
