@@ -3,6 +3,10 @@ use nros_sizing_descriptor::{EndpointKind, Fact, SizingDescriptor};
 fn main() {
     // RFC-0071 D9 — announce this backend to dependents (see `links`).
     println!("cargo:nros_rmw_backend=zenoh");
+    // RFC-0140 D5/D11 (phase-581 W13) — this package's run-time variables as
+    // `nros_env` rows (`$OUT_DIR/nros_env_rows.rs`). Its knobs are resolved
+    // by `zpico-sys` / `nros-zpico-build`, so only the env rows are emitted.
+    nros_knob_build::emit_env(env!("CARGO_MANIFEST_DIR"));
     // phase-454 W6.a (RFC-0100 D5) — what this IMAGE declares, read by path.
     //
     // NOT watched as a variable: `load_for_build_script` puts the rebuild edge

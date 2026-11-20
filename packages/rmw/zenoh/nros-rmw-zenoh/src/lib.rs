@@ -28,6 +28,15 @@ extern crate zpico_platform_custom as _;
 
 pub(crate) mod config;
 pub mod keyexpr;
+
+// RFC-0140 D5, D11.
+/// This package's run-time variables (`nros-knobs.toml`'s `[[env]]` rows) as
+/// `nros_env` rows: the session open sweeps
+/// `NROS_ENV_ROWS`, so a retired spelling refuses the start, and reads
+/// `ZENOH_SESSION_CONFIG_URI` / `ZENOH_CONFIG_OVERRIDE` through `nros_env`.
+pub mod env_rows {
+    include!(concat!(env!("OUT_DIR"), "/nros_env_rows.rs"));
+}
 pub mod zpico;
 
 /// **The** default zenoh router endpoint, owned by the zenoh

@@ -78,66 +78,6 @@ pub fn effective_client_locator(locator: Option<&str>) -> Option<&str> {
     }
 }
 
-#[cfg(feature = "std")]
-fn append_locator_param(
-    buf: &mut [u8; LOCATOR_BUFFER_SIZE],
-    len: &mut usize,
-    first_param: &mut bool,
-    key: &str,
-    value: &str,
-) -> Result<(), TransportError> {
-    let separator = if *first_param { b'#' } else { b';' };
-    let needed = 1 + key.len() + 1 + value.len();
-    if *len + needed >= buf.len() {
-        return Err(TransportError::InvalidArgument);
-    }
-    buf[*len] = separator;
-    *len += 1;
-    buf[*len..*len + key.len()].copy_from_slice(key.as_bytes());
-    *len += key.len();
-    buf[*len] = b'=';
-    *len += 1;
-    buf[*len..*len + value.len()].copy_from_slice(value.as_bytes());
-    *len += value.len();
-    *first_param = false;
-    Ok(())
-}
-
-#[cfg(feature = "std")]
-fn append_tls_env_to_locator(
-    loc: &str,
-    buf: &mut [u8; LOCATOR_BUFFER_SIZE],
-    len: &mut usize,
-) -> Result<(), TransportError> {
-    if !loc.starts_with("tls/") {
-        return Ok(());
-    }
-
-    let mut first_param = !loc.contains('#');
-    if !loc.contains("root_ca_certificate=")
-        && let Ok(value) = std::env::var("ZENOH_TLS_ROOT_CA_CERTIFICATE")
-    {
-        append_locator_param(buf, len, &mut first_param, "root_ca_certificate", &value)?;
-    }
-    if !loc.contains("root_ca_certificate_base64=")
-        && let Ok(value) = std::env::var("ZENOH_TLS_ROOT_CA_CERTIFICATE_BASE64")
-    {
-        append_locator_param(
-            buf,
-            len,
-            &mut first_param,
-            "root_ca_certificate_base64",
-            &value,
-        )?;
-    }
-    if !loc.contains("verify_name_on_connect=")
-        && let Ok(value) = std::env::var("ZENOH_TLS_VERIFY_NAME_ON_CONNECT")
-    {
-        append_locator_param(buf, len, &mut first_param, "verify_name_on_connect", &value)?;
-    }
-    Ok(())
-}
-
 // ============================================================================
 // ZenohSession
 // ============================================================================
@@ -574,9 +514,8 @@ const GRAPH_TYPES_MAX: usize = 8;
 #[cfg(all(feature = "session-config-uri", feature = "alloc"))]
 fn session_config_uri_properties()
 -> Result<Option<alloc::vec::Vec<(alloc::string::String, alloc::string::String)>>, TransportError> {
-    use core::ffi::{CStr, c_char, c_void};
+    use core::ffi::{c_char, c_void};
     unsafe extern "C" {
-        fn getenv(name: *const c_char) -> *const c_char;
         fn fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
         fn fread(ptr: *mut c_void, size: usize, n: usize, f: *mut c_void) -> usize;
         fn ferror(f: *mut c_void) -> i32;
@@ -590,17 +529,11 @@ fn session_config_uri_properties()
         );
         TransportError::InvalidArgument
     };
-    // SAFETY: the name is NUL-terminated; `getenv` returns NULL or a
-    // NUL-terminated string that lives for the process.
-    let uri = unsafe {
-        let p = getenv(c"ZENOH_SESSION_CONFIG_URI".as_ptr());
-        if p.is_null() {
-            return Ok(None);
-        }
-        CStr::from_ptr(p)
-    };
-    let Ok(uri) = uri.to_str() else {
-        return Err(refuse(&"the value is not UTF-8"));
+    // RFC-0140 D11 -- through the one reader (`nros_env`), which reads the C
+    // library's environment on a hosted image, `std` or not.
+    let row = &crate::env_rows::ENV_ROW_ZENOH_SESSION_CONFIG_URI;
+    let Some(uri) = nros_env::get(row) else {
+        return Ok(None);
     };
     if uri.is_empty() {
         return Ok(None);
@@ -641,6 +574,79 @@ fn session_config_uri_properties()
         .map_err(|e| refuse(&format_args!("{path}: {e}")))
 }
 
+/// RFC-0140 D9 (phase-581 W13) -- the session's properties after the
+/// environment: `$ZENOH_SESSION_CONFIG_URI` replaces the image's baked table
+/// whole, and `$ZENOH_CONFIG_OVERRIDE` is lowered by the same reader and
+/// applied over the result, key by key, as `rmw_zenoh` applies it. `None` when
+/// neither is set (the baked table stands). Each warns once per process when
+/// the image baked a file: the URI that it replaces it, the override (over
+/// the baked file, not over a URI file) which of the file's keys it changes.
+#[cfg(all(feature = "session-config-uri", feature = "alloc"))]
+fn environment_properties(
+    baked: &[(&str, &str)],
+) -> Result<Option<alloc::vec::Vec<(alloc::string::String, alloc::string::String)>>, TransportError>
+{
+    use alloc::{string::ToString, vec::Vec};
+    let uri_row = &crate::env_rows::ENV_ROW_ZENOH_SESSION_CONFIG_URI;
+    let ovr_row = &crate::env_rows::ENV_ROW_ZENOH_CONFIG_OVERRIDE;
+    let uri = session_config_uri_properties()?;
+    if let Some(u) = nros_env::get(uri_row).filter(|_| uri.is_some())
+        && !baked.is_empty()
+    {
+        nros_env::warn_once(
+            uri_row,
+            format_args!(
+                "{}={} replaces the image's baked session file (rmw_config) whole",
+                uri_row.name, u
+            ),
+        );
+    }
+    let over = nros_env::get(ovr_row).filter(|v| !v.trim().is_empty());
+    let Some(over) = over else {
+        return Ok(uri);
+    };
+    let entries = nros_zenoh_session_config::lower_override(over).map_err(|e| {
+        nros_log::log_error!(
+            nros_log::get_logger("nros_rmw_zenoh"),
+            "{}: {}",
+            ovr_row.name,
+            e
+        );
+        TransportError::InvalidArgument
+    })?;
+    // The warning is about a statement the image made: a key of its BAKED
+    // file. Over a `$ZENOH_SESSION_CONFIG_URI` file, both are the
+    // environment's, and nothing the image stated is overridden.
+    let over_baked = uri.is_none();
+    let mut props: Vec<(alloc::string::String, alloc::string::String)> = match uri {
+        Some(p) => p,
+        None => baked
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+            .collect(),
+    };
+    let replaced = nros_zenoh_session_config::apply_override(&mut props, &entries);
+    if over_baked && !replaced.is_empty() {
+        let mut keys = alloc::string::String::new();
+        for (k, v) in &replaced {
+            if !keys.is_empty() {
+                keys.push_str(", ");
+            }
+            keys.push_str(k);
+            keys.push('=');
+            keys.push_str(v);
+        }
+        nros_env::warn_once(
+            ovr_row,
+            format_args!(
+                "{} overrides the image's baked session file's {}",
+                ovr_row.name, keys
+            ),
+        );
+    }
+    Ok(Some(props))
+}
+
 impl ZenohSession {
     /// Create a new shim session with the given configuration
     ///
@@ -652,12 +658,20 @@ impl ZenohSession {
     ///
     /// A new session or error if connection fails
     pub fn new(config: &TransportConfig) -> Result<Self, TransportError> {
+        // RFC-0140 D4/D11 (phase-581 W13) — this package's own variables,
+        // swept where its session opens: a retired spelling (the six
+        // `ZENOH_*` nano-ros invented, Decision 4) REFUSES the start, naming
+        // the `ZENOH_CONFIG_OVERRIDE` key that replaces it. On a target with
+        // no environment every row reads unset.
+        nros_env::sweep(crate::env_rows::NROS_ENV_ROWS)
+            .map_err(|_| TransportError::InvalidArgument)?;
         // RFC-0109 D6a (phase-514 W3) — on a hosted image `$ZENOH_SESSION_CONFIG_URI`
         // names a whole session config, as it does for `rmw_zenoh`: it REPLACES
         // the properties the image baked from its bringup's `rmw/zenoh.json5`
-        // (the environment overrides the build), lowered by the same code.
+        // (the environment overrides the build), lowered by the same code;
+        // `$ZENOH_CONFIG_OVERRIDE` then overrides keys of whichever stands.
         #[cfg(all(feature = "session-config-uri", feature = "alloc"))]
-        let uri_props = session_config_uri_properties()?;
+        let uri_props = environment_properties(config.properties)?;
         #[cfg(all(feature = "session-config-uri", feature = "alloc"))]
         let uri_refs: Option<alloc::vec::Vec<(&str, &str)>> = uri_props
             .as_ref()
@@ -727,15 +741,7 @@ impl ZenohSession {
                     return Err(TransportError::InvalidArgument);
                 }
                 buf[..bytes.len()].copy_from_slice(bytes);
-                #[cfg(feature = "std")]
-                let len = {
-                    let mut len = bytes.len();
-                    append_tls_env_to_locator(loc, &mut buf, &mut len)?;
-                    len
-                };
-                #[cfg(not(feature = "std"))]
-                let len = bytes.len();
-                buf[len] = 0; // Null terminator
+                buf[bytes.len()] = 0; // Null terminator
                 buf
             }
             None => [0u8; LOCATOR_BUFFER_SIZE],
@@ -799,62 +805,6 @@ impl ZenohSession {
                 value: val_bufs[prop_count].as_ptr().cast(),
             };
             prop_count += 1;
-        }
-
-        // Read ZENOH_* env vars as defaults (explicit properties take precedence)
-        #[cfg(feature = "std")]
-        {
-            let env_mappings: &[(&str, &str)] = &[
-                ("ZENOH_MULTICAST_SCOUTING", "multicast_scouting"),
-                ("ZENOH_SCOUTING_TIMEOUT", "scouting_timeout_ms"),
-                ("ZENOH_LISTEN", "listen"),
-                // TLS configuration
-                ("ZENOH_TLS_ROOT_CA_CERTIFICATE", "root_ca_certificate"),
-                (
-                    "ZENOH_TLS_ROOT_CA_CERTIFICATE_BASE64",
-                    "root_ca_certificate_base64",
-                ),
-                ("ZENOH_TLS_VERIFY_NAME_ON_CONNECT", "verify_name_on_connect"),
-            ];
-            for &(env_name, prop_key) in env_mappings {
-                if let Ok(val) = std::env::var(env_name) {
-                    let already_set = properties.iter().any(|(k, _)| *k == prop_key);
-                    if already_set {
-                        continue;
-                    }
-                    // phase-206 W3 — an env var the caller set and this build
-                    // cannot carry is an error, not a shrug. It used to fall
-                    // off the end of the array (or off the end of the buffer)
-                    // in silence, which reads exactly like "the variable had
-                    // no effect on this backend".
-                    let key_bytes = prop_key.as_bytes();
-                    let val_bytes = val.as_bytes();
-                    if prop_count >= MAX_SESSION_PROPERTIES
-                        || key_bytes.len() >= CONFIG_PROPERTY_SIZE
-                        || val_bytes.len() >= CONFIG_PROPERTY_SIZE
-                    {
-                        nros_log::log_error!(
-                            nros_log::get_logger("nros_rmw_zenoh"),
-                            "session config: {} could not be applied — {} properties already \
-                             set (max {}) or the value exceeds {} bytes",
-                            env_name,
-                            prop_count,
-                            MAX_SESSION_PROPERTIES,
-                            CONFIG_PROPERTY_SIZE
-                        );
-                        return Err(TransportError::InvalidArgument);
-                    }
-                    key_bufs[prop_count][..key_bytes.len()].copy_from_slice(key_bytes);
-                    key_bufs[prop_count][key_bytes.len()] = 0;
-                    val_bufs[prop_count][..val_bytes.len()].copy_from_slice(val_bytes);
-                    val_bufs[prop_count][val_bytes.len()] = 0;
-                    c_props[prop_count] = crate::zpico::zpico_property_t {
-                        key: key_bufs[prop_count].as_ptr().cast(),
-                        value: val_bufs[prop_count].as_ptr().cast(),
-                    };
-                    prop_count += 1;
-                }
-            }
         }
 
         // Issue 0330 — nothing to dial (peer mode, or a no_std client that

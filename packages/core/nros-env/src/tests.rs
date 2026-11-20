@@ -270,3 +270,57 @@ fn the_core_table_holds_the_identity_rows() {
         "a patterned row is not a variable getenv can read"
     );
 }
+
+/// A patterned row (`NROS_BRIDGE_<N>_DOMAIN`): each filled-in variable is
+/// resolved against its own statement and warns once, naming where the
+/// statement lives; a malformed value is the caller's to name.
+#[test]
+fn a_patterned_row_resolves_per_instance_and_warns_once() {
+    capture();
+    set("NROS_ENV_TEST_PAT_S1_DOMAIN", "7");
+    for _ in 0..2 {
+        assert_eq!(
+            resolve_named_from(
+                "NROS_ENV_TEST_PAT_S1_DOMAIN",
+                Some(3u32),
+                "[[domain]] s1",
+                "id"
+            ),
+            Ok(Some(7))
+        );
+    }
+    assert_eq!(
+        lines_with("NROS_ENV_TEST_PAT_S1_DOMAIN=7 overrides [[domain]] s1's id=3").len(),
+        1
+    );
+    assert_eq!(
+        resolve_named_from(
+            "NROS_ENV_TEST_PAT_S2_DOMAIN",
+            Some(3u32),
+            "[[domain]] s2",
+            "id"
+        ),
+        Ok(Some(3))
+    );
+    set("NROS_ENV_TEST_PAT_S3_DOMAIN", "x");
+    assert_eq!(
+        resolve_named_from::<u32>("NROS_ENV_TEST_PAT_S3_DOMAIN", None, "[[domain]] s3", "id"),
+        Err(())
+    );
+}
+
+/// `warn_once` prints the row's own words once per process.
+#[test]
+fn warn_once_prints_once_per_row() {
+    capture();
+    let r = row("NROS_ENV_TEST_WARN_ONCE", None);
+    assert!(warn_once(
+        &r,
+        format_args!("NROS_ENV_TEST_WARN_ONCE composes")
+    ));
+    assert!(!warn_once(
+        &r,
+        format_args!("NROS_ENV_TEST_WARN_ONCE composes")
+    ));
+    assert_eq!(lines_with("NROS_ENV_TEST_WARN_ONCE composes").len(), 1);
+}
