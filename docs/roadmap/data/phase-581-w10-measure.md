@@ -152,14 +152,10 @@ Also measured:
   in-repo files from the build's recorded dep-info, among them
   `packages/core/nros-env/src/*.rs`, `integrations/nuttx/*` and the board's
   arm defconfig.
-- A forced rebuild over the kept trees after `make distclean` and a
-  reconfigure failed to LINK: the shell's `platform.c` objects were missing
-  from the image (undefined `nros_platform_clock_ns`,
-  `nros_platform_condvar_wait_until`, `nros_platform_condvar_drop`,
-  `nros_platform_condvar_signal_all`). So `build.sh` returns its trees to
-  their checkout with `git clean` instead of `make distclean`; that rebuild
-  took 69 s and the test passed on it. The distclean failure is a make-road
-  defect for a user's own tree that builds twice, and is NOT FILED here.
+- A forced rebuild (`NROS_COMPILE_CHECK_REBUILD=1`) over the kept trees
+  returns them to their checkout with `git clean` first; it took 69 s and
+  the test passed on it. `build.sh` does not use `make distclean`, for the
+  gap below.
 - Out of lane (`NROS_TEST_COORDS` naming only `linux,rust,zenoh`), the test
   stops at `[SKIPPED:lane] out of lane: nuttx_env_probe runs on NuttxArm`,
   before any probe of the host.
@@ -168,7 +164,39 @@ Also measured:
   nothing. `output::ROS_DOMAIN_ID_PARSE_REFUSAL` is unit-tested equal to
   `BootConfigError::DomainIdParse`'s text.
 
-### 4.2 On a provisioned host
+### 4.2 Known gap: a make-road tree does not rebuild after `make distclean`
+
+Found by this fixture's first version, which reused its kernel tree with
+`make distclean`. In a make-road tree that has built once, `make distclean`,
+a reconfigure from the same config, and `make` fail to LINK: the image lacks
+the integration shell's `platform.c` objects
+(`packages/platform/nros-platform-posix/src/platform.c`, compiled under the
+shell's `PREFIX`, `apps/external/.nros-build/<arch>/`):
+
+```
+undefined reference to `nros_platform_clock_ns'
+undefined reference to `nros_platform_condvar_wait_until'
+undefined reference to `nros_platform_condvar_drop'
+undefined reference to `nros_platform_condvar_signal_all'
+make: *** [tools/Unix.mk:565: nuttx] Error 2
+```
+
+Repro, in a kernel and apps tree that are this build's own (not the shared
+tree):
+
+1. Stage the shell and configure the kernel from the board's arm fragment
+   with `CONFIG_NROS=y` and `CONFIG_INIT_ENTRYPOINT="nsh_main"`, then `make`.
+   It links (here: the `nuttx_env_probe` fixture, which adds one C app).
+2. `make distclean` in the kernel tree.
+3. Stage and configure again, exactly as in step 1, and `make`. The link
+   fails as above.
+
+The likely cause is that the shell's objects and their `.built` stamp live
+out of tree under `PREFIX`, which `distclean` leaves, while the library they
+were archived into is gone, so they are never archived again. Not
+diagnosed further and NOT FILED here; the fixture avoids it (above).
+
+### 4.3 On a provisioned host
 
 A host with the NuttX kernel and apps sources (`nros setup --source
 nuttx-kernel --source nuttx-apps`, or `NUTTX_DIR` / `NUTTX_APPS_DIR` naming
