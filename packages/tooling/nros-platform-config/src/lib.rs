@@ -14,4 +14,6 @@
 pub mod manifest;
 pub mod platform_config;
 /// The typed `[knobs]` tenants, generated from the knob registry (phase-581 W9).
+/// Not reformatted: `just check knob-registry` holds it byte-equal to the render.
+#[rustfmt::skip]
 pub mod tenants;
