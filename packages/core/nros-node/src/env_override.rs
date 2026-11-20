@@ -1,7 +1,7 @@
 //! What the process environment overrode, applied where the statement lives.
 //!
-//! RFC-0140 D9 makes `NROS_NODE_NAME`, `NROS_NODE_NAMESPACE` and
-//! `NROS_SESSION_MODE` RESPECT rows: on a process with an environment, a set
+//! `NROS_NODE_NAME`, `NROS_NODE_NAMESPACE` and `NROS_SESSION_MODE` are
+//! RESPECT rows: on a process with an environment, a set
 //! variable wins over what the image states. Two of those statements do not
 //! live in the boot config this crate resolves:
 //!
@@ -10,7 +10,7 @@
 //!   `create_node("talker")`), not on the session. Resolving the variables
 //!   into `ExecutorConfig` only renamed the session and the default node, so a
 //!   component or application-named node kept its own name while the read made
-//!   the variable look supported (issue 2739);
+//!   the variable look supported;
 //! * the session MODE is stated in the middleware file (`rmw/zenoh.json5`'s
 //!   `mode`), which the build bakes into the session properties
 //!   ([`crate::executor::session_props`]).
@@ -122,8 +122,9 @@ fn mode_slot() -> &'static AtomicU8 {
 
 /// Record the environment's node identity: `NROS_NODE_NAME` and
 /// `NROS_NODE_NAMESPACE`, `None` when unset (or empty: an empty value is not a
-/// declaration, issue 0794). Called by the hosted edge every time it reads the
+/// declaration). Called by the hosted edge every time it reads the
 /// environment.
+// Empty is unset: issue 0794.
 pub fn set_identity(node_name: Option<&'static str>, namespace: Option<&'static str>) {
     name_slot().set(node_name.filter(|s| !s.is_empty()));
     namespace_slot().set(namespace.filter(|s| !s.is_empty()));
