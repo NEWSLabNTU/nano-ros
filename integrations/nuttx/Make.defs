@@ -116,6 +116,10 @@ CFLAGS += ${INCDIR_PREFIX}$(NROS_C_GENERATED_INCLUDE)
 # `#include <rclc/...>` (and `<rcl/...>`, ...). Same symlink-resolution applies; route
 # through the repo-root realpath.
 CFLAGS += ${INCDIR_PREFIX}$(NANO_ROS_ROOT_DEFS)/packages/api/nros-c/include
+# RFC-0140 D11 -- `<nros/env.h>`, the C ABI of the run-time environment reader
+# (`nros-env`), which the archive links into every image.
+NROS_ENV_INCLUDE := $(NANO_ROS_ROOT_DEFS)/packages/core/nros-env/include
+CFLAGS += ${INCDIR_PREFIX}$(NROS_ENV_INCLUDE)
 
 # Phase 157.C.11 — C++ surface. Mirror the C-side header
 # precedence + add the cbindgen-emitted `nros_cpp_ffi.h` parent
@@ -129,5 +133,6 @@ CXXFLAGS += ${INCDIR_PREFIX}$(NANO_ROS_ROOT_DEFS)/packages/api/nros-cpp/include
 # C++ compile line too.
 CXXFLAGS += ${INCDIR_PREFIX}$(NROS_C_GENERATED_INCLUDE)
 CXXFLAGS += ${INCDIR_PREFIX}$(NANO_ROS_ROOT_DEFS)/packages/api/nros-c/include
+CXXFLAGS += ${INCDIR_PREFIX}$(NROS_ENV_INCLUDE)
 endif
 endif

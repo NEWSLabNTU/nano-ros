@@ -43,6 +43,8 @@ source "$ROOT/scripts/build/cargo.sh"
 source "$ROOT/scripts/lib/grep-q.sh"
 # shellcheck source=scripts/nuttx/kconfig-frontend.sh
 source "$ROOT/scripts/nuttx/kconfig-frontend.sh"
+# shellcheck source=scripts/nuttx/own-tree.sh
+source "$ROOT/scripts/nuttx/own-tree.sh"
 
 if ! NROS_CLI="$(nros_cli_bin)"; then
     echo "make-road-build: no nros CLI — run 'just setup-cli' (the shell's Make.defs asks it where the archive lands)" >&2
@@ -55,28 +57,9 @@ work="$ROOT/build/nuttx-make-road/$id"
 rm -rf "$work"
 mkdir -p "$work"
 
-# own_tree <source-name> <dest>
-own_tree() {
-    local name="$1" dest="$2" src head
-    if ! src="$(nros_locate_source "$name")" || [ -z "$src" ]; then
-        echo "make-road-build: '$name' is provisioned nowhere this build looks — run 'nros setup --source $name'" >&2
-        return 1
-    fi
-    if head="$(git -C "$src" rev-parse --verify -q HEAD 2>/dev/null)"; then
-        # `--shared` borrows the objects, so a clone costs a checkout, not a copy
-        # of the history. The tree is this run's alone either way.
-        git clone --quiet --shared --no-checkout "$src" "$dest"
-        git -C "$dest" checkout --quiet --detach "$head"
-        echo "  $name: $src @ ${head:0:12}"
-    else
-        cp -a "$src" "$dest"
-        echo "  $name: $src (copied; not a git tree)"
-    fi
-}
-
 echo "make-road-build [$id]: trees under $work"
-own_tree nuttx-kernel "$work/nuttx"
-own_tree nuttx-apps "$work/apps"
+nros_nuttx_own_tree nuttx-kernel "$work/nuttx"
+nros_nuttx_own_tree nuttx-apps "$work/apps"
 
 # --- 2. configure -----------------------------------------------------------
 nros_nuttx_kconfig_frontend || exit 1
