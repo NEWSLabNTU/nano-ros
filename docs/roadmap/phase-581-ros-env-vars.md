@@ -457,6 +457,13 @@ board and RMW packages are self-contained.
 - The Cyclone and XRCE backends refuse their retired `run:` spellings with
   their own environment read since W10 (ruled 2026-11-21); W15 moves those
   reads behind `<nros/env.h>` with the rest of the package's reads.
+- W11's baseline (`.config/config-reads-baseline.toml`) is emptied here
+  (ruled 2026-11-21): each of its 64 build-plumbing and resource-location
+  entries becomes an exemption with its reason in `config-exemptions.toml`
+  or a resource row in `nros-sdk-index.toml`, decided per name; and the
+  zenoh connect-budget resolver (`resolve_zenoh_connect_timeout_ms`, today in
+  core `nros-platform-config`) moves into the zenoh package, so core reads
+  no package-owned name (RFC-0140 D2).
 - **Acceptance:** W11's baseline is empty and deleted; `NROS_ENTRY_SPIN_MS`
   has one reader; a CLI test configures an embedded image with
   `ROS_DOMAIN_ID` set and finds the note once, and with nothing set finds
