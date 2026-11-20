@@ -464,7 +464,15 @@ pub fn resolve_named_from<T: EnvValue>(
 /// whether this call printed it.
 // RFC-0140 D9: the middleware file rows.
 pub fn warn_once(row: &EnvRow, message: fmt::Arguments<'_>) -> bool {
-    let first = once::first(row.name, WARNED);
+    warn_once_keyed(row.name, message)
+}
+
+/// [`warn_once`], with its once-per-process bit keyed on `key` rather than a
+/// row's name: for a second, distinct warning one row can give (a
+/// `ZENOH_CONFIG_OVERRIDE` key against another variable, beside its warning
+/// against the baked file). Use a key no variable has (`ROW:what`).
+pub fn warn_once_keyed(key: &str, message: fmt::Arguments<'_>) -> bool {
+    let first = once::first(key, WARNED);
     if first {
         nros_log::log_warn!(logger(), "{}", message);
     }

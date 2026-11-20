@@ -839,6 +839,12 @@ fn a_cyclone_image_says_cyclonedds_uri_composes_with_its_baked_file() {
         for v in IDENTITY_VARS {
             cmd.env_remove(v);
         }
+        // The baked `cyclonedds.xml` enables tracing (`<Verbosity>warning`),
+        // and on a hosted image Cyclone then opens its default
+        // `<OutputFile>`, `cyclonedds.log`, in the working directory: run
+        // the image in a temporary one, never in the source tree.
+        let cwd = tempfile::tempdir().expect("tempdir");
+        cmd.current_dir(cwd.path());
         cmd.env(
             "ROS_DOMAIN_ID",
             nros_tests::unique_ros_domain_id().to_string(),
@@ -866,6 +872,45 @@ fn a_cyclone_image_says_cyclonedds_uri_composes_with_its_baked_file() {
             assert!(
                 out.contains("Cyclone applies both"),
                 "{label}: the warning says the two compose\n{out}"
+            );
+        }
+    }
+}
+
+/// Ruled 2026-11-21: a `ZENOH_CONFIG_OVERRIDE` `mode` wins over
+/// `NROS_SESSION_MODE` (rmw_zenoh applies the override last), and when both
+/// are set and disagree the process warns once naming both. The peer-mode
+/// refusal says which mode the session used.
+#[test]
+fn a_zenoh_config_override_mode_wins_over_nros_session_mode() {
+    const BOOT: Duration = Duration::from_secs(10);
+    for lang in ["c", "cpp", "rust"] {
+        let bin = binary(lang, "identity");
+        for (session_mode, over, warned, peer_used) in [
+            ("client", "mode=\"peer\"", 1, true),
+            ("peer", "mode=\"client\"", 1, false),
+            ("client", "mode=\"client\"", 0, false),
+        ] {
+            let label =
+                format!("{lang} NROS_SESSION_MODE={session_mode} ZENOH_CONFIG_OVERRIDE={over}");
+            let out = identity_run(
+                &bin,
+                &[
+                    ("NROS_SESSION_MODE", session_mode),
+                    ("ZENOH_CONFIG_OVERRIDE", over),
+                ],
+                &label,
+                BOOT,
+            );
+            let w = count(&out, output::ZENOH_OVERRIDE_MODE_OVER_SESSION_MODE);
+            let peer = count(&out, output::ZENOH_PEER_MODE_UNSUPPORTED_MARKER);
+            // The record `docs/roadmap/data/phase-581-w13-measure.md` quotes.
+            eprintln!("{label}: mode warnings={w}; peer refused={peer}");
+            assert_eq!(w, warned, "{label}\n{out}");
+            assert_eq!(
+                peer >= 1,
+                peer_used,
+                "{label}: the override's mode was not used\n{out}"
             );
         }
     }

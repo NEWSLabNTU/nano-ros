@@ -34,8 +34,8 @@ See [Linux host](../guide/platforms/linux-host.md) for the warnings
 
 | Variable | Backend | What it does |
 |---|---|---|
-| `ZENOH_SESSION_CONFIG_URI` | zenoh | A zenoh session config file (json5, the file `rmw_zenoh` reads). It replaces the image's baked session file whole; when the image baked one, a warning says so |
-| `ZENOH_CONFIG_OVERRIDE` | zenoh | Key overrides in `rmw_zenoh`'s syntax, `key/path=json5value` entries separated by `;` (`mode="client";connect/endpoints=["tcp/10.0.0.1:7447"]`). Each entry is read as the same key in a session file would be, a key zenoh-pico cannot take included (refused), and applied over the session file. When it changes a key the image's file states, a warning names the key and the file's value |
+| `ZENOH_SESSION_CONFIG_URI` | zenoh | A zenoh session config file (json5, the file `rmw_zenoh` reads). It replaces the image's baked session file whole; when the image baked one, a warning says so. A value that is not UTF-8 is read as unset |
+| `ZENOH_CONFIG_OVERRIDE` | zenoh | Key overrides in `rmw_zenoh`'s syntax, `key/path=json5value` entries separated by `;` (`mode="client";connect/endpoints=["tcp/10.0.0.1:7447"]`). Each entry is read as the same key in a session file would be, a key zenoh-pico cannot take included (refused), and applied over the session file. When it changes a key the image's file states, a warning names the key and the file's value. Its `mode` wins over `NROS_SESSION_MODE`, as in `rmw_zenoh`, where the override is applied last; when the two disagree, a warning names both |
 | `CYCLONEDDS_URI` | Cyclone DDS | Cyclone's own configuration. It composes with the image's baked `rmw_config` file: Cyclone applies both, a value the variable sets over the file's, and a list element (such as a peer) appended. When the image baked a file, a warning says the two compose |
 
 > **Retired names, refused at startup**: `ZENOH_LOCATOR` and `ZENOH_MODE`
