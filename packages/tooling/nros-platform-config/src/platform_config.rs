@@ -144,33 +144,23 @@ pub struct PlatformConfigFile {
 // backend. `deny_unknown_fields` on `PlatformConfigFile` makes a leftover
 // `[build.zenoh]` a load error rather than a block nobody reads.
 
-/// `[knobs]` — typed policy. `zenoh.tx` is the first tenant
-/// (phase-282); future tenants (`executor`, `log`, ring depths, …) are
-/// additive fields here.
-/// `[knobs]` — typed policy.
+/// `[knobs]` — typed policy: the named tenants below, and nothing else.
 ///
-/// phase-400 W2 / RFC-0071 D8. Apart from the named tenants below, every key
-/// is a BACKEND NAME, so a platform can say "here are my
-/// settings for whichever backend is selected" without naming one in its
-/// schema. `[build.<rmw>]` was de-keyed the same way by phase-347 W6; this is
-/// the knobs half of the same rule.
+/// phase-581 W9 (RFC-0140 D7) deleted the open backend map this struct used to
+/// flatten (`[knobs.<backend>.tx]`, phase-400 W2): it was empty in every
+/// in-tree file, a third key segment the naming rule refuses, and a backend
+/// package now declares its own rows (`[knobs.<backend>] tx_batch`) in its
+/// `nros-knobs.toml` instead. With the flatten gone `deny_unknown_fields` is
+/// back, so an unknown `[knobs.<x>]` fails the parse naming the key, which is
+/// RFC-0049's "unknown keys fail loud".
 ///
 /// `transport` was a reserved tenant here until issue 2006 retired it: no file
 /// set it and no build read it, because a build takes its transport from
-/// `[image.<id>] transport` (RFC-0098 D4). A `[knobs.transport]` table now
-/// parses as a backend's and fails on its first key.
-///
-/// `deny_unknown_fields` is dropped here and NOWHERE else, because serde does
-/// not support it alongside `flatten`. The validation it provided is not lost:
-/// [`Knobs::unknown_backend_keys`] reports a key that no backend descriptor
-/// claims, which is the diagnostic RFC-0049 asks for ("unknown keys fail loud
-/// with the valid-key list") and is strictly better here — a backend name is
-/// only knowable once the descriptors are loaded, which serde cannot do.
+/// `[image.<id>] transport` (RFC-0098 D4).
 #[derive(Debug, Default, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Knobs {
-    /// Backwards compatibility: `[knobs.zenoh.tx]` in the seven in-tree files
-    /// still parses through this field, so no platform file changes. New
-    /// backends use the flattened map below.
+    /// The zenoh backend's typed tenant, `[knobs.zenoh]`.
     #[serde(default)]
     pub zenoh: ZenohKnobs,
     /// phase-400 W6 — the executor sizing tenant.
@@ -210,11 +200,6 @@ pub struct Knobs {
     /// phase-581 W5 — the core service tenant. See [`ServiceKnobs`].
     #[serde(default)]
     pub service: ServiceKnobs,
-    /// Any other key is a backend name. Empty for every in-tree file today,
-    /// which is the point: a third-party RMW fills it without nano-ros
-    /// learning its name.
-    #[serde(flatten, default)]
-    pub backends: BTreeMap<String, BackendKnobs>,
     /// Issue 2194 — EVERY registry knob a BOARD states, keyed by the row's
     /// `image_key` (`zenoh.max_subscribers`, `memory.heap_bytes`,
     /// `executor.max_cbs`) — the spelling an image uses in
@@ -279,7 +264,7 @@ fn take_path(t: &mut toml::Table, path: &[&str], leaf: &str) -> Option<toml::Val
 
 /// Drop the sub-tables along `path` that [`Knobs::from_board_table`] emptied,
 /// deepest first, so a group that held only registry knobs (`[knobs.zenoh]`)
-/// does not parse as a backend's table. A table that was empty as written is
+/// does not reach the typed parse as an empty table of an unknown key. A table that was empty as written is
 /// left alone.
 fn prune_emptied(t: &mut toml::Table, path: &[&str]) {
     let Some((first, rest)) = path.split_first() else {
@@ -293,19 +278,10 @@ fn prune_emptied(t: &mut toml::Table, path: &[&str]) {
     }
 }
 
-/// The backend whose `[knobs.<rmw>.tx]` table is a NAMED field of [`Knobs`]
-/// (`zenoh`) rather than an entry of the flattened map — kept so the in-tree
-/// platform files parse unchanged. A fact about this schema's history, not a
-/// selection: [`Knobs::tx_for`] is the only reader.
+/// The backend whose tx knobs are a typed tenant of [`Knobs`] (`zenoh`).
+/// A fact about this schema, not a selection: [`Knobs::tx_for`] is the only
+/// reader.
 pub const LEGACY_TX_BACKEND: &str = "zenoh";
-
-/// Per-backend policy, keyed by the backend's own name in `[knobs.<rmw>]`.
-#[derive(Debug, Default, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct BackendKnobs {
-    #[serde(default)]
-    pub tx: TxKnobs,
-}
 
 /// Issue 2194 — is the board knob `image_key` one no typed tenant of
 /// [`Knobs`] holds (a live registry row with no `toml` column)? Such a knob
@@ -400,33 +376,22 @@ impl Knobs {
         Ok(knobs)
     }
 
-    /// Keys under `[knobs]` that are neither a named tenant nor a backend the caller knows about. Caller supplies the known set,
-    /// because only it has loaded the descriptors.
-    pub fn unknown_backend_keys(&self, known: &[&str]) -> Vec<String> {
-        self.backends
-            .keys()
-            .filter(|k| !known.contains(&k.as_str()))
-            .cloned()
-            .collect()
-    }
-
-    /// The `tx` knobs for `backend`: its flattened `[knobs.<backend>.tx]`
-    /// table, else — for the one backend whose table is a named field — the
-    /// legacy `[knobs.zenoh.tx]`, else nothing set.
+    /// The `tx` knobs for `backend`: zenoh's typed tenant
+    /// ([`LEGACY_TX_BACKEND`]), else nothing set.
     ///
     /// Issue 1300 — the fallback used to apply to EVERY backend, so asking for
-    /// `xrce`'s tx knobs answered with zenoh's. It is the legacy field's own
-    /// key now, [`LEGACY_TX_BACKEND`], and no other.
+    /// `xrce`'s tx knobs answered with zenoh's. It is zenoh's own key, and no
+    /// other.
     pub fn tx_for(&self, backend: &str) -> &TxKnobs {
         static UNSET: TxKnobs = TxKnobs {
             batch: None,
             split_lock: None,
             flush_ms: None,
         };
-        match self.backends.get(backend) {
-            Some(b) => &b.tx,
-            None if backend == LEGACY_TX_BACKEND => &self.zenoh.tx,
-            None => &UNSET,
+        if backend == LEGACY_TX_BACKEND {
+            &self.zenoh.tx
+        } else {
+            &UNSET
         }
     }
 }
@@ -3367,8 +3332,6 @@ impl PlatformsTree {
     }
 
     /// The merged `[knobs]` table for `platform`, following `inherits`.
-    /// Exposed so a caller that HAS loaded the rmw descriptors can run
-    /// [`Knobs::unknown_backend_keys`] against the real backend list.
     pub fn knobs_for(&self, name: &str) -> Result<Knobs, ConfigError> {
         let chain = self.chain(name)?;
         let mut out = Knobs::default();
@@ -3378,9 +3341,6 @@ impl PlatformsTree {
                 || file.knobs.zenoh.tx.flush_ms.is_some()
             {
                 out.zenoh = file.knobs.zenoh.clone();
-            }
-            for (k, v) in &file.knobs.backends {
-                out.backends.insert(k.clone(), v.clone());
             }
         }
         Ok(out)
@@ -4958,12 +4918,13 @@ mod tests {
 
     #[test]
     fn a_retired_knobs_transport_table_is_refused_not_ignored() {
-        // The tenant is gone; its table now lands in the flattened backend
-        // map, whose `deny_unknown_fields` refuses `kind`. A stale descriptor
-        // must fail loud rather than build as if it said nothing.
+        // The tenant is gone, and `[knobs]` takes its named tenants only
+        // (phase-581 W9 deleted the open backend map), so the table is an
+        // unknown field. A stale descriptor must fail loud rather than build
+        // as if it said nothing.
         let tmp = write_tree(&[("p", "[knobs.transport]\nkind = \"serial\"\n")]);
         let e = PlatformsTree::load(tmp.path()).unwrap_err().to_string();
-        assert!(e.contains("kind"), "{e}");
+        assert!(e.contains("transport"), "{e}");
     }
 
     // ---- phase-400 W6 — the executor sizing tenant ----
@@ -5005,24 +4966,11 @@ mod tests {
         assert_eq!(cbs.1.env_key, Some("NROS_EXECUTOR_MAX_CBS"));
     }
 
-    // ---- phase-400 W2 / RFC-0071 D8 — knobs keyed by backend ----
-
-    #[test]
-    fn knobs_accept_a_backend_nano_ros_has_never_heard_of() {
-        let tmp = write_tree(&[("p", "[knobs.acme-rmw.tx]\nbatch = true\nflush_ms = 7\n")]);
-        let tree = PlatformsTree::load(tmp.path()).unwrap();
-        // Parsing a third-party backend's knobs must not require nano-ros to
-        // know its name — that is the whole point of de-keying the section.
-        // Issue 1300 — and resolving it must read ITS table, not zenoh's.
-        let tx = tree.resolve_tx("acme-rmw", "p", None, &no_env).unwrap();
-        assert!(tx.batch.value);
-        assert_eq!(tx.batch.source, KnobSource::Platform);
-        assert_eq!(tx.flush_ms.value, 7);
-        let zenoh = tree
-            .resolve_tx(LEGACY_TX_BACKEND, "p", None, &no_env)
-            .unwrap();
-        assert_eq!(zenoh.batch.source, KnobSource::Builtin);
-    }
+    // ---- phase-400 W2 / RFC-0071 D8 — a backend's tx knobs ----
+    //
+    // phase-581 W9 deleted the open `[knobs.<backend>.tx]` map: a backend
+    // package declares its own rows in its `nros-knobs.toml`, and an unknown
+    // `[knobs]` table is refused (`a_mistyped_top_level_knob_key_is_refused`).
 
     #[test]
     fn a_backend_without_a_table_does_not_inherit_the_legacy_one() {
@@ -5038,24 +4986,14 @@ mod tests {
     }
 
     #[test]
-    fn a_mistyped_top_level_knob_key_is_reported_not_denied() {
-        // The COST of de-keying `[knobs]`: serde cannot combine `flatten` with
-        // `deny_unknown_fields`, so `[knobs.transprot]` no longer fails the
-        // parse — it reads as a backend named "transprot". That is not a
-        // regression we can close at parse time, because whether a key is a
-        // valid backend name is only knowable once the rmw descriptors are
-        // loaded, which serde cannot do. `unknown_backend_keys` is the
-        // replacement diagnostic; this test pins both halves of the trade.
+    fn a_mistyped_top_level_knob_key_is_refused() {
+        // phase-581 W9 -- the open backend map is gone, so `[knobs.transprot]`
+        // is an unknown field again and the parse names it.
         let tmp = write_tree(&[("p", "[knobs.transprot]\ntx = {}\n")]);
-        let tree = PlatformsTree::load(tmp.path()).unwrap();
-        let knobs = tree.knobs_for("p").unwrap();
-        assert!(knobs.backends.contains_key("transprot"));
-        assert_eq!(
-            knobs.unknown_backend_keys(&["zenoh", "cyclonedds"]),
-            vec!["transprot".to_string()]
-        );
-        // and a real backend name is NOT reported
-        assert!(knobs.unknown_backend_keys(&["transprot"]).is_empty());
+        let e = PlatformsTree::load(tmp.path())
+            .err()
+            .expect("an unknown [knobs] key is refused");
+        assert!(format!("{e}").contains("transprot"), "{e}");
     }
 
     #[test]
@@ -5646,14 +5584,10 @@ mod board_registry_knob_tests {
         assert_eq!(k.executor.max_cbs, Some(4));
         assert_eq!(k.registry["zenoh.tx_batch"].as_bool(), Some(true));
         assert_eq!(k.registry["executor.max_cbs"].as_integer(), Some(4));
-        assert!(k.backends.is_empty(), "an emptied group is not a backend");
 
-        let typo: toml::Table = "[zenoh]\nmax_subscriber = 1\n".parse().unwrap();
+        let typo: toml::Table = "[executor]\nmax_cb = 1\n".parse().unwrap();
         let e = Knobs::from_board_table(typo).expect_err("a typo is refused");
-        assert!(
-            e.contains("max_subscriber") && e.contains("knobs.toml"),
-            "{e}"
-        );
+        assert!(e.contains("max_cb") && e.contains("knobs.toml"), "{e}");
 
         let plat: Result<Knobs, _> = toml::from_str("[entity]\nmax_subscribers = 1\n");
         assert!(
