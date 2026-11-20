@@ -1077,6 +1077,17 @@ reopened Q1 with a wider scope; this revision answers Q1.
   QEMU by the `nuttx_env_probe` fixture and `tests/nuttx_nsh_env.rs`. A
   malformed value is -1 from `nros_env_resolve_u32` and nothing printed: the
   caller words the refusal.
+- 2026-11-21: **phase-581 W11.** G3 is built as
+  `just check config-reads-through-registry`. Two readings, pending the
+  user's ruling: the population leaves out the CLI and the test harness
+  (their reads are their own command and lane environment, not an image's
+  configuration), and an `env` row read outside `nros-env` counts as a
+  bypass however it is spelled (D11's one reader), where G3's text accepts
+  any read that names a row. A helper that takes the name as a parameter is
+  judged at its calls, and the operating system's `HOME`, `PATH`,
+  `XDG_CACHE_HOME` and `LD_LIBRARY_PATH` are accepted beside cargo's and the
+  toolchain's variables. Today's bypasses are a drop-only baseline that
+  phase-581 W15 empties.
 
 ## Appendix A - Settings that break the rule on `origin/main` (88)
 

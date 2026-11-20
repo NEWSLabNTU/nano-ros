@@ -373,7 +373,24 @@ board and RMW packages are self-contained.
 
 ### W11 - The gate `config-reads-through-registry`
 
-- **Status:** OPEN (after W10)
+- **Status:** DONE (2026-11-21)
+- **Result:** `just check config-reads-through-registry` on the fast line
+  (buildless, `scripts/check/check-config-reads-through-registry.py`). It
+  reads every tracked Rust and C/C++ source except `nros-env`, the CLI, the
+  test harness and test targets (1282 files): 651 read calls, including
+  every call of 39 helpers that forward a name, and 131 watches, from build
+  directives and from the names a descriptor hands a build script. Three
+  verdicts are bypasses: a name no row, resource row, exemption or
+  toolchain variable spells; a package-owned name read by core; an `env`
+  row read outside `nros-env`. A name the scan cannot read needs a reasoned
+  entry (31). Today's bypasses are the drop-only ratchet
+  `.config/config-reads-baseline.toml`: 104 entries, 163 files, 230 reads
+  (188 unregistered, 39 env-row, 2 package-owned: `nros-platform-config`
+  resolving the zenoh connect budget, 1 dynamic: the six invented
+  `ZENOH_*`). The self-test plants a bypassing `getenv`, an unknown
+  `rerun-if-env-changed=NROS_X`, a forwarder call and a core file reading
+  `NROS_ZENOH_*`, and names each with file and name. Measured in
+  [data](data/phase-581-w11-measure.md).
 - RFC-0140 G3: run-time reads outside `nros-env` and build-script reads
   (`rerun-if-env-changed=`, build-script `env::var`, `option_env!`) must name
   a registry row, a resource row or a cargo/toolchain variable; hand-written
