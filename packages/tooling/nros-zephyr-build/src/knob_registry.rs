@@ -4872,7 +4872,7 @@ pub const KNOBS: &[KnobRow] = &[
                 spelling: "CONFIG_NROS_TRANSPORT_SERIAL",
                 factor: 1,
                 from_unit: None,
-                instead: Some("it only selected the zenoh serial link: give the image a `serial/...` locator in system.toml, which implies the zenoh serial link, or turn this knob on in the conf of an application with no system.toml"),
+                instead: Some("it only selected the zenoh serial link: give the image a `serial/...` locator in system.toml, which implies the zenoh serial link, or set CONFIG_NROS_ZENOH_LINK_SERIAL=y in the conf of an application with no system.toml"),
             },
         ],
     },
