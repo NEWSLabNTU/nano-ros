@@ -557,6 +557,10 @@ board and RMW packages are self-contained.
   corrected if W0 says so; RFC-0103 D2b/D6, RFC-0049, RFC-0071 D18 and
   RFC-0133 carry an "Amended by RFC-0140" note; CLAUDE.md's knob-registry
   line names the contributor files and the naming rule.
+- From W13: a hosted Cyclone image whose baked `cyclonedds.xml` turns tracing
+  on writes `cyclonedds.log` into its working directory; W13's test runs each
+  image in a temp dir, but other tests that start such an image from a source
+  directory leave the same file. Sweep them (or stop the baked file tracing).
 - From W12 (ruled 2026-11-21): add the `(FreertosPosix, Rust, Zenoh,
   Workspace)` cell and a lasting test once its board-support row is ruled
   (W12 measured the board's Rust road by hand,
