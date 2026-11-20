@@ -256,7 +256,7 @@ fn a_linux_image_takes_its_stated_connect_facts_below_the_environment_and_warns_
 
 /// Every variable the identity cells set or must not inherit from the shell
 /// that runs the test.
-const IDENTITY_VARS: [&str; 7] = [
+const IDENTITY_VARS: [&str; 15] = [
     "ROS_DOMAIN_ID",
     "NROS_LOCATOR",
     "NROS_RMW",
@@ -264,6 +264,15 @@ const IDENTITY_VARS: [&str; 7] = [
     "NROS_NODE_NAMESPACE",
     "NROS_SESSION_MODE",
     "ZENOH_SESSION_CONFIG_URI",
+    // phase-581 W13 -- the middleware file rows and the retired six.
+    "ZENOH_CONFIG_OVERRIDE",
+    "CYCLONEDDS_URI",
+    "ZENOH_LISTEN",
+    "ZENOH_MULTICAST_SCOUTING",
+    "ZENOH_SCOUTING_TIMEOUT",
+    "ZENOH_TLS_ROOT_CA_CERTIFICATE",
+    "ZENOH_TLS_ROOT_CA_CERTIFICATE_BASE64",
+    "ZENOH_TLS_VERIFY_NAME_ON_CONNECT",
 ];
 
 /// The node the `<lang>_identity` launch file declares, and the namespace it
@@ -545,4 +554,319 @@ fn a_linux_image_takes_its_launch_declared_node_identity_below_the_environment()
         }
     }
     drop(router);
+}
+
+// ---------------------------------------------------------------------------
+// phase-581 W13 -- the middleware files and the `ZENOH_*` retirement
+// (RFC-0140 D9, Decision 4).
+//
+// The `<lang>_identity` images bake a session file (`rmw/peer.json5`: `mode:
+// "peer"`, which this build refuses, and a closed-port endpoint); the
+// `<lang>_unstated` images bake none. So the peer-mode refusal says whether
+// the baked file still decided the session, and an unstated image is the
+// image with no file to warn about.
+// ---------------------------------------------------------------------------
+
+/// The six `ZENOH_*` variables nano-ros invented and what each must name,
+/// read from the zenoh package's `nros-knobs.toml` (the row that replaced
+/// them), so the test cannot pass against a table that changed under it.
+fn retired_zenoh_variables() -> Vec<(String, String)> {
+    let path = project_root().join("packages/rmw/zenoh/nros-rmw-zenoh/nros-knobs.toml");
+    let text =
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    let v: toml::Table =
+        toml::from_str(&text).unwrap_or_else(|e| panic!("parse {}: {e}", path.display()));
+    let row = v["env"]
+        .as_array()
+        .expect("[[env]] rows")
+        .iter()
+        .find(|r| r.get("name").and_then(|n| n.as_str()) == Some("ZENOH_CONFIG_OVERRIDE"))
+        .expect("the ZENOH_CONFIG_OVERRIDE row");
+    let out: Vec<(String, String)> = row["retired"]
+        .as_array()
+        .expect("its retired spellings")
+        .iter()
+        .map(|r| {
+            let spelling = r["spelling"].as_str().expect("a spelling");
+            (
+                spelling
+                    .strip_prefix("run:")
+                    .expect("a run: spelling")
+                    .to_string(),
+                r["instead"].as_str().expect("an instead").to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(out.len(), 6, "the premise: the six of Decision 4");
+    assert!(
+        out.iter()
+            .all(|(_, i)| i.starts_with("ZENOH_CONFIG_OVERRIDE='")),
+        "each names a ZENOH_CONFIG_OVERRIDE key: {out:?}"
+    );
+    out
+}
+
+/// Each of the six refuses the boot, naming its `ZENOH_CONFIG_OVERRIDE` key,
+/// once, and before the session file is looked at (no peer-mode refusal).
+#[test]
+fn a_linux_image_refuses_each_retired_zenoh_variable_naming_its_override_key() {
+    const BOOT: Duration = Duration::from_secs(10);
+    let six = retired_zenoh_variables();
+    for lang in ["c", "cpp", "rust"] {
+        let bin = binary(lang, "identity");
+        for (var, instead) in &six {
+            let label = format!("{lang} identity, {var} set");
+            let out = identity_run(&bin, &[(var.as_str(), "1")], &label, BOOT);
+            let want = format!("{var}{}{instead}", output::ENV_RETIRED_USE);
+            let refused = count(&out, &want);
+            let peer = count(&out, output::ZENOH_PEER_MODE_UNSUPPORTED_MARKER);
+            // The record `docs/roadmap/data/phase-581-w13-measure.md` quotes.
+            eprintln!("{label}: refused={refused} peer refused={peer}");
+            assert_eq!(refused, 1, "{label}: want {want:?} once\n{out}");
+            assert_eq!(
+                peer, 0,
+                "{label}: the session went on to the file's mode\n{out}"
+            );
+        }
+    }
+}
+
+/// A file row warns once when the image baked a file, and not when it did
+/// not; each acts (the baked peer mode no longer decides the session).
+#[test]
+fn a_linux_image_warns_once_when_a_zenoh_file_variable_meets_its_baked_file() {
+    const BOOT: Duration = Duration::from_secs(10);
+    let dir = tempfile::tempdir().expect("tempdir");
+    // A client session to the closed port (TCP 9): it prints its boot lines
+    // and fails to connect, with no router to start or race.
+    let file = dir.path().join("client.json5");
+    std::fs::write(
+        &file,
+        "{ mode: \"client\", connect: { endpoints: [\"tcp/127.0.0.1:9\"] } }\n",
+    )
+    .unwrap();
+    let file = file.to_str().unwrap().to_string();
+    for lang in ["c", "cpp", "rust"] {
+        let identity = binary(lang, "identity");
+        let unstated = binary(lang, "unstated");
+        let peer = |out: &str| count(out, output::ZENOH_PEER_MODE_UNSUPPORTED_MARKER);
+        let uri_warning = |out: &str| count(out, output::ZENOH_URI_REPLACES_BAKED_FILE);
+        let ovr_warning = |out: &str| count(out, output::ZENOH_OVERRIDE_CHANGES_BAKED_FILE);
+        type Case<'a> = (
+            &'a str,
+            &'a std::path::Path,
+            Vec<(&'a str, &'a str)>,
+            (usize, usize),
+            bool,
+        );
+        // (case, image, env, (uri warnings, override warnings), file's peer mode used)
+        let cases: Vec<Case> = vec![
+            (
+                "URI over a baked file",
+                identity.as_path(),
+                vec![("ZENOH_SESSION_CONFIG_URI", file.as_str())],
+                (1, 0),
+                false,
+            ),
+            (
+                "URI, no baked file",
+                unstated.as_path(),
+                vec![("ZENOH_SESSION_CONFIG_URI", file.as_str())],
+                (0, 0),
+                false,
+            ),
+            (
+                "override of a baked key",
+                identity.as_path(),
+                vec![("ZENOH_CONFIG_OVERRIDE", "mode=\"client\"")],
+                (0, 1),
+                false,
+            ),
+            (
+                "override of an unbaked key",
+                identity.as_path(),
+                vec![("ZENOH_CONFIG_OVERRIDE", "scouting/timeout=1000")],
+                (0, 0),
+                true,
+            ),
+            (
+                "override, no baked file",
+                unstated.as_path(),
+                vec![(
+                    "ZENOH_CONFIG_OVERRIDE",
+                    "connect/endpoints=[\"tcp/127.0.0.1:9\"]",
+                )],
+                (0, 0),
+                false,
+            ),
+            // Over a URI file, the override changes nothing the image stated.
+            (
+                "override over the URI file",
+                identity.as_path(),
+                vec![
+                    ("ZENOH_SESSION_CONFIG_URI", file.as_str()),
+                    ("ZENOH_CONFIG_OVERRIDE", "mode=\"client\""),
+                ],
+                (1, 0),
+                false,
+            ),
+        ];
+        for (case, bin, env, warnings, file_peer) in cases {
+            let label = format!("{lang} {case}");
+            let out = identity_run(bin, &env, &label, BOOT);
+            let got = (uri_warning(&out), ovr_warning(&out));
+            eprintln!(
+                "{label}: warnings uri={} override={}; peer refused={}",
+                got.0,
+                got.1,
+                peer(&out)
+            );
+            assert_eq!(got, warnings, "{label}\n{out}");
+            assert_eq!(peer(&out) >= 1, file_peer, "{label}: peer mode\n{out}");
+            if case == "override of a baked key" {
+                assert!(
+                    out.contains(&format!(
+                        "{}mode=peer",
+                        output::ZENOH_OVERRIDE_CHANGES_BAKED_FILE
+                    )),
+                    "{label}: the warning names the file's key and value\n{out}"
+                );
+            }
+        }
+    }
+}
+
+/// `ZENOH_CONFIG_OVERRIDE` acts on every road (W0's method: the override is
+/// what opens the session): with no `NROS_LOCATOR`, the identity image's
+/// baked file (peer mode, a closed port) cannot open a session; the override
+/// sets client mode and the router's endpoint, and the node reaches the
+/// graph. It warns once, naming the file's keys it changed.
+#[test]
+fn a_linux_image_acts_on_zenoh_config_override() {
+    nros_tests::ros2::require_ros2();
+    nros_tests::process::require_zenohd();
+    let router = nros_tests::fixtures::ZenohRouter::start_unique()
+        .unwrap_or_else(|e| nros_tests::unmet!("zenohd: {e}"));
+    let locator = router.locator();
+    let over = format!("mode=\"client\";connect/endpoints=[\"{locator}\"]");
+    for lang in ["c", "cpp", "rust"] {
+        let (name, ns) = identity_statement(lang);
+        let want = format!("{ns}/{name}");
+        let bin = binary(lang, "identity");
+        let label = format!("{lang} identity, ZENOH_CONFIG_OVERRIDE to the router");
+        let mut cmd = Command::new(&bin);
+        for v in IDENTITY_VARS {
+            cmd.env_remove(v);
+        }
+        cmd.env("ZENOH_CONFIG_OVERRIDE", &over);
+        let mut p = ManagedProcess::spawn_image(cmd, &label)
+            .unwrap_or_else(|e| panic!("spawn {label}: {e}"));
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        let mut listing = String::new();
+        while std::time::Instant::now() < deadline {
+            listing =
+                nros_tests::ros2::ros2_node_list(&locator, nros_tests::ros2::DEFAULT_ROS_DISTRO)
+                    .unwrap_or_default();
+            if listing.lines().any(|l| l.trim() == want) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        let out = match p.wait_for_all_output(Duration::from_secs(1)) {
+            Ok(out) => out,
+            Err(e) => panic!("{label}: the image printed nothing ({e})"),
+        };
+        let nodes: Vec<&str> = listing
+            .lines()
+            .map(str::trim)
+            .filter(|l| l.starts_with('/'))
+            .collect();
+        let warned = count(&out, output::ZENOH_OVERRIDE_CHANGES_BAKED_FILE);
+        // The record `docs/roadmap/data/phase-581-w13-measure.md` quotes.
+        eprintln!(
+            "{label}: graph {nodes:?}; override warnings={warned}; peer refused={}",
+            count(&out, output::ZENOH_PEER_MODE_UNSUPPORTED_MARKER)
+        );
+        assert!(
+            nodes.contains(&want.as_str()),
+            "{label}: the graph must show {want}; it shows {nodes:?}\n{out}"
+        );
+        assert_eq!(warned, 1, "{label}\n{out}");
+        assert!(
+            out.contains("mode=peer") && out.contains("connect=tcp/127.0.0.1:9"),
+            "{label}: the warning names the file's mode and endpoint\n{out}"
+        );
+    }
+    drop(router);
+}
+
+/// `CYCLONEDDS_URI` is compared and reported only: on an image that baked a
+/// Cyclone file (`examples/workspaces/cpp`'s `demo_bringup` ships
+/// `rmw/cyclonedds.xml`) it warns once that the two COMPOSE; on one that baked
+/// none (`examples/workspaces/rust`'s `demo_bringup` ships no `rmw/`), Cyclone
+/// reads it alone and nothing is said.
+#[test]
+fn a_cyclone_image_says_cyclonedds_uri_composes_with_its_baked_file() {
+    const RUN: Duration = Duration::from_secs(8);
+    let baked_file =
+        project_root().join("examples/workspaces/cpp/src/demo_bringup/rmw/cyclonedds.xml");
+    assert!(
+        baked_file.is_file(),
+        "the premise: {} is baked",
+        baked_file.display()
+    );
+    assert!(
+        !project_root()
+            .join("examples/workspaces/rust/src/demo_bringup/rmw")
+            .exists(),
+        "the premise: the rust demo_bringup bakes no middleware file"
+    );
+    let baked = fixtures::build_workspace_cmake_generated_entry(
+        "workspace-cpp-native-cyclonedds",
+        "linux_cyclonedds_entry",
+    )
+    .require("prebuilt examples/workspaces/cpp linux_cyclonedds");
+    let unbaked = fixtures::build_native_workspace_rust_cyclonedds_entry()
+        .require("prebuilt examples/workspaces/rust linux_cyclonedds")
+        .to_path_buf();
+    let uri = "<CycloneDDS><Domain><General><AllowMulticast>default</AllowMulticast>\
+               </General></Domain></CycloneDDS>";
+    for (label, bin, want) in [
+        ("cpp cyclone, baked file", baked.as_path(), 1),
+        ("rust cyclone, no baked file", unbaked.as_path(), 0),
+    ] {
+        let mut cmd = Command::new(bin);
+        for v in IDENTITY_VARS {
+            cmd.env_remove(v);
+        }
+        cmd.env(
+            "ROS_DOMAIN_ID",
+            nros_tests::unique_ros_domain_id().to_string(),
+        );
+        // Issue 1009: the loopback pin is itself a `CYCLONEDDS_URI` (a
+        // profile file); with the pin opted out, a document of our own.
+        nros_tests::dds_isolation::apply_to_command(&mut cmd);
+        if !cmd
+            .get_envs()
+            .any(|(k, v)| k == "CYCLONEDDS_URI" && v.is_some())
+        {
+            cmd.env("CYCLONEDDS_URI", uri);
+        }
+        let mut p = ManagedProcess::spawn_image(cmd, label)
+            .unwrap_or_else(|e| panic!("spawn {label}: {e}"));
+        let out = match p.wait_for_all_output(RUN) {
+            Ok(out) => out,
+            Err(e) => panic!("{label}: the image printed nothing ({e})"),
+        };
+        let warned = count(&out, output::CYCLONEDDS_URI_COMPOSES);
+        // The record `docs/roadmap/data/phase-581-w13-measure.md` quotes.
+        eprintln!("{label}: compose warnings={warned}");
+        assert_eq!(warned, want, "{label}\n{out}");
+        if want == 1 {
+            assert!(
+                out.contains("Cyclone applies both"),
+                "{label}: the warning says the two compose\n{out}"
+            );
+        }
+    }
 }
