@@ -626,6 +626,35 @@ fn environment_properties(
             .collect(),
     };
     let replaced = nros_zenoh_session_config::apply_override(&mut props, &entries);
+    // Ruled 2026-11-21: the override WINS over `$NROS_SESSION_MODE` (as
+    // `rmw_zenoh` applies `ZENOH_CONFIG_OVERRIDE` last, over everything; a
+    // `mode` property is read after the session's mode argument), and when
+    // both are set and disagree it says so once, naming both.
+    let sm_row = &nros_env::NROS_SESSION_MODE;
+    if let (Some(sm), Some(over_mode)) = (
+        nros_env::get(sm_row).filter(|v| !v.trim().is_empty()),
+        entries
+            .iter()
+            .flat_map(|e| e.properties.iter())
+            .rfind(|(k, _)| k == "mode")
+            .map(|(_, v)| v.as_str()),
+    ) {
+        // `NROS_SESSION_MODE`'s reading: `peer`, else client.
+        let env_mode = if sm.trim() == "peer" {
+            "peer"
+        } else {
+            "client"
+        };
+        if env_mode != over_mode {
+            nros_env::warn_once_keyed(
+                "ZENOH_CONFIG_OVERRIDE:mode",
+                format_args!(
+                    "{}'s mode={} overrides {}={}",
+                    ovr_row.name, over_mode, sm_row.name, sm
+                ),
+            );
+        }
+    }
     if over_baked && !replaced.is_empty() {
         let mut keys = alloc::string::String::new();
         for (k, v) in &replaced {
@@ -684,9 +713,20 @@ impl ZenohSession {
         // `mode: "peer"` is a peer whatever the API's mode said (zpico inserts
         // the property after the argument), and a `connect` list replaces the
         // backend's default router, so nothing else is dialed beside it.
-        let prop_peer = properties.iter().any(|(k, v)| *k == "mode" && *v == "peer");
+        // A `mode` property decides either way, as in zpico, which inserts it
+        // after the mode argument: a file's (or a `ZENOH_CONFIG_OVERRIDE`'s)
+        // `mode: "client"` makes a client even when the argument said peer
+        // (phase-581 W13, ruled 2026-11-21: the override wins).
+        let prop_mode = properties
+            .iter()
+            .rev()
+            .find(|(k, _)| *k == "mode")
+            .map(|(_, v)| *v);
         let prop_connect = properties.iter().any(|(k, _)| *k == "connect");
-        let peer = matches!(config.mode, SessionMode::Peer) || prop_peer;
+        let peer = match prop_mode {
+            Some(m) => m == "peer",
+            None => matches!(config.mode, SessionMode::Peer),
+        };
 
         // Issue 0682 — peer mode rests on zenoh-pico's multicast transport and
         // scouting, and this shim is compiled WITHOUT them (a size decision, see
