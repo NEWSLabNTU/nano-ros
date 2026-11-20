@@ -324,3 +324,22 @@ fn warn_once_prints_once_per_row() {
     ));
     assert_eq!(lines_with("NROS_ENV_TEST_WARN_ONCE composes").len(), 1);
 }
+
+/// A keyed warning has its own bit: it prints once, and does not consume the
+/// row's.
+#[test]
+fn a_keyed_warning_is_once_and_separate_from_the_rows() {
+    capture();
+    let r = row("NROS_ENV_TEST_KEYED", None);
+    assert!(warn_once_keyed(
+        "NROS_ENV_TEST_KEYED:mode",
+        format_args!("keyed line A")
+    ));
+    assert!(!warn_once_keyed(
+        "NROS_ENV_TEST_KEYED:mode",
+        format_args!("keyed line A")
+    ));
+    assert!(warn_once(&r, format_args!("row line B")));
+    assert_eq!(lines_with("keyed line A").len(), 1);
+    assert_eq!(lines_with("row line B").len(), 1);
+}

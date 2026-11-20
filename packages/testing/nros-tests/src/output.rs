@@ -2693,3 +2693,8 @@ pub const ZENOH_OVERRIDE_CHANGES_BAKED_FILE: &str =
 /// a Cyclone file: `CYCLONEDDS_URI=<v> composes with the image's baked
 /// rmw_config: Cyclone applies both, …`.
 pub const CYCLONEDDS_URI_COMPOSES: &str = " composes with the image's baked rmw_config";
+
+/// RFC-0140 D9 (phase-581 W13, ruled 2026-11-21) — a `ZENOH_CONFIG_OVERRIDE`
+/// `mode` winning over a disagreeing `$NROS_SESSION_MODE`:
+/// `ZENOH_CONFIG_OVERRIDE's mode=<m> overrides NROS_SESSION_MODE=<v>`.
+pub const ZENOH_OVERRIDE_MODE_OVER_SESSION_MODE: &str = " overrides NROS_SESSION_MODE=";
