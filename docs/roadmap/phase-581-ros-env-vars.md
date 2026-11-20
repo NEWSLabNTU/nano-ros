@@ -109,7 +109,7 @@ board and RMW packages are self-contained.
 
 ### W3 - Out-of-tree contributors and per-build views
 
-- **Status:** OPEN (landed: the loader split into `nros-knob-catalog` + `nros-knob-build::emit`, `NROS_KNOB_CATALOG` on the cargo, cmake and Zephyr Rust lanes, the ladder's catalog fallthrough, `registry.cmake`, `Kconfig.packages` + `osource`, `<owner>_env.h`, `nros knob list/show` with package and root, `nros knob render --kconfig`, the unlinked-package refusal, and both fixtures' knob and env row. Remains: the image's run-row table (its consumer is W10's startup sweep), `Knobs::registry` as the descriptors' parsed shape validated against the catalog, and two G6 runs on built images: the native_sim `.config` assertion in `out_of_tree_rmw_zephyr_e2e` and the board fixture's check in `check-out-of-tree-board-images` are written but were not run here. The acme linux image was built with `nros build` and printed `acme rmw: pool_slots = 4`)
+- **Status:** OPEN (landed: the loader split into `nros-knob-catalog` + `nros-knob-build::emit`, `NROS_KNOB_CATALOG` on the cargo, cmake and Zephyr Rust lanes, the ladder's catalog fallthrough, `registry.cmake`, `Kconfig.packages` + `osource`, `<owner>_env.h`, `nros knob list/show` with package and root, `nros knob render --kconfig`, the unlinked-package refusal, and both fixtures' knob and env row. Superseded: the image's run-row table, because each package sweeps its own `run:` retirements where its session opens (RFC-0140 D11 amendment, W10). Remains: `Knobs::registry` as the descriptors' parsed shape validated against the catalog, and two G6 runs on built images: the native_sim `.config` assertion in `out_of_tree_rmw_zephyr_e2e` and the board fixture's check in `check-out-of-tree-board-images` are written but were not run here. The acme linux image was built with `nros build` and printed `acme rmw: pool_slots = 4`)
 - `nros configure` writes `<build>/nros/knobs/catalog.toml` and names it as
   `NROS_KNOB_CATALOG` (cargo `[env]` `relative = true`, cmake `-D`); the
   ladder `nros_zephyr_build::knob()` falls through to it;
@@ -325,9 +325,13 @@ board and RMW packages are self-contained.
 
 ### W10 - The shared run-time reader, `nros-env`
 
-- **Status:** OPEN (landed: the crate `packages/core/nros-env` with `get`,
-  `resolve`, `notice_if_set`, `refuse_if_set`, `refuse_retired`, `sweep`,
-  the once-per-row bitset and the C ABI behind `<nros/env.h>`; core's rows
+- **Status:** OPEN, for one item: the NuttX QEMU run. It is not runnable in
+  this worktree: no NuttX kernel is provisioned here, and the in-tree NuttX
+  image starts its app as `CONFIG_INIT_ENTRYPOINT`, so reading a variable set
+  by NSH `set` needs an NSH-entry defconfig in a scratch kernel tree.
+  Landed: the crate `packages/core/nros-env` with `get`, `resolve`,
+  `notice_if_set`, `refuse_if_set`, `refuse_retired`, `sweep`, the
+  once-per-row bitset and the C ABI behind `<nros/env.h>`; core's rows
   generated into `nros-env/src/rows.rs`; `nros::env` keeps its ladder and
   `report` on top of it, and issue 2714's two functions are per-row
   `nros_env::overrides` / `nros_env::resolve` calls; the reader is compiled
@@ -336,12 +340,11 @@ board and RMW packages are self-contained.
   generated `<owner>_env.h`, refused where its session opens, and their two
   `check-rmw-agnostic` exemptions are deleted; `nros_knob_build::emit`
   renders a package's env rows as `nros_env::EnvRow` statics when the
-  package depends on `nros-env`. Measured in
-  [data](data/phase-581-w10-measure.md). Remains: the NuttX QEMU run, not
-  runnable in this worktree (no NuttX kernel provisioned, and the in-tree
-  NuttX image starts its app as `CONFIG_INIT_ENTRYPOINT`, so there is no NSH
-  prompt before it); the image's generated run-row table of D5, for which
-  each package sweeps its own rows at session open instead)
+  package depends on `nros-env`. The sweep's IGNORE notices are built but
+  OFF (`nros_env::SWEEP_NOTICES`; W14 turns them on). Superseded: the
+  image's generated run-row table of D5, because each package sweeps its own
+  rows where its session opens (ruled 2026-11-21). Measured in
+  [data](data/phase-581-w10-measure.md).
 - RFC-0140 D11: `get`, `resolve`, `notice_if_set`, `refuse_if_set`, the
   once-per-row bitset, the startup sweep over the image's generated run-row
   table and every `run:` retired spelling, the C ABI and `<nros/env.h>`;
@@ -405,6 +408,9 @@ board and RMW packages are self-contained.
   security); the refusal for enforced security; `RCUTILS_COLORIZED_OUTPUT`
   and `RCUTILS_CONSOLE_OUTPUT_FORMAT` in the Linux console sink on every road
   with it (Decision 5).
+- The startup sweep's IGNORE notices exist since W10 but are off
+  (`nros_env::SWEEP_NOTICES = false`, ruled 2026-11-21: a sourced ROS shell
+  must not gain boot lines before they are measured); W14 flips it.
 - **Acceptance:** per IGNORE row, set it, boot an image with two sessions,
   find the notice exactly once; `RMW_IMPLEMENTATION=rmw_zenoh_cpp` on a zenoh
   image prints nothing; per REFUSE row, the boot fails naming the row and its
@@ -419,6 +425,9 @@ board and RMW packages are self-contained.
   `NROS_XRCE_SERIAL_BAUD`, the Cyclone test controls, `RUST_LOG` (Rust road)
   through `nros-env`; the board descriptor's `process_env` fact and RFC-0140
   D10's build note.
+- The Cyclone and XRCE backends refuse their retired `run:` spellings with
+  their own environment read since W10 (ruled 2026-11-21); W15 moves those
+  reads behind `<nros/env.h>` with the rest of the package's reads.
 - **Acceptance:** W11's baseline is empty and deleted; `NROS_ENTRY_SPIN_MS`
   has one reader; a CLI test configures an embedded image with
   `ROS_DOMAIN_ID` set and finds the note once, and with nothing set finds

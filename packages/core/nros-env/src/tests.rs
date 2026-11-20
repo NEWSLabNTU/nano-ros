@@ -135,8 +135,13 @@ fn the_sweep_refuses_a_retired_spelling_and_notices_an_ignored_row_once() {
     let table = [&new, &ignored];
 
     set("NROS_ENV_TEST_IGNORED", "/tmp");
+    // Off at this stage: the startup sweep prints no IGNORE notice.
+    const { assert!(!SWEEP_NOTICES) };
     assert_eq!(sweep(&table), Ok(()));
-    assert_eq!(sweep(&table), Ok(()));
+    assert!(lines_with("NROS_ENV_TEST_IGNORED is set").is_empty());
+    // With notices on (what flipping SWEEP_NOTICES gives), one per process.
+    assert_eq!(sweep_with(&table, true), Ok(()));
+    assert_eq!(sweep_with(&table, true), Ok(()));
     let noticed = lines_with("NROS_ENV_TEST_IGNORED is set");
     assert_eq!(noticed.len(), 1, "{noticed:?}");
     assert_eq!(noticed[0].0, nros_log::Severity::Info);

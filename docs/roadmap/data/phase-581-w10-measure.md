@@ -18,7 +18,8 @@ The other six tests: the environment wins whenever set and a warning appears
 only on a difference (equal, unstated and unset cases print nothing); a
 malformed integer is an error and a blank one is unset; the sweep refuses a
 retired spelling on presence (an empty value included) and logs it once over
-two sweeps, and prints an IGNORE row's notice once over two sweeps; a REFUSE
+two sweeps, prints no IGNORE notice from `sweep` while
+`SWEEP_NOTICES` is off, and with notices on prints one over two sweeps; a REFUSE
 row with a condition is left to its reader while an unconditioned one
 refuses; the C ABI (`nros_env_get`, `nros_env_resolve_u32`,
 `nros_env_resolve_str`, `nros_env_refuse_retired`) agrees with the Rust calls
