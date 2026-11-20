@@ -95,3 +95,11 @@ os_config = [
     "prj-zenoh.conf",
     "../../../../../../packages/testing/nros-tests/fixtures/zephyr-boot-report/arena-exhausted.conf",
 ]
+
+# The record and the fatal hook it witnesses (issue 1036), stated as knobs:
+# the module defines both without a prompt for a system.toml image.
+[image.mps2_boot_report.knobs.boot]
+report = true
+
+[image.mps2_boot_report.knobs.arena]
+exhaustion_is_fatal = true
