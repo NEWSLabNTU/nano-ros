@@ -703,45 +703,6 @@ pub const ENV_ROWS: &[EnvRow] = &[
 /// spellings with, and the build variable each is forwarded as.
 pub const HAND_KCONFIG: &[HandKconfigRow] = &[
     HandKconfigRow {
-        symbol: "CONFIG_NROS_CONSOLE_WHOLE_LINES_BUFFER_BYTES",
-        env: None,
-        retired_spellings: &[
-            crate::RetiredSpelling {
-                road: crate::RetiredRoad::Kconfig,
-                spelling: "CONFIG_NROS_CONSOLE_WHOLE_LINES_BUFFER",
-                factor: 1,
-                from_unit: None,
-                instead: None,
-            },
-        ],
-    },
-    HandKconfigRow {
-        symbol: "CONFIG_NROS_CYCLONEDDS_CONFIG_XML",
-        env: None,
-        retired_spellings: &[
-            crate::RetiredSpelling {
-                road: crate::RetiredRoad::Kconfig,
-                spelling: "CONFIG_NROS_CYCLONE_CONFIG_XML",
-                factor: 1,
-                from_unit: None,
-                instead: None,
-            },
-        ],
-    },
-    HandKconfigRow {
-        symbol: "CONFIG_NROS_CYCLONEDDS_DOMAIN_ID",
-        env: None,
-        retired_spellings: &[
-            crate::RetiredSpelling {
-                road: crate::RetiredRoad::Kconfig,
-                spelling: "CONFIG_NROS_CYCLONE_DOMAIN_ID",
-                factor: 1,
-                from_unit: None,
-                instead: None,
-            },
-        ],
-    },
-    HandKconfigRow {
         symbol: "CONFIG_NROS_PARAMS_STORE",
         env: Some("NROS_PARAM_STORE"),
         retired_spellings: &[
@@ -764,65 +725,6 @@ pub const HAND_KCONFIG: &[HandKconfigRow] = &[
                 factor: 1,
                 from_unit: None,
                 instead: Some("it only selected the zenoh serial link: state the image's transport as serial in system.toml (`[image.<id>] transport`), or set CONFIG_NROS_ZENOH_LINK_SERIAL=y in a guest's conf"),
-            },
-        ],
-    },
-    HandKconfigRow {
-        symbol: "CONFIG_NROS_ZEPHYR_EDMA_WARM_RESET_QUIESCE",
-        env: None,
-        retired_spellings: &[
-            crate::RetiredSpelling {
-                road: crate::RetiredRoad::Kconfig,
-                spelling: "CONFIG_NROS_EDMA_WARM_RESET_QUIESCE",
-                factor: 1,
-                from_unit: None,
-                instead: None,
-            },
-        ],
-    },
-    HandKconfigRow {
-        symbol: "CONFIG_NROS_ZEPHYR_LEVEL_WORKER_FRAME_BYTES",
-        env: None,
-        retired_spellings: &[
-            crate::RetiredSpelling {
-                road: crate::RetiredRoad::Kconfig,
-                spelling: "CONFIG_NROS_ZEPHYR_LEVEL_WORKER_FRAME",
-                factor: 1,
-                from_unit: None,
-                instead: None,
-            },
-        ],
-    },
-    HandKconfigRow {
-        symbol: "CONFIG_NROS_ZEPHYR_SCHED_TASK_STACK_BYTES",
-        env: None,
-        retired_spellings: &[
-            crate::RetiredSpelling {
-                road: crate::RetiredRoad::Kconfig,
-                spelling: "CONFIG_NROS_ZEPHYR_SCHED_TASK_STACK_SIZE",
-                factor: 1,
-                from_unit: None,
-                instead: None,
-            },
-            crate::RetiredSpelling {
-                road: crate::RetiredRoad::Kconfig,
-                spelling: "CONFIG_NROS_ZEPHYR_TIER_STACK_SIZE",
-                factor: 1,
-                from_unit: None,
-                instead: None,
-            },
-        ],
-    },
-    HandKconfigRow {
-        symbol: "CONFIG_NROS_ZEPHYR_TASK_STACK_BYTES",
-        env: None,
-        retired_spellings: &[
-            crate::RetiredSpelling {
-                road: crate::RetiredRoad::Kconfig,
-                spelling: "CONFIG_NROS_ZEPHYR_TASK_STACK_SIZE",
-                factor: 1,
-                from_unit: None,
-                instead: None,
             },
         ],
     },
