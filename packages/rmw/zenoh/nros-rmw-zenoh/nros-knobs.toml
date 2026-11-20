@@ -21,14 +21,13 @@ kconfig_attrs = [
     "default y",
 ]
 help = '''
-Maps to Z_FEATURE_AUTO_RECONNECT, which zenoh-pico defaults to 1. Until
-issue 0882 there was no way for an image to say otherwise.
+Maps to Z_FEATURE_AUTO_RECONNECT, which zenoh-pico defaults to 1. There used to be no way for an image to say otherwise.
 
 Turning it OFF is a diagnostic and a mitigation. The reconnect runs inside
 `_zp_unicast_failed`, on the lease task, AFTER
 `_z_common_transport_clear` has destroyed the transport's mutexes and
 freed the lease task's own handle. (That was zenoh-pico before 1.10;
-since RFC-0110 D2 the lease and the reconnect are futures on the
+since then the lease and the reconnect are futures on the
 session's executor thread `zpico_exec`, and no task handle is freed
 under them.) On this board that reliably ends in
 
@@ -356,17 +355,17 @@ router drops this image after that long with nothing from it, and
 keepalives go out every lease/NROS_ZENOH_LEASE_FACTOR to prevent it.
 
 Router silence is measured against the ROUTER's announced lease, not
-this one (issue 1731; the pinned zenoh-pico took min(router's, ours)
+this one (the pinned zenoh-pico took min(router's, ours)
 for both until then, so a value below the router's cadence expired a
 router that was keeping its word). rmw_zenohd
 (DEFAULT_RMW_ZENOH_ROUTER_CONFIG.json5) announces `lease: 60000` with
 `keep_alive: 2`, an idle keepalive every 30 s, and is now judged on
 its 60000 whatever this says. The default stays 60000 because it is
 what every other ROS 2 node on that router announces, and it is the
-same number the cargo lane compiles in (nros-zpico-build, issue 0906);
+same number the cargo lane compiles in (nros-zpico-build);
 scripts/check-zenoh-lane-ownership.py holds the two together.
 
-Before this default moved (issue 1574) the Zephyr lane alone still
+Before this default moved the Zephyr lane alone still
 compiled zenoh-pico's upstream 10000: a TCP image against a stock
 rmw_zenohd closed with Close(reason 5, EXPIRED) about 30 s after it
 opened, measured under QEMU mps2/an385.
@@ -402,7 +401,7 @@ kconfig_attrs = [
     "default n",
 ]
 help = '''
-Enable CAN transport for zenoh-pico (RFC-0080). The link is a
+Enable CAN transport for zenoh-pico. The link is a
 DATAGRAM link with a 63-byte MTU on CAN FD (64-byte frame minus a
 length byte); CAN FD only, a classic interface is refused at open
 (use NROS_ZENOH_LINK_ISOTP there); zenoh's own transport
@@ -412,7 +411,7 @@ Endpoint syntax:
   can/<device>#id=0x100;match=0;mask=0
 
 Requires a CAN controller (CONFIG_CAN) on the board. The
-controller is the board's, not the link's (RFC-0109 D10): its
+controller is the board's, not the link's: its
 rates come from devicetree (`bus-speed`), CAN FD from its mode,
 and nano-ros starts the `zephyr,canbus` controller before any
 session opens. A locator stating `bitrate` or `dbitrate` is
@@ -433,7 +432,7 @@ kconfig_attrs = [
     "select ISOTP",
 ]
 help = '''
-Enable CAN unicast for zenoh-pico over ISO 15765-2 (RFC-0083),
+Enable CAN unicast for zenoh-pico over ISO 15765-2,
 using Zephyr's own subsys/canbus/isotp rather than a vendored
 implementation.
 
@@ -454,11 +453,11 @@ Endpoint syntax:
   isotp/<device>#tx_id=0x7E0;rx_id=0x7E8
 
 Requires a CAN controller (CONFIG_CAN) on the board, started by
-the board before the session opens (RFC-0109 D10; nano-ros starts
+the board before the session opens (nano-ros starts
 the `zephyr,canbus` controller). Zephyr marks
 CONFIG_ISOTP [EXPERIMENTAL]; its own conformance and
 implementation suites pass on native_sim, with the STmin cases
-skipped -- see docs/roadmap/archived/phase-394-can-unicast-for-zenoh-pico.md.
+skipped.
 Maps to Z_FEATURE_LINK_ISOTP.
 '''
 
@@ -480,8 +479,8 @@ Enable TCP transport link. This is the primary transport for
 connecting to a zenoh router.
 Maps to Z_FEATURE_LINK_TCP.
 
-phase-400 W5 — `depends on NET_SOCKETS` MIRRORS the resolver rule
-`transport.kind=tcp requires ip_stack` (RFC-0086 D2). Without it this
+`depends on NET_SOCKETS` MIRRORS the resolver rule
+`transport.kind=tcp requires ip_stack`. Without it this
 symbol stayed `y` under CONFIG_NETWORKING=n and the build died in
 zenoh-pico on AF_INET / socklen_t / struct sockaddr — a config error
 surfacing as a link error two layers down. The rule LIVES in the
@@ -693,7 +692,7 @@ kconfig_attrs = [
 ]
 help = '''
 Enable multithreading in zenoh-pico. Uses Zephyr threads for the
-session's background work: since zenoh-pico 1.10 (RFC-0110 D2) one
+session's background work: since zenoh-pico 1.10 one
 executor thread, `zpico_exec`, runs the read path, the lease, the
 keep-alive, a reconnect and every zenoh callback, beside the tx-flush
 task `zpico_flush` (NROS_ZENOH_TX_BATCH). Before it, the read path and
@@ -947,7 +946,7 @@ kconfig_attrs = [
     "default 1",
 ]
 help = '''
-nano-ros phase-474 I14. WATER.RXWATER: RDRF (the RX interrupt) asserts
+WATER.RXWATER: RDRF (the RX interrupt) asserts
 when the RX FIFO holds MORE than this many bytes. The margin from RDRF
 to an overrun is the free FIFO slots plus the shift register, depth +
 1 - (water + 1) = depth - water characters; on the 4-deep S32K344 FIFO
@@ -973,7 +972,7 @@ kconfig_attrs = [
     "default n",
 ]
 help = '''
-nano-ros phase-474 I14. On the interrupt-driven path, when the link's
+On the interrupt-driven path, when the link's
 UART is an NXP LPUART: set the RX watermark (NROS_ZENOH_SERIAL_FIFO_RXWATER)
 with the idle-empty request (FIFO.RXIDEN = 1 character), and have the
 serial ISR drain WATER.RXCOUNT bytes and fill the TX FIFO to its depth
@@ -1001,7 +1000,7 @@ kconfig_attrs = [
     "default n",
 ]
 help = '''
-nano-ros phase-474 I13. Adds `_z_zephyr_serial_isr_cycles` and
+Adds `_z_zephyr_serial_isr_cycles` and
 `_z_zephyr_serial_isr_calls` (zenoh-pico src/link/transport/serial/uart_zephyr.c),
 updated on every serial ISR, so a profiler can charge ISR time to the
 code it interrupted by reading them before and after. Two
@@ -1023,7 +1022,7 @@ kconfig_attrs = [
     "range 64 16384",
 ]
 help = '''
-With interrupt-driven RX (issue 0852) the UART ISR drains the hardware
+With interrupt-driven RX the UART ISR drains the hardware
 FIFO into this ring and zenoh-pico's read task decodes frames out of it.
 The ring holds what arrives while the read task is not running: at
 115200 baud 1024 bytes are 89 ms of line, at 921600 they are 11 ms.
@@ -1035,14 +1034,13 @@ Maps to _Z_ZEPHYR_SERIAL_RX_RING_BYTES
 (zenoh-pico src/link/transport/serial/uart_zephyr.c), whose default is the same 1024.
 
 The 1024 default is at its edge for a board that JOINS a live domain
-at 921600 baud (issue 1534): the safety island measured a high water
+at 921600 baud: the safety island measured a high water
 of 815-1024 with one join in five overflowing, and states 4096. A
 board that joins an idle domain stays far below it. The default is
 not raised here because no lane measures it; read `ring_high_water`
 on the board and size from it. Pair it with
 CONFIG_MAIN_THREAD_PRIORITY below the read task, which the configure
-requires on a serial link and refuses otherwise, naming the number
-(issue 2164).
+requires on a serial link and refuses otherwise, naming the number.
 '''
 
 [[knob]]
@@ -1060,9 +1058,9 @@ kconfig_attrs = [
     "default n",
 ]
 help = '''
-nano-ros phase-474 I13. Relocates
+Relocates
 zenoh-pico src/link/transport/serial/uart_zephyr.c (the serial link; it lived in
-src/system/zephyr/network.c before zenoh-pico split it out, issue 2303)
+src/system/zephyr/network.c before zenoh-pico split it out)
 with zephyr_code_relocate: its code (the serial ISR among it) to ITCM and
 its zero-initialised data -- the RX and TX rings
 (NROS_ZENOH_SERIAL_RX_RING_BYTES, NROS_ZENOH_SERIAL_TX_RING_BYTES) and
@@ -1091,7 +1089,7 @@ kconfig_attrs = [
     "range 32 16384",
 ]
 help = '''
-With interrupt-driven TX (issue 1534) a send copies the COBS frame into
+With interrupt-driven TX a send copies the COBS frame into
 this ring and the UART's TX interrupt drains it into the hardware FIFO.
 A send whose frame fits is a copy and a return; the wire drains it in
 the background. A send that does not fit queues what fits and sleeps
@@ -1130,7 +1128,7 @@ kconfig_attrs = [
     "default n",
 ]
 help = '''
-nano-ros phase-474 I15 and I16, one option: the link's UART runs on
+One option: the link's UART runs on
 the async API, uart_tx from the TX ring and uart_rx_enable into two
 DMA buffers feeding the RX ring, with one or two DMA interrupts per
 frame instead of one ISR per byte or FIFO. Both directions or

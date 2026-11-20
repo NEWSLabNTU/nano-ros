@@ -259,7 +259,7 @@ board and RMW packages are self-contained.
 
 ### W9 - Fold the hand-kept lists
 
-- **Status:** PARTLY DONE (2026-11-20). Landed: 56 of the 66 hand settings
+- **Status:** OPEN (first part landed 2026-11-20). Landed: 56 of the 66 hand settings
   of `zephyr/Kconfig` are registry rows rendered into the knob section (core
   `sntp`, `trace`, `console`, `fault`, `executor.max_levels`, `boot`,
   `heap`, `arena`, `violation`, `monitor`, `init`; the zenoh, zephyr and

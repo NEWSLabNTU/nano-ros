@@ -148,7 +148,7 @@ kconfig_attrs = [
     "default n",
 ]
 help = '''
-Issue 1036 -- the executor ARENA's twin of NROS_HEAP_EXHAUSTION_IS_FATAL.
+The executor ARENA's twin of NROS_HEAP_EXHAUSTION_IS_FATAL.
 When a registration cannot fit in the executor arena, nros-node logs
 the knob to raise, writes the failure into the boot report and then
 calls nros_platform_panic, so the board stops with the record intact.
@@ -181,7 +181,7 @@ back with a debugger after halting the core:
 
 For boards where no log sink reaches a human. On the MR-CANHUBK344 the
 console UART is not wired and the second UART carries the zenoh serial
-transport, so both of issue 0900's arena diagnostics -- the two messages
+transport, so both arena diagnostics -- the two messages
 written specifically to explain an arena failure -- go nowhere.
 
 Unlike a log, this survives the failure it reports. An under-sized arena
@@ -193,7 +193,7 @@ OFF by default on a real board: an image that does not enable it is
 byte-identical to one built before the feature existed.
 
 ON by default on native_sim (ARCH_POSIX), where it is the TEST
-instrument (issue 1424): a native_sim image is a host process, so
+instrument: a native_sim image is a host process, so
 nros_tests reads this record out of the live process (/proc/<pid>/mem at
 the ELF's symbol) after a cell has delivered, and refuses the cell when
 CONFIG_NROS_MEMORY_HEAP_BYTES keeps less headroom over the measured heap
@@ -455,7 +455,7 @@ under CONFIG_LOG_PRINTK, the logging thread prints) and picolibc's
 stdout, which writes one character at a time and shares no lock with
 printk. On two cores the two paths interleave character by character,
 so a line such as `nros: core pin observed ... running_on=1` arrives
-cut in two and a test reading it line by line misses it (issue 2384).
+cut in two and a test reading it line by line misses it.
 With the hook there is one writer: under CONFIG_LOG_PRINTK every line
 is a log message and the logging thread prints each one whole; without
 it every line is one printk call under CONFIG_PRINTK_SYNC's lock.
@@ -939,22 +939,20 @@ class = "public"
 only_on = "zephyr"
 only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
 type = "int"
-prompt = "nano-ros executor preemption levels per core (RFC-0108)"
+prompt = "nano-ros executor preemption levels per core"
 kconfig_if = "NROS_RMW_ZENOH"
 kconfig_attrs = [
     "default 8",
     "range 1 32",
 ]
 help = '''
-The image's cap on preemption levels (RFC-0108 D4 rule 4,
-phase-509 P5). The sched_task derivation reads it from this image's
+The image's cap on preemption levels. The sched_task derivation reads it from this image's
 .config (nros dev codegen entry --dotconfig, and nros::main! through
 DOTCONFIG): one level per distinct contract rank, merged from the
 least urgent end until the count fits, every member that loses its
 rank reported as a `level-budget` degradation in
 nros_priority_plan.json. Authored sched_tasks are pins and count toward
-the cap. The Zephyr runner spawns one worker thread per level
-(phase-509 P9), so this also bounds the image's level threads.
+the cap. The Zephyr runner spawns one worker thread per level, so this also bounds the image's level threads.
 '''
 
 [[knob]]
@@ -1240,7 +1238,7 @@ kconfig_attrs = [
     "default n",
 ]
 help = '''
-phase-460 W7 / issue 1425. When nros_platform_alloc cannot satisfy a
+When nros_platform_alloc cannot satisfy a
 request it writes the failure into the boot report and then calls
 nros_platform_panic, which printk()s and enters k_panic() -- so the
 image's own k_sys_fatal_error_handler runs and the board stops in a
@@ -1581,7 +1579,7 @@ kconfig_attrs = [
     "range 0 3600000",
 ]
 help = '''
-phase-474 I2 -- a deadline for arming, counted from the executor's
+A deadline for arming, counted from the executor's
 first spin. With NROS_MONITOR_ARM_ON_CALL it is the backstop for an
 application that never calls rclc_monitors_arm(); without it, it is
 a grace period for an application with no lifecycle at all. 0 means
@@ -1600,7 +1598,7 @@ kconfig_attrs = [
     "default n",
 ]
 help = '''
-phase-474 I2 -- with this off (the default) the executor's contract
+With this off (the default) the executor's contract
 monitors judge from the first spin, which is what every image did
 before. On, they wait until the application says its start-up is
 over: rclc_monitors_arm() (C), nros::arm_monitors() (C++),
@@ -2094,7 +2092,7 @@ kconfig_attrs = [
     "default -1",
 ]
 help = '''
-nros-rmw-cffi keeps subscription handles in a static slot pool on
+Nros-rmw-cffi keeps subscription handles in a static slot pool on
 no_std targets, since there is no allocator to Box them into. The
 Nth+1 create_subscription returns BAD_ALLOC and the executor surfaces
 it as an opaque SubscriberCreationFailed, so this must be at least the
@@ -2350,7 +2348,7 @@ kconfig_attrs = [
     "default n",
 ]
 help = '''
-phase-474 I3 -- emit a TAKE event (marker 25, `handle << 24 | take
+Emit a TAKE event (marker 25, `handle << 24 | take
 seq`) for every sample a subscription dispatches, before its
 callback's start (18), followed by the sample's source stamp (26 sec,
 27 nanosec) when its place is known: the type's own leading stamp on a
@@ -2373,7 +2371,7 @@ kconfig_attrs = [
     "range 0 65534",
 ]
 help = '''
-phase-474 I3 -- keep the start/end pair (18/19) of one timer tick in
+Keep the start/end pair (18/19) of one timer tick in
 N, image-wide; rclc_trace_set_timer_every(handle, n) overrides it per
 timer. A RAM trace window that cannot hold every tick of every timer
 can thin the rest and keep the one whose jitter is the measurement
@@ -2390,7 +2388,7 @@ kconfig_attrs = [
     "default n",
 ]
 help = '''
-phase-474 I1 -- the drain-and-report hook. At the end of every spin
+The drain-and-report hook. At the end of every spin
 the executor drains its violation ring and logs each entry as
 "contract violation #N: <rule> <fqn> measured=.. declared=..
 (total=.. dropped=..)", replacing the plain line logged at detection.
