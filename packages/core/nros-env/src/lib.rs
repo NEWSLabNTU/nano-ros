@@ -431,6 +431,46 @@ pub fn resolve_from<T: EnvValue>(
     Ok(env.or(stated))
 }
 
+/// [`resolve_from`] for a patterned row, whose variable is the pattern filled
+/// in (`NROS_BRIDGE_<N>_DOMAIN` with `<N>` replaced by a domain's name):
+/// `name` is the filled-in variable, and the once-per-row bit is keyed on it, so each
+/// instance warns once. Returns `Err(())` when the set text does not parse as
+/// `T` (the caller names the variable; a pattern has no `&'static` name).
+///
+/// # Errors
+///
+/// The set text does not parse as `T`.
+// RFC-0140 D9: `pattern = true` rows.
+#[allow(clippy::result_unit_err)]
+pub fn resolve_named_from<T: EnvValue>(
+    name: &str,
+    stated: Option<T>,
+    source: &str,
+    key: &str,
+) -> Result<Option<T>, ()> {
+    let env = match get_name(name) {
+        None => None,
+        Some(text) => T::from_env(text)?,
+    };
+    if let Some((e, s)) = overrides(env, stated) {
+        warn_override_in(name, source, Some(key), &e, &s);
+    }
+    Ok(env.or(stated))
+}
+
+/// Warn once per process for `row`, in the row's own words: for a variable
+/// whose comparison with the statement is not one value against another (a
+/// file the environment replaces or composes with, a key override). Returns
+/// whether this call printed it.
+// RFC-0140 D9: the middleware file rows.
+pub fn warn_once(row: &EnvRow, message: fmt::Arguments<'_>) -> bool {
+    let first = once::first(row.name, WARNED);
+    if first {
+        nros_log::log_warn!(logger(), "{}", message);
+    }
+    first
+}
+
 /// An IGNORE row: when the variable is set, say once that nano-ros does not
 /// read it. Returns whether it is set.
 pub fn notice_if_set(row: &EnvRow) -> bool {

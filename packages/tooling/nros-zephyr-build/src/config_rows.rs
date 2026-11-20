@@ -77,7 +77,7 @@ pub const ENV_ROWS: &[EnvRow] = &[
         parse: Some("str"),
         instead: None,
         refuse_if: None,
-        help: Some("Cyclone's own configuration; it COMPOSES with the baked rmw_config file."),
+        help: Some("Cyclone's own configuration; it COMPOSES with the baked rmw_config file (a scalar the variable sets wins, a list element appends), and a warning says so when the image baked a file."),
         retired_spellings: &[],
     },
     EnvRow {
@@ -624,7 +624,7 @@ pub const ENV_ROWS: &[EnvRow] = &[
         parse: Some("str"),
         instead: None,
         refuse_if: None,
-        help: Some("Key overrides of the zenoh session config, lowered by the same reader as the session file. The six ZENOH_* variables nano-ros invented are retired in its favour; a later release refuses them, and until then they are still read."),
+        help: Some("Key overrides of the zenoh session config (rmw_zenoh's syntax: `key/path=json5value`, `;`-separated), lowered by the same reader as the session file and applied over it; a warning names the keys it changes that the image's file states. The six ZENOH_* variables nano-ros invented are refused at session open, each naming its key here."),
         retired_spellings: &[
             crate::RetiredSpelling {
                 road: crate::RetiredRoad::Run,
@@ -693,7 +693,7 @@ pub const ENV_ROWS: &[EnvRow] = &[
         parse: Some("str"),
         instead: None,
         refuse_if: None,
-        help: Some("Replaces the baked session table whole."),
+        help: Some("Replaces the baked session table whole; a warning says so when the image baked a file."),
         retired_spellings: &[],
     },
 ];

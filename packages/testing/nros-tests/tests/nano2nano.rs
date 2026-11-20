@@ -145,7 +145,7 @@ fn test_native_listener_starts(zenohd_unique: ZenohRouter, listener_binary: Path
 /// what they were compiled with. Hence a fixture variant carrying
 /// `NROS_ZENOH_MULTICAST_TRANSPORT=1`, in its own artifact root.
 ///
-/// # Why `ZENOH_LISTEN` and not a multicast locator
+/// # Why a `listen` endpoint and not a multicast locator
 ///
 /// This is the part issue 0711 had wrong, and it cost the first attempt.
 /// `multicast_locator` configures SCOUTING — where to look for a router to
@@ -156,8 +156,9 @@ fn test_native_listener_starts(zenohd_unique: ZenohRouter, listener_binary: Path
 /// seconds in. Setting `multicast_locator` only changes WHERE it scouts; it
 /// still scouts, and still fails.
 ///
-/// The multicast transport comes from a LISTEN endpoint. `ZENOH_LISTEN` already
-/// mapped to the `listen` property, so no backend change was needed at all.
+/// The multicast transport comes from a LISTEN endpoint, the `listen` property,
+/// which `ZENOH_CONFIG_OVERRIDE='listen/endpoints=[...]'` sets (RFC-0140
+/// Decision 4; nano-ros' own `ZENOH_LISTEN` is refused since phase-581 W13).
 ///
 /// `#iface=` is not optional: `_z_f_link_open_udp_multicast` reads
 /// `UDP_CONFIG_IFACE_KEY` and returns `_Z_ERR_CONFIG_LOCATOR_INVALID` when it is
@@ -178,12 +179,12 @@ fn test_peer_mode_communication() -> nros_tests::TestResult<()> {
     let domain = nros_tests::unique_ros_domain_id().to_string();
     // The multicast group zenoh-pico defaults to, with the interface it will
     // not open without.
-    let listen = "udp/224.0.0.224:7446#iface=lo";
+    let listen = "listen/endpoints=[\"udp/224.0.0.224:7446#iface=lo\"]";
 
     let mut listener_cmd = Command::new(listener_binary);
     listener_cmd
         .env("NROS_SESSION_MODE", "peer")
-        .env("ZENOH_LISTEN", listen)
+        .env("ZENOH_CONFIG_OVERRIDE", listen)
         .env("ROS_DOMAIN_ID", &domain);
     let mut listener = ManagedProcess::spawn_image(listener_cmd, "native-rs-listener-peer")
         .expect("Failed to start listener in peer mode");
@@ -211,14 +212,14 @@ fn test_peer_mode_communication() -> nros_tests::TestResult<()> {
         startup.contains(nros_tests::output::LISTENER_READY_MARKER),
         "peer listener never reported readiness (still running: {}). A session \
          that fails here takes ~13 s and reports `ConnectionFailed`, which is \
-         what a missing or interface-less `ZENOH_LISTEN` looks like. Output:\n{startup}",
+         what a missing or interface-less `listen` endpoint looks like. Output:\n{startup}",
         listener.is_running()
     );
 
     let mut talker_cmd = Command::new(talker_binary);
     talker_cmd
         .env("NROS_SESSION_MODE", "peer")
-        .env("ZENOH_LISTEN", listen)
+        .env("ZENOH_CONFIG_OVERRIDE", listen)
         .env("ROS_DOMAIN_ID", &domain);
     let mut talker = ManagedProcess::spawn_image(talker_cmd, "native-rs-talker-peer")
         .expect("Failed to start talker in peer mode");
@@ -456,13 +457,19 @@ fn test_tls_talker_listener_communication(
     let locator = router.locator();
     eprintln!("TLS router at: {}", locator);
 
-    let cert_path = certs.cert_path().to_str().unwrap().to_string();
+    // RFC-0140 Decision 4: the CA is a session-config key, set through the
+    // stock `ZENOH_CONFIG_OVERRIDE` (nano-ros' own
+    // `ZENOH_TLS_ROOT_CA_CERTIFICATE` is refused since phase-581 W13).
+    let cert_path = format!(
+        "transport/link/tls/root_ca_certificate={:?}",
+        certs.cert_path().to_str().unwrap()
+    );
 
     // Start listener with TLS locator and CA certificate
     let mut listener_cmd = Command::new(&listener_tls_binary);
     listener_cmd
         .env("NROS_LOCATOR", &locator)
-        .env("ZENOH_TLS_ROOT_CA_CERTIFICATE", &cert_path)
+        .env("ZENOH_CONFIG_OVERRIDE", &cert_path)
         .env("RUST_LOG", "info");
     let mut listener = ManagedProcess::spawn_image(listener_cmd, "native-rs-listener-tls")
         .expect("Failed to start TLS listener");
@@ -477,7 +484,7 @@ fn test_tls_talker_listener_communication(
     let mut talker_cmd = Command::new(&talker_tls_binary);
     talker_cmd
         .env("NROS_LOCATOR", &locator)
-        .env("ZENOH_TLS_ROOT_CA_CERTIFICATE", &cert_path);
+        .env("ZENOH_CONFIG_OVERRIDE", &cert_path);
     let mut talker = ManagedProcess::spawn_image(talker_cmd, "native-rs-talker-tls")
         .expect("Failed to start TLS talker");
 

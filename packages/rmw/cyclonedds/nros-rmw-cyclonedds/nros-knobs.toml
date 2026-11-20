@@ -93,7 +93,7 @@ foreign = "cyclonedds"
 disposition = "respect"
 stated = "rmw_config"
 parse = "str"
-help = "Cyclone's own configuration; it COMPOSES with the baked rmw_config file."
+help = "Cyclone's own configuration; it COMPOSES with the baked rmw_config file (a scalar the variable sets wins, a list element appends), and a warning says so when the image baked a file."
 
 [[env]]
 key = "cyclonedds.match_timeout_ms"
