@@ -260,7 +260,7 @@ config NROS_ENTITY_MAX_SUBSCRIBERS
     int "Maximum concurrent subscribers (-1 = derive)"
 
 config NROS_EXECUTOR_MAX_LEVELS
-    int "nano-ros executor preemption levels per core (RFC-0108)"
+    int "nano-ros executor preemption levels per core"
 
 config NROS_FAULT_LOG
     bool "Record a post-mortem fault record that survives reset"
