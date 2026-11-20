@@ -9,7 +9,7 @@ reason it is not a row:
 
   kconfig    every `config` / `menuconfig` / named `choice` in zephyr/Kconfig
              and integrations/nuttx/Kconfig outside a generated block (the knob
-             registry's, the RMW choice members'). A row is never an excuse
+             registry's, the RMW choice members', the statement symbols'). A row is never an excuse
              here: a registry knob's definition is rendered INTO the knob block
              (`just check zephyr-kconfig-knobs` refuses one outside it), so a
              hand definition outside the blocks is an exemption or nothing.
@@ -58,7 +58,8 @@ PLATFORM_CONFIG = "packages/tooling/nros-platform-config/src/platform_config.rs"
 LISTS = ("kconfig", "tenant", "cmake", "build-env")
 # The generated blocks of a Kconfig file: (begin marker, end marker).
 BLOCKS = (("# >>> knob registry >>>", "# <<< knob registry <<<"),
-          ("# >>> rmw choice members >>>", "# <<< rmw choice members <<<"))
+          ("# >>> rmw choice members >>>", "# <<< rmw choice members <<<"),
+          ("# >>> statement symbols >>>", "# <<< statement symbols <<<"))
 # Fields of `Knobs` that are not tenants: the generic row map and its open
 # backend map.
 NOT_TENANTS = {"registry", "backends"}

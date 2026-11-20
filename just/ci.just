@@ -363,7 +363,7 @@ l3:
     "$(nros_cli_bin --checkout-only)" image check --no-alloc --tier heap-free --elf \
         "packages/testing/nros-tests/bins/heap-free-poc-mps2/target/thumbv7m-none-eabi/$(nros_cargo_target_profile_dir)/heap-free-poc-mps2"
     # Issue 2131 — and its C++ twin. `heap-free-cpp-poc-mps2` builds nros-cpp
-    # and nros-c WITHOUT `alloc` (parameter store carved, `NROS_PARAM_STORE`),
+    # and nros-c WITHOUT `alloc` (parameter store carved, `NROS_PARAMS_STORE`),
     # pulls their whole `#[no_mangle]` ABI in through `FORCE_LINK_ANCHOR`, and
     # links a C++ program that opens the executor, creates a node, declares,
     # sets and reads a parameter, makes a timer and spins. ~2,600 symbols.

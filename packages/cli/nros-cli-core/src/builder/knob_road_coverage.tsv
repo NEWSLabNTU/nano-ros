@@ -25,6 +25,12 @@ CYCLONEDDS_MAX_FIELDS	yes	yes	yes
 CYCLONEDDS_MAX_KINDS	yes	yes	yes	
 CYCLONEDDS_MAX_NESTED_DEPTH	yes	yes	yes	
 CYCLONEDDS_MAX_TYPES	yes	yes	yes	
+DECLARED_MAX_ARRAY_LEN	yes	yes	yes	
+DECLARED_MAX_BYTE_ARRAY_LEN	yes	yes	yes	
+DECLARED_MAX_STRING_ARRAY_LEN	yes	yes	yes	
+DECLARED_MAX_STRING_VALUE_LEN	yes	yes	yes	
+ENTITY_APP_QUERYABLES	yes	no	no	
+ENTITY_DECLARED_DEPTHS	yes	no	no	
 ENTITY_MAX_LARGE_SUBSCRIBERS	yes	yes	yes	
 ENTITY_MAX_LIVELINESS	yes	yes	yes	
 ENTITY_MAX_PENDING_GETS	yes	yes	yes	
@@ -49,8 +55,10 @@ EXECUTOR_SUBSCRIPTION_BUFFER_BYTES	yes	yes	yes
 FAULT_LOG	n/a	n/a	yes	zephyr only: the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it
 FAULT_LOG_FLASH	n/a	n/a	yes	zephyr only: the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it
 FREERTOS_TASK_STACK_GUARD	yes	yes	yes	
+FREERTOS_TRACE	yes	yes	yes	
 HEAP_EXHAUSTION_IS_FATAL	yes	yes	yes	
 INIT_DELAY_MS	n/a	n/a	?	zephyr only: the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it
+LINK_IP	yes	yes	yes	
 LOG_BUFFER_BYTES	yes	yes	yes	
 LOG_DYNAMIC_LOGGERS	yes	yes	yes	
 LOG_EARLY_RECORDS	yes	yes	yes	
@@ -76,6 +84,7 @@ PARAMS_MAX_STRING_ARRAY_LEN	yes	yes	yes
 PARAMS_MAX_STRING_VALUE_BYTES	yes	yes	yes	
 PARAMS_SERVICE_INBOX_BYTES	yes	yes	yes	
 PARAMS_SERVICE_INBOX_DEPTH	yes	yes	yes	
+PARAMS_STORE	yes	yes	yes	
 PUBSUB_QOS_DEPTH	yes	yes	yes	
 RMW_LOCAL_QUERYABLE	yes	yes	yes	
 RMW_MAX_BACKENDS	yes	yes	yes	
@@ -129,6 +138,7 @@ ZENOH_LEASE_FACTOR	n/a	n/a	yes	zephyr only: the Zephyr module reads it as a Kcon
 ZENOH_LEASE_MS	n/a	n/a	yes	zephyr only: the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it
 ZENOH_LINK_CAN	n/a	n/a	yes	zephyr only: the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it
 ZENOH_LINK_ISOTP	n/a	n/a	yes	zephyr only: the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it
+ZENOH_LINK_SERIAL	n/a	n/a	yes	zephyr only: the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it
 ZENOH_LINK_TCP	n/a	n/a	yes	zephyr only: the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it
 ZENOH_LINK_UDP_MULTICAST	n/a	n/a	yes	zephyr only: the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it
 ZENOH_LINK_UDP_UNICAST	n/a	n/a	yes	zephyr only: the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it

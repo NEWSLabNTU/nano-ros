@@ -546,6 +546,29 @@ pub fn render_over(
         push(&mut out, &bare, v, from)?;
     }
 
+    // phase-581 W9 (RFC-0140 D7) -- a serial link (the locator's `serial/`
+    // scheme, RFC-0109 D6) implies the zenoh serial link, the way
+    // `transport_implications` implies the cargo lanes' link knobs. It
+    // replaces the board and leaf conf lines that set
+    // CONFIG_NROS_ZENOH_LINK_SERIAL, a knob now (prompt-less in a system.toml
+    // image). IMPLIES, never forces: an image that states the knob keeps its
+    // own value.
+    if leaf.network.transport.as_deref() == Some("serial")
+        && rmw_sym.as_deref() == Some("NROS_RMW_ZENOH")
+        && syms.get("NROS_ZENOH_LINK_SERIAL").is_some()
+        && !out
+            .lines
+            .iter()
+            .any(|l| l.symbol == "CONFIG_NROS_ZENOH_LINK_SERIAL")
+    {
+        push(
+            &mut out,
+            "NROS_ZENOH_LINK_SERIAL",
+            "y".to_string(),
+            "the locator's serial link".to_string(),
+        )?;
+    }
+
     // phase-484 W5b — a registry KNOB is prompt-less in the module, so a conf
     // assignment of it is a Kconfig error; its value leaves the fragment and
     // becomes a `default` in `Kconfig.from-system-toml` (D2a/D2b). Choices,
@@ -852,6 +875,8 @@ config NROS_ZENOH_TX_BATCH
     bool \"batch\"
 config NROS_LOCATOR
     string \"loc\"
+config NROS_ZENOH_LINK_SERIAL
+    bool \"serial\"
 endif # NROS_RMW_ZENOH
 if NROS_RMW_XRCE
 config NROS_XRCE_AGENT_ADDR
@@ -965,7 +990,10 @@ endif # NROS
             &[],
         );
         let r = render(&l, Some(Language::Cpp), &syms, &BTreeMap::new()).unwrap();
-        let m = rows(&r);
+        // phase-581 W9 -- the capability symbols are registry knobs, so their
+        // values are `Kconfig.from-system-toml` defaults, not fragment lines.
+        let m = knob_rows(&r);
+        assert!(!rows(&r).contains_key("CONFIG_NROS_CAPABILITY_LIFECYCLE"));
         assert_eq!(m["CONFIG_NROS_CAPABILITY_LIFECYCLE"], "y");
         assert!(
             !m.contains_key("CONFIG_NROS_CAPABILITY_PARAM_SERVICES"),
@@ -1193,7 +1221,7 @@ endif # NROS
         let (_d, l) = leaf(
             "[system]\nname = \"t\"\nrmw = \"zenoh\"\n\n\
              [image.zephyr]\nboard = \"zephyr\"\nlocator = \"tcp/10.0.2.2:7447\"\n\
-             env = { NROS_LINK_IP = \"0\" }\n\
+             env = { NROS_EXECUTOR_BACKING_SECTION = \".dtcm\" }\n\
              knobs = { executor = { max_cbs = 13 }, entity = { max_queryables = 9 }, \
              zenoh = { tx_batch = true } }\n",
             &[],
@@ -1212,10 +1240,13 @@ endif # NROS
             "the demand is a Kconfig knob"
         );
         assert_eq!(k["CONFIG_NROS_ZENOH_TX_BATCH"], "y", "a bool takes y/n");
-        assert!(!m.contains_key("CONFIG_NROS_LINK_IP"));
+        assert!(!m.contains_key("CONFIG_NROS_EXECUTOR_BACKING_SECTION"));
         assert_eq!(
             r.cargo_rows,
-            BTreeMap::from([("NROS_LINK_IP".to_string(), "0".to_string())]),
+            BTreeMap::from([(
+                "NROS_EXECUTOR_BACKING_SECTION".to_string(),
+                ".dtcm".to_string()
+            )]),
             "no Kconfig symbol: the --config file carries it"
         );
         let text = fragment_text(&l, &r).unwrap();
@@ -1366,6 +1397,29 @@ endif # NROS
         );
     }
 
+    /// phase-581 W9 -- a `serial/...` locator (the image's link, RFC-0109 D6)
+    /// implies the zenoh serial link (a knob, so a default); a TCP image
+    /// leaves it unset.
+    #[test]
+    fn a_serial_transport_implies_the_zenoh_serial_link() {
+        let syms = KconfigSymbols::parse(KCONFIG);
+        let (_d, l) = leaf(
+            "[system]\nname = \"t\"\n\n[image.zephyr]\nboard = \"zephyr\"\nrmw = \"zenoh\"\n\
+             locator = \"serial/uart@40005000#baudrate=115200\"\n",
+            &[],
+        );
+        let r = render(&l, None, &syms, &BTreeMap::new()).unwrap();
+        assert_eq!(knob_rows(&r)["CONFIG_NROS_ZENOH_LINK_SERIAL"], "y");
+        assert!(!rows(&r).contains_key("CONFIG_NROS_ZENOH_LINK_SERIAL"));
+
+        let (_d, l) = leaf(
+            "[system]\nname = \"t\"\n\n[image.zephyr]\nboard = \"zephyr\"\nrmw = \"zenoh\"\n",
+            &[],
+        );
+        let r = render(&l, None, &syms, &BTreeMap::new()).unwrap();
+        assert!(!knob_rows(&r).contains_key("CONFIG_NROS_ZENOH_LINK_SERIAL"));
+    }
+
     #[test]
     fn an_xrce_locator_becomes_the_agent_endpoint() {
         let syms = KconfigSymbols::parse(KCONFIG);
@@ -1374,10 +1428,14 @@ endif # NROS
              locator = \"udp/192.0.2.7:8888\"\n",
             &[],
         );
-        let m = rows(&render(&l, None, &syms, &BTreeMap::new()).unwrap());
+        let r = render(&l, None, &syms, &BTreeMap::new()).unwrap();
+        let m = rows(&r);
         assert_eq!(m["CONFIG_NROS_RMW_XRCE"], "y");
-        assert_eq!(m["CONFIG_NROS_XRCE_AGENT_ADDR"], "\"192.0.2.7\"");
-        assert_eq!(m["CONFIG_NROS_XRCE_AGENT_PORT"], "8888");
+        // phase-581 W9 -- the agent pair is the xrce package's knobs, so the
+        // locator renders them as defaults.
+        let k = knob_rows(&r);
+        assert_eq!(k["CONFIG_NROS_XRCE_AGENT_ADDR"], "\"192.0.2.7\"");
+        assert_eq!(k["CONFIG_NROS_XRCE_AGENT_PORT"], "8888");
         assert!(!m.contains_key("CONFIG_NROS_LOCATOR"));
         assert!(
             !m.keys().any(|k| k.ends_with("_API")),
@@ -1501,7 +1559,9 @@ endif # NROS
             &[],
         );
         let e = render(&l, None, &syms, &BTreeMap::new()).unwrap_err();
-        assert!(e.contains("both state CONFIG_NROS_XRCE_AGENT_PORT"), "{e}");
+        // phase-581 W9 -- the port is a registry knob, so an `env` row naming
+        // it is refused before it can collide with the locator's rendering.
+        assert!(e.contains("knobs.xrce] agent_port"), "{e}");
 
         let (_d, l) = leaf(
             "[system]\nname = \"t\"\nrmw = \"fastdds\"\n\n[image.zephyr]\nboard = \"zephyr\"\n",

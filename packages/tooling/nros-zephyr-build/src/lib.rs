@@ -352,20 +352,6 @@ pub struct StatementRow {
     pub retired_spellings: &'static [RetiredSpelling],
 }
 
-/// A hand-written `zephyr/Kconfig` symbol that replaced others (RFC-0140
-/// Appendix A.2, phase-581 W6): the `kconfig:` spellings it retired, and the
-/// build variable the module forwards it as when that is not `NROS_` plus the
-/// symbol.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct HandKconfigRow {
-    /// The live symbol, with `CONFIG_`.
-    pub symbol: &'static str,
-    /// The build variable the Zephyr module forwards the value as, when it is
-    /// not `NROS_` plus the symbol's name (`NROS_PARAM_STORE`).
-    pub env: Option<&'static str>,
-    pub retired_spellings: &'static [RetiredSpelling],
-}
-
 /// What a running process does with a set variable (RFC-0140 D9).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EnvDisposition {
@@ -432,7 +418,7 @@ pub use knob_registry::{
 // Generated beside it: the statement and env rows (phase-581 W1).
 #[rustfmt::skip]
 mod config_rows;
-pub use config_rows::{ENV_ROWS, HAND_KCONFIG, STATEMENTS};
+pub use config_rows::{ENV_ROWS, STATEMENTS};
 // Generated beside them: core's owner words and the in-tree packages' rows
 // (phase-581 W2).
 #[rustfmt::skip]
@@ -1079,11 +1065,6 @@ pub fn read_spelled_from(
 /// lookup for a knob with no Kconfig side is a miss and not an error.
 #[must_use]
 pub fn kconfig_key_for(env_name: &str) -> String {
-    // phase-581 W6 -- a hand-written symbol forwarded under another name
-    // (CONFIG_NROS_PARAMS_STORE as NROS_PARAM_STORE).
-    if let Some(h) = HAND_KCONFIG.iter().find(|h| h.env == Some(env_name)) {
-        return h.symbol.to_string();
-    }
     match knob_row(env_name) {
         Some(row) => row.kconfig.to_string(),
         // phase-581 W3 — an out-of-tree package's knob: its row in the catalog.
@@ -2009,9 +1990,10 @@ mod tests {
             assert_eq!(env, row.legacy, "knob {}", row.id);
         }
         // 32 retired by phase-484 W8, 33 by phase-581 W5's renames, 14 by W6's,
-        // 2 by issue 2918 (`NROS_BAREMETAL_STACK_KB`, `NROS_HEAP_SIZE`), and
-        // 6 by W7's (the `NROS_MAX_<X>` demand carriers).
-        assert_eq!(KNOBS.iter().map(|r| r.legacy.len()).sum::<usize>(), 87);
+        // 2 by issue 2918 (`NROS_BAREMETAL_STACK_KB`, `NROS_HEAP_SIZE`),
+        // 6 by W7's (the `NROS_MAX_<X>` demand carriers), and 2 by W9's
+        // (`NROS_PARAM_STORE`, `NROS_TRACE`).
+        assert_eq!(KNOBS.iter().map(|r| r.legacy.len()).sum::<usize>(), 89);
     }
 
     /// RFC-0140 D4 (phase-581 W6) -- EVERY statement's retired build variable is
@@ -2072,24 +2054,17 @@ mod tests {
         );
     }
 
-    /// phase-581 W6 -- a hand-written Kconfig symbol forwarded under another
-    /// build name is read under its NEW symbol by the Rust lane's ladder.
+    /// phase-581 W9 -- the parameter store's build variable is its knob's
+    /// mechanical spelling, read under its own symbol; the old one is retired.
     #[test]
-    fn a_hand_symbol_forwarded_under_another_name_reads_its_new_symbol() {
+    fn the_params_store_reads_its_own_symbol() {
         assert_eq!(
-            kconfig_key_for("NROS_PARAM_STORE"),
+            kconfig_key_for("NROS_PARAMS_STORE"),
             "CONFIG_NROS_PARAMS_STORE"
         );
-        for h in HAND_KCONFIG {
-            assert!(!h.retired_spellings.is_empty(), "{}", h.symbol);
-            assert!(
-                h.retired_spellings
-                    .iter()
-                    .all(|e| e.road == RetiredRoad::Kconfig),
-                "{}",
-                h.symbol
-            );
-        }
+        let row = knob_row("NROS_PARAMS_STORE").expect("params.store is a row");
+        let retired = "NROS_PARAM_STORE"; // the retired spelling, refused by the ladder
+        assert!(row.legacy.contains(&retired), "{:?}", row.legacy);
     }
 
     /// RFC-0140 G5 (phase-581 W5) -- EVERY retired `env:` and `toml:` spelling

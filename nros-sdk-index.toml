@@ -1283,7 +1283,7 @@ shallow = true
 recursive = false
 
 # Tonbandgeraet — the trace library `nros-board-mps2-an385-freertos` compiles
-# under its `trace` feature (`NROS_TRACE=1`), and `just freertos trace` builds
+# under its `trace` feature (`NROS_FREERTOS_TRACE=1`), and `just freertos trace` builds
 # its `tband-cli` from the same tree. A checkout source like the NuttX trees:
 # it is compiled from where it sits. Upstream publishes no release, so the pin
 # IS the version; `0.0.0` says "no upstream version" rather than inventing one.
