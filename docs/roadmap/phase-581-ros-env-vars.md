@@ -473,7 +473,12 @@ board and RMW packages are self-contained.
   warning says the two compose. W11's baseline 103 to 99 entries (157 to 153
   files), the naming baseline 6 to 0. The `nano2nano` peer and TLS tests,
   moved from `ZENOH_LISTEN` / `ZENOH_TLS_ROOT_CA_CERTIFICATE` to
-  `ZENOH_CONFIG_OVERRIDE` keys, pass. Measured in
+  `ZENOH_CONFIG_OVERRIDE` keys, pass. Ruled 2026-11-21: the Cyclone line on
+  `stderr` until W15, "baked" as a non-empty baked table, the override's
+  warning only over the baked file, `emit_env`, and a non-UTF-8 URI read as
+  unset are accepted; the override's `mode` wins over `NROS_SESSION_MODE`,
+  warned once naming both when they disagree (implemented and tested).
+  Measured in
   [data](data/phase-581-w13-measure.md).
 - `ZENOH_SESSION_CONFIG_URI`, `ZENOH_CONFIG_OVERRIDE` (RESPECT on both roads,
   lowered by the session-file reader), `CYCLONEDDS_URI` (compare and report
@@ -511,6 +516,10 @@ board and RMW packages are self-contained.
   `NROS_XRCE_SERIAL_BAUD`, the Cyclone test controls, `RUST_LOG` (Rust road)
   through `nros-env`; the board descriptor's `process_env` fact and RFC-0140
   D10's build note.
+- From W13 (ruled 2026-11-21): the Cyclone backend's `CYCLONEDDS_URI`
+  compose warning is its own `stderr` line beside its read
+  (`src/session.cpp`); W15 moves the read behind `<nros/env.h>` and the line
+  to logger `nros.env`.
 - The Cyclone and XRCE backends refuse their retired `run:` spellings with
   their own environment read since W10 (ruled 2026-11-21); W15 moves those
   reads behind `<nros/env.h>` with the rest of the package's reads.

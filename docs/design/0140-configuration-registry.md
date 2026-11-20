@@ -1131,7 +1131,9 @@ reopened Q1 with a wider scope; this revision answers Q1.
   file (so a key zenoh-pico cannot take is refused, never dropped) and
   applied over the baked table or the `$ZENOH_SESSION_CONFIG_URI` file,
   replacing every property of the leaves it names; it warns once naming the
-  file's keys it changed. `$ZENOH_SESSION_CONFIG_URI` warns once that it
+  baked file's keys it changed (not over a URI file). Its `mode` wins over
+  `$NROS_SESSION_MODE`, as `rmw_zenoh` applies the override last, and when
+  the two disagree it warns once naming both (ruled 2026-11-21). `$ZENOH_SESSION_CONFIG_URI` warns once that it
   replaces a baked file whole. "Baked a file" is "the image's baked session
   table is not empty", which is what the backend can see. `$CYCLONEDDS_URI`
   is compared and reported: on an image with a baked Cyclone file it warns
