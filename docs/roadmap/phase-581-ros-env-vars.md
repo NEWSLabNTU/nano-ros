@@ -259,9 +259,8 @@ board and RMW packages are self-contained.
 
 ### W9 - Fold the hand-kept lists
 
-- **Status:** OPEN (both parts landed 2026-11-20; one pending entry and the
-  generated tenant accessors remain). Landed: every hand setting of
-  `zephyr/Kconfig` outside the exempted structure is generated. The 56 of
+- **Status:** DONE (2026-11-20, in three parts). Every hand setting of
+  `zephyr/Kconfig` outside the exempted structure is generated: the 56 of
   the first part (core `sntp`, `trace`, `console`, `fault`,
   `executor.max_levels`, `boot`, `heap`, `arena`, `violation`, `monitor`,
   `init`; the zenoh, zephyr and cyclonedds packages' rows) and the 10 of
@@ -272,29 +271,35 @@ board and RMW packages are self-contained.
   `xrce.agent_addr`/`agent_port` (the harness passes the port as an
   override), and `NROS_LOCATOR`/`NROS_DOMAIN_ID` (a `[[statement]]` row
   carries its Kconfig definition, rendered into a generated section that
-  keeps the prompt). The `[[kconfig]]` table is retired. Eight build
-  carriers are rows (`declared.*` x4, `entity.app_queryables`,
-  `entity.declared_depths`, `link.ip`, `freertos.trace`); 14 cmake names
-  and the remaining build reads are exempt with a reason.
+  keeps the prompt). The `[[kconfig]]` table is retired. Build carriers are
+  rows (`declared.*` x4, `entity.app_queryables`,
+  `entity.declared_depths`, `link.ip`, `freertos.trace`,
+  `executor.backing_section`, the last a typed ladder field with an empty
+  default and no Kconfig symbol, ruled 2026-11-20); 14 cmake names and the
+  remaining build reads are exempt with a reason. The typed tenants are
+  GENERATED: `scripts/gen-knob-registry.py` renders
+  `nros-platform-config/src/tenants.rs` from the ladder rows (one struct
+  per tenant, one field per row, with generated `NAMES`, `or`, `get`), so
+  `platform_config.rs` holds no tenant struct and no per-field merge code;
+  zenoh's tx/wire/limits split is flattened to its rows. Reading of
+  "generated accessors over `Knobs::registry`": the accessors are generated
+  FROM the registry's rows as typed fields, not read out of the
+  `Knobs::registry` value map, which stays the board-only keys' carrier.
   `Knobs::backends` and `BackendKnobs` are deleted. Gate
-  `hand-kept-config-lists` on the fast line;
+  `hand-kept-config-lists` (fast line): 56 tenant fields, 0 hand-written
+  (a hand tenant struct is refused even when its fields are rows);
   `packages/tooling/nros-knob-catalog/config-exemptions.toml` holds 65
-  exemptions and 1 `[[pending]]`. Acceptance reading (ruled 2026-11-20):
-  identical VALUES, not identical files, because a prompt-less bool that is
-  off is not visible and Kconfig writes `# CONFIG_X is not set` only for a
-  visible symbol. Measured on Zephyr 3.7: six talker images and a guest, 0
-  value diffs against the W8 base and against the first part (457 to 721
-  assignments each); the `.config` of a `system.toml` image loses those
-  lines for the folded bools that are off. Data:
-  [`data/phase-581-w9-measure.md`](data/phase-581-w9-measure.md).
-  REMAINS: (1) `NROS_EXECUTOR_BACKING_SECTION`, pending: as a public row it
-  needs a stated default, which either a Kconfig definition (a new symbol in
-  every Zephyr `.config`) or a typed field gives it, awaiting a ruling;
-  (2) the generated accessors over `Knobs::registry` that replace the typed
-  tenant structs of `platform_config.rs` (not started: the 55 tenant fields
-  are all rows, so the gate holds them, but the structs are hand-written).
-  Not measured: Zephyr 4.4 (the box's Python is 3.10); the Nucleo serial
-  image (its HAL is not in the box's workspace).
+  exemptions and 0 `[[pending]]`, and the gate holds it at 0. Acceptance
+  reading (ruled 2026-11-20): identical VALUES, not identical files,
+  because a prompt-less bool that is off is not visible and Kconfig writes
+  `# CONFIG_X is not set` only for a visible symbol. Measured on Zephyr
+  3.7: six talker images and a guest, 0 value diffs against the W8 base
+  and against each part (457 to 721 assignments each); the third part's
+  `.config` files are byte-identical to the second's. `nros knob list`
+  prints 175 rows, the folded settings among them. Data:
+  [`data/phase-581-w9-measure.md`](data/phase-581-w9-measure.md). Not
+  measured: Zephyr 4.4 (the box's Python is 3.10); the Nucleo serial image
+  (its HAL is not in the box's workspace).
 - The 68 hand settings of `zephyr/Kconfig` become rows (rendered through
   `kconfig_if` / `kconfig_attrs`); the 9 structural entries and the NuttX
   menus go into `config-exemptions.toml` with a reason each; the typed
