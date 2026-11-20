@@ -9,39 +9,15 @@
 #   env-row        a read of an `env` row outside nros-env (RFC-0140 D11)
 #   dynamic        the name is not readable at the read site
 
-baseline_entries = 102
-baseline_sites = 159
-
-[[bypass]]
-category = "dynamic"
-name = "<new: env_name>"
-reason = "the six `ZENOH_*` names nano-ros invented, read in a loop; W13 refuses each naming its `ZENOH_CONFIG_OVERRIDE` key (Decision 4)"
-files = [
-    "packages/rmw/zenoh/nros-rmw-zenoh/src/shim/session.rs",
-]
+baseline_entries = 99
+baseline_sites = 153
 
 [[bypass]]
 category = "env-row"
 name = "CYCLONEDDS_URI"
-reason = "run-time read of an env row outside nros-env; W13 (middleware files) moves it behind `nros_env::get` / `<nros/env.h>`"
+reason = "run-time read of an env row outside nros-env (W13 added its compare-and-report warning beside the read); W15 moves it behind `<nros/env.h>` with the rest of the Cyclone backend's reads"
 files = [
     "packages/rmw/cyclonedds/nros-rmw-cyclonedds/src/session.cpp",
-]
-
-[[bypass]]
-category = "env-row"
-name = "NROS_BRIDGE_<N>_DOMAIN"
-reason = "run-time read of an env row outside nros-env; W13 (`NROS_BRIDGE_<N>_*` against `[[domain]]`) moves it behind `nros_env::get` / `<nros/env.h>`"
-files = [
-    "packages/rmw/bridge/src/config.rs",
-]
-
-[[bypass]]
-category = "env-row"
-name = "NROS_BRIDGE_<N>_LOCATOR"
-reason = "run-time read of an env row outside nros-env; W13 (`NROS_BRIDGE_<N>_*` against `[[domain]]`) moves it behind `nros_env::get` / `<nros/env.h>`"
-files = [
-    "packages/rmw/bridge/src/config.rs",
 ]
 
 [[bypass]]
@@ -166,14 +142,6 @@ name = "RUST_LOG"
 reason = "run-time read of an env row outside nros-env; W15 (operational rows) moves it behind `nros_env::get` / `<nros/env.h>`"
 files = [
     "packages/boards/nros-board-linux/src/lib.rs",
-]
-
-[[bypass]]
-category = "env-row"
-name = "ZENOH_SESSION_CONFIG_URI"
-reason = "run-time read of an env row outside nros-env; W13 (middleware files) moves it behind `nros_env::get` / `<nros/env.h>`"
-files = [
-    "packages/rmw/zenoh/nros-rmw-zenoh/src/shim/session.rs",
 ]
 
 [[bypass]]

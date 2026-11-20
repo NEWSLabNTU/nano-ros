@@ -1212,6 +1212,7 @@ version = "0.6.0"
 name = "nros-bridge"
 version = "0.6.0"
 dependencies = [
+ "nros-env",
  "nros-log",
  "nros-node",
  "nros-rmw",
@@ -1701,7 +1702,9 @@ dependencies = [
  "heapless",
  "log",
  "nros-core",
+ "nros-env",
  "nros-ghost-types",
+ "nros-knob-build",
  "nros-log",
  "nros-platform",
  "nros-platform-config",

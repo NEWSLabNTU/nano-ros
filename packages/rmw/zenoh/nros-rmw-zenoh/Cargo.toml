@@ -157,6 +157,11 @@ nros-log = { workspace = true }
 # (the json5 `rmw_zenoh` reads) through the SAME lowering the build runs on a
 # bringup's `rmw/zenoh.json5`. `std` only: no embedded target parses json5.
 nros-zenoh-session-config = { path = "../nros-zenoh-session-config", optional = true, default-features = false }
+# RFC-0140 D11 (phase-581 W13) — the one run-time reader: this package's own
+# rows (`ZENOH_SESSION_CONFIG_URI`, `ZENOH_CONFIG_OVERRIDE` and the six retired
+# `ZENOH_*` spellings) are read and refused through it. `no_std`; on a target
+# with no environment every row reads unset.
+nros-env = { workspace = true }
 # Issue 1577 — `Subscription::supports_process_in_place` is unconditionally
 # `true` here, and this is where that is DECLARED to the build: `nros-node`
 # prices an `in_place` descriptor row at no receive region only when a backend
@@ -192,6 +197,10 @@ log = { workspace = true, optional = true }
 critical-section = { version = "1.2", optional = true }
 
 [build-dependencies]
+# RFC-0140 D5 (phase-581 W13) — this package's `nros-knobs.toml` env rows as
+# `nros_env::EnvRow` statics (`emit_env`); the typed form needs `nros-env`
+# above, which cargo signals as `DEP_NROS_ENV_INCLUDE`.
+nros-knob-build = { path = "../../../tooling/nros-knob-build" }
 # phase-400 W6 — the ladder rungs, from the LEAF crate.
 nros-platform-config = { path = "../../../tooling/nros-platform-config" }
 # issue 0460 — `ZPICO_{SUBSCRIBER,SERVICE}_BUFFER_SIZE` are Kconfig knobs on

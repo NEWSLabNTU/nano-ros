@@ -46,6 +46,9 @@ cffi = ["dep:nros-rmw-cffi"]
 # real image: `nros-node` deps `nros-log` non-optionally, so anything that links
 # an RMW backend already has it.
 nros-log = { workspace = true }
+# RFC-0140 D11 (phase-581 W13) — `NROS_BRIDGE_<N>_*` are read through the one
+# run-time reader, and compared with the `[[domain]]` they override.
+nros-env = { workspace = true }
 nros-node = { workspace = true, default-features = false, features = ["rmw-cffi"] }
 nros-rmw-cffi = { workspace = true, optional = true }
 # config-only — runtime Cyclone descriptor staging (phase-267 W-B1): the

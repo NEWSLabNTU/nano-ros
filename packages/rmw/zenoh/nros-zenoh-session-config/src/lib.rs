@@ -65,6 +65,124 @@ pub fn lower_file(path: &std::path::Path) -> Result<Vec<Property>, String> {
     lower(&text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// One `key=value` entry of a `ZENOH_CONFIG_OVERRIDE`, lowered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OverrideEntry {
+    /// The entry's key as written (`connect/endpoints`).
+    pub key: String,
+    /// The zenoh-pico property names the entry decides: every property it
+    /// lowers to, and the leaf's own name when it lowers to none (an empty
+    /// `connect/endpoints` list clears the file's endpoints).
+    pub names: Vec<&'static str>,
+    /// What it lowers to, in [`lower`]'s terms.
+    pub properties: Vec<Property>,
+}
+
+/// Lower a `ZENOH_CONFIG_OVERRIDE` value: zenoh's own syntax, `;`-separated
+/// `key=value` entries, each key a `/`-separated path into the session config
+/// and each value json5 (`mode="client";connect/endpoints=["tcp/10.0.0.1:7447"]`),
+/// as `rmw_zenoh` takes it. A `;` inside a quoted string or a bracket does not
+/// separate. Each entry lowers exactly as the same key would in a session file
+/// ([`lower`]), refusals included.
+///
+/// # Errors
+///
+/// An entry without `=`, an empty key, a value that is not json5, or a key
+/// [`lower`] refuses; the error names the entry.
+// RFC-0140 Decision 4: the stock spelling for key overrides.
+pub fn lower_override(src: &str) -> Result<Vec<OverrideEntry>, String> {
+    let mut out = Vec::new();
+    for entry in split_entries(src) {
+        let entry = entry.trim();
+        if entry.is_empty() {
+            continue;
+        }
+        let Some((key, value)) = entry.split_once('=') else {
+            return Err(format!("`{entry}` is not `key=value`"));
+        };
+        let key = key.trim();
+        let path: Vec<&str> = key.split('/').filter(|s| !s.is_empty()).collect();
+        if path.is_empty() {
+            return Err(format!("`{entry}` has an empty key"));
+        }
+        let v = json5::parse(value.trim()).map_err(|e| format!("`{key}`: not json5: {e}"))?;
+        let mut doc = v;
+        for seg in path.iter().rev() {
+            let mut m = serde_json::Map::new();
+            m.insert((*seg).to_string(), doc);
+            doc = Value::Object(m);
+        }
+        let mut properties = Vec::new();
+        walk(&doc, "", &mut properties).map_err(|e| format!("`{key}`: {e}"))?;
+        let dotted = path.join(".");
+        let mut names: Vec<&'static str> = Vec::new();
+        for (p, leaf) in LEAVES {
+            if *p == dotted || p.starts_with(&format!("{dotted}.")) {
+                let n = leaf.property();
+                if !names.contains(&n) {
+                    names.push(n);
+                }
+            }
+        }
+        out.push(OverrideEntry {
+            key: key.to_string(),
+            names,
+            properties,
+        });
+    }
+    Ok(out)
+}
+
+/// Apply lowered override entries to `base` (the session file's properties):
+/// each entry's properties replace every base property of the names it
+/// decides, in entry order. Returns the base properties replaced, for the
+/// warning that the override changed a key the file states.
+pub fn apply_override(base: &mut Vec<Property>, entries: &[OverrideEntry]) -> Vec<Property> {
+    let mut replaced = Vec::new();
+    for e in entries {
+        let mut i = 0;
+        while i < base.len() {
+            if e.names.contains(&base[i].0.as_str()) {
+                replaced.push(base.remove(i));
+            } else {
+                i += 1;
+            }
+        }
+        base.extend(e.properties.iter().cloned());
+    }
+    replaced
+}
+
+/// `src` split at each `;` outside a quoted string and outside brackets.
+fn split_entries(src: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let (mut depth, mut quote, mut escaped, mut start) = (0i32, None::<char>, false, 0);
+    for (i, c) in src.char_indices() {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '"' | '\'' => quote = Some(c),
+            '[' | '{' => depth += 1,
+            ']' | '}' => depth -= 1,
+            ';' if depth <= 0 => {
+                out.push(&src[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(&src[start..]);
+    out
+}
+
 /// The locator keys that state a DEVICE fact rather than wiring, per scheme
 /// (the network-config layers, and the CAN link and ISO-TP amendments).
 ///
@@ -134,6 +252,16 @@ enum Leaf {
     /// `scouting.multicast.address`: zenoh's `"224.0.0.224:7446"` is
     /// zenoh-pico's `"udp/224.0.0.224:7446"`.
     MulticastAddress,
+}
+
+impl Leaf {
+    /// The property this leaf lowers to.
+    fn property(&self) -> &'static str {
+        match self {
+            Leaf::Str(n) | Leaf::Bool(n) | Leaf::Int(n) | Leaf::StrList(n) | Leaf::One(n) => n,
+            Leaf::MulticastAddress => "multicast_locator",
+        }
+    }
 }
 
 /// Every json5 path zenoh-pico implements, and the property it lowers to.
@@ -396,6 +524,98 @@ mod tests {
         ] {
             assert_eq!(refuse_device_facts(ok), Ok(()), "{ok}");
         }
+    }
+
+    /// `ZENOH_CONFIG_OVERRIDE`'s entries lower as the same keys of a file
+    /// would, and replace the file's properties of the names they decide.
+    #[test]
+    fn an_override_lowers_like_the_file_and_replaces_its_keys() {
+        let entries = lower_override(
+            "mode=\"client\"; connect/endpoints=[\"tcp/10.0.0.1:7447\", \"tcp/10.0.0.2:7447\"];\
+             scouting/multicast={ enabled: false }",
+        )
+        .unwrap();
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0].names, ["mode"]);
+        assert_eq!(entries[1].key, "connect/endpoints");
+        assert_eq!(
+            entries[1].properties.len(),
+            2,
+            "a `;` inside brackets does not split"
+        );
+        assert!(entries[2].names.contains(&"multicast_scouting"));
+        let mut base: Vec<Property> = [
+            ("mode", "peer"),
+            ("connect", "tcp/127.0.0.1:9"),
+            ("listen", "tcp/0.0.0.0:1"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        let replaced = apply_override(&mut base, &entries);
+        assert_eq!(
+            replaced,
+            [
+                ("mode".to_string(), "peer".to_string()),
+                ("connect".to_string(), "tcp/127.0.0.1:9".to_string())
+            ]
+        );
+        let got: Vec<(&str, &str)> = base.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        assert_eq!(
+            got,
+            [
+                ("listen", "tcp/0.0.0.0:1"),
+                ("mode", "client"),
+                ("connect", "tcp/10.0.0.1:7447"),
+                ("connect", "tcp/10.0.0.2:7447"),
+                ("multicast_scouting", "false"),
+            ]
+        );
+        // An empty list clears the file's endpoints.
+        let mut base = alloc::vec![("connect".to_string(), "tcp/127.0.0.1:9".to_string())];
+        apply_override(&mut base, &lower_override("connect/endpoints=[]").unwrap());
+        assert!(base.is_empty());
+    }
+
+    /// The six variables nano-ros invented each have a key here, which is
+    /// what their refusal names.
+    #[test]
+    fn every_retired_variable_has_its_override_key() {
+        for (src, prop) in [
+            ("listen/endpoints=[\"tcp/0.0.0.0:7447\"]", "listen"),
+            ("scouting/multicast/enabled=false", "multicast_scouting"),
+            ("scouting/timeout=1000", "scouting_timeout"),
+            (
+                "transport/link/tls/root_ca_certificate=\"/ca.pem\"",
+                "tls_root_ca_certificate",
+            ),
+            (
+                "transport/link/tls/root_ca_certificate_base64=\"AAAA\"",
+                "tls_root_ca_certificate_base64",
+            ),
+            (
+                "transport/link/tls/verify_name_on_connect=false",
+                "tls_verify_name_on_connect",
+            ),
+        ] {
+            let e = lower_override(src).unwrap();
+            assert_eq!(e[0].properties[0].0, prop, "{src}");
+        }
+    }
+
+    /// An override is refused, never dropped, as a file is.
+    #[test]
+    fn a_bad_override_is_refused_naming_the_entry() {
+        for (src, want) in [
+            ("adminspace/enabled=true", "`adminspace/enabled`"),
+            ("mode", "is not `key=value`"),
+            ("=1", "empty key"),
+            ("mode=client", "not json5"),
+        ] {
+            let e = lower_override(src).unwrap_err();
+            assert!(e.contains(want), "{src}\n-> {e}");
+        }
+        assert!(lower_override("").unwrap().is_empty());
     }
 
     /// Every property this lowers to is a name the zpico shim accepts, so a
