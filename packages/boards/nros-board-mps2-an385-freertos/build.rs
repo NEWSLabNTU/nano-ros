@@ -21,7 +21,6 @@
 //! Environment: see `nros-board-freertos/build.rs` for `FREERTOS_DIR` /
 //! `FREERTOS_PORT` / `LWIP_DIR` / `FREERTOS_CONFIG_DIR` / `FREERTOS_CFLAGS`.
 
-use std::env;
 
 use nros_board_common::freertos_build::{
     Overlay, OverlayEnv, add_freertos_includes, add_lwip_includes, configure_cflags, run_overlay,
@@ -30,15 +29,21 @@ use nros_board_common::freertos_build::{
 /// The Tonbandgeraet opt-in. One spelling, read by both hooks below — the
 /// value decides an archive in one and include dirs + a define in the other,
 /// and two reads of one variable is how those two halves drift apart.
+///
+/// phase-581 W9 -- the registry row `freertos.trace` (`NROS_FREERTOS_TRACE`),
+/// read through the one knob ladder, which also refuses its retired spelling
+/// `NROS_TRACE`. The C macro the hooks test is still `NROS_TRACE`.
 fn trace_enabled() -> bool {
-    env::var("NROS_TRACE").unwrap_or_default() == "1"
+    nros_zephyr_build::knob("NROS_FREERTOS_TRACE")
+        .stated()
+        .is_some_and(|v| v == 1)
 }
 
 fn main() {
     run_overlay(&Overlay {
         // Compiled before the board glue, against the runner's resolved paths.
         extra_archives: Some(&|env: &OverlayEnv| {
-            println!("cargo:rerun-if-env-changed=NROS_TRACE");
+            println!("cargo:rerun-if-env-changed=NROS_FREERTOS_TRACE");
 
             // --- LAN9118 lwIP netif driver ---
             let lan9118_dir = nros_build_paths::nros_lan9118_lwip_dir();
@@ -59,7 +64,7 @@ fn main() {
             nros_cc_flags::header_deps::track_header_deps(&mut lan9118);
             nros_cc_flags::compile_commands::compile(&mut lan9118, "lan9118_lwip");
 
-            // --- Tonbandgeraet trace library (opt-in via NROS_TRACE=1) ---
+            // --- Tonbandgeraet trace library (opt-in via NROS_FREERTOS_TRACE=1) ---
             if trace_enabled() {
                 let tband_dir = nros_build_paths::tband_dir();
                 let mut tband = cc::Build::new();

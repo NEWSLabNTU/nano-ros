@@ -95,6 +95,7 @@ pub const IN_TREE_PACKAGES: &[InTreePackage] = &[
         file: "packages/platform/nros-platform-freertos/nros-knobs.toml",
         knobs: &[
             "freertos.task_stack_guard",
+            "freertos.trace",
         ],
         env: &[],
     },
@@ -112,6 +113,8 @@ pub const IN_TREE_PACKAGES: &[InTreePackage] = &[
         owner: "xrce",
         file: "packages/rmw/xrce/nros-rmw-xrce/nros-knobs.toml",
         knobs: &[
+            "xrce.agent_addr",
+            "xrce.agent_port",
             "xrce.buffer_bytes",
             "xrce.builtin_service_request_buffer_bytes",
             "xrce.builtin_service_servers",
@@ -154,6 +157,7 @@ pub const IN_TREE_PACKAGES: &[InTreePackage] = &[
             "zenoh.lease_priority",
             "zenoh.link_can",
             "zenoh.link_isotp",
+            "zenoh.link_serial",
             "zenoh.link_tcp",
             "zenoh.link_udp_multicast",
             "zenoh.link_udp_unicast",
