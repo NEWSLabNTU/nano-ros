@@ -868,6 +868,41 @@ bringup = "src/rust_bringup"
 image = "rust_unstated"
 target_dir = "target-fixtures"
 
+# phase-581 W12 -- the identity rows (RFC-0140 D9, issue 2739): each
+# language's `_identity` image states its node's name and namespace, its
+# backend and its session mode. `tests/host_connect_facts.rs`.
+[[workspace_fixture]]
+id = "workspace-connect-facts-c-identity"
+platform = "linux"
+lang = "c"
+rmw = "zenoh"
+dir = "packages/testing/nros-tests/fixtures/connect_facts_ws"
+bringup = "src/c_bringup"
+image = "c_identity"
+codegen_out = "build-workspace-codegen/c_bringup"
+build_subdir = "build/posix-zenoh-linux-c_bringup/cmake"
+
+[[workspace_fixture]]
+id = "workspace-connect-facts-cpp-identity"
+platform = "linux"
+lang = "cpp"
+rmw = "zenoh"
+dir = "packages/testing/nros-tests/fixtures/connect_facts_ws"
+bringup = "src/cpp_bringup"
+image = "cpp_identity"
+codegen_out = "build-workspace-codegen/cpp_bringup"
+build_subdir = "build/posix-zenoh-linux-cpp_bringup/cmake"
+
+[[workspace_fixture]]
+id = "workspace-connect-facts-rust-identity"
+platform = "linux"
+lang = "rust"
+rmw = "zenoh"
+dir = "packages/testing/nros-tests/fixtures/connect_facts_ws"
+bringup = "src/rust_bringup"
+image = "rust_identity"
+target_dir = "target-fixtures"
+
 [[workspace_fixture]]
 id = "workspace-out-of-tree-rmw"
 platform = "linux"

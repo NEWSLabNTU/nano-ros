@@ -1,0 +1,11 @@
+// phase-581 W12 -- the `_identity` image's session file. It states
+// `mode: "peer"`, which this build cannot run (no multicast transport), so
+// the session refuses to open and says why: what the file states is visible
+// at boot. `$NROS_SESSION_MODE=client` overrides it, with a warning
+// (RFC-0140 D9). The endpoint is a closed port (TCP 9, discard), so a client
+// session fails to connect instead, with no router to start or race.
+// Read by `tests/host_connect_facts.rs`.
+{
+  mode: "peer",
+  connect: { endpoints: ["tcp/127.0.0.1:9"] },
+}

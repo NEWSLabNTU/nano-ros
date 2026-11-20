@@ -2653,3 +2653,19 @@ pub const TICK_DRIFT_RESULT_PREFIX: &str = "TICK_DRIFT ";
 pub const LC_PHASE: &str = "LC_PHASE ";
 /// See [`LC_PHASE`]: printed once the last step is reported.
 pub const LC_DONE: &str = "LC_DONE";
+
+/// RFC-0140 D9 (phase-581 W12) — `$NROS_RMW` overriding the backend the image
+/// states: `NROS_RMW=<env> overrides system.toml's rmw=<stated>`.
+pub const ENV_OVERRIDES_RMW: &str = "overrides system.toml's rmw=";
+
+/// RFC-0140 D9 — `$NROS_NODE_NAME` overriding the launch-declared node name:
+/// `NROS_NODE_NAME=<env> overrides the launch's node name=<stated>`.
+pub const ENV_OVERRIDES_NODE_NAME: &str = "overrides the launch's node name=";
+
+/// RFC-0140 D9 — `$NROS_NODE_NAMESPACE` overriding the launch-declared
+/// namespace: `NROS_NODE_NAMESPACE=<env> overrides the launch's namespace=<stated>`.
+pub const ENV_OVERRIDES_NAMESPACE: &str = "overrides the launch's namespace=";
+
+/// RFC-0140 D9 — `$NROS_SESSION_MODE` overriding the session file's `mode`:
+/// `NROS_SESSION_MODE=<env> overrides the session file's mode=<stated>`.
+pub const ENV_OVERRIDES_SESSION_MODE: &str = "overrides the session file's mode=";
