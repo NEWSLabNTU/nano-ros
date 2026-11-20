@@ -313,7 +313,7 @@ fn run_from_config_source(
 ) -> Result<(), ConfigError> {
     let mut cfg: ConfigFile =
         toml::from_str(raw).map_err(|e| ConfigError::Parse(format!("{e}")))?;
-    apply_node_env_overrides(&mut cfg.node);
+    apply_node_env_overrides(&mut cfg.node)?;
 
     // Build one SessionSpec per [[node]]. The first node's session is
     // the primary; the rest open as extras.
@@ -486,30 +486,45 @@ fn node_rmw<'a>(nodes: &'a [NodeCfg], name: &str) -> Result<&'a str, ConfigError
 ///
 /// For each `[[node]]` named `<N>`, `NROS_BRIDGE_<N>_LOCATOR` overrides its
 /// `locator` and `NROS_BRIDGE_<N>_DOMAIN` its `domain_id` (`<N>` upper-cased,
-/// non-alphanumerics → `_`). Empty / unparseable values are ignored (the baked
-/// value stands). Lets a deployed bridge be re-pointed at a different router /
-/// DDS domain — and a test point it at an ephemeral router + unique domain —
-/// without a rebuild. `run_from_config` bakes the config via `include_str!`, so
-/// without this the endpoints are compile-time fixed.
-fn apply_node_env_overrides(nodes: &mut [NodeCfg]) {
+/// non-alphanumerics → `_`). An empty value is unset (the baked value stands).
+/// Lets a deployed bridge be re-pointed at a different router / DDS domain —
+/// and a test point it at an ephemeral router + unique domain — without a
+/// rebuild. `run_from_config` bakes the config via `include_str!`, so without
+/// this the endpoints are compile-time fixed.
+///
+/// RFC-0140 D9 (phase-581 W13): both are patterned `env` rows, read through
+/// `nros_env` and compared with the `[[domain]]` the node came from: a value
+/// that differs from the stated one warns once per variable, and a domain that
+/// is not a number refuses the start (it used to be dropped in silence).
+fn apply_node_env_overrides(nodes: &mut [NodeCfg]) -> Result<(), ConfigError> {
     for n in nodes.iter_mut() {
         let key = env_key(&n.name);
-        if let Ok(loc) = std::env::var(format!("NROS_BRIDGE_{key}_LOCATOR"))
-            && !loc.is_empty()
-        {
+        let source = format!("[[domain]] {}", n.name);
+        let loc_var = format!("NROS_BRIDGE_{key}_LOCATOR");
+        let stated_loc = (!n.locator.is_empty()).then_some(n.locator.as_str());
+        if let Some(loc) = nros_env::get_name(&loc_var).filter(|l| !l.is_empty()) {
+            // Text never fails to parse; this is the comparison and its warning.
+            let _ = nros_env::resolve_named_from(&loc_var, stated_loc, &source, "locator");
             // The override replaces the session's wiring WHOLE, as
             // `ZENOH_SESSION_CONFIG_URI` replaces a baked table (RFC-0109
             // D6a): kept, a file's `connect` would outrank the locator and
             // the override would be silently unread.
-            n.locator = loc;
+            n.locator = loc.to_string();
             n.properties.clear();
         }
-        if let Ok(dom) = std::env::var(format!("NROS_BRIDGE_{key}_DOMAIN"))
-            && let Ok(d) = dom.trim().parse::<u32>()
-        {
-            n.domain_id = d;
+        let dom_var = format!("NROS_BRIDGE_{key}_DOMAIN");
+        match nros_env::resolve_named_from(&dom_var, Some(n.domain_id), &source, "id") {
+            Ok(Some(d)) => n.domain_id = d,
+            Ok(None) => {}
+            Err(()) => {
+                return Err(ConfigError::Parse(format!(
+                    "{dom_var}={} is not a domain id (a decimal number)",
+                    nros_env::get_name(&dom_var).unwrap_or_default()
+                )));
+            }
         }
     }
+    Ok(())
 }
 
 /// Env-var-safe form of a node name: upper-case, non-alphanumerics → `_`.
@@ -634,7 +649,7 @@ mod tests {
             namespace: String::new(),
             properties: vec![["connect".into(), "tcp/127.0.0.1:7500".into()]],
         }];
-        apply_node_env_overrides(&mut nodes);
+        apply_node_env_overrides(&mut nodes).unwrap();
         assert_eq!(nodes[0].locator, "tcp/10.0.0.9:7448");
         assert_eq!(nodes[0].domain_id, 42);
         // The locator replaces the domain file's wiring rather than losing
@@ -643,6 +658,36 @@ mod tests {
         unsafe {
             std::env::remove_var("NROS_BRIDGE_ENVT_LOCATOR");
             std::env::remove_var("NROS_BRIDGE_ENVT_DOMAIN");
+        }
+    }
+
+    /// RFC-0140 D9 (phase-581 W13): a domain that is not a number refuses
+    /// the start instead of being dropped in silence; an empty locator is
+    /// unset, so the `[[domain]]`'s stands.
+    #[test]
+    fn a_malformed_bridge_domain_is_refused_and_an_empty_locator_is_unset() {
+        unsafe {
+            std::env::set_var("NROS_BRIDGE_ENVBAD_DOMAIN", "seven");
+            std::env::set_var("NROS_BRIDGE_ENVBAD_LOCATOR", "");
+        }
+        let mut nodes = vec![NodeCfg {
+            name: "envbad".into(),
+            rmw: "zenoh".into(),
+            locator: "tcp/127.0.0.1:7447".into(),
+            domain_id: 3,
+            namespace: String::new(),
+            properties: Vec::new(),
+        }];
+        let e = apply_node_env_overrides(&mut nodes).unwrap_err();
+        assert!(
+            format!("{e}").contains("NROS_BRIDGE_ENVBAD_DOMAIN=seven is not a domain id"),
+            "{e}"
+        );
+        assert_eq!(nodes[0].locator, "tcp/127.0.0.1:7447");
+        assert_eq!(nodes[0].domain_id, 3);
+        unsafe {
+            std::env::remove_var("NROS_BRIDGE_ENVBAD_DOMAIN");
+            std::env::remove_var("NROS_BRIDGE_ENVBAD_LOCATOR");
         }
     }
 
