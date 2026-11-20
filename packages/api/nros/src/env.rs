@@ -13,16 +13,17 @@
 //! facility that exists on one platform family.
 //!
 //! **One reader, through the C library**. The
-//! environment is read with `getenv`, not `std::env`. A process environment is
+//! environment is read with `getenv`, not `std::env`, and that call lives in
+//! `nros-env`, the one run-time reader: this module is the
+//! boot-config LADDER and its `report`, built on it. A process environment is
 //! a property of the PROCESS, not of the Rust standard library: threadx-linux
 //! and freertos-posix are `#![no_std]` images that are still Linux processes
 //! with a C library, and a measurement showed what happens when they stop
 //! honouring `$ROS_DOMAIN_ID` (parallel cells shared a domain and heard each
-//! other). There used to be two readers — this one on `std::env` and
-//! ~~`host_env`~~ on `getenv` — with the same variables and rules; they are one
-//! now, and `nros` needs no `std` to be a hosted edge. The edge is "a C library
-//! is linked", which on this tree is `target_os = "linux"`; a cross target has
-//! no `getenv` and this module does not exist there.
+//! other). A NuttX process has an environment too (NSH's `set` reaches the
+//! task it starts). The edge is "a C library is linked",
+//! which on this tree is `target_os = "linux"` or `"nuttx"`; a bare cross
+//! target has no `getenv` and this module does not exist there.
 //!
 //! Strings are borrowed from the process environment, which outlives the boot,
 //! so the resolved config's `&'static str` fields point straight into it. No
@@ -49,40 +50,26 @@
 //!   property of a process with a C library, not of the Rust standard library.
 //!   One spelling of each C-library call, here, rather than one per crate.
 
-use core::ffi::{CStr, c_char};
+#[cfg(all(feature = "alloc", target_os = "linux"))]
+use core::ffi::c_char;
 
-use crate::retired_env::RETIRED_ENV_VARS;
+use nros_env::Refusal;
 use nros_node::{BootConfig, BootConfigError, EnvRung, ExecutorConfig, RMW_SELECTOR_CAP};
 use nros_rmw::SessionMode;
-
-unsafe extern "C" {
-    fn getenv(name: *const c_char) -> *const c_char;
-}
-
-/// `$NAME` as a C string, or `None` when unset — the one `getenv` call.
-fn raw(name: &CStr) -> Option<&'static CStr> {
-    // SAFETY: `name` is NUL-terminated; `getenv` returns NULL or a pointer to
-    // a NUL-terminated string in the process environment, which lives for the
-    // process, so a non-NULL result is a valid `'static` C string.
-    unsafe {
-        let p = getenv(name.as_ptr());
-        (!p.is_null()).then(|| CStr::from_ptr(p))
-    }
-}
 
 /// `$NAME` as UTF-8, or `None` when unset or not UTF-8 (`std::env::var`'s two
 /// `Err` cases, which the old std reader also treated as unset).
 ///
-/// `name` is a Rust string; one longer than 63 bytes, or one holding a NUL,
-/// is no variable this tree reads and answers `None`.
+/// Through `nros_env::get_name`, the one `getenv`. `name` is a Rust string;
+/// one longer than 63 bytes, or one holding a NUL, is no variable this tree
+/// reads and answers `None`.
 pub fn var(name: &str) -> Option<&'static str> {
-    let mut buf = [0u8; 64];
-    if name.len() >= buf.len() || name.as_bytes().contains(&0) {
-        return None;
-    }
-    buf[..name.len()].copy_from_slice(name.as_bytes());
-    let cname = CStr::from_bytes_until_nul(&buf).ok()?;
-    raw(cname)?.to_str().ok()
+    nros_env::get_name(name)
+}
+
+/// A row's value (the registry's spelling of the variable).
+fn row(r: &nros_env::EnvRow) -> Option<&'static str> {
+    nros_env::get(r)
 }
 
 fn non_empty(v: Option<&'static str>) -> Option<&'static str> {
@@ -91,7 +78,7 @@ fn non_empty(v: Option<&'static str>) -> Option<&'static str> {
 
 /// `path` as a NUL-terminated buffer for the C library, or `None` when it holds
 /// a NUL byte (no file is named by such a path).
-#[cfg(feature = "alloc")]
+#[cfg(all(feature = "alloc", target_os = "linux"))]
 fn c_path(path: &str) -> Option<alloc::vec::Vec<u8>> {
     if path.as_bytes().contains(&0) {
         return None;
@@ -108,7 +95,7 @@ fn c_path(path: &str) -> Option<alloc::vec::Vec<u8>> {
 ///
 /// The error is a short reason (`"cannot be opened"`, `"is not UTF-8"`, ...),
 /// for the caller to put beside the path it already holds.
-#[cfg(feature = "alloc")]
+#[cfg(all(feature = "alloc", target_os = "linux"))]
 pub fn read_file(path: &str) -> Result<alloc::string::String, &'static str> {
     use core::ffi::c_void;
     unsafe extern "C" {
@@ -148,7 +135,7 @@ pub fn read_file(path: &str) -> Result<alloc::string::String, &'static str> {
 
 /// Write `bytes` to `path`, creating or truncating it — `std::fs::write` for a
 /// crate with no `std`. The error is a short reason, as for [`read_file`].
-#[cfg(feature = "alloc")]
+#[cfg(all(feature = "alloc", target_os = "linux"))]
 pub fn write_file(path: &str, bytes: &[u8]) -> Result<(), &'static str> {
     use core::ffi::c_void;
     unsafe extern "C" {
@@ -178,7 +165,7 @@ pub fn write_file(path: &str, bytes: &[u8]) -> Result<(), &'static str> {
 
 /// Rename `from` to `to`, replacing `to` — `std::fs::rename`. Same filesystem
 /// only, which is how its callers use it (write-then-rename beside the target).
-#[cfg(feature = "alloc")]
+#[cfg(all(feature = "alloc", target_os = "linux"))]
 pub fn rename(from: &str, to: &str) -> Result<(), &'static str> {
     unsafe extern "C" {
         fn rename(from: *const c_char, to: *const c_char) -> i32;
@@ -201,7 +188,7 @@ pub fn rename(from: &str, to: &str) -> Result<(), &'static str> {
 /// the environment during the call: `setenv` is not thread-safe, which is why
 /// `std::env::set_var` is `unsafe` too. Its callers run in the boot funnel,
 /// before any executor or sched task exists.
-#[cfg(feature = "alloc")]
+#[cfg(all(feature = "alloc", target_os = "linux"))]
 pub unsafe fn set_var(name: &str, value: &str) {
     unsafe extern "C" {
         fn setenv(name: *const c_char, value: *const c_char, overwrite: i32) -> i32;
@@ -217,7 +204,7 @@ pub unsafe fn set_var(name: &str, value: &str) {
 /// The file name of this process's executable (`/proc/self/exe`'s last
 /// component) — what `std::env::current_exe()` + `file_name()` gave. `None`
 /// when the link cannot be read.
-#[cfg(feature = "alloc")]
+#[cfg(all(feature = "alloc", target_os = "linux"))]
 pub fn exe_name() -> Option<alloc::string::String> {
     unsafe extern "C" {
         fn readlink(path: *const c_char, buf: *mut c_char, len: usize) -> isize;
@@ -241,6 +228,7 @@ pub fn exe_name() -> Option<alloc::string::String> {
 /// A key unique to the calling thread among live threads — the address a
 /// `thread_local!` would give, without `std`. `pthread_t` on Linux is the
 /// thread's descriptor address.
+#[cfg(target_os = "linux")]
 pub fn thread_key() -> usize {
     unsafe extern "C" {
         fn pthread_self() -> usize;
@@ -251,6 +239,7 @@ pub fn thread_key() -> usize {
 
 /// End the process with `code`, running `atexit` handlers and flushing stdio —
 /// `std::process::exit`.
+#[cfg(target_os = "linux")]
 pub fn exit(code: i32) -> ! {
     unsafe extern "C" {
         fn exit(code: i32) -> !;
@@ -289,36 +278,44 @@ pub fn exit(code: i32) -> ! {
 /// and is reported as unset rather than truncated into a different backend's
 /// name.
 pub fn rmw_selector() -> Option<nros_core::heapless::String<RMW_SELECTOR_CAP>> {
-    let s = non_empty(var("NROS_RMW"))?;
+    let s = non_empty(row(&nros_env::NROS_RMW))?;
     nros_core::heapless::String::try_from(s).ok()
 }
 
 /// The environment as an [`EnvRung`], for [`ExecutorConfig::resolve_with`].
 fn env_rung() -> Result<EnvRung<'static>, BootConfigError> {
-    // phase-484 W8c — a retired alias is REFUSED, never ignored: an ignored
-    // `ZENOH_LOCATOR` dials the default router and reads as "no delivery".
-    // Presence alone refuses (an empty value is still somebody's intent), and
-    // the refusal is logged here so the C / C++ shims, which only get a
-    // return code, still name the replacement. Only presence is tested, so a
-    // non-UTF-8 value still refuses.
-    for &(name, replacement) in RETIRED_ENV_VARS {
-        let mut cname = [0u8; 32];
-        cname[..name.len()].copy_from_slice(name.as_bytes());
-        let cname = CStr::from_bytes_until_nul(&cname).expect("retired env name fits");
-        if raw(cname).is_some() {
-            let err = BootConfigError::RetiredEnvVar { name, replacement };
-            nros_log::log_error!(nros_log::get_logger("nros"), "{}", err);
-            return Err(err);
-        }
-    }
+    // RFC-0140 D11 — the startup sweep over core's rows: a retired spelling
+    // (phase-484 W8c's `ZENOH_LOCATOR`/`ZENOH_MODE`) is REFUSED, never
+    // ignored, because an ignored `ZENOH_LOCATOR` dials the default router and
+    // reads as "no delivery"; an IGNORE row that is set gets its notice. The
+    // sweep logs each once per process (the C / C++ shims, which only get a
+    // return code, still see the line naming the replacement). Presence alone
+    // refuses, so an empty or non-UTF-8 value still refuses. A package's own
+    // retired spellings are its own table's, swept where its session opens.
+    nros_env::sweep(nros_env::CORE_ROWS).map_err(|r| match r {
+        Refusal::Retired {
+            name,
+            replacement,
+            instead: None,
+        } => BootConfigError::RetiredEnvVar { name, replacement },
+        Refusal::Retired {
+            name,
+            instead: Some(reason),
+            ..
+        } => BootConfigError::EnvRefused { name, reason },
+        Refusal::Refused { name, instead } => BootConfigError::EnvRefused {
+            name,
+            reason: instead.unwrap_or("unset it"),
+        },
+    })?;
     // Issue 0330 — a SET locator is the env's answer even when empty; the
     // active backend substitutes its own default for an empty one.
-    let locator = var("NROS_LOCATOR");
-    let mode = match var("NROS_SESSION_MODE") {
+    let locator = row(&nros_env::NROS_LOCATOR);
+    let mode = match row(&nros_env::NROS_SESSION_MODE) {
         Some("peer") => SessionMode::Peer,
         _ => SessionMode::Client,
     };
-    let domain_id = match non_empty(var("ROS_DOMAIN_ID")) {
+    let domain_id = match non_empty(row(&nros_env::ROS_DOMAIN_ID)) {
         // #206 — malformed is an ERROR, not a silent skip. The parse lives
         // here rather than in the core because only this side has the text.
         Some(s) => Some(
@@ -328,7 +325,7 @@ fn env_rung() -> Result<EnvRung<'static>, BootConfigError> {
         ),
         None => None,
     };
-    let rmw = non_empty(var("NROS_RMW")).filter(|s| s.len() <= RMW_SELECTOR_CAP);
+    let rmw = non_empty(row(&nros_env::NROS_RMW)).filter(|s| s.len() <= RMW_SELECTOR_CAP);
     Ok(EnvRung {
         locator,
         domain_id,
@@ -337,8 +334,8 @@ fn env_rung() -> Result<EnvRung<'static>, BootConfigError> {
         mode: Some(mode),
         // Issue 0794 — an EMPTY name or namespace is not a declaration: `""`
         // is what an unset one already resolves to.
-        node_name: non_empty(var("NROS_NODE_NAME")),
-        namespace: non_empty(var("NROS_NODE_NAMESPACE")),
+        node_name: non_empty(row(&nros_env::NROS_NODE_NAME)),
+        namespace: non_empty(row(&nros_env::NROS_NODE_NAMESPACE)),
         rmw,
     })
 }
@@ -427,26 +424,23 @@ pub struct StatementOverrides<'a> {
     pub locator: Option<(&'a str, &'a str)>,
 }
 
-/// The pure decision behind [`warn_env_overrides_statement`].
+/// The pure decision behind [`warn_env_overrides_statement`]: per row,
+/// `nros_env::overrides`, the rule `nros_env::resolve` warns by.
 pub fn env_overrides_statement<'a>(
     stated: &BootConfig<'a>,
     env: &EnvRung<'a>,
 ) -> StatementOverrides<'a> {
     StatementOverrides {
-        domain_id: match (env.domain_id, stated.domain_id) {
-            (Some(e), Some(s)) if e != s => Some((e, s)),
-            _ => None,
-        },
-        locator: match (env.locator, stated.locator) {
-            (Some(e), Some(s)) if e != s => Some((e, s)),
-            _ => None,
-        },
+        domain_id: nros_env::overrides(env.domain_id, stated.domain_id),
+        locator: nros_env::overrides(env.locator, stated.locator),
     }
 }
 
 /// On a host the environment WINS over what the image's
 /// `system.toml` states (a user ruling, for testing convenience), and says so
-/// at boot, one warning per field, through `nros_log`.
+/// at boot, one warning per row and process, through `nros_log`
+/// (`nros_env::resolve`, logger `nros.env`):
+/// `ROS_DOMAIN_ID=5 overrides system.toml's domain_id=7`.
 ///
 /// `stated` is the image's statement and nothing else, which is why only the
 /// `linux` board and the host C/C++ runners call this, where the baked rung
@@ -455,26 +449,11 @@ pub fn env_overrides_statement<'a>(
 /// statement. A malformed environment is not reported here: the resolver
 /// refuses it, and says why, right after.
 pub fn warn_env_overrides_statement(stated: &BootConfig<'_>) {
-    let Ok(env) = env_rung() else {
+    if nros_env::sweep(nros_env::CORE_ROWS).is_err() {
         return;
-    };
-    let o = env_overrides_statement(stated, &env);
-    if let Some((e, s)) = o.domain_id {
-        nros_log::log_warn!(
-            nros_log::get_logger("nros"),
-            "ROS_DOMAIN_ID={} overrides system.toml's domain_id={}",
-            e,
-            s
-        );
     }
-    if let Some((e, s)) = o.locator {
-        nros_log::log_warn!(
-            nros_log::get_logger("nros"),
-            "NROS_LOCATOR={} overrides system.toml's locator={}",
-            e,
-            s
-        );
-    }
+    let _ = nros_env::resolve(&nros_env::ROS_DOMAIN_ID, stated.domain_id);
+    let _ = nros_env::resolve(&nros_env::NROS_LOCATOR, stated.locator);
 }
 
 /// `ExecutorConfig::from_env()`, as an extension trait.
@@ -559,6 +538,7 @@ pub(crate) fn test_env_lock() -> std::sync::MutexGuard<'static, ()> {
 #[cfg(all(test, feature = "env"))]
 mod tests {
     use super::*;
+    use crate::retired_env::RETIRED_ENV_VARS;
 
     /// Issue 2714's user ruling, the whole grid: the environment overriding
     /// a value is reported exactly when BOTH state it and they differ — for
@@ -752,9 +732,11 @@ mod tests {
             .expect("a retired alias of the replacement")
     }
 
-    /// RFC-0140 D4 (phase-581 W6) -- EVERY `run:` retirement refuses the boot,
-    /// naming its replacement: generated from the registry's table, so a new
-    /// retirement (`XRCE_SERIAL_BAUD`, the Cyclone test controls) is a new case.
+    /// RFC-0140 D4 (phase-581 W6) -- EVERY core `run:` retirement refuses the
+    /// boot, naming its replacement: generated from the registry's table, so a
+    /// new retirement is a new case. A package's retirements (`XRCE_SERIAL_BAUD`,
+    /// the Cyclone test controls) are its own table's since phase-581 W10, and
+    /// refused where its session opens.
     #[test]
     fn every_retired_run_time_name_is_refused_naming_its_replacement() {
         let _l = env_lock();
@@ -762,7 +744,7 @@ mod tests {
             .iter()
             .map(|&(a, _)| EnvGuard::unset(a))
             .collect();
-        assert!(RETIRED_ENV_VARS.len() >= 5, "{RETIRED_ENV_VARS:?}");
+        assert!(RETIRED_ENV_VARS.len() >= 2, "{RETIRED_ENV_VARS:?}");
         for &(name, replacement) in RETIRED_ENV_VARS {
             let _set = EnvGuard::set(name, "1");
             let err = match try_resolve_hosted(BootConfig::default()) {

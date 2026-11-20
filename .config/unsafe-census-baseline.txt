@@ -31,7 +31,7 @@ logging-smoke-nuttx-qemu-arm               1   0     0       1      0
 logging-smoke-threadx-linux                1   0     0       1      0
 logging-smoke-threadx-riscv64              1   0     0       1      0
 mps2-an385-pac                             0   1     1       2      0
-nros                                     145  36     6      33      0
+nros                                     144  36     6      32      0
 nros-baremetal-common                     24   0     0      21      0
 nros-board-cffi                            3   0     0       6      0
 nros-board-fixture-r5f-freertos            1   0     0       1      0
@@ -56,6 +56,7 @@ nros-cli-core                             49   0     0       0      0
 nros-condvar-contract                     10   0     1       2      0
 nros-core                                  3   0     2       3      0
 nros-cpp                                1190  51     0     471      0
+nros-env                                  13   1     0       6      0
 nros-log                                  25   0     7       2      0
 nros-macros                               25   0     1       4      0
 nros-node                                950  290    44     204      0

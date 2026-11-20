@@ -102,6 +102,13 @@ pub enum InitError {
         /// The canonical name to set instead.
         replacement: &'static str,
     },
+    /// A variable nano-ros refuses to start with is set.
+    EnvRefused {
+        /// The variable the environment sets.
+        name: &'static str,
+        /// What to do instead.
+        reason: &'static str,
+    },
     /// phase-427 W10 — [`Context::create_executor`] /
     /// [`Context::create_executor_in`] resolved the identity and the RMW
     /// session open then failed.
@@ -139,6 +146,12 @@ impl core::fmt::Display for InitError {
                 f,
                 "{name} is retired and no longer read; set {replacement} instead (unset {name})"
             ),
+            InitError::EnvRefused { name, reason } => {
+                write!(
+                    f,
+                    "{name} is set, and nano-ros refuses to start with it: {reason}"
+                )
+            }
             InitError::ExecutorOpenFailed(e) => {
                 write!(f, "RMW session open failed: {e:?}")
             }
@@ -712,6 +725,9 @@ fn read_env_context(source: ContextSource) -> Result<Context, InitError> {
             nros_node::BootConfigError::DomainIdParse => InitError::EnvParseFailed,
             nros_node::BootConfigError::RetiredEnvVar { name, replacement } => {
                 InitError::RetiredEnvVar { name, replacement }
+            }
+            nros_node::BootConfigError::EnvRefused { name, reason } => {
+                InitError::EnvRefused { name, reason }
             }
         })?;
     let locator = alloc::string::String::from(resolved.locator);

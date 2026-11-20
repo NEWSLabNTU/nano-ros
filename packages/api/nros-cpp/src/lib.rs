@@ -11081,12 +11081,13 @@ fn resolve_boot(
 ) -> Result<nros_node::ExecutorConfig<'_>, nros_node::BootConfigError> {
     // Issue 1763 / phase-359 W10 stage B — every image inside a host process
     // has an environment, `std` or not (threadx-linux, freertos-posix), and
-    // the one reader takes it through the C library's `getenv`.
-    #[cfg(target_os = "linux")]
+    // the one reader takes it through the C library's `getenv`. So does a
+    // NuttX task (RFC-0140 Decision 9).
+    #[cfg(any(target_os = "linux", target_os = "nuttx"))]
     {
         nros::env::try_resolve_hosted(baked)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "nuttx")))]
     {
         nros_node::ExecutorConfig::try_resolve(baked)
     }

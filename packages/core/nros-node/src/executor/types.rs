@@ -350,6 +350,14 @@ pub enum BootConfigError {
         /// The canonical name to set instead.
         replacement: &'static str,
     },
+    /// A variable nano-ros refuses to start with is set (a variable the
+    /// registry refuses, or a retired spelling with no one replacement).
+    EnvRefused {
+        /// The variable the environment sets.
+        name: &'static str,
+        /// What to do instead.
+        reason: &'static str,
+    },
 }
 
 impl core::fmt::Display for BootConfigError {
@@ -365,6 +373,12 @@ impl core::fmt::Display for BootConfigError {
                 f,
                 "{name} is retired and no longer read; set {replacement} instead (unset {name})"
             ),
+            BootConfigError::EnvRefused { name, reason } => {
+                write!(
+                    f,
+                    "{name} is set, and nano-ros refuses to start with it: {reason}"
+                )
+            }
         }
     }
 }

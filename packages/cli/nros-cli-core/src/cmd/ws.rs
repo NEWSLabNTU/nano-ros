@@ -6746,6 +6746,9 @@ const fn nros_crate_path_lookup() -> &'static [(&'static str, &'static str)] {
         ("nros-rmw", "packages/core/nros-rmw"),
         ("nros-rmw-cffi", "packages/rmw/cffi"),
         ("nros-log", "packages/core/nros-log"),
+        // RFC-0140 D11 (phase-581 W10) -- the run-time env reader a package
+        // names to hand its own rows (`nros_knob_build::emit`) to.
+        ("nros-env", "packages/core/nros-env"),
         ("nros-macros", "packages/core/nros-macros"),
         ("nros-params", "packages/core/nros-params"),
         // Phase 277 W6 — crates the standalone examples reference registry-style

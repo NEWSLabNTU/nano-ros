@@ -1,0 +1,244 @@
+//! The decisions, against the live process environment. Every test uses its
+//! own variable names: the once-bits and the captured log are process-global,
+//! and `cargo test` runs tests in parallel.
+
+use super::*;
+use std::{
+    string::{String, ToString},
+    sync::Mutex,
+    vec::Vec,
+};
+
+/// Every record the logger delivers, as `(severity, logger, message)`.
+struct Capture;
+static LINES: Mutex<Vec<(nros_log::Severity, String, String)>> = Mutex::new(Vec::new());
+
+impl nros_log::LogSink for Capture {
+    fn log(&self, r: &nros_log::Record<'_>) {
+        LINES
+            .lock()
+            .unwrap()
+            .push((r.severity, r.logger_name.to_string(), r.message.to_string()));
+    }
+}
+
+static SINKS: [&dyn nros_log::LogSink; 1] = [&Capture];
+
+fn capture() {
+    nros_log::init(&SINKS);
+}
+
+/// The captured lines that mention `needle`.
+fn lines_with(needle: &str) -> Vec<(nros_log::Severity, String, String)> {
+    LINES
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(_, _, m)| m.contains(needle))
+        .cloned()
+        .collect()
+}
+
+fn set(name: &str, value: &str) {
+    // SAFETY: each test owns its variable names; nothing else writes them.
+    unsafe { std::env::set_var(name, value) };
+}
+
+fn row(name: &'static str, stated: Option<&'static str>) -> EnvRow {
+    EnvRow {
+        name,
+        disposition: Disposition::Respect,
+        stated,
+        condition: None,
+        instead: None,
+        help: "a test row",
+        retired: &[],
+    }
+}
+
+/// The acceptance case: one row resolved twice in one process warns once,
+/// and the second resolve still returns the environment's value.
+#[test]
+fn a_row_resolved_twice_warns_once() {
+    capture();
+    let r = row("NROS_ENV_TEST_TWICE", Some("domain_id"));
+    set("NROS_ENV_TEST_TWICE", "7");
+    assert_eq!(resolve(&r, Some(42u32)), Ok(Some(7)));
+    assert_eq!(resolve(&r, Some(42u32)), Ok(Some(7)));
+    let warned = lines_with("NROS_ENV_TEST_TWICE=7 overrides");
+    assert_eq!(warned.len(), 1, "{warned:?}");
+    let (sev, logger, msg) = &warned[0];
+    assert_eq!(*sev, nros_log::Severity::Warn);
+    assert_eq!(logger, "nros.env");
+    assert_eq!(
+        msg,
+        "NROS_ENV_TEST_TWICE=7 overrides system.toml's domain_id=42"
+    );
+}
+
+/// Issue 2714's grid, per row: a warning exactly when both state a value and
+/// they differ; the environment wins whenever it is set.
+#[test]
+fn resolve_takes_the_environment_and_warns_only_on_a_difference() {
+    capture();
+    let r = row("NROS_ENV_TEST_SAME", Some("locator"));
+    set("NROS_ENV_TEST_SAME", "tcp/s:2");
+    assert_eq!(resolve(&r, Some("tcp/s:2")), Ok(Some("tcp/s:2")));
+    assert_eq!(resolve::<&str>(&r, None), Ok(Some("tcp/s:2")));
+    assert!(lines_with("NROS_ENV_TEST_SAME").is_empty());
+
+    let unset = row("NROS_ENV_TEST_UNSET", Some("locator"));
+    assert_eq!(resolve(&unset, Some("tcp/s:2")), Ok(Some("tcp/s:2")));
+    assert_eq!(resolve::<&str>(&unset, None), Ok(None));
+
+    for (e, st, want) in [
+        (None, None, None),
+        (Some(5), None, None),
+        (None, Some(7), None),
+        (Some(7), Some(7), None),
+        (Some(5), Some(7), Some((5, 7))),
+    ] {
+        assert_eq!(overrides(e, st), want, "env {e:?}, stated {st:?}");
+    }
+}
+
+#[test]
+fn a_malformed_integer_is_an_error_and_an_empty_one_is_unset() {
+    let r = row("NROS_ENV_TEST_BAD_INT", Some("domain_id"));
+    set("NROS_ENV_TEST_BAD_INT", "abc");
+    assert_eq!(
+        resolve(&r, Some(1u32)),
+        Err(Malformed {
+            name: "NROS_ENV_TEST_BAD_INT"
+        })
+    );
+    set("NROS_ENV_TEST_BAD_INT", "  ");
+    assert_eq!(resolve(&r, Some(1u32)), Ok(Some(1)));
+}
+
+#[test]
+fn the_sweep_refuses_a_retired_spelling_and_notices_an_ignored_row_once() {
+    capture();
+    static RETIRED: [Retired; 1] = [Retired {
+        spelling: "NROS_ENV_TEST_OLD",
+        instead: None,
+    }];
+    let new = EnvRow {
+        retired: &RETIRED,
+        ..row("NROS_ENV_TEST_NEW", None)
+    };
+    let ignored = EnvRow {
+        disposition: Disposition::Ignore,
+        help: "nano-ros writes no log file",
+        ..row("NROS_ENV_TEST_IGNORED", None)
+    };
+    let table = [&new, &ignored];
+
+    set("NROS_ENV_TEST_IGNORED", "/tmp");
+    assert_eq!(sweep(&table), Ok(()));
+    assert_eq!(sweep(&table), Ok(()));
+    let noticed = lines_with("NROS_ENV_TEST_IGNORED is set");
+    assert_eq!(noticed.len(), 1, "{noticed:?}");
+    assert_eq!(noticed[0].0, nros_log::Severity::Info);
+
+    // Presence refuses, an empty value included.
+    set("NROS_ENV_TEST_OLD", "");
+    let want = Refusal::Retired {
+        name: "NROS_ENV_TEST_OLD",
+        replacement: "NROS_ENV_TEST_NEW",
+        instead: None,
+    };
+    assert_eq!(sweep(&table), Err(want));
+    assert_eq!(sweep(&table), Err(want));
+    let refused = lines_with("NROS_ENV_TEST_OLD is retired");
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert_eq!(
+        refused[0].2,
+        "NROS_ENV_TEST_OLD is retired and no longer read; set NROS_ENV_TEST_NEW instead \
+         (unset NROS_ENV_TEST_OLD)"
+    );
+}
+
+#[test]
+fn a_conditioned_refuse_row_is_left_to_its_reader() {
+    let conditioned = EnvRow {
+        disposition: Disposition::Refuse,
+        condition: Some("NROS_ENV_TEST_STRATEGY=Enforce"),
+        ..row("NROS_ENV_TEST_COND", None)
+    };
+    let plain = EnvRow {
+        disposition: Disposition::Refuse,
+        instead: Some("unset it"),
+        ..row("NROS_ENV_TEST_REFUSE", None)
+    };
+    set("NROS_ENV_TEST_COND", "true");
+    assert_eq!(sweep(&[&conditioned]), Ok(()));
+    set("NROS_ENV_TEST_REFUSE", "1");
+    let r = sweep(&[&conditioned, &plain]).unwrap_err();
+    assert_eq!(
+        r.to_string(),
+        "NROS_ENV_TEST_REFUSE is set, and nano-ros refuses to start with it: unset it"
+    );
+}
+
+/// The C ABI agrees with the Rust calls and shares their once-bits by name.
+#[test]
+fn the_c_abi_reads_resolves_and_warns_once_by_name() {
+    capture();
+    set("NROS_ENV_TEST_C", "9");
+    unsafe {
+        let v = nros_env_get(c"NROS_ENV_TEST_C".as_ptr());
+        assert_eq!(CStr::from_ptr(v).to_str(), Ok("9"));
+        assert!(nros_env_get(c"NROS_ENV_TEST_C_UNSET".as_ptr()).is_null());
+        let mut out = 0u32;
+        assert_eq!(
+            nros_env_resolve_u32(c"NROS_ENV_TEST_C".as_ptr(), 3, 1, &mut out),
+            1
+        );
+        assert_eq!(out, 9);
+        assert_eq!(
+            nros_env_resolve_u32(c"NROS_ENV_TEST_C".as_ptr(), 3, 1, &mut out),
+            1
+        );
+        assert_eq!(
+            nros_env_resolve_u32(c"NROS_ENV_TEST_C_UNSET".as_ptr(), 0, 0, &mut out),
+            0
+        );
+        let s = nros_env_resolve_str(c"NROS_ENV_TEST_C_UNSET".as_ptr(), c"x".as_ptr());
+        assert_eq!(CStr::from_ptr(s).to_str(), Ok("x"));
+        set("NROS_ENV_TEST_C_OLD", "1");
+        assert_eq!(
+            nros_env_refuse_retired(c"NROS_ENV_TEST_C_OLD".as_ptr(), c"NROS_ENV_TEST_C".as_ptr()),
+            1
+        );
+        assert_eq!(
+            nros_env_refuse_retired(
+                c"NROS_ENV_TEST_C_GONE".as_ptr(),
+                c"NROS_ENV_TEST_C".as_ptr()
+            ),
+            0
+        );
+    }
+    assert_eq!(lines_with("NROS_ENV_TEST_C=9 overrides").len(), 1);
+    assert_eq!(lines_with("NROS_ENV_TEST_C_OLD is retired").len(), 1);
+}
+
+/// The generated core table: the identity rows, with their statement keys and
+/// the locator's retired spelling.
+#[test]
+fn the_core_table_holds_the_identity_rows() {
+    for name in [
+        "ROS_DOMAIN_ID",
+        "NROS_LOCATOR",
+        "NROS_SESSION_MODE",
+        "NROS_RMW",
+    ] {
+        assert!(core_row(name).is_some(), "{name}");
+    }
+    assert_eq!(ROS_DOMAIN_ID.stated, Some("domain_id"));
+    assert_eq!(NROS_LOCATOR.retired.len(), 1);
+    assert!(
+        CORE_ROWS.iter().all(|r| !r.name.contains('<')),
+        "a patterned row is not a variable getenv can read"
+    );
+}
