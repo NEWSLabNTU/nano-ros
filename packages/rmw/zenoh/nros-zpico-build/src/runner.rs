@@ -2176,7 +2176,7 @@ pub fn run() {
             (Some(tree), Some(name)) => tree
                 .resolve_wire(
                     name,
-                    board_knobs.as_ref().map(|b| &b.knobs.zenoh.wire),
+                    board_knobs.as_ref().map(|b| &b.knobs.zenoh),
                     &env_get,
                     &wire_defaults,
                 )

@@ -1678,8 +1678,15 @@ fn emit_executor_backing(out_dir: &str) {
         Some(n) => format!("{n} + PARAMETER_STORE_U64S"),
         None => "EXECUTOR_BACKING_DEFAULT_U64S".to_string(),
     };
+    // phase-581 W9 -- `executor.backing_section`, a ladder row: the env
+    // front-end, else the board's or platform's `[knobs.executor]`, else empty
+    // (`.bss`).
     println!("cargo:rerun-if-env-changed=NROS_EXECUTOR_BACKING_SECTION");
-    let section = env::var("NROS_EXECUTOR_BACKING_SECTION").unwrap_or_default();
+    let section = env::var("NROS_EXECUTOR_BACKING_SECTION")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .or_else(|| executor_rungs().backing_section)
+        .unwrap_or_default();
     let attr = if section.is_empty() {
         String::new()
     } else {
