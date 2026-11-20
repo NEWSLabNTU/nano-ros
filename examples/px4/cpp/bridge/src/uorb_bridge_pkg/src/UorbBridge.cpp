@@ -9,8 +9,13 @@
 #include <px4_platform_common/log.h>
 #include <uORB/topics/debug_key_value.h>
 
-#include <cstdlib>
 #include <cstring>
+
+// `<nros/env.h>`'s reader, the one every nano-ros image reads its environment
+// through (RFC-0140 D11): `getenv` on a process that has an environment (PX4
+// SITL, NuttX), NULL on one that has none. Declared here because the PX4 build
+// has no include path into the nros-env crate; libnros_cpp.a defines it.
+extern "C" const char* nros_env_get(const char* name);
 
 // The outward backend, chosen when libnros_cpp.a was built
 // (`--features rmw-<name>-cffi`) and named here so session selection does not
@@ -92,7 +97,7 @@ void on_sample(const DebugKeyValueIn& in) {
     g_self = this;
 
     // The outward node, on the named networked session.
-    const char* out_locator = std::getenv("NROS_LOCATOR");
+    const char* out_locator = nros_env_get("NROS_LOCATOR");
     if (out_locator == nullptr || out_locator[0] == '\0') {
         out_locator = kDefaultOutLocator;
     }
