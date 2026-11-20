@@ -51,6 +51,10 @@ use std::{
 
 use serde::Deserialize;
 
+// phase-581 W9 -- the typed tenants are generated from the knob registry; re-
+// exported here so `platform_config::ExecutorKnobs` keeps its path.
+pub use crate::tenants::*;
+
 use crate::manifest::{
     ArchEntry, CompileSettings, ManifestError, PlatformManifest, PortRow, PortRows, RequiredEnv,
 };
@@ -181,7 +185,7 @@ pub struct Knobs {
     pub memory: MemoryKnobs,
     /// phase-400 W6 — the parameter-storage tenant.
     #[serde(default)]
-    pub params: ParamKnobs,
+    pub params: ParamsKnobs,
     /// phase-400 W6 — the RMW static-pool tenant. See [`RmwKnobs`].
     #[serde(default)]
     pub rmw: RmwKnobs,
@@ -314,7 +318,7 @@ impl Knobs {
 
     /// A PLATFORM file's `[knobs]`: the typed tenants only (a board-only key
     /// is refused as an unknown field), after the retired keys are refused
-    /// by name (`retired_knob_keys`).
+    /// by name ([`retired_knob_keys`]).
     ///
     /// Use as `#[serde(deserialize_with = "Knobs::deserialize_platform")]`.
     pub fn deserialize_platform<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -382,16 +386,34 @@ impl Knobs {
     /// Issue 1300 — the fallback used to apply to EVERY backend, so asking for
     /// `xrce`'s tx knobs answered with zenoh's. It is zenoh's own key, and no
     /// other.
-    pub fn tx_for(&self, backend: &str) -> &TxKnobs {
-        static UNSET: TxKnobs = TxKnobs {
-            batch: None,
-            split_lock: None,
-            flush_ms: None,
-        };
+    pub fn tx_for(&self, backend: &str) -> TxKnobs {
         if backend == LEGACY_TX_BACKEND {
-            &self.zenoh.tx
+            TxKnobs::of(&self.zenoh)
         } else {
-            &UNSET
+            TxKnobs::default()
+        }
+    }
+}
+
+/// A backend's three tx levers, read out of its typed tenant (zenoh's
+/// `tx_batch`, `tx_split_lock`, `tx_batch_flush_ms` rows). A VIEW for
+/// [`PlatformsTree::resolve_tx`], not a tenant: `[knobs]` has no `tx` table,
+/// and the fields are the registry rows' (phase-581 W9).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct TxKnobs {
+    pub batch: Option<bool>,
+    pub split_lock: Option<bool>,
+    pub flush_ms: Option<u64>,
+}
+
+impl TxKnobs {
+    /// The tx view of zenoh's tenant.
+    #[must_use]
+    pub fn of(z: &ZenohKnobs) -> Self {
+        TxKnobs {
+            batch: z.tx_batch,
+            split_lock: z.tx_split_lock,
+            flush_ms: z.tx_batch_flush_ms.map(|n| n as u64),
         }
     }
 }
@@ -402,17 +424,7 @@ impl Knobs {
 /// derive it from [`executor_env_key`] instead of retyping the pairs. Two
 /// hand-maintained copies of "which knobs exist" is how one of them ends up
 /// missing the knob that was just added.
-pub const EXECUTOR_KNOBS: &[&str] = &[
-    "max_cbs",
-    "max_sc",
-    "max_nodes",
-    "max_shutdown_cbs",
-    "action_clients",
-    "arena_bytes",
-    "subscription_buffer_bytes",
-    "param_service_buffer_bytes",
-    "backing_bytes",
-];
+pub const EXECUTOR_KNOBS: &[&str] = ExecutorKnobs::NAMES;
 
 /// The platform and board rungs a BUILD SCRIPT can reach, resolved once.
 ///
@@ -784,21 +796,7 @@ impl BuildRungs {
             .as_ref()
             .map(|f| f.knobs.executor.clone())
             .unwrap_or_default();
-        ExecutorKnobs {
-            max_cbs: b.max_cbs.or(plat.max_cbs),
-            max_sc: b.max_sc.or(plat.max_sc),
-            max_nodes: b.max_nodes.or(plat.max_nodes),
-            max_shutdown_cbs: b.max_shutdown_cbs.or(plat.max_shutdown_cbs),
-            action_clients: b.action_clients.or(plat.action_clients),
-            arena_bytes: b.arena_bytes.or(plat.arena_bytes),
-            subscription_buffer_bytes: b
-                .subscription_buffer_bytes
-                .or(plat.subscription_buffer_bytes),
-            param_service_buffer_bytes: b
-                .param_service_buffer_bytes
-                .or(plat.param_service_buffer_bytes),
-            backing_bytes: b.backing_bytes.or(plat.backing_bytes),
-        }
+        b.or(plat)
     }
 
     /// The `[knobs.params]` RUNGS for this build — platform merged with board,
@@ -806,7 +804,7 @@ impl BuildRungs {
     /// `nros-params`'s build script composes env → Kconfig → these → its own
     /// builtin, and the Kconfig rung sits between the front-end and the
     /// descriptors.
-    pub fn param_rungs(&self) -> ParamKnobs {
+    pub fn param_rungs(&self) -> ParamsKnobs {
         let plat = self.tree.platform_param_rungs(&self.platform);
         let plat = self.require_rungs("params", plat);
         let b = self
@@ -814,17 +812,7 @@ impl BuildRungs {
             .as_ref()
             .map(|f| f.knobs.params.clone())
             .unwrap_or_default();
-        ParamKnobs {
-            max_parameters: b.max_parameters.or(plat.max_parameters),
-            max_name_bytes: b.max_name_bytes.or(plat.max_name_bytes),
-            max_string_value_bytes: b.max_string_value_bytes.or(plat.max_string_value_bytes),
-            max_array_len: b.max_array_len.or(plat.max_array_len),
-            max_string_array_len: b.max_string_array_len.or(plat.max_string_array_len),
-            max_byte_array_bytes: b.max_byte_array_bytes.or(plat.max_byte_array_bytes),
-            max_description_bytes: b.max_description_bytes.or(plat.max_description_bytes),
-            max_constraints_bytes: b.max_constraints_bytes.or(plat.max_constraints_bytes),
-            events_depth: b.events_depth.or(plat.events_depth),
-        }
+        b.or(plat)
     }
 
     /// The `[knobs.xrce]` RUNGS for this build. See [`Self::rmw_rungs`].
@@ -836,27 +824,19 @@ impl BuildRungs {
             .as_ref()
             .map(|f| f.knobs.xrce.clone())
             .unwrap_or_default();
-        XrceKnobs {
-            custom_transport_mtu: b.custom_transport_mtu.or(plat.custom_transport_mtu),
-            stream_history: b.stream_history.or(plat.stream_history),
-        }
+        b.or(plat)
     }
 
-    /// The `[knobs.zenoh.limits]` RUNGS for this build. See [`Self::rmw_rungs`].
-    pub fn zenoh_limit_rungs(&self) -> ZenohLimitKnobs {
+    /// The `[knobs.zenoh]` RUNGS for this build. See [`Self::rmw_rungs`].
+    pub fn zenoh_limit_rungs(&self) -> ZenohKnobs {
         let plat = self.tree.platform_zenoh_limit_rungs(&self.platform);
         let plat = self.require_rungs("zenoh.limits", plat);
         let b = self
             .board
             .as_ref()
-            .map(|f| f.knobs.zenoh.limits.clone())
+            .map(|f| f.knobs.zenoh.clone())
             .unwrap_or_default();
-        ZenohLimitKnobs {
-            keyexpr_string_bytes: b.keyexpr_string_bytes.or(plat.keyexpr_string_bytes),
-            subscriber_ring_depth: b.subscriber_ring_depth.or(plat.subscriber_ring_depth),
-            connect_timeout_ms: b.connect_timeout_ms.or(plat.connect_timeout_ms),
-            connect_forever: b.connect_forever.or(plat.connect_forever),
-        }
+        b.or(plat)
     }
 
     /// The `[knobs.service]` RUNGS for this build. See [`Self::rmw_rungs`].
@@ -868,30 +848,20 @@ impl BuildRungs {
             .as_ref()
             .map(|f| f.knobs.service.clone())
             .unwrap_or_default();
-        ServiceKnobs {
-            timeout_ms: b.timeout_ms.or(plat.timeout_ms),
-        }
+        b.or(plat)
     }
 
-    /// The `[knobs.zenoh.wire]` RUNGS for this build — platform merged with
+    /// The `[knobs.zenoh]` RUNGS for this build — platform merged with
     /// board, board winning. See [`Self::rmw_rungs`].
-    pub fn wire_rungs(&self) -> WireKnobs {
+    pub fn wire_rungs(&self) -> ZenohKnobs {
         let plat = self.tree.platform_wire_rungs(&self.platform);
         let plat = self.require_rungs("zenoh.wire", plat);
         let b = self
             .board
             .as_ref()
-            .map(|f| f.knobs.zenoh.wire.clone())
+            .map(|f| f.knobs.zenoh.clone())
             .unwrap_or_default();
-        WireKnobs {
-            batch_unicast_bytes: b.batch_unicast_bytes.or(plat.batch_unicast_bytes),
-            batch_multicast_bytes: b.batch_multicast_bytes.or(plat.batch_multicast_bytes),
-            frag_max_bytes: b.frag_max_bytes.or(plat.frag_max_bytes),
-            get_reply_buffer_bytes: b.get_reply_buffer_bytes.or(plat.get_reply_buffer_bytes),
-            get_poll_interval_ms: b.get_poll_interval_ms.or(plat.get_poll_interval_ms),
-            rx_task_budget_frames: b.rx_task_budget_frames.or(plat.rx_task_budget_frames),
-            rx_task_budget_rest_us: b.rx_task_budget_rest_us.or(plat.rx_task_budget_rest_us),
-        }
+        b.or(plat)
     }
 
     /// The `[knobs.runtime]` RUNGS for this build — platform merged with board,
@@ -904,12 +874,7 @@ impl BuildRungs {
             .as_ref()
             .map(|f| f.knobs.runtime.clone())
             .unwrap_or_default();
-        RuntimeKnobs {
-            max_components: b.max_components.or(plat.max_components),
-            component_slot_bytes: b.component_slot_bytes.or(plat.component_slot_bytes),
-            max_class_instances: b.max_class_instances.or(plat.max_class_instances),
-            max_cell_entities: b.max_cell_entities.or(plat.max_cell_entities),
-        }
+        b.or(plat)
     }
 
     /// The `[knobs.log]` RUNGS for this build — platform merged with board,
@@ -950,13 +915,7 @@ impl BuildRungs {
             .as_ref()
             .map(|f| f.knobs.net.clone())
             .unwrap_or_default();
-        NetKnobs {
-            max_sockets: b.max_sockets.or(plat.max_sockets),
-            max_udp_sockets: b.max_udp_sockets.or(plat.max_udp_sockets),
-            buffer_bytes: b.buffer_bytes.or(plat.buffer_bytes),
-            connect_timeout_ms: b.connect_timeout_ms.or(plat.connect_timeout_ms),
-            socket_timeout_ms: b.socket_timeout_ms.or(plat.socket_timeout_ms),
-        }
+        b.or(plat)
     }
 
     /// The `[knobs.rmw]` RUNGS for this build — platform merged with board,
@@ -973,12 +932,7 @@ impl BuildRungs {
             .as_ref()
             .map(|f| f.knobs.rmw.clone())
             .unwrap_or_default();
-        RmwKnobs {
-            max_backends: b.max_backends.or(plat.max_backends),
-            max_nodes: b.max_nodes.or(plat.max_nodes),
-            message_info_slots: b.message_info_slots.or(plat.message_info_slots),
-            subscriber_slot_bytes: b.subscriber_slot_bytes.or(plat.subscriber_slot_bytes),
-        }
+        b.or(plat)
     }
 
     /// The `[knobs.memory]` RUNGS for this build — platform merged with board,
@@ -1004,10 +958,7 @@ impl BuildRungs {
             .as_ref()
             .map(|f| f.knobs.memory.clone())
             .unwrap_or_default();
-        MemoryKnobs {
-            heap_bytes: b.heap_bytes.or(plat.heap_bytes),
-            app_stack_bytes: b.app_stack_bytes.or(plat.app_stack_bytes),
-        }
+        b.or(plat)
     }
 
     /// The memory tenant for this build, over the full ladder.
@@ -1157,227 +1108,18 @@ pub fn executor_rung_opt(knob: &str) -> Option<usize> {
     BuildRungs::from_build_env().and_then(|r| r.executor_rungs().get(knob))
 }
 
-/// `[knobs.params]` — phase-400 W6, the parameter-storage tenant.
-///
-/// Five bounds on what a parameter server can hold. They vary by BOARD in
-/// practice and the tree records a case: phase-292's ASI consumer needed
-/// `NROS_PARAMS_MAX_PARAMETERS=256` and set it in a `build.sh`, which is a board fact
-/// living in a shell script because there was nowhere to declare it.
-#[derive(Debug, Default, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ParamKnobs {
-    #[serde(default)]
-    pub max_parameters: Option<usize>,
-    #[serde(default)]
-    pub max_name_bytes: Option<usize>,
-    #[serde(default)]
-    pub max_string_value_bytes: Option<usize>,
-    #[serde(default)]
-    pub max_array_len: Option<usize>,
-    /// Issue 2647 -- a `string_array`'s element count, apart from
-    /// `max_array_len` so a slot never pays the string x array product unless
-    /// a string array is declared.
-    #[serde(default)]
-    pub max_string_array_len: Option<usize>,
-    #[serde(default)]
-    pub max_byte_array_bytes: Option<usize>,
-    /// phase-446 F2 -- a parameter DESCRIPTION's capacity. A board fact: the
-    /// contract declares no descriptions, so nothing derives it, and 0 means
-    /// "no descriptions".
-    #[serde(default)]
-    pub max_description_bytes: Option<usize>,
-    /// phase-417 W4.a -- a parameter's `additional_constraints` capacity, the
-    /// descriptor's other free text. The same kind of board fact as the
-    /// description and for the same reason, but its DEFAULT is 0: the field is
-    /// new, so there is no "old effective" value to keep, and the describe
-    /// reply's derived bound prices capacity rather than use -- an image that
-    /// never sets it must not pay for it.
-    #[serde(default)]
-    pub max_constraints_bytes: Option<usize>,
-    /// phase-491 W3 -- the history depth of each node's `/parameter_events`
-    /// publisher. A board fact: a reliable DDS writer reserves that history,
-    /// and nothing in the contract says how many events a node emits. The
-    /// default is upstream's 1000 on a hosted build and 1 otherwise.
-    #[serde(default)]
-    pub events_depth: Option<usize>,
-}
-
-/// phase-400 W6 — the RMW static-pool tenant.
-///
-/// Three fixed-size arrays the CFFI registry and node table are carved from,
-/// read by `packages/rmw/cffi/build.rs`. They are a PLATFORM fact: an embedded
-/// image links one backend and runs a handful of nodes, a host build links
-/// several and may run many, and until now the only way to say so was an env
-/// var on the shell that happened to run the build.
-///
-/// `NROS_RMW_SUBSCRIBER_SLOTS` is deliberately NOT here. It sits in the same
-/// build script and looks identical, but phase-412 W1 derives it from the
-/// entity inventory (`NROS_ENTITY_COUNT_SUBSCRIPTION`), and a knob two campaigns resolve is
-/// the drift issue 0938 cost. Checked before writing this rather than after.
-///
-/// `subscriber_slot_bytes` IS here, and is the other half of that same pool
-/// (issue 1322): the COUNT is derived from what the image declares, the WIDTH
-/// cannot be — RFC-0100 D5 rules it out by name, because no user fact answers
-/// "how big is a backend's private state struct". So the two halves resolve by
-/// different mechanisms on purpose, which is why they are two knobs. It is a
-/// PLATFORM fact in the same sense as the three above: a board knows which
-/// backend its images link, and that is what fixes the width.
-#[derive(Debug, Default, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RmwKnobs {
-    #[serde(default)]
-    pub max_backends: Option<usize>,
-    #[serde(default)]
-    pub max_nodes: Option<usize>,
-    #[serde(default)]
-    pub message_info_slots: Option<usize>,
-    #[serde(default)]
-    pub subscriber_slot_bytes: Option<usize>,
-}
-
-/// phase-400 W6 — the smoltcp (bare-metal net) tenant.
-///
-/// Socket pools, the per-socket buffer, and the two timeouts, read by
-/// `packages/drivers/net/nros-smoltcp/build.rs`. Every one is a PLATFORM fact:
-/// a brokered bare-metal client needs one TCP and one UDP socket, an RTPS one
-/// needs four, and until now the only way to say so was an env var on the shell
-/// that happened to run the build.
-///
-/// THIS TENANT IS WHY THE READER IS A LEAF CRATE. `nros-smoltcp` could not
-/// depend on `nros-board-common` — cargo counts an optional dependency when it
-/// looks for cycles, and the board crate reaches back through `nros-platform ->
-/// nros-platform-esp32-qemu -> nros-smoltcp`. Every driver was locked out of
-/// the ladder until the reader moved here.
-///
-/// Note what the rung does NOT replace: the crate's default for
-/// `max_udp_sockets` is FEATURE-derived (1 brokered, 4 with `rtps`), and that
-/// stays the builtin. A descriptor naming the knob outranks it — an explicit
-/// declaration beats a heuristic — but a board that says nothing still gets the
-/// feature-appropriate number rather than a constant.
-#[derive(Debug, Default, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct NetKnobs {
-    #[serde(default)]
-    pub max_sockets: Option<usize>,
-    #[serde(default)]
-    pub max_udp_sockets: Option<usize>,
-    #[serde(default)]
-    pub buffer_bytes: Option<usize>,
-    #[serde(default)]
-    pub connect_timeout_ms: Option<usize>,
-    #[serde(default)]
-    pub socket_timeout_ms: Option<usize>,
-}
-
-/// phase-400 W6 — the component-runtime tenant.
-///
-/// The four static pools `packages/api/nros/build.rs` carves the component
-/// runtime from: how many components an image may register, how big each one's
-/// slot is, how many instances of a class, and how many entities per cell.
-///
-/// phase-391 CONSUMES these (it emits `config::MAX_COMPONENTS` and friends and
-/// sizes the arena from them); it does not own their VALUES, which is the same
-/// relationship `nros-node/build.rs` had with the executor knobs before this
-/// wave. So the rungs are the ladder's to give and the consts stay phase-391's
-/// to emit.
-#[derive(Debug, Default, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RuntimeKnobs {
-    #[serde(default)]
-    pub max_components: Option<usize>,
-    #[serde(default)]
-    pub component_slot_bytes: Option<usize>,
-    #[serde(default)]
-    pub max_class_instances: Option<usize>,
-    #[serde(default)]
-    pub max_cell_entities: Option<usize>,
-}
-
 /// Every runtime knob, in a stable order. Same reason as [`EXECUTOR_KNOBS`].
-pub const RUNTIME_KNOBS: &[&str] = &[
-    "max_components",
-    "component_slot_bytes",
-    "max_class_instances",
-    "max_cell_entities",
-];
+pub const RUNTIME_KNOBS: &[&str] = RuntimeKnobs::NAMES;
 
 /// The canonical env spelling of a runtime knob, from the knob registry.
 pub fn runtime_env_key(knob: &str) -> &'static str {
     registry_env("runtime", knob).unwrap_or_else(|| panic!("unknown runtime knob `{knob}`"))
 }
 
-/// phase-479 W5 (RFC-0102 D5) + issue 1037 — the logging tenant.
-///
-/// Every number `nros-log` sizes or gates on, one rung each, resolved by
-/// `nros-log/build.rs` (env / `[image.<id>] env` > Kconfig > these > builtin).
-/// They replace five pick-one cargo-feature families, which UNIFY across a
-/// build with no precedence, so two crates picking different members silently
-/// got whichever the crate tested first — and three of the families spelled
-/// "off" as a feature, which RFC-0086 D5 forbids. A rung has exactly one value
-/// per build.
-///
-/// * `dynamic_loggers` — how many loggers `nros_log::get_or_create_logger` may
-///   CREATE at run time (a node's own logger, every distinct `get_logger("x")`,
-///   every distinct child name). A BOARD fact: a Linux host states 32, an MCU
-///   keeps the builtin 16. It cannot be derived from declarations (RFC-0100) —
-///   `get_child` is a runtime call no contract names. `0` = lookup only.
-/// * `max_level` — the compile-time CEILING: the least severe record an image
-///   can emit at all. `"trace"`..`"fatal"`, or `"off"` (0..=6 as a number,
-///   which is how Kconfig states it). A BOUND, not the runtime threshold:
-///   `set_level` still moves each logger's VALUE beneath it (rcutils has the
-///   same pair — `RCUTILS_LOG_MIN_SEVERITY` and `set_logger_level`).
-/// * `buffer_bytes` — bytes of the per-call Rust formatting buffer, and of the
-///   message each early-record / `/rosout` slot holds. (The C printf front-end
-///   keeps its own 256-byte frame — see `nros-log/build.rs`.)
-/// * `early_records` — records held before `init` installs the sinks. `0`
-///   declines the ring (drops, with the count kept).
-/// * `rosout_records` — the `/rosout` queue depth between pumps.
-#[derive(Debug, Default, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct LogKnobs {
-    #[serde(default)]
-    pub dynamic_loggers: Option<usize>,
-    #[serde(default, deserialize_with = "de_log_level")]
-    pub max_level: Option<usize>,
-    #[serde(default)]
-    pub buffer_bytes: Option<usize>,
-    #[serde(default)]
-    pub early_records: Option<usize>,
-    #[serde(default)]
-    pub rosout_records: Option<usize>,
-}
-
-impl LogKnobs {
-    /// Field-wise: `self` where it states a value, `lower` elsewhere.
-    #[must_use]
-    pub fn or(self, lower: Self) -> Self {
-        Self {
-            dynamic_loggers: self.dynamic_loggers.or(lower.dynamic_loggers),
-            max_level: self.max_level.or(lower.max_level),
-            buffer_bytes: self.buffer_bytes.or(lower.buffer_bytes),
-            early_records: self.early_records.or(lower.early_records),
-            rosout_records: self.rosout_records.or(lower.rosout_records),
-        }
-    }
-
-    /// One knob by its [`LOG_KNOBS`] name.
-    #[must_use]
-    pub fn get(&self, knob: &str) -> Option<usize> {
-        match knob {
-            "dynamic_loggers" => self.dynamic_loggers,
-            "max_level" => self.max_level,
-            "buffer_bytes" => self.buffer_bytes,
-            "early_records" => self.early_records,
-            "rosout_records" => self.rosout_records,
-            _ => None,
-        }
-    }
-}
-
 /// issue 1037 — the `max_level` vocabulary, least severe first. The index IS
 /// the value every rung carries, and matches `nros_log::Severity` for the six
 /// levels; `off` (6) is the ceiling above `fatal`.
-pub const LOG_LEVELS: &[&str] = &["trace", "debug", "info", "warn", "error", "fatal", "off"];
+pub const LOG_LEVELS: &[&str] = crate::tenants::LOG_MAX_LEVEL_NAMES;
 
 /// Parse a `max_level` statement — a [`LOG_LEVELS`] name (any case) or its
 /// index. The ONE parser: the TOML rungs, the env front-end and the Kconfig
@@ -1391,7 +1133,15 @@ pub fn parse_log_level(raw: &str) -> Option<usize> {
     LOG_LEVELS.iter().position(|l| l.eq_ignore_ascii_case(t))
 }
 
-fn de_log_level<'de, D>(d: D) -> Result<Option<usize>, D::Error>
+/// A named-index knob's value as written: one of `names` (any case) or its
+/// index. The deserializer every generated tenant field with `names` uses
+/// (`log.max_level` today), so a `[knobs]` statement and the env front-end
+/// read a name the same way.
+pub(crate) fn de_named_index<'de, D>(
+    d: D,
+    field: &str,
+    names: &[&str],
+) -> Result<Option<usize>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
@@ -1401,34 +1151,33 @@ where
         Name(String),
         Index(i64),
     }
+    let parse = |raw: &str| {
+        let t = raw.trim();
+        match t.parse::<usize>() {
+            Ok(n) => (n < names.len()).then_some(n),
+            Err(_) => names.iter().position(|l| l.eq_ignore_ascii_case(t)),
+        }
+    };
     let bad = |what: String| {
         serde::de::Error::custom(format!(
-            "max_level = {what}: expected one of {} (or 0..={})",
-            LOG_LEVELS.join("/"),
-            LOG_LEVELS.len() - 1
+            "{field} = {what}: expected one of {} (or 0..={})",
+            names.join("/"),
+            names.len() - 1
         ))
     };
     match Option::<Raw>::deserialize(d)? {
         None => Ok(None),
-        Some(Raw::Name(s)) => parse_log_level(&s)
-            .map(Some)
-            .ok_or_else(|| bad(format!("{s:?}"))),
+        Some(Raw::Name(s)) => parse(&s).map(Some).ok_or_else(|| bad(format!("{s:?}"))),
         Some(Raw::Index(n)) => usize::try_from(n)
             .ok()
-            .and_then(|n| parse_log_level(&n.to_string()))
+            .and_then(|n| parse(&n.to_string()))
             .map(Some)
             .ok_or_else(|| bad(n.to_string())),
     }
 }
 
 /// Every log knob, in a stable order. Same reason as [`EXECUTOR_KNOBS`].
-pub const LOG_KNOBS: &[&str] = &[
-    "dynamic_loggers",
-    "max_level",
-    "buffer_bytes",
-    "early_records",
-    "rosout_records",
-];
+pub const LOG_KNOBS: &[&str] = LogKnobs::NAMES;
 
 /// The canonical env spelling of a log knob, from the knob registry.
 pub fn log_env_key(knob: &str) -> &'static str {
@@ -1436,13 +1185,7 @@ pub fn log_env_key(knob: &str) -> &'static str {
 }
 
 /// Every net knob, in a stable order. Same reason as [`EXECUTOR_KNOBS`].
-pub const NET_KNOBS: &[&str] = &[
-    "max_sockets",
-    "max_udp_sockets",
-    "buffer_bytes",
-    "connect_timeout_ms",
-    "socket_timeout_ms",
-];
+pub const NET_KNOBS: &[&str] = NetKnobs::NAMES;
 
 /// The canonical env spelling of a net knob (`NROS_SMOLTCP_*`), from the knob
 /// registry. The `ZPICO_SMOLTCP_*` spellings are the registry's retired rows:
@@ -1452,12 +1195,7 @@ pub fn net_env_key(knob: &str) -> &'static str {
 }
 
 /// Every RMW knob, in a stable order. Same reason as [`EXECUTOR_KNOBS`].
-pub const RMW_KNOBS: &[&str] = &[
-    "max_backends",
-    "max_nodes",
-    "message_info_slots",
-    "subscriber_slot_bytes",
-];
+pub const RMW_KNOBS: &[&str] = RmwKnobs::NAMES;
 
 /// The canonical env spelling of an RMW knob, from the knob registry.
 pub fn rmw_env_key(knob: &str) -> &'static str {
@@ -1465,17 +1203,7 @@ pub fn rmw_env_key(knob: &str) -> &'static str {
 }
 
 /// Every parameter knob, in a stable order. Same reason as [`EXECUTOR_KNOBS`].
-pub const PARAM_KNOBS: &[&str] = &[
-    "max_parameters",
-    "max_name_bytes",
-    "max_string_value_bytes",
-    "max_array_len",
-    "max_string_array_len",
-    "max_byte_array_bytes",
-    "max_description_bytes",
-    "max_constraints_bytes",
-    "events_depth",
-];
+pub const PARAM_KNOBS: &[&str] = ParamsKnobs::NAMES;
 
 /// The canonical env spelling of a parameter knob, from the knob registry.
 pub fn param_env_key(knob: &str) -> &'static str {
@@ -1529,88 +1257,8 @@ pub fn tx_env_only(env: &dyn Fn(&str) -> Option<String>) -> ResolvedTxKnobs {
     }
 }
 
-/// `[knobs.executor]` — phase-400 W6. All optional; `None` defers to the rung
-/// below, and the built-in defaults stay in `nros-node/build.rs` so an absent
-/// tree changes nothing.
-#[derive(Debug, Default, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ExecutorKnobs {
-    pub max_cbs: Option<usize>,
-    pub max_sc: Option<usize>,
-    pub max_nodes: Option<usize>,
-    pub max_shutdown_cbs: Option<usize>,
-    pub action_clients: Option<usize>,
-    pub arena_bytes: Option<usize>,
-    pub subscription_buffer_bytes: Option<usize>,
-    pub param_service_buffer_bytes: Option<usize>,
-    /// phase-448 W5 / issue 1145 — the words this board's images RESERVE for
-    /// `nros_node::executor::backing::EXECUTOR_BACKING`.
-    ///
-    /// The ONE statement of that number for a port with no Kconfig. It is read
-    /// twice and written once: `nros-node/build.rs` sizes the `.bss` static
-    /// from it, and the port's allocator-arena declaration subtracts `8 *` it
-    /// — on ThreadX, `threadx_hooks.c`'s byte pool. Two readers of one rung
-    /// cannot drift; two statements of one number can, which is why the
-    /// subtrahend is never spelled a second time.
-    ///
-    /// `None` = nothing stated, so `nros-node` derives the size and the port's
-    /// arena is left alone. That is the pre-pairing behaviour and is the SAFE
-    /// direction: an image that does not state its backing reserves the bytes
-    /// twice, which wastes RAM rather than failing an allocation.
-    #[serde(default)]
-    pub backing_bytes: Option<usize>,
-}
-
-impl ExecutorKnobs {
-    /// One executor knob by its dotted name, or `None` when this rung is silent.
-    ///
-    /// The field↔name mapping lives HERE, beside [`EXECUTOR_KNOBS`] and
-    /// [`executor_env_key`], for the reason `check-knob-single-reader` exists:
-    /// a consumer that writes its own `match` is a second copy of the list, and
-    /// the copy is what ends up missing the knob somebody just added.
-    #[must_use]
-    pub fn get(&self, knob: &str) -> Option<usize> {
-        match knob {
-            "max_cbs" => self.max_cbs,
-            "max_sc" => self.max_sc,
-            "max_nodes" => self.max_nodes,
-            "max_shutdown_cbs" => self.max_shutdown_cbs,
-            "action_clients" => self.action_clients,
-            "arena_bytes" => self.arena_bytes,
-            "subscription_buffer_bytes" => self.subscription_buffer_bytes,
-            "param_service_buffer_bytes" => self.param_service_buffer_bytes,
-            "backing_bytes" => self.backing_bytes,
-            _ => None,
-        }
-    }
-}
-
-/// `[knobs.memory]` — phase-400 W6, the platform memory tenant.
-///
-/// The RTOS heap and the application task's stack: two numbers that genuinely
-/// vary by PLATFORM and BOARD and that no derivation campaign owns, which is
-/// what makes them the ladder's business rather than phase-392's or
-/// phase-403's.
-///
-/// **Stored in BYTES, always**, and spelled so on every road since phase-581
-/// W5: `NROS_MEMORY_HEAP_BYTES` and `NROS_MEMORY_APP_STACK_BYTES` (the
-/// per-platform KiB spellings they replaced are retired). A table where "heap"
-/// means one thing on one platform and another elsewhere is a unit bug waiting
-/// to be written; each platform's build converts at the one place it writes
-/// its RTOS configuration.
-#[derive(Debug, Default, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MemoryKnobs {
-    /// The RTOS heap this platform sizes, in bytes.
-    #[serde(default)]
-    pub heap_bytes: Option<usize>,
-    /// The application task's stack, in bytes.
-    #[serde(default)]
-    pub app_stack_bytes: Option<usize>,
-}
-
 /// Every memory knob, in a stable order. Same reason as [`EXECUTOR_KNOBS`].
-pub const MEMORY_KNOBS: &[&str] = &["heap_bytes", "app_stack_bytes"];
+pub const MEMORY_KNOBS: &[&str] = MemoryKnobs::NAMES;
 
 /// The ONE env spelling of a memory knob, `NROS_MEMORY_<NAME>`, in bytes, on
 /// every platform (phase-581 W5, RFC-0140 Appendix A.1 reason F).
@@ -1675,177 +1323,20 @@ pub struct ResolvedUsize {
     pub env_key: Option<&'static str>,
 }
 
-/// `[knobs.zenoh]`. One flat table since phase-581 W5 (RFC-0140 D3 N1: a key
-/// is two segments, so `[knobs.zenoh.tx]`, `.wire` and `.limits` are gone);
-/// the three groups below are how the code reads it, filled from
-/// `ZenohKnobsToml`.
-#[derive(Debug, Default, Clone, Deserialize)]
-#[serde(from = "ZenohKnobsToml")]
-pub struct ZenohKnobs {
-    pub tx: TxKnobs,
-    /// phase-400 W6 — the WIRE sizes: batch buffers, the fragmentation
-    /// ceiling, the get-reply staging block and its poll interval.
-    ///
-    /// Deliberately NOT the entity caps. `ZPICO_MAX_QUERYABLES`,
-    /// `ZPICO_MAX_SESSIONS` and `SERVICE_BUFFERS` are phase-392's question —
-    /// that phase is deciding whether they stop being globals at all, and a
-    /// per-platform rung would answer it the wrong way. These five are sizes of
-    /// the wire itself, which no campaign derives.
-    pub wire: WireKnobs,
-    /// phase-400 W6 — zenoh runtime limits. See [`ZenohLimitKnobs`].
-    pub limits: ZenohLimitKnobs,
-}
-
-/// The `[knobs.zenoh]` table as written: every typed zenoh knob by its
-/// registry key (`zenoh.<name>`). Unknown keys are refused, as each of the
-/// three sub-tables refused them before.
-#[derive(Debug, Default, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ZenohKnobsToml {
-    #[serde(default)]
-    tx_batch: Option<bool>,
-    #[serde(default)]
-    tx_split_lock: Option<bool>,
-    #[serde(default)]
-    tx_batch_flush_ms: Option<u64>,
-    #[serde(default)]
-    batch_unicast_bytes: Option<usize>,
-    #[serde(default)]
-    batch_multicast_bytes: Option<usize>,
-    #[serde(default)]
-    frag_max_bytes: Option<usize>,
-    #[serde(default)]
-    get_reply_buffer_bytes: Option<usize>,
-    #[serde(default)]
-    get_poll_interval_ms: Option<usize>,
-    #[serde(default)]
-    rx_task_budget_frames: Option<usize>,
-    #[serde(default)]
-    rx_task_budget_rest_us: Option<usize>,
-    #[serde(default)]
-    keyexpr_string_bytes: Option<usize>,
-    #[serde(default)]
-    subscriber_ring_depth: Option<usize>,
-    #[serde(default)]
-    connect_timeout_ms: Option<usize>,
-    #[serde(default)]
-    connect_forever: Option<bool>,
-}
-
-impl From<ZenohKnobsToml> for ZenohKnobs {
-    fn from(z: ZenohKnobsToml) -> Self {
-        ZenohKnobs {
-            tx: TxKnobs {
-                batch: z.tx_batch,
-                split_lock: z.tx_split_lock,
-                flush_ms: z.tx_batch_flush_ms,
-            },
-            wire: WireKnobs {
-                batch_unicast_bytes: z.batch_unicast_bytes,
-                batch_multicast_bytes: z.batch_multicast_bytes,
-                frag_max_bytes: z.frag_max_bytes,
-                get_reply_buffer_bytes: z.get_reply_buffer_bytes,
-                get_poll_interval_ms: z.get_poll_interval_ms,
-                rx_task_budget_frames: z.rx_task_budget_frames,
-                rx_task_budget_rest_us: z.rx_task_budget_rest_us,
-            },
-            limits: ZenohLimitKnobs {
-                keyexpr_string_bytes: z.keyexpr_string_bytes,
-                subscriber_ring_depth: z.subscriber_ring_depth,
-                connect_timeout_ms: z.connect_timeout_ms,
-                connect_forever: z.connect_forever,
-            },
-        }
-    }
-}
-
-/// `[knobs.service]` — the core service tenant (phase-581 W5 moved its one
-/// knob here from `[knobs.zenoh.limits]`: `nros-c` reads it too, so it is a
-/// core row, RFC-0140 D3 N3).
-#[derive(Debug, Default, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ServiceKnobs {
-    /// The default service-client RPC timeout, in milliseconds. See
-    /// [`resolve_service_timeout_ms`].
-    #[serde(default)]
-    pub timeout_ms: Option<usize>,
-}
-
 /// Every service knob, in a stable order.
-pub const SERVICE_KNOBS: &[&str] = &["timeout_ms"];
+pub const SERVICE_KNOBS: &[&str] = ServiceKnobs::NAMES;
 
 /// The canonical env spelling of a service knob, from the knob registry.
 pub fn service_env_key(knob: &str) -> &'static str {
     registry_env("service", knob).unwrap_or_else(|| panic!("unknown service knob `{knob}`"))
 }
 
-/// phase-400 W6 — the zenoh WIRE sizes, read by `nros-zpico-build`.
-#[derive(Debug, Default, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct WireKnobs {
-    #[serde(default)]
-    pub batch_unicast_bytes: Option<usize>,
-    #[serde(default)]
-    pub batch_multicast_bytes: Option<usize>,
-    #[serde(default)]
-    pub frag_max_bytes: Option<usize>,
-    #[serde(default)]
-    pub get_reply_buffer_bytes: Option<usize>,
-    #[serde(default)]
-    pub get_poll_interval_ms: Option<usize>,
-    /// RFC-0074 / phase-462 W6a — the read task's frame budget. Unlike the
-    /// sizes above, its BUILTIN states nothing (an unbounded task); only a
-    /// stated rung bakes `Z_RX_TASK_BUDGET_FRAMES`, and a stated 0 is refused.
-    #[serde(default)]
-    pub rx_task_budget_frames: Option<usize>,
-    /// The rest after a full frame budget, in microseconds.
-    #[serde(default)]
-    pub rx_task_budget_rest_us: Option<usize>,
-}
-
-/// phase-400 W6 — the XRCE transport tenant, read by `nros-rmw-xrce-cffi`.
-///
-/// The MTU is a TRANSPORT fact (a serial link's frame budget differs from
-/// UDP's) and the stream history is the reliable-stream depth the agent
-/// negotiates against. Both are per-platform in practice and were env-only.
-#[derive(Debug, Default, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct XrceKnobs {
-    #[serde(default)]
-    pub custom_transport_mtu: Option<usize>,
-    #[serde(default)]
-    pub stream_history: Option<usize>,
-}
-
 /// Every XRCE knob, in a stable order. Same reason as [`EXECUTOR_KNOBS`].
-pub const XRCE_KNOBS: &[&str] = &["custom_transport_mtu", "stream_history"];
+pub const XRCE_KNOBS: &[&str] = XrceKnobs::NAMES;
 
 /// The canonical env spelling of an XRCE knob, from the knob registry.
 pub fn xrce_env_key(knob: &str) -> &'static str {
     registry_env("xrce", knob).unwrap_or_else(|| panic!("unknown xrce knob `{knob}`"))
-}
-
-/// phase-400 W6 — zenoh RUNTIME limits, read by `nros-rmw-zenoh`.
-///
-/// Separate from [`WireKnobs`] on purpose: those size the WIRE (batching,
-/// fragmentation), these bound what a session holds — the key-expression
-/// string, the default RPC timeout, and the per-subscriber SPSC ring.
-#[derive(Debug, Default, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ZenohLimitKnobs {
-    #[serde(default)]
-    pub keyexpr_string_bytes: Option<usize>,
-    #[serde(default)]
-    pub subscriber_ring_depth: Option<usize>,
-    /// Issue 2207 — how long a client session open keeps trying to reach its
-    /// router, in milliseconds. `0` is one attempt. See
-    /// [`resolve_zenoh_connect_timeout_ms`].
-    #[serde(default)]
-    pub connect_timeout_ms: Option<usize>,
-    /// Issue 2207 — keep trying until a router answers. Outranks
-    /// `connect_timeout_ms`. For a board that boots before its router.
-    #[serde(default)]
-    pub connect_forever: Option<bool>,
 }
 
 /// Every zenoh limit knob, in a stable order.
@@ -1873,7 +1364,7 @@ pub const BUILTIN_ZENOH_CONNECT_TIMEOUT_MS: usize = 0;
 /// protocol one, sleeping 100 ms doubling to 1 s between attempts. Two knobs
 /// because the ladder holds unsigned values only, and `-1` already means "not
 /// stated" for a derivable Kconfig knob.
-pub fn resolve_zenoh_connect_timeout_ms(limits: &ZenohLimitKnobs) -> i64 {
+pub fn resolve_zenoh_connect_timeout_ms(limits: &ZenohKnobs) -> i64 {
     let forever = nros_zephyr_build::knob("NROS_ZENOH_CONNECT_FOREVER")
         .rung(limits.connect_forever.map(usize::from))
         .resolve(0);
@@ -1930,16 +1421,6 @@ pub const WIRE_KNOBS: &[&str] = &[
 /// registry. The `ZPICO_*` names are its retired rows, refused when set.
 pub fn wire_env_key(knob: &str) -> &'static str {
     registry_env("zenoh", knob).unwrap_or_else(|| panic!("unknown wire knob `{knob}`"))
-}
-
-/// The phase-282 TX levers. All optional — `None` means "defer to the
-/// rung below".
-#[derive(Debug, Default, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TxKnobs {
-    pub batch: Option<bool>,
-    pub split_lock: Option<bool>,
-    pub flush_ms: Option<u64>,
 }
 
 /// Which ladder rung produced a resolved value (for
@@ -2517,7 +1998,7 @@ impl PlatformsTree {
         &self,
         backend: &str,
         platform: &str,
-        board: Option<&TxKnobs>,
+        board: Option<TxKnobs>,
         env: &dyn Fn(&str) -> Option<String>,
     ) -> Result<ResolvedTxKnobs, ConfigError> {
         let plat = self.platform_tx_knobs(platform, backend)?;
@@ -2597,26 +2078,11 @@ impl PlatformsTree {
     /// Each knob keeps its existing env name, so migrating a knob changes no
     /// call site — it only adds the two rungs it never had.
     /// The `[knobs.params]` a platform's chain declares, merged nearest-wins.
-    fn platform_param_knobs(&self, name: &str) -> Result<ParamKnobs, ConfigError> {
+    fn platform_param_knobs(&self, name: &str) -> Result<ParamsKnobs, ConfigError> {
         let chain = self.chain(name)?;
-        let mut out = ParamKnobs::default();
+        let mut out = ParamsKnobs::default();
         for file in chain.iter().rev() {
-            let p = &file.knobs.params;
-            for (dst, src) in [
-                (&mut out.max_parameters, p.max_parameters),
-                (&mut out.max_name_bytes, p.max_name_bytes),
-                (&mut out.max_string_value_bytes, p.max_string_value_bytes),
-                (&mut out.max_array_len, p.max_array_len),
-                (&mut out.max_string_array_len, p.max_string_array_len),
-                (&mut out.max_byte_array_bytes, p.max_byte_array_bytes),
-                (&mut out.max_description_bytes, p.max_description_bytes),
-                (&mut out.max_constraints_bytes, p.max_constraints_bytes),
-                (&mut out.events_depth, p.events_depth),
-            ] {
-                if src.is_some() {
-                    *dst = src;
-                }
-            }
+            out = file.knobs.params.clone().or(out);
         }
         Ok(out)
     }
@@ -2627,17 +2093,7 @@ impl PlatformsTree {
         let chain = self.chain(name)?;
         let mut out = RmwKnobs::default();
         for file in chain.iter().rev() {
-            let r = &file.knobs.rmw;
-            for (dst, src) in [
-                (&mut out.max_backends, r.max_backends),
-                (&mut out.max_nodes, r.max_nodes),
-                (&mut out.message_info_slots, r.message_info_slots),
-                (&mut out.subscriber_slot_bytes, r.subscriber_slot_bytes),
-            ] {
-                if src.is_some() {
-                    *dst = src;
-                }
-            }
+            out = file.knobs.rmw.clone().or(out);
         }
         Ok(out)
     }
@@ -2646,18 +2102,7 @@ impl PlatformsTree {
         let chain = self.chain(name)?;
         let mut out = NetKnobs::default();
         for file in chain.iter().rev() {
-            let n = &file.knobs.net;
-            for (dst, src) in [
-                (&mut out.max_sockets, n.max_sockets),
-                (&mut out.max_udp_sockets, n.max_udp_sockets),
-                (&mut out.buffer_bytes, n.buffer_bytes),
-                (&mut out.connect_timeout_ms, n.connect_timeout_ms),
-                (&mut out.socket_timeout_ms, n.socket_timeout_ms),
-            ] {
-                if src.is_some() {
-                    *dst = src;
-                }
-            }
+            out = file.knobs.net.clone().or(out);
         }
         Ok(out)
     }
@@ -2666,17 +2111,7 @@ impl PlatformsTree {
         let chain = self.chain(name)?;
         let mut out = RuntimeKnobs::default();
         for file in chain.iter().rev() {
-            let r = &file.knobs.runtime;
-            for (dst, src) in [
-                (&mut out.max_components, r.max_components),
-                (&mut out.component_slot_bytes, r.component_slot_bytes),
-                (&mut out.max_class_instances, r.max_class_instances),
-                (&mut out.max_cell_entities, r.max_cell_entities),
-            ] {
-                if src.is_some() {
-                    *dst = src;
-                }
-            }
+            out = file.knobs.runtime.clone().or(out);
         }
         Ok(out)
     }
@@ -2690,24 +2125,11 @@ impl PlatformsTree {
         Ok(out)
     }
 
-    fn platform_wire_knobs(&self, name: &str) -> Result<WireKnobs, ConfigError> {
+    fn platform_wire_knobs(&self, name: &str) -> Result<ZenohKnobs, ConfigError> {
         let chain = self.chain(name)?;
-        let mut out = WireKnobs::default();
+        let mut out = ZenohKnobs::default();
         for file in chain.iter().rev() {
-            let w = &file.knobs.zenoh.wire;
-            for (dst, src) in [
-                (&mut out.batch_unicast_bytes, w.batch_unicast_bytes),
-                (&mut out.batch_multicast_bytes, w.batch_multicast_bytes),
-                (&mut out.frag_max_bytes, w.frag_max_bytes),
-                (&mut out.get_reply_buffer_bytes, w.get_reply_buffer_bytes),
-                (&mut out.get_poll_interval_ms, w.get_poll_interval_ms),
-                (&mut out.rx_task_budget_frames, w.rx_task_budget_frames),
-                (&mut out.rx_task_budget_rest_us, w.rx_task_budget_rest_us),
-            ] {
-                if src.is_some() {
-                    *dst = src;
-                }
-            }
+            out = file.knobs.zenoh.clone().or(out);
         }
         Ok(out)
     }
@@ -2721,12 +2143,12 @@ impl PlatformsTree {
     pub fn resolve_wire(
         &self,
         platform: &str,
-        board: Option<&WireKnobs>,
+        board: Option<&ZenohKnobs>,
         env: &dyn Fn(&str) -> Option<String>,
         defaults: &[(&'static str, usize)],
     ) -> Result<Vec<(&'static str, ResolvedUsize)>, ConfigError> {
         let plat = self.platform_wire_knobs(platform)?;
-        let pick = |k: &WireKnobs, name: &str| match name {
+        let pick = |k: &ZenohKnobs, name: &str| match name {
             "batch_unicast_bytes" => k.batch_unicast_bytes,
             "batch_multicast_bytes" => k.batch_multicast_bytes,
             "frag_max_bytes" => k.frag_max_bytes,
@@ -2767,15 +2189,7 @@ impl PlatformsTree {
         let chain = self.chain(name)?;
         let mut out = XrceKnobs::default();
         for file in chain.iter().rev() {
-            let x = &file.knobs.xrce;
-            for (dst, src) in [
-                (&mut out.custom_transport_mtu, x.custom_transport_mtu),
-                (&mut out.stream_history, x.stream_history),
-            ] {
-                if src.is_some() {
-                    *dst = src;
-                }
-            }
+            out = file.knobs.xrce.clone().or(out);
         }
         Ok(out)
     }
@@ -2785,32 +2199,17 @@ impl PlatformsTree {
         self.platform_xrce_knobs(platform)
     }
 
-    fn platform_zenoh_limit_knobs(&self, name: &str) -> Result<ZenohLimitKnobs, ConfigError> {
+    fn platform_zenoh_limit_knobs(&self, name: &str) -> Result<ZenohKnobs, ConfigError> {
         let chain = self.chain(name)?;
-        let mut out = ZenohLimitKnobs::default();
+        let mut out = ZenohKnobs::default();
         for file in chain.iter().rev() {
-            let z = &file.knobs.zenoh.limits;
-            for (dst, src) in [
-                (&mut out.keyexpr_string_bytes, z.keyexpr_string_bytes),
-                (&mut out.subscriber_ring_depth, z.subscriber_ring_depth),
-                (&mut out.connect_timeout_ms, z.connect_timeout_ms),
-            ] {
-                if src.is_some() {
-                    *dst = src;
-                }
-            }
-            if z.connect_forever.is_some() {
-                out.connect_forever = z.connect_forever;
-            }
+            out = file.knobs.zenoh.clone().or(out);
         }
         Ok(out)
     }
 
-    /// The `[knobs.zenoh.limits]` rungs for a platform, inherits chain applied.
-    pub fn platform_zenoh_limit_rungs(
-        &self,
-        platform: &str,
-    ) -> Result<ZenohLimitKnobs, ConfigError> {
+    /// The `[knobs.zenoh]` rungs for a platform, inherits chain applied.
+    pub fn platform_zenoh_limit_rungs(&self, platform: &str) -> Result<ZenohKnobs, ConfigError> {
         self.platform_zenoh_limit_knobs(platform)
     }
 
@@ -2819,9 +2218,7 @@ impl PlatformsTree {
         let chain = self.chain(platform)?;
         let mut out = ServiceKnobs::default();
         for file in chain.iter().rev() {
-            if file.knobs.service.timeout_ms.is_some() {
-                out.timeout_ms = file.knobs.service.timeout_ms;
-            }
+            out = file.knobs.service.clone().or(out);
         }
         Ok(out)
     }
@@ -2885,12 +2282,12 @@ impl PlatformsTree {
     pub fn resolve_zenoh_limits(
         &self,
         platform: &str,
-        board: Option<&ZenohLimitKnobs>,
+        board: Option<&ZenohKnobs>,
         env: &dyn Fn(&str) -> Option<String>,
         defaults: &[(&'static str, usize)],
     ) -> Result<Vec<(&'static str, ResolvedUsize)>, ConfigError> {
         let plat = self.platform_zenoh_limit_knobs(platform)?;
-        let pick = |k: &ZenohLimitKnobs, name: &str| match name {
+        let pick = |k: &ZenohKnobs, name: &str| match name {
             "keyexpr_string_bytes" => k.keyexpr_string_bytes,
             "subscriber_ring_depth" => k.subscriber_ring_depth,
             "connect_timeout_ms" => k.connect_timeout_ms,
@@ -2906,8 +2303,8 @@ impl PlatformsTree {
         ))
     }
 
-    /// The `[knobs.zenoh.wire]` rungs for a platform, inherits chain applied.
-    pub fn platform_wire_rungs(&self, platform: &str) -> Result<WireKnobs, ConfigError> {
+    /// The `[knobs.zenoh]` rungs for a platform, inherits chain applied.
+    pub fn platform_wire_rungs(&self, platform: &str) -> Result<ZenohKnobs, ConfigError> {
         self.platform_wire_knobs(platform)
     }
 
@@ -3060,7 +2457,7 @@ impl PlatformsTree {
         self.platform_rmw_knobs(platform)
     }
 
-    pub fn platform_param_rungs(&self, platform: &str) -> Result<ParamKnobs, ConfigError> {
+    pub fn platform_param_rungs(&self, platform: &str) -> Result<ParamsKnobs, ConfigError> {
         self.platform_param_knobs(platform)
     }
 
@@ -3114,12 +2511,12 @@ impl PlatformsTree {
     pub fn resolve_params(
         &self,
         platform: &str,
-        board: Option<&ParamKnobs>,
+        board: Option<&ParamsKnobs>,
         env: &dyn Fn(&str) -> Option<String>,
         defaults: &[(&'static str, usize)],
     ) -> Result<Vec<(&'static str, ResolvedUsize)>, ConfigError> {
         let plat = self.platform_param_knobs(platform)?;
-        let pick = |k: &ParamKnobs, name: &str| match name {
+        let pick = |k: &ParamsKnobs, name: &str| match name {
             "max_parameters" => k.max_parameters,
             "max_name_bytes" => k.max_name_bytes,
             "max_string_value_bytes" => k.max_string_value_bytes,
@@ -3163,13 +2560,7 @@ impl PlatformsTree {
         let chain = self.chain(name)?;
         let mut out = MemoryKnobs::default();
         for file in chain.iter().rev() {
-            let m = &file.knobs.memory;
-            if m.heap_bytes.is_some() {
-                out.heap_bytes = m.heap_bytes;
-            }
-            if m.app_stack_bytes.is_some() {
-                out.app_stack_bytes = m.app_stack_bytes;
-            }
+            out = file.knobs.memory.clone().or(out);
         }
         Ok(out)
     }
@@ -3313,20 +2704,7 @@ impl PlatformsTree {
         let chain = self.chain(name)?;
         let mut k = ExecutorKnobs::default();
         for file in chain.iter().rev() {
-            let f = &file.knobs.executor;
-            macro_rules! take {
-                ($($fld:ident),*) => { $( if f.$fld.is_some() { k.$fld = f.$fld; } )* };
-            }
-            take!(
-                max_cbs,
-                max_sc,
-                max_nodes,
-                max_shutdown_cbs,
-                action_clients,
-                arena_bytes,
-                subscription_buffer_bytes,
-                param_service_buffer_bytes
-            );
+            k = file.knobs.executor.clone().or(k);
         }
         Ok(k)
     }
@@ -3336,9 +2714,9 @@ impl PlatformsTree {
         let chain = self.chain(name)?;
         let mut out = Knobs::default();
         for file in chain.iter().rev() {
-            if file.knobs.zenoh.tx.batch.is_some()
-                || file.knobs.zenoh.tx.split_lock.is_some()
-                || file.knobs.zenoh.tx.flush_ms.is_some()
+            if file.knobs.zenoh.tx_batch.is_some()
+                || file.knobs.zenoh.tx_split_lock.is_some()
+                || file.knobs.zenoh.tx_batch_flush_ms.is_some()
             {
                 out.zenoh = file.knobs.zenoh.clone();
             }
@@ -4561,7 +3939,7 @@ mod tests {
         assert_eq!(by("get_poll_interval_ms").source, KnobSource::Builtin);
 
         // board outranks platform
-        let board = WireKnobs {
+        let board = ZenohKnobs {
             frag_max_bytes: Some(99),
             ..Default::default()
         };
@@ -4832,23 +4210,23 @@ mod tests {
 
     #[test]
     fn the_connect_budget_is_one_attempt_unless_a_rung_states_otherwise() {
-        let none = ZenohLimitKnobs::default();
+        let none = ZenohKnobs::default();
         assert_eq!(resolve_zenoh_connect_timeout_ms(&none), 0);
-        let budget = ZenohLimitKnobs {
+        let budget = ZenohKnobs {
             connect_timeout_ms: Some(20_000),
-            ..ZenohLimitKnobs::default()
+            ..ZenohKnobs::default()
         };
         assert_eq!(resolve_zenoh_connect_timeout_ms(&budget), 20_000);
         // `connect_forever` outranks a budget stated beside it.
-        let forever = ZenohLimitKnobs {
+        let forever = ZenohKnobs {
             connect_timeout_ms: Some(20_000),
             connect_forever: Some(true),
-            ..ZenohLimitKnobs::default()
+            ..ZenohKnobs::default()
         };
         assert_eq!(resolve_zenoh_connect_timeout_ms(&forever), -1);
-        let not_forever = ZenohLimitKnobs {
+        let not_forever = ZenohKnobs {
             connect_forever: Some(false),
-            ..ZenohLimitKnobs::default()
+            ..ZenohKnobs::default()
         };
         assert_eq!(resolve_zenoh_connect_timeout_ms(&not_forever), 0);
     }
@@ -4859,11 +4237,11 @@ mod tests {
         let tree = PlatformsTree::load(tmp.path()).unwrap();
         let plat = tree.platform_zenoh_limit_rungs("p").unwrap();
         assert_eq!(resolve_zenoh_connect_timeout_ms(&plat), 500);
-        let board = ZenohLimitKnobs {
+        let board = ZenohKnobs {
             connect_forever: Some(true),
-            ..ZenohLimitKnobs::default()
+            ..ZenohKnobs::default()
         };
-        let merged = ZenohLimitKnobs {
+        let merged = ZenohKnobs {
             connect_forever: board.connect_forever.or(plat.connect_forever),
             ..plat
         };
@@ -5318,7 +4696,7 @@ mod tests {
             flush_ms: None,
         };
         let tx = tree
-            .resolve_tx(LEGACY_TX_BACKEND, "zephyr", Some(&board), &no_env)
+            .resolve_tx(LEGACY_TX_BACKEND, "zephyr", Some(board), &no_env)
             .unwrap();
         assert!(!tx.batch.value);
         assert_eq!(tx.batch.source, KnobSource::Board);
@@ -5327,7 +4705,7 @@ mod tests {
         // env rung overrides board — including explicit re-enable
         let env = |k: &str| (k == "NROS_ZENOH_TX_BATCH").then(|| "1".to_string());
         let tx = tree
-            .resolve_tx(LEGACY_TX_BACKEND, "zephyr", Some(&board), &env)
+            .resolve_tx(LEGACY_TX_BACKEND, "zephyr", Some(board), &env)
             .unwrap();
         assert!(tx.batch.value);
         assert_eq!(tx.batch.source, KnobSource::Env);
@@ -5580,7 +4958,7 @@ mod board_registry_knob_tests {
         );
         assert_eq!(k.registry["entity.max_subscribers"].as_integer(), Some(1));
         assert_eq!(k.registry["memory.heap_bytes"].as_integer(), Some(32768));
-        assert_eq!(k.zenoh.tx.batch, Some(true));
+        assert_eq!(k.zenoh.tx_batch, Some(true));
         assert_eq!(k.executor.max_cbs, Some(4));
         assert_eq!(k.registry["zenoh.tx_batch"].as_bool(), Some(true));
         assert_eq!(k.registry["executor.max_cbs"].as_integer(), Some(4));
