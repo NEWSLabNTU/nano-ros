@@ -402,7 +402,29 @@ board and RMW packages are self-contained.
 
 ### W12 - Batch: the identity rows
 
-- **Status:** OPEN (after W10)
+- **Status:** DONE (2026-11-21)
+- **Result:** the six rows read through `nros-env`, and `NROS_RMW`,
+  `NROS_NODE_NAME`, `NROS_NODE_NAMESPACE` and `NROS_SESSION_MODE` warn once
+  when they override a stated value (the image's `rmw`, the launch's node
+  name and namespace, the session file's `mode`; `nros_env::resolve_from`
+  names where a statement lives). Issue 2739 is fixed by making the read ACT:
+  `nros_node::env_override` renames every node the process creates, after
+  the launch's or the application's own name, as stock rcl's global
+  `__node:=` / `__ns:=` does, on all three roads; tables keyed by the
+  declared identity (launch remaps, node lookup) compare both sides through
+  the override. A set `NROS_SESSION_MODE` wins over the session file (its
+  `mode` property is left out of the open). `NROS_RMW` is compared, never
+  selected. The `freertos-posix` Rust road resolves through
+  `nros::env::resolve_hosted` (Decision 11), without the warning, like
+  `threadx-linux`. The PX4 examples read through the registry, and W11's
+  baseline loses its two W12 entries (104 to 102 entries, 163 to 156 files).
+  Acceptance ran per row on C, C++ and Rust `linux` images:
+  `tests/host_connect_facts.rs` (a third image per language, `<lang>_identity`,
+  and two new tests, one against a router reading the graph); the
+  `freertos-posix` Rust road was measured once by hand, because a lasting
+  fixture there needs a `(FreertosPosix, Rust)` matrix cell from the
+  board-support registry (left to a ruling). Measured in
+  [data](data/phase-581-w12-measure.md).
 - `ROS_DOMAIN_ID`, `NROS_LOCATOR`, `NROS_RMW`, `NROS_NODE_NAME`,
   `NROS_NODE_NAMESPACE`, `NROS_SESSION_MODE` through `nros-env`, with the
   mismatch warning for the four issue 2714 did not cover; the
