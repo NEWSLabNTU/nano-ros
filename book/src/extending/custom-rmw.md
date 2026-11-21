@@ -9,8 +9,7 @@ nano-ros's own backends are listed in the
 When your middleware is none of them (MQTT, a proprietary bus, a vendor's
 DDS), you write a backend: the code that turns publish, take, request and
 reply into your protocol. The backend is a package in your own workspace,
-found by its `package.xml` announcement the way nano-ros's own backends are,
-so nothing in nano-ros changes. By the end of this page an image selects
+found by its `package.xml` announcement, so nothing in nano-ros changes. By the end of this page an image selects
 your backend by name and publishes through it.
 
 If the protocol is zenoh or XRCE-DDS and only the wire is new,
@@ -24,8 +23,8 @@ If the protocol is zenoh or XRCE-DDS and only the wire is new,
   argues these against ROS 2's `rmw.h`.
 - You have chosen the backend's language. A Rust backend implements the
   traits of `nros-rmw`. A C or C++ backend fills the C table
-  `nros_rmw_vtable_t` from `<nros/rmw_vtable.h>`. Either way the runtime
-  calls the backend through that one C table.
+  `nros_rmw_vtable_t` from `<nros/rmw_vtable.h>`; the runtime calls every
+  backend through that table.
 - For the worked example below: a Linux host with nano-ros
   [installed](../start/install.md), and ROS 2 Humble (on Jazzy, replace
   `humble` in each command).
@@ -47,9 +46,9 @@ If the protocol is zenoh or XRCE-DDS and only the wire is new,
    A C backend fills the matching slots of `nros_rmw_vtable_t`
    (`create_session`, `drive_io`, `create_publisher`, `publish`,
    `create_subscription`, `take`, and the service and client slots). The
-   header states each slot's signature, ownership and blocking rules; the
-   [RMW API](../reference/platform-api.md#the-rmw-api) reference links its rendered form. A
-   slot the backend leaves `NULL` is reported as unsupported.
+   header states each slot's signature, ownership and blocking rules
+   ([RMW API](../reference/platform-api.md#the-rmw-api)). A slot the backend
+   leaves `NULL` is reported as unsupported.
 
 2. Keep to the I/O model. The buffers are the caller's: `publish_raw` gets a
    byte slice and `take_serialized` a slice to fill, both already CDR. Every
@@ -352,6 +351,11 @@ Complete examples:
 a small Rust backend registered through `RustBackendAdapter`, and
 [`nros-rmw-uorb`](https://github.com/NEWSLabNTU/nano-ros/tree/main/packages/rmw/uorb/nros-rmw-uorb),
 a C++ backend with its `package.xml` and `nros-rmw.toml`.
+
+## Declaring knobs in your own package
+
+A backend's own settings go in `nros-knobs.toml` beside `nros-rmw.toml`,
+owner word `myproto`: [the format](package-knobs.md).
 
 ## If it doesn't work
 
