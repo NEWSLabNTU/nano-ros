@@ -1370,6 +1370,12 @@ pub const NON_CELL_TESTS: &[(&str, NonCell)] = &[
         ),
     ),
     (
+        "host_env_notices",
+        NonCell::Probe(
+            "a linux image notices each variable it does not read once per process, refuses enforced security, and follows rcutils' console format (RFC-0140 D9)",
+        ),
+    ),
+    (
         "hosted_pool_exhaustion_console",
         NonCell::Probe(
             "a killed hosted image keeps its pool-exhaustion diagnostics on the console (issue 2492)",

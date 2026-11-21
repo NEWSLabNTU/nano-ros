@@ -1,0 +1,26 @@
+# phase-581 W14 (RFC-0140 D9, D11, Decision 5) -- the bringup of a one-package
+# workspace (RFC-0122 D3). The program is the owned entry
+# `src/env_notice_probe_c` (RFC-0071 D19): its own `main` opens two sessions
+# in one process, logs one line through the C logger, and exits, so the
+# bringup declares no component table. `tests/host_env_notices.rs` sets each
+# IGNORE variable and counts its notice (once per process, not once per
+# session), sets the enforced-security pair and finds the refusal, and sets
+# rcutils' console variables and reads the line's shape.
+#
+# Two sessions need a zenoh session pool of two: the zenoh shim's pool is a
+# fixed table, one slot by default.
+
+[system]
+name = "env_notice_probe_c"
+rmw = "zenoh"
+domain_id = 0
+default_images = ["linux"]
+
+[image_defaults]
+board = "linux"
+
+[image.linux]
+entry = "env_notice_probe_c"
+
+[image.linux.knobs.zenoh]
+max_sessions = 2
