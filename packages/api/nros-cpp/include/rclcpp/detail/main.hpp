@@ -44,7 +44,7 @@
 #include "rclc/detail/main.h"
 
 #if defined(NROS_CPP_STD) || (__STDC_HOSTED__ + 0) // hosted-family: hosted-console
-#include <cstdio>  // printf — listener readiness / received-sample lines
+#include <cstdio> // printf — listener readiness / received-sample lines
 #endif
 
 // The embedded (Zephyr) Board adapter is cooperatively
@@ -143,8 +143,8 @@ inline void install_platform_park(void* executor) {
 /// Returns the first non-zero `spin_once` code, else 0.
 inline int32_t component_spin_loop() {
     install_platform_park(::rclcpp::global_handle());
-    // RFC-0140 D11 — `$NROS_ENTRY_SPIN_MS` through its one reader (nros-env,
-    // reached through the nros-cpp FFI); 0 on a target with no environment.
+    // `$NROS_ENTRY_SPIN_MS` through its one reader (nros-env, reached
+    // through the nros-cpp FFI); 0 on a target with no environment.
     const uint32_t bound_ms = nros_cpp_entry_spin_ms();
     // The bounded (`NROS_ENTRY_SPIN_MS`) external-observer path is
     // exactly the shared wall-clock budgeted spin; reuse `rclcpp::spin()` (which
