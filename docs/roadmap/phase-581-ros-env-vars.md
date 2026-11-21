@@ -353,7 +353,7 @@ board and RMW packages are self-contained.
   `check-rmw-agnostic` exemptions are deleted; `nros_knob_build::emit`
   renders a package's env rows as `nros_env::EnvRow` statics when the
   package depends on `nros-env`. The sweep's IGNORE notices are built but
-  OFF (`nros_env::SWEEP_NOTICES`; W14 turns them on). Superseded: the
+  OFF (`nros_env::SWEEP_NOTICES`; W14 turned them on). Superseded: the
   image's generated run-row table of D5, because each package sweeps its own
   rows where its session opens (ruled 2026-11-21). Measured in
   [data](data/phase-581-w10-measure.md).
@@ -492,7 +492,36 @@ board and RMW packages are self-contained.
 
 ### W14 - Batch: IGNORE and REFUSE rows, logging
 
-- **Status:** OPEN (after W10)
+- **Status:** DONE (2026-11-21)
+- **Result:** `nros_env::SWEEP_NOTICES` is on: every set IGNORE row prints
+  `<VAR> is set, but nano-ros does not read it: <help>` once per process on
+  logger `nros.env` (core's sweep at each hosted resolve, the zenoh
+  package's at each session open). The sweep decides a REFUSE row's
+  `condition` (`NAME=VALUE` clauses joined by `&&`): `ROS_SECURITY_ENABLE`
+  refuses on `ROS_SECURITY_ENABLE=true && ROS_SECURITY_STRATEGY=Enforce`
+  and is noticed as ignored when set otherwise. `RMW_IMPLEMENTATION` is
+  compared at the hosted resolve with the implementation identifier of the
+  backend the resolved config opens on (`nros_rmw_cffi::backend_identifier`;
+  the library's stem, without `rmw_` and `_cpp`, contains the identifier, a
+  derivation in place of D9's fixed map because a core crate names no
+  backend) and noticed only when it does not; `Context.rmw`'s hint reads
+  it through `nros_env::get` (W11's baseline 99 to 98 entries). The two
+  `RCUTILS_*` console variables are read into `nros_log::console` by the
+  hosted resolver (and the `linux` board and the C entry when they install
+  the sink); the POSIX port's sink (every `nros_log` record, Rust, C and
+  C++) and the `linux` board's stdout `log` bridge render rcutils' tokens and
+  colour. Acceptance ran on a new C image opening two sessions
+  (`bins/env-notice-probe-c`, `tests/host_env_notices.rs`) and on the C, C++
+  and Rust identity images (`tests/host_connect_facts.rs`): each of the 14
+  IGNORE cases noticed exactly once over two sessions with no other notice;
+  `RMW_IMPLEMENTATION=rmw_zenoh_cpp` silent on all three roads,
+  `rmw_cyclonedds_cpp` noticed once; enforced security refuses naming the
+  row and what to do, before any session opens, on all three roads; the C
+  image's line follows `RCUTILS_CONSOLE_OUTPUT_FORMAT='[{severity}]
+  {message}'` and `RCUTILS_COLORIZED_OUTPUT`, and the C, C++ and Rust
+  identity images' notice line follows a format. A sourced Humble shell
+  (`ROS_LOCALHOST_ONLY=0`) gains one boot line. Measured in
+  [data](data/phase-581-w14-measure.md).
 - The notices of RFC-0140 D9 (discovery range, `RMW_IMPLEMENTATION` when it
   maps to another backend, `ROS_NAMESPACE` per W0, `ROS_LOG_DIR`, `ROS_HOME`,
   the two ignored `RCUTILS_*`, loans, `ZENOH_ROUTER_CONFIG_URI`, non-enforced
