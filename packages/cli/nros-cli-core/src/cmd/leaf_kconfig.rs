@@ -1026,7 +1026,10 @@ endif # NROS
             &[],
         );
         let r = render(&l, Some(Language::Cpp), &syms, &BTreeMap::new()).unwrap();
-        assert_eq!(rows(&r)["CONFIG_NROS_CAPABILITY_PARAM_SERVICES"], "y");
+        // phase-581 W9 -- a capability symbol is a registry knob, so its value
+        // is a `Kconfig.from-system-toml` default, not a fragment line.
+        assert!(!rows(&r).contains_key("CONFIG_NROS_CAPABILITY_PARAM_SERVICES"));
+        assert_eq!(knob_rows(&r)["CONFIG_NROS_CAPABILITY_PARAM_SERVICES"], "y");
     }
 
     /// Issue 2354 — a Cyclone image states what `NROS_RMW_CYCLONEDDS` depends
