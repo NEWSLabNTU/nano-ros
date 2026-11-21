@@ -27,6 +27,8 @@ name = "nros_rmw_cffi"
 # real image: `nros-node` deps `nros-log` non-optionally, so anything that links
 # an RMW backend already has it.
 nros-log = { workspace = true }
+# RFC-0140 D11 (phase-581 W15) — `NROS_RMW_TRACE_OPEN` through the one reader.
+nros-env = { workspace = true }
 nros-rmw = { workspace = true, default-features = false }
 portable-atomic = { version = "1", default-features = false }
 

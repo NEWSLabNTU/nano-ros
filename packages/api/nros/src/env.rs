@@ -410,6 +410,18 @@ fn report(env: &EnvRung<'_>, baked: &BootConfig<'_>, cfg: &ExecutorConfig<'_>) {
     } else {
         cfg.locator
     };
+    // phase-581 W15 — the backend named the same way on every road. A C/C++
+    // image bakes its `rmw`; a Rust one with a single linked backend bakes
+    // none and opens on that backend. Either way the backend is the image's
+    // stated `rmw` (it is what the build linked), so an unselected config
+    // names the backend it opens on, from the build: `rmw zenoh (baked)` on
+    // all three roads for one stated `rmw` (W12 measured `(unique)
+    // (default)` on Rust).
+    let (rmw_name, rmw_source) = match (cfg.rmw, image_backend(cfg)) {
+        (Some(r), _) => (r, source(env.rmw.is_some(), baked.rmw.is_some())),
+        (None, Some(linked)) => (linked, source(false, true)),
+        (None, None) => ("(unique)", source(false, false)),
+    };
     nros_log::log_info!(
         nros_log::get_logger("nros"),
         "boot config: domain {} ({}), locator {} ({}), rmw {} ({})",
@@ -417,8 +429,8 @@ fn report(env: &EnvRung<'_>, baked: &BootConfig<'_>, cfg: &ExecutorConfig<'_>) {
         source(env.domain_id.is_some(), baked.domain_id.is_some()),
         locator,
         source(env.locator.is_some(), baked.locator.is_some()),
-        cfg.rmw.unwrap_or("(unique)"),
-        source(env.rmw.is_some(), baked.rmw.is_some()),
+        rmw_name,
+        rmw_source,
     );
 }
 

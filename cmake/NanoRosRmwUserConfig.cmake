@@ -4,7 +4,7 @@
 # configures the middleware in the middleware's own language: an XML file named
 # by `CYCLONEDDS_URI`, naming an IP or a device. Application code knows nothing
 # about NICs. nano-ros should be the same — but on an RTOS there is no
-# environment to set and no filesystem to point at, so `env_lookup` returns
+# environment to set and no filesystem to point at, so `nros_env_get` returns
 # `nullptr` on a freestanding target and that rung is structurally dead.
 #
 # So the FILE is baked. The user writes the same document they would write for

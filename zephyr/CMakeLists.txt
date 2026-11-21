@@ -298,6 +298,11 @@ if(CONFIG_NROS_ZEPHYR_EDMA_WARM_RESET_QUIESCE)
     zephyr_library_sources(${CMAKE_CURRENT_LIST_DIR}/nros_edma_warm_reset.c)
 endif()
 zephyr_include_directories(${NROS_REPO_DIR}/packages/platform/nros-platform-api/include)
+# RFC-0140 D11 (phase-581 W15) — <nros/env.h>, which the C/C++ backends'
+# environment reads go through. On Zephyr every function in it is an inline
+# that answers "unset" (no process environment, native_sim included), so the
+# image references nothing from it.
+zephyr_include_directories(${NROS_REPO_DIR}/packages/core/nros-env/include)
 zephyr_library_sources(
     ${NROS_REPO_DIR}/packages/platform/nros-platform-zephyr/src/platform.c
     ${NROS_REPO_DIR}/packages/platform/nros-platform-zephyr/src/timer.c

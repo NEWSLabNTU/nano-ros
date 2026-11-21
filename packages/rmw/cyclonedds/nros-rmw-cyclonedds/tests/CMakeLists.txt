@@ -5,6 +5,17 @@
 # 117.12 swaps the stub for a real link against nros-rmw-cffi + adds
 # pub/sub interop tests against a stock `rmw_cyclonedds` peer.
 
+# RFC-0140 D11 (phase-581 W15) — the backend reads the environment through
+# <nros/env.h>, whose implementation is the Rust crate every image links. These
+# executables link the backend alone, so they take nros-env's C test double
+# instead (tests only; see the file). Attached to the backend target, so every
+# executable below that links it gets it.
+add_library(nros_env_test_shim STATIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../../../core/nros-env/test-double/nros_env_test_double.c")
+target_include_directories(nros_env_test_shim PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../../../core/nros-env/include")
+target_link_libraries(nros_rmw_cyclonedds INTERFACE nros_env_test_shim)
+
 add_executable(nros_rmw_cyclonedds_register_smoke register_smoke.cpp)
 target_link_libraries(nros_rmw_cyclonedds_register_smoke
     PRIVATE
@@ -720,6 +731,7 @@ target_include_directories(nros_rmw_cyclonedds_topic_prefix_test
     PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/../src"
 )
+target_link_libraries(nros_rmw_cyclonedds_topic_prefix_test PRIVATE nros_env_test_shim)
 nros_rmw_cyclonedds_add_test(
     NAME nros_rmw_cyclonedds_topic_prefix_test
     COMMAND nros_rmw_cyclonedds_topic_prefix_test

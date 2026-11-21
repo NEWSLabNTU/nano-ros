@@ -536,18 +536,11 @@ rmw_ret_t session_create(const char* /*locator*/, uint8_t /*mode*/, uint32_t dom
     // RFC-0140 D4 — a retired spelling of one of this package's variables is
     // REFUSED, never ignored: an ignored `NROS_RMW_CYCLONEDDS_SKIP_PREFIX`
     // silently changes every topic name on the wire. The table is this
-    // package's own (`cyclonedds_env.h`, generated from its nros-knobs.toml);
-    // `env_lookup` answers NULL where the target has no environment.
-    {
-        const char* replacement = nullptr;
-        const char* retired = nros_cyclonedds_env_retired_set(env_lookup, &replacement);
-        if (retired != nullptr) {
-            fprintf(stderr,
-                    "nros-rmw-cyclonedds: %s is retired and no longer read; set %s instead "
-                    "(unset %s)\n",
-                    retired, replacement, retired);
-            return NROS_RMW_RET_INVALID_ARGUMENT;
-        }
+    // package's own (`cyclonedds_env.h`, generated from its nros-knobs.toml),
+    // refused through <nros/env.h> (RFC-0140 D11: logged once on `nros.env`,
+    // and "unset" where the target has no environment).
+    if (nros_cyclonedds_env_refuse_retired() != 0) {
+        return NROS_RMW_RET_INVALID_ARGUMENT;
     }
 
     // phase-454 W6.c — RFC-0100 D11. The image's configured heap, against the
@@ -608,7 +601,7 @@ if (NROS_CYC_COMPOSE_DOMAIN || user_config[0] != '\0') {
     // Phase 192.4 — honor a user-supplied CYCLONEDDS_URI (inline XML or
     // `file://` ref) so the baked embedded runtime profile (buffer/stack
     // sizes, MaxAutoParticipantIndex, the 127.0.0.1 peer) is overridable
-    // without recompiling. FreeRTOS/ThreadX have no env, so `env_lookup`
+    // without recompiling. FreeRTOS/ThreadX have no env, so `nros_env_get`
     // returns null there — and native_sim's picolibc getenv sees no host
     // environment either (issue 0367). The hosted POSIX path below creates
     // the participant directly and already honors CYCLONEDDS_URI via
@@ -639,9 +632,8 @@ if (NROS_CYC_COMPOSE_DOMAIN || user_config[0] != '\0') {
     // `cyclone_config.hpp` for the parser evidence and for the one exception
     // (`<Thread>` is a list element, so it appends rather than overrides).
     //
-    // `env_lookup`, not `::getenv` — a cross libc's `<cstdlib>` aliases only
-    // a subset of the C names into `std::`, and which subset differs per libc
-    // (see `service.cpp`'s `env_u64`).
+    // `nros_env_get` (<nros/env.h>, RFC-0140 D11), not `::getenv`: the one
+    // reader, which answers NULL where the target has no environment.
     // ORDER IS PRECEDENCE, lowest first (see `cyclone_config.hpp`): the baked
     // baseline, then the Kconfig blob, then the BRINGUP's own file, then the
     // environment. The bringup outranks Kconfig because it is the thing the
@@ -649,23 +641,27 @@ if (NROS_CYC_COMPOSE_DOMAIN || user_config[0] != '\0') {
     // because that is how a ROS 2 user overrides a shipped config at run time
     // without rebuilding, and taking that away would be the opposite of this
     // phase's goal.
-    const char* env_uri = env_lookup("CYCLONEDDS_URI");
+    const char* env_uri = nros_env_get(NROS_ENV_CYCLONEDDS_URI);
     // RFC-0140 D9 (phase-581 W13) — compare and report: the variable and a
     // baked file COMPOSE (both apply, the variable's values over the file's,
     // a list element appended), which a ROS 2 user who expects the variable
-    // to replace the file would not guess. Once per process.
-    // phase-581 W15 moves the read behind <nros/env.h> with the rest
-    // of this package's reads, and the line to logger `nros.env`.
+    // to replace the file would not guess. Once per process, on logger
+    // `nros.env` (phase-581 W15).
     if (env_uri != nullptr && env_uri[0] != '\0' && user_config[0] != '\0') {
-        static bool warned = false;
-        if (!warned) {
-            warned = true;
-            fprintf(stderr,
-                    "nros-rmw-cyclonedds: CYCLONEDDS_URI=%s composes with the image's baked "
-                    "rmw_config: Cyclone applies both, the variable's values over the file's "
-                    "(a list element appends)\n",
-                    env_uri);
+        // One `nros_log` record, whose body must fit its 256-byte buffer (a
+        // longer one is dropped, not truncated): a long value is elided, as
+        // the boot line elides a long locator.
+        size_t uri_len = 0;
+        while (env_uri[uri_len] != '\0') {
+            ++uri_len;
         }
+        static char line[224];
+        snprintf(line, sizeof(line),
+                 "CYCLONEDDS_URI=%s composes with the image's baked rmw_config: Cyclone "
+                 "applies both, the variable's values over the file's (a list element "
+                 "appends)",
+                 uri_len > 64 ? "(long)" : env_uri);
+        (void)nros_env_warn_once(NROS_ENV_CYCLONEDDS_URI, line);
     }
     const char* frags[4] = {kEmbeddedCycloneConfig, kKconfigCycloneConfig,
                             user_config, env_uri};

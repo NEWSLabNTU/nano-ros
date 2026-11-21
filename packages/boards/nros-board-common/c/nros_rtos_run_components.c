@@ -174,34 +174,16 @@ typedef int32_t (*nros_c_component_setup_fn)(void* executor);
 
 /* ---- The bounded spin budget ----
  *
- * `$NROS_ENTRY_SPIN_MS` is the bounded external-observer test path, and the
- * C++ sibling reads it behind `#if defined(NROS_CPP_STD) || __STDC_HOSTED__`.
- * The same guard applies here and for the same reason: a freestanding FreeRTOS
- * firmware image has no environment to read, while the POSIX simulator board
- * does and the test lane uses it. Where there is no environment the bound is
- * simply absent and the loop is unbounded, which is what firmware wants. */
-#if defined(NROS_CPP_STD) || (__STDC_HOSTED__ + 0)
-#include <stdlib.h>
+ * `$NROS_ENTRY_SPIN_MS` is the bounded external-observer test path. Read by
+ * its one reader (RFC-0140 D11: `nros-env`, through the nros-cpp FFI, as the
+ * C++ sibling reads it), which answers 0 on a target with no environment: a
+ * freestanding FreeRTOS firmware image has none, the POSIX simulator board
+ * does and the test lane uses it. Where it answers 0 the loop is unbounded,
+ * which is what firmware wants. */
+extern uint32_t nros_cpp_entry_spin_ms(void);
 static uint32_t nros_freertos_entry_spin_bound_ms(void) {
-    const char* env = getenv("NROS_ENTRY_SPIN_MS");
-    if (env == NULL || env[0] == '\0') {
-        return 0u;
-    }
-    /* Hand-parsed rather than `strtoul`, matching `detail::entry_parse_u32`:
-     * the C++ sibling cannot use the C library here either, and two parsers
-     * that disagree about a malformed value would be a difference nobody
-     * reads. Non-digits end the number, as there. */
-    uint32_t v = 0u;
-    for (const char* s = env; *s >= '0' && *s <= '9'; ++s) {
-        v = v * 10u + (uint32_t)(*s - '0');
-    }
-    return v;
+    return nros_cpp_entry_spin_ms();
 }
-#else
-static uint32_t nros_freertos_entry_spin_bound_ms(void) {
-    return 0u;
-}
-#endif
 
 /* The per-tick cooperative yield, mirroring `detail::entry_tick_yield` in
  * `<rclcpp/detail/main.hpp>` one for one — same condition, same body, same emptiness

@@ -2448,27 +2448,14 @@ unsafe fn optional_cstr_arg(p: *const c_char) -> *const c_char {
 // RTOS road this mode is not compiled out, it does not exist.
 // ---------------------------------------------------------------------------
 
-/// The census switch's variable name, stated once.
-///
-/// A NAME and not a literal at the call site, deliberately. `check-config-knob-census`
-/// reads every `src/*.rs` of this crate as a BUILD-TIME source (the crate's
-/// manifest names `nros-build-helpers`, which is what puts it in that scan),
-/// and it would classify a literal here as a build knob that has to be
-/// entered in the ladder census. This is not a build knob: it is a RUNTIME
-/// switch read once, in the hosted boot funnel, by a process that is about to
-/// construct components. `$NROS_ENTRY_SPIN_MS` two functions down is a literal
-/// because it IS entered there; when phase-461 W1 releases
-/// `scripts/check/config-knob-census.py`, entering this name beside it as
-/// infrastructure and spelling the literal back would be equally correct.
-#[cfg(all(feature = "rmw-cffi", feature = "env"))]
-const CENSUS_OUT_ENV: &str = "NROS_CENSUS_OUT";
-
 /// `$NROS_CENSUS_OUT` -- the census file a hosted run writes instead of
 /// spinning. `None` when unset or empty (an empty value is "unset", the same
 /// reading `optional_cstr_arg` gives an empty baked string).
+///
+/// phase-581 W15 — the row through its reader (RFC-0140 D11).
 #[cfg(all(feature = "rmw-cffi", feature = "env"))]
 fn census_out_path() -> Option<&'static str> {
-    nros::env::var(CENSUS_OUT_ENV).filter(|raw| !raw.is_empty())
+    nros::nros_env::path(&nros::nros_env::NROS_CENSUS_OUT)
 }
 
 // ---------------------------------------------------------------------------
@@ -2492,11 +2479,7 @@ fn census_out_path() -> Option<&'static str> {
 mod profile_edge {
     use nros::env;
 
-    /// The profile switch's variable name, stated once (see `CENSUS_OUT_ENV`
-    /// for why a name and not a literal).
-    const PROFILE_OUT_ENV: &str = "NROS_PROFILE_OUT";
-    /// The run's free-text `coverage.inputs` (what the run was fed).
-    const PROFILE_INPUTS_ENV: &str = "NROS_PROFILE_INPUTS";
+    use nros::nros_env::{self, NROS_PROFILE_INPUTS, NROS_PROFILE_OUT};
 
     /// The file `arm` was given. Set once, before `install`; the process
     /// environment it points into lives for the process.
@@ -2519,10 +2502,10 @@ mod profile_edge {
     }
 
     /// Arm the host profile when `$NROS_PROFILE_OUT` names a file (empty is
-    /// unset). Idempotent: a sched-task boot opens one executor per sched task, and they
+    /// unset; both rows read through `nros_env`, RFC-0140 D11). Idempotent: a sched-task boot opens one executor per sched task, and they
     /// share the one profile.
     pub(super) fn arm() {
-        let Some(path) = env::var(PROFILE_OUT_ENV).filter(|p| !p.is_empty()) else {
+        let Some(path) = nros_env::path(&NROS_PROFILE_OUT) else {
             return;
         };
         if nros::profile::enabled() {
@@ -2531,8 +2514,8 @@ mod profile_edge {
         PATH.with(|p| *p = Some(path));
         nros::profile::install(thread_key, sink);
         let launch = env::exe_name().unwrap_or_default();
-        let inputs =
-            env::var(PROFILE_INPUTS_ENV).unwrap_or("live run; no replayed input set was named");
+        let inputs = nros_env::get(&NROS_PROFILE_INPUTS)
+            .unwrap_or("live run; no replayed input set was named");
         nros::profile::enable(&launch, inputs);
     }
 }
@@ -4478,6 +4461,19 @@ pub unsafe extern "C" fn nros_cpp_entry_spin_budget_ms(handle: *mut c_void) -> i
     // and enrolled components, taken by the thread that spins it.
     let budget = unsafe { &*exec }.entry_spin_budget();
     budget.as_millis().min(i32::MAX as u128) as i32
+}
+
+/// `$NROS_ENTRY_SPIN_MS`, the bounded spin of a C or C++ entry, in
+/// milliseconds (saturated at `u32::MAX`), or 0 for an unbounded one (unset,
+/// `0`, `forever`, not a number, or a target with no environment).
+///
+/// RFC-0140 D11 (phase-581 W15) — the row's one reader, `nros_env`, for the
+/// two C funnels that cannot call it in Rust (`<rclcpp/detail/main.hpp>`'s
+/// `component_spin_loop` and `nros_rtos_run_components.c`). Every target: an
+/// RTOS image answers 0, so neither funnel needs a hosted guard.
+#[unsafe(no_mangle)]
+pub extern "C" fn nros_cpp_entry_spin_ms() -> u32 {
+    nros::nros_env::nros_env_entry_spin_ms()
 }
 
 /// Spin the executor for `duration_ms`, budgeted by WALL-CLOCK time.
@@ -11200,11 +11196,12 @@ fn resolve_boot(
 /// "unbounded" for any value above 4.29e9 ms while the `u64` site accepted it.
 /// Both take the same answer now, and the entry that wants 32 bits saturates
 /// rather than wrapping to a value nobody asked for.
+///
+/// phase-581 W15 — through `nros_env::entry_spin_ms`, the reader every road
+/// shares (`forever` is unbounded here, as any non-number was).
 #[cfg(feature = "env")]
 fn entry_spin_ms() -> u64 {
-    nros::env::var("NROS_ENTRY_SPIN_MS")
-        .and_then(|s| s.parse::<u64>().ok())
-        .unwrap_or(0)
+    nros::nros_env::entry_spin_ms().unwrap_or(0)
 }
 
 // ── Serialization format (RFC-0088 D5) ──────────────────────────────────

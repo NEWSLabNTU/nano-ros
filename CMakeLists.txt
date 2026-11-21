@@ -307,7 +307,9 @@ if(NOT TARGET NanoRos)
             "${CMAKE_CURRENT_SOURCE_DIR}/packages/platform/nros-platform-api/include"
             "${CMAKE_CURRENT_SOURCE_DIR}/packages/api/nros-c/include"
             "${CMAKE_CURRENT_SOURCE_DIR}/packages/api/nros-cpp/include"
-            "${CMAKE_CURRENT_SOURCE_DIR}/packages/core/nros-rmw-abi/include")
+            "${CMAKE_CURRENT_SOURCE_DIR}/packages/core/nros-rmw-abi/include"
+            # RFC-0140 D11 — <nros/env.h> (phase-581 W15).
+            "${CMAKE_CURRENT_SOURCE_DIR}/packages/core/nros-env/include")
     endif()
     # Phase 159 — NanoRos::NanoRosCpp ALIAS for NuttX path (where
     # nros-cpp's add_subdirectory is skipped). C++ examples

@@ -45,7 +45,6 @@
 
 #if defined(NROS_CPP_STD) || (__STDC_HOSTED__ + 0) // hosted-family: hosted-console
 #include <cstdio>  // printf — listener readiness / received-sample lines
-#include <cstdlib> // getenv — bounded-spin ($NROS_ENTRY_SPIN_MS)
 #endif
 
 // The embedded (Zephyr) Board adapter is cooperatively
@@ -71,17 +70,6 @@
 namespace rclcpp {
 namespace board {
 namespace detail {
-
-// ----- parse helper (no STL) ----------------------------------------
-
-inline uint32_t entry_parse_u32(const char* s) {
-    uint32_t v = 0;
-    if (s == nullptr) return 0;
-    for (; *s >= '0' && *s <= '9'; ++s) {
-        v = v * 10 + static_cast<uint32_t>(*s - '0');
-    }
-    return v;
-}
 
 // Per-tick cooperative yield in the shared component spin loop.
 // Native relies on `spin_once`'s blocking I/O wait for pacing (no-op here);
@@ -155,13 +143,9 @@ inline void install_platform_park(void* executor) {
 /// Returns the first non-zero `spin_once` code, else 0.
 inline int32_t component_spin_loop() {
     install_platform_park(::rclcpp::global_handle());
-    uint32_t bound_ms = 0;
-#if defined(NROS_CPP_STD) || (__STDC_HOSTED__ + 0) // hosted-family: hosted-console
-    const char* env = ::std::getenv("NROS_ENTRY_SPIN_MS");
-    if (env != nullptr && env[0] != '\0') {
-        bound_ms = entry_parse_u32(env);
-    }
-#endif
+    // RFC-0140 D11 — `$NROS_ENTRY_SPIN_MS` through its one reader (nros-env,
+    // reached through the nros-cpp FFI); 0 on a target with no environment.
+    const uint32_t bound_ms = nros_cpp_entry_spin_ms();
     // The bounded (`NROS_ENTRY_SPIN_MS`) external-observer path is
     // exactly the shared wall-clock budgeted spin; reuse `rclcpp::spin()` (which
     // forwards to the single `nros_cpp_spin_for` CFFI) instead of a fourth

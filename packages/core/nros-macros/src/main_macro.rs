@@ -5520,15 +5520,9 @@ fn hosted_std_scaffold_ts(links_std: bool) -> proc_macro2::TokenStream {
         // `#[allow(dead_code)]` — the multi-sched-task `run_sched_tasks` entry path
         // (Phase 228.G) owns its own spin and never calls these, so they
         // are unused in that emit; harmless in the single-sched-task path.
-        #[cfg(not(any(target_os = "none", target_os = "nuttx")))]
-        #[allow(dead_code)]
-        fn __nros_env_usize(name: &str, default: usize) -> usize {
-            ::std::env::var(name)
-                .ok()
-                .and_then(|v| v.parse::<usize>().ok())
-                .unwrap_or(default)
-        }
-
+        // RFC-0140 D11 (phase-581 W15): the spin controls are read by
+        // `nros_env`'s one reader each, the same functions every other road
+        // calls.
         // issue 0274 — unbounded hosted spin (`spin = "forever"` macro
         // arg / `NROS_ENTRY_SPIN_MS=forever` env). Runs until a spin error
         // or a termination signal: issue 1732 — the board's guard turns
@@ -5575,10 +5569,14 @@ fn hosted_std_scaffold_ts(links_std: bool) -> proc_macro2::TokenStream {
             (),
             ::nros::__macro_support::nros_platform::RuntimeError,
         > {
-            if ::std::env::var_os("NROS_CENSUS_OUT").is_some_and(|v| !v.is_empty()) {
+            if ::nros::__macro_support::nros_env::path(
+                &::nros::__macro_support::nros_env::NROS_CENSUS_OUT,
+            )
+            .is_some()
+            {
                 return ::core::result::Result::Ok(());
             }
-            if __nros_env_usize("NROS_ENTRY_SPIN_MS", 0) > 0 {
+            if ::nros::__macro_support::nros_env::entry_spin_ms().is_some() {
                 return __nros_hosted_spin_if_requested(runtime);
             }
             __nros_hosted_spin_forever(runtime)
@@ -5594,19 +5592,22 @@ fn hosted_std_scaffold_ts(links_std: bool) -> proc_macro2::TokenStream {
         > {
             // issue 0274 — `NROS_ENTRY_SPIN_MS=forever` joins the numeric
             // values as an env-side unbounded opt-in.
-            if ::std::env::var("NROS_ENTRY_SPIN_MS").as_deref() == Ok("forever") {
-                return __nros_hosted_spin_forever(runtime);
-            }
-            let total_ms = __nros_env_usize("NROS_ENTRY_SPIN_MS", 0);
-            if total_ms == 0 {
-                return ::core::result::Result::Ok(());
-            }
+            let total_ms = match ::nros::__macro_support::nros_env::entry_spin() {
+                ::nros::__macro_support::nros_env::EntrySpin::Forever => {
+                    return __nros_hosted_spin_forever(runtime);
+                }
+                ::nros::__macro_support::nros_env::EntrySpin::Unbounded => {
+                    return ::core::result::Result::Ok(());
+                }
+                ::nros::__macro_support::nros_env::EntrySpin::Bounded(ms) => ms,
+            };
 
-            let step_ms = __nros_env_usize("NROS_ENTRY_SPIN_STEP_MS", 10)
+            let step_ms = (::nros::__macro_support::nros_env::entry_spin_step_ms() as u64)
                 .clamp(1, total_ms.max(1));
-            let expect_messages = __nros_env_usize("NROS_ENTRY_EXPECT_MESSAGE_CALLBACKS", 0);
+            let expect_messages =
+                ::nros::__macro_support::nros_env::entry_expect_message_callbacks();
             let deadline = ::std::time::Instant::now()
-                + ::std::time::Duration::from_millis(total_ms as u64);
+                + ::std::time::Duration::from_millis(total_ms);
 
             loop {
                 // issue 1732 — a termination signal ends a bounded spin too.

@@ -9,7 +9,8 @@
 #include <px4_platform_common/log.h>
 #include <uORB/topics/debug_key_value.h>
 
-#include <cstdlib>
+#include <nros/env.h>
+
 #include <cstring>
 
 // The outward backend, chosen when libnros_cpp.a was built
@@ -91,8 +92,9 @@ void on_sample(const DebugKeyValueIn& in) {
     }
     g_self = this;
 
-    // The outward node, on the named networked session.
-    const char* out_locator = std::getenv("NROS_LOCATOR");
+    // The outward node, on the named networked session. `NROS_LOCATOR` through
+    // its one reader (RFC-0140 D11, <nros/env.h>).
+    const char* out_locator = nros_env_get("NROS_LOCATOR");
     if (out_locator == nullptr || out_locator[0] == '\0') {
         out_locator = kDefaultOutLocator;
     }

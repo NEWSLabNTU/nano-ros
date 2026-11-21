@@ -7,10 +7,14 @@
  * statement" rule with its warning, and a once-per-variable bitset so a line is
  * logged at most once per process.
  *
- * A FREESTANDING translation unit (`__STDC_HOSTED__ == 0`, e.g. an
- * `arm-none-eabi` build with `-ffreestanding`) has no environment and no
- * `getenv`: there every function below is an inline that answers "unset", and
- * nothing is referenced at link time.
+ * A target with no process environment has these as inlines that answer
+ * "unset", and nothing is referenced at link time: a FREESTANDING translation
+ * unit (`__STDC_HOSTED__ == 0`, e.g. an `arm-none-eabi` build with
+ * `-ffreestanding`, which has no `getenv` either), Zephyr (`native_sim`
+ * included: its picolibc `getenv` sees no host variable), and anything that is
+ * not a Linux or NuttX process (the Rust crate's own rule, `HAS_ENVIRONMENT`).
+ * So a C or C++ backend includes this header on every road and calls it
+ * unconditionally.
  */
 #ifndef NROS_ENV_H
 #define NROS_ENV_H
@@ -22,7 +26,9 @@
 extern "C" {
 #endif
 
-#if defined(__STDC_HOSTED__) && __STDC_HOSTED__ == 0
+#if (defined(__STDC_HOSTED__) && __STDC_HOSTED__ == 0) || defined(__ZEPHYR__) || \
+    !(defined(__linux__) || defined(__NuttX__))
+#define NROS_ENV_HAS_ENVIRONMENT 0
 
 static inline const char* nros_env_get(const char* name) {
     (void)name;
@@ -58,7 +64,18 @@ static inline int nros_env_refuse_retired(const char* retired, const char* repla
     return 0;
 }
 
+static inline int nros_env_warn_once(const char* key, const char* message) {
+    (void)key;
+    (void)message;
+    return 0;
+}
+
+static inline uint32_t nros_env_entry_spin_ms(void) {
+    return 0;
+}
+
 #else
+#define NROS_ENV_HAS_ENVIRONMENT 1
 
 /* `getenv(name)`, or NULL where the image has no environment. */
 const char* nros_env_get(const char* name);
@@ -80,6 +97,15 @@ int nros_env_notice_if_set(const char* name, const char* help);
 /* A retired spelling: when `retired` is set, log once that it is refused,
  * naming `replacement`, and return 1; the caller then refuses to start. */
 int nros_env_refuse_retired(const char* retired, const char* replacement);
+
+/* Warn once per process, keyed on `key` (a variable's name), on logger
+ * `nros.env`: a backend's own words about a variable it reads. Returns 1 when
+ * this call printed it. */
+int nros_env_warn_once(const char* key, const char* message);
+
+/* `NROS_ENTRY_SPIN_MS`, the bounded spin of a hosted entry, in ms (saturated);
+ * 0 for an unbounded spin (unset, `0`, `forever`, not a number). */
+uint32_t nros_env_entry_spin_ms(void);
 
 #endif
 
