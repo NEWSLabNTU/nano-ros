@@ -2835,12 +2835,16 @@ help = "rmw_zenoh_cpp's own variables (RMW_ZENOH_CONFIG_URI, ...); nano-ros read
 name = "ROS_AUTOMATIC_DISCOVERY_RANGE"
 foreign = "ros2"
 disposition = "ignore"
+# Stock ROS 2's own default: set to it, nothing changes there either.
+silent = ["SUBNET"]
 help = "Discovery scope is the middleware file's (rmw_config)."
 
 [[env]]
 name = "ROS_DISABLE_LOANED_MESSAGES"
 foreign = "ros2"
 disposition = "ignore"
+# Stock ROS 2's own default: set to it, nothing changes there either.
+silent = ["0"]
 help = "nano-ros does not switch loans by the environment."
 
 [[env]]
@@ -2861,6 +2865,8 @@ help = "nano-ros writes no log file."
 name = "ROS_LOCALHOST_ONLY"
 foreign = "ros2"
 disposition = "ignore"
+# Stock ROS 2's own default: set to it, nothing changes there either.
+silent = ["0"]
 help = "Discovery scope is the middleware file's (rmw_config)."
 
 [[env]]
