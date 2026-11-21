@@ -740,7 +740,7 @@ fn read_env_context(source: ContextSource) -> Result<Context, InitError> {
     // to `resolve_backend`, which answers `Unknown` and fails the open.
     let rmw = crate::rmw_selector()
         .map(|s| alloc::string::String::from(s.as_str()))
-        .or_else(|| crate::env::var("RMW_IMPLEMENTATION").map(alloc::string::String::from))
+        .or_else(|| nros_env::get(&nros_env::RMW_IMPLEMENTATION).map(alloc::string::String::from))
         .unwrap_or_default();
     Ok(Context {
         domain_id,

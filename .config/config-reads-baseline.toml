@@ -130,14 +130,6 @@ files = [
 
 [[bypass]]
 category = "env-row"
-name = "RMW_IMPLEMENTATION"
-reason = "run-time read of an env row outside nros-env; W14 (the IGNORE notice when it names another backend) moves it behind `nros_env::get` / `<nros/env.h>`"
-files = [
-    "packages/api/nros/src/init.rs",
-]
-
-[[bypass]]
-category = "env-row"
 name = "RUST_LOG"
 reason = "run-time read of an env row outside nros-env; W15 (operational rows) moves it behind `nros_env::get` / `<nros/env.h>`"
 files = [

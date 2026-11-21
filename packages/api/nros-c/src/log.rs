@@ -243,6 +243,10 @@ pub fn ensure_default_sinks() {
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
         .is_ok()
     {
+        // RFC-0140 Decision 5 -- rcutils' console variables, before the sink
+        // prints its first line.
+        #[cfg(any(target_os = "linux", target_os = "nuttx"))]
+        nros::env::apply_console_style();
         nros_log::init(nros_platform_cffi::log::default_sinks());
         // Issue 1875 -- and the `log` crate into the same sinks, which every
         // Rust image gets from `nros::main!`. Without it the framework's
@@ -267,6 +271,8 @@ pub fn ensure_default_sinks() {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rclc_log_init() {
     DEFAULT_SINKS_INSTALLED.store(true, Ordering::Release);
+    #[cfg(any(target_os = "linux", target_os = "nuttx"))]
+    nros::env::apply_console_style();
     nros_log::init(nros_platform_cffi::log::default_sinks());
     // Issue 1875 -- see `ensure_default_sinks`.
     #[cfg(feature = "log")]

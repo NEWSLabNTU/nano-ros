@@ -282,8 +282,43 @@ pub fn rmw_selector() -> Option<nros_core::heapless::String<RMW_SELECTOR_CAP>> {
     nros_core::heapless::String::try_from(s).ok()
 }
 
+/// Install the Linux console sink's style from rcutils' two console
+/// variables: `RCUTILS_CONSOLE_OUTPUT_FORMAT` (rcutils' `{severity}`,
+/// `{name}`, `{message}`, ... tokens) and `RCUTILS_COLORIZED_OUTPUT` (`1`
+/// colours each line by severity, `0` never; unset or any other value keeps
+/// the sink's default, no colour). Idempotent; called by every hosted resolve
+/// before its first line, and by a board or C entry that installs the sink.
+// RFC-0140 D9, Decision 5 (phase-581 W14).
+pub fn apply_console_style() {
+    let format = nros_env::get_cstr(&nros_env::RCUTILS_CONSOLE_OUTPUT_FORMAT);
+    let colorized = match row(&nros_env::RCUTILS_COLORIZED_OUTPUT) {
+        Some("1") => Some(true),
+        Some("0") => Some(false),
+        _ => None,
+    };
+    nros_log::console::set_style(format, colorized);
+}
+
+/// The backend the resolved config opens its session on, by implementation
+/// identifier (`zenoh`): the selector's, else the image's one registered
+/// backend.
+fn image_backend(cfg: &ExecutorConfig<'_>) -> Option<&'static str> {
+    #[cfg(feature = "rmw-cffi")]
+    {
+        nros_rmw_cffi::backend_identifier(cfg.rmw.map(str::as_bytes))
+    }
+    #[cfg(not(feature = "rmw-cffi"))]
+    {
+        let _ = cfg;
+        None
+    }
+}
+
 /// The environment as an [`EnvRung`], for [`ExecutorConfig::resolve_with`].
 fn env_rung() -> Result<EnvRung<'static>, BootConfigError> {
+    // RFC-0140 Decision 5 -- the console style first, so every line this
+    // resolve logs (the sweep's notices included) is in it.
+    apply_console_style();
     // RFC-0140 D11 — the startup sweep over core's rows: a retired spelling
     // (phase-484 W8c's `ZENOH_LOCATOR`/`ZENOH_MODE`) is REFUSED, never
     // ignored, because an ignored `ZENOH_LOCATOR` dials the default router and
@@ -419,6 +454,10 @@ pub fn try_resolve_hosted<'a>(
     nros_node::executor::env_identity::install(env.node_name, env.namespace);
     let cfg = ExecutorConfig::try_resolve_with(baked, Some(env))?;
     report(&env, &baked, &cfg);
+    // RFC-0140 D9 -- `RMW_IMPLEMENTATION` selects nothing; it is noticed
+    // (once) only when it names a backend other than the one this config
+    // opens on, so a shell sourced for the image's own backend stays quiet.
+    nros_env::notice_rmw_implementation(image_backend(&cfg));
     Ok(cfg)
 }
 
