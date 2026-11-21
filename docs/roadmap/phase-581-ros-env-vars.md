@@ -339,7 +339,8 @@ board and RMW packages are self-contained.
   a matrix cell: no `[[fixture]]` builder builds a make-road kernel, and what
   it checks is one platform contract (NSH's environment reaching the reader),
   not a matrix workload. How to reproduce it, and a make-road `distclean` gap
-  it found, are in [data](data/phase-581-w10-measure.md) section 4.
+  it found (fixed by issue 2781; the fixture now cleans with `make distclean`),
+  are in [data](data/phase-581-w10-measure.md) section 4.
   Landed: the crate `packages/core/nros-env` with `get`, `resolve`,
   `notice_if_set`, `refuse_if_set`, `refuse_retired`, `sweep`, the
   once-per-row bitset and the C ABI behind `<nros/env.h>`; core's rows
