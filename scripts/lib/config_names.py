@@ -29,6 +29,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import config_exemptions as cx
 import git_grep
 
 try:
@@ -69,7 +70,8 @@ def derive_id(key: str) -> str:
 
 def load(path: Path = DATA, text: str | None = None) -> dict:
     """The data file, validated: `measure`, `banned` {ending: reason},
-    `allow` {term: reason}, `framework` {symbol: reason}, `baseline` [entry],
+    `allow` {term: reason}, `framework` {symbol: reason} (config-exemptions.toml's
+    `kconfig` list), `baseline` [entry],
     `case` [case], `case_context`."""
     doc = tomllib.loads(text) if text is not None else tomllib.loads(path.read_text())
     units = doc.get("units", {})
@@ -84,11 +86,13 @@ def load(path: Path = DATA, text: str | None = None) -> dict:
         if not a.get("term") or not str(a.get("reason", "")).strip():
             errors.append(f"[[units.allow]] {a!r}: `term` and a non-empty `reason`")
         allow[a.get("term")] = a.get("reason")
-    framework = {}
-    for f in doc.get("framework", []):
-        if not f.get("symbol") or not str(f.get("reason", "")).strip():
-            errors.append(f"[[framework]] {f!r}: `symbol` and a non-empty `reason`")
-        framework[f.get("symbol")] = f.get("reason")
+    # phase-581 W16: a hand Kconfig symbol that is structure, not a setting, is
+    # a `kconfig` exemption in config-exemptions.toml (the one list of names that
+    # are not rows, RFC-0140 D7); this file's own `[[framework]]` list is gone.
+    if "framework" in doc:
+        errors.append("[[framework]] moved to config-exemptions.toml (`[[exempt]] list = "
+                      "\"kconfig\"`, with the reason): one list of names that are not rows")
+    framework = cx.reasons("kconfig")
     baseline = doc.get("baseline", [])
     seen = set()
     for e in baseline:

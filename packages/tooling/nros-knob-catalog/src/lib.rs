@@ -1475,6 +1475,7 @@ pub fn derive_id(key: &str) -> String {
     key.to_ascii_uppercase().replace('.', "_")
 }
 
+pub mod exemptions;
 pub mod naming;
 mod views;
 pub use views::{env_header, kconfig_packages, kconfig_rows, registry_cmake};

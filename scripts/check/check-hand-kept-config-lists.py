@@ -45,21 +45,17 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+import config_exemptions as cx  # noqa: E402
 import config_names as cn  # noqa: E402
 import knob_registry as kr  # noqa: E402
 
-try:
-    import tomllib
-except ModuleNotFoundError:  # Python < 3.11
-    import tomli as tomllib
-
 REPO = cn.REPO
-EXEMPTIONS = REPO / "packages/tooling/nros-knob-catalog/config-exemptions.toml"
+EXEMPTIONS = cx.PATH
 KCONFIG_FILES = ("zephyr/Kconfig", "integrations/nuttx/Kconfig")
 PLATFORM_CONFIG = "packages/tooling/nros-platform-config/src/platform_config.rs"
 # The typed tenants, GENERATED from the registry's ladder rows (phase-581 W9).
 TENANTS = "packages/tooling/nros-platform-config/src/tenants.rs"
-LISTS = ("kconfig", "tenant", "cmake", "build-env", "read")
+LISTS = cx.LISTS
 # `read` entries are `check-config-reads-through-registry`'s (RFC-0140 G3, phase-581
 # W15): a name an environment read names. That gate holds them to the tree; this
 # one collects nothing for that list, so it skips their staleness.
@@ -226,34 +222,10 @@ def collect():
 
 
 def load_exemptions(path=EXEMPTIONS, text=None):
-    doc = tomllib.loads(text if text is not None else path.read_text())
-    problems = []
-    entries = {}
-    for kind in ("exempt", "pending"):
-        for i, e in enumerate(doc.get(kind, [])):
-            where = f"[[{kind}]] #{i + 1} ({e.get('name', '?')})"
-            if e.get("list") not in LISTS:
-                problems.append(f"{where}: `list` is one of {list(LISTS)}")
-                continue
-            if not isinstance(e.get("reason"), str) or not e["reason"].strip():
-                problems.append(f"{where}: an entry with an empty reason fails -- say why "
-                                "it is not a registry row")
-            k = (e["list"], e.get("name"))
-            if k in entries:
-                problems.append(f"{where}: `{k[1]}` ({k[0]}) is listed twice")
-            entries[k] = kind
-    n_pending = sum(1 for v in entries.values() if v == "pending")
-    if doc.get("pending_entries") != n_pending:
-        problems.append(f"`pending_entries = {doc.get('pending_entries')}` but the file holds "
-                        f"{n_pending} [[pending]] entries; the number only goes down, so lower "
-                        "it with every fold (a new name is a row or an exemption, never pending)")
-    # phase-581 W9 ended at zero (RFC-0140 G4): the table stays so a later
-    # campaign can classify before it folds, but the ceiling is now 0.
-    if n_pending or doc.get("pending_entries", 0) != 0:
-        problems.append(f"{n_pending} [[pending]] entries: the count reached zero with "
-                        "phase-581 W9 and stays there -- fold the name into a row or "
-                        "exempt it with a reason")
-    return entries, problems
+    """`(entries, problems)`, entries `{(list, name): kind}`: the one loader's
+    answer (`scripts/lib/config_exemptions.py`, phase-581 W16)."""
+    entries, problems = cx.load(path, text)
+    return {k: e["kind"] for k, e in entries.items()}, problems
 
 
 def judge(found, entries, tenant_keys, names):
