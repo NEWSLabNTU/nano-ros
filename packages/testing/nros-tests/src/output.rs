@@ -2774,6 +2774,40 @@ pub const ENV_OVERRIDES_SESSION_MODE: &str = "overrides the session file's mode=
 /// invented each name their `ZENOH_CONFIG_OVERRIDE` key after it.
 pub const ENV_RETIRED_USE: &str = " is retired and no longer read: use ";
 
+/// RFC-0140 D11 — the logger every `nros-env` line (warning, notice,
+/// refusal) is logged on (`nros_env`'s `LOGGER`).
+pub const ENV_LOGGER: &str = "nros.env";
+
+/// RFC-0140 D9 (phase-581 W14) — a set variable nano-ros does not read (an
+/// IGNORE row, logger `nros.env`, once per process):
+/// `<VAR> is set, but nano-ros does not read it: <why>`
+/// (`nros_env::notice_if_set`).
+pub const ENV_NOT_READ: &str = " is set, but nano-ros does not read it: ";
+
+/// RFC-0140 D9 (phase-581 W14) — `$RMW_IMPLEMENTATION` naming a backend
+/// other than the image's: `RMW_IMPLEMENTATION=<lib> is set, but nano-ros does
+/// not read it: this image's backend is <backend> (...)`
+/// (`nros_env::notice_rmw_implementation`). A PREFIX, after the value.
+pub const ENV_RMW_IMPLEMENTATION_NOT_READ: &str =
+    " is set, but nano-ros does not read it: this image's backend is ";
+
+/// RFC-0140 D9 (phase-581 W14) — a REFUSE row whose condition holds, refused
+/// at startup: `<VAR> is set, and nano-ros refuses to start with it:
+/// <instead>` (`nros_env::Refusal::Refused`, `BootConfigError::EnvRefused`).
+pub const ENV_REFUSED: &str = " is set, and nano-ros refuses to start with it: ";
+
+/// phase-581 W14 — the two-session probe (`bins/env-notice-probe-c`): both
+/// sessions opened.
+pub const ENV_NOTICE_PROBE_SESSIONS: &str = "env-notice-probe: sessions=2";
+
+/// phase-581 W14 — the probe's one log line, the message of a WARN record on
+/// the probe's own logger.
+pub const ENV_NOTICE_PROBE_LOG_MESSAGE: &str = "env-notice-probe: two sessions open";
+
+/// phase-581 W14 — the probe refused to open a session:
+/// `env-notice-probe: session <n> refused (<ret>)`.
+pub const ENV_NOTICE_PROBE_REFUSED: &str = "env-notice-probe: session ";
+
 /// RFC-0140 D9 (phase-581 W13) — `$ZENOH_SESSION_CONFIG_URI` set on an image
 /// that baked a session file: `ZENOH_SESSION_CONFIG_URI=<path> replaces the
 /// image's baked session file (rmw_config) whole`.
