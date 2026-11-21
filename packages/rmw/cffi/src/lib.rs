@@ -1584,6 +1584,46 @@ pub fn resolve_backend(selector: Option<&[u8]>) -> BackendResolution {
     }
 }
 
+/// The implementation identifier (`zenoh`, `cyclonedds`, `xrce`) of the
+/// backend a session opened with `selector` would use: the vtable's
+/// `get_implementation_identifier` slot, else the name it was registered
+/// under. `None` when the selector resolves to no single backend, or the name
+/// is not UTF-8.
+///
+/// The hosted boot resolver asks it before the session opens, to compare
+/// `RMW_IMPLEMENTATION` with the image's own backend.
+// RFC-0140 D9.
+pub fn backend_identifier(selector: Option<&[u8]>) -> Option<&'static str> {
+    let BackendResolution::Single(vtable) = resolve_backend(selector) else {
+        return None;
+    };
+    identifier_str(identifier_cstr_of(vtable))
+}
+
+/// A vtable's implementation identifier as a C string: its
+/// `get_implementation_identifier` slot, else the name it was registered
+/// under, else NULL.
+fn identifier_cstr_of(vtable: &'static NrosRmwVtable) -> *const core::ffi::c_char {
+    match vtable.get_implementation_identifier {
+        // SAFETY: a non-NULL fn pointer a registered backend installed; it
+        // takes no arguments and returns static storage.
+        Some(f) => unsafe { f() },
+        None => registered_name_of(vtable),
+    }
+}
+
+/// An identifier from [`identifier_cstr_of`] as a Rust string; `None` for
+/// NULL or a non-UTF-8 one.
+fn identifier_str(ptr: *const core::ffi::c_char) -> Option<&'static str> {
+    if ptr.is_null() {
+        return None;
+    }
+    // SAFETY: a static NUL-terminated string -- a backend literal or a
+    // registry slot's name, which is never freed or rewritten in place (a
+    // re-registration under the same name keeps the name bytes).
+    unsafe { core::ffi::CStr::from_ptr(ptr) }.to_str().ok()
+}
+
 /// Map a [`BackendResolution`] to its canonical
 /// [`NrosRmwRet`]. [`BackendResolution::Single`] is *not* an error and
 /// returns [`NROS_RMW_RET_OK`]; callers needing the vtable should
@@ -2339,25 +2379,13 @@ impl CffiSession {
     /// exactly what registering it stated. NULL only for a vtable that never
     /// went through the registry (a test opening one directly).
     pub fn implementation_identifier_cstr(&self) -> *const core::ffi::c_char {
-        match self.vtable.get_implementation_identifier {
-            // SAFETY: a non-NULL fn pointer a registered backend installed; it
-            // takes no arguments and returns static storage.
-            Some(f) => unsafe { f() },
-            None => registered_name_of(self.vtable),
-        }
+        identifier_cstr_of(self.vtable)
     }
 
     /// [`implementation_identifier_cstr`](Self::implementation_identifier_cstr)
     /// as a Rust string. `None` for no answer or a non-UTF-8 one.
     pub fn implementation_identifier(&self) -> Option<&'static str> {
-        let ptr = self.implementation_identifier_cstr();
-        if ptr.is_null() {
-            return None;
-        }
-        // SAFETY: a static NUL-terminated string — a backend literal or a
-        // registry slot's name, which is never freed or rewritten in place
-        // (a re-registration under the same name keeps the name bytes).
-        unsafe { core::ffi::CStr::from_ptr(ptr) }.to_str().ok()
+        identifier_str(self.implementation_identifier_cstr())
     }
 
     /// `make_view` from a shared borrow; the backend reads the view and never

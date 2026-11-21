@@ -545,8 +545,8 @@ pub const ENV_ROWS: &[EnvRow] = &[
         stated: None,
         parse: None,
         instead: Some("nano-ros has no SROS2 support; unset ROS_SECURITY_ENABLE or ROS_SECURITY_STRATEGY"),
-        refuse_if: Some("ROS_SECURITY_STRATEGY=Enforce"),
-        help: Some("Refused only with ROS_SECURITY_STRATEGY=Enforce (running unsecured while the operator believes otherwise); otherwise ignored."),
+        refuse_if: Some("ROS_SECURITY_ENABLE=true && ROS_SECURITY_STRATEGY=Enforce"),
+        help: Some("Refused when security is enforced (ROS_SECURITY_ENABLE=true and ROS_SECURITY_STRATEGY=Enforce); otherwise ignored: nano-ros has no SROS2."),
         retired_spellings: &[],
     },
     EnvRow {

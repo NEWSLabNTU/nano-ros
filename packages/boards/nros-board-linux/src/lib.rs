@@ -165,6 +165,9 @@ impl BoardExit for LinuxBoard {
 /// sinks first keeps them; one that installs them later replaces these.
 #[inline]
 pub fn register_linked_rmw() {
+    // RFC-0140 Decision 5 -- rcutils' console variables, before the sinks
+    // print their first line.
+    ::nros::env::apply_console_style();
     if !::nros_log::sinks_installed() {
         ::nros_platform_cffi::log::init_default();
     }
@@ -1457,6 +1460,33 @@ fn install_stdout_log_bridge() {
                 log::Level::Error => "ERROR",
             };
             let mut out = std::io::stdout();
+            // RFC-0140 Decision 5 -- this is the Rust road's other console
+            // sink, so rcutils' format and colour apply to it too.
+            let style = nros_log::console::style();
+            if style.is_active() {
+                use core::fmt::Write as _;
+                let mut message = nros_log::FormatBuffer::new();
+                let _ = write!(message, "{}", record.args());
+                let severity = match record.level() {
+                    log::Level::Trace => nros_log::Severity::Trace,
+                    log::Level::Debug => nros_log::Severity::Debug,
+                    log::Level::Info => nros_log::Severity::Info,
+                    log::Level::Warn => nros_log::Severity::Warn,
+                    log::Level::Error => nros_log::Severity::Error,
+                };
+                let r = nros_log::Record {
+                    severity,
+                    logger_name: record.target(),
+                    message: message.as_str(),
+                    file: record.file_static().unwrap_or(""),
+                    line: record.line().unwrap_or(0),
+                    timestamp_ns: 0,
+                };
+                let line = nros_log::console::Line::new(&r, &style);
+                let _ = writeln!(out, "{}", line.as_str());
+                let _ = out.flush();
+                return;
+            }
             let _ = writeln!(out, "[{level}] {}", record.args());
             let _ = out.flush();
         }

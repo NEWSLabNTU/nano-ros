@@ -41,6 +41,22 @@ pub struct PlatformSink;
 
 impl LogSink for PlatformSink {
     fn log(&self, record: &Record<'_>) {
+        // RFC-0140 Decision 5 (phase-581 W14) -- the POSIX port's console is
+        // the Linux console sink, and it follows rcutils' two console
+        // variables (`nros_log::console`, installed by the hosted boot
+        // resolver from the environment): with a format set or colour on,
+        // the line is rendered here, whole, and written as it is.
+        #[cfg(all(feature = "posix-c-port", not(target_os = "nuttx")))]
+        {
+            let style = nros_log::console::style();
+            if style.is_active() {
+                let line = nros_log::console::Line::new(record, &style);
+                let text = line.as_str().as_bytes();
+                // SAFETY: a pointer and length of a live `&str`.
+                unsafe { nros_posix_console_write(text.as_ptr(), text.len()) };
+                return;
+            }
+        }
         // Issue #503 — prefix the rendered line with the record's monotonic
         // stamp as `[sssss.uuuuuu]`. Done by message rewrite because the
         // `nros_platform_log_write` ABI has no timestamp parameter and widening
@@ -75,6 +91,14 @@ impl LogSink for PlatformSink {
     fn reentrant(&self) -> bool {
         cfg!(feature = "reentrant-log-write")
     }
+}
+
+// The POSIX port's own entry (`nros-platform-posix/src/platform.c`), not
+// part of `<nros/platform.h>`: one already-rendered console line, written
+// under the port's log lock.
+#[cfg(all(feature = "posix-c-port", not(target_os = "nuttx")))]
+unsafe extern "C" {
+    fn nros_posix_console_write(line: *const u8, len: usize);
 }
 
 fn emit(severity: u8, name: &str, msg: &str) {

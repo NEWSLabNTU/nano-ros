@@ -158,16 +158,20 @@ fn the_sweep_refuses_a_retired_spelling_and_notices_an_ignored_row_once() {
     let table = [&new, &ignored];
 
     set("NROS_ENV_TEST_IGNORED", "/tmp");
-    // Off at this stage: the startup sweep prints no IGNORE notice.
-    const { assert!(!SWEEP_NOTICES) };
-    assert_eq!(sweep(&table), Ok(()));
+    // On since phase-581 W14: the startup sweep notices a set IGNORE row, once
+    // per process however many sessions sweep. Off, it prints nothing.
+    const { assert!(SWEEP_NOTICES) };
+    assert_eq!(sweep_with(&table, false), Ok(()));
     assert!(lines_with("NROS_ENV_TEST_IGNORED is set").is_empty());
-    // With notices on (what flipping SWEEP_NOTICES gives), one per process.
-    assert_eq!(sweep_with(&table, true), Ok(()));
-    assert_eq!(sweep_with(&table, true), Ok(()));
+    assert_eq!(sweep(&table), Ok(()));
+    assert_eq!(sweep(&table), Ok(()));
     let noticed = lines_with("NROS_ENV_TEST_IGNORED is set");
     assert_eq!(noticed.len(), 1, "{noticed:?}");
     assert_eq!(noticed[0].0, nros_log::Severity::Info);
+    assert_eq!(
+        noticed[0].2,
+        "NROS_ENV_TEST_IGNORED is set, but nano-ros does not read it: nano-ros writes no log file"
+    );
 
     // Presence refuses, an empty value included.
     set("NROS_ENV_TEST_OLD", "");
@@ -188,10 +192,13 @@ fn the_sweep_refuses_a_retired_spelling_and_notices_an_ignored_row_once() {
 }
 
 #[test]
-fn a_conditioned_refuse_row_is_left_to_its_reader() {
+fn a_conditioned_refuse_row_refuses_only_when_its_condition_holds() {
+    capture();
     let conditioned = EnvRow {
         disposition: Disposition::Refuse,
-        condition: Some("NROS_ENV_TEST_STRATEGY=Enforce"),
+        condition: Some("NROS_ENV_TEST_COND=true && NROS_ENV_TEST_STRATEGY=Enforce"),
+        instead: Some("unset NROS_ENV_TEST_COND"),
+        help: "no such feature",
         ..row("NROS_ENV_TEST_COND", None)
     };
     let plain = EnvRow {
@@ -199,13 +206,63 @@ fn a_conditioned_refuse_row_is_left_to_its_reader() {
         instead: Some("unset it"),
         ..row("NROS_ENV_TEST_REFUSE", None)
     };
-    set("NROS_ENV_TEST_COND", "true");
+    // Unset: nothing.
     assert_eq!(sweep(&[&conditioned]), Ok(()));
+    // Set, condition not holding (the strategy is not Enforce): ignored, with
+    // its notice, once.
+    set("NROS_ENV_TEST_COND", "true");
+    set("NROS_ENV_TEST_STRATEGY", "Permissive");
+    assert_eq!(sweep(&[&conditioned]), Ok(()));
+    assert_eq!(sweep(&[&conditioned]), Ok(()));
+    let noticed = lines_with("NROS_ENV_TEST_COND is set, but");
+    assert_eq!(noticed.len(), 1, "{noticed:?}");
+    // Every clause is exact: `false` with Enforce does not enforce.
+    set("NROS_ENV_TEST_COND", "false");
+    set("NROS_ENV_TEST_STRATEGY", "Enforce");
+    assert_eq!(sweep(&[&conditioned]), Ok(()));
+    // Both clauses hold: refused, naming the row and what to do instead.
+    set("NROS_ENV_TEST_COND", "true");
+    let r = sweep(&[&conditioned]).unwrap_err();
+    assert_eq!(
+        r.to_string(),
+        "NROS_ENV_TEST_COND is set, and nano-ros refuses to start with it: unset NROS_ENV_TEST_COND"
+    );
+    assert_eq!(lines_with("NROS_ENV_TEST_COND is set, and").len(), 1);
     set("NROS_ENV_TEST_REFUSE", "1");
-    let r = sweep(&[&conditioned, &plain]).unwrap_err();
+    let r = sweep(&[&plain, &conditioned]).unwrap_err();
     assert_eq!(
         r.to_string(),
         "NROS_ENV_TEST_REFUSE is set, and nano-ros refuses to start with it: unset it"
+    );
+    // A clause without `=` never holds.
+    assert!(!condition_holds("NROS_ENV_TEST_COND"));
+}
+
+/// `RMW_IMPLEMENTATION` is noticed only when it names a backend other than
+/// the image's; a library naming the image's own backend stays silent.
+/// (Invented backend names: a core crate names no real backend.)
+#[test]
+fn rmw_implementation_is_noticed_only_for_another_backend() {
+    capture();
+    assert!(rmw_library_names("rmw_acme_cpp", "acme"));
+    assert!(rmw_library_names("rmw_microacmedds", "acme"));
+    assert!(!rmw_library_names("rmw_other_cpp", "acme"));
+    assert!(!rmw_library_names("rmw_acme_cpp", ""));
+    // The process-wide row; no other test sets it.
+    set("RMW_IMPLEMENTATION", "rmw_acme_cpp");
+    assert!(!notice_rmw_implementation(Some("acme")));
+    assert!(lines_with("RMW_IMPLEMENTATION=").is_empty());
+    set("RMW_IMPLEMENTATION", "rmw_other_cpp");
+    assert!(notice_rmw_implementation(Some("acme")));
+    assert!(!notice_rmw_implementation(Some("acme")));
+    let noticed = lines_with("RMW_IMPLEMENTATION=");
+    assert_eq!(noticed.len(), 1, "{noticed:?}");
+    assert!(
+        noticed[0].2.starts_with(
+            "RMW_IMPLEMENTATION=rmw_other_cpp is set, but nano-ros does not read it: \
+             this image's backend is acme"
+        ),
+        "{noticed:?}"
     );
 }
 
