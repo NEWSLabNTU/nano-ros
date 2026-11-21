@@ -127,9 +127,14 @@ type = "int"
 prompt = "nano-ros Zephyr sched task thread slots"
 kconfig_if = "NROS_RMW_ZENOH"
 kconfig_attrs = [
-    "default NROS_ZEPHYR_MAX_TIERS if NROS_ZEPHYR_MAX_TIERS != 0",
     "default 4",
     "range 1 64",
+]
+retired = [
+    { spelling = "kconfig:CONFIG_NROS_ZEPHYR_MAX_TIERS" },
+    { spelling = "toml:zephyr.max_tiers" },
+    { spelling = "env:NROS_ZEPHYR_MAX_TIERS" },
+    { spelling = "cmake:NROS_OVERRIDE_ZEPHYR_MAX_TIERS" },
 ]
 help = '''
 NROS_ZEPHYR_MAX_SCHED_TASKS in zephyr/nros_platform_zephyr_shims.c — how many
@@ -146,26 +151,6 @@ producer at all, so the diagnostic named a knob nobody could set.
 '''
 
 [[knob]]
-key = "zephyr.max_tiers"
-scope = "image"
-class = "public"
-only_on = "zephyr"
-only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
-type = "int"
-prompt = "DEPRECATED: renamed NROS_ZEPHYR_MAX_SCHED_TASKS (0 = unset)"
-kconfig_if = "NROS_RMW_ZENOH"
-kconfig_attrs = [
-    "default 0",
-    "range 0 64",
-]
-help = '''
-Deprecated: the old name of NROS_ZEPHYR_MAX_SCHED_TASKS,
-kept for one release. A non-zero value is the new symbol's default,
-and the configure warns when a .conf file sets it. State
-NROS_ZEPHYR_MAX_SCHED_TASKS instead.
-'''
-
-[[knob]]
 key = "zephyr.sched_task_stacks_in_dtcm"
 scope = "board"
 class = "public"
@@ -175,7 +160,13 @@ type = "bool"
 prompt = "Place nano-ros sched task (level) stacks in DTCM"
 kconfig_if = "NROS_RMW_ZENOH"
 kconfig_attrs = [
-    "default NROS_ZEPHYR_TIER_STACKS_IN_DTCM",
+    "default NROS_ZEPHYR_STACKS_IN_DTCM",
+]
+retired = [
+    { spelling = "kconfig:CONFIG_NROS_ZEPHYR_TIER_STACKS_IN_DTCM" },
+    { spelling = "toml:zephyr.tier_stacks_in_dtcm" },
+    { spelling = "env:NROS_ZEPHYR_TIER_STACKS_IN_DTCM" },
+    { spelling = "cmake:NROS_OVERRIDE_ZEPHYR_TIER_STACKS_IN_DTCM" },
 ]
 help = '''
 Put the sched_task/level thread stacks in DTCM, beside the task stacks: the
@@ -355,21 +346,3 @@ CONFIG_THREAD_ANALYZER prints each thread's peak use, and a guard
 region (CONFIG_HW_STACK_PROTECTION) names the thread that overflows.
 '''
 
-[[knob]]
-key = "zephyr.tier_stacks_in_dtcm"
-scope = "board"
-class = "public"
-only_on = "zephyr"
-only_on_why = "the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it"
-type = "bool"
-prompt = "DEPRECATED: renamed NROS_ZEPHYR_SCHED_TASK_STACKS_IN_DTCM"
-kconfig_if = "NROS_RMW_ZENOH"
-kconfig_attrs = [
-    "default NROS_ZEPHYR_STACKS_IN_DTCM",
-]
-help = '''
-Deprecated: the old name of
-NROS_ZEPHYR_SCHED_TASK_STACKS_IN_DTCM, kept for one release. Its value
-is the new symbol's default, and the configure warns when a .conf file
-sets it. State NROS_ZEPHYR_SCHED_TASK_STACKS_IN_DTCM instead.
-'''

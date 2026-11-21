@@ -226,29 +226,10 @@ if(CONFIG_ARMV6_M_ARMV8_M_BASELINE AND NOT CONFIG_ARMV8_M_BASELINE)
     zephyr_library_sources(${CMAKE_CURRENT_LIST_DIR}/nros_armv6m_atomic.c)
 endif()
 
-# Phase 536 W2 -- three Kconfig symbols were renamed (tier -> sched task).
-# The old ones stay one release as deprecated symbols feeding the new ones'
-# defaults; a .conf file that still sets one gets this warning naming the
-# new symbol. Kconfig cannot tell a set value from a default, so this reads
-# the fragments the build merged.
-set(_nros_conf_files ${CONF_FILE} ${EXTRA_CONF_FILE} ${OVERLAY_CONFIG})
-foreach(_nros_conf IN LISTS _nros_conf_files)
-    if(NOT IS_ABSOLUTE "${_nros_conf}")
-        set(_nros_conf "${APPLICATION_SOURCE_DIR}/${_nros_conf}")
-    endif()
-    if(EXISTS "${_nros_conf}")
-        file(STRINGS "${_nros_conf}" _nros_old_syms
-             REGEX "^[ \t]*CONFIG_NROS_ZEPHYR_(MAX_TIERS|TIER_STACK_SIZE|TIER_STACKS_IN_DTCM)=")
-        foreach(_nros_line IN LISTS _nros_old_syms)
-            string(REGEX REPLACE "^[ \t]*CONFIG_(NROS_ZEPHYR_[A-Z_]+)=.*" "\\1" _nros_old "${_nros_line}")
-            string(REPLACE "MAX_TIERS" "MAX_SCHED_TASKS" _nros_new "${_nros_old}")
-            string(REPLACE "TIER_STACK" "SCHED_TASK_STACK" _nros_new "${_nros_new}")
-            # History: phase 536.
-            message(WARNING "nano-ros: CONFIG_${_nros_old} (set in ${_nros_conf}) is "
-                "deprecated and will be removed; set CONFIG_${_nros_new} instead.")
-        endforeach()
-    endif()
-endforeach()
+# Phase 536 W2 renamed three Kconfig symbols (tier -> sched task) and kept the
+# old ones one release; phase-581 W6 and W16 retired them (`kconfig:` spellings
+# on the rows that replaced them), so the module hook refuses a conf that sets
+# one, naming the new symbol, before Kconfig runs.
 
 # Task stacks for `nros_zephyr_task_create`. Both tokens are #ifndef-guarded in
 # the shim. The task stack is its own knob with its own default (issue 2365);

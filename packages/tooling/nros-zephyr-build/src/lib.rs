@@ -2080,9 +2080,10 @@ mod tests {
         }
         // 32 retired by phase-484 W8, 33 by phase-581 W5's renames, 14 by W6's,
         // 2 by issue 2918 (`NROS_BAREMETAL_STACK_KB`, `NROS_HEAP_SIZE`),
-        // 6 by W7's (the `NROS_MAX_<X>` demand carriers), and 2 by W9's
-        // (`NROS_PARAM_STORE`, `NROS_TRACE`).
-        assert_eq!(KNOBS.iter().map(|r| r.legacy.len()).sum::<usize>(), 89);
+        // 6 by W7's (the `NROS_MAX_<X>` demand carriers), 2 by W9's
+        // (`NROS_PARAM_STORE`, `NROS_TRACE`), 2 by W16's (the W9 aliases'
+        // `NROS_ZEPHYR_MAX_TIERS`, `NROS_ZEPHYR_TIER_STACKS_IN_DTCM`).
+        assert_eq!(KNOBS.iter().map(|r| r.legacy.len()).sum::<usize>(), 91);
     }
 
     /// RFC-0140 D4 (phase-581 W6) -- EVERY statement's retired build variable is
