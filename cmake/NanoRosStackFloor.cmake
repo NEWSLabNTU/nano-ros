@@ -868,9 +868,9 @@ function(_nros_stack_floor_zephyr_write)
         # knob sizes, which this configure reads and the cargo lane cannot.
         list(APPEND _cmd --sched-tasks "${APPLICATION_SOURCE_DIR}/nros-sched-tasks.json"
             --task-root "?~level_task_entry,?zephyr_sched_task")
-        if(DEFINED CONFIG_NROS_ZEPHYR_SCHED_TASK_STACK_SIZE)
-            list(APPEND _cmd --task-stack "${CONFIG_NROS_ZEPHYR_SCHED_TASK_STACK_SIZE}"
-                --task-knob "CONFIG_NROS_ZEPHYR_SCHED_TASK_STACK_SIZE={bytes}")
+        if(DEFINED CONFIG_NROS_ZEPHYR_SCHED_TASK_STACK_BYTES)
+            list(APPEND _cmd --task-stack "${CONFIG_NROS_ZEPHYR_SCHED_TASK_STACK_BYTES}"
+                --task-knob "CONFIG_NROS_ZEPHYR_SCHED_TASK_STACK_BYTES={bytes}")
         endif()
     endif()
     # Zephyr runs its post-build commands without VERBATIM, through the shell,

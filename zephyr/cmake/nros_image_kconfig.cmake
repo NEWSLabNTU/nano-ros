@@ -1265,13 +1265,9 @@ function(_nros_image_kconfig_refuse_conf_knobs files system image)
             if(_l MATCHES "^[ \t]*CONFIG_([A-Za-z0-9_]+)[ \t]*=[ \t]*(.*)$")
                 set(_sym "${CMAKE_MATCH_1}")
                 set(_val "${CMAKE_MATCH_2}")
-                if(_sym IN_LIST _syms)
-                    set(_id "${_id_of_${_sym}}")
-                    _nros_image_knob_spelling(_spell "${image}" "${_id}" "${_val}")
-                    string(APPEND _found
-                        "\n  ${_f}: CONFIG_${_sym}=${_val}  ->  ${_spell} in system.toml, "
-                        "or -DNROS_OVERRIDE_${_id}=${_val} for one build")
-                elseif(_sym IN_LIST _node_interface_syms)
+                # Issue 2786 first: a node-interface capability is also a
+                # registry row (phase-581 W9), and `node_interfaces` is what owns it.
+                if(_sym IN_LIST _node_interface_syms)
                     string(REGEX REPLACE "^NROS_CAPABILITY_" "" _axis "${_sym}")
                     string(TOLOWER "${_axis}" _axis)
                     string(APPEND _found
@@ -1280,6 +1276,12 @@ function(_nros_image_kconfig_refuse_conf_knobs files system image)
                         "\"stock\" | \"none\"; the stock set is param_services, rosout "
                         "and sim_time), with the `${_axis}` entry of `features`; the build "
                         "sets this symbol from them, merged after every conf file")
+                elseif(_sym IN_LIST _syms)
+                    set(_id "${_id_of_${_sym}}")
+                    _nros_image_knob_spelling(_spell "${image}" "${_id}" "${_val}")
+                    string(APPEND _found
+                        "\n  ${_f}: CONFIG_${_sym}=${_val}  ->  ${_spell} in system.toml, "
+                        "or -DNROS_OVERRIDE_${_id}=${_val} for one build")
                 endif()
             endif()
         endforeach()
