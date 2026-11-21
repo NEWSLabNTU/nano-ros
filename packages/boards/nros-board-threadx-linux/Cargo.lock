@@ -299,6 +299,7 @@ dependencies = [
  "nros-board-threadx",
  "nros-build-paths",
  "nros-cc-flags",
+ "nros-env",
  "nros-platform",
  "nros-platform-cffi",
 ]
@@ -538,6 +539,7 @@ dependencies = [
  "cc",
  "nros-board-common",
  "nros-cc-flags",
+ "nros-env",
  "nros-log",
  "nros-rmw",
  "nros-sizing-descriptor",

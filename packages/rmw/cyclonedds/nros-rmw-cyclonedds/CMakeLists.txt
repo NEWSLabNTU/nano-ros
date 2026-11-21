@@ -147,9 +147,15 @@ add_library(nros_rmw_cyclonedds STATIC
 )
 add_library(NrosRmwCyclonedds::NrosRmwCyclonedds ALIAS nros_rmw_cyclonedds)
 
+# RFC-0140 D11 (phase-581 W15) — <nros/env.h>, the one environment reader's C
+# ABI, which every read in src/ goes through. PUBLIC because the tests compile
+# src/ headers (topic_prefix.hpp) against this target's include path.
+get_filename_component(_nros_cyc_env_include
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../../core/nros-env/include" ABSOLUTE)
 target_include_directories(nros_rmw_cyclonedds
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<BUILD_INTERFACE:${_nros_cyc_env_include}>
         $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
     PRIVATE
         ${NROS_RMW_CFFI_DIR}

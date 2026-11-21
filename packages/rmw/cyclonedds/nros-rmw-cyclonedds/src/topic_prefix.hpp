@@ -31,10 +31,10 @@
 #include <cstddef>
 #include <cstring>
 
-// phase-370 W4 — `env_lookup`, which answers `nullptr` on a freestanding
-// target instead of calling a `getenv` that is not declared there. Its own
-// header, NOT `internal.hpp`: this file is included by test TUs with no
-// CycloneDDS headers on their include path.
+// RFC-0140 D11 — the read goes through <nros/env.h> (`env_compat.hpp`), which
+// answers NULL on a target with no environment. Its own header, NOT
+// `internal.hpp`: this file is included by test TUs with no CycloneDDS
+// headers on their include path.
 #include "env_compat.hpp"
 
 namespace nros_rmw_cyclonedds {
@@ -42,7 +42,7 @@ namespace nros_rmw_cyclonedds {
 namespace topic_prefix {
 
 inline bool skip_via_env() {
-    const char *env = env_lookup("NROS_CYCLONEDDS_SKIP_PREFIX");
+    const char *env = nros_env_get(NROS_ENV_NROS_CYCLONEDDS_SKIP_PREFIX);
     return env != nullptr && env[0] != '\0' && env[0] != '0';
 }
 

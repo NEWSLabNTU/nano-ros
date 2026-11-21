@@ -14,8 +14,10 @@
 #                never pending. phase-581 W9 brought it to 0, and the gate now
 #                holds it there.
 #
-# `list` is one of kconfig | tenant | cmake | build-env; a Kconfig name is
-# spelled `CONFIG_<SYMBOL>`.
+# `list` is one of kconfig | tenant | cmake | build-env | read; a Kconfig name is
+# spelled `CONFIG_<SYMBOL>`. `read` entries are `check-config-reads-through-registry`'s
+# (an environment read names them; that gate holds each to naming something it
+# reads), and this file's other gate leaves them alone.
 
 pending_entries = 0
 
@@ -365,5 +367,427 @@ list = "build-env"
 name = "NROS_PX4_BRIDGE_GEN"
 reason = "a resource location (RFC-0103 D6): the PX4 bridge example's generated-message directory, read by that example's own build script"
 
+# --- exempt: read ----------------------------------------------------
+#
+# Names an environment READ in a run-time source or a build script names, which
+# `just check config-reads-through-registry` judges (RFC-0140 G3) and which are
+# no registry row and no resource row of nros-sdk-index.toml. phase-581 W15
+# moved here every unregistered name of W11's deleted ratchet baseline; the rule
+# per name: a name is a resource row only when it locates an index entry
+# nano-ros provisions (a source tree, a tool, a gated SDK) and nothing else. A
+# name a build hands itself is plumbing; a sub-path, port or config of a
+# provisioned tree, a user's own prefix, or another project's variable is an
+# exemption saying which; an example's own variable is its author's. The two
+# SETTINGS here (NROS_HEAP_SIZE, NROS_BAREMETAL_STACK_KB) say so in their
+# reasons: their rows are rename stages of their own. That gate holds a `read`
+# entry to naming something it reads; this file's other gate ignores the list.
 
+[[exempt]]
+list = "read"
+name = "APP_COMPILE_DEFS"
+reason = "build plumbing: the NuttX board's cmake hands the application's compile definitions to the FFI crate's build script (`nuttx_ffi_build.rs`); computed by the build, never stated by a user"
 
+[[exempt]]
+list = "read"
+name = "APP_EXTRA_SOURCES"
+reason = "build plumbing: the NuttX board's cmake hands the application's extra C/C++ sources to the FFI crate's build script (`nuttx_ffi_build.rs`); computed by the build, never stated by a user"
+
+[[exempt]]
+list = "read"
+name = "APP_EXTRA_SOURCE_PKGS"
+reason = "build plumbing: the NuttX board's cmake hands the application's extra sources' packages to the FFI crate's build script (`nuttx_ffi_build.rs`); computed by the build, never stated by a user"
+
+[[exempt]]
+list = "read"
+name = "APP_FFI_LIBS_FILE"
+reason = "build plumbing: the NuttX board's cmake hands the application's list of FFI libraries, in a file to the FFI crate's build script (`nuttx_ffi_build.rs`); computed by the build, never stated by a user"
+
+[[exempt]]
+list = "read"
+name = "APP_INCLUDE_DIRS"
+reason = "build plumbing: the NuttX board's cmake hands the application's include directories to the FFI crate's build script (`nuttx_ffi_build.rs`); computed by the build, never stated by a user"
+
+[[exempt]]
+list = "read"
+name = "APP_INCLUDE_DIRS_FILE"
+reason = "build plumbing: the NuttX board's cmake hands the application's include directories, in a file to the FFI crate's build script (`nuttx_ffi_build.rs`); computed by the build, never stated by a user"
+
+[[exempt]]
+list = "read"
+name = "APP_INTERFACE_SOURCES"
+reason = "build plumbing: the NuttX board's cmake hands the application's generated interface sources to the FFI crate's build script (`nuttx_ffi_build.rs`); computed by the build, never stated by a user"
+
+[[exempt]]
+list = "read"
+name = "APP_MAIN_CPP"
+reason = "build plumbing: the NuttX board's cmake hands the application's C++ main source to the FFI crate's build script (`nuttx_ffi_build.rs`); computed by the build, never stated by a user"
+
+[[exempt]]
+list = "read"
+name = "CORROSION_BUILD_DIR"
+reason = "a resource location (RFC-0103 D6), not a setting: Corrosion's build directory, which the cmake road hands a build script; it names a path nano-ros does not provision through `nros-sdk-index.toml` (its in-tree default, or a tree the user supplies), so it is no resource row of the index"
+
+[[exempt]]
+list = "read"
+name = "DOTCONFIG"
+reason = "another project's name: the path of Zephyr's generated `.config`, which the nano-ros Zephyr module hands cargo (`cmake -E env DOTCONFIG=...`) so a Rust lane reads the image's Kconfig; a resource location, not a setting"
+
+[[exempt]]
+list = "read"
+name = "FIXTURE_R5F_SDK_ROOT"
+reason = "a test fixture's own variable: the out-of-tree R5F board fixture's stand-in SDK root (`packages/testing/nros-tests/fixtures/out-of-tree-r5f`), not a nano-ros setting"
+
+[[exempt]]
+list = "read"
+name = "FREERTOS_CFLAGS"
+reason = "build plumbing, not a setting: extra compiler flags for the FreeRTOS kernel compile, computed by `nros` or cmake and handed to a build script, never stated by a user"
+
+[[exempt]]
+list = "read"
+name = "FREERTOS_CONFIG_DIR"
+reason = "a resource location (RFC-0103 D6), not a setting: the directory holding the board's `FreeRTOSConfig.h`, stated by the board descriptor; it names a path nano-ros does not provision through `nros-sdk-index.toml` (its in-tree default, or a tree the user supplies), so it is no resource row of the index"
+
+[[exempt]]
+list = "read"
+name = "FREERTOS_PORT"
+reason = "another project's name: upstream FreeRTOS-Kernel's port enum (its `portable/` directory), a board fact the board descriptor states with `force = true` (`cargo_config [env]`), not a nano-ros setting"
+
+[[exempt]]
+list = "read"
+name = "NETX_CONFIG_DIR"
+reason = "a resource location (RFC-0103 D6), not a setting: the directory holding the board's `nx_user.h`; it names a path nano-ros does not provision through `nros-sdk-index.toml` (its in-tree default, or a tree the user supplies), so it is no resource row of the index"
+
+[[exempt]]
+list = "read"
+name = "NETX_EXTRA_INCLUDES"
+reason = "build plumbing, not a setting: extra include directories for the NetX Duo compile, computed by `nros` or cmake and handed to a build script, never stated by a user"
+
+[[exempt]]
+list = "read"
+name = "NROS_BAREMETAL_STACK_KB"
+reason = "a SETTING the registry does not hold yet, exempted here so W11's baseline could be deleted (phase-581 W15): the mps2-an385 bare-metal board's main stack, in KiB. Its row is `memory.app_stack_bytes` (x 1024), a rename stage of its own"
+
+[[exempt]]
+list = "read"
+name = "NROS_BOARD"
+reason = "build plumbing, not a setting: the image's board key, handed to the board and zenoh build scripts, computed by `nros` or cmake and handed to a build script, never stated by a user"
+
+[[exempt]]
+list = "read"
+name = "NROS_BOARD_FRAMEWORK"
+reason = "build plumbing, not a setting: the framework of an out-of-tree board, handed to the `nros::main!` expansion, computed by `nros` or cmake and handed to a build script, never stated by a user"
+
+[[exempt]]
+list = "read"
+name = "NROS_BOARD_TOML"
+reason = "a resource location (RFC-0103 D6), not a setting: the board descriptor a build reads, named by the generated cargo settings; it names a path nano-ros does not provision through `nros-sdk-index.toml` (its in-tree default, or a tree the user supplies), so it is no resource row of the index"
+
+[[exempt]]
+list = "read"
+name = "NROS_BOARD_TYPE"
+reason = "build plumbing, not a setting: the board crate's own `type`, handed to the `nros::main!` expansion, computed by `nros` or cmake and handed to a build script, never stated by a user"
+
+[[exempt]]
+list = "read"
+name = "NROS_BUILD_ROOT"
+reason = "a resource location (RFC-0103 D6), not a setting: the shared build root (`<checkout>/build` by default); it names a path nano-ros does not provision through `nros-sdk-index.toml` (its in-tree default, or a tree the user supplies), so it is no resource row of the index"
+
+[[exempt]]
+list = "read"
+name = "NROS_CC_STRICT_DECLS"
+reason = "a debugging switch, not a configuration: `0` turns off the strict C declaration diagnostics while bisecting a vendored submodule bump (`nros-cc-flags`, which says a tree that needs it has a latent miscompile)"
+
+[[exempt]]
+list = "read"
+name = "NROS_CPP_BAKED_ROS_ARGS"
+reason = "build plumbing, not a setting: the image's `ros_args` / `params_files`, baked (issue 2073), computed by `nros` or cmake and handed to a build script, never stated by a user"
+
+[[exempt]]
+list = "read"
+name = "NROS_CPP_INCLUDE"
+reason = "a resource location (RFC-0103 D6), not a setting: nros-cpp's public headers, in-tree by default; it names a path nano-ros does not provision through `nros-sdk-index.toml` (its in-tree default, or a tree the user supplies), so it is no resource row of the index"
+
+[[exempt]]
+list = "read"
+name = "NROS_CUSTOM_TCP_TARGET"
+reason = "an example application's own variable, read by user code under `examples/` (RFC-0140 D2: an application's names are its author's): the custom-transport examples' router address"
+
+[[exempt]]
+list = "read"
+name = "NROS_C_INCLUDE"
+reason = "a resource location (RFC-0103 D6), not a setting: nros-c's public headers, in-tree by default; it names a path nano-ros does not provision through `nros-sdk-index.toml` (its in-tree default, or a tree the user supplies), so it is no resource row of the index"
+
+[[exempt]]
+list = "read"
+name = "NROS_ENTITY_UNDECLARED_DEPTH_COUNT_SUBSCRIPTION"
+reason = "build plumbing, not a setting: how many subscriptions declare no depth, from the image's inventory, computed by `nros` or cmake and handed to a build script, never stated by a user"
+
+[[exempt]]
+list = "read"
+name = "NROS_FIB_STEP_TICKS"
+reason = "an example application's own variable, read by user code under `examples/` (RFC-0140 D2: an application's names are its author's): how slowly the action-server examples step the Fibonacci sequence"
+
+[[exempt]]
+list = "read"
+name = "NROS_HEAP_SIZE"
+reason = "a SETTING the registry does not hold yet, exempted here so W11's baseline could be deleted (phase-581 W15): the bare-metal heap of the mps2-an385 and stm32f4 platforms, read by `option_env!`. Its row is `memory.heap_bytes` on bare metal (W5 folded the four RTOS carriers, not these), a rename stage of its own"
+
+[[exempt]]
+list = "read"
+name = "NROS_HOME"
+reason = "a resource location (RFC-0103 D6), not a setting: the nano-ros store root (`$HOME/.nros` by default), the one variable naming it; it names a path nano-ros does not provision through `nros-sdk-index.toml` (its in-tree default, or a tree the user supplies), so it is no resource row of the index"
+
+[[exempt]]
+list = "read"
+name = "NROS_IMAGE"
+reason = "build plumbing, not a setting: which image of a leaf this build is (`-DNROS_IMAGE=<id>`, `leaf_system::IMAGE_ENV`), computed by `nros` or cmake and handed to a build script, never stated by a user"
+
+[[exempt]]
+list = "read"
+name = "NROS_IMAGE_NET"
+reason = "build plumbing, not a setting: the image's network, rendered from the board network file its `os_config` names (RFC-0109 D4), computed by `nros` or cmake and handed to a build script, never stated by a user"
+
+[[exempt]]
+list = "read"
+name = "NROS_KNOB_CATALOG"
+reason = "a resource location (RFC-0103 D6), not a setting: the merged knob catalog `nros configure` writes (RFC-0140 D5), named to cargo; it names a path nano-ros does not provision through `nros-sdk-index.toml` (its in-tree default, or a tree the user supplies), so it is no resource row of the index"
+
+[[exempt]]
+list = "read"
+name = "NROS_KNOB_SOURCE_<N>"
+reason = "build plumbing, not a setting: which ladder rung stated knob `<N>`, for the boot record, computed by `nros` or cmake and handed to a build script, never stated by a user"
+
+[[exempt]]
+list = "read"
+name = "NROS_LAN9118_LWIP_DIR"
+reason = "a resource location (RFC-0103 D6), not a setting: the LAN9118 lwIP driver sources, in-tree by default; it names a path nano-ros does not provision through `nros-sdk-index.toml` (its in-tree default, or a tree the user supplies), so it is no resource row of the index"
+
+[[exempt]]
+list = "read"
+name = "NROS_LAUNCH_RESOLVE"
+reason = "a resource location (RFC-0103 D6), not a setting: the `nros-launch-resolve` binary, by absolute path (issue 0285); it names a path nano-ros does not provision through `nros-sdk-index.toml` (its in-tree default, or a tree the user supplies), so it is no resource row of the index"
+
+[[exempt]]
+list = "read"
+name = "NROS_LINK_CAN"
+reason = "build plumbing, not a setting: a link-set flag derived from the image's `transport` (`LINK_BUILD_KNOBS`), computed by `nros` or cmake and handed to a build script, never stated by a user"
+
+[[exempt]]
+list = "read"
+name = "NROS_LINK_CUSTOM"
+reason = "build plumbing, not a setting: a link-set flag derived from the image's `transport` (`LINK_BUILD_KNOBS`), computed by `nros` or cmake and handed to a build script, never stated by a user"
+
+[[exempt]]
+list = "read"
+name = "NROS_LINK_ISOTP"
+reason = "build plumbing, not a setting: a link-set flag derived from the image's `transport` (`LINK_BUILD_KNOBS`), computed by `nros` or cmake and handed to a build script, never stated by a user"
+
+[[exempt]]
+list = "read"
+name = "NROS_LISTENER_SECS"
+reason = "an example application's own variable, read by user code under `examples/` (RFC-0140 D2: an application's names are its author's): how long the custom-transport listener runs"
+
+[[exempt]]
+list = "read"
+name = "NROS_MODEL_DIR"
+reason = "a resource location (RFC-0103 D6), not a setting: where a SystemModel is read from (`nros_orchestration_ir::model_location`); it names a path nano-ros does not provision through `nros-sdk-index.toml` (its in-tree default, or a tree the user supplies), so it is no resource row of the index"
+
+[[exempt]]
+list = "read"
+name = "NROS_PICOLIBC_SYSROOT"
+reason = "a resource location (RFC-0103 D6), not a setting: a picolibc sysroot for the riscv64 cross build; it names a path nano-ros does not provision through `nros-sdk-index.toml` (its in-tree default, or a tree the user supplies), so it is no resource row of the index"
+
+[[exempt]]
+list = "read"
+name = "NROS_PLATFORMS_DIR"
+reason = "a resource location (RFC-0103 D6), not a setting: the platform descriptor search path (RFC-0049); it names a path nano-ros does not provision through `nros-sdk-index.toml` (its in-tree default, or a tree the user supplies), so it is no resource row of the index"
+
+[[exempt]]
+list = "read"
+name = "NROS_PLATFORM_FREERTOS_SRC"
+reason = "a resource location (RFC-0103 D6), not a setting: the FreeRTOS platform port's C sources, in-tree by default; it names a path nano-ros does not provision through `nros-sdk-index.toml` (its in-tree default, or a tree the user supplies), so it is no resource row of the index"
+
+[[exempt]]
+list = "read"
+name = "NROS_PLATFORM_NAME"
+reason = "build plumbing, not a setting: the image's platform token, from the board catalog, computed by `nros` or cmake and handed to a build script, never stated by a user"
+
+[[exempt]]
+list = "read"
+name = "NROS_PLATFORM_POSIX_SRC"
+reason = "a resource location (RFC-0103 D6), not a setting: the POSIX platform port's C sources, in-tree by default; it names a path nano-ros does not provision through `nros-sdk-index.toml` (its in-tree default, or a tree the user supplies), so it is no resource row of the index"
+
+[[exempt]]
+list = "read"
+name = "NROS_PLATFORM_THREADX_SRC"
+reason = "a resource location (RFC-0103 D6), not a setting: the ThreadX platform port's C sources, in-tree by default; it names a path nano-ros does not provision through `nros-sdk-index.toml` (its in-tree default, or a tree the user supplies), so it is no resource row of the index"
+
+[[exempt]]
+list = "read"
+name = "NROS_RISCV64_PREFIX"
+reason = "a resource location (RFC-0103 D6), not a setting: a riscv64 cross toolchain's bin directory, read before the store's pinned `riscv-none-elf-gcc`; it names a path nano-ros does not provision through `nros-sdk-index.toml` (its in-tree default, or a tree the user supplies), so it is no resource row of the index. A candidate resource row of `[tool.riscv-none-elf-gcc]`, left an exemption because an `env` on a tool row would change what `nros locate` and setup do, which W15 did not measure"
+
+[[exempt]]
+list = "read"
+name = "NROS_RMW_DECLARED_BACKENDS"
+reason = "build plumbing, not a setting: the number of RMW backends the image links, counted from its declarations, computed by `nros` or cmake and handed to a build script, never stated by a user"
+
+[[exempt]]
+list = "read"
+name = "NROS_SESSION_PROPERTIES_RS"
+reason = "build plumbing, not a setting: the baked session-property table `nros build` renders (`session_properties::ENV`), computed by `nros` or cmake and handed to a build script, never stated by a user"
+
+[[exempt]]
+list = "read"
+name = "NROS_SIZES_PROBE_BUILD"
+reason = "build plumbing, not a setting: the marker of the sizes probe's own build, so the probe does not recurse, computed by `nros` or cmake and handed to a build script, never stated by a user"
+
+[[exempt]]
+list = "read"
+name = "NROS_SIZES_PROBE_TARGET_DIR"
+reason = "a resource location (RFC-0103 D6), not a setting: the target directory of the sizes probe build; it names a path nano-ros does not provision through `nros-sdk-index.toml` (its in-tree default, or a tree the user supplies), so it is no resource row of the index"
+
+[[exempt]]
+list = "read"
+name = "NROS_SIZING_DESCRIPTOR"
+reason = "a resource location (RFC-0103 D6), not a setting: the sizing descriptor `nros configure` writes (RFC-0100 D4), named to a build; it names a path nano-ros does not provision through `nros-sdk-index.toml` (its in-tree default, or a tree the user supplies), so it is no resource row of the index"
+
+[[exempt]]
+list = "read"
+name = "NROS_SPIN_MS"
+reason = "an example application's own variable, read by user code under `examples/` (RFC-0140 D2: an application's names are its author's): how long the parameters examples spin (their own `main`)"
+
+[[exempt]]
+list = "read"
+name = "NROS_SUBSCRIBED_TYPE_BOUNDS"
+reason = "build plumbing, not a setting: the bounds of the subscribed message types, from the image's inventory, computed by `nros` or cmake and handed to a build script, never stated by a user"
+
+[[exempt]]
+list = "read"
+name = "NROS_TALKER_COUNT"
+reason = "an example application's own variable, read by user code under `examples/` (RFC-0140 D2: an application's names are its author's): how many messages the custom-transport talker sends"
+
+[[exempt]]
+list = "read"
+name = "NROS_TEST_GOAL_ORDER"
+reason = "an example application's own variable, read by user code under `examples/` (RFC-0140 D2: an application's names are its author's): the order the C++ action client sends its goals"
+
+[[exempt]]
+list = "read"
+name = "NROS_VERBOSE"
+reason = "the `nros` CLI's `-v`, which it hands every build it runs (`build_notes::verbose`): a verbosity switch of the tool, not an image's configuration"
+
+[[exempt]]
+list = "read"
+name = "NROS_VIRTIO_NET_NETX_DIR"
+reason = "a resource location (RFC-0103 D6), not a setting: the virtio-net NetX driver sources, in-tree by default; it names a path nano-ros does not provision through `nros-sdk-index.toml` (its in-tree default, or a tree the user supplies), so it is no resource row of the index"
+
+[[exempt]]
+list = "read"
+name = "NROS_WORKSPACE_ROOT"
+reason = "a resource location (RFC-0103 D6), not a setting: the workspace a leaf belongs to, a `relative = true` row of the generated cargo settings; it names a path nano-ros does not provision through `nros-sdk-index.toml` (its in-tree default, or a tree the user supplies), so it is no resource row of the index"
+
+[[exempt]]
+list = "read"
+name = "NROS_ZPICO_LOG_TO_UART"
+reason = "a debugging switch, not a configuration: routes zenoh-pico's log to the ThreadX UART (`log_uart.c`) on a build that asks"
+
+[[exempt]]
+list = "read"
+name = "NSOS_NETX_DIR"
+reason = "a resource location (RFC-0103 D6), not a setting: the threadx-linux board's NSOS NetX shim sources, in-tree by default; it names a path nano-ros does not provision through `nros-sdk-index.toml` (its in-tree default, or a tree the user supplies), so it is no resource row of the index"
+
+[[exempt]]
+list = "read"
+name = "NUTTX_ARCH"
+reason = "another project's build fact: the architecture of the NuttX export the board builds against, handed to the board's build script; NuttX's, not a nano-ros setting"
+
+[[exempt]]
+list = "read"
+name = "NUTTX_ARCH_INCLUDES"
+reason = "another project's build fact: the architecture include directories of the NuttX export the board builds against, handed to the board's build script; NuttX's, not a nano-ros setting"
+
+[[exempt]]
+list = "read"
+name = "NUTTX_BOARD_LIB_DIR"
+reason = "another project's build fact: the board library directory of the NuttX export the board builds against, handed to the board's build script; NuttX's, not a nano-ros setting"
+
+[[exempt]]
+list = "read"
+name = "NUTTX_CROSS"
+reason = "another project's build fact: the cross C compiler driver of the NuttX export the board builds against, handed to the board's build script; NuttX's, not a nano-ros setting"
+
+[[exempt]]
+list = "read"
+name = "NUTTX_EXPORT_DIR"
+reason = "another project's build fact: the export directory (`make export`) of the NuttX export the board builds against, handed to the board's build script; NuttX's, not a nano-ros setting"
+
+[[exempt]]
+list = "read"
+name = "NUTTX_LD_SCRIPT"
+reason = "another project's build fact: the linker script of the NuttX export the board builds against, handed to the board's build script; NuttX's, not a nano-ros setting"
+
+[[exempt]]
+list = "read"
+name = "NUTTX_LINKER_SCRIPT"
+reason = "another project's build fact: the linker script of the NuttX export the board builds against, handed to the board's build script; NuttX's, not a nano-ros setting"
+
+[[exempt]]
+list = "read"
+name = "NUTTX_VECTORTAB"
+reason = "another project's build fact: the vector table source of the NuttX export the board builds against, handed to the board's build script; NuttX's, not a nano-ros setting"
+
+[[exempt]]
+list = "read"
+name = "NUTTX_VECTORTAB_OBJ"
+reason = "another project's build fact: the vector table object of the NuttX export the board builds against, handed to the board's build script; NuttX's, not a nano-ros setting"
+
+[[exempt]]
+list = "read"
+name = "NV_SPE_FSP_DIR"
+reason = "a resource location (RFC-0103 D6), not a setting: NVIDIA's SPE FSP tree, read by the nvidia-ivc driver's build script; it names a path nano-ros does not provision through `nros-sdk-index.toml` (its in-tree default, or a tree the user supplies), so it is no resource row of the index. A candidate `[gated.*]` row (a licensed SDK the user stages, as the NXP and TI rows), left an exemption because its pinned version is not established"
+
+[[exempt]]
+list = "read"
+name = "PX4_COMPANION_TICKS"
+reason = "an example application's own variable, read by user code under `examples/` (RFC-0140 D2: an application's names are its author's): the PX4 offboard companion's tick count"
+
+[[exempt]]
+list = "read"
+name = "PX4_PROBE_MAX"
+reason = "an example application's own variable, read by user code under `examples/` (RFC-0140 D2: an application's names are its author's): the PX4 probe's sample count"
+
+[[exempt]]
+list = "read"
+name = "PX4_STUB_LOOPBACK"
+reason = "an example application's own variable, read by user code under `examples/` (RFC-0140 D2: an application's names are its author's): the PX4 stub's loopback self-test"
+
+[[exempt]]
+list = "read"
+name = "PX4_STUB_TICKS"
+reason = "an example application's own variable, read by user code under `examples/` (RFC-0140 D2: an application's names are its author's): the PX4 stub's sample count"
+
+[[exempt]]
+list = "read"
+name = "THREADX_CFLAGS"
+reason = "build plumbing, not a setting: extra compiler flags for the ThreadX kernel compile, computed by `nros` or cmake and handed to a build script, never stated by a user"
+
+[[exempt]]
+list = "read"
+name = "THREADX_CONFIG_DIR"
+reason = "a resource location (RFC-0103 D6), not a setting: the directory holding the board's `tx_user.h`; it names a path nano-ros does not provision through `nros-sdk-index.toml` (its in-tree default, or a tree the user supplies), so it is no resource row of the index"
+
+[[exempt]]
+list = "read"
+name = "THREADX_EXTRA_INCLUDES"
+reason = "build plumbing, not a setting: extra include directories for the ThreadX kernel compile, computed by `nros` or cmake and handed to a build script, never stated by a user"
+
+[[exempt]]
+list = "read"
+name = "THREADX_PORT"
+reason = "another project's name: upstream ThreadX's port directory, a board fact, not a nano-ros setting"
+
+[[exempt]]
+list = "read"
+name = "ZENOH_PICO_DIR"
+reason = "a resource location (RFC-0103 D6), not a setting: the install prefix of a user's own pre-built zenoh-pico (`system-zenohpico`); the index's `[source.zenoh-pico]` row deliberately carries no `env` (phase-484), since this names no tree nano-ros provisions"

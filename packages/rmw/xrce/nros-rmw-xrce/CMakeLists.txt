@@ -670,12 +670,18 @@ target_include_directories(nros_rmw_xrce_vendored INTERFACE
 target_compile_options(nros_rmw_xrce_vendored INTERFACE
     "SHELL:-include \"${NROS_XRCE_PREFIX_HEADER}\"")
 
+# RFC-0140 D11 (phase-581 W15) — <nros/env.h>, through which the C sources
+# read the environment.
+get_filename_component(_nros_xrce_env_include
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../../core/nros-env/include" ABSOLUTE)
+
 add_library(nros_rmw_xrce INTERFACE)
 target_include_directories(nros_rmw_xrce INTERFACE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
     ${NROS_RMW_CFFI_DIR}
     ${NROS_PLATFORM_CFFI_INCLUDE}
+    ${_nros_xrce_env_include}
     ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 
@@ -707,6 +713,7 @@ target_include_directories(nros_rmw_xrce_warnings PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${NROS_RMW_CFFI_DIR}
     ${NROS_PLATFORM_CFFI_INCLUDE}
+    ${_nros_xrce_env_include}
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${MICROXRCEDDS_CLIENT_DIR}/include
     ${MICROXRCEDDS_CLIENT_DIR}/src/c

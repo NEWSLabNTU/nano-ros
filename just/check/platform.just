@@ -774,10 +774,11 @@ hand-kept-config-lists:
 # through `nros-env` only. Reads are `getenv` / `env::var` / `env::var_os` /
 # `env_lookup` / `option_env!` / `env!`, every call of a helper that forwards a
 # name, `rerun-if-env-changed=` directives and the names a descriptor hands a
-# build script. Today's bypasses are the drop-only ratchet
-# `.config/config-reads-baseline.toml` (`--regenerate` after a fix). Buildless;
-# the self-test plants a bypassing `getenv`, an unknown watch and a core
-# `NROS_ZENOH_*` read and requires each named.
+# build script. No baseline since phase-581 W15: every bypass fails, and a
+# name that is no setting is a `read` exemption, with its reason, in
+# `packages/tooling/nros-knob-catalog/config-exemptions.toml`. Buildless; the
+# self-test plants a bypassing `getenv`, an unknown watch, a core
+# `NROS_ZENOH_*` read and a stale exemption and requires each named.
 # guideline: GL-0140
 [private]
 config-reads-through-registry:

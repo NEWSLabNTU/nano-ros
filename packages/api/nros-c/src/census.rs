@@ -63,17 +63,13 @@ mod hosted {
 
     use crate::error::rcl_ret_t;
 
-    /// The census switch's variable name — the one the C++ and Rust funnels
-    /// read.
-    const CENSUS_OUT_ENV: &str = "NROS_CENSUS_OUT";
-
     /// Set by [`arm`]; read by [`finish_if_armed`].
     static ARMED: AtomicBool = AtomicBool::new(false);
 
-    /// `$NROS_CENSUS_OUT`, with an empty value read as unset (the reading
-    /// every other funnel gives it).
+    /// `$NROS_CENSUS_OUT`, with an empty value read as unset: the row's one
+    /// reader, which the C++ and Rust funnels call too (RFC-0140 D11).
     fn census_out_path() -> Option<&'static str> {
-        env::var(CENSUS_OUT_ENV).filter(|raw| !raw.is_empty())
+        nros::nros_env::path(&nros::nros_env::NROS_CENSUS_OUT)
     }
 
     #[cfg(feature = "metadata-mode")]

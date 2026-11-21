@@ -11,6 +11,16 @@
 # nros-rmw-cffi + platform headers, the vendored public and private headers, and
 # the GENERATED `<uxr/client/config.h>` those objects were compiled against), so
 # the restatements that used to live here are gone.
+# RFC-0140 D11 (phase-581 W15) — the archive's C reads the environment through
+# <nros/env.h>, whose implementation is the Rust crate every image links. These
+# executables link the archive with no Rust runtime, so they take nros-env's C
+# test double (tests only; see the file), after the archive on the link line.
+add_library(nros_env_test_shim STATIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../../../core/nros-env/test-double/nros_env_test_double.c")
+target_include_directories(nros_env_test_shim PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../../../core/nros-env/include")
+target_link_libraries(nros_rmw_xrce INTERFACE nros_env_test_shim)
+
 add_executable(nros_rmw_xrce_c_smoke smoke.c)
 target_link_libraries(nros_rmw_xrce_c_smoke PRIVATE nros_rmw_xrce)
 
