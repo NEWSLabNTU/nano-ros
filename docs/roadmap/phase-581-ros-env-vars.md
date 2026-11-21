@@ -147,7 +147,10 @@ board and RMW packages are self-contained.
 
 ### W5 - Renames, batch 1: structure and units (registry rows)
 
-- **Status:** OPEN (the `nros fix` table test, which runs when phase-578 W4 lands)
+- **Status:** DONE (2026-11-21, the `nros fix` table test ran in W15)
+- The table test (`fix::tests::nros_fix_handles_every_retired_spelling_by_its_road`)
+  covers every retired entry of the compiled registry, once phase-578 W4
+  landed: [data](data/phase-581-w15-measure.md) section 8.
 - The Appendix A.1 rows whose reasons are S, U or F: the 15 three-segment
   keys flattened (`zenoh.wire.*`, `zenoh.limits.*`, `zenoh.tx.*`), the `_size`
   / `_len` / `_buf_size` / `_kb` / `_u64s` rows to `_bytes`, and the four
@@ -172,7 +175,7 @@ board and RMW packages are self-contained.
 
 ### W6 - Renames, batch 2: owners, hand Kconfig, run-time and carriers
 
-- **Status:** OPEN (the `nros fix` table test, which runs when phase-578 W4 lands)
+- **Status:** DONE (2026-11-21; the `nros fix` table test ran in W15, as W5's)
 - The Appendix A.1 rows whose only reason is P or K (the `params` family,
   the smoltcp rows to `net.*`, `zenoh.*` owner words); the 13 hand Kconfig
   symbols of A.2 (`CONFIG_NROS_ZENOH_LOCATOR` among them, retired as a
@@ -194,7 +197,7 @@ board and RMW packages are self-contained.
 
 ### W7 - Renames, batch 3: the demand and pool split
 
-- **Status:** OPEN (the `nros fix` table test, which runs when phase-578 W4 lands; and one Zephyr Rust image's pool sizes measured, since a Rust image now reads the derived demand cmake forwards rather than the descriptor or the default of 8)
+- **Status:** OPEN (one Zephyr Rust image's pool sizes measured, since a Rust image now reads the derived demand cmake forwards rather than the descriptor or the default of 8; the `nros fix` table test ran in W15 and passes, as W5's)
 - **Result:** the six `entity.max_*` core rows and the zenoh pools as
   carriers with no Kconfig symbol; `transitional` and `KCONFIG_PAIRS`
   deleted; a stated demand reaches its pool through the floor (the module,
@@ -544,7 +547,35 @@ board and RMW packages are self-contained.
 
 ### W15 - Batch: operational rows and the embedded build note
 
-- **Status:** OPEN (after W10 and W6)
+- **Status:** DONE (2026-11-21)
+- **Result:** every item ran. Each operational row has one reader in
+  `nros-env` (`entry_spin` and its siblings, `path`, `is_on`; C:
+  `nros_env_entry_spin_ms`, `nros_env_warn_once`), re-exported as
+  `nros::nros_env`: `NROS_ENTRY_SPIN_MS`'s seven readers are one (the two C
+  funnels through the nros-cpp FFI `nros_cpp_entry_spin_ms`); the step, the
+  expected callbacks, census, profile, trace, dump, `RUST_LOG`, the XRCE
+  baud and the Cyclone test controls read through it. `<nros/env.h>`
+  answers "unset" inline on every target with no environment, so the
+  Cyclone and XRCE backends call it on every road: their reads, their
+  retired-spelling refusals (the generated
+  `nros_<owner>_env_refuse_retired()`, both renderers) and the Cyclone
+  compose warning, now on logger `nros.env`. W11's baseline is empty and
+  deleted (98 entries, 152 files): 14 `env-row` names routed through
+  `nros-env`, the 2 `package-owned` reads moved with the zenoh connect
+  budget into the zenoh package (`build_connect_budget.rs`), and the 82
+  `unregistered` names are `read` exemptions in `config-exemptions.toml`,
+  decided by one rule (a resource row only for a name that locates an index
+  entry nano-ros provisions; none did, two candidates are named); the gate
+  now fails every bypass. The PX4 uORB bridge reads `NROS_LOCATOR` through
+  `<nros/env.h>`, built on the PX4 lane. The boot line names the backend the
+  config opens on: `rmw zenoh (baked)` on all three roads. D10: the board
+  fact `[board.capabilities] process_env` (inferred from the platform) and
+  the note, printed where an image is planned; a CLI test configures an
+  embedded image with `ROS_DOMAIN_ID=5` and finds it once, with nothing set
+  none. Owed from W5 to W7: `nros fix` edits both editable roads (a knob key
+  moved with its value scaled and range-checked, an env name renamed) and
+  its table test over every retired entry passes (131 rewritten, 95
+  reported, 6 manual). Measured in [data](data/phase-581-w15-measure.md).
 - `NROS_ENTRY_SPIN_MS` (seven readers to one), `NROS_ENTRY_SPIN_STEP_MS`,
   `NROS_ENTRY_EXPECT_MESSAGE_CALLBACKS`, census, profile, trace, dump,
   `NROS_XRCE_SERIAL_BAUD`, the Cyclone test controls, `RUST_LOG` (Rust road)
