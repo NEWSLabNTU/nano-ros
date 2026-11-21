@@ -18,14 +18,16 @@
 //! So the hosted edge (`nros::env`, the one reader) records what the
 //! environment said here, and this crate applies it at those two places:
 //! [`crate::executor::node_record::NodeBuilder::build`] names every node with
-//! [`node_name`] / [`namespace`], and the session open drops the baked `mode`
-//! property when the environment chose the mode
+//! [`node_name`](crate::env_override::node_name) /
+//! [`namespace`](crate::env_override::namespace), and the session open drops
+//! the baked `mode` property when the environment chose the mode
 //! ([`crate::executor::session_props::with_session_properties`]).
 //!
 //! The rename is stock rcl's global `__node:=` / `__ns:=` remap: it applies to
 //! every node the process creates. Tables keyed by a node's DECLARED identity
 //! (launch remap rules, argv `node:` rules, node lookup by name) compare both
-//! sides through [`node_name`] / [`namespace`], which are idempotent, so a
+//! sides through [`node_name`](crate::env_override::node_name) /
+//! [`namespace`](crate::env_override::namespace), which are idempotent, so a
 //! rule written for the launch's `talker` still finds the node the
 //! environment renamed.
 //!
