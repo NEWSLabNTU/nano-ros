@@ -100,6 +100,10 @@ pub struct EnvRow {
     /// For a refused variable: what to do instead.
     pub instead: Option<&'static str>,
     pub help: &'static str,
+    /// An IGNORE row's values that are stock ROS 2's own default, so setting
+    /// one changes nothing in stock ROS either and is not noticed
+    /// (`ROS_LOCALHOST_ONLY=0`). Compared exactly.
+    pub silent: &'static [&'static str],
     /// The `run:` spellings this row replaced.
     pub retired: &'static [Retired],
 }
@@ -496,14 +500,18 @@ pub fn warn_once_keyed(key: &str, message: fmt::Arguments<'_>) -> bool {
 }
 
 /// An IGNORE row: when the variable is set, say once that nano-ros does not
-/// read it. Returns whether it is set.
+/// read it. A value in the row's [`EnvRow::silent`] list (stock ROS 2's own
+/// default) is not noticed. Returns whether it is set.
 pub fn notice_if_set(row: &EnvRow) -> bool {
-    notice_name(row.name, row.help)
+    notice_name(row.name, row.help, row.silent)
 }
 
-fn notice_name(name: &str, help: &str) -> bool {
+fn notice_name(name: &str, help: &str, silent: &[&str]) -> bool {
     if !is_set(name) {
         return false;
+    }
+    if get_name(name).is_some_and(|v| silent.contains(&v)) {
+        return true;
     }
     if once::first(name, NOTICED) {
         nros_log::log_info!(
@@ -795,8 +803,9 @@ pub unsafe extern "C" fn nros_env_notice_if_set(name: *const c_char, help: *cons
     let (Some(n), help) = (unsafe { c_str(name) }, unsafe { c_str(help) }) else {
         return 0;
     };
-    let help = help.or_else(|| core_row(n).map(|r| r.help)).unwrap_or("");
-    c_int::from(notice_name(n, help))
+    let row = core_row(n);
+    let help = help.or_else(|| row.map(|r| r.help)).unwrap_or("");
+    c_int::from(notice_name(n, help, row.map_or(&[][..], |r| r.silent)))
 }
 
 /// A retired spelling: when `retired` is set, log once that it is refused,

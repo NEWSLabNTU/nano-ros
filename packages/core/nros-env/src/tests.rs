@@ -52,6 +52,7 @@ fn row(name: &'static str, stated: Option<&'static str>) -> EnvRow {
         condition: None,
         instead: None,
         help: "a test row",
+        silent: &[],
         retired: &[],
     }
 }
@@ -189,6 +190,26 @@ fn the_sweep_refuses_a_retired_spelling_and_notices_an_ignored_row_once() {
         "NROS_ENV_TEST_OLD is retired and no longer read; set NROS_ENV_TEST_NEW instead \
          (unset NROS_ENV_TEST_OLD)"
     );
+}
+
+/// A value the row lists as stock ROS 2's own default is not noticed; any
+/// other value is, once.
+#[test]
+fn an_ignored_rows_stock_default_value_is_silent() {
+    capture();
+    let quiet = EnvRow {
+        disposition: Disposition::Ignore,
+        help: "scope is the file's",
+        silent: &["0"],
+        ..row("NROS_ENV_TEST_SILENT", None)
+    };
+    set("NROS_ENV_TEST_SILENT", "0");
+    assert_eq!(sweep(&[&quiet]), Ok(()));
+    assert!(lines_with("NROS_ENV_TEST_SILENT is set").is_empty());
+    set("NROS_ENV_TEST_SILENT", "1");
+    assert_eq!(sweep(&[&quiet]), Ok(()));
+    assert_eq!(sweep(&[&quiet]), Ok(()));
+    assert_eq!(lines_with("NROS_ENV_TEST_SILENT is set").len(), 1);
 }
 
 #[test]

@@ -17,6 +17,7 @@ pub static NROS_BLESS_PROBE_SIDECAR: EnvRow = EnvRow {
     condition: None,
     instead: None,
     help: "Test control: where the metadata probe's sidecar is blessed.",
+    silent: &[],
     retired: &[],
 };
 
@@ -28,6 +29,7 @@ pub static NROS_CENSUS_OUT: EnvRow = EnvRow {
     condition: None,
     instead: None,
     help: "Tooling: where the entity census is written.",
+    silent: &[],
     retired: &[],
 };
 
@@ -39,6 +41,7 @@ pub static NROS_ENTRY_EXPECT_MESSAGE_CALLBACKS: EnvRow = EnvRow {
     condition: None,
     instead: None,
     help: "Test control read by the nros::main! expansion.",
+    silent: &[],
     retired: &[],
 };
 
@@ -50,6 +53,7 @@ pub static NROS_ENTRY_SPIN_MS: EnvRow = EnvRow {
     condition: None,
     instead: None,
     help: "The bounded spin of a hosted entry, in ms (the external-observer test path). Read at run time only: it was a build knob with no build reader.",
+    silent: &[],
     retired: &[],
 };
 
@@ -61,6 +65,7 @@ pub static NROS_ENTRY_SPIN_STEP_MS: EnvRow = EnvRow {
     condition: None,
     instead: None,
     help: "The step of a bounded hosted spin, in ms (the nros::main! expansion).",
+    silent: &[],
     retired: &[],
 };
 
@@ -72,6 +77,7 @@ pub static NROS_GRAPH_DUMP: EnvRow = EnvRow {
     condition: None,
     instead: None,
     help: "Tooling: where the ROS graph is dumped.",
+    silent: &[],
     retired: &[],
 };
 
@@ -83,6 +89,7 @@ pub static NROS_LOCATOR: EnvRow = EnvRow {
     condition: None,
     instead: None,
     help: "Where the image connects. A SET empty value is the environment's answer: the backend's default locator.",
+    silent: &[],
     retired: &[
         crate::Retired { spelling: "ZENOH_LOCATOR", instead: None },
     ],
@@ -96,6 +103,7 @@ pub static NROS_NODE_NAME: EnvRow = EnvRow {
     condition: None,
     instead: None,
     help: "The node name; empty means unset.",
+    silent: &[],
     retired: &[],
 };
 
@@ -107,6 +115,7 @@ pub static NROS_NODE_NAMESPACE: EnvRow = EnvRow {
     condition: None,
     instead: None,
     help: "The node namespace; empty means unset.",
+    silent: &[],
     retired: &[],
 };
 
@@ -118,6 +127,7 @@ pub static NROS_PROFILE_INPUTS: EnvRow = EnvRow {
     condition: None,
     instead: None,
     help: "Tooling: the profiler's inputs.",
+    silent: &[],
     retired: &[],
 };
 
@@ -129,6 +139,7 @@ pub static NROS_PROFILE_OUT: EnvRow = EnvRow {
     condition: None,
     instead: None,
     help: "Tooling: where the profile is written.",
+    silent: &[],
     retired: &[],
 };
 
@@ -140,6 +151,7 @@ pub static NROS_RMW: EnvRow = EnvRow {
     condition: None,
     instead: None,
     help: "Picks the backend among the image's linked ones.",
+    silent: &[],
     retired: &[],
 };
 
@@ -151,6 +163,7 @@ pub static NROS_RMW_TRACE_OPEN: EnvRow = EnvRow {
     condition: None,
     instead: None,
     help: "Tooling: trace RMW entity opens.",
+    silent: &[],
     retired: &[],
 };
 
@@ -162,6 +175,7 @@ pub static NROS_SESSION_MODE: EnvRow = EnvRow {
     condition: None,
     instead: None,
     help: "client | peer; compared with the zenoh file's `mode`.",
+    silent: &[],
     retired: &[
         crate::Retired { spelling: "ZENOH_MODE", instead: None },
     ],
@@ -175,6 +189,7 @@ pub static RCUTILS_COLORIZED_OUTPUT: EnvRow = EnvRow {
     condition: None,
     instead: None,
     help: "Colour in the Linux console sink.",
+    silent: &[],
     retired: &[],
 };
 
@@ -186,6 +201,7 @@ pub static RCUTILS_CONSOLE_OUTPUT_FORMAT: EnvRow = EnvRow {
     condition: None,
     instead: None,
     help: "The line format of the Linux console sink.",
+    silent: &[],
     retired: &[],
 };
 
@@ -197,6 +213,7 @@ pub static RCUTILS_LOGGING_BUFFERED_STREAM: EnvRow = EnvRow {
     condition: None,
     instead: None,
     help: "One sink per board.",
+    silent: &[],
     retired: &[],
 };
 
@@ -208,6 +225,7 @@ pub static RCUTILS_LOGGING_USE_STDOUT: EnvRow = EnvRow {
     condition: None,
     instead: None,
     help: "One sink per board.",
+    silent: &[],
     retired: &[],
 };
 
@@ -219,6 +237,7 @@ pub static RMW_IMPLEMENTATION: EnvRow = EnvRow {
     condition: None,
     instead: None,
     help: "Not a backend selector (an image links its backends at build time; NROS_RMW picks among them). Noticed only when it maps to a backend other than the image's.",
+    silent: &[],
     retired: &[],
 };
 
@@ -230,6 +249,7 @@ pub static ROS_AUTOMATIC_DISCOVERY_RANGE: EnvRow = EnvRow {
     condition: None,
     instead: None,
     help: "Discovery scope is the middleware file's (rmw_config).",
+    silent: &["SUBNET"],
     retired: &[],
 };
 
@@ -241,6 +261,7 @@ pub static ROS_DISABLE_LOANED_MESSAGES: EnvRow = EnvRow {
     condition: None,
     instead: None,
     help: "nano-ros does not switch loans by the environment.",
+    silent: &["0"],
     retired: &[],
 };
 
@@ -252,6 +273,7 @@ pub static ROS_DOMAIN_ID: EnvRow = EnvRow {
     condition: None,
     instead: None,
     help: "Overrides the stated domain on a process with an environment.",
+    silent: &[],
     retired: &[],
 };
 
@@ -263,6 +285,7 @@ pub static ROS_HOME: EnvRow = EnvRow {
     condition: None,
     instead: None,
     help: "nano-ros writes no log file.",
+    silent: &[],
     retired: &[],
 };
 
@@ -274,6 +297,7 @@ pub static ROS_LOCALHOST_ONLY: EnvRow = EnvRow {
     condition: None,
     instead: None,
     help: "Discovery scope is the middleware file's (rmw_config).",
+    silent: &["0"],
     retired: &[],
 };
 
@@ -285,6 +309,7 @@ pub static ROS_LOG_DIR: EnvRow = EnvRow {
     condition: None,
     instead: None,
     help: "nano-ros writes no log file.",
+    silent: &[],
     retired: &[],
 };
 
@@ -296,6 +321,7 @@ pub static ROS_NAMESPACE: EnvRow = EnvRow {
     condition: None,
     instead: None,
     help: "Stock rcl ignores it too; NROS_NODE_NAMESPACE is the override.",
+    silent: &[],
     retired: &[],
 };
 
@@ -307,6 +333,7 @@ pub static ROS_SECURITY_ENABLE: EnvRow = EnvRow {
     condition: Some("ROS_SECURITY_ENABLE=true && ROS_SECURITY_STRATEGY=Enforce"),
     instead: Some("nano-ros has no SROS2 support; unset ROS_SECURITY_ENABLE or ROS_SECURITY_STRATEGY"),
     help: "Refused when security is enforced (ROS_SECURITY_ENABLE=true and ROS_SECURITY_STRATEGY=Enforce); otherwise ignored: nano-ros has no SROS2.",
+    silent: &[],
     retired: &[],
 };
 
@@ -318,6 +345,7 @@ pub static ROS_SECURITY_ENCLAVE_OVERRIDE: EnvRow = EnvRow {
     condition: None,
     instead: None,
     help: "No SROS2.",
+    silent: &[],
     retired: &[],
 };
 
@@ -329,6 +357,7 @@ pub static ROS_SECURITY_KEYSTORE: EnvRow = EnvRow {
     condition: None,
     instead: None,
     help: "No SROS2.",
+    silent: &[],
     retired: &[],
 };
 
@@ -340,6 +369,7 @@ pub static ROS_SECURITY_STRATEGY: EnvRow = EnvRow {
     condition: None,
     instead: None,
     help: "No SROS2 (see ROS_SECURITY_ENABLE for the refused case).",
+    silent: &[],
     retired: &[],
 };
 
@@ -351,6 +381,7 @@ pub static ROS_STATIC_PEERS: EnvRow = EnvRow {
     condition: None,
     instead: None,
     help: "The middleware file's peer list (rmw_config).",
+    silent: &[],
     retired: &[],
 };
 
@@ -362,6 +393,7 @@ pub static RUST_LOG: EnvRow = EnvRow {
     condition: None,
     instead: None,
     help: "The log level of the linux board's stdout sink, Rust road only.",
+    silent: &[],
     retired: &[],
 };
 

@@ -929,9 +929,9 @@ fn a_zenoh_config_override_mode_wins_over_nros_session_mode() {
 // ---------------------------------------------------------------------------
 // Phase-581 W14 (RFC-0140 D9) -- the IGNORE and REFUSE rows on every road. The
 // two-session count and every row are `tests/host_env_notices.rs` (one C
-// image); here each language's identity image answers the three questions
-// whose code differs by road: the startup sweep's notice (a sourced Humble
-// shell's `ROS_LOCALHOST_ONLY`), `RMW_IMPLEMENTATION` against the image's
+// image); here each language's identity image answers the questions whose
+// code differs by road: the startup sweep's notice (`ROS_LOCALHOST_ONLY=1`,
+// and the silence of a sourced Humble shell's `0`), `RMW_IMPLEMENTATION` against the image's
 // backend (the Rust road resolves a UNIQUE backend, the C and C++ roads a
 // baked one), and the enforced-security refusal.
 // ---------------------------------------------------------------------------
@@ -958,10 +958,18 @@ fn a_linux_image_notices_ignored_variables_and_refuses_enforced_security_on_ever
     );
     for lang in ["c", "cpp", "rust"] {
         let bin = binary(lang, "identity");
-        let cases: [RoadCase<'_>; 4] = [
+        let cases: [RoadCase<'_>; 5] = [
+            // A sourced Humble shell's value: stock ROS 2's own default, so
+            // it changes nothing there either and is not noticed.
             (
                 "ROS_LOCALHOST_ONLY=0",
                 vec![("ROS_LOCALHOST_ONLY", "0")],
+                output::ENV_NOT_READ,
+                0,
+            ),
+            (
+                "ROS_LOCALHOST_ONLY=1",
+                vec![("ROS_LOCALHOST_ONLY", "1")],
                 &localhost,
                 1,
             ),
@@ -1022,7 +1030,7 @@ fn a_linux_image_notices_ignored_variables_and_refuses_enforced_security_on_ever
         let out = identity_run(
             &bin,
             &[
-                ("ROS_LOCALHOST_ONLY", "0"),
+                ("ROS_LOCALHOST_ONLY", "1"),
                 (
                     "RCUTILS_CONSOLE_OUTPUT_FORMAT",
                     "<{severity}|{name}> {message}",

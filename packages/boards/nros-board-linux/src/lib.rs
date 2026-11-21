@@ -1482,7 +1482,12 @@ fn install_stdout_log_bridge() {
                     line: record.line().unwrap_or(0),
                     timestamp_ns: 0,
                 };
-                let line = nros_log::console::Line::new(&r, &style);
+                // rcutils' `{time}` is the wall clock.
+                let wall = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .ok()
+                    .and_then(|d| u64::try_from(d.as_nanos()).ok());
+                let line = nros_log::console::Line::new(&r, &style, wall);
                 let _ = writeln!(out, "{}", line.as_str());
                 let _ = out.flush();
                 return;
