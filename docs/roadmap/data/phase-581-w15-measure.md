@@ -203,4 +203,25 @@ one that baked none.
 
 ## 10. The tip
 
-(Filled from the tip run.)
+On the branch tip with the code and docs committed, after `just setup-cli`
+and the 12 fixtures rebuilt (12 OK): the generators (`gen-knob-registry.py`,
+`just regen-c-headers`, `gen-cli-source-dirs.py`) leave no diff;
+`cargo +nightly fmt --check` passes at the root and in `packages/cli`;
+`just check fast` 632 run, 632 passed, 151 skipped (lane skips), 461 s;
+`just check test-targets` and `just check workspace-all` pass; `nros-env`
+16 of 16, `connect_budget` 3 of 3, the CLI's `fix::`, `env_build_note::` and
+`source_file::` 16 of 16, `configure_build_note` 1 of 1, and the host tests
+13 of 13 PASS. `just ci gate` was not run.
+
+The first tip run of `just check fast` failed five gates, each fixed in its
+own commit before this one: `comment-names` (the deleted `env_lookup` named
+as live), `user-surface-ids` (RFC and phase ids in three public doc
+comments), `cpp-fmt` (`main.hpp`), `phase-item-status` (W5's status line)
+and `unsafe-census` (the counts moved: one block and one extern less in each
+of `nros-rmw-cffi` and `nros-board-threadx-linux`, the getenv each had; four
+blocks and one extern more in `nros-env`, its two new C ABI functions and
+their tests).
+
+Not run: the Cyclone and XRCE backends' own CMake test lanes
+(`check-rmw-cyclonedds` and the XRCE smoke tests), which now link
+`nros_env_test_double.c`; their CMake is unexercised here.
