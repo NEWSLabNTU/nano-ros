@@ -22,8 +22,8 @@
 #                      pinned sources' HEAD (`scripts/nuttx/own-tree.sh`): the
 #                      kernel is configured here, never in the shared
 #                      `third-party/nuttx/nuttx` (issue 0525). The clones are
-#                      kept between runs and cleaned back to their checkout
-#                      before each build.
+#                      kept between runs and `make distclean`ed before each
+#                      build.
 #   stage/             the kernel config as configured: `nsh-entry.defconfig`
 #                      over the board's arm fragment
 #   nuttx-inputs.d     the in-repo files this build reads that no compiler
@@ -32,6 +32,7 @@
 #                      archive's cargo dep-info under trees/apps covers the
 #                      Rust sources it compiled.
 #   make.log
+#   make-distclean.log the clean of a kept, configured tree
 #
 # Needs what the make road needs: the NuttX kernel and apps sources
 # (`nros setup --source nuttx-kernel`/`nuttx-apps`, or NUTTX_DIR /
@@ -73,14 +74,22 @@ nros_nuttx_own_tree nuttx-apps "$out_dir/trees/apps"
 kernel="$out_dir/trees/nuttx"
 export APPDIR="$out_dir/trees/apps"
 
-# Every build starts from the checked-out trees, as a first make-road build
-# does: the trees are this row's own clones, so `git clean` returns them to
-# their checkout without a second clone. NOT `make distclean`: measured on
-# this fixture, distclean + configure + make in a tree that had built once
-# links without the shell's `platform.c` objects (undefined
-# `nros_platform_clock_ns` / `nros_platform_condvar_*`).
-git -C "$kernel" clean -ffdxq
-git -C "$APPDIR" clean -ffdxq
+# A kept tree that has been configured is cleaned the way a make-road user
+# cleans one: re-stage the shell (the book's step 1 after an update of
+# nano-ros: it installs apps/external/Makefile, so a tree staged before that
+# file existed gets it), then `make distclean`, which through that Makefile
+# also cleans the external apps (issue 2781). The stage and configure below
+# then run again. A fresh clone has no `.config` and needs no clean.
+if [ -f "$kernel/.config" ]; then
+    bash "$ROOT/scripts/nuttx/stage-external-apps.sh" "$APPDIR" >/dev/null
+    rc=0
+    (cd "$kernel" && make distclean) >"$out_dir/make-distclean.log" 2>&1 || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        echo "nuttx-env-probe: make distclean FAILED (exit $rc); see $out_dir/make-distclean.log" >&2
+        tail -n 15 "$out_dir/make-distclean.log" >&2
+        exit 1
+    fi
+fi
 
 # The make-road shell, then the probe, staged as a user stages an app: a
 # directory under apps/external and one `source` line in the generated
