@@ -83,10 +83,11 @@ pub fn parse(text: &str) -> Result<Vec<Exemption>, Vec<String>> {
             "`pending_entries = {stated:?}` but the file holds {n_pending} [[pending]] entries"
         ));
     }
+    // The count reached zero with phase-581 W9 and stays there.
     if n_pending != 0 {
         problems.push(format!(
-            "{n_pending} [[pending]] entries: the count reached zero with phase-581 W9 and \
-             stays there"
+            "{n_pending} [[pending]] entries: the count is held at zero -- fold the name \
+             into a row or exempt it with a reason"
         ));
     }
     if problems.is_empty() {
