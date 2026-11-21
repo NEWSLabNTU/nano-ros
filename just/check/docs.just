@@ -100,6 +100,7 @@ book-links:
     # `check-fast` runs gates in PARALLEL, so that would be a race that passes
     # locally and fails in CI, or vice versa.
     @python3 scripts/gen-pool-inventory.py >/dev/null
+    @python3 scripts/gen-config-reference.py >/dev/null
     @python3 scripts/check-book-links.py
 
 # phase-532 W8 (RFC-0123 D8) — each book holds only its reader's pages. Folds
@@ -303,6 +304,18 @@ config-surface:
 [group('needs:cli')]
 config-surface-cli:
     @python3 scripts/gen-config-surface.py --check-cli
+
+# phase-581 W16 (RFC-0140 D5, D10) — the book's configuration reference is
+# generated from the merged configuration catalog (core's knobs.toml plus every
+# in-tree package's nros-knobs.toml), never kept by hand. The page is
+# gitignored (every row a pull request adds would regenerate it), so this
+# renders it in memory and runs the generator's every-row check: each knob,
+# statement and env row of the catalog is on the page, and the board table's platform rule is the CLI's. Writes
+# nothing (`book-links` writes the page it reads). Buildless.
+# guideline: GL-0049
+[private]
+config-reference:
+    @python3 scripts/gen-config-reference.py --check
 
 # issue 0936 — a `just <recipe>` printed in a DOCUMENT must name a recipe that
 # exists. `check-just-recipe-refs` covers justfiles and workflows and hands

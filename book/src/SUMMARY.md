@@ -117,6 +117,7 @@
 - [Configuration]()
   - [Contract format](./reference/contract-format.md)
   - [Configuration surface](./reference/configuration-surface.md)
+  - [Configuration reference](./reference/configuration.md)
   - [system.toml keys](./reference/system-toml.md)
   - [Environment variables](./reference/environment-variables.md)
   - [Build arguments](./reference/build-arguments.md)
@@ -149,6 +150,7 @@
 - [Add a platform](./extending/add-a-platform.md)
 - [Add a transport](./extending/add-a-transport.md)
 - [Write a custom RMW backend](./extending/custom-rmw.md)
+- [Declaring knobs in your own package](./extending/package-knobs.md)
 - [Runner and command packages](./extending/runner-and-command-packages.md)
 
 # Releases
