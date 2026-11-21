@@ -80,6 +80,9 @@ kind = "stdio"
 heap = true
 atomics = true
 threads = true
+# RFC-0140 D10 — the FreeRTOS POSIX port runs inside a Linux process, so the
+# image reads its environment (the platform alone, `freertos`, would say no).
+process_env = true
 
 # phase-479 W5 (RFC-0102 D5) — the runtime-logger arenas. MEASURED as a host board: no
 # `target` is stated (the host triple, no cross toolchain) and `entry_kind` is
