@@ -11,10 +11,11 @@
 //! The format's tokens are rcutils' own: `{severity}`, `{name}`, `{message}`,
 //! `{function_name}`, `{file_name}`, `{line_number}`, `{time}` and
 //! `{time_as_nanoseconds}`. A record carries no function name, so
-//! `{function_name}` renders empty; `{time}` is the record's stamp
-//! (`seconds.nanoseconds`), which is the board's monotonic clock where rcutils
-//! prints the system time; any other `{word}` is copied as written, as rcutils
-//! does.
+//! `{function_name}` renders empty; `{time}` (`seconds.nanoseconds`) and
+//! `{time_as_nanoseconds}` are the wall clock (time since the UNIX epoch, as
+//! rcutils prints them) when the sink passes one, and the record's monotonic
+//! stamp on a board without a wall clock; any other `{word}` is copied as
+//! written, as rcutils does.
 
 // Design: RFC-0140 D9 and Decision 5 (phase-581 W14).
 
@@ -123,7 +124,7 @@ fn default_layout(out: &mut dyn Write, r: &Record<'_>) -> fmt::Result {
 }
 
 /// One rcutils token's value, or `None` for a word rcutils does not know.
-fn token(out: &mut dyn Write, word: &str, r: &Record<'_>) -> Option<fmt::Result> {
+fn token(out: &mut dyn Write, word: &str, r: &Record<'_>, time_ns: u64) -> Option<fmt::Result> {
     Some(match word {
         "severity" => out.write_str(r.severity.as_str()),
         "name" => out.write_str(r.logger_name),
@@ -134,16 +135,16 @@ fn token(out: &mut dyn Write, word: &str, r: &Record<'_>) -> Option<fmt::Result>
         "time" => write!(
             out,
             "{}.{:09}",
-            r.timestamp_ns / 1_000_000_000,
-            r.timestamp_ns % 1_000_000_000
+            time_ns / 1_000_000_000,
+            time_ns % 1_000_000_000
         ),
-        "time_as_nanoseconds" => write!(out, "{}", r.timestamp_ns),
+        "time_as_nanoseconds" => write!(out, "{time_ns}"),
         _ => return None,
     })
 }
 
 /// `format` with each rcutils token replaced by the record's value.
-fn formatted(out: &mut dyn Write, format: &str, r: &Record<'_>) -> fmt::Result {
+fn formatted(out: &mut dyn Write, format: &str, r: &Record<'_>, time_ns: u64) -> fmt::Result {
     let mut rest = format;
     while let Some(open) = rest.find('{') {
         out.write_str(&rest[..open])?;
@@ -151,7 +152,7 @@ fn formatted(out: &mut dyn Write, format: &str, r: &Record<'_>) -> fmt::Result {
         match after.find('}') {
             Some(close) => {
                 let word = &after[1..close];
-                match token(out, word, r) {
+                match token(out, word, r, time_ns) {
                     Some(res) => res?,
                     None => out.write_str(&after[..=close])?,
                 }
@@ -168,18 +169,25 @@ fn formatted(out: &mut dyn Write, format: &str, r: &Record<'_>) -> fmt::Result {
 
 /// Render `r` as one console line (no newline) in `style`: the format when
 /// one is set, the sink's own layout otherwise, wrapped in the severity's
-/// colour when colour is on.
+/// colour when colour is on. `wall_ns` is the wall clock (nanoseconds since
+/// the UNIX epoch) for the format's `{time}` tokens, `None` on a board without
+/// one, where they read the record's monotonic stamp.
 ///
 /// # Errors
 ///
 /// What `out` returns.
-pub fn render(out: &mut dyn Write, r: &Record<'_>, style: &ConsoleStyle) -> fmt::Result {
+pub fn render(
+    out: &mut dyn Write,
+    r: &Record<'_>,
+    style: &ConsoleStyle,
+    wall_ns: Option<u64>,
+) -> fmt::Result {
     let colour_on = style.colorized == Some(true);
     if colour_on {
         out.write_str(colour(r.severity))?;
     }
     match style.format {
-        Some(f) => formatted(out, f, r)?,
+        Some(f) => formatted(out, f, r, wall_ns.unwrap_or(r.timestamp_ns))?,
         None => default_layout(out, r)?,
     }
     if colour_on {
@@ -196,11 +204,11 @@ pub const LINE_CAPACITY: usize = crate::format_buffer_capacity() * 2 + 128;
 pub struct Line(heapless::String<LINE_CAPACITY>);
 
 impl Line {
-    /// Render `r` in `style`.
+    /// Render `r` in `style` ([`render`]).
     #[must_use]
-    pub fn new(r: &Record<'_>, style: &ConsoleStyle) -> Self {
+    pub fn new(r: &Record<'_>, style: &ConsoleStyle, wall_ns: Option<u64>) -> Self {
         let mut line = Self(heapless::String::new());
-        let _ = render(&mut line, r, style);
+        let _ = render(&mut line, r, style, wall_ns);
         line
     }
 
@@ -242,7 +250,7 @@ mod tests {
 
     fn show(r: &Record<'_>, style: &ConsoleStyle) -> String {
         let mut s = String::new();
-        render(&mut s, r, style).unwrap();
+        render(&mut s, r, style, None).unwrap();
         s
     }
 
@@ -261,6 +269,25 @@ mod tests {
             show(&record("x"), &style),
             "talker|src/main.c:42|1.500000000||{nope}|{"
         );
+    }
+
+    #[test]
+    fn time_tokens_read_the_wall_clock_when_the_sink_has_one() {
+        let style = ConsoleStyle {
+            format: Some("{time} {time_as_nanoseconds}"),
+            colorized: None,
+        };
+        let mut s = String::new();
+        render(
+            &mut s,
+            &record("x"),
+            &style,
+            Some(1_700_000_000_000_000_042),
+        )
+        .unwrap();
+        assert_eq!(s, "1700000000.000000042 1700000000000000042");
+        // No wall clock: the record's monotonic stamp.
+        assert_eq!(show(&record("x"), &style), "1.500000000 1500000000");
     }
 
     #[test]
@@ -291,7 +318,7 @@ mod tests {
             colorized: None,
         };
         let r = record(&long);
-        let line = Line::new(&r, &style);
+        let line = Line::new(&r, &style, None);
         assert!(line.as_str().len() <= LINE_CAPACITY);
         assert!(line.as_str().len() > LINE_CAPACITY - 2);
         assert!(line.as_str().chars().all(|c| c == '\u{e9}'));
