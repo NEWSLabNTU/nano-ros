@@ -172,7 +172,7 @@ namespace {
 // embedded); callers read once into a local where it matters.
 uint64_t env_u64(const char* name, uint64_t fallback) {
     // RFC-0140 D11 — through <nros/env.h>, which answers NULL where there is
-    // no environment (it replaced phase-370 W4's `env_lookup`, which existed
+    // no environment (it replaced phase-370 W4's ~~`env_lookup`~~, which existed
     // because a cross libc's `<cstdlib>` does not alias `getenv` into `std::`).
     const char* v = nros_env_get(name);
     if (v == nullptr || v[0] == '\0') return fallback;
@@ -1104,8 +1104,8 @@ rmw_ret_t service_send_response(const rmw_service_t* server, int64_t seq,
     // the discovered reader is present and the VOLATILE write reaches it.
     // Without this the server hangs the full timeout and the stock
     // `ros2 service call` gives up (117.12.B.1).
-    const uint64_t deadline =
-        platform_now_ms() + env_u64(NROS_ENV_NROS_CYCLONEDDS_MATCH_TIMEOUT_MS, kDefaultMatchTimeoutMs);
+    const uint64_t deadline = platform_now_ms() + env_u64(NROS_ENV_NROS_CYCLONEDDS_MATCH_TIMEOUT_MS,
+                                                          kDefaultMatchTimeoutMs);
     const uint64_t grace_until = platform_now_ms() + 750;
     bool ready = false;
     while (platform_now_ms() < deadline) {
