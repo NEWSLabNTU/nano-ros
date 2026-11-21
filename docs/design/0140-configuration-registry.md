@@ -588,15 +588,15 @@ library, or a NuttX process (Decision 9); D10 covers the rest.
 | `ZENOH_MULTICAST_SCOUTING`, `ZENOH_SCOUTING_TIMEOUT`, `ZENOH_LISTEN`, `ZENOH_TLS_ROOT_CA_CERTIFICATE`, `ZENOH_TLS_ROOT_CA_CERTIFICATE_BASE64`, `ZENOH_TLS_VERIFY_NAME_ON_CONNECT` | REFUSE, each naming the `ZENOH_CONFIG_OVERRIDE` key that replaces it | Decision 4: nano-ros inventions in zenoh's prefix (N6). W13: `run:` retired spellings of `ZENOH_CONFIG_OVERRIDE`, refused by the package's sweep where its session opens (D11) |
 | `CYCLONEDDS_URI` | RESPECT, warn when the image baked a file, saying the two COMPOSE | Cyclone composes them (RFC-0109 D8 amendment 3). W13: the warning is the backend's own line beside its read; W15 moves both behind `<nros/env.h>` |
 | `NROS_BRIDGE_<N>_LOCATOR`, `NROS_BRIDGE_<N>_DOMAIN` | RESPECT, warn on mismatch with `[[domain]]` | A patterned row (`pattern = true`). W13: `nros_env::resolve_named_from`, once per filled-in variable; a domain that is not a number refuses |
-| `ROS_LOCALHOST_ONLY`, `ROS_AUTOMATIC_DISCOVERY_RANGE`, `ROS_STATIC_PEERS` | IGNORE, notice naming the middleware file | Decision 2 |
-| `RMW_IMPLEMENTATION` | IGNORE as a selector; notice only when it maps to a backend other than the image's | Fixed map `rmw_zenoh_cpp`/`rmw_cyclonedds_cpp`/`rmw_microxrcedds` keeps the common case silent; the `Context.rmw` hint keeps reading it |
+| `ROS_LOCALHOST_ONLY`, `ROS_AUTOMATIC_DISCOVERY_RANGE`, `ROS_STATIC_PEERS` | IGNORE, notice naming the middleware file | Decision 2. W14: noticed on any set value, `0` included, so a sourced Humble shell (`ROS_LOCALHOST_ONLY=0`) prints one line |
+| `RMW_IMPLEMENTATION` | IGNORE as a selector; notice only when it maps to a backend other than the image's | Fixed map `rmw_zenoh_cpp`/`rmw_cyclonedds_cpp`/`rmw_microxrcedds` keeps the common case silent; the `Context.rmw` hint keeps reading it. W14: compared at the hosted resolve with the implementation identifier of the backend the resolved config opens on (`nros_rmw_cffi::backend_identifier`); the map is derived, not listed (the library's stem without `rmw_` and `_cpp` contains the identifier), because a core crate names no backend (RFC-0071 D2); a library with no nano-ros backend (`rmw_fastrtps_cpp`) is noticed; empty is unset |
 | `ROS_NAMESPACE` | IGNORE, notice naming `NROS_NODE_NAMESPACE` | Decision 3: W0 measured stock Humble rcl, rclcpp and rclpy ignoring it (Jazzy not measured); the `ExecutorConfig::namespace` doc already says nano-ros does not read it |
 | `ROS_LOG_DIR`, `ROS_HOME` | IGNORE, notice | nano-ros writes no log file |
-| `RCUTILS_COLORIZED_OUTPUT`, `RCUTILS_CONSOLE_OUTPUT_FORMAT` | RESPECT in the Linux console sink, on every road with that sink | Decision 5 |
+| `RCUTILS_COLORIZED_OUTPUT`, `RCUTILS_CONSOLE_OUTPUT_FORMAT` | RESPECT in the Linux console sink, on every road with that sink | Decision 5. W14: the POSIX port's console (every `nros_log` record, Rust, C and C++) and the `linux` board's stdout `log` bridge; rcutils' tokens (`{function_name}` empty, `{time}` the record's monotonic stamp, an unknown word copied); colour `1` on, `0` off, unset or other the sink's default (no colour) |
 | `RCUTILS_LOGGING_USE_STDOUT`, `RCUTILS_LOGGING_BUFFERED_STREAM` | IGNORE, notice | One sink per board |
 | `RUST_LOG` | RESPECT on the Rust road only (the `nros-board-linux` stdout sink, as today) | Decision 5 |
 | `ROS_DISABLE_LOANED_MESSAGES` | IGNORE, notice | Decision 6 |
-| `ROS_SECURITY_ENABLE` with `ROS_SECURITY_STRATEGY=Enforce` | REFUSE | Running unsecured while the operator believes otherwise is the one unsafe IGNORE |
+| `ROS_SECURITY_ENABLE` with `ROS_SECURITY_STRATEGY=Enforce` | REFUSE | Running unsecured while the operator believes otherwise is the one unsafe IGNORE. W14: the row's condition is `ROS_SECURITY_ENABLE=true && ROS_SECURITY_STRATEGY=Enforce` (rcl's exact spellings), decided by the sweep; set while it does not hold, the row is noticed as ignored |
 | other `ROS_SECURITY_*` | IGNORE, notice | No SROS2 |
 | `ZENOH_LOCATOR`, `ZENOH_MODE` | REFUSE (unchanged; now `retired` entries of `NROS_LOCATOR`/`NROS_SESSION_MODE`) | phase-484 W8c |
 | `ZENOH_ROUTER_CONFIG_URI` | IGNORE, notice | Decision 7 |
@@ -649,7 +649,11 @@ A `#![no_std]` crate `nros-env` (in `packages/core/`, depending only on
 - the startup sweep: each resolve walks core's IGNORE and REFUSE rows and
   every `run:` retired spelling of them; a package sweeps its own retired
   spellings where its session opens (amended 2026-11-21, replacing D5's
-  per-image table). The IGNORE notices are off until phase-581 W14;
+  per-image table). The IGNORE notices are on since phase-581 W14; a
+  REFUSE row with a `condition` (`NAME=VALUE` clauses joined by `&&`)
+  refuses when it holds and is noticed as ignored otherwise, and
+  `RMW_IMPLEMENTATION`, compared with the image's backend, is its own call
+  (`notice_rmw_implementation`) at the hosted resolve;
 - a C ABI (`nros_env_get`, `nros_env_resolve_str`, `nros_env_resolve_u32`,
   `nros_env_notice_if_set`) and `<nros/env.h>`, which returns NULL under
   `__STDC_HOSTED__ == 0` as `env_compat.hpp` does today, so the Cyclone C++
@@ -1147,6 +1151,30 @@ reopened Q1 with a wider scope; this revision answers Q1.
   the zenoh `dynamic` loop and the `ZENOH_SESSION_CONFIG_URI` and
   `NROS_BRIDGE_<N>_*` entries (102 to 98 entries, 159 to 155 files); the
   naming lint's baseline loses Appendix A.3's six (6 to 0).
+- 2026-11-21: **phase-581 W14.** The IGNORE and REFUSE rows and the
+  console variables. `nros_env::SWEEP_NOTICES` is on: every set IGNORE row
+  prints `<VAR> is set, but nano-ros does not read it: <help>` once per
+  process on logger `nros.env`, from core's sweep at each hosted resolve and
+  the zenoh package's at each session open (`ZENOH_ROUTER_CONFIG_URI`); a
+  C image opening two sessions prints each once (measured per row). A REFUSE
+  row's `condition` is decided by the sweep, no longer by a reader of its
+  own: `ROS_SECURITY_ENABLE` refuses when `ROS_SECURITY_ENABLE=true &&
+  ROS_SECURITY_STRATEGY=Enforce` holds (rcl's spellings; the registry's
+  `refuse_if` names both clauses) and is noticed as ignored when set
+  otherwise. `RMW_IMPLEMENTATION` is compared at the hosted resolve with the
+  implementation identifier of the backend the resolved config opens on
+  (`nros_rmw_cffi::backend_identifier`) and noticed once only when the
+  library does not name it (`nros_env::rmw_library_names`: the library's
+  stem, without `rmw_` and `_cpp`, contains the identifier; a derivation, as
+  RFC-0071 D2 keeps backend names out of core, where D9 said a fixed map); `Context.rmw`'s hint reads it through
+  `nros_env::get`. `RCUTILS_CONSOLE_OUTPUT_FORMAT` and
+  `RCUTILS_COLORIZED_OUTPUT` are read by the hosted resolver (and by the
+  `linux` board and the C entry when they install the sink) into
+  `nros_log::console`; the POSIX port's sink renders a styled line in Rust
+  and writes it through the port's `nros_posix_console_write`, and the
+  `linux` board's stdout `log` bridge renders the same way; measured on a
+  C image and on the C, C++ and Rust identity images. The W11
+  baseline loses `RMW_IMPLEMENTATION` (99 to 98 entries, 153 to 152 files).
 
 ## Appendix A - Settings that break the rule on `origin/main` (88)
 

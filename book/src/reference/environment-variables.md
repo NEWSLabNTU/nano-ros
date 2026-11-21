@@ -58,6 +58,32 @@ See [Linux host](../guide/platforms/linux-host.md) for the warnings
 > | `ZENOH_TLS_ROOT_CA_CERTIFICATE_BASE64` | `ZENOH_CONFIG_OVERRIDE='transport/link/tls/root_ca_certificate_base64=...'` |
 > | `ZENOH_TLS_VERIFY_NAME_ON_CONNECT` | `ZENOH_CONFIG_OVERRIDE='transport/link/tls/verify_name_on_connect=...'` |
 
+### Stock ROS 2 variables
+
+A ROS 2 shell sets variables a nano-ros process either honours, does not
+read, or refuses.
+
+| Variable | What nano-ros does |
+|---|---|
+| `RCUTILS_CONSOLE_OUTPUT_FORMAT` | Honoured by the Linux console (Rust, C and C++): rcutils' tokens `{severity}`, `{name}`, `{message}`, `{file_name}`, `{line_number}`, `{time}`, `{time_as_nanoseconds}` (`{function_name}` is empty; `{time}` is the board's monotonic clock). Unset: `[INFO] <logger>: [<stamp>] <message>` |
+| `RCUTILS_COLORIZED_OUTPUT` | Honoured by the Linux console: `1` colours each line by severity as rcutils does, `0` never. Unset: no colour |
+| `RUST_LOG` | The log level of the `linux` board's stdout sink, Rust road only |
+| `ROS_LOCALHOST_ONLY`, `ROS_AUTOMATIC_DISCOVERY_RANGE`, `ROS_STATIC_PEERS` | Not read: discovery scope and peers are the middleware file's (`rmw_config`) |
+| `RMW_IMPLEMENTATION` | Not read: an image links its backends at build time and `NROS_RMW` picks among them. Says so only when it names another backend than the image's (`rmw_zenoh_cpp` on a zenoh image is silent) |
+| `ROS_NAMESPACE` | Not read, as stock rcl does not read it; `NROS_NODE_NAMESPACE` is the override |
+| `ROS_LOG_DIR`, `ROS_HOME` | Not read: nano-ros writes no log file |
+| `RCUTILS_LOGGING_USE_STDOUT`, `RCUTILS_LOGGING_BUFFERED_STREAM` | Not read: one console sink per board |
+| `ROS_DISABLE_LOANED_MESSAGES` | Not read |
+| `ZENOH_ROUTER_CONFIG_URI` | Not read: a router variable, and nano-ros ships no router |
+| `ROS_SECURITY_KEYSTORE`, `ROS_SECURITY_ENCLAVE_OVERRIDE`, `ROS_SECURITY_STRATEGY`, `ROS_SECURITY_ENABLE` | Not read: nano-ros has no SROS2 |
+| `ROS_SECURITY_ENABLE=true` with `ROS_SECURITY_STRATEGY=Enforce` | Refused: the process stops before its session opens (Rust panics in `resolve_hosted`, `nros::init` returns `InitError::EnvRefused`, C / C++ init returns an error), naming the variable and what to do, rather than run unsecured while security is enforced |
+
+A variable that is set and not read gets one line, once per process however
+many sessions it opens, on logger `nros.env`:
+`ROS_LOCALHOST_ONLY is set, but nano-ros does not read it: Discovery scope is the middleware file's (rmw_config).`
+A sourced ROS 2 Humble shell exports `ROS_LOCALHOST_ONLY=0`, so it prints
+that line.
+
 ### TLS Notes
 
 - **POSIX**: requires `libmbedtls-dev` (install it with your host's package manager). File-path and base64 cert loading are both supported, as `transport/link/tls/*` keys of the session file or of `ZENOH_CONFIG_OVERRIDE`.
