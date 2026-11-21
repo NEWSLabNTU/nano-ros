@@ -1,0 +1,11 @@
+# An OUT-OF-TREE board root, standing in for a user's repository: the gates
+# copy `boards/` and `sdk/` out of the tree and name the copy as
+# NROS_EXTRA_BOARD_PATH (scripts/check/check-out-of-tree-board-images.sh,
+# check-tiarmclang-image.sh), and the CLI's tests name `boards/` through
+# .config/fixture-board-roots.txt. A walk from ABOVE (the provider scan of the
+# nano-ros checkout, which `nros knob list` and every build's search path run)
+# must not read its board package as one of nano-ros's own: before this marker
+# `nros knob list` at the repository root listed the fixture's
+# `fixture_r5f_freertos.uart_rx_slots` among nano-ros's knobs (phase-581 W16).
+# The marker prunes descendants of a walk that starts above it, never a root a
+# caller names, so the board is found wherever the fixture is a root.

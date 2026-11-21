@@ -833,9 +833,18 @@ fn walk_packages(
     // the caller named. A caller that hands us a directory has already decided
     // to scan it, and a marker inside it cannot overrule that decision — it is
     // addressed to walks from above.
+    //
+    // phase-581 W16 -- a directory below the root holding `.colcon_workspace`
+    // is ANOTHER workspace (a test fixture under nano-ros's own tree, an
+    // example workspace under a user's), with its own scan when it is built.
+    // Its packages are not this root's providers: `nros knob list` at the
+    // repository root listed the out-of-tree RMW fixture's `acme.pool_slots`
+    // as one of nano-ros's knobs. The root itself is exempt, as above.
     let mut stack = vec![(root.to_path_buf(), 0usize)];
     while let Some((dir, depth)) = stack.pop() {
-        if depth > 0 && is_ignored_dir(&dir) {
+        if depth > 0
+            && (is_ignored_dir(&dir) || dir.join(nros_pkg_index::COLCON_WORKSPACE_MARKER).exists())
+        {
             continue;
         }
 
@@ -1563,6 +1572,33 @@ mod tests {
         assert_eq!(
             r.providers[0].provides[0].name,
             r.providers[1].provides[0].name
+        );
+    }
+
+    /// phase-581 W16 -- a nested workspace (`.colcon_workspace` below the
+    /// root) is not this root's: its providers are found when IT is the root.
+    #[test]
+    fn a_nested_workspace_is_not_scanned_from_above() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        write(
+            &root.join("fixtures/ws/src/acme_rmw/package.xml"),
+            &provider_xml("acme_rmw", "rmw", "acme"),
+        );
+        write(&root.join("fixtures/ws/.colcon_workspace"), "");
+        write(
+            &root.join("packages/real/package.xml"),
+            &provider_xml("real", "rmw", "real"),
+        );
+        let names = |r: &ScanResult| -> Vec<String> {
+            r.providers.iter().map(|p| p.package.clone()).collect()
+        };
+        assert_eq!(names(&scan_root(root, 0).unwrap()), vec!["real"]);
+        // Named as the root, the workspace is scanned: the marker is
+        // addressed to walks from above, like an ignore marker.
+        assert_eq!(
+            names(&scan_root(&root.join("fixtures/ws"), 0).unwrap()),
+            vec!["acme_rmw"]
         );
     }
 
