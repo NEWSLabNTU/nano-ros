@@ -2,7 +2,8 @@
 //! (phase-581 W4, RFC-0140 D13 G1: "the lint is the loader").
 //!
 //! The rule's data and its baseline are `config-names.toml`, beside this
-//! crate's manifest, compiled in. The gate `just check config-names`
+//! crate's manifest, compiled in; the hand Kconfig symbols it does not judge
+//! are `config-exemptions.toml`'s `kconfig` list ([`crate::exemptions`]). The gate `just check config-names`
 //! (`scripts/lib/config_names.py`) reads the same file and runs the same
 //! rules, buildless, over every in-tree contributor; the file's `[[case]]`
 //! corpus is run by both implementations (`naming_cases_*` in this crate's
@@ -37,7 +38,9 @@ pub struct Data {
     pub banned: BTreeMap<String, String>,
     /// Terms whose unit the term fixes, and why (N4).
     pub allow: BTreeMap<String, String>,
-    /// Hand Kconfig symbols that are framework, not settings, and why.
+    /// Hand Kconfig symbols that are framework, not settings, and why:
+    /// `config-exemptions.toml`'s `kconfig` list ([`crate::exemptions`],
+    /// phase-581 W16), never a list of this file's own.
     pub framework: BTreeMap<String, String>,
     /// `(kind, subject)` -> the rules the baseline holds for it. Only the
     /// entries the lint can see: a probe entry exempts nothing.
@@ -96,7 +99,7 @@ impl Data {
             measure: strings(units.and_then(|u| u.get("measure"))).collect(),
             banned: table_rows(units.and_then(|u| u.get("banned")), "ending").collect(),
             allow: table_rows(units.and_then(|u| u.get("allow")), "term").collect(),
-            framework: table_rows(doc.get("framework"), "symbol").collect(),
+            framework: crate::exemptions::reasons("kconfig"),
             baseline,
         }
     }

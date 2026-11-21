@@ -75,29 +75,10 @@ reason = "a count of transport frames: the unit is the frame"
 
 # --- Hand-written zephyr/Kconfig symbols that are not settings ------------------
 #
-# The lint reads every `config`/`menuconfig` outside the generated knob section.
-# These name the module's framework, not a value a user tunes, so no owner word
-# applies. Each states why.
-
-[[framework]]
-symbol = "CONFIG_NROS"
-reason = "the module's own menu: every other symbol sits under it"
-
-[[framework]]
-symbol = "CONFIG_NROS_C_API"
-reason = "a member of the language-surface choice `NROS_API`: which API the module builds, not a setting"
-
-[[framework]]
-symbol = "CONFIG_NROS_CPP_API"
-reason = "a member of the language-surface choice `NROS_API`: which API the module builds, not a setting"
-
-[[framework]]
-symbol = "CONFIG_NROS_RUST_API"
-reason = "a member of the language-surface choice `NROS_API`: which API the module builds, not a setting"
-
-[[framework]]
-symbol = "CONFIG_NROS_CODEGEN_TOOL"
-reason = "the path of the `nros` binary the module runs to generate code: build plumbing, not a setting"
+# Not here: they are config-exemptions.toml's `kconfig` list (phase-581 W16),
+# the one list of configuration names that are not rows. Both implementations
+# read it through their exemptions loader; a `[[framework]]` table here is
+# refused.
 
 # --- The corpus both implementations run ------------------------------------------
 #

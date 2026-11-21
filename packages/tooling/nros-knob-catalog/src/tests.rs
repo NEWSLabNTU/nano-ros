@@ -563,6 +563,45 @@ fn a_package_number_knob_without_a_default_is_refused() {
 
 // --- phase-581 W4: the naming rule (RFC-0140 D3, D13 G1) ---------------------------
 
+/// phase-581 W16: the names that are not rows are ONE file, and the naming
+/// rule reads its `kconfig` list rather than a `[[framework]]` table of its own.
+#[test]
+fn the_exemptions_are_one_file_and_naming_reads_its_kconfig_list() {
+    let all = exemptions::get();
+    // `tenant` is empty since phase-581 W9 generated every tenant from its row.
+    for list in ["kconfig", "cmake", "build-env", "read"] {
+        assert!(
+            all.iter().any(|e| e.list == list),
+            "config-exemptions.toml holds a `{list}` entry"
+        );
+    }
+    let doc: toml::Table = toml::from_str(naming::DATA).unwrap();
+    assert!(
+        !doc.contains_key("framework"),
+        "config-names.toml has no [[framework]] list: it is config-exemptions.toml's `kconfig`"
+    );
+    let data = naming::Data::get();
+    assert_eq!(data.framework, exemptions::reasons("kconfig"));
+    for sym in [
+        "CONFIG_NROS",
+        "CONFIG_NROS_C_API",
+        "CONFIG_NROS_CPP_API",
+        "CONFIG_NROS_RUST_API",
+        "CONFIG_NROS_CODEGEN_TOOL",
+    ] {
+        assert!(
+            data.framework.contains_key(sym),
+            "{sym} is a kconfig exemption"
+        );
+    }
+    // The validation, against planted text.
+    let bad = "pending_entries = 0\n[[exempt]]\nlist = \"kconfig\"\nname = \"X\"\nreason = \"\"\n\
+               [[exempt]]\nlist = \"nope\"\nname = \"Y\"\nreason = \"r\"\n";
+    let p = exemptions::parse(bad).unwrap_err();
+    assert!(p.iter().any(|m| m.contains("empty reason")), "{p:?}");
+    assert!(p.iter().any(|m| m.contains("`list` is one of")), "{p:?}");
+}
+
 /// The data file's `[[case]]` corpus, which the gate's self-test runs too
 /// (`scripts/lib/config_names.py`): one rule logic per language, one corpus.
 #[test]

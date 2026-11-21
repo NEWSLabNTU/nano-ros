@@ -18,6 +18,13 @@
 # spelled `CONFIG_<SYMBOL>`. `read` entries are `check-config-reads-through-registry`'s
 # (an environment read names them; that gate holds each to naming something it
 # reads), and this file's other gate leaves them alone.
+#
+# ONE file of names that are not rows, with one loader per language
+# (phase-581 W16): `scripts/lib/config_exemptions.py` for the gates and
+# `nros_knob_catalog::exemptions` (compiled in) for the catalog loader. The
+# naming rule (RFC-0140 D3) reads the `kconfig` list too: an exempt hand Kconfig
+# symbol is structure, not a setting, so no owner word applies to it. That was
+# config-names.toml's own `[[framework]]` list, which repeated five of these.
 
 pending_entries = 0
 
