@@ -153,6 +153,17 @@ hook refuses a knob `-DCONFIG_*` or conf line itself first, naming
 
 ### D2b — Zephyr: the split with phase-481
 
+> **Amended by [RFC-0140](0140-configuration-registry.md) D3 (2026-11-19,
+> implemented by phase-581 W4 to W9).** The "Kconfig symbol is a COLUMN, not
+> the id" paragraph below no longer holds: a knob's key is `<owner>.<name>`
+> and its Kconfig symbol is always `CONFIG_NROS_<OWNER>_<NAME>`, with no
+> per-row override. The six demand symbols that needed the column became two
+> rows each (the core `entity.max_<x>` demand and the zenoh `zenoh.max_<x>`
+> pool, RFC-0140 D3 "The demand symbols"), and every old spelling is a
+> `retired` entry on the row that replaced it, refused on its road. The
+> registry also gained contributors: a package's own `nros-knobs.toml`
+> (RFC-0140 D2).
+
 Phase-481 (RFC-0098 D10/D11) already renders an image into Zephyr's form: the
 module's `module_ext_root` hook writes a conf FRAGMENT from `system.toml` and
 places it last in `EXTRA_CONF_FILE`. It carries the RMW and API choices, the
@@ -402,6 +413,14 @@ moves are a few a month outside zenoh-pico/cyclonedds, and those two are the
 rows a contributor edits, which rung 4 serves from the checkout anyway.
 
 ### D6 — One name per root, one name per resource
+
+> **Amended by [RFC-0140](0140-configuration-registry.md) D3 (2026-11-19).**
+> The "Knobs" bullet below is replaced by RFC-0140's naming rule: a key is two
+> segments, `<owner>.<name>` (a TOML sub-table such as `[knobs.zenoh.tx]` is
+> refused), the owner word names the package whose code it configures, sizes
+> end `_bytes`, and no build name is a run-time variable's name. The resource
+> rule stands, and RFC-0140 N8 checks that no setting takes a resource's
+> variable.
 
 - Store root: `NROS_HOME` only (`NROS_STORE`, `NROS_SDK_STORE` retire).
 - nano-ros root: **the `nros` binary knows its own** (amended 2026-10-12).

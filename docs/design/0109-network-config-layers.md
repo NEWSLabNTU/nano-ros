@@ -262,11 +262,24 @@ builder.
 
 ### D6a — Run-time overrides on hosted builds
 
-On a hosted build (Linux, `native_sim`, `*-posix`, `threadx-linux`) the
+> **Corrected by [RFC-0140](0140-configuration-registry.md) Part B
+> (2026-11-19, measured by phase-581 W0).** `native_sim` is not a hosted
+> build here: its picolibc `getenv` returns NULL for every name on Zephyr 3.7
+> and 4.4, so a `native_sim` image has no process environment and uses its
+> baked wiring (RFC-0140 D10). A process has an environment when it is a Linux
+> process with a C library or a NuttX process; a board can state it as
+> `[board.capabilities] process_env`. The `ZENOH_*` keys the shim read
+> (`ZENOH_LISTEN`, `ZENOH_MULTICAST_SCOUTING`, ...) were nano-ros inventions in
+> zenoh's prefix and are retired, refused naming the `ZENOH_CONFIG_OVERRIDE`
+> key that replaces each; `ZENOH_CONFIG_OVERRIDE` (rmw_zenoh's syntax) is the
+> run-time key override. Every variable is an `env` row of the registry, read
+> through `nros-env`.
+
+On a hosted build (Linux, `*-posix`, `threadx-linux`, NuttX) the
 environment overrides the baked wiring at run time, as it does for every ROS 2
 process: `NROS_LOCATOR`, `ROS_DOMAIN_ID`, `ZENOH_SESSION_CONFIG_URI` (a json5
 read at run time by the same lowering code D8 runs at sync, which hosted
-builds link) and the `ZENOH_*` keys the zenoh shim already reads. These are
+builds link) and `ZENOH_CONFIG_OVERRIDE`'s key overrides. These are
 RFC-0103 D2's "override, not a source": they win over the file and are never
 a second authored home. Test harnesses rely on exactly this to give each test
 its own router and domain. Embedded builds have no environment; their wiring
