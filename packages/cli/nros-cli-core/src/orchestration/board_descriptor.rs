@@ -497,6 +497,14 @@ pub struct BoardCapabilities {
     /// (243.5).
     #[serde(default)]
     pub threads: bool,
+    /// RFC-0140 D10 (phase-581 W15) — the image runs as a process with an
+    /// environment it reads (a Linux process with a C library, or a NuttX
+    /// one): `ROS_DOMAIN_ID` and every other RESPECT `env` row act there.
+    /// `false` on a board with none, where `nros build` notes a set variable
+    /// instead. Absent, it is inferred from the platform
+    /// ([`BoardDescriptor::has_process_env`]).
+    #[serde(default)]
+    pub process_env: Option<bool>,
 }
 
 /// `[board.memory]` — what the board has for an image, in bytes (RFC-0135
@@ -539,6 +547,7 @@ impl BoardCapabilities {
                     heap: true,
                     atomics: true,
                     threads: true,
+                    process_env: None,
                 }
             }
             // Generic bare-metal: no heap by default (opt in via board.toml).
@@ -546,6 +555,7 @@ impl BoardCapabilities {
                 heap: false,
                 atomics: true,
                 threads: false,
+                process_env: None,
             },
         }
     }
@@ -1335,6 +1345,22 @@ impl BoardDescriptor {
     pub fn capabilities(&self) -> BoardCapabilities {
         self.capabilities
             .unwrap_or_else(|| BoardCapabilities::inferred(self.platform))
+    }
+
+    /// RFC-0140 D10 (phase-581 W15) — whether an image of this board runs as a
+    /// process with an environment: `[board.capabilities] process_env` where
+    /// the board states it, else its platform's answer (Decisions 8, 9): a
+    /// POSIX host process, a threadx-linux one and a NuttX one have an
+    /// environment; FreeRTOS, ThreadX on a target, Zephyr (`native_sim`
+    /// included: its picolibc `getenv` sees no host variable) and bare metal
+    /// do not. A FreeRTOS board that runs as a host process (freertos-posix)
+    /// states `true`.
+    #[must_use]
+    pub fn has_process_env(&self) -> bool {
+        use PlatformKind::*;
+        self.capabilities
+            .and_then(|c| c.process_env)
+            .unwrap_or(matches!(self.platform, Posix | ThreadxLinux | Nuttx))
     }
 
     /// Whether the board declared its capabilities explicitly (vs relying on the

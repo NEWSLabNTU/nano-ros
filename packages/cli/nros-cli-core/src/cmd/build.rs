@@ -1191,6 +1191,37 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
             // check below trusts them.
             sys.validate_image_alternatives()
                 .map_err(|e| eyre::eyre!("`{qual}` cannot be built: {e}"))?;
+            // RFC-0140 D10 (phase-581 W15) — an image whose board has no
+            // process environment does not read the shell's variables: say
+            // so, once per variable, for every RESPECT row the shell sets.
+            if matches!(planning, Planning::Generate) && !descriptor.has_process_env() {
+                use crate::env_build_note::{Stated, notes, print_once};
+                let stated = |k: &str| -> Option<Stated<'static>> {
+                    let (key, value) = match k {
+                        "domain_id" => (
+                            "domain_id",
+                            Some(image.domain_id.unwrap_or(sys.system.domain_id).to_string()),
+                        ),
+                        "locator" => (
+                            "locator",
+                            image.locator.clone().or_else(|| sys.system.locator.clone()),
+                        ),
+                        "rmw" => (
+                            "rmw",
+                            Some(image.rmw.clone().unwrap_or_else(|| sys.system.rmw.clone())),
+                        ),
+                        _ => return None,
+                    };
+                    Some(Stated { key, value })
+                };
+                let lines = notes(
+                    &image_id,
+                    image.board.as_deref().unwrap_or_default(),
+                    &|n| std::env::var(n).ok(),
+                    &stated,
+                );
+                print_once(&qual, &lines);
+            }
         }
         let board = image.board.clone().unwrap_or_default();
         // RFC-0103 D10 (phase-497 W2) — this image's network, resolved by the
