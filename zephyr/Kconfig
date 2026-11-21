@@ -3154,7 +3154,6 @@ config NROS_ZEPHYR_LEVEL_WORKER_FRAME_BYTES
 # prompt: nano-ros Zephyr sched task thread slots
 config NROS_ZEPHYR_MAX_SCHED_TASKS
     int
-    default NROS_ZEPHYR_MAX_TIERS if NROS_ZEPHYR_MAX_TIERS != 0
     default 4
     range 1 64
     help
@@ -3171,22 +3170,10 @@ config NROS_ZEPHYR_MAX_SCHED_TASKS
       producer at all, so the diagnostic named a knob nobody could set.
 
 
-# prompt: DEPRECATED: renamed NROS_ZEPHYR_MAX_SCHED_TASKS (0 = unset)
-config NROS_ZEPHYR_MAX_TIERS
-    int
-    default 0
-    range 0 64
-    help
-      Deprecated: the old name of NROS_ZEPHYR_MAX_SCHED_TASKS,
-      kept for one release. A non-zero value is the new symbol's default,
-      and the configure warns when a .conf file sets it. State
-      NROS_ZEPHYR_MAX_SCHED_TASKS instead.
-
-
 # prompt: Place nano-ros sched task (level) stacks in DTCM
 config NROS_ZEPHYR_SCHED_TASK_STACKS_IN_DTCM
     bool
-    default NROS_ZEPHYR_TIER_STACKS_IN_DTCM
+    default NROS_ZEPHYR_STACKS_IN_DTCM
     help
       Put the sched_task/level thread stacks in DTCM, beside the task stacks: the
       shim's pool (`nros_sched_task_stacks`, NROS_ZEPHYR_MAX_SCHED_TASKS slots of
@@ -3283,17 +3270,6 @@ config NROS_ZEPHYR_TASK_SLOTS
       per `Executor::open_threaded` the application calls. State the knob to
       cover those. Other backends keep 4: no measurement says what they
       spawn through this pool.
-
-
-# prompt: DEPRECATED: renamed NROS_ZEPHYR_SCHED_TASK_STACKS_IN_DTCM
-config NROS_ZEPHYR_TIER_STACKS_IN_DTCM
-    bool
-    default NROS_ZEPHYR_STACKS_IN_DTCM
-    help
-      Deprecated: the old name of
-      NROS_ZEPHYR_SCHED_TASK_STACKS_IN_DTCM, kept for one release. Its value
-      is the new symbol's default, and the configure warns when a .conf file
-      sets it. State NROS_ZEPHYR_SCHED_TASK_STACKS_IN_DTCM instead.
 
 
 endif # NROS_RMW_ZENOH
@@ -3578,6 +3554,17 @@ config NROS_ZEPHYR_LEVEL_WORKER_FRAME
     default -1
     help
       CONFIG_NROS_ZEPHYR_LEVEL_WORKER_FRAME is retired: set [image.<id>.knobs.zephyr] level_worker_frame_bytes instead (CONFIG_NROS_ZEPHYR_LEVEL_WORKER_FRAME_BYTES where a conf file states it)
+
+config NROS_ZEPHYR_MAX_TIERS
+    int "Retired -- setting it stops the configure"
+    default -1
+    help
+      CONFIG_NROS_ZEPHYR_MAX_TIERS is retired: set [image.<id>.knobs.zephyr] max_sched_tasks instead (CONFIG_NROS_ZEPHYR_MAX_SCHED_TASKS where a conf file states it)
+
+config NROS_ZEPHYR_TIER_STACKS_IN_DTCM
+    bool "Retired -- setting it stops the configure"
+    help
+      CONFIG_NROS_ZEPHYR_TIER_STACKS_IN_DTCM is retired: set [image.<id>.knobs.zephyr] sched_task_stacks_in_dtcm instead (CONFIG_NROS_ZEPHYR_SCHED_TASK_STACKS_IN_DTCM where a conf file states it)
 
 config NROS_ZEPHYR_SCHED_TASK_STACK_SIZE
     int "Retired -- setting it stops the configure"

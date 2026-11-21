@@ -645,10 +645,6 @@ const CONDITIONS: &[(&str, &str)] = &[
         "NROS_RMW_ZENOH && NROS_ZENOH_TX_BATCH",
         "the image uses zenoh with batched sends",
     ),
-    (
-        "NROS_ZEPHYR_MAX_TIERS != 0",
-        "the deprecated zephyr.max_tiers is set",
-    ),
     ("SMP", "the image runs on more than one core"),
     (
         "(NROS_ZENOH_LINK_SERIAL || NROS_ZENOH_LINK_CAN || NROS_ZENOH_LINK_ISOTP) && \
