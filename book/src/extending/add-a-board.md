@@ -255,6 +255,14 @@ only when it has an emulator twin or a probe track that replays its chapter;
 [Board support levels](../reference/board-support-levels.md) explains each
 word.
 
+## Declaring knobs in your own package
+
+To give your board's users settings of its own, write them in
+`nros-knobs.toml` beside `nros-board.toml`. The owner word is one of the
+board's keys with `-` read as `_` (`my_stm32f4`), and an image states a knob
+as `[image.<id>.knobs.my_stm32f4] <name>`. The format:
+[Declaring knobs in your own package](package-knobs.md).
+
 ## If it doesn't work
 
 - **`has no sibling package.xml announcing a board`.** The descriptor has no

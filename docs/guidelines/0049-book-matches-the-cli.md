@@ -6,7 +6,8 @@ legacy:
 - H3
 status: active
 source: []
-gate: convention
+gate:
+- config-reference
 nets: []
 incidents: []
 since: 2026-12
