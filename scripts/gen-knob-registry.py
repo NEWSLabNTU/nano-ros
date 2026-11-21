@@ -794,6 +794,7 @@ def render_rows(reg):
         out.append(f"        parse: {rs_opt(e['parse'])},")
         out.append(f"        instead: {rs_opt(e['instead'])},")
         out.append(f"        refuse_if: {rs_opt(e['refuse_if'])},")
+        out.append(f"        silent: &[{', '.join(q(v) for v in e['silent'])}],")
         out.append(f"        help: {rs_opt(e['help'])},")
         out += render_retired_spellings(e["retired_entries"], "        ")
         out.append("    },")
@@ -881,6 +882,7 @@ def env_row_literal(e, path):
         f"    condition: {rs_opt(e['refuse_if'])},",
         f"    instead: {rs_opt(e['instead'])},",
         f"    help: {rs_str((e['help'] or '').strip())},",
+        f"    silent: &[{', '.join(rs_str(v) for v in e['silent'])}],",
     ]
     run = [x for x in e["retired_entries"] if x["road"] == "run"]
     if not run:

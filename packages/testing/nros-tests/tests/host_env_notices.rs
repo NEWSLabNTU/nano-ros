@@ -42,6 +42,8 @@ struct Row {
     stated: Option<String>,
     refuse_if: Option<String>,
     instead: Option<String>,
+    /// Stock ROS 2's own default values: set to one, the row is not noticed.
+    silent: Vec<String>,
     help: String,
 }
 
@@ -68,6 +70,15 @@ fn rows_of(rel: &str) -> Vec<Row> {
             stated: s(r, "stated"),
             refuse_if: s(r, "refuse_if"),
             instead: s(r, "instead"),
+            silent: r
+                .get("silent")
+                .and_then(|v| v.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default(),
             help: s(r, "help").unwrap_or_default().trim().to_string(),
         })
         .collect()
@@ -234,6 +245,27 @@ fn each_ignored_variable_is_noticed_once_per_process_over_two_sessions() {
             got.show()
         );
     }
+
+    // A row's stock-ROS default value (a sourced Humble shell's
+    // `ROS_LOCALHOST_ONLY=0`) changes nothing in stock ROS either, so it is
+    // not noticed.
+    let silent: Vec<(&Row, &str)> = rows
+        .iter()
+        .flat_map(|r| r.silent.iter().map(move |v| (r, v.as_str())))
+        .collect();
+    assert!(
+        silent
+            .iter()
+            .any(|(r, v)| r.name == "ROS_LOCALHOST_ONLY" && *v == "0"),
+        "the premise: ROS_LOCALHOST_ONLY=0 is a silent value: {silent:?}"
+    );
+    for (r, value) in silent {
+        let got = run(&bin, &rows, &locator, &[(r.name.as_str(), value)]);
+        let any = got.count(output::ENV_NOT_READ);
+        eprintln!("{}={value} (stock default): notices={any}", r.name);
+        assert_eq!(any, 0, "{}={value}: not noticed\n{}", r.name, got.show());
+        assert!(got.both_sessions_opened(), "{}\n{}", r.name, got.show());
+    }
     drop(router);
 }
 
@@ -361,6 +393,31 @@ fn a_c_image_console_follows_rcutils_format_and_colour() {
         format!("\x1b[33m[WARN] {msg}\x1b[0m"),
         "{}",
         got.show()
+    );
+
+    // `{time}` is the wall clock, seconds since the UNIX epoch with nine
+    // digits of fraction, as rcutils prints it.
+    let got = run(
+        &bin,
+        &rows,
+        &locator,
+        &[("RCUTILS_CONSOLE_OUTPUT_FORMAT", "{time} {message}")],
+    );
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("a clock after the epoch")
+        .as_secs_f64();
+    let line = line_of(&got).unwrap_or_else(|| panic!("no log line\n{}", got.show()));
+    eprintln!("time: {line:?}");
+    let stamp = line
+        .strip_suffix(&format!(" {msg}"))
+        .unwrap_or_else(|| panic!("{line:?}"));
+    let (secs, frac) = stamp.split_once('.').unwrap_or_else(|| panic!("{line:?}"));
+    assert_eq!(frac.len(), 9, "{line:?}");
+    let t: f64 = stamp.parse().unwrap_or_else(|e| panic!("{line:?}: {e}"));
+    assert!(
+        (now - t).abs() < 120.0,
+        "{line:?}: {secs} s is not the wall clock ({now})"
     );
 
     let got = run(&bin, &rows, &locator, &[("RCUTILS_COLORIZED_OUTPUT", "0")]);
