@@ -1,6 +1,6 @@
 // Phase 177.36 — ROS 2 graph publisher (`ros_discovery_info`). See graph.hpp.
 #include "graph.hpp"
-#include "env_compat.hpp"  // RFC-0140 D11: <nros/env.h>
+#include "env_compat.hpp" // RFC-0140 D11: <nros/env.h>
 
 // issue 0942 — `<stdio.h>` and UNQUALIFIED `fprintf`, matching `descriptors.cpp`,
 // the only other library TU here that prints. `<cstdio>` is only required to put

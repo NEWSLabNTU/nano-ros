@@ -1,6 +1,6 @@
 // env_compat.hpp — this backend's environment reads, through <nros/env.h>.
 //
-// phase-370 W4 gave the backend's reads one spelling, `env_lookup`, because
+// phase-370 W4 gave the backend's reads one spelling, ~~`env_lookup`~~, because
 // `std::getenv` does not compile on the arm-none-eabi cross (`-ffreestanding`,
 // so `__STDC_HOSTED__` is 0 and newlib's `<stdlib.h>` declares no `getenv`).
 // RFC-0140 D11 (phase-581 W15) replaced that spelling with the one reader:
