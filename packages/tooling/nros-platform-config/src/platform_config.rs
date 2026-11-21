@@ -318,7 +318,7 @@ impl Knobs {
 
     /// A PLATFORM file's `[knobs]`: the typed tenants only (a board-only key
     /// is refused as an unknown field), after the retired keys are refused
-    /// by name ([`retired_knob_keys`]).
+    /// by name (`retired_knob_keys`).
     ///
     /// Use as `#[serde(deserialize_with = "Knobs::deserialize_platform")]`.
     pub fn deserialize_platform<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
