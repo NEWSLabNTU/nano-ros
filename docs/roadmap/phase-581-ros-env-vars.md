@@ -636,9 +636,28 @@ board and RMW packages are self-contained.
   `zephyr.max_tiers` (of `zephyr.max_sched_tasks`); and merge
   `config-names.toml`'s `[[framework]]` list into `config-exemptions.toml`,
   which repeats five of its symbols (the Rust catalog loader reads the
-  former).
+  former). From W15 (ruled 2026-11-21): that merge must also cover W15's
+  fifth list, `config-exemptions.toml`'s `read` section (82 names, owned by
+  `check-config-reads-through-registry`).
 - **Acceptance:** the book's docs gates pass; every row of the in-tree merged
   catalog appears in the generated page (checked by the generator).
+
+### W17 - Follow-up: the names W15 left exempt
+
+- **Status:** OPEN (after W16; ruled 2026-11-21)
+- W15 exempted four names in the `read` list that a later stage should
+  revisit:
+  - `NROS_HEAP_SIZE` and `NROS_BAREMETAL_STACK_KB` are SETTINGS (the
+    bare-metal heap and application stack). Register them through a rename
+    stage into `memory.heap_bytes` and `memory.app_stack_bytes` (the latter
+    scaled x1024), with the old spellings refused on their road.
+  - `NROS_RISCV64_PREFIX` is a resource-row candidate: an `env` on
+    `[tool.riscv-none-elf-gcc]`. Measure what it changes in `nros locate`
+    and setup first.
+  - `NV_SPE_FSP_DIR` is a resource-row candidate: a `[gated.*]` row like
+    the NXP and TI ones, once its pinned version is established.
+- **Acceptance:** each name is a registry row or a resource row and leaves
+  the `read` list; a retired spelling is refused naming its replacement.
 
 ## Acceptance for the phase
 
