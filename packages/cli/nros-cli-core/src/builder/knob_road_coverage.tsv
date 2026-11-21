@@ -195,10 +195,8 @@ ZEPHYR_EDMA_WARM_RESET_QUIESCE	n/a	n/a	yes	zephyr only: the Zephyr module reads 
 ZEPHYR_LEVEL_WORKER_FRAME_BYTES	n/a	n/a	yes	zephyr only: the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it
 ZEPHYR_LOG_SINK_BUFFERS	n/a	n/a	yes	zephyr only: it sizes the Zephyr log sink's buffer pool, which only the Zephyr port's nros_log sink has
 ZEPHYR_MAX_SCHED_TASKS	n/a	n/a	yes	zephyr only: the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it
-ZEPHYR_MAX_TIERS	n/a	n/a	?	zephyr only: the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it
 ZEPHYR_SCHED_TASK_STACKS_IN_DTCM	n/a	n/a	yes	zephyr only: the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it
 ZEPHYR_SCHED_TASK_STACK_BYTES	n/a	n/a	yes	zephyr only: the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it
 ZEPHYR_STACKS_IN_DTCM	n/a	n/a	yes	zephyr only: the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it
 ZEPHYR_TASK_SLOTS	n/a	n/a	yes	zephyr only: the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it
 ZEPHYR_TASK_STACK_BYTES	n/a	n/a	yes	zephyr only: the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it
-ZEPHYR_TIER_STACKS_IN_DTCM	n/a	n/a	?	zephyr only: the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it
