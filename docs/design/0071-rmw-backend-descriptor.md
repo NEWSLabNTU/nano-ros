@@ -853,6 +853,14 @@ as a string literal in the non-test code of `run_exec.rs` and `run_plan.rs`.
 
 ## Amendment 2026-11-10: the Zephyr module backend is a declared fact (D18, issue 2372)
 
+> **Amended by [RFC-0140](0140-configuration-registry.md) D6 (2026-11-19,
+> implemented by phase-581 W8).** The closed vocabulary below is open: a
+> backend with its own Zephyr code states `[rmw.zephyr] module = "<dir>"`, the
+> hook adds that directory to `ZEPHYR_EXTRA_MODULES`, and the choice member
+> `NROS_RMW_<OWNER>` is rendered from the descriptor. `ZEPHYR_MODULE_BACKENDS`
+> is derived from the provider scan, not a literal (the note under D18 says
+> how).
+
 **Status: Implemented with issue 2372 (2026-11-10), which also lands D16
 step 3. The rulings below were made in that fix and are open to review.**
 
