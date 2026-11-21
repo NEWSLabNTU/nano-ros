@@ -102,6 +102,48 @@ row's default (`knobs::RX_SLOTS`), and each `[[env]]` row a constant holding
 the variable's name. Add `nros-knob-build` to the package's
 `[build-dependencies]`.
 
+Read a run-time variable only through `nros-env`, never with your own
+`getenv`. With `nros-env` among the package's dependencies, each `[[env]]`
+row also becomes an `nros_env::EnvRow` static (`knobs::ENV_ROW_TRACE`), and
+`nros_env::get(&knobs::ENV_ROW_TRACE)` reads it. On a target with no process
+environment it always returns `None`. `nros_env::sweep(knobs::NROS_ENV_ROWS)`,
+called where your session opens, refuses the retired run-time spellings
+of your rows.
+
+## Stating values from a board
+
+A board descriptor gives one of nano-ros's own knobs a board-wide value in
+a top-level `[knobs.<owner>]` table, which an image's
+`[image.<id>.knobs.<owner>]` can still override:
+
+```toml
+# nros-board.toml
+[knobs.net]
+max_udp_sockets = 2
+```
+
+The older `[board.knobs]` spelling is refused, naming this one.
+
+## Renaming a knob
+
+Never delete an old name. Move it to the `retired` list on the row that
+replaces it, tagged by road (`toml:`, `env:`, `kconfig:`, `cmake:`, `run:`):
+
+```toml
+[[knob]]
+key = "myproto.rx_buffer_bytes"
+# ...
+retired = [
+    { spelling = "toml:myproto.rx_buffer_kb", factor = 1024, from_unit = "KiB" },
+    { spelling = "env:NROS_MYPROTO_RX_BUFFER_KB", factor = 1024, from_unit = "KiB" },
+]
+```
+
+A build that still uses a retired spelling stops and names the new one, with
+the converted value when the entry has a `factor`. `nros fix` rewrites the
+user's files for them. An entry with no replacement row carries an
+`instead = "<text>"` explaining what to do.
+
 ## Listing them
 
 `nros knob list` in a workspace that holds the package lists its rows beside
@@ -112,3 +154,8 @@ nano-ros's own, with the package and the root it was found in, and
 A Zephyr application with no `system.toml` sees the package's knobs only if
 the package is its own Zephyr module: `nros knob render --kconfig <package>`
 writes that module's `Kconfig` from the file, and the package commits it.
+
+## Design background
+
+- RFC-0140, the configuration registry: where every setting is declared, how
+  the names are derived, and how a renamed setting is refused.
