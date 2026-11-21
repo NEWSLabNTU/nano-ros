@@ -7,6 +7,10 @@ ACTION_INBOX_BYTES	yes	yes	yes
 ACTION_INBOX_DEPTH	yes	yes	yes	
 ARENA_EXHAUSTION_IS_FATAL	yes	yes	yes	
 BOOT_REPORT	yes	yes	yes	
+CAPABILITY_LIFECYCLE	n/a	n/a	yes	zephyr only: the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it
+CAPABILITY_PARAM_SERVICES	yes	no	yes	
+CAPABILITY_ROSOUT	n/a	n/a	yes	zephyr only: the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it
+CAPABILITY_SIM_TIME	n/a	n/a	yes	zephyr only: the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it
 CLOCK_BOARD_RESYNC_INTERVAL_MS	yes	yes	yes	
 CLOCK_BOARD_RESYNC_STACK_BYTES	yes	yes	yes	
 CLOCK_EPOCH_FAILURE	yes	yes	yes	
@@ -110,6 +114,8 @@ TRACE_CALLBACKS	n/a	n/a	yes	zephyr only: the Zephyr module reads it as a Kconfig
 TRACE_TAKES	yes	yes	yes	
 TRACE_TIMER_EVERY	yes	yes	yes	
 VIOLATION_DRAIN_REPORT	yes	yes	yes	
+XRCE_AGENT_ADDR	n/a	n/a	yes	zephyr only: the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it
+XRCE_AGENT_PORT	n/a	n/a	yes	zephyr only: the Zephyr module reads it as a Kconfig symbol, and no build script on another platform reads it
 XRCE_BUFFER_BYTES	yes	yes	yes	
 XRCE_BUILTIN_SERVICE_REQUEST_BUFFER_BYTES	yes	yes	yes	
 XRCE_BUILTIN_SERVICE_SERVERS	yes	yes	yes	
