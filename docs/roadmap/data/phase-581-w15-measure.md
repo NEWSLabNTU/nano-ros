@@ -222,6 +222,7 @@ of `nros-rmw-cffi` and `nros-board-threadx-linux`, the getenv each had; four
 blocks and one extern more in `nros-env`, its two new C ABI functions and
 their tests).
 
-Not run: the Cyclone and XRCE backends' own CMake test lanes
-(`check-rmw-cyclonedds` and the XRCE smoke tests), which now link
-`nros_env_test_double.c`; their CMake is unexercised here.
+The Cyclone and XRCE backends' own CMake test lanes, which now link
+`nros_env_test_double.c`: `just check rmw-cyclonedds` 39 of 39 PASS
+(including `topic_prefix_test`, `config_compose` and both `ros2_*_e2e`), and
+`just check rmw-xrce` 17 of 17 PASS. Neither needed a change.
