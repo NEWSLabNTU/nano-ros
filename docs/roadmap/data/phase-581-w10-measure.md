@@ -153,9 +153,10 @@ Also measured:
   `packages/core/nros-env/src/*.rs`, `integrations/nuttx/*` and the board's
   arm defconfig.
 - A forced rebuild (`NROS_COMPILE_CHECK_REBUILD=1`) over the kept trees
-  returns them to their checkout with `git clean` first; it took 69 s and
-  the test passed on it. `build.sh` does not use `make distclean`, for the
-  gap below.
+  returned them to their checkout with `git clean` first; it took 69 s and
+  the test passed on it. Since the gap below was fixed, `build.sh` cleans a
+  kept, configured tree with `make distclean` instead, the make road's own
+  clean (4.2).
 - Out of lane (`NROS_TEST_COORDS` naming only `linux,rust,zenoh`), the test
   stops at `[SKIPPED:lane] out of lane: nuttx_env_probe runs on NuttxArm`,
   before any probe of the host.
@@ -164,7 +165,13 @@ Also measured:
   nothing. `output::ROS_DOMAIN_ID_PARSE_REFUSAL` is unit-tested equal to
   `BootConfigError::DomainIdParse`'s text.
 
-### 4.2 Known gap: a make-road tree does not rebuild after `make distclean`
+### 4.2 Fixed gap: a make-road tree did not rebuild after `make distclean`
+
+FIXED by issue 2781: the staging script now installs `apps/external/Makefile`,
+so `make clean` and `make distclean` reach the external apps, and
+`scripts/nuttx/make-road-build.sh` checks the relink after a `distclean`. The
+fixture's `build.sh` now uses that path; the rebuild measurement is under
+"Rebuilt with `make distclean`" below. What was found:
 
 Found by this fixture's first version, which reused its kernel tree with
 `make distclean`. In a make-road tree that has built once, `make distclean`,
@@ -191,10 +198,23 @@ tree):
 3. Stage and configure again, exactly as in step 1, and `make`. The link
    fails as above.
 
-The likely cause is that the shell's objects and their `.built` stamp live
-out of tree under `PREFIX`, which `distclean` leaves, while the library they
-were archived into is gone, so they are never archived again. Not
-diagnosed further and NOT FILED here; the fixture avoids it (above).
+The cause (issue 2781): the apps tree cleans only top-level directories
+that hold a Makefile, and `apps/external` had none, so each external app's
+objects and `.built` stamp survived while the library they were archived
+into was gone, and they were never archived again.
+
+Rebuilt with `make distclean`: measured here over the row's kept trees (configured and
+built by the previous W10 run, staged before `apps/external/Makefile`
+existed), twice in a row, each a forced rebuild
+(`NROS_COMPILE_CHECK_REBUILD=1`): `build.sh` re-staged the shell, ran
+`make distclean`, staged and configured again and built. Both builds linked
+(5556312 bytes; 3 min 46 s, then 2 min 15 s) and kept their trees, and the
+test passed after them:
+
+```
+cargo nextest run -p nros-tests --test nuttx_nsh_env --no-fail-fast
+   PASS [ 0.888s] (1/1) nros-tests::nuttx_nsh_env nuttx_nsh_ros_domain_id_from_env
+```
 
 ### 4.3 On a provisioned host
 
