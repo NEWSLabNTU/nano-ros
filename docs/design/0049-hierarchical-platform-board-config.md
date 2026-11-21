@@ -57,6 +57,16 @@ defaults at the hardware layers.
 > a second source for nano-ros knobs. Workspace images whose configuration
 > differs no longer share a configure.
 
+> **Amended by [RFC-0140](0140-configuration-registry.md) D2 and D6
+> (2026-11-19, implemented by phase-581 W1 to W9).** The schema is still
+> declared once, but no longer in one central file: core keeps
+> `packages/tooling/nros-zephyr-build/knobs.toml`, and every board, platform
+> and RMW package declares its own rows in `nros-knobs.toml` beside its
+> descriptor, merged when the catalog loads. The typed tenants of
+> `platform_config.rs` are generated from the registry's ladder rows, and
+> `Knobs::backends` (`[knobs.<backend>.tx]`) is deleted: a backend's knobs are
+> its package's own rows, `[knobs.<backend>] <name>`.
+
 > **Amended in place (2026-11-14, phase-555 W3, user ruling P2 (a)) for
 > [RFC-0103](0103-one-owner-per-fact.md) D2b.** The knob registry
 > (`packages/tooling/nros-zephyr-build/knobs.toml`) now GENERATES the module

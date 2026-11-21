@@ -133,6 +133,15 @@ meaning of this one.
 
 ### D2 — One source per noun
 
+> **Amended by [RFC-0140](0140-configuration-registry.md) D2 and D5
+> (2026-11-19, implemented by phase-581 W1 to W3).** The `knob` row's source
+> is the MERGED catalog: core's `knobs.toml` (compiled into `KNOBS`) plus every
+> package's `nros-knobs.toml` the provider scan finds, built in memory by
+> `nros_knob_catalog::Catalog::build` (the CLI's `knob_catalog`), so
+> `nros knob list` and `show` name a package's knobs with the package and the
+> root it was found in. The book's configuration reference is rendered from
+> the in-tree set (`scripts/gen-config-reference.py`, phase-581 W16).
+
 Each `list`, `show`, completion and search reads the data the build reads,
 through the loader the build calls. No noun gets a table of its own.
 
