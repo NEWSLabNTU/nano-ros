@@ -109,6 +109,10 @@ by the descriptor's own platform list, not by a list in `new.rs`.
   - The `-D` refusal's remedy is the row's `surface`, and it names the knob
     by its `system.toml` name rather than its environment spelling; a test
     holds every row to that.
+  - phase-581 W16 adds `reference/configuration` (`gen-config-reference.py`,
+    gitignored): the whole merged catalog, with the carriers, statements, env
+    rows and each board's environment. Its public-knob tables repeat this
+    page's; which page keeps them is open.
 - **Findings:** `memory.heap_bytes` and `memory.app_stack_bytes` are ladder
   knobs with no registry row; the FreeRTOS and ThreadX `*_KB` rows carry
   them.
