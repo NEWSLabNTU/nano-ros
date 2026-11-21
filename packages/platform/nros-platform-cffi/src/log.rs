@@ -50,7 +50,12 @@ impl LogSink for PlatformSink {
         {
             let style = nros_log::console::style();
             if style.is_active() {
-                let line = nros_log::console::Line::new(record, &style);
+                // rcutils' `{time}` is the wall clock; this port's
+                // `nros_platform_time_now_ns` is CLOCK_REALTIME (0: none).
+                // SAFETY: takes no arguments; every port defines it.
+                let wall = unsafe { crate::generated::nros_platform_time_now_ns() };
+                let line =
+                    nros_log::console::Line::new(record, &style, (wall != 0).then_some(wall));
                 let text = line.as_str().as_bytes();
                 // SAFETY: a pointer and length of a live `&str`.
                 unsafe { nros_posix_console_write(text.as_ptr(), text.len()) };

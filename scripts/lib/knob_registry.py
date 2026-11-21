@@ -114,7 +114,7 @@ STATEMENT_FIELDS = {"key", "carrier", "zephyr", "retired", "help",
                     # conf line, and a guest sets it in prj.conf.
                     "type", "prompt", "kconfig_if", "kconfig_attrs", "kconfig_help"}
 ENV_FIELDS = {"key", "name", "foreign", "pattern", "disposition", "stated", "parse",
-              "instead", "refuse_if", "retired", "help"}
+              "instead", "refuse_if", "silent", "retired", "help"}
 DERIVED_SPELLINGS = ("id", "toml", "kconfig")
 
 
@@ -513,6 +513,17 @@ def _parse_file(doc, where_file, owners, file_owner, errors):
             errors.append(f"{where}: a refused variable says what to do `instead`")
         if r.get("refuse_if") is not None and disp != "refuse":
             errors.append(f"{where}: `refuse_if` belongs to a `disposition = \"refuse\"` row")
+        # RFC-0140 D9 (phase-581 W14): an IGNORE row's stock-ROS default
+        # values, set without a notice. Core's rows only: a package's rows are
+        # rendered by nros-knob-build, which carries no such list.
+        silent = r.get("silent", [])
+        if not (isinstance(silent, list) and all(isinstance(v, str) for v in silent)):
+            errors.append(f"{where}: `silent` is a list of values")
+            silent = []
+        elif silent and disp != "ignore":
+            errors.append(f"{where}: `silent` belongs to a `disposition = \"ignore\"` row")
+        elif silent and not is_core:
+            errors.append(f"{where}: `silent` is a core row's (a package's env rows carry none)")
         envs.append({
             "name": name,
             "key": r.get("key"),
@@ -523,6 +534,7 @@ def _parse_file(doc, where_file, owners, file_owner, errors):
             "parse": r.get("parse"),
             "instead": r.get("instead"),
             "refuse_if": r.get("refuse_if"),
+            "silent": list(silent),
             "help": r.get("help"),
             "retired_entries": _retired_entries(r.get("retired"), where, False, errors),
             "file": where_file,

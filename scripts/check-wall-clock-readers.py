@@ -49,6 +49,8 @@ WALL_CLOCK_READERS = {
         "the executor's system-time (epoch) source, a wall-time API",
     "packages/platform/nros-platform-cffi/src/lib.rs":
         "the PlatformTime forwarder and export macro, the seam itself",
+    "packages/platform/nros-platform-cffi/src/log.rs":
+        "the POSIX console sink's rcutils {time} token, a stamp",
     "packages/platform/nros-platform-cffi/tests/c_stub_platform.rs":
         "exercises every ABI symbol once",
     "packages/platform/nros-platform-freertos/src/cyclonedds_compat.c":

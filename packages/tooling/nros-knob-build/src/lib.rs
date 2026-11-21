@@ -319,6 +319,9 @@ fn render_typed_env_rows(s: &mut String, owner: &str, env_rows: &[&Row]) {
             "    help: {},",
             rs_str(r.meta.help.as_deref().unwrap_or("").trim())
         );
+        // A package's rows carry no stock-default values (the registry
+        // refuses `silent` outside core's knobs.toml).
+        s.push_str("    silent: &[],\n");
         s.push_str("    retired: &[\n");
         for e in r.retired.iter().filter(|e| e.road == RetiredRoad::Run) {
             let _ = writeln!(

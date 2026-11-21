@@ -387,6 +387,8 @@ pub struct EnvRow {
     pub instead: Option<&'static str>,
     /// For a conditionally refused variable: the condition.
     pub refuse_if: Option<&'static str>,
+    /// An IGNORE row's stock-ROS default values, set without a notice.
+    pub silent: &'static [&'static str],
     pub help: Option<&'static str>,
     pub retired_spellings: &'static [RetiredSpelling],
 }
