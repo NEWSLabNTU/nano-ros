@@ -26,7 +26,7 @@
 extern "C" {
 #endif
 
-#if (defined(__STDC_HOSTED__) && __STDC_HOSTED__ == 0) || defined(__ZEPHYR__) || \
+#if (defined(__STDC_HOSTED__) && __STDC_HOSTED__ == 0) || defined(__ZEPHYR__) ||                   \
     !(defined(__linux__) || defined(__NuttX__))
 #define NROS_ENV_HAS_ENVIRONMENT 0
 

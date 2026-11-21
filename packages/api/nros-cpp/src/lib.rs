@@ -4467,10 +4467,11 @@ pub unsafe extern "C" fn nros_cpp_entry_spin_budget_ms(handle: *mut c_void) -> i
 /// milliseconds (saturated at `u32::MAX`), or 0 for an unbounded one (unset,
 /// `0`, `forever`, not a number, or a target with no environment).
 ///
-/// RFC-0140 D11 (phase-581 W15) — the row's one reader, `nros_env`, for the
-/// two C funnels that cannot call it in Rust (`<rclcpp/detail/main.hpp>`'s
-/// `component_spin_loop` and `nros_rtos_run_components.c`). Every target: an
-/// RTOS image answers 0, so neither funnel needs a hosted guard.
+/// The row's one reader, `nros_env`, for the two C funnels that cannot call
+/// it in Rust (`<rclcpp/detail/main.hpp>`'s `component_spin_loop` and
+/// `nros_rtos_run_components.c`). Every target: an RTOS image answers 0, so
+/// neither funnel needs a hosted guard.
+// RFC-0140 D11 (phase-581 W15).
 #[unsafe(no_mangle)]
 pub extern "C" fn nros_cpp_entry_spin_ms() -> u32 {
     nros::nros_env::nros_env_entry_spin_ms()
