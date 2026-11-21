@@ -545,6 +545,32 @@ same way; an out-of-tree NuttX RMW is not designed here.
 | 22 build-script env names that are not rows | Each becomes a row (most are carriers, `class = "carrier"`) or a resource location, or is exempt as cargo's or the toolchain's own variable |
 | Run-time reads (Appendix B) | Every one becomes an `env` row (Part B) |
 
+### Where it lives (as landed, phase-581 W16)
+
+A map of Part A for a reader arriving from a pointer:
+
+- **Rows.** Core's rows are `packages/tooling/nros-zephyr-build/knobs.toml`.
+  A package's rows are its own `nros-knobs.toml`, beside its `nros-board.toml`,
+  `nros-platform.toml` or `nros-rmw.toml` (D2, D6). The file's format is the
+  book page `book/src/extending/package-knobs.md`.
+- **Loaders.** One per language, each merging core's file with every
+  package file the provider scan finds: `nros_knob_catalog` (Rust) and
+  `scripts/lib/knob_registry.py` (Python). A package's build script reads its
+  own file through `nros_knob_build::emit`.
+- **Exemptions.** A name that is not a row is an entry, with its reason, in
+  `packages/tooling/nros-knob-catalog/config-exemptions.toml` (D7), read by
+  `nros_knob_catalog::exemptions` and `scripts/lib/config_exemptions.py`.
+- **Generated views.** `scripts/gen-knob-registry.py` writes the committed
+  views (D5); `scripts/gen-config-reference.py` writes the book's
+  configuration reference. Never hand-edit either.
+- **Naming.** D3, checked by `just check config-names`.
+- **Retired spellings.** The `retired` list on the replacing row (D4),
+  refused on its road; `nros fix` rewrites them.
+- **Run-time variables.** `[[env]]` rows, read only through `nros-env`
+  (D11).
+- **Boards.** A board descriptor states core knob values in a top-level
+  `[knobs.<owner>]` table; the older `[board.knobs]` spelling is refused.
+
 ## Part B - Environment variables
 
 Part B is the first draft's design, unchanged in substance, with each
