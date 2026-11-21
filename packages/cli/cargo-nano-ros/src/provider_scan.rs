@@ -81,6 +81,18 @@ const PRUNED_DIRS: &[&str] = &[
 /// failure mode markers already have.
 const PRUNED_DIR_PREFIXES: &[&str] = &["build-", "target-"];
 
+/// phase-581 W16 -- whether a walk of `outer` prunes `inner`: some directory
+/// from `inner` up to, but not including, `outer` holds `.colcon_workspace`,
+/// so [`walk_packages`] treats it as another workspace and does not descend.
+/// A root nested that way must be scanned as a root of its own.
+#[must_use]
+pub fn behind_workspace_marker(inner: &Path, outer: &Path) -> bool {
+    inner
+        .ancestors()
+        .take_while(|d| *d != outer && d.starts_with(outer))
+        .any(|d| d.join(nros_pkg_index::COLCON_WORKSPACE_MARKER).exists())
+}
+
 /// Is this directory name build output or a vendored tree?
 ///
 /// `pub` so the BOARD walk shares it rather than growing a second prune list.
@@ -518,11 +530,14 @@ pub fn search_path_over_scoped(
         // unless the walk cannot reach it: an ignore marker on the root or on
         // a directory between it and the tree prunes it (issue 2996 -- the
         // test fixture trees carry one, and a workspace built in place under
-        // one, or copied under one, still has to see its own providers).
+        // one, or copied under one, still has to see its own providers), and
+        // so does a nested workspace's marker (phase-581 W16).
         let covered = matches!(root.origin, RootOrigin::Workspace | RootOrigin::BasePaths)
-            && underlay
-                .as_ref()
-                .is_some_and(|u| root.path.starts_with(u) && reached_from(u, &root.path));
+            && underlay.as_ref().is_some_and(|u| {
+                root.path.starts_with(u)
+                    && reached_from(u, &root.path)
+                    && !behind_workspace_marker(&root.path, u)
+            });
         if covered {
             continue;
         }
@@ -666,7 +681,11 @@ fn collect_source_roots(
     // outer one already. The outer root keeps its place in the list.
     let kept: Vec<(PathBuf, String)> = bases
         .iter()
-        .filter(|(p, _)| !bases.iter().any(|(q, _)| q != p && p.starts_with(q)))
+        .filter(|(p, _)| {
+            !bases
+                .iter()
+                .any(|(q, _)| q != p && p.starts_with(q) && !behind_workspace_marker(p, q))
+        })
         .cloned()
         .collect();
     for (path, written) in kept {
@@ -1594,6 +1613,10 @@ mod tests {
             r.providers.iter().map(|p| p.package.clone()).collect()
         };
         assert_eq!(names(&scan_root(root, 0).unwrap()), vec!["real"]);
+        // A search path that names the nested workspace as a root keeps it,
+        // rather than dropping it as already walked by the outer root.
+        assert!(behind_workspace_marker(&root.join("fixtures/ws/src"), root));
+        assert!(!behind_workspace_marker(&root.join("packages/real"), root));
         // Named as the root, the workspace is scanned: the marker is
         // addressed to walks from above, like an ignore marker.
         assert_eq!(
