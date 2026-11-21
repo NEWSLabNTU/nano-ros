@@ -366,6 +366,43 @@ mod tests {
         );
     }
 
+    /// phase-581 W16: the provider scan of the whole checkout (what `nros
+    /// knob list` runs at the repository root) finds nano-ros's own packages
+    /// and no test fixture's. A nested workspace (`.colcon_workspace`, the
+    /// out-of-tree RMW fixture) and an out-of-tree board root (`.nros-ignore`,
+    /// the R5F board fixture) are found only where they are the root.
+    #[test]
+    fn the_checkout_catalog_holds_no_fixture_package() {
+        let root = repo_root();
+        let scan = cargo_nano_ros::provider_scan::scan_roots(std::slice::from_ref(&root)).unwrap();
+        let fixtures = root.join("packages/testing");
+        let found: Vec<String> = packages_of(&scan.providers, Some(&scan))
+            .iter()
+            .filter(|p| p.dir.starts_with(&fixtures) && p.dir.join(PACKAGE_FILE).is_file())
+            .map(|p| p.dir.display().to_string())
+            .collect();
+        assert!(
+            found.is_empty(),
+            "fixture package files in the checkout scan: {found:?}"
+        );
+        let cat = build(&scan.providers).expect("the checkout's catalog loads");
+        assert_eq!(
+            cat,
+            Catalog::core(),
+            "the checkout's merged catalog is the compiled in-tree set"
+        );
+        for fixture in [
+            "packages/testing/nros-tests/fixtures/out-of-tree-rmw",
+            "packages/testing/nros-tests/fixtures/out-of-tree-r5f/boards",
+        ] {
+            let one = cargo_nano_ros::provider_scan::scan_roots(&[root.join(fixture)]).unwrap();
+            assert!(
+                !one.providers.is_empty(),
+                "{fixture} is still scanned when it is the root"
+            );
+        }
+    }
+
     #[test]
     fn configure_writes_the_catalog_it_builds() {
         let tmp = tempfile::tempdir().unwrap();

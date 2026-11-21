@@ -1,0 +1,1 @@
+The package scan that finds boards, platforms and RMW backends no longer descends into a nested workspace: a directory below the scanned root that holds `.colcon_workspace` is another workspace, and its packages are found when it is built itself. `nros knob list` at the root of a nano-ros checkout lists nano-ros's own knobs only.
