@@ -11,6 +11,13 @@ empty:
 | `NROS_LOCATOR` | Router address (`tcp/…`, `udp/…`, `tls/…`). The retired `ZENOH_LOCATOR` is refused at init. | `tcp/127.0.0.1:7447` |
 | `NROS_SESSION_MODE` | Session mode: `client` or `peer`. The retired `ZENOH_MODE` is refused at init. | `client` |
 | `ZENOH_CONFIG_OVERRIDE` | zenoh session config keys (`key/path=json5value;…`), applied over the image's session file; TLS is `transport/link/tls/root_ca_certificate="ca.pem"`. The retired `ZENOH_TLS_*`, `ZENOH_LISTEN`, `ZENOH_MULTICAST_SCOUTING` and `ZENOH_SCOUTING_TIMEOUT` are refused at session open, each naming its key | — |
+| `RCUTILS_CONSOLE_OUTPUT_FORMAT` | The console line's format, in rcutils' tokens (`[{severity}] {name}: {message}`) | the sink's own |
+| `RCUTILS_COLORIZED_OUTPUT` | `1` colours each console line by severity, `0` never | no colour |
+
+Other ROS 2 variables (`ROS_LOCALHOST_ONLY`, `ROS_NAMESPACE`, `RMW_IMPLEMENTATION`
+naming another backend, ...) are not read; each set one prints one line saying
+so. `ROS_SECURITY_ENABLE=true` with `ROS_SECURITY_STRATEGY=Enforce` refuses
+init: nano-ros has no SROS2.
 
 ## C++ API Buffer Tuning (NROS_*)
 
