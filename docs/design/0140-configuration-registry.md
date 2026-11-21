@@ -633,6 +633,13 @@ A user learns that a variable does nothing from:
    channel (printed, recorded as `transient`). After D4, an exported
    `NROS_DOMAIN_ID` is not part of it: the build refuses it (Appendix A.4).
 
+   phase-581 W15: the fact is `[board.capabilities] process_env`, inferred
+   from the platform when a board leaves it out (POSIX, threadx-linux and
+   NuttX have an environment; FreeRTOS, ThreadX on a target, Zephyr and
+   bare metal do not; `freertos-posix` states `true`). The note is printed
+   where the image is planned, before its toolchain preflight; a patterned
+   row names no single variable and is not checked.
+
 ### D11 - One implementation point for `env` rows
 
 A `#![no_std]` crate `nros-env` (in `packages/core/`, depending only on
@@ -708,8 +715,9 @@ names it.
   `option_env!`), names a registry row, a resource row (RFC-0103 D6), or a
   variable cargo or the toolchain defines. Hand-written core code reading a
   package-owned name fails (D2). The file set is derived from `git ls-files`,
-  not authored (issue 0196's reach rule); a ratchet baseline lists today's
-  bypasses.
+  not authored (issue 0196's reach rule); a ratchet baseline listed W11's
+  bypasses, and phase-581 W15 emptied and deleted it: every bypass fails, and
+  a name that is no setting is a `read` exemption with its reason.
 - **G4 - `hand-kept-config-lists`.** Every `config NROS_*` outside a
   generated block in `zephyr/Kconfig` and `integrations/nuttx/Kconfig`, every
   typed tenant field, and every non-`INTERNAL` cmake `NROS_*` cache entry or
@@ -1180,6 +1188,28 @@ reopened Q1 with a wider scope; this revision answers Q1.
   wall clock where the platform has one; measured on a C image and on the
   C, C++ and Rust identity images. The W11
   baseline loses `RMW_IMPLEMENTATION` (98 to 97 entries, 155 to 154 files).
+- 2026-11-21: **phase-581 W15.** The operational rows and D10's note.
+  Each operational row has one reader in `nros-env` (`entry_spin`,
+  `entry_spin_step_ms`, `entry_expect_message_callbacks`, `path`, `is_on`;
+  C: `nros_env_entry_spin_ms`, `nros_env_warn_once`), and `nros`
+  re-exports the crate: `NROS_ENTRY_SPIN_MS`'s seven readers are one (the
+  two C funnels through the nros-cpp FFI `nros_cpp_entry_spin_ms`, with no
+  hosted guard). `<nros/env.h>`'s inline "unset" arm covers every target
+  with no environment (freestanding, Zephyr, not Linux or NuttX), so the
+  Cyclone and XRCE backends read every variable through it, refuse their
+  retired spellings with the generated `nros_<owner>_env_refuse_retired()`
+  (both renderers), and the Cyclone compose warning is on logger
+  `nros.env`. G3's ratchet is deleted: every bypass fails; the 82
+  unregistered names are `read` exemptions in `config-exemptions.toml`
+  (a name is a resource row only when it locates an index entry nano-ros
+  provisions; none did), and the zenoh connect budget moved into the zenoh
+  package (D2). D10: the board fact is `[board.capabilities] process_env`,
+  inferred from the platform when absent; the note is printed where an
+  image is planned (`nros build`, `nros configure`), once per RESPECT row
+  and image. D4's `nros fix` contract is implemented on the `toml:` and
+  `env:` roads (`MoveKey` with the factor and the range check) and tested
+  over every retired entry of the compiled registry. The boot line names
+  the backend the config opens on when no selector chose one.
 
 ## Appendix A - Settings that break the rule on `origin/main` (88)
 
