@@ -588,11 +588,11 @@ library, or a NuttX process (Decision 9); D10 covers the rest.
 | `ZENOH_MULTICAST_SCOUTING`, `ZENOH_SCOUTING_TIMEOUT`, `ZENOH_LISTEN`, `ZENOH_TLS_ROOT_CA_CERTIFICATE`, `ZENOH_TLS_ROOT_CA_CERTIFICATE_BASE64`, `ZENOH_TLS_VERIFY_NAME_ON_CONNECT` | REFUSE, each naming the `ZENOH_CONFIG_OVERRIDE` key that replaces it | Decision 4: nano-ros inventions in zenoh's prefix (N6). W13: `run:` retired spellings of `ZENOH_CONFIG_OVERRIDE`, refused by the package's sweep where its session opens (D11) |
 | `CYCLONEDDS_URI` | RESPECT, warn when the image baked a file, saying the two COMPOSE | Cyclone composes them (RFC-0109 D8 amendment 3). W13: the warning is the backend's own line beside its read; W15 moves both behind `<nros/env.h>` |
 | `NROS_BRIDGE_<N>_LOCATOR`, `NROS_BRIDGE_<N>_DOMAIN` | RESPECT, warn on mismatch with `[[domain]]` | A patterned row (`pattern = true`). W13: `nros_env::resolve_named_from`, once per filled-in variable; a domain that is not a number refuses |
-| `ROS_LOCALHOST_ONLY`, `ROS_AUTOMATIC_DISCOVERY_RANGE`, `ROS_STATIC_PEERS` | IGNORE, notice naming the middleware file | Decision 2. W14: noticed on any set value, `0` included, so a sourced Humble shell (`ROS_LOCALHOST_ONLY=0`) prints one line |
-| `RMW_IMPLEMENTATION` | IGNORE as a selector; notice only when it maps to a backend other than the image's | Fixed map `rmw_zenoh_cpp`/`rmw_cyclonedds_cpp`/`rmw_microxrcedds` keeps the common case silent; the `Context.rmw` hint keeps reading it. W14: compared at the hosted resolve with the implementation identifier of the backend the resolved config opens on (`nros_rmw_cffi::backend_identifier`); the map is derived, not listed (the library's stem without `rmw_` and `_cpp` contains the identifier), because a core crate names no backend (RFC-0071 D2); a library with no nano-ros backend (`rmw_fastrtps_cpp`) is noticed; empty is unset |
+| `ROS_LOCALHOST_ONLY`, `ROS_AUTOMATIC_DISCOVERY_RANGE`, `ROS_STATIC_PEERS` | IGNORE, notice naming the middleware file | Decision 2. W14 (ruled 2026-11-21): a value that is stock ROS 2's own default changes nothing there either and is not noticed: a row lists its `silent` values (`ROS_LOCALHOST_ONLY = ["0"]`, `ROS_AUTOMATIC_DISCOVERY_RANGE = ["SUBNET"]`), so a sourced Humble shell prints nothing |
+| `RMW_IMPLEMENTATION` | IGNORE as a selector; notice only when it maps to a backend other than the image's | The match is DERIVED from the backend's implementation identifier, never a fixed list of backend names, because a core crate names no backend (RFC-0071 D2; amended 2026-11-21): the library's stem, without `rmw_` and `_cpp`, contains the identifier of the backend the resolved config opens on (`nros_rmw_cffi::backend_identifier`), so `rmw_zenoh_cpp` on a zenoh image is silent and a library with no nano-ros backend (`rmw_fastrtps_cpp`) is noticed; empty is unset. The `Context.rmw` hint keeps reading it |
 | `ROS_NAMESPACE` | IGNORE, notice naming `NROS_NODE_NAMESPACE` | Decision 3: W0 measured stock Humble rcl, rclcpp and rclpy ignoring it (Jazzy not measured); the `ExecutorConfig::namespace` doc already says nano-ros does not read it |
 | `ROS_LOG_DIR`, `ROS_HOME` | IGNORE, notice | nano-ros writes no log file |
-| `RCUTILS_COLORIZED_OUTPUT`, `RCUTILS_CONSOLE_OUTPUT_FORMAT` | RESPECT in the Linux console sink, on every road with that sink | Decision 5. W14: the POSIX port's console (every `nros_log` record, Rust, C and C++) and the `linux` board's stdout `log` bridge; rcutils' tokens (`{function_name}` empty, `{time}` the record's monotonic stamp, an unknown word copied); colour `1` on, `0` off, unset or other the sink's default (no colour) |
+| `RCUTILS_COLORIZED_OUTPUT`, `RCUTILS_CONSOLE_OUTPUT_FORMAT` | RESPECT in the Linux console sink, on every road with that sink | Decision 5. W14: the POSIX port's console (every `nros_log` record, Rust, C and C++) and the `linux` board's stdout `log` bridge; rcutils' tokens (`{function_name}` empty; `{time}` and `{time_as_nanoseconds}` the wall clock since the UNIX epoch as rcutils prints them where the platform has one (Linux), the record's monotonic stamp only where it has none; an unknown word copied); colour `1` on, `0` off, unset or other the sink's default (no colour) |
 | `RCUTILS_LOGGING_USE_STDOUT`, `RCUTILS_LOGGING_BUFFERED_STREAM` | IGNORE, notice | One sink per board |
 | `RUST_LOG` | RESPECT on the Rust road only (the `nros-board-linux` stdout sink, as today) | Decision 5 |
 | `ROS_DISABLE_LOANED_MESSAGES` | IGNORE, notice | Decision 6 |
@@ -1166,14 +1166,19 @@ reopened Q1 with a wider scope; this revision answers Q1.
   (`nros_rmw_cffi::backend_identifier`) and noticed once only when the
   library does not name it (`nros_env::rmw_library_names`: the library's
   stem, without `rmw_` and `_cpp`, contains the identifier; a derivation, as
-  RFC-0071 D2 keeps backend names out of core, where D9 said a fixed map); `Context.rmw`'s hint reads it through
-  `nros_env::get`. `RCUTILS_CONSOLE_OUTPUT_FORMAT` and
+  RFC-0071 D2 keeps backend names out of core; D9's row is amended to say
+  so). `Context.rmw`'s hint reads it through `nros_env::get`. An IGNORE row
+  may list `silent` values, stock ROS 2's own defaults, which are not
+  noticed (ruled 2026-11-21): `ROS_LOCALHOST_ONLY=0`,
+  `ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET` and `ROS_DISABLE_LOANED_MESSAGES=0`,
+  so a sourced Humble shell gains no boot line. `RCUTILS_CONSOLE_OUTPUT_FORMAT` and
   `RCUTILS_COLORIZED_OUTPUT` are read by the hosted resolver (and by the
   `linux` board and the C entry when they install the sink) into
   `nros_log::console`; the POSIX port's sink renders a styled line in Rust
   and writes it through the port's `nros_posix_console_write`, and the
-  `linux` board's stdout `log` bridge renders the same way; measured on a
-  C image and on the C, C++ and Rust identity images. The W11
+  `linux` board's stdout `log` bridge renders the same way; `{time}` is the
+  wall clock where the platform has one; measured on a C image and on the
+  C, C++ and Rust identity images. The W11
   baseline loses `RMW_IMPLEMENTATION` (99 to 98 entries, 153 to 152 files).
 
 ## Appendix A - Settings that break the rule on `origin/main` (88)

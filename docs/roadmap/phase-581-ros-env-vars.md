@@ -503,8 +503,8 @@ board and RMW packages are self-contained.
   compared at the hosted resolve with the implementation identifier of the
   backend the resolved config opens on (`nros_rmw_cffi::backend_identifier`;
   the library's stem, without `rmw_` and `_cpp`, contains the identifier, a
-  derivation in place of D9's fixed map because a core crate names no
-  backend) and noticed only when it does not; `Context.rmw`'s hint reads
+  derivation because a core crate names no backend) and noticed only when
+  it does not; `Context.rmw`'s hint reads
   it through `nros_env::get` (W11's baseline 99 to 98 entries). The two
   `RCUTILS_*` console variables are read into `nros_log::console` by the
   hosted resolver (and the `linux` board and the C entry when they install
@@ -519,8 +519,13 @@ board and RMW packages are self-contained.
   row and what to do, before any session opens, on all three roads; the C
   image's line follows `RCUTILS_CONSOLE_OUTPUT_FORMAT='[{severity}]
   {message}'` and `RCUTILS_COLORIZED_OUTPUT`, and the C, C++ and Rust
-  identity images' notice line follows a format. A sourced Humble shell
-  (`ROS_LOCALHOST_ONLY=0`) gains one boot line. Measured in
+  identity images' notice line follows a format. Rulings of 2026-11-21: an
+  IGNORE row's `silent` values (stock ROS 2's defaults:
+  `ROS_LOCALHOST_ONLY=0`, `ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET`,
+  `ROS_DISABLE_LOANED_MESSAGES=0`) are not noticed, so a sourced Humble
+  shell gains no boot line; `{time}` is the wall clock where the platform
+  has one; D9's `RMW_IMPLEMENTATION` row says the match is derived.
+  Measured in
   [data](data/phase-581-w14-measure.md).
 - The notices of RFC-0140 D9 (discovery range, `RMW_IMPLEMENTATION` when it
   maps to another backend, `ROS_NAMESPACE` per W0, `ROS_LOG_DIR`, `ROS_HOME`,
