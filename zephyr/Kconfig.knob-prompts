@@ -469,9 +469,6 @@ config NROS_ZEPHYR_LEVEL_WORKER_FRAME_BYTES
 config NROS_ZEPHYR_MAX_SCHED_TASKS
     int "nano-ros Zephyr sched task thread slots"
 
-config NROS_ZEPHYR_MAX_TIERS
-    int "DEPRECATED: renamed NROS_ZEPHYR_MAX_SCHED_TASKS (0 = unset)"
-
 config NROS_ZEPHYR_SCHED_TASK_STACKS_IN_DTCM
     bool "Place nano-ros sched task (level) stacks in DTCM"
 
@@ -483,8 +480,5 @@ config NROS_ZEPHYR_STACKS_IN_DTCM
 
 config NROS_ZEPHYR_TASK_SLOTS
     int "nano-ros Zephyr task stack slots"
-
-config NROS_ZEPHYR_TIER_STACKS_IN_DTCM
-    bool "DEPRECATED: renamed NROS_ZEPHYR_SCHED_TASK_STACKS_IN_DTCM"
 
 endif # NROS_RMW_ZENOH
