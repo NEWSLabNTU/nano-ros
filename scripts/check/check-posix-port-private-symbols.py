@@ -52,7 +52,12 @@ POSIX_ONLY_CRATES = {
 
 DECL_RE = re.compile(r"\bfn\s+(nros_posix_[A-Za-z0-9_]+)\s*\(")
 EXTERN_RE = re.compile(r'^\s*(?:pub\s+)?(?:unsafe\s+)?extern\s+"C"\s*\{')
-CFG_POSIX_RE = re.compile(r'#\[cfg\(\s*feature\s*=\s*"platform-posix"\s*\)\]')
+# `posix-c-port` is the `nros-platform-cffi` feature that COMPILES the port
+# (`platform-posix` turns it on), so a declaration behind it is behind the port
+# itself (phase-581 W14: the POSIX sink's `nros_posix_console_write`).
+CFG_POSIX_RE = re.compile(
+    r'#\[cfg\((?:all\()?\s*feature\s*=\s*"(?:platform-posix|posix-c-port)"'
+)
 C_REF_RE = re.compile(r"\bnros_posix_[A-Za-z0-9_]+\b")
 
 
@@ -133,6 +138,9 @@ def self_test() -> None:
     # A gated block followed by an ungated one: only the second fires.
     two = good + bare
     assert len(rust_findings("a.rs", two)) == 1
+    port = '#[cfg(all(feature = "posix-c-port", not(target_os = "nuttx")))]\n' \
+        'unsafe extern "C" {\n    fn nros_posix_x();\n}\n'
+    assert rust_findings("a.rs", port) == [], "the feature that compiles the port gates it"
     assert len(c_findings("a.c", "int r = nros_posix_x();\n")) == 1
     assert c_findings("a.c", "/* nros_posix_x is the port's */\n") == []
 

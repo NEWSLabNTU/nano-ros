@@ -2884,9 +2884,9 @@ help = "Stock rcl ignores it too; NROS_NODE_NAMESPACE is the override."
 name = "ROS_SECURITY_ENABLE"
 foreign = "ros2"
 disposition = "refuse"
-refuse_if = "ROS_SECURITY_STRATEGY=Enforce"
+refuse_if = "ROS_SECURITY_ENABLE=true && ROS_SECURITY_STRATEGY=Enforce"
 instead = "nano-ros has no SROS2 support; unset ROS_SECURITY_ENABLE or ROS_SECURITY_STRATEGY"
-help = "Refused only with ROS_SECURITY_STRATEGY=Enforce (running unsecured while the operator believes otherwise); otherwise ignored."
+help = "Refused when security is enforced (ROS_SECURITY_ENABLE=true and ROS_SECURITY_STRATEGY=Enforce); otherwise ignored: nano-ros has no SROS2."
 
 [[env]]
 name = "ROS_SECURITY_ENCLAVE_OVERRIDE"

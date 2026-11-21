@@ -13,9 +13,11 @@
 //! * [`notice_if_set`] and [`refuse_if_set`]: what an IGNORE and a REFUSE row
 //!   do when the variable is set;
 //! * [`sweep`]: the startup walk over a table of rows: every `run:` retired
-//!   spelling is refused naming its replacement, every REFUSE row that is set
-//!   refuses, and (once [`SWEEP_NOTICES`] is on) every IGNORE row that is set
-//!   gets its notice;
+//!   spelling is refused naming its replacement, every REFUSE row whose
+//!   condition holds refuses, and every IGNORE row that is set gets its
+//!   notice;
+//! * [`notice_rmw_implementation`]: `RMW_IMPLEMENTATION`'s notice, printed
+//!   only when it names a backend other than the image's;
 //! * a once-per-row atomic bitset, so a row warns, notices or refuses in the
 //!   log at most once per process, however many sessions, tiers or levels
 //!   resolve it;
@@ -90,8 +92,10 @@ pub struct EnvRow {
     pub disposition: Disposition,
     /// The statement or knob key the value is compared with (`domain_id`).
     pub stated: Option<&'static str>,
-    /// The condition a REFUSE row refuses under (`ROS_SECURITY_STRATEGY=Enforce`).
-    /// A conditioned row is decided by its own reader, not by [`sweep`].
+    /// The condition a REFUSE row refuses under: `NAME=VALUE` clauses joined
+    /// by `&&` (`ROS_SECURITY_ENABLE=true && ROS_SECURITY_STRATEGY=Enforce`).
+    /// Set while it does not hold, the row is ignored with a notice
+    /// ([`sweep`]).
     pub condition: Option<&'static str>,
     /// For a refused variable: what to do instead.
     pub instead: Option<&'static str>,
@@ -232,6 +236,18 @@ pub fn get_name(name: &str) -> Option<&'static str> {
 #[must_use]
 pub fn get(row: &EnvRow) -> Option<&'static str> {
     get_name(row.name)
+}
+
+/// The row's value as the NUL-terminated string the environment holds, for a
+/// reader that keeps it as a C string (the console sink's format), or `None`
+/// when unset or the target has no environment.
+#[must_use]
+pub fn get_cstr(row: &EnvRow) -> Option<&'static CStr> {
+    let mut buf = [0u8; 64];
+    if !c_name(row.name, &mut buf) {
+        return None;
+    }
+    sys::getenv_c(CStr::from_bytes_until_nul(&buf).ok()?)
 }
 
 // ---------------------------------------------------------------------------
@@ -546,25 +562,53 @@ pub fn refuse_retired(row: &EnvRow) -> Result<(), Refusal> {
     Ok(())
 }
 
-// phase-581 W14 flips this after measuring each notice (a sourced ROS shell
-// sets several IGNORE variables, so turning it on adds boot lines).
-/// Whether [`sweep`] prints the notice of a set IGNORE row. Off for now:
-/// [`notice_if_set`] works, but the startup sweep does not call it yet.
-pub const SWEEP_NOTICES: bool = false;
+// RFC-0140 D9, ruled 2026-11-21 (off until measured); phase-581 W14 measured
+// each notice and turned them on.
+/// Whether [`sweep`] prints the notice of a set IGNORE row.
+pub const SWEEP_NOTICES: bool = true;
+
+/// Whether every clause of a REFUSE row's `condition` holds: clauses are
+/// `NAME=VALUE`, joined by `&&`, each true when `$NAME` is exactly `VALUE`
+/// (`ROS_SECURITY_ENABLE=true && ROS_SECURITY_STRATEGY=Enforce`, rcl's own
+/// spellings of "security on" and "enforced"). A clause without `=` never
+/// holds, so a malformed condition refuses nothing.
+fn condition_holds(condition: &str) -> bool {
+    condition.split("&&").all(|clause| {
+        clause
+            .split_once('=')
+            .is_some_and(|(name, value)| get_name(name.trim()) == Some(value.trim()))
+    })
+}
+
+/// A REFUSE row with a `condition`: refuse when the row is set and the
+/// condition holds; set otherwise, the row is not read, and (with `notices`)
+/// says so like an IGNORE row.
+fn refuse_conditioned(row: &EnvRow, condition: &str, notices: bool) -> Result<(), Refusal> {
+    if !is_set(row.name) {
+        return Ok(());
+    }
+    if condition_holds(condition) {
+        return refuse_if_set(row);
+    }
+    if notices {
+        notice_if_set(row);
+    }
+    Ok(())
+}
 
 // RFC-0140 D11.
 /// The startup sweep over a table of rows: every `run:` retired spelling
-/// refuses, every unconditioned REFUSE row that is set refuses, and, when
-/// [`SWEEP_NOTICES`] is on, every unconditioned IGNORE row that is set prints
-/// its notice.
+/// refuses, every REFUSE row that is set refuses (a row with a `condition`
+/// only when it holds, and is otherwise noticed as ignored), and, when
+/// [`SWEEP_NOTICES`] is on, every IGNORE row that is set prints its notice.
 ///
 /// Walks the whole table, so each problem is logged (once per process) even
 /// after the first refusal, and returns that first refusal. Safe to call on
 /// every resolve: the bitset keeps the log to one line per row.
 ///
-/// A row whose verdict depends on something else (a REFUSE `condition`, or an
-/// IGNORE row compared with a statement, `RMW_IMPLEMENTATION`) is its own
-/// reader's to decide.
+/// An IGNORE row compared with a statement (`RMW_IMPLEMENTATION`, against
+/// the image's backend) is its own reader's to decide
+/// ([`notice_rmw_implementation`]).
 ///
 /// # Errors
 ///
@@ -582,7 +626,10 @@ fn sweep_with(table: &[&EnvRow], notices: bool) -> Result<(), Refusal> {
                 notice_if_set(row);
                 Ok(())
             }
-            Disposition::Refuse if row.condition.is_none() => refuse_if_set(row),
+            Disposition::Refuse => match row.condition {
+                None => refuse_if_set(row),
+                Some(c) => refuse_conditioned(row, c, notices),
+            },
             _ => Ok(()),
         });
         if first.is_ok() {
@@ -590,6 +637,50 @@ fn sweep_with(table: &[&EnvRow], notices: bool) -> Result<(), Refusal> {
         }
     }
     first
+}
+
+// RFC-0140 D9: what keeps the common case silent. Derived from the
+// backend's own implementation identifier rather than a table of backend
+// names, which a core crate may not hold (RFC-0071 D2): `rmw_zenoh_cpp`
+// names `zenoh`, `rmw_cyclonedds_cpp` `cyclonedds`, `rmw_microxrcedds`
+// `xrce`, and `rmw_fastrtps_cpp` none of them.
+/// Whether the stock RMW library `library` stands for the backend whose
+/// implementation identifier is `backend`: the library's stem (its name
+/// without the `rmw_` prefix and the `_cpp` suffix) contains the identifier.
+#[must_use]
+pub fn rmw_library_names(library: &str, backend: &str) -> bool {
+    let stem = library.strip_prefix("rmw_").unwrap_or(library);
+    let stem = stem.strip_suffix("_cpp").unwrap_or(stem);
+    !backend.is_empty() && stem.contains(backend)
+}
+
+/// `RMW_IMPLEMENTATION`'s notice: nano-ros links its backends at build time
+/// and never loads one by this variable, so when it names a backend other
+/// than `image` (the backend the image's session opens on, by its
+/// implementation identifier, [`rmw_library_names`]), say once that
+/// it is not read. Silent when unset or empty, and when it names the image's
+/// own backend, which is what a sourced ROS shell for that backend sets.
+/// `image` is `None` when the backend is not known; any set value is then
+/// noticed. Returns whether this call printed the notice.
+pub fn notice_rmw_implementation(image: Option<&str>) -> bool {
+    let Some(library) = get(&RMW_IMPLEMENTATION).filter(|v| !v.is_empty()) else {
+        return false;
+    };
+    if image.is_some_and(|b| rmw_library_names(library, b)) {
+        return false;
+    }
+    if !once::first(RMW_IMPLEMENTATION.name, NOTICED) {
+        return false;
+    }
+    nros_log::log_info!(
+        logger(),
+        "{}={} is set, but nano-ros does not read it: this image's backend is {} \
+         (an image links its backends at build time; NROS_RMW picks among them)",
+        RMW_IMPLEMENTATION.name,
+        library,
+        image.unwrap_or("not known")
+    );
+    true
 }
 
 /// A core row by its variable name.
