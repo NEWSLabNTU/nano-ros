@@ -161,7 +161,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | --- | --- | --- | --- | --- |
 | [GL-0047](../guidelines/0047-docs-name-the-command-not-the-number.md) | H1 | Docs name the command that answers, not a version or a count | convention | 0 |
 | [GL-0048](../guidelines/0048-cross-links-resolve.md) | H2 | RFC, issue and phase links resolve | `markdown-links` | 0 |
-| [GL-0049](../guidelines/0049-book-matches-the-cli.md) | H3 | The book matches the current CLI and API | convention | 0 |
+| [GL-0049](../guidelines/0049-book-matches-the-cli.md) | H3 | The book matches the current CLI and API | `config-reference` | 0 |
 
 ## I. Cross-cutting antipatterns
 

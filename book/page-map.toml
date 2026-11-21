@@ -912,6 +912,16 @@ note = "Configuration reference (phase-569 W2c): committed, generated from `nros
 sidebar_group = "config"
 
 [[page]]
+old = "reference/configuration.md"
+book = "user"
+path = "reference/configuration.md"
+action = "keep"
+batch = "p581-w16"
+generated = "scripts/gen-config-reference.py"
+note = "Configuration reference (phase-581 W16, RFC-0140 D5/D10): every row of the merged configuration catalog (knobs by owner, statements, env rows) and every board's has-an-environment fact; gitignored, written by `just book` before mdbook, its every-row check run by `just check config-reference`"
+sidebar_group = "config"
+
+[[page]]
 book = "user"
 path = "reference/system-toml.md"
 action = "new phase-537"
@@ -1368,6 +1378,13 @@ path = "extending/custom-rmw.md"
 action = "move"
 batch = "w4-extending"
 note = "Write a custom RMW backend (W12): one how-to; extending/rmw-design went to Internals as rmw/rmw-api-design"
+
+[[page]]
+book = "user"
+path = "extending/package-knobs.md"
+action = "new phase-581"
+batch = "p581-w16"
+note = "Declaring knobs in your own package (phase-581 W16, RFC-0140 D2/D3/D5): the nros-knobs.toml format a board, platform or RMW package declares its own rows in; the board and RMW chapters each carry a short section pointing here"
 
 [[page]]
 old = "porting/overview.md"
