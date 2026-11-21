@@ -110,6 +110,21 @@ impl SourceFile {
         Some(self.span(value?))
     }
 
+    /// The VALUE of the key at `key_path`, as a span: what a fix that changes
+    /// the value (a unit change, RFC-0140 D4) replaces. `None` as
+    /// [`Self::locate`].
+    #[must_use]
+    pub fn locate_value(&self, key_path: &[&str]) -> Option<Located> {
+        let doc = ImDocument::parse(self.text.as_str()).ok()?;
+        let (last, tables) = key_path.split_last()?;
+        let mut table: &dyn TableLike = doc.as_table();
+        for k in tables {
+            table = table.get(k)?.as_table_like()?;
+        }
+        let value = table.get(last)?.as_value()?;
+        Some(self.span(value.span()?))
+    }
+
     /// A byte range of this file as a [`Located`].
     #[must_use]
     pub fn span(&self, bytes: Range<usize>) -> Located {
