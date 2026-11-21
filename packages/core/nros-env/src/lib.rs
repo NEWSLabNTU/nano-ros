@@ -21,9 +21,12 @@
 //! * a once-per-row atomic bitset, so a row warns, notices or refuses in the
 //!   log at most once per process, however many sessions, tiers or levels
 //!   resolve it;
+//! * the operational rows' readers ([`entry_spin`] and its siblings, [`path`],
+//!   [`is_on`]): each variable read by one function, whatever road reads it;
 //! * the C ABI behind `<nros/env.h>` (`nros_env_get`, `nros_env_resolve_str`,
 //!   `nros_env_resolve_u32`, `nros_env_notice_if_set`,
-//!   `nros_env_refuse_retired`), so a C or C++ backend reads through the same
+//!   `nros_env_refuse_retired`, `nros_env_warn_once`,
+//!   `nros_env_entry_spin_ms`), so a C or C++ backend reads through the same
 //!   rules.
 //!
 //! **Which targets have an environment.** A Linux process with a C library and
@@ -691,6 +694,86 @@ pub fn notice_rmw_implementation(image: Option<&str>) -> bool {
     true
 }
 
+// ---------------------------------------------------------------------------
+// The operational rows (RFC-0140 D9: registered, read here, no statement rule).
+// ---------------------------------------------------------------------------
+
+// phase-581 W15: `NROS_ENTRY_SPIN_MS` had seven readers with four spellings
+// of the parse (a prefix of digits in the C funnel, `u32` and `u64` widths,
+// `forever` known to one of them); this is the one.
+/// What `NROS_ENTRY_SPIN_MS` asks of a hosted entry's spin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntrySpin {
+    /// Unset, empty, `0` or not a number: the entry's own default (run until
+    /// signalled, or register and exit, by entry).
+    Unbounded,
+    /// `forever`: run until signalled, whatever the entry's default.
+    Forever,
+    /// A positive number of milliseconds: the bounded external-observer run.
+    Bounded(u64),
+}
+
+/// `NROS_ENTRY_SPIN_MS`: the one reader. Surrounding blanks are ignored; a
+/// value that is not `forever` or a whole number of milliseconds is
+/// [`EntrySpin::Unbounded`], as every reader before this one treated it.
+#[must_use]
+pub fn entry_spin() -> EntrySpin {
+    let Some(text) = get(&NROS_ENTRY_SPIN_MS).map(str::trim) else {
+        return EntrySpin::Unbounded;
+    };
+    if text == "forever" {
+        return EntrySpin::Forever;
+    }
+    match text.parse::<u64>() {
+        Ok(ms) if ms > 0 => EntrySpin::Bounded(ms),
+        _ => EntrySpin::Unbounded,
+    }
+}
+
+/// The bounded run's length in milliseconds, or `None` for any other
+/// [`entry_spin`] answer.
+#[must_use]
+pub fn entry_spin_ms() -> Option<u64> {
+    match entry_spin() {
+        EntrySpin::Bounded(ms) => Some(ms),
+        EntrySpin::Unbounded | EntrySpin::Forever => None,
+    }
+}
+
+/// A whole number from `row`, or `default` when it is unset or not one.
+fn usize_or(row: &EnvRow, default: usize) -> usize {
+    get(row)
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(default)
+}
+
+/// `NROS_ENTRY_SPIN_STEP_MS`: the step of a bounded hosted spin, default 10.
+#[must_use]
+pub fn entry_spin_step_ms() -> usize {
+    usize_or(&NROS_ENTRY_SPIN_STEP_MS, 10)
+}
+
+/// `NROS_ENTRY_EXPECT_MESSAGE_CALLBACKS`: the message callbacks a bounded
+/// hosted spin ends on, 0 for none.
+#[must_use]
+pub fn entry_expect_message_callbacks() -> usize {
+    usize_or(&NROS_ENTRY_EXPECT_MESSAGE_CALLBACKS, 0)
+}
+
+/// A path-valued row, an empty value read as unset (the census and profile
+/// switches: an empty one is no file to write).
+#[must_use]
+pub fn path(row: &EnvRow) -> Option<&'static str> {
+    get(row).filter(|v| !v.is_empty())
+}
+
+/// Whether `row` is set at all, whatever its value (a switch such as
+/// `NROS_GRAPH_DUMP` or `NROS_RMW_TRACE_OPEN`).
+#[must_use]
+pub fn is_on(row: &EnvRow) -> bool {
+    is_set(row.name)
+}
+
 /// A core row by its variable name.
 #[must_use]
 pub fn core_row(name: &str) -> Option<&'static EnvRow> {
@@ -835,6 +918,30 @@ pub unsafe extern "C" fn nros_env_refuse_retired(
         nros_log::log_error!(logger(), "{}", Line(r, n));
     }
     1
+}
+
+/// Warn once per process, keyed on `key` (a variable, or a key no variable
+/// has for a second warning about one), on logger `nros.env`: a C or C++
+/// backend's own words about a variable it reads (the Cyclone backend's
+/// "composes with the baked file"). Returns 1 when this call printed it.
+///
+/// # Safety
+/// Both are NUL-terminated strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nros_env_warn_once(key: *const c_char, message: *const c_char) -> c_int {
+    // SAFETY: the caller's contract.
+    let (Some(k), Some(m)) = (unsafe { c_str(key) }, unsafe { c_str(message) }) else {
+        return 0;
+    };
+    c_int::from(warn_once_keyed(k, format_args!("{m}")))
+}
+
+/// `NROS_ENTRY_SPIN_MS` as a C entry's bounded spin in milliseconds:
+/// [`entry_spin`]'s bounded length, saturated at `u32::MAX`, or 0 for an
+/// unbounded spin (unset, `0`, `forever`, not a number).
+#[unsafe(no_mangle)]
+pub extern "C" fn nros_env_entry_spin_ms() -> u32 {
+    entry_spin_ms().map_or(0, |ms| u32::try_from(ms).unwrap_or(u32::MAX))
 }
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
 // Phase 177.36 — ROS 2 graph publisher (`ros_discovery_info`). See graph.hpp.
 #include "graph.hpp"
+#include "env_compat.hpp"  // RFC-0140 D11: <nros/env.h>
 
 // issue 0942 — `<stdio.h>` and UNQUALIFIED `fprintf`, matching `descriptors.cpp`,
 // the only other library TU here that prints. `<cstdio>` is only required to put
@@ -409,7 +410,8 @@ template <typename F> bool visit_graph_records(GraphState* g, F&& on_node) {
     // Same family as issue 0112 (`<string>` gated on `__STDC_HOSTED__` rather
     // than on the C++ library actually in use): "the compiler is hosted" does
     // not imply "the C++ standard library is complete".
-    if (std::getenv("NROS_GRAPH_DUMP") != nullptr) {
+    // RFC-0140 D11 — the core row through <nros/env.h>.
+    if (nros_env_get("NROS_GRAPH_DUMP") != nullptr) {
         dds_instance_handle_t matched[kMaxSamples];
         int32_t m = dds_get_matched_publications(g->graph_reader, matched, kMaxSamples);
         fprintf(stderr, "GRAPH_CYCLONE matched_publications=%d\n", static_cast<int>(m));

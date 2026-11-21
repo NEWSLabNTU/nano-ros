@@ -290,10 +290,8 @@ pub fn run_from_config_str_until(
     raw: &str,
     stop: &mut dyn FnMut() -> bool,
 ) -> Result<(), ConfigError> {
-    let deadline = std::env::var("NROS_ENTRY_SPIN_MS")
-        .ok()
-        .and_then(|v| v.trim().parse::<u64>().ok())
-        .filter(|ms| *ms > 0)
+    // RFC-0140 D11 (phase-581 W15) — the row's one reader.
+    let deadline = nros_env::entry_spin_ms()
         .map(|ms| std::time::Instant::now() + std::time::Duration::from_millis(ms));
     run_from_config_source(raw, EMBEDDED_CONFIG_SOURCE, &mut || {
         stop() || deadline.is_some_and(|d| std::time::Instant::now() >= d)

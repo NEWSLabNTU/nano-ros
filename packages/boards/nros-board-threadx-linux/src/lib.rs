@@ -62,7 +62,8 @@ impl ThreadxConfig for Config {
     /// `$NROS_ENTRY_SPIN_MS`, read at run time: this board is a host process,
     /// so a bounded observer can end a run the way it ends a linux one.
     fn entry_spin_ms(&self) -> Option<u64> {
-        env_str(c"NROS_ENTRY_SPIN_MS")?.trim().parse().ok()
+        // RFC-0140 D11 (phase-581 W15) — the row's one reader.
+        nros_env::entry_spin_ms()
     }
 }
 
@@ -270,25 +271,6 @@ fn config_with_overlay(deploy: &nros_platform::DeployOverlay) -> Config {
     let mut config = Config::default();
     config.base.apply_overlay(deploy);
     config
-}
-
-/// `getenv(name)` as a `&'static str`, or `None` when unset, empty or not
-/// UTF-8. The pointer is into the process environment, which nothing in this
-/// image modifies after start, so it lives for the rest of the process.
-fn env_str(name: &core::ffi::CStr) -> Option<&'static str> {
-    unsafe extern "C" {
-        fn getenv(name: *const core::ffi::c_char) -> *const core::ffi::c_char;
-    }
-    // SAFETY: `name` is NUL-terminated. A non-null result points at a
-    // NUL-terminated string in the environment block (see above).
-    let value = unsafe {
-        let p = getenv(name.as_ptr());
-        if p.is_null() {
-            return None;
-        }
-        core::ffi::CStr::from_ptr(p)
-    };
-    value.to_str().ok().filter(|s| !s.is_empty())
 }
 
 unsafe fn libc_exit(code: i32) -> ! {

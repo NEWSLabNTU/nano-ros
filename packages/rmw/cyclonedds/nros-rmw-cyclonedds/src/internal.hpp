@@ -50,11 +50,12 @@
 // So the guards select the IMPLEMENTATION and gate the header that backs it.
 // What was never justified is DECLARING the ABI by hand inside them.
 
-// phase-370 W4 — `env_lookup`, kept in its own dependency-free header so the
-// light TUs that need it do not acquire this file's CycloneDDS includes.
+// phase-370 W4 — the env reads (`<nros/env.h>` since phase-581 W15), kept in
+// their own dependency-free header so the light TUs that need them do not
+// acquire this file's CycloneDDS includes.
 //
 // Included OUTSIDE the platform switch: it sat in the FREERTOS arm only, while
-// `session.cpp` calls `env_lookup` unconditionally, so every non-FreeRTOS
+// `session.cpp` reads the environment unconditionally, so every non-FreeRTOS
 // platform failed to compile it. ThreadX is where that surfaced (tier-2
 // fixture build); Zephyr and the host arm had the same hole. The header pulls
 // in nothing, which is the whole reason it exists, so there is no arm that

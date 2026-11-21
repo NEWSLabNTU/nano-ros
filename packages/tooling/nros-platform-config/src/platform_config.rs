@@ -1353,30 +1353,11 @@ pub const ZENOH_LIMIT_KNOBS: &[&str] = &[
 /// reach its router says so at once, and a test that loses a start race fails
 /// rather than waiting it out. An image whose router comes up later than it
 /// does states `connect_forever` (or a budget) in its board or app rung.
-pub const BUILTIN_ZENOH_CONNECT_TIMEOUT_MS: usize = 0;
-
-/// The ONE resolution of the client connect budget (issue 2207), in
-/// zenoh-pico's `Z_CONFIG_CONNECT_TIMEOUT_KEY` units: `-1` retries until a
-/// router answers, `0` is one attempt, `N` is a budget of N ms.
 ///
-/// zenoh-pico owns the retry policy under that budget: it retries only a
-/// transport failure (open, tx, rx, handshake deadline), never a config or
-/// protocol one, sleeping 100 ms doubling to 1 s between attempts. Two knobs
-/// because the ladder holds unsigned values only, and `-1` already means "not
-/// stated" for a derivable Kconfig knob.
-pub fn resolve_zenoh_connect_timeout_ms(limits: &ZenohKnobs) -> i64 {
-    let forever = nros_zephyr_build::knob("NROS_ZENOH_CONNECT_FOREVER")
-        .rung(limits.connect_forever.map(usize::from))
-        .resolve(0);
-    if forever != 0 {
-        return -1;
-    }
-    let ms = nros_zephyr_build::knob("NROS_ZENOH_CONNECT_TIMEOUT_MS")
-        .rung(limits.connect_timeout_ms)
-        .resolve(BUILTIN_ZENOH_CONNECT_TIMEOUT_MS);
-    // zenoh-pico reads the budget as an `int32_t`.
-    i64::try_from(ms).map_or(i64::from(i32::MAX), |ms| ms.min(i64::from(i32::MAX)))
-}
+/// The value only: the zenoh package resolves its two rows itself
+/// (`nros-rmw-zenoh/build_connect_budget.rs`, RFC-0140 D2), and this crate is
+/// core, which reads no package-owned name.
+pub const BUILTIN_ZENOH_CONNECT_TIMEOUT_MS: usize = 0;
 
 /// The builtin default service-client RPC timeout, in milliseconds.
 ///
@@ -4207,45 +4188,20 @@ mod tests {
     }
 
     // ---- issue 2207 — the client connect budget ----
+    //
+    // The resolution is the zenoh package's (`build_connect_budget.rs`, tested
+    // in `nros-rmw-zenoh/tests/connect_budget_resolve.rs`); here, only that the
+    // platform tenant carries the two rows the package's ladder reads.
 
     #[test]
-    fn the_connect_budget_is_one_attempt_unless_a_rung_states_otherwise() {
-        let none = ZenohKnobs::default();
-        assert_eq!(resolve_zenoh_connect_timeout_ms(&none), 0);
-        let budget = ZenohKnobs {
-            connect_timeout_ms: Some(20_000),
-            ..ZenohKnobs::default()
-        };
-        assert_eq!(resolve_zenoh_connect_timeout_ms(&budget), 20_000);
-        // `connect_forever` outranks a budget stated beside it.
-        let forever = ZenohKnobs {
-            connect_timeout_ms: Some(20_000),
-            connect_forever: Some(true),
-            ..ZenohKnobs::default()
-        };
-        assert_eq!(resolve_zenoh_connect_timeout_ms(&forever), -1);
-        let not_forever = ZenohKnobs {
-            connect_forever: Some(false),
-            ..ZenohKnobs::default()
-        };
-        assert_eq!(resolve_zenoh_connect_timeout_ms(&not_forever), 0);
-    }
-
-    #[test]
-    fn a_board_states_connect_forever_over_its_platform() {
+    fn a_platform_states_the_connect_budget_in_its_zenoh_tenant() {
         let tmp = write_tree(&[("p", "[knobs.zenoh]\nconnect_timeout_ms = 500\n")]);
         let tree = PlatformsTree::load(tmp.path()).unwrap();
         let plat = tree.platform_zenoh_limit_rungs("p").unwrap();
-        assert_eq!(resolve_zenoh_connect_timeout_ms(&plat), 500);
-        let board = ZenohKnobs {
-            connect_forever: Some(true),
-            ..ZenohKnobs::default()
-        };
-        let merged = ZenohKnobs {
-            connect_forever: board.connect_forever.or(plat.connect_forever),
-            ..plat
-        };
-        assert_eq!(resolve_zenoh_connect_timeout_ms(&merged), -1);
+        assert_eq!(
+            (plat.connect_timeout_ms, plat.connect_forever),
+            (Some(500), None)
+        );
     }
 
     // ---- issue 2013 — the two tenants `explain` could not report ----
