@@ -300,11 +300,6 @@ reason = "a mode of the build's stack-floor check (CHECK or OFF), which a toolch
 
 [[exempt]]
 list = "cmake"
-name = "NROS_RUST_MAIN_STACK_FLOOR"
-reason = "the Zephyr module's measured refusal threshold for a Rust entry's main stack (zephyr/CMakeLists.txt checks CONFIG_MAIN_STACK_SIZE against it): a constant of the module's check, not an image setting"
-
-[[exempt]]
-list = "cmake"
 name = "NROS_PLATFORM_FREERTOS_HEAP_3"
 reason = "a build switch of the FreeRTOS platform library's own CMake (which heap source it compiles), set per board by the board's cmake file (cmake/board/*.cmake): a fact the board package states"
 
