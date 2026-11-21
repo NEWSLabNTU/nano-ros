@@ -3,7 +3,7 @@
 //
 // The gap this closes: on a hosted ROS 2 system a user sets `CYCLONEDDS_URI` to
 // an XML file and application code knows nothing about NICs. On an RTOS there
-// is no environment and no filesystem — `env_lookup` returns `nullptr` on a
+// is no environment and no filesystem — `nros_env_get` returns `nullptr` on a
 // freestanding target — so that rung is structurally dead and the user has no
 // way in at all. The file is therefore BAKED, and this test pins the two claims
 // that make baking worth anything:

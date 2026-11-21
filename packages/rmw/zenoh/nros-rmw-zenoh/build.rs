@@ -261,9 +261,17 @@ fn main() {
             .map(|r| r.service_rungs())
             .unwrap_or_default(),
     );
-    // issue 2207 — the client connect budget, in zenoh-pico's units.
-    let connect_timeout_ms =
-        nros_platform_config::platform_config::resolve_zenoh_connect_timeout_ms(&limits);
+    // issue 2207 — the client connect budget, in zenoh-pico's units. This
+    // package's two rows, resolved here (RFC-0140 D2, phase-581 W15): each
+    // through the ladder, the rule in `build_connect_budget.rs`.
+    let connect_timeout_ms = connect_budget::connect_timeout_ms(
+        nros_zephyr_build::knob("NROS_ZENOH_CONNECT_FOREVER")
+            .rung(limits.connect_forever.map(usize::from))
+            .resolve(0),
+        nros_zephyr_build::knob("NROS_ZENOH_CONNECT_TIMEOUT_MS")
+            .rung(limits.connect_timeout_ms)
+            .resolve(nros_platform_config::platform_config::BUILTIN_ZENOH_CONNECT_TIMEOUT_MS),
+    );
     let keyexpr_string_size: usize = env_usize_rung(
         "NROS_ZENOH_KEYEXPR_STRING_BYTES",
         limits.keyexpr_string_bytes,
@@ -781,6 +789,11 @@ fn declared_app_queryables(desc: Option<&SizingDescriptor>, tl: Option<usize>) -
 /// script carries no `#[cfg(test)]` that anything runs (issue 1352).
 #[path = "build_param_slot.rs"]
 mod param_slot;
+
+/// Issue 2207's connect budget, this package's rule (RFC-0140 D2): in its own
+/// file so `tests/connect_budget_resolve.rs` can include it.
+#[path = "build_connect_budget.rs"]
+mod connect_budget;
 use param_slot::{BuiltinSlot, builtin_slot, user_slot_without_builtin_table};
 
 /// The descriptor this build was pointed at, or `None`.

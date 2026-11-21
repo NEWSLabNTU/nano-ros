@@ -79,15 +79,12 @@ pub mod section;
 /// Zero on success; negative on error.
 pub type NrosRmwRet = rmw_ret_t;
 
-/// `$NROS_RMW_TRACE_OPEN` is set — read with the C library's `getenv`, so the
-/// open trace below needs no `std` (phase-359 W10 stage B).
+/// `$NROS_RMW_TRACE_OPEN` is set, whatever its value: read through the
+/// row's reader (`nros_env`, RFC-0140 D11), so the open trace below needs no
+/// `std` (phase-359 W10 stage B).
 #[cfg(target_os = "linux")]
 fn trace_open_enabled() -> bool {
-    unsafe extern "C" {
-        fn getenv(name: *const core::ffi::c_char) -> *const core::ffi::c_char;
-    }
-    // SAFETY: the name is a NUL-terminated literal; only nullness is read.
-    unsafe { !getenv(c"NROS_RMW_TRACE_OPEN".as_ptr()).is_null() }
+    nros_env::is_on(&nros_env::NROS_RMW_TRACE_OPEN)
 }
 
 // Anchor every C-stub-transport symbol so they survive

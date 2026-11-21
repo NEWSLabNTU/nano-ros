@@ -301,7 +301,7 @@ pub(super) fn graph_cache_for_each(
     // parser made of it — the two questions any "the graph is empty" report
     // has to separate.
     #[cfg(feature = "std")]
-    let dump = std::env::var_os("NROS_GRAPH_DUMP").is_some();
+    let dump = nros_env::is_on(&nros_env::NROS_GRAPH_DUMP);
     #[cfg(not(feature = "std"))]
     let dump = false;
     if dump {
@@ -364,7 +364,7 @@ pub(super) fn start_graph_cache(
 ) -> Result<i32, TransportError> {
     let key = Ros2Liveliness::graph_keyexpr_wildcard::<256>(domain_id);
     #[cfg(feature = "std")]
-    if std::env::var_os("NROS_GRAPH_DUMP").is_some() {
+    if nros_env::is_on(&nros_env::NROS_GRAPH_DUMP) {
         log::warn!("GRAPH_CACHE_START {}", key.as_str());
     }
     let mut buf = [0u8; 257];

@@ -30,6 +30,9 @@ nros-board-common = { path = "../nros-board-common", default-features = false, f
 # wrapper that calls `nros_board_threadx::run::<ThreadxLinux,
 # _, _, _>(config, f)`.
 nros-board-threadx = { path = "../nros-board-threadx", default-features = false }
+# RFC-0140 D11 (phase-581 W15) — `NROS_ENTRY_SPIN_MS` through its one reader.
+# This board is a Linux process, so the reader's `getenv` is live here.
+nros-env = { path = "../../core/nros-env" }
 
 [build-dependencies]
 # issue 1558 — the repo-root marker walk, in place of a `.parent()` hop count.

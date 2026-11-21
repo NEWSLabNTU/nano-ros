@@ -393,8 +393,13 @@ fn a_linux_image_takes_its_stated_rmw_and_session_mode_below_the_environment() {
         let label = format!("{lang} identity, env unset");
         let out = identity_run(&bin, &[], &label, BOOT);
         record(&label, &out);
-        let (rmw, src) = boot_rmw(&out, &label);
-        assert_ne!(src, "env", "{label}: rmw {rmw} ({src})\n{out}");
+        // phase-581 W15: the backend is named the same way on every road
+        // (Rust used to print `(unique) (default)`, C/C++ `zenoh (baked)`).
+        assert_eq!(
+            boot_rmw(&out, &label),
+            ("zenoh".into(), "baked".into()),
+            "{label}: the boot line names the stated backend\n{out}"
+        );
         assert!(
             peer(&out) >= 1,
             "{label}: the stated peer mode was not used\n{out}"
@@ -882,6 +887,17 @@ fn a_cyclone_image_says_cyclonedds_uri_composes_with_its_baked_file() {
             assert!(
                 out.contains("Cyclone applies both"),
                 "{label}: the warning says the two compose\n{out}"
+            );
+            // phase-581 W15: the backend's line moved behind <nros/env.h>,
+            // onto the logger every `nros-env` line is logged on.
+            let line = out
+                .lines()
+                .find(|l| l.contains(output::CYCLONEDDS_URI_COMPOSES))
+                .expect("counted above");
+            assert!(
+                line.contains(output::ENV_LOGGER),
+                "{label}: the compose warning is on logger {}: {line}",
+                output::ENV_LOGGER
             );
         }
     }

@@ -938,12 +938,13 @@ def package_env_header_path(p):
 def render_package_env_header(p, reg):
     """An in-tree package's `<owner>_env.h` (RFC-0140 D5, phase-581 W10): the
     names of its env rows, its own table of the `run:` spellings they replaced,
-    and `nros_<owner>_env_retired_set()`, which finds the first one set. The
-    package calls it where its session opens and refuses to open, so a retired
-    spelling stops the image the backend is linked into and no other. The
-    lookup is the package's own environment read (it answers NULL where the
-    target has none); the read moves behind `<nros/env.h>` with the package's
-    other reads (phase-581 W15)."""
+    and `nros_<owner>_env_refuse_retired()`, which refuses every one that is
+    set through `<nros/env.h>` (`nros_env_refuse_retired`: once per process,
+    on logger `nros.env`, in the boot resolver's words). The package calls it
+    where its session opens and refuses to open, so a retired spelling stops
+    the image the backend is linked into and no other (phase-581 W15 moved the
+    read behind `<nros/env.h>`; it answers "unset" where the target has no
+    environment)."""
     rel = knob_registry._rel(p["file"])
     owner = p["owner"]
     up = owner.upper()
@@ -960,6 +961,8 @@ def render_package_env_header(p, reg):
         "",
         "#include <stddef.h>",
         "",
+        "#include <nros/env.h>",
+        "",
     ]
     for e in rows:
         macro = "NROS_ENV_" + e["name"].upper().replace("<", "").replace(">", "")
@@ -974,20 +977,20 @@ def render_package_env_header(p, reg):
     out += [
         "};",
         "",
-        "/* The first retired spelling `lookup` finds set, or NULL; `*replacement` then",
-        " * names the variable to set instead. */",
-        f"static inline const char* nros_{owner}_env_retired_set(const char* (*lookup)(const char*),",
-        f"{' ' * len(f'static inline const char* nros_{owner}_env_retired_set(')}"
-        "const char** replacement) {",
+        "/* Refuse every retired spelling that is set, each logged once per process on",
+        " * logger `nros.env` naming the variable to set instead. Returns 1 when any",
+        " * is set (the caller then refuses to start), 0 otherwise. */",
+        f"static inline int nros_{owner}_env_refuse_retired(void) {{",
         f"    const size_t n = sizeof NROS_{up}_ENV_RETIRED / sizeof NROS_{up}_ENV_RETIRED[0];",
+        "    int refused = 0;",
         "    for (size_t i = 0; i < n; ++i) {",
         f"        const char* retired = NROS_{up}_ENV_RETIRED[i][0];",
-        "        if (retired != NULL && lookup(retired) != NULL) {",
-        f"            *replacement = NROS_{up}_ENV_RETIRED[i][1];",
-        "            return retired;",
+        "        if (retired != NULL &&",
+        f"            nros_env_refuse_retired(retired, NROS_{up}_ENV_RETIRED[i][1]) != 0) {{",
+        "            refused = 1;",
         "        }",
         "    }",
-        "    return NULL;",
+        "    return refused;",
         "}",
         "",
         f"#endif /* {guard} */",
@@ -1546,6 +1549,7 @@ def self_test():
     hdr = render_package_env_header({"file": REPO / "p/acme/nros-knobs.toml", "owner": "acme"},
                                     pkg_reg)
     assert '    {"ACME_X", "NROS_ACME_X"},' in hdr, hdr
+    assert "nros_env_refuse_retired(retired, NROS_ACME_ENV_RETIRED[i][1])" in hdr, hdr
     # phase-484 W8 -- the image spelling: the board's `toml` key, else the id
     # split at its first `_`; two rows on one key, or `names` off an int row,
     # are refused.

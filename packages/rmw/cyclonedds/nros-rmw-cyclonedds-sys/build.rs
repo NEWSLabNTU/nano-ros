@@ -56,6 +56,14 @@ fn vendored_build() {
     let backend_src = backend_dir.join("src");
     let backend_inc = backend_dir.join("include");
     let rmw_cffi_inc = repo_root.join("packages/core/nros-rmw-abi/include");
+    // RFC-0140 D11 (phase-581 W15) — <nros/env.h>, through which every
+    // environment read in the backend's sources goes. Its implementation is
+    // `nros-env`, linked after this crate's archive through `nros-rmw-cffi`.
+    let env_inc = repo_root.join("packages/core/nros-env/include");
+    println!(
+        "cargo:rerun-if-changed={}",
+        env_inc.join("nros/env.h").display()
+    );
 
     if !backend_src.is_dir() {
         panic!(
@@ -150,6 +158,7 @@ fn vendored_build() {
         .include(&ddsc_include)
         .include(&backend_inc)
         .include(&rmw_cffi_inc)
+        .include(&env_inc)
         .include(&backend_src)
         .include(&gen_dir)
         // Mirror the project CMakeLists's hardening flags.

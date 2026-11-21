@@ -262,6 +262,9 @@ set(_NROS_PX4_INCLUDES
     "${NROS_REPO_DIR}/packages/api/nros-c/include"
     "${NROS_REPO_DIR}/packages/core/nros-rmw-abi/include"
     "${NROS_REPO_DIR}/packages/platform/nros-platform-api/include"
+    # RFC-0140 D11 (phase-581 W15) -- <nros/env.h>, the one environment
+    # reader's C ABI (its symbols are in the nros-cpp archive this module links).
+    "${NROS_REPO_DIR}/packages/core/nros-env/include"
     # phase-521 W8 (b) -- `nros_px4/sched_task_work_item.hpp`, the runtime half of
     # the generated entry: one PX4 work item per sched task (RFC-0113 D9).
     "${NROS_REPO_DIR}/integrations/px4/include")

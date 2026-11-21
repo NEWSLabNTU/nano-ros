@@ -59,7 +59,11 @@ KCONFIG_FILES = ("zephyr/Kconfig", "integrations/nuttx/Kconfig")
 PLATFORM_CONFIG = "packages/tooling/nros-platform-config/src/platform_config.rs"
 # The typed tenants, GENERATED from the registry's ladder rows (phase-581 W9).
 TENANTS = "packages/tooling/nros-platform-config/src/tenants.rs"
-LISTS = ("kconfig", "tenant", "cmake", "build-env")
+LISTS = ("kconfig", "tenant", "cmake", "build-env", "read")
+# `read` entries are `check-config-reads-through-registry`'s (RFC-0140 G3, phase-581
+# W15): a name an environment read names. That gate holds them to the tree; this
+# one collects nothing for that list, so it skips their staleness.
+OTHER_GATES_LISTS = ("read",)
 # The generated blocks of a Kconfig file: (begin marker, end marker).
 BLOCKS = (("# >>> knob registry >>>", "# <<< knob registry <<<"),
           ("# >>> rmw choice members >>>", "# <<< rmw choice members <<<"),
@@ -283,6 +287,8 @@ def judge(found, entries, tenant_keys, names):
             problems.append(f"  {where}: {what}, or list it in "
                             f"{EXEMPTIONS.relative_to(REPO)} with the reason it is not one")
     for (lst, name), kind in sorted(entries.items()):
+        if lst in OTHER_GATES_LISTS:
+            continue
         if (lst, name) not in present:
             problems.append(f"  {EXEMPTIONS.relative_to(REPO)}: [[{kind}]] `{name}` ({lst}) "
                             "names nothing in the tree any more -- delete the entry")

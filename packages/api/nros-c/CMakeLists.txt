@@ -199,6 +199,10 @@ target_include_directories(nros_c-static INTERFACE
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
     # The device port ABI, which <nros/device_hook.h> includes.
     "${CMAKE_CURRENT_SOURCE_DIR}/../../core/nros-rmw-abi/include"
+    # RFC-0140 D11 (phase-581 W15) — <nros/env.h>, the one environment
+    # reader's C ABI (its symbols are in this archive), for C/C++ code that
+    # reads a variable: a package's generated `<owner>_env.h` includes it.
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../core/nros-env/include"
 )
 
 # Phase 140 — all install(...) rules deleted. nros-c is consumed

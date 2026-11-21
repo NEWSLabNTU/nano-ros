@@ -1,48 +1,27 @@
-// env_compat.hpp — reading the environment where there may not be one.
+// env_compat.hpp — this backend's environment reads, through <nros/env.h>.
 //
-// phase-370 W4. Deliberately dependency-free: `<cstddef>` and, on hosted
-// targets, `<stdlib.h>`. It is included by `topic_prefix.hpp`, which is
-// otherwise light enough to be used from a test TU that has no CycloneDDS
-// headers on its include path — putting this in `internal.hpp` (the obvious
-// home) pulled `dds/dds.h` into those TUs and broke `check-rmw-cyclonedds`.
+// phase-370 W4 gave the backend's reads one spelling, `env_lookup`, because
+// `std::getenv` does not compile on the arm-none-eabi cross (`-ffreestanding`,
+// so `__STDC_HOSTED__` is 0 and newlib's `<stdlib.h>` declares no `getenv`).
+// RFC-0140 D11 (phase-581 W15) replaced that spelling with the one reader:
+// every variable this backend reads (`CYCLONEDDS_URI`,
+// `NROS_CYCLONEDDS_SKIP_PREFIX`, `NROS_CYCLONEDDS_MATCH_TIMEOUT_MS`,
+// `NROS_GRAPH_DUMP` and the retired spellings) goes through `nros_env_get`,
+// and the warnings about them through `nros_env_warn_once` on logger
+// `nros.env`. `<nros/env.h>` answers NULL inline where the target has no
+// environment (freestanding, Zephyr, anything but a Linux or NuttX process),
+// so the call sites need no guard of their own and nothing is referenced at
+// link time there.
+//
+// Still its own header, NOT `internal.hpp`: it is included by
+// `topic_prefix.hpp`, which test TUs use with no CycloneDDS headers on their
+// include path. `<nros/env.h>` pulls in `<stddef.h>` and `<stdint.h>` only.
 
 #ifndef NROS_RMW_CYCLONEDDS_ENV_COMPAT_HPP
 #define NROS_RMW_CYCLONEDDS_ENV_COMPAT_HPP
 
-#if !defined(__STDC_HOSTED__) || __STDC_HOSTED__ != 0
-#include <stdlib.h>
-#endif
+#include <nros/env.h>
 
-namespace nros_rmw_cyclonedds {
-
-/// Read an environment variable, or `nullptr` where there is no environment.
-///
-/// The three env lookups in this backend (`CYCLONEDDS_URI`,
-/// `NROS_CYCLONEDDS_SKIP_PREFIX`, and `service.cpp`'s `env_u64`) all wrote
-/// `std::getenv`, which does not compile on the arm-none-eabi cross: that build
-/// passes `-ffreestanding`, so `__STDC_HOSTED__` is 0 and newlib's
-/// `<stdlib.h>` declares no `getenv` in either namespace.
-///
-/// The answer is not another spelling. A freestanding image HAS no environment,
-/// which every one of those call sites already assumed — `env_u64`'s comment
-/// says "getenv returns null on RTOS targets with no environment, so the
-/// defaults apply there". This makes that assumption the code rather than a
-/// remark, and gives the three sites one spelling instead of three.
-///
-/// `__STDC_HOSTED__` and not `NROS_CPP_STD`: the question here is whether the C
-/// LIBRARY provides `getenv`, which is exactly what that macro answers. (The
-/// nros-cpp rule to prefer `NROS_CPP_STD` is about C++ STD HEADERS, where a
-/// hosted compiler running `-nostdinc++` makes `__STDC_HOSTED__` the wrong
-/// test — issue 0112. Different question, different macro.)
-inline const char* env_lookup(const char* name) {
-#if defined(__STDC_HOSTED__) && __STDC_HOSTED__ == 0
-    (void) name;
-    return nullptr;
-#else
-    return ::getenv(name);
-#endif
-}
-
-}  // namespace nros_rmw_cyclonedds
+#include "cyclonedds_env.h"  // this package's rows (RFC-0140 D5)
 
 #endif  // NROS_RMW_CYCLONEDDS_ENV_COMPAT_HPP

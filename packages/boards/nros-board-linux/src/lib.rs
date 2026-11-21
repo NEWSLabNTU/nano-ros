@@ -197,10 +197,10 @@ pub fn register_linked_rmw() {
 /// same hooks (`nros::census_hooks`) when built with the `census` feature, and
 /// refuses by name when built without it.
 ///
-/// Empty is unset -- the same reading the C++ funnel gives it.
+/// Empty is unset -- the C++ funnel's reading, because it is the same
+/// reader (`nros_env::path`, RFC-0140 D11).
 fn census_requested() -> Option<std::ffi::OsString> {
-    let raw = std::env::var_os("NROS_CENSUS_OUT")?;
-    if raw.is_empty() { None } else { Some(raw) }
+    ::nros::nros_env::path(&::nros::nros_env::NROS_CENSUS_OUT).map(std::ffi::OsString::from)
 }
 
 /// phase-463 W7 -- `$NROS_PROFILE_OUT`, the profile switch, as this funnel
@@ -209,7 +209,7 @@ fn census_requested() -> Option<std::ffi::OsString> {
 /// boot opens one executor per sched task). An image built without the `profile`
 /// feature REFUSES rather than booting with no file -- the census's rule.
 fn profile_arm() {
-    let Some(path) = std::env::var_os("NROS_PROFILE_OUT").filter(|p| !p.is_empty()) else {
+    let Some(path) = ::nros::nros_env::path(&::nros::nros_env::NROS_PROFILE_OUT) else {
         return;
     };
     #[cfg(feature = "profile")]
@@ -236,9 +236,9 @@ fn profile_arm() {
                 .ok()
                 .and_then(|p| p.file_name().map(|s| s.to_string_lossy().into_owned()))
                 .unwrap_or_default();
-            let inputs = std::env::var("NROS_PROFILE_INPUTS")
-                .unwrap_or_else(|_| "live run; no replayed input set was named".into());
-            ::nros::profile::enable(&launch, &inputs);
+            let inputs = ::nros::nros_env::get(&::nros::nros_env::NROS_PROFILE_INPUTS)
+                .unwrap_or("live run; no replayed input set was named");
+            ::nros::profile::enable(&launch, inputs);
         }
     }
     #[cfg(not(feature = "profile"))]
@@ -247,7 +247,7 @@ fn profile_arm() {
             "nros::profile: $NROS_PROFILE_OUT=`{}` but this Rust entry was built without \
              `nros-board-linux/profile` -- the generated host entry enables it; a hand-written \
              one must name it",
-            path.to_string_lossy()
+            path
         );
         <LinuxBoard as BoardExit>::exit_failure();
     }
@@ -1404,12 +1404,8 @@ fn apply_sched_task_priority(_sched_task: &SchedTaskSpec<'_>) {}
 /// sched task reads the same deadline and ends at it, and `thread::scope` then joins
 /// them, so the image closes its session and exits as it does on a signal.
 fn entry_spin_deadline() -> Option<std::time::Instant> {
-    let ms: u64 = std::env::var("NROS_ENTRY_SPIN_MS")
-        .ok()?
-        .trim()
-        .parse()
-        .ok()?;
-    (ms > 0).then(|| std::time::Instant::now() + std::time::Duration::from_millis(ms))
+    let ms = ::nros::nros_env::entry_spin_ms()?;
+    Some(std::time::Instant::now() + std::time::Duration::from_millis(ms))
 }
 
 /// phase-338 W3 — route the `log` facade to stdout on hosted targets.
@@ -1508,10 +1504,9 @@ fn install_stdout_log_bridge() {
             // threshold had left nothing reading it. Only when THIS sink is
             // installed — an application that installed `env_logger` reads
             // the variable itself.
-            if let Some(level) = std::env::var("RUST_LOG")
-                .ok()
-                .as_deref()
-                .and_then(rust_log_default_level)
+            // RFC-0140 D9: through the row's reader (`nros_env`).
+            if let Some(level) =
+                ::nros::nros_env::get(&::nros::nros_env::RUST_LOG).and_then(rust_log_default_level)
             {
                 nros_log::Logger::set_default_level(level);
             }

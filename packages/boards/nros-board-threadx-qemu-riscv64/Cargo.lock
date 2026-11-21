@@ -551,6 +551,7 @@ dependencies = [
  "cc",
  "nros-board-common",
  "nros-cc-flags",
+ "nros-env",
  "nros-log",
  "nros-rmw",
  "nros-sizing-descriptor",

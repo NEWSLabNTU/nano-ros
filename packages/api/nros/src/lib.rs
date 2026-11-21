@@ -226,6 +226,13 @@ pub mod init;
 #[cfg(any(target_os = "linux", target_os = "nuttx"))]
 pub mod env;
 
+/// The one run-time reader of environment variables and its rows (RFC-0140
+/// D11), re-exported so the C and C++ surfaces and the boards read an
+/// operational row (`NROS_CENSUS_OUT`, `NROS_ENTRY_SPIN_MS`, ...) through the
+/// same function as every other road. Every target: a row on a target with no
+/// environment reads as unset.
+pub use nros_env;
+
 /// The boot task census of a Linux process (`/proc/self/task`), one reader
 /// for both Linux runners. Linux only, as [`mod@env`] is.
 #[cfg(target_os = "linux")]
@@ -1463,6 +1470,10 @@ pub mod __macro_support {
         include!(concat!(env!("OUT_DIR"), "/baked_session_properties.rs"));
     }
     pub use ::nros_platform;
+
+    /// The run-time reader, for the hosted spin the `nros::main!` expansion
+    /// emits (`crate::nros_env`).
+    pub use ::nros_env;
 
     /// Whether THIS `nros` build carries the parameter services.
     ///

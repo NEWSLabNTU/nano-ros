@@ -421,3 +421,68 @@ fn a_keyed_warning_is_once_and_separate_from_the_rows() {
     assert_eq!(lines_with("keyed line A").len(), 1);
     assert_eq!(lines_with("row line B").len(), 1);
 }
+
+/// `NROS_ENTRY_SPIN_MS`'s one reader: `forever`, a bounded number, and every
+/// other value (unset, empty, 0, not a number) unbounded; the C funnel's
+/// answer saturates rather than wrapping. The only test that sets it.
+#[test]
+fn the_entry_spin_has_one_reading() {
+    for (value, want) in [
+        ("", EntrySpin::Unbounded),
+        ("0", EntrySpin::Unbounded),
+        ("abc", EntrySpin::Unbounded),
+        ("10ms", EntrySpin::Unbounded),
+        ("forever", EntrySpin::Forever),
+        (" 250 ", EntrySpin::Bounded(250)),
+        ("5000000000", EntrySpin::Bounded(5_000_000_000)),
+    ] {
+        set("NROS_ENTRY_SPIN_MS", value);
+        assert_eq!(entry_spin(), want, "{value:?}");
+    }
+    assert_eq!(nros_env_entry_spin_ms(), u32::MAX);
+    set("NROS_ENTRY_SPIN_MS", "forever");
+    assert_eq!((entry_spin_ms(), nros_env_entry_spin_ms()), (None, 0));
+    set("NROS_ENTRY_SPIN_MS", "40");
+    assert_eq!((entry_spin_ms(), nros_env_entry_spin_ms()), (Some(40), 40));
+    // SAFETY: this test owns the variable.
+    unsafe { std::env::remove_var("NROS_ENTRY_SPIN_MS") };
+    assert_eq!(entry_spin(), EntrySpin::Unbounded);
+    assert_eq!(entry_spin_step_ms(), 10);
+    set("NROS_ENTRY_SPIN_STEP_MS", "3");
+    set("NROS_ENTRY_EXPECT_MESSAGE_CALLBACKS", "x");
+    assert_eq!(
+        (entry_spin_step_ms(), entry_expect_message_callbacks()),
+        (3, 0)
+    );
+}
+
+/// A path row reads an empty value as unset; a switch is on when set at all.
+#[test]
+fn a_path_is_unset_when_empty_and_a_switch_when_present() {
+    let p = row("NROS_ENV_TEST_PATH", None);
+    assert_eq!(path(&p), None);
+    set("NROS_ENV_TEST_PATH", "");
+    assert_eq!(path(&p), None);
+    assert!(is_on(&p));
+    set("NROS_ENV_TEST_PATH", "/tmp/x");
+    assert_eq!(path(&p), Some("/tmp/x"));
+}
+
+/// The C ABI's warning, once per key, on logger `nros.env`.
+#[test]
+fn the_c_warning_is_once_per_key() {
+    capture();
+    unsafe {
+        assert_eq!(
+            nros_env_warn_once(c"NROS_ENV_TEST_CW".as_ptr(), c"cw composes".as_ptr()),
+            1
+        );
+        assert_eq!(
+            nros_env_warn_once(c"NROS_ENV_TEST_CW".as_ptr(), c"cw composes".as_ptr()),
+            0
+        );
+    }
+    let got = lines_with("cw composes");
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].1, "nros.env");
+}

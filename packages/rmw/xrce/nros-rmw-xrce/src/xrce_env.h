@@ -6,6 +6,8 @@
 
 #include <stddef.h>
 
+#include <nros/env.h>
+
 /* disposition: listed */
 #define NROS_ENV_NROS_XRCE_SERIAL_BAUD "NROS_XRCE_SERIAL_BAUD"
 
@@ -14,19 +16,20 @@ static const char* const NROS_XRCE_ENV_RETIRED[][2] = {
     {"XRCE_SERIAL_BAUD", "NROS_XRCE_SERIAL_BAUD"},
 };
 
-/* The first retired spelling `lookup` finds set, or NULL; `*replacement` then
- * names the variable to set instead. */
-static inline const char* nros_xrce_env_retired_set(const char* (*lookup)(const char*),
-                                                    const char** replacement) {
+/* Refuse every retired spelling that is set, each logged once per process on
+ * logger `nros.env` naming the variable to set instead. Returns 1 when any
+ * is set (the caller then refuses to start), 0 otherwise. */
+static inline int nros_xrce_env_refuse_retired(void) {
     const size_t n = sizeof NROS_XRCE_ENV_RETIRED / sizeof NROS_XRCE_ENV_RETIRED[0];
+    int refused = 0;
     for (size_t i = 0; i < n; ++i) {
         const char* retired = NROS_XRCE_ENV_RETIRED[i][0];
-        if (retired != NULL && lookup(retired) != NULL) {
-            *replacement = NROS_XRCE_ENV_RETIRED[i][1];
-            return retired;
+        if (retired != NULL &&
+            nros_env_refuse_retired(retired, NROS_XRCE_ENV_RETIRED[i][1]) != 0) {
+            refused = 1;
         }
     }
-    return NULL;
+    return refused;
 }
 
 #endif /* NROS_KNOBS_XRCE_ENV_H */

@@ -171,15 +171,13 @@ namespace {
 // defaults apply there. No function-local statics (would need __cxa_guard on
 // embedded); callers read once into a local where it matters.
 uint64_t env_u64(const char* name, uint64_t fallback) {
-    // `::getenv`, not `std::getenv` — same reason as the `::strtoull` below,
-    // and phase-370 W4 is where that reason turned out to be general. Phase 203
-    // recorded it for ONE symbol on ONE cross libc; the arm-none-eabi/newlib
-    // cross aliases a different subset, and `getenv` is outside this one.
-    // The unqualified C declaration is present on every target this builds for.
-    const char* v = env_lookup(name);
+    // RFC-0140 D11 — through <nros/env.h>, which answers NULL where there is
+    // no environment (it replaced phase-370 W4's `env_lookup`, which existed
+    // because a cross libc's `<cstdlib>` does not alias `getenv` into `std::`).
+    const char* v = nros_env_get(name);
     if (v == nullptr || v[0] == '\0') return fallback;
 #if defined(__STDC_HOSTED__) && __STDC_HOSTED__ == 0
-    // Unreachable on a freestanding target — `env_lookup` returns `nullptr`
+    // Unreachable on a freestanding target — `nros_env_get` returns `nullptr`
     // there, so the check above already returned. Written out rather than left
     // to the optimiser because `strtoull` is not DECLARED under
     // `-ffreestanding`, and an undeclared call is a compile error whether or
@@ -1107,7 +1105,7 @@ rmw_ret_t service_send_response(const rmw_service_t* server, int64_t seq,
     // Without this the server hangs the full timeout and the stock
     // `ros2 service call` gives up (117.12.B.1).
     const uint64_t deadline =
-        platform_now_ms() + env_u64("NROS_CYCLONEDDS_MATCH_TIMEOUT_MS", kDefaultMatchTimeoutMs);
+        platform_now_ms() + env_u64(NROS_ENV_NROS_CYCLONEDDS_MATCH_TIMEOUT_MS, kDefaultMatchTimeoutMs);
     const uint64_t grace_until = platform_now_ms() + 750;
     bool ready = false;
     while (platform_now_ms() < deadline) {
