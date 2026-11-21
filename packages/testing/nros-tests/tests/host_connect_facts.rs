@@ -256,7 +256,7 @@ fn a_linux_image_takes_its_stated_connect_facts_below_the_environment_and_warns_
 
 /// Every variable the identity cells set or must not inherit from the shell
 /// that runs the test.
-const IDENTITY_VARS: [&str; 15] = [
+const IDENTITY_VARS: [&str; 23] = [
     "ROS_DOMAIN_ID",
     "NROS_LOCATOR",
     "NROS_RMW",
@@ -273,6 +273,16 @@ const IDENTITY_VARS: [&str; 15] = [
     "ZENOH_TLS_ROOT_CA_CERTIFICATE",
     "ZENOH_TLS_ROOT_CA_CERTIFICATE_BASE64",
     "ZENOH_TLS_VERIFY_NAME_ON_CONNECT",
+    // phase-581 W14 -- rows a sourced ROS shell carries (Humble exports
+    // `ROS_LOCALHOST_ONLY=0`), each of which now prints a notice or refuses.
+    "ROS_LOCALHOST_ONLY",
+    "ROS_AUTOMATIC_DISCOVERY_RANGE",
+    "ROS_STATIC_PEERS",
+    "RMW_IMPLEMENTATION",
+    "ROS_SECURITY_ENABLE",
+    "ROS_SECURITY_STRATEGY",
+    "RCUTILS_CONSOLE_OUTPUT_FORMAT",
+    "RCUTILS_COLORIZED_OUTPUT",
 ];
 
 /// The node the `<lang>_identity` launch file declares, and the namespace it
@@ -913,5 +923,117 @@ fn a_zenoh_config_override_mode_wins_over_nros_session_mode() {
                 "{label}: the override's mode was not used\n{out}"
             );
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Phase-581 W14 (RFC-0140 D9) -- the IGNORE and REFUSE rows on every road. The
+// two-session count and every row are `tests/host_env_notices.rs` (one C
+// image); here each language's identity image answers the three questions
+// whose code differs by road: the startup sweep's notice (a sourced Humble
+// shell's `ROS_LOCALHOST_ONLY`), `RMW_IMPLEMENTATION` against the image's
+// backend (the Rust road resolves a UNIQUE backend, the C and C++ roads a
+// baked one), and the enforced-security refusal.
+// ---------------------------------------------------------------------------
+
+/// One every-road case: its label, the environment it sets, the line it
+/// looks for, and how many times.
+type RoadCase<'a> = (&'a str, Vec<(&'a str, &'a str)>, &'a str, usize);
+
+#[test]
+fn a_linux_image_notices_ignored_variables_and_refuses_enforced_security_on_every_road() {
+    const BOOT: Duration = Duration::from_secs(10);
+    let localhost = format!(
+        "ROS_LOCALHOST_ONLY{}Discovery scope is the middleware file's (rmw_config).",
+        output::ENV_NOT_READ
+    );
+    let rmw_other = format!(
+        "RMW_IMPLEMENTATION=rmw_cyclonedds_cpp{}zenoh",
+        output::ENV_RMW_IMPLEMENTATION_NOT_READ
+    );
+    let refused = format!(
+        "ROS_SECURITY_ENABLE{}nano-ros has no SROS2 support; unset ROS_SECURITY_ENABLE or \
+         ROS_SECURITY_STRATEGY",
+        output::ENV_REFUSED
+    );
+    for lang in ["c", "cpp", "rust"] {
+        let bin = binary(lang, "identity");
+        let cases: [RoadCase<'_>; 4] = [
+            (
+                "ROS_LOCALHOST_ONLY=0",
+                vec![("ROS_LOCALHOST_ONLY", "0")],
+                &localhost,
+                1,
+            ),
+            (
+                "RMW_IMPLEMENTATION=rmw_zenoh_cpp",
+                vec![("RMW_IMPLEMENTATION", "rmw_zenoh_cpp")],
+                output::ENV_NOT_READ,
+                0,
+            ),
+            (
+                "RMW_IMPLEMENTATION=rmw_cyclonedds_cpp",
+                vec![("RMW_IMPLEMENTATION", "rmw_cyclonedds_cpp")],
+                &rmw_other,
+                1,
+            ),
+            (
+                "enforced security",
+                vec![
+                    ("ROS_SECURITY_ENABLE", "true"),
+                    ("ROS_SECURITY_STRATEGY", "Enforce"),
+                ],
+                &refused,
+                1,
+            ),
+        ];
+        for (case, env, marker, want) in cases {
+            let label = format!("{lang} identity, {case}");
+            let out = identity_run(&bin, &env, &label, BOOT);
+            // The log line, logger `nros.env`. (The Rust road also panics
+            // with the same reason, `resolve_hosted`; that line is not
+            // the log's and is not counted.)
+            let got = out
+                .lines()
+                .filter(|l| l.contains(marker) && l.contains(output::ENV_LOGGER))
+                .count();
+            let peer = count(&out, output::ZENOH_PEER_MODE_UNSUPPORTED_MARKER);
+            // The record docs/roadmap/data/phase-581-w14-measure.md quotes.
+            eprintln!("{label}: lines={got} peer refused={peer}");
+            assert_eq!(got, want, "{label}: want {marker:?} x{want}\n{out}");
+            if case == "enforced security" {
+                // Refused at the resolve, before the session file is read.
+                assert_eq!(peer, 0, "{label}: the boot went on\n{out}");
+            } else {
+                // An ignored variable stops nothing: the boot reaches the
+                // session file's (refused) peer mode.
+                assert!(peer >= 1, "{label}: the boot stopped\n{out}");
+                assert_eq!(
+                    count(&out, output::ENV_NOT_READ),
+                    want,
+                    "{label}: no other notice\n{out}"
+                );
+            }
+        }
+
+        // RFC-0140 Decision 5 on this road: rcutils' console format shapes
+        // the notice line itself (the Linux console sink, C, C++ and Rust).
+        let label = format!("{lang} identity, RCUTILS_CONSOLE_OUTPUT_FORMAT");
+        let out = identity_run(
+            &bin,
+            &[
+                ("ROS_LOCALHOST_ONLY", "0"),
+                (
+                    "RCUTILS_CONSOLE_OUTPUT_FORMAT",
+                    "<{severity}|{name}> {message}",
+                ),
+            ],
+            &label,
+            BOOT,
+        );
+        let want = format!("<INFO|{}> {localhost}", output::ENV_LOGGER);
+        let formatted = out.lines().filter(|l| l.trim_end() == want).count();
+        eprintln!("{label}: formatted lines={formatted}");
+        assert_eq!(formatted, 1, "{label}: want {want:?} once\n{out}");
     }
 }
