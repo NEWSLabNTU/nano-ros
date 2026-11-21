@@ -44,7 +44,10 @@ use walkdir::WalkDir;
 
 /// Workspace-root markers consulted by [`detect_workspace_root`]. The
 /// `NROS_WORKSPACE_ROOT` env var short-circuits the walk entirely.
-const COLCON_WORKSPACE_MARKER: &str = ".colcon_workspace";
+///
+/// `pub` for the provider scan (phase-581 W16): a directory below a scan root
+/// that holds it is ANOTHER workspace, so the scan does not descend into it.
+pub const COLCON_WORKSPACE_MARKER: &str = ".colcon_workspace";
 
 /// Marker files that exclude a directory's subtree from every nano-ros walk,
 /// honoured as colcon and ament spell them plus our own. A user who already
