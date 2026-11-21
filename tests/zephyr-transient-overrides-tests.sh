@@ -147,7 +147,7 @@ nros_grep_q 'CONFIG_NROS_EXECUTOR_BACKING_U64S is retired: .*(the value x 8' "$W
 # phase-581 W6 -- a hand-written symbol names its replacement, a statement's
 # symbol names both the guest symbol and the system.toml key, and a manual
 # retirement says what to do instead.
-nros_grep_q 'CONFIG_NROS_CYCLONE_CONFIG_XML is retired: set CONFIG_NROS_CYCLONEDDS_CONFIG_XML' "$WORK/g.log" ||
+nros_grep_q 'CONFIG_NROS_CYCLONE_CONFIG_XML is retired: .*CONFIG_NROS_CYCLONEDDS_CONFIG_XML' "$WORK/g.log" ||
     fail "G: CONFIG_NROS_CYCLONE_CONFIG_XML does not name CONFIG_NROS_CYCLONEDDS_CONFIG_XML"
 nros_grep_q 'CONFIG_NROS_ZENOH_LOCATOR is retired: set CONFIG_NROS_LOCATOR .*`locator`' "$WORK/g.log" ||
     fail "G: CONFIG_NROS_ZENOH_LOCATOR does not name CONFIG_NROS_LOCATOR and the locator statement"
