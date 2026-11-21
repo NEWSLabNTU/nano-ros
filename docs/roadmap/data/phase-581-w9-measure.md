@@ -93,17 +93,31 @@ default.
 
 | list | before W9 | folded into rows | exempt | pending |
 | --- | --- | --- | --- | --- |
-| zephyr/Kconfig hand settings | 66 | 56 | - | 10 |
+| zephyr/Kconfig hand settings | 61 (66 before the rebase) | 51 (56 before the rebase) | - | 10 |
 | zephyr/Kconfig structure | 8 | - | 8 | - |
 | integrations/nuttx/Kconfig (named entries outside the generated RMW members) | 7 | - | 7 (`NROS`, `C_API` and `CPP_API` share their entry with zephyr's) | - |
 | typed tenant fields | 55 | already rows | - | - |
 | cmake names | 51 | - | 36 (16 resource, 20 plumbing) | 15 |
 | build-script names outside the registry | 15 | 3 (by the Kconfig fold) | 3 | 9 |
 
-`nros knob list` printed 167 rows, all 56 folded keys among them;
+`nros knob list` printed 167 rows, all the folded keys among them;
 `nros knob show zenoh.lease_ms` prints the row's prompt, surface
 (`[image.<id>.knobs.zenoh] lease_ms`), package `nros_rmw_zenoh`, default
 60000 and its help.
+
+**Recount (phase-581 W16, from the registry).** The 56 and 66 above were
+counted on W9's first base. The branch was then rebased over the clock rows
+(phase-582 W1c), which had already registered five of those settings: the
+three SNTP settings as `sntp.server`, `sntp.timeout_ms` and `clock.source`,
+and the zenoh wall-clock epoch and its interval as `clock.source` and
+`clock.hlc_interval_ms`. On the branch as it landed, the first part's commit
+adds 51 knob rows (15 core, 24 zenoh, 10 zephyr, 2 cyclonedds) and removes
+the same 51 hand `config` entries from `zephyr/Kconfig`; with the second
+part's 10, W9 folded 61 hand settings, and 6 hand `config` entries remain,
+all exempt structure (`git show` of the commit and its parent, `config`
+lines outside the generated blocks, against the `[[knob]]` rows of `knobs.toml`
+and the three package files). The `.config` lists above (`SNTP_EPOCH`,
+`WALL_CLOCK_EPOCH`) are from the first base and stand as measured there.
 
 ## 4. Second part (2026-11-20)
 

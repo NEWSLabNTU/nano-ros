@@ -77,12 +77,29 @@ Each divergence: **what ROS 2 does → what nano-ros does → why → owner**.
 ### Domain ID
 
 - ROS 2: `ROS_DOMAIN_ID` read from the environment at runtime, everywhere.
-- nano-ros: **compile-time-baked on embedded** (`CONFIG_NROS_DOMAIN_ID` Kconfig /
-  per-example `config.toml` → `app_config.h`); **runtime env only on native/host**
-  (`nros_tests::unique_ros_domain_id()`). A runtime `ROS_DOMAIN_ID` does **not**
-  reach an embedded backend (no libc `getenv` trampoline on e.g. native_sim).
-- Why: embedded backends have no runtime env; the domain must be linked in.
-  (CLAUDE.md "QEMU Networked Tests".)
+- nano-ros: **stated in `system.toml`** (`[system]` / `[image.<id>] domain_id`)
+  and baked into every image; on a process with an environment (a Linux
+  process, a NuttX one, `freertos-posix`) `ROS_DOMAIN_ID` overrides it at run
+  time, with a warning when the two differ. An embedded image (FreeRTOS,
+  ThreadX on a target, Zephyr including `native_sim`, bare metal) has no
+  process environment, so a runtime `ROS_DOMAIN_ID` does **not** reach it;
+  `nros build` notes a set variable for such an image instead.
+- Why: embedded targets have no runtime environment; the domain must be
+  linked in. See "Environment variables" below.
+
+### Environment variables
+
+RFC-0140 Part B. Each variable is an `env` row of the configuration registry,
+read through `nros-env`; the book's configuration reference lists every row.
+
+| ROS 2 | nano-ros | why | owner |
+| --- | --- | --- | --- |
+| Discovery range: Humble reads `ROS_LOCALHOST_ONLY`; Jazzy deprecates it for `ROS_AUTOMATIC_DISCOVERY_RANGE` plus `ROS_STATIC_PEERS` | all three IGNORED with a notice naming the middleware file; a value that is stock ROS 2's own default (`ROS_LOCALHOST_ONLY=0`, `ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET`) is silent | discovery scope is middleware wiring (RFC-0109); a half-isolated pair finds nothing, measured (issue 1009) | RFC-0140 D9, D12; phase-581 W14 |
+| `RMW_IMPLEMENTATION` loads an RMW library by name | IGNORED as a selector: an image links its backends at build time and `NROS_RMW` picks among them; noticed only when the library it names maps to a backend other than the image's | no dynamic loading on a target that links its backend in | RFC-0140 D9, D12; phase-581 W14 |
+| `ROS_DOMAIN_ID` read everywhere | RESPECTED where the process has an environment, over the stated `domain_id`, with a warning on a mismatch; an embedded image uses the stated value and the build notes the variable | see "Domain ID" | RFC-0140 D8, D10; phase-581 W12, W15 |
+| rcutils reads `RCUTILS_COLORIZED_OUTPUT`, `RCUTILS_CONSOLE_OUTPUT_FORMAT`, `RCUTILS_LOGGING_USE_STDOUT`, `RCUTILS_LOGGING_BUFFERED_STREAM` and writes log files under `ROS_LOG_DIR` / `ROS_HOME` | the first two RESPECTED by the Linux console sink (rcutils' tokens); the other two and `ROS_LOG_DIR` / `ROS_HOME` IGNORED with a notice; no log file is written | one sink per board, and no filesystem on most targets | RFC-0140 D9, D12; phase-581 W14 |
+| SROS2 enforces `ROS_SECURITY_ENABLE=true` with `ROS_SECURITY_STRATEGY=Enforce` | REFUSED: the process stops rather than run unsecured; the other `ROS_SECURITY_*` variables are IGNORED with a notice | no SROS2; running unsecured while the operator believes otherwise is the one unsafe ignore | RFC-0140 D9, D12; phase-581 W14 |
+| No precedence question: a variable is the only source | env over the `system.toml` statement over the built-in default, and a warning naming both when the environment overrides a stated value | nano-ros has a statement rung ROS 2 does not; the warning is how a ROS user sees it existed | RFC-0140 D8, D12; phase-581 W10, W12 |
 
 ### Naming / namespacing
 
@@ -326,6 +343,10 @@ meanwhile, where deleting one re-opens every row it covers.
 - 2026-11-25 -- the Pico W keeps the stock node interfaces: its board derives
   its queryable table per image instead of capping it at one (user ruling,
   issue 2772). The opt-outs are PX4 and the RTIC entry.
+- 2026-11-21 -- "Domain ID" rewritten for the stated domain and its run-time
+  override; "Environment variables" added, one row per RFC-0140 D12
+  divergence (discovery range, `RMW_IMPLEMENTATION`, `ROS_DOMAIN_ID` on
+  embedded, logging, security, precedence). phase-581 W16.
 
 - 2026-11-14 -- the stock node interfaces (six parameter services, `/rosout`,
   `/parameter_events`) are on by default with a per-image off switch; the
