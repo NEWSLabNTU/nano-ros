@@ -656,15 +656,15 @@ pub struct EnvRung<'a> {
     /// (explicit, baked) where every other field of this struct had three, and
     /// the boot-config resolution design said nothing about the asymmetry. It was not a decision that a
     /// namespace is un-overridable identity: `node_name` is identity too and
-    /// has always had its rung, and ROS 2 itself honours `$ROS_NAMESPACE`. It
-    /// was the same unwired-producer shape as the baked rung one level down.
+    /// has always had its rung. It was the same unwired-producer shape as the
+    /// baked rung one level down.
     ///
     /// The name is `$NROS_NODE_NAMESPACE` — the nano-ros vocabulary, matching
-    /// `$NROS_NODE_NAME`. `$ROS_NAMESPACE` is deliberately NOT folded in, for
-    /// the reason `rmw_selector` does not fold in `$RMW_IMPLEMENTATION`: a
-    /// variable this tree does not own would start deciding identity for every
-    /// nano-ros process in a sourced ROS shell, which is a behaviour change no
-    /// nano-ros config asked for.
+    /// `$NROS_NODE_NAME`. `$ROS_NAMESPACE` is not read, as stock ROS 2 does
+    /// not read it: on Humble, rcl, rclcpp and rclpy left a talker at
+    /// `/talker` with `ROS_NAMESPACE` set (measured). A set one gets a notice
+    /// naming `$NROS_NODE_NAMESPACE`.
+    // RFC-0140 Decision 3 (the measurement) and D9 (the notice).
     pub namespace: Option<&'a str>,
     /// `$NROS_RMW` — the backend selector, resolved through
     /// `nros::rmw_selector` so every reader agrees on what "unset" means.

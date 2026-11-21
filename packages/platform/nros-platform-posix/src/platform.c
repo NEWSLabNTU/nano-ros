@@ -1669,6 +1669,26 @@ void nros_platform_log_write(uint8_t severity,
     pthread_mutex_unlock(&s_log_mutex);
 }
 
+/* RFC-0140 Decision 5 (phase-581 W14) -- one console line the caller has
+ * already rendered (`nros-platform-cffi`'s sink, when rcutils'
+ * RCUTILS_CONSOLE_OUTPUT_FORMAT or RCUTILS_COLORIZED_OUTPUT is in effect),
+ * written as it is, under the same lock as `nros_platform_log_write` so the
+ * two never interleave. Not part of <nros/platform.h>: only this port's sink
+ * calls it. */
+void nros_posix_console_write(const uint8_t *line, uintptr_t len);
+void nros_posix_console_write(const uint8_t *line, uintptr_t len) {
+    if (line == NULL) {
+        return;
+    }
+    pthread_mutex_lock(&s_log_mutex);
+#ifdef __NuttX__
+    syslog(LOG_INFO, "%.*s", (int) len, (const char *) line);
+#else
+    fprintf(stderr, "%.*s\n", (int) len, (const char *) line);
+#endif
+    pthread_mutex_unlock(&s_log_mutex);
+}
+
 void nros_platform_log_flush(void) {
 #ifndef __NuttX__
     fflush(stderr);
