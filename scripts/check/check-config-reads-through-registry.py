@@ -67,6 +67,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import comments  # noqa: E402
+import config_exemptions as cx  # noqa: E402
 import config_names as cn  # noqa: E402
 import file_kinds  # noqa: E402
 import knob_registry as kr  # noqa: E402
@@ -79,7 +80,7 @@ except ModuleNotFoundError:  # Python < 3.11
     import tomli as tomllib
 
 REPO = cn.REPO
-EXEMPTIONS = REPO / "packages/tooling/nros-knob-catalog/config-exemptions.toml"
+EXEMPTIONS = cx.PATH
 CORE_REGISTRY = "packages/tooling/nros-zephyr-build/knobs.toml"
 
 # The one directive scanner (issue 1708: `cargo:` and `cargo::`, names built
@@ -723,10 +724,9 @@ def self_test(names, tree):
 # --- main ----------------------------------------------------------------------------
 
 def exempt_names(lists=None):
-    """Exempted names: every list but `kconfig`, or only `lists`."""
-    doc = tomllib.loads(EXEMPTIONS.read_text())
-    return {e["name"] for e in doc.get("exempt", [])
-            if e.get("list") != "kconfig" and (lists is None or e.get("list") in lists)}
+    """Exempted names: every list but `kconfig`, or only `lists` (the one
+    loader, `scripts/lib/config_exemptions.py`)."""
+    return cx.names(set(lists) if lists is not None else set(cx.LISTS) - {"kconfig"})
 
 
 def main(argv):
