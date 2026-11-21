@@ -39,13 +39,11 @@ A name the scan cannot read (a parameter, a loop variable, a call) is a
 argument expression), says where its callers' names come from -- or, for a
 directive, `check-path-env-fingerprints`' own `UNRESOLVED_EXEMPTIONS` does.
 
-Today's bypasses are the ratchet baseline `.config/config-reads-baseline.toml`:
-one `[[bypass]]` per (category, name) with the exact files that read it and a
-reason naming the work item that removes it. A read in a file the entry does not
-list fails (a new bypass), a listed file that no longer reads it fails (stale --
-delete the file from the entry), an entry with an empty reason fails, and
-`baseline_entries` / `baseline_sites` must equal the file's counts and only go
-down. phase-581 W15 ends with the file empty and deleted.
+There is no baseline: phase-581 W15 emptied W11's ratchet and deleted it, so
+every bypass fails, naming its file, line and name. A name that is not a
+setting is an exemption with its reason in `config-exemptions.toml`
+(`list = "read"`, or a `cmake` / `build-env` entry another gate already holds),
+and a `read` entry that names nothing the scan reads fails as stale.
 
 The file set is `git ls-files` (`file_kinds`), never a directory list (issue
 0196): every tracked Rust and C/C++ source outside `third-party/` and
@@ -53,13 +51,11 @@ The file set is `git ls-files` (`file_kinds`), never a directory list (issue
 (`tests/`, `benches/`) and `#[cfg(test)]` items.
 
 The self-test plants a bypassing `getenv`, an unknown
-`rerun-if-env-changed=NROS_X`, a forwarder call and a core file reading
-`NROS_ZENOH_*` by hand, and requires each named with its file and name.
+`rerun-if-env-changed=NROS_X`, a forwarder call, a core file reading
+`NROS_ZENOH_*` by hand and a stale `read` exemption, and requires each named.
 
-Run: python3 scripts/check/check-config-reads-through-registry.py [--list | --regenerate]
+Run: python3 scripts/check/check-config-reads-through-registry.py [--list]
   --list        every bypass, one per line (category, name, file:line)
-  --regenerate  rewrite the baseline DROP-ONLY after a fix: keeps each reason,
-                removes the files that no longer read their name, adds nothing
 """
 
 from __future__ import annotations
@@ -67,7 +63,6 @@ from __future__ import annotations
 import importlib.util
 import re
 import sys
-from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
@@ -84,7 +79,6 @@ except ModuleNotFoundError:  # Python < 3.11
     import tomli as tomllib
 
 REPO = cn.REPO
-BASELINE = REPO / ".config/config-reads-baseline.toml"
 EXEMPTIONS = REPO / "packages/tooling/nros-knob-catalog/config-exemptions.toml"
 CORE_REGISTRY = "packages/tooling/nros-zephyr-build/knobs.toml"
 
@@ -184,8 +178,6 @@ FORWARDERS = {
         (0, "tree", False, "a cargo `links` value nros-node states"),
     ("packages/core/nros-macros/src/main_macro.rs", "entry_env"):
         (0, "file", False, "the entry macro's expansion-time reader (a test can override it)"),
-    ("packages/core/nros-macros/src/main_macro.rs", "__nros_env_usize"):
-        (0, "file", False, "emitted into a hosted entry: the operational spin controls"),
     ("packages/core/nros-params/build.rs", "declared"):
         (0, "file", False, "a count the cmake road hands down"),
     ("packages/core/nros-node/build.rs", "declared_fact"):
@@ -196,12 +188,6 @@ FORWARDERS = {
         (0, "file", False, "a declared count, absent distinct from 0"),
     ("packages/boards/nros-board-common/src/policy.rs", "knob_on"):
         (0, "file", False, "a LINK_BUILD_KNOBS flag"),
-    ("packages/boards/nros-board-threadx-linux/src/lib.rs", "env_str"):
-        (0, "file", False, "the board's one `getenv`"),
-    ("packages/rmw/cyclonedds/nros-rmw-cyclonedds/src/env_compat.hpp", "env_lookup"):
-        (0, "tree", False, "the Cyclone backend's hosted/freestanding `getenv`"),
-    ("packages/rmw/cyclonedds/nros-rmw-cyclonedds/src/service.cpp", "env_u64"):
-        (0, "tree", False, "an integer through env_lookup"),
     ("packages/boards/nros-board-freertos/build.rs", "env_path"):
         (0, "file", False, "the board's required-path reader over `nros_build_paths::env_path`"),
     ("packages/boards/nros-board-common/src/threadx_qemu_riscv64_build.rs", "env_path_or"):
@@ -234,8 +220,6 @@ FORWARDERS = {
         (0, "file", False, "a registry knob over a rung"),
     ("packages/rmw/zenoh/nros-rmw-zenoh/build.rs", "large_pool"):
         (0, "file", False, "a registry knob, the large-class pool read from its demand"),
-    ("packages/rmw/xrce/nros-rmw-xrce/src/session.c", "xrce_env_lookup"):
-        (0, "file", False, "the XRCE package's `getenv` (Linux and NuttX only)"),
 }
 
 # A read whose name the scan cannot resolve and that is not a forwarder, keyed
@@ -638,89 +622,24 @@ def verdicts(reads, watches, manifests, names, readers=None, unresolved_ex=None,
     return out
 
 
-# --- the baseline ------------------------------------------------------------------
+# --- the exemptions ---------------------------------------------------------------
 
-CATEGORIES = ("unregistered", "package-owned", "env-row", "dynamic")
-
-
-def load_baseline(path=BASELINE, text=None):
-    """({(category, name): {files}}, problems)."""
-    if text is None and not path.is_file():
-        return {}, []
-    doc = tomllib.loads(text if text is not None else path.read_text())
-    problems, base = [], {}
-    for i, e in enumerate(doc.get("bypass", [])):
-        where = f"[[bypass]] #{i + 1} ({e.get('name', '?')})"
-        if e.get("category") not in CATEGORIES:
-            problems.append(f"{where}: `category` is one of {list(CATEGORIES)}")
-            continue
-        if not isinstance(e.get("reason"), str) or not e["reason"].strip():
-            problems.append(f"{where}: an entry with an empty reason fails -- say what "
-                            "removes the bypass")
-        files = e.get("files") or []
-        if not files:
-            problems.append(f"{where}: lists no file")
-        key = (e["category"], e.get("name"))
-        if key in base:
-            problems.append(f"{where}: `{key[1]}` ({key[0]}) is listed twice")
-        base[key] = set(files)
-    n_entries, n_sites = len(base), sum(len(v) for v in base.values())
-    for field, n in (("baseline_entries", n_entries), ("baseline_sites", n_sites)):
-        if doc.get(field) != n:
-            problems.append(f"`{field} = {doc.get(field)}` but the file holds {n}; the number "
-                            "only goes down -- lower it with every fix (a new bypass is never "
-                            "added here: register the name, or route the read through nros-env)")
-    return base, problems
-
-
-def compare(found, base):
-    """Problems: a bypass the baseline does not hold, and a baseline file that
-    no longer reads its name."""
+def stale_read_exemptions(reads, watches, manifests, read_exempt, names):
+    """Problems: a `read` exemption that names nothing the scan reads, and one
+    whose name is a registry row (a row needs no exemption)."""
+    seen = {n for *_, n in reads if n is not None}
+    seen |= {w.name for w in watches if w.name is not None}
+    seen |= {n for _, n in manifests}
     problems = []
-    now = defaultdict(set)
-    for cat, name, rel, line, what in found:
-        now[(cat, name)].add(rel)
-        if rel not in base.get((cat, name), set()):
-            problems.append(f"  {rel}:{line}: {what}")
-    for key, files in sorted(base.items()):
-        for rel in sorted(files - now.get(key, set())):
-            problems.append(f"  {BASELINE.relative_to(REPO)}: [[bypass]] `{key[1]}` ({key[0]}) "
-                            f"lists {rel}, which no longer reads it -- delete it from the entry "
-                            "and lower the counts")
+    for n in sorted(read_exempt):
+        if n not in seen:
+            problems.append(f"  {EXEMPTIONS.relative_to(REPO)}: [[exempt]] `{n}` (read) names "
+                            "nothing a read or a watch in scope names any more -- delete the "
+                            "entry")
+        elif names.knob.__contains__(n) or names.env_row(n):
+            problems.append(f"  {EXEMPTIONS.relative_to(REPO)}: [[exempt]] `{n}` (read) is a "
+                            "registry row -- delete the exemption")
     return problems
-
-
-def render_baseline(found, reasons):
-    """The baseline file text for `found`, `reasons(category, name)` giving each
-    entry's reason (`--regenerate` passes the file's own)."""
-    by = defaultdict(set)
-    for cat, name, rel, _, _ in found:
-        by[(cat, name)].add(rel)
-    lines = [
-        "# The ratchet baseline of `just check config-reads-through-registry` (RFC-0140 G3;",
-        "# phase-581 W11): every environment read that does not yet go through the registry,",
-        "# one entry per (category, name) with the exact files that read it. A read in a file",
-        "# an entry does not list fails, and so does a listed file that no longer reads it.",
-        "# `baseline_entries` and `baseline_sites` only go down; phase-581 W15 empties this",
-        "# file and deletes it. Categories:",
-        "#   unregistered   no registry row, resource row, exemption or toolchain variable",
-        "#   package-owned  core code reads a name a package's nros-knobs.toml declares",
-        "#   env-row        a read of an `env` row outside nros-env (RFC-0140 D11)",
-        "#   dynamic        the name is not readable at the read site",
-        "",
-        f"baseline_entries = {len(by)}",
-        f"baseline_sites = {sum(len(v) for v in by.values())}",
-    ]
-    for (cat, name), files in sorted(by.items()):
-        lines += ["", "[[bypass]]", f'category = "{cat}"', f"name = {_q(name)}",
-                  f"reason = {_q(reasons(cat, name))}", "files = ["]
-        lines += [f"    {_q(f)}," for f in sorted(files)]
-        lines.append("]")
-    return "\n".join(lines) + "\n"
-
-
-def _q(s):
-    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
 # --- self-test ---------------------------------------------------------------------
@@ -784,29 +703,30 @@ def self_test(names, tree):
             want.append(("dynamic", "<env_path: env_name>", rel))
         assert sorted((g[0], g[1], g[2]) for g in got) == sorted(want), \
             f"self-test: forwarder read wrong in {rel}: {got}"
-    # 6. the baseline: a new file fails, a stale file fails, counts are held.
-    found = [("unregistered", "NROS_A", "a.rs", 1, "x")]
-    new = compare(found, {})
-    assert new and "a.rs:1" in new[0], f"self-test: a new bypass was not named: {new}"
-    assert not compare(found, {("unregistered", "NROS_A"): {"a.rs"}}), \
-        "self-test: a baselined bypass was named"
-    stale = compare([], {("unregistered", "NROS_A"): {"a.rs"}})
-    assert stale and "no longer reads it" in stale[0], stale
-    _, probs = load_baseline(text='baseline_entries = 1\nbaseline_sites = 1\n[[bypass]]\n'
-                                  'category = "unregistered"\nname = "NROS_A"\nreason = " "\n'
-                                  'files = ["a.rs"]\n')
-    assert any("empty reason" in p for p in probs), probs
-    _, probs = load_baseline(text='baseline_entries = 2\nbaseline_sites = 1\n[[bypass]]\n'
-                                  'category = "unregistered"\nname = "NROS_A"\nreason = "y"\n'
-                                  'files = ["a.rs"]\n')
-    assert any("baseline_entries = 2" in p for p in probs), probs
+    # 6. no baseline: an exempted name is not a bypass; a `read` exemption
+    #    that names nothing read is stale, and so is one on a registry row.
+    rs = 'fn f() { let _ = std::env::var("NROS_SELFTEST_EXEMPT"); }\n'
+    r = scan_reads("packages/boards/selftest/build.rs", rs, {}, tree)
+    ex = Names(kr.registry(), set(), {"NROS_SELFTEST_EXEMPT"})
+    got = verdicts(r, [], [], ex, readers=Exemptions({}, what="t"),
+                   unresolved_ex=Exemptions({}, what="t"))
+    assert got == [], f"self-test: an exempted read was named: {got}"
+    stale = stale_read_exemptions(r, [], [], {"NROS_SELFTEST_EXEMPT", "NROS_SELFTEST_GONE"}, ex)
+    assert len(stale) == 1 and "NROS_SELFTEST_GONE" in stale[0], stale
+    row = next(iter(sorted(names.env)))
+    r = scan_reads("packages/boards/selftest/build.rs",
+                   f'fn f() {{ let _ = std::env::var("{row}"); }}\n', {}, tree)
+    stale = stale_read_exemptions(r, [], [], {row}, names)
+    assert len(stale) == 1 and "is a registry row" in stale[0], stale
 
 
 # --- main ----------------------------------------------------------------------------
 
-def exempt_names():
+def exempt_names(lists=None):
+    """Exempted names: every list but `kconfig`, or only `lists`."""
     doc = tomllib.loads(EXEMPTIONS.read_text())
-    return {e["name"] for e in doc.get("exempt", []) if e.get("list") != "kconfig"}
+    return {e["name"] for e in doc.get("exempt", [])
+            if e.get("list") != "kconfig" and (lists is None or e.get("list") in lists)}
 
 
 def main(argv):
@@ -824,21 +744,12 @@ def main(argv):
         for g in sorted(found, key=lambda g: (g[0], g[1], g[2])):
             print(f"{g[0]}\t{g[1]}\t{g[2]}:{g[3]}")
         return 0
-    if "--regenerate" in argv:
-        # Drop-only: keeps every reason, removes what the tree no longer
-        # reads, and never adds -- a new bypass is fixed, not baselined.
-        doc = tomllib.loads(BASELINE.read_text())
-        why = {(e["category"], e["name"]): e["reason"] for e in doc.get("bypass", [])}
-        base, _ = load_baseline()
-        kept = [g for g in found if g[2] in base.get((g[0], g[1]), set())]
-        BASELINE.write_text(render_baseline(kept, lambda c, n: why[(c, n)]))
-        print(f"check-config-reads-through-registry: wrote {BASELINE.relative_to(REPO)}")
-        return 0
     problems = [f"  {p}" for p in TOOLCHAIN_PROBLEMS()]
     problems += [f"  {p}" for p in READERS.check(READER_NEIGHBOURS)]
-    base, bp = load_baseline()
-    problems += [f"  {p}" for p in bp]
-    problems += compare(found, base)
+    # phase-581 W15 -- no baseline: every bypass fails.
+    problems += [f"  {rel}:{line}: {what}" for _, _, rel, line, what in
+                 sorted(found, key=lambda g: (g[2], g[3], g[1]))]
+    problems += stale_read_exemptions(reads, watches, manifests, exempt_names({"read"}), names)
     problems += [f"  READERS: {k!r} names no dynamic read any more -- delete it"
                  for k in READERS.stale()]
     if problems:
@@ -848,15 +759,11 @@ def main(argv):
               "nros-env)", file=sys.stderr)
         print("\n".join(problems), file=sys.stderr)
         return 1
-    by_cat = defaultdict(int)
-    for g in found:
-        by_cat[g[0]] += 1
-    cats = ", ".join(f"{by_cat[c]} {c}" for c in CATEGORIES)
+    n_read = len(exempt_names({"read"}))
     print(f"check-config-reads-through-registry: OK ({len(files)} files, {len(reads)} reads, "
-          f"{len(watches) + len(manifests)} watches; {len(found)} baselined bypassing reads "
-          f"({cats}) in {len(base)} entries / {sum(len(v) for v in base.values())} files; "
-          "self-test planted a getenv, a watch, a forwarder call and a core NROS_ZENOH_* "
-          "read, all named)")
+          f"{len(watches) + len(manifests)} watches; 0 bypasses, no baseline; {n_read} `read` "
+          "exemptions, each naming a read; self-test planted a getenv, a watch, a forwarder "
+          "call, a core NROS_ZENOH_* read and a stale exemption, all named)")
     return 0
 
 

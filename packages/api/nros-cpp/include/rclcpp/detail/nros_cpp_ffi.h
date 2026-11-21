@@ -2450,6 +2450,18 @@ nros_cpp_ret_t nros_cpp_spin_some(void *handle, uint32_t max_ms);
 int32_t nros_cpp_entry_spin_budget_ms(void *handle);
 
 /**
+ * `$NROS_ENTRY_SPIN_MS`, the bounded spin of a C or C++ entry, in
+ * milliseconds (saturated at `u32::MAX`), or 0 for an unbounded one (unset,
+ * `0`, `forever`, not a number, or a target with no environment).
+ *
+ * RFC-0140 D11 (phase-581 W15) — the row's one reader, `nros_env`, for the
+ * two C funnels that cannot call it in Rust (`<rclcpp/detail/main.hpp>`'s
+ * `component_spin_loop` and `nros_rtos_run_components.c`). Every target: an
+ * RTOS image answers 0, so neither funnel needs a hosted guard.
+ */
+uint32_t nros_cpp_entry_spin_ms(void);
+
+/**
  * Spin the executor for `duration_ms`, budgeted by WALL-CLOCK time.
  *
  * The single budgeted-spin entry point. `rclcpp::spin()` and

@@ -294,6 +294,10 @@ fn main() {
         .include(xrce_c.join("src"))
         .include(xrce_c.join("include"))
         .include(workspace.join("packages/core/nros-rmw-abi/include"))
+        // RFC-0140 D11 (phase-581 W15) — <nros/env.h>, through which the C
+        // sources read the environment (`nros-env`, linked after this archive
+        // through `nros-rmw-cffi`).
+        .include(workspace.join("packages/core/nros-env/include"))
         .include(workspace.join("packages/platform/nros-platform-api/include"));
     if is_posix {
         // `_POSIX_C_SOURCE` is what unlocks `clock_gettime`,

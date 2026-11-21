@@ -3,7 +3,7 @@
 // THE PROBLEM THIS SOLVES. On a hosted ROS 2 system a user configures
 // CycloneDDS by setting `CYCLONEDDS_URI` to an XML file naming an IP or a
 // device, and the application code knows nothing about it. On an RTOS there is
-// no environment to set and no filesystem to point at: `env_lookup` returns
+// no environment to set and no filesystem to point at: `nros_env_get` returns
 // `nullptr` on a freestanding target (`env_compat.hpp`), so that rung is
 // structurally dead and the user has no way in at all.
 //

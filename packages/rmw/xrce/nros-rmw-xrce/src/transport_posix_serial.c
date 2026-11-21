@@ -16,6 +16,7 @@
 #include "internal.h"
 
 #include "nros/rmw_ret.h"
+#include "xrce_env.h" /* this package's rows; <nros/env.h> (RFC-0140 D11) */
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -165,9 +166,10 @@ rmw_ret_t xrce_posix_serial_init(xrce_session_state_t *st,
     tio.c_cc[VMIN] = 0;
     tio.c_cc[VTIME] = 0;
 
-    /* Baud rate. Env override NROS_XRCE_SERIAL_BAUD; default 115200. */
+    /* Baud rate. Env override NROS_XRCE_SERIAL_BAUD, read through <nros/env.h>
+     * (RFC-0140 D11); default 115200. */
     long baud = 115200;
-    const char *baud_env = getenv("NROS_XRCE_SERIAL_BAUD");
+    const char *baud_env = nros_env_get(NROS_ENV_NROS_XRCE_SERIAL_BAUD);
     if (baud_env != NULL && baud_env[0] != '\0') {
         char *end = NULL;
         long parsed = strtol(baud_env, &end, 10);
