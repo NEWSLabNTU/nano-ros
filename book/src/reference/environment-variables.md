@@ -17,6 +17,18 @@ Read by a Linux or NuttX process. An image with no process environment
 When a variable overrides a value the image states, the process warns once,
 naming both: `ROS_DOMAIN_ID=7 overrides system.toml's domain_id=42`.
 
+An image with no process environment cannot follow a variable you export, so
+`nros build` and `nros configure` say so, once per variable, when one of the
+variables below is set in the shell that builds it:
+
+```text
+note: ROS_DOMAIN_ID=5 is set in this shell, but image `talker` (board mps2-an385-freertos) has no process environment: it uses system.toml's domain_id=7. Change system.toml to change it.
+```
+
+Whether a board's images have an environment is the board descriptor's
+`process_env = true | false` under `[board.capabilities]`; left out, the
+platform decides (a Linux or NuttX process has one).
+
 | Variable                               | Description                                                     | Default              |
 |----------------------------------------|-----------------------------------------------------------------|----------------------|
 | `ROS_DOMAIN_ID`                        | ROS 2 domain ID                                                 | `0`                  |
