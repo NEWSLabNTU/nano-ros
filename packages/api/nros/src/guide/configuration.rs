@@ -15,6 +15,13 @@
 //! `ZENOH_SCOUTING_TIMEOUT` are refused at startup, each naming its
 //! `ZENOH_CONFIG_OVERRIDE` key.
 //!
+//! The Linux console follows rcutils' `RCUTILS_CONSOLE_OUTPUT_FORMAT` and
+//! `RCUTILS_COLORIZED_OUTPUT`. Other ROS 2 variables (`ROS_LOCALHOST_ONLY`,
+//! `ROS_NAMESPACE`, `RMW_IMPLEMENTATION` naming another backend, ...) are not
+//! read, and each set one prints one line saying so;
+//! `ROS_SECURITY_ENABLE=true` with `ROS_SECURITY_STRATEGY=Enforce` refuses the
+//! start: nano-ros has no SROS2.
+//!
 //! ## Buffer tuning (build-time)
 //!
 //! Set these environment variables **before** `cargo build`.  After
