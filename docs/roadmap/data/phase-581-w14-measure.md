@@ -13,8 +13,11 @@ dir.
 
 The box's login shell sources Humble, which exports `ROS_VERSION=2`,
 `ROS_PYTHON_VERSION=3`, `ROS_DISTRO=humble`, `AMENT_PREFIX_PATH` and
-`ROS_LOCALHOST_ONLY=0`. Only the last is a registry row, so a nano-ros
-`linux` image started from that shell prints one new line at boot:
+`ROS_LOCALHOST_ONLY=0`. Only the last is a registry row, and `0` is stock
+ROS 2's own default, which changes nothing there either: the row lists it
+as a `silent` value (ruled 2026-11-21), so a nano-ros `linux` image started
+from that shell prints no new line at boot (3.1, 3.5). Before that ruling
+it printed one:
 
 ```
 [INFO] nros.env: [<stamp>] ROS_LOCALHOST_ONLY is set, but nano-ros does not read it: Discovery scope is the middleware file's (rmw_config).
@@ -75,6 +78,18 @@ The first run of this test found the security row's notice cut short: its
 buffer and ended in `...`. The help is now 140 characters; the test compares
 the whole line, so a long help fails it.
 
+Each row's `silent` values (stock ROS 2's defaults), set, on the same probe:
+
+```
+ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET (stock default): notices=0
+ROS_DISABLE_LOANED_MESSAGES=0 (stock default): notices=0
+ROS_LOCALHOST_ONLY=0 (stock default): notices=0
+```
+
+3 of 3 silent, both sessions open. The values are rcl's defaults:
+`ROS_LOCALHOST_ONLY` is on only at `1`, the discovery range defaults to
+`SUBNET`, and loans are disabled only at `1`.
+
 ### 3.2 `RMW_IMPLEMENTATION` (`rmw_implementation_is_noticed_only_when_it_names_another_backend`)
 
 ```
@@ -116,6 +131,14 @@ The probe's WARN line on stderr:
 | `RCUTILS_CONSOLE_OUTPUT_FORMAT='[{severity}] {message}'` | `[WARN] env-notice-probe: two sessions open` |
 | the same and `RCUTILS_COLORIZED_OUTPUT=1` | `\x1b[33m[WARN] env-notice-probe: two sessions open\x1b[0m` |
 | `RCUTILS_COLORIZED_OUTPUT=0` | `[WARN] env_notice_probe: [<stamp>] env-notice-probe: two sessions open`, no escape anywhere |
+| `RCUTILS_CONSOLE_OUTPUT_FORMAT='{time} {message}'` | `1795240777.431880596 env-notice-probe: two sessions open` |
+
+`{time}` is the wall clock, seconds since the UNIX epoch with nine digits
+of fraction as rcutils prints it (the POSIX port's `CLOCK_REALTIME`; the
+`linux` board's `log` bridge reads `SystemTime`); the test checks it is
+within 120 s of the test's own clock. A board without a wall clock renders
+the record's monotonic stamp (a unit test of `nros_log::console`; no such
+board was run). `<stamp>` in the default layout stays the monotonic stamp.
 
 Neither variable is noticed (they are RESPECT rows).
 
@@ -126,24 +149,29 @@ counts the session file's peer-mode refusal, which says the boot went on to
 the session:
 
 ```
-c identity, ROS_LOCALHOST_ONLY=0: lines=1 peer refused=1
+c identity, ROS_LOCALHOST_ONLY=0: lines=0 peer refused=1
+c identity, ROS_LOCALHOST_ONLY=1: lines=1 peer refused=1
 c identity, RMW_IMPLEMENTATION=rmw_zenoh_cpp: lines=0 peer refused=1
 c identity, RMW_IMPLEMENTATION=rmw_cyclonedds_cpp: lines=1 peer refused=1
 c identity, enforced security: lines=1 peer refused=0
 c identity, RCUTILS_CONSOLE_OUTPUT_FORMAT: formatted lines=1
-cpp identity, ROS_LOCALHOST_ONLY=0: lines=1 peer refused=1
+cpp identity, ROS_LOCALHOST_ONLY=0: lines=0 peer refused=1
+cpp identity, ROS_LOCALHOST_ONLY=1: lines=1 peer refused=1
 cpp identity, RMW_IMPLEMENTATION=rmw_zenoh_cpp: lines=0 peer refused=1
 cpp identity, RMW_IMPLEMENTATION=rmw_cyclonedds_cpp: lines=1 peer refused=1
 cpp identity, enforced security: lines=1 peer refused=0
 cpp identity, RCUTILS_CONSOLE_OUTPUT_FORMAT: formatted lines=1
-rust identity, ROS_LOCALHOST_ONLY=0: lines=1 peer refused=1
+rust identity, ROS_LOCALHOST_ONLY=0: lines=0 peer refused=1
+rust identity, ROS_LOCALHOST_ONLY=1: lines=1 peer refused=1
 rust identity, RMW_IMPLEMENTATION=rmw_zenoh_cpp: lines=0 peer refused=1
 rust identity, RMW_IMPLEMENTATION=rmw_cyclonedds_cpp: lines=1 peer refused=1
 rust identity, enforced security: lines=1 peer refused=0
 rust identity, RCUTILS_CONSOLE_OUTPUT_FORMAT: formatted lines=1
 ```
 
-The last case of each road sets `ROS_LOCALHOST_ONLY=0` and
+`ROS_LOCALHOST_ONLY=0` (a sourced Humble shell) prints nothing on any
+road, `ROS_LOCALHOST_ONLY=1` prints the notice once. The last case of each
+road sets `ROS_LOCALHOST_ONLY=1` and
 `RCUTILS_CONSOLE_OUTPUT_FORMAT='<{severity}|{name}> {message}'` and finds
 the notice exactly once as
 `<INFO|nros.env> ROS_LOCALHOST_ONLY is set, but nano-ros does not read it: Discovery scope is the middleware file's (rmw_config).`:
@@ -154,7 +182,7 @@ the C probe of 3.4.
 
 The same run, on the branch tip after `just setup-cli` with every fixture
 rebuilt: 13 tests, 13 PASS (the 8 W12 and W13 tests and the 1 W14 test of
-`host_connect_facts`, the 4 of `host_env_notices`), 66 s. The W12 and W13
+`host_connect_facts`, the 4 of `host_env_notices`), 67 s. The W12 and W13
 tests were unchanged by the notices: each counts its own marker, and the
 sourced shell's variables are removed (section 4).
 
@@ -175,3 +203,9 @@ absence of `[INFO]` / `[WARN]` lines found none that a notice line can break
 (`logging_smoke`'s round-2 check asserts the absence of `[INFO] demo: round
 2`, a marker no notice carries). Linux fixtures beyond the rows above were
 not built here, so that is a reading, not a run.
+
+## 5. Not measured
+
+NuttX shares the hosted resolver (the sweep, the notices and the refusal
+are the same code), but no NuttX image ran in this work, so the changelog
+and the book say Linux only.

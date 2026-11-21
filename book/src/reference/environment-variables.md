@@ -65,15 +65,15 @@ read, or refuses.
 
 | Variable | What nano-ros does |
 |---|---|
-| `RCUTILS_CONSOLE_OUTPUT_FORMAT` | Honoured by the Linux console (Rust, C and C++): rcutils' tokens `{severity}`, `{name}`, `{message}`, `{file_name}`, `{line_number}`, `{time}`, `{time_as_nanoseconds}` (`{function_name}` is empty; `{time}` is the board's monotonic clock). Unset: `[INFO] <logger>: [<stamp>] <message>` |
+| `RCUTILS_CONSOLE_OUTPUT_FORMAT` | Honoured by the Linux console (Rust, C and C++): rcutils' tokens `{severity}`, `{name}`, `{message}`, `{file_name}`, `{line_number}`, `{time}`, `{time_as_nanoseconds}` (`{function_name}` is empty, as nano-ros records no function name; `{time}` and `{time_as_nanoseconds}` are the wall clock, seconds since the UNIX epoch as rcutils prints them, where the platform has one, as Linux does, and the board's monotonic clock where it has none). Unset: `[INFO] <logger>: [<stamp>] <message>` |
 | `RCUTILS_COLORIZED_OUTPUT` | Honoured by the Linux console: `1` colours each line by severity as rcutils does, `0` never. Unset: no colour |
 | `RUST_LOG` | The log level of the `linux` board's stdout sink, Rust road only |
-| `ROS_LOCALHOST_ONLY`, `ROS_AUTOMATIC_DISCOVERY_RANGE`, `ROS_STATIC_PEERS` | Not read: discovery scope and peers are the middleware file's (`rmw_config`) |
+| `ROS_LOCALHOST_ONLY`, `ROS_AUTOMATIC_DISCOVERY_RANGE`, `ROS_STATIC_PEERS` | Not read: discovery scope and peers are the middleware file's (`rmw_config`). Stock ROS 2's own defaults (`ROS_LOCALHOST_ONLY=0`, `ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET`) say nothing |
 | `RMW_IMPLEMENTATION` | Not read: an image links its backends at build time and `NROS_RMW` picks among them. Says so only when it names another backend than the image's (`rmw_zenoh_cpp` on a zenoh image is silent) |
 | `ROS_NAMESPACE` | Not read, as stock rcl does not read it; `NROS_NODE_NAMESPACE` is the override |
 | `ROS_LOG_DIR`, `ROS_HOME` | Not read: nano-ros writes no log file |
 | `RCUTILS_LOGGING_USE_STDOUT`, `RCUTILS_LOGGING_BUFFERED_STREAM` | Not read: one console sink per board |
-| `ROS_DISABLE_LOANED_MESSAGES` | Not read |
+| `ROS_DISABLE_LOANED_MESSAGES` | Not read (`0`, the stock default, says nothing) |
 | `ZENOH_ROUTER_CONFIG_URI` | Not read: a router variable, and nano-ros ships no router |
 | `ROS_SECURITY_KEYSTORE`, `ROS_SECURITY_ENCLAVE_OVERRIDE`, `ROS_SECURITY_STRATEGY`, `ROS_SECURITY_ENABLE` | Not read: nano-ros has no SROS2 |
 | `ROS_SECURITY_ENABLE=true` with `ROS_SECURITY_STRATEGY=Enforce` | Refused: the process stops before its session opens (Rust panics in `resolve_hosted`, `nros::init` returns `InitError::EnvRefused`, C / C++ init returns an error), naming the variable and what to do, rather than run unsecured while security is enforced |
@@ -81,8 +81,9 @@ read, or refuses.
 A variable that is set and not read gets one line, once per process however
 many sessions it opens, on logger `nros.env`:
 `ROS_LOCALHOST_ONLY is set, but nano-ros does not read it: Discovery scope is the middleware file's (rmw_config).`
-A sourced ROS 2 Humble shell exports `ROS_LOCALHOST_ONLY=0`, so it prints
-that line.
+A value that is stock ROS 2's own default changes nothing there either and
+gets no line, so a sourced ROS 2 Humble shell (`ROS_LOCALHOST_ONLY=0`)
+prints nothing.
 
 ### TLS Notes
 
