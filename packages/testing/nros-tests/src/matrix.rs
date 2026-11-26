@@ -1348,6 +1348,10 @@ pub const NON_CELL_TESTS: &[(&str, NonCell)] = &[
         NonCell::Probe("the FreeRTOS libc clock shims answer from the clock symbols"),
     ),
     (
+        "freertos_fault_report",
+        NonCell::Probe("a FreeRTOS mps2-an385 fault is named by function and line"),
+    ),
+    (
         "freertos_posix_tick",
         NonCell::Probe("the FreeRTOS POSIX port's tick keeps host time while the tick is masked"),
     ),
