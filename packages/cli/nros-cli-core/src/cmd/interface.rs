@@ -77,7 +77,7 @@ pub fn run(args: Args) -> Result<()> {
     }
 }
 
-fn load_index(workspace: Option<&Path>) -> Result<AmentIndex> {
+pub(crate) fn load_index(workspace: Option<&Path>) -> Result<AmentIndex> {
     crate::interface_index::load(workspace)
 }
 
