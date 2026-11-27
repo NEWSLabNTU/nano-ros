@@ -1,0 +1,30 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-device"
+kind = "block"
+from = 0
+delta = 29
+reason = "phase-579 W4a-1: the new nros-device crate (device handle, port and runtime)"
+
+[[change]]
+crate = "nros-device"
+kind = "fn"
+from = 0
+delta = 5
+reason = "phase-579 W4a-1: the new nros-device crate (device handle, port and runtime)"
+
+[[change]]
+crate = "nros-device"
+kind = "impl"
+from = 0
+delta = 9
+reason = "phase-579 W4a-1: the new nros-device crate (device handle, port and runtime)"
+
+[[change]]
+crate = "nros-device"
+kind = "extern"
+from = 0
+delta = 6
+reason = "phase-579 W4a-1: the new nros-device crate (device handle, port and runtime)"
