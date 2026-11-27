@@ -68,3 +68,42 @@ it alone supplies are reached as:
 
 `--check-resolved` stays the backstop: a row a run resolves that was not
 derived is refused after the run, never dropped silently.
+
+## Fix (draft, held until after the nros12 dispatch)
+
+`check-interop-verdicts.py`:
+
+- The coordinate rule is gone. Pair images are derived only from resolver
+  calls: `linux_pair_image(...)`, `build_native_<lang>_example_rmw(...)` and
+  `build_example[_cmake]_rmw("linux/<lang>/<role>", ...)`. A qualified RMW path
+  (`fixtures::Rmw::X`, `FixtureRmw::X`) and a trailing comma are accepted.
+- The pair rule follows helpers transitively, as the leaf rule already did.
+- The call graph is now call sites only: `name(` and not `.name(`, plus
+  rstest `name: PathBuf` fixture parameters. It used every identifier, so
+  helpers named `stop`, `create`, `value` or `main` linked every test to the
+  whole fixture resolver.
+- Whole-line comments are dropped before scanning, so an example directory
+  named in a doc comment is not a resolve.
+
+Against the evidence of three green runs (45868139877, 45820902343,
+45753606904):
+
+| | before | after |
+| --- | --- | --- |
+| rows derived | 97 | 58 |
+| rows resolved that are derived | 39 of 39 | 39 of 39 |
+| rows dropped | | 40, none of them resolved in any of the three runs |
+| rows added | | 1, `workspace-c-native-talker-xrce`: `interop_e2e` calls `build_example_cmake_rmw("linux/c/talker", "c_talker", rmw)` with a variable RMW, which is a wildcard |
+| each lifecycle-pair cell derives | 19 rows | its 6 rows |
+| all 8 never-recorded cells recorded | 116 | 65 |
+
+`--host-builds` (5) and `--host-compile-checks` (3) are unchanged.
+
+The self-test now holds the derivation to
+`.config/live-peer-resolved-rows.toml`: what each host test binary resolved in
+those three runs. Every row must still be derived, per binary for a cell's
+own test. Each lifecycle-pair cell must derive exactly its six rows. The
+ceiling drops from 100 to 70.
+
+Still to measure after it lands: the live-peer fixture step's time on its
+first scheduled run.
