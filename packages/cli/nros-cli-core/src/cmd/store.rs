@@ -52,6 +52,11 @@ pub struct ListArgs {
     /// reads every file in the store, which takes minutes on a large one
     #[arg(long)]
     pub usage: bool,
+    /// List what can be installed instead: every board, toolchain and SDK
+    /// package the index names.
+    // RFC-0133 D3 -- lowered to `setup --list` (`user::lower`).
+    #[arg(long, conflicts_with = "root")]
+    pub available: bool,
 }
 
 #[derive(Debug, ClapArgs)]
