@@ -1,0 +1,23 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-cpp"
+kind = "block"
+from = 1190
+delta = 2
+reason = "The owned session is carved from the executor backing (or a slot beside it) and reached through a raw pointer, so owner and sched-task borrowers reach it as equals in a build without alloc (#5929, re-landing 7c43c7265d): the carve, the slot projection and the store accessors are unsafe sites."
+
+[[change]]
+crate = "nros-node"
+kind = "block"
+from = 952
+delta = 19
+reason = "The owned session is carved from the executor backing (or a slot beside it) and reached through a raw pointer, so owner and sched-task borrowers reach it as equals in a build without alloc (#5929, re-landing 7c43c7265d): the carve, the slot projection and the store accessors are unsafe sites."
+
+[[change]]
+crate = "nros-node"
+kind = "fn"
+from = 290
+delta = 8
+reason = "The owned session is carved from the executor backing (or a slot beside it) and reached through a raw pointer, so owner and sched-task borrowers reach it as equals in a build without alloc (#5929, re-landing 7c43c7265d): the carve, the slot projection and the store accessors are unsafe sites."
