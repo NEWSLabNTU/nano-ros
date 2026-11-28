@@ -13,6 +13,7 @@ pub mod arm_fvp;
 pub mod bench;
 pub mod board;
 pub mod board_evidence;
+pub mod board_examples;
 pub mod board_facts;
 pub mod board_new;
 pub mod board_support;

@@ -251,6 +251,9 @@ Options:
       --board <BOARD>
           The board the new workspace's bringup image runs on (`nros new <name> --board <board>`: the platform is the board's), or the board an `--image` is built for. With `--platform` instead, a project defaults to the platform's own board from the board catalog (`freertos` -> `mps2-an385-freertos`) and refuses, naming the candidates, when the platform has several (`threadx`)
 
+      --example <NAME>
+          Copy one of the board's examples instead of scaffolding: `nros new <dir> --example <name> --board <board>`. `nros board show <board>` lists them
+
       --bringup <BRINGUP>
           Deploy mode: pick the bringup package whose `system.toml` to edit when the workspace exposes more than one
 

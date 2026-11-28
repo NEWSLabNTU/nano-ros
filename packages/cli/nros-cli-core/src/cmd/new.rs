@@ -270,6 +270,13 @@ pub struct Args {
     #[arg(long, add = clap_complete::ArgValueCandidates::new(crate::cmd::complete::boards))]
     pub board: Option<String>,
 
+    /// Copy one of the board's examples instead of scaffolding: `nros new
+    /// <dir> --example <name> --board <board>`. `nros board show <board>`
+    /// lists them.
+    // phase-578 W5 (RFC-0135 D7).
+    #[arg(long, requires = "board", value_name = "NAME")]
+    pub example: Option<String>,
+
     /// Deploy mode: pick the bringup package whose `system.toml` to edit
     /// when the workspace exposes more than one.
     #[arg(long)]
@@ -496,6 +503,9 @@ pub fn run(mut args: Args) -> Result<()> {
     refuse_retired_platform(args.platform.as_deref())?;
     refuse_use_case(args.use_case.as_deref())?;
     refuse_ros_only_flags(&args)?;
+    if let Some(example) = args.example.clone() {
+        return new_from_example(&args, &example);
+    }
     // Every mode returning before project/component mode writes no package,
     // so the package flags are refused there (phase-517 W12).
     let package_mode = !args.workspace
@@ -1149,6 +1159,56 @@ fn scaffold_edition(cli: Option<&str>, ros_distro: Option<&str>) -> (String, &'s
 }
 
 /// The nano-ros tree `nros` builds against, and its board catalog.
+/// `nros new <dir> --example <name> --board <board>` (phase-578 W5): copy
+/// the example as it is. Every scaffold flag is refused, because none of them
+/// would change what is copied.
+fn new_from_example(args: &Args, example: &str) -> Result<()> {
+    let mut given = package_flags_given(args);
+    for (set, flag) in [
+        (args.platform.is_some(), "--platform"),
+        (args.lang.is_some(), "--lang"),
+        (args.rmw.is_some(), "--rmw"),
+        (args.ros_edition.is_some(), "--ros-edition"),
+        (args.component, "--component"),
+        (args.workspace, "--workspace"),
+        (args.image.is_some(), "--image"),
+        (args.host.is_some(), "--host"),
+        (args.deploy.is_some(), "--deploy"),
+    ] {
+        if set {
+            given.push(flag);
+        }
+    }
+    if !given.is_empty() {
+        bail!(
+            "nros new --example: {} {} not taken with --example; the example is copied as it is",
+            given.join(", "),
+            if given.len() == 1 { "is" } else { "are" }
+        );
+    }
+    let name = args
+        .name
+        .as_ref()
+        .and_then(|p| p.to_str())
+        .ok_or_else(|| eyre::eyre!("`nros new <dir> --example <name>` requires a directory"))?;
+    if matches!(name, "platform" | "board" | "node" | "entry" | "system") {
+        bail!("nros new --example: `{name}` is a mode keyword; name the directory to create");
+    }
+    let board = args.board.as_deref().expect("clap requires --board");
+    let (root, catalog) = load_root_catalog()?;
+    let dest = package_dir(args, name);
+    let found = crate::cmd::board_examples::copy_example(
+        &root, &catalog, board, example, &dest, args.force,
+    )?;
+    println!(
+        "nros new: copied example `{}` for board `{board}` to {}",
+        found.name,
+        dest.display()
+    );
+    println!("  next: cd {} && nros build", dest.display());
+    Ok(())
+}
+
 fn load_root_catalog() -> Result<(
     PathBuf,
     crate::orchestration::board_descriptor::BoardCatalog,

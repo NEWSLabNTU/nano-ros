@@ -332,6 +332,9 @@ pub struct BoardShow {
     pub descriptor: Option<PathBuf>,
     pub tables: Option<serde_json::Value>,
     pub support: Vec<SupportItem>,
+    /// The examples of the board's package that are for this board
+    /// (RFC-0135 D7), as `nros new --example` takes them.
+    pub examples: Vec<String>,
 }
 
 /// The Book page of a registry row's evidence (`book/src/x.md#y` →
@@ -426,7 +429,16 @@ pub fn render_show(b: &BoardShow) -> String {
             .field("cadence", s.cadence.clone())
             .field("breadth", s.breadth.clone());
     }
+    if !b.examples.is_empty() {
+        f.field("examples", b.examples.join(", "));
+    }
     out.push_str(&f.render());
+    if !b.examples.is_empty() {
+        out.push_str(&format!(
+            "\n  Start from one: nros new <dir> --example {} --board {}\n",
+            b.examples[0], b.key
+        ));
+    }
     if let (Some(path), Some(tables)) = (&b.descriptor, &b.tables)
         && let Ok(v) = serde_json::from_value::<toml::Value>(tables.clone())
     {
@@ -511,6 +523,13 @@ fn show(args: ShowArgs) -> Result<()> {
         }
         None => None,
     };
+    let examples = match desc {
+        Some(d) => crate::cmd::board_examples::examples_for(d, &root)?
+            .into_iter()
+            .map(|x| x.name)
+            .collect(),
+        None => Vec::new(),
+    };
     let (key, aliases) = match desc.and_then(|d| d.names.split_first()) {
         Some((k, a)) => (k.clone(), a.to_vec()),
         None => (args.name.clone(), Vec::new()),
@@ -523,6 +542,7 @@ fn show(args: ShowArgs) -> Result<()> {
         descriptor: path,
         tables,
         support,
+        examples,
     };
     if args.json {
         return crate::cmd::frame::print_json(SHOW_SCHEMA, "item", &item, &[]);
@@ -1246,6 +1266,7 @@ fn main() -> ! {"""
                 breadth: "b".into(),
                 book: None,
             }],
+            examples: vec![],
         };
         let v = serde_json::to_value(&show).unwrap();
         assert_eq!(
@@ -1254,6 +1275,7 @@ fn main() -> ! {"""
                 "aliases",
                 "crate",
                 "descriptor",
+                "examples",
                 "key",
                 "platform",
                 "support",

@@ -226,9 +226,19 @@ an image without the preflight.
 
 ### W5 — examples per board, from the CLI
 
-- **Status:** OPEN
+- **Status:** OPEN. The CLI half is built (2026-11-29):
+  `nros board show <key>` lists the examples, and `nros new <dir> --example
+  <name> --board <key>` copies one, minus build output. Both are tested on
+  the out-of-tree R5F fixture (`nros-cli/tests/board_examples.rs`), the one
+  board package with examples today. The acceptance below waits for
+  phase-577 W7, which gives every in-tree board key its example.
 - **Owner:** nros 241, after its current batch
-- **After:** phase-577 W7
+- **After:** phase-577 W7 (for the acceptance; the CLI half does not need it)
+- **The rule** (one home, `nros-cli-core/src/cmd/board_examples.rs`): a board
+  package's examples are the directories under `examples/` beside its
+  `nros-board.toml`, and an example is for a board key when one of its
+  `system.toml` files has an `[image.<id>]` whose `board` is that key or an
+  alias of it. No table lists which example serves which board.
 
 `nros new --example <name> --board <key>` copies a board package's example
 into a new project, and `nros board show <key>` lists the examples. The
