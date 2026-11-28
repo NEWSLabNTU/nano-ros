@@ -1,12 +1,14 @@
 ---
 id: 3027
 title: "One tree's stack walk moved by up to 2.6 KB with the checkout path, because a data word that equals a function's address by chance counted as a pointer"
-status: open
+status: resolved
 type: bug
 severity: medium
 area: [memory, tooling]
-related: [issue-2550, issue-2658, issue-2521, issue-0616, issue-2400, issue-2653]
+related: [issue-2550, issue-2658, issue-2521, issue-0616, issue-2400, issue-2653, issue-3028]
 found: 2026-11-29
+resolved: 2026-11-29
+resolved_in: "the change that adds this line"
 ---
 
 ## What happens
@@ -107,8 +109,6 @@ Issue 2521 closed the "unlinked copies" input and `_order_key` closed the
 
 ## Fix
 
-In PR #5077 (open, a draft held while the nros12 release holds stack-floor changes). "This change" below means that PR.
-
 The coincidental words are what let the path in, so the fix is at the
 evidence, plus the path bytes themselves:
 
@@ -199,7 +199,7 @@ walks read the same image, so each difference is the evidence change alone:
 
 The recorded `static` of both action-server rows is about 33 % above what
 main itself walks (103,240 and 108,152 B against 69,448 and 72,924). That
-predates PR #5077 and is tracked separately. PR #5077 re-baselines no row; the
+predates this change and is issue 3028. This change re-baselines no row; the
 moved rows are listed for the reviewer who owns the table.
 
 ## Acceptance
