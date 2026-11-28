@@ -19,6 +19,30 @@ use std::{
 use eyre::{Result, WrapErr, bail};
 use serde::{Deserialize, Serialize};
 
+/// `[provided.<name>]` (RFC-0144 D3): a directory nobody can provision, which
+/// a build that needs it locates.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProvidedResource {
+    /// The environment variable that states it.
+    pub env: String,
+    /// What it is, for the person who has to supply it.
+    pub description: String,
+}
+
+impl ProvidedResource {
+    /// The row the locate ladder walks.
+    #[must_use]
+    pub fn locate_row(&self, name: &str) -> nros_build_paths::locate::Row {
+        nros_build_paths::locate::Row {
+            name: name.to_string(),
+            env: Some(self.env.clone()),
+            provided: true,
+            ..Default::default()
+        }
+    }
+}
+
 /// The whole `nros-sdk-index.toml`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -39,6 +63,11 @@ pub struct SdkIndex {
     /// License-gated packages (never hosted/built), by name.
     #[serde(default)]
     pub gated: BTreeMap<String, GatedPackage>,
+    /// `[provided.<name>]` -- a resource only the user can state, such as a
+    /// vendor SDK's sysroot (RFC-0144 D3). Located through the one ladder with
+    /// no store or checkout rung: arg > env > project `[sources]`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub provided: BTreeMap<String, ProvidedResource>,
     /// RMW → host package set (Phase 191.6.a). The RMW axis is orthogonal to the
     /// board/platform axis: a board lists only its platform/toolchain packages,
     /// the chosen RMW contributes its host daemon/tool (`zenohd` / `xrce-agent`

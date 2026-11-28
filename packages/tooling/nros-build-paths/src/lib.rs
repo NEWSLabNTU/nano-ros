@@ -1434,6 +1434,11 @@ pub mod locate {
         /// `builds_in_place = true` (issue 1834): the tree's own build writes
         /// into it, so [`try_source`] does not watch the whole tree.
         pub builds_in_place: bool,
+        /// A `[provided.<name>]` row (RFC-0144 D3): a resource nobody can
+        /// provision, such as a vendor SDK's sysroot. Only the user states
+        /// it, so the ladder stops after the project rung and its refusal
+        /// names the ways to state it, never `nros setup`.
+        pub provided: bool,
     }
 
     /// Which rung answered.
@@ -1503,10 +1508,33 @@ pub mod locate {
     pub struct Refusal {
         pub name: String,
         pub trace: Vec<Step>,
+        /// The row's `env`, for a provided row's remedy.
+        pub env: Option<String>,
+        /// The row is a provided one ([`Row::provided`]).
+        pub provided: bool,
     }
 
     impl std::fmt::Display for Refusal {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            if self.provided {
+                writeln!(
+                    f,
+                    "{}: not stated anywhere this build looks, and nros cannot provision it:",
+                    self.name
+                )?;
+                for s in &self.trace {
+                    writeln!(f, "  {:<10} {}", s.rung, s.saw)?;
+                }
+                write!(
+                    f,
+                    "state it in the project's system.toml (`[sources] {} = \"<dir>\"`)",
+                    self.name
+                )?;
+                if let Some(env) = &self.env {
+                    write!(f, ", or set ${env}")?;
+                }
+                return Ok(());
+            }
             writeln!(
                 f,
                 "{}: not provisioned anywhere this build looks:",
@@ -1735,6 +1763,15 @@ pub mod locate {
             }),
         }
 
+        if row.provided {
+            return Err(Refusal {
+                name: row.name.clone(),
+                trace,
+                env: row.env.clone(),
+                provided: true,
+            });
+        }
+
         if let (Some(why), Some(d), Some(c)) = (&ctx.checkout_edit, &row.dest, &ctx.checkout) {
             return Ok(take(Rung::LocalEdit, c.join(d), why.clone(), &mut trace));
         }
@@ -1792,6 +1829,8 @@ pub mod locate {
         Err(Refusal {
             name: row.name.clone(),
             trace,
+            env: row.env.clone(),
+            provided: false,
         })
     }
 
@@ -2062,6 +2101,51 @@ location = \"store\"
             assert!(r.to_string().contains("nros setup --source rosidl"), "{r}");
             fill(&store_path(&row, &ctx.store));
             assert_eq!(resolve(&row, &ctx).unwrap().rung, Rung::Store);
+        }
+
+        // RFC-0144 D3.
+        #[test]
+        fn a_provided_row_stops_at_the_project_and_names_how_to_state_it() {
+            let t = tmp("provided");
+            let checkout = t.join("co");
+            fill(&checkout.join("vendor/sysroot"));
+            let row = Row {
+                name: "sysroot-x".into(),
+                env: Some("NROS_SYSROOT_X".into()),
+                dest: Some("vendor/sysroot".into()),
+                provided: true,
+                ..Row::default()
+            };
+            let ctx = Ctx {
+                checkout: Some(checkout),
+                store: t.join("s"),
+                ..Ctx::default()
+            };
+            // Neither the store nor a checkout copy is a rung for it.
+            let r = resolve(&row, &ctx).unwrap_err();
+            let text = r.to_string();
+            assert!(
+                text.contains("[sources] sysroot-x") && text.contains("$NROS_SYSROOT_X"),
+                "{text}"
+            );
+            assert!(!text.contains("nros setup"), "{text}");
+            assert!(
+                r.trace
+                    .iter()
+                    .all(|s| s.rung != "store" && s.rung != "checkout"),
+                "{r:?}"
+            );
+            // The user's statement answers, env or project.
+            let ctx = Ctx {
+                project: Some(t.join("mine")),
+                ..ctx
+            };
+            assert_eq!(resolve(&row, &ctx).unwrap().rung, Rung::Project);
+            let ctx = Ctx {
+                env_value: Some(t.join("env")),
+                ..ctx
+            };
+            assert_eq!(resolve(&row, &ctx).unwrap().rung, Rung::Env);
         }
 
         const SUB: &str = "\

@@ -172,23 +172,49 @@ dotted name reads as nested TOML tables both in the index and as a
   `[source.<name>]` cannot hold it: that row requires a `version` and refuses
   unknown fields.
 - **Carriers, per road** (each one's absence is a refusal, never a silent
-  host build):
+  host build). The board names the resource (`[board.linux] sysroot =
+  "sysroot-linux-aarch64-musl"`), and `nros build` locates it with the
+  bringup as the project, since `[sources]` is read from the bringup's own
+  file:
   - **`nros build`, CMake road:** the configure command gets
-    `-DNROS_SYSROOT=<dir>` and `-DNROS_LINK_MODE=<mode>`, cache variables the
-    toolchain file reads.
-  - **A bare `cmake` of the leaf:** the toolchain file asks the same
-    questions itself. It includes `NanoRosLocate.cmake`, whose `nros locate
-    --format cmake` answers the sysroot; `nros dev image leaf-system` answers the
-    link mode from the leaf's `system.toml`.
-  - **Cargo road:** `nros-cargo.toml`'s dynamic overlay carries
-    `-C link-arg=--sysroot=<dir>`.
+    `-DNROS_SYSROOT=<dir>`, which the toolchain file reads. It stays off the
+    generated root, which is machine-independent. `NROS_LINK_MODE` and the
+    loader come in the root (D2).
+  - **A bare `cmake` of the leaf:** it states all three itself, with
+    `-DNROS_LINK_MODE`, `-DNROS_DYNAMIC_LOADER` and `-DNROS_SYSROOT`, and the
+    toolchain file refuses a dynamic link missing either of the last two. That
+    is the ladder's arg rung. Asking `nros locate` and `nros dev image
+    leaf-system` from the toolchain file, as first written here, was dropped
+    in W8.c: a bare configure that states the link mode by hand can state the
+    sysroot the same way.
+  - **Cargo road:** the board's dynamic table names `${sysroot}`, which the
+    settings writer fills in.
+  - **How the sysroot reaches the link (measured in W8.c, zig 0.17.1):** not
+    as `--sysroot`. zig puts the sysroot in front of EVERY `-L`, absolute ones
+    included, and searches none of its directories by default, so a Rust link
+    given `--sysroot` lost rustc's own archive directories (`unable to open
+    library directory "<sysroot>/<abs path>"`). zig also keeps its own libc
+    and headers whatever the sysroot holds. The sysroot is therefore the
+    loader's own library directories, named whole: `-L<sysroot>/lib
+    -L<sysroot>/usr/lib` on both roads, with the CMake road also putting it on
+    `CMAKE_FIND_ROOT_PATH` so a node's `find_library` / `find_path` look
+    there first. zig does not search the sysroot's headers either (a vendor
+    header under `usr/include` was not found), so the CMake road compiles C
+    and C++ with `-idirafter <sysroot>/usr/include`: after zig's own libc
+    headers, never before them, so the C library a node compiles against
+    stays one. An override GCC gets `CMAKE_SYSROOT`, which it reads as GCC
+    does.
 - **Search paths and include directories** for the vendor's libraries stay
   in the node's `CMakeLists.txt` (`target_include_directories`,
   `target_link_libraries(... ss_mpi svp_acl)`, `find_library` under
   `CMAKE_SYSROOT`). That is the acceptance line's "named only in its own
   CMake".
-- **No sysroot:** a dynamic image refuses, naming the resource and the three
-  ways to state it. A static image never asks.
+- **No sysroot:** a dynamic image refuses, naming the resource and the ways
+  to state it. A static image never asks.
+- **The host metadata probe** builds every C++ node for the host before the
+  device configure, so a node linking a device-only library by bare name
+  fails the probe. W8.c measured it and filed it as issue 3030. Until that is
+  decided, a node guards such a link with `if(CMAKE_CROSSCOMPILING)`.
 
 ### D4 — Running a dynamic image on this machine
 

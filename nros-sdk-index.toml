@@ -1364,6 +1364,20 @@ smoke = [
 dist.linux-x86_64 = { url = "https://github.com/renode/renode/releases/download/v1.17.0/renode-1.17.0.linux-portable.tar.gz", sha256 = "4ba7c68b59e2447f188ef4b4b112fcccd2802582c460beedceb63b84e5605a5f", floor = { glibc = "2.29", glibcxx = "3.4.26" } }
 dist.linux-arm64 = { url = "https://github.com/renode/renode/releases/download/v1.17.0/renode-1.17.0.linux-arm64-portable.tar.gz", sha256 = "e9051578411441bfb47b77de0381cfba3badce03663367fab561472fd7807f1f", floor = { glibc = "2.34", glibcxx = "3.4.26" } }
 
+# --- Provided resources (RFC-0144 D3): directories nobody can provision, which
+# only the user states. Located through the one ladder with no store or
+# checkout rung: `nros locate <name> --why` reads arg > env > the project's
+# `[sources] <name> = "<dir>"`, and a build that needs one and finds none
+# refuses, naming those ways to state it. Never named in a board's or an RMW's
+# `packages`: `nros setup` has nothing to fetch. ---
+
+# The device's userland, from the SoC vendor's SDK: its musl, its loader and
+# the vendor's shared libraries. A `link = "dynamic"` image on
+# `linux-aarch64-musl` links against the libraries under it.
+[provided.sysroot-linux-aarch64-musl]
+env = "NROS_SYSROOT_LINUX_AARCH64_MUSL"
+description = "the aarch64 musl sysroot of the device's vendor SDK (its lib/ and usr/lib/ hold the device's musl and the vendor's shared libraries)"
+
 # --- RMW host packages (Phase 191.6.a): the RMW axis, orthogonal to the board.
 # `nros setup <board> --rmw <name>` resolves `board.packages ∪ rmw.packages`
 # (default `--rmw zenoh`). Boards list only platform/toolchain packages; the RMW

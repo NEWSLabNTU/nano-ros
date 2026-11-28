@@ -1011,9 +1011,13 @@ pub struct BoardLinux {
     /// program interpreter a dynamic image names. The one place it is
     /// spelled; both roads read it from here.
     pub dynamic_loader: String,
+    /// The `[provided.<name>]` resource a dynamic image links against: the
+    /// device's userland from its vendor SDK (RFC-0144 D3).
+    pub sysroot: String,
     /// The `[target.<triple>]` table a dynamic image's cargo settings use in
     /// place of `cargo_config`'s. `${zig_link}` names the link driver the
-    /// settings writer generates for zig. The loader is added to its
+    /// settings writer generates for zig, and `${sysroot}` the located
+    /// [`Self::sysroot`]. The loader is added to its
     /// `rustflags` from [`Self::dynamic_loader`], never written here.
     pub dynamic_cargo_config: String,
 }
@@ -1347,13 +1351,24 @@ impl BoardDescriptor {
     /// `[board.linux] dynamic_cargo_config`'s and the board's loader added to
     /// its `rustflags`. `link` is the image's statement, `None` when it
     /// states none.
+    ///
+    /// `sysroot` is the located [`BoardLinux::sysroot`], which a dynamic
+    /// image cannot build without; the caller locates it
+    /// (`link_check::dynamic_sysroot`).
     pub fn cargo_config_for(
         &self,
         link: Option<nros_orchestration_ir::link_mode::LinkMode>,
+        sysroot: Option<&Path>,
     ) -> Result<Option<String>, String> {
         let names = self.names.join(", ");
         let (Some(linux), Some(_)) = (&self.linux, self.dynamic_loader_for(link)?) else {
             return Ok(self.cargo_config.clone());
+        };
+        let Some(sysroot) = sysroot else {
+            return Err(format!(
+                "board `{names}`: a dynamic image needs `{}` located, and none was given",
+                linux.sysroot
+            ));
         };
         let mut doc: toml_edit::DocumentMut = self
             .cargo_config
@@ -1361,9 +1376,13 @@ impl BoardDescriptor {
             .unwrap_or_default()
             .parse()
             .map_err(|e| format!("board `{names}`: its `cargo_config` does not parse: {e}"))?;
-        let dynamic: toml_edit::DocumentMut = linux.dynamic_cargo_config.parse().map_err(|e| {
-            format!("board `{names}`: `[board.linux] dynamic_cargo_config` does not parse: {e}")
-        })?;
+        let dynamic: toml_edit::DocumentMut = linux
+            .dynamic_cargo_config
+            .replace("${sysroot}", &path_for_template(sysroot))
+            .parse()
+            .map_err(|e| {
+                format!("board `{names}`: `[board.linux] dynamic_cargo_config` does not parse: {e}")
+            })?;
         let Some(targets) = dynamic.get("target").and_then(toml_edit::Item::as_table) else {
             return Err(format!(
                 "board `{names}`: `[board.linux] dynamic_cargo_config` states no \
@@ -4722,7 +4741,7 @@ mod link_mode_tests {
     fn a_static_image_keeps_the_boards_own_settings() {
         let b = shipped("linux-aarch64-musl");
         for link in [None, Some(LinkMode::Static)] {
-            assert_eq!(b.cargo_config_for(link).unwrap(), b.cargo_config);
+            assert_eq!(b.cargo_config_for(link, None).unwrap(), b.cargo_config);
             assert_eq!(b.dynamic_loader_for(link).unwrap(), None);
         }
     }
@@ -4731,7 +4750,7 @@ mod link_mode_tests {
     fn a_dynamic_image_swaps_the_target_table_and_adds_the_loader_once() {
         let b = shipped("linux-aarch64-musl");
         let text = b
-            .cargo_config_for(Some(LinkMode::Dynamic))
+            .cargo_config_for(Some(LinkMode::Dynamic), Some(Path::new("/vendor/sysroot")))
             .unwrap()
             .unwrap();
         let doc: toml::Table = toml::from_str(&text).unwrap();
@@ -4751,6 +4770,21 @@ mod link_mode_tests {
             1,
             "{flags:?}"
         );
+        // The located sysroot reaches the link as the loader's own library
+        // directories, never as `--sysroot` (which zig applies to every `-L`).
+        for dir in [
+            "link-arg=-L/vendor/sysroot/lib",
+            "link-arg=-L/vendor/sysroot/usr/lib",
+        ] {
+            assert!(flags.contains(&dir), "{flags:?}");
+        }
+        assert!(!flags.iter().any(|f| f.contains("--sysroot")), "{flags:?}");
+        // With none located, a dynamic image is refused rather than linked
+        // against nothing.
+        let e = b
+            .cargo_config_for(Some(LinkMode::Dynamic), None)
+            .unwrap_err();
+        assert!(e.contains("sysroot-linux-aarch64-musl"), "{e}");
         // The rest of the board's settings stay: the C compilers cc-rs uses.
         assert_eq!(
             doc["env"]["CC_aarch64_unknown_linux_musl"].as_str(),
@@ -4766,9 +4800,12 @@ mod link_mode_tests {
     fn stating_a_link_mode_on_a_board_without_one_is_refused() {
         let host = shipped("linux");
         assert!(host.linux.is_none());
-        assert_eq!(host.cargo_config_for(None).unwrap(), host.cargo_config);
+        assert_eq!(
+            host.cargo_config_for(None, None).unwrap(),
+            host.cargo_config
+        );
         for m in [LinkMode::Static, LinkMode::Dynamic] {
-            let e = host.cargo_config_for(Some(m)).unwrap_err();
+            let e = host.cargo_config_for(Some(m), None).unwrap_err();
             assert!(e.contains("Remove `link`"), "{e}");
             assert!(host.dynamic_loader_for(Some(m)).is_err());
         }

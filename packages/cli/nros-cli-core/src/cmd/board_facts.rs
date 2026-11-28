@@ -637,7 +637,8 @@ fn pick_from(
     board: Option<&str>,
 ) -> Result<Picked> {
     let origin = path.display().to_string();
-    // RFC-0103 D3 rung 3 — a `[sources]` key names a `[source.*]` row, and a
+    // RFC-0103 D3 rung 3 — a `[sources]` key names a `[source.*]` row (or a
+    // `[provided.*]` one, RFC-0144 D3), and a
     // misspelt one would be ignored by every reader (the ladder asks by NAME),
     // so it is refused here, on every configure, naming the rows that exist.
     if !system.sources.is_empty() || !system.tools.is_empty() {
@@ -646,13 +647,17 @@ fn pick_from(
             let tables = [
                 (
                     "sources",
-                    "source",
+                    "[source.*] or [provided.*]",
                     &system.sources,
-                    index.source.keys().collect::<Vec<_>>(),
+                    index
+                        .source
+                        .keys()
+                        .chain(index.provided.keys())
+                        .collect::<Vec<_>>(),
                 ),
                 (
                     "tools",
-                    "tool",
+                    "[tool.*]",
                     &system.tools,
                     index.tool.keys().collect::<Vec<_>>(),
                 ),
@@ -662,7 +667,7 @@ fn pick_from(
                     if !known.contains(&key) {
                         let known: Vec<&str> = known.iter().map(|s| s.as_str()).collect();
                         return Err(eyre!(
-                            "{origin}: [{table}] names `{key}`, which is no [{row}.*] row in {} \
+                            "{origin}: [{table}] names `{key}`, which is no {row} row in {} \
                              — known: {}",
                             index_path.display(),
                             known.join(", ")

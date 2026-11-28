@@ -91,6 +91,18 @@ build against a tree of your own.
 | `NETX_DIR`               | NetX Duo source              |
 | `CYCLONEDDS_SOURCE_DIR`  | Cyclone DDS source           |
 
+### Provided resources
+
+A provided resource is a directory nobody can download for you, such as the
+sysroot of a device vendor's SDK. It is found through the same ladder with
+two rungs: this variable, then the bringup's `[sources]` row in
+`system.toml`. There is no store or checkout copy. A build that needs one and
+finds neither stops and names both ways to state it.
+
+| Variable                          | Directory                                                             |
+|-----------------------------------|-----------------------------------------------------------------------|
+| `NROS_SYSROOT_LINUX_AARCH64_MUSL` | The device's sysroot, which a `link = "dynamic"` image on `linux-aarch64-musl` links against |
+
 `FREERTOS_PORT`, `FREERTOS_CONFIG_DIR`, `THREADX_CONFIG_DIR` and
 `NETX_CONFIG_DIR` are board facts: each board's `nros-board.toml` states
 them, and the build carries them from there. They are not user inputs.
