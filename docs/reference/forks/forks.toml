@@ -65,6 +65,12 @@ upstream = "lwip-tcpip/lwip"
 base = "STABLE-2_2_1_RELEASE"
 
 [[fork]]
+name = "freertos-kernel"
+path = "third-party/freertos/kernel"
+upstream = "FreeRTOS/FreeRTOS-Kernel"
+base = "V11.2.0"
+
+[[fork]]
 name = "threadx"
 path = "third-party/threadx/kernel"
 upstream = "eclipse-threadx/threadx"
