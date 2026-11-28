@@ -403,6 +403,15 @@ covers should shrink as the classes grow; re-read the tier-1/tier-2 sweep
 lines after a run with this in. Test: `runner-sweep-eviction-order`'s
 class-key case, mutation-checked against the script without the change.
 
+Re-measured 2026-11-28 on newslab-118, during the nros12 re-cuts:
+`runner-sweep --disk --check` (without this change) reported
+`build/fixture-classes` at 117.6 GiB, up from 60.4, out of 156.8 GiB that
+sits in no area, while the `fixtures` area stood at exactly its 280 GiB budget.
+So the default sweep would have freed nothing. The tier-2 nightly's preflight
+refused at 24 GiB free on a volume other tenants share. With the class keys in
+the `fixtures` area, the same budget covers them, which frees about the
+classes' size at that budget.
+
 ## Next step (2026-11-27)
 
 Re-measure the tier-1 fixture build's PEAK end to end, with (c2) in
