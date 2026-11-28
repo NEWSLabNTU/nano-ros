@@ -27,8 +27,8 @@ names = ["linux-aarch64-musl"]
 platform = "posix"
 toolchain = "stable"
 entry_kind = "hosted-main"
-# The CMake road's module, `cmake/board/nano-ros-board-linux-aarch64-musl.cmake`:
-# it refuses C and C++ for now, rather than building a host program.
+# The CMake road's module, `cmake/board/nano-ros-board-linux-aarch64-musl.cmake`
+# (RFC-0144): C and C++ cross-compile through the board's toolchain file below.
 cmake_module = "linux-aarch64-musl"
 # The device's kernel owns the network stack, as on the host board.
 supported_netstacks = []
@@ -47,6 +47,11 @@ AR_aarch64_unknown_linux_musl = "zig-ar"
 CFLAGS_aarch64_unknown_linux_musl = "--target=aarch64-linux-musl -fno-sanitize=all"
 CXXFLAGS_aarch64_unknown_linux_musl = "--target=aarch64-linux-musl -fno-sanitize=all"
 '''
+
+# RFC-0144 D1 — the C and C++ cross toolchain: the provisioned zig, or a GCC
+# named by NROS_LINUX_MUSL_TOOLCHAIN_PREFIX.
+[board.cmake]
+toolchain_file = "cmake/toolchain/aarch64-linux-musl.cmake"
 
 [board.entry]
 # The host board's runtime, cross-built.

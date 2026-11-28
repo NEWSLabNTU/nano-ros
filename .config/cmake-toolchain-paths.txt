@@ -22,3 +22,4 @@ cmake/toolchain/riscv64-lld-wrapper.sh
 cmake/toolchain/riscv64-threadx.cmake
 cmake/toolchain/arm-freertos-armcr5f.cmake
 cmake/toolchain/arm-freertos-tiarmclang-cr5f.cmake
+cmake/toolchain/aarch64-linux-musl.cmake

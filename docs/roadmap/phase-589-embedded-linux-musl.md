@@ -141,7 +141,8 @@ Each piece of hand wiring is a work item below.
   [RFC-0144](../design/0144-cross-linux-vendor-shared-libraries.md); in
   progress).
 - **Work items** (RFC-0144's decisions, in order):
-  - **W8.a — the toolchain (D1).** `cmake/toolchain/aarch64-linux-musl.cmake`:
+  - **W8.a — the toolchain (D1).** DONE (2026-11-29): a static C++ talker
+    from `nros new --lang cpp` builds and publishes under qemu-user. `cmake/toolchain/aarch64-linux-musl.cmake`:
     the override prefix, then the provisioned zig through a new zig resolver
     shape with no PATH rung, which `check-cross-toolchain-provenance` accepts
     as a third shape. The board names the file in `[board.cmake]

@@ -224,6 +224,79 @@ function(nros_cross_toolchain_resolve)
     set(${_A_OUT_ORIGIN} "NOT FOUND" PARENT_SCOPE)
 endfunction()
 
+# The build-tree half of a report, shared by every resolver shape: a build
+# directory CMake already locked to a different compiler is refused (the
+# comment at the call in nros_cross_toolchain_report says why). C and CXX are
+# the compilers this configure resolves, absolute or a name on PATH.
+#
+#   _nros_ct_refuse_changed_compiler(C <c compiler> CXX <c++ compiler>
+#                                    ORIGIN <origin> OVERRIDE_VAR <var>)
+function(_nros_ct_refuse_changed_compiler)
+    cmake_parse_arguments(_A "" "C;CXX;ORIGIN;OVERRIDE_VAR" "" ${ARGN})
+    file(REMOVE "${CMAKE_BINARY_DIR}/.nros-toolchain-changed")
+    foreach(_lang C CXX)
+        # Read the PERSISTED file, not the variable. There is normally no
+        # `CMAKE_CXX_COMPILER` cache entry for a cross build: the toolchain
+        # file sets it as a NORMAL variable, so CMakeDetermine<LANG>Compiler
+        # records the result only in CMakeFiles/<ver>/CMake<LANG>Compiler.cmake
+        # and the variable is empty again the next time this file is read.
+        # Checking the variable therefore looked correct and detected nothing —
+        # verified against the very build tree that motivated the check.
+        set(_have "")
+        file(GLOB _cc_files
+             "${CMAKE_BINARY_DIR}/CMakeFiles/*/CMake${_lang}Compiler.cmake")
+        foreach(_cc_file IN LISTS _cc_files)
+            file(READ "${_cc_file}" _cc_txt)
+            if(_cc_txt MATCHES "set\\(CMAKE_${_lang}_COMPILER \"([^\"]+)\"")
+                set(_have "${CMAKE_MATCH_1}")
+            endif()
+        endforeach()
+        if("${_have}" STREQUAL "" AND NOT "${CMAKE_${_lang}_COMPILER}" STREQUAL "")
+            set(_have "${CMAKE_${_lang}_COMPILER}")
+        endif()
+        if("${_have}" STREQUAL "")
+            continue()
+        endif()
+        set(_want "${_A_${_lang}}")
+        if(NOT IS_ABSOLUTE "${_want}")
+            unset(_nros_ct_want CACHE)
+            find_program(_nros_ct_want "${_want}")
+            if(_nros_ct_want)
+                set(_want "${_nros_ct_want}")
+            endif()
+            unset(_nros_ct_want CACHE)
+        endif()
+        get_filename_component(_have_real "${_have}" REALPATH)
+        get_filename_component(_want_real "${_want}" REALPATH)
+        if(NOT "${_have_real}" STREQUAL "${_want_real}")
+            # phase-548 W6 — say so to `nros build` in a file, not only in the
+            # message: it reconfigures this directory fresh when it finds one
+            # (cmd/build.rs, `TOOLCHAIN_CHANGED_MARKER`). A file because the
+            # configure's output goes straight to the terminal, and a message's
+            # wording is not an interface. A bare `cmake` keeps the refusal.
+            file(WRITE "${CMAKE_BINARY_DIR}/.nros-toolchain-changed"
+                 "lang=${_lang}\nhave=${_have}\nwant=${_want}\norigin=${_A_ORIGIN}\n")
+            # issue 1117 (a compiler changed in place, unnoticed); phase-548 W6 (`nros build`
+            # reconfigures fresh).
+            message(FATAL_ERROR
+                "nano-ros: this build directory is already configured with a DIFFERENT "
+                "${_lang} compiler.\n"
+                "  build tree uses:  ${_have}\n"
+                "  toolchain resolves: ${_want}  (via ${_A_ORIGIN})\n"
+                "\n"
+                "  CMake bakes the compiler into CMakeFiles/<ver>/CMake${_lang}Compiler.cmake on\n"
+                "  the first configure and reloads it afterwards, so it CANNOT be changed in\n"
+                "  place — and it does not complain, so the change goes unnoticed:\n"
+                "  the provenance line above would describe a compiler nothing here uses.\n"
+                "  Configure into a FRESH build directory (or delete this one) so the\n"
+                "  resolved toolchain is the one that compiles. 'nros build' does this for\n"
+                "  you: it reconfigures this directory fresh and says so.\n"
+                "  If the build tree's compiler is the one you want, select it explicitly:\n"
+                "      -D${_A_OVERRIDE_VAR}=<prefix of ${_have}>")
+        endif()
+    endforeach()
+endfunction()
+
 # ---------------------------------------------------------------------------
 # nros_cross_toolchain_report(TOOL <t> PREFIX <resolved> ORIGIN <o>
 #                             OVERRIDE_VAR <NROS_..._PREFIX>)
@@ -323,71 +396,8 @@ function(nros_cross_toolchain_report)
     # directory" is the honest answer rather than the `rm -rf` antipattern:
     # CMake itself declares a compiler change unrecoverable in place, and no
     # dependency edge can express it.
-    file(REMOVE "${CMAKE_BINARY_DIR}/.nros-toolchain-changed")
-    foreach(_lang_pair "C:gcc" "CXX:g++")
-        string(REPLACE ":" ";" _lp "${_lang_pair}")
-        list(GET _lp 0 _lang)
-        list(GET _lp 1 _suffix)
-        # Read the PERSISTED file, not the variable. There is normally no
-        # `CMAKE_CXX_COMPILER` cache entry for a cross build: the toolchain
-        # file sets it as a NORMAL variable, so CMakeDetermine<LANG>Compiler
-        # records the result only in CMakeFiles/<ver>/CMake<LANG>Compiler.cmake
-        # and the variable is empty again the next time this file is read.
-        # Checking the variable therefore looked correct and detected nothing —
-        # verified against the very build tree that motivated the check.
-        set(_have "")
-        file(GLOB _cc_files
-             "${CMAKE_BINARY_DIR}/CMakeFiles/*/CMake${_lang}Compiler.cmake")
-        foreach(_cc_file IN LISTS _cc_files)
-            file(READ "${_cc_file}" _cc_txt)
-            if(_cc_txt MATCHES "set\\(CMAKE_${_lang}_COMPILER \"([^\"]+)\"")
-                set(_have "${CMAKE_MATCH_1}")
-            endif()
-        endforeach()
-        if("${_have}" STREQUAL "" AND NOT "${CMAKE_${_lang}_COMPILER}" STREQUAL "")
-            set(_have "${CMAKE_${_lang}_COMPILER}")
-        endif()
-        if("${_have}" STREQUAL "")
-            continue()
-        endif()
-        set(_want "${_A_PREFIX}-${_suffix}")
-        if(NOT IS_ABSOLUTE "${_want}")
-            unset(_nros_ct_want CACHE)
-            find_program(_nros_ct_want "${_want}")
-            if(_nros_ct_want)
-                set(_want "${_nros_ct_want}")
-            endif()
-            unset(_nros_ct_want CACHE)
-        endif()
-        get_filename_component(_have_real "${_have}" REALPATH)
-        get_filename_component(_want_real "${_want}" REALPATH)
-        if(NOT "${_have_real}" STREQUAL "${_want_real}")
-            # phase-548 W6 — say so to `nros build` in a file, not only in the
-            # message: it reconfigures this directory fresh when it finds one
-            # (cmd/build.rs, `TOOLCHAIN_CHANGED_MARKER`). A file because the
-            # configure's output goes straight to the terminal, and a message's
-            # wording is not an interface. A bare `cmake` keeps the refusal.
-            file(WRITE "${CMAKE_BINARY_DIR}/.nros-toolchain-changed"
-                 "lang=${_lang}\nhave=${_have}\nwant=${_want}\norigin=${_A_ORIGIN}\n")
-            # issue 1117 (a compiler changed in place, unnoticed); phase-548 W6 (`nros build`
-            # reconfigures fresh).
-            message(FATAL_ERROR
-                "nano-ros: this build directory is already configured with a DIFFERENT "
-                "${_lang} compiler.\n"
-                "  build tree uses:  ${_have}\n"
-                "  toolchain resolves: ${_want}  (via ${_A_ORIGIN})\n"
-                "\n"
-                "  CMake bakes the compiler into CMakeFiles/<ver>/CMake${_lang}Compiler.cmake on\n"
-                "  the first configure and reloads it afterwards, so it CANNOT be changed in\n"
-                "  place — and it does not complain, so the change goes unnoticed:\n"
-                "  the provenance line above would describe a compiler nothing here uses.\n"
-                "  Configure into a FRESH build directory (or delete this one) so the\n"
-                "  resolved toolchain is the one that compiles. 'nros build' does this for\n"
-                "  you: it reconfigures this directory fresh and says so.\n"
-                "  If the build tree's compiler is the one you want, select it explicitly:\n"
-                "      -D${_A_OVERRIDE_VAR}=<prefix of ${_have}>")
-        endif()
-    endforeach()
+    _nros_ct_refuse_changed_compiler(C "${_A_PREFIX}-gcc" CXX "${_A_PREFIX}-g++"
+                                     ORIGIN "${_A_ORIGIN}" OVERRIDE_VAR "${_A_OVERRIDE_VAR}")
 
     if("${_A_ORIGIN}" STREQUAL "NOT FOUND")
         message(FATAL_ERROR
@@ -495,6 +505,135 @@ function(nros_gated_toolchain_report)
     message(STATUS
         "nano-ros: ${_A_TOOL} \"${_ver}\" via ${_A_ROOT_VAR}=${${_A_ROOT_VAR}} — "
         "${_A_COMPILER} (${_stated})")
+endfunction()
+
+# ---------------------------------------------------------------------------
+# A ZIG-DRIVEN CROSS TOOLCHAIN (RFC-0144 D1): a cross Linux board whose C and
+# C++ compile with the provisioned zig, or with a GCC the user names. Two
+# rungs, in order:
+#
+#   1. OVERRIDE_VAR, a GCC prefix (`/path/bin/<prefix>`, so `<prefix>-gcc`
+#      exists): a vendor's musl gcc. The cache entry or the environment
+#      variable of the same name.
+#   2. The SDK store's `[tool.<TOOL>]` at the PINNED version only:
+#      `<store>/<TOOL>/<pin>/bin/zig-cc`, `zig-c++`, `zig-ar` (the dist's
+#      one-word entry points; a two-word CC loses its second word).
+#
+# There is NO PATH rung. The GCC helper's would find a stray
+# `<prefix>-gcc` on PATH ahead of the pin, and a zig on PATH is a different
+# zig from the one the index pins.
+#
+#   nros_zig_toolchain_resolve(TOOL <tool> OVERRIDE_VAR <NROS_..._PREFIX>
+#                              OUT_CC <var> OUT_CXX <var> OUT_AR <var>
+#                              OUT_ORIGIN <var>)
+#
+# OUT_ORIGIN is `override <VAR>`, `SDK store` or `NOT FOUND`.
+function(nros_zig_toolchain_resolve)
+    cmake_parse_arguments(_A "" "TOOL;OVERRIDE_VAR;OUT_CC;OUT_CXX;OUT_AR;OUT_ORIGIN" "" ${ARGN})
+    set(_ov "")
+    if(DEFINED ${_A_OVERRIDE_VAR} AND NOT "${${_A_OVERRIDE_VAR}}" STREQUAL "")
+        set(_ov "${${_A_OVERRIDE_VAR}}")
+    elseif(DEFINED ENV{${_A_OVERRIDE_VAR}} AND NOT "$ENV{${_A_OVERRIDE_VAR}}" STREQUAL "")
+        set(_ov "$ENV{${_A_OVERRIDE_VAR}}")
+    endif()
+    if(NOT "${_ov}" STREQUAL "")
+        set(${_A_OUT_CC} "${_ov}-gcc" PARENT_SCOPE)
+        set(${_A_OUT_CXX} "${_ov}-g++" PARENT_SCOPE)
+        set(${_A_OUT_AR} "${_ov}-ar" PARENT_SCOPE)
+        set(${_A_OUT_ORIGIN} "override ${_A_OVERRIDE_VAR}" PARENT_SCOPE)
+        return()
+    endif()
+    _nros_ct_store_root(_store_root)
+    nros_sdk_pin("${_A_TOOL}" _pin_ver _pin_upstream)
+    set(_bin "${_store_root}/${_A_TOOL}/${_pin_ver}/bin")
+    if(NOT "${_pin_ver}" STREQUAL "" AND EXISTS "${_bin}/zig-cc")
+        set(${_A_OUT_CC} "${_bin}/zig-cc" PARENT_SCOPE)
+        set(${_A_OUT_CXX} "${_bin}/zig-c++" PARENT_SCOPE)
+        set(${_A_OUT_AR} "${_bin}/zig-ar" PARENT_SCOPE)
+        set(${_A_OUT_ORIGIN} "SDK store" PARENT_SCOPE)
+        return()
+    endif()
+    set(${_A_OUT_CC} "zig-cc" PARENT_SCOPE)
+    set(${_A_OUT_CXX} "zig-c++" PARENT_SCOPE)
+    set(${_A_OUT_AR} "zig-ar" PARENT_SCOPE)
+    set(${_A_OUT_ORIGIN} "NOT FOUND" PARENT_SCOPE)
+endfunction()
+
+# The provenance line for nros_zig_toolchain_resolve, plus what every report
+# owes: NOT FOUND is refused, a build tree locked to another compiler is
+# refused, and an override GCC below the C++ floor is recorded for the C++
+# entry's refusal (issue 1936), as nros_cross_toolchain_report records one.
+#
+#   nros_zig_toolchain_report(TOOL <tool> CC <cc> CXX <c++> ORIGIN <origin>
+#                             OVERRIDE_VAR <NROS_..._PREFIX>)
+function(nros_zig_toolchain_report)
+    cmake_parse_arguments(_A "" "TOOL;CC;CXX;ORIGIN;OVERRIDE_VAR" "" ${ARGN})
+    get_property(_in_try_compile GLOBAL PROPERTY IN_TRY_COMPILE)
+    if(_in_try_compile)
+        return()
+    endif()
+    string(MAKE_C_IDENTIFIER "${_A_TOOL}" _memo)
+    get_property(_seen GLOBAL PROPERTY "_NROS_CT_REPORTED_${_memo}")
+    if(_seen)
+        return()
+    endif()
+    set_property(GLOBAL PROPERTY "_NROS_CT_REPORTED_${_memo}" TRUE)
+
+    nros_sdk_pin("${_A_TOOL}" _pin_ver _pin_upstream)
+    set(_pin_text "unknown — no [tool.${_A_TOOL}] in nros-sdk-index.toml")
+    if(NOT "${_pin_upstream}" STREQUAL "")
+        set(_pin_text "${_pin_upstream}, store package ${_pin_ver}")
+    elseif(NOT "${_pin_ver}" STREQUAL "")
+        set(_pin_text "${_pin_ver}")
+    endif()
+
+    if("${_A_ORIGIN}" STREQUAL "NOT FOUND")
+        message(FATAL_ERROR
+            "nano-ros: no ${_A_TOOL} found (this board's C and C++ compile with it).\n"
+            "  Provision the pinned one:  nros setup --tool ${_A_TOOL}\n"
+            "  Or name a GCC of your own: -D${_A_OVERRIDE_VAR}=/path/to/bin/<prefix>\n"
+            "                             (the same name works as an environment variable)")
+    endif()
+
+    set(_ver "unknown")
+    if(_A_ORIGIN MATCHES "^override ")
+        set(_what "GCC")
+        execute_process(COMMAND "${_A_CC}" -dumpfullversion
+                        OUTPUT_VARIABLE _ver_out RESULT_VARIABLE _rc
+                        OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    else()
+        set(_what "${_A_TOOL}")
+        get_filename_component(_bin "${_A_CC}" DIRECTORY)
+        execute_process(COMMAND "${_bin}/zig" version
+                        OUTPUT_VARIABLE _ver_out RESULT_VARIABLE _rc
+                        OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    endif()
+    if(_rc EQUAL 0 AND NOT "${_ver_out}" STREQUAL "")
+        set(_ver "${_ver_out}")
+    endif()
+    message(STATUS
+        "nano-ros: ${_what} ${_ver} via ${_A_ORIGIN} — ${_A_CC} (${_A_TOOL} pin ${_pin_text})")
+
+    _nros_ct_refuse_changed_compiler(C "${_A_CC}" CXX "${_A_CXX}"
+                                     ORIGIN "${_A_ORIGIN}" OVERRIDE_VAR "${_A_OVERRIDE_VAR}")
+
+    if(_A_ORIGIN MATCHES "^override " AND _ver MATCHES "^([0-9]+)")
+        set(_major "${CMAKE_MATCH_1}")
+        if(_major LESS NROS_CROSS_GCC_FLOOR_MAJOR)
+            string(CONCAT _below_floor
+                "GCC ${_ver} (via ${_A_ORIGIN}) is below the C++ floor of "
+                "GCC ${NROS_CROSS_GCC_FLOOR_MAJOR}.\n"
+                "  It cannot compile the C++ nano-ros generates, so a C++\n"
+                "  entry is refused at configure instead of mid-build.\n"
+                "  Fix:  unset ${_A_OVERRIDE_VAR} to build with the pinned ${_A_TOOL}\n"
+                "        (${_pin_text}, from nros setup --tool ${_A_TOOL}),\n"
+                "  Or:   -D${_A_OVERRIDE_VAR}=/path/to/bin/<prefix> naming a GCC >= "
+                "${NROS_CROSS_GCC_FLOOR_MAJOR}.\n"
+                "  A C-only image is not refused.")
+            set_property(GLOBAL PROPERTY _NROS_CT_BELOW_FLOOR "${_below_floor}")
+            message(WARNING "nano-ros: ${_below_floor}")
+        endif()
+    endif()
 endfunction()
 
 # phase-578 W8.b (RFC-0137 D3) -- archives whose bytes do not depend on when
