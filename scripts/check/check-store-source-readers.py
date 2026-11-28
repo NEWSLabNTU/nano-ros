@@ -80,6 +80,10 @@ ALLOWED = {
     "packages/rmw/zenoh/nros-zpico-build/src/runner.rs": "error text naming the submodule",
     "just/check/docs.just": "skip text naming the submodule",
     "just/check/rmw.just": "skip text naming the submodule",
+    # Issue 2957 -- a GENERATED list of the island Zephyr configure's tracked
+    # inputs, submodule roots among them (hashed by pin). Nothing reads a tree
+    # through it.
+    "tests/fixtures/knob-delivery/island-shaped-zephyr/inputs.txt": "generated configure-input list",
     "just/check/lanes.just": "skip text naming the submodule",
     "packages/rmw/xrce/nros-rmw-xrce-cffi/build.rs": "error text naming the submodule",
     "packages/cli/nros-cli-core/src/orchestration/metadata_build.rs": "test fixture: a build-script panic text",
