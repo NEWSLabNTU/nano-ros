@@ -107,11 +107,21 @@ fn main() {
     // one identity per plan node and can name the same class twice. 2 covers
     // the pair case without charging every class for more; install past the
     // cap is a Full-style registration error, not silent reuse.
-    let max_class_instances = env_usize(
+    //
+    // Issue 3025 -- and the DERIVED count is the descriptor's `[image]
+    // class_instances`: how many nodes of one package the launch tree starts.
+    // A stated value (env, Kconfig, the board rung) still wins, but one below
+    // the count is refused here -- the instance past it could never register
+    // -- by the same rule the C component table uses.
+    let stated_class_instances = nros_zephyr_build::knob("NROS_RUNTIME_MAX_CLASS_INSTANCES")
+        .rung(rungs.max_class_instances)
+        .stated();
+    let max_class_instances = nros_sizing_descriptor::class_instances::resolve(
+        stated_class_instances,
+        described_class_instances(),
         "NROS_RUNTIME_MAX_CLASS_INSTANCES",
-        rungs.max_class_instances,
-        2,
-    );
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
 
     // phase-391 W5 regression fix — entity-registry slots per COMPONENT CELL.
     // The first heapless conversion borrowed the metadata twin's 32, which is
@@ -158,8 +168,10 @@ fn main() {
          /// (set via `NROS_RUNTIME_COMPONENT_SLOT_BYTES`, default 512).\n\
          pub const COMPONENT_SLOT_BYTES: usize = {component_slot_bytes};\n\
          \n\
-         /// Instances of one component class the per-class store holds\n\
-         /// (set via `NROS_RUNTIME_MAX_CLASS_INSTANCES`, default 2).\n\
+         /// Instances of one component class the per-class store holds:\n\
+         /// derived from how many nodes of one package the image's launch\n\
+         /// tree starts, else 2. Stating `NROS_RUNTIME_MAX_CLASS_INSTANCES`\n\
+         /// wins, but a value below the derived count is a build error.\n\
          pub const MAX_CLASS_INSTANCES: usize = {max_class_instances};\n\
          \n\
          /// Entity-registry slots per component cell, PER KIND\n\
@@ -169,7 +181,8 @@ fn main() {
     std::fs::write(Path::new(&out_dir).join("nros_runtime_config.rs"), contents).unwrap();
 }
 
-/// Issue 1655 -- `[image] cell_entities` from the descriptor this build was
+// Issue 3025.
+/// `[image] class_instances` from the descriptor this build was
 /// named, or `None` (no descriptor, or the field refused/absent).
 ///
 /// A descriptor that is named and cannot be read PANICS, as in every other
@@ -177,6 +190,13 @@ fn main() {
 /// is the silent default RFC-0100 D6 forbids. The rebuild edge is on the
 /// file's CONTENT, placed by `load_for_build_script` (issue 0491: never on the
 /// path variable's text).
+fn described_class_instances() -> Option<usize> {
+    let desc = nros_sizing_descriptor::from_build_env().unwrap_or_else(|e| panic!("{e}"))?;
+    desc.image.class_instances().stated().copied()
+}
+
+// Issue 1655.
+/// `[image] cell_entities`, the same way.
 fn described_cell_entities() -> Option<usize> {
     let desc = nros_sizing_descriptor::from_build_env().unwrap_or_else(|e| panic!("{e}"))?;
     desc.image.cell_entities().stated().copied()

@@ -91,12 +91,25 @@ int32_t nros_cpp_node_bind_c(const nros_cpp_node_t* node, void* node_out, void**
  * How many nodes of ONE C component an image may run. Each instance gets its
  * own state struct and `rcl_node_t`; a launch file that names the same package
  * more times than this is refused at boot, naming the package, rather than
- * sharing one instance. Define it (`-DRCLC_C_COMPONENT_MAX_INSTANCES=<n>`) on
- * the component's compile to raise it. 2 is the same per-class default the
- * Rust component store uses.
+ * sharing one instance.
+ *
+ * It is DERIVED: the per-build config header states how many nodes of one
+ * package the image's launch tree starts, and the table holds that many. With
+ * no count (no model was seen) it is 2, the Rust component store's builtin.
+ * Defining it (`-DRCLC_C_COMPONENT_MAX_INSTANCES=<n>`) on the component's
+ * compile wins, but a value below the derived count is a compile error: the
+ * node past it could never register.
  */
 #ifndef RCLC_C_COMPONENT_MAX_INSTANCES
+#if defined(RCLC_DERIVED_C_COMPONENT_INSTANCES) && RCLC_DERIVED_C_COMPONENT_INSTANCES > 0
+#define RCLC_C_COMPONENT_MAX_INSTANCES RCLC_DERIVED_C_COMPONENT_INSTANCES
+#else
 #define RCLC_C_COMPONENT_MAX_INSTANCES 2
+#endif
+#elif defined(RCLC_DERIVED_C_COMPONENT_INSTANCES) &&                                               \
+    RCLC_C_COMPONENT_MAX_INSTANCES < RCLC_DERIVED_C_COMPONENT_INSTANCES
+#error                                                                                             \
+    "RCLC_C_COMPONENT_MAX_INSTANCES is stated below the number of nodes this image's launch tree starts for one component package; raise it, or leave it unset and it is derived"
 #endif
 #if RCLC_C_COMPONENT_MAX_INSTANCES < 1
 #error "RCLC_C_COMPONENT_MAX_INSTANCES must be >= 1"

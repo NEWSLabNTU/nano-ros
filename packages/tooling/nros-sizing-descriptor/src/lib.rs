@@ -55,6 +55,7 @@
 //! the checkout directories it actually read from — the only exact answer, since
 //! a ROS topic is an absolute-looking string too.
 
+pub mod class_instances;
 pub mod defaults;
 pub mod fact;
 // Issue 1743 — the runtime's own service servers, priced from the two

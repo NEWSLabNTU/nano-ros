@@ -336,7 +336,11 @@ fn generate_config(
             "@CODEGEN_VERSION_MIN@",
             &crate::codegen_version::NROS_CODEGEN_VERSION_MIN.to_string(),
         )
-        .replace("@HAS_PARAM_SERVICES@", has_param_services());
+        .replace("@HAS_PARAM_SERVICES@", has_param_services())
+        .replace(
+            "@C_COMPONENT_INSTANCES@",
+            &c_component_instances().to_string(),
+        );
     // Phase 119.3: source-tree header is now a committed STUB that
     // `#error`s. Real header gets written PER-BUILD to
     // `<OUT_DIR>/nros-c-generated/rclc/detail/` (issue 1824).
@@ -427,7 +431,11 @@ fn generate_config(
             "@CODEGEN_VERSION_MIN@",
             &crate::codegen_version::NROS_CODEGEN_VERSION_MIN.to_string(),
         )
-        .replace("@HAS_PARAM_SERVICES@", has_param_services());
+        .replace("@HAS_PARAM_SERVICES@", has_param_services())
+        .replace(
+            "@C_COMPONENT_INSTANCES@",
+            &c_component_instances().to_string(),
+        );
 
     // Issue 0360 — stamp the variant into the header, and emit the matching
     // symbol into the archive, so a mismatch is a link error. issue 0369 —
@@ -608,6 +616,18 @@ fn emit_variant_symbol(out_dir: &str, suffix: Option<&str>) {
 /// channel (`DEP_NROS_C_PARAM_SERVICES`) so nros-cpp's companion copy of the
 /// header states the SAME value rather than re-deriving it from its own
 /// features, which feature unification could make disagree.
+// Issue 3025.
+/// `[image] class_instances` from the descriptor this build was
+/// named, or 0 (no descriptor, or the field refused): the count the C
+/// component instance table is sized from. A named descriptor that cannot be
+/// read panics, as in every other consumer.
+pub(crate) fn c_component_instances() -> usize {
+    nros_sizing_descriptor::from_build_env()
+        .unwrap_or_else(|e| panic!("{e}"))
+        .and_then(|d| d.image.class_instances().stated().copied())
+        .unwrap_or(0)
+}
+
 fn has_param_services() -> &'static str {
     let on = std::env::var_os("CARGO_FEATURE_PARAM_SERVICES").is_some()
         && std::env::var_os("CARGO_FEATURE_RMW_CFFI").is_some();
