@@ -315,3 +315,31 @@ Points 1 and 2 are met in the Status section above.
   and #4995 lands second re-checks the Pico rows. Today's worst Pico row is
   the Rust action server, at 77.30 %.
 
+
+## Pico re-check after the knob renames (2026-11-29, nros 139)
+
+This branch rebased onto main 5d3c969003, which carries the phase-581 W7
+knob renames (the board's caps moved to `[knobs.entity]`; the queryable cap
+stays dropped). The issue's recipe, Pico rows only, Zephyr 3.7.2 with SDK
+0.16.9. RAM is the linker's `RAM:` line, of 264 KiB.
+
+| Template | rust | c | cpp |
+| --- | --- | --- | --- |
+| talker | 195,448 B (72.30 %) | 182,744 B (67.60 %) | 180,064 B (66.61 %) |
+| listener | 193,720 B (71.66 %) | 183,464 B (67.87 %) | 177,680 B (65.73 %) |
+| server | 195,368 B (72.27 %) | 184,344 B (68.19 %) | 182,072 B (67.35 %) |
+| action-server | 209,632 B (77.54 %) | 209,144 B (77.36 %) | 206,456 B (76.37 %) |
+
+**All 12 rows fit.** The worst row is the Rust action server, at 77.54 %
+(+664 B against 2026-11-27). The C action server rose by about 2 KB
+(+1,968 B, 207,176 to 209,144).
+
+- The C and C++ rows are this branch alone.
+- The Rust rows are NOT. Main reverted PR #4847 (95f90e9a7f, nros12 B49)
+  and reopened issue 2962, so on main no Rust image compiles for this board
+  (`portable-atomic`: `critical-section` and `unsafe-assume-single-core`
+  at once). They were built with that revert reversed, uncommitted, and the
+  tree reset afterwards. This branch's Rust rows therefore still wait on
+  issue 2962.
+- PR #4995's extra session is out of main again (reverted at ef0adcd9d2),
+  so these rows do not include it.
