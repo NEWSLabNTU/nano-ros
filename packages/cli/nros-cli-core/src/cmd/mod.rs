@@ -54,6 +54,7 @@ pub mod knob;
 pub mod leaf_kconfig;
 pub mod leaf_settings;
 pub mod leaf_system;
+pub mod link_check;
 pub mod locate;
 pub mod managed_deps;
 pub mod materialize;

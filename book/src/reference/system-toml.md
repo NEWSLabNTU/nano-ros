@@ -31,6 +31,7 @@ Precedence, highest first: a command-line or build flag, `[image.<id>]`,
 | --- | --- |
 | `board` | nano-ros board id, resolved through the board catalog. Never a framework's own board string |
 | `framework` | The entry framework the image boots with (`owned-spin`, `rtic`). Absent: the board's first listed framework. `zephyr` is refused: a Zephyr board decides its entry shape |
+| `link` | `"static"` (the default) or `"dynamic"`, on a cross Linux board (`linux-aarch64-musl`). A static image is one self-contained ELF that needs nothing on the device. A dynamic one is linked against the device's C library and loaded by its dynamic loader, which an image that links a vendor's shared libraries needs. The Rust runtime and the C/C++ link switch together. After the link, the build reads the ELF: a static image that names a program interpreter or needs a library is refused, naming `link = "dynamic"`. Refused on every other board, whose images link one way only |
 | `launch` | Launch file, relative to the bringup. Absent: `[system] default_launch` |
 | `args` | Launch arguments bound at resolve time, such as `{ host = "robot1" }` |
 | `rmw` | Backend for this image. Absent: `[system] rmw` |

@@ -889,6 +889,7 @@ mod tests {
             cmake_build_dir: None,
             capabilities: Vec::new(),
             stack_floor_image: None,
+            link: None,
             stack_floor: None,
             stack_floor_raise: false,
             kernel: None,

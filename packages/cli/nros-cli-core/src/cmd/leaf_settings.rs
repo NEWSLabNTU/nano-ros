@@ -294,6 +294,10 @@ fn leaf_image_from_decl(
     let leaf = leaf.canonicalize().unwrap_or_else(|_| leaf.to_path_buf());
     let rust_channel =
         crate::builder::preflight::board_rust_channel(d, Some(nano_ros_root), Some(&leaf));
+    // RFC-0144 D2 -- the image's link mode picks the table.
+    let cargo_config = d
+        .cargo_config_for(decl.link)
+        .map_err(|e| eyre!("{}: `{image_id}`: {e}", decl.origin_path().display()))?;
     Ok(Some(LeafImage {
         config_path: settings_path(&leaf, &image_id),
         leaf,
@@ -302,7 +306,7 @@ fn leaf_image_from_decl(
         board,
         platform,
         target: d.target.clone(),
-        cargo_config: d.cargo_config.clone(),
+        cargo_config,
         runner: d.cargo_runner(),
         rust_channel,
         rx_cost: d.rx,
@@ -1965,6 +1969,7 @@ mod tests {
             board: Some("linux".into()),
             framework: None,
             profile: None,
+            link: None,
             build_cmake_args: Vec::new(),
             rmw: None,
             ros_edition: None,

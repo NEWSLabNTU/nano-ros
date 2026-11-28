@@ -731,6 +731,11 @@ pub struct BoardDescriptor {
     /// toolchain file — their preset carries only `nano_ros_ROOT`.
     #[serde(default)]
     pub cmake: Option<BoardCmake>,
+    /// `[board.linux]` -- what a cross Linux board's DYNAMIC image needs
+    /// (RFC-0144 D2). `None`: the board builds static images only, and an
+    /// image stating `link` is refused on it.
+    #[serde(default)]
+    pub linux: Option<BoardLinux>,
     /// `[board.zephyr]` — what a Zephyr build needs to know about this board.
     ///
     /// RFC-0064 R5 D3. Before this block the same facts had two homes and
@@ -994,6 +999,23 @@ pub struct BoardCmake {
     /// `cmake/toolchain/armv7a-nuttx-eabihf.cmake`. `nros setup` resolves it against
     /// the repo root and emits it as the preset's `toolchainFile`.
     pub toolchain_file: String,
+}
+
+/// `[board.linux]` -- a cross Linux board's facts for an image stating
+/// `link = "dynamic"` (RFC-0144 D2). A board with this table is one whose
+/// images state a link mode; static stays the default.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BoardLinux {
+    /// The device's dynamic loader, e.g. `/lib/ld-musl-aarch64.so.1`: the
+    /// program interpreter a dynamic image names. The one place it is
+    /// spelled; both roads read it from here.
+    pub dynamic_loader: String,
+    /// The `[target.<triple>]` table a dynamic image's cargo settings use in
+    /// place of `cargo_config`'s. `${zig_link}` names the link driver the
+    /// settings writer generates for zig. The loader is added to its
+    /// `rustflags` from [`Self::dynamic_loader`], never written here.
+    pub dynamic_cargo_config: String,
 }
 
 /// phase-351 W4 — why a `[board_config.<board>].netstack` was refused.
@@ -1316,6 +1338,86 @@ impl BoardDescriptor {
                     })
                 }
             }
+        }
+    }
+
+    /// The `cargo_config` template an image linked `link` builds with
+    /// (RFC-0144 D2): the board's own for a static image; for a dynamic one,
+    /// the same text with each `[target.<triple>]` table replaced by
+    /// `[board.linux] dynamic_cargo_config`'s and the board's loader added to
+    /// its `rustflags`. `link` is the image's statement, `None` when it
+    /// states none.
+    pub fn cargo_config_for(
+        &self,
+        link: Option<nros_orchestration_ir::link_mode::LinkMode>,
+    ) -> Result<Option<String>, String> {
+        let names = self.names.join(", ");
+        let (Some(linux), Some(_)) = (&self.linux, self.dynamic_loader_for(link)?) else {
+            return Ok(self.cargo_config.clone());
+        };
+        let mut doc: toml_edit::DocumentMut = self
+            .cargo_config
+            .as_deref()
+            .unwrap_or_default()
+            .parse()
+            .map_err(|e| format!("board `{names}`: its `cargo_config` does not parse: {e}"))?;
+        let dynamic: toml_edit::DocumentMut = linux.dynamic_cargo_config.parse().map_err(|e| {
+            format!("board `{names}`: `[board.linux] dynamic_cargo_config` does not parse: {e}")
+        })?;
+        let Some(targets) = dynamic.get("target").and_then(toml_edit::Item::as_table) else {
+            return Err(format!(
+                "board `{names}`: `[board.linux] dynamic_cargo_config` states no \
+                 `[target.<triple>]` table"
+            ));
+        };
+        let loader = format!("link-arg=-Wl,--dynamic-linker={}", linux.dynamic_loader);
+        for (triple, table) in targets.iter() {
+            let mut table = table.clone();
+            if let Some(t) = table.as_table_mut() {
+                let flags = t
+                    .entry("rustflags")
+                    .or_insert(toml_edit::value(toml_edit::Array::new()));
+                let Some(arr) = flags.as_array_mut() else {
+                    return Err(format!(
+                        "board `{names}`: `[board.linux] dynamic_cargo_config` \
+                         `[target.{triple}] rustflags` is not a list"
+                    ));
+                };
+                arr.push("-C");
+                arr.push(loader.as_str());
+            }
+            let root = doc.as_table_mut();
+            if !root.contains_key("target") {
+                let mut implicit = toml_edit::Table::new();
+                implicit.set_implicit(true);
+                root.insert("target", toml_edit::Item::Table(implicit));
+            }
+            root["target"][triple] = table;
+        }
+        Ok(Some(doc.to_string()))
+    }
+
+    /// The device loader a DYNAMIC image names as its interpreter
+    /// (RFC-0144 D2): `Some` for an image stating `link = "dynamic"` on a board
+    /// with `[board.linux]`, `None` for a static one. An image stating `link`
+    /// on a board without that table is refused, since nothing there links
+    /// either way.
+    pub fn dynamic_loader_for(
+        &self,
+        link: Option<nros_orchestration_ir::link_mode::LinkMode>,
+    ) -> Result<Option<&str>, String> {
+        use nros_orchestration_ir::link_mode::LinkMode;
+        match (&self.linux, link) {
+            (None, None) => Ok(None),
+            (None, Some(m)) => Err(format!(
+                "the image states `link = \"{}\"`, and board `{}` takes no link mode: only \
+                 a cross Linux board with a `[board.linux]` table links its images either \
+                 way. Remove `link` from the image.",
+                m.as_str(),
+                self.names.join(", ")
+            )),
+            (Some(l), Some(LinkMode::Dynamic)) => Ok(Some(l.dynamic_loader.as_str())),
+            (Some(_), _) => Ok(None),
         }
     }
 
@@ -3513,6 +3615,7 @@ signature = "#[nros_board_stm32f4::entry]\nfn main() -> !"
             sdk: None,
             root: None,
             cmake: None,
+            linux: None,
             source: None,
             zephyr: None,
             nuttx: None,
@@ -3792,6 +3895,7 @@ signature = "#[nros_board_stm32f4::entry]\nfn main() -> !"
             sdk: None,
             root: None,
             cmake: None,
+            linux: None,
             source: None,
             zephyr: None,
             nuttx: None,
@@ -4593,5 +4697,80 @@ crate_path = "rust/sub"
             path("outside-sub"),
             dir.join("rust/sub").display().to_string()
         );
+    }
+}
+
+// RFC-0144 D2 -- the link mode against the SHIPPED cross Linux board, so the
+// descriptor's own tables are what is checked.
+#[cfg(test)]
+mod link_mode_tests {
+    use super::*;
+    use nros_orchestration_ir::link_mode::LinkMode;
+
+    fn shipped(name: &str) -> BoardDescriptor {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(3)
+            .expect("repo root");
+        let catalog = BoardCatalog::load(root).expect("shipped board catalog");
+        crate::cmd::board_facts::resolve_board(&catalog, name)
+            .unwrap_or_else(|| panic!("no shipped board `{name}`"))
+            .clone()
+    }
+
+    #[test]
+    fn a_static_image_keeps_the_boards_own_settings() {
+        let b = shipped("linux-aarch64-musl");
+        for link in [None, Some(LinkMode::Static)] {
+            assert_eq!(b.cargo_config_for(link).unwrap(), b.cargo_config);
+            assert_eq!(b.dynamic_loader_for(link).unwrap(), None);
+        }
+    }
+
+    #[test]
+    fn a_dynamic_image_swaps_the_target_table_and_adds_the_loader_once() {
+        let b = shipped("linux-aarch64-musl");
+        let text = b
+            .cargo_config_for(Some(LinkMode::Dynamic))
+            .unwrap()
+            .unwrap();
+        let doc: toml::Table = toml::from_str(&text).unwrap();
+        let t = &doc["target"]["aarch64-unknown-linux-musl"];
+        assert_eq!(t["linker"].as_str(), Some("${zig_link}"));
+        let flags: Vec<&str> = t["rustflags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        assert!(flags.contains(&"target-feature=-crt-static"), "{flags:?}");
+        assert!(!flags.contains(&"target-feature=+crt-static"), "{flags:?}");
+        let loader = "link-arg=-Wl,--dynamic-linker=/lib/ld-musl-aarch64.so.1";
+        assert_eq!(
+            flags.iter().filter(|f| **f == loader).count(),
+            1,
+            "{flags:?}"
+        );
+        // The rest of the board's settings stay: the C compilers cc-rs uses.
+        assert_eq!(
+            doc["env"]["CC_aarch64_unknown_linux_musl"].as_str(),
+            Some("zig-cc")
+        );
+        assert_eq!(
+            b.dynamic_loader_for(Some(LinkMode::Dynamic)).unwrap(),
+            Some("/lib/ld-musl-aarch64.so.1")
+        );
+    }
+
+    #[test]
+    fn stating_a_link_mode_on_a_board_without_one_is_refused() {
+        let host = shipped("linux");
+        assert!(host.linux.is_none());
+        assert_eq!(host.cargo_config_for(None).unwrap(), host.cargo_config);
+        for m in [LinkMode::Static, LinkMode::Dynamic] {
+            let e = host.cargo_config_for(Some(m)).unwrap_err();
+            assert!(e.contains("Remove `link`"), "{e}");
+            assert!(host.dynamic_loader_for(Some(m)).is_err());
+        }
     }
 }

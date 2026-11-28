@@ -114,21 +114,47 @@ a SystemModel field.
     `rust-lld` cannot do this link: in a dynamic build rustc hands a bare ld
     flavor no self-contained crt objects, no dynamic loader and no `libc.so`
     search path, which the C driver supplies.
-  - **CMake road:** the staticlib is built `-crt-static`, and the C++ driver
-    links dynamically.
+  - **CMake road:** the C++ driver links dynamically. The Rust runtime
+    staticlib is left as it is: its `+crt-static` puts only `-lc` and an
+    unwinder archive on the link line, which a dynamic link resolves like any
+    other (measured in W8.b), so building it `-crt-static` would change
+    nothing the linked ELF shows.
   - **The loader is one board fact:** `[board.linux] dynamic_loader =
     "/lib/ld-musl-aarch64.so.1"`. Both roads read it, so no toolchain file or
-    rustflag spells it.
-  - **Measured in W8.b, not assumed:** what std's unwinder needs at run time
-    under `-crt-static` on musl (a `libgcc_s` / `libunwind` the device must
-    have), and whether zig supplies it at link.
+    rustflag spells it. The Rust road appends it to the dynamic table's
+    `rustflags`; the CMake road gets `NROS_LINK_MODE` and `NROS_DYNAMIC_LOADER`
+    in the root `nros build` generates, before `project()`. The toolchain file
+    sets the link flags as a normal variable on every configure, ahead of the
+    user's cache value: `CMAKE_EXE_LINKER_FLAGS_INIT` seeds the cache once, so
+    a tree whose image changed its mode kept the old link (measured).
+  - **Measured in W8.b** (zig 0.17.1, `aarch64-unknown-linux-musl`):
+    - zig's C driver refuses two spellings rustc's aarch64 target emits:
+      `-Wl,--fix-cortex-a53-843419` and a whole-archive member as
+      `-Wl,<path>.a`. Each has an equivalent zig takes (the compiler flag
+      `-mfix-cortex-a53-843419`, the bare path), so the dynamic table names
+      `${zig_link}`: a POSIX-sh driver `nros build` writes beside the
+      settings, which rewrites those two and passes the rest through in order.
+      The zig dist is unchanged.
+    - zig links musl statically unless given `-dynamic`, on both roads; a GCC
+      takes no such flag and gets none.
+    - **The unwinder:** under `-crt-static`, rustc links std's unwinder as
+      `-lgcc_s`. zig satisfies it with its own libunwind, linked into the
+      image (`_Unwind_*` are local symbols of the ELF), so a dynamic image
+      needs only the device's musl: `DT_NEEDED` is `libc.so` alone. A vendor
+      GCC as the linker would resolve `-lgcc_s` against the device's
+      `libgcc_s.so.1` instead, which W8.f measures on the device, since this
+      machine has no vendor GCC.
 
 **The check is on the linked ELF**, after either road links. A static image
 whose ELF has a `PT_INTERP` or any `DT_NEEDED` is refused, naming `link =
 "dynamic"`. A configure-time scan of the link set cannot classify a bare name
 like `target_link_libraries(n ss_mpi)`, which is the common case here. A
-dynamic image that needs no shared library builds, with a note. The
-opposite rule (infer the mode, state nothing) is in Alternatives.
+dynamic image must name the board's loader as its interpreter; one that
+needs nothing beyond the C library builds, with a note that a static image
+would need nothing on the device. The check also catches a link the
+statement did not cause: a `-DNROS_LINK_MODE` passed by hand, or a build tree
+whose flags kept an older mode. The opposite rule (infer the mode, state
+nothing) is in Alternatives.
 
 ### D3 — The sysroot is a user-provided located resource
 

@@ -424,6 +424,7 @@ mod tests {
             capabilities: capabilities.iter().map(|c| c.to_string()).collect(),
             stack_floor_image: None,
             stack_floor: None,
+            link: None,
             stack_floor_raise: false,
             kernel: None,
             entry_root: None,

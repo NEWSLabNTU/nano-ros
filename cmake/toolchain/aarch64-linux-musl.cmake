@@ -27,9 +27,35 @@ nros_zig_toolchain_report(
 # The Rust runtime the C and C++ link against, for the same machine.
 set(Rust_CARGO_TARGET "aarch64-unknown-linux-musl" CACHE STRING "Rust target triple" FORCE)
 
-# A static image by default (RFC-0144 D2): no dynamic loader, nothing needed on
-# the device. The image's `link = "dynamic"` arrives with phase-589 W8.b.
-set(CMAKE_EXE_LINKER_FLAGS_INIT "-static")
+# RFC-0144 D2 — a static image by default: no dynamic loader, nothing needed on
+# the device. An image stating `link = "dynamic"` gets NROS_LINK_MODE and the
+# board's loader from the root `nros build` generates, set before project().
+# The Rust runtime staticlib is the same either way: its `+crt-static` leaves
+# only `-lc` and an unwinder archive on the link line, which a dynamic link
+# resolves like any other (measured, zig 0.17.1).
+if(NOT DEFINED NROS_LINK_MODE OR NROS_LINK_MODE STREQUAL "static")
+    set(_NROS_MUSL_LINK_FLAGS "-static")
+elseif(NROS_LINK_MODE STREQUAL "dynamic")
+    if(NOT NROS_DYNAMIC_LOADER)
+        message(FATAL_ERROR
+            "nano-ros: this image links dynamically and names no dynamic loader. "
+            "Build it with `nros build`, which reads the board's, or pass "
+            "-DNROS_DYNAMIC_LOADER=<the device's loader, e.g. /lib/ld-musl-aarch64.so.1>.")
+    endif()
+    set(_NROS_MUSL_LINK_FLAGS "-Wl,--dynamic-linker=${NROS_DYNAMIC_LOADER}")
+    if(NOT _NROS_MUSL_ORIGIN MATCHES "^override ")
+        # zig links musl statically unless told otherwise; a GCC links
+        # dynamically by default and takes no such flag.
+        string(PREPEND _NROS_MUSL_LINK_FLAGS "-dynamic ")
+    endif()
+else()
+    message(FATAL_ERROR
+        "nano-ros: NROS_LINK_MODE is `${NROS_LINK_MODE}`: write `static` or `dynamic`.")
+endif()
+# A normal variable, set on every configure, ahead of the user's own cache
+# value. Not CMAKE_EXE_LINKER_FLAGS_INIT: that seeds the cache once, so a build
+# tree whose image changed its link mode kept linking the old way (measured).
+set(CMAKE_EXE_LINKER_FLAGS "${_NROS_MUSL_LINK_FLAGS} $CACHE{CMAKE_EXE_LINKER_FLAGS}")
 
 set(CMAKE_C_COMPILER    "${_NROS_MUSL_CC}")
 set(CMAKE_CXX_COMPILER  "${_NROS_MUSL_CXX}")

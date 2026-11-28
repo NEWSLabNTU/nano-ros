@@ -48,6 +48,26 @@ CFLAGS_aarch64_unknown_linux_musl = "--target=aarch64-linux-musl -fno-sanitize=a
 CXXFLAGS_aarch64_unknown_linux_musl = "--target=aarch64-linux-musl -fno-sanitize=all"
 '''
 
+# RFC-0144 D2 — an image stating `link = "dynamic"` links against the device's
+# musl, through its loader, instead of carrying its own. The Rust road swaps
+# the `[target]` table above for this one: rust-lld cannot do a dynamic link
+# (rustc hands a bare ld no crt objects, no loader and no libc.so), so zig's
+# C driver links, through the wrapper `nros build` writes beside the settings.
+# The loader is added to `rustflags` from `dynamic_loader`; it is spelled once.
+# With zig, std's unwinder is linked into the image (zig satisfies rustc's
+# `-lgcc_s` with its own libunwind), so the device needs only its musl.
+[board.linux]
+dynamic_loader = "/lib/ld-musl-aarch64.so.1"
+dynamic_cargo_config = '''
+[target.aarch64-unknown-linux-musl]
+linker = "${zig_link}"
+rustflags = [
+    "-C", "target-feature=-crt-static",
+    "-C", "link-arg=--target=aarch64-linux-musl",
+    "-C", "link-arg=-dynamic",
+]
+'''
+
 # RFC-0144 D1 — the C and C++ cross toolchain: the provisioned zig, or a GCC
 # named by NROS_LINUX_MUSL_TOOLCHAIN_PREFIX.
 [board.cmake]

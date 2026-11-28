@@ -289,6 +289,10 @@ pub struct LeafSystem {
     /// `[image.<id>] profile` (over `[image_defaults]`), as written: a cargo
     /// profile or a CMake build type. `None` when the image names none.
     pub profile: Option<String>,
+    // RFC-0144 D2.
+    /// `[image.<id>] link` (over `[image_defaults]`). `None` when the image
+    /// states none, so the board's default (static) applies.
+    pub link: Option<crate::link_mode::LinkMode>,
     // RFC-0117 D7.
     /// `[image.<id>.build] cmake_args` after `[image_defaults.build]`'s, as
     /// written. The CLI validates them; this only reads them.
@@ -1025,6 +1029,10 @@ fn image_system(
     })?;
     let framework = pick("framework");
     let profile = pick("profile");
+    let link = pick("link")
+        .map(|s| crate::link_mode::LinkMode::parse(&s))
+        .transpose()
+        .map_err(|e| format!("{}: `[image.{id}]` {e}", path.display()))?;
     let mut build_cmake_args = string_list(
         as_table(defaults.and_then(|t| t.get("build"))),
         path,
@@ -1238,6 +1246,7 @@ fn image_system(
         board: Some(board),
         framework,
         profile,
+        link,
         build_cmake_args,
         rmw,
         ros_edition,
