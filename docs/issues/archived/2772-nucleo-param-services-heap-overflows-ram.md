@@ -156,7 +156,7 @@ only the single-package scaffolder wrote it. The workspace scaffolder
 User ruling (2026-11-25), superseding the 2026-11-14 opt-out: the board
 states what fits; the templates keep the stock interfaces. The fix drops
 the board's queryable cap, so the table derives from each image's
-declarations (`CONFIG_NROS_MAX_QUERYABLES` = -1), as on the Nucleo, and
+declarations (`CONFIG_NROS_ENTITY_MAX_QUERYABLES` = -1), as on the Nucleo, and
 drops the single-package scaffolder's Pico opt-out, so both roads write the
 same image.
 
