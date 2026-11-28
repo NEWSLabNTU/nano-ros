@@ -288,8 +288,12 @@ board and RMW packages are self-contained.
   `Knobs::backends` and `BackendKnobs` are deleted. Gate
   `hand-kept-config-lists` (fast line): 56 tenant fields, 0 hand-written
   (a hand tenant struct is refused even when its fields are rows);
-  `packages/tooling/nros-knob-catalog/config-exemptions.toml` holds 65
-  exemptions and 0 `[[pending]]`, and the gate holds it at 0. Acceptance
+  `packages/tooling/nros-knob-catalog/config-exemptions.toml` holds 66
+  exemptions and 0 `[[pending]]`, and the gate holds it at 0. Two hand
+  entries main gained after the third part were classified on the rebase:
+  the board network file's VLAN tag is the carrier row `net.vlan_tag`, and
+  Zephyr's own `LOG_BLOCK_IN_THREAD` pair (conditional defaults only) is
+  exempt. Acceptance
   reading (ruled 2026-11-20): identical VALUES, not identical files,
   because a prompt-less bool that is off is not visible and Kconfig writes
   `# CONFIG_X is not set` only for a visible symbol. Measured on Zephyr
