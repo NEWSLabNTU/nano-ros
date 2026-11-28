@@ -309,8 +309,10 @@ that line in KB, not bytes.
 Points 1 and 2 are met in the Status section above.
 
 **Caveats:**
-- The Rust rows need PR #4847 (the portable-atomic fix, gate-green), so
-  this lands after it.
+- C/C++ rows measured on main; the Rust rows were measured with PR #4847
+  reapplied, and are re-measured when issue 2962 relands. #4847 merged and
+  was then reverted for nros12 (95f90e9a7f), so on main no Rust image
+  compiles for the Pico. The re-measure is in issue 2962's acceptance.
 - PR #4995 adds one session to every Rust image's `.bss`. Whichever of this
   and #4995 lands second re-checks the Pico rows. Today's worst Pico row is
   the Rust action server, at 77.30 %.
@@ -330,6 +332,9 @@ stays dropped). The issue's recipe, Pico rows only, Zephyr 3.7.2 with SDK
 | server | 195,368 B (72.27 %) | 184,344 B (68.19 %) | 182,072 B (67.35 %) |
 | action-server | 209,632 B (77.54 %) | 209,144 B (77.36 %) | 206,456 B (76.37 %) |
 
+C/C++ rows measured on main; the Rust rows were measured with PR #4847
+reapplied, and are re-measured when issue 2962 relands.
+
 **All 12 rows fit.** The worst row is the Rust action server, at 77.54 %
 (+664 B against 2026-11-27). The C action server rose by about 2 KB
 (+1,968 B, 207,176 to 209,144).
@@ -339,7 +344,7 @@ stays dropped). The issue's recipe, Pico rows only, Zephyr 3.7.2 with SDK
   and reopened issue 2962, so on main no Rust image compiles for this board
   (`portable-atomic`: `critical-section` and `unsafe-assume-single-core`
   at once). They were built with that revert reversed, uncommitted, and the
-  tree reset afterwards. This branch's Rust rows therefore still wait on
-  issue 2962.
+  tree reset afterwards. Issue 2962's acceptance carries their re-measure
+  on main.
 - PR #4995's extra session is out of main again (reverted at ef0adcd9d2),
   so these rows do not include it.
