@@ -80,6 +80,7 @@ NET_CONNECT_TIMEOUT_MS	yes	yes	yes
 NET_MAX_SOCKETS	yes	yes	yes	
 NET_MAX_UDP_SOCKETS	yes	yes	yes	
 NET_SOCKET_TIMEOUT_MS	yes	yes	yes	
+NET_VLAN_TAG	?	?	yes	
 PARAMS_EVENTS_DEPTH	yes	yes	yes	
 PARAMS_MAX_ARRAY_LEN	yes	yes	yes	
 PARAMS_MAX_BYTE_ARRAY_BYTES	yes	yes	yes	
