@@ -57,7 +57,10 @@ Three rules about spellings:
   read set.
 
 `nros-sizes-build` itself is not read: it computes the key, and its own list
-of excluded names would otherwise read as reads.
+of excluded names would otherwise read as reads. The same holds for the
+configuration-exemption ledger (`nros-knob-catalog/config-exemptions.toml`):
+it NAMES every exempt build-env variable together with the file that reads
+it, and reads none itself, so counting it would key every exempt name.
 
 Usage:
   gen-probe-orchestration-knobs.py            regenerate the Rust table
@@ -83,6 +86,8 @@ import knob_registry  # noqa: E402  the one reader of the knob registry
 REPO = Path(__file__).resolve().parent.parent
 OUT = "packages/tooling/nros-sizes-build/src/orchestration_knobs.rs"
 KEY_CRATE = "packages/tooling/nros-sizes-build/"
+# Lists names with a reason, reads none (the docstring above).
+NAME_LEDGERS = ("packages/tooling/nros-knob-catalog/config-exemptions.toml",)
 NOT_PROBED = ("packages/testing/", "packages/cli/")
 
 SET_PATHSPECS = [
@@ -167,7 +172,7 @@ def scan(root: Path, registry: set[str]):
     names: set[str] = set()
     prefixes: set[str] = set()
     for rel in tracked(root, READ_PATHSPECS):
-        if rel.startswith(KEY_CRATE) or rel.startswith(NOT_PROBED):
+        if rel.startswith(KEY_CRATE) or rel.startswith(NOT_PROBED) or rel in NAME_LEDGERS:
             continue
         base = rel.rsplit("/", 1)[-1]
         if not (base.endswith(READ_SUFFIXES) or base in READ_NAMES):
