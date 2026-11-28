@@ -1509,6 +1509,22 @@ fn image_facts(inputs: &DescriptorInputs<'_>) -> nros_sizing_descriptor::Image {
                             .refuse("age_monitor_rows", why);
                     }
                 }
+                // Issue 3025 -- the per-class instance store, from how many
+                // nodes of each package the launch tree starts. Refused (never
+                // a guessed count) without a model: the builtin then stands.
+                match k.max_class_instances() {
+                    Some(n) => {
+                        img.set_class_instances(Some(n));
+                    }
+                    None => {
+                        img.refuse(
+                            "class_instances",
+                            "the component instance count is counted from the launch tree, \
+                             and this inventory saw no model, so the per-class store keeps \
+                             its builtin",
+                        );
+                    }
+                }
             }
             // Issue 1655 — the application's service-server queryables, on
             // EVERY road `derive` answers, the leaf declaration's included:
@@ -1593,7 +1609,7 @@ pub(crate) fn refuse_inventory_counts(img: &mut nros_sizing_descriptor::Image, w
 
 /// Issue 1655 — the `[image]` fields stated from `DerivedEntityKnobs`, refused
 /// together with the derivation.
-const IMAGE_KNOB_FIELDS: [&str; 10] = [
+const IMAGE_KNOB_FIELDS: [&str; 11] = [
     "callback_slots",
     "action_client_slots",
     "publisher_count",
@@ -1603,6 +1619,7 @@ const IMAGE_KNOB_FIELDS: [&str; 10] = [
     "rx_task_budget_frames",
     "rx_task_budget_rest_us",
     "cell_entities",
+    "class_instances",
     "entity_liveliness_tokens",
 ];
 
@@ -3418,6 +3435,10 @@ pub fn to_cmake(desc: &SizingDescriptor) -> String {
         (
             "NROS_SIZING_IMAGE_CELL_ENTITIES",
             desc.image.cell_entities(),
+        ),
+        (
+            "NROS_SIZING_IMAGE_CLASS_INSTANCES",
+            desc.image.class_instances(),
         ),
         (
             "NROS_SIZING_IMAGE_SERVICE_SERVER_QUERYABLES",

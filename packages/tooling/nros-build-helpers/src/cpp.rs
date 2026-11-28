@@ -568,6 +568,10 @@ typedef struct ActionServerRawHandle {{
  * rather than re-derived from this crate's features. */
 #define NROS_HAS_PARAM_SERVICES {has_param_services}
 
+/* Issue 3025 -- the C component instance count, from the same descriptor and
+ * the same reader nros-c renders it with. */
+#define RCLC_DERIVED_C_COMPONENT_INSTANCES {c_component_instances}
+
 #endif /* NROS_CONFIG_GENERATED_H */
 ",
         codegen_version = crate::codegen_version::NROS_CODEGEN_VERSION,
@@ -576,6 +580,7 @@ typedef struct ActionServerRawHandle {{
             .ok()
             .filter(|v| v == "1")
             .map_or("0", |_| "1"),
+        c_component_instances = crate::c::c_component_instances(),
     );
     // phase-308 follow-up — nros-c OWNS this file; check it agrees with ours
     // (issue 1824: against nros-c's own `$OUT_DIR` copy, never a shared one).

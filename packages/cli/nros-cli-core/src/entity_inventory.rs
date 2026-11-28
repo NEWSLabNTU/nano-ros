@@ -932,6 +932,13 @@ pub struct EntityInventory {
     /// that saw no model (a probe): no model means no count, never zero, and
     /// the crate default then stands.
     monitor_rows: Option<(usize, usize)>,
+    // Issue 3025.
+    /// How many nodes of each package the launch tree starts,
+    /// keyed by package. A component class's instance store is per PACKAGE on
+    /// both roads that keep one (`nros::node!`'s `ComponentSlotStorage`,
+    /// `RCLC_C_COMPONENT`'s table), so this is the count each must hold. `None`
+    /// for an inventory that saw no model: no count, and the builtin stands.
+    class_instances: Option<std::collections::BTreeMap<String, usize>>,
     /// phase-462 W6b -- the zenoh read-task budget the contract's declared
     /// subscriber ARRIVAL CURVE implies ([`RxTaskBudget::from_model`]). `None` when
     /// no subscriber declares one, or for an inventory that saw no model: no
@@ -1206,6 +1213,25 @@ fn union_bridges(
     out
 }
 
+// Issue 3025.
+/// Launch nodes per package, the instance count each package's
+/// component store must hold. Keyed by package because both per-class stores
+/// are (`nros::node!` and `RCLC_C_COMPONENT` each key on the package name); a
+/// package with several C++ classes over-counts, which is the safe direction,
+/// and its C++ classes have per-node storage anyway. A node naming no package
+/// is not a component instance.
+pub(crate) fn class_instances_of(
+    model: &nros_orchestration_ir::overlay::LoadedModel,
+) -> std::collections::BTreeMap<String, usize> {
+    let mut out = std::collections::BTreeMap::new();
+    for n in model.structure.nodes.values() {
+        if let Some(pkg) = n.pkg.as_deref() {
+            *out.entry(pkg.to_string()).or_insert(0) += 1;
+        }
+    }
+    out
+}
+
 /// Issue 1701 -- what an image's MODEL says about the image, apart from the
 /// entity rows its contract describes: which components the launch tree
 /// starts, the runtime's own service families, the authored sched task count and
@@ -1221,6 +1247,9 @@ pub struct ImageFrame {
     infra: InfraServices,
     sched_tasks: usize,
     monitor_rows: Option<(usize, usize)>,
+    // Issue 3025.
+    /// Launch nodes per package ([`class_instances_of`]).
+    class_instances: std::collections::BTreeMap<String, usize>,
     rx_task_budget: Option<RxTaskBudget>,
     rx_arrival: Vec<DeclaredArrivalCurve>,
     tightest_sched_task: Option<SchedTaskSlack>,
@@ -1692,6 +1721,8 @@ impl ImageFrame {
                 (Ok(rows), Ok(ages)) => Some((rows.len(), ages.len())),
                 _ => None,
             },
+            // Issue 3025 -- how many launch nodes each package runs.
+            class_instances: class_instances_of(model),
             // phase-462 W6b -- the read-task budget, from the subscribers'
             // declared arrival curve; `None` when none declares one.
             rx_task_budget: RxTaskBudget::from_model(model),
@@ -2473,6 +2504,11 @@ pub struct DerivedEntityKnobs {
     /// Per-component `(pkg, component, entities, slots)`, so the output records
     /// which declaration contributed what.
     pub per_component: Vec<(String, String, usize, usize)>,
+    // Issue 3025.
+    /// Launch nodes per package (`None` without a model): the
+    /// instance count each package's component store must hold. Its max is
+    /// [`Self::max_class_instances`].
+    pub class_instances: Option<std::collections::BTreeMap<String, usize>>,
     /// phase-478 D3 -- how each summed pool knob was composed. One row per
     /// knob that is a SUM of declared counts; a knob that is one count, a
     /// max, or a flag has no composition to show.
@@ -2480,6 +2516,17 @@ pub struct DerivedEntityKnobs {
 }
 
 impl DerivedEntityKnobs {
+    // Issue 3025.
+    /// The most nodes any one package runs: what a per-class
+    /// instance store must hold. `None` without a model (the builtin stands).
+    /// An image whose launch tree starts no packaged node states 1 -- a store
+    /// is never sized below one slot.
+    pub fn max_class_instances(&self) -> Option<usize> {
+        self.class_instances
+            .as_ref()
+            .map(|m| m.values().copied().max().unwrap_or(1).max(1))
+    }
+
     /// The composition of `knob` (an `NROS_DERIVED_` name without the
     /// prefix), when it is one of the summed pools.
     pub fn composition(&self, knob: &str) -> Option<&Composition> {
@@ -2577,6 +2624,21 @@ impl DerivedEntityKnobs {
             tl_slots: m(|k| k.tl_slots),
             per_kind,
             per_component,
+            // Issue 3025 -- per package, the most instances any image runs:
+            // each process runs one entry against the shared runtime.
+            class_instances: per_image.iter().fold(None, |acc, k| {
+                match (acc, &k.class_instances) {
+                    (None, b) => b.clone(),
+                    (a, None) => a,
+                    (Some(mut a), Some(b)) => {
+                        for (pkg, n) in b {
+                            let e = a.entry(pkg.clone()).or_insert(0);
+                            *e = (*e).max(*n);
+                        }
+                        Some(a)
+                    }
+                }
+            }),
             // phase-478 D3 -- per knob, the composition of the image that set
             // the max, so the merged line still sums to the merged value. A
             // per-TERM max would not: it describes no image at all.
@@ -3772,6 +3834,7 @@ impl EntityInventory {
             params: ParamDeclarations::Absent,
             sched_tasks: 0,
             monitor_rows: None,
+            class_instances: None,
             rx_task_budget: None,
             rx_arrival: Vec::new(),
             tightest_sched_task: None,
@@ -4794,6 +4857,7 @@ impl EntityInventory {
         self.infra = f.infra;
         self.sched_tasks = f.sched_tasks;
         self.monitor_rows = f.monitor_rows;
+        self.class_instances = Some(f.class_instances.clone());
         self.rx_task_budget = f.rx_task_budget;
         self.rx_arrival = f.rx_arrival.clone();
         self.tightest_sched_task = f.tightest_sched_task.clone();
@@ -5027,6 +5091,19 @@ impl EntityInventory {
         out.monitor_rows = match (self.monitor_rows, model.monitor_rows) {
             (Some((r0, a0)), Some((r1, a1))) => Some((r0.max(r1), a0.max(a1))),
             (one, other) => one.or(other),
+        };
+        // Issue 3025 -- the launch tree's, so the model's alone too; per
+        // package, the larger of whichever side counted.
+        out.class_instances = match (&self.class_instances, &model.class_instances) {
+            (Some(a), Some(b)) => {
+                let mut m = a.clone();
+                for (pkg, n) in b {
+                    let e = m.entry(pkg.clone()).or_insert(0);
+                    *e = (*e).max(*n);
+                }
+                Some(m)
+            }
+            (one, other) => one.clone().or_else(|| other.clone()),
         };
         // phase-462 W6b -- the model's alone as well; the heavier of the two
         // when both sides saw one.
@@ -5660,6 +5737,7 @@ impl EntityInventory {
             tl_slots: tl_queryables,
             per_kind,
             per_component,
+            class_instances: self.class_instances.clone(),
             compositions,
         }))
     }
@@ -9453,6 +9531,63 @@ contracts:
     /// service servers and two `transition_event` publishers, never one
     /// machine for the image. The count is the model's managed set, the list
     /// the generated entry registers its machines from.
+    // Issue 3025.
+    /// The per-class instance store is sized from how many
+    /// nodes of each PACKAGE the launch tree starts: three nodes of `p` and
+    /// one of `q` need three slots, wherever the launch puts them.
+    #[test]
+    fn the_class_instance_count_is_the_most_nodes_one_package_runs() {
+        let yaml = r#"
+meta:
+  version: 1
+structure:
+  nodes:
+    /a: { scope: s.launch.xml, pkg: p, exec: talker, node_name: a }
+    /b: { scope: s.launch.xml, pkg: p, exec: talker, node_name: b }
+    /ns/c: { scope: s.launch.xml, pkg: p, exec: talker, node_name: c }
+    /d: { scope: s.launch.xml, pkg: q, exec: listener, node_name: d }
+  topics:
+    /chatter:
+      type: std_msgs/msg/String
+      pub: [/a/chatter]
+"#;
+        let model = nros_orchestration_ir::overlay::LoadedModel::from_legacy_yaml(yaml)
+            .expect("model fixture parses");
+        let k = EntityInventory::from_model("t", &model)
+            .expect("model describes wiring")
+            .derive()
+            .knobs()
+            .expect("derived")
+            .clone();
+        let per_pkg = k.class_instances.clone().expect("a model was seen");
+        assert_eq!(per_pkg.get("p"), Some(&3));
+        assert_eq!(per_pkg.get("q"), Some(&1));
+        assert_eq!(k.max_class_instances(), Some(3));
+        // And no model is no count: the builtin stands, never a guessed one.
+        assert!(
+            EntityInventory::new("probe")
+                .derive()
+                .knobs()
+                .is_none_or(|k| k.max_class_instances().is_none()),
+            "an inventory that saw no model states no instance count"
+        );
+        // The rule both roads size from refuses a stated value below it.
+        let knob = "NROS_RUNTIME_MAX_CLASS_INSTANCES";
+        assert_eq!(
+            nros_sizing_descriptor::class_instances::resolve(None, k.max_class_instances(), knob),
+            Ok(3)
+        );
+        assert!(
+            nros_sizing_descriptor::class_instances::resolve(
+                Some(2),
+                k.max_class_instances(),
+                knob
+            )
+            .is_err(),
+            "a stated 2 against three nodes of `p` must refuse"
+        );
+    }
+
     #[test]
     fn each_launch_marked_managed_node_is_priced_its_own_machine() {
         let model = |a: &str, b: &str| {
@@ -13920,6 +14055,7 @@ mod shared_runtime_tests {
             tl_slots: 1,
             per_kind: BTreeMap::new(),
             per_component: Vec::new(),
+            class_instances: None,
             compositions: Vec::new(),
         };
         // A client-only image and a server-only image: no image queries its

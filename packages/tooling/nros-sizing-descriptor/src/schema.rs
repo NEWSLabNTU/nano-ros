@@ -669,6 +669,7 @@ pub struct Image {
     rx_task_budget_frames: Option<usize>,
     rx_task_budget_rest_us: Option<usize>,
     cell_entities: Option<usize>,
+    class_instances: Option<usize>,
     service_server_queryables: Option<usize>,
     entity_liveliness_tokens: Option<usize>,
     model_nodes: Option<usize>,
@@ -702,6 +703,7 @@ impl Image {
         "rx_task_budget_frames",
         "rx_task_budget_rest_us",
         "cell_entities",
+        "class_instances",
         "service_server_queryables",
         "entity_liveliness_tokens",
         "model_nodes",
@@ -899,6 +901,15 @@ impl Image {
     /// consumer can recompute it from the table.
     pub fn cell_entities(&self) -> Fact<usize> {
         fact(&self.cell_entities, "cell_entities", &self.refused)
+    }
+
+    // Issue 3025.
+    /// The most nodes any one package's component runs in this
+    /// image: what a per-class instance store must hold (Rust's
+    /// `NROS_RUNTIME_MAX_CLASS_INSTANCES`). Counted from the launch tree, so
+    /// refused for an image whose descriptor saw no model.
+    pub fn class_instances(&self) -> Fact<usize> {
+        fact(&self.class_instances, "class_instances", &self.refused)
     }
 
     /// Issue 1655 — the APPLICATION's queryables a service server claims:
@@ -1118,6 +1129,10 @@ impl Image {
         self.cell_entities = v;
         self
     }
+    pub fn set_class_instances(&mut self, v: Option<usize>) -> &mut Self {
+        self.class_instances = v;
+        self
+    }
     pub fn set_service_server_queryables(&mut self, v: Option<usize>) -> &mut Self {
         self.service_server_queryables = v;
         self
@@ -1185,6 +1200,7 @@ impl Image {
             "rx_task_budget_frames" => self.rx_task_budget_frames?.to_string(),
             "rx_task_budget_rest_us" => self.rx_task_budget_rest_us?.to_string(),
             "cell_entities" => self.cell_entities?.to_string(),
+            "class_instances" => self.class_instances?.to_string(),
             "service_server_queryables" => self.service_server_queryables?.to_string(),
             "entity_liveliness_tokens" => self.entity_liveliness_tokens?.to_string(),
             "model_nodes" => self.model_nodes?.to_string(),
@@ -1248,6 +1264,7 @@ impl Image {
                     self.rx_task_budget_rest_us.is_some(),
                 ),
                 ("cell_entities", self.cell_entities.is_some()),
+                ("class_instances", self.class_instances.is_some()),
                 (
                     "service_server_queryables",
                     self.service_server_queryables.is_some(),

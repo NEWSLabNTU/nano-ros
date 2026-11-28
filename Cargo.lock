@@ -1233,6 +1233,7 @@ dependencies = [
  "nros-cc-flags",
  "nros-platform-config",
  "nros-sizes-build",
+ "nros-sizing-descriptor",
  "nros-zephyr-build",
 ]
 

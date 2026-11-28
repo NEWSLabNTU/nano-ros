@@ -54,6 +54,9 @@ nros-cc-flags = { path = "../nros-cc-flags" }
 # that dragged cbindgen into the `nros` CLI graph (118 lock lines).
 nros-build-paths = { path = "../nros-build-paths" }
 nros-sizes-build = { workspace = true }
+# issue 3025 -- the C component instance count, `[image] class_instances`,
+# read off the sizing descriptor into the per-build config header.
+nros-sizing-descriptor = { path = "../nros-sizing-descriptor" }
 # NOTE (issue 0452): the regenerator that WRITES the committed cbindgen headers
 # deliberately lives in its own crate, `nros-cbindgen-headers`, not as a
 # `[[bin]]` here. It needs `nros-zpico-build`, and any dependency added to this

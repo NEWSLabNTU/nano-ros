@@ -148,6 +148,35 @@ c-link-smoke:
         "$nros_c_lib" -lpthread -ldl -lm \
         -o tmp/component_instances
     ./tmp/component_instances
+    # issue 3025 -- the cap is DERIVED from the per-build header's count, and a
+    # stated cap below that count is a compile error. Preprocessed with the
+    # header's includes stripped, so the count can be set per case; both
+    # directions are asserted, since a refusal that never fires passes too.
+    echo "  - RCLC_C_COMPONENT_MAX_INSTANCES: derived from the count, refused below it (issue 3025)"
+    grep -v '^[[:space:]]*#[[:space:]]*include' packages/api/nros-c/include/rclc/component.h \
+        > tmp/component_floor.h
+    derived="$(cc -E -dM -x c -DRCLC_DERIVED_C_COMPONENT_INSTANCES=3 tmp/component_floor.h \
+        | sed -n 's/^#define RCLC_C_COMPONENT_MAX_INSTANCES //p')"
+    [ "$derived" = "RCLC_DERIVED_C_COMPONENT_INSTANCES" ] || { \
+        echo "ERROR: with a derived count of 3 the cap reads '$derived', not the count" >&2; exit 1; }
+    builtin="$(cc -E -dM -x c -DRCLC_DERIVED_C_COMPONENT_INSTANCES=0 tmp/component_floor.h \
+        | sed -n 's/^#define RCLC_C_COMPONENT_MAX_INSTANCES //p')"
+    [ "$builtin" = "2" ] || { \
+        echo "ERROR: with no derived count the cap reads '$builtin', not the builtin 2" >&2; exit 1; }
+    if cc -E -x c -DRCLC_DERIVED_C_COMPONENT_INSTANCES=3 -DRCLC_C_COMPONENT_MAX_INSTANCES=2 \
+        tmp/component_floor.h -o /dev/null 2>tmp/component_floor.err; then
+        echo "ERROR: a stated cap of 2 against a derived count of 3 compiled" >&2; exit 1
+    fi
+    source scripts/lib/grep-q.sh
+    nros_grep_q 'stated below' tmp/component_floor.err; case $? in
+        0) ;;
+        1) echo "ERROR: the below-count refusal fired for another reason:" >&2
+           cat tmp/component_floor.err >&2; exit 1 ;;
+        *) echo "ERROR: could not read tmp/component_floor.err" >&2; exit 1 ;;
+    esac
+    cc -E -x c -DRCLC_DERIVED_C_COMPONENT_INSTANCES=3 -DRCLC_C_COMPONENT_MAX_INSTANCES=4 \
+        tmp/component_floor.h -o /dev/null
+    echo "    derived 3 -> cap 3; none -> 2; stated 2 < 3 refused; stated 4 >= 3 accepted"
 
 # Check C code: formatting + nros-c umbrella header syntax. COMPILES nros-c
 # (→ nros-macros → nros-build → nros-cli-core → the ros-launch-manifest submodule;

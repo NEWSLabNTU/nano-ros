@@ -119,4 +119,10 @@ typedef struct ActionServerRawHandle {
  * `undefined reference`. */
 #define NROS_HAS_PARAM_SERVICES @HAS_PARAM_SERVICES@
 
+/* Issue 3025 -- the most nodes any one component package runs in this image,
+ * from the sizing descriptor's `[image] class_instances` (the launch tree), or
+ * 0 when no count was stated. `<rclc/component.h>` sizes each C component's
+ * instance table from it, and refuses a stated cap below it. */
+#define RCLC_DERIVED_C_COMPONENT_INSTANCES @C_COMPONENT_INSTANCES@
+
 #endif /* NROS_CONFIG_GENERATED_H */
