@@ -359,16 +359,27 @@ editor with symbols resolved.
 
 ### W10 — compact logging for small boards
 
-- **Status:** OPEN
-- **Owner:** nros 142, after its current batch
-- **Needs:** a design note against `nros-log` (RFC-0102): which log calls are
-  interned, where the string table lives, and how `nros monitor` finds it.
+- **Status:** OPEN (in design: RFC-0145 Draft, 2026-11-29; nothing built).
+- **Owner:** nros 139 (reassigned from nros 142, 2026-11-29)
+- **Design:** [RFC-0145](../design/0145-compact-logging.md). Interned: every
+  Rust `log_*!` and C/C++ `RCLC_LOG_*` / `RCLCPP_*` call with a literal format
+  (D2). The table: a non-allocated `.nros_log` section, an entry's address its
+  index (D3). Found by: `nros monitor` reading the run plan's ELF, checked
+  against a table hash the image sends at boot (D5, D6).
 
 Log arguments travel as indices into a string table in the ELF, formatted by
 `nros monitor` on the host, on the pattern of defmt.
 
 Acceptance: on the FreeRTOS QEMU board, an image logging through the compact
 path is smaller and prints the same lines in `nros monitor`.
+- The number: flash (text + data) and RAM (data + bss) of
+  `logging-smoke-freertos-mps2` (Rust) and `examples/mps2-an385-freertos/c/talker`
+  (C), each built `text` and `compact`, from `nros build`'s size line, plus
+  `just mem-report` for the RAM split.
+- Same lines: the `logging_smoke` test's expected lines match under
+  `nros monitor` for both formats.
+- The negative cases of RFC-0145 D7 each have a test: no ELF, a table-hash
+  mismatch, and `rosout` refused in a compact image.
 
 ### W11 — a timeline of tasks and deadlines
 

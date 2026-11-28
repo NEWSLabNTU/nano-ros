@@ -1,0 +1,188 @@
+---
+rfc: 0145
+title: "Compact logging: format strings stay in the ELF, the board sends indices and raw arguments, the host formats"
+status: Draft
+since: 2026-11
+last-reviewed: 2026-11
+implements-tracked-by: [phase-578]
+supersedes: []
+superseded-by: null
+---
+
+# RFC-0145 — Compact logging: format strings stay in the ELF, the board sends indices and raw arguments, the host formats
+
+**Status:** Draft. Shape for review before any code (phase-578 W10).
+
+## Summary
+
+An image may choose a compact log format. A log call's format string, file
+and line go into a section of the ELF that is not loaded onto the board. The
+board sends only the string's index and the raw argument bytes, and
+`nros monitor` formats the line on the host from the image's ELF. Neither the
+strings nor the on-target formatter (`core::fmt` for Rust, `vsnprintf` for C)
+needs to be in flash. Defmt works this way; this RFC does it inside `nros-log`
+(RFC-0102), for the Rust and C surfaces at once, and keeps the text format as
+the default.
+
+## Motivation / problem
+
+Every record is formatted on the target today:
+
+- Rust `log_*!` writes into a stack `FormatBuffer` with `core::write!`
+  (`nros-log/src/macros.rs`, `buffer.rs`, 256 B by default).
+- C `RCLC_LOG_*` and C++ `RCLCPP_*` call `vsnprintf` into a 256 B buffer
+  (`nros-c/c-stubs/log_fmt.c`).
+- A sink receives the finished text (`Record::message`), and the platform
+  sink formats it once more with a timestamp prefix
+  (`nros-platform-cffi/src/log.rs`).
+
+So a small board pays three things: the format strings and `file!()` paths in
+flash, the formatter's code (`core::fmt` with its float and integer paths, or
+newlib's `vfprintf`), and a 256 B buffer on the stack of every task that logs.
+The board side cannot shed any of them while the text has to leave the board
+finished.
+
+The host side already has what it needs. `nros monitor` resolves the image's
+run plan, and the plan carries the image's ELF (`run_plan::elf`, stored as
+`plan.artifacts["elf"]`). Today it only copies console bytes through, line by
+line (`target_session::spawn_console`).
+
+## Design
+
+### D1 — One switch per image: the `log.format` knob
+
+`[knobs.log] format = "text" | "compact"`, an enum knob on the RFC-0049 ladder
+like the other `log.*` knobs. The default is `text`, so no image changes
+unless it asks. The knob reaches `nros-log/build.rs` (Rust) and the per-build
+config header (C), the same carriers as `log.max_level`.
+
+### D2 — What is interned: every call site with a literal format string
+
+- **Rust:** `log_{trace..fatal}!`, the `_throttle` forms and the
+  `params` emitter: the format literal, `file!()` and `line!()`.
+- **C/C++:** `RCLC_LOG_*`, `RCLCPP_*` and `NROS_*` macros: the format
+  literal, `__FILE__` and `__LINE__`.
+
+Not interned, and so still formatted on the board as one string argument:
+
+- `RCLCPP_*_STREAM` (it builds a runtime string);
+- the `log` crate bridge (`log_compat.rs`), because a `log::Record` carries
+  `fmt::Arguments`, not a literal;
+- a direct `rclc_log_emit` call with a runtime `const char*`.
+
+Those reach the host as an interned `"{}"`-shaped entry plus one string
+argument, so they still print, at their old cost.
+
+The logger NAME is not interned: it is a runtime string (a node's name or a
+child's). It is sent as bytes, length-prefixed.
+
+### D3 — Where the strings live: a non-allocated `.nros_log` section
+
+Each call site emits one static entry into a section named `.nros_log`:
+
+- Rust: a `#[link_section = ".nros_log"]` static the macro defines;
+- C: a `static const` object with `__attribute__((section(".nros_log")))`
+  the macro defines.
+
+An entry holds the level, the format string, the file and the line, in a
+fixed layout the host reads (D6). The section is placed `(INFO)` in the
+linker script, as defmt's `.defmt` is: it stays in the ELF, takes no flash
+and no RAM, and its addresses start at 0. **An entry's index is its address
+in that section.** The board never dereferences it; it only sends it.
+
+Every road needs that placement in its linker script. The FreeRTOS Cortex-M
+script already places one custom section (`.nros_boot_config`), so the
+pattern exists. A road without the placement builds `compact` as a refusal
+naming the road, never as silently loaded strings (D7).
+
+### D4 — The record carries the index and encoded arguments
+
+In `compact` mode the macros do not format. They encode each argument with a
+small trait (`nros_log::compact::Encode`) for the types a log line uses:
+integers, `bool`, `char`, `f32`/`f64`, `&str` and byte slices. Any other type
+is encoded as a `&str` produced by its `Display` on the board, which keeps the
+formatter only for images that log such types. C encodes by walking the
+format string's `%` conversions against `va_list` (a parser, not a
+formatter): `d i u x X o c s p f e g` with the `l`/`ll`/`z`/`h` lengths.
+
+The encoded bytes go into a fixed buffer (the knob `log.buffer_bytes`, as
+today) and reach sinks through `Record`, which gains the compact form
+alongside `message`.
+
+### D5 — The wire: one ASCII-safe line per record
+
+A compact record leaves the board as one line:
+
+```
+\x1bNL1:<base64 of frame>\n
+```
+
+The frame is: index (LEB128), severity (1 byte), timestamp in ns (LEB128,
+or absent when the image has no clock), the logger name (length-prefixed),
+then the encoded arguments. Base64 costs a third more bytes on the wire.
+That buys a line that survives every console kind (semihosting, serial, RTT,
+stdio), the line splitting in `spawn_console`, `console.log` and `--expect`,
+and a terminal that is not running `nros monitor`. A raw binary frame would
+need its own framing on every one of those paths.
+
+At boot, an image in `compact` mode sends one `\x1bNL1:` table line that
+names its `.nros_log` table: a 64-bit hash of the section's contents,
+computed at build time and baked into the image. The host compares it with
+the hash of the ELF it loaded.
+
+### D6 — The host: `nros monitor` formats with the image's ELF
+
+`nros monitor` (and `nros run`, which shares the console) reads `.nros_log`
+from `run_plan::elf(plan)` once at start. Then, for each console line:
+
+- **a `\x1bNL1:` line:** decode, look up the entry, and format it. Rust entries
+  use the `{}` / `{:?}` / `{:x}` / width and precision subset; C entries use
+  printf. It prints the same `[LEVEL] name: message` shape the text sinks
+  print today, so `--expect` patterns are unchanged;
+- **any other line:** pass it through unchanged, as now.
+
+`--elf <path>` names the ELF for a bare `--port` session, which has no plan.
+
+### D7 — Failure is loud and loses nothing
+
+- **No ELF** (a bare `--port` and no `--elf`): each compact line prints as
+  `[compact log #<index>, <n> argument bytes: no ELF to read it; pass --elf]`.
+  It is never dropped.
+- **Table hash mismatch** (the board runs another build): one warning naming
+  both hashes, then every line printed as above.
+- **Index not in the table:** the same, per line.
+- **A text-only sink in a compact image:** `rosout` (it publishes a finished
+  string) and a user sink added at run time both need text. A compact image
+  that enables `rosout` is a build refusal naming the knob. `add_sink` /
+  `rclc_log_add_sink` returns an error naming the knob, rather than handing
+  the sink an empty message.
+- **A road without the `(INFO)` placement:** build refusal (D3).
+
+## Alternatives considered
+
+- **Use defmt itself.** Its encoding fits, and the stm32f4 port already links
+  it, but only as a wrapper around finished text. It is Rust-only, so the C
+  and C++ surfaces, which most small-board images use, would gain nothing.
+  Its `{=type}` format syntax also differs from both `core::fmt` and printf,
+  so every call site would change. Its framing assumes RTT.
+- **Hash the format string instead of placing it in a section.** A hash
+  needs a host-side table produced by a separate build step, and so a
+  carrier and a staleness rule. The section is in the ELF the host already
+  locates.
+- **Raw binary frames.** Smaller on the wire, but the console paths are line
+  based today (D5), and an un-monitored terminal would show noise.
+- **Intern only Rust.** That halves the work and misses C, whose
+  `vsnprintf` is the larger flash cost on these boards.
+
+## Open questions
+
+1. Is base64 framing acceptable on the slowest console (semihosting, about
+   1 KB/s under QEMU `-icount`)? The measurement in phase-578 W10 decides.
+2. Should `log.format = "compact"` become the default for boards whose
+   descriptor marks them small, once the measurement is in?
+3. Can C++ `RCLCPP_*_STREAM` be interned for the common case of literal
+   pieces joined with `<<`? Out of scope here.
+
+## Changelog
+
+- 2026-11 — created (Draft) for phase-578 W10.
