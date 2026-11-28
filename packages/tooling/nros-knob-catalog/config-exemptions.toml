@@ -28,6 +28,16 @@ reason = "Zephyr's own symbol; the module only adds a conditional default for it
 
 [[exempt]]
 list = "kconfig"
+name = "CONFIG_LOG_BLOCK_IN_THREAD"
+reason = "Zephyr's own symbol; the module only adds a conditional default for deferred logging (so a burst of log lines blocks instead of dropping), so it is not ours to register"
+
+[[exempt]]
+list = "kconfig"
+name = "CONFIG_LOG_BLOCK_IN_THREAD_TIMEOUT_MS"
+reason = "Zephyr's own symbol; the module only adds a conditional default beside CONFIG_LOG_BLOCK_IN_THREAD's, so it is not ours to register"
+
+[[exempt]]
+list = "kconfig"
 name = "CONFIG_NROS"
 reason = "the module's own menu (zephyr/Kconfig) and the NuttX app's enable switch (integrations/nuttx/Kconfig): every other symbol sits under it, structure not a setting"
 
