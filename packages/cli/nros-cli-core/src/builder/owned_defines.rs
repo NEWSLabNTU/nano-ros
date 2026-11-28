@@ -112,6 +112,11 @@ pub const OWNED: &[OwnedDefine] = &[
         "NROS_SHARED_IMAGE_CRATE_ROOT",
         "the shared image roots of the metadata probe",
     ),
+    // RFC-0144 D3.
+    exact(
+        "NROS_SYSROOT",
+        "the device's sysroot, from `[sources] sysroot-linux-aarch64-musl` or its environment variable",
+    ),
     exact(
         "NROS_WEST_CONFIGURE_SHA256",
         "the west configure's input digest",

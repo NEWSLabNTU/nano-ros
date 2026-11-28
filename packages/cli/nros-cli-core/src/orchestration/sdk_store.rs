@@ -98,6 +98,7 @@ pub fn locate_row(name: &str, s: &SourcePackage) -> nros_build_paths::locate::Ro
         git_ref: s.git_ref.clone(),
         submodule: s.submodule.is_some(),
         builds_in_place: s.builds_in_place,
+        provided: false,
     }
 }
 

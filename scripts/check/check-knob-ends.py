@@ -450,10 +450,27 @@ def tracked_texts() -> dict[str, str]:
     return out
 
 
+def index_resource_env() -> set[str]:
+    """The env variables the SDK index's rows declare (`[source.*]`,
+    `[provided.*]` ... `env = "..."`): the locate ladder reads each one by its
+    ROW, never by a literal, so no source text names it. Taken from the
+    generated `RESOURCE_ENV_VARS`, which `check-knob-registry` keeps equal to
+    the index (RFC-0144 D3: `NROS_SYSROOT_LINUX_AARCH64_MUSL` is the first
+    `NROS_`-spelled one a document claims)."""
+    path = os.path.join(ROOT, "packages/tooling/nros-zephyr-build/src/registry_packages.rs")
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    m = re.search(r"RESOURCE_ENV_VARS: &\[&str\] = &\[(.*?)\];", text, re.S)
+    if not m:
+        raise SystemExit(f"check-knob-ends: no RESOURCE_ENV_VARS in {path}")
+    return set(re.findall(r'"([A-Z0-9_]+)"', m.group(1)))
+
+
 def main() -> int:
     self_test()
     census = load_census()
     census_readers = census.build_script_env("NROS") | census.build_script_env("ZPICO")
+    census_readers |= index_resource_env()
     build_knobs = {n for n in census_readers
                    if census.KNOB_CLASS.get(n, ("",))[0] in ("sizing", "derived")}
     consumerless, producerless, stale = evaluate(

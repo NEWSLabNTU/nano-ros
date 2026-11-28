@@ -123,6 +123,32 @@ fn is_libc(soname: &str) -> bool {
     soname == "libc.so" || (soname.starts_with("libc.musl-") && soname.ends_with(".so.1"))
 }
 
+/// The located sysroot of an image linked `link` on board `d`
+/// (RFC-0144 D3): `None` for a static image, which never asks. A dynamic image
+/// with none located is refused, naming the ways to state it. `project` is the
+/// directory whose `system.toml` may state it in `[sources]`.
+pub fn dynamic_sysroot(
+    d: &crate::orchestration::board_descriptor::BoardDescriptor,
+    link: Option<LinkMode>,
+    nros_root: &Path,
+    project: &Path,
+) -> Result<Option<std::path::PathBuf>, String> {
+    let (Some(linux), Some(_)) = (&d.linux, d.dynamic_loader_for(link)?) else {
+        return Ok(None);
+    };
+    let index_path = nros_root.join("nros-sdk-index.toml");
+    let index = crate::orchestration::sdk_index::SdkIndex::load(&index_path)
+        .map_err(|e| format!("{}: {e}", index_path.display()))?;
+    crate::cmd::locate::locate_answer(&index, nros_root, &linux.sysroot, Some(project))
+        .map(|a| Some(nros_build_paths::canonical(&a.path)))
+        .map_err(|e| {
+            format!(
+                "this image links dynamically, against the device's libraries, so it needs \
+                 the device's sysroot.\n{e}"
+            )
+        })
+}
+
 /// After `p` links: check its ELF against its statement, on a board with
 /// `[board.linux]`. A board without one, or a build with no artifact to read,
 /// is not checked.

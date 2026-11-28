@@ -147,6 +147,16 @@ fn row_of(name: &str, s: &SourcePackage) -> Row {
     crate::orchestration::sdk_store::locate_row(name, s)
 }
 
+/// The ladder row for `name`: a `[source.<name>]`, or a `[provided.<name>]`
+/// (RFC-0144 D3), which stops after the project rung.
+fn index_row(index: &SdkIndex, name: &str) -> Option<Row> {
+    index
+        .source
+        .get(name)
+        .map(|s| row_of(name, s))
+        .or_else(|| index.provided.get(name).map(|p| p.locate_row(name)))
+}
+
 /// One `[source.<name>]` located through the ONE ladder, with `root` as the
 /// checkout — the same answer `nros locate <name>` prints. For other verbs
 /// (`board-facts`) that need a source's location, so none re-derives it.
@@ -168,11 +178,7 @@ pub(crate) fn locate_answer(
     name: &str,
     project: Option<&std::path::Path>,
 ) -> std::result::Result<locate::Answer, String> {
-    let src = index
-        .source
-        .get(name)
-        .ok_or_else(|| format!("no [source.{name}] in the index"))?;
-    let row = row_of(name, src);
+    let row = index_row(index, name).ok_or_else(|| format!("no [source.{name}] in the index"))?;
     let checkout = root
         .join(nros_build_paths::CHECKOUT_MARKER)
         .is_file()
@@ -271,20 +277,24 @@ pub fn run(args: Args) -> Result<()> {
             )),
             "nano-ros" => locate_nano_ros(project.as_deref()),
             _ => {
-                let Some(src) = index.source.get(name) else {
+                let Some(row) = index_row(&index, name) else {
                     // An SDK tool is a `tool <name>` (RFC-0103 §3): say so
                     // rather than list sources it is not among.
                     if index.tool.contains_key(name) {
                         bail!("`{name}` is an SDK tool, not a source: `nros locate tool {name}`");
                     }
-                    let known: Vec<&str> = index.source.keys().map(String::as_str).collect();
+                    let known: Vec<&str> = index
+                        .source
+                        .keys()
+                        .chain(index.provided.keys())
+                        .map(String::as_str)
+                        .collect();
                     bail!(
                         "no `[source.{name}]` in {} — the index has: store, nano-ros, {}",
                         index_path.display(),
                         known.join(", ")
                     );
                 };
-                let row = row_of(name, src);
                 let ctx = Ctx {
                     arg: None,
                     env_value: row

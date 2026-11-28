@@ -33,6 +33,7 @@ set(Rust_CARGO_TARGET "aarch64-unknown-linux-musl" CACHE STRING "Rust target tri
 # The Rust runtime staticlib is the same either way: its `+crt-static` leaves
 # only `-lc` and an unwinder archive on the link line, which a dynamic link
 # resolves like any other (measured, zig 0.17.1).
+set(_NROS_MUSL_COMPILE_FLAGS "")
 if(NOT DEFINED NROS_LINK_MODE OR NROS_LINK_MODE STREQUAL "static")
     set(_NROS_MUSL_LINK_FLAGS "-static")
 elseif(NROS_LINK_MODE STREQUAL "dynamic")
@@ -42,11 +43,36 @@ elseif(NROS_LINK_MODE STREQUAL "dynamic")
             "Build it with `nros build`, which reads the board's, or pass "
             "-DNROS_DYNAMIC_LOADER=<the device's loader, e.g. /lib/ld-musl-aarch64.so.1>.")
     endif()
+    # RFC-0144 D3 — the device's sysroot, which `nros build` locates
+    # (`nros locate sysroot-linux-aarch64-musl --why`) and passes here.
+    if(NOT NROS_SYSROOT)
+        message(FATAL_ERROR
+            "nano-ros: this image links dynamically, against the device's libraries, "
+            "and names no sysroot. State it in the bringup's system.toml "
+            "(`[sources] sysroot-linux-aarch64-musl = \"<dir>\"`) or set "
+            "NROS_SYSROOT_LINUX_AARCH64_MUSL, and build with `nros build`; or pass "
+            "-DNROS_SYSROOT=<dir>.")
+    endif()
+    # find_library / find_path look under it first, so a node's own
+    # `find_library(... ss_mpi)` names the device's copy.
+    list(APPEND CMAKE_FIND_ROOT_PATH "${NROS_SYSROOT}")
     set(_NROS_MUSL_LINK_FLAGS "-Wl,--dynamic-linker=${NROS_DYNAMIC_LOADER}")
-    if(NOT _NROS_MUSL_ORIGIN MATCHES "^override ")
-        # zig links musl statically unless told otherwise; a GCC links
-        # dynamically by default and takes no such flag.
-        string(PREPEND _NROS_MUSL_LINK_FLAGS "-dynamic ")
+    if(_NROS_MUSL_ORIGIN MATCHES "^override ")
+        # A GCC links dynamically by default and reads its libraries under
+        # --sysroot.
+        set(CMAKE_SYSROOT "${NROS_SYSROOT}")
+    else()
+        # zig links musl statically unless told otherwise. It prefixes
+        # --sysroot onto every -L, absolute ones included, and searches no
+        # library directory of it by default (measured), so the sysroot is
+        # the loader's own directories, named whole, and no --sysroot.
+        string(PREPEND _NROS_MUSL_LINK_FLAGS
+            "-dynamic -L${NROS_SYSROOT}/lib -L${NROS_SYSROOT}/usr/lib ")
+        # zig does not search the sysroot's headers either (measured: a
+        # vendor header under usr/include is not found). After zig's own libc
+        # headers, never before them, so the C library a node compiles
+        # against stays one.
+        set(_NROS_MUSL_COMPILE_FLAGS "-idirafter ${NROS_SYSROOT}/usr/include")
     endif()
 else()
     message(FATAL_ERROR
@@ -55,7 +81,14 @@ endif()
 # A normal variable, set on every configure, ahead of the user's own cache
 # value. Not CMAKE_EXE_LINKER_FLAGS_INIT: that seeds the cache once, so a build
 # tree whose image changed its link mode kept linking the old way (measured).
-set(CMAKE_EXE_LINKER_FLAGS "${_NROS_MUSL_LINK_FLAGS} $CACHE{CMAKE_EXE_LINKER_FLAGS}")
+# Its base is the cache once it exists, else CMAKE_EXE_LINKER_FLAGS_INIT, as
+# for the compile flags below.
+if(DEFINED CACHE{CMAKE_EXE_LINKER_FLAGS})
+    set(_nros_base "$CACHE{CMAKE_EXE_LINKER_FLAGS}")
+else()
+    set(_nros_base "${CMAKE_EXE_LINKER_FLAGS_INIT}")
+endif()
+set(CMAKE_EXE_LINKER_FLAGS "${_NROS_MUSL_LINK_FLAGS} ${_nros_base}")
 
 set(CMAKE_C_COMPILER    "${_NROS_MUSL_CC}")
 set(CMAKE_CXX_COMPILER  "${_NROS_MUSL_CXX}")
@@ -77,5 +110,25 @@ if(NOT _NROS_MUSL_ORIGIN MATCHES "^override ")
         set(CMAKE_${_lang}_ARCHIVE_CREATE "<CMAKE_AR> qcs <TARGET> <LINK_FLAGS> <OBJECTS>")
         set(CMAKE_${_lang}_ARCHIVE_APPEND "<CMAKE_AR> qs <TARGET> <LINK_FLAGS> <OBJECTS>")
         set(CMAKE_${_lang}_ARCHIVE_FINISH "")
+    endforeach()
+endif()
+
+# The sysroot's headers, as a normal variable for the same reason as the link
+# flags. It shadows the cache, and on a first configure the cache does not
+# exist yet: CMake seeds it from CMAKE_<LANG>_FLAGS_INIT only later, at
+# enable_language. So the base is the cache once it exists and the _INIT flags
+# above before it does, which gives a first configure and a reconfigure the
+# same flags (measured: taking both doubled `-fno-sanitize=all` on a
+# reconfigure). Without the _INIT flags, a dynamic image compiled without
+# `-fno-sanitize=all`, and zig linked its UBSan runtime, whose `statx` musl
+# 1.2.3 lacks, so the image did not load on such a device (measured).
+if(_NROS_MUSL_COMPILE_FLAGS)
+    foreach(_lang C CXX)
+        if(DEFINED CACHE{CMAKE_${_lang}_FLAGS})
+            set(_nros_base "$CACHE{CMAKE_${_lang}_FLAGS}")
+        else()
+            set(_nros_base "${CMAKE_${_lang}_FLAGS_INIT}")
+        endif()
+        set(CMAKE_${_lang}_FLAGS "${_NROS_MUSL_COMPILE_FLAGS} ${_nros_base}")
     endforeach()
 endif()

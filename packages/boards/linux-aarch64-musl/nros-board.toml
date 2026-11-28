@@ -58,6 +58,12 @@ CXXFLAGS_aarch64_unknown_linux_musl = "--target=aarch64-linux-musl -fno-sanitize
 # `-lgcc_s` with its own libunwind), so the device needs only its musl.
 [board.linux]
 dynamic_loader = "/lib/ld-musl-aarch64.so.1"
+# RFC-0144 D3 — the device's userland from its vendor SDK, which a dynamic
+# image links against: `nros locate sysroot-linux-aarch64-musl --why`.
+sysroot = "sysroot-linux-aarch64-musl"
+# The sysroot reaches the link as the loader's own library directories, never
+# as `--sysroot`: zig prefixes the sysroot onto every `-L`, rustc's absolute
+# ones included, and the link then finds none of its own archives (measured).
 dynamic_cargo_config = '''
 [target.aarch64-unknown-linux-musl]
 linker = "${zig_link}"
@@ -65,6 +71,8 @@ rustflags = [
     "-C", "target-feature=-crt-static",
     "-C", "link-arg=--target=aarch64-linux-musl",
     "-C", "link-arg=-dynamic",
+    "-C", "link-arg=-L${sysroot}/lib",
+    "-C", "link-arg=-L${sysroot}/usr/lib",
 ]
 '''
 

@@ -163,7 +163,16 @@ Each piece of hand wiring is a work item below.
     what std's unwinder needs under `-crt-static`. Done when a dynamic Rust image
     and a dynamic C++ image both build with `ld-musl-aarch64.so.1` as their
     interpreter.
-  - **W8.c — the sysroot (D3).** A `[provided.*]` index row kind (arg >
+  - **W8.c — the sysroot (D3).** DONE (2026-11-29). `nros locate
+    sysroot-linux-aarch64-musl --why` names the `project` rung for a bringup
+    `[sources]` row. With it, fresh dynamic Rust and C++ images build, and the
+    C++ node links a vendor library from the sysroot by bare name (its ELF
+    needs `libvendor.so`). Without it, both roads refuse, naming
+    `[sources]` and the env variable. Measured: zig applies `--sysroot` to
+    every `-L`, so the sysroot reaches the link as `-L<sysroot>/lib
+    -L<sysroot>/usr/lib` (RFC-0144 D3). Open: the host metadata probe builds a
+    node with its device-only libraries (issue 3030).
+    A `[provided.*]` index row kind (arg >
     env > `[sources]`, no store or checkout rung, a refusal naming those three)
     and `sysroot-linux-aarch64-musl` on it. It reaches each road's carrier:
     `-D` on `nros build`'s configure, `nros locate --format cmake` from the

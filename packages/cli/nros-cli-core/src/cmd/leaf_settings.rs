@@ -295,9 +295,13 @@ fn leaf_image_from_decl(
     let rust_channel =
         crate::builder::preflight::board_rust_channel(d, Some(nano_ros_root), Some(&leaf));
     // RFC-0144 D2 -- the image's link mode picks the table.
+    let at = |e: String| eyre!("{}: `{image_id}`: {e}", decl.origin_path().display());
+    // RFC-0144 D3 -- a dynamic image's sysroot, from the leaf's `[sources]`.
+    let sysroot =
+        crate::cmd::link_check::dynamic_sysroot(d, decl.link, nano_ros_root, &leaf).map_err(at)?;
     let cargo_config = d
-        .cargo_config_for(decl.link)
-        .map_err(|e| eyre!("{}: `{image_id}`: {e}", decl.origin_path().display()))?;
+        .cargo_config_for(decl.link, sysroot.as_deref())
+        .map_err(at)?;
     Ok(Some(LeafImage {
         config_path: settings_path(&leaf, &image_id),
         leaf,

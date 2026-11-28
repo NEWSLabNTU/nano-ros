@@ -2057,13 +2057,22 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                     }
                 };
                 let config_path = image_dir.join(crate::builder::cargo_config::FILE_NAME);
+                // RFC-0144 D3 -- a dynamic image's sysroot, from the bringup's
+                // `[sources]`, its env, or a refusal naming both.
+                let sysroot = crate::cmd::link_check::dynamic_sysroot(
+                    descriptor,
+                    image.link,
+                    nros_root,
+                    &bringup_dir,
+                )
+                .map_err(|e| eyre::eyre!("`{image_id}`: {e}"))?;
                 crate::builder::cargo_config::write(
                     &crate::builder::cargo_config::CargoConfigSpec {
                         image_id: image_id.clone(),
                         board: board.clone(),
                         // RFC-0144 D2 -- the image's link mode picks the table.
                         cargo_config: descriptor
-                            .cargo_config_for(image.link)
+                            .cargo_config_for(image.link, sysroot.as_deref())
                             .map_err(|e| eyre::eyre!("`{image_id}`: {e}"))?,
                         target: descriptor.target.clone(),
                         runner: descriptor.cargo_runner(),
@@ -2714,6 +2723,20 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                 // the image's own. `NROS_FEATURE_IMAGE`, which only those
                 // readers take; `NROS_IMAGE` means more on a hand-written root.
                 a.push(format!("-DNROS_FEATURE_IMAGE={image_id}"));
+                // RFC-0144 D3 -- a dynamic image's sysroot, located here and
+                // handed to the board's toolchain file. Off the generated root,
+                // which stays machine-independent.
+                if let Some(nr) = nano_ros_root.as_deref()
+                    && let Some(s) = crate::cmd::link_check::dynamic_sysroot(
+                        descriptor,
+                        image.link,
+                        nr,
+                        &bringup_dir,
+                    )
+                    .map_err(|e| eyre::eyre!("`{image_id}`: {e}"))?
+                {
+                    a.push(format!("-DNROS_SYSROOT={}", s.display()));
+                }
                 // Issue 1653 (RFC-0100 Amendment 1, "D4 revised") — the BOARD
                 // heap, resolved here at stage 4 for every road, handed to the
                 // configure the way the triple is. The configure does not read
