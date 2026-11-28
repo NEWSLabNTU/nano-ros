@@ -157,14 +157,25 @@ the release step, and stale-fragment refusal.
   It refuses while the census and `baseline + fragments` disagree, so the
   baseline is exact. `just release-bump` runs it, and its
   `git commit -am` takes the deletions.
-- `--write-baseline` refuses while fragments exist, and the failure text
-  names `--write-fragment`.
+- Only a fold may move a baseline row (review of #5005). A branch whose
+  baseline rows differ from its merge base's fails unless the same diff
+  deletes every fragment the merge base held. `--write-baseline` refused
+  only while fragments existed LOCALLY, so a branch cut before another PR's
+  fragment landed could still edit a row (967 -> 974); whichever of the two
+  landed second was then refused, the fragment as STALE with a message
+  blaming a fold that never ran. `--write-baseline` is gone (it now names
+  `--write-fragment` and `--fold`), `--fold` is the baseline's one writer,
+  and the STALE text says the row changed "a fold, or a direct baseline
+  edit". With no merge base the check is NOT VERIFIED (`check_skip`).
 
-Tests: the self-test grows to 27 cases. Two concurrent `+1` fragments allow
+Tests: the self-test grows to 32 cases. Two concurrent `+1` fragments allow
 +2 and refuse +3; fold agrees and refuses; a stale fragment is refused; a
 zero delta and a missing reason are refused; the writer records the delta,
-not the total. Mutation: with the stale check disabled, the stale case
-fails.
+not the total; a baseline edit that deletes no fragment, or only some, is
+refused and a fold is not. Mutation: with the stale check disabled, the
+stale case fails; with the fold-only rule disabled, its three refusal cases
+fail. On the real tree a direct edit of `nros-node`'s row (967 -> 999) fails
+the gate, naming the restore command and `--write-fragment`.
 
 End to end on the real tree: one `unsafe {}` added to `nros-node` makes the
 gate fail (939 -> 940). `--write-fragment` writes `from = 939, delta = 1`, and
