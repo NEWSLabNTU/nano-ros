@@ -132,15 +132,29 @@ def snapshot(build_dir):
 
 
 def _tracked(root, paths):
-    """The subset of `paths` (checkout-relative) git tracks in `root`."""
+    """The subset of `paths` (checkout-relative) git tracks in `root`: files,
+    and submodule roots (gitlinks). The configure names submodule roots on its
+    edge, and a pin move there can change what it reads, so a gitlink is an
+    input; `digest` hashes it by its pin."""
+    return set(_index_entries(root, paths))
+
+
+def _index_entries(root, paths):
+    """`{path: (mode, oid)}` of the index entries among `paths`."""
     if not paths:
-        return set()
-    p = subprocess.run(["git", "-C", root, "ls-files", "-z", "--"] + sorted(paths),
+        return {}
+    p = subprocess.run(["git", "-C", root, "ls-files", "-s", "-z", "--"] + sorted(paths),
                        capture_output=True, text=True)
     if p.returncode != 0:
         raise SystemExit("knob-delivery-fixture: git ls-files failed in %s: %s"
                          % (root, p.stderr.strip()))
-    return set(x for x in p.stdout.split("\0") if x)
+    out = {}
+    for entry in p.stdout.split("\0"):
+        if entry:
+            meta, path = entry.split("\t", 1)
+            mode, oid = meta.split()[:2]
+            out[path] = (mode, oid)
+    return out
 
 
 def configure_inputs(build_dir, root):
@@ -176,9 +190,16 @@ def digest(root, paths, rev=None):
     `path -`, so deleting an input moves the digest too."""
     blobs = {}
     if rev is None:
+        # A gitlink has no working-tree blob: hash it by its PIN, the index
+        # oid, which is what `ls-tree` reports for it at a commit. So a clean
+        # tree and its HEAD agree, and a pin move moves the digest.
+        pins = {path: oid for path, (mode, oid) in _index_entries(root, paths).items()
+                if mode == "160000"}
         for path in paths:
             full = os.path.join(root, path)
-            if os.path.isfile(full):
+            if path in pins:
+                blobs[path] = pins[path]
+            elif os.path.isfile(full):
                 p = subprocess.run(["git", "-C", root, "hash-object", "--", path],
                                    capture_output=True, text=True, check=True)
                 blobs[path] = p.stdout.strip()
@@ -320,8 +341,9 @@ def self_test():
 
 
 def _self_test_inputs(tmp):
-    """inputs.txt keeps the tracked inputs of the RERUN_CMAKE edge only, and
-    the digest moves with an input's content (issue 2957)."""
+    """inputs.txt keeps the tracked inputs of the RERUN_CMAKE edge only (a
+    submodule root among them), and the digest moves with an input's content
+    and with a submodule pin (issue 2957)."""
     failures = 0
     repo = os.path.realpath(os.path.join(tmp, "repo"))
     os.makedirs(os.path.join(repo, "cmake"))
@@ -337,6 +359,10 @@ def _self_test_inputs(tmp):
             fh.write(text)
     git("init", "-q")
     git("add", "cmake/A.cmake", "Kconfig")
+    # A submodule root on the edge: a gitlink, listed and hashed by its pin.
+    git("update-index", "--add", "--cacheinfo",
+        "160000,0123456789abcdef0123456789abcdef01234567,sub")
+    os.makedirs(os.path.join(repo, "sub"))
     git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x")
     build = os.path.join(repo, "build")
     os.makedirs(build)
@@ -344,15 +370,15 @@ def _self_test_inputs(tmp):
         fh.write("u\n")
     with open(os.path.join(build, "build.ninja"), "w") as fh:
         fh.write("build build.ninja: RERUN_CMAKE | %s/cmake/A.cmake $\n    %s/Kconfig "
-                 "%s/untracked.cmake /usr/share/cmake/x.cmake\nbuild other: CC %s/cmake/B.c\n"
-                 % (repo, repo, repo, repo))
+                 "%s/untracked.cmake %s/sub /usr/share/cmake/x.cmake\nbuild other: CC %s/cmake/B.c\n"
+                 % (repo, repo, repo, repo, repo))
     old = os.environ.copy()
     os.environ.clear()
     os.environ.update(env)
     try:
         got = configure_inputs(build, repo)
-        if got != ["Kconfig", "cmake/A.cmake"]:
-            print("self-test: configure_inputs read %r, want the two tracked edge inputs" % got)
+        if got != ["Kconfig", "cmake/A.cmake", "sub"]:
+            print("self-test: configure_inputs read %r, want the three tracked edge inputs" % got)
             failures += 1
         before = digest(repo, got)
         if before != digest(repo, got, "HEAD"):
@@ -362,6 +388,12 @@ def _self_test_inputs(tmp):
             fh.write("k2\n")
         if digest(repo, got) == before:
             print("self-test: an edited input did not move the digest")
+            failures += 1
+        edited = digest(repo, got)
+        git("update-index", "--cacheinfo",
+            "160000,89abcdef0123456789abcdef0123456789abcdef,sub")
+        if digest(repo, got) == edited:
+            print("self-test: a submodule pin move did not move the digest")
             failures += 1
     finally:
         os.environ.clear()
