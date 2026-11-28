@@ -72,6 +72,7 @@ fn default_new_args(
         kind: None,
         target: None,
         board: None,
+        example: None,
         bringup: None,
         from_launch: None,
         from_profile: None,
