@@ -5284,6 +5284,7 @@ executable=prog_b=/b/b
             capabilities: Vec::new(),
             stack_floor_image: None,
             stack_floor: None,
+            link: None,
             stack_floor_raise: false,
             kernel: None,
             entry_root: None,

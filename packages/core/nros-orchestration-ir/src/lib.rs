@@ -69,9 +69,11 @@ pub mod entry_groups;
 pub mod launch_param_text;
 pub mod leaf_capabilities;
 pub mod leaf_system;
+// RFC-0144 D2 -- `[image.<id>] link`.
 /// Preemption levels derived from the ranks,
 /// the callback records and the image's cap; the response-time analysis.
 pub mod levels;
+pub mod link_mode;
 pub mod mapper_input;
 // phase-462 W4 -- a contract mode lowered to a variant of the monitor tables.
 pub mod mode_variants;

@@ -134,6 +134,13 @@ pub struct ImageBlock {
     /// enters the SystemModel.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub framework: Option<String>,
+    // RFC-0144 D2.
+    /// How the image is linked on a cross Linux board: `static` (the default,
+    /// a self-contained ELF) or `dynamic` (against the device's C library,
+    /// which an image linking a vendor's shared libraries needs). A nano-ros
+    /// BUILD fact: it never enters the SystemModel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<nros_orchestration_ir::link_mode::LinkMode>,
     /// Issue 2520 — why this image declares nothing to derive its sizes
     /// from, so it keeps the configured defaults by design. Optional: an image
     /// that declares nothing gets a note either way, and this line records the
@@ -613,6 +620,7 @@ impl ImageBlock {
         ImageBlock {
             board: pick(&self.board, &base.board),
             framework: pick(&self.framework, &base.framework),
+            link: self.link.or(base.link),
             // Issue 2520 -- never inherited: the reason is about THIS image's
             // declarations, and a shared one would state it for images that
             // derive (which is refused).

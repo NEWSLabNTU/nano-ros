@@ -623,6 +623,9 @@ pub struct ResolvedBuild {
     /// Issue 2400 — `[image.<id>] stack_floor_image`, the key the image's
     /// stack allowance is filed under. Handed to cmake by `nros image-facts`.
     pub stack_floor_image: Option<String>,
+    /// RFC-0144 D2 -- the image's `link` statement (`None`: it states none).
+    /// On a board with `[board.linux]`, the linked ELF is checked against it.
+    pub link: Option<nros_orchestration_ir::link_mode::LinkMode>,
 
     /// Issue 2400 W5 — on the cargo road, whether the stack the board states
     /// is checked after cargo, and how ([`crate::cmd::stack_floor`]). Set by
@@ -1386,6 +1389,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                 record: Default::default(),
                 capabilities: owned_caps(&bringup_dir, Some(&image_id)),
                 stack_floor_image: image.stack_floor_image.clone(),
+                link: image.link,
                 stack_floor: None,
                 stack_floor_raise: image.stack_floor
                     == Some(crate::orchestration::image::StackFloorMode::Raise),
@@ -2057,7 +2061,10 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                     &crate::builder::cargo_config::CargoConfigSpec {
                         image_id: image_id.clone(),
                         board: board.clone(),
-                        cargo_config: descriptor.cargo_config.clone(),
+                        // RFC-0144 D2 -- the image's link mode picks the table.
+                        cargo_config: descriptor
+                            .cargo_config_for(image.link)
+                            .map_err(|e| eyre::eyre!("`{image_id}`: {e}"))?,
                         target: descriptor.target.clone(),
                         runner: descriptor.cargo_runner(),
                         nano_ros_root: nros_root.to_path_buf(),
@@ -2617,6 +2624,11 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                         .or_else(|| image.board.clone()),
                     rmw: image.rmw.clone().unwrap_or_else(|| "zenoh".to_string()),
                     toolchain_file: descriptor.cmake.as_ref().map(|c| c.toolchain_file.clone()),
+                    // RFC-0144 D2.
+                    dynamic_loader: descriptor
+                        .dynamic_loader_for(image.link)
+                        .map_err(|e| eyre::eyre!("`{image_id}`: {e}"))?
+                        .map(str::to_string),
                     nano_ros_root: nano_ros_root.clone().unwrap_or_default(),
                     excluded: root_excluded,
                 };
@@ -3534,6 +3546,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
             },
             capabilities: owned_caps(&bringup_dir, Some(&image_id)),
             stack_floor_image: image.stack_floor_image.clone(),
+            link: image.link,
             stack_floor: None,
             stack_floor_raise: image.stack_floor
                 == Some(crate::orchestration::image::StackFloorMode::Raise),
@@ -3883,6 +3896,7 @@ fn plan_leaf_image(
             cmake_build_dir: None,
             capabilities: owned_caps(root, Some(&img.image_id)),
             stack_floor_image: img.decl.stack_floor_image.clone(),
+            link: img.decl.link,
             stack_floor: None,
             stack_floor_raise: img.decl.stack_floor_raise,
             kernel: None,
@@ -4025,6 +4039,7 @@ fn plan_leaf_image(
         },
         capabilities: owned_caps(root, Some(&img.image_id)),
         stack_floor_image: img.decl.stack_floor_image.clone(),
+        link: img.decl.link,
         stack_floor: None,
         stack_floor_raise: img.decl.stack_floor_raise,
         output: Some(output),
@@ -4260,6 +4275,7 @@ fn plan_single_package_cmake(
         cmake_build_dir: Some(build_dir),
         capabilities: owned_caps(root, Some(&image_id)),
         stack_floor_image: decl.stack_floor_image.clone(),
+        link: decl.link,
         stack_floor: None,
         stack_floor_raise: decl.stack_floor_raise,
         kernel: None,
@@ -5197,6 +5213,8 @@ fn perform_plan(
     if let Some(sf) = &p.stack_floor {
         crate::cmd::stack_floor::check(&p.qualified, sf)?;
     }
+    // RFC-0144 D2 -- the linked ELF against the image's `link` statement.
+    crate::cmd::link_check::after_build(p)?;
     // Issue 2400 W2b — an image that opted in to a stack raise is rebuilt once
     // at its measured floor when its walk asked for one.
     crate::cmd::stack_floor_raise::after_build(p, &run_configure, handover)
@@ -5806,6 +5824,7 @@ fn plan_packages(
                 board: None,
                 rmw: "zenoh".to_string(),
                 toolchain_file: None,
+                dynamic_loader: None,
                 nano_ros_root: nros_root.to_path_buf(),
                 excluded,
             };
@@ -5905,6 +5924,7 @@ fn plan_packages(
             cmake_build_dir: None,
             capabilities: Vec::new(),
             stack_floor_image: None,
+            link: None,
             stack_floor: None,
             stack_floor_raise: false,
             kernel: None,
@@ -6203,6 +6223,7 @@ fn plan_host_tools(args: &Args, images: &[ResolvedBuild]) -> Result<Vec<Resolved
             cmake_build_dir: None,
             capabilities: Vec::new(),
             stack_floor_image: None,
+            link: None,
             stack_floor: None,
             stack_floor_raise: false,
             kernel: None,
@@ -13596,6 +13617,7 @@ mod multi_image_drive_tests {
             cmake_build_dir: None,
             capabilities: Vec::new(),
             stack_floor_image: None,
+            link: None,
             stack_floor: None,
             stack_floor_raise: false,
             kernel: None,

@@ -149,7 +149,14 @@ Each piece of hand wiring is a work item below.
     toolchain_file`, and its CMake module stops refusing.
     Done when a static C++ talker builds on the CMake road and runs under
     qemu-user.
-  - **W8.b — the link mode (D2).** `[image.<id>] link = "static" | "dynamic"`
+  - **W8.b — the link mode (D2).** DONE (2026-11-29): fresh `nros new` Rust
+    and C++ images stating `link = "dynamic"` build with
+    `/lib/ld-musl-aarch64.so.1` as their interpreter and `libc.so` as their
+    only need; one C++ build tree flips static and back with its statement; a
+    static image linked dynamic by hand is refused. The unwinder: zig links its
+    own libunwind into the image, so the device needs only its musl (RFC-0144
+    D2 "Measured in W8.b").
+    `[image.<id>] link = "static" | "dynamic"`
     carried to both roads, with `[board.linux] dynamic_loader` as the one
     loader fact. The linked ELF of a static image may have no `PT_INTERP` or
     `DT_NEEDED`; one that does is refused, naming `link = "dynamic"`. Measure

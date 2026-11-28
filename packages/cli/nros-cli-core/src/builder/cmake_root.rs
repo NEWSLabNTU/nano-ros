@@ -200,6 +200,10 @@ pub struct CmakeRootSpec {
     /// Repo-relative toolchain file from the board descriptor's `[board.cmake]`,
     /// or `None` for a host board that needs none.
     pub toolchain_file: Option<String>,
+    /// RFC-0144 D2 -- the device loader of an image linked dynamically, from
+    /// the board's `[board.linux]`; `None` for a static image. The board's
+    /// toolchain file reads it, so the loader is never spelled there.
+    pub dynamic_loader: Option<String>,
     /// nano-ros checkout, for resolving the toolchain file.
     pub nano_ros_root: PathBuf,
     /// Package dirs to omit — west/idf entries, and entries for other boards.
@@ -536,6 +540,16 @@ pub fn render(
          # from ORDER_FROM_DEPENDS, not from the order written here.\n\n",
     );
     out.push_str("cmake_minimum_required(VERSION 3.22)\n\n");
+
+    // RFC-0144 D2 -- read by the board's toolchain file, which project() runs,
+    // so these precede it like the toolchain file itself.
+    if let Some(loader) = &spec.dynamic_loader {
+        out.push_str(&format!(
+            "# The image links dynamically, through the device's loader.\n\
+             set(NROS_LINK_MODE dynamic)\n\
+             set(NROS_DYNAMIC_LOADER \"{loader}\")\n\n"
+        ));
+    }
 
     // The toolchain file must precede project(): that call runs the first
     // compiler probe, and a toolchain set afterwards is a toolchain nobody used.
@@ -976,6 +990,7 @@ mod tests {
             board: None,
             rmw: "zenoh".to_string(),
             toolchain_file: None,
+            dynamic_loader: None,
             nano_ros_root: PathBuf::from("/nros"),
             excluded: Default::default(),
             entries: Vec::new(),
