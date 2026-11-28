@@ -1,0 +1,1 @@
+C and C++ nodes now build for the `linux-aarch64-musl` board: its CMake road cross-compiles with the provisioned zig (or a GCC you name with `NROS_LINUX_MUSL_TOOLCHAIN_PREFIX`), links a static image, and `nros run` runs it under QEMU user mode. The configure prints which compiler it used and where it came from.

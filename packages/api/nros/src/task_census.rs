@@ -23,7 +23,9 @@ use core::{
     fmt,
 };
 
-/// glibc's `struct dirent64`, the same on every glibc Linux architecture.
+/// glibc's `struct dirent64`, the same on every glibc Linux architecture, and
+/// musl's `struct dirent`, which has the same layout (musl's inode numbers and
+/// file offsets are 64-bit on every architecture).
 #[repr(C)]
 struct Dirent64 {
     d_ino: u64,
@@ -35,6 +37,11 @@ struct Dirent64 {
 
 unsafe extern "C" {
     fn opendir(name: *const c_char) -> *mut c_void;
+    // musl has no `readdir64` to link statically since 1.2.4: its `readdir`
+    // was always the 64-bit one and the name was an alias, now kept only for
+    // dynamic binaries. Linking it worked only against a musl 1.2.3 libc.a
+    // (Rust's own); zig's newer musl refuses it (RFC-0144).
+    #[cfg_attr(target_env = "musl", link_name = "readdir")]
     fn readdir64(dir: *mut c_void) -> *mut Dirent64;
     fn closedir(dir: *mut c_void) -> c_int;
     fn open(path: *const c_char, flags: c_int, ...) -> c_int;

@@ -113,6 +113,10 @@ def strip_comments(text):
 RESOLVE_KEYS = {"TOOL", "PREFIXES", "OVERRIDE_VAR", "OUT_PREFIX", "OUT_ORIGIN"}
 REPORT_KEYS = {"TOOL", "PREFIX", "ORIGIN", "OVERRIDE_VAR"}
 GATED_KEYS = {"TOOL", "ROOT_VAR", "COMPILER"}
+# RFC-0144 D1 — a zig-driven cross toolchain (a GCC override, then the
+# pinned zig, no PATH rung).
+ZIG_RESOLVE_KEYS = {"TOOL", "OVERRIDE_VAR", "OUT_CC", "OUT_CXX", "OUT_AR", "OUT_ORIGIN"}
+ZIG_REPORT_KEYS = {"TOOL", "CC", "CXX", "ORIGIN", "OVERRIDE_VAR"}
 
 
 def call_args(text, fname, keys):
@@ -181,6 +185,12 @@ def offenders(files, read, tools, gated=frozenset()):
                     bad.append((rel, f"{var} = `{value}` does not read ${{{root_var}}}, "
                                      f"the root the provenance line reports"))
             continue
+        # R1-R4 for a zig-driven toolchain: its own resolve/report pair.
+        zig_resolve = call_args(text, "nros_zig_toolchain_resolve", ZIG_RESOLVE_KEYS)
+        zig_report = call_args(text, "nros_zig_toolchain_report", ZIG_REPORT_KEYS)
+        if zig_resolve is not None or zig_report is not None:
+            bad += zig_offenders(rel, sets, zig_resolve, zig_report, tools)
+            continue
         resolve = call_args(text, "nros_cross_toolchain_resolve", RESOLVE_KEYS)
         report = call_args(text, "nros_cross_toolchain_report", REPORT_KEYS)
         if resolve is None or report is None:
@@ -220,6 +230,37 @@ def offenders(files, read, tools, gated=frozenset()):
             if got != "${%s}" % want:
                 bad.append((rel, f"report({arg} {got}) does not read "
                                  f"resolve({out} {want})"))
+    return bad
+
+
+def zig_offenders(rel, sets, resolve, report, tools):
+    """R1-R4 for the zig shape: both calls, compilers read from the resolved
+    variables, a real `[tool.*]`, and report() wired to resolve()."""
+    if resolve is None or report is None:
+        missing = "resolve" if resolve is None else "report"
+        return [(rel, f"calls one half of the zig toolchain pair but never "
+                      f"nros_zig_toolchain_{missing}")]
+    bad = []
+    outs = {"${%s}" % one(resolve, k) for k in ("OUT_CC", "OUT_CXX", "OUT_AR")}
+    for var, value in sets:
+        if not any(o in value for o in outs):
+            bad.append((rel, f"{var} = `{value}` does not read a compiler "
+                             f"nros_zig_toolchain_resolve wrote"))
+    tool = one(resolve, "TOOL")
+    if tool not in tools:
+        bad.append((rel, f"zig resolve(TOOL {tool}) names no [tool.{tool}] in "
+                         f"nros-sdk-index.toml"))
+    if one(report, "TOOL") != tool:
+        bad.append((rel, f"zig report(TOOL {one(report, 'TOOL')}) disagrees with "
+                         f"resolve(TOOL {tool})"))
+    if one(report, "OVERRIDE_VAR") != one(resolve, "OVERRIDE_VAR"):
+        bad.append((rel, f"zig report(OVERRIDE_VAR {one(report, 'OVERRIDE_VAR')}) "
+                         f"disagrees with resolve(OVERRIDE_VAR "
+                         f"{one(resolve, 'OVERRIDE_VAR')})"))
+    for arg, out in (("CC", "OUT_CC"), ("CXX", "OUT_CXX"), ("ORIGIN", "OUT_ORIGIN")):
+        if one(report, arg) != "${%s}" % one(resolve, out):
+            bad.append((rel, f"zig report({arg} {one(report, arg)}) does not read "
+                             f"resolve({out} {one(resolve, out)})"))
     return bad
 
 
@@ -273,7 +314,7 @@ ENTRY = "cmake/NanoRosEntry.cmake"
 FLOOR_PROPERTY = "_NROS_CT_BELOW_FLOOR"
 
 
-def probe_floor_record(version, workdir):
+def probe_floor_record(version, workdir, shape="gcc"):
     """R5 — what the module records for a cross gcc reporting `version`.
 
     Behavioural, not a grep: the report function runs under `cmake -P` with a
@@ -295,9 +336,13 @@ def probe_floor_record(version, workdir):
             fh.write(
                 f'set(CMAKE_BINARY_DIR "{tmp}")\n'
                 f'include("{ROOT}/{TOOLCHAIN_DIR}/{MODULE}")\n'
-                f'nros_cross_toolchain_report(TOOL arm-none-eabi-gcc PREFIX "{tmp}/stub" '
-                f'ORIGIN "override NROS_ARM_NONE_EABI_PREFIX" '
-                f'OVERRIDE_VAR NROS_ARM_NONE_EABI_PREFIX)\n'
+                + (f'nros_cross_toolchain_report(TOOL arm-none-eabi-gcc PREFIX "{tmp}/stub" '
+                   f'ORIGIN "override NROS_ARM_NONE_EABI_PREFIX" '
+                   f'OVERRIDE_VAR NROS_ARM_NONE_EABI_PREFIX)\n' if shape == "gcc" else
+                   # RFC-0144 D1 -- the zig shape's GCC override path.
+                   f'nros_zig_toolchain_report(TOOL zig CC "{tmp}/stub-gcc" '
+                   f'CXX "{tmp}/stub-gcc" ORIGIN "override NROS_LINUX_MUSL_TOOLCHAIN_PREFIX" '
+                   f'OVERRIDE_VAR NROS_LINUX_MUSL_TOOLCHAIN_PREFIX)\n') +
                 f'get_property(_p GLOBAL PROPERTY {FLOOR_PROPERTY})\n'
                 f'message(STATUS "@@FLOOR@@${{_p}}@@END@@")\n')
         out = subprocess.run(["cmake", "-P", script], capture_output=True, text=True,
@@ -323,6 +368,24 @@ def floor_record_offenders(probe):
     at_pin = probe("13.2.1")
     if at_pin:
         bad.append((MODULE, f"R5 a GCC 13.2.1 cross compiler records a refusal: {at_pin!r}"))
+    return bad
+
+
+def zig_floor_record_offenders(probe):
+    """R5 for the zig shape: an override GCC below the floor is recorded,
+    naming the override to unset; one at or above it records nothing."""
+    below = probe("10.3.1")
+    if below is None:
+        return [(MODULE, "R5 (zig) not measured: no `cmake` on PATH")]
+    bad = []
+    if "C++ floor" not in below or "unset NROS_LINUX_MUSL_TOOLCHAIN_PREFIX" not in below:
+        bad.append((MODULE, f"R5 (zig) a GCC 10.3.1 override records no C++ refusal naming "
+                            f"the override to unset (got {below!r})"))
+    if ";" in below:
+        bad.append((MODULE, "R5 (zig) the recorded refusal is a cmake LIST (contains `;`)"))
+    at_floor = probe("11.4.0")
+    if at_floor:
+        bad.append((MODULE, f"R5 (zig) a GCC 11.4.0 override records a refusal: {at_floor!r}"))
     return bad
 
 
@@ -371,6 +434,7 @@ def main():
     bad = offenders(files, read, tools, index_gated(lambda: index_text)) + exempt_still_needed(
         read, lambda rel: os.path.exists(os.path.join(ROOT, rel)))
     bad += floor_record_offenders(lambda v: probe_floor_record(v, None))
+    bad += zig_floor_record_offenders(lambda v: probe_floor_record(v, None, "zig"))
     bad += entry_refusal_offenders(read(ENTRY))
     if bad:
         print("check-cross-toolchain-provenance: FAILED", file=sys.stderr)
@@ -413,7 +477,25 @@ set(CMAKE_C_COMPILER   ${_P}-gcc)
 set(CMAKE_CXX_COMPILER ${_P}-g++)
 """
 
-TOOLS = {"arm-none-eabi-gcc", "riscv-none-elf-gcc"}
+TOOLS = {"arm-none-eabi-gcc", "riscv-none-elf-gcc", "zig"}
+GOOD_ZIG = """
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCrossToolchain.cmake")
+nros_zig_toolchain_resolve(
+    TOOL         zig
+    OVERRIDE_VAR NROS_LINUX_MUSL_TOOLCHAIN_PREFIX
+    OUT_CC       _CC
+    OUT_CXX      _CXX
+    OUT_AR       _AR
+    OUT_ORIGIN   _O)
+nros_zig_toolchain_report(
+    TOOL         zig
+    CC           "${_CC}"
+    CXX          "${_CXX}"
+    ORIGIN       "${_O}"
+    OVERRIDE_VAR NROS_LINUX_MUSL_TOOLCHAIN_PREFIX)
+set(CMAKE_C_COMPILER    "${_CC}")
+set(CMAKE_CXX_COMPILER  "${_CXX}")
+"""
 GATED = {"ti-arm-clang"}
 
 GOOD_GATED = """
@@ -444,6 +526,25 @@ def selftest(verbose=False):
 
     chk("the compliant shape passes", run(GOOD) == [])
     chk("the compliant gated shape passes", run(GOOD_GATED) == [])
+    chk("the compliant zig shape passes", run(GOOD_ZIG) == [])
+    chk("zig: a resolve with no report is reported",
+        any("never nros_zig_toolchain_report" in m for _, m in run(
+            GOOD_ZIG.replace("nros_zig_toolchain_report(", "nros_unrelated_call("))))
+    chk("zig: a literal compiler is reported",
+        any("does not read a compiler" in m for _, m in run(
+            GOOD_ZIG.replace('set(CMAKE_C_COMPILER    "${_CC}")',
+                             'set(CMAKE_C_COMPILER    zig-cc)'))))
+    chk("zig: a TOOL absent from the index is reported",
+        any("names no [tool." in m for _, m in run(
+            GOOD_ZIG.replace("    TOOL         zig\n    OVERRIDE_VAR NROS_LINUX_MUSL_TOOLCHAIN_PREFIX\n    OUT_CC",
+                             "    TOOL         zig-0\n    OVERRIDE_VAR NROS_LINUX_MUSL_TOOLCHAIN_PREFIX\n    OUT_CC"))))
+    chk("zig: report names another OVERRIDE_VAR",
+        any("disagrees with resolve(OVERRIDE_VAR" in m for _, m in run(
+            GOOD_ZIG.replace("    ORIGIN       \"${_O}\"\n    OVERRIDE_VAR NROS_LINUX_MUSL_TOOLCHAIN_PREFIX",
+                             "    ORIGIN       \"${_O}\"\n    OVERRIDE_VAR NROS_OTHER_PREFIX"))))
+    chk("zig: report's ORIGIN reads a variable resolve never wrote",
+        any("does not read resolve(OUT_ORIGIN" in m for _, m in run(
+            GOOD_ZIG.replace('ORIGIN       "${_O}"', 'ORIGIN       "${_STALE}"'))))
     chk("gated: a TOOL with no [gated.*] row is reported",
         any("names no [gated." in m for _, m in run(
             GOOD_GATED.replace("TOOL     ti-arm-clang", "TOOL     ti-arm-clang-x"))))
@@ -520,6 +621,13 @@ def selftest(verbose=False):
         floor_record_offenders(lambda v: good_rec if v.startswith("10") else "") == [])
     chk("R5 no record below the floor is reported",
         floor_record_offenders(lambda v: "") != [])
+    good_zig = "GCC 10.3.1 ... C++ floor ... unset NROS_LINUX_MUSL_TOOLCHAIN_PREFIX ..."
+    chk("R5 (zig) a correct record passes",
+        zig_floor_record_offenders(lambda v: good_zig if v.startswith("10") else "") == [])
+    chk("R5 (zig) no record below the floor is reported",
+        zig_floor_record_offenders(lambda v: "") != [])
+    chk("R5 (zig) a record at the floor is reported",
+        zig_floor_record_offenders(lambda v: good_zig) != [])
     chk("R5 a LIST-valued record is reported",
         floor_record_offenders(lambda v: good_rec.replace(" ...", ";") if v.startswith("10")
                                else "") != [])
