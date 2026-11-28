@@ -87,6 +87,17 @@ on portable-atomic. It covers a dependency feature in any table, a renamed
 dependency, and a `[features]` forward. On main it finds the four crates
 above.
 
+## Acceptance
+
+- Every Rust template image builds for `rpi-pico-w-zephyr` on main.
+- `just check no-std` passes on `riscv32imc-unknown-none-elf` and
+  `thumbv6m-none-eabi` (the reason for the nros12 revert, below).
+- All 12 Pico template rows fit on main, with the Rust rows re-measured
+  (owner: nros 118). Issue 2772 resolved on its C/C++ rows measured on main;
+  its Rust rows were measured with PR #4847 reapplied, so this re-measure
+  is what confirms them. Recipe and the last numbers: issue 2772's "Pico
+  re-check after the knob renames".
+
 ## Verified (host 118, Zephyr 3.7, SDK 0.16.8)
 
 `nros new <x> --board rpi-pico-w-zephyr --rmw zenoh --template talker`, then
