@@ -102,6 +102,43 @@ impl GradeArgs {
         })
     }
 
+    // RFC-0146 D2.
+    /// The grading an image's `[image.<id>.test]` states: its
+    /// keys are these flags, lowered here into the same struct so a key and
+    /// its flag cannot come to mean different things. `timeout` and `exit`
+    /// are not grading and stay on the table, for the runner.
+    ///
+    /// # Errors
+    ///
+    /// A pattern that is not a regular expression, named by its key and
+    /// image.
+    pub fn from_test(
+        id: &str,
+        test: &nros_orchestration_ir::image_test::ImageTest,
+    ) -> Result<Self, String> {
+        let regex = |key: &str, r: &String| {
+            regex::Regex::new(r).map_err(|e| {
+                format!("[image.{id}.test] `{key}` {r:?} is not a regular expression: {e}")
+            })
+        };
+        for r in &test.expect_regex {
+            regex("expect_regex", r)?;
+        }
+        let args = Self {
+            expect: test.expect.clone(),
+            expect_regex: test.expect_regex.clone(),
+            forbid: test.forbid.clone(),
+            forbid_regex: test
+                .forbid_regex
+                .iter()
+                .map(|r| regex("forbid_regex", r))
+                .collect::<Result<_, _>>()?,
+            settle: test.settle,
+        };
+        args.settle()?;
+        Ok(args)
+    }
+
     /// `--settle`, checked.
     ///
     /// # Errors
@@ -1547,6 +1584,47 @@ pub fn execute(plan: &RunPlan, x: &Execution<'_>) -> u8 {
 mod tests {
     use super::*;
 
+    // RFC-0146 D2.
+    /// A `[image.<id>.test]` table lowers to exactly what its
+    /// flags would fill, so a key and its flag cannot mean different things.
+    #[test]
+    fn a_test_table_lowers_to_the_grading_its_flags_fill() {
+        #[derive(clap::Parser)]
+        struct Cli {
+            #[command(flatten)]
+            grade: GradeArgs,
+        }
+        let flags = <Cli as clap::Parser>::try_parse_from([
+            "nros",
+            "--expect",
+            "Publishing: 'Hello World: 1'",
+            "--expect-regex",
+            "count=[0-9]+",
+            "--forbid",
+            "panicked",
+            "--forbid-regex",
+            "ERR(OR)?",
+            "--settle",
+            "0.5",
+        ])
+        .expect("the flags parse")
+        .grade;
+        let test: nros_orchestration_ir::image_test::ImageTest = toml::from_str(
+            "expect = [\"Publishing: 'Hello World: 1'\"]\nexpect_regex = [\"count=[0-9]+\"]\n\
+             forbid = [\"panicked\"]\nforbid_regex = [\"ERR(OR)?\"]\nsettle = 0.5\n",
+        )
+        .expect("the table parses");
+        let table = GradeArgs::from_test("linux", &test).expect("it lowers");
+        assert_eq!(table.expect, flags.expect);
+        assert_eq!(table.expect_regex, flags.expect_regex);
+        assert_eq!(table.forbid, flags.forbid);
+        let src = |v: &[regex::Regex]| v.iter().map(|r| r.as_str().to_owned()).collect::<Vec<_>>();
+        assert_eq!(src(&table.forbid_regex), src(&flags.forbid_regex));
+        assert_eq!(table.settle, flags.settle);
+        assert_eq!(table.settle().unwrap(), Some(Duration::from_millis(500)));
+        assert!(table.grade().is_ok());
+    }
+
     /// `--expect` and `--expect-regex` mix, as their help says; `--settle`
     /// still needs one of them.
     #[test]
@@ -1557,7 +1635,9 @@ mod tests {
             grade: GradeArgs,
         }
         let parse = |args: &[&str]| {
-            <Cli as clap::Parser>::try_parse_from(std::iter::once("nros").chain(args.iter().copied()))
+            <Cli as clap::Parser>::try_parse_from(
+                std::iter::once("nros").chain(args.iter().copied()),
+            )
         };
         let g = parse(&["--expect", "a", "--expect", "b", "--expect-regex", "c+"])
             .expect("the documented mix parses")
@@ -1566,6 +1646,22 @@ mod tests {
         assert_eq!(g.expect_regex, ["c+"]);
         assert!(parse(&["--settle", "1"]).is_err());
         assert!(parse(&["--expect-regex", "c", "--settle", "1"]).is_ok());
+    }
+
+    #[test]
+    fn a_test_table_pattern_that_is_not_a_regex_is_refused_naming_its_key() {
+        for (text, key) in [
+            ("expect_regex = [\"(\"]\n", "expect_regex"),
+            ("expect = [\"x\"]\nforbid_regex = [\"[\"]\n", "forbid_regex"),
+        ] {
+            let test: nros_orchestration_ir::image_test::ImageTest =
+                toml::from_str(text).expect("the table parses");
+            let e = GradeArgs::from_test("a", &test).unwrap_err();
+            assert!(
+                e.contains("[image.a.test]") && e.contains(key) && e.contains("regular expression"),
+                "{e}"
+            );
+        }
     }
     use nros_extension::plan::{Console, ConsoleKind, RunnerRef, Target};
     use std::collections::BTreeMap;

@@ -251,6 +251,13 @@ pub struct ImageBlock {
     /// read by the QEMU launchers and the test harness, never by the build.
     #[serde(default, skip_serializing_if = "is_default_run")]
     pub run: nros_orchestration_ir::system_net::ImageRun,
+    /// `[image.<id>.test]` -- what this image's console must show for it to
+    /// pass as a test, checked by
+    /// [`nros_orchestration_ir::image_test::ImageTest::validate`]. The image
+    /// stays an ordinary image to every other verb. Never inherited:
+    /// `[image_defaults.test]` is refused when the file is read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test: Option<nros_orchestration_ir::image_test::ImageTest>,
     /// `[image.<id>.can]` -- the image's CAN frame device on a host-stack
     /// board, or the mock (RFC-0132 D4/D5). Checked by
     /// [`super::cargo_metadata_schema::SystemToml::validate_image_networks`];
@@ -657,6 +664,9 @@ impl ImageBlock {
             net: self.net.clone(),
             networks: self.networks.clone(),
             run: self.run.over(&base.run),
+            // RFC-0146 D1 -- never inherited: an expectation is about THIS
+            // image's program (`[image_defaults.test]` is refused).
+            test: self.test.clone(),
             can: self.can.over(&base.can),
             can_tables: self.can_tables.clone(),
             // KEY BY KEY (phase-528 W1): `[image.<id>]` and `[image_defaults]`

@@ -1972,6 +1972,7 @@ mod tests {
     fn decl(transport: Option<&str>, env: &[(&str, &str)]) -> LeafSystem {
         LeafSystem {
             origin: leaf_system::Origin::SystemToml("/w/talker/system.toml".into()),
+            test: None,
             image: Some("linux".into()),
             board: Some("linux".into()),
             framework: None,
