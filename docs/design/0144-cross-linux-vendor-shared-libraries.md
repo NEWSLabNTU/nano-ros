@@ -271,6 +271,23 @@ by name. When the sysroot carries no `libc.so` (no device libc to check
 against), the build says the check is not verified, never that it passed. A
 static image has no dynamic symbols and skips the step.
 
+Two things the loader does that the check does too (W8.e):
+
+- musl's loader IS its C library, and answers to `libc.so`, its distribution
+  names (`libc.musl-<arch>.so.1`) and `ld-musl-*` itself. A `DT_NEEDED` of
+  any of them is the board's `dynamic_loader` file, not a search.
+- A sysroot copied off a device keeps the device's ABSOLUTE symlinks (a
+  merged-usr `/lib -> /usr/lib`), so every path is resolved component by
+  component inside the sysroot, an absolute target re-rooted onto it and
+  `..` never leaving it. Followed naively, such a link reaches this
+  machine's own `/usr/lib`.
+
+Measured against the Alpine 3.16.9 sysroot (musl 1.2.3): a dynamic Rust
+talker resolves 148 symbols over 2 objects, and a C++ one linking a vendor
+library from `usr/lib` resolves over 3. A node calling `statx` (in zig's
+musl, not in 1.2.3) is refused naming it. A sysroot with no device libc is
+"not verified" and the build goes on.
+
 It is implemented with the `object` crate, already a `nros-cli-core`
 dependency. `check-dist-runtime-deps.py` parses `DT_NEEDED` for another job:
 the host-tool closure of an SDK dist, in another language and on another

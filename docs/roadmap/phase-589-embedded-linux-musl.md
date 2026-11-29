@@ -193,7 +193,12 @@ Each piece of hand wiring is a work item below.
     The run plan's `args["ld_prefix"]`,
     with provenance, becomes qemu's `-L <sysroot>`. Done when a dynamic image
     starts under qemu-user.
-  - **W8.e — the symbol check (D5).** After a dynamic link, `nros build`
+  - **W8.e — the symbol check (D5).** DONE (2026-11-29): the negative
+    control holds. Against the Alpine 3.16.9 sysroot (musl 1.2.3), a C++ node
+    calling `statx`, which zig's musl has, is refused naming it. Dynamic Rust
+    and C++ images resolve, the C++ one over 3 objects including a vendor
+    library from the sysroot. A sysroot with no device libc is "not
+    verified". After a dynamic link, `nros build`
     resolves every non-weak undefined symbol of the image and its needed
     libraries (to closure, on the device loader's search path under the
     sysroot). It refuses a missing one, and reports "not verified" when the

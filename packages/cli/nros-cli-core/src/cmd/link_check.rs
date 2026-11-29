@@ -8,7 +8,7 @@
 //! no library; a dynamic one must name the board's loader.
 // RFC-0144 D2.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use nros_orchestration_ir::link_mode::LinkMode;
 use object::{
@@ -25,6 +25,8 @@ pub struct ElfLink {
     pub needed: Vec<String>,
     /// `ET_DYN`: a position-independent executable (or a shared object).
     pub pie: bool,
+    /// `DT_RUNPATH` and `DT_RPATH` entries, `:`-split, in order.
+    pub runpath: Vec<String>,
 }
 
 /// Read [`ElfLink`] from an ELF's bytes.
@@ -64,9 +66,18 @@ fn read_as<H: FileHeader<Endian = object::Endianness>>(bytes: &[u8]) -> Result<E
             .strings(endian, bytes, link)
             .map_err(|e| e.to_string())?;
         for d in dyns {
-            if d.tag32(endian) == Some(elf::DT_NEEDED) {
+            let tag = d.tag32(endian);
+            if tag == Some(elf::DT_NEEDED) {
                 let name = d.string(endian, strings).map_err(|e| e.to_string())?;
                 out.needed.push(String::from_utf8_lossy(name).into_owned());
+            } else if tag == Some(elf::DT_RUNPATH) || tag == Some(elf::DT_RPATH) {
+                let list = d.string(endian, strings).map_err(|e| e.to_string())?;
+                out.runpath.extend(
+                    String::from_utf8_lossy(list)
+                        .split(':')
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string),
+                );
             }
         }
     }
@@ -177,6 +188,229 @@ pub fn dynamic_sysroot(
         })
 }
 
+// RFC-0144 D5 -- would the device's loader resolve every symbol?
+
+/// One object the device's loader would load: its path in the sysroot (or the
+/// image's own), the symbols it exports and the non-weak ones it needs.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LoadedObject {
+    pub path: PathBuf,
+    pub exports: std::collections::BTreeSet<String>,
+    pub needs: std::collections::BTreeSet<String>,
+}
+
+/// What the symbol check found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SymbolVerdict {
+    /// Every needed library was found and every symbol resolves.
+    Resolves { objects: usize, symbols: usize },
+    /// The sysroot holds no device C library, so nothing was checked.
+    NotVerified(String),
+    /// A library or a symbol the device would not find.
+    Refused(String),
+}
+
+/// The symbols `objects` need that none of them exports (musl resolves each
+/// against every loaded object, by name: it has no symbol versioning).
+#[must_use]
+pub fn unresolved(objects: &[LoadedObject]) -> std::collections::BTreeSet<String> {
+    let exported: std::collections::BTreeSet<&String> =
+        objects.iter().flat_map(|o| o.exports.iter()).collect();
+    objects
+        .iter()
+        .flat_map(|o| o.needs.iter())
+        .filter(|s| !exported.contains(s))
+        .cloned()
+        .collect()
+}
+
+/// `path`, an absolute path on the DEVICE, as a file under `sysroot`:
+/// every symlink followed inside the sysroot, an absolute target re-rooted
+/// onto it (a sysroot copied off a device keeps the device's absolute
+/// links), `..` never leaving it. `None` when it does not resolve.
+#[must_use]
+pub fn in_sysroot(sysroot: &Path, path: &str) -> Option<PathBuf> {
+    use std::collections::VecDeque;
+    let parts = |p: &str| -> Vec<String> {
+        p.split('/')
+            .filter(|c| !c.is_empty() && *c != ".")
+            .map(str::to_string)
+            .collect()
+    };
+    let mut todo: VecDeque<String> = parts(path).into();
+    let mut cur = sysroot.to_path_buf();
+    let mut hops = 0;
+    while let Some(c) = todo.pop_front() {
+        if c == ".." {
+            if cur != sysroot {
+                cur.pop();
+            }
+            continue;
+        }
+        let next = cur.join(&c);
+        let meta = std::fs::symlink_metadata(&next).ok()?;
+        if meta.file_type().is_symlink() {
+            hops += 1;
+            if hops > 40 {
+                return None;
+            }
+            let target = std::fs::read_link(&next).ok()?;
+            let target = target.to_string_lossy().into_owned();
+            if target.starts_with('/') {
+                cur = sysroot.to_path_buf();
+            }
+            for (i, t) in parts(&target).into_iter().enumerate() {
+                todo.insert(i, t);
+            }
+        } else {
+            cur = next;
+        }
+    }
+    Some(cur)
+}
+
+/// musl's loader is its C library, and answers to these names itself.
+fn names_the_loader(needed: &str) -> bool {
+    is_libc(needed) || needed.starts_with("ld-musl-")
+}
+
+/// The dynamic symbols of the ELF at `path`: what it exports, and the
+/// non-weak symbols it needs.
+fn symbols_of(path: &Path) -> Result<LoadedObject, String> {
+    use object::{Object, ObjectSymbol};
+    let bytes = std::fs::read(path).map_err(|e| format!("reading {}: {e}", path.display()))?;
+    let file = object::File::parse(&*bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut out = LoadedObject {
+        path: path.to_path_buf(),
+        ..LoadedObject::default()
+    };
+    for s in file.dynamic_symbols() {
+        let Ok(name) = s.name() else { continue };
+        if name.is_empty() {
+            continue;
+        }
+        if s.is_undefined() {
+            if !s.is_weak() {
+                out.needs.insert(name.to_string());
+            }
+        } else if s.is_global() || s.is_weak() {
+            out.exports.insert(name.to_string());
+        }
+    }
+    Ok(out)
+}
+
+/// Check that the device's loader, `loader` under `sysroot`, would load the
+/// image at `image`: every `DT_NEEDED` to closure, found where that loader
+/// searches (its default path, `etc/ld-musl-<arch>.path`, each object's own
+/// `DT_RUNPATH`), all under the sysroot, and every non-weak undefined symbol
+/// exported by one of them. Never the directories the build linked from.
+pub fn check_symbols(image: &Path, sysroot: &Path, loader: &str) -> Result<SymbolVerdict, String> {
+    let Some(libc) = in_sysroot(sysroot, loader).filter(|p| p.is_file()) else {
+        return Ok(SymbolVerdict::NotVerified(format!(
+            "the sysroot {} holds no device C library ({loader}), so the image's dynamic \
+             symbols were not checked against the device's",
+            sysroot.display()
+        )));
+    };
+    // The loader's default path, then its path file's.
+    let mut search: Vec<String> = ["/lib", "/usr/local/lib", "/usr/lib"]
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+    let arch = Path::new(loader)
+        .file_name()
+        .and_then(|f| f.to_str())
+        .and_then(|f| f.strip_prefix("ld-musl-"))
+        .and_then(|f| f.strip_suffix(".so.1"));
+    if let Some(arch) = arch
+        && let Some(file) = in_sysroot(sysroot, &format!("/etc/ld-musl-{arch}.path"))
+        && let Ok(text) = std::fs::read_to_string(&file)
+    {
+        search.extend(
+            text.split([':', '\n'])
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
+        );
+    }
+
+    let mut loaded: Vec<LoadedObject> = Vec::new();
+    let mut seen: std::collections::BTreeSet<PathBuf> = std::collections::BTreeSet::new();
+    let mut missing_libs: Vec<String> = Vec::new();
+    let mut todo: std::collections::VecDeque<PathBuf> = [image.to_path_buf()].into();
+    let mut libc_loaded = false;
+    while let Some(path) = todo.pop_front() {
+        let key = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        if !seen.insert(key) {
+            continue;
+        }
+        let bytes = std::fs::read(&path).map_err(|e| format!("reading {}: {e}", path.display()))?;
+        let link = read(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        loaded.push(symbols_of(&path)?);
+        for needed in &link.needed {
+            if names_the_loader(needed) {
+                if !libc_loaded {
+                    libc_loaded = true;
+                    todo.push_back(libc.clone());
+                }
+                continue;
+            }
+            let found = link
+                .runpath
+                .iter()
+                .chain(search.iter())
+                .filter_map(|dir| in_sysroot(sysroot, &format!("{dir}/{needed}")))
+                .find(|p| p.is_file());
+            match found {
+                Some(p) => todo.push_back(p),
+                None => missing_libs.push(format!(
+                    "{needed} (needed by {}; looked in {} under {})",
+                    path.file_name().and_then(|f| f.to_str()).unwrap_or("?"),
+                    link.runpath
+                        .iter()
+                        .chain(search.iter())
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    sysroot.display()
+                )),
+            }
+        }
+    }
+    if !missing_libs.is_empty() {
+        return Ok(SymbolVerdict::Refused(format!(
+            "the device's loader would not find {} librar{}:\n    {}",
+            missing_libs.len(),
+            if missing_libs.len() == 1 { "y" } else { "ies" },
+            missing_libs.join("\n    ")
+        )));
+    }
+    let missing = unresolved(&loaded);
+    if !missing.is_empty() {
+        let shown: Vec<&str> = missing.iter().take(20).map(String::as_str).collect();
+        return Ok(SymbolVerdict::Refused(format!(
+            "{} symbol{} the image needs {} exported by nothing the device's loader would \
+             load from {}: {}{}. The compiler's C library is newer than the device's, or a \
+             library is missing from the sysroot.",
+            missing.len(),
+            if missing.len() == 1 { "" } else { "s" },
+            if missing.len() == 1 { "is" } else { "are" },
+            sysroot.display(),
+            shown.join(", "),
+            if missing.len() > shown.len() {
+                ", ..."
+            } else {
+                ""
+            }
+        )));
+    }
+    Ok(SymbolVerdict::Resolves {
+        objects: loaded.len(),
+        symbols: loaded.iter().map(|o| o.needs.len()).sum(),
+    })
+}
+
 /// After `p` links: check its ELF against its statement, on a board with
 /// `[board.linux]`. A board without one, or a build with no artifact to read,
 /// is not checked.
@@ -192,12 +426,31 @@ pub fn after_build(p: &crate::cmd::build::ResolvedBuild) -> eyre::Result<()> {
     else {
         return Ok(());
     };
-    check_file(
-        &p.qualified,
-        p.link.unwrap_or_default(),
-        &linux.dynamic_loader,
-        &elf,
-    )
+    let mode = p.link.unwrap_or_default();
+    check_file(&p.qualified, mode, &linux.dynamic_loader, &elf)?;
+    // RFC-0144 D5 -- a static image has no dynamic symbols.
+    let (LinkMode::Dynamic, Some(sysroot)) = (mode, p.sysroot.as_ref()) else {
+        return Ok(());
+    };
+    match check_symbols(&elf, &sysroot.path, &linux.dynamic_loader).map_err(|e| eyre::eyre!(e))? {
+        SymbolVerdict::Resolves { objects, symbols } => {
+            eprintln!(
+                "nros build: `{}`: its {symbols} dynamic symbols resolve against the device \
+                 sysroot ({objects} objects)",
+                p.qualified
+            );
+            Ok(())
+        }
+        SymbolVerdict::NotVerified(why) => {
+            eprintln!("nros build: `{}`: not verified: {why}", p.qualified);
+            Ok(())
+        }
+        SymbolVerdict::Refused(why) => Err(eyre::eyre!(
+            "`{}` would not load on the device: {why}\n  image: {}",
+            p.qualified,
+            elf.display()
+        )),
+    }
 }
 
 fn check_file(qualified: &str, mode: LinkMode, loader: &str, elf: &Path) -> eyre::Result<()> {
@@ -224,6 +477,7 @@ mod tests {
             interp: Some(LOADER.into()),
             needed: needed.iter().map(|s| (*s).to_string()).collect(),
             pie: true,
+            runpath: Vec::new(),
         }
     }
 
@@ -256,6 +510,7 @@ mod tests {
             interp: None,
             needed: vec!["libfoo.so".into()],
             pie: false,
+            runpath: Vec::new(),
         };
         assert!(verdict("a:b", LinkMode::Static, LOADER, &got).is_err());
     }
@@ -306,6 +561,7 @@ mod tests {
             interp: Some("/lib/ld-linux-aarch64.so.1".into()),
             needed: vec!["libc.so.6".into()],
             pie: true,
+            runpath: Vec::new(),
         };
         let e = verdict("a:b", LinkMode::Dynamic, LOADER, &got).unwrap_err();
         assert!(e.contains("ld-linux-aarch64") && e.contains(LOADER), "{e}");
@@ -319,6 +575,54 @@ mod tests {
         let got = read(&std::fs::read(exe).unwrap()).unwrap();
         assert!(got.interp.is_some(), "{got:?}");
         assert!(got.needed.iter().any(|n| n.starts_with("libc.")), "{got:?}");
+    }
+
+    // RFC-0144 D5.
+    fn object(exports: &[&str], needs: &[&str]) -> LoadedObject {
+        LoadedObject {
+            path: PathBuf::from("/x"),
+            exports: exports.iter().map(|s| (*s).to_string()).collect(),
+            needs: needs.iter().map(|s| (*s).to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn a_symbol_any_loaded_object_exports_resolves_and_one_none_does_is_reported() {
+        let image = object(&["main"], &["printf", "statx", "ss_mpi_init"]);
+        let libc = object(&["printf", "malloc"], &[]);
+        let vendor = object(&["ss_mpi_init"], &["malloc"]);
+        let missing = unresolved(&[image, libc, vendor]);
+        assert_eq!(missing.into_iter().collect::<Vec<_>>(), ["statx"]);
+    }
+
+    #[test]
+    fn a_device_path_resolves_inside_the_sysroot_through_its_links() {
+        let root = tempfile::tempdir().unwrap();
+        let r = root.path();
+        std::fs::create_dir_all(r.join("usr/lib")).unwrap();
+        std::fs::write(r.join("usr/lib/libv.so.1.2"), b"x").unwrap();
+        // A merged-usr sysroot: /lib is an absolute link to /usr/lib, which
+        // must land in the sysroot, never on this machine's /usr/lib.
+        std::os::unix::fs::symlink("/usr/lib", r.join("lib")).unwrap();
+        std::os::unix::fs::symlink("libv.so.1.2", r.join("usr/lib/libv.so")).unwrap();
+        assert_eq!(
+            in_sysroot(r, "/lib/libv.so"),
+            Some(r.join("usr/lib/libv.so.1.2"))
+        );
+        // `..` never climbs out of the sysroot.
+        assert_eq!(
+            in_sysroot(r, "/../../usr/lib/libv.so.1.2"),
+            Some(r.join("usr/lib/libv.so.1.2"))
+        );
+        assert_eq!(in_sysroot(r, "/lib/nope.so"), None);
+    }
+
+    #[test]
+    fn a_sysroot_with_no_device_libc_is_not_verified_never_passed() {
+        let root = tempfile::tempdir().unwrap();
+        let exe = std::env::current_exe().unwrap();
+        let v = check_symbols(&exe, root.path(), "/lib/ld-musl-aarch64.so.1").unwrap();
+        assert!(matches!(v, SymbolVerdict::NotVerified(_)), "{v:?}");
     }
 
     #[test]
