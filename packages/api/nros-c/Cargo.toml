@@ -363,6 +363,7 @@ host-only-reason = "cdylib/staticlib C ABI surface, built per-platform by cmake 
 # its own nested build (`nros-build-helpers::shared::probe_rlib`), and
 # `nros/build.rs` refuses it anywhere else. Gate: `check-size-markers-unlinked`.
 nros = { version = "0.6.0", path = "../nros", default-features = false }
+nros-env = { version = "0.6.0", path = "../../core/nros-env" }
 nros-node.workspace = true
 nros-rmw.workspace = true
 nros-core.workspace = true

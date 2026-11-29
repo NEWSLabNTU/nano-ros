@@ -2455,7 +2455,7 @@ unsafe fn optional_cstr_arg(p: *const c_char) -> *const c_char {
 /// phase-581 W15 — the row through its reader (RFC-0140 D11).
 #[cfg(all(feature = "rmw-cffi", feature = "env"))]
 fn census_out_path() -> Option<&'static str> {
-    nros::nros_env::path(&nros::nros_env::NROS_CENSUS_OUT)
+    nros_env::path(&nros_env::NROS_CENSUS_OUT)
 }
 
 // ---------------------------------------------------------------------------
@@ -2479,7 +2479,7 @@ fn census_out_path() -> Option<&'static str> {
 mod profile_edge {
     use nros::env;
 
-    use nros::nros_env::{self, NROS_PROFILE_INPUTS, NROS_PROFILE_OUT};
+    use nros_env::{self, NROS_PROFILE_INPUTS, NROS_PROFILE_OUT};
 
     /// The file `arm` was given. Set once, before `install`; the process
     /// environment it points into lives for the process.
@@ -4474,7 +4474,7 @@ pub unsafe extern "C" fn nros_cpp_entry_spin_budget_ms(handle: *mut c_void) -> i
 // RFC-0140 D11 (phase-581 W15).
 #[unsafe(no_mangle)]
 pub extern "C" fn nros_cpp_entry_spin_ms() -> u32 {
-    nros::nros_env::nros_env_entry_spin_ms()
+    nros_env::nros_env_entry_spin_ms()
 }
 
 /// Spin the executor for `duration_ms`, budgeted by WALL-CLOCK time.
@@ -11202,7 +11202,7 @@ fn resolve_boot(
 /// shares (`forever` is unbounded here, as any non-number was).
 #[cfg(feature = "env")]
 fn entry_spin_ms() -> u64 {
-    nros::nros_env::entry_spin_ms().unwrap_or(0)
+    nros_env::entry_spin_ms().unwrap_or(0)
 }
 
 // ── Serialization format (RFC-0088 D5) ──────────────────────────────────
