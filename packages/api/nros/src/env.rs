@@ -471,7 +471,7 @@ pub fn env_overrides_statement<'a>(
 /// empty `$NROS_RMW` is unset and never warned about. `$NROS_NODE_NAME` and
 /// `$NROS_NODE_NAMESPACE` are not compared here: their rule depends on the
 /// node count and warns where each node is created
-/// (`nros_node::executor::env_identity`, issue 2739).
+/// (`nros_node::executor::env_identity`).
 // RFC-0140 D9 (phase-581 W12); empty is unset: issue 0794.
 pub fn warn_env_overrides_statement(stated: &BootConfig<'_>) {
     if nros_env::sweep(nros_env::CORE_ROWS).is_err() {
