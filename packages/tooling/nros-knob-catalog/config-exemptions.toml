@@ -464,11 +464,6 @@ reason = "build plumbing, not a setting: extra include directories for the NetX 
 
 [[exempt]]
 list = "read"
-name = "NROS_BAREMETAL_STACK_KB"
-reason = "a SETTING the registry does not hold yet, exempted here so W11's baseline could be deleted (phase-581 W15): the mps2-an385 bare-metal board's main stack, in KiB. Its row is `memory.app_stack_bytes` (x 1024), a rename stage of its own"
-
-[[exempt]]
-list = "read"
 name = "NROS_BOARD"
 reason = "build plumbing, not a setting: the image's board key, handed to the board and zenoh build scripts, computed by `nros` or cmake and handed to a build script, never stated by a user"
 
@@ -526,11 +521,6 @@ reason = "build plumbing, not a setting: how many subscriptions declare no depth
 list = "read"
 name = "NROS_FIB_STEP_TICKS"
 reason = "an example application's own variable, read by user code under `examples/` (RFC-0140 D2: an application's names are its author's): how slowly the action-server examples step the Fibonacci sequence"
-
-[[exempt]]
-list = "read"
-name = "NROS_HEAP_SIZE"
-reason = "a SETTING the registry does not hold yet, exempted here so W11's baseline could be deleted (phase-581 W15): the bare-metal heap of the mps2-an385 and stm32f4 platforms, read by `option_env!`. Its row is `memory.heap_bytes` on bare metal (W5 folded the four RTOS carriers, not these), a rename stage of its own"
 
 [[exempt]]
 list = "read"

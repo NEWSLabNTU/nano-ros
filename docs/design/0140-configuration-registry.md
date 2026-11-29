@@ -1199,7 +1199,7 @@ reopened Q1 with a wider scope; this revision answers Q1.
   Cyclone and XRCE backends read every variable through it, refuse their
   retired spellings with the generated `nros_<owner>_env_refuse_retired()`
   (both renderers), and the Cyclone compose warning is on logger
-  `nros.env`. G3's ratchet is deleted: every bypass fails; the 82
+  `nros.env`. G3's ratchet is deleted: every bypass fails; the 80
   unregistered names are `read` exemptions in `config-exemptions.toml`
   (a name is a resource row only when it locates an index entry nano-ros
   provisions; none did), and the zenoh connect budget moved into the zenoh
