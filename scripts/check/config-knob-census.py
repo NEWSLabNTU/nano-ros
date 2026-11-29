@@ -269,6 +269,10 @@ KNOB_CLASS = {
         "flag",
         "a choice: whether an earlier listed wall-clock source may take over after boot; the posix and freertos ports' builds read it to define their resolution policy (RFC-0141 D1, phase-582 W1d)",
     ),
+    "NROS_LOG_FORMAT": (
+        "flag",
+        "a choice: text records or compact ones the host formats; nros-log's build reads it, and refuses it with /rosout or on a road whose linker script does not place the string section (RFC-0145 D1/D7, phase-578 W10)",
+    ),
     "NROS_CLOCK_EPOCH_FAILURE": (
         "flag",
         "a choice: run unstamped or halt when no wall-clock source answers; the posix and freertos ports' builds read it to define their resolution policy (RFC-0141 D4, phase-582 W1d)",

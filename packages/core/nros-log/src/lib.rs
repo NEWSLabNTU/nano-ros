@@ -251,6 +251,25 @@ pub trait LogSink: Sync {
     fn reentrant(&self) -> bool {
         false
     }
+
+    // RFC-0145 D7.
+    /// Whether this sink reads [`Record::message`].
+    ///
+    /// An image built with `NROS_LOG_FORMAT=compact` has no finished text on
+    /// the board, so [`try_add_sink`] refuses a sink that says `true` (the
+    /// default) there rather than hand it an empty message. Say `false` only
+    /// when `log` uses nothing but the record's severity, logger, file, line
+    /// and timestamp.
+    fn needs_text(&self) -> bool {
+        true
+    }
+}
+
+/// Whether this image was built with `NROS_LOG_FORMAT=compact`: records
+/// leave the board as an index and raw arguments, and the host formats them.
+#[must_use]
+pub const fn compact_format() -> bool {
+    config::COMPACT
 }
 
 // Issue 2762.
@@ -1068,16 +1087,83 @@ static ADDED: AddedSinks = AddedSinks {
 /// an ISR.
 static ADD_LOCK: AtomicBool = AtomicBool::new(false);
 
+/// Why [`try_add_sink`] did not install a sink.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AddSinkError {
+    /// [`MAX_ADDED_SINKS`] sinks are already installed.
+    Full,
+    /// The image logs in the compact format, so no record carries finished
+    /// text, and the sink says it [needs it](LogSink::needs_text).
+    NeedsText,
+}
+
+impl core::fmt::Display for AddSinkError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Full => write!(
+                f,
+                "the log sink was not installed: all {MAX_ADDED_SINKS} sink slots are taken"
+            ),
+            Self::NeedsText => f.write_str(
+                "the log sink was not installed: it needs finished log text, and this image \
+                 logs in the compact format. Set `[knobs.log] format = \"text\"` to use it.",
+            ),
+        }
+    }
+}
+
 /// Append `sink` to the sinks every record is delivered to.
 ///
-/// Returns `false` when [`MAX_ADDED_SINKS`] are already registered — the sink
-/// is NOT installed, and the caller is expected to say so rather than carry on
-/// as if it were.
+/// Returns `false` when [`try_add_sink`] refuses it — the sink is NOT
+/// installed, and the caller is expected to say so rather than carry on as if
+/// it were. A refusal because the image is compact is also logged, with the
+/// way back, since `false` alone cannot say which refusal it was.
+pub fn add_sink(sink: &'static dyn LogSink) -> bool {
+    match try_add_sink(sink) {
+        Ok(()) => true,
+        Err(e @ AddSinkError::NeedsText) => {
+            report_refused_sink(e);
+            false
+        }
+        Err(AddSinkError::Full) => false,
+    }
+}
+
+/// Say, once per refusal, that a sink was refused for want of text.
+fn report_refused_sink(e: AddSinkError) {
+    if !severity_enabled_at_compile_time(Severity::Error) {
+        return;
+    }
+    let mut message = buffer::FormatBuffer::new();
+    let _ = core::fmt::Write::write_fmt(&mut message, format_args!("{e}"));
+    deliver(
+        &Record {
+            severity: Severity::Error,
+            logger_name: "nros_log",
+            message: message.as_str(),
+            file: file!(),
+            line: line!(),
+            timestamp_ns: __timestamp_ns(),
+        },
+        early::Owed::All,
+    );
+}
+
+/// Append `sink` to the sinks every record is delivered to, or say why not.
 ///
 /// Records raised before any sink existed are replayed into `sink` here, the
 /// same way [`init`] replays them, so the first sink to arrive still sees the
 /// boot story regardless of which of the two calls installed it.
-pub fn add_sink(sink: &'static dyn LogSink) -> bool {
+///
+/// # Errors
+///
+/// [`AddSinkError::Full`] when [`MAX_ADDED_SINKS`] are already installed, and
+/// [`AddSinkError::NeedsText`] for a sink that [needs text](LogSink::needs_text)
+/// in an image built with `NROS_LOG_FORMAT=compact`.
+pub fn try_add_sink(sink: &'static dyn LogSink) -> Result<(), AddSinkError> {
+    if compact_format() && sink.needs_text() {
+        return Err(AddSinkError::NeedsText);
+    }
     while ADD_LOCK
         .compare_exchange(false, true, Ordering::Acquire, Ordering::Acquire)
         .is_err()
@@ -1108,8 +1194,10 @@ pub fn add_sink(sink: &'static dyn LogSink) -> bool {
         // The first delivery target in the program replays what was held
         // before it. AFTER publishing, for the reason `init` states.
         deliver_held();
+        Ok(())
+    } else {
+        Err(AddSinkError::Full)
     }
-    installed
 }
 
 /// How many sinks [`add_sink`] has installed.
