@@ -1,0 +1,25 @@
+[package]
+name = "nros-log-wire"
+version.workspace = true
+publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The compact log format's one contract: string-table entries, frames, build-id check and line encoding, shared by the board and the host"
+authors.workspace = true
+homepage.workspace = true
+documentation.workspace = true
+keywords = ["ros2", "logging", "embedded", "no-std"]
+categories = ["embedded", "no-std", "development-tools::debugging"]
+
+# The board side (`encode`) is `core` only: it writes into a caller's buffer
+# and never allocates. The host side (`decode`) needs `alloc` to hold a decoded
+# frame and the formatted line.
+[features]
+default = []
+decode = []
+
+[dependencies]
+
+[lints]
+workspace = true
