@@ -370,3 +370,4 @@ each package is mechanical and the gate checks a rule rather than a list):
 | issue | why it belongs here |
 | --- | --- |
 | issue 2687 | An out-of-tree FreeRTOS board package had to copy the family's FreeRTOSConfig.h, lwipopts.h and arch/cc.h; found by W8's fixture board. **Resolved 2026-11-23** (ruled shape (a)): the family dir is on every FreeRTOS C build's include path on both roads, its headers named , and W8's fixture board states only its facts. |
+| issue 3040 | Found by W7 building each board's talker: `nros new --board <b>` wrote a Rust node for a board `nros::main!` does not know (`mps3-an536-freertos`, `s32z270-freertos`), so the first build failed. The scaffold now refuses it, naming `--lang cpp`, and W7 gives those two boards C++ examples. |

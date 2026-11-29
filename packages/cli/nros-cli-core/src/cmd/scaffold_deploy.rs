@@ -101,6 +101,16 @@ pub fn scaffold_deploy(s: &DeployScaffold) -> Result<()> {
         );
     }
 
+    // Issue 3040 — an image puts every component of this bringup on its board,
+    // so each component's language must have an entry there: the same one check
+    // `nros new --board` and `nros new <node> --to` ask, before anything is
+    // written.
+    if s.table == ScaffoldTable::Image
+        && let Some(board) = &s.board
+    {
+        refuse_components_on_board(&doc, &s.workspace_root, board)?;
+    }
+
     // `--from-launch`: set the RFC-0004 `[system].default_launch` field.
     if let Some(launch) = &s.from_launch {
         doc["system"]["default_launch"] = value(launch.clone());
@@ -130,6 +140,44 @@ pub fn scaffold_deploy(s: &DeployScaffold) -> Result<()> {
             "  place nodes on it with `nodes = [...]`; an image selects it \
              through its `args`"
         ),
+    }
+    Ok(())
+}
+
+/// Each `[[component]]`'s package, found by name among the workspace's
+/// packages, checked against `board` by [`crate::cmd::new::refuse_node_on_board`].
+/// Its language is its package's (`Cargo.toml` Rust, `CMakeLists.txt` C/C++).
+/// A component whose package the scan does not find is left to the build.
+fn refuse_components_on_board(doc: &DocumentMut, ws: &std::path::Path, board: &str) -> Result<()> {
+    let pkgs: Vec<String> = doc
+        .get("component")
+        .and_then(Item::as_array_of_tables)
+        .into_iter()
+        .flat_map(|t| t.iter())
+        .filter_map(|c| c.get("pkg")?.as_str().map(str::to_string))
+        .collect();
+    if pkgs.is_empty() {
+        return Ok(());
+    }
+    let src = ws.join("src");
+    let (found, _) = cargo_nano_ros::provider_scan::scan_workspace_packages(if src.is_dir() {
+        &src
+    } else {
+        ws
+    })
+    .map_err(|e| eyre!("scan workspace packages under {}: {e:#}", ws.display()))?;
+    let catalog = crate::cmd::new::load_root_catalog().ok().map(|(_, c)| c);
+    let desc = catalog
+        .as_ref()
+        .and_then(|c| c.descriptors().iter().find(|d| d.answers_to(board)));
+    for pkg in &pkgs {
+        let Some(p) = found.iter().find(|p| &p.name == pkg) else {
+            continue;
+        };
+        if let Some(lang) = crate::cmd::leaf_kconfig::package_language(&p.dir) {
+            crate::cmd::new::refuse_node_on_board(lang, board, desc)
+                .wrap_err_with(|| format!("component `{pkg}` on image board `{board}`"))?;
+        }
     }
     Ok(())
 }
@@ -233,6 +281,49 @@ fn insert_block(doc: &mut DocumentMut, table: &str, name: &str, block: Table) {
     parent.set_implicit(true);
     parent.remove(name); // idempotent / --force
     parent.insert(name, Item::Table(block));
+}
+
+#[cfg(test)]
+mod component_board_tests {
+    use super::refuse_components_on_board;
+    use toml_edit::DocumentMut;
+
+    /// A workspace with one component package `pkg`, Rust or C++ by which
+    /// build file it holds.
+    fn ws_with(lang_file: &str) -> tempfile::TempDir {
+        let t = tempfile::tempdir().unwrap();
+        let pkg = t.path().join("src/talker_node");
+        std::fs::create_dir_all(&pkg).unwrap();
+        std::fs::write(
+            pkg.join("package.xml"),
+            "<package format=\"3\"><name>talker_node</name><version>0.1.0</version>\
+             <description>x</description><maintainer email=\"a@b.c\">a</maintainer>\
+             <license>Apache-2.0</license></package>\n",
+        )
+        .unwrap();
+        std::fs::write(pkg.join(lang_file), "").unwrap();
+        t
+    }
+
+    fn doc() -> DocumentMut {
+        "[system]\nname = \"x\"\n[[component]]\npkg = \"talker_node\"\n"
+            .parse()
+            .unwrap()
+    }
+
+    /// Issue 3040 — `nros new --image <id> --board <b>` asks the same check:
+    /// a Rust component cannot go on a board with no Rust entry, a C++ one can,
+    /// and a Rust one still goes on the host board.
+    #[test]
+    fn an_image_board_is_checked_against_each_components_language() {
+        let rust = ws_with("Cargo.toml");
+        let e = refuse_components_on_board(&doc(), rust.path(), "mps3-an536-freertos").unwrap_err();
+        let e = format!("{e:#}");
+        assert!(e.contains("talker_node") && e.contains("--lang cpp"), "{e}");
+        refuse_components_on_board(&doc(), rust.path(), "linux").unwrap();
+        let cpp = ws_with("CMakeLists.txt");
+        refuse_components_on_board(&doc(), cpp.path(), "mps3-an536-freertos").unwrap();
+    }
 }
 
 #[cfg(test)]
