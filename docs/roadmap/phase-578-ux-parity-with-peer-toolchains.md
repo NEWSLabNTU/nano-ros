@@ -239,11 +239,20 @@ copies and builds.
 
 ### W6 — `nros test`
 
-- **Status:** OPEN
-- **Owner:** nros 175, after its current batch
-- **Needs:** a design note: how a test states what it expects (the probes'
-  `probe-expect` output lines, or an exit code from the image), and where
-  hardware runs fit (`nros bench`).
+- **Status:** OPEN (designed and ruled 2026-11-29:
+  [RFC-0146](../design/0146-nros-test.md); being built).
+- **Owner:** nros 175
+- **Work items** (RFC-0146's decisions, in order):
+  - **W6.a — the table (D1, D2).** `[image.<id>.test]` on `ImageBlock`, the
+    `leaf_system` walker refusing `[image_defaults.test]`, parsed into the
+    `GradeArgs` `nros run` fills, and refused when it states neither an
+    expectation nor `exit`.
+  - **W6.b — the verb (D3, D4).** `nros test` selects, builds and runs the
+    test images, grades each, prints one line per test and a summary
+    (`--json` too), and exits non-zero on any failure. Hardware only under
+    `--board`/`--all`; a named board that is not attached is a named FAIL.
+  - **W6.c — the templates (D5).** The talker templates' image gains a test
+    expecting the first `Publishing:` line.
 
 Run a project's test images on their target (host, emulator, or an attached
 board), grading each by its console output, with one summary.
