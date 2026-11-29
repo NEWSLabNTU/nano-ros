@@ -4462,7 +4462,7 @@ rmw = "zenoh"
 dir = "packages/testing/nros-tests/bins/env-notice-probe-c"
 bringup = "src/env_notice_probe_c_bringup"
 image = "linux"
-build_subdir = "build/posix-zenoh-linux-cfg35d0ccd796-env_notice_probe_c_bringup/cmake"
+build_subdir = "build/posix-zenoh-linux-cfg35d0ccd796-env_notice_probe_c_bringup-linux/cmake"
 
 # RFC-0071 D19 (issue 2406) — one owned entry, the application with its own
 # `main` that issue 1556's census test runs, built per RMW image.
