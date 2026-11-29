@@ -106,6 +106,12 @@ default = []
 # every TU that includes FreeRTOSConfig.h). `nros build` turns it on through
 # the board crate for a multi-sched-task schedule (`schedule_board_features`).
 level-image = []
+# phase-575 W5 -- a `real_time` sched task states a budget and a period, so the
+# port's sporadic server runs (`nros_freertos_apply_current_budget`) and the
+# kernel keeps per-task CPU time (build.rs defines NROS_FREERTOS_BUDGET_SERVER
+# on every TU that includes FreeRTOSConfig.h). `nros build` turns it on through
+# the board crate (`schedule_board_features`).
+budget-server = []
 # phase-548 W1 — the FreeRTOS POSIX port (`portable/ThirdParty/GCC/Posix`): the
 # image is a host process on the host's network (`[board.net] stack = "host"`).
 # The shared entry then skips everything that is about lwIP (network init, the

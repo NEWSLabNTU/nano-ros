@@ -30,5 +30,6 @@ nros-build-paths = { path = "../../tooling/nros-build-paths" }
 default = ["rmw-zenoh"]
 # Issue 2017 -- a level image's kernel does not time-slice (nros-board-freertos).
 level-image = ["nros-board-freertos/level-image"]
+budget-server = ["nros-board-freertos/budget-server"]
 rmw-zenoh = ["dep:zpico-sys", "nros-board-freertos/rmw-zenoh"]
 safety-e2e = ["nros-board-freertos/safety-e2e"]

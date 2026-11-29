@@ -85,6 +85,15 @@ pool.app = [1, 3]
 # sit at or above them unless it says so. check-sched-task-priority-plan holds
 # both macros to this band.
 reserved.foreign = [4, 4]
+# phase-575 W5 -- the priority the port's sporadic server lowers a sched task to
+# when it has used its budget for the period (`NROS_FREERTOS_BUDGET_FLOOR_PRIORITY`
+# in nros-board-freertos/c/freertos_task_glue.c), until the period refills it.
+# Below `pool.app`, so a throttled task runs only on CPU no sched task wants;
+# the kernel's IDLE task shares it. Outside `range` on purpose: no sched task
+# may be placed there. A scalar, not a reserved band: a band is something no
+# sched task may outrank, and every sched task outranks a floor.
+# check-sched-task-priority-plan holds the macro to it.
+throttle_floor = 0
 
 # phase-400 W3 / RFC-0086 — software-stack FACTS. A transport that needs a
 # capability this platform declares `false` fails at config time; a capability

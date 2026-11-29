@@ -396,6 +396,18 @@ pub fn schedule_board_features(
     if declares("level-image") {
         out.push("level-image".to_string());
     }
+    // phase-575 W5 -- a `real_time` sched task with a budget and a period gets
+    // the port's sporadic server where the board has one (the FreeRTOS family,
+    // whose kernel then keeps per-task CPU time). The cmake road states the
+    // same fact as the entry's `NROS_BUDGET_IMAGE`, by the same rule.
+    let wants_budget = table.sched_tasks.iter().any(|t| {
+        t.class.as_deref() == Some("real_time")
+            && t.budget_us.is_some_and(|b| b > 0)
+            && t.period_us.is_some_and(|p| p > 0)
+    });
+    if wants_budget && declares("budget-server") {
+        out.push("budget-server".to_string());
+    }
     out
 }
 
@@ -2231,6 +2243,55 @@ mod tests {
                 schedule_board_features(Some(&single), declares).is_empty(),
                 "{b}"
             );
+        }
+    }
+
+    /// phase-575 W5 -- a `real_time` sched task with a budget AND a period asks a
+    /// FreeRTOS board for the port's budget server; a budget without a period,
+    /// a period without a budget, or a budget on another class asks nothing.
+    /// Asserted against the crates that own the feature.
+    #[test]
+    fn a_budgeted_real_time_sched_task_asks_a_freertos_board_for_the_budget_server() {
+        let boards =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../packages/boards");
+        let with = |class: Option<&str>, budget: Option<u64>, period: Option<u64>| {
+            let mut capped = sched_task("capped", class, None);
+            capped.budget_us = budget;
+            capped.period_us = period;
+            ResolvedSchedTaskTable {
+                sched_tasks: vec![capped, sched_task("background", None, None)],
+            }
+        };
+        let budgeted = with(Some("real_time"), Some(2_000), Some(10_000));
+        for b in [
+            "nros-board-freertos",
+            "nros-board-mps2-an385-freertos",
+            "nros-board-mps3-an536-freertos",
+            "nros-board-s32z270-freertos",
+        ] {
+            let dir = boards.join(b);
+            let declares = |f: &str| crate::orchestration::facade::crate_declares_feature(&dir, f);
+            assert!(
+                declares("budget-server"),
+                "`{b}` no longer declares `budget-server`"
+            );
+            assert_eq!(
+                schedule_board_features(Some(&budgeted), declares),
+                vec!["level-image".to_string(), "budget-server".to_string()],
+                "{b}"
+            );
+            for unbudgeted in [
+                with(Some("real_time"), Some(2_000), None),
+                with(Some("real_time"), None, Some(10_000)),
+                with(Some("best_effort"), Some(2_000), Some(10_000)),
+                with(Some("real_time"), Some(0), Some(10_000)),
+            ] {
+                assert_eq!(
+                    schedule_board_features(Some(&unbudgeted), declares),
+                    vec!["level-image".to_string()],
+                    "{b}"
+                );
+            }
         }
     }
 

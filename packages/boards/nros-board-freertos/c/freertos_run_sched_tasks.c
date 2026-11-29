@@ -83,6 +83,12 @@ extern uint64_t nros_sched_task_spin_gap_step(uint64_t state, uint64_t iter_star
                                         uint32_t spin_period_us);
 extern uint64_t nros_platform_clock_ns(void);
 
+/* phase-575 W5 -- the port's sporadic server (freertos_task_glue.c): enforces a
+ * `real_time` row's budget on the CALLING task by priority. 1 when the port
+ * holds the budget, 0 otherwise (said on the console when one was declared). */
+extern int nros_freertos_apply_current_budget(const char* name, const char* sched_task_class,
+                                              uint64_t budget_us, uint64_t period_us);
+
 /* nros_board_network_wait: weak no-op in <rclc/detail/main.h> (phase-432 W3.1 moved
  * it there from the C++ sibling main.hpp so a pure C entry links); strong
  * override on boards that need an extra poll-wait after network bring-up. On
@@ -260,6 +266,8 @@ typedef struct {
      * caller supplied none (an `_in` / `_ns` entry), which keeps those sched tasks on
      * `xTaskCreate`. */
     const nros_sched_task_memory_t* rest_task_memory;
+    /* phase-575 W5 -- the row itself, for its budget. */
+    const nros_sched_task_spec_t* spec;
     /* issue 0636 — the sched task's identity and declared priority, so the task can
      * ANNOUNCE what it got (#579). The task already holds the priority from
      * `xTaskCreate`; what was missing was any way to say so. */
@@ -413,6 +421,11 @@ static void freertos_sched_task(void* arg) {
      * `xTaskCreate`; re-applying through the shared helper is what makes it
      * SAY so, on the same line the boot sched task uses. */
     (void)freertos_apply_sched_task_priority(ctx->name, ctx->priority);
+    /* phase-575 W5 -- the port's server, after the priority it restores. This
+     * runner's executor keeps its own cooperative copy too: it carries no
+     * per-task context id to hand over. */
+    (void)nros_freertos_apply_current_budget(ctx->name, ctx->spec->sched_task_class,
+                                             ctx->spec->budget_us, ctx->spec->period_us);
 
     /* Open a borrowed executor that shares the primary session. The primary
      * executor (boot task) must outlive this task — the startup sequence
@@ -561,6 +574,7 @@ static int freertos_spawn_next_sched_task(void* session_handle, uint8_t domain_i
     ctx->rest_task_memory = (task_memory != NULL) ? task_memory + 1 : NULL;
     ctx->name = t->name;
     ctx->priority = (uint32_t)((t->priority < 0) ? 0 : t->priority);
+    ctx->spec = t;
 
     /* Stack size: use the sched task spec's stack_bytes if set; else 256 KiB
      * (issue #126 defect A — VERIFIED). A spawned sched task opens a borrowed
@@ -1088,7 +1102,63 @@ typedef struct {
     const nros_sched_task_spec_t* rest;
     size_t n_rest;
     const nros_sched_task_memory_t* rest_task_memory;
+    /* phase-575 W5 -- the row itself, for the level's scheduling policy. */
+    const nros_sched_task_spec_t* spec;
 } nros_freertos_level_ctx_t;
+
+extern int nros_cpp_level_set_sched_policy(void* scheduler, const char* class_, uint64_t period_us,
+                                           uint64_t budget_us, uint64_t deadline_us,
+                                           const char* deadline_policy,
+                                           uint8_t kernel_enforces_budget, uint8_t* out_sc_id);
+
+/* phase-575 W5 -- lower a level's row onto its own scheduling context, the
+ * NuttX runner's `nuttx_level_sched_policy`: its budget (handed to the port
+ * when `port` says the port holds it, so the executor does not enforce a
+ * second copy) and its deadline with the policy a miss runs. Before the
+ * level's setup, so what the setup registers binds to the level's context. */
+static uint8_t freertos_level_sched_policy(void* scheduler, const nros_sched_task_spec_t* t,
+                                           int port) {
+    uint8_t sc = 0;
+    int rc = nros_cpp_level_set_sched_policy(scheduler, t->sched_task_class, t->period_us,
+                                             t->budget_us, t->deadline_us, t->deadline_policy,
+                                             (uint8_t)(port ? 1 : 0), &sc);
+    if (rc != 0) {
+        char nb[12];
+        nros_board_freertos_console_write("nros: level `");
+        nros_board_freertos_console_write((t->name != NULL) ? t->name : "?");
+        nros_board_freertos_console_write("` sched context not created (rc=-");
+        nros_board_freertos_console_write(freertos_u32_dec((uint32_t)(-rc), nb, sizeof(nb)));
+        nros_board_freertos_console_write("): it runs on the default\n");
+        return 0;
+    }
+    if (sc != 0u && t->budget_us != 0u && t->period_us != 0u) {
+        /* One write: the port's budget poll runs above this task and prints
+         * its own lines, which a line written in pieces would get spliced
+         * into. */
+        char line[128];
+        size_t n = 0;
+        char nb[12];
+        const char* parts[] = {"nros: level budget sched_task=`",
+                               (t->name != NULL) ? t->name : "?",
+                               "` ",
+                               freertos_u32_dec((uint32_t)t->budget_us, nb, sizeof(nb)),
+                               NULL,
+                               NULL,
+                               NULL};
+        char pb[12];
+        parts[4] = "us/";
+        parts[5] = freertos_u32_dec((uint32_t)t->period_us, pb, sizeof(pb));
+        parts[6] = port ? "us enforced by the PORT\n" : "us enforced by the EXECUTOR\n";
+        for (size_t k = 0; k < sizeof(parts) / sizeof(parts[0]); ++k) {
+            for (const char* c = parts[k]; *c != '\0' && n + 1u < sizeof(line); ++c) {
+                line[n++] = *c;
+            }
+        }
+        line[n] = '\0';
+        nros_board_freertos_console_write(line);
+    }
+    return sc;
+}
 
 static int freertos_spawn_next_level(void* scheduler, const nros_sched_task_spec_t* remaining,
                                      size_t n_remaining,
@@ -1100,12 +1170,16 @@ static int freertos_spawn_next_level(void* scheduler, const nros_sched_task_spec
 static void freertos_level_task(void* arg) {
     nros_freertos_level_ctx_t* ctx = (nros_freertos_level_ctx_t*)arg;
     (void)freertos_apply_sched_task_priority(ctx->name, ctx->priority);
+    /* phase-575 W5 -- after the priority, which the server restores on refill. */
+    int port_budget = nros_freertos_apply_current_budget(
+        ctx->name, ctx->spec->sched_task_class, ctx->spec->budget_us, ctx->spec->period_us);
 
     int rc = nros_cpp_level_open(ctx->scheduler, ctx->level, ctx->name, ctx->stack_bytes);
     void* owner = nros_cpp_scheduler_owner(ctx->scheduler);
     if (rc != 0 || owner == NULL) {
         freertos_fail_boot(ctx->name, "did not open", rc);
     }
+    (void)freertos_level_sched_policy(ctx->scheduler, ctx->spec, port_budget);
     /* Gate this level's registrations to its sched task's callback groups (the
      * gate applies at registration, so each level sets it before its setup). */
     if (ctx->n_groups > 0 && ctx->groups != NULL) {
@@ -1165,6 +1239,7 @@ static int freertos_spawn_next_level(void* scheduler, const nros_sched_task_spec
     ctx->rest = remaining + 1;
     ctx->n_rest = n_remaining - 1u;
     ctx->rest_task_memory = (task_memory != NULL) ? task_memory + 1 : NULL;
+    ctx->spec = t;
 
     UBaseType_t prio = (t->priority > 0)
                            ? (UBaseType_t)(t->priority < (int64_t)(configMAX_PRIORITIES)
@@ -1318,6 +1393,12 @@ int32_t nros_board_freertos_run_levels_in(const char* locator, uint8_t domain_id
         freertos_fail_boot(boot->name, "was not seated", -1);
     }
     freertos_install_park(boot_storage, boot->name);
+    /* phase-575 W5 -- the boot level's context before its setup. Issue 2018:
+     * the boot level owns the session and drives the transport, so the port's
+     * server never throttles it (a throttled owner stalls every level's I/O);
+     * its budget, if any, is the executor's, gating its callbacks only. That
+     * is the Linux runner's rule. */
+    (void)freertos_level_sched_policy(scheduler, boot, 0);
     if (boot->setup != NULL) {
         rc = boot->setup(boot_storage);
         if (rc != 0) {

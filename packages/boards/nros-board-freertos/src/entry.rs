@@ -830,6 +830,79 @@ fn install_park(crt: &mut ::nros::node_runtime::ExecutorNodeRuntime) {
     );
 }
 
+unsafe extern "C" {
+    /// phase-575 W5 -- the port's sporadic server (`freertos_task_glue.c`),
+    /// shared with the C runner: enforces a `real_time` sched task's budget on
+    /// the CALLING task by priority. 1 when the port holds it.
+    fn nros_freertos_apply_current_budget(
+        name: *const core::ffi::c_char,
+        sched_task_class: *const core::ffi::c_char,
+        budget_us: u64,
+        period_us: u64,
+    ) -> i32;
+}
+
+/// Copy `s` into `buf` as a NUL-terminated C string, truncated to fit.
+fn c_str_into<'b>(buf: &'b mut [u8], s: &str) -> &'b [u8] {
+    let n = s.len().min(buf.len() - 1);
+    buf[..n].copy_from_slice(&s.as_bytes()[..n]);
+    buf[n] = 0;
+    &buf[..=n]
+}
+
+/// phase-575 W5 -- put the CALLING level task under the port's sporadic server
+/// with its sched task's budget and period. `true` when the port holds the
+/// budget; a sched task that declares none is untouched, and one the server
+/// refuses says so on the console (the executor's budget then remains).
+fn apply_port_budget(sched_task: &SchedTaskSpec<'_>) -> bool {
+    let (Some(class), Some(budget), Some(period)) =
+        (sched_task.class, sched_task.budget_us, sched_task.period_us)
+    else {
+        return false;
+    };
+    let (mut name_buf, mut class_buf) = ([0u8; 32], [0u8; 32]);
+    let name = c_str_into(&mut name_buf, sched_task.name);
+    let class = c_str_into(&mut class_buf, class);
+    // SAFETY: both are NUL-terminated and outlive the call; the server copies
+    // the name.
+    unsafe {
+        nros_freertos_apply_current_budget(
+            name.as_ptr().cast(),
+            class.as_ptr().cast(),
+            budget,
+            period,
+        ) == 1
+    }
+}
+
+/// phase-575 W5 (RFC-0052, issue 2018) -- lower a level's scheduling policy
+/// onto the level's OWN context (`apply_level_sched_policy`), which what its
+/// setup registers binds to: its budget (deferred to the port when `port` says
+/// the port holds it, so one enforcer per level) and its deadline with the
+/// policy a miss runs. Call it on the registering level, before its setup. The
+/// Linux runner's `apply_level_sched`, with the port in the kernel's place.
+fn apply_level_sched<B: BoardPrint>(
+    crt: &mut ::nros::node_runtime::ExecutorNodeRuntime,
+    sched_task: &SchedTaskSpec<'_>,
+    port: bool,
+) {
+    let sc = crt.apply_level_sched_policy(
+        sched_task.class,
+        sched_task.period_us,
+        sched_task.budget_us,
+        sched_task.deadline_us,
+        sched_task.deadline_policy,
+        port,
+    );
+    if let (Some(_), Some(b), Some(p)) = (sc, sched_task.budget_us, sched_task.period_us) {
+        B::println(format_args!(
+            "nros: level budget sched_task=`{}` {b}us/{p}us enforced by the {}",
+            sched_task.name,
+            if port { "PORT" } else { "EXECUTOR" }
+        ));
+    }
+}
+
 /// Spawned level task: a worker over the core's one executor. It opens its
 /// level, runs the image's setup on the shared runtime with its groups active
 /// (what registers is this level's), spawns the NEXT level once its own setup
@@ -858,6 +931,9 @@ where
     } = unsafe { core::ptr::read(arg as *mut SchedTaskCtx<F>) };
     unsafe { nros_platform_dealloc(arg) };
 
+    // phase-575 W5 -- the port's server on this task, which already holds its
+    // declared priority from task creation (the priority the server restores).
+    let port = apply_port_budget(&sched_task);
     // SAFETY: once, on this level's own task.
     let worker = match unsafe { core.open_level(level) } {
         Ok(w) => w,
@@ -877,6 +953,7 @@ where
             // ON, so this level registers NOTHING rather than registering on
             // a quietly narrower set.
             let _ = crt.executor_mut().set_active_groups(sched_task.groups);
+            apply_level_sched::<B>(crt, &sched_task, port);
             let mut runtime = RuntimeCtx::with_runtime(crt);
             (setup)(&mut runtime)
         })
@@ -1075,6 +1152,10 @@ where
     // quietly narrower set.
     let _ = crt.executor_mut().set_active_groups(boot_sched_task.groups);
     install_park(&mut crt);
+    // phase-575 W5 / issue 2018 -- the boot level owns the session and drives
+    // the transport, so the port's server never throttles it; its budget, if
+    // any, is the executor's, gating its callbacks only.
+    apply_level_sched::<B>(&mut crt, &boot_sched_task, false);
     // The core's level runtime: the port's recursive mutex as the executor's
     // lock, before any second task can reach it (one level needs none).
     let mutex = EXEC_MUTEX.0.get() as *mut c_void;

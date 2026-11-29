@@ -256,6 +256,11 @@ fn main() {
     // that does not time-slice: FreeRTOSConfig.h reads
     // `NROS_FREERTOS_LEVEL_IMAGE`. Same carrier as the heap, every TU.
     let level_image = env::var("CARGO_FEATURE_LEVEL_IMAGE").is_ok();
+    // phase-575 W5 -- the `budget-server` feature (a `real_time` sched task with a
+    // budget and a period) turns on the kernel's per-task CPU time, which the
+    // port's sporadic server reads: FreeRTOSConfig.h reads
+    // `NROS_FREERTOS_BUDGET_SERVER`. Same carrier, every TU.
+    let budget_server = env::var("CARGO_FEATURE_BUDGET_SERVER").is_ok();
     // Issue 2507 -- `NROS_FREERTOS_TASK_STACK_GUARD=0` builds a kernel that
     // does not call the board's stack guard on a switch. Unset (or 1) keeps the
     // board's default from its FreeRTOSConfig.h. It reaches the kernel TUs,
@@ -282,6 +287,9 @@ fn main() {
         }
         if level_image {
             build.define("NROS_FREERTOS_LEVEL_IMAGE", "1");
+        }
+        if budget_server {
+            build.define("NROS_FREERTOS_BUDGET_SERVER", "1");
         }
         if task_stack_guard_off {
             build.define("NROS_BOARD_TASK_STACK_GUARD", "0");

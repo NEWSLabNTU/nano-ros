@@ -4286,6 +4286,48 @@ pub fn build_threadx_linux_workspace_cpp_entry() -> TestResult<&'static Path> {
         .map(|p| p.as_path())
 }
 
+/// phase-575 W5 -- the FreeRTOS budget image (cached): `levels-cpp`'s
+/// `freertos_budget` on mps2-an385, a level burning 80 ms per release against
+/// 2 ms per 10 ms, held by the port's sporadic server.
+pub fn build_freertos_workspace_cpp_levels_budget_entry() -> TestResult<&'static Path> {
+    static FREERTOS_WORKSPACE_CPP_LEVELS_BUDGET_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
+    FREERTOS_WORKSPACE_CPP_LEVELS_BUDGET_ENTRY_BINARY
+        .get_or_try_init(|| {
+            build_workspace_cmake_entry(
+                "workspace-cpp-freertos-levels-budget",
+                "levels-cpp",
+                "freertos_budget_entry",
+            )
+        })
+        .map(|p| p.as_path())
+}
+
+/// phase-575 W5 -- `freertos_budget`'s idle (100 us burn, the floor) twin (cached), `freertos_budget_idle`.
+pub fn build_freertos_workspace_cpp_levels_budget_idle_entry() -> TestResult<&'static Path> {
+    static BIN: OnceCell<PathBuf> = OnceCell::new();
+    BIN.get_or_try_init(|| {
+        build_workspace_cmake_entry(
+            "workspace-cpp-freertos-levels-budget-idle",
+            "levels-cpp",
+            "freertos_budget_idle_entry",
+        )
+    })
+    .map(|p| p.as_path())
+}
+
+/// phase-575 W5 -- `freertos_budget`'s unthrottled (no budget, the control) twin (cached), `freertos_budget_off`.
+pub fn build_freertos_workspace_cpp_levels_budget_off_entry() -> TestResult<&'static Path> {
+    static BIN: OnceCell<PathBuf> = OnceCell::new();
+    BIN.get_or_try_init(|| {
+        build_workspace_cmake_entry(
+            "workspace-cpp-freertos-levels-budget-off",
+            "levels-cpp",
+            "freertos_budget_off_entry",
+        )
+    })
+    .map(|p| p.as_path())
+}
+
 /// Issue 1624 — the FreeRTOS QEMU MPS3-AN536 (Cortex-R52) C++ CycloneDDS
 /// workspace entry, `[image.mps3_an536]`. The emulated twin of the link-only
 /// S32Z270 row: the one non-zenoh FreeRTOS image this tree can BOOT, so the

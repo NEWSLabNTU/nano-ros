@@ -61,6 +61,10 @@ def _parse_plan_block(text, header, source, platform=None):
             plan["resolver"] = line.split("=", 1)[1].strip().strip('"')
         elif line.startswith("sched_task_key"):
             plan["sched_task_key"] = line.split("=", 1)[1].strip().strip('"')
+        elif line.startswith("throttle_floor"):
+            # phase-575 W5 -- the priority a port's budget server lowers a
+            # throttled sched task to; a scalar, never a band a pin is judged by.
+            plan["throttle_floor"] = int(line.split("=", 1)[1].split("#", 1)[0].strip())
         elif line.startswith("direction"):
             plan["direction"] = line.split("=", 1)[1].strip().strip('"')
         elif line.startswith("range"):

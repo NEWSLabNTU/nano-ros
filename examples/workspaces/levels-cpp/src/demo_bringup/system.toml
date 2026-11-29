@@ -85,23 +85,64 @@ class = "load_pkg::Load"
 name = "load_boot"
 group_tasks = { main = "background" }
 
+# phase-575 W5 -- the unthrottled twin (budget_off.launch.xml): the same burn
+# on a sched task with `capped`'s FreeRTOS priority and deadline and no budget.
+[[component]]
+pkg = "load_pkg"
+class = "load_pkg::Load"
+name = "load_uncapped"
+group_tasks = { main = "uncapped" }
+
 # `real_time` is what selects SCHED_DEADLINE for a level with a budget
 # (`nros_posix_deadline_attr`); the budget is posix-scoped, so no other
 # platform's image changes.
 [tasks.capped]
 class = "real_time"
+# phase-575 W5 -- what a deadline miss does. Only the FreeRTOS image states a
+# deadline, so no other image changes.
+deadline_policy = "warn"
 [tasks.capped.posix]
 priority = 80
 budget = "2000us"
 period = "10000us"
+
+# phase-575 W5 -- the FreeRTOS image (`freertos_budget`): the same budget,
+# held by the PORT's sporadic server, which lowers `capped` to the plan's
+# throttle floor once it has used 2 ms of a 10 ms period. Its 80 ms burn
+# misses the 20 ms deadline on every release, so the miss's policy runs.
+[tasks.capped.freertos]
+priority = 3
+budget = "2000us"
+period = "10000us"
+deadline = "20000us"
+
+# phase-575 W5 -- `capped` without the budget, for the FreeRTOS test's
+# unthrottled run. FreeRTOS only: no other image launches `load_uncapped`.
+[tasks.uncapped]
+class = "real_time"
+deadline_policy = "warn"
+[tasks.uncapped.freertos]
+priority = 3
+deadline = "20000us"
+# Only for the host census image of its launch (`linux_budget_off`):
+# `capped`'s posix priority, with no reservation.
+[tasks.uncapped.posix]
+priority = 80
 
 [tasks.flat]
 [tasks.flat.posix]
 priority = 50
 
 [tasks.background]
+deadline_policy = "warn"
 [tasks.background.posix]
 priority = 10
+# phase-575 W5 -- below `capped`, so before the port's server it waited out
+# each 80 ms burn; throttled, `capped` can delay it by about one budget, and
+# its 100 us release keeps a 5 ms deadline.
+[tasks.background.freertos]
+priority = 2
+deadline = "5000us"
 
 # Issue 0951 - the implicit machine this system runs on. Unscoped and with no
 # `nodes`, so it governs every launch file and every node.
@@ -125,6 +166,38 @@ launch = "s1_flat.launch.xml"
 [image.linux_budget]
 board = "linux"
 launch = "budget.launch.xml"
+
+# phase-575 W5 -- `budget.launch.xml` on FreeRTOS (mps2-an385, QEMU): the port's
+# sporadic server throttles `load_capped`, and `load_boot` keeps its deadline.
+# Consumed by `tests/freertos_budget_e2e.rs`; the locator is that test's
+# allocator slot (`alloc::FREERTOS_BUDGET_PORT`).
+[image.freertos_budget]
+board = "mps2-an385-freertos"
+launch = "budget.launch.xml"
+locator = "tcp/10.0.2.2:8120"
+
+# phase-575 W5 -- the host images of the two FreeRTOS twins' launches below.
+# Nothing runs them: a cross image's contract is checked against a census, and
+# the census binary is a host build of the same components and launch.
+[image.linux_budget_idle]
+board = "linux"
+launch = "budget_idle.launch.xml"
+
+[image.linux_budget_off]
+board = "linux"
+launch = "budget_off.launch.xml"
+
+# phase-575 W5 -- the floor and the control for `freertos_budget`, same board
+# and locator (the test runs the three in turn, against one router).
+[image.freertos_budget_idle]
+board = "mps2-an385-freertos"
+launch = "budget_idle.launch.xml"
+locator = "tcp/10.0.2.2:8120"
+
+[image.freertos_budget_off]
+board = "mps2-an385-freertos"
+launch = "budget_off.launch.xml"
+locator = "tcp/10.0.2.2:8120"
 
 [image.zephyr]
 board = "zephyr"

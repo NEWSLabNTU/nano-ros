@@ -256,8 +256,10 @@ phase-576.
 
 ### W5 — budget enforcement and deadline monitors on FreeRTOS
 
-- **Status:** OPEN
-- **Owner:** nros 142, after its RTIC-priorities work item
+- **Status:** OPEN (built, draft PR held for the release owner)
+  release owner; DONE when the e2e below runs green on a merge lane.
+- **Owner:** nros 133 (reassigned from nros 142 by the manager session,
+  2026-11-29)
 
 Enforce the `budget_us` a FreeRTOS sched task already carries: a sporadic
 server, on the pattern of the bare-metal `sporadic_timer.rs`, with the
@@ -266,7 +268,82 @@ declared `deadline_policy`.
 
 Acceptance: on the FreeRTOS QEMU board, an injected overrun is throttled at
 its budget and logged, a deadline miss runs its policy, and the other sched
-tasks keep their deadlines.
+tasks keep the deadlines they keep without the overrun.
+
+**Acceptance amended 2026-11-29** (the user, relayed by the manager session).
+It read "keep their deadlines". Measured on mps2-an385 under QEMU, a level
+image's boot level misses a 5 ms deadline by a median 21 ms, worst 46 ms, with
+NOTHING overrunning beside it. That is the levels' shared executor lock
+([issue 3033](../issues/3033-level-executor-lock-held-tens-of-ms-on-freertos.md)),
+which this item does not cause. So the bound is the floor, MEASURED in the same
+test from an idle twin, never a constant. It is not a deadline tuned until it
+passes.
+
+As built:
+- **The server** is `nros_freertos_apply_current_budget`
+  (`nros-board-freertos/c/freertos_task_glue.c`), shared by the C and Rust
+  runners. A `real_time` sched task with a budget and a period runs at its
+  priority until it has used `budget_us` of CPU in the period, then drops to
+  the plan's `throttle_floor` (0, below `pool.app`), and is restored when the
+  period refills. CPU time is charged by the kernel's switch hooks
+  (`traceTASK_SWITCHED_IN/_OUT`) and read by a software timer each tick on the
+  timer service task, which sits in the plan's `reserved.foreign` band above
+  every sched task. The throttle preempts a running callback.
+- **Never lower a mutex holder.** The kernel inherits priority only when a
+  waiter blocks, and a raise past an inherited priority overwrites it. So a
+  task lowered while it held a lock left a waiter that blocked earlier behind
+  the floor. The first build did that: the boot level waited 137 to 550 ms on
+  the executor lock, then up to 460 ms on zenoh-pico's mutex once that lock
+  alone was guarded. The switch-out hook passes the task's held-mutex count,
+  and the server throttles only a task holding none, a tick or so later.
+- **Deferred, never forgiven.** A throttle skipped for a mutex waits for the
+  first poll at which the task holds none. What a task used past its budget
+  is DEBT carried into the next window, so a throttle deferred across a refill
+  still lands, and a throttled task is restored only once a window starts
+  with less than one budget owed. A task that always holds a lock when its
+  budget runs out still gets no more than its budget on average. The decision
+  is one function, `nros-platform`'s `board/budget.rs`
+  (`nros_sched_budget_step`), which the C server calls and the host
+  unit-tests. The case is `a_throttle_deferred_past_the_window_is_applied_in_the_next_one`,
+  mutation-checked against a refill that forgives the debt.
+- **p95, not the single worst.** The test compares the boot level's
+  95th-percentile late release. Under QEMU the single worst is emulation:
+  one stall of exactly 217,828 us appeared in an idle run once and in a
+  throttled run once, and an idle run's worst moved from 58 to 218 ms between
+  two runs of one image. The bound is still derived from the idle run in the
+  same test.
+- **The hand-over:** each level's policy is lowered onto its own context
+  (`nros_cpp_level_set_sched_policy` / `apply_level_sched_policy`), with the
+  budget handed to the port, so one enforcer holds it. The boot level owns the
+  session, so the port never throttles it (issue 2018's rule, as on Linux).
+- **The kernel input** (the two switch hooks) is per image, through the same
+  carriers as the level kernel: `NROS_BUDGET_IMAGE` on the cmake road and the
+  `budget-server` board feature on the cargo road. Both reach the kernel's
+  `tasks.c`, the only file the hooks expand in, so no structure changes size.
+  The kernel's run-time stats were the first choice, and they would change
+  `StaticTask_t`, which zenoh-pico (built by cargo, outside that carrier on the
+  cmake road) allocates itself. An image without a budget pays nothing.
+- **Deadlines** need no new mechanism. The executor already measures a
+  callback against `deadline_us` and runs `warn`/`skip`/`fault`; FreeRTOS now
+  lowers them.
+
+Measured 2026-11-29, `levels-cpp`'s `freertos_budget` (`load_capped` burns 80 ms
+per 10 Hz release on `capped`, 2000us/10000us, a 20 ms deadline; `load_boot`
+burns 100 us on the boot level, a 5 ms deadline):
+
+The boot level's 95th-percentile late release, over the final build's
+test runs (five runs, 150 boot releases each):
+
+| `capped` | boot level, p95 late release |
+| --- | ---: |
+| idle (100 us burn), the floor | 47 to 50 ms |
+| 80 ms burn, throttled by the port | 37 to 47 ms |
+| 80 ms burn, no budget | 890 to 986 ms |
+
+`capped` was lowered at 2.0 to 2.8 ms of each 10 ms period, and its `warn`
+reported each 20 ms miss. The test is `tests/freertos_budget_e2e.rs`, over the
+three images `freertos_budget`, `freertos_budget_idle` and
+`freertos_budget_off`.
 
 Ruled 2026-11-29 (the user, relayed by the manager session): the budget is
 enforced by a sporadic server in the FreeRTOS port, as the NuttX and Linux

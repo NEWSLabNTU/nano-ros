@@ -41,6 +41,7 @@
 //! and a generic `run`). It has been deleted; this module is
 //! the one board entry API.
 
+pub mod budget;
 pub mod config;
 pub mod dispatch;
 pub mod entry;
