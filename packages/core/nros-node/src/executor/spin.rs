@@ -58,6 +58,26 @@ use super::{
 // phase-456 W8 — one subscription registration, stated as one value
 // ============================================================================
 
+// Issue 3041.
+/// The `/parameter_events` messages one flush could not publish, by cause.
+#[cfg(feature = "param-services")]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ParameterEventsLost {
+    /// The change log filled between two flushes.
+    pub log_full: u32,
+    /// An event did not fit the reply buffer.
+    pub too_big: u32,
+    /// The publish failed.
+    pub publish_failed: u32,
+}
+
+#[cfg(feature = "param-services")]
+impl ParameterEventsLost {
+    fn any(&self) -> bool {
+        self.log_full > 0 || self.too_big > 0 || self.publish_failed > 0
+    }
+}
+
 /// What a subscription registration STATES — phase-456 W8.
 ///
 /// The thirteen `register_subscription_*` / `add_arena_subscription_*` entry
@@ -17526,7 +17546,7 @@ impl<'s> Executor<'s> {
             .epoch_us_fn
             .or(self.clock_us_fn)
             .map_or(0, |clock| clock().saturating_mul(1000));
-        let mut lost: u32 = 0;
+        let mut lost = ParameterEventsLost::default();
         loop {
             let Some(params) = self.params.as_mut() else {
                 return;
@@ -17544,7 +17564,8 @@ impl<'s> Executor<'s> {
             // node's, or the primary for the executor-identity publisher
             // (`create_param_event_pub`).
             let session_idx = self.nodes.get(idx).map_or(0, |r| r.session_idx);
-            let mut fqn = heapless::String::<256>::new();
+            // The capacity the reply buffer prices an event's name at.
+            let mut fqn = heapless::String::<{ crate::param_sizing::EVENT_NODE_NAME_CAP }>::new();
             match self.nodes.get(idx) {
                 Some(r) => {
                     if let Ok(f) = crate::names::fully_qualified_name(&r.name, &r.namespace) {
@@ -17608,38 +17629,57 @@ impl<'s> Executor<'s> {
                         .is_ok()
                     });
                     if !sent {
-                        lost = lost.saturating_add(1);
+                        lost.publish_failed = lost.publish_failed.saturating_add(1);
                     }
                 }
                 None => {
-                    lost = lost.saturating_add(1);
+                    lost.too_big = lost.too_big.saturating_add(1);
                 }
             }
         }
-        let dropped = self
+        lost.log_full = self
             .params
             .as_mut()
             .map_or(0, |p| p.server.take_parameter_events_dropped());
-        let lost = lost.saturating_add(dropped);
-        if lost > 0 {
-            Self::report_parameter_events_lost(lost);
+        if lost.any() {
+            Self::report_parameter_events_lost(&lost);
         }
     }
 
     #[cfg(feature = "param-services")]
     #[cold]
-    fn report_parameter_events_lost(lost: u32) {
+    fn report_parameter_events_lost(lost: &ParameterEventsLost) {
         // Issue 2023 — an event that does not fit is REFUSED whole, never
-        // truncated into a malformed sample; this line is how anyone hears.
-        // phase-491 W3, issue 2023
-        nros_log::log_error!(
-            nros_log::get_logger("nros"),
-            "{} /parameter_events message(s) were not published: the change log \
-             (PARAMETER_EVENT_LOG_LEN) filled between two flushes, an event did not fit the \
-             parameter-service reply buffer (NROS_EXECUTOR_PARAM_SERVICE_BUFFER_BYTES) and was refused \
-             rather than truncated, or the publish failed. The parameters themselves changed.",
-            lost
-        );
+        // truncated into a malformed sample; these lines are how anyone hears.
+        // Issue 3041 — one line per cause, each naming its own remedy: a
+        // single line for all three named none.
+        let logger = nros_log::get_logger("nros");
+        if lost.log_full > 0 {
+            nros_log::log_error!(
+                logger,
+                "{} /parameter_events message(s) were not published: the parameter change log \
+                 (PARAMETER_EVENT_LOG_LEN) filled between two flushes. The parameters themselves \
+                 changed.",
+                lost.log_full
+            );
+        }
+        if lost.too_big > 0 {
+            nros_log::log_error!(
+                logger,
+                "{} /parameter_events message(s) were not published: the event did not fit the \
+                 parameter-service reply buffer (NROS_EXECUTOR_PARAM_SERVICE_BUFFER_BYTES) and was \
+                 refused rather than truncated. The parameters themselves changed.",
+                lost.too_big
+            );
+        }
+        if lost.publish_failed > 0 {
+            nros_log::log_error!(
+                logger,
+                "{} /parameter_events message(s) were not published: the publish failed. The \
+                 parameters themselves changed.",
+                lost.publish_failed
+            );
+        }
     }
 
     /// phase-491 W2 — a remote `NOT_SET` on `node` deletes the parameter
