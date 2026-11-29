@@ -632,9 +632,11 @@ static C_SINKS: [CSink; nros_log::MAX_ADDED_SINKS] = [EMPTY_C_SINK; nros_log::MA
 /// so a consumer teeing records to its own transport does not discard whatever
 /// the board installed.
 ///
-/// Returns `false` — and installs nothing — when `sink` is NULL or all
-/// `nros_log::MAX_ADDED_SINKS` slots are taken. Check it; a sink that silently
-/// was not installed is indistinguishable from one that never fires.
+/// Returns `false` — and installs nothing — when `sink` is NULL, all
+/// `nros_log::MAX_ADDED_SINKS` slots are taken, or the image logs in the
+/// compact format, where a C callback would receive no text (`nros_log`
+/// logs that refusal with the way back). Check it; a sink that silently was
+/// not installed is indistinguishable from one that never fires.
 ///
 /// Records raised before the first sink existed are replayed into it, so a
 /// sink installed at boot still sees the boot story.

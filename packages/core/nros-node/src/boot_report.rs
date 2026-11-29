@@ -691,6 +691,11 @@ mod enabled {
                 record_error_log(&NROS_BOOT_REPORT, record.file, record.line);
             }
         }
+
+        // Severity, file and line only, so a compact image keeps it.
+        fn needs_text(&self) -> bool {
+            false
+        }
     }
 
     static ERROR_LOG_RECORDER: ErrorLogRecorder = ErrorLogRecorder;

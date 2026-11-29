@@ -1516,6 +1516,30 @@ Replaces the deprecated early-records-<N> cargo features.
 '''
 
 [[knob]]
+key = "log.format"
+scope = "image"
+class = "public"
+type = "enum"
+values = ["text", "compact"]
+prompt = "How log records leave the board"
+kconfig_attrs = [
+    'default "text"',
+]
+help = '''
+`text` formats each record on the board and writes the finished line.
+`compact` leaves the format strings in the ELF and sends each record as
+an index and its raw arguments on one base64 line; `nros monitor`
+formats it on the host from the same ELF. Compact saves the flash the
+strings take and the formatting work on the board.
+
+A compact image has no finished text on the board, so a sink that needs
+it is refused: enabling /rosout stops the build, and a sink added at run
+time is not installed. Set this back to `text` to get either. A board
+whose linker script does not keep the string section out of flash
+refuses `compact` at build time.
+'''
+
+[[knob]]
 key = "log.max_level"
 scope = "image"
 class = "public"
