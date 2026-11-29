@@ -93,6 +93,7 @@
   - [Use simulated time](./guide/deploy/use-simulated-time.md)
   - [Set the wall clock from the board](./guide/deploy/set-the-wall-clock-from-the-board.md)
   - [Run managed nodes](./guide/deploy/run-managed-nodes.md)
+  - [Test an image](./guide/deploy/test-an-image.md)
   - [Troubleshoot](./guide/deploy/troubleshoot.md)
 - [Port from ROS 2]()
   - [Port a C++ node](./guide/port/port-a-cpp-node.md)

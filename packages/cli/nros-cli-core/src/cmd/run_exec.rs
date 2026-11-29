@@ -1236,11 +1236,55 @@ pub struct Execution<'a> {
     pub runner: Option<PathBuf>,
 }
 
+/// Where a run's console goes besides its `console.log`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConsoleSink {
+    /// The verb's stdout, as `nros run` streams it, and the verdict line and
+    /// the console's last lines on stderr.
+    Terminal,
+    /// Only the log: the caller reports the run itself (`nros test` prints
+    /// one line per test).
+    LogOnly,
+}
+
+/// What executing a plan came to: the verb's exit code, and for a run that
+/// started, how it ended, how long it took, and its console log.
+#[derive(Debug)]
+pub struct Report {
+    /// The verb's exit code.
+    pub code: u8,
+    /// How the session ended. `None`: it never started (`detail` says why).
+    pub outcome: Option<Outcome>,
+    /// The expectation the run was graded against, when it had one.
+    pub expect: Option<Expect>,
+    /// From the start of the session to its end.
+    pub elapsed: Duration,
+    /// The console log (or the flash log), when the run got that far.
+    pub log: Option<PathBuf>,
+    /// One line saying how it ended: the verdict, or why it never started.
+    pub detail: String,
+}
+
 /// Execute a resolved plan and return the verb's exit code (RFC-0118 D2).
 pub fn execute(plan: &RunPlan, x: &Execution<'_>) -> u8 {
+    execute_report(plan, x, ConsoleSink::Terminal).code
+}
+
+/// [`execute`], returning how the run ended rather than only its code.
+pub fn execute_report(plan: &RunPlan, x: &Execution<'_>, sink: ConsoleSink) -> Report {
+    let terminal = sink == ConsoleSink::Terminal;
     let fail = |code: u8, msg: &str| {
-        eprintln!("nros {}: {msg}", verb_word(plan.verb));
-        code
+        if terminal {
+            eprintln!("nros {}: {msg}", verb_word(plan.verb));
+        }
+        Report {
+            code,
+            outcome: None,
+            expect: None,
+            elapsed: Duration::ZERO,
+            log: None,
+            detail: msg.to_string(),
+        }
     };
     let grade = match x.exec.grade.grade() {
         Ok(g) => g,
@@ -1431,7 +1475,7 @@ pub fn execute(plan: &RunPlan, x: &Execution<'_>) -> u8 {
             } else {
                 consoles.push(ts::spawn_console(
                     out,
-                    Box::new(io::stdout()),
+                    console_out(sink),
                     log.take(),
                     grade.clone(),
                     tx.clone(),
@@ -1462,7 +1506,7 @@ pub fn execute(plan: &RunPlan, x: &Execution<'_>) -> u8 {
                 let out = m.child.stdout.take().expect("piped");
                 consoles.push(ts::spawn_console(
                     out,
-                    Box::new(io::stdout()),
+                    console_out(sink),
                     log.take(),
                     grade.clone(),
                     tx,
@@ -1551,7 +1595,22 @@ pub fn execute(plan: &RunPlan, x: &Execution<'_>) -> u8 {
         std::thread::sleep(Duration::from_millis(5));
     }
     let code = outcome.exit_code(expect.is_some());
-    let line = outcome.describe(expect.as_ref(), started.elapsed());
+    let elapsed = started.elapsed();
+    let line = outcome.describe(expect.as_ref(), elapsed);
+    let report = Report {
+        code,
+        outcome: None,
+        expect: expect.clone(),
+        elapsed,
+        log: Some(dir.join(log_name)),
+        detail: line.clone(),
+    };
+    if !terminal {
+        return Report {
+            outcome: Some(outcome),
+            ..report
+        };
+    }
     let _ = io::stdout().flush();
     eprintln!(
         "nros {}: {line} ({}: {})",
@@ -1577,7 +1636,18 @@ pub fn execute(plan: &RunPlan, x: &Execution<'_>) -> u8 {
             dir.join(format!("{name}.log")).display()
         );
     }
-    code
+    Report {
+        outcome: Some(outcome),
+        ..report
+    }
+}
+
+/// The console's second destination: the verb's stdout, or nowhere.
+fn console_out(sink: ConsoleSink) -> Box<dyn Write + Send> {
+    match sink {
+        ConsoleSink::Terminal => Box::new(io::stdout()),
+        ConsoleSink::LogOnly => Box::new(io::sink()),
+    }
 }
 
 #[cfg(test)]

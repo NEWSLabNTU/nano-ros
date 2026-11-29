@@ -60,6 +60,7 @@ Run on a target:
   run          Run an image on its target: a host process or an emulator. Builds it if stale, starts the router it needs, streams its console and stops everything on exit. `--expect` grades the console; `--dry-run [--why]` prints the resolved plan instead. A hardware image is `nros flash --monitor`
   flash        Flash an image onto a real board: builds it if stale, runs the board's human steps, flashes, and with `--monitor` watches the console on the same port. `--expect` grades it; `--dry-run [--why]` prints the plan instead
   monitor      Attach to a running board's console: `--expect` grades it, `--send` writes to it. In a workspace the image's board states the port and baud; elsewhere `--port` names the device
+  test         Build and run the project's test images on their targets, grading each by its console: one line per test, then a summary, and exit 0 only if every test passed. By default only the test images that run on this machine; `--board <name>` or `--all` adds real hardware
   bench        This machine's boards: `scan` records which attached USB device is which board in `$NROS_HOME/bench.toml`, `list` prints it with what is attached now. It supplies ports and probes, never test scope
   debug        Debug an image on its target (reserved: not available yet)
 
@@ -959,6 +960,28 @@ Options:
 
   -V, --version
           Print version
+```
+
+### `nros test`
+
+```text
+Build and run the project's test images on their targets, grading each by its console: one line per test, then a summary, and exit 0 only if every test passed. By default only the test images that run on this machine; `--board <name>` or `--all` adds real hardware
+
+Usage: nros test [OPTIONS] [IMAGES]...
+
+Arguments:
+  [IMAGES]...  The test images to run (`<image>` or `<bringup>:<image>`). Omitted: every test image whose board runs on this machine (the host, or an emulator)
+
+Options:
+      --board <BOARD>                  The test images built for this board, real hardware included: it is flashed and its console watched, as `nros flash --monitor` does. A board that is not attached fails its tests
+      --all                            Every test image, real hardware included
+      --json                           Print the results as one JSON document
+      --workspace <WORKSPACE>          Workspace root (auto-detected from cwd if omitted)
+      --nano-ros-path <NANO_ROS_PATH>  nano-ros checkout (auto-detected if omitted)
+      --zephyr-workspace <DIR>         The Zephyr workspace the builds use, as `nros build --zephyr-workspace` takes it
+  -v, --verbose                        Also print each build's detail and each run's console
+  -h, --help                           Print help
+  -V, --version                        Print version
 ```
 
 ### `nros bench`
