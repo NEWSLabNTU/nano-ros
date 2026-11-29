@@ -200,7 +200,7 @@ pub fn register_linked_rmw() {
 /// Empty is unset -- the C++ funnel's reading, because it is the same
 /// reader (`nros_env::path`, RFC-0140 D11).
 fn census_requested() -> Option<std::ffi::OsString> {
-    ::nros::nros_env::path(&::nros::nros_env::NROS_CENSUS_OUT).map(std::ffi::OsString::from)
+    ::nros_env::path(&::nros_env::NROS_CENSUS_OUT).map(std::ffi::OsString::from)
 }
 
 /// phase-463 W7 -- `$NROS_PROFILE_OUT`, the profile switch, as this funnel
@@ -209,7 +209,7 @@ fn census_requested() -> Option<std::ffi::OsString> {
 /// boot opens one executor per sched task). An image built without the `profile`
 /// feature REFUSES rather than booting with no file -- the census's rule.
 fn profile_arm() {
-    let Some(path) = ::nros::nros_env::path(&::nros::nros_env::NROS_PROFILE_OUT) else {
+    let Some(path) = ::nros_env::path(&::nros_env::NROS_PROFILE_OUT) else {
         return;
     };
     #[cfg(feature = "profile")]
@@ -236,7 +236,7 @@ fn profile_arm() {
                 .ok()
                 .and_then(|p| p.file_name().map(|s| s.to_string_lossy().into_owned()))
                 .unwrap_or_default();
-            let inputs = ::nros::nros_env::get(&::nros::nros_env::NROS_PROFILE_INPUTS)
+            let inputs = ::nros_env::get(&::nros_env::NROS_PROFILE_INPUTS)
                 .unwrap_or("live run; no replayed input set was named");
             ::nros::profile::enable(&launch, inputs);
         }
@@ -1404,7 +1404,7 @@ fn apply_sched_task_priority(_sched_task: &SchedTaskSpec<'_>) {}
 /// sched task reads the same deadline and ends at it, and `thread::scope` then joins
 /// them, so the image closes its session and exits as it does on a signal.
 fn entry_spin_deadline() -> Option<std::time::Instant> {
-    let ms = ::nros::nros_env::entry_spin_ms()?;
+    let ms = ::nros_env::entry_spin_ms()?;
     Some(std::time::Instant::now() + std::time::Duration::from_millis(ms))
 }
 
@@ -1506,7 +1506,7 @@ fn install_stdout_log_bridge() {
             // the variable itself.
             // RFC-0140 D9: through the row's reader (`nros_env`).
             if let Some(level) =
-                ::nros::nros_env::get(&::nros::nros_env::RUST_LOG).and_then(rust_log_default_level)
+                ::nros_env::get(&::nros_env::RUST_LOG).and_then(rust_log_default_level)
             {
                 nros_log::Logger::set_default_level(level);
             }

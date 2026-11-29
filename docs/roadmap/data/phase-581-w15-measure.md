@@ -16,9 +16,9 @@ dir.
 `entry_spin_step_ms`, `entry_expect_message_callbacks`, `path` (a
 path-valued row, empty read as unset) and `is_on` (a switch, set at all);
 the C ABI gains `nros_env_entry_spin_ms` and `nros_env_warn_once`.
-`nros` re-exports the crate (`nros::nros_env`), so `nros-c`, `nros-cpp`,
-the boards and the `nros::main!` expansion read the rows without a new
-dependency edge of their own.
+`nros-c`, `nros-cpp` and the boards depend on `nros-env` directly; the
+`nros::main!` expansion reaches it through `nros`'s hidden macro-support
+module. `nros` does not re-export it: the rows are not public API.
 
 `NROS_ENTRY_SPIN_MS`, seven readers before, one after:
 
