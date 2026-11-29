@@ -45,7 +45,7 @@ workaround a user would have to discover, and it is also wrong: a node whose
 census code calls into the vendor library cannot be probed on the host at
 all.
 
-## Possible directions (not decided)
+## Possible directions (decided: see the Ruling below)
 
 - The probe states it is the probe (a CMake variable a node can test, such as
   `NROS_METADATA_PROBE`), and the docs say to guard device-only libraries
@@ -56,3 +56,76 @@ all.
   device build, measured, at the cost of a second cross build per sync.
 
 The choice belongs with the probe's owner and RFC-0144's W8.f acceptance.
+
+## Ruling (2026-11-29)
+
+The user ruled, relayed by the manager session, for a fourth direction:
+1. **A device-library verb:** `nano_ros_device_link_libraries(<target> <lib>…
+   [INCLUDE_DIRS <dir>…])`.
+   - On the device build it is `target_link_libraries` plus the sysroot's
+     include directory.
+   - On the probe's host build it never links the device library, and the
+     probe reports the component as "probed without its device libraries:
+     <names>".
+2. **A node that needs the vendor at construction is un-probeable,** not
+   failed. It goes through the existing degrade path, the
+   `<component>.json.unprobeable` marker the leaf readers already skip and
+   report, naming why.
+3. **The configure refuses a bare `-l<name>`** that resolves only in the
+   located sysroot, naming the verb.
+4. **Later, and opt-in:** a cross probe that builds the node for the device
+   and runs it under `qemu-aarch64 -L <sysroot>`, for nodes the host probe
+   cannot serve. Its cost is a second cross build per sync, so it is never the
+   default.
+
+The phase-589 W8.f device acceptance goes ahead with the interim workaround,
+recorded in its acceptance: the vendor `#include` and the vendor link, both
+guarded by `if(CMAKE_CROSSCOMPILING)`.
+
+The fix's acceptance is the same node with the guard removed: it probes,
+builds and runs.
+
+### Correction to the design, from measurement
+
+Measured on 175 (2026-11-29): the host probe fails COMPILING before it ever
+links (`fatal error: vendor.h: No such file or directory`), because the probe
+compiles the node's sources for the host. And "the probe links nothing" cannot
+work for a node that really calls the vendor API: the linker resolves every
+symbol an object references, callbacks included. The manager confirmed that
+this implements the ruling rather than changing it. On the probe road the verb
+does three things:
+- **Headers.** It searches the sysroot's include directory with `-idirafter`,
+  the placement W8.c uses on the device. It is searched last, so the host libc
+  stays the one libc and only what the host lacks comes from the sysroot. The
+  one spelling is `nros_sysroot_header_flags` (`cmake/NanoRosSysroot.cmake`,
+  phase-589 W8.d, PR #5096).
+- **Libraries.** It links a generated HOST STUB built from the sysroot
+  library's dynamic symbol table:
+  - each function is a trap that prints "vendor function <name> called
+    during the metadata probe" and exits with a distinct code;
+  - each data object is a zeroed object of its `st_size`;
+  - symbol versions (`.gnu.version_d`) are kept, and weak symbols stay weak;
+  - an IFUNC or TLS symbol is not stubbed, which makes the node un-probeable,
+    naming the symbol.
+
+  The probe then reports one of two outcomes. A link and run that succeed are
+  "probed without its device libraries". A trap that fires means the node
+  needs the vendor at construction, so it is un-probeable, named by function.
+  That turns the ruled un-probeable case from a guess into something detected.
+- **No mixed libcs.** The probe compiles with `-MD` and records every header
+  resolved from the sysroot.
+  - A header whose relative path is in the musl header set (the device
+    toolchain's own musl tree, so the classification is mechanical) makes the
+    node un-probeable, naming the header.
+  - Other sysroot headers are listed in the "probed without" report.
+  - The verb's optional `INCLUDE_DIRS` narrows the search to the vendor's own
+    directory.
+
+Facts from phase-589 W8.d that the verb has to respect:
+- A dynamic CMake image must be PIE: the zig stub `libc.so` aliases its data
+  objects, and non-PIE copy relocations corrupt `environ`.
+- An image's `CMAKE_<LANG>_FLAGS` normal variable has to be based on the cache
+  once that exists, and on `_INIT` before it, or a first configure drops
+  `-fno-sanitize=all`.
+
+It is built after the release owner lifts the hold on the probe area.
