@@ -351,6 +351,14 @@ pub struct RunArgs {
     /// flag; empty keeps the rules of `collect_inputs`.
     #[arg(skip)]
     pub program_dirs: Vec<PathBuf>,
+
+    /// Issue 3038 -- the host image this census is taken with
+    /// (`<bringup>:<image>`), recorded in its provenance, so a census whose
+    /// producer is no longer the one the bringup declares is re-taken rather
+    /// than read. Not a flag: `take --image` knows it; a bare `run` records
+    /// none.
+    #[arg(skip)]
+    pub producer: Option<String>,
 }
 
 /// `nros ws entity-census check`.
@@ -786,13 +794,21 @@ fn take_census(args: TakeArgs) -> Result<()> {
         return Ok(());
     }
 
+    // Issue 3038 -- the producer is looked up BEFORE the freshness answer is
+    // acted on. A fresh census returned early while this lookup ran only on
+    // the re-take path, so a bringup whose host twin was removed stayed green
+    // on the census the twin left behind, and only a clean build dir said
+    // `census missing`.
+    let all = plan::all_images(&bringups);
+    let producer = census_producer_for(&all, &bringup, &model_rel, &is_host);
+    let producer_q = producer.map(|(_, _, id, _)| plan::qualified(&bringup, id));
     let census_path = census_path_for_model(&model_path);
-    if let Freshness::Fresh = census_freshness(&census_path, &root) {
-        let complete = std::fs::read_to_string(&census_path)
-            .ok()
-            .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
-            .is_some_and(|c| incomplete_reason(&c).is_none());
-        if complete {
+    let freshness = census_freshness(&census_path, &root);
+    let parsed = std::fs::read_to_string(&census_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
+    match reuse_decision(producer_q.as_deref(), &freshness, parsed.as_ref()) {
+        Reuse::Keep => {
             write_census_digest(&census_path)?;
             crate::build_notes::detail_out(format!(
                 "entity-census take {asked_q}: fresh -> {}",
@@ -800,31 +816,45 @@ fn take_census(args: TakeArgs) -> Result<()> {
             ));
             return Ok(());
         }
-    }
-
-    let all = plan::all_images(&bringups);
-    let Some((_, _, native_id, _)) = census_producer_for(&all, &bringup, &model_rel, &is_host)
-    else {
-        // GitHub #5405 -- a board-only bringup (no host image at all) is a
-        // supported shape: nothing in it can build the census binary, so the
-        // census does not apply, and `nros build` says so as a note rather
-        // than as a failed take.
-        if !bringup_has_host_image(&all, &bringup, &is_host) {
-            return Err(eyre::Report::new(NoHostImage {
-                image: asked_q.clone(),
-                bringup: bringup.clone(),
-            }));
-        }
-        bail!(
-            // See phase-463 W2.
-            "`{asked_q}` is resolved from `{model_rel}`, whose contract its configure checks \
+        Reuse::NoProducer => {
+            // GitHub #5405 -- a board-only bringup (no host image at all) is a
+            // supported shape: nothing in it can build the census binary, so the
+            // census does not apply, and `nros build` says so as a note rather
+            // than as a failed take.
+            if !bringup_has_host_image(&all, &bringup, &is_host) {
+                return Err(eyre::Report::new(NoHostImage {
+                    image: asked_q.clone(),
+                    bringup: bringup.clone(),
+                }));
+            }
+            bail!(
+                // See phase-463 W2.
+                "`{asked_q}` is resolved from `{model_rel}`, whose contract its configure checks \
              against a census -- and bringup `{bringup}` declares no HOST image resolved from the \
              same launch and arguments to take one. Declare one beside it (`[image.linux] board \
              = \"linux\"`, with the same `launch`/`args`); the census binary IS a host build of \
-             the same components."
-        );
+             the same components.{}",
+                if matches!(freshness, Freshness::Fresh) {
+                    format!(
+                        " A census is on disk (`{}`), but nothing this workspace declares could take \
+                     it again, so a clean checkout could not build this image.",
+                        census_path.display()
+                    )
+                } else {
+                    String::new()
+                }
+            )
+        }
+        Reuse::Retake(Some(why)) => {
+            crate::build_notes::detail_out(format!("entity-census take {asked_q}: {why}"));
+        }
+        Reuse::Retake(None) => {}
+    }
+    let Some((_, _, native_id, _)) = producer else {
+        unreachable!("reuse_decision answers NoProducer when there is no producer");
     };
-    let native_q = plan::qualified(&bringup, native_id);
+    let native_q = producer_q.unwrap_or_default();
+
     if args.plan {
         println!("producer {native_q}");
         return Ok(());
@@ -950,6 +980,7 @@ fn take_census(args: TakeArgs) -> Result<()> {
         out: None,
         timeout_secs: args.timeout_secs,
         program_dirs: Vec::new(),
+        producer: Some(native_q.clone()),
     });
     if census.is_file() {
         write_host_build_record(&census, &record)?;
@@ -1448,6 +1479,7 @@ fn take_model_in_build_with(
         out: None,
         timeout_secs,
         program_dirs: Vec::new(),
+        producer: None,
     })?;
     refuse_if_moved_when(fail_if_changed, &before, &digest)
 }
@@ -1698,6 +1730,7 @@ fn record_stated_empty_census(
         provenance: Provenance {
             tool: format!("nros-cli {}", env!("CARGO_PKG_VERSION")),
             inputs,
+            producer: None,
         },
         stated: Some(format!(
             "`runs_nano_ros = false` under `[image.{image}]` in `{}`: the program never \
@@ -2576,6 +2609,7 @@ pub(crate) fn census_host_program(
                 out: Some(out),
                 timeout_secs,
                 program_dirs: p.freshness_dirs.clone(),
+                producer: None,
             })
             .wrap_err_with(p.run_failure)?;
         }
@@ -2610,6 +2644,7 @@ pub(crate) fn census_host_program(
         out: Some(p.out.clone()),
         timeout_secs,
         program_dirs: p.freshness_dirs.clone(),
+        producer: None,
     })
     .wrap_err_with(p.run_failure)
     .map(|()| None)
@@ -2843,6 +2878,55 @@ fn check_census(args: CheckArgs) -> Result<()> {
 // ---------------------------------------------------------------------------
 // phase-463 W4 -- freshness, and what a configure does about it
 // ---------------------------------------------------------------------------
+
+/// Issue 3038 -- what `take --image` does with the census on disk.
+#[derive(Debug, PartialEq, Eq)]
+enum Reuse {
+    /// Fresh, complete and taken by the producer declared now: read it.
+    Keep,
+    /// Take it (again), saying why when the census on disk was fresh.
+    Retake(Option<String>),
+    /// The bringup declares no host image that could take it. Refused
+    /// whatever is on disk: a census nothing declared can re-take builds only
+    /// on the machine that still holds it.
+    NoProducer,
+}
+
+/// Issue 3038 -- the decision, apart from the files, so the state that hid
+/// the defect (a fresh census, no producer) is tested on its own.
+/// `producer` is the qualified host image the bringup declares for this
+/// census; `census` the document on disk, when it parses.
+fn reuse_decision(
+    producer: Option<&str>,
+    freshness: &Freshness,
+    census: Option<&serde_json::Value>,
+) -> Reuse {
+    let Some(producer) = producer else {
+        return Reuse::NoProducer;
+    };
+    if !matches!(freshness, Freshness::Fresh) {
+        return Reuse::Retake(None);
+    }
+    let Some(census) = census else {
+        return Reuse::Retake(None);
+    };
+    if incomplete_reason(census).is_some() {
+        return Reuse::Retake(None);
+    }
+    // A census with no recorded producer predates the record and is kept; one
+    // another host image took (the twin renamed or replaced) is re-taken with
+    // the one declared now.
+    match census
+        .pointer("/provenance/producer")
+        .and_then(serde_json::Value::as_str)
+    {
+        Some(recorded) if recorded != producer => Reuse::Retake(Some(format!(
+            "the census was taken with `{recorded}`, and the bringup's host image for it is now \
+             `{producer}`: re-taking it"
+        ))),
+        _ => Reuse::Keep,
+    }
+}
 
 /// What `--require-fresh` found. Three answers, because two of them have
 /// separate policies: a workspace that has never run the producer is not the
@@ -3159,6 +3243,11 @@ struct Input {
 struct Provenance {
     tool: String,
     inputs: Vec<Input>,
+    /// Issue 3038 -- the host image that produced this census, when a
+    /// `take --image` ran it. Not a freshness input (it describes no code):
+    /// `take` compares it with the producer it resolves now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    producer: Option<String>,
 }
 
 #[derive(serde::Serialize)]
@@ -3288,6 +3377,7 @@ fn run_census(args: RunArgs) -> Result<()> {
         provenance: Provenance {
             tool: format!("nros-cli {}", env!("CARGO_PKG_VERSION")),
             inputs: collect_inputs(&ws, &binary, args.model.as_deref(), &args.program_dirs)?,
+            producer: args.producer.clone(),
         },
         incomplete,
         stated: None,
@@ -4750,6 +4840,7 @@ executable=prog_b=/b/b
             provenance: Provenance {
                 tool: "test".into(),
                 inputs: collect_inputs(leaf, &bin, None, &[]).unwrap(),
+                producer: None,
             },
             incomplete: None,
             stated: None,
@@ -4815,6 +4906,7 @@ executable=prog_b=/b/b
                 provenance: Provenance {
                     tool: "test".into(),
                     inputs,
+                    producer: None,
                 },
                 incomplete: None,
                 stated: None,
@@ -4896,6 +4988,7 @@ executable=prog_b=/b/b
                 provenance: Provenance {
                     tool: "test".into(),
                     inputs,
+                    producer: None,
                 },
                 incomplete: None,
                 stated: None,
@@ -5092,6 +5185,7 @@ executable=prog_b=/b/b
                 provenance: Provenance {
                     tool: "test".into(),
                     inputs: collect_inputs(leaf, &bin, None, &[]).unwrap(),
+                    producer: None,
                 },
                 incomplete: None,
                 stated: None,
@@ -5587,6 +5681,78 @@ executable=prog_b=/b/b
                 "version": 4
             }
         })
+    }
+
+    /// Issue 3038 -- the state that hid the defect: the host twin is gone and
+    /// a fresh, complete census it took is still on disk. Refused, as a
+    /// clean build dir would be; it used to be read.
+    #[test]
+    fn a_fresh_census_with_no_declared_producer_is_refused() {
+        let doc = census_doc(1, "sha256:aa", 10);
+        assert_eq!(
+            reuse_decision(None, &Freshness::Fresh, Some(&doc)),
+            Reuse::NoProducer
+        );
+        // And with nothing on disk, the refusal it always had.
+        assert_eq!(
+            reuse_decision(None, &Freshness::Missing("none".into()), None),
+            Reuse::NoProducer
+        );
+    }
+
+    /// Issue 3038 -- the producer is recorded, and a census another host
+    /// image took is re-taken; one from before the record is kept.
+    #[test]
+    fn a_census_is_kept_only_from_the_declared_producer() {
+        let mut doc = census_doc(1, "sha256:aa", 10);
+        assert_eq!(
+            reuse_decision(Some("b:linux"), &Freshness::Fresh, Some(&doc)),
+            Reuse::Keep,
+            "a census from before the record is kept"
+        );
+        doc["provenance"]["producer"] = serde_json::json!("b:linux");
+        assert_eq!(
+            reuse_decision(Some("b:linux"), &Freshness::Fresh, Some(&doc)),
+            Reuse::Keep
+        );
+        assert!(matches!(
+            reuse_decision(Some("b:linux_new"), &Freshness::Fresh, Some(&doc)),
+            Reuse::Retake(Some(why)) if why.contains("`b:linux`") && why.contains("`b:linux_new`")
+        ));
+        assert_eq!(
+            reuse_decision(
+                Some("b:linux"),
+                &Freshness::Stale("moved".into()),
+                Some(&doc)
+            ),
+            Reuse::Retake(None)
+        );
+        let mut incomplete = doc.clone();
+        incomplete[INCOMPLETE_KEY] = serde_json::json!("stopped");
+        assert_eq!(
+            reuse_decision(Some("b:linux"), &Freshness::Fresh, Some(&incomplete)),
+            Reuse::Retake(None)
+        );
+    }
+
+    /// Issue 3038 -- `run` writes the producer it is handed into the
+    /// provenance, and omits the key when it has none.
+    #[test]
+    fn the_provenance_records_its_producer() {
+        let with = serde_json::to_value(Provenance {
+            tool: "t".into(),
+            inputs: Vec::new(),
+            producer: Some("b:linux".into()),
+        })
+        .unwrap();
+        assert_eq!(with["producer"], "b:linux");
+        let without = serde_json::to_value(Provenance {
+            tool: "t".into(),
+            inputs: Vec::new(),
+            producer: None,
+        })
+        .unwrap();
+        assert!(without.get("producer").is_none(), "{without}");
     }
 
     /// phase-530 W6 -- the census digest is what a host configure depends on,

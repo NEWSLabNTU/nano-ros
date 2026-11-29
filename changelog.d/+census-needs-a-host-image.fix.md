@@ -1,0 +1,1 @@
+A cross image whose contract is checked against a census now refuses to build when its bringup declares no host image to take that census, even while an older census is still in the build directory. It used to build on the leftover census and fail only from a clean checkout. A census taken by a host image the bringup no longer declares is taken again with the one it declares now.
