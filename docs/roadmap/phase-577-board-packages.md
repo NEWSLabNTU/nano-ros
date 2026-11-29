@@ -148,20 +148,75 @@ is already a package. What is missing is measured in RFC-0135's Motivation:
 
 ### W7 — One example per board key
 
-- **Owner:** unassigned.
+- **Owner:** nros 241 (2026-11-29), with phase-578 W5, whose CLI half
+  (`nros board show` lists a board's examples, `nros new --example` copies
+  one) is #5088.
 - **Status:** OPEN
-- Every in-tree board key gains at least one example. At least these five
-  have none today:
-  - `mps3-an536`;
-  - `s32z270`;
-  - `rpi-pico-w`;
-  - `qemu-cortex-a53`;
-  - `freertos-posix`.
+- Every in-tree board key gains at least one example. On main
+  (2026-11-29) none of the 17 in-tree board packages has an `examples/`
+  directory, so all 19 keys need one, not only the five named when this item
+  was filed (`mps3-an536`, `s32z270`, `rpi-pico-w`, `qemu-cortex-a53`,
+  `freertos-posix`).
 - `nros check <board-package>` (the existing verb, which dispatches by
   package kind) also builds each example, and runs it where the board
   definition names a host or an emulator.
 - **Acceptance:** a gate holds that every in-tree board key has an example.
   `nros check` passes on every in-tree board package.
+
+**The shape of a board example** (written before any package gains one, so
+each package is mechanical and the gate checks a rule rather than a list):
+
+- **Where.** `examples/<name>/` beside the package's `nros-board.toml`.
+  Every in-tree descriptor directory is also its package root (it holds the
+  `package.xml`), so a family package with board bundles
+  (`nros-board-zephyr/boards/<key>/`) keeps its examples in each bundle.
+- **Which board it is for.** An example is for a board key when one of its
+  `system.toml` files has an `[image.<id>]` whose `board` is that key or an
+  alias of it. Nothing else records it: no table maps examples to boards.
+  This is the rule `nros board show` and `nros new --example` already read
+  (`nros-cli-core/src/cmd/board_examples.rs`), so the CLI and the gate
+  cannot disagree.
+- **What it is.** A standalone colcon workspace: `.colcon_workspace`,
+  `.gitignore`, and `src/` holding one node package and its bringup. Each
+  key gets the template's talker/listener pair (RFC-0135 D7): two examples
+  whose content is exactly what `nros new talker --board <key>` and `nros
+  new listener --board <key> --template listener` write (Rust, zenoh, with
+  each template's stack floor). A lone talker runs and proves nothing about
+  delivery; the pair is what `nros run` on a host or emulator board shows
+  exchanging messages. Measured on 2026-11-29: the talker scaffold succeeds
+  for all 19 in-tree keys and writes the same 8 files for each.
+- **Naming.** `examples/talker/` and `examples/listener/` when the package
+  provides one board key. A package with several `[[board]]` entries
+  (`nros-board-nuttx-qemu`, `nros-board-s32z270-freertos`) has one pair per
+  key, named `talker-<key>` and `listener-<key>`, because each image names
+  one board.
+- **Generated, then committed.** One script writes every in-tree example by
+  running the scaffold, so a template change is one regeneration rather than
+  19 hand edits. The examples are committed because a user copies them from
+  an installed package, where no scaffold has run.
+- **The gate** (on the fast line) has two halves, both derived:
+  - every in-tree board key has a talker and a listener for it, by the rule
+    above (keys from the board catalog, examples from the packages);
+  - every generated example equals what the scaffold writes now, so the
+    committed copy cannot drift from the template.
+- **What `nros check <board-package>` adds.** An `examples` step listing
+  each example and the keys it is for. With `--build` it copies each into a
+  temporary directory (as `nros new --example` does) and runs `nros build`
+  there, then `nros run` where `[board.run]` names a host or an emulator.
+  The copy keeps the build out of the package tree. A board whose SDK is not
+  installed reports that example as not built, naming the missing SDK, and
+  never as passed.
+- **Built again, not measured once.** The build half is measured per
+  platform PR on host 241, outside the merge lanes. To keep it from rotting
+  after that, the fixture manifest DERIVES one build row per example from the
+  packages (by the same rule), rather than listing them, so the tier-2 and
+  nightly lanes rebuild each example on its coordinate and a broken one
+  surfaces there. A row whose SDK is absent reports not built.
+- **PRs, by platform:** host boards (`linux`, `linux-aarch64-musl`,
+  `freertos-posix`, `threadx-linux`) with the script and the gate; then
+  FreeRTOS and bare metal; then Zephyr; then NuttX and ThreadX on QEMU. The
+  gate's first half lands with the first PR as a ratchet over the keys still
+  waiting, and the ratchet reaches zero with the last.
 
 ### W8 — First consumer: the out-of-tree TI R5F board package
 
