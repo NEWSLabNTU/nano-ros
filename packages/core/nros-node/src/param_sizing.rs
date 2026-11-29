@@ -380,11 +380,19 @@ pub(crate) struct ParamServiceBound {
     /// The `set_parameters` reply with the longest reason on every result, or
     /// the atomic reply, whichever is larger.
     pub(crate) set_reply: usize,
+    /// One `rcl_interfaces/msg/ParameterEvent`: the node's full name at its
+    /// longest, and one parameter (the longest name, the largest value).
+    /// It goes out through the same reply buffer as the six services'
+    /// replies, so the buffer must hold it too.
+    // Issue 3041 -- unpriced, a node declaring no parameter got a buffer too
+    // small for its own start-up event (`use_sim_time`), which was refused
+    // and logged as an ERROR on every boot.
+    pub(crate) event: usize,
 }
 
 impl ParamServiceBound {
     /// Every field, for the field-wise operations below.
-    const fn fields(&self) -> [usize; 8] {
+    const fn fields(&self) -> [usize; 9] {
         [
             self.names_request,
             self.get_reply,
@@ -394,6 +402,7 @@ impl ParamServiceBound {
             self.list_reply,
             self.set_request,
             self.set_reply,
+            self.event,
         ]
     }
 
@@ -442,6 +451,7 @@ impl ParamServiceBound {
             list_reply: max_usize(self.list_reply, o.list_reply),
             set_request: max_usize(self.set_request, o.set_request),
             set_reply: max_usize(self.set_reply, o.set_reply),
+            event: max_usize(self.event, o.event),
         }
     }
 }
@@ -472,6 +482,7 @@ pub(crate) const fn param_service_bound(
         list_reply: 0,
         set_request: 0,
         set_reply: 0,
+        event: 0,
     };
     let mut i = 0;
     while i < shapes.len() {
@@ -514,8 +525,66 @@ const fn node_bound(s: &[usize; 9], c: ParamWireCaps) -> ParamServiceBound {
         list_reply: head + names + CDR_SEQ + prefixes,
         set_request: req.set,
         set_reply: max_usize(set_reply, atomic_reply),
+        event: event_bound(s, c),
     }
 }
+
+/// One node's largest `ParameterEvent`, as `encode_parameter_event` writes
+/// it: the stamp, the node's full name, three sequences of which one holds a
+/// single parameter. The name is at most the flush's 256-byte buffer, the
+/// parameter's name the longest the node declares (at least `use_sim_time`,
+/// which every node holds), and its value the largest kind the node declares.
+const fn event_bound(s: &[usize; 9], c: ParamWireCaps) -> usize {
+    use nros_params::request_size::{
+        SHAPE_BOOL_ARRAYS, SHAPE_BYTE_ARRAYS, SHAPE_STRING_ARRAYS, SHAPE_STRINGS,
+        SHAPE_WORD_ARRAYS, WIRE_STRING_CAP,
+    };
+    let r = c.request();
+    let mut payload = 0;
+    if s[SHAPE_STRINGS] > 0 {
+        payload = max_usize(payload, r.string);
+    }
+    if s[SHAPE_BYTE_ARRAYS] > 0 {
+        payload = max_usize(payload, r.byte_array);
+    }
+    if s[SHAPE_BOOL_ARRAYS] > 0 {
+        payload = max_usize(payload, r.array);
+    }
+    if s[SHAPE_WORD_ARRAYS] > 0 {
+        payload = max_usize(payload, 7 + 8 * r.array);
+    }
+    if s[SHAPE_STRING_ARRAYS] > 0 {
+        payload = max_usize(payload, r.string_array * (CDR_STR + r.string));
+    }
+    let name = max_usize(
+        if s[SHAPE_NAME_BYTES] < WIRE_STRING_CAP {
+            s[SHAPE_NAME_BYTES]
+        } else {
+            WIRE_STRING_CAP
+        },
+        IMPLICIT_PARAM_NAME.len(),
+    );
+    // The stamp: `int32 sec`, `uint32 nanosec`.
+    CDR_HEADER
+        + 8
+        + CDR_STR
+        + EVENT_NODE_NAME_CAP
+        + 3 * CDR_SEQ
+        + CDR_STR
+        + name
+        + CDR_VALUE_BASE
+        + payload
+}
+
+/// The parameter every node holds without declaring it, `use_sim_time`
+/// (`time_source::USE_SIM_TIME_PARAM`, which a test holds equal): an event's
+/// parameter name is priced at no shorter than this. Spelled here because the
+/// time source is behind `sim-time` and the price is not.
+pub(crate) const IMPLICIT_PARAM_NAME: &str = "use_sim_time";
+
+/// The longest node name an event carries: the flush builds it in a
+/// `heapless::String<256>` (`Executor::flush_parameter_events`).
+pub(crate) const EVENT_NODE_NAME_CAP: usize = 256;
 
 // ---------------------------------------------------------------------------
 // THE PARAMETER FAMILY'S OWN INBOX -- phase-461 W2, issue 1352

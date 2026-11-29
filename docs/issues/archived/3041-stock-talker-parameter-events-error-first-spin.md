@@ -1,11 +1,13 @@
 ---
 id: 3041
 title: "A fresh linux talker logs an ERROR that a /parameter_events message was not published, on its first spin"
-status: open
+status: resolved
 type: bug
 severity: medium
 area: [runtime, params, cli]
 found: 2026-11-30
+resolved: 2026-11-30
+resolved_in: "fix/3041-param-events-first-spin"
 related: [2023, phase-578, phase-554]
 ---
 
@@ -71,16 +73,30 @@ full name. The event was refused on every boot.
 `mps2-an385-freertos` showed no ERROR because no contract-derived size
 reached it: its build keeps the 4096-byte default. The defect was in the
 derived road, wherever a contract is carried, not in the board.
+A FreeRTOS image built through `nros build` does carry one: the road names
+the image's own sizing descriptor (`NROS_SIZING_DESCRIPTOR`), whose
+`[params] service_shape` is the only input to `DECLARED_PARAM_SERVICE_SHAPES`,
+so its buffer takes the same derived branch of `param_service_buffer_bytes`
+and would refuse the same event.
 
 ## Fix
 
-In flight on PR #5113 (branch `fix/param-events-first-spin`), a draft held
-for the release owner. The parameter services' size bound gains the
-largest `ParameterEvent` the node can publish, and the lumped log line
-becomes one line per cause. That PR archives this file as resolved.
+- The bound gains a ninth message, `event`: the stamp, the node's full name
+  at its longest (256 bytes, the capacity the flush builds it in, now one
+  shared constant), and one parameter, with the node's longest name (at least
+  `use_sim_time`) and its largest value kind.
+- The lumped log line is three, one per cause: change log full, event too
+  big for the reply buffer, publish failed. Each counts and names its own
+  cause.
 
-## Next
+A test serializes the largest event of a node declaring nothing and of a node
+declaring scalars, and holds each within the bound and within 24 bytes of it
+(18 measured). It fails, at the old 52-byte buffer, when the event is
+unpriced.
 
-- Land #5113.
-- Then hold a scaffolded talker's console free of `[ERROR]`: `nros test`'s
-  talker template gains `forbid = ["[ERROR]"]` on the scaffold's test.
+Measured on host 175 after the fix: fresh `linux` talkers in Rust, C and C++
+publish three times and print no `[ERROR]`.
+
+A fixture that runs a scaffolded talker end to end and asserts a console with
+no `[ERROR]` is the remaining guard. `nros test`'s talker template can carry
+it, as `forbid = ["[ERROR]"]` on the scaffold's test.
