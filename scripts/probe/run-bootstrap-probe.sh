@@ -490,6 +490,8 @@ if [[ "$VERIFIER" = verify-installed-twin.sh ]]; then
     # The twin facts, as the assignments probe-track.py printed them.
     printf '%s\n' "$twin_env" >>"$workdir/probe.sh"
 fi
+# Every verifier asks `nros` where a build put things (the 2026-11-29 weekly run).
+cat "$SCRIPT_DIR/probe-plan-lib.sh" >>"$workdir/probe.sh"
 cat "$SCRIPT_DIR/$VERIFIER" >>"$workdir/probe.sh"
 if [[ "$VERIFIER" = verify-installed-twin.sh ]]; then
     cat "$SCRIPT_DIR/verify-installed-platform.sh" >>"$workdir/probe.sh"

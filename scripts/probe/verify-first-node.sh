@@ -58,7 +58,8 @@ cd "$ws"
 nros configure
 nros build
 
-bin=build/posix-cyclonedds-linux-demo_bringup-linux/cmake/linux_entry
+bin="$(nros_probe_plan artifacts.elf)" \
+    || { echo "PROBE FAIL: \`nros run --dry-run --json\` resolves no artifact for the C++ workspace"; exit 1; }
 [ -x "$bin" ] || { echo "PROBE FAIL: entry binary missing at $bin"; exit 1; }
 
 # CycloneDDS: no router to start. The scaffold's talker prints `Published: N`
@@ -105,7 +106,10 @@ nros build
 # at the entry `nros build` wrote under build/<coord>/linux_entry/src/ first.
 # The assertion stays — a probe that is green over a real bug is the thing
 # issue 0204 exists to prevent.
-"${NROS_DEADLINE[@]}" 60 ./build/posix-cyclonedds/linux_entry/target/debug/linux_entry >/tmp/quickstart_rs.log 2>&1 &
+rs_bin="$(nros_probe_plan artifacts.elf)" \
+    || { echo "PROBE FAIL: \`nros run --dry-run --json\` resolves no artifact for the Rust workspace"; exit 1; }
+[ -x "$rs_bin" ] || { echo "PROBE FAIL: entry binary missing at $rs_bin"; exit 1; }
+"${NROS_DEADLINE[@]}" 60 "$rs_bin" >/tmp/quickstart_rs.log 2>&1 &
 rs_pid=$!
 deadline=$((SECONDS + 45))
 until grep -q "Publishing: 1" /tmp/quickstart_rs.log; do

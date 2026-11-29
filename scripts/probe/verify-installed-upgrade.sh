@@ -55,18 +55,10 @@ esac
 
 # The page's steps are plain steps: each had to exit 0, so `nros build` ran to
 # its end. Its image must be there, and newer than the pin the page moved.
-# Globs, not `ls | head`: under pipefail a closed pipe is a silent exit.
-artifact=""
-if [ "$PROBE_UPGRADE_LANG" = rust ]; then
-    set -- build/*/linux_entry/target/*/linux_entry
-else
-    set -- build/*-linux/cmake/linux_entry
-fi
-for a in "$@"; do
-    [ -f "$a" ] || continue
-    if [ -z "$artifact" ] || [ "$a" -nt "$artifact" ]; then artifact="$a"; fi
-done
-if [ -z "$artifact" ] || [ ! nros-toolchain.toml -ot "$artifact" ]; then
+# Where it is is asked of the `nros` the moved pin selects (probe-plan-lib.sh),
+# never globbed: a glob over build/ also matched the old release's layout.
+artifact="$(nros_probe_plan artifacts.elf || true)"
+if [ -z "$artifact" ] || [ ! -f "$artifact" ] || [ ! nros-toolchain.toml -ot "$artifact" ]; then
     echo "PROBE FAIL: no linux_entry built after the page moved the pin (found: '${artifact:-none}')" >&2
     exit 1
 fi

@@ -36,7 +36,16 @@ import git_grep  # noqa: E402  a failed search is not "no match"
 
 # The platform families a cmake coordinate starts with.
 FAMILIES = r"(?:posix|threadx|freertos|nuttx|bare-metal|native)"
-PATTERN = re.compile(rf"build/{FAMILIES}-[\w.-]+/(?:cmake\b|CMakeLists\.txt)")
+# A coordinate may be spelled with a glob (`*_bringup`) or a placeholder
+# (`<bringup>`), and a cargo image's artifact sits under `<entry>/target/`:
+# all three are the layout spelled by hand. The 2026-11-29 weekly run measured
+# both misses -- a book-probe glob and a cargo artifact path -- each failing
+# as "the build left nothing" over a build that had succeeded.
+# A bare `build/*/cmake` matches ANY coordinate, so no layout move strands it;
+# a `*` followed by part of a coordinate (`*-linux`) is a spelling of one.
+_COORD = rf"(?:{FAMILIES}-[\w.*<>-]*|\*[\w.<>-][\w.*<>-]*)"
+_TAIL = r"(?:cmake\b|CMakeLists\.txt|\w+_entry/target/)"
+PATTERN = re.compile(rf"build/{_COORD}/{_TAIL}")
 
 # path -> why it may spell the layout.
 ALLOWED = {
@@ -56,10 +65,6 @@ ALLOWED = {
         "synthetic `build_dir` inputs to a unit test of the plan printer; "
         "no build reads them"
     ),
-    "scripts/probe/verify-first-node.sh": (
-        "the book probe checks the binary a user's `nros build` left on disk, and "
-        "fails naming the path it expected, so a layout move is a loud red there"
-    ),
     "scripts/check/check-cmake-build-dir-literals.py": "this gate's own pattern and self-tests",
 }
 
@@ -76,6 +81,13 @@ SELF_TESTS = [
     ('let d = groups::workspace_artifact_dir("workspace-cpp-native-talker")?;', "rust", False),
     ('"build/zephyr-workspace-builds/3.7/build-ws-c-entry-zenoh/zephyr/zephyr.exe"', "rust", False),
     ('"build/moved-here/cmake"', "sh", False),
+    # The 2026-11-29 weekly run's three shapes.
+    ('for c in ./build/posix-cyclonedds-linux-*_bringup/cmake/CMakeCache.txt; do', "sh", True),
+    ('cache="./build/posix-cyclonedds-linux-<bringup>/cmake/CMakeCache.txt"', "sh", True),
+    ('    build/freertos-zenoh/freertos_entry/target/thumbv7m-none-eabi/debug/freertos_entry; do', "sh", True),
+    ('    set -- build/*-linux/cmake/linux_entry', "sh", True),
+    ('build_dir="$(nros_probe_plan build_dir)"', "sh", False),
+    ('for f in "$out"/ws/build/*/cmake/nros/sizing/"${image}_entry.toml"; do', "sh", False),
 ]
 
 
@@ -99,7 +111,7 @@ def main() -> int:
         print("check-cmake-build-dir-literals --self-test: FAILED")
         return 1
     files = git_grep.run(
-        ["-lIP", rf"build/{FAMILIES}-[\w.-]+/(?:cmake\b|CMakeLists\.txt)", "--",
+        ["-lIP", PATTERN.pattern, "--",
          ":!docs", ":!*.md", ":!book", ":!book-internals", ":!third-party",
          ":!CHANGELOG.md", ":!changelog.d"],
         ROOT,
