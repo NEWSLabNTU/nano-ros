@@ -173,3 +173,27 @@ was reverted, and its `NROS_LOCATOR` read stays in W11's baseline for W15.
   for the board's Rust road in the book. Ruled 2026-11-21: W16 adds it with
   that board-support row.
 - The uORB bridge (section 8): W15.
+
+## Reconciled onto main's rule
+
+Date: 2026-11-29. Same host, W12 replayed onto W2 to W11 over main, which
+carries `nros_node::executor::env_identity`. Each `<lang>_identity` image
+states one node, so `NROS_NODE_NAME` renames it. The C and C++ identity rows
+now name their own per-image build dirs
+(`build/posix-zenoh-linux-<lang>_bringup-<lang>_identity/cmake`), as every
+C/C++ workspace image has its own configure on main.
+
+`cargo nextest run -p nros-tests --test host_connect_facts`: 3 of 3 pass.
+`a_linux_image_takes_its_launch_declared_node_identity_below_the_environment`,
+against `rmw_zenohd`, read through `ros2 node list`:
+
+| case | C | C++ | Rust | warnings (name, namespace, mode) |
+| --- | --- | --- | --- | --- |
+| unset | `/stated_ns/probe` | `/stated_ns/listener` | `/stated_ns/talker` | 0, 0, 1 on all three |
+| equal | `/stated_ns/probe` | `/stated_ns/listener` | `/stated_ns/talker` | 0, 0, 1 on all three |
+| differs (`renamed`, `/env_ns`) | `/env_ns/renamed` | `/env_ns/renamed` | `/env_ns/renamed` | 1, 1, 1 on all three |
+
+The name warning is main's `NROS_NODE_NAME=renamed renames node `<name>`,
+the image's only node`, and the namespace warning `NROS_NODE_NAMESPACE=/env_ns
+overrides node `renamed`'s namespace `/stated_ns``. The mode warning is the
+environment's client mode over the session file's peer, once per process.
