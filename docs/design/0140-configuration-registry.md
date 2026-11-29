@@ -581,7 +581,7 @@ library, or a NuttX process (Decision 9); D10 covers the rest.
 | `ROS_DOMAIN_ID` | RESPECT (done by issue 2714) | The user's ruling |
 | `NROS_LOCATOR` | RESPECT (done by issue 2714) | Where the image connects |
 | `NROS_RMW` | RESPECT, warn on mismatch with `rmw` | An override can pick only among linked backends; a mismatch is worth a line |
-| `NROS_NODE_NAME`, `NROS_NODE_NAMESPACE` | RESPECT, warn on mismatch with the launch-declared value | A silent identity override is how a graph gets two nodes of one name. W0: read on all three Linux roads, but a component- or application-named node kept its own name (issue 2739). W12: the override renames every node the process creates, as stock rcl's global `__node:=` / `__ns:=` does; tables keyed by the declared identity (launch remaps) still find the node |
+| `NROS_NODE_NAME`, `NROS_NODE_NAMESPACE` | RESPECT, warn on mismatch with the launch-declared value | A silent identity override is how a graph gets two nodes of one name. W0: read on all three Linux roads, but a component- or application-named node kept its own name (issue 2739). Fixed (`nros_node::executor::env_identity`, user ruling 2026-11-27): the namespace replaces every node's; the name renames the node only when the image states one node, and is otherwise ignored with a notice naming `system.toml` or a launch remap; launch remaps stay keyed by the stated identity |
 | `NROS_SESSION_MODE` | RESPECT, warn when the zenoh file states another `mode` | Core's `ExecutorConfig` field, so owner `session`; RFC-0109 puts the mode in the middleware file. W12: a set value wins over the file's `mode` (the session open leaves that property out) |
 | `ZENOH_SESSION_CONFIG_URI` | RESPECT, warn when the image baked a file | Replaces the baked table whole (RFC-0109 D8) |
 | `ZENOH_CONFIG_OVERRIDE` | RESPECT on both roads, lowered by the same reader as the session file; warn when it changes a key the baked file states | Decision 4: the stock spelling for key overrides |
@@ -1097,30 +1097,25 @@ reopened Q1 with a wider scope; this revision answers Q1.
   The zenoh connect-budget resolver moves from `nros-platform-config` into
   the zenoh package in W15.
 - 2026-11-21: **phase-581 W12.** The identity rows read through
-  `nros-env` on every road, and the four issue 2714 did not cover warn on
+  `nros-env` on every road, and two that issue 2714 did not cover warn on
   the same rule, once per row and process: `$NROS_RMW` against the image's
-  stated `rmw`, `$NROS_NODE_NAME` / `$NROS_NODE_NAMESPACE` against the
-  launch-declared node name and namespace (`... overrides the launch's node
-  name=talker`), and `$NROS_SESSION_MODE` against the session file's `mode`
+  stated `rmw`, and `$NROS_SESSION_MODE` against the session file's `mode`
   (`... overrides the session file's mode=peer`); `nros_env::resolve_from`
-  names where a statement lives when it is not `system.toml`. Issue 2739 is
-  fixed by making the two identity rows ACT (D9's RESPECT): the core
-  (`nros_node::env_override`, set by the one reader) renames every node the
-  process creates, after the launch's or the application's own name, as
-  stock rcl's global `__node:=` / `__ns:=` remap does, on all three roads
-  (the executor's node builder, the C legacy node, the C and C++ handles
-  mirror the record). Tables keyed by the DECLARED identity (launch remap
-  rules, argv `node:` rules, node lookup by name) compare both sides through
-  the override, so a launch rule written for `talker` still applies to the
-  renamed node; sched and rank lookups run on the declared identity before
-  the rename. A set `$NROS_SESSION_MODE` now wins over the file: the
-  session open leaves the file's `mode` property out (a backend reads a
-  `mode` property after its mode argument). `$NROS_RMW` is compared and
-  never selected: an image's stated backend is still not a resolver rung.
-  Decision 11: the `freertos-posix` Rust road resolves through
-  `nros::env::resolve_hosted` (`nros-board-freertos`'s `resolve_boot`), as
-  `threadx-linux` does; like it, that board's baked rung is board config,
-  so it reads the environment without the mismatch warning.
+  names where a statement lives when it is not `system.toml`. The node
+  identity rows follow main's fix for issue 2739
+  (`nros_node::executor::env_identity`, user ruling 2026-11-27), which
+  superseded W12's first rename-every-node override; W12 was reconciled
+  onto it on 2026-11-29. W12 adds that the C executor node's struct and the
+  C++ node handle's name mirror the record that rule resolved, so
+  `rcl_node_get_name` answers what the graph shows. A set
+  `$NROS_SESSION_MODE` now wins over the file: the session open leaves the
+  file's `mode` property out (a backend reads a `mode` property after its
+  mode argument). `$NROS_RMW` is compared and never selected: an image's
+  stated backend is still not a resolver rung. Decision 11: the
+  `freertos-posix` Rust road resolves through `nros::env::resolve_hosted`
+  (`nros-board-freertos`'s `resolve_boot`), as `threadx-linux` does; like
+  it, that board's baked rung is board config, so it reads the environment
+  without the mismatch warning.
 
 ## Appendix A - Settings that break the rule on `origin/main` (88)
 

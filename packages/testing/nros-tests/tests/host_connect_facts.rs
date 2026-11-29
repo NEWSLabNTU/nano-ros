@@ -445,8 +445,10 @@ fn a_linux_image_takes_its_stated_rmw_and_session_mode_below_the_environment() {
 /// `NROS_NODE_NAME` and `NROS_NODE_NAMESPACE` (issue 2739), against a router:
 /// what the graph shows is the node's name, so the run reads it with
 /// `ros2 node list` (the node's liveliness token). The environment's locator
-/// and client mode get the image onto the router; each warns once against
-/// what the image states.
+/// and client mode get the image onto the router. Each `<lang>_identity`
+/// image states one node, so the name renames it (the rule
+/// `nros_node::executor::env_identity` applies), and each variable warns once
+/// where it differs from what the image states.
 #[test]
 fn a_linux_image_takes_its_launch_declared_node_identity_below_the_environment() {
     nros_tests::ros2::require_ros2();
@@ -513,8 +515,8 @@ fn a_linux_image_takes_its_launch_declared_node_identity_below_the_environment()
                 );
             }
             let (n_warn, ns_warn) = (
-                count(&out, output::ENV_OVERRIDES_NODE_NAME),
-                count(&out, output::ENV_OVERRIDES_NAMESPACE),
+                count(&out, output::ENV_RENAMES_ONLY_NODE),
+                count(&out, output::ENV_OVERRIDES_NODE_NAMESPACE),
             );
             // The record `docs/roadmap/data/phase-581-w12-measure.md` quotes.
             eprintln!(
@@ -526,9 +528,9 @@ fn a_linux_image_takes_its_launch_declared_node_identity_below_the_environment()
             if case == "differs" {
                 assert!(
                     out.contains(&format!(
-                        "NROS_NODE_NAME=renamed overrides the launch's node name={name}"
+                        "NROS_NODE_NAME=renamed renames node `{name}`, the image's only node"
                     )) && out.contains(
-                        "NROS_NODE_NAMESPACE=/env_ns overrides the launch's namespace=/stated_ns"
+                        "NROS_NODE_NAMESPACE=/env_ns overrides node `renamed`'s namespace `/stated_ns`"
                     ),
                     "{label}\n{out}"
                 );

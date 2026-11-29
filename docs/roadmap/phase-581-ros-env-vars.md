@@ -403,23 +403,27 @@ board and RMW packages are self-contained.
 ### W12 - Batch: the identity rows
 
 - **Status:** DONE (2026-11-21)
-- **Result:** the six rows read through `nros-env`, and `NROS_RMW`,
-  `NROS_NODE_NAME`, `NROS_NODE_NAMESPACE` and `NROS_SESSION_MODE` warn once
-  when they override a stated value (the image's `rmw`, the launch's node
-  name and namespace, the session file's `mode`; `nros_env::resolve_from`
-  names where a statement lives). Issue 2739 is fixed by making the read ACT:
-  `nros_node::env_override` renames every node the process creates, after
-  the launch's or the application's own name, as stock rcl's global
-  `__node:=` / `__ns:=` does, on all three roads; tables keyed by the
-  declared identity (launch remaps, node lookup) compare both sides through
-  the override. A set `NROS_SESSION_MODE` wins over the session file (its
-  `mode` property is left out of the open). `NROS_RMW` is compared, never
+- **Result:** the six rows read through `nros-env`, and `NROS_RMW` and
+  `NROS_SESSION_MODE` warn once when they override a stated value (the
+  image's `rmw`, the session file's `mode`; `nros_env::resolve_from` names
+  where a statement lives). Issue 2739 is fixed on main
+  (`nros_node::executor::env_identity`, user ruling 2026-11-27):
+  `NROS_NODE_NAMESPACE` replaces every node's namespace, `NROS_NODE_NAME`
+  renames the node only in an image that states one node and is otherwise
+  ignored with a notice, each warning once where it applies, and launch
+  remaps stay keyed by the stated identity. W12 reconciled onto that rule
+  (2026-11-29): its own rename-every-node override is gone, and what W12
+  adds is that the C executor node's struct and the C++ node handle's name
+  mirror the record `env_identity` resolved, so `rcl_node_get_name` answers
+  what the graph shows. A set `NROS_SESSION_MODE` wins over the session file
+  (its `mode` property is left out of the open; `nros_node::env_override`
+  now holds only that). `NROS_RMW` is compared, never
   selected. The `freertos-posix` Rust road resolves through
   `nros::env::resolve_hosted` (Decision 11), without the warning, like
   `threadx-linux`. The three PX4 Rust companions read through
   `nros::env::resolve_hosted` (built here against PX4's `msg` tree), so
   W11's baseline loses the `ROS_DOMAIN_ID` entry and three of
-  `NROS_LOCATOR`'s four files (104 to 103 entries, 163 to 157 files); the
+  `NROS_LOCATOR`'s four files (103 to 102 entries, 165 to 159 files over the baseline W11 carries after its rebase); the
   uORB bridge's `NROS_LOCATOR` read stays, for W15 (it builds only in a PX4
   SITL tree).
   Acceptance ran per row on C, C++ and Rust `linux` images:
@@ -429,11 +433,11 @@ board and RMW packages are self-contained.
   fixture there needs a `(FreertosPosix, Rust)` matrix cell from the
   board-support registry (ruled 2026-11-21: W16, with that board-support
   row). Measured in [data](data/phase-581-w12-measure.md).
-- Ruled 2026-11-21: renaming every node (stock rcl's global remap, with its
-  multi-node consequence stated in the changelog), warning only against a
-  launch-declared value, `NROS_SESSION_MODE` over the file's `mode` (a
+- Ruled 2026-11-21: `NROS_SESSION_MODE` over the file's `mode` (a
   behaviour change, stated as one), `NROS_RMW` compare-only, and the C
-  `main.h` macro are accepted.
+  `main.h` macro are accepted. The same ruling accepted renaming every node;
+  main's fix for issue 2739 superseded that with the node-count rule (user
+  ruling 2026-11-27), and W12 follows main.
 - `ROS_DOMAIN_ID`, `NROS_LOCATOR`, `NROS_RMW`, `NROS_NODE_NAME`,
   `NROS_NODE_NAMESPACE`, `NROS_SESSION_MODE` through `nros-env`, with the
   mismatch warning for the four issue 2714 did not cover; the

@@ -55,7 +55,7 @@ nros-cli                                   1   0     0       0      0
 nros-cli-core                             49   0     0       0      0
 nros-condvar-contract                     10   0     1       2      0
 nros-core                                  3   0     2       3      0
-nros-cpp                                1190  51     0     471      0
+nros-cpp                                1193  52     0     474      0
 nros-env                                  13   1     0       6      0
 nros-log                                  25   0     7       2      0
 nros-macros                               25   0     1       4      0
