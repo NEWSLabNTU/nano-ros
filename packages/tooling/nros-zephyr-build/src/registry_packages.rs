@@ -26,6 +26,7 @@ pub const CORE_OWNERS: &[&str] = &[
     "link",
     "log",
     "memory",
+    "metadata",
     "monitor",
     "net",
     "params",

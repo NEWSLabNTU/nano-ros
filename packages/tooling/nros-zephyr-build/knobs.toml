@@ -84,6 +84,7 @@ init = "initialisation"
 link = "the link layer"
 log = "logging"
 memory = "stacks and heaps, per image"
+metadata = "the metadata probe"
 monitor = "the runtime monitor"
 net = "the network stack"
 params = "parameters and their services"
@@ -2750,6 +2751,12 @@ stated = "locator"
 parse = "str"
 retired = [{ spelling = "run:ZENOH_LOCATOR" }]
 help = "Where the image connects. A SET empty value is the environment's answer: the backend's default locator."
+
+[[env]]
+key = "metadata.out"
+disposition = "listed"
+parse = "str"
+help = "Tooling: the staging file a metadata probe writes, which nros names and stamps into place."
 
 [[env]]
 key = "node_name"

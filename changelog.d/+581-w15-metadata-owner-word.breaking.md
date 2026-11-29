@@ -1,0 +1,1 @@
+The knob registry gains the owner word `metadata`, for `NROS_METADATA_OUT`, the staging file `nros` names for a metadata probe run; the variable keeps its name and meaning, and is now read the same way as `NROS_CENSUS_OUT`. A downstream package that already uses the word `metadata` for its own knobs must rename them.
