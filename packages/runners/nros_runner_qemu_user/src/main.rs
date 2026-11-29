@@ -1,4 +1,4 @@
-// RFC-0118 D4b, issue 2852.
+// RFC-0118 D4b, issue 2852; the loader prefix is RFC-0144 D4.
 //! `nros-runner-qemu-user`: the `qemu-user` runner, `run` only.
 //!
 //! Runs a cross-built hosted Linux image under QEMU's user mode:
@@ -12,6 +12,11 @@
 //! resolved (the host's `qemu-<arch>` or `qemu-<arch>-static`; the SDK's QEMU
 //! is system emulation only). A plan without one is refused, naming what to
 //! install, rather than guessed from `PATH` here.
+//!
+//! A dynamic image (`link = "dynamic"`) needs the device's loader and
+//! libraries: the plan's `args["ld_prefix"]` is the sysroot the build
+//! located, handed to qemu as `-L`, its loader prefix. A static image's plan
+//! carries none, and the line is as before.
 //!
 //! What a run is evidence for: the image's own user space. Every system call
 //! is answered by the host's kernel, so timers, scheduling and preemption are
@@ -93,8 +98,8 @@ fn arch(plan: &RunPlan) -> Result<&str, String> {
     }
 }
 
-/// The program and its arguments: the emulator, the image, then the
-/// passthrough.
+/// The program and its arguments: the emulator, the loader prefix of a
+/// dynamic image, the image, then the passthrough.
 fn command_line(plan: &RunPlan, exe: &Path) -> Result<(PathBuf, Vec<String>), String> {
     let arch = arch(plan)?;
     let emulator = plan.tools.get(KIND).cloned().ok_or_else(|| {
@@ -104,7 +109,12 @@ fn command_line(plan: &RunPlan, exe: &Path) -> Result<(PathBuf, Vec<String>), St
              `qemu-user-static` (or `qemu-user`) package."
         )
     })?;
-    let mut args = vec![exe.display().to_string()];
+    let mut args = Vec::new();
+    if let Some(prefix) = plan.args.get("ld_prefix") {
+        args.push("-L".to_string());
+        args.push(prefix.clone());
+    }
+    args.push(exe.display().to_string());
     args.extend(plan.passthrough.iter().cloned());
     Ok((emulator, args))
 }
@@ -167,6 +177,27 @@ mod tests {
         let (prog, args) = command_line(&p, Path::new("/b/talker")).unwrap();
         assert_eq!(prog, PathBuf::from("/usr/bin/qemu-aarch64-static"));
         assert_eq!(args, ["/b/talker", "--nros-locator", "tcp/10.0.2.2:7447"]);
+    }
+
+    // RFC-0144 D4.
+    #[test]
+    fn a_dynamic_images_sysroot_is_qemus_loader_prefix() {
+        let mut p = plan(
+            "qemu-user:aarch64",
+            r#"{"qemu-user":"/usr/bin/qemu-aarch64"}"#,
+        );
+        p.args.insert("ld_prefix".into(), "/vendor/sysroot".into());
+        let (_, args) = command_line(&p, Path::new("/b/talker")).unwrap();
+        assert_eq!(
+            args,
+            [
+                "-L",
+                "/vendor/sysroot",
+                "/b/talker",
+                "--nros-locator",
+                "tcp/10.0.2.2:7447"
+            ]
+        );
     }
 
     #[test]

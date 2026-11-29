@@ -138,6 +138,14 @@ fn is_libc(soname: &str) -> bool {
     soname == "libc.so" || (soname.starts_with("libc.musl-") && soname.ends_with(".so.1"))
 }
 
+/// A located device sysroot, and the ladder rung that answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sysroot {
+    pub path: std::path::PathBuf,
+    /// `env` or `project` (or `arg`), for a plan's provenance.
+    pub rung: &'static str,
+}
+
 /// The located sysroot of an image linked `link` on board `d`
 /// (RFC-0144 D3): `None` for a static image, which never asks. A dynamic image
 /// with none located is refused, naming the ways to state it. `project` is the
@@ -147,7 +155,7 @@ pub fn dynamic_sysroot(
     link: Option<LinkMode>,
     nros_root: &Path,
     project: &Path,
-) -> Result<Option<std::path::PathBuf>, String> {
+) -> Result<Option<Sysroot>, String> {
     let (Some(linux), Some(_)) = (&d.linux, d.dynamic_loader_for(link)?) else {
         return Ok(None);
     };
@@ -155,7 +163,12 @@ pub fn dynamic_sysroot(
     let index = crate::orchestration::sdk_index::SdkIndex::load(&index_path)
         .map_err(|e| format!("{}: {e}", index_path.display()))?;
     crate::cmd::locate::locate_answer(&index, nros_root, &linux.sysroot, Some(project))
-        .map(|a| Some(nros_build_paths::canonical(&a.path)))
+        .map(|a| {
+            Some(Sysroot {
+                path: nros_build_paths::canonical(&a.path),
+                rung: a.rung.label(),
+            })
+        })
         .map_err(|e| {
             format!(
                 "this image links dynamically, against the device's libraries, so it needs \

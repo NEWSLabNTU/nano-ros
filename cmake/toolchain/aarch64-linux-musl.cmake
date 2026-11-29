@@ -77,11 +77,12 @@ elseif(NROS_LINK_MODE STREQUAL "dynamic")
         # the loader's own directories, named whole, and no --sysroot.
         string(PREPEND _NROS_MUSL_LINK_FLAGS
             "-dynamic -L${NROS_SYSROOT}/lib -L${NROS_SYSROOT}/usr/lib ")
-        # zig does not search the sysroot's headers either (measured: a
-        # vendor header under usr/include is not found). After zig's own libc
-        # headers, never before them, so the C library a node compiles
-        # against stays one.
-        string(APPEND _NROS_MUSL_COMPILE_FLAGS " -idirafter ${NROS_SYSROOT}/usr/include")
+        # zig does not search the sysroot's headers either: the one
+        # placement, and why it is after zig's own libc headers, is
+        # NanoRosSysroot.cmake's.
+        include("${CMAKE_CURRENT_LIST_DIR}/../NanoRosSysroot.cmake")
+        nros_sysroot_header_flags(_nros_headers "${NROS_SYSROOT}")
+        string(APPEND _NROS_MUSL_COMPILE_FLAGS " ${_nros_headers}")
     endif()
 else()
     message(FATAL_ERROR

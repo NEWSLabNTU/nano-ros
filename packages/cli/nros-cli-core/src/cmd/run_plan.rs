@@ -1138,6 +1138,7 @@ pub fn run(args: Args) -> eyre::Result<()> {
     ) {
         eprintln!("nros run: {note}");
     }
+    attach_ld_prefix(&mut plan, one.sysroot.as_ref());
     // Issue 2381 -- what the RMW needs on the host side is its descriptor's
     // fact, resolved here so `--dry-run --why` shows it and the plan carries it.
     let ws = args
@@ -1491,6 +1492,21 @@ pub fn attach_tools(
     notes
 }
 
+/// RFC-0144 D4 -- a dynamic image under QEMU's user mode needs the device's
+/// loader and libraries, which are under its sysroot: the plan carries the
+/// sysroot the build located as `args["ld_prefix"]`, with the rung that
+/// answered in `provenance`, and the runner hands it to qemu as `-L`. A static
+/// image, or any other runner, gets nothing.
+pub fn attach_ld_prefix(plan: &mut RunPlan, sysroot: Option<&crate::cmd::link_check::Sysroot>) {
+    let Some(s) = sysroot.filter(|_| plan.runner.name == "qemu-user") else {
+        return;
+    };
+    plan.args
+        .insert("ld_prefix".into(), s.path.display().to_string());
+    plan.provenance
+        .insert("args.ld_prefix".into(), s.rung.to_string());
+}
+
 /// The QEMU user-mode program a `qemu-user:<arch>` plan runs under (RFC-0118
 /// D4b, issue 2852), named in `tools` as `qemu-user`. The SDK's QEMU holds no
 /// user-mode binary, so it is the host's own: `qemu-<arch>` (the distro's
@@ -1582,6 +1598,33 @@ mod tests {
     /// Issue 2260 — a humble image under a sourced jazzy names both editions
     /// and the fix; agreement, nothing sourced, or a distro nano-ros does not
     /// generate for say nothing.
+    // RFC-0144 D4.
+    #[test]
+    fn a_dynamic_images_sysroot_is_the_qemu_user_loader_prefix() {
+        let s = crate::cmd::link_check::Sysroot {
+            path: PathBuf::from("/vendor/sysroot"),
+            rung: "project",
+        };
+        let mut p = RunPlan::from_json(
+            r#"{"image":"i","verb":"run","runner":{"package":"nros_runner_qemu_user","name":"qemu-user"},
+            "target":{"emulator":"qemu-user:aarch64"},"console":{"kind":"stdio"}}"#,
+        )
+        .unwrap();
+        attach_ld_prefix(&mut p, None);
+        assert!(!p.args.contains_key("ld_prefix"));
+        attach_ld_prefix(&mut p, Some(&s));
+        assert_eq!(p.args["ld_prefix"], "/vendor/sysroot");
+        assert_eq!(p.provenance["args.ld_prefix"], "project");
+        // Another runner never gets one.
+        let mut native = RunPlan::from_json(
+            r#"{"image":"i","verb":"run","runner":{"package":"nros_runner_native","name":"native"},
+            "target":{"host":true},"console":{"kind":"stdio"}}"#,
+        )
+        .unwrap();
+        attach_ld_prefix(&mut native, Some(&s));
+        assert!(!native.args.contains_key("ld_prefix"));
+    }
+
     #[test]
     fn edition_mismatch_note_speaks_only_for_a_known_disagreement() {
         let note = edition_mismatch_note("humble", Some("jazzy")).expect("mismatch");

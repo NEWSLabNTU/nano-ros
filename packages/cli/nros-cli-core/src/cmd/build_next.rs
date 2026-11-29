@@ -890,6 +890,7 @@ mod tests {
             capabilities: Vec::new(),
             stack_floor_image: None,
             link: None,
+            sysroot: None,
             stack_floor: None,
             stack_floor_raise: false,
             kernel: None,

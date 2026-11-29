@@ -234,9 +234,13 @@ prefix:
 
 - The run plan carries it as `args["ld_prefix"]`, with its rung in
   `provenance`. `RunPlan` has no environment channel, and does not need one.
+  It is the sysroot the BUILD located (the build records it on the image's
+  plan), so `nros run` never locates it a second time. A static image, and
+  any runner other than qemu-user, gets none.
 - The runner passes it as qemu's `-L <dir>`, which means the same as
-  `QEMU_LD_PREFIX`. `nros-runner.toml` declares the argument, so the runner
-  descriptor still agrees with the runner.
+  `QEMU_LD_PREFIX`. `nros-runner.toml` is unchanged: its schema states verbs
+  and the artifacts a runner needs, and has no field for an optional
+  argument, so there is nothing for it to declare (W8.d).
 
 qemu then finds `ld-musl-aarch64.so.1` and the vendor's libraries there.
 This proves the image loads and links on the host. It is no evidence that
