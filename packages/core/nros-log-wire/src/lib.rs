@@ -75,6 +75,10 @@ pub enum Tag {
     Char = 6,
     /// UTF-8 string (or bytes), LEB128 length then the bytes.
     Str = 7,
+    /// Text the board already formatted, for a type the format cannot carry.
+    /// Same payload as [`Tag::Str`]. The board formatted it with the whole
+    /// placeholder, so the host prints it as it is.
+    Text = 8,
 }
 
 impl Tag {
@@ -89,6 +93,7 @@ impl Tag {
             5 => Tag::Bool,
             6 => Tag::Char,
             7 => Tag::Str,
+            8 => Tag::Text,
             _ => return None,
         })
     }
@@ -236,11 +241,20 @@ impl<'b> FrameWriter<'b> {
 
     /// Bytes, decoded on the host as (lossy) UTF-8.
     pub fn push_bytes(&mut self, s: &[u8]) -> bool {
+        self.push_tagged(Tag::Str, s)
+    }
+
+    /// Text the board formatted itself; see [`Tag::Text`].
+    pub fn push_text(&mut self, s: &str) -> bool {
+        self.push_tagged(Tag::Text, s.as_bytes())
+    }
+
+    fn push_tagged(&mut self, tag: Tag, s: &[u8]) -> bool {
         if self.full {
             return false;
         }
         let start = self.len;
-        if self.byte(Tag::Str as u8) && self.leb(s.len() as u64) && self.bytes(s) {
+        if self.byte(tag as u8) && self.leb(s.len() as u64) && self.bytes(s) {
             true
         } else {
             self.len = start;

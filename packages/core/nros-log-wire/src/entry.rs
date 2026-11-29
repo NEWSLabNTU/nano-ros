@@ -22,6 +22,11 @@ pub const KIND_RUST: u8 = 0;
 /// A C or C++ call site: printf syntax.
 pub const KIND_PRINTF: u8 = 1;
 
+/// The severity byte of a call site whose level is chosen at run time (Rust's
+/// `log!`, and every Rust macro, which share one emitter). The host never needs
+/// it: the console line's prefix carries the record's level.
+pub const SEVERITY_AT_RUN_TIME: u8 = 0xff;
+
 /// The section the entries live in.
 pub const SECTION: &str = ".nros_log";
 
