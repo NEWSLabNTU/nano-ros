@@ -258,6 +258,21 @@ pub fn refresh_stale_sidecars(
     if declarations.is_empty() {
         return Ok(report);
     }
+    // Issue 3037 -- a C/C++ probe is a HOST cmake build of the node, so it
+    // needs what the entity census's host build needs: a host compiler,
+    // cmake, ninja, the host Rust target and the store's pinned Corrosion.
+    // Asked once, before any probe configures, so a missing one is named with
+    // its remedy rather than found in a cmake log. Each C/C++ component is
+    // then a failed probe carrying that line, which `check_failures` judges
+    // under the run's policy like any other, and no failure marker is
+    // recorded: its key holds the source, not the host, so it would outlive
+    // the repair.
+    let host_missing = declarations
+        .iter()
+        .any(|d| d.config.language != ComponentLanguage::Rust)
+        .then(|| crate::builder::preflight::check_host_toolchain(ws_root, nano_ros))
+        .filter(|missing| !missing.is_empty())
+        .map(|missing| crate::builder::preflight::PreflightRefusal(missing).summary());
     // Issue 1639 — before anything is probed, so a stale sidecar can never be
     // read by this pass either.
     prune_undeclared_sidecars(&declarations, &mut report);
@@ -319,6 +334,16 @@ pub fn refresh_stale_sidecars(
                 "{}::{} ({why})",
                 decl.config.package, decl.config.component
             ));
+            continue;
+        }
+        if decl.config.language != ComponentLanguage::Rust
+            && let Some(why) = &host_missing
+        {
+            report.failed.push(ProbeFailure {
+                node: format!("{}::{}", decl.config.package, decl.config.component),
+                first_error: format!("this host cannot build it: {why}"),
+                log: None,
+            });
             continue;
         }
         if decl.config.language != ComponentLanguage::Rust {

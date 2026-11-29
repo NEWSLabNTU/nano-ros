@@ -692,13 +692,15 @@ macro(nros_resolve_corrosion)
             # comes from the store: refuse, and name the one command that fills
             # it (RFC-0065 D2's refuse-and-name-the-remedy).
             # RFC-0104 D10 (no configure-time fetch); `nros setup <board>` provisions
-            # Corrosion for every board with a CMake road since issue 1839.
+            # Corrosion for every board with a CMake road since issue 1839, and for
+            # every board with any C/C++ road (West too) since issue 3037: the host
+            # metadata probe configures each C/C++ node here whatever the board.
             message(FATAL_ERROR
                 "nano-ros: the pinned Corrosion is not in the SDK store, and a "
                 "configure does not fetch it.\n"
                 "  Install it:  nros setup --tool corrosion\n"
                 "  (or `nros setup <board>`, which provisions it with the rest of "
-                "the board's tools for every board with a CMake road).")
+                "the board's tools for every board that builds C or C++ nodes).")
         endif()
         set(NROS_CORROSION_REPORTED ON)
         unset(_nros_corrosion_candidates)
