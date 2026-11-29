@@ -169,17 +169,28 @@ is already a package. What is missing is measured in RFC-0135's Motivation:
   the CLI's answer (`nros board show --json` `entries`, the check `nros new`
   refuses with). Still to come: Zephyr, NuttX and ThreadX on QEMU, the
   follow-up below, and the `nros check` examples step.
-- **Follow-up: derive every CMake row's `build_subdir`.** A C/C++ image row
-  names the directory `nros build` configures into, a hashed path
+- **Follow-up: every CMake row's build dir is a fact the build RECORDS.** A C/C++
+  image row names the directory `nros build` configures into, a hashed path
   (`build/freertos-cyclonedds-mps3-an536-freertos-cfg1ff0492eb1-demo_bringup-mps3_an536/cmake`)
   that the AUTHORED rows copy in by hand and that goes stale whenever the hash
   inputs change. A derived row cannot do that without modelling the layout,
   so derived rows are Rust-only for now (the manifest refuses a C/C++ one).
-  The fix is one query from the CLI that owns the layout (`nros build
-  --print-build-dir <bringup>:<image>`, or a field of `nros build --dry-run
-  --json`), from which the manifest DERIVES `build_subdir` for every cmake
-  row, authored ones included, plus a gate that refuses a hand-written hashed
-  path. Then the two C++ boards above move into the `freertos` lane.
+  - **The query exists:** `nros run <bringup>:<image> --dry-run --json` reports
+    `build_dir` and `artifacts.elf` (the probes ask it through
+    `scripts/probe/probe-plan-lib.sh`, commit 5245b71a3b). It answers only for a
+    configured image ("no configure stamp recorded" otherwise), so the manifest,
+    which reads TOML on the fast line, cannot ask it per row.
+  - **The build asks, once, and records:** `workspace-fixtures-build.sh`
+    configures and builds the row, then reads `build_dir` from that plan and
+    writes it into the fixture build stamp for the row.
+  - **The resolver reads the stamp, and nothing else.** It does not re-ask
+    `nros run --dry-run` and does not reconstruct the path. Build side and test
+    side read ONE recorded fact, never two derivations (the #393 / issue 0828
+    lesson). A row with no recorded dir is "not built", which is its staleness
+    verdict, not a guessed path.
+  - Then `build_subdir` leaves `examples/fixtures.toml` for every cmake row,
+    authored ones included, a gate refuses a hand-written one, and the two C++
+    boards above move into the `freertos` lane.
 - Every in-tree board key gains at least one example. On main
   (2026-11-29) none of the 17 in-tree board packages has an `examples/`
   directory, so all 19 keys need one, not only the five named when this item
