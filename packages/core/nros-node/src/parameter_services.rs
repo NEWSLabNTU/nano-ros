@@ -4375,6 +4375,77 @@ mod tests {
         );
     }
 
+    // Issue 3041.
+    /// The largest `ParameterEvent` a node can emit fits the derived bound,
+    /// including for a node that declares no parameter at all: its start-up
+    /// event still names `use_sim_time`, which every node holds. Unpriced,
+    /// that event did not fit and every fresh talker logged an ERROR on boot.
+    #[test]
+    fn the_largest_parameter_event_fits_the_derived_bound() {
+        use crate::param_sizing::EVENT_NODE_NAME_CAP;
+        // The CDR padding the bound prices at its worst (each string and
+        // sequence length at 3 bytes of padding). Measured: 18 bytes for the
+        // node declaring nothing.
+        const MARGIN: usize = 24;
+        let fqn: alloc::string::String = core::iter::once('/')
+            .chain(core::iter::repeat_n('n', EVENT_NODE_NAME_CAP - 1))
+            .collect();
+        assert_eq!(fqn.len(), EVENT_NODE_NAME_CAP);
+        #[cfg(feature = "sim-time")]
+        assert_eq!(
+            crate::param_sizing::IMPLICIT_PARAM_NAME,
+            crate::time_source::USE_SIM_TIME_PARAM
+        );
+        let value = InternalValue::Bool(true);
+        for (what, shape, name) in [
+            (
+                "a node declaring nothing",
+                [0usize; 9],
+                crate::param_sizing::IMPLICIT_PARAM_NAME,
+            ),
+            (
+                "a node declaring scalars",
+                ISLAND_SHAPES[0],
+                "a_forty_byte_parameter_name_xxxxxxxxxxxx",
+            ),
+        ] {
+            let bound = param_service_bound(&[shape], ParamWireCaps::THIS_BUILD);
+            let mut buf = alloc::vec![0u8; bound.total()];
+            for kind in [
+                nros_params::ParameterEventKind::New,
+                nros_params::ParameterEventKind::Changed,
+                nros_params::ParameterEventKind::Deleted,
+            ] {
+                let deleted = kind == nros_params::ParameterEventKind::Deleted;
+                let n = encode_parameter_event(
+                    &mut buf,
+                    u64::MAX,
+                    &fqn,
+                    kind,
+                    name,
+                    (!deleted).then_some(&value),
+                )
+                .unwrap_or_else(|| {
+                    panic!(
+                        "{what}: the event does not fit the {}-byte buffer",
+                        bound.total()
+                    )
+                });
+                assert!(
+                    n <= bound.event,
+                    "{what}: {n} bytes over the bound {}",
+                    bound.event
+                );
+                assert!(
+                    bound.event - n <= MARGIN,
+                    "{what}: the bound {} is {} bytes above the {n} the event needs",
+                    bound.event,
+                    bound.event - n
+                );
+            }
+        }
+    }
+
     /// phase-461 W2 -- `request_max` is the largest of the three REQUESTS and
     /// never a reply.
     #[test]
@@ -4388,6 +4459,7 @@ mod tests {
             list_reply: 9_003,
             set_request: 33,
             set_reply: 9_004,
+            event: 44,
         };
         assert_eq!(b.request_max(), 33);
         assert_eq!(b.total(), 9_004);
