@@ -47,6 +47,16 @@ class Example:
     dir: Path
     bringup: str  # relative to `dir`
     image: str  # the `[image.<id>]` naming the board
+    lang: str  # "rust" or "cpp": its node package's build file decides
+
+
+def node_lang(example: Path, bringup: str, root: Path = REPO) -> str:
+    """The example's node language: a tracked `Cargo.toml` in a package of
+    `src/` other than the bringup is Rust, else C/C++ (`cpp`)."""
+    for f in tracked(example / "src", name="Cargo.toml", repo=root):
+        if f.parent != example / bringup:
+            return "rust"
+    return "cpp"
 
 
 def boards(root: Path = REPO) -> list[Board]:
@@ -102,6 +112,6 @@ def examples(root: Path = REPO) -> list[Example]:
                 continue
             for iid, (board, bringup) in sorted(images(d, root).items()):
                 if board in b.names:
-                    out.append(Example(b, role, d, bringup, iid))
+                    out.append(Example(b, role, d, bringup, iid, node_lang(d, bringup, root)))
                     break
     return out

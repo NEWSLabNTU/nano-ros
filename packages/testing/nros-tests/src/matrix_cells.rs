@@ -497,6 +497,9 @@ const CELLS_GENERATED: &[Cell] = &[
     // (`packages/boards/nros-board-freertos-posix/examples/`), whose build rows
     // `fixtures-manifest.py` derives from the package.
     cell(FreertosPosix, Rust, Zenoh, EntryPubsub, Workspace, BuildOnly(BOARD_EXAMPLE_BUILD)),
+    // phase-577 W7 — the bare-metal board package's Rust talker/listener pair
+    // (`packages/boards/nros-board-mps2-an385/examples/`), built by its derived row.
+    cell(QemuBaremetal, Rust, Zenoh, EntryPubsub, Workspace, BuildOnly(BOARD_EXAMPLE_BUILD)),
     // Issue 2761 -- the ported tutorial publisher on the POSIX simulator, a LINK
     // check: its entry includes no board entry header, and this host board links
     // without `--gc-sections`, so a runner that reaches an optional hook by a

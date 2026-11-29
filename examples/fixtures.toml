@@ -9426,7 +9426,12 @@ output = "build.ninja"
 linux = "linux"
 freertos-posix = "freertos-posix"
 threadx-linux = "threadx-linux"
+freertos = "freertos"
+mps2-an385-baremetal = "baremetal"
 
 # Boards whose examples no lane builds yet, each with the reason.
 [board_example_no_lane]
+mps3-an536-freertos = "its examples are C++, and a C/C++ example's row needs the build directory `nros build` picks, which no query reports yet (phase-577 W7 follow-up); the freertos lane provides its SDK"
+s32z270-freertos = "its examples are C++, and a C/C++ example's row needs the build directory `nros build` picks, which no query reports yet (phase-577 W7 follow-up); the freertos lane provides its SDK"
+s32z270-freertos-rtd = "needs the gated NXP S32ZE FreeRTOS kernel and RTD, which no lane provisions"
 linux-aarch64-musl = "no lane yet; zig provisioning in a lane would cover it (phase-589 W8 lets `nros setup` provide zig)"

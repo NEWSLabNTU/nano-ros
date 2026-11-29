@@ -5,7 +5,7 @@
 
 #include "@HEADER@"
 
-#include <cstdio>
+#include <stdio.h>
 
 namespace @NS@ {
 
@@ -13,7 +13,7 @@ example_interfaces::srv::AddTwoInts::Response
 AddTwoIntsServer::on_request(const example_interfaces::srv::AddTwoInts::Request& req) {
     example_interfaces::srv::AddTwoInts::Response resp;
     resp.sum = req.a + req.b;
-    std::printf("[@NODE@] %lld + %lld = %lld\n", static_cast<long long>(req.a),
+    printf("[@NODE@] %lld + %lld = %lld\n", static_cast<long long>(req.a),
                 static_cast<long long>(req.b), static_cast<long long>(resp.sum));
     return resp;
 }
@@ -24,7 +24,7 @@ AddTwoIntsServer::on_request(const example_interfaces::srv::AddTwoInts::Request&
     ::rclcpp::Result r =
         ::rclcpp::bind_service<Svc, AddTwoIntsServer, &AddTwoIntsServer::on_request>(node, "/add_two_ints", this);
     if (r.ok()) {
-        std::printf("[@NODE@] add_two_ints server ready\n");
+        printf("[@NODE@] add_two_ints server ready\n");
     }
     return r;
 }

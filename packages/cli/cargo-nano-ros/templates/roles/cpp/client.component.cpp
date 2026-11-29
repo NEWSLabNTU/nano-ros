@@ -7,7 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
+#include <stdio.h>
 
 namespace @NS@ {
 
@@ -24,7 +24,7 @@ void AddTwoIntsClient::on_tick() {
             Svc::Response r;
             if (Svc::Response::ffi_deserialize(resp, rlen, &r) == 0) {
                 in_flight_ = false;
-                std::printf("[@NODE@] sum: %lld\n", static_cast<long long>(r.sum));
+                printf("[@NODE@] sum: %lld\n", static_cast<long long>(r.sum));
             }
         } else if (++waits_ > 6) {
             // No reply (request dropped before discovery) — resend.

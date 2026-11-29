@@ -126,6 +126,17 @@ def board_example_rows(path, doc):
         platform = lanes.get(ex.board.key)
         if not platform:
             continue
+        # A C/C++ image row also names `build_subdir`, the directory `nros
+        # build` configures into, and nothing reports it to a caller yet; a
+        # derived row would have to model that layout. Refused rather than
+        # guessed, so a C++ example cannot be put in a lane by mistake.
+        if ex.lang != "rust":
+            sys.exit(
+                f"fixtures-manifest: [board_example_lanes] {ex.board.key}: its examples are "
+                f"{ex.lang}, and a derived row is Rust-only (a C/C++ image row needs the build "
+                f"directory `nros build` picks, which no query reports yet); list it in "
+                f"[board_example_no_lane] instead"
+            )
         rows.append({
             "id": f"board-example-{ex.board.key}-{ex.role}",
             "platform": platform,

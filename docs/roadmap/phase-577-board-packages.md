@@ -160,8 +160,26 @@ is already a package. What is missing is measured in RFC-0135's Motivation:
   derives one `[[workspace_fixture]]` row per example (6 today), on the lane
   `[board_example_lanes]` in `examples/fixtures.toml` names, with
   `[board_example_no_lane]` giving the reason for a board no lane builds yet
-  (`linux-aarch64-musl`: zig provisioning in a lane would cover it). Still to
-  come: the other platforms and the `nros check` examples step.
+  (`linux-aarch64-musl`: zig provisioning in a lane would cover it).
+  FreeRTOS and bare metal done (2026-11-30): `freertos` and
+  `mps2-an385-baremetal` carry Rust pairs on their lanes; `mps3-an536-freertos`
+  and `s32z270-freertos` carry C++ pairs (no Rust entry, issue 3040), measured
+  to build with zenoh, and wait on the follow-up below for their rows;
+  `s32z270-freertos-rtd` has no lane (gated NXP SDK). The example's language is
+  the CLI's answer (`nros board show --json` `entries`, the check `nros new`
+  refuses with). Still to come: Zephyr, NuttX and ThreadX on QEMU, the
+  follow-up below, and the `nros check` examples step.
+- **Follow-up: derive every CMake row's `build_subdir`.** A C/C++ image row
+  names the directory `nros build` configures into, a hashed path
+  (`build/freertos-cyclonedds-mps3-an536-freertos-cfg1ff0492eb1-demo_bringup-mps3_an536/cmake`)
+  that the AUTHORED rows copy in by hand and that goes stale whenever the hash
+  inputs change. A derived row cannot do that without modelling the layout,
+  so derived rows are Rust-only for now (the manifest refuses a C/C++ one).
+  The fix is one query from the CLI that owns the layout (`nros build
+  --print-build-dir <bringup>:<image>`, or a field of `nros build --dry-run
+  --json`), from which the manifest DERIVES `build_subdir` for every cmake
+  row, authored ones included, plus a gate that refuses a hand-written hashed
+  path. Then the two C++ boards above move into the `freertos` lane.
 - Every in-tree board key gains at least one example. On main
   (2026-11-29) none of the 17 in-tree board packages has an `examples/`
   directory, so all 19 keys need one, not only the five named when this item
