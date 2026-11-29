@@ -574,10 +574,12 @@ board and RMW packages are self-contained.
   fact `[board.capabilities] process_env` (inferred from the platform) and
   the note, printed where an image is planned; a CLI test configures an
   embedded image with `ROS_DOMAIN_ID=5` and finds it once, with nothing set
-  none. Owed from W5 to W7: `nros fix` edits both editable roads (a knob key
-  moved with its value scaled and range-checked, an env name renamed) and
-  its table test over every retired entry passes (131 rewritten, 95
-  reported, 6 manual). Measured in [data](data/phase-581-w15-measure.md).
+  none. Owed from W5 to W7: `nros fix` edits both editable roads, each a move to
+  the knob's `[image.<id>.knobs]` key with its value scaled and
+  range-checked (rebuilt 2026-11-29 over main's phase-578 W4 `MoveKey`,
+  which moves an env name too rather than renaming it), and its table test
+  over every retired entry passes (133 moved, 88 reported, 13 manual; on the
+  old base, before main's rebuild, 131 rewritten, 95 reported, 6 manual). Measured in [data](data/phase-581-w15-measure.md).
 - `NROS_ENTRY_SPIN_MS` (seven readers to one), `NROS_ENTRY_SPIN_STEP_MS`,
   `NROS_ENTRY_EXPECT_MESSAGE_CALLBACKS`, census, profile, trace, dump,
   `NROS_XRCE_SERIAL_BAUD`, the Cyclone test controls, `RUST_LOG` (Rust road)
