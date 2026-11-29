@@ -275,6 +275,11 @@ executor's own cooperative server forgives an overrun, which is
 [issue 3032](../issues/3032-cooperative-budget-overrun-carries-no-debt.md),
 with its own ruling and gate later.
 
+Found while building it:
+[issue 3034](../issues/3034-freertos-config-layout-switch-behind-nros-define.md),
+a per-image define that the shared FreeRTOS config turns into a
+layout-changing macro splits `StaticTask_t` between the kernel and zenoh-pico.
+
 ### W6 — a time source hook for timestamps
 
 - **Status:** DROPPED (moved to phase-582, 2026-11-19)
