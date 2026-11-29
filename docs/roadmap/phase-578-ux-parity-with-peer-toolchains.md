@@ -262,10 +262,21 @@ copies and builds.
     the flags. Building it found the flags themselves could not mix
     `--expect` with `--expect-regex` (clap made the group exclusive), which
     D2 relies on; fixed with it.
-  - **W6.b — the verb (D3, D4).** `nros test` selects, builds and runs the
+  - **W6.b — the verb (D3, D4).** DONE. `nros test` selects, builds and runs the
     test images, grades each, prints one line per test and a summary
     (`--json` too), and exits non-zero on any failure. Hardware only under
     `--board`/`--all`; a named board that is not attached is a named FAIL.
+    A local test runs `nros run`'s own planning (`run_plan::prepare`, which
+    returns rather than exits) and execution (`run_exec::execute_report`,
+    which returns the outcome with the target's exit code), in-process; a
+    board runs `nros flash --monitor`. A table with no `timeout` waits 60 s
+    (the RFC states no default; a test must end). Measured 2026-11-30 on a
+    scaffolded talker: PASS on `linux` (host) and on `mps2-an385-freertos`
+    (`qemu:mps2-an385`); an expectation the image never prints FAILs with
+    its console tail and exits 1. Not measured: a real board under
+    `--board` (none is attached here, and every hardware board in the
+    catalog needs a vendor SDK this host lacks); the selection rules are
+    unit-tested (`cmd::test::tests`).
   - **W6.c — the templates (D5).** The talker templates' image gains a test
     expecting the first `Publishing:` line.
 

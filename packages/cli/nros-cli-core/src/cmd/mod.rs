@@ -91,9 +91,11 @@ pub mod setup;
 pub mod sizing_descriptor;
 pub mod stack_floor;
 pub mod stack_floor_raise;
+// RFC-0146 D3/D4 (phase-578 W6.b).
 pub mod store;
 pub mod system_toml_expand;
 pub mod template_verb;
+pub mod test;
 /// phase-440 W6 — `nros toolchain uninstall` (RFC-0095 D11).
 pub mod toolchain;
 pub mod update;
@@ -172,6 +174,12 @@ pub enum Cmd {
     /// writes to it. In a workspace the image's board states the port and
     /// baud; elsewhere `--port` names the device.
     Monitor(monitor::Args),
+
+    /// Build and run the project's test images on their targets, grading
+    /// each by its console: one line per test, then a summary, and exit 0
+    /// only if every test passed. By default only the test images that run
+    /// on this machine; `--board <name>` or `--all` adds real hardware.
+    Test(test::Args),
 
     /// This machine's boards: `scan` records which attached USB device is
     /// which board in `$NROS_HOME/bench.toml`, `list` prints it with what is

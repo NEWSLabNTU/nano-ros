@@ -96,6 +96,9 @@ pub struct ImageTables {
     /// (RFC-0056). `None` when no table states one. `nros run` compares it
     /// with the sourced ROS 2 (issue 2260).
     pub ros_edition: Option<String>,
+    /// `[image.<id>.test]`: what the image's console must show to pass as a
+    /// test. `None`: the image is not a test.
+    pub test: Option<nros_orchestration_ir::image_test::ImageTest>,
 }
 
 /// Issue 2260 — the warning `nros run` prints when the image speaks one ROS
@@ -140,6 +143,7 @@ impl ImageTables {
             run_method: b.run.method.clone(),
             run_command: b.run.command.as_ref().map(|c| c.as_str().to_string()),
             ros_edition: b.ros_edition.clone(),
+            test: b.test.clone(),
         }
     }
 
@@ -164,6 +168,7 @@ impl ImageTables {
                 .as_ref()
                 .map(|c| c.as_str().to_string()),
             ros_edition: l.ros_edition.clone(),
+            test: l.test.clone(),
         }
     }
 }
@@ -1029,6 +1034,85 @@ pub fn run(args: Args) -> eyre::Result<()> {
     if let Some(file) = &args.exec.plan {
         return crate::cmd::run_exec::run_plan_file(&args, file);
     }
+    let Planned { plan, root } = match prepare(&args)? {
+        Ok(p) => p,
+        Err(u) => {
+            eprintln!("nros run: {}", u.message);
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+            std::process::exit(i32::from(u.code));
+        }
+    };
+    if args.dry_run {
+        print!("{}", render_plan_text(&plan, args.why, args.json));
+        // `--why` also names the package that answers the runner name, and
+        // what it overrides (RFC-0119 D4): the plan names the runner, the
+        // provider search path decides who it is.
+        if args.why && !args.json {
+            let ws = args
+                .workspace
+                .clone()
+                .or_else(|| std::env::current_dir().ok())
+                .unwrap_or_default();
+            let located = crate::cmd::run_exec::locate_runner(
+                &ws,
+                root.as_deref(),
+                &plan.runner.name,
+                &args.exec.allow_overriding,
+                &args.exec.sources.base_paths,
+            );
+            print!(
+                "{}",
+                crate::cmd::run_exec::why_runner(&located, &plan.runner.name)
+            );
+            print!(
+                "{}",
+                crate::cmd::run_exec::why_source_roots(&ws, &args.exec.sources.base_paths)
+            );
+        }
+        return Ok(());
+    }
+    crate::cmd::run_exec::execute_built(&args, &plan)
+}
+
+// RFC-0118 D2's codes.
+/// Why `nros run`'s plan could not be made: the verb's exit code (3 for a
+/// plan that does not resolve, 2 for a build that failed) and the message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unresolved {
+    /// The verb's exit code.
+    pub code: u8,
+    /// What to say, without the `nros run:` prefix.
+    pub message: String,
+}
+
+impl Unresolved {
+    fn plan(message: impl Into<String>) -> Self {
+        Self {
+            code: nros_extension::exit::PLAN_UNRESOLVED,
+            message: message.into(),
+        }
+    }
+}
+
+/// `nros run`'s plan, made and ready to execute.
+#[derive(Debug, Clone)]
+pub struct Planned {
+    /// The plan.
+    pub plan: RunPlan,
+    /// The nano-ros checkout it was resolved against.
+    pub root: Option<PathBuf>,
+}
+
+/// Everything `nros run` does before executing: configure, name and select
+/// the target, build it (not under `--dry-run`), and resolve its plan. A
+/// failure is returned, never an exit, so a caller running several images
+/// (`nros test`) can report it and go on.
+///
+/// # Errors
+///
+/// The outer error is a configure that failed; the inner one is a plan that
+/// does not resolve or a build that failed, with the verb's exit code.
+pub fn prepare(args: &Args) -> eyre::Result<Result<Planned, Unresolved>> {
     // RFC-0120 D3 -- configure implicitly first, as `nros build` does; never
     // from inside planning, which configure itself runs under its lock. The
     // configure takes the RUN's `--dry-run` (R43: a dry run writes nothing),
@@ -1039,7 +1123,10 @@ pub fn run(args: Args) -> eyre::Result<()> {
     // configure as the image it names.
     // The rung is the one that named the USER's word; planning re-reads the
     // rewritten `<bringup>:<image>`, which is rung 1 by construction.
-    let (named, rung) = name_target(&Selection::from(&args)).unwrap_or_else(|e| unresolved(&e));
+    let (named, rung) = match name_target(&Selection::from(args)) {
+        Ok(n) => n,
+        Err(e) => return Ok(Err(Unresolved::plan(e))),
+    };
     let mut bargs = selection_build_args(&named).map_err(|e| eyre::eyre!(e))?;
     bargs.dry_run = args.dry_run;
     // Issue 2350 -- a dry run that would have configured plans past a model
@@ -1047,7 +1134,7 @@ pub fn run(args: Args) -> eyre::Result<()> {
     let (_, stale) = crate::cmd::build::configure_implicitly(&bargs, "run")?;
     let one = match select_target_with(&named, "run", stale) {
         Ok(one) => one,
-        Err(e) => unresolved(&e),
+        Err(e) => return Ok(Err(Unresolved::plan(e))),
     };
     if args.why && !args.dry_run {
         eprintln!("nros run: target `{}`: {}", one.qualified, rung.describe());
@@ -1069,8 +1156,13 @@ pub fn run(args: Args) -> eyre::Result<()> {
     // the Zephyr tree the west runner needs). Planning first read a build dir
     // that a first `nros run` had not made yet, so the image got no link and
     // no router was started, silently. `--dry-run` builds nothing, as before.
-    if !args.dry_run {
-        crate::cmd::run_exec::build_or_exit("nros run", &Selection::from(&args), &one.qualified);
+    if !args.dry_run
+        && let Err(e) = crate::cmd::run_exec::build_image(&Selection::from(args), &one.qualified)
+    {
+        return Ok(Err(Unresolved {
+            code: nros_extension::exit::RUNNER_FAILED,
+            message: e,
+        }));
     }
     let descriptor = one.descriptor.as_ref().expect("select_target checked it");
     let invocation = Invocation {
@@ -1104,7 +1196,7 @@ pub fn run(args: Args) -> eyre::Result<()> {
         ) {
             Ok(Some((l, from))) => (Some(l), from),
             Ok(None) => (None, None),
-            Err(e) => unresolved(&e),
+            Err(e) => return Ok(Err(Unresolved::plan(e))),
         };
     }
     let mut plan = match resolve(
@@ -1121,7 +1213,7 @@ pub fn run(args: Args) -> eyre::Result<()> {
         },
     ) {
         Ok(p) => p,
-        Err(e) => unresolved(&e.to_string()),
+        Err(e) => return Ok(Err(Unresolved::plan(e.to_string()))),
     };
     // The emulator executable the runner is handed, through the QEMU ladder.
     // Attached before the dry-run prints, so the printed plan is the run one.
@@ -1150,36 +1242,7 @@ pub fn run(args: Args) -> eyre::Result<()> {
     crate::cmd::run_exec::decorate(&mut plan, one.rmw.as_deref(), &peer, &args.exec);
     // `--why` names the target rung too (RFC-0121 D5).
     plan.provenance.insert("image".into(), rung.describe());
-    if args.dry_run {
-        print!("{}", render_plan_text(&plan, args.why, args.json));
-        // `--why` also names the package that answers the runner name, and
-        // what it overrides (RFC-0119 D4): the plan names the runner, the
-        // provider search path decides who it is.
-        if args.why && !args.json {
-            let ws = args
-                .workspace
-                .clone()
-                .or_else(|| std::env::current_dir().ok())
-                .unwrap_or_default();
-            let located = crate::cmd::run_exec::locate_runner(
-                &ws,
-                root.as_deref(),
-                &plan.runner.name,
-                &args.exec.allow_overriding,
-                &args.exec.sources.base_paths,
-            );
-            print!(
-                "{}",
-                crate::cmd::run_exec::why_runner(&located, &plan.runner.name)
-            );
-            print!(
-                "{}",
-                crate::cmd::run_exec::why_source_roots(&ws, &args.exec.sources.base_paths)
-            );
-        }
-        return Ok(());
-    }
-    crate::cmd::run_exec::execute_built(&args, &plan)
+    Ok(Ok(Planned { plan, root }))
 }
 
 /// Which image a target verb acts on: the workspace, the nano-ros checkout
@@ -1377,11 +1440,6 @@ fn select_target_why_with(
         ));
     }
     Ok((one, rung))
-}
-
-fn unresolved(msg: &str) -> ! {
-    eprintln!("nros run: {msg}");
-    std::process::exit(i32::from(nros_extension::exit::PLAN_UNRESOLVED));
 }
 
 /// The plan as `nros run --dry-run` prints it: TOML for a person (RFC-0118

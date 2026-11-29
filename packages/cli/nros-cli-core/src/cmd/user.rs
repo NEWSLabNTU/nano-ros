@@ -60,7 +60,7 @@ pub const GROUPS: &[(&str, &[&str])] = &[
     ),
     (
         "Run on a target",
-        &["run", "flash", "monitor", "bench", "debug"],
+        &["run", "flash", "monitor", "test", "bench", "debug"],
     ),
     ("Workspace", &["list", "package", "image", "graph"]),
     // RFC-0133 D3: the discovery verbs, one group.

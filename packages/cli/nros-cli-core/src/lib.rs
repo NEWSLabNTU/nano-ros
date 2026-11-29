@@ -360,6 +360,7 @@ pub fn run(cmd: cmd::Cmd) -> Result<()> {
         cmd::Cmd::Graph(args) => cmd::graph::run(args),
         cmd::Cmd::Flash(args) => cmd::flash::run(args),
         cmd::Cmd::Monitor(args) => cmd::monitor::run(args),
+        cmd::Cmd::Test(args) => cmd::test::run(args),
         cmd::Cmd::Bench(args) => cmd::bench::run(args),
         cmd::Cmd::Debug(args) => cmd::reserved::run("debug", args),
         cmd::Cmd::GenerateRust(args) => cmd::generate::run_rust(args),
