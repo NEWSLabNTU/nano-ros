@@ -1,0 +1,1 @@
+Tutorial 8 reads the image's size from the report `nros build` now prints, with re-measured numbers. The Install page says `nros interface show <Tab>` completes interface types once `nros configure` has run, and the Find what nano-ros offers page covers `nros board list --status`.

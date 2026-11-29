@@ -240,6 +240,10 @@ no name, `nros completions` uses the shell `$SHELL` names. In zsh, the line
 goes after `compinit`. The installer and the first `nros setup` print the
 same line.
 
+Inside a workspace, `nros interface show std_msgs/msg/St<Tab>` completes to
+`std_msgs/msg/String`: the interface types the workspace reaches. It lists
+them once `nros configure` has run there.
+
 ## If it doesn't work
 
 - **`nros: command not found`.** This shell does not have `~/.nros/bin` on its

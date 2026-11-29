@@ -19,9 +19,8 @@ the contract decides that the build could not guess, such as how many
 samples a subscription keeps:
 
 ```text
- text    data     bss     dec     hex filename
-646932   12648 1331684 1991264  1e6260 .../freertos_entry      (before)
-651004   10872 1334020 1995896  1e7478 .../freertos_entry      (after)
+  (text 661372 + data 16848 in flash; data 16848 + bss 1318724 in RAM, at link time)   before
+  (text 665124 + data 14968 in flash; data 14968 + bss 1321396 in RAM, at link time)   after
 ```
 
 Then you break the contract on purpose and read the refusal, which shows
@@ -47,53 +46,24 @@ Build the image:
 nros build
 ```
 
-Its last lines name the image it built, after `artifact:` (a Rust project's,
-trimmed):
+It ends with the image's size, read from the linked image, and the image's
+path after `artifact:` (a Rust project's, trimmed):
 
 ```text
+nros build: size of `sensor_node_bringup:freertos`:
+  flash   662.3 KiB  (678220 B) of 4096.0 KiB (16.2 %)
+  RAM    1304.3 KiB  (1335572 B) of 4096.0 KiB (31.8 %)
+  (text 661372 + data 16848 in flash; data 16848 + bss 1318724 in RAM, at link time)
 nros build: next for `sensor_node_bringup:freertos`:
   artifact: /home/you/sensor_ws/build/freertos-zenoh/freertos_entry/target/thumbv7m-none-eabi/release/freertos_entry
 ```
 
-Read the image's sizes with the `size` tool of the Arm toolchain
-`nros setup` installed, on that path:
-
-<!-- tabs -->
-
-#### Rust
-
-```bash probe=815 track=installed variant=qemu
-"$(nros locate tool arm-none-eabi-gcc)/bin/arm-none-eabi-size" \
-    build/freertos-zenoh/freertos_entry/target/thumbv7m-none-eabi/release/freertos_entry
-```
-
-#### C
-
-```bash probe=815 track=installed variant=qemu
-"$(nros locate tool arm-none-eabi-gcc)/bin/arm-none-eabi-size" \
-    build/freertos-zenoh-mps2-an385-freertos-sensor_node_bringup-freertos/cmake/freertos_entry
-```
-
-#### C++
-
-```bash probe=815 track=installed variant=qemu
-"$(nros locate tool arm-none-eabi-gcc)/bin/arm-none-eabi-size" \
-    build/freertos-zenoh-mps2-an385-freertos-sensor_node_bringup-freertos/cmake/freertos_entry
-```
-
-<!-- /tabs -->
-
-```text
- text    data     bss     dec     hex filename
-646932   12648 1331684 1991264  1e6260 build/freertos-zenoh/freertos_entry/target/thumbv7m-none-eabi/release/freertos_entry
-```
-
 Those are the numbers of a Rust project; a C or C++ project's differ.
-`text` is flash: the code and its constants. `data` and `bss` are RAM that
-exists from the moment the board boots, `data` with initial values and `bss`
-zeroed. This image claims 1,331,684 bytes of zeroed RAM before its first
-instruction. FreeRTOS's heap is 966,656 bytes of it; the rest is what
-nano-ros sizes.
+`text` is the code and its constants. `data` is RAM with initial values, so
+its first values live in flash too. `bss` is RAM zeroed at boot. The
+percentages are of the memory the board states it has. This image claims
+1,318,724 bytes of zeroed RAM before its first instruction. Most of it is
+FreeRTOS's heap; the rest is what nano-ros sizes.
 
 Where does it go? Each node's slots, the executor's storage for every
 callback, the middleware's sessions and receive buffers, and a parameter
@@ -215,44 +185,21 @@ the contract is yours to keep right until a census checks it.
 
 ## Measure it again
 
-Build, and read the sizes on the same path:
+Build again:
 
 ```bash probe=830 track=installed variant=qemu
 nros build
 ```
 
-<!-- tabs -->
-
-#### Rust
-
-```bash probe=835 track=installed variant=qemu
-"$(nros locate tool arm-none-eabi-gcc)/bin/arm-none-eabi-size" \
-    build/freertos-zenoh/freertos_entry/target/thumbv7m-none-eabi/release/freertos_entry
-```
-
-#### C
-
-```bash probe=835 track=installed variant=qemu
-"$(nros locate tool arm-none-eabi-gcc)/bin/arm-none-eabi-size" \
-    build/freertos-zenoh-mps2-an385-freertos-sensor_node_bringup-freertos/cmake/freertos_entry
-```
-
-#### C++
-
-```bash probe=835 track=installed variant=qemu
-"$(nros locate tool arm-none-eabi-gcc)/bin/arm-none-eabi-size" \
-    build/freertos-zenoh-mps2-an385-freertos-sensor_node_bringup-freertos/cmake/freertos_entry
-```
-
-<!-- /tabs -->
-
 ```text
- text    data     bss     dec     hex filename
-651004   10872 1334020 1995896  1e7478 build/freertos-zenoh/freertos_entry/target/thumbv7m-none-eabi/release/freertos_entry
+nros build: size of `sensor_node_bringup:freertos`:
+  flash   664.2 KiB  (680092 B) of 4096.0 KiB (16.2 %)
+  RAM    1305.0 KiB  (1336364 B) of 4096.0 KiB (31.9 %)
+  (text 665124 + data 14968 in flash; data 14968 + bss 1321396 in RAM, at link time)
 ```
 
-The totals barely moved: `data` fell by 1,776 bytes and `bss` grew by
-2,336. What changed is what the image keeps. `/sensor/reading`'s receive
+The totals barely moved: `data` fell by 1,880 bytes and `bss` grew by
+2,672. What changed is what the image keeps. `/sensor/reading`'s receive
 buffers hold one sample instead of four, and no copy is kept for late
 joiners, because the contract says so. The parameter store was already
 sized from the code, contract or not. On a C or C++ image `bss` grows by more

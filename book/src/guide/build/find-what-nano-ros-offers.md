@@ -86,6 +86,13 @@ One row per board key, with its platform and its support status. `nros
 board show <board>` prints everything the board's definition states: how it
 runs, how it flashes, its console and its network.
 
+`nros board list --status` adds two columns: the status word worked out from
+what each board's test lanes recorded, and the marks of its last runs. A
+release records that history when it is cut. A checkout, or a release cut
+before the history existed, prints `not recorded in this checkout` there.
+[Board Support Levels](../../reference/board-support-levels.md) says what
+each status word means.
+
 ### See the project templates
 
 ```bash probe=3140 track=installed
