@@ -238,6 +238,32 @@ image is configured, so `west build -t run` and `nros run` boot the same
 model. The cost is that changing one, such as the TAP name, re-configures the
 image.
 
+## `[image.<id>.test]`
+
+An image becomes a test by stating what its console must show. The keys are
+`nros run`'s grading flags, with the same meaning:
+
+```toml
+[image.linux.test]
+expect = ["Publishing: 'Hello World: 1'"]
+timeout = 30
+```
+
+| Key | Meaning |
+| --- | --- |
+| `expect` | Lines of text. Each must appear on some console line, in any order |
+| `expect_regex` | As `expect`, with regular expressions. Mixed with `expect`, every one must match |
+| `forbid` | Text that fails the test the moment a line contains it, before or after the expectation is met |
+| `forbid_regex` | As `forbid`, with regular expressions |
+| `settle` | Once the expectation is met, keep watching this many seconds |
+| `timeout` | Seconds to the expectation. Past it, the test fails |
+| `exit` | The exit code the target must end with, where it reports one |
+
+The image stays an ordinary image: `nros build`, `nros run` and `nros flash`
+treat it as before. A table that states neither an expectation nor `exit` is
+refused, since it could never fail, and so is `[image_defaults.test]`: a test
+is about one image's output.
+
 ## `[image.<id>.can]` and `[canN]`
 
 The CAN frame driver (`<nros/platform_can.h>`) opens one default device,

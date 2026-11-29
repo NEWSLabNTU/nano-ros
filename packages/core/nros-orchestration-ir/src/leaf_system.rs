@@ -277,6 +277,11 @@ pub fn flatten_knobs(t: &toml::Table, table: &str) -> Result<BTreeMap<String, Kn
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LeafSystem {
     pub origin: Origin,
+    // RFC-0146 D1/D2.
+    /// `[image.<id>.test]`, checked: what the image's console must show to
+    /// pass as a test. `None` when the image is not a test. Never inherited:
+    /// `[image_defaults.test]` is refused.
+    pub test: Option<crate::image_test::ImageTest>,
     /// The `[image.<id>]` this answer describes.
     pub image: Option<String>,
     /// The board the image is built for, as the image names it.
@@ -1078,6 +1083,11 @@ fn image_system(
         .map_err(|e| format!("{}: {e}", path.display()))?;
     let run =
         crate::system_net::parse_run(image, id).map_err(|e| format!("{}: {e}", path.display()))?;
+    // RFC-0146 D1 -- the image's own table; a shared one is refused.
+    crate::image_test::refuse_defaults_test(defaults)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let test =
+        crate::image_test::parse_test(image, id).map_err(|e| format!("{}: {e}", path.display()))?;
     // RFC-0132 D4 -- `[image.<id>.can]` over `[image_defaults.can]`, key by key.
     let can = crate::system_net::parse_can(image, &at)
         .and_then(|c| {
@@ -1242,6 +1252,7 @@ fn image_system(
 
     Ok(LeafSystem {
         origin,
+        test,
         image: Some(id.to_string()),
         board: Some(board),
         framework,
@@ -2262,6 +2273,38 @@ domain_id = 4
                 bridge: "qemu-br".into()
             })
         );
+    }
+
+    // RFC-0146 D1.
+    /// A leaf image's `[image.<id>.test]` is read and checked,
+    /// another image's is not its own, and `[image_defaults.test]` is
+    /// refused.
+    #[test]
+    fn an_image_test_table_is_read_and_a_shared_one_refused() {
+        let t = "[system]\nname = \"t\"\n[image.a]\nboard = \"x\"\n\
+                 [image.a.test]\nexpect = [\"Publishing:\"]\ntimeout = 30\n";
+        let d = leaf(&[("Cargo.toml", CARGO), ("system.toml", t)]);
+        let l = read(d.path()).unwrap().unwrap();
+        let test = l.test.expect("the image's test");
+        assert_eq!(test.expect, ["Publishing:"]);
+        assert_eq!(test.timeout, Some(30.0));
+
+        let t = "[system]\nname = \"t\"\n[image.a]\nboard = \"x\"\n";
+        let d = leaf(&[("Cargo.toml", CARGO), ("system.toml", t)]);
+        assert_eq!(read(d.path()).unwrap().unwrap().test, None);
+
+        for (extra, names) in [
+            (
+                "[image_defaults.test]\nexpect = [\"x\"]\n",
+                "`[image_defaults.test]` is not allowed",
+            ),
+            ("[image.a.test]\ntimeout = 5\n", "could never fail"),
+        ] {
+            let t = format!("[system]\nname = \"t\"\n[image.a]\nboard = \"x\"\n{extra}");
+            let d = leaf(&[("Cargo.toml", CARGO), ("system.toml", &t)]);
+            let e = read(d.path()).unwrap_err();
+            assert!(e.contains(names) && e.contains("system.toml"), "{e}");
+        }
     }
 
     /// Issue 2073 — `ros_args` and `params_files` fold `[image_defaults]`

@@ -83,6 +83,8 @@ pub mod model_location;
 // phase-556 W13 -- the ONE decision of which node interfaces (parameter
 // services, `/rosout`) an image gets; every features reader routes through it.
 pub mod node_interfaces;
+// RFC-0146 D1/D2 (phase-578 W6.a) — `[image.<id>.test]`, parsed one way.
+pub mod image_test;
 // issue 1895 — `[system] default_launch` + `[[model]]`, parsed one way.
 pub mod system_launch;
 // RFC-0103 D10 (phase-497 W1) — `[network.*]` + `[image.<id>.net.<if>]`, parsed one way.

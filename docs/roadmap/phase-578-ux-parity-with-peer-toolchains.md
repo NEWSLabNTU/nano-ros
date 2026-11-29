@@ -253,10 +253,15 @@ copies and builds.
   [RFC-0146](../design/0146-nros-test.md); being built).
 - **Owner:** nros 175
 - **Work items** (RFC-0146's decisions, in order):
-  - **W6.a — the table (D1, D2).** `[image.<id>.test]` on `ImageBlock`, the
+  - **W6.a — the table (D1, D2).** DONE. `[image.<id>.test]` on `ImageBlock`, the
     `leaf_system` walker refusing `[image_defaults.test]`, parsed into the
     `GradeArgs` `nros run` fills, and refused when it states neither an
-    expectation nor `exit`.
+    expectation nor `exit`. One type, `nros_orchestration_ir::image_test::ImageTest`,
+    for both readers (the typed schema refuses the defaults table at parse);
+    `GradeArgs::from_test` lowers it, and a test holds the table equal to
+    the flags. Building it found the flags themselves could not mix
+    `--expect` with `--expect-regex` (clap made the group exclusive), which
+    D2 relies on; fixed with it.
   - **W6.b — the verb (D3, D4).** `nros test` selects, builds and runs the
     test images, grades each, prints one line per test and a summary
     (`--json` too), and exits non-zero on any failure. Hardware only under

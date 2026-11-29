@@ -555,7 +555,14 @@ pub struct SystemToml {
     /// `rmw` and `ros_edition` may be stated here too, and rank between the
     /// image's own value and [`SystemHeader`]'s (RFC-0031's ladder;
     /// [`Self::image_ros_edition`] for the edition, issue 1305).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ///
+    /// `[image_defaults.test]` is refused here: a test is
+    /// about one image's output.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "image_defaults_without_test"
+    )]
     pub image_defaults: Option<ImageBlock>,
     /// `[image_alternatives]` -- `<group> = ["<image>", ...]` (RFC-0136 D1):
     /// images that are ONE host built different ways and never run together.
@@ -1038,6 +1045,20 @@ fn refuse_retired<'de, D: serde::Deserializer<'de>>(key: &str) -> Result<Retired
     ))
 }
 
+// RFC-0146 D1.
+/// `[image_defaults]`, refusing a `test` table in it.
+fn image_defaults_without_test<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<ImageBlock>, D::Error> {
+    let block = Option::<ImageBlock>::deserialize(d)?;
+    if block.as_ref().is_some_and(|b| b.test.is_some()) {
+        return Err(serde::de::Error::custom(
+            nros_orchestration_ir::image_test::defaults_test_message(),
+        ));
+    }
+    Ok(block)
+}
+
 fn refuse_retired_network<'de, D: serde::Deserializer<'de>>(
     _: D,
 ) -> Result<RetiredTable, D::Error> {
@@ -1340,6 +1361,9 @@ impl SystemToml {
                 &img.net,
             )?;
             img.run.validate(&id)?;
+            if let Some(t) = &img.test {
+                t.validate(&id)?;
+            }
             img.can.validate(&format!("[image.{id}.can]"))?;
             if let Some(f) = &img.flash {
                 f.validate(&format!("[image.{id}.flash]"), false)?;
@@ -2365,6 +2389,45 @@ mod tests {
         // Unknown → loud error, never a silent humble fallback.
         let err = hdr("foxy").ros_edition().unwrap_err().to_string();
         assert!(err.contains("not a known ROS edition"), "got: {err}");
+    }
+
+    // RFC-0146 D1/D2.
+    /// `[image.<id>.test]` belongs to its image: read,
+    /// not inherited by another image, checked with the other per-image
+    /// tables, and refused in `[image_defaults]`.
+    #[test]
+    fn an_image_test_table_is_per_image_and_refused_in_the_defaults() {
+        let head = "[system]\nname = \"t\"\nrmw = \"zenoh\"\ndomain_id = 0\n";
+        let s: SystemToml = toml::from_str(&format!(
+            "{head}[image_defaults]\nrmw = \"zenoh\"\n\
+             [image.a]\nboard = \"linux\"\n[image.a.test]\nexpect = [\"Publishing:\"]\n\
+             [image.b]\nboard = \"linux\"\n"
+        ))
+        .unwrap();
+        s.validate_image_networks().unwrap();
+        let a = s.image_for("a").unwrap().test.expect("a's test");
+        assert_eq!(a.expect, ["Publishing:"]);
+        assert_eq!(s.image_for("b").unwrap().test, None);
+
+        let e = toml::from_str::<SystemToml>(&format!(
+            "{head}[image_defaults.test]\nexpect = [\"x\"]\n[image.a]\nboard = \"linux\"\n"
+        ))
+        .unwrap_err()
+        .to_string();
+        assert!(
+            e.contains("[image_defaults.test]") && e.contains("[image.<id>.test]"),
+            "{e}"
+        );
+
+        let s: SystemToml = toml::from_str(&format!(
+            "{head}[image.a]\nboard = \"linux\"\n[image.a.test]\nforbid = [\"x\"]\n"
+        ))
+        .unwrap();
+        let e = s.validate_image_networks().unwrap_err();
+        assert!(
+            e.contains("[image.a.test]") && e.contains("could never fail"),
+            "{e}"
+        );
     }
 
     /// Issue 1305 — an image's edition: `[image.<id>]` > `[image_defaults]` >

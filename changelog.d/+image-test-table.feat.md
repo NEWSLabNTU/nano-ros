@@ -1,0 +1,1 @@
+`system.toml` accepts an `[image.<id>.test]` table: the console lines an image must print (`expect`, `expect_regex`), lines that fail it (`forbid`, `forbid_regex`), `settle`, `timeout` and the `exit` code, with the same meaning as `nros run`'s grading flags. A table that could never fail, and a shared `[image_defaults.test]`, are refused. `nros test` will run these.
