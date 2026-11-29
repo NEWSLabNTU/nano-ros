@@ -268,6 +268,13 @@ Acceptance: on the FreeRTOS QEMU board, an injected overrun is throttled at
 its budget and logged, a deadline miss runs its policy, and the other sched
 tasks keep their deadlines.
 
+Ruled 2026-11-29 (the user, relayed by the manager session): the budget is
+enforced by a sporadic server in the FreeRTOS port, as the NuttX and Linux
+kernels enforce theirs, and the executor's copy is deferred to it. The
+executor's own cooperative server forgives an overrun, which is
+[issue 3032](../issues/3032-cooperative-budget-overrun-carries-no-debt.md),
+with its own ruling and gate later.
+
 ### W6 — a time source hook for timestamps
 
 - **Status:** DROPPED (moved to phase-582, 2026-11-19)
