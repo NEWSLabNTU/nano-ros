@@ -95,6 +95,18 @@ pub static NROS_LOCATOR: EnvRow = EnvRow {
     ],
 };
 
+/// `NROS_METADATA_OUT`.
+pub static NROS_METADATA_OUT: EnvRow = EnvRow {
+    name: "NROS_METADATA_OUT",
+    disposition: crate::Disposition::Listed,
+    stated: None,
+    condition: None,
+    instead: None,
+    help: "Tooling: the staging file a metadata probe writes, which nros names and stamps into place.",
+    silent: &[],
+    retired: &[],
+};
+
 /// `NROS_NODE_NAME`.
 pub static NROS_NODE_NAME: EnvRow = EnvRow {
     name: "NROS_NODE_NAME",
@@ -406,6 +418,7 @@ pub static CORE_ROWS: &[&EnvRow] = &[
     &NROS_ENTRY_SPIN_STEP_MS,
     &NROS_GRAPH_DUMP,
     &NROS_LOCATOR,
+    &NROS_METADATA_OUT,
     &NROS_NODE_NAME,
     &NROS_NODE_NAMESPACE,
     &NROS_PROFILE_INPUTS,

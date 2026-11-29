@@ -562,8 +562,10 @@ board and RMW packages are self-contained.
   compose warning, now on logger `nros.env`. W11's baseline is empty and
   deleted (98 entries, 152 files): 14 `env-row` names routed through
   `nros-env`, the 2 `package-owned` reads moved with the zenoh connect
-  budget into the zenoh package (`build_connect_budget.rs`), and the 82
-  `unregistered` names are `read` exemptions in `config-exemptions.toml`,
+  budget into the zenoh package (`build_connect_budget.rs`), and the 80
+  `unregistered` names are `read` exemptions in `config-exemptions.toml`
+  (82 on the old base, less the two retired heap and stack names main
+  stopped reading),
   decided by one rule (a resource row only for a name that locates an index
   entry nano-ros provisions; none did, two candidates are named); the gate
   now fails every bypass. The PX4 uORB bridge reads `NROS_LOCATOR` through
@@ -598,9 +600,12 @@ board and RMW packages are self-contained.
 - `NROS_METADATA_OUT` (the staging file a metadata probe writes, which
   the CLI names and stamps into place) entered the baseline on W11's
   rebase (ruled 2026-11-29). It is the sibling of the `census.out` env row,
-  but no `metadata` owner word exists, and adding one is a breaking registry
-  change. W15 decides it in its design: a new owner word and a `listed` env
-  row, or a probe that takes the path another way.
+  but no `metadata` owner word existed, and adding one is a breaking
+  registry change. Ruled 2026-11-29 (user): a new core owner word
+  `metadata`, and `NROS_METADATA_OUT` is the `listed` env row
+  `metadata.out`, read through `nros-env` like `census.out` (the variable
+  keeps its name; the changelog names the owner word). Done in W15's
+  rebase.
 - From W12 (ruled 2026-11-21): the PX4 uORB bridge
   (`examples/px4/cpp/bridge/src/uorb_bridge_pkg/src/UorbBridge.cpp`) reads
   `NROS_LOCATOR` through `<nros/env.h>`, compiled on the PX4 lane
