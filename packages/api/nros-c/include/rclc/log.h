@@ -476,9 +476,12 @@ typedef void (*rclc_log_sink_fn)(void* user_data, rcl_log_severity_t severity,
  * @param user_data  Passed back untouched, never dereferenced here. Must
  *                   outlive the program: a sink cannot be removed (the read
  *                   path is lock-free).
- * @return false when `sink` is NULL or the registry is full. CHECK IT — a sink
- *         that was silently not installed is indistinguishable from one that
- *         never fires.
+ * @return false when `sink` is NULL, the registry is full, or the image logs
+ *         in the compact format (`[knobs.log] format = "compact"`), where no
+ *         record carries finished text for a callback to read; that refusal
+ *         is also logged, naming `format = "text"` as the way back. CHECK IT —
+ *         a sink that was silently not installed is indistinguishable from one
+ *         that never fires.
  */
 bool rclc_log_add_sink(rclc_log_sink_fn sink, void* user_data);
 
