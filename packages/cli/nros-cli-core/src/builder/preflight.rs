@@ -26,7 +26,7 @@
 //! stage 5 is told — which is the point: a build that would have fetched fails
 //! at stage 3 either way, with the manual command named.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::orchestration::board_descriptor::BoardDescriptor;
 
@@ -759,6 +759,80 @@ pub fn check_zephyr_runtime_with(
     out
 }
 
+/// One thing the HOST build of an image's C and C++ nodes needs: the entity
+/// census's host build (`cmake -G Ninja`) and the metadata probe's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostNeed {
+    /// A compiler, named by `env` (`CC`/`CXX`) or else `default`.
+    Compiler {
+        what: &'static str,
+        env: &'static str,
+        default: &'static str,
+    },
+    /// A program the host's package manager provides; `nros setup` installs
+    /// none of these.
+    System {
+        program: &'static str,
+        remedy: &'static str,
+    },
+    /// The host Rust target, in the toolchain the host build's directory pins.
+    HostRustTarget,
+    /// An index `[tool.*]` the SDK store provides. `nros setup <board>`
+    /// installs every one of these for each board with a road for a C or C++
+    /// node ([`host_build_store_tools`]). `program` is the store-relative
+    /// path of a program the build runs by name, which a copy on `PATH` also
+    /// satisfies; `None` for a tool found by its store prefix alone
+    /// (Corrosion, through `find_package`).
+    Store {
+        tool: &'static str,
+        program: Option<&'static str>,
+    },
+}
+
+// RFC-0120 D4 / C3 (phase-530 W2).
+/// The ONE declaration of what the host
+/// build of an image's C and C++ nodes needs. A census is a host build of the
+/// leaf's own sources, so a host without one of these cannot count anything;
+/// [`check_host_toolchain`] names the one that is missing instead of a CMake
+/// error four frames deep, and `nros setup` provisions every
+/// [`HostNeed::Store`] entry for each board that can build C or C++.
+//
+// Issue 3042: this list used to live only in the check, so `nros setup` kept
+// its own one-tool answer (Corrosion, issue 3037) and never installed ninja.
+pub const HOST_BUILD_NEEDS: &[HostNeed] = &[
+    HostNeed::Compiler {
+        what: "a host C compiler",
+        env: "CC",
+        default: "cc",
+    },
+    HostNeed::Compiler {
+        what: "a host C++ compiler",
+        env: "CXX",
+        default: "c++",
+    },
+    HostNeed::System {
+        program: "cmake",
+        remedy: "install CMake 3.22 or newer, e.g. `sudo apt install cmake`",
+    },
+    HostNeed::Store {
+        tool: "ninja",
+        program: Some("bin/ninja"),
+    },
+    HostNeed::HostRustTarget,
+    HostNeed::Store {
+        tool: "corrosion",
+        program: None,
+    },
+];
+
+/// The index `[tool.*]` keys [`HOST_BUILD_NEEDS`] takes from the SDK store.
+pub fn host_build_store_tools() -> impl Iterator<Item = &'static str> {
+    HOST_BUILD_NEEDS.iter().filter_map(|n| match n {
+        HostNeed::Store { tool, .. } => Some(*tool),
+        _ => None,
+    })
+}
+
 /// What the host toolchain check asks of the machine. A seam, so the rule
 /// is testable without a machine that lacks a compiler.
 pub(crate) struct HostProbe<'a> {
@@ -766,16 +840,39 @@ pub(crate) struct HostProbe<'a> {
     pub on_path: &'a dyn Fn(&str) -> bool,
     /// Is the host rustc target installed? `None` cannot answer.
     pub host_target: &'a dyn Fn() -> Option<(String, bool)>,
-    /// Is the store's pinned Corrosion present? `None` cannot answer (no
-    /// index to read the pin from).
-    pub corrosion: &'a dyn Fn() -> Option<bool>,
+    /// Is the store's pinned copy of `tool` present (and, given `program`,
+    /// does it hold that program)? `None` cannot answer (no index to read
+    /// the pin from).
+    pub store: &'a dyn Fn(&str, Option<&str>) -> Option<bool>,
 }
 
-/// RFC-0120 D4 / C3 (phase-530 W2) -- the HOST toolchain every census needs:
-/// a C and a C++ compiler, CMake and Ninja, the host Rust target, and the
-/// store-provisioned Corrosion. A census is a host build of the leaf's own
-/// sources, so a host without one of these cannot count anything; this names
-/// the one that is missing instead of a CMake error four frames deep.
+/// The store's pinned copy of `tool`, and `program` inside it when one is
+/// named: `None` when there is no index, no such tool, or no usable install.
+fn store_program(nano_ros_root: &Path, tool: &str, program: Option<&str>) -> Option<PathBuf> {
+    let index =
+        crate::orchestration::sdk_index::SdkIndex::load(&nano_ros_root.join("nros-sdk-index.toml"))
+            .ok()?;
+    let dir = crate::orchestration::sdk_store::tool_dir_usable(&index, tool)?;
+    match program {
+        Some(p) => Some(dir.join(p)).filter(|f| f.is_file()),
+        None => Some(dir),
+    }
+}
+
+/// The `ninja` a host build of C and C++ nodes must be shown: `None` when
+/// one is on `PATH` (CMake finds it itself), else the store's pinned copy, which `nros setup` installs but
+/// puts on no `PATH` outside a contributor's `activate.sh`.
+// Issue 3042.
+#[must_use]
+pub fn host_build_ninja(nano_ros_root: Option<&Path>) -> Option<PathBuf> {
+    if which_on_path("ninja") {
+        return None;
+    }
+    store_program(nano_ros_root?, "ninja", Some("bin/ninja"))
+}
+
+/// The HOST toolchain every census needs: each entry of
+/// [`HOST_BUILD_NEEDS`] the machine lacks, with its remedy.
 ///
 /// `project` is the directory the census's host build runs its cargo in, so
 /// rustup is asked from there (issue 2288: each answer is about the toolchain
@@ -789,74 +886,86 @@ pub fn check_host_toolchain(project: &Path, nano_ros_root: Option<&Path>) -> Vec
             .as_ref()
             .map(|list| (host.clone(), list.iter().any(|l| l == &host)))
     };
-    let corrosion = || {
-        let index = crate::orchestration::sdk_index::SdkIndex::load(
-            &nano_ros_root?.join("nros-sdk-index.toml"),
-        )
-        .ok()?;
-        Some(crate::orchestration::sdk_store::tool_dir_usable(&index, "corrosion").is_some())
+    let store = |tool: &str, program: Option<&str>| {
+        let root = nano_ros_root?;
+        // No index, or an index without the tool, cannot answer.
+        let index =
+            crate::orchestration::sdk_index::SdkIndex::load(&root.join("nros-sdk-index.toml"))
+                .ok()?;
+        index.tool.get(tool)?;
+        Some(store_program(root, tool, program).is_some())
     };
     check_host_toolchain_with(&HostProbe {
         on_path: &on_path,
         host_target: &host_target,
-        corrosion: &corrosion,
+        store: &store,
     })
 }
 
 /// [`check_host_toolchain`] over an injected [`HostProbe`].
 pub(crate) fn check_host_toolchain_with(probe: &HostProbe<'_>) -> Vec<Missing> {
+    const FOR: &str = "for the host build of the image's C and C++ nodes";
     let mut out = Vec::new();
-    let compiler = |env: &str, default: &str| -> String {
-        std::env::var(env)
-            .ok()
-            .filter(|v| !v.trim().is_empty())
-            .and_then(|v| v.split_whitespace().next().map(str::to_string))
-            .unwrap_or_else(|| default.to_string())
-    };
-    for (what, program) in [
-        ("a host C compiler", compiler("CC", "cc")),
-        ("a host C++ compiler", compiler("CXX", "c++")),
-    ] {
-        if !(probe.on_path)(&program) {
-            out.push(Missing {
-                what: format!(
-                    "{what} (`{program}`, for the host build of the image's C and C++ nodes)"
-                ),
-                remedy: "install one, e.g. `sudo apt install build-essential`".to_string(),
-            });
+    for need in HOST_BUILD_NEEDS {
+        match *need {
+            HostNeed::Compiler { what, env, default } => {
+                let program = std::env::var(env)
+                    .ok()
+                    .filter(|v| !v.trim().is_empty())
+                    .and_then(|v| v.split_whitespace().next().map(str::to_string))
+                    .unwrap_or_else(|| default.to_string());
+                if !(probe.on_path)(&program) {
+                    out.push(Missing {
+                        what: format!("{what} (`{program}`, {FOR})"),
+                        remedy: "install one, e.g. `sudo apt install build-essential`".to_string(),
+                    });
+                }
+            }
+            HostNeed::System { program, remedy } => {
+                if !(probe.on_path)(program) {
+                    out.push(Missing {
+                        what: format!("`{program}` ({FOR})"),
+                        remedy: remedy.to_string(),
+                    });
+                }
+            }
+            HostNeed::HostRustTarget => {
+                if let Some((host, false)) = (probe.host_target)() {
+                    out.push(Missing {
+                        what: format!("the host Rust target `{host}` ({FOR})"),
+                        remedy: format!("rustup target add {host}"),
+                    });
+                }
+            }
+            HostNeed::Store { tool, program } => {
+                let name = program.map(|p| p.rsplit('/').next().unwrap_or(p));
+                let missing = match name {
+                    // On PATH, or the store's copy; a store that cannot
+                    // answer leaves PATH as the only answer.
+                    Some(n) => !(probe.on_path)(n) && (probe.store)(tool, program) != Some(true),
+                    None => (probe.store)(tool, None) == Some(false),
+                };
+                if missing {
+                    out.push(Missing {
+                        what: match name {
+                            Some(n) => format!("`{n}` ({FOR})"),
+                            None => format!("the store's pinned {} ({FOR})", display_tool(tool)),
+                        },
+                        remedy: format!("nros setup --tool {tool}"),
+                    });
+                }
+            }
         }
-    }
-    for (tool, remedy) in [
-        (
-            "cmake",
-            "install CMake 3.22 or newer, e.g. `sudo apt install cmake`",
-        ),
-        ("ninja", "nros setup --tool ninja"),
-    ] {
-        if !(probe.on_path)(tool) {
-            out.push(Missing {
-                what: format!("`{tool}` (for the host build of the image's C and C++ nodes)"),
-                remedy: remedy.to_string(),
-            });
-        }
-    }
-    if let Some((host, false)) = (probe.host_target)() {
-        out.push(Missing {
-            what: format!(
-                "the host Rust target `{host}` (for the host build of the image's C and C++ nodes)"
-            ),
-            remedy: format!("rustup target add {host}"),
-        });
-    }
-    if (probe.corrosion)() == Some(false) {
-        out.push(Missing {
-            what:
-                "the store's pinned Corrosion (for the host build of the image's C and C++ nodes)"
-                    .to_string(),
-            remedy: "nros setup --tool corrosion".to_string(),
-        });
     }
     out
+}
+
+/// A store tool's name in prose: `corrosion` reads as Corrosion.
+fn display_tool(tool: &str) -> String {
+    let mut c = tool.chars();
+    c.next()
+        .map(|f| f.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
 }
 
 /// `program` resolves: an absolute or relative path that is a file, or a
@@ -1030,11 +1139,11 @@ mod tests {
     fn the_host_toolchain_check_names_the_one_that_is_missing() {
         let all = |_: &str| true;
         let target_ok = || Some(("x86_64-unknown-linux-gnu".to_string(), true));
-        let corrosion_ok = || Some(true);
+        let store_ok = |_: &str, _: Option<&str>| Some(true);
         let ok = check_host_toolchain_with(&HostProbe {
             on_path: &all,
             host_target: &target_ok,
-            corrosion: &corrosion_ok,
+            store: &store_ok,
         });
         assert!(ok.is_empty(), "{ok:?}");
 
@@ -1043,17 +1152,17 @@ mod tests {
         let missing = check_host_toolchain_with(&HostProbe {
             on_path: &no_cxx,
             host_target: &target_ok,
-            corrosion: &corrosion_ok,
+            store: &store_ok,
         });
         assert_eq!(missing.len(), 1, "{missing:?}");
         assert!(missing[0].what.contains("C++ compiler"), "{missing:?}");
 
         let target_missing = || Some(("x86_64-unknown-linux-gnu".to_string(), false));
-        let no_corrosion = || Some(false);
+        let no_store = |_: &str, _: Option<&str>| Some(false);
         let missing = check_host_toolchain_with(&HostProbe {
             on_path: &all,
             host_target: &target_missing,
-            corrosion: &no_corrosion,
+            store: &no_store,
         });
         let remedies: Vec<&str> = missing.iter().map(|m| m.remedy.as_str()).collect();
         assert_eq!(
@@ -1066,13 +1175,45 @@ mod tests {
 
         // A probe that cannot answer refuses nothing.
         let unknown = || None;
-        let unknown_c = || None;
+        let unknown_store = |_: &str, _: Option<&str>| None;
         let quiet = check_host_toolchain_with(&HostProbe {
             on_path: &all,
             host_target: &unknown,
-            corrosion: &unknown_c,
+            store: &unknown_store,
         });
         assert!(quiet.is_empty());
+    }
+
+    // Issue 3042.
+    /// Ninja off `PATH` is satisfied by the store's pinned copy
+    /// (what `nros setup` installs), and named with that verb when neither
+    /// has it.
+    #[test]
+    fn ninja_is_found_on_path_or_in_the_store() {
+        let no_ninja = |p: &str| p != "ninja";
+        let target_ok = || Some(("x86_64-unknown-linux-gnu".to_string(), true));
+        let in_store = |t: &str, p: Option<&str>| Some(t != "ninja" || p == Some("bin/ninja"));
+        let ok = check_host_toolchain_with(&HostProbe {
+            on_path: &no_ninja,
+            host_target: &target_ok,
+            store: &in_store,
+        });
+        assert!(ok.is_empty(), "{ok:?}");
+
+        for store in [
+            &(|t: &str, _: Option<&str>| Some(t != "ninja"))
+                as &dyn Fn(&str, Option<&str>) -> Option<bool>,
+            &|_: &str, _: Option<&str>| None,
+        ] {
+            let missing = check_host_toolchain_with(&HostProbe {
+                on_path: &no_ninja,
+                host_target: &target_ok,
+                store,
+            });
+            assert_eq!(missing.len(), 1, "{missing:?}");
+            assert!(missing[0].what.starts_with("`ninja`"), "{missing:?}");
+            assert_eq!(missing[0].remedy, "nros setup --tool ninja");
+        }
     }
 
     #[derive(serde::Deserialize)]
