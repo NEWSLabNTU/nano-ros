@@ -58,7 +58,7 @@ pub unsafe extern "C" fn nros_cpp_metadata_dump(
     // path never holds this unstamped body. Run by hand, the probe writes the
     // sidecar itself. Only this entry point reads it: the entry census writes
     // where `NROS_CENSUS_OUT` says (`write_metadata`, not this).
-    let out_path = nros::nros_env::path(&nros::nros_env::NROS_METADATA_OUT).unwrap_or(out_path);
+    let out_path = nros_env::path(&nros_env::NROS_METADATA_OUT).unwrap_or(out_path);
     write_metadata(
         package,
         component,
