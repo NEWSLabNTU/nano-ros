@@ -14,12 +14,13 @@
 //!
 //! The node identity rows (`NROS_NODE_NAME`, `NROS_NODE_NAMESPACE`) are not
 //! here: [`crate::executor::env_identity`] holds them and applies its own rule
-//! where a node is created (issue 2739).
+//! where a node is created.
 //!
 //! Nothing sets this on a target with no environment, so there it answers "not
 //! overridden" and the session keeps its file's mode.
 
-// RFC-0140 D9 (the row), D11 (the one reader sets it).
+// RFC-0140 D9 (the row), D11 (the one reader sets it); the identity rows
+// moved to env_identity for issue 2739.
 
 use nros_rmw::SessionMode;
 use portable_atomic::{AtomicU8, Ordering};
