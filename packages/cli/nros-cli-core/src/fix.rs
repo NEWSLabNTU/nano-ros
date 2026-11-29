@@ -99,6 +99,108 @@ pub struct Finding {
     pub subject: String,
 }
 
+// RFC-0140 D4.
+/// What `nros fix` does with one retired spelling: the input of the
+/// `system.toml` findings, and of the table test over the registry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Plan {
+    /// Mechanical, on the two roads a `system.toml` carries. The row moves to
+    /// the image's knobs table as the knob `to` (`zenoh.frag_max_bytes`, so
+    /// `[image.<id>.knobs.zenoh] frag_max_bytes`), the value multiplied by
+    /// `factor` and checked against the row. A `toml:` spelling moves within
+    /// the knobs table; an `env:` one leaves `[image.<id>] env` for it,
+    /// because an env row naming a registry knob is refused there.
+    MoveToKnobs {
+        /// The knob's dotted key under `[image.<id>.knobs]`.
+        to: String,
+        /// new value = old value x factor.
+        factor: u32,
+        /// The knob's inclusive range, where it states one.
+        range: Option<(i64, i64)>,
+    },
+    /// A `kconfig:`, `cmake:` or `run:` spelling: reported with the spelling
+    /// to use, never edited. A conf file, a CMake cache or a shell carries no
+    /// location `nros fix` can edit.
+    Report {
+        /// What to write instead.
+        to: String,
+        /// new value = old value x factor.
+        factor: u32,
+    },
+    /// An `instead` entry, or a knob retired outright: the text says what to
+    /// do; no edit is offered.
+    Manual {
+        /// What to do instead.
+        instead: String,
+    },
+}
+
+/// The plan for `spelling` on `road`, over the compiled registry (core rows
+/// and the in-tree packages'), or `None` when it is no retired spelling.
+///
+/// A pool carrier's spelling plans to the demand the carrier is derived from
+/// ([`nros_zephyr_build::carried_knob`]), the knob a project states.
+#[must_use]
+pub fn plan(road: nros_zephyr_build::RetiredRoad, spelling: &str) -> Option<Plan> {
+    use nros_zephyr_build::RetiredRoad;
+    if let Some((row, entry)) = nros_zephyr_build::retired_knob_spelling(road, spelling) {
+        if let Some(instead) = row.retired.or(entry.instead) {
+            return Some(Plan::Manual {
+                instead: instead.to_string(),
+            });
+        }
+        let row = nros_zephyr_build::carried_knob(row).unwrap_or(row);
+        let factor = entry.factor;
+        return Some(match road {
+            RetiredRoad::Toml | RetiredRoad::Env => Plan::MoveToKnobs {
+                to: row.image_key.to_string(),
+                factor,
+                range: row.range,
+            },
+            RetiredRoad::Kconfig => Plan::Report {
+                to: row.kconfig.to_string(),
+                factor,
+            },
+            RetiredRoad::Cmake => Plan::Report {
+                to: format!("NROS_OVERRIDE_{}", row.id),
+                factor,
+            },
+            RetiredRoad::Run => Plan::Report {
+                to: row.env.to_string(),
+                factor,
+            },
+        });
+    }
+    // The selections and the run-time variables: a statement or a variable,
+    // never a knobs-table key, so reported or manual.
+    let matches = |e: &nros_zephyr_build::RetiredSpelling| {
+        e.road == road
+            && (e.spelling == spelling
+                || (road == RetiredRoad::Kconfig
+                    && e.spelling.strip_prefix("CONFIG_") == Some(spelling)))
+    };
+    let report = |e: &nros_zephyr_build::RetiredSpelling, to: String| match e.instead {
+        Some(i) => Plan::Manual {
+            instead: i.to_string(),
+        },
+        None => Plan::Report {
+            to,
+            factor: e.factor,
+        },
+    };
+    for st in nros_zephyr_build::STATEMENTS {
+        if let Some(e) = st.retired_spellings.iter().find(|e| matches(e)) {
+            return Some(report(e, format!("[system] {}", st.key)));
+        }
+    }
+    for row in nros_zephyr_build::ENV_ROWS {
+        if let Some(e) = row.retired_spellings.iter().find(|e| matches(e)) {
+            return Some(report(e, row.name.to_string()));
+        }
+    }
+    None
+}
+
 /// Every `system.toml` a workspace states: `<ws>/system.toml`, else
 /// `<ws>/src/*/system.toml`, sorted. The same rule `nros board facts` reads.
 #[must_use]
@@ -144,6 +246,7 @@ pub fn findings_in(file: &SourceFile, ws: &Path) -> Vec<Finding> {
     let mut out = Vec::new();
     for (prefix, t) in image_tables(&table) {
         out.extend(env_rows(file, editable, &prefix, t));
+        out.extend(retired_knob_keys(file, editable, &prefix, t));
         out.extend(retired_board_key(file, editable, &prefix, t));
     }
     out
@@ -263,10 +366,14 @@ fn env_rows(file: &SourceFile, editable: bool, prefix: &[String], t: &toml::Tabl
                 format!("the env row `{key}` sets a registry knob"),
             ),
         };
-        let mut refusal = diag.refusal(detail).at(at.clone());
-        let mut fix = None;
-        match row {
-            None => refusal = refusal.help(retired.clone().unwrap_or_default()),
+        let refusal = diag.refusal(detail).at(at.clone());
+        // An `instead` entry is manual whatever its row (RFC-0140 D4).
+        let manual = matches!(
+            plan(nros_zephyr_build::RetiredRoad::Env, key),
+            Some(Plan::Manual { .. })
+        );
+        let (refusal, fix) = match row.filter(|_| !manual) {
+            None => (refusal.help(retired.clone().unwrap_or_default()), None),
             Some(row) => {
                 let factor = row
                     .retired_spellings
@@ -280,40 +387,21 @@ fn env_rows(file: &SourceFile, editable: bool, prefix: &[String], t: &toml::Tabl
                 // row moves to the demand, the same redirect that refusal
                 // names (`carried_knob`).
                 let row = nros_zephyr_build::carried_knob(row).unwrap_or(row);
-                let (group, name) = row.image_group_name();
-                let mut to_table = prefix.to_vec();
-                to_table.push("knobs".into());
-                to_table.extend(group.split('.').filter(|g| !g.is_empty()).map(String::from));
-                let shown = format!("[{}] {name}", to_table.join("."));
-                match moved_value(row, prefix, raw, factor) {
-                    Ok(value) => {
-                        let scaled = if factor == 1 {
-                            String::new()
-                        } else {
-                            format!(" (the value x {factor})")
-                        };
-                        refusal =
-                            refusal.help(format_args!("state it as `{shown} = {value}`{scaled}"));
-                        fix = editable.then(|| Fix {
-                            path: file.path.clone(),
-                            key_path: key_path.clone(),
-                            at,
-                            edit: Edit::MoveKey {
-                                to_table,
-                                to_key: name.to_string(),
-                                scale: factor,
-                                value,
-                            },
-                        });
-                    }
-                    Err(why) => {
-                        refusal = refusal.help(format_args!(
-                            "state it as `{shown}`; the value cannot move as written: {why}"
-                        ));
-                    }
-                }
+                move_to_knobs(
+                    file,
+                    editable,
+                    prefix,
+                    Moving {
+                        key_path,
+                        at,
+                        raw,
+                        row,
+                        factor,
+                    },
+                    refusal,
+                )
             }
-        }
+        };
         out.push(Finding {
             refusal: refusal.fixable(fix.is_some()),
             fix,
@@ -323,7 +411,154 @@ fn env_rows(file: &SourceFile, editable: bool, prefix: &[String], t: &toml::Tabl
     out
 }
 
-/// An env row's text as the knobs-table value of `row`: times `factor`,
+/// A row on its way to the image's knobs table: where it is now, its value
+/// as written, and the knob it becomes.
+struct Moving<'a> {
+    /// The row's key path now.
+    key_path: Vec<String>,
+    /// The row's key in the file.
+    at: Located,
+    /// Its value as written.
+    raw: &'a toml::Value,
+    /// The knob it is stated as.
+    row: &'static nros_zephyr_build::KnobRow,
+    /// new value = old value x factor.
+    factor: u32,
+}
+
+/// The help and the [`Edit::MoveKey`] that states `m` as `[<prefix>.knobs.
+/// <group>] <name>`, its value converted by [`moved_value`]. A value the
+/// knob refuses gets the reason and no fix.
+fn move_to_knobs(
+    file: &SourceFile,
+    editable: bool,
+    prefix: &[String],
+    m: Moving<'_>,
+    refusal: Refusal,
+) -> (Refusal, Option<Fix>) {
+    let (group, name) = m.row.image_group_name();
+    let mut to_table = prefix.to_vec();
+    to_table.push("knobs".into());
+    to_table.extend(group.split('.').filter(|g| !g.is_empty()).map(String::from));
+    let shown = format!("[{}] {name}", to_table.join("."));
+    match moved_value(m.row, prefix, m.raw, m.factor) {
+        Ok(value) => {
+            let scaled = if m.factor == 1 {
+                String::new()
+            } else {
+                format!(" (the value x {})", m.factor)
+            };
+            let refusal = refusal.help(format_args!("state it as `{shown} = {value}`{scaled}"));
+            let fix = editable.then(|| Fix {
+                path: file.path.clone(),
+                key_path: m.key_path,
+                at: m.at,
+                edit: Edit::MoveKey {
+                    to_table,
+                    to_key: name.to_string(),
+                    scale: m.factor,
+                    value,
+                },
+            });
+            (refusal, fix)
+        }
+        Err(why) => (
+            refusal.help(format_args!(
+                "state it as `{shown}`; the value cannot move as written: {why}"
+            )),
+            None,
+        ),
+    }
+}
+
+// RFC-0140 D4.
+/// Keys of one image table's `knobs` spelled with a retired `toml:`
+/// spelling (NROS-0011): `[image.<id>.knobs.zenoh.wire] frag_max_size` for
+/// `[image.<id>.knobs.zenoh] frag_max_bytes`. A mechanical one moves to the
+/// knob's key with its value converted, as an env row does; a manual one (an
+/// `instead` entry, a knob retired outright) gets the refusal and no fix.
+fn retired_knob_keys(
+    file: &SourceFile,
+    editable: bool,
+    prefix: &[String],
+    t: &toml::Table,
+) -> Vec<Finding> {
+    let Some(knobs) = t.get("knobs").and_then(toml::Value::as_table) else {
+        return Vec::new();
+    };
+    let mut leaves = Vec::new();
+    knob_leaves(knobs, &mut Vec::new(), &mut leaves);
+    let mut out = Vec::new();
+    for (dotted, raw) in leaves {
+        let Some(p) = plan(nros_zephyr_build::RetiredRoad::Toml, &dotted) else {
+            continue;
+        };
+        let mut key_path = prefix.to_vec();
+        key_path.push("knobs".into());
+        key_path.extend(dotted.split('.').map(String::from));
+        let path_refs: Vec<&str> = key_path.iter().map(String::as_str).collect();
+        let Some(at) = file.locate(&path_refs) else {
+            continue;
+        };
+        let (og, on) = dotted.rsplit_once('.').unwrap_or(("", &dotted));
+        let refusal = Diag::RetiredKnobSpelling
+            .refusal(format_args!(
+                "`[{}.knobs.{og}] {on}` is a retired knob spelling",
+                prefix.join(".")
+            ))
+            .at(at.clone());
+        let row = match &p {
+            Plan::MoveToKnobs { to, .. } => nros_zephyr_build::knob_by_image_key(to),
+            Plan::Report { .. } | Plan::Manual { .. } => None,
+        };
+        let (refusal, fix) = match (p, row) {
+            (Plan::MoveToKnobs { factor, .. }, Some(row)) => move_to_knobs(
+                file,
+                editable,
+                prefix,
+                Moving {
+                    key_path,
+                    at,
+                    raw,
+                    row,
+                    factor,
+                },
+                refusal,
+            ),
+            (Plan::Manual { instead }, _) => (refusal.help(instead), None),
+            (Plan::MoveToKnobs { to, .. } | Plan::Report { to, .. }, _) => {
+                (refusal.help(format_args!("use {to}")), None)
+            }
+        };
+        out.push(Finding {
+            refusal: refusal.fixable(fix.is_some()),
+            fix,
+            subject: subject(prefix),
+        });
+    }
+    out
+}
+
+/// Every leaf of a `knobs` table as `(dotted key, value)`: `zenoh.frag` for
+/// `[knobs.zenoh] frag` and for `[knobs] zenoh.frag` alike, the way the
+/// reader flattens it.
+fn knob_leaves<'a>(
+    t: &'a toml::Table,
+    at: &mut Vec<String>,
+    out: &mut Vec<(String, &'a toml::Value)>,
+) {
+    for (k, v) in t {
+        at.push(k.clone());
+        match v.as_table() {
+            Some(sub) => knob_leaves(sub, at, out),
+            None => out.push((at.join("."), v)),
+        }
+        at.pop();
+    }
+}
+
+/// An env row's text (or a retired knobs key's value) as the knobs-table
+/// value of `row`: times `factor`,
 /// typed as the row is, and checked by the same rule `app_rung` reads the
 /// knobs table with.
 fn moved_value(
@@ -992,5 +1227,248 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert!(found[0].fix.is_none());
         assert!(!found[0].refusal.to_string().contains("fix: nros fix"));
+    }
+
+    #[test]
+    fn a_retired_knobs_key_moves_to_its_knob() {
+        let td = ws_with(
+            "[image.talker]\nboard = \"linux\"\n\n\
+             [image.talker.knobs.zenoh.wire]\nfrag_max_size = 2048   # kept\n",
+        );
+        let found = workspace_findings(td.path());
+        assert_eq!(found.len(), 1);
+        let text = found[0].refusal.to_string();
+        assert!(text.starts_with("error[NROS-0011]: "), "{text}");
+        assert!(text.contains("system.toml:5:1"), "{text}");
+        assert!(
+            text.contains("help: state it as `[image.talker.knobs.zenoh] frag_max_bytes = 2048`"),
+            "{text}"
+        );
+        assert!(text.contains("fix: nros fix"), "{text}");
+        assert!(reads_back(&td, "talker").is_err(), "the reader refuses it");
+        let new = fixed(&td);
+        assert!(!new.contains("frag_max_size"), "{new}");
+        assert!(!new.contains("[image.talker.knobs.zenoh.wire]"), "{new}");
+        assert!(new.contains("frag_max_bytes = 2048"), "{new}");
+        assert!(workspace_findings(td.path()).is_empty());
+        assert_eq!(
+            reads_back(&td, "talker").unwrap()["NROS_ZENOH_FRAG_MAX_BYTES"],
+            "2048"
+        );
+    }
+
+    #[test]
+    fn a_retired_knobs_key_whose_value_leaves_the_range_is_refused_naming_it() {
+        let td = ws_with(
+            "[image.talker]\nboard = \"linux\"\n[image.talker.knobs.log]\nbuffer_size = 5000\n",
+        );
+        let found = workspace_findings(td.path());
+        assert_eq!(found.len(), 1);
+        assert!(found[0].fix.is_none());
+        let text = found[0].refusal.to_string();
+        assert!(text.contains("the value cannot move as written"), "{text}");
+        assert!(text.contains("in 128..=4096"), "{text}");
+        assert!(!text.contains("fix: nros fix"), "{text}");
+    }
+
+    // ---- the table test over every retired spelling (RFC-0140 D4) ----
+    //
+    // Case by case from the compiled registry (core rows and the in-tree
+    // packages'), so a new retired entry is covered the day it lands: a
+    // mechanical `toml:` or `env:` spelling in a `system.toml` is moved to the
+    // image's knobs table by `nros fix`, its value scaled and read back by
+    // `nros build`'s own reader; a `kconfig:`, `cmake:` or `run:` spelling is
+    // reported, never edited; an `instead` entry, or a knob retired outright,
+    // offers no edit.
+
+    use nros_zephyr_build::{KNOBS, KnobRow, RetiredRoad, RetiredSpelling};
+
+    /// An old value whose scaled value is inside the knob's range.
+    fn old_int(row: &KnobRow, e: &RetiredSpelling) -> i64 {
+        let f = i64::from(e.factor);
+        let v = match row.range {
+            Some((lo, _)) => (lo.max(1) + f - 1) / f,
+            None => 2,
+        };
+        if let Some((_, hi)) = row.range {
+            assert!(
+                v * f <= hi,
+                "{}: no old value fits its range",
+                row.image_key
+            );
+        }
+        v
+    }
+
+    /// `(the old value as TOML text, what the knob must hold after the move)`
+    /// for `row`'s type.
+    fn values(row: &KnobRow, e: &RetiredSpelling) -> (String, KnobValue) {
+        match row.ty {
+            Some("bool") => ("true".into(), KnobValue::Bool(true)),
+            Some("string") => ("\"x\"".into(), KnobValue::Str("x".into())),
+            Some("enum" | "enum_list") => {
+                let c = row.choices.first().copied().unwrap_or("x");
+                (format!("\"{c}\""), KnobValue::Str(c.into()))
+            }
+            _ => {
+                let v = old_int(row, e);
+                (v.to_string(), KnobValue::Int(v * i64::from(e.factor)))
+            }
+        }
+    }
+
+    fn lookup<'a>(t: &'a toml::Table, path: &[&str]) -> Option<&'a toml::Value> {
+        let (last, tables) = path.split_last()?;
+        let mut cur = t;
+        for k in tables {
+            cur = cur.get(*k)?.as_table()?;
+        }
+        cur.get(*last)
+    }
+
+    fn as_toml(v: &KnobValue) -> toml::Value {
+        match v {
+            KnobValue::Int(n) => toml::Value::Integer(*n),
+            KnobValue::Bool(b) => toml::Value::Boolean(*b),
+            KnobValue::Str(s) => toml::Value::String(s.clone()),
+        }
+    }
+
+    /// Write `system`, collect, and for a mechanical entry apply, write back
+    /// and check the knob moved and `nros build` reads it.
+    fn moves(what: &str, system: &str, from: &[&str], manual: bool, e: &RetiredSpelling) {
+        let td = ws_with(system);
+        let found = workspace_findings(td.path());
+        assert_eq!(found.len(), 1, "{what}: {found:?}");
+        let text = found[0].refusal.to_string();
+        assert!(text.starts_with("error[NROS-0011]: "), "{what}: {text}");
+        if manual {
+            assert!(found[0].fix.is_none(), "{what}: a manual entry was edited");
+            assert!(!text.contains("fix: nros fix"), "{what}: {text}");
+            return;
+        }
+        let Some(Plan::MoveToKnobs { to, factor, .. }) = plan(e.road, e.spelling) else {
+            panic!("{what}: not a move");
+        };
+        assert_eq!(factor, e.factor, "{what}");
+        let row = nros_zephyr_build::knob_by_image_key(&to).expect("the plan names a knob");
+        let (_, want) = values(row, e);
+        assert!(
+            matches!(&found[0].fix, Some(Fix { edit: Edit::MoveKey { value, scale, .. }, .. })
+                if *value == want && *scale == e.factor),
+            "{what}: {:?}",
+            found[0].fix
+        );
+        let new = fixed(&td);
+        let t: toml::Table = new.parse().unwrap();
+        let mut at = vec!["image", "t", "knobs"];
+        at.extend(to.split('.'));
+        assert_eq!(lookup(&t, &at), Some(&as_toml(&want)), "{what}:\n{new}");
+        assert!(
+            lookup(&t, from).is_none(),
+            "{what}: the old key stayed:\n{new}"
+        );
+        assert!(
+            workspace_findings(td.path()).is_empty(),
+            "{what}: still refused:\n{new}"
+        );
+        let rows = reads_back(&td, "t").unwrap_or_else(|e| panic!("{what}: {e}\n{new}"));
+        let (_, rendered) = crate::cmd::leaf_settings::knob_env_row("image.t.knobs", &to, &want)
+            .unwrap_or_else(|e| panic!("{what}: {e}"));
+        assert_eq!(rows.get(row.env), Some(&rendered), "{what}:\n{new}");
+    }
+
+    #[test]
+    fn nros_fix_handles_every_retired_spelling_by_its_road() {
+        let (mut moved, mut reported, mut manual) = (0, 0, 0);
+        for row in KNOBS {
+            for e in row.retired_spellings {
+                let is_manual = row.retired.is_some() || e.instead.is_some();
+                let what = format!("{}:{} (row {})", e.road.as_str(), e.spelling, row.image_key);
+                let p = plan(e.road, e.spelling).unwrap_or_else(|| panic!("{what}: no plan"));
+                if is_manual {
+                    assert!(matches!(p, Plan::Manual { .. }), "{what}: {p:?}");
+                }
+                let target = nros_zephyr_build::carried_knob(row).unwrap_or(row);
+                match e.road {
+                    RetiredRoad::Toml => {
+                        let (og, on) = e.spelling.rsplit_once('.').expect("a knob has a group");
+                        let (old, _) = values(target, e);
+                        let mut from = vec!["image", "t", "knobs"];
+                        from.extend(e.spelling.split('.'));
+                        moves(
+                            &what,
+                            &format!(
+                                "[image.t]\nboard = \"linux\"\n\n[image.t.knobs.{og}]\n{on} = {old}\n"
+                            ),
+                            &from,
+                            is_manual,
+                            e,
+                        );
+                    }
+                    RetiredRoad::Env => {
+                        let (old, _) = values(target, e);
+                        let old = old.trim_matches('"');
+                        moves(
+                            &what,
+                            &format!(
+                                "[image.t]\nboard = \"linux\"\n\n[image.t.env]\n{} = \"{old}\"\n",
+                                e.spelling
+                            ),
+                            &["image", "t", "env", e.spelling],
+                            is_manual,
+                            e,
+                        );
+                    }
+                    RetiredRoad::Kconfig | RetiredRoad::Cmake | RetiredRoad::Run => {
+                        if !is_manual {
+                            let to = match e.road {
+                                RetiredRoad::Kconfig => target.kconfig.to_string(),
+                                RetiredRoad::Cmake => format!("NROS_OVERRIDE_{}", target.id),
+                                _ => target.env.to_string(),
+                            };
+                            assert_eq!(
+                                p,
+                                Plan::Report {
+                                    to,
+                                    factor: e.factor
+                                },
+                                "{what}"
+                            );
+                        }
+                    }
+                }
+                match p {
+                    Plan::MoveToKnobs { .. } => moved += 1,
+                    Plan::Report { .. } => reported += 1,
+                    Plan::Manual { .. } => manual += 1,
+                }
+            }
+        }
+        // The selections and the run-time variables: reported or manual,
+        // never edited (a conf file or a shell has no location to edit).
+        let others = nros_zephyr_build::STATEMENTS
+            .iter()
+            .flat_map(|s| s.retired_spellings)
+            .chain(
+                nros_zephyr_build::ENV_ROWS
+                    .iter()
+                    .flat_map(|r| r.retired_spellings),
+            );
+        for e in others {
+            let p = plan(e.road, e.spelling).unwrap_or_else(|| panic!("{}", e.spelling));
+            match (e.instead, p) {
+                (Some(_), Plan::Manual { .. }) => manual += 1,
+                (None, Plan::Report { factor, .. }) if factor == e.factor => reported += 1,
+                (_, p) => panic!("{}: {p:?}", e.spelling),
+            }
+        }
+        eprintln!("nros fix table: {moved} moved, {reported} reported, {manual} manual");
+        // Not vacuous: the registry carries moves on both editable roads,
+        // reports and manual entries.
+        assert!(
+            moved > 100 && reported > 50 && manual > 0,
+            "{moved} {reported} {manual}"
+        );
     }
 }
