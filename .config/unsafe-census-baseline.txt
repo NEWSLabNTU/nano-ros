@@ -46,7 +46,7 @@ nros-board-threadx                        48   0     1      14      0
 nros-board-threadx-linux                  12   1     0       8      0
 nros-board-threadx-qemu-riscv64           13   1     0       4      0
 nros-board-zephyr                         36   0     1      11      0
-nros-bridge                               36   1     0       8      0
+nros-bridge                               38   1     0       8      0
 nros-build                                 1   0     0       0      0
 nros-build-helpers                         2   0     0       2      0
 nros-c                                   600  107     7     528      0
@@ -77,7 +77,7 @@ nros-rmw-cyclonedds                        9   0     7       1      0
 nros-rmw-cyclonedds-sys                    2   0     0       1      0
 nros-rmw-metadata                          1   0     0       0      0
 nros-rmw-xrce-cffi                         4   2     0       7      0
-nros-rmw-zenoh                           148  12     5      21      0
+nros-rmw-zenoh                           147  12     5      21      0
 nros-runner-lifetime                       1   0     0       0      0
 nros-sizes-build                          32   0     0       0      0
 nros-smoltcp                             113  19     2      11      0
