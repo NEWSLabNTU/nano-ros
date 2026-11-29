@@ -268,6 +268,11 @@ Acceptance: on the FreeRTOS QEMU board, an injected overrun is throttled at
 its budget and logged, a deadline miss runs its policy, and the other sched
 tasks keep their deadlines.
 
+Found while building it:
+[issue 3034](../issues/3034-freertos-config-layout-switch-behind-nros-define.md),
+a per-image define that the shared FreeRTOS config turns into a
+layout-changing macro splits `StaticTask_t` between the kernel and zenoh-pico.
+
 ### W6 — a time source hook for timestamps
 
 - **Status:** DROPPED (moved to phase-582, 2026-11-19)
