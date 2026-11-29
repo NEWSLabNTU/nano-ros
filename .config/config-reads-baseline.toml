@@ -9,8 +9,8 @@
 #   env-row        a read of an `env` row outside nros-env (RFC-0140 D11)
 #   dynamic        the name is not readable at the read site
 
-baseline_entries = 98
-baseline_sites = 155
+baseline_entries = 97
+baseline_sites = 154
 
 [[bypass]]
 category = "env-row"
