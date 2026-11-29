@@ -151,7 +151,13 @@ is already a package. What is missing is measured in RFC-0135's Motivation:
 - **Owner:** nros 241 (2026-11-29), with phase-578 W5, whose CLI half
   (`nros board show` lists a board's examples, `nros new --example` copies
   one) is #5088.
-- **Status:** OPEN
+- **Status:** OPEN. Host boards done (2026-11-29): `linux`,
+  `linux-aarch64-musl`, `freertos-posix` and `threadx-linux` carry their
+  pair, written by `scripts/gen-board-examples.py`, and gate `just check
+  board-examples` holds both halves below, with the other 15 keys in its
+  `PENDING` ratchet. Measured: the `linux` pair copies and builds with
+  `nros build`. Still to come: the other platforms, the derived fixture rows,
+  and the `nros check` examples step.
 - Every in-tree board key gains at least one example. On main
   (2026-11-29) none of the 17 in-tree board packages has an `examples/`
   directory, so all 19 keys need one, not only the five named when this item

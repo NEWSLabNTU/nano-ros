@@ -174,9 +174,12 @@ pub fn scaffold_project(p: &WorkspaceProject<'_>) -> Result<PathBuf> {
         bringup_dir.join(crate::cmd::ws::LEAF_CONTRACT),
         bringup_contract(&p.node),
     )?;
+    // A package's message crates land in `src/<pkg>/generated/` (issue
+    // 2470), one level below the root `/generated/`, so both are ignored.
     std::fs::write(
         p.dir.join(".gitignore"),
-        "/build/\n/generated/\n/target/\n/.cargo/\nCargo.lock\n/src/*/metadata/\n",
+        "/build/\n/generated/\n/target/\n/.cargo/\nCargo.lock\n/src/*/metadata/\n\
+         /src/*/generated/\n",
     )?;
     std::fs::write(p.dir.join(WORKSPACE_MARKER), WORKSPACE_MARKER_BODY)?;
     Ok(bringup_dir)
