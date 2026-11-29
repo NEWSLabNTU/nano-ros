@@ -43,7 +43,7 @@ nros-board-mps2-an385-freertos             3   0     0       1      0
 nros-board-nuttx                          32   0     0      15      0
 nros-board-nuttx-qemu                      4   0     0       3      0
 nros-board-threadx                        48   0     1      14      0
-nros-board-threadx-linux                  12   1     0       8      0
+nros-board-threadx-linux                  11   1     0       7      0
 nros-board-threadx-qemu-riscv64           13   1     0       4      0
 nros-board-zephyr                         36   0     1      11      0
 nros-bridge                               38   1     0       8      0
@@ -56,7 +56,7 @@ nros-cli-core                             49   0     0       0      0
 nros-condvar-contract                     10   0     1       2      0
 nros-core                                  3   0     2       3      0
 nros-cpp                                1193  52     0     474      0
-nros-env                                  13   1     0       6      0
+nros-env                                  17   1     0       7      0
 nros-log                                  26   0     7       2      0
 nros-macros                               25   0     1       4      0
 nros-node                                950  290    44     204      0
@@ -72,7 +72,7 @@ nros-platform-mps2-an385                  24   6     3       8      0
 nros-platform-stm32f4                     15   6     3       2      0
 nros-port-metric-bench                     3   0     0       3      0
 nros-rmw                                  21   7    11      13      0
-nros-rmw-cffi                            414  44     8     235      0
+nros-rmw-cffi                            413  44     8     234      0
 nros-rmw-cyclonedds                        9   0     7       1      0
 nros-rmw-cyclonedds-sys                    2   0     0       1      0
 nros-rmw-metadata                          1   0     0       0      0
