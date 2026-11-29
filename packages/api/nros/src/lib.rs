@@ -226,13 +226,6 @@ pub mod init;
 #[cfg(any(target_os = "linux", target_os = "nuttx"))]
 pub mod env;
 
-// RFC-0140 D11.
-/// The one run-time reader of environment variables and its rows, re-exported so the C and C++ surfaces and the boards read an
-/// operational row (`NROS_CENSUS_OUT`, `NROS_ENTRY_SPIN_MS`, ...) through the
-/// same function as every other road. Every target: a row on a target with no
-/// environment reads as unset.
-pub use nros_env;
-
 /// The boot task census of a Linux process (`/proc/self/task`), one reader
 /// for both Linux runners. Linux only, as [`mod@env`] is.
 #[cfg(target_os = "linux")]

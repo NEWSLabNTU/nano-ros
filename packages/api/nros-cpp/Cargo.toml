@@ -257,6 +257,7 @@ embedded-only-reason = "staticlib+lib: the host build has no panic runtime for t
 # issue 1765 — NO `ffi-size-markers`: the size probe requests it for its own
 # nested build, and a linked image must not carry the markers. See nros-c.
 nros = { version = "0.6.0", path = "../nros", default-features = false, features = ["macros"] }
+nros-env = { version = "0.6.0", path = "../../core/nros-env" }
 nros-node.workspace = true
 # Phase 241.D3-rev — bundle the C umbrella as an rlib so `libnros_cpp.a` carries the
 # full C ABI + the cffi shim + the force-linked RMW backend (one archive, one std).
