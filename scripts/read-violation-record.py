@@ -80,6 +80,7 @@ RULES = (
     # index in the ladder, declared the ladder's length (the record carries no
     # name; resolve the index through the model's degradation levels).
     "hazard-level-runtime",
+    "budget-overrun-runtime",
 )
 
 

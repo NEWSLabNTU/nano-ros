@@ -583,7 +583,7 @@ pub struct Violation {
 /// can carry a string. Append only: a capture or a RAM dump taken before a
 /// reorder would silently decode as the wrong rule, which is the class the
 /// callback-trace marker ids are frozen against (`callback_trace.rs`).
-pub const RULE_IDS: [&str; 17] = [
+pub const RULE_IDS: [&str; 18] = [
     "rate-hierarchy-runtime",
     "max-age-runtime",
     "max-latency-runtime",
@@ -609,6 +609,10 @@ pub const RULE_IDS: [&str; 17] = [
     // phase-560 W8 (play_launch phase 102 M5 E7) -- the fallback level a
     // hazard's ladder is on, at detection and on every fall.
     "hazard-level-runtime",
+    // phase-575 W5 / RFC-0142 D1 -- code 18: a budget server stopped a sched
+    // task's job. Measured: the CPU it used in the window, in microseconds;
+    // declared: its `budget_us`.
+    "budget-overrun-runtime",
 ];
 
 /// The wire code of `rule` ([`RULE_IDS`] index + 1), or 0 for a rule the

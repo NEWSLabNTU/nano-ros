@@ -16358,6 +16358,167 @@ fn trace_sink_lock() -> std::sync::MutexGuard<'static, ()> {
     LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// phase-575 W5 / RFC-0142 D1 -- an overrun a port's budget server posts for
+/// a level is recorded by that level's next pass, as a
+/// `budget-overrun-runtime` violation through the one record path, once.
+#[test]
+fn a_posted_budget_overrun_is_recorded_by_the_levels_next_pass() {
+    let mut executor: Executor = executor_with_clock(MockSession::new());
+    // A level no other test spins at: the pending report is image-global.
+    assert!(executor.set_level(26));
+    let nid = executor.node_builder("w5_overrun").build().unwrap();
+    executor
+        .node_mut(nid)
+        .create_subscription::<TestMsg, _>("/w5/in", |_m: &TestMsg| {})
+        .unwrap();
+    let meta = executor.entries[0].as_ref().unwrap();
+    let arena_ptr = executor.arena.as_ptr() as *const u8;
+    let sub_ptr = unsafe { arena_ptr.add(meta.offset) } as *const MockSubscriber;
+    // Arm the monitors: a verdict before the first spin is counted, not kept.
+    let _ = executor.spin_once(core::time::Duration::from_millis(0));
+    super::budget_overrun::nros_sched_budget_overrun(26, 2_400, 2_000);
+    let (data, len) = encode_test_msg(1);
+    unsafe { &*sub_ptr }.load(data, len);
+    let _ = executor.spin_once(core::time::Duration::from_millis(0));
+    let mut seen = alloc::vec::Vec::new();
+    executor.drain_violations(|v| seen.push((v.rule, v.measured, v.declared)));
+    assert_eq!(
+        seen,
+        [("budget-overrun-runtime", 2_400, 2_000)],
+        "the posted overrun, recorded once"
+    );
+    unsafe { &*sub_ptr }.load(data, len);
+    let _ = executor.spin_once(core::time::Duration::from_millis(0));
+    let mut again = alloc::vec::Vec::new();
+    executor.drain_violations(|v| again.push(v.rule));
+    assert!(!again.contains(&"budget-overrun-runtime"), "{again:?}");
+}
+
+/// RFC-0142 D1 -- in a level image a pass that dispatches releases one job
+/// (28) before its first callback start and completes it (29) when it ends,
+/// both carrying `level << 24 | seq`; the next job of that level carries the
+/// next seq, and a pass that dispatches nothing emits neither.
+#[cfg(feature = "trace-callbacks")]
+#[test]
+fn a_level_pass_that_dispatches_is_one_job_released_and_completed() {
+    use super::callback_trace::{
+        MARKER_END, MARKER_JOB_COMPLETE, MARKER_JOB_RELEASED, MARKER_START, end, job_pass_begin,
+        job_pass_end, sched_event_arg, set_trace_sink, start,
+    };
+    use core::cell::RefCell;
+    let _g = trace_sink_lock();
+    std::thread_local! {
+        static EVENTS: RefCell<alloc::vec::Vec<(u32, u32)>> =
+            const { RefCell::new(alloc::vec::Vec::new()) };
+    }
+    unsafe extern "C" fn sink(id: u32, arg: u32) {
+        if (18..=19).contains(&id) || (28..=31).contains(&id) {
+            EVENTS.with(|e| e.borrow_mut().push((id, arg)));
+        }
+    }
+    set_trace_sink(Some(sink));
+    // Level 7 over slots 40 and 41 (this test's own, so other tests' slots
+    // keep their marks).
+    let level = 7u8;
+    let pass = |n: usize| {
+        job_pass_begin(level, [40usize, 41].into_iter(), true);
+        for k in 0..n {
+            start(40 + k as u8);
+            end(40 + k as u8);
+        }
+        job_pass_end(level);
+        EVENTS.with(|e| core::mem::take(&mut *e.borrow_mut()))
+    };
+    let first = pass(2);
+    let seq0 = match first.first() {
+        Some(&(MARKER_JOB_RELEASED, arg)) => arg & 0x00FF_FFFF,
+        other => panic!("the pass does not open with a release: {other:?} in {first:?}"),
+    };
+    assert_eq!(
+        first,
+        [
+            (MARKER_JOB_RELEASED, sched_event_arg(level, seq0)),
+            (MARKER_START, 40),
+            (MARKER_END, 40),
+            (MARKER_START, 41),
+            (MARKER_END, 41),
+            (MARKER_JOB_COMPLETE, sched_event_arg(level, seq0)),
+        ],
+        "one job per pass, however many callbacks it runs"
+    );
+    assert_eq!(pass(0), [], "a pass that dispatches nothing is no job");
+    assert_eq!(
+        pass(1).first(),
+        Some(&(MARKER_JOB_RELEASED, sched_event_arg(level, seq0 + 1))),
+        "the next job carries the next seq"
+    );
+    set_trace_sink(None);
+}
+
+/// RFC-0142 D1 / issue 3035 -- an image with no levels (a tier image, one
+/// executor per task, every one its own level 0) emits no job events, since
+/// its task field would collide.
+#[cfg(feature = "trace-callbacks")]
+#[test]
+fn an_image_without_levels_emits_no_job_events() {
+    use super::callback_trace::{end, job_pass_begin, job_pass_end, set_trace_sink, start};
+    use core::cell::RefCell;
+    let _g = trace_sink_lock();
+    std::thread_local! {
+        static EVENTS: RefCell<alloc::vec::Vec<(u32, u32)>> =
+            const { RefCell::new(alloc::vec::Vec::new()) };
+    }
+    unsafe extern "C" fn sink(id: u32, arg: u32) {
+        if (28..=31).contains(&id) {
+            EVENTS.with(|e| e.borrow_mut().push((id, arg)));
+        }
+    }
+    set_trace_sink(Some(sink));
+    job_pass_begin(9, [50usize].into_iter(), false);
+    start(50);
+    end(50);
+    job_pass_end(9);
+    assert_eq!(EVENTS.with(|e| core::mem::take(&mut *e.borrow_mut())), []);
+    set_trace_sink(None);
+}
+
+/// RFC-0142 D1 -- the budget events a port's C server emits (30, 31) carry
+/// its level and that level's current job seq.
+#[cfg(feature = "trace-callbacks")]
+#[test]
+fn a_port_budget_event_carries_the_level_and_its_current_job() {
+    use super::callback_trace::{
+        MARKER_BUDGET_EXHAUSTED, MARKER_BUDGET_REPLENISHED, job_seq, sched_event_arg,
+        set_trace_sink,
+    };
+    use core::cell::RefCell;
+    let _g = trace_sink_lock();
+    std::thread_local! {
+        static EVENTS: RefCell<alloc::vec::Vec<(u32, u32)>> =
+            const { RefCell::new(alloc::vec::Vec::new()) };
+    }
+    unsafe extern "C" fn sink(id: u32, arg: u32) {
+        if (28..=31).contains(&id) {
+            EVENTS.with(|e| e.borrow_mut().push((id, arg)));
+        }
+    }
+    set_trace_sink(Some(sink));
+    let level = 11u8;
+    let seq = job_seq(level);
+    super::trace_marker::nros_trace_sched_event(MARKER_BUDGET_EXHAUSTED, u32::from(level));
+    super::trace_marker::nros_trace_sched_event(MARKER_BUDGET_REPLENISHED, u32::from(level));
+    // An id outside 28..=31 emits nothing.
+    super::trace_marker::nros_trace_sched_event(19, u32::from(level));
+    assert_eq!(
+        EVENTS.with(|e| core::mem::take(&mut *e.borrow_mut())),
+        [
+            (MARKER_BUDGET_EXHAUSTED, sched_event_arg(level, seq)),
+            (MARKER_BUDGET_REPLENISHED, sched_event_arg(level, seq)),
+        ]
+    );
+    set_trace_sink(None);
+}
+
 /// phase-474 I3 -- a subscription opted in to take tracing emits one TAKE
 /// event per sample, before its callback's start, and the stamp pair when the
 /// slot names where the stamp is; a subscription not opted in emits none.

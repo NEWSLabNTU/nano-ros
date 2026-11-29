@@ -64,7 +64,7 @@ int main(void) {
     CHECK(rclc_trace_marker(RCLC_TRACE_APP_MARKER_LAST, 42u) == RCL_RET_OK);
 
     /* Every executor id is refused, loudly, and emits nothing. */
-    for (uint32_t id = 16; id <= 27; id++) {
+    for (uint32_t id = 16; id <= 31; id++) {
         rcl_reset_error();
         CHECK(rclc_trace_marker(id, 1u) == RCL_RET_INVALID_ARGUMENT);
         CHECK(rcl_error_is_set());

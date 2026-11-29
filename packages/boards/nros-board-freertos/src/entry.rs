@@ -833,12 +833,14 @@ fn install_park(crt: &mut ::nros::node_runtime::ExecutorNodeRuntime) {
 unsafe extern "C" {
     /// phase-575 W5 -- the port's sporadic server (`freertos_task_glue.c`),
     /// shared with the C runner: enforces a `real_time` sched task's budget on
-    /// the CALLING task by priority. 1 when the port holds it.
+    /// the CALLING task by priority. 1 when the port holds it. `level` is the
+    /// task's level, which its budget events and overrun reports carry.
     fn nros_freertos_apply_current_budget(
         name: *const core::ffi::c_char,
         sched_task_class: *const core::ffi::c_char,
         budget_us: u64,
         period_us: u64,
+        level: u32,
     ) -> i32;
 }
 
@@ -854,7 +856,7 @@ fn c_str_into<'b>(buf: &'b mut [u8], s: &str) -> &'b [u8] {
 /// with its sched task's budget and period. `true` when the port holds the
 /// budget; a sched task that declares none is untouched, and one the server
 /// refuses says so on the console (the executor's budget then remains).
-fn apply_port_budget(sched_task: &SchedTaskSpec<'_>) -> bool {
+fn apply_port_budget(sched_task: &SchedTaskSpec<'_>, level: u8) -> bool {
     let (Some(class), Some(budget), Some(period)) =
         (sched_task.class, sched_task.budget_us, sched_task.period_us)
     else {
@@ -871,6 +873,7 @@ fn apply_port_budget(sched_task: &SchedTaskSpec<'_>) -> bool {
             class.as_ptr().cast(),
             budget,
             period,
+            u32::from(level),
         ) == 1
     }
 }
@@ -933,7 +936,7 @@ where
 
     // phase-575 W5 -- the port's server on this task, which already holds its
     // declared priority from task creation (the priority the server restores).
-    let port = apply_port_budget(&sched_task);
+    let port = apply_port_budget(&sched_task, level);
     // SAFETY: once, on this level's own task.
     let worker = match unsafe { core.open_level(level) } {
         Ok(w) => w,

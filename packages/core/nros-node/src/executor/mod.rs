@@ -121,6 +121,9 @@ pub mod exec_lock;
 // phase-509 P7 (RFC-0108 D8) -- each executor's level and the image's per-level
 // liveness. Plain atomics, no RMW: every build carries it.
 pub mod level_liveness;
+// phase-575 W5 / RFC-0142 D1 -- a port budget server's overruns, recorded by
+// the level's own pass. Plain atomics: every build carries it.
+pub mod budget_overrun;
 pub use level_liveness::{
     MAX_LEVELS, every_level_alive, level_count, level_last_spin_us, level_spins, sched_task_level,
     sched_task_level_by, set_level_count, take_every_level_alive,

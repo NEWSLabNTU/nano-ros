@@ -263,6 +263,9 @@ typedef struct {
     unsigned long mutexes_held;
     uint32_t throttles;
     uint8_t throttled;
+    /* The task's level, for its budget events and overrun reports;
+     * NROS_FREERTOS_BUDGET_NO_LEVEL when the runner has no levels. */
+    uint32_t level;
 } nros_freertos_budget_server_t;
 
 static nros_freertos_budget_server_t g_budget[NROS_FREERTOS_MAX_BUDGET_SERVERS];
@@ -360,6 +363,15 @@ static uint64_t budget_run_ns(const nros_freertos_budget_server_t* s) {
 /* The shared decision (nros-platform `board/budget.rs`, unit-tested on the
  * host): throttle, restore, or keep, with a mutex holder's throttle deferred
  * and an overrun carried as debt into the next window. */
+/* RFC-0142 D1 -- the executor's (nros-node): the budget events 30 and 31 into
+ * the trace, and the overrun into the level's one violation path, which its
+ * next pass records. Both are lock-free and safe from the timer task. */
+extern void nros_trace_sched_event(uint32_t id, uint32_t task);
+extern void nros_sched_budget_overrun(uint32_t level, uint32_t measured_us, uint32_t budget_us);
+#define NROS_TRACE_BUDGET_EXHAUSTED 30u
+#define NROS_TRACE_BUDGET_REPLENISHED 31u
+#define NROS_FREERTOS_BUDGET_NO_LEVEL 0xFFu
+
 extern uint8_t nros_sched_budget_step(uint64_t* window_end_ns, uint64_t* base_ns, uint64_t now_ns,
                                       uint64_t run_ns, uint64_t mutexes_held, uint8_t throttled,
                                       uint64_t budget_ns, uint64_t period_ns);
@@ -380,18 +392,27 @@ static void budget_poll(TimerHandle_t timer) {
             vTaskPrioritySet(s->task, (UBaseType_t)NROS_FREERTOS_BUDGET_FLOOR_PRIORITY);
             s->throttled = 1;
             s->throttles += 1u;
+            const uint64_t used_ns = run - s->run_at_window_ns;
+            if (s->level != NROS_FREERTOS_BUDGET_NO_LEVEL) {
+                nros_trace_sched_event(NROS_TRACE_BUDGET_EXHAUSTED, s->level);
+                nros_sched_budget_overrun(s->level, (uint32_t)(used_ns / 1000u),
+                                          (uint32_t)(s->budget_ns / 1000u));
+            }
             if (s->throttles == 1u || (s->throttles % NROS_FREERTOS_BUDGET_REPORT_EVERY) == 0u) {
-                budget_report(s, "exhausted", run - s->run_at_window_ns);
+                budget_report(s, "exhausted", used_ns);
             }
         } else if (action == 2u) {
             vTaskPrioritySet(s->task, s->priority);
             s->throttled = 0;
+            if (s->level != NROS_FREERTOS_BUDGET_NO_LEVEL) {
+                nros_trace_sched_event(NROS_TRACE_BUDGET_REPLENISHED, s->level);
+            }
         }
     }
 }
 
 int nros_freertos_apply_current_budget(const char* name, const char* sched_task_class,
-                                       uint64_t budget_us, uint64_t period_us) {
+                                       uint64_t budget_us, uint64_t period_us, uint32_t level) {
     if (sched_task_class == NULL || strcmp(sched_task_class, "real_time") != 0 || budget_us == 0u ||
         period_us == 0u) {
         return 0;
@@ -436,6 +457,7 @@ int nros_freertos_apply_current_budget(const char* name, const char* sched_task_
     s->in_at_ns = nros_platform_clock_ns();
     s->on_cpu = 1u; /* registered on the task itself, which is running */
     s->mutexes_held = 0u;
+    s->level = level;
     s->run_at_window_ns = 0u;
     s->window_end_ns = s->in_at_ns + s->period_ns;
     s->throttles = 0u;
@@ -465,7 +487,8 @@ int nros_freertos_apply_current_budget(const char* name, const char* sched_task_
 #else /* !NROS_FREERTOS_BUDGET_SERVER */
 
 int nros_freertos_apply_current_budget(const char* name, const char* sched_task_class,
-                                       uint64_t budget_us, uint64_t period_us) {
+                                       uint64_t budget_us, uint64_t period_us, uint32_t level) {
+    (void)level;
     if (sched_task_class == NULL || strcmp(sched_task_class, "real_time") != 0 || budget_us == 0u ||
         period_us == 0u) {
         return 0;

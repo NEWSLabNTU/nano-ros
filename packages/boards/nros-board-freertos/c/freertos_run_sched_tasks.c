@@ -85,9 +85,13 @@ extern uint64_t nros_platform_clock_ns(void);
 
 /* phase-575 W5 -- the port's sporadic server (freertos_task_glue.c): enforces a
  * `real_time` row's budget on the CALLING task by priority. 1 when the port
- * holds the budget, 0 otherwise (said on the console when one was declared). */
+ * holds the budget, 0 otherwise (said on the console when one was declared).
+ * `level` is the task's level, which its budget events and overrun reports
+ * carry; NROS_FREERTOS_BUDGET_NO_LEVEL for a runner without levels. */
+#define NROS_FREERTOS_BUDGET_NO_LEVEL 0xFFu
 extern int nros_freertos_apply_current_budget(const char* name, const char* sched_task_class,
-                                              uint64_t budget_us, uint64_t period_us);
+                                              uint64_t budget_us, uint64_t period_us,
+                                              uint32_t level);
 
 /* nros_board_network_wait: weak no-op in <rclc/detail/main.h> (phase-432 W3.1 moved
  * it there from the C++ sibling main.hpp so a pure C entry links); strong
@@ -425,7 +429,8 @@ static void freertos_sched_task(void* arg) {
      * runner's executor keeps its own cooperative copy too: it carries no
      * per-task context id to hand over. */
     (void)nros_freertos_apply_current_budget(ctx->name, ctx->spec->sched_task_class,
-                                             ctx->spec->budget_us, ctx->spec->period_us);
+                                             ctx->spec->budget_us, ctx->spec->period_us,
+                                             NROS_FREERTOS_BUDGET_NO_LEVEL);
 
     /* Open a borrowed executor that shares the primary session. The primary
      * executor (boot task) must outlive this task — the startup sequence
@@ -1172,7 +1177,8 @@ static void freertos_level_task(void* arg) {
     (void)freertos_apply_sched_task_priority(ctx->name, ctx->priority);
     /* phase-575 W5 -- after the priority, which the server restores on refill. */
     int port_budget = nros_freertos_apply_current_budget(
-        ctx->name, ctx->spec->sched_task_class, ctx->spec->budget_us, ctx->spec->period_us);
+        ctx->name, ctx->spec->sched_task_class, ctx->spec->budget_us, ctx->spec->period_us,
+        (uint32_t)ctx->level);
 
     int rc = nros_cpp_level_open(ctx->scheduler, ctx->level, ctx->name, ctx->stack_bytes);
     void* owner = nros_cpp_scheduler_owner(ctx->scheduler);

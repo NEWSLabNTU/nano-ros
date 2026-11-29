@@ -154,6 +154,23 @@ pub const MARKER_TAKE_STAMP_SEC: u32 = 26;
 /// [`MARKER_TAKE_STAMP_SEC`].
 pub const MARKER_TAKE_STAMP_NSEC: u32 = 27;
 
+// RFC-0142 D1 -- a scheduled task's jobs and its budget. `arg` is
+// `task << 24 | job seq` (seq low 24 bits), `task` the sched task's level.
+/// A job was released: the first dispatch of a pass that runs work.
+pub const MARKER_JOB_RELEASED: u32 = 28;
+/// The job's last callback returned.
+pub const MARKER_JOB_COMPLETE: u32 = 29;
+/// A budget server stopped the task (throttled).
+pub const MARKER_BUDGET_EXHAUSTED: u32 = 30;
+/// The server let the task run again.
+pub const MARKER_BUDGET_REPLENISHED: u32 = 31;
+
+/// The `arg` of [`MARKER_JOB_RELEASED`] .. [`MARKER_BUDGET_REPLENISHED`].
+#[must_use]
+pub const fn sched_event_arg(task: u8, job_seq: u32) -> u32 {
+    ((task as u32) << 24) | (job_seq & 0x00FF_FFFF)
+}
+
 // issue 2641 -- the application's block sits below every id above.
 const _: () = assert!(super::trace_marker::APP_MARKER_LAST < MARKER_REGISTER);
 
@@ -377,6 +394,7 @@ pub(crate) fn register(handle: usize, kind: EntryKind, name: TraceName<'_>) {
 #[inline]
 pub(crate) fn start(handle: u8) {
     if let Some(sink) = sink() {
+        job_open_for(sink, handle);
         emit(sink, MARKER_START, handle as u32);
     }
 }
@@ -416,6 +434,87 @@ pub(crate) fn violation(seq: u32, v: &super::monitor::Violation) {
 // ---------------------------------------------------------------------------
 
 use core::sync::atomic::{AtomicU16, AtomicU32};
+
+// ---------------------------------------------------------------------------
+// RFC-0142 D1 -- a scheduled task's jobs (28, 29), in a level image.
+//
+// A level's pass keeps no release grid, so a job is a pass that runs work:
+// it is released (28) at the first callback start the pass emits, and
+// complete (29) when the pass ends. `task` is the pass's level. The pass marks
+// its band's slots with its level as it begins (`job_pass_begin`), so the
+// dispatch hook, which knows only the slot, opens the right level's job, and
+// it does so on whatever thread runs the pass. A timer tick the sampling
+// leaves untraced (`NROS_TRACE_TIMER_EVERY`) emits no start, so it opens no
+// job either.
+//
+// Only an image with levels (the pass passes `level_count() > 0`): a tier
+// image runs one executor per task, each its own level 0, so the task field
+// would collide. That image emits no 28 or 29 (issue 3035).
+// ---------------------------------------------------------------------------
+
+use core::sync::atomic::{AtomicBool, AtomicU8};
+
+use super::level_liveness::MAX_LEVELS;
+
+/// Each slot's level plus one, as its band's last pass marked it; 0 = none.
+static SLOT_LEVEL: [AtomicU8; SLOTS] = [const { AtomicU8::new(0) }; SLOTS];
+/// Whether `level`'s current pass has released a job.
+static JOB_OPEN: [AtomicBool; MAX_LEVELS] = [const { AtomicBool::new(false) }; MAX_LEVELS];
+/// `level`'s next job's sequence number.
+static JOB_SEQ: [AtomicU32; MAX_LEVELS] = [const { AtomicU32::new(0) }; MAX_LEVELS];
+
+/// A pass of `level` begins over `slots`. A no-op unless `levels_on` (the
+/// image runs levels: `level_liveness::level_count() > 0`), and with no sink
+/// installed.
+pub(crate) fn job_pass_begin(level: u8, slots: impl Iterator<Item = usize>, levels_on: bool) {
+    if !levels_on || sink().is_none() {
+        return;
+    }
+    let mark = level.saturating_add(1);
+    for s in slots {
+        if let Some(cell) = SLOT_LEVEL.get(s) {
+            cell.store(mark, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Release `handle`'s level's job if its pass has not yet.
+fn job_open_for(sink: TraceSink, handle: u8) {
+    let mark = SLOT_LEVEL[handle as usize].load(Ordering::Relaxed);
+    if mark == 0 {
+        return;
+    }
+    let level = mark - 1;
+    let Some(open) = JOB_OPEN.get(level as usize) else {
+        return;
+    };
+    if !open.swap(true, Ordering::AcqRel) {
+        let seq = JOB_SEQ[level as usize].load(Ordering::Relaxed);
+        emit(sink, MARKER_JOB_RELEASED, sched_event_arg(level, seq));
+    }
+}
+
+/// A pass of `level` ends: complete its job, if it released one.
+pub(crate) fn job_pass_end(level: u8) {
+    let Some(open) = JOB_OPEN.get(level as usize) else {
+        return;
+    };
+    if !open.swap(false, Ordering::AcqRel) {
+        return;
+    }
+    let seq = JOB_SEQ[level as usize].fetch_add(1, Ordering::Relaxed);
+    if let Some(sink) = sink() {
+        emit(sink, MARKER_JOB_COMPLETE, sched_event_arg(level, seq));
+    }
+}
+
+/// `level`'s current job's sequence number: the one its next 28 carries, or
+/// the open job's. For a port's budget events (30, 31).
+pub fn job_seq(level: u8) -> u32 {
+    JOB_SEQ
+        .get(level as usize)
+        .map_or(0, |s| s.load(Ordering::Relaxed))
+}
 
 /// Slot indices the events can carry (`handle` is a `u8`).
 const SLOTS: usize = 256;

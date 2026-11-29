@@ -306,6 +306,14 @@ As built:
   (`nros_sched_budget_step`), which the C server calls and the host
   unit-tests. The case is `a_throttle_deferred_past_the_window_is_applied_in_the_next_one`,
   mutation-checked against a refill that forgives the debt.
+- **Trace events (RFC-0142 D1, amended).** The executor's pass emits job
+  released (28) and complete (29), and the port's server emits budget
+  exhausted (30) and replenished (31). Each carries the level as the task
+  field. The server posts each overrun per level, and the level's next pass
+  records it as a `budget-overrun-runtime` violation (rule code 18), through
+  the executor's one record path. A tier image emits none of 28..31
+  ([issue 3035](../issues/3035-tier-images-emit-no-sched-trace-events.md)).
+  Host-tested, and both new paths are mutation-checked.
 - **p95, not the single worst.** The test compares the boot level's
   95th-percentile late release. Under QEMU the single worst is emulation:
   one stall of exactly 217,828 us appeared in an idle run once and in a

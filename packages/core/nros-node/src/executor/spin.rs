@@ -12862,6 +12862,13 @@ impl<'s> Executor<'s> {
             _ => (s.worker.level, s.worker.band),
         };
         let band_mask = s.band_slots(level, band);
+        // RFC-0142 D1 -- this pass's job, opened at its first traced dispatch.
+        #[cfg(feature = "trace-callbacks")]
+        super::callback_trace::job_pass_begin(
+            level,
+            band_mask.iter_ones(),
+            super::level_liveness::level_count() > 0,
+        );
         let is_band_pass = matches!(mode, PassMode::Band(_));
         let window_thread = window_lock.and_then(|l| l.current_thread()).unwrap_or(0);
 
@@ -13839,6 +13846,15 @@ impl<'s> Executor<'s> {
         for v in deadline_misses {
             s.violations.record(v);
         }
+        // phase-575 W5 / RFC-0142 D1 -- an overrun the port's budget server
+        // posted for this level, recorded through the one violation path.
+        if let Some((measured, declared)) = super::budget_overrun::take(level) {
+            s.violations
+                .record(super::budget_overrun::violation(measured, declared));
+        }
+        // RFC-0142 D1 -- the job this pass released, if any, is complete.
+        #[cfg(feature = "trace-callbacks")]
+        super::callback_trace::job_pass_end(level);
         // phase-509 P9b item 2 -- the rules and the executor-wide chores
         // below are the executor's own worker's. Issue 2020 -- the band's
         // own components' ticks are the band's.

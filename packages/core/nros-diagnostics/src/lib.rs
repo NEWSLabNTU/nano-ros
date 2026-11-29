@@ -68,6 +68,11 @@ pub const RULE_HAZARD_ROUTE: &str = "hazard-route-runtime";
 /// is the report's `level` (and its message). A GUARANTEE: which level this
 /// image is on is its own behaviour.
 pub const RULE_HAZARD_LEVEL: &str = "hazard-level-runtime";
+/// A budget server stopped a scheduled task's job: it had used its declared
+/// CPU budget for the period. Measured: the CPU the job used in the window,
+/// in microseconds; declared: its `budget_us`. A GUARANTEE: the server is the
+/// image's own enforcement.
+pub const RULE_BUDGET_OVERRUN: &str = "budget-overrun-runtime";
 
 /// The human message of one report. `level` is the level a
 /// [`RULE_HAZARD_LEVEL`] report names; every other rule passes `""` and reads
