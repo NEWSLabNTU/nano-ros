@@ -50,8 +50,10 @@ export ZEPHYR_SDK_INSTALL_DIR="$(nros locate tool zephyr-sdk)"
 ```
 
 The second line installs Corrosion, which `nros build` needs for a C or
-C++ node on this board and which the board's own setup does not fetch yet.
-If a build already failed without it, run the line and build again.
+C++ node on this board. Only 0.6.0-nros12 and earlier need it: their board
+setup does not fetch Corrosion, and a later release's does, so there the
+line changes nothing. If a build already failed without it, run the line
+and build again.
 
 That fetches what the board needs into a shared store under `~/.nros`: the
 Zephyr SDK, the zenoh-pico sources, the Rust target, and Renode. It installs
