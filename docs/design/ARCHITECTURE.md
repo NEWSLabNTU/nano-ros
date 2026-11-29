@@ -344,6 +344,10 @@ boards self-describe their dependencies.
   libraries are named only in the node's own CMake, and resolve against a user-provided
   sysroot found on the locate ladder; the build checks every dynamic symbol against that
   sysroot before the device ever loads it → RFC-0144 (Stable).
+- A test is an image that states what its console must show (`[image.<id>.test]`, the same
+  grading as `nros run --expect`). `nros test` builds and runs every such image whose board
+  runs on this machine, real silicon only when named, and an absent named board fails rather
+  than skips → RFC-0146 (Stable).
 - ThreadX runs one executor per sched task over one shared session, stacks from a byte pool,
   preemption threshold set at creation → RFC-0053 (Stable).
 - `nros setup` as the single toolchain/SDK entrypoint, index-driven from `nros-sdk-index.toml`
