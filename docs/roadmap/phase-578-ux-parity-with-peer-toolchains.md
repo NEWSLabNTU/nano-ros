@@ -277,14 +277,21 @@ copies and builds.
     `--board` (none is attached here, and every hardware board in the
     catalog needs a vendor SDK this host lacks); the selection rules are
     unit-tested (`cmd::test::tests`).
-  - **W6.c — the templates (D5).** The talker templates' image gains a test
-    expecting the first `Publishing:` line.
+  - **W6.c — the templates (D5).** DONE. The talker templates' image gains a test
+    expecting the first `Publishing:` line (`nros new --template talker`,
+    every language; other roles carry none).
 
 Run a project's test images on their target (host, emulator, or an attached
 board), grading each by its console output, with one summary.
 
 Acceptance: a scaffolded project's test image passes on the FreeRTOS QEMU
 board and on the host, and a failing one is reported with its output.
+
+Met 2026-11-30 (host 175): fresh `nros new --template talker` projects,
+nothing added, `nros test`: PASS for Rust and C on `linux` (host, 29.8 s and
+21.5 s cold) and on `mps2-an385-freertos` (`qemu:mps2-an385`, 42.7 s and
+44.4 s cold), each exiting 0. A test whose expectation the image never prints
+FAILs with its console tail and log path, and `nros test` exits 1.
 
 ### W7 — a board catalog page a user can filter
 

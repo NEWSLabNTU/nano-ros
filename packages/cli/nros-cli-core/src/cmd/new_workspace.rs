@@ -203,7 +203,7 @@ fn bringup_system_toml(p: &WorkspaceProject<'_>) -> String {
          \n[image.{id}]\nboard = \"{board}\"\n{locator}{os_config}\
          # The stack allowance this image is measured under: the\n\
          # template it was made from. Remove it once the image no longer is one.\n\
-         stack_floor_image = \"{floor_key}\"\n",
+         stack_floor_image = \"{floor_key}\"\n{test}",
         name = p.node.name,
         rmw = p.rmw,
         ed = p.ros_edition,
@@ -213,11 +213,27 @@ fn bringup_system_toml(p: &WorkspaceProject<'_>) -> String {
         id = p.image_id,
         board = p.board,
         floor_key = stack_floor_template_key(p.node.template, p.node.lang, p.rmw, p.board),
+        test = template_test(p),
         os_config = if p.main_stack.is_some() {
             format!("os_config = [\"{STACK_CONF}\"]\n")
         } else {
             String::new()
         },
+    )
+}
+
+// RFC-0146 D5.
+/// A talker's image is a test: it passes once the talker publishes, on every
+/// board and in every language (each talker prints `Publishing: '...'`).
+/// Other templates carry none.
+fn template_test(p: &WorkspaceProject<'_>) -> String {
+    if p.node.template != Role::Talker {
+        return String::new();
+    }
+    format!(
+        "\n# `nros test` runs this image and passes once the talker publishes.\n\
+         [image.{id}.test]\nexpect = [\"Publishing:\"]\n",
+        id = p.image_id
     )
 }
 
@@ -1485,6 +1501,11 @@ mod tests {
         let block: crate::orchestration::image::ImageBlock =
             doc["image"]["baremetal"].clone().try_into().unwrap();
         assert_eq!(block.stack_floor_image.as_deref(), Some(key.as_str()));
+        // RFC-0146 D5 -- the talker's image is a test that `nros test` runs
+        // with nothing added, read the same by both readers.
+        let test = leaf.test.expect("the talker's image is a test");
+        assert_eq!(test.expect, ["Publishing:"]);
+        assert_eq!(block.test, Some(test));
 
         // issue 2270 -- the contract states what the talker's code does, so
         // the first build sizes from it rather than from defaults.
@@ -1592,6 +1613,39 @@ mod tests {
                 "{lang:?}: {cmake}"
             );
             std::fs::remove_dir_all(&ws).unwrap();
+        }
+    }
+
+    // RFC-0146 D5.
+    /// Only the talker template's image is a test: a listener prints nothing
+    /// a test could wait for on its own.
+    #[test]
+    fn only_a_talker_project_s_image_carries_a_test() {
+        for (role, has) in [
+            (Role::Talker, true),
+            (Role::Listener, false),
+            (Role::Server, false),
+        ] {
+            let mut node = talker("probe_node");
+            node.template = role;
+            let text = bringup_system_toml(&WorkspaceProject {
+                dir: PathBuf::from("/ws"),
+                node,
+                board: "mps2-an385-freertos",
+                image_id: "freertos",
+                rmw: "zenoh",
+                ros_edition: "humble",
+                locator: None,
+                main_stack: None,
+            });
+            assert_eq!(
+                text.contains("[image.freertos.test]"),
+                has,
+                "{role:?}: {text}"
+            );
+            let doc: crate::orchestration::cargo_metadata_schema::SystemToml =
+                toml::from_str(&text).unwrap();
+            doc.validate_image_networks().unwrap();
         }
     }
 

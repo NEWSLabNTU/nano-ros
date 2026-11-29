@@ -198,10 +198,14 @@ name = "sensor_node"
 [image.freertos]
 board = "mps2-an385-freertos"
 stack_floor_image = "talker/rust/zenoh@mps2-an385-freertos"
+
+# `nros test` runs this image and passes once the talker publishes.
+[image.freertos.test]
+expect = ["Publishing:"]
 ```
 
 A C or C++ project's file is the same, but for `c` or `cpp` in place of
-`rust` on the last line. The bringup holds `package.xml`, this
+`rust` on the `stack_floor_image` line. The bringup holds `package.xml`, this
 `system.toml` and a contract file that chapter 3 looks at, and no code. Its
 three tables answer three questions:
 
@@ -217,7 +221,9 @@ three tables answer three questions:
   the board states: TCP to `10.0.2.2:7447`, over the board's emulated
   Ethernet. `stack_floor_image` names the template the image was made from,
   whose measured stack use the build checks this image against; remove it
-  once the image is no longer that template.
+  once the image is no longer that template. Its `test` table makes the
+  image a test: `nros test` builds it, runs it, and passes once a console
+  line contains `Publishing:` ([Test an image](../guide/deploy/test-an-image.md)).
 
 Every configuration choice of the project lives in this file, never in a
 node package. Moving the talker to another board is another `[image.*]`
