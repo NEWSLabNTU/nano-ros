@@ -1952,6 +1952,38 @@
       "prompt": "nros-log records held for delivery"
     },
     {
+      "id": "LOG_FORMAT",
+      "name": "log.format",
+      "table": "log",
+      "field": "format",
+      "surface": "[image.<id>.knobs.log] format",
+      "env": "NROS_LOG_FORMAT",
+      "kconfig": "CONFIG_NROS_LOG_FORMAT",
+      "cmake_override": "NROS_OVERRIDE_LOG_FORMAT",
+      "board_key": null,
+      "type": "enum",
+      "range": null,
+      "choices": [
+        "text",
+        "compact"
+      ],
+      "default": {
+        "from": "kconfig",
+        "choices": [
+          {
+            "value": "\"text\"",
+            "when": null
+          }
+        ]
+      },
+      "scope": "image",
+      "class": "public",
+      "package": null,
+      "retired": null,
+      "retired_spellings": [],
+      "prompt": "How log records leave the board"
+    },
+    {
       "id": "LOG_MAX_LEVEL",
       "name": "log.max_level",
       "table": "log",

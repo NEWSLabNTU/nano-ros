@@ -10,6 +10,7 @@
 //! | `NROS_LOG_BUFFER_BYTES`      | 256     | the per-call formatting buffer (issue 1037)     |
 //! | `NROS_LOG_EARLY_RECORDS`    | 4       | records held for delivery (issues 1037, 2000)   |
 //! | `NROS_LOG_ROSOUT_RECORDS`   | 16      | the `/rosout` queue depth (issue 1037)          |
+//! | `NROS_LOG_FORMAT`           | `text`  | finished text, or compact frames (see below)   |
 //!
 //! and derives one `cfg`, `nros_log_clock`, from the platform's `clock`
 //! CAPABILITY (below).
@@ -44,6 +45,16 @@
 //! knob and the value to state. A name that cargo no longer knew would fail as
 //! "unknown feature" with no word about the knob, and the RFC-0103 rule for
 //! retired names is the same: keep the refusal, never drop the row.
+//!
+//! # The compact format
+//!
+//! `NROS_LOG_FORMAT=compact` sends each record as an index into the ELF's
+//! `.nros_log` section plus its raw arguments, and the host formats it. Two
+//! things cannot work then, and each stops the build naming the way back
+//! (`format = "text"`): the `rosout` feature, which publishes finished text,
+//! and a platform or board that does not declare
+//! `[capabilities] compact_log_section = true`, the promise that its linker
+//! script keeps the section out of flash.
 //!
 //! # The clock is a capability, not a knob (issue 1037)
 //!
@@ -136,6 +147,26 @@ fn main() {
         .or(rungs.max_level);
     let max_level = family(&MAX_LEVEL, max_level_stated);
 
+    println!("cargo:rerun-if-env-changed=NROS_LOG_FORMAT");
+    let compact = match nros_zephyr_build::knob("NROS_LOG_FORMAT")
+        .stated_choice()
+        .as_deref()
+    {
+        None | Some("text") => false,
+        Some("compact") => true,
+        // `stated_choice` refuses anything outside the registry's members.
+        Some(other) => unreachable!("log.format = {other}"),
+    };
+    if compact {
+        if let Some(why) = compact_refusal(
+            env::var_os("CARGO_FEATURE_ROSOUT").is_some(),
+            build.as_ref().map(|r| r.platform.as_str()),
+            build.as_ref().and_then(|r| r.capability(COMPACT_SECTION)),
+        ) {
+            panic!("\n\nnros-log: {why}\n");
+        }
+    }
+
     let clock = clock(build.as_ref());
     println!("cargo::rustc-check-cfg=cfg(nros_log_clock)");
     if clock {
@@ -163,10 +194,47 @@ fn main() {
          pub(crate) const EARLY_RECORDS: usize = {early_records};\n\
          /// `NROS_LOG_ROSOUT_RECORDS`: the `/rosout` queue depth.\n\
          #[cfg_attr(not(feature = \"rosout\"), allow(dead_code))]\n\
-         pub(crate) const ROSOUT_RECORDS: usize = {rosout_records};\n",
+         pub(crate) const ROSOUT_RECORDS: usize = {rosout_records};\n\
+         /// `NROS_LOG_FORMAT`: `true` when records leave the board compact.\n\
+         pub(crate) const COMPACT: bool = {compact};\n",
         name = LOG_LEVELS[max_level],
     );
     std::fs::write(Path::new(&out_dir).join("nros_log_config.rs"), contents).unwrap();
+}
+
+/// The capability a platform or board declares when its linker script places
+/// the `.nros_log` section `(INFO)`: kept in the ELF, loaded nowhere.
+const COMPACT_SECTION: &str = "compact_log_section";
+
+// RFC-0145 D3/D7, ruled 2026-11-29.
+/// Why a `log.format = compact` image cannot be built, or `None`.
+///
+/// `rosout` publishes finished text, which a compact image never has on the
+/// board. A road whose linker script does not place the string section would
+/// load every format string into flash, which is the cost compact exists to
+/// remove, so it stops instead of building something that only looks smaller.
+fn compact_refusal(rosout: bool, platform: Option<&str>, placed: Option<bool>) -> Option<String> {
+    if rosout {
+        return Some(
+            "/rosout needs finished log text, and this image logs in the compact format \
+             (NROS_LOG_FORMAT=compact). Set `[knobs.log] format = \"text\"` to publish \
+             /rosout, or turn the `rosout` feature off."
+                .to_string(),
+        );
+    }
+    if placed == Some(true) {
+        return None;
+    }
+    let road = platform.map_or_else(
+        || "this build names no platform".to_string(),
+        |p| format!("platform `{p}` does not declare `[capabilities] {COMPACT_SECTION} = true`"),
+    );
+    Some(format!(
+        "NROS_LOG_FORMAT=compact needs a linker script that keeps the `.nros_log` \
+         section in the ELF without loading it, and {road}. Set \
+         `[knobs.log] format = \"text\"`, or build for a board whose linker script \
+         places it."
+    ))
 }
 
 /// One knob and the retired feature family it replaced (every family here
