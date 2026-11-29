@@ -2660,11 +2660,11 @@ pub const ENV_OVERRIDES_RMW: &str = "overrides system.toml's rmw=";
 
 /// Issue 2739 — `$NROS_NODE_NAME` renaming the image's one stated node
 /// (`nros_node::executor::env_identity::apply`):
-/// `NROS_NODE_NAME=<env> renames node `<stated>`, the image's only node`.
+/// ``NROS_NODE_NAME=<env> renames node `<stated>`, the image's only node``.
 pub const ENV_RENAMES_ONLY_NODE: &str = ", the image's only node";
 
 /// Issue 2739 — `$NROS_NODE_NAMESPACE` replacing a node's differing stated
-/// namespace: `NROS_NODE_NAMESPACE=<env> overrides node `<name>`'s namespace `<stated>``.
+/// namespace: ``NROS_NODE_NAMESPACE=<env> overrides node `<name>`'s namespace `<stated>` ``.
 pub const ENV_OVERRIDES_NODE_NAMESPACE: &str = "'s namespace `";
 
 /// RFC-0140 D9 — `$NROS_SESSION_MODE` overriding the session file's `mode`:
