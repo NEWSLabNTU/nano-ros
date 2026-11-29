@@ -33,6 +33,8 @@ GOLDEN="$ROOT/packages/cli/nros-cli-core/testdata/entry/px4_sched_tasks.cpp.gold
 source "$ROOT/scripts/build/check-skip.sh"
 # shellcheck source=scripts/lib/grep-q.sh
 source "$ROOT/scripts/lib/grep-q.sh"
+# shellcheck source=scripts/lib/cmake-message.sh
+source "$ROOT/scripts/lib/cmake-message.sh"
 command -v cmake >/dev/null 2>&1 || {
     nros_check_unverified px4-thread-stacks "cmake not on PATH" || exit 1
     exit 0
@@ -94,7 +96,7 @@ case_() {
         bad "$name: refused, expected accepted:"; sed 's/^/    /' "$TMP/out.txt" >&2
     elif [ "$expect" = refuse ] && [ $rc -eq 0 ]; then
         bad "$name: ACCEPTED, expected a refusal"
-    elif [ "$mention" != - ] && [[ "$(cat "$TMP/out.txt")" != *"$mention"* ]]; then
+    elif [ "$mention" != - ] && ! nros_cmake_says "$(cat "$TMP/out.txt")" "$mention"; then
         bad "$name: output does not name '$mention':"; sed 's/^/    /' "$TMP/out.txt" >&2
     else
         printf '  ok  %s\n' "$name"
@@ -177,7 +179,8 @@ self_test() {
     rc=0
     cmake -DM="$MODULE" -DHEADER="$TMP/no-floor.h" -DEXPECT_FLOOR=0 -DPTR=4 -DMAIN=8192 \
         -DPLATFORM=nuttx -DQUEUES= -P "$TMP/check.cmake" >"$TMP/out.txt" 2>&1 || rc=$?
-    if [ $rc -eq 0 ] || [[ "$(cat "$TMP/out.txt")" != *"defines no"* ]]; then
+    if [ $rc -eq 0 ] || ! nros_cmake_says "$(cat "$TMP/out.txt")" \
+        "defines no NROS_EXECUTOR_MAIN_STACK_MIN"; then
         bad "a header with no NROS_EXECUTOR_MAIN_STACK_MIN was not refused"
     else
         printf '  ok  %s\n' "header without the floor refused"
