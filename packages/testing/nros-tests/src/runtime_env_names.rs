@@ -16,7 +16,14 @@
 //!   `${NAME}` is a CMake variable: there only `$ENV{NAME}` reads the
 //!   environment;
 //! - the quoted name beside a reader call: `getenv(`, `var(`, `var_os(`, a
-//!   typed `env_<type>(` helper, or Python's `environ`.
+//!   typed `env_<type>(` helper, or Python's `environ`;
+//! - in Rust, the variable's `nros-env` row passed as a call's argument,
+//!   `reader(&NAME` or `reader(&nros_env::NAME` (`nros_env::path`, `get`,
+//!   `resolve`, and the readers inside the crate such as `usize_or`). The
+//!   row is a `static` named after the variable, and `nros-env` is the one
+//!   reader (RFC-0140 D11), so a call taking the row reads the variable. The
+//!   row's own definition (`name: "NAME"`) and the sweep table's bare
+//!   `&NAME,` are not calls, and are not reads.
 //!
 //! A line that only bakes or writes the name (`option_env!`, `env!(`,
 //! `rerun-if-env-changed`, `rustc-env`, `set_var`, `remove_var`, `setenv`, a
@@ -102,6 +109,23 @@ const READER_CALLS: [&str; 10] = [
     "env_usize(",
 ];
 
+/// `(&NAME` or `(&path::to::NAME`, with `NAME` whole: an `nros-env` row
+/// passed as a call's first argument.
+fn row_passed_to_call(line: &str, name: &str) -> bool {
+    let mut rest = line;
+    while let Some(at) = rest.find("(&") {
+        let tail = &rest[at + 2..];
+        let path: &str = &tail[..tail
+            .find(|c: char| !(is_name_char(c) || c == ':'))
+            .unwrap_or(tail.len())];
+        if path.rsplit("::").next() == Some(name) {
+            return true;
+        }
+        rest = tail;
+    }
+    false
+}
+
 /// True if `line`, from the file `path`, reads the environment variable
 /// `name` at run time.
 pub fn reads_at_runtime(path: &str, line: &str, name: &str) -> bool {
@@ -110,6 +134,9 @@ pub fn reads_at_runtime(path: &str, line: &str, name: &str) -> bool {
         return line.contains(&format!("$ENV{{{name}}}"));
     }
     if shell_expands(line, name) {
+        return true;
+    }
+    if path.ends_with(".rs") && row_passed_to_call(line, name) {
         return true;
     }
     let quoted = format!("\"{name}\"");
@@ -224,6 +251,45 @@ mod tests {
 
     // In CMake `${NAME}` is a CMake variable, which is how the build-time
     // locator reached the first version of this check as a "read".
+    // A row of the one reader passed to a call is a read; the row's
+    // definition and the sweep table naming it are not, and a longer row
+    // name does not stand for a shorter one.
+    #[test]
+    fn an_nros_env_row_passed_to_a_reader_is_a_read() {
+        let name = "NROS_ENTRY_SPIN_STEP_MS";
+        let rs = "packages/core/nros-env/src/lib.rs";
+        assert!(reads_at_runtime(
+            rs,
+            "    usize_or(&NROS_ENTRY_SPIN_STEP_MS, 10)",
+            name
+        ));
+        assert!(reads_at_runtime(
+            "packages/api/nros-c/src/census.rs",
+            "        nros_env::path(&nros_env::NROS_ENTRY_SPIN_STEP_MS)",
+            name
+        ));
+        assert!(!reads_at_runtime(
+            "packages/core/nros-env/src/rows.rs",
+            "    name: \"NROS_ENTRY_SPIN_STEP_MS\",",
+            name
+        ));
+        assert!(!reads_at_runtime(
+            "packages/core/nros-env/src/rows.rs",
+            "    &NROS_ENTRY_SPIN_STEP_MS,",
+            name
+        ));
+        assert!(!reads_at_runtime(
+            rs,
+            "    get(&NROS_ENTRY_SPIN_STEP_MS_X)",
+            name
+        ));
+        assert!(!reads_at_runtime(
+            "scripts/x.py",
+            "f(&NROS_ENTRY_SPIN_STEP_MS)",
+            name
+        ));
+    }
+
     #[test]
     fn a_cmake_variable_is_not_an_environment_read() {
         let line = r#"set(_loc "${NROS_ENTRY_LOCATOR}")"#;
