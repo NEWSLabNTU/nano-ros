@@ -23,6 +23,8 @@ pub struct ElfLink {
     pub interp: Option<String>,
     /// Every `DT_NEEDED`, in order.
     pub needed: Vec<String>,
+    /// `ET_DYN`: a position-independent executable (or a shared object).
+    pub pie: bool,
 }
 
 /// Read [`ElfLink`] from an ELF's bytes.
@@ -37,7 +39,10 @@ pub fn read(bytes: &[u8]) -> Result<ElfLink, String> {
 fn read_as<H: FileHeader<Endian = object::Endianness>>(bytes: &[u8]) -> Result<ElfLink, String> {
     let header = H::parse(bytes).map_err(|e| e.to_string())?;
     let endian = header.endian().map_err(|e| e.to_string())?;
-    let mut out = ElfLink::default();
+    let mut out = ElfLink {
+        pie: header.e_type(endian) == elf::ET_DYN,
+        ..ElfLink::default()
+    };
     for ph in header
         .program_headers(endian, bytes)
         .map_err(|e| e.to_string())?
@@ -106,6 +111,16 @@ pub fn verdict(
             Some(i) if i != loader => Err(format!(
                 "`{qualified}` names the program interpreter {i}, and its board's loader is \
                  {loader}: the device would not run it."
+            )),
+            // A non-PIE executable copies the C library's data objects into
+            // itself from the library it was linked against, and zig's is a
+            // stub whose data objects share addresses: `__environ` and
+            // `__stack_chk_guard` became one slot (measured, musl 1.2.3).
+            Some(_) if !got.pie => Err(format!(
+                "`{qualified}` links dynamically and is not position-independent, so it \
+                 copies the C library's data objects into itself from the library it was \
+                 linked against, which may not be the device's. Link it with `-pie` \
+                 (and compile it `-fPIE`), as the board's toolchain does."
             )),
             Some(_) if got.needed.iter().all(|n| is_libc(n)) => Ok(Some(format!(
                 "`{qualified}` links dynamically and needs only the C library ({}); a static \
@@ -195,6 +210,7 @@ mod tests {
         ElfLink {
             interp: Some(LOADER.into()),
             needed: needed.iter().map(|s| (*s).to_string()).collect(),
+            pie: true,
         }
     }
 
@@ -226,6 +242,7 @@ mod tests {
         let got = ElfLink {
             interp: None,
             needed: vec!["libfoo.so".into()],
+            pie: false,
         };
         assert!(verdict("a:b", LinkMode::Static, LOADER, &got).is_err());
     }
@@ -252,6 +269,19 @@ mod tests {
     }
 
     #[test]
+    fn a_dynamic_image_that_is_not_position_independent_is_refused() {
+        let got = ElfLink {
+            pie: false,
+            ..dynamic(&["libc.so"])
+        };
+        let e = verdict("a:b", LinkMode::Dynamic, LOADER, &got).unwrap_err();
+        assert!(
+            e.contains("-pie") && e.contains("position-independent"),
+            "{e}"
+        );
+    }
+
+    #[test]
     fn a_dynamic_statement_with_a_static_elf_is_refused() {
         let e = verdict("a:b", LinkMode::Dynamic, LOADER, &ElfLink::default()).unwrap_err();
         assert!(e.contains("no program"), "{e}");
@@ -262,6 +292,7 @@ mod tests {
         let got = ElfLink {
             interp: Some("/lib/ld-linux-aarch64.so.1".into()),
             needed: vec!["libc.so.6".into()],
+            pie: true,
         };
         let e = verdict("a:b", LinkMode::Dynamic, LOADER, &got).unwrap_err();
         assert!(e.contains("ld-linux-aarch64") && e.contains(LOADER), "{e}");
