@@ -69,7 +69,7 @@ mod hosted {
     /// `$NROS_CENSUS_OUT`, with an empty value read as unset: the row's one
     /// reader, which the C++ and Rust funnels call too (RFC-0140 D11).
     fn census_out_path() -> Option<&'static str> {
-        nros::nros_env::path(&nros::nros_env::NROS_CENSUS_OUT)
+        nros_env::path(&nros_env::NROS_CENSUS_OUT)
     }
 
     #[cfg(feature = "metadata-mode")]

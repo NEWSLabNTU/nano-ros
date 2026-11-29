@@ -550,8 +550,8 @@ board and RMW packages are self-contained.
 - **Status:** DONE (2026-11-21)
 - **Result:** every item ran. Each operational row has one reader in
   `nros-env` (`entry_spin` and its siblings, `path`, `is_on`; C:
-  `nros_env_entry_spin_ms`, `nros_env_warn_once`), re-exported as
-  `nros::nros_env`: `NROS_ENTRY_SPIN_MS`'s seven readers are one (the two C
+  `nros_env_entry_spin_ms`, `nros_env_warn_once`), a direct dependency of
+  `nros-c`, `nros-cpp` and the boards: `NROS_ENTRY_SPIN_MS`'s seven readers are one (the two C
   funnels through the nros-cpp FFI `nros_cpp_entry_spin_ms`); the step, the
   expected callbacks, census, profile, trace, dump, `RUST_LOG`, the XRCE
   baud and the Cyclone test controls read through it. `<nros/env.h>`
