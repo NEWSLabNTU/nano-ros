@@ -9,8 +9,8 @@
 #   env-row        a read of an `env` row outside nros-env (RFC-0140 D11)
 #   dynamic        the name is not readable at the read site
 
-baseline_entries = 104
-baseline_sites = 163
+baseline_entries = 103
+baseline_sites = 165
 
 [[bypass]]
 category = "dynamic"
@@ -351,14 +351,6 @@ files = [
 
 [[bypass]]
 category = "unregistered"
-name = "NROS_BAREMETAL_STACK_KB"
-reason = "a setting with no registry row; W15 folds it into a knob row (or an env row) under its owner"
-files = [
-    "packages/boards/nros-board-mps2-an385/build.rs",
-]
-
-[[bypass]]
-category = "unregistered"
 name = "NROS_BOARD"
 reason = "build plumbing a build road sets for a build script (not a user setting); W15 exempts it with its reason or folds it into a row"
 files = [
@@ -463,15 +455,6 @@ files = [
 
 [[bypass]]
 category = "unregistered"
-name = "NROS_HEAP_SIZE"
-reason = "a setting with no registry row; W15 folds it into a knob row (or an env row) under its owner"
-files = [
-    "packages/platform/nros-platform-mps2-an385/src/memory.rs",
-    "packages/platform/nros-platform-stm32f4/src/memory.rs",
-]
-
-[[bypass]]
-category = "unregistered"
 name = "NROS_HOME"
 reason = "a resource location (RFC-0140 N8); W15 gives it a resource row in nros-sdk-index.toml (RFC-0103 D6) or exempts it with its reason"
 files = [
@@ -562,6 +545,14 @@ name = "NROS_LISTENER_SECS"
 reason = "an example's run control, not a registry row; W15 registers it as a `listed` env row or the example stops reading it"
 files = [
     "examples/linux/rust/custom-transport-listener/src/native_custom_transport_listener/src/main.rs",
+]
+
+[[bypass]]
+category = "unregistered"
+name = "NROS_METADATA_OUT"
+reason = "tooling: the staging file a metadata probe writes, which the CLI names and stamps into place (the sibling of `census.out`); W15 registers it as a `listed` env row (it needs a `metadata` owner word, a breaking change) or the probe takes the path another way"
+files = [
+    "packages/api/nros-cpp/src/metadata_hooks.rs",
 ]
 
 [[bypass]]
@@ -666,6 +657,7 @@ category = "unregistered"
 name = "NROS_SIZING_DESCRIPTOR"
 reason = "build plumbing a build road sets for a build script (not a user setting); W15 exempts it with its reason or folds it into a row"
 files = [
+    "packages/core/nros-macros/src/main_macro.rs",
     "packages/tooling/nros-sizing-descriptor/src/lib.rs",
 ]
 
@@ -674,7 +666,10 @@ category = "unregistered"
 name = "NROS_SPIN_MS"
 reason = "an example's run control, not a registry row; W15 registers it as a `listed` env row or the example stops reading it"
 files = [
+    "examples/linux/c/lifecycle-node/src/c_lifecycle_node/src/main.c",
+    "examples/linux/c/lifecycle-pair/src/c_lifecycle_pair/src/main.c",
     "examples/linux/c/parameters/src/c_parameters/src/main.c",
+    "examples/linux/cpp/lifecycle-pair/src/cpp_lifecycle_pair/src/main.cpp",
     "examples/linux/cpp/parameters/src/cpp_parameters/src/main.cpp",
 ]
 
