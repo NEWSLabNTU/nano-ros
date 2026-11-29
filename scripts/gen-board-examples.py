@@ -18,7 +18,7 @@ Which board an example is for is NOT recorded here: `nros board show` reads it
 from the example's own `system.toml` (`[image.<id>] board`). This script only
 writes the files that say it.
 
-    python3 scripts/gen-board-examples.py               # write every key
+    python3 scripts/gen-board-examples.py               # refresh every committed example
     python3 scripts/gen-board-examples.py --key linux   # write one (repeatable)
     python3 scripts/gen-board-examples.py --check       # report drift, write nothing
 
@@ -316,7 +316,10 @@ def main() -> int:
                     continue
                 for role in ROLES:
                     dest = example_dir(pkg, role, key, several)
-                    if args.check and not dest.exists():
+                    # With no `--key`, both modes read the committed set: a
+                    # refresh rewrites the examples a board ships, and adds
+                    # none. A board's first pair is `--key <key>`.
+                    if not wanted and not dest.exists():
                         continue
                     work = Path(tmp) / f"{key}-{role}"
                     work.mkdir()
