@@ -464,6 +464,12 @@ board and RMW packages are self-contained.
   zenoh connect-budget resolver (`resolve_zenoh_connect_timeout_ms`, today in
   core `nros-platform-config`) moves into the zenoh package, so core reads
   no package-owned name (RFC-0140 D2).
+- `NROS_METADATA_OUT` (the staging file a metadata probe writes, which
+  the CLI names and stamps into place) entered the baseline on W11's
+  rebase (ruled 2026-11-29). It is the sibling of the `census.out` env row,
+  but no `metadata` owner word exists, and adding one is a breaking registry
+  change. W15 decides it in its design: a new owner word and a `listed` env
+  row, or a probe that takes the path another way.
 - **Acceptance:** W11's baseline is empty and deleted; `NROS_ENTRY_SPIN_MS`
   has one reader; a CLI test configures an embedded image with
   `ROS_DOMAIN_ID` set and finds the note once, and with nothing set finds
