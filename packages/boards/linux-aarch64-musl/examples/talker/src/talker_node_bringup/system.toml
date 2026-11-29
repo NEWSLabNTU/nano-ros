@@ -18,3 +18,7 @@ board = "linux-aarch64-musl"
 # The stack allowance this image is measured under: the
 # template it was made from. Remove it once the image no longer is one.
 stack_floor_image = "talker/rust/zenoh@linux-aarch64-musl"
+
+# `nros test` runs this image and passes once the talker publishes.
+[image.linux.test]
+expect = ["Publishing:"]
