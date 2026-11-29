@@ -56,7 +56,8 @@ at once (RFC-0135, draft).
 
 ### W1 — a size report after every build
 
-- **Status:** OPEN. The report itself is built (this change):
+- **Status:** DONE (2026-11-29). Both halves of the acceptance are met, below.
+  The report itself:
   - `cmd::build_size` reads the linked ELF's allocated sections by the
     `size -B` split, and `nros build` prints flash (text + data) and RAM
     (data + bss) after the build.
@@ -82,6 +83,27 @@ memory budget, phase-577 W6); in absolute numbers until then.
 
 Acceptance: a FreeRTOS QEMU build prints flash and RAM used, and with a stated
 budget the percentages; a test holds the numbers equal to the ELF's.
+
+Met:
+- **A test holds the numbers equal to the ELF's.**
+  `the_split_equals_gnu_size_on_a_real_linked_elf` (`cmd/build_size.rs`) runs
+  GNU `size -B` on the test's own binary, a real linker's output with every
+  section kind an image has, and compares text, data and bss with the
+  report's split. Mutation-checked: counting a NOBITS section as data fails it.
+  The hand-built-ELF tests stay for the hosted refusal and the rendering.
+- **A FreeRTOS QEMU build prints the percentages against a stated budget.**
+  `nros build` in `examples/mps2-an385-freertos/c/talker`, whose board states
+  `[board.memory] flash = ram = 4194304`, printed on 2026-11-29:
+
+  ```
+  nros build: size of `freertos_c_talker_bringup:mps2-an385-freertos`:
+    flash   526.7 KiB  (539364 B) of 4096.0 KiB (12.9 %)
+    RAM     733.6 KiB  (751184 B) of 4096.0 KiB (17.9 %)
+    (text 528036 + data 11328 in flash; data 11328 + bss 739856 in RAM, at link time)
+  ```
+
+  `arm-none-eabi-size -B` (Arm GNU Toolchain 13.2.rel1) on the same ELF:
+  text 528036, data 11328, bss 739856.
 
 ### W2 — crash addresses as source lines in `nros monitor`
 

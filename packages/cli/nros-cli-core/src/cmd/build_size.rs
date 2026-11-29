@@ -82,6 +82,13 @@ pub fn of_elf(bytes: &[u8]) -> Result<Option<ImageSize>, String> {
     if file.section_by_name(".interp").is_some() {
         return Ok(None);
     }
+    Ok(Some(berkeley(&file)))
+}
+
+/// The Berkeley split of `file`'s allocated sections, hosted or not: the
+/// counting [`of_elf`] reports, kept apart so a test can hold it against
+/// GNU `size -B` on a real linker's output.
+fn berkeley(file: &object::File<'_>) -> ImageSize {
     let mut size = ImageSize::default();
     for section in file.sections() {
         let SectionFlags::Elf { sh_flags } = section.flags() else {
@@ -99,7 +106,7 @@ pub fn of_elf(bytes: &[u8]) -> Result<Option<ImageSize>, String> {
             size.data += bytes;
         }
     }
-    Ok(Some(size))
+    size
 }
 
 /// The sizes of the image at `elf`, or `None` for a hosted program.
@@ -272,6 +279,43 @@ mod tests {
         assert_eq!(s.bss, 20_000 + 4_096);
         assert_eq!(s.flash(), 0x400 + 12_000 + 3_000 + 500);
         assert_eq!(s.ram(), 500 + 20_000 + 4_096);
+    }
+
+    /// The acceptance's "a test holds the numbers equal to the ELF's", on a
+    /// REAL linker's output rather than a hand-built one: this test binary,
+    /// which the host linker wrote with every section kind a real image has
+    /// (code, read-only data, initialised and zeroed data, TLS, notes,
+    /// debug info). GNU `size -B` is the reference the report names. It is a
+    /// hosted program, so `of_elf` reports nothing for it; the split itself
+    /// is what is compared.
+    #[test]
+    fn the_split_equals_gnu_size_on_a_real_linked_elf() {
+        let exe = std::env::current_exe().expect("the test binary's path");
+        let bytes = std::fs::read(&exe).expect("read the test binary");
+        let file = object::File::parse(&*bytes).expect("the test binary is an ELF");
+        let ours = berkeley(&file);
+
+        let out = std::process::Command::new("size")
+            .arg("-B")
+            .arg(&exe)
+            .output()
+            .expect("GNU `size` (binutils) must be on PATH: it is the reference this test checks against");
+        assert!(out.status.success(), "size -B failed: {out:?}");
+        let text = String::from_utf8(out.stdout).expect("size prints UTF-8");
+        let row: Vec<u64> = text
+            .lines()
+            .nth(1)
+            .expect("size -B prints a header and one row")
+            .split_whitespace()
+            .take(3)
+            .map(|n| n.parse().expect("text, data and bss are decimal"))
+            .collect();
+        assert_eq!(
+            (ours.text, ours.data, ours.bss),
+            (row[0], row[1], row[2]),
+            "the report's split disagrees with `size -B` on {}:\n{text}",
+            exe.display()
+        );
     }
 
     #[test]
