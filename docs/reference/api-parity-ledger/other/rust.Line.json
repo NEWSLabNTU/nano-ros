@@ -1,0 +1,5 @@
+{
+  "key": "rust:Line",
+  "verdict": "extension",
+  "why": "One rendered console line, a bounded string.\n\nphase-581 W14 (RFC-0140 D9): the console follows rcutils' `RCUTILS_CONSOLE_OUTPUT_FORMAT` and `RCUTILS_COLORIZED_OUTPUT`. rclrs and rclcpp have no correspondent: in ROS 2 the format is applied inside rcutils' own output handler (`rcutils_logging_format_message`, C, not a client-library API). Here the sink is ours, so the style is recorded once by the hosted edge (`nros::env`, the one reader) and read by every sink that writes a line: nros-c's log entry, the Linux board's console and the platform-cffi sink. An image that sets neither variable renders exactly as before."
+}
