@@ -450,7 +450,7 @@
       "roads": [],
       "last_run": null,
       "stale_from": null,
-      "breadth": "witness \u2014 Runtime: Pubsub, Service, Action, RealtimeSchedTasks, Logging, BoardEntryBoot in Rust, C, C++ over zenoh, XRCE-DDS",
+      "breadth": "witness \u2014 Runtime: Pubsub, Service, Action, RealtimeSchedTasks, Logging, BoardEntryBoot in Rust, C, C++ over zenoh, XRCE-DDS; build-only: EntryPubsub",
       "rmws": {
         "runtime": [
           "zenoh",

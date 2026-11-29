@@ -202,7 +202,7 @@ identity rather than through a `std::function`:
 
 ```cpp
 void Listener::on_msg(const ::std_msgs::msg::String& msg) {
-    std::printf("I heard: [%s]\n", msg.data.c_str());
+    printf("I heard: [%s]\n", msg.data.c_str());
     ++recv_;
 }
 

@@ -415,6 +415,10 @@ pub struct BoardShow {
     /// The examples of the board's package that are for this board
     /// (RFC-0135 D7), as `nros new --example` takes them.
     pub examples: Vec<String>,
+    /// The node languages this board has an entry for (`rust`, `c`, `cpp`),
+    /// by the one check `nros new` refuses with (issue 3040,
+    /// `refuse_node_on_board`). Empty for a name that is not a board.
+    pub entries: Vec<String>,
 }
 
 /// The Book page of a registry row's evidence (`book/src/x.md#y` →
@@ -509,6 +513,9 @@ pub fn render_show(b: &BoardShow) -> String {
             .field("cadence", s.cadence.clone())
             .field("evidence", s.evidence.clone())
             .field("breadth", s.breadth.clone());
+    }
+    if !b.entries.is_empty() {
+        f.field("node languages", b.entries.join(", "));
     }
     if !b.examples.is_empty() {
         f.field("examples", b.examples.join(", "));
@@ -612,6 +619,18 @@ fn show(args: ShowArgs) -> Result<()> {
             .collect(),
         None => Vec::new(),
     };
+    let entries: Vec<String> = match desc {
+        Some(d) => [
+            nros_lang::Language::Rust,
+            nros_lang::Language::C,
+            nros_lang::Language::Cpp,
+        ]
+        .into_iter()
+        .filter(|l| crate::cmd::new::refuse_node_on_board(*l, d.canonical_name(), Some(d)).is_ok())
+        .map(|l| l.as_str().to_string())
+        .collect(),
+        None => Vec::new(),
+    };
     let (key, aliases) = match desc.and_then(|d| d.names.split_first()) {
         Some((k, a)) => (k.clone(), a.to_vec()),
         None => (args.name.clone(), Vec::new()),
@@ -625,6 +644,7 @@ fn show(args: ShowArgs) -> Result<()> {
         tables,
         support,
         examples,
+        entries,
     };
     if args.json {
         return crate::cmd::frame::print_json(SHOW_SCHEMA, "item", &item, &[]);
@@ -1414,6 +1434,7 @@ fn main() -> ! {"""
                 evidence: "not recorded in this checkout".into(),
             }],
             examples: vec![],
+            entries: vec![],
         };
         let v = serde_json::to_value(&show).unwrap();
         assert_eq!(
@@ -1422,6 +1443,7 @@ fn main() -> ! {"""
                 "aliases",
                 "crate",
                 "descriptor",
+                "entries",
                 "examples",
                 "key",
                 "platform",

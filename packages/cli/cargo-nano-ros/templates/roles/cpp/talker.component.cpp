@@ -2,18 +2,18 @@
 // Edit freely: this file is yours now.
 #include "@HEADER@"
 
-#include <cstdio>
+#include <stdio.h>
 
 namespace @NS@ {
 
 void Talker::on_tick() {
     ++count_;
     char payload[64];
-    std::snprintf(payload, sizeof(payload), "Hello World: %d", count_);
+    snprintf(payload, sizeof(payload), "Hello World: %d", count_);
     std_msgs::msg::String msg;
     msg.data = payload;
     if (pub_.publish(msg).ok()) {
-        std::printf("Publishing: '%s'\n", msg.data.c_str());
+        printf("Publishing: '%s'\n", msg.data.c_str());
     }
 }
 

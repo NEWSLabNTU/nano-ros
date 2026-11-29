@@ -254,7 +254,7 @@ snprintf(self->msg.data.data, self->msg.data.capacity, "Hello World: %d",
 The text is in `src/sensor_node/src/Talker.cpp`, in `on_tick`:
 
 ```cpp
-std::snprintf(payload, sizeof(payload), "Hello World: %d", count_);
+snprintf(payload, sizeof(payload), "Hello World: %d", count_);
 ```
 
 <!-- /tabs -->

@@ -60,10 +60,9 @@ FIXTURES = ROOT / "examples/fixtures.toml"
 # them by platform). A key here with its pair present, or a key not here
 # without one, fails the gate; the list reaches empty with the last PR.
 PENDING = {
-    "mps2-an385-baremetal", "freertos", "mps2-an385-zephyr", "mps3-an536-freertos",
-    "nucleo-f767zi-zephyr", "nuttx", "nuttx-riscv", "qemu-cortex-a53",
-    "rpi-pico-w-zephyr", "s32z270-freertos", "s32z270-freertos-rtd", "rv-virt-threadx",
-    "fvp-aemv8r-smp", "s32z270-rtu0-zephyr", "zephyr",
+    "mps2-an385-zephyr", "nucleo-f767zi-zephyr", "nuttx", "nuttx-riscv",
+    "qemu-cortex-a53", "rpi-pico-w-zephyr", "rv-virt-threadx", "fvp-aemv8r-smp",
+    "s32z270-rtu0-zephyr", "zephyr",
 }
 
 NAME = "board-examples"
@@ -139,9 +138,27 @@ def lanes() -> list[str]:
     return bad
 
 
+def language(cli: str, key: str) -> str:
+    """The example's language: Rust where the board has a Rust entry, else C++
+    (else C). Asked of the CLI (`nros board show --json`'s `entries`), which
+    answers with the one check `nros new` refuses with (issue 3040), so the
+    generator can never write a pairing the scaffold would refuse."""
+    import json
+
+    r = subprocess.run([cli, "board", "show", key, "--json", "--workspace", str(ROOT)],
+                       capture_output=True, text=True, cwd=ROOT)
+    if r.returncode != 0:
+        sys.exit(f"gen-board-examples: `nros board show {key}` failed:\n{r.stderr}")
+    entries = json.loads(r.stdout)["item"].get("entries", [])
+    for lang in ("rust", "cpp", "c"):
+        if lang in entries:
+            return lang
+    sys.exit(f"gen-board-examples: board `{key}` has an entry for no node language")
+
+
 def scaffold(cli: str, role: str, key: str, into: Path) -> Path:
     """The example as it is committed: `nros new <role> --board <key>
-    --template <role>`, then `nros configure`, keeping only the files the example's
+    --template <role> --lang <language(key)>`, then `nros configure`, keeping only the files the example's
     own `.gitignore` does not ignore. Returns that tree.
 
     Configured, because a build runs `nros configure`, which writes each message
@@ -164,7 +181,8 @@ def scaffold(cli: str, role: str, key: str, into: Path) -> Path:
     env["GIT_CONFIG_GLOBAL"] = os.devnull
     env["GIT_CONFIG_NOSYSTEM"] = "1"
     steps = [
-        ([cli, "new", role, "--board", key, "--template", role, "--ros-edition", ROS_EDITION],
+        ([cli, "new", role, "--board", key, "--template", role, "--ros-edition", ROS_EDITION,
+          "--lang", language(cli, key)],
          into),
         ([cli, "configure"], into / role),
     ]

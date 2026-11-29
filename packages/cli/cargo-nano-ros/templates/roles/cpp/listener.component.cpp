@@ -2,12 +2,12 @@
 // Edit freely: this file is yours now.
 #include "@HEADER@"
 
-#include <cstdio>
+#include <stdio.h>
 
 namespace @NS@ {
 
 void Listener::on_msg(const ::std_msgs::msg::String& msg) {
-    std::printf("I heard: [%s]\n", msg.data.c_str());
+    printf("I heard: [%s]\n", msg.data.c_str());
     ++recv_;
 }
 
@@ -18,7 +18,7 @@ void Listener::on_msg(const ::std_msgs::msg::String& msg) {
         ::rclcpp::bind_subscription<::std_msgs::msg::String, Listener, &Listener::on_msg>(
             node, "/chatter", this);
     if (r.ok()) {
-        std::printf("Subscriber created for topic: /chatter\n");
+        printf("Subscriber created for topic: /chatter\n");
     }
     return r;
 }

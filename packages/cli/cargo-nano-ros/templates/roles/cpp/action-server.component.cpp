@@ -5,7 +5,7 @@
 
 #include "@HEADER@"
 
-#include <cstdio>
+#include <stdio.h>
 #include <cstring>
 
 namespace @NS@ {
@@ -17,19 +17,19 @@ namespace @NS@ {
                                                  size_t len) {
     Action::Goal goal;
     if (Action::Goal::ffi_deserialize(data, len, &goal) != 0) {
-        std::fprintf(stderr,
+        fprintf(stderr,
                      "[@NODE@] goal REJECTED — deserialize failed, %zu byte(s)\n", len);
         return ::rclcpp_action::GoalResponse::REJECT;
     }
     if (goal.order < 0 || goal.order >= 64) {
-        std::printf("[@NODE@] goal order=%d REJECTED (out of range)\n", goal.order);
+        printf("[@NODE@] goal order=%d REJECTED (out of range)\n", goal.order);
         return ::rclcpp_action::GoalResponse::REJECT;
     }
 
     std::memcpy(goal_id_, goal_id, 16);
     order_ = goal.order;
     has_pending_ = true;
-    std::printf("[@NODE@] goal order=%d\n", goal.order);
+    printf("[@NODE@] goal order=%d\n", goal.order);
     return ::rclcpp_action::GoalResponse::ACCEPT_AND_EXECUTE;
 }
 
@@ -66,7 +66,7 @@ void FibonacciServer::on_tick() {
             static_cast<int32_t>(rclcpp_action::GoalStatus::Succeeded), buf, written) == 0) {
         has_pending_ = false;
         goal_count_++;
-        std::printf("[@NODE@] completed last=%d\n",
+        printf("[@NODE@] completed last=%d\n",
                     result.sequence[result.sequence.length() - 1]);
     }
 }
@@ -85,7 +85,7 @@ void FibonacciServer::on_tick() {
     }
     r = node.create_wall_timer<FibonacciServer, &FibonacciServer::on_tick>(timer_, 500, this);
     if (r.ok()) {
-        std::printf("[@NODE@] fibonacci action server ready\n");
+        printf("[@NODE@] fibonacci action server ready\n");
     }
     return r;
 }

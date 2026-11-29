@@ -1,0 +1,1 @@
+The FreeRTOS and bare-metal boards ship a talker and a listener example (C++ on `mps3-an536-freertos` and the two `s32z270-freertos` boards, which have no Rust entry), and `nros board show --json` names the node languages a board builds (`entries`).

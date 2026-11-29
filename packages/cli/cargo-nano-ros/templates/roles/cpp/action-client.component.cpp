@@ -5,7 +5,7 @@
 
 #include "@HEADER@"
 
-#include <cstdio>
+#include <stdio.h>
 #include <cstring>
 
 namespace @NS@ {
@@ -17,7 +17,7 @@ void FibonacciClient::on_goal_response(bool accepted, const uint8_t goal_id[16])
         std::memcpy(goal_id_, goal_id, 16);
         phase_ = NeedResult;
         waits_ = 0;
-        std::printf("[@NODE@] goal accepted\n");
+        printf("[@NODE@] goal accepted\n");
     } else {
         phase_ = Idle;
     }
@@ -32,12 +32,12 @@ void FibonacciClient::on_result(const uint8_t goal_id[16], int32_t status, const
     Action::Result result;
     if (data && len > 0 && Action::Result::ffi_deserialize(data, len, &result) == 0 &&
         result.sequence.length() > 0) {
-        std::printf("[@NODE@] result seq=[");
+        printf("[@NODE@] result seq=[");
         for (uint32_t i = 0; i < result.sequence.length(); i++) {
-            std::printf(i > 0 ? ", %d" : "%d", result.sequence[i]);
+            printf(i > 0 ? ", %d" : "%d", result.sequence[i]);
         }
-        std::printf("]\n");
-        std::printf("[@NODE@] result last=%d\n",
+        printf("]\n");
+        printf("[@NODE@] result last=%d\n",
                     result.sequence[result.sequence.length() - 1]);
         phase_ = Done;
     }

@@ -265,7 +265,7 @@ All three Action rows are BuildOnly by a deliberate wall-clock choice (182.5), n
 | Test-matrix platform | QemuBaremetal |
 | Runs on | `qemu:mps2-an385` |
 | Cadence | daily |
-| Breadth | witness — Runtime: Pubsub, Service, Action, RealtimeSchedTasks, Logging, BoardEntryBoot in Rust, C, C++ over zenoh, XRCE-DDS |
+| Breadth | witness — Runtime: Pubsub, Service, Action, RealtimeSchedTasks, Logging, BoardEntryBoot in Rust, C, C++ over zenoh, XRCE-DDS; build-only: EntryPubsub |
 | Book | Run: [mps2 an385 bare metal](../starters/mps2-an385-bare-metal.md#run-it-in-qemu) |
 | Book probe tracks | `baremetal` (weekly), `baremetal-c` (weekly), `baremetal-cpp` (weekly), `offline` (weekly), `platform-baremetal` |
 
