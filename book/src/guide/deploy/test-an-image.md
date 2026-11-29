@@ -1,5 +1,7 @@
 # Test an image
 
+<!-- type: how-to · level: 2 -->
+
 An image becomes a test once it states what its console must show. `nros test`
 builds every such image that runs on this machine, runs it, and checks its
 console, then says which tests failed.
@@ -31,9 +33,7 @@ an expectation.
 
 ## Run the tests
 
-```bash
-nros test
-```
+Run `nros test` in the project. It prints one line per test, then a summary:
 
 ```text
 PASS  tw_node_bringup:linux            host                2.9 s
