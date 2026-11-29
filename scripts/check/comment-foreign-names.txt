@@ -106,7 +106,6 @@ traceMALLOC
 ucQueueType
 uxQueueNumber
 uxTCBNumber
-uxTaskNumber
 vPortDisableInterrupts
 vPortStartFirstTask
 vTaskGetInfo
