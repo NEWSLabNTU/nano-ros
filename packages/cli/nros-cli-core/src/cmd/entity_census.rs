@@ -1946,6 +1946,14 @@ fn host_cmake() -> Command {
     cmd
 }
 
+/// This process's `PATH` with `dir` in front, for a child that must find a
+/// store program by bare name.
+fn prepend_path(dir: &Path) -> Option<std::ffi::OsString> {
+    let rest = std::env::var_os("PATH").unwrap_or_default();
+    std::env::join_paths(std::iter::once(dir.to_path_buf()).chain(std::env::split_paths(&rest)))
+        .ok()
+}
+
 /// [`take_leaf_census`] over an injected [`HostSteps`].
 pub(crate) fn take_leaf_census_with(
     leaf: &Path,
@@ -2362,6 +2370,16 @@ pub(crate) fn census_host_program(
             zephyr_stub.join(CENSUS_PROJECT_INCLUDE).display()
         ))
         .env(LEAF_CENSUS_HOST_ENV, "1");
+    // Issue 3042 -- `nros setup` installs the store's pinned ninja, which no
+    // `PATH` outside a contributor's `activate.sh` names; put its directory
+    // on this configure's `PATH` when `PATH` has none, so the copy the
+    // preflight accepted is the one the generator finds. A `PATH` entry, not
+    // a `CMAKE_MAKE_PROGRAM` define: that name stays the user's to pass.
+    let ninja_path = crate::builder::preflight::host_build_ninja(Some(&root))
+        .and_then(|ninja| prepend_path(ninja.parent()?));
+    if let Some(path) = &ninja_path {
+        configure.env("PATH", path);
+    }
     let status = (host.run)(&mut configure)
         .wrap_err("running cmake (configure) for the host census build")?;
     if !status.success() {
@@ -2372,6 +2390,9 @@ pub(crate) fn census_host_program(
         .arg("--build")
         .arg(build)
         .env(LEAF_CENSUS_HOST_ENV, "1");
+    if let Some(path) = &ninja_path {
+        build_cmd.env("PATH", path);
+    }
     let status =
         (host.run)(&mut build_cmd).wrap_err("running cmake --build for the host census build")?;
     if !status.success() {

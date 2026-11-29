@@ -3174,7 +3174,7 @@ pub fn resolve_packages<'i>(index: &'i SdkIndex, board: &str) -> Result<Vec<&'i 
 /// `cyclonedds`) — no `board×rmw` pair enumeration. `rmw=None` defaults to
 /// `zenoh`. A legacy index with no `[rmw.*]` table adds no RMW packages; an
 /// unknown RMW name errors (listing the known ones). The board's build-road
-/// tool ([`road_build_tool`]) is folded in last.
+/// tools ([`road_build_tools`]) are folded in last.
 pub fn resolve_packages_with_rmw<'i>(
     index: &'i SdkIndex,
     board: &str,
@@ -3202,47 +3202,53 @@ pub fn resolve_packages_with_rmw<'i>(
             );
         }
     }
-    if let Some(tool) = road_build_tool(index, board)
-        && !packages.contains(&tool)
-    {
-        packages.push(tool);
+    for tool in road_build_tools(index, board) {
+        if !packages.contains(&tool) {
+            packages.push(tool);
+        }
     }
     Ok(packages)
 }
 
-/// The index `[tool.*]` key of the CMake-to-cargo bridge every CMake-road
-/// configure, and every host metadata probe of a C or C++ node, resolves
-/// (`nros_resolve_corrosion()`, root `CMakeLists.txt`).
-pub const CMAKE_ROAD_TOOL: &str = "corrosion";
-
-/// The build-road tool a board's set must carry, if any (issue 1839).
+// Issues 1839, 3037, 3042, 1304.
+/// The build-road tools a board's set must carry.
 ///
 /// RFC-0104 D10 took Corrosion's configure-time fetch away: a configure with no
 /// Corrosion in the store refuses and names `nros setup`. The board's
 /// `packages` list never named it, because the fetch used to cover for it, so
 /// the book's own `nros setup linux` produced a host every C/C++ configure
-/// refused. Whether a board needs it is not authored per board — that would be
-/// a second, hand-kept answer to a question the builder already decides. It is
-/// [`crate::builder::plan::driver_for`] asked for a graph that crosses
-/// languages: a platform with ANY road for one needs it, and one that refuses
+/// refused. Whether a board needs them is not authored per board -- that would
+/// be a second, hand-kept answer to a question the builder already decides. It
+/// is [`crate::builder::plan::driver_for`] asked for a graph that crosses
+/// languages: a platform with ANY road for one needs them, and one that refuses
 /// (esp32) never does. The device road is not the question. Before an image
 /// builds, `nros build` runs the host metadata probe of each of its C and C++
-/// nodes, a host cmake configure of the node that reaches
-/// `nros_resolve_corrosion()` whatever the board, so a `West` board (Zephyr,
-/// whose device build is its own cmake project) needs it as much as a `CMake`
-/// one. Issue 3037: asking only whether the DEVICE road is `CMake` left every
-/// C/C++ Zephyr image's probe unable to configure after `nros setup zephyr`.
-/// A Rust-only image does not use it; `nros setup` does not know the
-/// language, so it provisions for the roads the board can take, exactly as it
-/// already provisions Rust for every board (issue 1304).
+/// nodes and the entity census's host build, both host cmake builds that need
+/// what they need whatever the board, so a `West` board (Zephyr, whose device
+/// build is its own cmake project) needs them as much as a `CMake` one. A
+/// Rust-only image does not use them; `nros setup` does not know the language,
+/// so it provisions for the roads the board can take, exactly as it already
+/// provisions Rust for every board.
 ///
-/// `None` also for a board with no `platform` (nothing to ask) and for an index
-/// with no `[tool.corrosion]` (a legacy or test index — nothing to install).
-pub fn road_build_tool<'i>(index: &'i SdkIndex, board: &str) -> Option<&'i str> {
+/// WHICH tools is not answered here either: it is every store tool of
+/// [`crate::builder::preflight::HOST_BUILD_NEEDS`], the declaration the
+/// host-build preflight checks. It used to name Corrosion alone, so
+/// `nros setup` left the census without ninja.
+///
+/// Empty for a board with no `platform` (nothing to ask); a tool missing from
+/// the index (a legacy or test index) is skipped, since there is nothing to
+/// install.
+pub fn road_build_tools<'i>(index: &'i SdkIndex, board: &str) -> Vec<&'i str> {
     use crate::builder::plan::{Driver, driver_for};
-    let platform = index.board.get(board)?.platform.as_deref()?;
-    let (key, _) = index.tool.get_key_value(CMAKE_ROAD_TOOL)?;
-    matches!(driver_for(platform, true), Ok(Driver::CMake | Driver::West)).then_some(key.as_str())
+    let Some(platform) = index.board.get(board).and_then(|b| b.platform.as_deref()) else {
+        return Vec::new();
+    };
+    if !matches!(driver_for(platform, true), Ok(Driver::CMake | Driver::West)) {
+        return Vec::new();
+    }
+    crate::builder::preflight::host_build_store_tools()
+        .filter_map(|t| index.tool.get_key_value(t).map(|(k, _)| k.as_str()))
+        .collect()
 }
 
 /// How `name` would be provisioned on `host`, per the index.
@@ -6085,11 +6091,12 @@ mod tests {
     }
 
     #[test]
-    fn every_board_with_a_c_or_cpp_road_carries_corrosion_and_others_do_not() {
-        // Issue 1839. A synthetic index, so the rule is bound independently of
-        // what the shipped index happens to list.
+    fn every_board_with_a_c_or_cpp_road_carries_the_host_build_tools_and_others_do_not() {
+        // Issues 1839, 3042. A synthetic index, so the rule is bound
+        // independently of what the shipped index happens to list.
         let idx = SdkIndex::parse(
-            "[tool.corrosion]\nversion=\"1\"\n[tool.zenohd]\nversion=\"1\"\n\
+            "[tool.corrosion]\nversion=\"1\"\n[tool.ninja]\nversion=\"1\"\n\
+             [tool.zenohd]\nversion=\"1\"\n\
              [rmw.zenoh]\npackages=[\"zenohd\"]\n\
              [board.linux]\nplatform=\"posix\"\npackages=[]\n\
              [board.fr]\nplatform=\"freertos\"\npackages=[\"qemu\"]\n\
@@ -6098,34 +6105,32 @@ mod tests {
              [board.bare]\npackages=[]\n",
         )
         .unwrap();
-        assert_eq!(
-            resolve_packages_with_rmw(&idx, "linux", None).unwrap(),
-            vec!["zenohd", "corrosion"]
-        );
+        let tools: Vec<&str> = crate::builder::preflight::host_build_store_tools().collect();
+        assert_eq!(tools, ["ninja", "corrosion"]);
         // A West board too (issue 3037): its device build is its own cmake
-        // project, but the host metadata probe of a C/C++ node still
-        // configures with Corrosion.
-        for b in ["fr", "zephyr"] {
-            assert!(
-                resolve_packages_with_rmw(&idx, b, None)
-                    .unwrap()
-                    .contains(&"corrosion"),
-                "{b}"
-            );
+        // project, but the host builds of a C/C++ node still need them.
+        for b in ["linux", "fr", "zephyr"] {
+            let set = resolve_packages_with_rmw(&idx, b, None).unwrap();
+            for t in &tools {
+                assert!(set.contains(t), "{b} lacks {t}: {set:?}");
+            }
         }
         // esp32 has no cross-language road; a board with no platform has
         // nothing to ask.
         for b in ["esp", "bare"] {
-            assert!(
-                !resolve_packages_with_rmw(&idx, b, None)
-                    .unwrap()
-                    .contains(&"corrosion"),
-                "{b}"
-            );
+            let set = resolve_packages_with_rmw(&idx, b, None).unwrap();
+            for t in &tools {
+                assert!(!set.contains(t), "{b} has {t}: {set:?}");
+            }
         }
-        // An index without the tool installs nothing it cannot name.
+        // An index without a tool installs nothing it cannot name.
+        let only_corrosion = SdkIndex::parse(
+            "[tool.corrosion]\nversion=\"1\"\n[board.linux]\nplatform=\"posix\"\npackages=[]\n",
+        )
+        .unwrap();
+        assert_eq!(road_build_tools(&only_corrosion, "linux"), ["corrosion"]);
         let no_tool = SdkIndex::parse("[board.linux]\nplatform=\"posix\"\npackages=[]\n").unwrap();
-        assert!(road_build_tool(&no_tool, "linux").is_none());
+        assert!(road_build_tools(&no_tool, "linux").is_empty());
     }
 
     /// Issue 2068, against the REAL index: on a host with neither, `nros setup`
@@ -6308,21 +6313,27 @@ mod tests {
 
     #[test]
     fn shipped_index_linux_setup_provisions_what_a_cmake_configure_needs() {
-        // Issue 1839, against the REAL index: the book's `nros setup linux
-        // --rmw <any>` must plan the tool `nros_resolve_corrosion()` refuses
-        // without, and so must every board with any road for a C/C++ node --
-        // a West board too, whose nodes' host metadata probe configures with
-        // it (issue 3037).
+        // Issues 1839, 3037, 3042, against the REAL index: every board with
+        // any road for a C/C++ node -- a West board too -- plans a superset
+        // of the store tools the host build of those nodes needs, as the ONE
+        // declaration the preflight checks states them; every other board
+        // plans none. The book's `nros setup linux --rmw <any>` among them.
         let path =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../nros-sdk-index.toml");
         let idx = SdkIndex::load(&path).unwrap();
-        assert!(
-            idx.tool.contains_key(CMAKE_ROAD_TOOL),
-            "nros-sdk-index.toml lost [tool.{CMAKE_ROAD_TOOL}]"
-        );
+        let tools: Vec<&str> = crate::builder::preflight::host_build_store_tools().collect();
+        assert!(!tools.is_empty());
+        for t in &tools {
+            assert!(
+                idx.tool.contains_key(*t),
+                "nros-sdk-index.toml lost [tool.{t}], which the host build of C/C++ nodes needs"
+            );
+        }
         for rmw in idx.rmw.keys() {
             let set = resolve_packages_with_rmw(&idx, "linux", Some(rmw)).unwrap();
-            assert!(set.contains(&CMAKE_ROAD_TOOL), "linux --rmw {rmw}: {set:?}");
+            for t in &tools {
+                assert!(set.contains(t), "linux --rmw {rmw} lacks {t}: {set:?}");
+            }
         }
         for (name, b) in &idx.board {
             let platform = b.platform.as_deref().unwrap_or_else(|| {
@@ -6333,11 +6344,13 @@ mod tests {
                 Ok(crate::builder::plan::Driver::CMake | crate::builder::plan::Driver::West)
             );
             let set = resolve_packages_with_rmw(&idx, name, None).unwrap();
-            assert_eq!(
-                set.contains(&CMAKE_ROAD_TOOL),
-                c_or_cpp_road,
-                "[board.{name}] {set:?}"
-            );
+            for t in &tools {
+                assert_eq!(
+                    set.contains(t),
+                    c_or_cpp_road,
+                    "[board.{name}] {t}: {set:?}"
+                );
+            }
         }
         // And the refusal that names this verb is the one the configure prints.
         let cmake = std::fs::read_to_string(
