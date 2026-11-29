@@ -52,6 +52,9 @@ extern crate alloc;
 // passthrough.
 use portable_atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicUsize, Ordering};
 
+#[doc(hidden)]
+#[path = "compact.rs"]
+pub mod __compact;
 pub mod early;
 #[cfg(feature = "log-compat")]
 pub mod log_compat;
@@ -210,6 +213,11 @@ pub struct Record<'a> {
     /// Name of the originating [`Logger`].
     pub logger_name: &'a str,
     /// Formatted message text (no trailing newline).
+    ///
+    /// In an image that logs in the compact format, a record from the log
+    /// macros holds its console text instead: a marker and the encoded
+    /// record, which the host formats from the image's ELF. Sinks that need
+    /// the text are refused in such an image (see [`try_add_sink`]).
     pub message: &'a str,
     /// File the macro invocation came from (`core::file!()`).
     pub file: &'static str,

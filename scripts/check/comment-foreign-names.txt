@@ -438,7 +438,6 @@ E0152
 E0252
 LineWriter
 Literal::u8_suffixed
-Spacing
 Spacing::Joint
 StaleItem
 Stdout

@@ -117,6 +117,10 @@ nros-platform-config = { path = "../../tooling/nros-platform-config" }
 
 [dependencies]
 heapless = { workspace = true }
+# RFC-0145 — the compact format: the wire layout the host also reads, and the
+# call-site macro (host-only, no dependencies of its own).
+nros-log-wire = { workspace = true }
+nros-log-macros = { workspace = true }
 log = { workspace = true, optional = true }
 # Phase 88.16.E — `compare_exchange` on `AtomicBool` / `AtomicPtr`
 # isn't available on `core::sync::atomic` for RISC-V `imc` and
@@ -151,6 +155,9 @@ portable-atomic = { version = "1", default-features = false, features = ["unsafe
 # the `posix-c-port → feature "std"` activation path collapses.
 [target.'cfg(not(target_os = "none"))'.dev-dependencies]
 nros-platform-cffi = { path = "../../platform/nros-platform-cffi", default-features = false, features = ["posix-c-port"] }
+# RFC-0145 — the compact call-site tests decode what the macro produced with
+# the host's own decoder.
+nros-log-wire = { workspace = true, features = ["decode"] }
 
 # Issue 1613 -- the `log` bridge files a record under its target. Run by
 # `just check required-features-tests`; `test-unit` activates no features.

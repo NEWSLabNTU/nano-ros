@@ -28,6 +28,9 @@ rustflags = [
     "-C", "link-arg=--nmagic",
     # phase-341 W1 — hoisted from the leaves (see nros-board-mps2-an385).
     "-C", "link-arg=--gc-sections",
+    # RFC-0145 D5 — the build-id note a compact log record names its ELF by.
+    # 32 bytes of FLASH in every image; `compact_log_section` below promises it.
+    "-C", "link-arg=--build-id=md5",
 ]
 
 # The cc-crate cross compiler for this triple — a board toolchain fact
@@ -116,6 +119,11 @@ ram = 4194304
 heap = true
 atomics = true
 threads = true
+# RFC-0145 D3/D5 — `config/mps2_an385.ld` (through the shared
+# nros-freertos-cortex-m.ld) places `.nros_log` `(INFO)` and the build-id note
+# in FLASH, and both roads link with `--build-id`, so this board can build a
+# `log.format = "compact"` image.
+compact_log_section = true
 
 # phase-462 W6c (RFC-0074) — the per-frame RECEIVE cost `c`, MEASURED on this
 # board's QEMU lane: worst tier gap against the zenoh read-task frame budget

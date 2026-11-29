@@ -38,6 +38,7 @@ members = [
     "packages/core/nros-node",
     "packages/core/nros-executor-layout",
     "packages/core/nros-log",
+    "packages/core/nros-log-macros",
     "packages/core/nros-log-wire",
     # Shared per-sched-task orchestration schema + resolver (RFC-0015). Leaf crate
     # consumed by BOTH the nros CLI codegen and the nros::main! proc-macro so
@@ -520,6 +521,7 @@ nros-rmw-cyclonedds-sys = { version = "0.6.0", path = "packages/rmw/cyclonedds/n
 nros-rmw-cffi = { version = "0.6.0", path = "packages/rmw/cffi", default-features = false }
 nros-node = { version = "0.6.0", path = "packages/core/nros-node", default-features = false }
 nros-log = { version = "0.6.0", path = "packages/core/nros-log" }
+nros-log-macros = { version = "0.6.0", path = "packages/core/nros-log-macros" }
 nros-log-wire = { version = "0.6.0", path = "packages/core/nros-log-wire" }
 nros-build-helpers = { version = "0.6.0", path = "packages/tooling/nros-build-helpers" }
 nros-sizes-build = { version = "0.6.0", path = "packages/tooling/nros-sizes-build" }
