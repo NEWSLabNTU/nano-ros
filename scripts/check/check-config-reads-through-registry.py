@@ -245,14 +245,18 @@ READERS = Exemptions(
     {
         ("packages/boards/nros-board-common/src/freertos_build.rs", "app_stack_bytes_from_build_env", "k"):
             "the env closure handed to `platform_config::knob_env`; the call's name (`NROS_MEMORY_APP_STACK_BYTES`) is judged as a forwarder call",
-        ("packages/boards/nros-board-common/src/threadx_qemu_riscv64_build.rs", "app_stack_bytes_from_build_env", "k"):
+        ("packages/boards/nros-board-common/src/threadx_qemu_riscv64_build.rs", "app_stack_bytes_from_build_env_or", "k"):
             "the env closure handed to `platform_config::knob_env`; the call's name (`NROS_MEMORY_APP_STACK_BYTES`) is judged as a forwarder call",
         ("packages/boards/nros-board-common/src/threadx_sources.rs", "define_byte_pool", "k"):
             "the env closure handed to `platform_config::knob_env`; the call's name (`POOL_ENV`) is judged as a forwarder call",
         ("packages/boards/nros-board-freertos/build.rs", "main", "k"):
             "the env closures handed to `platform_config::knob_env`; each call's name is judged as a forwarder call",
-        ("packages/boards/nros-board-mps2-an385/build.rs", "stack_kb", "k"):
+        ("packages/boards/nros-board-mps2-an385/build.rs", "stack_bytes", "k"):
             "the env closure handed to `platform_config::knob_env`; the call's name (`STACK_KNOB`) is judged as a forwarder call",
+        ("packages/platform/nros-platform-mps2-an385/build.rs", "main", "k"):
+            "the env closure handed to `platform_config::knob_env`; the call's name (`KNOB`, `NROS_MEMORY_HEAP_BYTES`) is judged as a forwarder call",
+        ("packages/platform/nros-platform-stm32f4/build.rs", "main", "k"):
+            "the env closure handed to `platform_config::knob_env`; the call's name (`KNOB`, `NROS_MEMORY_HEAP_BYTES`) is judged as a forwarder call",
         ("packages/tooling/nros-knob-build/src/lib.rs", "emit", "k"):
             "a package's own `nros-knobs.toml` rows, read through the registry: the names are the rows (RFC-0140 D5)",
         ("packages/tooling/nros-knob-build/src/lib.rs", "emit", "name"):
