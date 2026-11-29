@@ -78,7 +78,7 @@ The table's keys are `nros run`'s grading flags, with the same meaning:
 | `forbid` | Text that fails the test the moment a line contains it, before or after the expectation is met. |
 | `forbid_regex` | As `forbid`, with regular expressions. |
 | `settle` | Once the expectation is met, keep watching this many seconds: a `forbid` line or a failing exit inside the window still fails. |
-| `timeout` | Seconds to the expectation. Past it, the test fails. |
+| `timeout` | Seconds to the expectation, or to the target's end for a test that states only `exit`. Past it, the test fails. Default 60. |
 | `exit` | The exit code the target must end with, where it reports one. |
 
 A test passes when its expectation is met (and, with `settle`, nothing
@@ -91,6 +91,8 @@ such a target reports none. A test that
 states `exit` and no expectation passes when the target ends with that code.
 That is the shape of a program that runs to completion. A table that states
 neither an expectation nor `exit` is refused, since it could never fail.
+A table with no `timeout` waits 60 seconds: a test must end, and a target
+that never prints its line, or never exits, fails rather than hangs.
 
 The keys are parsed once, into the same `GradeArgs` the flags fill, so a
 key and its flag cannot come to mean different things.
@@ -178,3 +180,11 @@ its console output, and `nros test` exits non-zero.
   until it is reset. The console is the one channel every target has.
 - **Skipping a board that is not attached.** It reports green over a test
   that never ran, which is what issue 1758 removed from the test suite.
+
+## Changelog
+
+- 2026-11 — created, Stable (ruled 2026-11-29).
+- 2026-11 — D2: `timeout` defaults to 60 seconds. The ruled text stated no
+  default, and an untimed test of an image that never prints its line, or
+  never exits, would never end. Added when the verb was built (phase-578
+  W6.b).

@@ -256,7 +256,7 @@ timeout = 30
 | `forbid` | Text that fails the test the moment a line contains it, before or after the expectation is met |
 | `forbid_regex` | As `forbid`, with regular expressions |
 | `settle` | Once the expectation is met, keep watching this many seconds |
-| `timeout` | Seconds to the expectation. Past it, the test fails |
+| `timeout` | Seconds to the expectation, or to the target's end for a test that states only `exit`. Past it, the test fails. Default 60 |
 | `exit` | The exit code the target must end with, where it reports one |
 
 The image stays an ordinary image: `nros build`, `nros run` and `nros flash`
