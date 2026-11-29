@@ -1,0 +1,79 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-board-threadx-linux"
+kind = "block"
+from = 12
+delta = -1
+reason = "the environment rows of phase 581 W13 to W15 read through nros-env: the middleware-file and operational rows leave their old readers (the zenoh, ThreadX-Linux and RMW C-interface readers lose their own getenv and the tests' env edits), nros-env gains an exported warn-once entry point for C and C++ and the tests that set and clear rows (the bridge test too, for malformed domain and locator rows), and the console that follows rcutils reads the platform wall clock, writes through the POSIX console and reads the logger name as a C string"
+
+[[change]]
+crate = "nros-board-threadx-linux"
+kind = "extern"
+from = 8
+delta = -1
+reason = "the environment rows of phase 581 W13 to W15 read through nros-env: the middleware-file and operational rows leave their old readers (the zenoh, ThreadX-Linux and RMW C-interface readers lose their own getenv and the tests' env edits), nros-env gains an exported warn-once entry point for C and C++ and the tests that set and clear rows (the bridge test too, for malformed domain and locator rows), and the console that follows rcutils reads the platform wall clock, writes through the POSIX console and reads the logger name as a C string"
+
+[[change]]
+crate = "nros-bridge"
+kind = "block"
+from = 36
+delta = 2
+reason = "the environment rows of phase 581 W13 to W15 read through nros-env: the middleware-file and operational rows leave their old readers (the zenoh, ThreadX-Linux and RMW C-interface readers lose their own getenv and the tests' env edits), nros-env gains an exported warn-once entry point for C and C++ and the tests that set and clear rows (the bridge test too, for malformed domain and locator rows), and the console that follows rcutils reads the platform wall clock, writes through the POSIX console and reads the logger name as a C string"
+
+[[change]]
+crate = "nros-env"
+kind = "block"
+from = 0
+delta = 4
+reason = "the environment rows of phase 581 W13 to W15 read through nros-env: the middleware-file and operational rows leave their old readers (the zenoh, ThreadX-Linux and RMW C-interface readers lose their own getenv and the tests' env edits), nros-env gains an exported warn-once entry point for C and C++ and the tests that set and clear rows (the bridge test too, for malformed domain and locator rows), and the console that follows rcutils reads the platform wall clock, writes through the POSIX console and reads the logger name as a C string"
+
+[[change]]
+crate = "nros-env"
+kind = "extern"
+from = 0
+delta = 1
+reason = "the environment rows of phase 581 W13 to W15 read through nros-env: the middleware-file and operational rows leave their old readers (the zenoh, ThreadX-Linux and RMW C-interface readers lose their own getenv and the tests' env edits), nros-env gains an exported warn-once entry point for C and C++ and the tests that set and clear rows (the bridge test too, for malformed domain and locator rows), and the console that follows rcutils reads the platform wall clock, writes through the POSIX console and reads the logger name as a C string"
+
+[[change]]
+crate = "nros-log"
+kind = "block"
+from = 25
+delta = 1
+reason = "the environment rows of phase 581 W13 to W15 read through nros-env: the middleware-file and operational rows leave their old readers (the zenoh, ThreadX-Linux and RMW C-interface readers lose their own getenv and the tests' env edits), nros-env gains an exported warn-once entry point for C and C++ and the tests that set and clear rows (the bridge test too, for malformed domain and locator rows), and the console that follows rcutils reads the platform wall clock, writes through the POSIX console and reads the logger name as a C string"
+
+[[change]]
+crate = "nros-platform-cffi"
+kind = "block"
+from = 106
+delta = 2
+reason = "the environment rows of phase 581 W13 to W15 read through nros-env: the middleware-file and operational rows leave their old readers (the zenoh, ThreadX-Linux and RMW C-interface readers lose their own getenv and the tests' env edits), nros-env gains an exported warn-once entry point for C and C++ and the tests that set and clear rows (the bridge test too, for malformed domain and locator rows), and the console that follows rcutils reads the platform wall clock, writes through the POSIX console and reads the logger name as a C string"
+
+[[change]]
+crate = "nros-platform-cffi"
+kind = "extern"
+from = 130
+delta = 1
+reason = "the environment rows of phase 581 W13 to W15 read through nros-env: the middleware-file and operational rows leave their old readers (the zenoh, ThreadX-Linux and RMW C-interface readers lose their own getenv and the tests' env edits), nros-env gains an exported warn-once entry point for C and C++ and the tests that set and clear rows (the bridge test too, for malformed domain and locator rows), and the console that follows rcutils reads the platform wall clock, writes through the POSIX console and reads the logger name as a C string"
+
+[[change]]
+crate = "nros-rmw-cffi"
+kind = "block"
+from = 414
+delta = -1
+reason = "the environment rows of phase 581 W13 to W15 read through nros-env: the middleware-file and operational rows leave their old readers (the zenoh, ThreadX-Linux and RMW C-interface readers lose their own getenv and the tests' env edits), nros-env gains an exported warn-once entry point for C and C++ and the tests that set and clear rows (the bridge test too, for malformed domain and locator rows), and the console that follows rcutils reads the platform wall clock, writes through the POSIX console and reads the logger name as a C string"
+
+[[change]]
+crate = "nros-rmw-cffi"
+kind = "extern"
+from = 235
+delta = -1
+reason = "the environment rows of phase 581 W13 to W15 read through nros-env: the middleware-file and operational rows leave their old readers (the zenoh, ThreadX-Linux and RMW C-interface readers lose their own getenv and the tests' env edits), nros-env gains an exported warn-once entry point for C and C++ and the tests that set and clear rows (the bridge test too, for malformed domain and locator rows), and the console that follows rcutils reads the platform wall clock, writes through the POSIX console and reads the logger name as a C string"
+
+[[change]]
+crate = "nros-rmw-zenoh"
+kind = "block"
+from = 148
+delta = -1
+reason = "the environment rows of phase 581 W13 to W15 read through nros-env: the middleware-file and operational rows leave their old readers (the zenoh, ThreadX-Linux and RMW C-interface readers lose their own getenv and the tests' env edits), nros-env gains an exported warn-once entry point for C and C++ and the tests that set and clear rows (the bridge test too, for malformed domain and locator rows), and the console that follows rcutils reads the platform wall clock, writes through the POSIX console and reads the logger name as a C string"
