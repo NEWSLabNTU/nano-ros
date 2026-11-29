@@ -718,6 +718,13 @@ batch = "p554-w8"
 note = "Run managed nodes (W8): lifecycle as built; W6, W7 and W9 extend it"
 
 [[page]]
+book = "user"
+path = "guide/deploy/test-an-image.md"
+action = "new phase-578"
+batch = "p578-w6"
+note = "Test an image (W6.b): `[image.<id>.test]` and `nros test`, which images it selects, and how a failure reads"
+
+[[page]]
 old = "user-guide/troubleshooting.md"
 book = "user"
 path = "guide/deploy/troubleshoot.md"
