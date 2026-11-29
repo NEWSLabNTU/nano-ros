@@ -39,52 +39,22 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 try:
     import tomllib
 except ModuleNotFoundError:  # Python < 3.11
     import tomli as tomllib
-from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/lib"))
 
-BOARDS = ROOT / "packages/boards"
-ROLES = ("talker", "listener")
+import board_examples as bx  # noqa: E402  (the rule's one home)
+
+ROLES = bx.ROLES
 # Pinned, so the committed files do not depend on the host's sourced ROS.
 ROS_EDITION = "humble"
-
-
-def descriptors() -> list[tuple[Path, list[str]]]:
-    """Every in-tree descriptor file and one key for each of its [[board]]
-    entries, sorted by path.
-
-    The key is the board's first name that no other board also claims, so the
-    scaffold resolves it to this board: `threadx` is an alias on both ThreadX
-    boards, and `nros new --board threadx` would pick one of them."""
-    from tracked import tracked
-
-    entries = []
-    for f in sorted(tracked(BOARDS, name="nros-board.toml")):
-        if "examples" in f.relative_to(BOARDS).parts:
-            continue
-        doc = tomllib.loads(f.read_text())
-        entries += [(f.parent, b["names"]) for b in doc.get("board", []) if b.get("names")]
-    claims: dict[str, int] = {}
-    for _, names in entries:
-        for n in names:
-            claims[n] = claims.get(n, 0) + 1
-    out: dict[Path, list[str]] = {}
-    for pkg, names in entries:
-        key = next((n for n in names if claims[n] == 1), names[0])
-        out.setdefault(pkg, []).append(key)
-        NAMES[key] = set(names)
-    return sorted(out.items())
-
-
-# Every name of each key's board (filled by `descriptors()`): an example is for
-# the board when its system.toml names any of them.
-NAMES: dict[str, set[str]] = {}
+FIXTURES = ROOT / "examples/fixtures.toml"
 
 # The ratchet: in-tree keys whose pair has not landed yet (phase-577 W7 adds
 # them by platform). A key here with its pair present, or a key not here
@@ -100,18 +70,20 @@ NAME = "board-examples"
 
 
 def image_boards(example: Path) -> set[str]:
-    """Every `[image.<id>] board` in the example's system.toml files: the rule
-    `nros board show` reads (nros-cli-core/src/cmd/board_examples.rs)."""
-    from tracked import tracked
+    """Every `[image.<id>] board` in the example's system.toml files."""
+    return {board for board, _ in bx.images(example, ROOT).values()}
 
-    out: set[str] = set()
-    for f in tracked(example, name="system.toml"):
-        if {"build", "install", "log", "target"} & set(f.relative_to(example).parts):
-            continue
-        for img in tomllib.loads(f.read_text()).get("image", {}).values():
-            if isinstance(img, dict) and isinstance(img.get("board"), str):
-                out.add(img["board"])
-    return out
+
+def descriptors() -> list[tuple[Path, list[str]]]:
+    """Each descriptor directory and its board keys, in order."""
+    out: dict[Path, list[str]] = {}
+    for b in bx.boards(ROOT):
+        out.setdefault(b.pkg, []).append(b.key)
+    return sorted(out.items())
+
+
+def example_dir(pkg: Path, role: str, key: str, several: bool) -> Path:
+    return pkg / "examples" / (f"{role}-{key}" if several else role)
 
 
 def coverage() -> list[str]:
@@ -119,32 +91,52 @@ def coverage() -> list[str]:
     board by the rule, and no PENDING key has one. Needs no CLI."""
     bad: list[str] = []
     seen: set[str] = set()
-    for pkg, keys in descriptors():
-        several = len(keys) > 1
-        for key in keys:
-            seen.add(key)
-            have = []
-            for role in ROLES:
-                d = example_dir(pkg, role, key, several)
-                rel = d.relative_to(ROOT)
-                if not d.is_dir():
-                    if key not in PENDING:
-                        bad.append(f"board `{key}` has no {role}: expected {rel}")
-                    continue
-                have.append(role)
-                if not image_boards(d) & NAMES[key]:
-                    bad.append(f"{rel} is not for board `{key}`: no [image.*] in its "
-                               f"system.toml names it (it names {sorted(image_boards(d)) or 'none'})")
-            if key in PENDING and have:
-                bad.append(f"board `{key}` now has {' and '.join(have)}: remove it from "
-                           f"PENDING in scripts/gen-board-examples.py")
+    for b in bx.boards(ROOT):
+        seen.add(b.key)
+        have = []
+        for role in ROLES:
+            d = bx.example_dir(b, role)
+            rel = d.relative_to(ROOT)
+            if not d.is_dir():
+                if b.key not in PENDING:
+                    bad.append(f"board `{b.key}` has no {role}: expected {rel}")
+                continue
+            have.append(role)
+            if not image_boards(d) & b.names:
+                bad.append(f"{rel} is not for board `{b.key}`: no [image.*] in its "
+                           f"system.toml names it (it names {sorted(image_boards(d)) or 'none'})")
+        if b.key in PENDING and have:
+            bad.append(f"board `{b.key}` now has {' and '.join(have)}: remove it from "
+                       f"PENDING in scripts/gen-board-examples.py")
     for k in sorted(PENDING - seen):
         bad.append(f"PENDING names `{k}`, which is not an in-tree board key")
+    return bad + lanes()
+
+
+def lanes() -> list[str]:
+    """Every board with examples is placed: in exactly one of
+    `[board_example_lanes]` (the lane that builds its fixture rows) and
+    `[board_example_no_lane]` (why none does yet), and every key either table
+    names is a board with examples. Both directions, so neither table can
+    drift from the packages."""
+    doc = tomllib.loads(FIXTURES.read_text())
+    lane = doc.get("board_example_lanes", {})
+    none = doc.get("board_example_no_lane", {})
+    with_examples = {e.board.key for e in bx.examples(ROOT)}
+    bad = []
+    for k in sorted(set(lane) & set(none)):
+        bad.append(f"examples/fixtures.toml places `{k}` in both [board_example_lanes] "
+                   f"and [board_example_no_lane]")
+    for k in sorted((set(lane) | set(none)) - with_examples):
+        bad.append(f"examples/fixtures.toml names board `{k}`, which has no examples")
+    for k in sorted(with_examples - set(lane) - set(none)):
+        bad.append(f"board `{k}` has examples but examples/fixtures.toml does not say which "
+                   f"lane builds them: add it to [board_example_lanes], or to "
+                   f"[board_example_no_lane] with the reason")
+    for k, why in sorted(none.items()):
+        if not isinstance(why, str) or not why.strip():
+            bad.append(f"[board_example_no_lane] `{k}` needs a reason")
     return bad
-
-
-def example_dir(pkg: Path, role: str, key: str, several: bool) -> Path:
-    return pkg / "examples" / (f"{role}-{key}" if several else role)
 
 
 def scaffold(cli: str, role: str, key: str, into: Path) -> Path:

@@ -911,6 +911,10 @@ const CYCLONE_RUST_RTOS_CARVE: &str =
 /// node on the right RMW — registration, not a sample arriving. It was
 /// `Runtime` until a cell had to name the test that answers it (RFC-0051
 /// §7c). Unlocked by a consumer that boots the entry and counts deliveries.
+/// phase-577 W7 — a board package's example pair, built by the fixture row
+/// `fixtures-manifest.py` derives from the package; nothing boots it yet.
+const BOARD_EXAMPLE_BUILD: &str = "a board package's example pair, built by its derived fixture \
+     row (phase-577 W7); no delivery test boots it yet";
 const NO_DELIVERY_TEST: &str = "builds; only rmw_coordinate_truth boots it (node registration, \
      not delivery) — needs a consumer that asserts delivery (phase-510 W3)";
 /// phase-510 W3 — `entry_e2e` claimed this cell and booted the ZENOH image:

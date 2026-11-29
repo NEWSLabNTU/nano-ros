@@ -9406,3 +9406,27 @@ west_board = "native_sim/native/64"
 # refuses a bake whose image Kconfig never rendered.
 west_extra = "-DCONF_FILE=prj.conf -DNROS_IMAGE_SYSTEM_DIR=../alpha_pkg -DNROS_IMAGE=zephyr"
 output = "build.ninja"
+
+# phase-577 W7 — which lane builds each in-tree board's examples.
+#
+# Every in-tree board package ships a talker/listener pair under its
+# `examples/` (RFC-0135 D7, `scripts/gen-board-examples.py`), and
+# `fixtures-manifest.py` DERIVES one `[[workspace_fixture]]` row per example
+# from the packages: nothing below lists an example. What it cannot derive is
+# the row's PLATFORM: a board's descriptor states its software platform
+# (`posix`, `freertos`, `zephyr`), not the matrix coordinate whose lane
+# provides its SDK (`linux`, `freertos` = the MPS2-AN385 QEMU lane, `zephyr`
+# vs `zephyr-cortex-m`), and which CI lane builds a board is a fact about this
+# repository's CI, not about the board, so it lives here and not in the
+# board's user-facing `nros-board.toml`.
+#
+# `check-board-examples` holds both directions: every board with examples is
+# in exactly one table, and every key here is a board with examples.
+[board_example_lanes]
+linux = "linux"
+freertos-posix = "freertos-posix"
+threadx-linux = "threadx-linux"
+
+# Boards whose examples no lane builds yet, each with the reason.
+[board_example_no_lane]
+linux-aarch64-musl = "no lane yet; zig provisioning in a lane would cover it (phase-589 W8 lets `nros setup` provide zig)"
