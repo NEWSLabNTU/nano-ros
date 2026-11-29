@@ -1179,7 +1179,7 @@ reopened Q1 with a wider scope; this revision answers Q1.
   `linux` board's stdout `log` bridge renders the same way; `{time}` is the
   wall clock where the platform has one; measured on a C image and on the
   C, C++ and Rust identity images. The W11
-  baseline loses `RMW_IMPLEMENTATION` (99 to 98 entries, 153 to 152 files).
+  baseline loses `RMW_IMPLEMENTATION` (98 to 97 entries, 155 to 154 files).
 
 ## Appendix A - Settings that break the rule on `origin/main` (88)
 

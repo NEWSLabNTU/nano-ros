@@ -505,7 +505,7 @@ board and RMW packages are self-contained.
   the library's stem, without `rmw_` and `_cpp`, contains the identifier, a
   derivation because a core crate names no backend) and noticed only when
   it does not; `Context.rmw`'s hint reads
-  it through `nros_env::get` (W11's baseline 99 to 98 entries). The two
+  it through `nros_env::get` (W11's baseline 98 to 97 entries). The two
   `RCUTILS_*` console variables are read into `nros_log::console` by the
   hosted resolver (and the `linux` board and the C entry when they install
   the sink); the POSIX port's sink (every `nros_log` record, Rust, C and
