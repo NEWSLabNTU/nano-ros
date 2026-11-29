@@ -541,7 +541,7 @@ same way; an out-of-tree NuttX RMW is not designed here.
 | 56 typed tenant fields | Folded by D6's generic map; the 2 `memory.*` fields get rows (Appendix A.1) and `memory_env_key_for` is deleted |
 | 32 `legacy` spellings and `RETIRED_ENV_VARS` | Folded by D4 |
 | `Knobs::backends` (`[knobs.<backend>.tx]`, a third segment; empty in every in-tree file per its own doc comment) | Replaced by the backend package's own rows (`[knobs.<backend>] tx_batch`) |
-| 52 user-settable cmake `NROS_*` cache entries and options | W0 classified each ([W0 data](../roadmap/data/phase-581-w0-measure.md), section 9): 16 rows, 16 resource locations (RFC-0103 D6), 20 build plumbing (exempt, with the reason). Names that become rows take N2 spellings; candidates seen but not counted in Appendix A: `NROS_RMW_CYCLONEDDS_FOREIGN_WAKE`, `NROS_RMW_CYCLONEDDS_FOREIGN_WAKE_BRIDGE`, `NROS_PLATFORM_FREERTOS_HEAP_3`, `NROS_RUST_MAIN_STACK_FLOOR` (a byte count) |
+| 52 user-settable cmake `NROS_*` cache entries and options | W0 classified each ([W0 data](../roadmap/data/phase-581-w0-measure.md), section 9): 16 rows, 16 resource locations (RFC-0103 D6), 20 build plumbing (exempt, with the reason). Names that become rows take N2 spellings; candidates seen but not counted in Appendix A: `NROS_RMW_CYCLONEDDS_FOREIGN_WAKE`, `NROS_RMW_CYCLONEDDS_FOREIGN_WAKE_BRIDGE`, `NROS_PLATFORM_FREERTOS_HEAP_3` (`NROS_RUST_MAIN_STACK_FLOOR` was one, retired since by phase-557 W10, issue 2400) |
 | 22 build-script env names that are not rows | Each becomes a row (most are carriers, `class = "carrier"`) or a resource location, or is exempt as cargo's or the toolchain's own variable |
 | Run-time reads (Appendix B) | Every one becomes an `env` row (Part B) |
 
