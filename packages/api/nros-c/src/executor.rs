@@ -1803,13 +1803,13 @@ pub unsafe extern "C" fn rclc_executor_node_init(
         }
     };
 
-    // Issue 2739 -- the struct mirrors the record, whose name and namespace
-    // the environment may have overridden (`NROS_NODE_NAME` /
-    // `NROS_NODE_NAMESPACE`), so `rcl_node_get_name` answers what the graph
-    // shows.
+    // Issue 2739 -- the struct mirrors the record, which holds the identity
+    // `nros_node::executor::env_identity` resolved (`NROS_NODE_NAME` in a
+    // one-node image, `NROS_NODE_NAMESPACE` always), so `rcl_node_get_name`
+    // answers what the graph shows.
     if let Some(rec) = get_executor(executor).node(node_id) {
         node_ref.name_len = crate::util::copy_str_into(rec.name.as_str(), &mut node_ref.name);
-        if nros_node::env_override::namespace_override().is_some() {
+        if nros_node::executor::env_identity::replaces_namespace() {
             node_ref.namespace_len =
                 crate::util::copy_str_into(rec.namespace.as_str(), &mut node_ref.namespace);
         }

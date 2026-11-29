@@ -1,5 +1,14 @@
 # phase-581 W12 - measurements: the identity rows
 
+> **Superseded in part (2026-11-29).** The `NROS_NODE_NAME` /
+> `NROS_NODE_NAMESPACE` rows below measured W12's first rule, which renamed
+> every node through `nros_node::env_override` and warned
+> `... overrides the launch's node name=`. Main's fix for issue 2739
+> (`nros_node::executor::env_identity`, user ruling 2026-11-27) replaced it
+> with the node-count rule, and W12 was reconciled onto that. The
+> re-measurement over the reconciled code is in "Reconciled onto main's
+> rule" at the end of this file.
+
 Date: 2026-11-21. Host: the `ros2` distrobox (Ubuntu 22.04, ROS 2 Humble,
 `rmw_zenohd` from `ros-humble-rmw-zenoh-cpp`), the W12 worktree on top of W2
 to W11. Fixtures built at build stage by

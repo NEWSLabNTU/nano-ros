@@ -306,18 +306,15 @@ class LinuxBoard {
         // BAKED rung. `$NROS_LOCATOR` / `$ROS_DOMAIN_ID` still outrank them in
         // the one resolver init reaches; this used to pass null / 0, which
         // dropped what system.toml stated on this board alone.
-        // And the stated identity beside them: the backend
-        // (`NROS_ENTRY_RMW`) and the launch-declared node name and namespace,
-        // which `$NROS_RMW` / `$NROS_NODE_NAME` / `$NROS_NODE_NAMESPACE`
-        // override with a warning, as the connect facts do.
+        // And the stated backend beside them (`NROS_ENTRY_RMW`), which
+        // `$NROS_RMW` overrides with a warning, as the connect facts do.
 #ifdef NROS_ENTRY_RMW
         const char* stated_rmw = NROS_ENTRY_RMW;
 #else
         const char* stated_rmw = nullptr;
 #endif
         ::nros_cpp_warn_env_overrides_stated_identity(
-            NROS_ENTRY_LOCATOR, static_cast<uint8_t>(NROS_ENTRY_DOMAIN_ID_C_ABI), stated_rmw,
-            session_name, node_namespace);
+            NROS_ENTRY_LOCATOR, static_cast<uint8_t>(NROS_ENTRY_DOMAIN_ID_C_ABI), stated_rmw);
         rclcpp::Result r =
             rclcpp::init_in((NROS_ENTRY_LOCATOR)[0] != '\0' ? (NROS_ENTRY_LOCATOR) : nullptr,
                             static_cast<uint8_t>(NROS_ENTRY_DOMAIN_ID_C_ABI), sn, node_namespace);
