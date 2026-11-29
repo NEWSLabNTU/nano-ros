@@ -333,11 +333,10 @@ fn env_rung() -> Result<EnvRung<'static>, BootConfigError> {
     // what an unset one already resolves to.
     let node_name = non_empty(row(&nros_env::NROS_NODE_NAME));
     let namespace = non_empty(row(&nros_env::NROS_NODE_NAMESPACE));
-    // Issue 2739 — the node identity and the session mode are stated where a
-    // node is created and in the middleware file, not on the session this
-    // rung resolves, so the core is told what the environment set and applies
-    // it there (every node the process creates; the session's properties).
-    nros_node::env_override::set_identity(node_name, namespace);
+    // The session mode is stated in the middleware file, not on the session
+    // this rung resolves, so the core is told what the environment set and
+    // the session open applies it. The node identity is installed by
+    // `try_resolve_hosted` (`nros_node::executor::env_identity`, issue 2739).
     nros_node::env_override::set_session_mode(mode);
     Ok(EnvRung {
         locator,
@@ -435,10 +434,6 @@ pub struct StatementOverrides<'a> {
     pub locator: Option<(&'a str, &'a str)>,
     /// `$NROS_RMW` against `rmw`.
     pub rmw: Option<(&'a str, &'a str)>,
-    /// `$NROS_NODE_NAME` against the launch-declared node name.
-    pub node_name: Option<(&'a str, &'a str)>,
-    /// `$NROS_NODE_NAMESPACE` against the launch-declared namespace.
-    pub namespace: Option<(&'a str, &'a str)>,
 }
 
 /// The pure decision behind [`warn_env_overrides_statement`]: per row,
@@ -453,8 +448,6 @@ pub fn env_overrides_statement<'a>(
         domain_id: nros_env::overrides(env.domain_id, stated.domain_id),
         locator: nros_env::overrides(env.locator, stated.locator),
         rmw: nros_env::overrides(env.rmw, non_empty(stated.rmw)),
-        node_name: nros_env::overrides(env.node_name, non_empty(stated.node_name)),
-        namespace: nros_env::overrides(env.namespace, non_empty(stated.namespace)),
     }
 }
 
@@ -471,14 +464,14 @@ pub fn env_overrides_statement<'a>(
 /// statement. A malformed environment is not reported here: the resolver
 /// refuses it, and says why, right after.
 ///
-/// The identity rows follow the same rule:
-/// `$NROS_RMW` against the stated `rmw` (`stated.rmw`, which a caller fills
-/// with the image's STATED backend, not the resolver's baked selector),
-/// `$NROS_NODE_NAME` / `$NROS_NODE_NAMESPACE` against the launch-declared
-/// node name and namespace, and `$NROS_SESSION_MODE` against the `mode` the
-/// image's session file states (its baked session properties). An empty
-/// value is unset for the three that read it so, and is never
-/// warned about.
+/// Two identity rows follow the same rule: `$NROS_RMW` against the stated
+/// `rmw` (`stated.rmw`, which a caller fills with the image's STATED backend,
+/// not the resolver's baked selector), and `$NROS_SESSION_MODE` against the
+/// `mode` the image's session file states (its baked session properties). An
+/// empty `$NROS_RMW` is unset and never warned about. `$NROS_NODE_NAME` and
+/// `$NROS_NODE_NAMESPACE` are not compared here: their rule depends on the
+/// node count and warns where each node is created
+/// (`nros_node::executor::env_identity`, issue 2739).
 // RFC-0140 D9 (phase-581 W12); empty is unset: issue 0794.
 pub fn warn_env_overrides_statement(stated: &BootConfig<'_>) {
     if nros_env::sweep(nros_env::CORE_ROWS).is_err() {
@@ -488,22 +481,6 @@ pub fn warn_env_overrides_statement(stated: &BootConfig<'_>) {
     let _ = nros_env::resolve(&nros_env::NROS_LOCATOR, stated.locator);
     if non_empty(row(&nros_env::NROS_RMW)).is_some() {
         let _ = nros_env::resolve(&nros_env::NROS_RMW, non_empty(stated.rmw));
-    }
-    if non_empty(row(&nros_env::NROS_NODE_NAME)).is_some() {
-        let _ = nros_env::resolve_from(
-            &nros_env::NROS_NODE_NAME,
-            non_empty(stated.node_name),
-            "the launch",
-            "node name",
-        );
-    }
-    if non_empty(row(&nros_env::NROS_NODE_NAMESPACE)).is_some() {
-        let _ = nros_env::resolve_from(
-            &nros_env::NROS_NODE_NAMESPACE,
-            non_empty(stated.namespace),
-            "the launch",
-            "namespace",
-        );
     }
     let _ = nros_env::resolve_from(
         &nros_env::NROS_SESSION_MODE,
@@ -539,8 +516,9 @@ pub trait ExecutorConfigEnvExt {
     ///   `ExecutorConfig::rmw`, so a config built here still selects the
     ///   backend the user named.
     /// - `NROS_NODE_NAMESPACE` — the namespace; and with `NROS_NODE_NAME`,
-    ///   recorded for the core, which renames every node the process then
-    ///   creates (issue 2739, `nros_node::env_override`).
+    ///   installed for the core, which applies them where each node is
+    ///   created: the namespace always, the name in a one-node image (issue
+    ///   2739, `nros_node::executor::env_identity`).
     ///
     /// The returned `&'static str` fields point into the process environment,
     /// read live on every call.
@@ -662,21 +640,17 @@ mod tests {
         );
     }
 
-    /// RFC-0140 D9 (phase-581 W12) -- the identity rows follow the same
-    /// grid, and an EMPTY statement is no statement (issue 0794): the
-    /// environment setting a value over it overrides nothing.
+    /// RFC-0140 D9 (phase-581 W12) -- `$NROS_RMW` follows the same grid,
+    /// and an EMPTY statement is no statement (issue 0794): the environment
+    /// setting a value over it overrides nothing.
     #[test]
-    fn an_identity_override_is_reported_exactly_when_both_state_it_and_differ() {
+    fn an_rmw_override_is_reported_exactly_when_both_state_it_and_differ() {
         let env = |v: Option<&'static str>| EnvRung {
             rmw: v,
-            node_name: v,
-            namespace: v,
             ..Default::default()
         };
         let stated = |v: Option<&'static str>| BootConfig {
             rmw: v,
-            node_name: v,
-            namespace: v,
             ..Default::default()
         };
         for (e, st, want) in [
@@ -688,37 +662,25 @@ mod tests {
             (Some("a"), Some("s"), Some(("a", "s"))),
         ] {
             let got = env_overrides_statement(&stated(st), &env(e));
-            assert_eq!(
-                (got.rmw, got.node_name, got.namespace),
-                (want, want, want),
-                "env {e:?}, stated {st:?}"
-            );
+            assert_eq!(got.rmw, want, "env {e:?}, stated {st:?}");
         }
     }
 
-    /// Issue 2739 -- reading the environment records its node identity and
-    /// session mode for the core, which applies them where they are stated
-    /// (every node created; the session file's `mode`). Unset records nothing.
+    /// RFC-0140 D9 -- reading the environment records its session mode for
+    /// the core, which applies it where it is stated (the session file's
+    /// `mode`). Unset records nothing.
     #[test]
-    fn the_rung_hands_the_core_what_the_environment_set() {
+    fn the_rung_hands_the_core_the_session_mode_the_environment_set() {
         let _g = env_lock();
-        let _n = EnvGuard::set("NROS_NODE_NAME", "renamed");
-        let _s = EnvGuard::set("NROS_NODE_NAMESPACE", "/env_ns");
         let _m = EnvGuard::set("NROS_SESSION_MODE", "client");
         let _ = resolve_hosted(BootConfig::default());
-        assert_eq!(nros_node::env_override::node_name("talker"), "renamed");
-        assert_eq!(nros_node::env_override::namespace("/"), "/env_ns");
         assert_eq!(
             nros_node::env_override::session_mode(),
             Some(SessionMode::Client)
         );
-        drop((_n, _s, _m));
-        let _n = EnvGuard::unset("NROS_NODE_NAME");
-        let _s = EnvGuard::unset("NROS_NODE_NAMESPACE");
+        drop(_m);
         let _m = EnvGuard::unset("NROS_SESSION_MODE");
         let _ = resolve_hosted(BootConfig::default());
-        assert_eq!(nros_node::env_override::node_name("talker"), "talker");
-        assert_eq!(nros_node::env_override::namespace("/"), "/");
         assert_eq!(nros_node::env_override::session_mode(), None);
     }
 
