@@ -30,15 +30,12 @@ marker_hits="$(find / -xdev \( -path /proc -o -path "$nros_store" \) -prune -o \
 # produces a working binary: without this check, a configure that stopped
 # finding the provisioned dist would still pass the Run step below, and the
 # prebuilt RFC-0099 D4 prefers would silently stop being used.
-# The build dir names the bringup (issue 2287); the scaffold has exactly one.
-cache=""
-for c in ./build/posix-cyclonedds-linux-*_bringup/cmake/CMakeCache.txt; do
-    [ -f "$c" ] || continue
-    [ -z "$cache" ] || probe_fail "more than one bringup configured: $cache, $c"
-    cache="$c"
-done
-cache="${cache:-./build/posix-cyclonedds-linux-<bringup>/cmake/CMakeCache.txt}"
-[ -f "$cache" ] || probe_fail "no $PWD/${cache#./} — the Build step never configured (`nros build` drives cmake under build/<coord>/cmake)"
+# Where the build configured is asked of `nros`, never spelled here
+# (probe-plan-lib.sh); the scaffold has one image.
+build_dir="$(nros_probe_plan build_dir)" \
+    || probe_fail "\`nros run --dry-run --json\` resolves no build dir for the scaffolded project"
+cache="$build_dir/CMakeCache.txt"
+[ -f "$cache" ] || probe_fail "no $cache — the Build step never configured the image's CMake build dir"
 cyclone_dir="$(sed -n 's/^CycloneDDS_DIR:[A-Z]*=//p' "$cache")"
 # The prefix is ASKED for, never matched with a version wildcard (issue 0625,
 # `check-sdk-store-not-enumerated`), and asked from the SDK root so it reads the

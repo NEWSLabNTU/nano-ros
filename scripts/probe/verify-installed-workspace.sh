@@ -11,14 +11,18 @@
 # nano-ros checkout appeared on the host.
 
 echo '=== probe verify: one nros setup provisioned every image the workspace declares ==='
-for elf in \
-    build/posix-zenoh/linux_entry/target/debug/linux_entry \
-    build/freertos-zenoh/freertos_entry/target/thumbv7m-none-eabi/debug/freertos_entry; do
-    if [ ! -f "$elf" ]; then
-        echo "PROBE FAIL: nros build --all left no $elf (in $PWD)" >&2
+# Each image's artifact is asked of `nros` (probe-plan-lib.sh), never spelled
+# here: the cargo road's profile moved under this list once already.
+for image in two_node_bringup:linux two_node_bringup:freertos; do
+    if ! elf="$(nros_probe_plan "$image" artifacts.elf)"; then
+        echo "PROBE FAIL: \`nros run $image --dry-run --json\` resolves no artifact (in $PWD)" >&2
         exit 1
     fi
-    echo "  built: $elf"
+    if [ ! -f "$elf" ]; then
+        echo "PROBE FAIL: nros build --all left no $elf for $image (in $PWD)" >&2
+        exit 1
+    fi
+    echo "  built: $image -> $elf"
 done
 
 if ! nros setup --check; then
