@@ -2941,9 +2941,7 @@ unsafe fn stated_locator(p: *const c_char) -> *const c_char {
 /// `locator` is NULL or a NUL-terminated string.
 #[cfg(feature = "env")]
 unsafe fn warn_env_overrides_stated(locator: *const c_char, domain_id: u8) {
-    unsafe {
-        warn_env_overrides_stated_identity(locator, domain_id, core::ptr::null())
-    }
+    unsafe { warn_env_overrides_stated_identity(locator, domain_id, core::ptr::null()) }
 }
 
 // RFC-0140 D9, phase-581 W12.
@@ -3121,9 +3119,7 @@ pub unsafe extern "C" fn nros_board_native_run_components_stated_in(
     let sptr = executor_storage;
     // Issue 2714 -- the environment wins over the stated values, and says so;
     // RFC-0140 D9 -- the stated backend too.
-    unsafe {
-        warn_env_overrides_stated_identity(locator, domain_id, rmw)
-    };
+    unsafe { warn_env_overrides_stated_identity(locator, domain_id, rmw) };
     let rc = unsafe {
         nros_cpp_init(
             stated_locator(locator),
@@ -9357,9 +9353,7 @@ pub unsafe extern "C" fn nros_board_native_run_sched_tasks_in(
     native_place_transport(sched_task_slice);
     // Issue 2714 -- the environment wins over the stated values, and says so;
     // RFC-0140 D9 -- the stated backend too.
-    unsafe {
-        warn_env_overrides_stated_identity(locator, domain_id, core::ptr::null())
-    };
+    unsafe { warn_env_overrides_stated_identity(locator, domain_id, core::ptr::null()) };
     let rc = unsafe {
         nros_cpp_init(
             stated_locator(locator),
@@ -10032,9 +10026,7 @@ pub unsafe extern "C" fn nros_board_native_run_levels_in(
     native_place_transport(sched_task_slice);
     // Issue 2714 -- the environment wins over the stated values, and says so;
     // RFC-0140 D9 -- the stated backend too.
-    unsafe {
-        warn_env_overrides_stated_identity(locator, domain_id, core::ptr::null())
-    };
+    unsafe { warn_env_overrides_stated_identity(locator, domain_id, core::ptr::null()) };
     let rc = unsafe {
         match backings.as_ref() {
             Some(b) => nros_cpp_init_levels(
