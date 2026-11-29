@@ -1051,7 +1051,7 @@ pub fn run(mut args: Args) -> Result<()> {
     };
     let descriptor = crate::orchestration::image::resolve_image_board(&catalog, &board, &image)
         .map_err(|e| eyre::eyre!("nros new: {e}"))?;
-    refuse_c_family_without_entry(lang, descriptor.canonical_name())?;
+    refuse_node_on_board(lang, descriptor.canonical_name(), Some(descriptor))?;
     // The board's host-side serial port, when it states one: the first
     // image reaches the router over it, as a real board's first program does.
     let locator = crate::cmd::build::descriptor_board_net(descriptor, &board, Some(&root))?
@@ -1209,7 +1209,7 @@ fn new_from_example(args: &Args, example: &str) -> Result<()> {
     Ok(())
 }
 
-fn load_root_catalog() -> Result<(
+pub(crate) fn load_root_catalog() -> Result<(
     PathBuf,
     crate::orchestration::board_descriptor::BoardCatalog,
 )> {
@@ -1297,6 +1297,71 @@ pub(crate) fn refuse_c_family_without_entry(lang: nros_lang::Language, board: &s
         "nros new: `--lang {}` on `{board}`: a C or C++ node needs a C/C++ entry, and this \
          board has none. {hint}",
         lang.as_str()
+    )
+}
+
+/// Issue 3040 — the ONE question every scaffold path asks before a node meets a
+/// board: does an entry exist for this node's language on this board? Both
+/// directions: a C/C++ node needs a C/C++ entry (issue 2376,
+/// [`refuse_c_family_without_entry`], read from the key), a Rust node needs
+/// `nros::main!` to know the board ([`refuse_rust_without_entry`], read from
+/// the descriptor). Called by `nros new <ws> --board`, `nros new <node> --to`
+/// and `nros new --image <id> --board`. `board` is `None` when the catalog
+/// cannot resolve the key: the Rust half is then left to the build, which
+/// names the board.
+pub(crate) fn refuse_node_on_board(
+    lang: nros_lang::Language,
+    key: &str,
+    board: Option<&crate::orchestration::board_descriptor::BoardDescriptor>,
+) -> Result<()> {
+    refuse_c_family_without_entry(lang, key)?;
+    match board {
+        Some(b) => refuse_rust_without_entry(lang, b),
+        None => Ok(()),
+    }
+}
+
+/// Does `nros::main!` have an entry for this board? The macro answers in this
+/// order (`nros-macros` `main_macro.rs`): the descriptor's `[board.entry] type`,
+/// which `nros build` hands it as `NROS_BOARD_TYPE`, then the compiled-in
+/// table `nros_orchestration_ir::board_path_for`. Ask the same two things.
+pub(crate) fn has_rust_entry(
+    board: &crate::orchestration::board_descriptor::BoardDescriptor,
+) -> bool {
+    board
+        .entry
+        .as_ref()
+        .and_then(|e| e.board_type.as_deref())
+        .is_some_and(|t| !t.trim().is_empty())
+        || board
+            .names
+            .iter()
+            .any(|n| nros_orchestration_ir::board_path_for(n).is_some())
+}
+
+/// Issue 3040 — the mirror of [`refuse_c_family_without_entry`]: a Rust node
+/// needs `nros::main!` to know the board. `mps3-an536-freertos` and
+/// `s32z270-freertos` have only a C/C++ road, yet `nros new --board <b>`
+/// (Rust by default) wrote a workspace whose first build failed with
+/// `nros::main!: unknown board`. Refused before anything is written, naming
+/// the language that does build there.
+pub(crate) fn refuse_rust_without_entry(
+    lang: nros_lang::Language,
+    board: &crate::orchestration::board_descriptor::BoardDescriptor,
+) -> Result<()> {
+    if !matches!(lang, nros_lang::Language::Rust) || has_rust_entry(board) {
+        return Ok(());
+    }
+    let key = board.canonical_name();
+    let c_family = crate::orchestration::board_key::board_family(key).is_ok();
+    let hint = if c_family {
+        "Write the node in C++ (`--lang cpp`) or C (`--lang c`), which this board builds."
+    } else {
+        "`nros board list` names the boards a Rust node builds on."
+    };
+    bail!(
+        "nros new: `--lang rust` on `{key}`: a Rust node needs `nros::main!` to know the \
+         board, and it has no Rust entry for `{key}`. {hint}"
     )
 }
 
@@ -1706,6 +1771,60 @@ mod project_board_tests {
             .unwrap_err()
             .to_string();
         assert!(e.contains("ambiguous"), "{e}");
+    }
+}
+
+#[cfg(test)]
+mod rust_entry_tests {
+    use super::{has_rust_entry, refuse_node_on_board as check};
+    use crate::orchestration::board_descriptor::BoardCatalog;
+    use nros_lang::Language;
+
+    fn catalog() -> BoardCatalog {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(3)
+            .unwrap()
+            .to_path_buf();
+        BoardCatalog::load(&root).unwrap()
+    }
+
+    /// Issue 3040 — over EVERY in-tree board: Rust is refused exactly where
+    /// `nros::main!` has no entry, and every refusal names `--lang cpp` when the
+    /// board has a C/C++ road. C and C++ are never refused by this check.
+    #[test]
+    fn rust_is_refused_exactly_on_the_boards_with_no_rust_entry() {
+        let cat = catalog();
+        let mut refused = Vec::new();
+        for b in cat.descriptors() {
+            // The one check every scaffold path calls; C/C++ is never
+            // refused here, because every in-tree board has a C/C++ entry.
+            for lang in [Language::C, Language::Cpp] {
+                check(lang, b.canonical_name(), Some(b)).unwrap();
+            }
+            match check(Language::Rust, b.canonical_name(), Some(b)) {
+                Ok(()) => assert!(has_rust_entry(b), "{} accepted", b.canonical_name()),
+                Err(e) => {
+                    assert!(!has_rust_entry(b), "{} refused", b.canonical_name());
+                    let e = e.to_string();
+                    assert!(e.contains("--lang cpp"), "{e}");
+                    assert!(!e.contains("issue"), "{e}");
+                    refused.push(b.canonical_name().to_string());
+                }
+            }
+        }
+        refused.sort();
+        // The two measured on 2026-11-29 (`nros::main!: unknown board`). A
+        // board gaining a Rust entry leaves this list; one losing it joins.
+        for want in ["mps3-an536-freertos", "s32z270-freertos"] {
+            assert!(
+                refused.iter().any(|r| r == want),
+                "{want} not refused: {refused:?}"
+            );
+        }
+        for host in ["linux", "mps2-an385-freertos", "zephyr"] {
+            assert!(!refused.iter().any(|r| r == host), "{host} refused");
+        }
     }
 }
 

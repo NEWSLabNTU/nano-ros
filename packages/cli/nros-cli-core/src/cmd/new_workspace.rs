@@ -853,8 +853,19 @@ pub fn scaffold_into_workspace(
     // Issue 2376 — the bringup's images must take a C/C++ entry before a C or
     // C++ node joins them; checked before anything is written.
     if let Some(dir) = &bringup {
-        for board in image_boards(dir)? {
-            crate::cmd::new::refuse_c_family_without_entry(node.lang, &board)?;
+        let boards = image_boards(dir)?;
+        // Issue 3040 — one check, both directions, for each image's board. The
+        // catalog is read only when there is a board to ask about.
+        let catalog = if boards.is_empty() {
+            None
+        } else {
+            crate::cmd::new::load_root_catalog().ok().map(|(_, c)| c)
+        };
+        for board in &boards {
+            let desc = catalog
+                .as_ref()
+                .and_then(|c| c.descriptors().iter().find(|d| d.answers_to(board)));
+            crate::cmd::new::refuse_node_on_board(node.lang, board, desc)?;
         }
     }
     let node_dir = ws.join("src").join(node.name);
