@@ -1207,8 +1207,11 @@ reopened Q1 with a wider scope; this revision answers Q1.
   inferred from the platform when absent; the note is printed where an
   image is planned (`nros build`, `nros configure`), once per RESPECT row
   and image. D4's `nros fix` contract is implemented on the `toml:` and
-  `env:` roads (`MoveKey` with the factor and the range check) and tested
-  over every retired entry of the compiled registry. The boot line names
+  `env:` roads: both MOVE to the knob's `[image.<id>.knobs]` key through
+  phase-578 W4's `MoveKey`, with the factor and its range check (rebuilt
+  2026-11-29 over main's version, which moves an env name rather than
+  renaming it), and tested over every retired entry of the compiled
+  registry (133 moved, 88 reported, 13 manual). The boot line names
   the backend the config opens on when no selector chose one.
 
 ## Appendix A - Settings that break the rule on `origin/main` (88)
