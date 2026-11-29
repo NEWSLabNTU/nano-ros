@@ -3211,7 +3211,8 @@ pub fn resolve_packages_with_rmw<'i>(
 }
 
 /// The index `[tool.*]` key of the CMake-to-cargo bridge every CMake-road
-/// configure resolves (`nros_resolve_corrosion()`, root `CMakeLists.txt`).
+/// configure, and every host metadata probe of a C or C++ node, resolves
+/// (`nros_resolve_corrosion()`, root `CMakeLists.txt`).
 pub const CMAKE_ROAD_TOOL: &str = "corrosion";
 
 /// The build-road tool a board's set must carry, if any (issue 1839).
@@ -3223,11 +3224,16 @@ pub const CMAKE_ROAD_TOOL: &str = "corrosion";
 /// refused. Whether a board needs it is not authored per board — that would be
 /// a second, hand-kept answer to a question the builder already decides. It is
 /// [`crate::builder::plan::driver_for`] asked for a graph that crosses
-/// languages: a platform whose answer is `Driver::CMake` reaches
-/// `nros_resolve_corrosion()`, and one that answers `West` (Zephyr, which ships
-/// its own cmake project) or refuses (esp32) never does. A Rust-only image on
-/// a CMake-capable board does not use it; `nros setup` does not know the
-/// language, so it provisions for the road the board can take, exactly as it
+/// languages: a platform with ANY road for one needs it, and one that refuses
+/// (esp32) never does. The device road is not the question. Before an image
+/// builds, `nros build` runs the host metadata probe of each of its C and C++
+/// nodes, a host cmake configure of the node that reaches
+/// `nros_resolve_corrosion()` whatever the board, so a `West` board (Zephyr,
+/// whose device build is its own cmake project) needs it as much as a `CMake`
+/// one. Issue 3037: asking only whether the DEVICE road is `CMake` left every
+/// C/C++ Zephyr image's probe unable to configure after `nros setup zephyr`.
+/// A Rust-only image does not use it; `nros setup` does not know the
+/// language, so it provisions for the roads the board can take, exactly as it
 /// already provisions Rust for every board (issue 1304).
 ///
 /// `None` also for a board with no `platform` (nothing to ask) and for an index
@@ -3236,7 +3242,7 @@ pub fn road_build_tool<'i>(index: &'i SdkIndex, board: &str) -> Option<&'i str> 
     use crate::builder::plan::{Driver, driver_for};
     let platform = index.board.get(board)?.platform.as_deref()?;
     let (key, _) = index.tool.get_key_value(CMAKE_ROAD_TOOL)?;
-    (driver_for(platform, true) == Ok(Driver::CMake)).then_some(key.as_str())
+    matches!(driver_for(platform, true), Ok(Driver::CMake | Driver::West)).then_some(key.as_str())
 }
 
 /// How `name` would be provisioned on `host`, per the index.
@@ -6079,7 +6085,7 @@ mod tests {
     }
 
     #[test]
-    fn cmake_road_boards_carry_corrosion_and_others_do_not() {
+    fn every_board_with_a_c_or_cpp_road_carries_corrosion_and_others_do_not() {
         // Issue 1839. A synthetic index, so the rule is bound independently of
         // what the shipped index happens to list.
         let idx = SdkIndex::parse(
@@ -6096,14 +6102,20 @@ mod tests {
             resolve_packages_with_rmw(&idx, "linux", None).unwrap(),
             vec!["zenohd", "corrosion"]
         );
-        assert!(
-            resolve_packages_with_rmw(&idx, "fr", None)
-                .unwrap()
-                .contains(&"corrosion")
-        );
-        // West ships its own cmake project; esp32 has no cross-language road;
-        // a board with no platform has nothing to ask.
-        for b in ["zephyr", "esp", "bare"] {
+        // A West board too (issue 3037): its device build is its own cmake
+        // project, but the host metadata probe of a C/C++ node still
+        // configures with Corrosion.
+        for b in ["fr", "zephyr"] {
+            assert!(
+                resolve_packages_with_rmw(&idx, b, None)
+                    .unwrap()
+                    .contains(&"corrosion"),
+                "{b}"
+            );
+        }
+        // esp32 has no cross-language road; a board with no platform has
+        // nothing to ask.
+        for b in ["esp", "bare"] {
             assert!(
                 !resolve_packages_with_rmw(&idx, b, None)
                     .unwrap()
@@ -6298,7 +6310,9 @@ mod tests {
     fn shipped_index_linux_setup_provisions_what_a_cmake_configure_needs() {
         // Issue 1839, against the REAL index: the book's `nros setup linux
         // --rmw <any>` must plan the tool `nros_resolve_corrosion()` refuses
-        // without, and so must every board whose platform takes the cmake road.
+        // without, and so must every board with any road for a C/C++ node --
+        // a West board too, whose nodes' host metadata probe configures with
+        // it (issue 3037).
         let path =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../nros-sdk-index.toml");
         let idx = SdkIndex::load(&path).unwrap();
@@ -6314,12 +6328,14 @@ mod tests {
             let platform = b.platform.as_deref().unwrap_or_else(|| {
                 panic!("[board.{name}] has no platform, so its road cannot be asked")
             });
-            let cmake = crate::builder::plan::driver_for(platform, true)
-                == Ok(crate::builder::plan::Driver::CMake);
+            let c_or_cpp_road = matches!(
+                crate::builder::plan::driver_for(platform, true),
+                Ok(crate::builder::plan::Driver::CMake | crate::builder::plan::Driver::West)
+            );
             let set = resolve_packages_with_rmw(&idx, name, None).unwrap();
             assert_eq!(
                 set.contains(&CMAKE_ROAD_TOOL),
-                cmake,
+                c_or_cpp_road,
                 "[board.{name}] {set:?}"
             );
         }

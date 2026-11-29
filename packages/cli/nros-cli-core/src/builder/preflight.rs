@@ -819,7 +819,9 @@ pub(crate) fn check_host_toolchain_with(probe: &HostProbe<'_>) -> Vec<Missing> {
     ] {
         if !(probe.on_path)(&program) {
             out.push(Missing {
-                what: format!("{what} (`{program}`, for the entity census's host build)"),
+                what: format!(
+                    "{what} (`{program}`, for the host build of the image's C and C++ nodes)"
+                ),
                 remedy: "install one, e.g. `sudo apt install build-essential`".to_string(),
             });
         }
@@ -833,20 +835,24 @@ pub(crate) fn check_host_toolchain_with(probe: &HostProbe<'_>) -> Vec<Missing> {
     ] {
         if !(probe.on_path)(tool) {
             out.push(Missing {
-                what: format!("`{tool}` (for the entity census's host build)"),
+                what: format!("`{tool}` (for the host build of the image's C and C++ nodes)"),
                 remedy: remedy.to_string(),
             });
         }
     }
     if let Some((host, false)) = (probe.host_target)() {
         out.push(Missing {
-            what: format!("the host Rust target `{host}` (for the entity census's host build)"),
+            what: format!(
+                "the host Rust target `{host}` (for the host build of the image's C and C++ nodes)"
+            ),
             remedy: format!("rustup target add {host}"),
         });
     }
     if (probe.corrosion)() == Some(false) {
         out.push(Missing {
-            what: "the store's pinned Corrosion (for the entity census's host build)".to_string(),
+            what:
+                "the store's pinned Corrosion (for the host build of the image's C and C++ nodes)"
+                    .to_string(),
             remedy: "nros setup --tool corrosion".to_string(),
         });
     }
