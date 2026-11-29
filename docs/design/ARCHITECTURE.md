@@ -445,6 +445,12 @@ how this meets the three build roads is
   `rclcpp_components_register_node` keywords: RFC-0057.
 - One C parameter server, rclc's `rclc_parameter_server_t` shape, a handle over the executor's
   store with no allocator: RFC-0105.
+- Logging is one implementation in `nros-log` behind all three surfaces (Rust `log_*!`, C
+  `RCLC_LOG_*`, C++ `RCLCPP_*`), with loggers in a parent-pointer hierarchy: RFC-0102. An
+  image may choose the compact format (`[knobs.log] format = "compact"`): format strings
+  stay in a non-allocated `.nros_log` ELF section, the board sends an index and raw
+  arguments as one ASCII-safe line, and `nros monitor` formats it from the ELF; `/rosout`
+  is refused there: RFC-0145.
 - Blocking helpers always take an executor handle (no hidden global) → RFC-0021.
 - Entity constructors come in two tiers: convenient `fork` + customizable `clone` → RFC-0022.
 

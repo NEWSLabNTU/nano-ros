@@ -359,7 +359,7 @@ editor with symbols resolved.
 
 ### W10 — compact logging for small boards
 
-- **Status:** OPEN (in design: RFC-0145 Draft, 2026-11-29; nothing built).
+- **Status:** OPEN (RFC-0145 Stable, ruled 2026-11-29; being built).
 - **Owner:** nros 139 (reassigned from nros 142, 2026-11-29)
 - **Design:** [RFC-0145](../design/0145-compact-logging.md). Interned: every
   Rust `log_*!` and C/C++ `RCLC_LOG_*` / `RCLCPP_*` call with a literal format
