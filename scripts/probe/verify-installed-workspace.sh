@@ -10,10 +10,12 @@
 # the build did not quietly need more than the one setup provisioned), and no
 # nano-ros checkout appeared on the host.
 
+# A Rust board image builds the release profile (book chapter 8's `release/`
+# artifact); the host image builds the debug one.
 echo '=== probe verify: one nros setup provisioned every image the workspace declares ==='
 for elf in \
     build/posix-zenoh/linux_entry/target/debug/linux_entry \
-    build/freertos-zenoh/freertos_entry/target/thumbv7m-none-eabi/debug/freertos_entry; do
+    build/freertos-zenoh/freertos_entry/target/thumbv7m-none-eabi/release/freertos_entry; do
     if [ ! -f "$elf" ]; then
         echo "PROBE FAIL: nros build --all left no $elf (in $PWD)" >&2
         exit 1
