@@ -1,0 +1,23 @@
+[package]
+name = "nros-log-macros"
+version.workspace = true
+publish = false
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The compact-log call-site macro behind nros-log's log macros: interns the format string and encodes the arguments"
+authors.workspace = true
+homepage.workspace = true
+documentation.workspace = true
+keywords = ["ros2", "logging", "embedded", "no-std"]
+categories = ["embedded", "no-std", "development-tools::debugging"]
+
+[lib]
+proc-macro = true
+
+# No dependencies on purpose: every image that logs builds this crate on the
+# host, and `syn` would be the largest thing in that build.
+[dependencies]
+
+[lints]
+workspace = true

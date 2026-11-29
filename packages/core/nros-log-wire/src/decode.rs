@@ -28,6 +28,8 @@ pub enum Arg {
     Char(char),
     /// A string (lossy UTF-8).
     Str(String),
+    /// Text the board already formatted (lossy UTF-8), printed as it is.
+    Text(String),
 }
 
 /// A frame, decoded but not yet checked.
@@ -105,11 +107,16 @@ pub fn parse_frame(b: &[u8]) -> Result<Frame, &'static str> {
                 let v = u32::try_from(leb_next(&mut rest)?).map_err(|_| "char")?;
                 Arg::Char(char::from_u32(v).unwrap_or(char::REPLACEMENT_CHARACTER))
             }
-            Tag::Str => {
+            Tag::Str | Tag::Text => {
                 let n = usize::try_from(leb_next(&mut rest)?).map_err(|_| "string length")?;
                 let v = rest.get(..n).ok_or("frame ends early")?;
                 rest = &rest[n..];
-                Arg::Str(String::from_utf8_lossy(v).into_owned())
+                let v = String::from_utf8_lossy(v).into_owned();
+                if tag == Tag::Text {
+                    Arg::Text(v)
+                } else {
+                    Arg::Str(v)
+                }
             }
         });
     }
@@ -373,6 +380,10 @@ fn pad(body: String, sp: &Spec, numeric: bool) -> String {
 
 fn rust_one(spec: &str, a: &Arg) -> String {
     let sp = parse_rust_spec(spec);
+    // The board formatted it with the whole placeholder, as `core::fmt` would.
+    if let Arg::Text(v) = a {
+        return v.clone();
+    }
     let numeric = !matches!(a, Arg::Str(_) | Arg::Char(_) | Arg::Bool(_));
     let radix = |v: u64, neg: bool| -> String {
         let (p, s) = match sp.ty.as_str() {
@@ -404,6 +415,7 @@ fn rust_one(spec: &str, a: &Arg) -> String {
             Some(p) => truncate_chars(v, p),
             None => v.clone(),
         },
+        Arg::Text(v) => v.clone(),
     };
     pad(body, &sp, numeric)
 }
@@ -555,7 +567,7 @@ pub fn format_printf(fmt: &str, args: &[Arg]) -> String {
             (b'c', Some(Arg::U(v))) => (char::from_u32(*v as u32).unwrap_or('?').into(), false),
             (b'c', Some(Arg::I(v))) => (char::from_u32(*v as u32).unwrap_or('?').into(), false),
             (b'c', Some(Arg::Char(v))) => ((*v).into(), false),
-            (b's', Some(Arg::Str(v))) => (
+            (b's', Some(Arg::Str(v) | Arg::Text(v))) => (
                 match precision {
                     Some(p) => truncate_chars(v, p),
                     None => v.clone(),
@@ -780,6 +792,21 @@ mod tests {
         let mut s = String::from("[INFO] talker: ");
         crate::write_line(f, |b| s.push_str(core::str::from_utf8(b).unwrap()));
         s
+    }
+
+    #[test]
+    fn board_formatted_text_prints_as_it_is() {
+        let (t, idx) = table_with("[{:>12}] {:.1}", 7, entry::KIND_RUST);
+        let l = line_for(idx, 7, 14, [9; 4], None, |w| {
+            assert!(w.push_text("Point(1, 2)"));
+            assert!(w.push_text("x"));
+        });
+        // Neither the width nor the precision applies twice: the board
+        // already formatted both with the whole placeholder.
+        assert_eq!(
+            render_line(&l, Some(&t)),
+            Rendered::Formatted("[INFO] talker: [Point(1, 2)] x".into())
+        );
     }
 
     #[test]
