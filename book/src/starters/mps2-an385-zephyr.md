@@ -47,8 +47,13 @@ Provision the board:
 
 ```bash probe=32 track=installed
 nros setup mps2-an385-zephyr --rmw zenoh
+nros setup --tool corrosion
 export ZEPHYR_SDK_INSTALL_DIR="$(nros locate tool zephyr-sdk)"
 ```
+
+The second line installs Corrosion, which `nros build` needs for a C or
+C++ node on this board and which the board's own setup does not fetch yet.
+If a build already failed without it, run the line and build again.
 
 That fetches the Zephyr SDK, whose QEMU boots the board, and the zenoh-pico
 sources into a shared store under `~/.nros`. It installs no router: the
