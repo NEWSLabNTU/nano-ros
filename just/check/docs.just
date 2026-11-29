@@ -135,6 +135,16 @@ contract-format:
 cli-reference:
     @python3 scripts/gen-cli-reference.py --check
 
+# phase-577 W7 (RFC-0135 D7) — every in-tree board key ships its talker/
+# listener pair under `<board package>/examples/`, each for its board by its
+# own system.toml (the rule `nros board show` reads), and each byte for byte
+# what `nros new` writes now. Coverage is a ratchet over the keys still
+# pending; freshness needs the in-tree CLI, and is NOT VERIFIED without one.
+[private]
+[group('needs:cli')]
+board-examples:
+    @python3 scripts/gen-board-examples.py --check
+
 # phase-537 W11 (RFC-0124 Principle 9) — the measured ros2/examples table in
 # `reference/rclcpp-compatibility` is rendered from nros-cpp's edits.json (the
 # record `edit_count.py --check` holds to the file pairs) between its markers,

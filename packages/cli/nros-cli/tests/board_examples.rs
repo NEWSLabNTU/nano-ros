@@ -148,19 +148,61 @@ fn an_unknown_example_is_refused_naming_the_ones_there_are() {
 
 #[test]
 fn a_board_with_no_examples_says_so() {
+    // Every in-tree board ships examples (phase-577 W7), so the board with none
+    // is one `nros board new` scaffolds here: a new board has no examples yet.
+    let boards = tempfile::tempdir().unwrap();
+    let made = Command::new(nros())
+        .args([
+            "board",
+            "new",
+            "vendorboard",
+            "--platform",
+            "freertos",
+            "--out-of-tree",
+        ])
+        .arg(boards.path())
+        .arg("--workspace")
+        .arg(repo_root())
+        .output()
+        .expect("run nros board new");
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
     let tmp = tempfile::tempdir().unwrap();
-    // The host board ships none yet (phase-577 W7 adds them).
-    let out = run(&[
-        "new",
-        tmp.path().join("x").to_str().unwrap(),
-        "--example",
-        "talker",
-        "--board",
-        "linux",
-    ]);
+    let out = Command::new(nros())
+        .args(["new"])
+        .arg(tmp.path().join("x"))
+        .args(["--example", "talker", "--board", "vendorboard"])
+        .current_dir(repo_root())
+        .env("NROS_EXTRA_BOARD_PATH", boards.path())
+        .output()
+        .expect("run nros new");
     assert!(!out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("board `linux` has no examples"), "{err}");
+    assert!(err.contains("board `vendorboard` has no examples"), "{err}");
+}
+
+/// An in-tree board's examples, as the board package ships them (phase-577
+/// W7): the host board lists its talker/listener pair.
+#[test]
+fn the_host_board_lists_its_talker_and_listener() {
+    let root = repo_root();
+    let out = run(&[
+        "board",
+        "show",
+        "linux",
+        "--workspace",
+        root.to_str().unwrap(),
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("listener, talker"), "{text}");
 }
 
 #[test]

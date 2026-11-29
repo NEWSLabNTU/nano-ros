@@ -178,6 +178,14 @@ def scan(root, repo=None):
     """(problems, workspace_node_declarations, leaves_checked, xml_checked)."""
     root = Path(root)
     problems, declared, leaves, xmls = [], 0, 0, 0
+    # A workspace is also any tree holding a tracked `.colcon_workspace` marker
+    # (a board package's `examples/<name>/`, phase-577 W7): the prefix list
+    # names where workspaces lived when it was written, the marker is what
+    # makes one, so a new home needs no edit here (the 0196 reach shape).
+    markers = {
+        m.parent.relative_to(root).as_posix() + "/"
+        for m in tracked(root / "examples", root / "packages", name=".colcon_workspace", repo=repo)
+    }
     for p in tracked(root / "examples", root / "packages", name="Cargo.toml", repo=repo):
         rel = p.relative_to(root).as_posix()
         text = p.read_text(encoding="utf8")
@@ -187,7 +195,9 @@ def scan(root, repo=None):
                     f"{rel}: `{hit}` — phase-445 acceptance: no example carries a "
                     f"deployment or entry table (an entry is the package an image claims)"
                 )
-        if any(rel.startswith(w) for w in WORKSPACE_ROOTS):
+        if any(rel.startswith(w) for w in WORKSPACE_ROOTS) or any(
+            rel.startswith(m) for m in markers
+        ):
             for why in deployment_problems(text) + stale_entry_marker(text):
                 problems.append(
                     f"{rel}: {why} — a workspace entry's board is the bringup image "
@@ -275,8 +285,18 @@ def self_test():
             '[package]\nname = "talker-rtic"\n'
             '[package.metadata.nros.entry]\nnode_pkgs = ["talker-rtic"]\n'
         )
+        # phase-577 W7 — a workspace outside the prefix list, made one by its
+        # `.colcon_workspace` marker: its node package is REGISTRATION too.
+        bex = t / "packages" / "boards" / "b" / "examples" / "talker"
+        (bex / "src" / "talker_node").mkdir(parents=True)
+        (bex / ".colcon_workspace").write_text("")
+        (bex / "src" / "talker_node" / "package.xml").write_text("<package/>\n")
+        (bex / "src" / "talker_node" / "Cargo.toml").write_text(
+            '[package]\nname = "t"\n[package.metadata.nros.node]\nclass = "t::T"\n'
+        )
         problems, declared, leaves, xmls = scan(t)
-        assert leaves == 2 and declared == 2 and xmls == 5, (leaves, declared, xmls)
+        assert not any("examples/talker/src/talker_node" in p for p in problems), problems
+        assert leaves == 2 and declared == 3 and xmls == 6, (leaves, declared, xmls)
         # deploy + node + deploy table (R1) + the acceptance rg's two headers (R3).
         assert sum("rust/talker/Cargo.toml" in p for p in problems) == 5, problems
         assert sum("c/talker/package.xml" in p for p in problems) == 1, problems
