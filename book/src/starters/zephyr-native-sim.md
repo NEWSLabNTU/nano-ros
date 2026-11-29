@@ -46,8 +46,13 @@ Provision the board:
 
 ```bash probe=32
 nros setup zephyr --rmw zenoh
+nros setup --tool corrosion
 export ZEPHYR_SDK_INSTALL_DIR="$(nros locate tool zephyr-sdk)"
 ```
+
+The second line installs Corrosion, which `nros build` needs for a C or
+C++ node on this board and which the board's own setup does not fetch yet.
+If a build already failed without it, run the line and build again.
 
 That fetches the Zephyr SDK and the zenoh-pico and mbedtls sources into a
 shared store under `~/.nros`. It installs no router: the router is ROS's
