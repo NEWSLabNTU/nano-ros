@@ -280,6 +280,14 @@ copies and builds.
   - **W6.c — the templates (D5).** DONE. The talker templates' image gains a test
     expecting the first `Publishing:` line (`nros new --template talker`,
     every language; other roles carry none).
+  - **Follow-ups (OPEN).** (1) After issue 3041's fix lands: the talker
+    template's test gains `forbid = ["[ERROR]"]`, so a fresh talker that logs
+    an ERROR fails its own `nros test`. It waits for 3041 because, before that
+    fix, every fresh linux talker logs one. (2) The board-example fixture rows
+    (#5103) build the generated talkers but do not run them; with `nros test`
+    they can run each one's test table, which is the end-to-end guard in CI.
+    (3) Hardware evidence: one `nros test --board` pass and one forced failure
+    on a real board.
 
 Run a project's test images on their target (host, emulator, or an attached
 board), grading each by its console output, with one summary.

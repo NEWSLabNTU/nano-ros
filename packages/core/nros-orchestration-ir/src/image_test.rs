@@ -36,7 +36,9 @@ pub struct ImageTest {
     /// Once the expectation is met, keep watching this many seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settle: Option<f64>,
-    /// Seconds to the expectation. Past it, the test fails.
+    /// Seconds to the expectation, or to the target's end for a test that
+    /// states only `exit`. Past it, the test fails. `None`: `nros test`'s
+    /// default, 60.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout: Option<f64>,
     /// The exit code the target must end with, where it reports one.
