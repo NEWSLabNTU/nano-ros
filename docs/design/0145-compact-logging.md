@@ -1,7 +1,7 @@
 ---
 rfc: 0145
 title: "Compact logging: format strings stay in the ELF, the board sends indices and raw arguments, the host formats"
-status: Draft
+status: Stable
 since: 2026-11
 last-reviewed: 2026-11
 implements-tracked-by: [phase-578]
@@ -11,7 +11,7 @@ superseded-by: null
 
 # RFC-0145 — Compact logging: format strings stay in the ELF, the board sends indices and raw arguments, the host formats
 
-**Status:** Draft. Shape for review before any code (phase-578 W10).
+**Status:** Stable. Ruled 2026-11-29 by the user (three questions, below); being built in phase-578 W10.
 
 ## Summary
 
@@ -153,9 +153,12 @@ from `run_plan::elf(plan)` once at start. Then, for each console line:
 - **Index not in the table:** the same, per line.
 - **A text-only sink in a compact image:** `rosout` (it publishes a finished
   string) and a user sink added at run time both need text. A compact image
-  that enables `rosout` is a build refusal naming the knob. `add_sink` /
-  `rclc_log_add_sink` returns an error naming the knob, rather than handing
-  the sink an empty message.
+  that enables `rosout` is a build refusal (ruled 2026-11-29). It names the
+  knob and the way back, e.g.: "`/rosout` needs finished log text, and this
+  image logs in the compact format. Set `[knobs.log] format = "text"` to
+  publish `/rosout`, or turn `rosout` off." `add_sink` / `rclc_log_add_sink`
+  returns an error with the same remedy, rather than handing the sink an empty
+  message.
 - **A road without the `(INFO)` placement:** build refusal (D3).
 
 ## Alternatives considered
@@ -174,15 +177,23 @@ from `run_plan::elf(plan)` once at start. Then, for each console line:
 - **Intern only Rust.** That halves the work and misses C, whose
   `vsnprintf` is the larger flash cost on these boards.
 
-## Open questions
+## Rulings (2026-11-29, the user)
 
-1. Is base64 framing acceptable on the slowest console (semihosting, about
-   1 KB/s under QEMU `-icount`)? The measurement in phase-578 W10 decides.
-2. Should `log.format = "compact"` become the default for boards whose
-   descriptor marks them small, once the measurement is in?
-3. Can C++ `RCLCPP_*_STREAM` be interned for the common case of literal
-   pieces joined with `<<`? Out of scope here.
+1. **Wire: base64 text lines (D5), not raw binary frames.** Every console
+   path stays line based. The cost on the slowest console (semihosting under
+   QEMU) is measured in phase-578 W10 and recorded here.
+2. **`rosout` is refused in a compact image (D7)**, and the refusal names
+   `log.format = "text"` as the way to get it back. The formatter is not kept
+   on the board for `rosout`'s sake.
+3. **C/C++ are interned in v1 (D2, D4)**, alongside Rust.
+
+## Not in scope
+
+- Making `compact` the default for small boards. That is a separate decision
+  after the W10 measurement.
+- Interning C++ `RCLCPP_*_STREAM` call sites.
 
 ## Changelog
 
 - 2026-11 — created (Draft) for phase-578 W10.
+- 2026-11-29 — Stable: the user ruled (1) base64 lines, (2) `rosout` refused with the way back named, (3) C/C++ in v1. Open questions resolved into Rulings and Not in scope.
