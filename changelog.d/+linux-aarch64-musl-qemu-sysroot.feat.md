@@ -1,0 +1,1 @@
+`nros run` now runs a `link = "dynamic"` image on `linux-aarch64-musl` under QEMU's user mode against its device sysroot, passing the sysroot the build located to qemu as `-L`. `nros run --dry-run --why` shows it, along with where it was found. A static image runs as before.

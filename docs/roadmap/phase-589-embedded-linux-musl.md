@@ -179,7 +179,18 @@ Each piece of hand wiring is a work item below.
     toolchain file on a bare `cmake`, and the cargo overlay. A dynamic image
     with none refuses. Done when `nros locate sysroot-linux-aarch64-musl --why`
     names the rung.
-  - **W8.d — the on-host run (D4).** The run plan's `args["ld_prefix"]`,
+  - **W8.d — the on-host run (D4).** DONE (2026-11-29). Against the Alpine
+    3.16.9 aarch64 minirootfs as the sysroot (musl 1.2.3, the camera SoC's),
+    fresh dynamic Rust and C++ talkers start under `nros run` and publish;
+    `--dry-run --why` names `ld_prefix` and its `project` rung; a static
+    image's plan carries none and still runs. It found two bugs, both fixed:
+    the CMake road's dynamic image was not a PIE, and zig's stub `libc.so`
+    made its copy relocations bind `__environ` and `__stack_chk_guard` to one
+    slot (RFC-0144 D2); and the header flags dropped `-fno-sanitize=all` on
+    a first configure, so zig's UBSan runtime asked for `statx`, which musl
+    1.2.3 lacks (W8.c). `cmake/NanoRosSysroot.cmake` is the one spelling of
+    how a compile reads a sysroot's headers, for issue 3030's probe too.
+    The run plan's `args["ld_prefix"]`,
     with provenance, becomes qemu's `-L <sysroot>`. Done when a dynamic image
     starts under qemu-user.
   - **W8.e — the symbol check (D5).** After a dynamic link, `nros build`

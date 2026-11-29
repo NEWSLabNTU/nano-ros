@@ -626,6 +626,9 @@ pub struct ResolvedBuild {
     /// RFC-0144 D2 -- the image's `link` statement (`None`: it states none).
     /// On a board with `[board.linux]`, the linked ELF is checked against it.
     pub link: Option<nros_orchestration_ir::link_mode::LinkMode>,
+    /// RFC-0144 D3 -- the located sysroot of a dynamic image (`None` for a
+    /// static one): its link's, and `nros run`'s qemu loader prefix (D4).
+    pub sysroot: Option<crate::cmd::link_check::Sysroot>,
 
     /// Issue 2400 W5 — on the cargo road, whether the stack the board states
     /// is checked after cargo, and how ([`crate::cmd::stack_floor`]). Set by
@@ -1116,6 +1119,16 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
         let descriptor =
             crate::orchestration::image::resolve_image_board(&catalog, &image_id, &image)
                 .map_err(|e| eyre::eyre!("{e}"))?;
+        // RFC-0144 D3 -- a dynamic image's sysroot, from the bringup's
+        // `[sources]`, its env, or a refusal naming both. Located once: the
+        // link on either road and `nros run`'s loader prefix read this one.
+        let image_sysroot = match nano_ros_root.as_deref() {
+            Some(nr) => {
+                crate::cmd::link_check::dynamic_sysroot(descriptor, image.link, nr, &bringup_dir)
+                    .map_err(|e| eyre::eyre!("`{image_id}`: {e}"))?
+            }
+            None => None,
+        };
         // RFC-0111 D3 / RFC-0112 D5 (phase-562 W2/W8) — the image's
         // `framework` against its board, for EVERY image and before anything
         // is generated, so `framework = "zephyr"` (or one the board does not
@@ -1390,6 +1403,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                 capabilities: owned_caps(&bringup_dir, Some(&image_id)),
                 stack_floor_image: image.stack_floor_image.clone(),
                 link: image.link,
+                sysroot: image_sysroot.clone(),
                 stack_floor: None,
                 stack_floor_raise: image.stack_floor
                     == Some(crate::orchestration::image::StackFloorMode::Raise),
@@ -2057,22 +2071,14 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                     }
                 };
                 let config_path = image_dir.join(crate::builder::cargo_config::FILE_NAME);
-                // RFC-0144 D3 -- a dynamic image's sysroot, from the bringup's
-                // `[sources]`, its env, or a refusal naming both.
-                let sysroot = crate::cmd::link_check::dynamic_sysroot(
-                    descriptor,
-                    image.link,
-                    nros_root,
-                    &bringup_dir,
-                )
-                .map_err(|e| eyre::eyre!("`{image_id}`: {e}"))?;
+                let sysroot = image_sysroot.as_ref().map(|s| s.path.as_path());
                 crate::builder::cargo_config::write(
                     &crate::builder::cargo_config::CargoConfigSpec {
                         image_id: image_id.clone(),
                         board: board.clone(),
                         // RFC-0144 D2 -- the image's link mode picks the table.
                         cargo_config: descriptor
-                            .cargo_config_for(image.link, sysroot.as_deref())
+                            .cargo_config_for(image.link, sysroot)
                             .map_err(|e| eyre::eyre!("`{image_id}`: {e}"))?,
                         target: descriptor.target.clone(),
                         runner: descriptor.cargo_runner(),
@@ -2726,16 +2732,8 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                 // RFC-0144 D3 -- a dynamic image's sysroot, located here and
                 // handed to the board's toolchain file. Off the generated root,
                 // which stays machine-independent.
-                if let Some(nr) = nano_ros_root.as_deref()
-                    && let Some(s) = crate::cmd::link_check::dynamic_sysroot(
-                        descriptor,
-                        image.link,
-                        nr,
-                        &bringup_dir,
-                    )
-                    .map_err(|e| eyre::eyre!("`{image_id}`: {e}"))?
-                {
-                    a.push(format!("-DNROS_SYSROOT={}", s.display()));
+                if let Some(s) = &image_sysroot {
+                    a.push(format!("-DNROS_SYSROOT={}", s.path.display()));
                 }
                 // Issue 1653 (RFC-0100 Amendment 1, "D4 revised") — the BOARD
                 // heap, resolved here at stage 4 for every road, handed to the
@@ -3570,6 +3568,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
             capabilities: owned_caps(&bringup_dir, Some(&image_id)),
             stack_floor_image: image.stack_floor_image.clone(),
             link: image.link,
+            sysroot: image_sysroot.clone(),
             stack_floor: None,
             stack_floor_raise: image.stack_floor
                 == Some(crate::orchestration::image::StackFloorMode::Raise),
@@ -3920,6 +3919,7 @@ fn plan_leaf_image(
             capabilities: owned_caps(root, Some(&img.image_id)),
             stack_floor_image: img.decl.stack_floor_image.clone(),
             link: img.decl.link,
+            sysroot: img.sysroot.clone(),
             stack_floor: None,
             stack_floor_raise: img.decl.stack_floor_raise,
             kernel: None,
@@ -4063,6 +4063,7 @@ fn plan_leaf_image(
         capabilities: owned_caps(root, Some(&img.image_id)),
         stack_floor_image: img.decl.stack_floor_image.clone(),
         link: img.decl.link,
+        sysroot: img.sysroot.clone(),
         stack_floor: None,
         stack_floor_raise: img.decl.stack_floor_raise,
         output: Some(output),
@@ -4299,6 +4300,7 @@ fn plan_single_package_cmake(
         capabilities: owned_caps(root, Some(&image_id)),
         stack_floor_image: decl.stack_floor_image.clone(),
         link: decl.link,
+        sysroot: None,
         stack_floor: None,
         stack_floor_raise: decl.stack_floor_raise,
         kernel: None,
@@ -5948,6 +5950,7 @@ fn plan_packages(
             capabilities: Vec::new(),
             stack_floor_image: None,
             link: None,
+            sysroot: None,
             stack_floor: None,
             stack_floor_raise: false,
             kernel: None,
@@ -6247,6 +6250,7 @@ fn plan_host_tools(args: &Args, images: &[ResolvedBuild]) -> Result<Vec<Resolved
             capabilities: Vec::new(),
             stack_floor_image: None,
             link: None,
+            sysroot: None,
             stack_floor: None,
             stack_floor_raise: false,
             kernel: None,
@@ -13641,6 +13645,7 @@ mod multi_image_drive_tests {
             capabilities: Vec::new(),
             stack_floor_image: None,
             link: None,
+            sysroot: None,
             stack_floor: None,
             stack_floor_raise: false,
             kernel: None,

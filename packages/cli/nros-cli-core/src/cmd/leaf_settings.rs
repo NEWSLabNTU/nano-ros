@@ -110,6 +110,8 @@ pub struct LeafImage {
     pub target: Option<String>,
     /// The descriptor's `cargo_config` template.
     pub cargo_config: Option<String>,
+    /// RFC-0144 D3 -- the located sysroot of a dynamic image.
+    pub sysroot: Option<crate::cmd::link_check::Sysroot>,
     /// The cargo `runner` rendered from the descriptor's `[board.run.qemu]`
     /// (phase-528 W2).
     pub runner: Option<String>,
@@ -300,7 +302,7 @@ fn leaf_image_from_decl(
     let sysroot =
         crate::cmd::link_check::dynamic_sysroot(d, decl.link, nano_ros_root, &leaf).map_err(at)?;
     let cargo_config = d
-        .cargo_config_for(decl.link, sysroot.as_deref())
+        .cargo_config_for(decl.link, sysroot.as_ref().map(|s| s.path.as_path()))
         .map_err(at)?;
     Ok(Some(LeafImage {
         config_path: settings_path(&leaf, &image_id),
@@ -311,6 +313,7 @@ fn leaf_image_from_decl(
         platform,
         target: d.target.clone(),
         cargo_config,
+        sysroot,
         runner: d.cargo_runner(),
         rust_channel,
         rx_cost: d.rx,
@@ -2467,6 +2470,7 @@ mod tests {
             platform: "posix".into(),
             target: None,
             cargo_config: None,
+            sysroot: None,
             runner: None,
             rust_channel: None,
             rx_cost: None,
