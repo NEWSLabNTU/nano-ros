@@ -156,6 +156,13 @@ def scaffold(cli: str, role: str, key: str, into: Path) -> Path:
     # The `git ls-files` below runs in a temp tree, never in this checkout,
     # even when a hook's GIT_DIR is inherited (issue 0986).
     env = nros_clear_inherited_git_env(env)
+    # `nros new` names the package's maintainer from `git config user.*`.
+    # Hide the global and system config so the example says the scaffold's
+    # placeholder on every host: otherwise it held whoever regenerated it,
+    # their email included, and read as STALE on every other host that has
+    # a git identity.
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
     steps = [
         ([cli, "new", role, "--board", key, "--template", role, "--ros-edition", ROS_EDITION],
          into),
