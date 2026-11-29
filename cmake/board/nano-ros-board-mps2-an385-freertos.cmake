@@ -190,6 +190,9 @@ if(NOT TARGET freertos_platform)
             # the linker search path, so put the shared config dir on it.
             "-L${_NROS_FREERTOS_SHARED_CONFIG_DIR}"
             "-Wl,--gc-sections"
+            # RFC-0145 D5 — the build-id note a compact log record names its
+            # ELF by; the board's `compact_log_section` capability promises it.
+            "-Wl,--build-id=md5"
             "-nostartfiles"
             "--specs=nosys.specs")
 endif()

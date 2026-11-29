@@ -54,7 +54,9 @@
 //! (`format = "text"`): the `rosout` feature, which publishes finished text,
 //! and a platform or board that does not declare
 //! `[capabilities] compact_log_section = true`, the promise that its linker
-//! script keeps the section out of flash.
+//! script keeps the section out of flash and places the GNU build-id note the
+//! records name their ELF by. A compact build sets `cfg(nros_log_compact)`,
+//! which switches the log macros to the call site in `nros-log-macros`.
 //!
 //! # The clock is a capability, not a knob (issue 1037)
 //!
@@ -165,6 +167,11 @@ fn main() {
         ) {
             panic!("\n\nnros-log: {why}\n");
         }
+    }
+
+    println!("cargo::rustc-check-cfg=cfg(nros_log_compact)");
+    if compact {
+        println!("cargo::rustc-cfg=nros_log_compact");
     }
 
     let clock = clock(build.as_ref());
