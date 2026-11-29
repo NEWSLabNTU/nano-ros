@@ -1,0 +1,1 @@
+`nros run`, `nros flash --monitor` and `nros monitor` accept `--expect` and `--expect-regex` together, as their help says: every pattern must match. The two were refused as "cannot be used with" each other.
