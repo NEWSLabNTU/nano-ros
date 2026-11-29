@@ -15,6 +15,8 @@
 # Each arm runs the real function under `cmake -P`.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=scripts/lib/cmake-message.sh
+source "$root/scripts/lib/cmake-message.sh"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 fail=0
@@ -39,14 +41,14 @@ check() { # <what> <condition-result>
 
 run_arm derived
 check "derived: the configure stops" "$([ "$rc" -ne 0 ]; echo $?)"
-check "derived: it says the defaults can be smaller" "$(grep -q 'can be smaller' <<<"$out"; echo $?)"
+check "derived: it says the defaults can be smaller" "$(nros_cmake_says "$out" 'can be smaller'; echo $?)"
 check "derived: it names the DERIVED answer" "$(grep -q 'DERIVED' <<<"$out"; echo $?)"
 
 run_arm "not derived"
 check "not derived: the configure goes on" "$([ "$rc" -eq 0 ]; echo $?)"
 check "not derived: no WARNING" "$(! grep -q 'CMake Warning' <<<"$out"; echo $?)"
-check "not derived: no claim the defaults can be smaller" "$(! grep -q 'can be smaller' <<<"$out"; echo $?)"
-check "not derived: it says the image is sized as configured" "$(grep -q 'sized as configured' <<<"$out"; echo $?)"
+check "not derived: no claim the defaults can be smaller" "$(! nros_cmake_says "$out" 'can be smaller'; echo $?)"
+check "not derived: it says the image is sized as configured" "$(nros_cmake_says "$out" 'sized as configured'; echo $?)"
 
 if [ "$fail" -ne 0 ]; then
     echo "last output:"; echo "$out"

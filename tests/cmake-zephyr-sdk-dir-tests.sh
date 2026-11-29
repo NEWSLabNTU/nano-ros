@@ -14,6 +14,8 @@
 # to the CMake registry without a word.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=scripts/lib/cmake-message.sh
+source "$root/scripts/lib/cmake-message.sh"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 fail=0
@@ -36,8 +38,6 @@ run() { # <ZEPHYR_SDK_INSTALL_DIR> [pin] -> rc, out
     rc=0
     out="$(ZEPHYR_SDK_INSTALL_DIR="$1" cmake -P "$tmp/drive.cmake" 2>&1)" || rc=$?
     echo 0.16.9 >"$tmp/zephyr/SDK_VERSION"
-    # CMake wraps a message across lines; match on one line.
-    flat="$(tr '\n' ' ' <<<"$out" | tr -s ' ')"
 }
 check() { # <what> <0 = holds>
     if [ "$2" = 0 ]; then echo "  ok   $1"; else echo "  FAIL $1"; echo "$out" | sed 's/^/       /'; fail=1; fi
@@ -46,12 +46,12 @@ check() { # <what> <0 = holds>
 run "$store/0.16.9/zephyr-sdk-0.16.9"
 check "the SDK root is left alone" \
     "$([ "$rc" -eq 0 ] && grep -q "RESULT=$store/0.16.9/zephyr-sdk-0.16.9\$" <<<"$out" \
-        && ! grep -q 'directory above' <<<"$out"; echo $?)"
+        && ! nros_cmake_says "$out" 'directory above'; echo $?)"
 
 run "$store/0.16.9"
 check "the store's version directory resolves to its root, and says so" \
     "$([ "$rc" -eq 0 ] && grep -q "RESULT=$store/0.16.9/zephyr-sdk-0.16.9\$" <<<"$out" \
-        && grep -q 'directory above the SDK root' <<<"$flat"; echo $?)"
+        && nros_cmake_says "$out" 'directory above the SDK root'; echo $?)"
 
 run "$store/0.16.8/" 0.16.9
 check "one level up at another version names the one root below it" \
@@ -59,12 +59,12 @@ check "one level up at another version names the one root below it" \
 
 run "$store"
 check "two levels up stops the configure, naming the remedy" \
-    "$([ "$rc" -ne 0 ] && grep -q 'names no Zephyr SDK' <<<"$flat" \
-        && grep -q 'nros locate tool zephyr-sdk' <<<"$flat"; echo $?)"
+    "$([ "$rc" -ne 0 ] && nros_cmake_says "$out" 'names no Zephyr SDK' \
+        && nros_cmake_says "$out" 'nros locate tool zephyr-sdk'; echo $?)"
 
 run "$tmp/nowhere"
 check "a path that does not exist stops the configure" \
-    "$([ "$rc" -ne 0 ] && grep -q 'it does not exist' <<<"$flat"; echo $?)"
+    "$([ "$rc" -ne 0 ] && nros_cmake_says "$out" 'it does not exist'; echo $?)"
 
 [ "$fail" -eq 0 ] || exit 1
 echo "cmake-zephyr-sdk-dir: OK"
