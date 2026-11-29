@@ -1145,7 +1145,7 @@ reopened Q1 with a wider scope; this revision answers Q1.
   refuses where it was dropped. `nros_env` gains `resolve_named_from` and
   `warn_once` (a row's own words, once per process). The W11 baseline loses
   the zenoh `dynamic` loop and the `ZENOH_SESSION_CONFIG_URI` and
-  `NROS_BRIDGE_<N>_*` entries (103 to 99 entries, 157 to 153 files); the
+  `NROS_BRIDGE_<N>_*` entries (102 to 98 entries, 159 to 155 files); the
   naming lint's baseline loses Appendix A.3's six (6 to 0).
 
 ## Appendix A - Settings that break the rule on `origin/main` (88)

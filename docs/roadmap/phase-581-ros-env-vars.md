@@ -470,7 +470,7 @@ board and RMW packages are self-contained.
   new tests, 7 of 7 PASS): the override acts (no `NROS_LOCATOR`, the node
   reaches a router's graph only through it), each of the six refuses (18
   runs), each file row warns exactly when a file was baked, and the Cyclone
-  warning says the two compose. W11's baseline 103 to 99 entries (157 to 153
+  warning says the two compose. W11's baseline 102 to 98 entries (159 to 155
   files), the naming baseline 6 to 0. The `nano2nano` peer and TLS tests,
   moved from `ZENOH_LISTEN` / `ZENOH_TLS_ROOT_CA_CERTIFICATE` to
   `ZENOH_CONFIG_OVERRIDE` keys, pass. Ruled 2026-11-21: the Cyclone line on
