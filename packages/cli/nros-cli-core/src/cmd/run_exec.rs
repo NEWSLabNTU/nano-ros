@@ -40,6 +40,10 @@ use crate::target_session::{self as ts, Expect, Outcome, ProcessGroup, Session};
 /// `nros flash --monitor` and `nros monitor`, which all grade through
 /// [`crate::target_session`].
 #[derive(clap::Args, Debug, Clone, Default)]
+// `multiple`: `--expect` and `--expect-regex` MIX (every one must match). A
+// group clap creates from the fields' `group =` alone is exclusive, so the
+// documented mix was refused as "cannot be used with".
+#[command(group(clap::ArgGroup::new("expectation").multiple(true)))]
 pub struct GradeArgs {
     /// Stop with exit 0 as soon as a console line contains TEXT; exit 1 if the
     /// target ends, or `--timeout` passes, first. Given more than once, every
@@ -1542,6 +1546,27 @@ pub fn execute(plan: &RunPlan, x: &Execution<'_>) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `--expect` and `--expect-regex` mix, as their help says; `--settle`
+    /// still needs one of them.
+    #[test]
+    fn expect_and_expect_regex_mix_and_settle_needs_an_expectation() {
+        #[derive(clap::Parser)]
+        struct Cli {
+            #[command(flatten)]
+            grade: GradeArgs,
+        }
+        let parse = |args: &[&str]| {
+            <Cli as clap::Parser>::try_parse_from(std::iter::once("nros").chain(args.iter().copied()))
+        };
+        let g = parse(&["--expect", "a", "--expect", "b", "--expect-regex", "c+"])
+            .expect("the documented mix parses")
+            .grade;
+        assert_eq!(g.expect, ["a", "b"]);
+        assert_eq!(g.expect_regex, ["c+"]);
+        assert!(parse(&["--settle", "1"]).is_err());
+        assert!(parse(&["--expect-regex", "c", "--settle", "1"]).is_ok());
+    }
     use nros_extension::plan::{Console, ConsoleKind, RunnerRef, Target};
     use std::collections::BTreeMap;
 
