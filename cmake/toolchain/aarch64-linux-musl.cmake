@@ -56,7 +56,16 @@ elseif(NROS_LINK_MODE STREQUAL "dynamic")
     # find_library / find_path look under it first, so a node's own
     # `find_library(... ss_mpi)` names the device's copy.
     list(APPEND CMAKE_FIND_ROOT_PATH "${NROS_SYSROOT}")
-    set(_NROS_MUSL_LINK_FLAGS "-Wl,--dynamic-linker=${NROS_DYNAMIC_LOADER}")
+    # Position-independent, as the Rust road's is. A non-PIE executable
+    # copy-relocates the C library's data objects (`stdout`, `environ`,
+    # `__stack_chk_guard`) into itself, taking each one's address and size
+    # from the library it was linked against. zig links against its own stub
+    # libc.so, where every data object shares one of two addresses, so the
+    # image bound `__environ` and `__stack_chk_guard` to one slot and crashed
+    # in getenv before main (measured against musl 1.2.3). A PIE reaches them
+    # through the GOT, resolved against the device's libc at load.
+    set(_NROS_MUSL_LINK_FLAGS "-pie -Wl,--dynamic-linker=${NROS_DYNAMIC_LOADER}")
+    set(_NROS_MUSL_COMPILE_FLAGS "-fPIE")
     if(_NROS_MUSL_ORIGIN MATCHES "^override ")
         # A GCC links dynamically by default and reads its libraries under
         # --sysroot.
@@ -72,7 +81,7 @@ elseif(NROS_LINK_MODE STREQUAL "dynamic")
         # vendor header under usr/include is not found). After zig's own libc
         # headers, never before them, so the C library a node compiles
         # against stays one.
-        set(_NROS_MUSL_COMPILE_FLAGS "-idirafter ${NROS_SYSROOT}/usr/include")
+        string(APPEND _NROS_MUSL_COMPILE_FLAGS " -idirafter ${NROS_SYSROOT}/usr/include")
     endif()
 else()
     message(FATAL_ERROR

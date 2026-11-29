@@ -145,6 +145,17 @@ a SystemModel field.
       `libgcc_s.so.1` instead, which W8.f measures on the device, since this
       machine has no vendor GCC.
 
+  - **A dynamic image is position-independent on both roads** (found in
+    W8.d). The Rust road's already was. The CMake road's was not: a non-PIE
+    executable copy-relocates the C library's data objects (`stdout`,
+    `environ`, `__stack_chk_guard`) into itself, with each one's address and
+    size taken from the library it was linked against. zig links against its
+    own stub `libc.so`, where every data object shares one of two addresses,
+    so the image bound `__environ` and `__stack_chk_guard` to one slot and
+    crashed in `getenv` before `main` under the musl 1.2.3 loader. The
+    toolchain compiles a dynamic image `-fPIE` and links it `-pie`, whichever
+    compiler, and the ELF check refuses a dynamic image that is not `ET_DYN`.
+
 **The check is on the linked ELF**, after either road links. A static image
 whose ELF has a `PT_INTERP` or any `DT_NEEDED` is refused, naming `link =
 "dynamic"`. A configure-time scan of the link set cannot classify a bare name

@@ -1,0 +1,1 @@
+A `link = "dynamic"` C or C++ image on `linux-aarch64-musl` is now a position-independent executable, as a Rust one already was. Before this, such an image could crash before `main` on a device whose musl differs from zig's, because it copied the C library's data objects from zig's link stub. `nros build` now refuses a dynamic image that is not position-independent.
