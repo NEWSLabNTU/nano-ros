@@ -493,6 +493,10 @@ const CELLS_GENERATED: &[Cell] = &[
     // issue 2342 (phase-546) — the board's zenoh image, over zenoh-pico's
     // FreeRTOS host-socket arm. Answered by `freertos_posix.rs` with a router.
     cell(FreertosPosix, C, Zenoh, EntryPubsub, Workspace, Runtime),
+    // phase-577 W7 — the board package's own Rust talker/listener pair
+    // (`packages/boards/nros-board-freertos-posix/examples/`), whose build rows
+    // `fixtures-manifest.py` derives from the package.
+    cell(FreertosPosix, Rust, Zenoh, EntryPubsub, Workspace, BuildOnly(BOARD_EXAMPLE_BUILD)),
     // Issue 2761 -- the ported tutorial publisher on the POSIX simulator, a LINK
     // check: its entry includes no board entry header, and this host board links
     // without `--gc-sections`, so a runner that reaches an optional hook by a

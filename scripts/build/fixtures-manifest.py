@@ -94,7 +94,52 @@ def load(path):
 
 def load_workspace_fixtures(path):
     with open(path, "rb") as f:
-        return tomllib.load(f).get("workspace_fixture", [])
+        doc = tomllib.load(f)
+    return doc.get("workspace_fixture", []) + board_example_rows(path, doc)
+
+
+# phase-577 W7 — the rows NOT written here: one build row per in-tree board
+# example, derived from the board packages by the rule in
+# scripts/lib/board_examples.py (the one `check-board-examples` and `nros board
+# show` read). Every consumer of workspace rows comes through
+# `load_workspace_fixtures`, so they see these with no second spelling. The
+# manifest states only the lane (`[board_example_lanes]`): a board whose
+# examples no lane builds gets no row, and `[board_example_no_lane]` says why.
+def board_example_rows(path, doc):
+    lanes = doc.get("board_example_lanes")
+    if not lanes:
+        return []
+    import board_examples as _bx
+
+    # A lane must be one an authored row already occupies: a typo would land
+    # the rows on a coordinate no lane selects, which is a row that never runs.
+    known = {e.get("platform") for e in doc.get("fixture", []) + doc.get("workspace_fixture", [])}
+    for key, platform in sorted(lanes.items()):
+        if platform not in known:
+            sys.exit(
+                f"fixtures-manifest: [board_example_lanes] {key} = {platform!r} is no lane's "
+                f"platform (authored rows use: {', '.join(sorted(p for p in known if p))})"
+            )
+    root = Path(path).resolve().parents[1]
+    rows = []
+    for ex in _bx.examples(root):
+        platform = lanes.get(ex.board.key)
+        if not platform:
+            continue
+        rows.append({
+            "id": f"board-example-{ex.board.key}-{ex.role}",
+            "platform": platform,
+            "lang": "rust",
+            "rmw": "zenoh",
+            "dir": ex.dir.relative_to(root).as_posix(),
+            "bringup": ex.bringup,
+            "image": ex.image,
+            # Under the example's own ignored `build/`, so a fixture build
+            # leaves nothing untracked in the board package.
+            "target_dir": "build/fixture-target",
+            "derived": True,
+        })
+    return rows
 
 
 # phase-319 W2 (issue 0351) — the compile-check lane's inventory.

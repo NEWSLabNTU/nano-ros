@@ -156,8 +156,12 @@ is already a package. What is missing is measured in RFC-0135's Motivation:
   pair, written by `scripts/gen-board-examples.py`, and gate `just check
   board-examples` holds both halves below, with the other 15 keys in its
   `PENDING` ratchet. Measured: the `linux` pair copies and builds with
-  `nros build`. Still to come: the other platforms, the derived fixture rows,
-  and the `nros check` examples step.
+  `nros build`. Derived fixture rows done (2026-11-29): `fixtures-manifest.py`
+  derives one `[[workspace_fixture]]` row per example (6 today), on the lane
+  `[board_example_lanes]` in `examples/fixtures.toml` names, with
+  `[board_example_no_lane]` giving the reason for a board no lane builds yet
+  (`linux-aarch64-musl`: zig provisioning in a lane would cover it). Still to
+  come: the other platforms and the `nros check` examples step.
 - Every in-tree board key gains at least one example. On main
   (2026-11-29) none of the 17 in-tree board packages has an `examples/`
   directory, so all 19 keys need one, not only the five named when this item
@@ -215,9 +219,16 @@ each package is mechanical and the gate checks a rule rather than a list):
 - **Built again, not measured once.** The build half is measured per
   platform PR on host 241, outside the merge lanes. To keep it from rotting
   after that, the fixture manifest DERIVES one build row per example from the
-  packages (by the same rule), rather than listing them, so the tier-2 and
-  nightly lanes rebuild each example on its coordinate and a broken one
-  surfaces there. A row whose SDK is absent reports not built.
+  packages (by the same rule, `scripts/lib/board_examples.py`), rather than
+  listing them, so the tier-2 and nightly lanes rebuild each example on its
+  coordinate and a broken one surfaces there. The one fact it cannot derive is
+  the LANE: a descriptor's `platform` is the software platform, not the
+  matrix coordinate whose lane provides the SDK, and which CI lane builds a
+  board is about this repository's CI, not the board. So
+  `[board_example_lanes]` in `examples/fixtures.toml` states it, and a board
+  no lane builds is listed in `[board_example_no_lane]` with its reason. A
+  row's lane provides its SDK, so a missing SDK there FAILS the row, as for
+  every other row; "not built" is only the `nros check` user path's report.
 - **PRs, by platform:** host boards (`linux`, `linux-aarch64-musl`,
   `freertos-posix`, `threadx-linux`) with the script and the gate; then
   FreeRTOS and bare metal; then Zephyr; then NuttX and ThreadX on QEMU. The
