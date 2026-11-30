@@ -212,8 +212,27 @@ NO_ROUTER = {
 }
 
 
+def _fixture_rows():
+    """scripts/lib/fixture_rows.py: the manifest with its DERIVED rows
+    (check-fixture-row-readers)."""
+    import sys as _s
+    from pathlib import Path as _P
+
+    _lib = str(_P(__file__).resolve().parent / "lib")
+    if _lib not in _s.path:
+        _s.path.insert(0, _lib)
+    import fixture_rows
+
+    return fixture_rows
+
+
 def in_scope(row):
     if ("image" not in row and not row.get("_leaf")) or row.get("platform") == "linux":
+        return False
+    # A `build_only` row (a board example, derived from its package) is never
+    # run, so no test starts a router for it to dial: what it bakes is the
+    # user's to choose, and its template states none on purpose.
+    if row.get("build_only"):
         return False
     if row.get("builder") in ("west", "cmake"):
         return False
@@ -494,6 +513,7 @@ def self_test():
         ("carriers restate one fact", dict(base, platform="envbrd", env={"NROS_ENTRY_LOCATOR": "tcp/a:1"}), "tcp/a:1", 1),
         ("no router, on purpose", dict(base, dir=next(iter(NO_ROUTER))), None, 0),
         ("unclassified platform", dict(base, platform="newos"), "tcp/a:1", 1),
+        ("a build-only row (board example) is never run", dict(base, build_only=True), None, 0),
         ("cmake row out of scope", dict(base, cmake_defs={}), None, 0),
         ("linux out of scope", dict(base, platform="linux"), None, 0),
     ]
@@ -545,8 +565,7 @@ def main(argv):
             print("check-image-locator-bake: self-test OK")
         return 1 if bad else 0
 
-    with open(os.path.join(ROOT, MANIFEST), "rb") as f:
-        manifest = tomllib.load(f)
+    manifest = _fixture_rows().load_manifest(os.path.join(ROOT, MANIFEST))
     rows = [r for v in manifest.values() if isinstance(v, list) for r in v if isinstance(r, dict)]
     for r in rows:
         if leaf_system_toml(r, ROOT) and r.get("lang", "rust") == "rust":

@@ -31,6 +31,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 from git_hook_env import nros_clear_inherited_git_env  # noqa: E402
+import fixture_rows  # noqa: E402  the manifest with its derived rows
 RMW_SRC = "packages/testing/nros-tests/src/fixtures/binaries/mod.rs"
 MANIFEST = "examples/fixtures.toml"
 
@@ -41,10 +42,6 @@ def build_dir_names(src: str) -> list[str]:
     if not m:
         return []
     return sorted(set(re.findall(r'=>\s*"([^"]+)"', m.group(1))))
-
-
-def fixture_dirs(manifest: str) -> list[str]:
-    return sorted(set(re.findall(r'^dir\s*=\s*"([^"]+)"', manifest, re.M)))
 
 
 def unignored(repo: Path, dirs: list[str], names: list[str]) -> list[str]:
@@ -66,7 +63,6 @@ def self_test() -> None:
         '        }\n'
         '    }\n')
     assert names == ["build-a", "build-b"], names
-    assert fixture_dirs('[[fixture]]\ndir = "x/y"\n[[fixture]]\ndir = "x/y"\n') == ["x/y"]
     with tempfile.TemporaryDirectory() as t:
         repo = Path(t)
         subprocess.run(["git", "init", "-q", str(repo)], check=True)
@@ -86,7 +82,13 @@ def main() -> int:
               file=sys.stderr)
         return 1
     names.append("build")
-    dirs = fixture_dirs((ROOT / MANIFEST).read_text())
+    # Every row's dir, the derived board-example rows' included: they build
+    # under their example's own `build/` (check-fixture-row-readers).
+    doc = fixture_rows.load_manifest(ROOT / MANIFEST)
+    dirs = sorted({
+        r["dir"] for kind in ("fixture", "workspace_fixture", "compile_check_fixture")
+        for r in doc.get(kind, []) if r.get("dir")
+    })
     miss = unignored(ROOT, dirs, names)
     if miss:
         print("check-fixture-build-dirs-ignored FAILED — a fixture build tree git would show "

@@ -80,26 +80,14 @@ const BINS_ALLOWLIST: &[(&str, &str)] = &[
 
 /// Every `dir = "..."` value in the manifest, of every row kind.
 fn manifest_dirs(root: &std::path::Path) -> BTreeSet<String> {
-    let text = fs::read_to_string(root.join("examples/fixtures.toml"))
-        .expect("read examples/fixtures.toml");
-    let mut out = BTreeSet::new();
-    for line in text.lines() {
-        let l = line.trim();
-        let Some(rest) = l.strip_prefix("dir") else {
-            continue;
-        };
-        let rest = rest.trim_start();
-        let Some(rest) = rest.strip_prefix('=') else {
-            continue;
-        };
-        out.insert(
-            rest.trim()
-                .trim_matches('"')
-                .trim_end_matches('/')
-                .to_string(),
-        );
-    }
-    out
+    // Through the manifest reader, so the rows derived from the board
+    // packages count too (check-fixture-row-readers).
+    nros_tests::fixtures::baked_locator::resolved_rows(root)
+        .expect("read examples/fixtures.toml")
+        .iter()
+        .filter_map(|r| r.get("dir").and_then(|v| v.as_str()))
+        .map(|d| d.trim_end_matches('/').to_string())
+        .collect()
 }
 
 /// Every crate under `packages/testing/nros-tests/bins/` is a manifest row or a
