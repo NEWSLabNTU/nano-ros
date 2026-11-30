@@ -1,12 +1,14 @@
 ---
 id: 2854
 title: "A 1 kHz timer reaches only 845 Hz on an embedded Linux board; the executor keeps phase, so the loss is below it"
-status: open
+status: resolved
 type: bug
 severity: low
 area: [executor, posix, timing]
 related: [phase-589]
 found: 2026-11-23
+resolved: 2026-11-30
+resolved_in: "docs/drop-device-acceptance"
 ---
 Found by a downstream proof of concept on an embedded Linux camera SoC (HiSilicon Hi3519DV500: 2x Cortex-A55, Linux 5.10, musl 1.2.3, BusyBox), built as an out-of-tree hosted board; see phase-589.
 
@@ -82,7 +84,7 @@ So, on the board:
 Studied with issues 2965 and 2967, the other parks that rounded a deadline
 coarser than the executor assumed. Those two are fixed and resolved; this one
 shares their family, but the cause left after the `ppoll` fix is on the board,
-so it waits for whoever has the Hi3519. Everything below is one sitting on
+so it waited for whoever has the Hi3519 (see the resolution below). Everything below is one sitting on
 the board, at a build that contains `6f92d262b0` (the `ppoll` fix) or later.
 
 1. **The park the binary uses.** `nm -D <node binary> | grep -wE 'ppoll|poll'`
@@ -118,3 +120,32 @@ neither the board's 845 Hz nor a loss of that size.
 If steps 2-3 show no high-resolution timers, the cause is the kernel: a 1 kHz
 node needs `CONFIG_HIGH_RES_TIMERS=y`. Write that up as the issue's answer
 then, with the board's numbers, and not before.
+
+## Resolution (2026-11-30): closed on QEMU user-mode evidence
+
+The board run is dropped: the user no longer has the hardware (user ruling
+2026-11-30), and nothing waits on an aarch64 musl device. The checklist
+above stays as the record of what a board run would read.
+
+What could be measured without the board was the image itself, on the
+kernel QEMU user mode borrows from the host. A fresh `nros new talker
+--board linux-aarch64-musl --template talker` with its timer set to 1 ms,
+built with `nros build` (debug, static, `ppoll` linked: `nm` lists both
+`ppoll` and `poll`), run by `nros run --timeout 30` under `qemu-aarch64`
+11.0 (the SDK's QEMU fork, user mode), publishing to the router `nros run`
+started:
+
+| | |
+| --- | --- |
+| Fires | 29,064 in 29.82 s (the talker's own counter and timestamps) |
+| Rate | 974.7 Hz over the run; 975.3 Hz after a 2 s warm-up |
+| Interval | p50 0.999 ms, p99 1.796 ms, max 15.2 ms |
+
+That matches the x86_64 glibc host (982 Hz) within the cost of emulation,
+so the musl image, the `ppoll` park and the executor's `Skip` policy lose no
+rate. The nano-ros side of this issue is the `ppoll` fix (`6f92d262b0`).
+What the board showed beyond that is a property of its kernel, which the
+board alone could have measured: on a kernel without high-resolution timers
+(`CONFIG_HIGH_RES_TIMERS=n`), a sub-millisecond park rounds up to a jiffy and
+a 1 kHz timer drops periods. That guidance is recorded here unmeasured, since
+the device run is dropped.

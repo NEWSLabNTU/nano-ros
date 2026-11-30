@@ -16,7 +16,7 @@ vendor's shared libraries, named only in its own CMake. Its common form is a
 bare name:
 
 ```cmake
-target_link_libraries(my_node_my_node_component PUBLIC ss_mpi svp_acl)
+target_link_libraries(my_node_my_node_component PUBLIC vendor_media vendor_npu)
 ```
 
 The library exists only in the device's sysroot. `nros build` locates that
@@ -55,7 +55,7 @@ all.
 - The probe runs the node cross, under qemu-user, against the sysroot: the
   device build, measured, at the cost of a second cross build per sync.
 
-The choice belongs with the probe's owner and RFC-0144's W8.f acceptance.
+The choice belongs with the probe's owner and RFC-0144's acceptance.
 
 ## Ruling (2026-11-29)
 
@@ -78,12 +78,13 @@ The user ruled, relayed by the manager session, for a fourth direction:
    cannot serve. Its cost is a second cross build per sync, so it is never the
    default.
 
-The phase-589 W8.f device acceptance goes ahead with the interim workaround,
-recorded in its acceptance: the vendor `#include` and the vendor link, both
-guarded by `if(CMAKE_CROSSCOMPILING)`.
+Until the fix, the interim workaround is the vendor `#include` and the vendor
+link, both guarded by `if(CMAKE_CROSSCOMPILING)`. (It was to be recorded in
+phase-589 W8.f's device acceptance; W8.f is dropped, user ruling 2026-11-30,
+and the issue stands for any vendor SDK.)
 
 The fix's acceptance is the same node with the guard removed: it probes,
-builds and runs.
+builds, and starts under qemu-user against a test sysroot.
 
 ### Correction to the design, from measurement
 
