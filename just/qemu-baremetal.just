@@ -493,6 +493,11 @@ setup:
     source scripts/build/cargo.sh
     "$(nros_cli_bin)" setup mps2-an385-baremetal --rmw zenoh
     "$(nros_cli_bin)" setup --source micro-cdr --source micro-xrce-dds-client
+    # The bare-metal XRCE image's run (`test_qemu_xrce_pubsub_e2e`, one of this
+    # module's consumers since issue 2997) needs the host Agent. It is a
+    # provisioned tool, not a capability a lane can decline, so the module that
+    # runs the cell provisions it -- as `just linux setup` does.
+    "$(nros_cli_bin)" setup --tool xrce-agent --index nros-sdk-index.toml
     # build-zenoh-pico.sh picks `arm-none-eabi-gcc` off PATH; the nros-provisioned
     # arm-gcc 13.2 (newlib headers — apt's gcc-arm-none-eabi has none, so its
     # bare-metal compile fails `stdlib.h: No such file`) lands in ~/.nros/sdk/*/bin,

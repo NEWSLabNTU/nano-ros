@@ -1692,7 +1692,8 @@ def matches_filters(entry, args, *, for_probe=False, all_entries=None, kind="fix
             # have skipped it. An unattributable row (shared artifact root) is
             # run at every lane, so omitting it builds a lane whose own tests
             # then fail on staleness the lane never promised.
-            if all_entries is None or row_is_lane_skippable(entry, all_entries, kind):
+            if (all_entries is None or getattr(args, "strict_coords", False)
+                    or row_is_lane_skippable(entry, all_entries, kind)):
                 return False
     # Issue 0029 — `--core-only` excludes the isolated-`target_dir` variant cells
     # (the RMW/feature rebuilds that duplicate the dep graph + overrun disk).
@@ -2670,6 +2671,14 @@ def main():
         metavar="FILE",
         help="only rows whose (platform,lang,rmw) appears in FILE (one triple per line)",
     )
+    # Re-cut 6 -- the rows a PLATFORM scope's run resolves: in `--coords-from`
+    # by the row predicate alone (own coordinate, or one it `serves`). Without
+    # it, `--coords-from` keeps every row the run cannot skip (issue 0828), which
+    # is the LANE staleness gate's rule: a tier lane runs `test-all` and resolves
+    # fixtures it cannot attribute. A platform scope runs its module's consumers,
+    # each of which checks its coordinate before it resolves anything (issue
+    # 1758), so another platform's unattributable row is not in its run.
+    p.add_argument("--strict-coords", action="store_true")
     p.add_argument("--core-only", action="store_true")
     # phase-319 W2 — narrow `list-compile-checks` to one builder, so the shell
     # lane can keep its per-builder loops.

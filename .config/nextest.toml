@@ -467,12 +467,13 @@ success-output = "final"
 junit.store-success-output = true
 
 # Issue 2548 -- two lane-contract scans that run the fixture manifest's
-# Python once per lane and per merge shard (11 and 13 cases). 7.5 s and 9.1 s
+# Python once per lane and per merge shard (11 and 13 cases); the platform-scope
+# twin (re-cut 6) once per platform module and board. 7.5 s and 9.1 s
 # solo on a 20-core host; on the 4-vCPU hosted merge shard, under the whole
 # suite, one passed at 58 s and the other was killed at the 60 s ceiling.
 # CPU contention, not a wait, so it gets a third period rather than a retry.
 [[profile.default.overrides]]
-filter = "binary(lane_build_covers_run) and (test(every_lane_codegen_scope_covers_its_fixture_build) or test(every_lane_and_shard_builds_exactly_the_fixture_rows_its_run_requires))"
+filter = "binary(lane_build_covers_run) and (test(every_lane_codegen_scope_covers_its_fixture_build) or test(every_lane_and_shard_builds_exactly_the_fixture_rows_its_run_requires) or test(every_platform_scope_and_board_builds_exactly_the_fixture_rows_its_run_requires))"
 slow-timeout = { period = "60s", terminate-after = 3 }
 
 # Two pair-image scans in the `nros-tests` library that read the fixture

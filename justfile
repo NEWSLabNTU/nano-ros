@@ -376,6 +376,10 @@ _build-scope tok:
         echo "      wants a lane build (\`just build linux|tier1|tier2|all\`)." >&2
         nros_scope_exec python3 scripts/build/disk-guard.py --who "build $tok" -- \
             just "$tok" build-fixtures
+        # The rows of OTHER modules that serve this platform's coordinates (the
+        # Linux peers its run resolves), narrowed to them. Issue 2548's rule.
+        source scripts/build/fixture-lane.sh
+        nros_scope_build_peers "$tok"
         exit 0
     fi
     nros_scope_reject "$tok"
@@ -2035,11 +2039,25 @@ _test-scope tok verbose="":
         # to skip, which read as a pass). Empty: the module owns no fixture row
         # (`px4`) or is not a platform (`xrce`), so its run claims everything.
         coords="$(nros_scope_coords_file "$tok")" || exit 1
+        # A platform scope claims what a module-level lane claims: everything
+        # it selects but the two capabilities only root can grant (host bridge,
+        # real-time scheduling). Unset, the run claimed them, so a bridge cell
+        # its consumers reach probed for `qemu-br` and failed on an
+        # unprivileged runner instead of lane-skipping (nightly 46395483893).
+        unclaimed="$(nros_lane_unclaimed all)"
         if [ -n "$coords" ]; then
+            # The module's `test` builds its own rows (`build-fixtures` is its
+            # dependency); the peers of other modules serving these coordinates
+            # are built here, by the one helper `just build <platform>` uses. A
+            # failed peer build does not withhold the run (issue 1671): every
+            # cell that needs the missing peer fails on it, by name.
+            nros_scope_build_peers "$tok" \
+                || echo "scope: $tok: a serving peer failed to build; its cells will fail on it" >&2
             echo "scope: $tok run narrowed to its own coordinates ($coords)"
-            nros_scope_exec env "NROS_TEST_COORDS=$coords" just "$tok" test {{verbose}}
+            nros_scope_exec env "NROS_TEST_COORDS=$coords" "NROS_TEST_UNCLAIMED=$unclaimed" \
+                just "$tok" test {{verbose}}
         else
-            nros_scope_exec just "$tok" test {{verbose}}
+            nros_scope_exec env "NROS_TEST_UNCLAIMED=$unclaimed" just "$tok" test {{verbose}}
         fi
         exit 0
     fi
