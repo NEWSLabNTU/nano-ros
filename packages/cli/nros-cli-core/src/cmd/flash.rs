@@ -352,7 +352,7 @@ pub fn flash_and_monitor(
     };
     // Issue 3047 -- the console opens BEFORE the flash when the flash cannot
     // need its port, so the boot that the flasher's reset starts is seen.
-    let runner = flash_runner_of(plan);
+    let runner = run_plan::flash_runner(plan);
     if runner
         .as_deref()
         .is_some_and(nros_extension::flash_runner::leaves_the_console_port_alone)
@@ -399,22 +399,6 @@ pub fn flash_and_monitor(
 /// when the probe drops off the bus, in seconds: a flash's length, not a
 /// reset's.
 const CONSOLE_FIRST_RECONNECT_SECS: u32 = 30;
-
-/// The tool that programs the target, by the name that says whether it can
-/// need the console's port: `west`'s own runner (the plan's `runner`, else
-/// the one the build's `zephyr/runners.yaml` names), or the flash method
-/// itself. `None` for a `command` template, which nros cannot see into.
-fn flash_runner_of(plan: &RunPlan) -> Option<String> {
-    match plan.target.flasher.as_deref()? {
-        "command" => None,
-        "west" => plan.args.get("runner").cloned().or_else(|| {
-            let dir = plan.build_dir.as_ref()?;
-            let yaml = std::fs::read_to_string(dir.join("zephyr").join("runners.yaml")).ok()?;
-            nros_extension::flash_runner::parse_runners_yaml(&yaml).default
-        }),
-        method => Some(method.to_string()),
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -610,6 +594,49 @@ mod tests {
         );
     }
 
+    /// A console opened before a flash reports its timeout in the timeout's
+    /// own frame: from the flash's end, not from when the console started.
+    /// On the board a 10 s timeout after an 8.6 s flash read "timed out
+    /// after 18.7 s".
+    #[test]
+    fn a_gated_console_times_out_in_the_timeouts_frame() {
+        let _g = crate::target_session::tests::FLAG
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let d = tempfile::tempdir().unwrap();
+        let r = fake_probe(d.path(), 0);
+        let c = monitor_plan(&flash_plan("/dev/ttyACM7"));
+        let mut a = args();
+        a.grade.expect = vec!["never printed".into()];
+        a.timeout = Some(0.5);
+        let exec = a.console_exec();
+        let x = Execution {
+            ws: d.path(),
+            nano_ros_root: None,
+            exec: &exec,
+            runner: Some(r),
+        };
+        let gate = run_exec::Gate::default();
+        let report = std::thread::scope(|sc| {
+            let h = sc.spawn(|| {
+                run_exec::execute_report_gated(&c, &x, ConsoleSink::LogOnly, Some(&gate))
+            });
+            // The "flash" takes 1.5 s; the console is already up.
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            gate.open();
+            h.join().unwrap()
+        });
+        assert_ne!(report.code, 0, "{}", report.detail);
+        let secs: f64 = report
+            .detail
+            .split("after ")
+            .nth(1)
+            .and_then(|t| t.split(" s").next())
+            .and_then(|t| t.parse().ok())
+            .unwrap_or_else(|| panic!("no time in {:?}", report.detail));
+        assert!(secs < 1.4, "counted the flash too: {}", report.detail);
+    }
+
     /// A `west` flash takes its runner from the plan, else the build's
     /// `runners.yaml`; a `command` flash has none nros can see.
     #[test]
@@ -624,13 +651,13 @@ mod tests {
         let mut p = flash_plan("/dev/ttyACM7");
         p.target.flasher = Some("west".into());
         p.build_dir = Some(d.path().to_path_buf());
-        assert_eq!(flash_runner_of(&p).as_deref(), Some("jlink"));
+        assert_eq!(run_plan::flash_runner(&p).as_deref(), Some("jlink"));
         p.args.insert("runner".into(), "pyocd".into());
-        assert_eq!(flash_runner_of(&p).as_deref(), Some("pyocd"));
+        assert_eq!(run_plan::flash_runner(&p).as_deref(), Some("pyocd"));
         p.target.flasher = Some("command".into());
-        assert_eq!(flash_runner_of(&p), None);
+        assert_eq!(run_plan::flash_runner(&p), None);
         p.target.flasher = Some("probe-rs".into());
-        assert_eq!(flash_runner_of(&p).as_deref(), Some("probe-rs"));
+        assert_eq!(run_plan::flash_runner(&p).as_deref(), Some("probe-rs"));
     }
 
     #[test]

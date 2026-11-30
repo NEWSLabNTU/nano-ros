@@ -101,6 +101,29 @@ pub struct ImageTables {
     pub test: Option<nros_orchestration_ir::image_test::ImageTest>,
 }
 
+// Issue 3052's class -- the effective flash runner was read in two places
+// (the order decision in `nros flash` and the post-build hint), and the hint
+// read runners.yaml alone, so it named `jlink` for a board whose
+// `[board.flash] runner` is `pyocd`. Every reader goes through here;
+// `tests::nothing_else_reads_runners_yaml` holds it so.
+/// The tool that programs the target, by its runner name: for `west`, the
+/// plan's `runner` (`--runner`, else the image's or board's `[flash]
+/// runner`), else the `flash-runner` the build's `zephyr/runners.yaml` names;
+/// for any other method, the method itself. `None` for a `command` template,
+/// which nros cannot see into, or a `west` plan with neither.
+#[must_use]
+pub fn flash_runner(plan: &RunPlan) -> Option<String> {
+    match plan.target.flasher.as_deref()? {
+        "command" => None,
+        "west" => plan.args.get("runner").cloned().or_else(|| {
+            let dir = plan.build_dir.as_ref()?;
+            let yaml = std::fs::read_to_string(dir.join("zephyr").join("runners.yaml")).ok()?;
+            nros_extension::flash_runner::parse_runners_yaml(&yaml).default
+        }),
+        method => Some(method.to_string()),
+    }
+}
+
 /// Issue 2260 — the warning `nros run` prints when the image speaks one ROS
 /// edition and the shell's ROS 2 (`$ROS_DISTRO`) is another. Peers on
 /// different editions exchange nothing, with no error on either side: the
@@ -2972,5 +2995,53 @@ runner = "method"
             vec!["install it".to_string()]
         );
         assert!(twin.tools.is_empty());
+    }
+
+    /// The flash runner has one reader in nros, [`flash_runner`]: no other
+    /// source file of this crate opens a build's `runners.yaml` or parses it,
+    /// so a hint, a log or an order decision cannot name another runner than
+    /// the one `nros flash` uses (issue 3052's class).
+    #[test]
+    fn nothing_else_reads_runners_yaml() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut stack = vec![src.clone()];
+        let mut offenders = Vec::new();
+        while let Some(dir) = stack.pop() {
+            for e in std::fs::read_dir(&dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                    continue;
+                }
+                if p.ends_with("cmd/run_plan.rs") {
+                    continue;
+                }
+                // Every file under src/, whatever it holds: an unreadable
+                // (non-text) one cannot read runners.yaml either.
+                let Ok(text) = std::fs::read_to_string(&p) else {
+                    continue;
+                };
+                for (n, line) in text.lines().enumerate() {
+                    let reads = line.contains("runners.yaml")
+                        && (line.contains("read_to_string") || line.contains("File::open"));
+                    if reads
+                        || line.contains("parse_runners_yaml")
+                        || line.contains("\"flash-runner:\"")
+                    {
+                        offenders.push(format!(
+                            "{}:{}: {}",
+                            p.strip_prefix(&src).unwrap().display(),
+                            n + 1,
+                            line.trim()
+                        ));
+                    }
+                }
+            }
+        }
+        assert!(
+            offenders.is_empty(),
+            "read the flash runner through run_plan::flash_runner, not here:\n{}",
+            offenders.join("\n")
+        );
     }
 }
