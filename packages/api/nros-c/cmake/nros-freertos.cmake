@@ -109,6 +109,46 @@ function(nros_freertos_family_config_dir out_var)
 endfunction()
 
 # ----------------------------------------------------------------------
+# nros_freertos_kernel_layout(<kernel target> <fallback target>)
+#
+# Issue 3034 -- the kernel states the sizes of its static object types
+# (`nros_freertos_layout_kernel.c` defines
+# `nros_freertos_layout_task<T>_queue<Q>_timer<M>_event<E>_stream<S>`), and
+# every cargo-built FreeRTOS TU (zenoh-pico in zpico-sys) references the symbol
+# for the sizes IT sees. A TU that read a different FreeRTOSConfig.h branch
+# than the kernel then fails the image's LINK, naming its sizes, instead of
+# overrunning a kernel object at run time (issue 1657). The cargo road's twin
+# is `nros_board_common::freertos_build::kernel_layout_definition`.
+#
+# The TU goes INTO the kernel when this configure compiles it, so it reads the
+# kernel's own flags. A kernel this configure only has headers for (an
+# INTERFACE or IMPORTED target: S32DS compiles the kernel in its IDE) gets it
+# in <fallback target> instead, the platform shim, which compiles against the
+# same FreeRTOSConfig.h; a define the IDE passes only to its kernel is then
+# outside what this can see.
+# ----------------------------------------------------------------------
+function(nros_freertos_kernel_layout kernel fallback)
+    set(_tu "${_NROS_FREERTOS_FAMILY_CONFIG_DIR}/nros_freertos_layout_kernel.c")
+    set(_into "${fallback}")
+    if(TARGET ${kernel})
+        get_target_property(_type ${kernel} TYPE)
+        get_target_property(_imported ${kernel} IMPORTED)
+        if(NOT _type STREQUAL "INTERFACE_LIBRARY" AND NOT _imported)
+            set(_into "${kernel}")
+        endif()
+    endif()
+    if(NOT TARGET ${_into})
+        message(FATAL_ERROR
+            "nros_freertos_kernel_layout: neither `${kernel}` (a kernel this "
+            "configure compiles) nor `${fallback}` is a target, so nothing states "
+            "the kernel's static object sizes, and every zenoh-pico image would "
+            "fail to link on an undefined nros_freertos_layout_* symbol.")
+    endif()
+    target_sources(${_into} PRIVATE "${_tu}")
+    target_include_directories(${_into} PRIVATE "${_NROS_FREERTOS_FAMILY_CONFIG_DIR}")
+endfunction()
+
+# ----------------------------------------------------------------------
 # nros_freertos_validate
 # ----------------------------------------------------------------------
 function(nros_freertos_validate)

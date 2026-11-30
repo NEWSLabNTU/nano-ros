@@ -1663,6 +1663,22 @@ jobs:
         run: |
           source ./activate.sh
           just check clock-board-freertos
+      # Issue 3034 -- both halves of the kernel-layout rule need the kernel this
+      # job provisioned (needs:freertos-kernel): the config-header branch scan
+      # derives its macro set from the pinned FreeRTOS.h, and the link check
+      # compiles and links against it, on the host and on the pinned
+      # arm-none-eabi-gcc above. The link check's flipped case is its negative
+      # control, so this step is where "the layout check fires" is proven.
+      - name: just check freertos-config-branch-carriers (layout macros chosen by a -D)
+        if: ${{ contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name) && !cancelled() }}
+        run: |
+          source ./activate.sh
+          just check freertos-config-branch-carriers
+      - name: just check freertos-layout-link (a TU on another kernel layout fails the link)
+        if: ${{ contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name) && !cancelled() }}
+        run: |
+          source ./activate.sh
+          just check freertos-layout-link
       - name: sccache stats (compile tier)
         if: ${{ contains(fromJSON('["pull_request","merge_group","workflow_dispatch"]'), github.event_name) && always() }}
         run: |

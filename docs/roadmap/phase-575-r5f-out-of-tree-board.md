@@ -276,7 +276,7 @@ executor's own cooperative server forgives an overrun, which is
 with its own ruling and gate later.
 
 Found while building it:
-[issue 3034](../issues/3034-freertos-config-layout-switch-behind-nros-define.md),
+[issue 3034](../issues/archived/3034-freertos-config-layout-switch-behind-nros-define.md),
 a per-image define that the shared FreeRTOS config turns into a
 layout-changing macro splits `StaticTask_t` between the kernel and zenoh-pico.
 
