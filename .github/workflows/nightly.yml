@@ -523,8 +523,15 @@ jobs:
           # tool, which is exactly what phase-411's acceptance rules out.
           if [ "${{ github.event_name }}" = "schedule" ] || \
              { [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.run_e2e }}" = "true" ]; }; then
+            # The board's own rows, then the rows of OTHER modules that serve
+            # its coordinates (the Linux peers its run resolves), through the
+            # one helper `just build <platform>` uses too. One ledger, and a
+            # red module build still lets the peers build (issue 1671).
             bash scripts/ci/fixture-rows-keep-going.sh "$RUNNER_TEMP/failed-rows-build.tsv" -- \
-              just ${{ matrix.module }} build-all
+              bash -c 'rc=0; just "$1" build-all || rc=$?
+                source scripts/build/fixture-lane.sh
+                nros_scope_build_peers "$1" || rc=$?
+                exit "$rc"' _ ${{ matrix.module }}
           else
             bash scripts/ci/fixture-rows-keep-going.sh "$RUNNER_TEMP/failed-rows-build.tsv" -- \
               just ${{ matrix.module }} build-examples

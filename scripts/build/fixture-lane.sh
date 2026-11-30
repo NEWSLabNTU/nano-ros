@@ -416,6 +416,48 @@ nros_scope_coords_file() {
     esac
 }
 
+# nros_scope_modules <just module> — the `just` modules a PLATFORM scope's build
+# must schedule, one per line: its own, plus the module of every row that SERVES
+# one of its coordinates (`lane-coords --scope <m> [--board <b>] --modules`).
+# Issue 2548's rule for a merge shard, applied to a platform scope and to one
+# board's slice (`NROS_SCOPE_BOARD`, as `nros_scope_coords_file` reads it).
+nros_scope_modules() {
+    local module="${1:?usage: nros_scope_modules <just module>}"
+    local board="${NROS_SCOPE_BOARD:-}" bin
+    local -a args=(--scope "$module")
+    if [ -n "$board" ]; then args+=(--board "$board"); fi
+    args+=(--modules)
+    bin="$(_nros_tests_bin lane-coords)"
+    if [ -n "$bin" ]; then
+        "$bin" "${args[@]}"
+    else
+        cargo run -q -p nros-tests --bin lane-coords -- "${args[@]}"
+    fi
+}
+
+# nros_scope_build_peers <just module> — build the rows of OTHER modules that
+# serve this platform scope's coordinates, narrowed by the scope's own
+# coordinate file. The ONE spelling for every recipe that builds a platform
+# scope's fixtures (`just build <platform>`, the nightly per-board Build step):
+# the module's own verb builds its own rows, and this builds the peers its run
+# resolves through `serves`. Before it, the per-board nightly built its module
+# alone and its run failed on the Linux peers (`int32-sink`,
+# `lifecycle-driver`, `linux_robot2`) -- nightly 46395483893, re-cut 6.
+nros_scope_build_peers() {
+    local module="${1:?usage: nros_scope_build_peers <just module>}"
+    local coords mods m
+    coords="$(nros_scope_coords_file "$module")" || return 1
+    if [ -z "$coords" ]; then
+        return 0
+    fi
+    mods="$(nros_scope_modules "$module")" || return 1
+    for m in $mods; do
+        if [ "$m" = "$module" ]; then continue; fi
+        echo "scope $module${NROS_SCOPE_BOARD:+ ($NROS_SCOPE_BOARD)}: building the $m rows that serve it"
+        NROS_FIXTURE_COORDS="$coords" just "$m" build-fixtures || return 1
+    done
+}
+
 # nros_setup_lane_boards <just module>
 #
 # Provision every board whose examples this module's fixture build reaches.

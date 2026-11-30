@@ -1447,6 +1447,169 @@ fn every_lane_and_shard_builds_exactly_the_fixture_rows_its_run_requires() {
     }
 }
 
+/// Re-cut 6 (nightly 46395483893) — for every PLATFORM scope and every board
+/// slice of one, the fixture rows the BUILD produces are exactly the rows the
+/// RUN requires, in both directions. The lane test above holds the tier lanes
+/// and the merge shards to this; a platform scope (`just build|test
+/// <platform>`, and the nightly's per-board job) built its own module alone,
+/// so once its run reached every consumer of its cells (issue 2997) it
+/// required Linux peers that serve those cells (`int32-sink`,
+/// `lifecycle-driver`, `linux_robot2`) and no build produced them.
+///
+/// The run requires `list` / `list-workspaces --strict-coords --coords-from`
+/// the scope's file (every platform, `serves` included). STRICT because a
+/// platform scope's consumers check their coordinate before they resolve
+/// anything (issue 1758), so another platform's unattributable row (issue
+/// 0828's fail-closed exemption, a lane staleness rule) is not in its run:
+/// without it the `linux` scope "required" 123 RTOS rows it never resolves. The build produces, for each module
+/// `lane-coords --scope <m> [--board <b>] --modules` names, that module's own
+/// platforms' rows under the same file. The shell side must reach that answer
+/// through `nros_scope_build_peers`, so its three callers are pinned too.
+#[test]
+fn every_platform_scope_and_board_builds_exactly_the_fixture_rows_its_run_requires() {
+    let repo = nros_tests::project_root();
+    let read = |rel: &str| std::fs::read_to_string(repo.join(rel)).expect(rel);
+    let lane_sh = read("scripts/build/fixture-lane.sh");
+    assert!(
+        lane_sh.contains("NROS_FIXTURE_COORDS=\"$coords\" just \"$m\" build-fixtures")
+            && lane_sh.contains("args+=(--modules)"),
+        "nros_scope_build_peers no longer builds `lane-coords --scope … --modules`' \
+         modules under the scope's coordinate file"
+    );
+    let justfile = read("justfile");
+    for recipe in ["\n_build-scope tok", "\n_test-scope tok"] {
+        let body: String = justfile
+            .split(recipe)
+            .nth(1)
+            .unwrap_or_else(|| panic!("justfile has no `{recipe}` recipe"))
+            .lines()
+            .skip(1)
+            .take_while(|l| l.is_empty() || l.starts_with(' '))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            body.contains("nros_scope_build_peers \"$tok\""),
+            "`{recipe}` builds a platform scope without `nros_scope_build_peers`, so its \
+             run's serving peers are built by nothing"
+        );
+    }
+    let nightly = read(".github/workflows/nightly.yml");
+    assert!(
+        nightly.contains("nros_scope_build_peers \"$1\""),
+        "the nightly per-board Build step no longer builds the board's serving peers \
+         through `nros_scope_build_peers`"
+    );
+
+    let fm = |args: &[&str]| -> BTreeSet<String> {
+        let out = Command::new("python3")
+            .arg("scripts/build/fixtures-manifest.py")
+            .args(args)
+            .current_dir(&repo)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("run fixtures-manifest.py");
+        assert!(out.status.success(), "fixtures-manifest.py {args:?} failed");
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|l| l.split('\x1f').next())
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    // `None` when lane-coords refuses (a module or board that owns no row).
+    let lane_coords = |args: &[&str]| -> Option<String> {
+        let out = Command::new(lane_coords_bin())
+            .args(args)
+            .current_dir(&repo)
+            .output()
+            .expect("run prebuilt lane-coords");
+        match out.status.code() {
+            Some(0) => Some(String::from_utf8(out.stdout).expect("utf-8")),
+            Some(1) => None,
+            _ => panic!(
+                "lane-coords {args:?} failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            ),
+        }
+    };
+
+    let mut cases: Vec<(&str, Option<String>)> = Vec::new();
+    for p in nros_tests::matrix::PlatformId::ALL {
+        let m = p.just_module();
+        if !cases.iter().any(|(c, b)| *c == m && b.is_none()) {
+            cases.push((m, None));
+        }
+        cases.push((m, Some(format!("{p:?}"))));
+    }
+    let mut checked = 0;
+    for (module, board) in cases {
+        let mut sargs = vec!["--scope", module];
+        if let Some(b) = board.as_deref() {
+            sargs.extend(["--board", b]);
+        }
+        let Some(coords) = lane_coords(&sargs) else {
+            continue;
+        };
+        let path = tmpdir().join(format!(
+            "scope-rows-{module}-{}.txt",
+            board.as_deref().unwrap_or("all")
+        ));
+        std::fs::write(&path, &coords).expect("write coords");
+        let p = path.to_str().expect("utf-8 path");
+
+        let mut required = fm(&["list", "--strict-coords", "--coords-from", p]);
+        required.extend(fm(&[
+            "list-workspaces",
+            "--strict-coords",
+            "--coords-from",
+            p,
+        ]));
+
+        let mut margs = sargs.clone();
+        margs.push("--modules");
+        let modules = lane_coords(&margs).expect("a scope with rows names its modules");
+        let mut built = BTreeSet::new();
+        for m in modules.lines().filter(|l| !l.is_empty()) {
+            for platform in nros_tests::matrix::PlatformId::ALL
+                .iter()
+                .filter(|p| p.just_module() == m)
+            {
+                for token in platform.fixture_tokens() {
+                    built.extend(fm(&[
+                        "list",
+                        "--platform",
+                        token,
+                        "--strict-coords",
+                        "--coords-from",
+                        p,
+                    ]));
+                    built.extend(fm(&[
+                        "list-workspaces",
+                        "--platform",
+                        token,
+                        "--strict-coords",
+                        "--coords-from",
+                        p,
+                    ]));
+                }
+            }
+        }
+        let missing: Vec<_> = required.difference(&built).collect();
+        let extra: Vec<_> = built.difference(&required).collect();
+        assert!(
+            missing.is_empty() && extra.is_empty(),
+            "scope {module} {board:?}: the run requires rows no scheduled module builds: \
+             {missing:?}; built rows the run never requires: {extra:?} (modules: {})",
+            modules.split_whitespace().collect::<Vec<_>>().join(" ")
+        );
+        checked += 1;
+    }
+    assert!(
+        checked > 0,
+        "no platform scope had rows: the check compared nothing"
+    );
+}
+
 /// Issue 2548 — every resolver of a compile-check fixture asks the row
 /// predicate before it reads the fixture.
 ///

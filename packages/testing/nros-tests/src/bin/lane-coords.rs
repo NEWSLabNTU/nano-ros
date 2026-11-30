@@ -10,6 +10,7 @@
 //! $ lane-coords tier2 --unclaimed                # NROS_TEST_UNCLAIMED for this lane
 //! $ lane-coords --scope nuttx                    # every row a `just nuttx` run owns
 //! $ lane-coords --scope nuttx --board NuttxRiscv  # …only that board's rows
+//! $ lane-coords --scope nuttx --board NuttxArm --modules  # the modules its build schedules
 //! ```
 //!
 //! # `--scope <module> --board <PlatformId>` is ONE board's slice (phase-558)
@@ -78,7 +79,7 @@ fn usage(got: Option<&str>) -> ! {
     eprintln!(
         "usage: lane-coords <tier1|tier2|tier2-nightly|merge> \
 [--cells | --modules | --shard-modules <module> | --platform <token> | --module <name> | \
---build-lane | --unclaimed]\n       lane-coords --scope <just module> [--board <PlatformId>]   (got {got:?})\n\
+--build-lane | --unclaimed]\n       lane-coords --scope <just module> [--board <PlatformId>] [--modules]   (got {got:?})\n\
          \n\
          Prints `platform,lang,rmw` triples — the FIXTURE coordinates a lane\n\
          needs, which is what its cost is measured in. Cells share fixtures, so\n\
@@ -93,12 +94,21 @@ fn main() {
         let Some(module) = args.get(1) else {
             usage(Some("--scope without a module"))
         };
-        match (args.get(2).map(String::as_str), args.get(3)) {
-            (None, _) => print_scope(module, &module_tokens(module)),
-            (Some("--board"), Some(board)) => {
-                print_scope(module, board_tokens(module, board));
+        // `--modules` last: the modules a scope's BUILD must schedule (below).
+        let modules = args.last().map(String::as_str) == Some("--modules");
+        let rest = &args[2..args.len() - usize::from(modules)];
+        let tokens: Vec<&str> = match rest {
+            [] => module_tokens(module),
+            [flag, board] if flag == "--board" => board_tokens(module, board).to_vec(),
+            [other, ..] => usage(Some(other.as_str())),
+        };
+        let set = scope_set(module, &tokens);
+        if modules {
+            print_scope_modules(module, &set);
+        } else {
+            for c in set {
+                println!("{c}");
             }
-            (other, _) => usage(other),
         }
         return;
     }
@@ -246,7 +256,7 @@ fn module_tokens(want: &str) -> Vec<&'static str> {
 /// module owns. A module with no rows is REFUSED: `NROS_TEST_COORDS` over an
 /// empty file is itself refused by the resolver, and printing nothing would
 /// hand the caller a file that fails every test for a reason about the file.
-fn print_scope(module: &str, tokens: &[&str]) {
+fn scope_set(module: &str, tokens: &[&str]) -> BTreeSet<String> {
     let set: BTreeSet<String> = manifest_rows()
         .iter()
         .map(|r| &r.coord)
@@ -258,8 +268,22 @@ fn print_scope(module: &str, tokens: &[&str]) {
         eprintln!("{tokens:?} of module {module:?} own no fixture row — refusing an empty scope");
         std::process::exit(1);
     }
-    for c in set {
-        println!("{c}");
+    set
+}
+
+/// The `just` modules a PLATFORM scope's build must schedule: its own, plus
+/// the module of every row that SERVES one of the scope's coordinates. Issue
+/// 2548's rule for a merge shard (`--shard-modules`), applied to a platform
+/// scope and to one board's slice of it. The per-board nightly built its own
+/// module alone, so once its run reached every consumer of its cells (issue
+/// 2997), the Linux peers serving those cells (`int32-sink`,
+/// `lifecycle-driver`, the C observer `linux_robot2`) were in its run and in
+/// no build (nightly 46395483893, re-cut 6).
+fn print_scope_modules(module: &str, set: &BTreeSet<String>) {
+    let mut mods: BTreeSet<&str> = BTreeSet::from([module]);
+    mods.extend(serving_modules(&parse_coords(set)));
+    for m in mods {
+        println!("{m}");
     }
 }
 
