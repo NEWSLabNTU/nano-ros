@@ -32,14 +32,22 @@ The census half of the snapshot (the NROS_DERIVED_* counts, issue 2886's
 class) needs no listing: `island-shaped-workspace` diffs it against the
 census on every pull request.
 
-A merge-queue, push, schedule or dispatch run judges no branch (the events
-and the base are changelog-audit.py's, one spelling) and passes.
+A merge-queue run judges the queue entry (issue 3039): the event payload
+names the queue's base (`merge_group.base_sha`) and the entry's head
+(`merge_group.head_sha`), and the entry's own commits are judged as a
+branch's are. A pull request whose last pull-request run came before this
+rule, or before its inputs moved, would otherwise merge a stale snapshot.
+A merge-group run with no payload to read (the pristine checkout's clone,
+which clears the CI identity) passes: the job's own run judges the entry.
+A push, schedule or dispatch run judges no branch (the events and the base
+are changelog-audit.py's, one spelling) and passes.
 
   check-island-snapshot-inputs.py [--base <ref>]
   check-island-snapshot-inputs.py --dispatch-window   (island-snapshot-check.yml's first job)
   check-island-snapshot-inputs.py --self-test
 """
 import importlib.util
+import json
 import os
 import subprocess
 import sys
@@ -133,28 +141,59 @@ def judge(cwd, base, head="HEAD"):
     return False, "\n".join(lines)
 
 
-def require(argv):
+def queue_entry():
+    """(base, head) of the merge-queue entry this run tests, from the event
+    payload, or None when this is no merge-group run or the payload is not
+    readable here."""
+    if os.environ.get("GITHUB_EVENT_NAME") != "merge_group":
+        return None
+    path = os.environ.get("GITHUB_EVENT_PATH", "")
+    try:
+        with open(path) as f:
+            group = json.load(f)["merge_group"]
+        base, head = group["base_sha"], group["head_sha"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if not (isinstance(base, str) and base and isinstance(head, str) and head):
+        return None
+    return base, head
+
+
+def require(argv, cwd=ROOT):
     event = AUDIT.run_event()
-    if event in AUDIT.NO_PR_EVENTS:
-        print("%s: OK (%s: %s)" % (NAME, event, AUDIT.NO_PR_EVENTS[event]))
+    head = "HEAD"
+    entry = queue_entry() if event == "merge_group" else None
+    if entry is not None:
+        base, head = entry
+    elif event in AUDIT.NO_PR_EVENTS:
+        why = AUDIT.NO_PR_EVENTS[event]
+        if event == "merge_group":
+            why = "no event payload here; the job's own run judges the queue entry"
+        print("%s: OK (%s: %s)" % (NAME, event, why))
         return 0
-    if "--base" in argv:
+    elif "--base" in argv:
         base = argv[argv.index("--base") + 1]
     else:
-        base, why = AUDIT.branch_base(str(ROOT))
+        base, why = AUDIT.branch_base(str(cwd))
         if base is None:
             return check_skip.unverified(NAME, why)
     try:
-        ok, msg = judge(ROOT, base)
+        ok, msg = judge(cwd, base, head)
     except (git_history.HistoryUnknown, RuntimeError, OSError) as e:
         return check_skip.unverified(NAME, "cannot read the branch here: %s" % e)
+    if entry is not None and not ok:
+        msg = ("%s: judging the merge-queue entry %s..%s from the event payload.\n"
+               "Its pull-request run passed, so it was last checked before this rule or before\n"
+               "its inputs moved. Check it live as below, push the trailer, and queue it again.\n\n"
+               % (NAME, base[:10], head[:10])) + msg
     print(msg, file=sys.stdout if ok else sys.stderr)
     return 0 if ok else 1
 
 
 def self_test():
     """The cases on a scratch repository: untouched, edited, regenerated,
-    checked, checked-then-moved, and an unlisted file."""
+    checked, checked-then-moved, an unlisted file, and merge-queue entries
+    judged from the event payload."""
     env = nros_clear_inherited_git_env(dict(os.environ))
     failures = 0
     with tempfile.TemporaryDirectory() as tmp:
@@ -220,6 +259,41 @@ def self_test():
             git("rm", "-q", FIX.FIXTURE + "/" + FIX.INPUTS)
             commit("drop the list")
             case("no inputs.txt", False)
+
+            # Issue 3039: a queue entry whose pull-request run predates the
+            # rule edits a listed input with no trailer and no snapshot edit.
+            # The merge-group run must refuse it, judging the payload's range
+            # rather than HEAD, and must still pass a clean entry.
+            git("checkout", "-q", "-b", "queue", base)
+            write("zephyr/Kconfig", "k4\n")
+            stale = commit("edit an input before the rule existed")
+            git("checkout", "-q", "-b", "queue-clean", base)
+            write("README", "r3\n")
+            clean = commit("an entry that edits no input")
+            event = Path(tmp) / "event.json"
+            for label, entry_head, want_rc in (
+                    ("a queue entry whose pull-request run predates the rule", stale, 1),
+                    ("a queue entry that edits no input", clean, 0)):
+                event.write_text(json.dumps({"merge_group": {"base_sha": base,
+                                                             "head_sha": entry_head}}))
+                os.environ.update(GITHUB_EVENT_NAME="merge_group",
+                                  GITHUB_EVENT_PATH=str(event))
+                os.environ.pop(AUDIT.EVENT_ENV, None)
+                import contextlib
+                import io
+                with contextlib.redirect_stdout(io.StringIO()), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    rc = require([], cwd=repo)
+                if rc != want_rc:
+                    print("self-test: %s: exit %d, want %d" % (label, rc, want_rc))
+                    failures += 1
+            # No payload (the pristine clone): pass, naming why.
+            os.environ.pop("GITHUB_EVENT_PATH", None)
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = require([], cwd=repo)
+            if rc != 0:
+                print("self-test: a merge-group run with no payload: exit %d, want 0" % rc)
+                failures += 1
         finally:
             os.environ.clear()
             os.environ.update(saved)
