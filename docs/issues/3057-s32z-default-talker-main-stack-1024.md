@@ -1,0 +1,48 @@
+---
+id: 3057
+title: "The default talker does not build for s32z270-rtu0-zephyr: the SoC's 1 KiB main stack outranks the nano-ros floor"
+status: open
+type: bug
+severity: medium
+area: [boards, zephyr]
+related: [2400, phase-593]
+found: 2026-11-30
+---
+
+**Found by** NXP 175 during phase-593's end-of-RAM survey, at main
+`1e951acb5f` (Zephyr 3.7, SDK 0.16.8). It was a build only, with no board.
+
+## What happens
+
+`nros new <ws> --board s32z270-rtu0-zephyr --template talker`, then
+`nros build`, fails for both languages:
+
+- Rust stops at configure:
+  ```text
+  nros: CONFIG_MAIN_STACK_SIZE=1024 is below the 32768 bytes a Rust nano-ros image needs on this board ...
+  ```
+- C++ stops at compile:
+  ```text
+  #error "nros: CONFIG_MAIN_STACK_SIZE is below the executor's necessary minimum (NROS_EXECUTOR_MAIN_STACK_MIN = 2 x NROS_EXECUTOR_VALUE_SIZE)..."
+  ```
+
+The value comes from the SoC defconfig, which sets
+`CONFIG_MAIN_STACK_SIZE=1024`. That outranks the default nano-ros gives the
+main stack, so both floors fire. Both refusals are correct; the defect is
+that the in-tree board's own default image hits them.
+
+Workaround: an image `os_config` fragment raising the stack,
+`[image.zephyr] os_config = ["prj-stack.conf"]` with
+`CONFIG_MAIN_STACK_SIZE=32768` (Rust) or `16384` (C++).
+
+## Fix
+
+The board package states the main stack its images need, in its own
+`prj.conf` or as a board knob, so it wins over the SoC defconfig. Check the
+other in-tree Zephyr boards for a SoC defconfig that sets the main stack below
+the floor.
+
+## Acceptance
+
+The default Rust and C++ talkers build for `s32z270-rtu0-zephyr` with no
+`os_config` stated.

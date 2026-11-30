@@ -1,7 +1,8 @@
 # Phase 593 — An unstated Zephyr heap is the rest of RAM
 
 **Status (2026-11-30). OPEN: RFC-0034 D9 ruled 2026-11-30 (user); W0 in
-progress (end-of-RAM survey, 3 of 5 boards), nothing built.** Implements
+progress (end-of-RAM survey done for the boards that build; libc peaks
+next), nothing built.** Implements
 [RFC-0034 D9](../design/0034-platform-layer-split.md). Closes
 [issue 3055](../issues/3055-zephyr-rust-default-heap-overflows-small-ram.md).
 
@@ -44,7 +45,7 @@ derived arm as a link-time floor.
   image: every allocated section and symbol placed in the SRAM region above
   `_end` (stacks, `noinit`, no-cache, a second SRAM bank chosen as
   `zephyr,sram`). A board where anything sits above `_end` is out of scope
-  until it is understood.
+  until it is understood (W0 found one, s32z270's `.last_section`; see below).
 - **Baseline RAM.** Per board, statics and the arm the image gets today, so
   W5's change is a measured delta.
 - **Acceptance:** the three tables above, committed in this document.
@@ -62,21 +63,48 @@ in the SRAM region past `_end`.
 | nucleo-f767zi | Rust | 384 KiB at 0x20020000 | 0x2005a080 | 155,520 B | none | derived |
 | nucleo-f767zi | C++ | 384 KiB at 0x20020000 | 0x20056200 | 171,520 B | none | derived |
 | rpi-pico-w | C++ | 264 KiB at 0x20000000 | 0x2002bf60 | 90,272 B | none | 32,768 (board knob) |
+| mr_canhubk3 | Rust | 320 KiB at 0x20400000 | 0x2044cf58 | 12,456 B | none | 98,304 (stated; the default overflows) |
+| mr_canhubk3 | C++ | 320 KiB at 0x20400000 | 0x2044d340 | 11,456 B | none | derived 114,688 |
+| s32z270-rtu0 | Rust | 7168 KiB at 0x32100000 | 0x3245fdc0 | 3,801,664 B | `.last_section`, 4 B at `_end` | 2,097,152 (board knob) |
+| s32z270-rtu0 | C++ | 7168 KiB at 0x32100000 | 0x3245b880 | 3,819,392 B | `.last_section`, 4 B at `_end` | 2,097,152 (board knob) |
 
-Still to survey:
-- rpi-pico-w Rust: not built on 241, which has no `thumbv6m-none-eabi`
-  target.
-- s32z270-rtu0: 241's west workspace has no `hal_nxp`.
-- mr_canhubk3: an out-of-tree board, so NXP 175 surveys it.
+NXP 175 built the mr_canhubk3 and s32z270-rtu0 rows at main `1e951acb5f`
+(SDK 0.16.8). Those builds needed three workarounds that predate PR #5130:
+`hal_nxp` through `cmake_args`, `NROS_BOARD_FRAMEWORK=zephyr` for the
+out-of-tree Rust entry, and a raised main stack on s32z
+([issue 3057](../issues/3057-s32z-default-talker-main-stack-1024.md)).
 
-On every board surveyed so far, nothing sits above `_end`, and the RAM left
-free after the current heap is 90 to 172 KiB on the two small boards. Under
-D9 the heap would take that RAM.
+What the rows decide:
 
-### W1 — The arena over `[_end, SRAM end)`
+- **The arena starts above the last allocated SRAM section, not at `_end`.**
+  s32z270 runs from SRAM, so the linker's 4-byte `.last_section` marker is
+  allocated AT `_end`, inside RAM. An arena starting at `_end` overwrites
+  it, and Zephyr libc's own `-1` arena does so on that board today. W1 takes
+  the end of the highest allocated section in the SRAM region, aligned, and
+  W2's check covers a section at `_end` as well as one beyond it.
+- **On mr_canhubk3 the heap is most of the RAM.** Statics leave 12 KiB on
+  top of the heap the image has now, and the noinit section ends exactly at
+  `_end`. The ITCM (64 KiB) and DTCM (128 KiB) regions are in the linker's
+  MEMORY and 0 % used, so 192 KiB sits idle. Using them is out of scope
+  here; the arena is the `zephyr,sram` region only.
+- **Other arenas.** `CONFIG_HEAP_MEM_POOL_SIZE` is 8,192 on mr_canhubk3 and
+  131,072 on s32z270. Both are statics, so the arena follows them.
+- **The linked arena is the configured size plus 1,744 B**, the rlsf control
+  block. W3 reports both.
+
+Not surveyed: rpi-pico-w Rust, because no Rust image builds for that board
+(issue 2962).
+The first attempt failed on a missing `thumbv6m-none-eabi`, but the host was
+not missing it. The survey workspace sat outside the checkout, unpinned, so
+cargo used the user's default `stable` toolchain, which lacks the target; the
+pinned toolchain has it, and the refusal was right for `stable`.
+
+### W1 — The arena over the free top of SRAM
 
 - **Owner:** unassigned.
 - **Status:** OPEN
+- The arena spans from the end of the highest allocated section in the
+  `zephyr,sram` region (W0: on s32z270 that is past `_end`) to the SRAM end.
 - `zpico-alloc` gains an arena over a region given at init, beside the
   const-generic `FreeListHeap<N>`. `zephyr_heap.rs` uses it when no size is
   stated, and is initialised before the first allocation (D4's init order) at
