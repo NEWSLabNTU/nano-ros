@@ -55,3 +55,10 @@ A Nucleo-F767ZI read through a user's adapter, recorded as the book says, is
 found by `nros flash` and `nros test` on any USB port. The "no console port"
 refusal names how to record it. The issue closes when the docs, the refusal
 text and `nros bench add` have all landed.
+
+## Progress (2026-11-30)
+
+The tool half is done on fix/flash-monitor-batch: `nros bench add <board>
+--port <device>` records a device a scan cannot match, keyed by its USB
+serial number (an adapter with none is refused, naming `--port`), and the
+"no console port" refusal and an empty scan name it.
