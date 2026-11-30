@@ -23,7 +23,7 @@ use nros_extension::{
 };
 
 use crate::cmd::{
-    run_exec::{self, ExecArgs, Execution},
+    run_exec::{self, ConsoleSink, ExecArgs, Execution},
     run_plan::{self, Inputs, Invocation, Selection},
 };
 
@@ -342,21 +342,78 @@ pub fn flash_and_monitor(
         eprintln!("nros flash: {e}");
         return e.exit_code();
     }
+    let Some(c) = console else {
+        return run_exec::execute(plan, x);
+    };
+    let console_exec = args.console_exec();
+    let cx = Execution {
+        exec: &console_exec,
+        ..x.clone()
+    };
+    // Issue 3047 -- the console opens BEFORE the flash when the flash cannot
+    // need its port, so the boot that the flasher's reset starts is seen.
+    let runner = flash_runner_of(plan);
+    if runner
+        .as_deref()
+        .is_some_and(nros_extension::flash_runner::leaves_the_console_port_alone)
+    {
+        // A probe whose console is a function of its own USB device can
+        // drop off the bus while it flashes and resets the target: the
+        // console reopens the same path, for as long as a flash may take.
+        let mut c = c.clone();
+        c.args
+            .entry("reconnect_secs".into())
+            .or_insert_with(|| CONSOLE_FIRST_RECONNECT_SECS.to_string());
+        let c = &c;
+        let gate = run_exec::Gate::default();
+        return std::thread::scope(|sc| {
+            let console = sc.spawn(|| {
+                run_exec::execute_report_gated(c, &cx, ConsoleSink::Terminal, Some(&gate))
+            });
+            let code = run_exec::execute(plan, x);
+            if code == exit::SUCCESS {
+                gate.open();
+            } else {
+                gate.shut();
+            }
+            let watched = console.join().map_or(exit::RUNNER_FAILED, |r| r.code);
+            if code == exit::SUCCESS { watched } else { code }
+        });
+    }
     let code = run_exec::execute(plan, x);
     if code != exit::SUCCESS {
         return code;
     }
-    let Some(c) = console else {
-        return code;
-    };
-    let console_exec = args.console_exec();
-    run_exec::execute(
-        c,
-        &Execution {
-            exec: &console_exec,
-            ..x.clone()
-        },
-    )
+    eprintln!(
+        "nros flash: the console opens after the flash ({}), so what the board printed while \
+         it booted from the flasher's reset may be missing",
+        runner.map_or_else(
+            || "the flasher may use the console's port".to_string(),
+            |r| format!("flash runner `{r}` may use the console's port")
+        )
+    );
+    run_exec::execute(c, &cx)
+}
+
+/// How long a console opened before a flash waits for its port to come back
+/// when the probe drops off the bus, in seconds: a flash's length, not a
+/// reset's.
+const CONSOLE_FIRST_RECONNECT_SECS: u32 = 30;
+
+/// The tool that programs the target, by the name that says whether it can
+/// need the console's port: `west`'s own runner (the plan's `runner`, else
+/// the one the build's `zephyr/runners.yaml` names), or the flash method
+/// itself. `None` for a `command` template, which nros cannot see into.
+fn flash_runner_of(plan: &RunPlan) -> Option<String> {
+    match plan.target.flasher.as_deref()? {
+        "command" => None,
+        "west" => plan.args.get("runner").cloned().or_else(|| {
+            let dir = plan.build_dir.as_ref()?;
+            let yaml = std::fs::read_to_string(dir.join("zephyr").join("runners.yaml")).ok()?;
+            nros_extension::flash_runner::parse_runners_yaml(&yaml).default
+        }),
+        method => Some(method.to_string()),
+    }
 }
 
 #[cfg(test)]
@@ -482,6 +539,98 @@ mod tests {
         assert!(!console.contains("flashing"), "{console}");
         let flash_log = std::fs::read_to_string(run.join("flash.log")).unwrap();
         assert!(flash_log.contains("flashing"), "{flash_log}");
+    }
+
+    /// A fake probe runner: its `console` marks that it is up and prints the
+    /// boot banner at once; its `flash` notes whether the console was already
+    /// up, takes a second, then exits `flash_exit`.
+    fn fake_probe(dir: &Path, flash_exit: u8) -> PathBuf {
+        let p = dir.join("fake-probe-runner");
+        crate::test_support::write_executable_stub(
+            &p,
+            &format!(
+                "#!/bin/sh\n\
+                 if [ \"$1\" = describe ]; then\n\
+                 echo '{{\"protocol\":[1],\"verbs\":[\"flash\",\"console\"],\"needs\":[]}}'; exit 0\n\
+                 fi\n\
+                 case \"$1\" in\n\
+                 flash) i=0; while [ ! -e {d}/console-up ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i+1)); done; \
+                 [ -e {d}/console-up ] && echo yes > {d}/saw-console; sleep 1; echo flashing; exit {flash_exit} ;;\n\
+                 console) touch {d}/console-up; echo 'Booted: ready'; sleep 30 ;;\n\
+                 esac\n\
+                 exit 2\n",
+                d = dir.display()
+            ),
+        );
+        p
+    }
+
+    /// Issue 3047 -- a probe runner cannot need the console's port, so the
+    /// console opens first and sees the boot the flash's reset starts. The
+    /// banner arrives while the flash still runs and is graded once it ends;
+    /// `--timeout` (shorter than the flash here) counts from the flash's end.
+    #[test]
+    fn a_probe_flash_opens_the_console_first_and_grades_after_the_flash() {
+        let d = tempfile::tempdir().unwrap();
+        let r = fake_probe(d.path(), 0);
+        let mut plan = flash_plan("/dev/ttyACM7");
+        plan.target.flasher = Some("pyocd".into());
+        let mut a = args();
+        a.grade.expect = vec!["Booted: ready".into()];
+        a.timeout = Some(0.5);
+        assert_eq!(go(d.path(), &plan, &a, r), 0);
+        assert!(
+            d.path().join("saw-console").exists(),
+            "the flash ran before the console was up"
+        );
+        let run = run_exec::run_dir(d.path(), "blinky");
+        let console = std::fs::read_to_string(run.join("console.log")).unwrap();
+        assert!(console.contains("Booted: ready"), "{console}");
+        assert!(
+            run.join("console-plan.json").exists(),
+            "the console's plan has its own file"
+        );
+    }
+
+    /// Issue 3047 -- with the console already open, a failed flash is still
+    /// the verb's result, and the console is stopped.
+    #[test]
+    fn a_failed_probe_flash_is_its_own_exit_and_stops_the_console() {
+        let d = tempfile::tempdir().unwrap();
+        let r = fake_probe(d.path(), 2);
+        let mut plan = flash_plan("/dev/ttyACM7");
+        plan.target.flasher = Some("pyocd".into());
+        let mut a = args();
+        a.grade.expect = vec!["Booted: ready".into()];
+        let started = std::time::Instant::now();
+        assert_eq!(go(d.path(), &plan, &a, r), 2);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(10),
+            "the console was not stopped"
+        );
+    }
+
+    /// A `west` flash takes its runner from the plan, else the build's
+    /// `runners.yaml`; a `command` flash has none nros can see.
+    #[test]
+    fn the_flash_runner_is_the_plans_then_the_builds() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("zephyr")).unwrap();
+        std::fs::write(
+            d.path().join("zephyr/runners.yaml"),
+            "runners:\n- jlink\n- pyocd\nflash-runner: jlink\n",
+        )
+        .unwrap();
+        let mut p = flash_plan("/dev/ttyACM7");
+        p.target.flasher = Some("west".into());
+        p.build_dir = Some(d.path().to_path_buf());
+        assert_eq!(flash_runner_of(&p).as_deref(), Some("jlink"));
+        p.args.insert("runner".into(), "pyocd".into());
+        assert_eq!(flash_runner_of(&p).as_deref(), Some("pyocd"));
+        p.target.flasher = Some("command".into());
+        assert_eq!(flash_runner_of(&p), None);
+        p.target.flasher = Some("probe-rs".into());
+        assert_eq!(flash_runner_of(&p).as_deref(), Some("probe-rs"));
     }
 
     #[test]

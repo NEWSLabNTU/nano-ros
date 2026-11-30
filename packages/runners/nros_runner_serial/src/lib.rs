@@ -125,7 +125,16 @@ pub struct Settings {
     pub ending: LineEnding,
     /// Lines to send once the port is open.
     pub send: Vec<String>,
+    /// How long a port that went away is waited for to come back, as the
+    /// same path, before the console fails.
+    pub reconnect: std::time::Duration,
 }
+
+/// The default of [`Settings::reconnect`]: long enough for a debug probe's
+/// USB device to re-enumerate after a flash or a reset (its console is often
+/// a function of the same device), short enough that an unplugged board
+/// fails the run promptly.
+pub const DEFAULT_RECONNECT_SECS: f64 = 8.0;
 
 /// The serial settings of `plan`.
 ///
@@ -164,11 +173,20 @@ pub fn settings(plan: &RunPlan) -> Result<Settings, String> {
         .get("send")
         .map(|s| s.split('\n').map(str::to_string).collect())
         .unwrap_or_default();
+    let reconnect = match plan.args.get("reconnect_secs") {
+        None => DEFAULT_RECONNECT_SECS,
+        Some(v) => v
+            .parse::<f64>()
+            .ok()
+            .filter(|s| s.is_finite() && *s >= 0.0)
+            .ok_or_else(|| format!("`reconnect_secs = {v:?}` must be seconds (0 or more)"))?,
+    };
     Ok(Settings {
         port,
         baud,
         ending,
         send,
+        reconnect: std::time::Duration::from_secs_f64(reconnect),
     })
 }
 
@@ -262,20 +280,28 @@ pub fn open(port: &Path, baud: u32) -> io::Result<File> {
 
 /// Stream the console: send `settings.send`, forward `input` to the port
 /// (translated) on its own thread, and copy the port to `output` unmodified
-/// until nros stops reading or the port goes away.
+/// until nros stops reading or the port goes away for good.
+///
+/// A port that goes away (a read that ends or fails) is reopened at the same
+/// path for up to `settings.reconnect`, and the console goes on: a debug
+/// probe whose console is a function of its own USB device re-enumerates
+/// when it flashes or resets the target, and the `/dev/serial/by-id/` path
+/// the bench records names the device again once it is back. What was read
+/// before stays read.
 ///
 /// Returns `Ok` when `output` closes (nros stopped the console), and an error
-/// naming the port when the port ends or fails: a console that went away is
-/// the runner's failure (exit 2).
+/// naming the port when the port does not come back: a console that went
+/// away is the runner's failure (exit 2).
 ///
 /// # Errors
 ///
-/// A write to the port, or the port ending or failing.
+/// A write to the port, or the port ending or failing and not returning.
 pub fn serve<I, O>(port: File, settings: &Settings, input: I, mut output: O) -> Result<(), String>
 where
     I: Read + Send + 'static,
     O: Write,
 {
+    use std::sync::{Arc, Mutex};
     let name = settings.port.clone();
     let mut tx = port
         .try_clone()
@@ -291,48 +317,95 @@ where
             .and_then(|()| tx.flush())
             .map_err(|e| format!("{name}: sending `--send`: {e}"))?;
     }
-    std::thread::spawn(move || forward(input, tx, enc));
+    // The forwarding thread writes to whichever handle the port is open as;
+    // a reopen swaps it.
+    let slot = Arc::new(Mutex::new(Some(tx)));
+    {
+        let slot = Arc::clone(&slot);
+        std::thread::spawn(move || forward(input, &slot, enc));
+    }
 
     let mut rx = port;
     let mut chunk = [0u8; 4096];
     loop {
-        let n = match rx.read(&mut chunk) {
-            Ok(0) => return Err(format!("{name}: the port closed")),
-            Ok(n) => n,
+        let gone = match rx.read(&mut chunk) {
+            Ok(0) => "the port closed".to_string(),
+            Ok(n) => {
+                if output
+                    .write_all(&chunk[..n])
+                    .and_then(|()| output.flush())
+                    .is_err()
+                {
+                    // nros closed the stream: the console is over, not failed.
+                    return Ok(());
+                }
+                continue;
+            }
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(format!("{name}: the port went away: {e}")),
+            Err(e) => format!("the port went away: {e}"),
         };
-        if output
-            .write_all(&chunk[..n])
-            .and_then(|()| output.flush())
-            .is_err()
-        {
-            // nros closed the stream: the console is over, not failed.
-            return Ok(());
+        if let Ok(mut s) = slot.lock() {
+            *s = None;
         }
+        let since = std::time::Instant::now();
+        let Some(back) = reopen(Path::new(&name), settings.baud, settings.reconnect) else {
+            return Err(format!(
+                "{name}: {gone}, and did not come back within {:.1} s",
+                settings.reconnect.as_secs_f64()
+            ));
+        };
+        eprintln!(
+            "nros-runner-serial: {name}: {gone}; reopened after {:.1} s",
+            since.elapsed().as_secs_f64()
+        );
+        if let Ok(mut s) = slot.lock() {
+            *s = back.try_clone().ok();
+        }
+        rx = back;
     }
 }
 
-/// Forward `input` to the port until `input` ends. A write failure ends the
-/// thread; the reading side reports the port.
-fn forward<I: Read>(mut input: I, mut tx: File, mut enc: Encoder) {
+/// Open `port` again, retrying until `within` has passed.
+fn reopen(port: &Path, baud: u32, within: std::time::Duration) -> Option<File> {
+    let deadline = std::time::Instant::now() + within;
+    loop {
+        if let Ok(f) = open(port, baud) {
+            return Some(f);
+        }
+        if std::time::Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// Forward `input` to the port until `input` ends. A write to a port that is
+/// away (no handle, or a failed write) drops what was typed; the reading
+/// side reports the port.
+fn forward<I: Read>(mut input: I, slot: &std::sync::Mutex<Option<File>>, mut enc: Encoder) {
     let mut chunk = [0u8; 1024];
     let mut out = Vec::new();
+    let send = |bytes: &[u8]| {
+        if let Ok(mut s) = slot.lock()
+            && let Some(tx) = s.as_mut()
+            && tx.write_all(bytes).and_then(|()| tx.flush()).is_err()
+        {
+            *s = None;
+        }
+    };
     loop {
         out.clear();
         match input.read(&mut chunk) {
             Ok(0) => {
                 enc.finish(&mut out);
-                let _ = tx.write_all(&out);
+                send(&out);
                 return;
             }
             Ok(n) => enc.push(&chunk[..n], &mut out),
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(_) => return,
         }
-        if tx.write_all(&out).and_then(|()| tx.flush()).is_err() {
-            return;
-        }
+        send(&out);
     }
 }
 
@@ -406,6 +479,15 @@ mod tests {
         assert_eq!(s.send, ["help", "status"]);
         p.args.insert("line_ending".into(), "nl".into());
         assert!(settings(&p).unwrap_err().contains("`lf`, `cr`, `crlf`"));
+        p.args.insert("line_ending".into(), "lf".into());
+        assert_eq!(
+            settings(&p).unwrap().reconnect,
+            std::time::Duration::from_secs_f64(DEFAULT_RECONNECT_SECS)
+        );
+        p.args.insert("reconnect_secs".into(), "2.5".into());
+        assert_eq!(settings(&p).unwrap().reconnect.as_millis(), 2500);
+        p.args.insert("reconnect_secs".into(), "-1".into());
+        assert!(settings(&p).unwrap_err().contains("reconnect_secs"));
     }
 
     #[test]

@@ -63,6 +63,7 @@
 pub mod console;
 pub mod describe;
 pub mod exit;
+pub mod flash_runner;
 pub mod invocation;
 pub mod plan;
 pub mod protocol;
