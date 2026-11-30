@@ -332,10 +332,10 @@ fn qemu_line(
     words.join(" ")
 }
 
-/// What `build.ninja` and `zephyr/runners.yaml` of a finished west build say:
-/// the emulators the board supports (`run_<emu>` targets) and its default
-/// flash runner. Zephyr owns both facts; nano-ros does not restate them.
-fn west_capabilities(build_dir: &Path) -> Option<(Vec<String>, Option<String>)> {
+/// What `build.ninja` of a finished west build says: the emulators the board
+/// supports (`run_<emu>` targets). Zephyr owns the fact; nano-ros does not
+/// restate it. The flash runner is [`crate::cmd::run_plan::flash_runner`]'s.
+fn west_capabilities(build_dir: &Path) -> Option<Vec<String>> {
     let ninja = std::fs::read_to_string(build_dir.join("build.ninja")).ok()?;
     let emus: Vec<String> = ninja
         .lines()
@@ -343,15 +343,7 @@ fn west_capabilities(build_dir: &Path) -> Option<(Vec<String>, Option<String>)> 
         .filter_map(|r| r.split(':').next())
         .map(str::to_string)
         .collect();
-    let flash = std::fs::read_to_string(build_dir.join("zephyr/runners.yaml"))
-        .ok()
-        .and_then(|y| {
-            y.lines()
-                .find_map(|l| l.strip_prefix("flash-runner:"))
-                .map(|v| v.trim().to_string())
-        })
-        .filter(|v| !v.is_empty());
-    Some((emus, flash))
+    Some(emus)
 }
 
 /// phase-517 W6, rendered from the RunPlan since phase-528 W1 — the follow-up
@@ -462,10 +454,10 @@ pub fn next_steps(
                 out.notes.push(note.into());
             }
         };
-        // What Zephyr's own build says (its `run_<emu>` targets and default
-        // flash runner): the west runner's facts, read where it reads them.
+        // What Zephyr's own build says (its `run_<emu>` targets): the west
+        // runner's fact, read where it reads it.
         let caps = west_capabilities(dir);
-        let emus = caps.as_ref().map(|(e, _)| e.clone()).unwrap_or_default();
+        let emus = caps.clone().unwrap_or_default();
         // A Zephyr board that states no `[board.run]` (an out-of-tree one
         // written before the table existed) still gets the run target its own
         // build declares, with a note: `nros run` will need the table.
@@ -521,8 +513,7 @@ pub fn next_steps(
             match plan.runner.name.as_str() {
                 "west" => {
                     let label = match &caps {
-                        Some((emus, flash_runner)) => flash_runner
-                            .as_ref()
+                        Some(emus) => run_plan::flash_runner(plan)
                             .filter(|r| !emus.contains(r))
                             .map(|r| format!("flash ({r})")),
                         None => Some("flash (a hardware board)".into()),
@@ -1065,6 +1056,15 @@ mod tests {
                 ),
             ]
         );
+        // The board's `[board.flash] runner` beats runners.yaml's default:
+        // the hint names the runner `nros flash` will use (issue 3052's class).
+        hw.flash = Some(nros_orchestration_ir::target_exec::FlashTable {
+            method: Some("west".into()),
+            runner: Some("pyocd".into()),
+            ..Default::default()
+        });
+        let s = next_steps(&p, &hw, &store_qemu, Some(Path::new("/z/3.7/zephyr")));
+        assert_eq!(s.commands[0].0, "flash (pyocd)", "{:?}", s.commands);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -288,8 +288,10 @@ copies and builds.
     they can run each one's test table, which is the end-to-end guard in CI.
     That waits on issue 3045: `nros test` reuses whatever router is on the
     image's default locator, so runs on one host cross-talk; the rows stay
-    build-only until each run owns its router. (3) Hardware evidence: one `nros test --board` pass and one forced failure
-    on a real board.
+    build-only until each run owns its router. (3) Hardware evidence: one
+    `nros test --board` pass and one forced failure on a real board. DONE
+    2026-11-30, below: the boot-line pass after issues 3047, 3048, 3052 and
+    3053 landed (#5137).
 
 Run a project's test images on their target (host, emulator, or an attached
 board), grading each by its console output, with one summary.
@@ -326,6 +328,40 @@ scan` needing `[board.console] usb`, which the book's example board states
 none of (issue 3053). The build needed three workarounds that those issues retire:
 `-DEXTRA_ZEPHYR_MODULES=…`, `-DBOARD_FLASH_RUNNER=pyocd`, and
 `CONFIG_TEST_RANDOM_GENERATOR=y` in the board's `prj.conf`.
+
+Second run, 2026-11-30, NXP 175 on the same bench, at #5137's head
+3aec63c3c5 (the fixes for issues 3047, 3048, 3052 and 3053), a fresh C++ talker:
+
+```text
+PASS  ws_node_bringup:zephyr           board mr-canhubk3-zephyr   41.5 s
+1 test(s): 1 passed, 0 failed                                      (exit 0)
+
+FAIL  ws_node_bringup:zephyr           board mr-canhubk3-zephyr   40.9 s  nros monitor: timed out after 18.7 s without `this line is never printed` (console.log: …)
+1 test(s): 0 passed, 1 failed                                      (exit 1)
+```
+
+- **The pass:** it expected `Booting Zephyr OS` and caught
+  `*** Booting Zephyr OS build v3.7.2 ***`. With pyocd, the console opens
+  before the flash (issue 3047).
+- **The flash:** pyocd came from `runner = "pyocd"` in `[board.flash]`
+  (`"args.runner" = "board"`), with no `-DBOARD_FLASH_RUNNER` anywhere
+  (issue 3052).
+- **The console:** the FT232 is in the bench file by its serial number
+  (issue 3053).
+- **The fail:** the row names its reason, and each run keeps its own
+  `build/nros/test/run-*/` logs (issue 3048).
+- **Re-enumeration:** the console log has no "reopened after", so this
+  MCU-Link's console did not re-enumerate during the flash.
+
+The run found three small things, all fixed in this follow-up:
+- **Timeout message:** it counted time from when the console started
+  ("18.7 s" for a 10 s timeout after an 8.6 s flash). It now counts from the
+  end of the flash, the frame the timeout itself counts in.
+- **Log path:** the row's `console.log:` named the shared run directory. It
+  now names the run's own copy.
+- **Post-build hint:** it said `flash (jlink)` from `runners.yaml`. Every
+  flash-runner reader now goes through one function
+  (`run_plan::flash_runner`), and a test refuses any other reader.
 
 ### W7 — a board catalog page a user can filter
 

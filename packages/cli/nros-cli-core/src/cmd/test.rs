@@ -312,6 +312,9 @@ pub fn run(args: Args) -> eyre::Result<()> {
     for s in &selected {
         let mut f = run_one(&args, &ws, s);
         f.log = keep_logs(&ws, &keep, &s.qualified, f.log.take());
+        if let Some(kept) = f.log.as_ref().and_then(|l| l.parent()) {
+            f.detail = point_at_kept(&f.detail, &run_exec::run_dir(&ws, &s.qualified), kept);
+        }
         if !args.json {
             println!("{}", line(&f));
             let _ = std::io::stdout().flush();
@@ -605,6 +608,23 @@ fn keep_logs(ws: &Path, keep: &Path, image: &str, log: Option<PathBuf>) -> Optio
     let log = log?;
     let copied = kept.zip(log.file_name()).map(|(d, n)| d.join(n));
     Some(copied.filter(|c| c.is_file()).unwrap_or(log))
+}
+
+// Issue 3048, found on the board -- the row's `console.log:` named the
+// shared run directory, which the next run overwrites.
+/// `detail` with every mention of the shared run directory `shared` (as
+/// written, or canonical) naming the run's own copy `kept` instead.
+fn point_at_kept(detail: &str, shared: &Path, kept: &Path) -> String {
+    if kept == shared {
+        return detail.to_string();
+    }
+    let to = kept.display().to_string();
+    let mut out = detail.to_string();
+    let canon = std::fs::canonicalize(shared).ok();
+    for from in [Some(shared.to_path_buf()), canon].into_iter().flatten() {
+        out = out.replace(&format!("{}/", from.display()), &format!("{to}/"));
+    }
+    out
 }
 
 /// Copy every `*.log` in `from` into `keep/<from's name>/`; the copy's
@@ -919,6 +939,23 @@ mod tests {
 
     /// Issue 3048 -- each test run keeps its own copy of the image's logs,
     /// so the next run, which rewrites the shared run directory, leaves it.
+    /// The row names the run's own copy of the console log, never the
+    /// shared run directory the next run overwrites.
+    #[test]
+    fn the_row_points_at_the_kept_log() {
+        let shared = Path::new("/ws/build/nros/run/talker_zephyr");
+        let kept = Path::new("/ws/build/nros/test/run-1-2/talker_zephyr");
+        let d = "nros monitor: timed out after 10.0 s without `x` (console.log: \
+                 /ws/build/nros/run/talker_zephyr/console.log)";
+        let out = point_at_kept(d, shared, kept);
+        assert!(
+            out.contains("/ws/build/nros/test/run-1-2/talker_zephyr/console.log"),
+            "{out}"
+        );
+        assert!(!out.contains("build/nros/run/"), "{out}");
+        assert_eq!(point_at_kept(d, shared, shared), d);
+    }
+
     #[test]
     fn each_test_run_keeps_its_own_logs() {
         let ws = tempfile::tempdir().unwrap();

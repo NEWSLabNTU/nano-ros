@@ -1665,7 +1665,10 @@ pub fn execute_report_gated(
     }
     let code = outcome.exit_code(expect.is_some());
     let elapsed = started.elapsed();
-    let line = outcome.describe(expect.as_ref(), elapsed);
+    // The verdict line reads in the timeout's own frame: from the moment
+    // grading began (the flash's end, for a console opened before it), so
+    // "timed out after 10.0 s" means the 10 s `--timeout` it names.
+    let line = outcome.describe(expect.as_ref(), watch_from.elapsed());
     let report = Report {
         code,
         outcome: None,
