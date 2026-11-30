@@ -18,3 +18,7 @@ board = "s32z270-freertos-rtd"
 # The stack allowance this image is measured under: the
 # template it was made from. Remove it once the image no longer is one.
 stack_floor_image = "talker/cpp/zenoh@s32z270-freertos-rtd"
+
+# `nros test` runs this image and passes once the talker publishes.
+[image.freertos.test]
+expect = ["Publishing:"]

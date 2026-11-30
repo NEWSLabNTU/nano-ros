@@ -18,3 +18,7 @@ board = "freertos"
 # The stack allowance this image is measured under: the
 # template it was made from. Remove it once the image no longer is one.
 stack_floor_image = "talker/rust/zenoh@freertos"
+
+# `nros test` runs this image and passes once the talker publishes.
+[image.freertos.test]
+expect = ["Publishing:"]
