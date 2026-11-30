@@ -307,9 +307,11 @@ pub fn run(args: Args) -> eyre::Result<()> {
         Err(e) => refuse(&e),
     };
     let ws = workspace(&args);
+    let keep = kept_logs_dir(&ws);
     let mut done = Vec::new();
     for s in &selected {
-        let f = run_one(&args, &ws, s);
+        let mut f = run_one(&args, &ws, s);
+        f.log = keep_logs(&ws, &keep, &s.qualified, f.log.take());
         if !args.json {
             println!("{}", line(&f));
             let _ = std::io::stdout().flush();
@@ -552,7 +554,7 @@ fn run_hardware(args: &Args, ws: &Path, s: &Selected) -> (Verdict, String, Optio
     if status.success() {
         return (Verdict::Pass, "matched".to_string(), Some(log));
     }
-    let last = run_exec_last_line(&log);
+    let last = failure_reason(&log);
     let detail = if status.code() == Some(i32::from(exit::TARGET_FAILED)) {
         last
     } else {
@@ -564,14 +566,60 @@ fn run_hardware(args: &Args, ws: &Path, s: &Selected) -> (Verdict, String, Optio
     (Verdict::Fail, detail, Some(log))
 }
 
-/// The last non-empty line a verb wrote, for a one-line reason.
-fn run_exec_last_line(log: &Path) -> String {
-    tail(log, 50)
-        .into_iter()
+// Issue 3048 -- the row's reason was the header of the console tail
+// ("nros monitor: the console's last lines:"), which the verb prints after
+// the line that says why.
+/// The line a verb wrote saying why it failed, for a one-line reason: the
+/// last `nros …` line that is not a header introducing more lines (one that
+/// ends in `:`), else the last line.
+fn failure_reason(log: &Path) -> String {
+    let lines = tail(log, 50);
+    lines
+        .iter()
         .rev()
-        .find(|l| l.starts_with("nros "))
-        .or_else(|| tail(log, 1).pop())
+        .find(|l| l.starts_with("nros ") && !l.trim_end().ends_with(':'))
+        .or_else(|| lines.iter().rev().find(|l| l.starts_with("nros ")))
+        .or_else(|| lines.last())
+        .cloned()
         .unwrap_or_else(|| "nros flash failed".to_string())
+}
+
+// Issue 3048 -- every run of an image writes `build/nros/run/<image>/`,
+// which `nros run`, `nros flash` and `nros monitor` share, so the next run
+// overwrote this one's logs. A test run keeps its own copy.
+/// This invocation's directory for the logs it keeps:
+/// `<ws>/build/nros/test/run-<unix seconds>-<pid>/`.
+fn kept_logs_dir(ws: &Path) -> PathBuf {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    ws.join("build/nros/test")
+        .join(format!("run-{secs}-{}", std::process::id()))
+}
+
+/// Copy the logs of `image`'s run directory into `keep`, and return where
+/// `log` is in the copy. A copy that fails leaves the log where it was: the
+/// run's result never depends on keeping its logs.
+fn keep_logs(ws: &Path, keep: &Path, image: &str, log: Option<PathBuf>) -> Option<PathBuf> {
+    let kept = copy_run_logs(&run_exec::run_dir(ws, image), keep);
+    let log = log?;
+    let copied = kept.zip(log.file_name()).map(|(d, n)| d.join(n));
+    Some(copied.filter(|c| c.is_file()).unwrap_or(log))
+}
+
+/// Copy every `*.log` in `from` into `keep/<from's name>/`; the copy's
+/// directory, or `None` when there was nothing to copy into.
+fn copy_run_logs(from: &Path, keep: &Path) -> Option<PathBuf> {
+    let to = keep.join(from.file_name()?);
+    let entries = std::fs::read_dir(from).ok()?;
+    std::fs::create_dir_all(&to).ok()?;
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.is_file() && p.extension().is_some_and(|x| x == "log") {
+            let _ = std::fs::copy(&p, to.join(e.file_name()));
+        }
+    }
+    Some(to)
 }
 
 /// The last `n` lines of a file, oldest first.
@@ -835,6 +883,66 @@ mod tests {
             s.contains("1 test(s): 0 passed, 1 failed")
                 && s.contains("FAIL talker_bringup:linux: timed out"),
             "{s}"
+        );
+    }
+
+    /// Issue 3048 -- the reason, not the header of the console tail after
+    /// it. These are the lines a board run printed on an MR-CANHUBK344.
+    #[test]
+    fn a_failed_board_run_reports_its_reason_not_the_tail_header() {
+        let d = tempfile::tempdir().unwrap();
+        let log = d.path().join("test-flash.log");
+        std::fs::write(
+            &log,
+            "nros flash: the target exited with code 0 after 8.2 s (flash.log: x)\n\
+             \n\
+             nros: heap peak 1872 of 115200 bytes\n\
+             nros monitor: timed out after 30.0 s without `this line is never printed` \
+             (console.log: y)\n\
+             nros monitor: the console's last lines:\n\
+             \x20 |\n\
+             \x20 | nros: heap peak 1872 of 115200 bytes\n",
+        )
+        .unwrap();
+        let r = failure_reason(&log);
+        assert!(
+            r.starts_with("nros monitor: timed out after 30.0 s without"),
+            "{r}"
+        );
+        // A log that is only a header still says something.
+        std::fs::write(&log, "nros monitor: the console's last lines:\n").unwrap();
+        assert_eq!(
+            failure_reason(&log),
+            "nros monitor: the console's last lines:"
+        );
+    }
+
+    /// Issue 3048 -- each test run keeps its own copy of the image's logs,
+    /// so the next run, which rewrites the shared run directory, leaves it.
+    #[test]
+    fn each_test_run_keeps_its_own_logs() {
+        let ws = tempfile::tempdir().unwrap();
+        let image = "talker_bringup:linux";
+        let run = run_exec::run_dir(ws.path(), image);
+        std::fs::create_dir_all(&run).unwrap();
+        let console = run.join("console.log");
+        std::fs::write(&console, "first\n").unwrap();
+        std::fs::write(run.join("plan.json"), "{}").unwrap();
+        let k1 = ws.path().join("build/nros/test/run-1-1");
+        let kept1 = keep_logs(ws.path(), &k1, image, Some(console.clone())).unwrap();
+        assert!(kept1.starts_with(&k1), "{}", kept1.display());
+        std::fs::write(&console, "second\n").unwrap();
+        let k2 = ws.path().join("build/nros/test/run-2-1");
+        let kept2 = keep_logs(ws.path(), &k2, image, Some(console.clone())).unwrap();
+        assert_eq!(std::fs::read_to_string(&kept1).unwrap(), "first\n");
+        assert_eq!(std::fs::read_to_string(&kept2).unwrap(), "second\n");
+        // Only logs are kept.
+        assert!(!kept1.with_file_name("plan.json").exists());
+        // Nothing to copy: the log stays where it was.
+        let elsewhere = ws.path().join("other.log");
+        assert_eq!(
+            keep_logs(ws.path(), &k1, "never_ran:linux", Some(elsewhere.clone())),
+            Some(elsewhere)
         );
     }
 }
