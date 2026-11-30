@@ -35,6 +35,18 @@ Workaround: an image `os_config` fragment raising the stack,
 `[image.zephyr] os_config = ["prj-stack.conf"]` with
 `CONFIG_MAIN_STACK_SIZE=32768` (Rust) or `16384` (C++).
 
+## Related: Zephyr's libc arena overlaps a section on this board
+
+phase-593's survey found that s32z270-rtu0 runs from SRAM, so the linker's
+4-byte `.last_section` marker is allocated at `_end`, inside RAM. Zephyr's
+libc, with `CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=-1` (the default here),
+starts its arena at `_end` and so covers that marker. The marker only
+records where the image ends for a loader, so overwriting it at run time is
+probably harmless. Still, it is an arena overlapping an allocated section,
+which is a fact about Zephyr and not about nano-ros. phase-593's arena
+starts past it (RFC-0034 D9). The libc arena overlap is upstream-relevant
+and is recorded here, not fixed.
+
 ## Fix
 
 The board package states the main stack its images need, in its own

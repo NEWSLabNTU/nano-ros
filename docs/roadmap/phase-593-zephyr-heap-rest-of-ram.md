@@ -1,8 +1,7 @@
 # Phase 593 — An unstated Zephyr heap is the rest of RAM
 
-**Status (2026-11-30). OPEN: RFC-0034 D9 ruled 2026-11-30 (user); W0 in
-progress (end-of-RAM survey done for the boards that build; libc peaks
-next), nothing built.** Implements
+**Status (2026-11-30). OPEN: RFC-0034 D9 ruled 2026-11-30 (user); W0 done for every board that builds
+(end-of-RAM survey and libc peaks); W1 next, nothing built.** Implements
 [RFC-0034 D9](../design/0034-platform-layer-split.md). Closes
 [issue 3055](../issues/3055-zephyr-rust-default-heap-overflows-small-ram.md).
 
@@ -98,6 +97,55 @@ The first attempt failed on a missing `thumbv6m-none-eabi`, but the host was
 not missing it. The survey workspace sat outside the checkout, unpinned, so
 cargo used the user's default `stable` toolchain, which lacks the target; the
 pinned toolchain has it, and the refusal was right for `stable`.
+
+#### libc arena peaks (2026-11-30, host 241, mps2-an385 under QEMU)
+
+**Method**, so W3's boot print can be checked against it:
+- Each image is built with an extra `os_config` fragment setting
+  `CONFIG_SYS_HEAP_RUNTIME_STATS=y` and `CONFIG_QEMU_EXTRA_FLAGS="-s"`.
+  Passing `-s` after `nros run --` does not reach QEMU on the west road, and
+  neither does a `QEMU_EXTRA_FLAGS` environment variable at build time; the
+  Kconfig symbol does.
+- The image is run with `nros run` against an auto-started zenoh router.
+- Once it is up, `arm-zephyr-eabi-gdb -nx` attaches to `:1234` and reads
+  `((struct z_heap *)z_malloc_heap.heap)->max_allocated_bytes`.
+- The image is read 15 s after its expect line, or, when nothing is
+  expected (no peer), 40 s after boot.
+
+There is no peer, only the router, so the listener, server and client rows
+never exchange data: they are a lower bound. The nano-ros heap peak is the
+image's own `nros: heap peak` line, at default heap sizes.
+
+| Image (default template) | RMW | libc peak | nano-ros heap peak |
+| --- | --- | --- | --- |
+| talker, C | zenoh | 88 B | 33,424 B |
+| talker, C++ | zenoh | 88 B | 33,424 B |
+| talker, Rust | zenoh | 88 B | 35,488 B |
+| listener, C | zenoh | 88 B | 32,712 B |
+| listener, C++ | zenoh | 88 B | 32,696 B |
+| service server, C++ | zenoh | 88 B | 33,064 B |
+| service client, C++ | zenoh | 88 B | 34,120 B |
+| action server, C++ | zenoh | 88 B | 46,584 B |
+| action client, C++ | zenoh | 88 B | 41,424 B |
+| talker, C | Cyclone | 41,393 B | not printed |
+| talker, C++ | Cyclone | 41,653 B | not printed |
+
+What the numbers decide for W4:
+- **On zenoh, libc holds 88 B in every image,** in C, C++ and Rust alike.
+  Every nano-ros allocation, the C++ ones included, goes through the
+  platform funnel. A fixed libc arena of 16 KiB, the size Zephyr itself
+  gives `ARCH_POSIX` and MMU targets, is about 180 times what was measured.
+  What it does not cover is the user's own code: a C++ node that allocates
+  through `new` or the standard containers allocates from libc, not from the
+  nano-ros heap. W4 states that in the Kconfig help, and W3's boot print
+  reports the libc peak beside the nano-ros heap.
+- **Cyclone uses libc for real.** Its talkers reached about 41 KB within 40 s
+  of boot, before they published; the two Cyclone images printed no console
+  lines in that time under QEMU. Cyclone keeps its own measured 256 KiB
+  (issue 1633), so W4 does not touch it. These rows confirm that number is
+  not oversized.
+- **native_sim was not measured.** It keeps its fixed heap under D9, and
+  Zephyr already gives libc a fixed 16 KiB there (`ARCH_POSIX`).
 
 ### W1 — The arena over the free top of SRAM
 
