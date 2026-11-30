@@ -189,9 +189,12 @@ It never takes the store's workspace, which is not yours to patch. With none
 of the others, it stops and names `--zephyr-workspace`.
 
 When a change needs the application's own `CMakeLists.txt` or `prj.conf`,
-take the application over with `nros materialize zephyr`. That writes it to
-`src/zephyr_entry/`, and `nros build` builds your copy from then on. Delete
-the directory to return to the generated one. An application that owns its
+take the application over with `nros materialize zephyr`, in Rust, C or
+C++. That writes it to `src/zephyr_entry/`, and `nros build` builds your copy
+from then on. The first build after it starts the west build directory from
+scratch once, and says so, because that directory was configured for the
+generated application. Delete `src/zephyr_entry/` to return to the generated
+one. An application that owns its
 `west build` and has no bringup at all is
 [A Zephyr app you build with west](zephyr-west-app.md).
 

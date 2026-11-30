@@ -167,8 +167,9 @@ The flash table takes `method`, `command`, `chip`, `runner` and `prepare`
 and `command`. `runner` picks the flash method's own runner, the tool that
 drives your probe (`runner = "pyocd"` makes it `west flash --runner pyocd`),
 for a bench whose probe is not the one the board's Zephyr definition
-defaults to. For one run, `--runner <name>` picks it instead, and arguments
-after `--` go to the flasher unchanged.
+defaults to. The image's `runner` beats one the board's descriptor states.
+For one run, `--runner <name>` beats both, and arguments after `--` go to the
+flasher unchanged.
 
 ## Flash a board nano-ros does not ship
 

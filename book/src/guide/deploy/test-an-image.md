@@ -41,19 +41,22 @@ PASS  tw_node_bringup:linux            host                2.9 s
 1 test(s): 1 passed, 0 failed
 ```
 
-The build output and the router's messages go to stderr, and each test's
-console goes to its `console.log`. `-v` streams the console as well. A failing
-test's line says why it failed. The summary then shows the last lines of its
-console and the log's path:
+The build output and the router's messages go to stderr. Each run keeps its
+logs in a directory of its own, `build/nros/test/run-<time>-<pid>/<image>/`:
+the console in `console.log`, and the router's in `router.log`. A later run
+never overwrites them. `-v` streams the console as well. A failing test's line
+says why it failed. The summary then shows the last lines of its console and
+the log's path:
 
 ```text
-FAIL  tw_node_bringup:linux            host                8.8 s  timed out after 8.0 s without `This line is never printed`
+FAIL  talker_node_bringup:linux        host               12.2 s  timed out after 8.0 s without `This line is never printed`
 
 1 test(s): 0 passed, 1 failed
 
-FAIL tw_node_bringup:linux: timed out after 8.0 s without `This line is never printed`
-  | [INFO] tw_node: [9965790.102303] Publishing: 'Hello World: 7'
-  log: …/build/nros/run/tw_node_bringup_linux/console.log
+FAIL talker_node_bringup:linux: timed out after 8.0 s without `This line is never printed`
+  | [INFO] talker_node: [9716162.814898] Publishing: 'Hello World: 7'
+  | nros: termination signal received; closing the RMW session
+  log: …/build/nros/test/run-1796045627-3802429/talker_node_bringup_linux/console.log
 ```
 
 `nros test` exits 0 when every test passed and 1 when any failed. A selection
@@ -70,7 +73,11 @@ results as one JSON document, for CI.
 | `nros test --all` | Every test image, real hardware included |
 
 A board that needs real hardware is flashed and its console watched, as
-`nros flash --monitor` does. It is tested only when you name it or pass
+`nros flash --monitor` does. When a debug probe programs it (`pyocd`,
+`jlink`, `openocd`, `probe-rs`, …), the console opens before the flash, so
+the boot lines are in the log, and `timeout` counts from the end of the
+flash. Any other flasher, such as a serial bootloader, flashes first and
+says that boot lines may be missing. It is tested only when you name it or pass
 `--all`, so a plain `nros test` never fails over a board nobody asked for. A
 named board that is not attached fails its tests and is never skipped. The
 failure names the board, and `nros bench scan` records which port a board is
@@ -78,3 +85,13 @@ on.
 
 Tests run one after another, since two can need the same port, router or
 emulator network.
+
+## A test shares the router
+
+A test on the host or in an emulator uses the router at the image's
+locator, `tcp/127.0.0.1:7447` for a scaffolded image, as `nros run` does. It
+starts one there, or joins the one already listening, and then says it is
+reusing it. So a test run beside your own `zenohd` joins your graph: your
+nodes see the test's topics, and a test can pass on a line another process
+caused. Two `nros test` runs on one host share one router the same way. Stop
+your own router before you run the tests, and run one `nros test` at a time.
