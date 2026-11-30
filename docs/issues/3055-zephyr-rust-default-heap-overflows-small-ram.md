@@ -5,7 +5,7 @@ status: open
 type: bug
 severity: medium
 area: [cli, boards, zephyr, sizing]
-related: [3049]
+related: [3049, phase-593]
 found: 2026-11-30
 ---
 
