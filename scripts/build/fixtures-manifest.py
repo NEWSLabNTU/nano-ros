@@ -211,7 +211,28 @@ def board_example_rows(path, doc):
             "image": ex.image,
             "derived": True,
         }
-        if ex.lang == "rust":
+        if platform in ZEPHYR_WEST_PLATFORMS:
+            # A west leaf: `board` is the `-b` a west build takes (the board
+            # descriptor's `west_board`), and the build-dir NAME and leaf id are
+            # the example's own, so they collide with no authored leaf. The west
+            # lane builds the row and tracks its staleness itself, as for every
+            # zephyr workspace row (`skip_probe`, issue 0030).
+            west_board = _bx.zephyr_west_board(ex.board)
+            if not west_board:
+                sys.exit(
+                    f"fixtures-manifest: [board_example_lanes] {ex.board.key} = {platform!r} "
+                    f"is a west lane, but the board states no `[board.zephyr] west_board`"
+                )
+            row.update({
+                "board": west_board,
+                "west_build_name": f"build-board-example-{ex.board.key}-{ex.role}",
+                "west_id": f"zephyr/{west_board}/board-example/{ex.role}",
+                "skip_probe": True,
+                # Build-only: no isolation values, the image's own default
+                # baked, and no test may run it (see `west-leaves`).
+                "west_build_only": True,
+            })
+        elif ex.lang == "rust":
             # Under the example's own ignored `build/`, so a fixture build
             # leaves nothing untracked in the board package. A C/C++ image
             # builds where `nros build` puts it, which `derive_cmake_build_dirs`
@@ -2459,6 +2480,8 @@ def main():
             # lane deselects a leaf off the run's line from this. Its own
             # command, so no `west-leaves` record width moves under a reader.
             "west-leaf-lines",
+            # The `west-leaves` record layout (`scripts/lib/west_leaf_fields.py`).
+            "west-leaf-fields",
             # phase-484 W5b — the transient knob values a west row passes as
             # `-DNROS_OVERRIDE_<ID>=<v>` (its `west_overrides` table): one
             # `<west_id>\x1f<ID>=<value>` line each. Its own command rather than
@@ -2611,6 +2634,14 @@ def main():
             sys.stdout.write(f"{d}\n")
         return
 
+    if a.command == "west-leaf-fields":
+        # The `west-leaves` column names, one per line: the layout the shell
+        # and Rust readers compare their own column lists with.
+        import west_leaf_fields as _wlf
+
+        sys.stdout.write("".join(f"{n}\n" for n in _wlf.FIELDS))
+        return
+
     if a.command == "west-leaf-lines":
         for e in west_leaf_records(a.manifest):
             sys.stdout.write(SEP.join((west_build_name(e), ",".join(west_leaf_board_lines(e)))) + "\n")
@@ -2675,8 +2706,7 @@ def main():
             # spelled its record `default`, and this rewire must not change a
             # single emitted byte.
             rmw_label = e.get("rmw") or "default"
-            sys.stdout.write(
-                SEP.join(
+            record = (
                     (
                         str(e.get("board", "")),
                         str(e.get("lang", "")),
@@ -2730,10 +2760,25 @@ def main():
                         # demands, which is issue 0828's shape for this table.
                         # They agreed when measured; nothing made them.
                         ",".join(row_coord(e)),
+                        # A BUILD-ONLY leaf (a derived board example): it takes
+                        # no isolation values and bakes the image's own default,
+                        # which is what a user who copies the example builds. No
+                        # test may run it: the run side refuses one
+                        # (`nros_tests::fixtures::lane`), so a shared default
+                        # router can never reach a runtime cell.
+                        "1" if e.get("west_build_only") else "",
                     )
-                )
-                + "\n"
             )
+            # The layout is `west_leaf_fields.FIELDS`, which every reader
+            # takes its columns from; a record that disagrees is a bug HERE.
+            import west_leaf_fields as _wlf
+
+            if len(record) != len(_wlf.FIELDS):
+                sys.exit(
+                    f"fixtures-manifest: west-leaves record has {len(record)} columns, "
+                    f"scripts/lib/west_leaf_fields.py has {len(_wlf.FIELDS)}"
+                )
+            sys.stdout.write(SEP.join(record) + "\n")
         return
 
     if a.command == "coords":

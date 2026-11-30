@@ -500,6 +500,14 @@ const CELLS_GENERATED: &[Cell] = &[
     // phase-577 W7 — the bare-metal board package's Rust talker/listener pair
     // (`packages/boards/nros-board-mps2-an385/examples/`), built by its derived row.
     cell(QemuBaremetal, Rust, Zenoh, EntryPubsub, Workspace, BuildOnly(BOARD_EXAMPLE_BUILD)),
+    // phase-577 W7 — the Zephyr mps2-an385 board package's Rust talker/listener
+    // pair (`packages/boards/nros-board-mps2-an385-zephyr/examples/`), built by
+    // its derived west row.
+    cell(ZephyrQemuCortexM, Rust, Zenoh, EntryPubsub, Workspace, BuildOnly(BOARD_EXAMPLE_BUILD)),
+    // phase-577 W7 — the Zephyr Nucleo-F767ZI board package's Rust talker/listener
+    // pair (`packages/boards/nros-board-nucleo-f767zi-zephyr/examples/`), built by
+    // its derived west row. Hardware, so build-only.
+    cell(ZephyrNucleoF767zi, Rust, Zenoh, EntryPubsub, Workspace, BuildOnly(BOARD_EXAMPLE_BUILD)),
     // Issue 2761 -- the ported tutorial publisher on the POSIX simulator, a LINK
     // check: its entry includes no board entry header, and this host board links
     // without `--gc-sections`, so a runner that reaches an optional hook by a

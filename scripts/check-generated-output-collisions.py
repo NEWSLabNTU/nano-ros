@@ -57,6 +57,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import system_toml  # noqa: E402  issue 2587, the one system.toml reader
+import west_leaf_fields  # noqa: E402  the west-leaves record layout
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -115,11 +116,9 @@ def manifest_collisions(records: list[list[str]]) -> list[str]:
     by_id = collections.defaultdict(list)
     by_app = collections.defaultdict(set)
     for r in records:
-        # <board> <lang> <lang_tag> <rmw> <role> <dir> <build_name> <id>
-        # <zenoh> <xrce> <cyclone> <conf> <reserved> <ws_dir> <nros_image> <coord>
-        if len(r) < 15:
-            raise ValueError(f"west-leaves record has {len(r)} fields, expected >= 15: {r!r}")
-        d, build_name, leaf_id, ws_dir, nros_image = r[5], r[6], r[7], r[13], r[14]
+        c = west_leaf_fields.parse(r)
+        d, build_name, leaf_id, ws_dir, nros_image = (
+            c["dir"], c["build_name"], c["id"], c["ws_dir"], c["nros_image"])
         by_name[build_name].append(leaf_id)
         by_id[leaf_id].append(build_name)
         # A GENERATED application: the emitter leaves `dir` as the workspace
@@ -200,7 +199,10 @@ def _selftest() -> int:
             return 1
 
     def rec(build, leaf, d, ws, image):
-        return ["b", "rust", "rust", "zenoh", "entry", d, build, leaf, "", "", "", "", "", ws, image, "c"]
+        cols = {"board": "b", "lang": "rust", "lang_tag": "rust", "rmw": "zenoh",
+                "role": "entry", "dir": d, "build_name": build, "id": leaf,
+                "ws_dir": ws, "nros_image": image, "coord": "c"}
+        return [cols.get(n, "") for n in west_leaf_fields.FIELDS]
 
     ws = "examples/workspaces/realtime-rust"
     clean = [

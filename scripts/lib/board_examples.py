@@ -90,6 +90,15 @@ def holds_tracked_files(d: Path, root: Path = REPO) -> bool:
     return any(True for _ in tracked(d, repo=root))
 
 
+def zephyr_west_board(board: Board) -> str | None:
+    """The board's `[board.zephyr] west_board`, the `-b` a west build takes,
+    or None for a board that is not a Zephyr one."""
+    for b in tomllib.loads((board.pkg / "nros-board.toml").read_text()).get("board", []):
+        if board.key in b.get("names", []):
+            return b.get("zephyr", {}).get("west_board")
+    return None
+
+
 def example_dir(board: Board, role: str) -> Path:
     name = f"{role}-{board.key}" if board.several else role
     return board.pkg / "examples" / name

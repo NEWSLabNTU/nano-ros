@@ -1,0 +1,1 @@
+The Zephyr boards (`zephyr`, `mps2-an385-zephyr`, `nucleo-f767zi-zephyr`, `rpi-pico-w-zephyr` and `s32z270-rtu0-zephyr`) ship a Rust talker and listener example, which `nros new --example talker --board <board>` copies out.

@@ -444,9 +444,20 @@ selected=0
 # here it keys the allocator lookup (issue 2251). It is also the LAST field, and
 # `read` puts the remainder in the last variable, so an unnamed column would
 # silently corrupt the one before it.
-while IFS=$'\x1f' read -r board lang lang_tag rmw role src build_name id \
-    row_zenoh_locator row_xrce_port row_cyclone_domain row_conf_files row_west_image \
-    row_ws_dir row_nros_image row_coord; do
+# The record layout is `scripts/lib/west_leaf_fields.py`; this `read` names
+# the same columns in the same order, and is checked against it here, before
+# the first record, so a column added there cannot shift these silently.
+west_leaf_vars="board lang lang_tag rmw role src build_name id row_zenoh_locator row_xrce_port row_cyclone_domain row_conf_files row_west_image row_ws_dir row_nros_image row_coord row_build_only"
+west_leaf_layout="$(python3 "$nros_root/scripts/build/fixtures-manifest.py" west-leaf-fields)" || {
+    echo "zephyr-fixture-leaves.sh: \`fixtures-manifest.py west-leaf-fields\` failed" >&2
+    exit 2
+}
+if [ "$(wc -w <<<"$west_leaf_vars")" != "$(wc -l <<<"$west_leaf_layout")" ]; then
+    echo "zephyr-fixture-leaves.sh: this script reads $(wc -w <<<"$west_leaf_vars") west-leaves columns, scripts/lib/west_leaf_fields.py defines $(wc -l <<<"$west_leaf_layout")" >&2
+    exit 2
+fi
+# shellcheck disable=SC2086 # word-split on purpose: one variable name a word
+while IFS=$'\x1f' read -r $west_leaf_vars; do
     [ -n "$board" ] || continue
 
     # Host gating, unchanged: cyclonedds leaves need an idlc. The manifest lists
@@ -547,7 +558,14 @@ while IFS=$'\x1f' read -r board lang lang_tag rmw role src build_name id \
         fi
     fi
 
-    if [ -n "$row_zenoh_locator$row_xrce_port$row_cyclone_domain" ]; then
+    if [ "$row_build_only" = "1" ]; then
+        # A build-only leaf (a derived board example) takes NO isolation
+        # values: it bakes the image's own default, which is what a user who
+        # copies the example builds. No test may run it -- the run side refuses
+        # one (`nros_tests::fixtures::lane`) -- so its default router can never
+        # be dialled by a runtime cell.
+        :
+    elif [ -n "$row_zenoh_locator$row_xrce_port$row_cyclone_domain" ]; then
         # The row authored its isolation values (the mps2 leaves: their SLIRP
         # host is 10.0.2.2, and several are not the image of any cell). When
         # the row IS a cell's image, every value it states must be the

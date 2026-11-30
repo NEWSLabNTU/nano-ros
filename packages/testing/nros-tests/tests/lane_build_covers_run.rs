@@ -917,7 +917,7 @@ print("\n".join(sorted(names)))
         String::from_utf8_lossy(&out.stdout)
             .lines()
             .filter(|l| !l.is_empty())
-            .map(|l| l.split('\x1f').nth(6).unwrap_or_default().to_string())
+            .map(|l| nros_tests::fixtures::lane::west_leaf_column(l, "build_name"))
             .collect()
     };
 
@@ -1092,10 +1092,9 @@ fn the_tier2_build_carries_every_pinned_cell_leaf() {
         .lines()
         .filter(|l| !l.is_empty())
         .map(|l| {
-            let f: Vec<&str> = l.split('\x1f').collect();
             (
-                f.get(5).copied().unwrap_or_default().to_string(),
-                f.last().copied().unwrap_or_default().to_string(),
+                nros_tests::fixtures::lane::west_leaf_column(l, "dir"),
+                nros_tests::fixtures::lane::west_leaf_column(l, "coord"),
             )
         })
         .collect();

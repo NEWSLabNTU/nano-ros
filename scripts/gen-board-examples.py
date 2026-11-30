@@ -60,9 +60,7 @@ FIXTURES = ROOT / "examples/fixtures.toml"
 # them by platform). A key here with its pair present, or a key not here
 # without one, fails the gate; the list reaches empty with the last PR.
 PENDING = {
-    "mps2-an385-zephyr", "nucleo-f767zi-zephyr", "nuttx", "nuttx-riscv",
-    "qemu-cortex-a53", "rpi-pico-w-zephyr", "rv-virt-threadx", "fvp-aemv8r-smp",
-    "s32z270-rtu0-zephyr", "zephyr",
+    "nuttx", "nuttx-riscv", "qemu-cortex-a53", "rv-virt-threadx", "fvp-aemv8r-smp",
 }
 
 NAME = "board-examples"

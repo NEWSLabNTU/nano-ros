@@ -9184,7 +9184,12 @@ mps2-an385-baremetal = "baremetal"
 mps3-an536-freertos = "freertos"
 s32z270-freertos = "freertos"
 linux-aarch64-musl = "linux"
+zephyr = "zephyr"
+mps2-an385-zephyr = "zephyr-cortex-m"
+nucleo-f767zi-zephyr = "zephyr-nucleo-f767zi"
 
 # Boards whose examples no lane builds yet, each with the reason.
 [board_example_no_lane]
+rpi-pico-w-zephyr = "no lane provisions the RP2040 (`thumbv6m-none-eabi`) target or runs the board"
+s32z270-rtu0-zephyr = "needs the `hal_nxp` Zephyr module, which the default west manifest does not fetch"
 s32z270-freertos-rtd = "needs the gated NXP S32ZE FreeRTOS kernel and RTD, which no lane provisions"
