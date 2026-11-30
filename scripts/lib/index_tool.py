@@ -144,7 +144,24 @@ def install(name: str, prefix: Path, tool: dict | None = None) -> None:
             raise SystemExit(
                 f"index_tool: {dist['url']}: sha256 {got} != pinned {dist['sha256']}"
             )
-        cmd = dist["install"].replace("{prefix}", str(prefix)).replace("{archive}", str(archive))
+        # A zip (or wheel) is unpacked here, into `{unpacked}`, the same as
+        # `nros setup` does in-process (issue 3044), so its step needs no host
+        # `unzip`. `zipfile` drops the unix mode, so it is restored per entry.
+        unpacked = Path(tmp) / "unpacked"
+        if dist["url"].split("?")[0].endswith((".zip", ".whl")):
+            import zipfile
+            with zipfile.ZipFile(archive) as z:
+                for info in z.infolist():
+                    out_path = Path(z.extract(info, unpacked))
+                    mode = info.external_attr >> 16
+                    if mode & 0o777 and not info.is_dir():
+                        out_path.chmod(mode & 0o777)
+        cmd = (
+            dist["install"]
+            .replace("{prefix}", str(prefix))
+            .replace("{archive}", str(archive))
+            .replace("{unpacked}", str(unpacked))
+        )
         subprocess.run(["bash", "-euo", "pipefail", "-c", cmd], check=True)
 
 

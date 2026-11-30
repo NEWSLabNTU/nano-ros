@@ -944,22 +944,11 @@ fn execute_install(
             sha256,
             install,
         } => {
-            // The prebuilt dists are `.tar.zst`; `tar -xf` shells out to the
-            // external `zstd` binary to decompress. A host without it (stock
-            // Ubuntu 22.04 ships no `zstd`) otherwise fails DEEP inside tar with
-            // a cryptic "zstd: Cannot exec", after a download and behind a bare
-            // "unpack prebuilt archive". Probe BEFORE downloading and fail with
-            // the package name for the detected manager (issue 0385).
-            if (url.ends_with(".zst") || url.ends_with(".tzst")) && !command_on_path("zstd") {
-                let remedy = crate::cmd::setup::detect_package_manager()
-                    .map(|m| crate::cmd::setup::native_install_command(m, &["zstd".to_string()]))
-                    .unwrap_or_else(|| "install `zstd` with your package manager".to_string());
-                eyre::bail!(
-                    "this prebuilt dist is zstd-compressed, but the `zstd` binary \
-                     is not on PATH — `tar` cannot unpack a `.tar.zst` without it. \
-                     Install it:\n  {remedy}\n(or run `nros setup --system`)"
-                );
-            }
+            // Every host program the unpack needs, asked BEFORE downloading,
+            // so a host without one is told which, with its package, instead
+            // of failing deep inside `tar` after the download (issue 0385:
+            // `zstd`). A zip needs none: it is unpacked in-process.
+            let kind = require_unpack_tools(url)?;
             std::fs::create_dir_all(prefix)
                 .wrap_err_with(|| format!("create {}", prefix.display()))?;
             let archive = prefix.with_extension("download");
@@ -969,8 +958,25 @@ fn execute_install(
             // asset often is not that — ninja publishes a zip holding a bare
             // binary — so a dist may carry its own unpack step. Same free-form
             // shell as a source recipe's `install`, for the same reason.
-            match install {
-                None => {
+            //
+            // A zip is unpacked here, into `{unpacked}` (or straight into the
+            // prefix when the dist has no install step), so its `install` only
+            // places files and no host `unzip` is needed (issue 3044).
+            let unpacked = prefix.with_extension("unpack");
+            let _ = std::fs::remove_dir_all(&unpacked);
+            match (kind, install) {
+                (ArchiveKind::Zip, None) => {
+                    unzip(&archive, prefix).wrap_err("unpack prebuilt archive")?;
+                }
+                (ArchiveKind::Zip, Some(cmd)) => {
+                    unzip(&archive, &unpacked).wrap_err("unpack prebuilt archive")?;
+                    let cmd = cmd
+                        .replace("{unpacked}", &unpacked.to_string_lossy())
+                        .replace("{prefix}", &prefix.to_string_lossy());
+                    sh(&["sh", "-c", &cmd], None)
+                        .wrap_err("unpack prebuilt archive (dist install step)")?;
+                }
+                (_, None) => {
                     sh(
                         &[
                             "tar",
@@ -983,7 +989,7 @@ fn execute_install(
                     )
                     .wrap_err("unpack prebuilt archive")?;
                 }
-                Some(cmd) => {
+                (_, Some(cmd)) => {
                     let cmd = cmd
                         .replace("{archive}", &archive.to_string_lossy())
                         .replace("{prefix}", &prefix.to_string_lossy());
@@ -991,6 +997,7 @@ fn execute_install(
                         .wrap_err("unpack prebuilt archive (dist install step)")?;
                 }
             }
+            let _ = std::fs::remove_dir_all(&unpacked);
             let _ = std::fs::remove_file(&archive);
             let p = Provenance {
                 kind: ProvenanceKind::Prebuilt,
@@ -1067,6 +1074,7 @@ fn execute_install(
                     .wrap_err_with(|| format!("git checkout FETCH_HEAD ({tool})"))?;
                 }
                 SourceFetch::Tarball { url, sha256 } => {
+                    require_unpack_tools(url)?;
                     // `--strip-components=1` so `configure`/`install` see the
                     // project root exactly as the git path leaves it: every step
                     // after the fetch is then mode-independent, which is the
@@ -2465,6 +2473,99 @@ fn provision_source_unlocked(
             Ok(SourceDisposition::Provisioned)
         }
     }
+}
+
+/// How a store archive is unpacked, read off its URL.
+///
+/// Every dist and source tarball the index ships is one of these
+/// (`every_shipped_archive_has_an_unpack_path`), and each kind either unpacks
+/// in-process or names the host programs `nros setup` asks for before it
+/// downloads anything. A URL of no known kind is refused before the download.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ArchiveKind {
+    /// `.zip`, or a Python wheel (`.whl`, which is a zip): unpacked in-process.
+    Zip,
+    TarZst,
+    TarXz,
+    TarGz,
+}
+
+impl ArchiveKind {
+    pub(crate) fn of(url: &str) -> Option<Self> {
+        let url = url.split(['?', '#']).next().unwrap_or(url);
+        [
+            (".zip", ArchiveKind::Zip),
+            (".whl", ArchiveKind::Zip),
+            (".tar.zst", ArchiveKind::TarZst),
+            (".tzst", ArchiveKind::TarZst),
+            (".tar.xz", ArchiveKind::TarXz),
+            (".txz", ArchiveKind::TarXz),
+            (".tar.gz", ArchiveKind::TarGz),
+            (".tgz", ArchiveKind::TarGz),
+        ]
+        .into_iter()
+        .find_map(|(suffix, kind)| url.ends_with(suffix).then_some(kind))
+    }
+
+    /// The host programs the unpack runs. Empty: in-process.
+    pub(crate) fn host_programs(self) -> &'static [&'static str] {
+        match self {
+            ArchiveKind::Zip => &[],
+            ArchiveKind::TarZst => &["tar", "zstd"],
+            ArchiveKind::TarXz => &["tar", "xz"],
+            ArchiveKind::TarGz => &["tar", "gzip"],
+        }
+    }
+}
+
+/// The package that provides `program` under `manager`.
+fn unpack_program_package(manager: &str, program: &str) -> String {
+    match (manager, program) {
+        ("apt", "xz") => "xz-utils".to_string(),
+        (_, p) => p.to_string(),
+    }
+}
+
+/// Refuse, before any download, an archive whose unpack needs a host program
+/// that is not on PATH, naming its package for this host's manager.
+fn require_unpack_tools(url: &str) -> Result<ArchiveKind> {
+    let Some(kind) = ArchiveKind::of(url) else {
+        bail!("nros setup cannot unpack {url}: not a .zip, .whl, .tar.zst, .tar.xz or .tar.gz");
+    };
+    let missing: Vec<&str> = kind
+        .host_programs()
+        .iter()
+        .copied()
+        .filter(|p| !command_on_path(p))
+        .collect();
+    if !missing.is_empty() {
+        let remedy = crate::cmd::setup::detect_package_manager()
+            .map(|m| {
+                let pkgs: Vec<String> = missing
+                    .iter()
+                    .map(|p| unpack_program_package(m, p))
+                    .collect();
+                crate::cmd::setup::native_install_command(m, &pkgs)
+            })
+            .unwrap_or_else(|| format!("install {} with your package manager", missing.join(", ")));
+        bail!(
+            "unpacking {url} needs {}, which is not on PATH. Install it:\n  {remedy}\n\
+             (or run `nros setup --system`)",
+            missing.join(" and ")
+        );
+    }
+    Ok(kind)
+}
+
+/// Unpack a zip into `dest`, in-process, keeping each entry's unix mode.
+fn unzip(archive: &Path, dest: &Path) -> Result<()> {
+    let file =
+        std::fs::File::open(archive).wrap_err_with(|| format!("open {}", archive.display()))?;
+    let mut zip = zip::ZipArchive::new(file)
+        .wrap_err_with(|| format!("read {} as a zip", archive.display()))?;
+    std::fs::create_dir_all(dest).wrap_err_with(|| format!("create {}", dest.display()))?;
+    zip.extract(dest)
+        .wrap_err_with(|| format!("unpack {} into {}", archive.display(), dest.display()))
 }
 
 /// True when `cmd` is executable on PATH (issue 0385 — probe `zstd` before an
@@ -5169,5 +5270,138 @@ reason = "a retired row with no store dir is not reported"
         assert!(
             SdkIndex::parse("[retired.y]\nsince = \"a\"\nreason = \"r\"\nwhy = \"w\"\n").is_err()
         );
+    }
+}
+
+// Issue 3044 — a store archive unpacks with no host program the setup did not
+// ask for. A `.zip` dist ran a system `unzip` from its install step, which a
+// fresh host does not have, and failed after the download.
+#[cfg(test)]
+mod archive_kind_tests {
+    use super::*;
+    use crate::orchestration::sdk_index::SdkIndex;
+
+    fn shipped() -> SdkIndex {
+        let idx =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../nros-sdk-index.toml");
+        SdkIndex::load(&idx).expect("load nros-sdk-index.toml")
+    }
+
+    /// Every archive a `[tool.*]` dist or source recipe downloads is a kind the
+    /// store can unpack: in-process (a zip), or with host programs
+    /// `require_unpack_tools` asks for before the download. A zip's install
+    /// step reads `{unpacked}` and never runs `unzip`, and no tool declares
+    /// `unzip` as a system need. (`[rust.rustup]` downloads a bare
+    /// `rustup-init`, which the rust road runs and nothing unpacks.)
+    #[test]
+    fn every_shipped_archive_has_an_unpack_path() {
+        let index = shipped();
+        let mut bad = Vec::new();
+        let mut kinds = std::collections::BTreeSet::new();
+        for (name, tool) in &index.tool {
+            let mut urls: Vec<(&str, Option<&str>)> = tool
+                .dist
+                .values()
+                .map(|d| (d.url.as_str(), d.install.as_deref()))
+                .collect();
+            if let Some(url) = tool.source.as_ref().and_then(|s| s.url.as_deref()) {
+                urls.push((url, None));
+            }
+            for (url, install) in urls {
+                match ArchiveKind::of(url) {
+                    None => bad.push(format!(
+                        "[tool.{name}] {url}: no unpack path for this archive kind"
+                    )),
+                    Some(kind) => {
+                        kinds.insert(format!("{kind:?}"));
+                        if kind == ArchiveKind::Zip {
+                            if let Some(cmd) = install {
+                                if cmd.contains("unzip") || cmd.contains("{archive}") {
+                                    bad.push(format!(
+                                        "[tool.{name}] {url}: a zip's install step unzips by itself; \
+                                         it reads `{{unpacked}}` instead"
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if tool.system.iter().any(|s| s == "unzip") {
+                bad.push(format!(
+                    "[tool.{name}] declares `unzip`, which no store unpack needs"
+                ));
+            }
+        }
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+        // The table is not vacuous: the index ships a zip and a tarball.
+        assert!(kinds.contains("Zip") && kinds.len() > 1, "{kinds:?}");
+    }
+
+    #[test]
+    fn archive_kind_reads_the_suffix_and_refuses_the_rest() {
+        assert_eq!(
+            ArchiveKind::of("https://x/a/ninja-linux.zip"),
+            Some(ArchiveKind::Zip)
+        );
+        assert_eq!(
+            ArchiveKind::of("https://x/c-17-py3-none-any.whl"),
+            Some(ArchiveKind::Zip)
+        );
+        assert_eq!(
+            ArchiveKind::of("https://x/d.tar.zst"),
+            Some(ArchiveKind::TarZst)
+        );
+        assert_eq!(
+            ArchiveKind::of("https://x/d.tar.xz?raw=1"),
+            Some(ArchiveKind::TarXz)
+        );
+        assert_eq!(ArchiveKind::of("https://x/d.tgz"), Some(ArchiveKind::TarGz));
+        assert_eq!(ArchiveKind::of("https://x/rustup-init"), None);
+        assert!(ArchiveKind::Zip.host_programs().is_empty());
+        assert!(ArchiveKind::TarZst.host_programs().contains(&"zstd"));
+        let err = require_unpack_tools("https://x/d.7z")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("cannot unpack"), "{err}");
+    }
+
+    /// The in-process unpack keeps a file's bytes and its executable bit, which
+    /// is what a bare `ninja` in a zip needs.
+    #[test]
+    fn unzip_keeps_contents_and_the_executable_bit() {
+        use std::{io::Write as _, os::unix::fs::PermissionsExt as _};
+        let dir = crate::test_support::scratch_path("store_unzip");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let archive = dir.join("a.zip");
+        {
+            let f = std::fs::File::create(&archive).unwrap();
+            let mut w = zip::ZipWriter::new(f);
+            let exe = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored)
+                .unix_permissions(0o755);
+            w.start_file("ninja", exe).unwrap();
+            w.write_all(b"#!/bin/sh\necho 1.13.2\n").unwrap();
+            let plain = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored)
+                .unix_permissions(0o644);
+            w.start_file("sub/readme", plain).unwrap();
+            w.write_all(b"hi").unwrap();
+            w.finish().unwrap();
+        }
+        let out = dir.join("out");
+        unzip(&archive, &out).unwrap();
+        assert_eq!(
+            std::fs::read(out.join("ninja")).unwrap(),
+            b"#!/bin/sh\necho 1.13.2\n"
+        );
+        assert_eq!(std::fs::read(out.join("sub/readme")).unwrap(), b"hi");
+        let mode = std::fs::metadata(out.join("ninja"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o111, 0o111, "mode {mode:o}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
