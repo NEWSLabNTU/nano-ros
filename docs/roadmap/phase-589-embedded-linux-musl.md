@@ -1,6 +1,9 @@
 # Phase 589 — Embedded Linux (musl) as a deployment target
 
-**Status (2026-11-25). OPEN.** W1 to W4 and W6 are done; W5 is in progress; the rest are open. W10
+**Status (2026-11-30). OPEN.** W1 to W4 and W6 to W8 are done; W5's stack
+statement is open; W9 is open; W10 to W12 are blocked on the Nano. No item
+waits on the proof-of-concept board any more: the user no longer has it, and
+its device runs are dropped (user ruling 2026-11-30). W10
 to W12 (the original Jetson Nano) are owned by nros 241; W2 to W9 by nros 175
 (manager assignment 2026-11-24). Makes a hosted Linux image for an embedded SoC running musl a
 supported target: provisioned, built from an in-tree board, and run on the
@@ -88,8 +91,9 @@ Each piece of hand wiring is a work item below.
 
 - **Owner:** nros 175 (taken 2026-11-25).
 - **Status:** OPEN (issue 2852). The board builds and runs under QEMU user
-  mode (2026-11-25); its stack statement and the device run are open (the
-  issue's acceptance table).
+  mode (2026-11-25), which is its run acceptance; its stack statement is open.
+  The device run is DROPPED (user ruling 2026-11-30: the hardware is no longer
+  available, and nothing waits on an aarch64 musl device).
 - **What:** an aarch64 hosted musl board, its target in the SDK index and the
   toolchain, a provisioned C cross compiler with the flags cc-rs needs, the
   stack it states, and a `[board.run]` that deploys to and starts on a device.
@@ -102,8 +106,8 @@ Each piece of hand wiring is a work item below.
     ([RFC-0118 D4b](../design/0118-target-execution-model.md)), run by
     `nros_runner_qemu_user` with the host's `qemu-aarch64`. That is the
     on-host stage. A device deploy stays per image, through
-    `[image.<id>.run] command`, and "runs on the real SoC kernel" stays an
-    open, device-only acceptance line.
+    `[image.<id>.run] command`. ("Runs on the real SoC kernel" was an open,
+    device-only acceptance line until the 2026-11-30 ruling dropped it.)
   - **The C compiler.** zig, as an SDK `[tool.zig]` dist. The board's cc
     config handles cc-rs's `--target=` if zig still rejects it. zig 0.17.1 does:
     `aarch64-unknown-linux-musl` is `UnknownOperatingSystem` to it, while
@@ -126,10 +130,13 @@ Each piece of hand wiring is a work item below.
 ### W7 — 1 kHz timers
 
 - **Owner:** nros 175.
-- **Status:** BLOCKED (a run on the musl board, issue 2854)
+- **Status:** DONE (2026-11-30, issue 2854), on QEMU user-mode evidence. The
+  board run is DROPPED (user ruling 2026-11-30).
 - **Note:** the musl park fallback to whole milliseconds is fixed
-  (2026-11-24); measured on a glibc host, it does not explain 845 Hz alone.
-  What the board run must read is listed in the issue.
+  (2026-11-24). A static aarch64 musl image with a 1 kHz timer keeps
+  975 Hz under QEMU user mode (debug build, `ppoll` linked), against 982 Hz on
+  a glibc host, so the image loses no rate; what remained on the board was
+  its kernel, which only the board could show.
 - **What:** find why a 1 kHz timer reaches 845 Hz. The executor keeps its
   phase grid, so the cause is below it (sleep granularity, kernel preemption).
 - **Acceptance:** in the issue.
@@ -137,9 +144,10 @@ Each piece of hand wiring is a work item below.
 ### W8 — C and C++ nodes linking a vendor SDK
 
 - **Owner:** nros 175.
-- **Status:** OPEN (designed, ruled and reviewed 2026-11-29:
-  [RFC-0144](../design/0144-cross-linux-vendor-shared-libraries.md); in
-  progress).
+- **Status:** DONE (2026-11-30, W8.f dropped)
+- **Design:** designed, ruled and reviewed 2026-11-29:
+  [RFC-0144](../design/0144-cross-linux-vendor-shared-libraries.md). W8.a to
+  W8.e are done; W8.f is dropped.
 - **Work items** (RFC-0144's decisions, in order):
   - **W8.a — the toolchain (D1).** DONE (2026-11-29): a static C++ talker
     from `nros new --lang cpp` builds and publishes under qemu-user. `cmake/toolchain/aarch64-linux-musl.cmake`:
@@ -180,7 +188,8 @@ Each piece of hand wiring is a work item below.
     with none refuses. Done when `nros locate sysroot-linux-aarch64-musl --why`
     names the rung.
   - **W8.d — the on-host run (D4).** DONE (2026-11-29). Against the Alpine
-    3.16.9 aarch64 minirootfs as the sysroot (musl 1.2.3, the camera SoC's),
+    3.16.9 aarch64 minirootfs as the sysroot (musl 1.2.3, the version the
+    proof-of-concept board shipped),
     fresh dynamic Rust and C++ talkers start under `nros run` and publish;
     `--dry-run --why` names `ld_prefix` and its `project` rung; a static
     image's plan carries none and still runs. It found two bugs, both fixed:
@@ -204,19 +213,18 @@ Each piece of hand wiring is a work item below.
     sysroot). It refuses a missing one, and reports "not verified" when the
     sysroot has no device libc. Done with a negative control: a symbol only
     zig's newer musl has is refused against a 1.2.3 sysroot.
-  - **W8.f — the device run.** Device-only: the C++ node linking the vendor's
-    libraries runs on the SoC.
-- **What:** the user's next step is C/C++ nodes that link the SoC vendor's
-  media SDK and NPU runtime. Those ship as shared libraries, so the image links
-  musl dynamically, and each image needs its own link libraries, search paths
-  and include directories through CMake.
-- **The vendor runtime on the proof-of-concept board:** HiSilicon MPP V1.0.1.1
-  (the `ss_mpi_*` API), plus `libss_mpi_km.so` and `libsvp_acl.so` for the
-  NPU. All of them are musl shared objects, so a node linking them cannot be
-  a static image.
+  - **W8.f — the device run.** DROPPED (user ruling 2026-11-30: the hardware
+    is no longer available). There is no device acceptance; W8.d's qemu-user
+    run against the test sysroot is the run evidence.
+- **What:** C/C++ nodes that link an SoC vendor's SDK, for example a media
+  library or an NPU runtime. A vendor SDK for an embedded Linux SoC usually
+  ships as musl shared libraries, so the image links musl dynamically, and
+  each image needs its own link libraries, search paths and include
+  directories through CMake.
 - **Acceptance:** a C++ node on the in-tree musl board links a shared library
   named only in its own CMake, builds dynamically against the board's sysroot,
-  and runs on the device.
+  and starts under qemu-user against a test sysroot (W8.d). The device run in
+  the original acceptance is dropped (W8.f).
 
 ### W9 — Message stamps from an external capture clock
 
@@ -299,7 +307,8 @@ of SRAM is below what a networked nano-ros image needs.
 ## Order
 
 W1 first. W2 to W4 are small and independent. W5 depends on W1 and absorbs
-the proof of concept's wrapper. W6 and W7 are measured on the device. W8 and
+the proof of concept's wrapper. W6 and W7 were to be measured on the device;
+W7 closed on QEMU user-mode evidence instead (user ruling 2026-11-30). W8 and
 W9 follow W5. W10 needs only W1, so it does not wait for W5; W11 and W12
 follow W10, and W11 measures W7's 1 kHz case on a second device.
 

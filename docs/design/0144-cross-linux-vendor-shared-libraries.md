@@ -22,11 +22,10 @@ phase-589 W8.
 
 The `linux-aarch64-musl` board builds Rust images only. Its CMake module
 refuses C and C++, because without a cross toolchain the configure would
-build a program for the host and call it the board's. The user's next step
-is C and C++ nodes that call the SoC vendor's media SDK and NPU runtime
-(HiSilicon MPP V1.0.1.1: `ss_mpi_*`, plus `libss_mpi_km.so` and
-`libsvp_acl.so`). Those ship as musl SHARED objects, so a node that links
-them cannot be a static image.
+build a program for the host and call it the board's. The next step is C
+and C++ nodes that call an SoC vendor's SDK, for example a media library or
+an NPU runtime. Such an SDK usually ships as musl SHARED objects, so a node
+that links it cannot be a static image.
 
 This RFC gives the board a cross C/C++ toolchain on the CMake road. It also
 adds a per-image link mode (static by default, dynamic when the image says
@@ -49,9 +48,10 @@ node's own `CMakeLists.txt`. nano-ros adds no table for it.
   to that pair, or to the licence-gated shape `nros_gated_toolchain_report`.
 - The CMake road for `linux-aarch64-musl` refuses today
   (`cmake/board/nano-ros-board-linux-aarch64-musl.cmake`).
-- The device: Linux 5.10, musl 1.2.3, BusyBox. Its dynamic loader is
-  `/lib/ld-musl-aarch64.so.1`. The vendor libraries were built with a musl
-  gcc of the vendor's; whether a user's SDK carries that gcc varies, which is
+- A typical device: an embedded Linux userland with BusyBox and a musl
+  older than zig's (the test sysroot carries 1.2.3). Its dynamic loader is
+  `/lib/ld-musl-aarch64.so.1`. A vendor's libraries are usually built with a
+  musl gcc of the vendor's; whether a user's SDK carries that gcc varies, which is
   why it is an override and not the default (Q1).
 
 ## Design
@@ -85,13 +85,15 @@ The zig default has two caveats. The user ruled them acceptable, with D5 as
 the guard:
 
 - **Newer headers.** zig compiles against its OWN musl's headers, which are
-  newer than the device's 1.2.3. A function added to musl after 1.2.3
-  compiles and links, then fails to resolve when the device loads the image.
+  newer than a device's older musl (1.2.3 in the test sysroot). A function
+  added to musl after the device's version compiles and links, then fails to
+  resolve when the device loads the image.
   D5 catches it at build time when the sysroot carries the device's libc.
 - **A different C++ ABI.** zig's C++ standard library is libc++. The
   vendor's libraries were built against libstdc++. No C++ type (a
   `std::string`, a `std::vector`, an exception) may cross into or out of a
-  vendor library. MPP and `svp_acl` are C APIs, so this costs nothing today.
+  vendor library. Vendor media and NPU SDKs are commonly C APIs, where this
+  costs nothing.
   A vendor library with a C++ API needs D1.1.
 
 ### D2 — The link mode is per image, static by default
@@ -142,8 +144,9 @@ a SystemModel field.
       image (`_Unwind_*` are local symbols of the ELF), so a dynamic image
       needs only the device's musl: `DT_NEEDED` is `libc.so` alone. A vendor
       GCC as the linker would resolve `-lgcc_s` against the device's
-      `libgcc_s.so.1` instead, which W8.f measures on the device, since this
-      machine has no vendor GCC.
+      `libgcc_s.so.1` instead. That case is unmeasured: no vendor GCC is on
+      this machine, and the device run (W8.f) is dropped (user ruling
+      2026-11-30).
 
   - **A dynamic image is position-independent on both roads** (found in
     W8.d). The Rust road's already was. The CMake road's was not: a non-PIE
@@ -159,7 +162,7 @@ a SystemModel field.
 **The check is on the linked ELF**, after either road links. A static image
 whose ELF has a `PT_INTERP` or any `DT_NEEDED` is refused, naming `link =
 "dynamic"`. A configure-time scan of the link set cannot classify a bare name
-like `target_link_libraries(n ss_mpi)`, which is the common case here. A
+like `target_link_libraries(n vendor_media)`, which is the common case here. A
 dynamic image must name the board's loader as its interpreter; one that
 needs nothing beyond the C library builds, with a note that a static image
 would need nothing on the device. The check also catches a link the
@@ -217,7 +220,7 @@ dotted name reads as nested TOML tables both in the index and as a
     does.
 - **Search paths and include directories** for the vendor's libraries stay
   in the node's `CMakeLists.txt` (`target_include_directories`,
-  `target_link_libraries(... ss_mpi svp_acl)`, `find_library` under
+  `target_link_libraries(... vendor_media vendor_npu)`, `find_library` under
   `CMAKE_SYSROOT`). That is the acceptance line's "named only in its own
   CMake".
 - **No sysroot:** a dynamic image refuses, naming the resource and the ways
@@ -244,8 +247,10 @@ prefix:
 
 qemu then finds `ld-musl-aarch64.so.1` and the vendor's libraries there.
 This proves the image loads and links on the host. It is no evidence that
-the vendor's media or NPU calls work, since those need the SoC, so the
-device run stays the acceptance. Deploying stays the image's
+the vendor's media or NPU calls work, since those need the SoC. The device
+run was dropped (user ruling 2026-11-30: the hardware is no longer
+available), so this qemu-user run is the run acceptance. Deploying stays the
+image's
 `[image.<id>.run] command` (RFC-0118 D4b).
 
 ### D5 — The build checks the image's dynamic symbols against the sysroot
@@ -300,11 +305,11 @@ side.
   zig by default, the vendor musl gcc as the D1.1 override. Record the two
   caveats (D1), and check symbols at load time where feasible (D5).
   - **The libc caveat:** zig compiles against ITS musl's headers, which are
-    newer than the device's 1.2.3. A symbol added after 1.2.3 links, then
-    fails to resolve on the device at load time.
+    newer than a device's older musl. A symbol added after the device's
+    version links, then fails to resolve on the device at load time.
   - **The C++ caveat:** zig's libc++ is a different C++ ABI from the vendor's
-    libstdc++, so no C++ type may cross into a vendor library. MPP and
-    `svp_acl` are C APIs, so this is not a problem today.
+    libstdc++, so no C++ type may cross into a vendor library. A vendor SDK
+    with a C API is not affected.
   - **The alternative:** default to the vendor toolchain when its prefix is
     found. That is exact on both counts, but only exists where the SDK is
     installed.
@@ -326,8 +331,9 @@ side.
 A C++ node on `linux-aarch64-musl` that links a shared library named only in
 its own CMake builds dynamically against the board's sysroot, with nothing
 set by hand beyond stating the sysroot. D5 refuses a symbol the sysroot does
-not export. The image starts under `nros run` with `QEMU_LD_PREFIX` set, and
-it runs on the device (device-only line).
+not export. The image starts under `nros run` with `QEMU_LD_PREFIX` set.
+The original device-only line, "it runs on the device", is dropped (user
+ruling 2026-11-30: the hardware is no longer available).
 
 ## Alternatives
 

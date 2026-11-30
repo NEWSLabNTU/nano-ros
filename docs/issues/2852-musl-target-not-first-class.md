@@ -67,7 +67,7 @@ dist. The board landed with:
 | then `nros build`, no wrapper script, no hand-set variables | met | `nros new mtalker --board linux-aarch64-musl --lang rust`, then `nros build`, with nothing set by hand. The dist's one-line `zig-cc`, `zig-c++` and `zig-ar` entry points do not count as a wrapper script (user ruling, 2026-11-26): they ship in the provisioned dist and rewrite no flags |
 | produces a static binary | met | `file`: ELF 64-bit aarch64, statically linked |
 | that runs on the target: its user space | met on host (QEMU user mode) | `nros run` started the router, and the image published (`Publishing: 'Hello World: 1'` after 1.2 s) under `qemu-aarch64` 11.0 |
-| that runs on the target: the real SoC kernel | OPEN, device-only | needs the device; QEMU's system calls are the host kernel's |
+| that runs on the target: the real SoC kernel | DROPPED | user ruling 2026-11-30: the hardware is no longer available, and nothing waits on an aarch64 musl device. The QEMU user-mode run above is the run acceptance |
 
 Two findings from the QEMU run:
 
@@ -88,6 +88,9 @@ Two findings from the QEMU run:
 - **The stack the board states.** `nros build` still says "stack floor not
   checked: the posix board `linux-aarch64-musl` states no stack on this road".
   musl's default thread stack is 128 KiB, not glibc's 8 MiB, so this needs a
-  measurement on the device, not a copied number.
+  measured number, not a copied one. Draft #5075 states it from a QEMU
+  user-mode measurement of the same static binary (accepted by the user,
+  2026-11-29); the device-kernel line it kept is dropped by the 2026-11-30
+  ruling.
 - **Deploying to a device.** This stays an image's `[image.<id>.run] command`
   (D4b). No board table states a device address.
