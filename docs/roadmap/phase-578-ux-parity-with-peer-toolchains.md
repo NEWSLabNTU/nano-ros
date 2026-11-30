@@ -301,6 +301,30 @@ nothing added, `nros test`: PASS for Rust and C on `linux` (host, 29.8 s and
 44.4 s cold), each exiting 0. A test whose expectation the image never prints
 FAILs with its console tail and log path, and `nros test` exits 1.
 
+Hardware evidence (follow-up 3), 2026-11-30, NXP 175 on an MR-CANHUBK344
+(mr_canhubk3/s32k344, Zephyr 3.7.2, MCU-LINK through pyocd, FT232 console at
+115200), main 79cc597954, a C++ talker on an out-of-tree board descriptor
+(`mr-canhubk3-zephyr`, `NROS_EXTRA_BOARD_PATH`):
+
+```text
+PASS  talker_cpp_node_bringup:zephyr   board mr-canhubk3-zephyr   48.4 s
+1 test(s): 1 passed, 0 failed                                      (exit 0)
+
+FAIL  talker_cpp_node_bringup:zephyr   board mr-canhubk3-zephyr   66.0 s  nros monitor: the console's last lines:
+1 test(s): 0 passed, 1 failed                                      (exit 1)
+```
+
+The pass graded `nros: heap peak`, a line printed after boot: a boot-time
+line cannot pass on that bench (issue 3047). The run found six more gaps,
+each filed: the FAIL row's detail and the shared run directory (issue 3048), the
+Rust entry shape on an out-of-tree Zephyr board (issue 3049), `nros materialize`
+on the entry's `_ws` symlink (issue 3050), no route for an extra Zephyr module such
+as hal_nxp (issue 3051), no flash runner in `[board.flash]` (issue 3052), and `nros bench
+scan` needing `[board.console] usb`, which the book's example board states
+none of (issue 3053). The build needed three workarounds that those issues retire:
+`-DEXTRA_ZEPHYR_MODULES=…`, `-DBOARD_FLASH_RUNNER=pyocd`, and
+`CONFIG_TEST_RANDOM_GENERATOR=y` in the board's `prj.conf`.
+
 ### W7 — a board catalog page a user can filter
 
 - **Status:** OPEN
