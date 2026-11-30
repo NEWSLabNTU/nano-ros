@@ -92,10 +92,80 @@ def load(path):
         return tomllib.load(f).get("fixture", [])
 
 
+_WORKSPACE_ROWS_CACHE = {}
+
+
 def load_workspace_fixtures(path):
-    with open(path, "rb") as f:
-        doc = tomllib.load(f)
-    return doc.get("workspace_fixture", []) + board_example_rows(path, doc)
+    key = str(Path(path).resolve())
+    if key not in _WORKSPACE_ROWS_CACHE:
+        with open(path, "rb") as f:
+            doc = tomllib.load(f)
+        rows = doc.get("workspace_fixture", []) + board_example_rows(path, doc)
+        derive_cmake_build_dirs(rows)
+        _WORKSPACE_ROWS_CACHE[key] = rows
+    return list(_WORKSPACE_ROWS_CACHE[key])
+
+
+# A generated cmake image's build dir is the CLI's answer, never a literal:
+# `build/<coordinate>/cmake`, where the coordinate carries a hash of the
+# image's configuration, so a hand-copied path goes stale whenever that moves.
+# `scripts/lib/cmake_build_dirs.py` asks `nros dev image facts --all --json` (the
+# planner's own `cmake_build_dir_for`) and caches the answer under `build/`.
+# The fixture build and the test resolver both read the value set here, so
+# they read one fact. Zephyr images build on the west road, not here.
+def wants_derived_build_dir(entry):
+    return (
+        bool(entry.get("image"))
+        and row_builder(entry) == "cmake"
+        and entry.get("platform") not in ZEPHYR_WEST_PLATFORMS
+    )
+
+
+# When the CLI cannot be asked, a row's build dir is UNKNOWN. It is never
+# guessed: `row_artifact_root` returns "" (unattributable), the lane filter
+# never omits the row, and the run never skips it.
+BUILD_DIR_UNKNOWN = "build_dir_unknown"
+_UNKNOWN_WARNED = []
+
+
+def derive_cmake_build_dirs(rows):
+    wanted = [e for e in rows if wants_derived_build_dir(e)]
+    for e in wanted:
+        if "build_subdir" in e:
+            sys.exit(
+                f"fixtures-manifest: [[workspace_fixture]] {e.get('id')}: `build_subdir` is "
+                f"derived for a generated cmake image (the CLI's `cmake_build_dir`); "
+                f"delete the hand-written {e['build_subdir']!r}"
+            )
+    if not wanted:
+        return
+    import cmake_build_dirs as _bd
+
+    facts, why = _bd.dirs([e["dir"] for e in wanted])
+    for e in wanted:
+        if facts is None:
+            e[BUILD_DIR_UNKNOWN] = why
+            continue
+        qualified = f"{Path(e['bringup']).name}:{e['image']}"
+        f = facts.get(e["dir"], {}).get(qualified)
+        if f is None or f.get("driver") != "cmake" or not f.get("cmake_build_dir"):
+            sys.exit(
+                f"fixtures-manifest: [[workspace_fixture]] {e.get('id')}: the CLI plans "
+                f"{e['dir']} {qualified} as {f!r}, not as a cmake image with a build dir"
+            )
+        e["build_subdir"] = f["cmake_build_dir"]
+
+
+def warn_unknown_build_dirs(rows):
+    """Say, once and loudly, that some rows' build dirs are unknown."""
+    unknown = [e for e in rows if e.get(BUILD_DIR_UNKNOWN)]
+    if unknown and not _UNKNOWN_WARNED:
+        _UNKNOWN_WARNED.append(True)
+        sys.stderr.write(
+            f"fixtures-manifest: the build dir of {len(unknown)} cmake image row(s) is "
+            f"UNKNOWN ({unknown[0][BUILD_DIR_UNKNOWN]}); they are unattributable, so "
+            f"every lane builds and runs them\n"
+        )
 
 
 # phase-577 W7 — the rows NOT written here: one build row per in-tree board
@@ -126,30 +196,23 @@ def board_example_rows(path, doc):
         platform = lanes.get(ex.board.key)
         if not platform:
             continue
-        # A C/C++ image row also names `build_subdir`, the directory `nros
-        # build` configures into, and nothing reports it to a caller yet; a
-        # derived row would have to model that layout. Refused rather than
-        # guessed, so a C++ example cannot be put in a lane by mistake.
-        if ex.lang != "rust":
-            sys.exit(
-                f"fixtures-manifest: [board_example_lanes] {ex.board.key}: its examples are "
-                f"{ex.lang}, and a derived row is Rust-only (a C/C++ image row needs the build "
-                f"directory `nros build` picks, which no query reports yet); list it in "
-                f"[board_example_no_lane] instead"
-            )
-        rows.append({
+        row = {
             "id": f"board-example-{ex.board.key}-{ex.role}",
             "platform": platform,
-            "lang": "rust",
+            "lang": ex.lang,
             "rmw": "zenoh",
             "dir": ex.dir.relative_to(root).as_posix(),
             "bringup": ex.bringup,
             "image": ex.image,
-            # Under the example's own ignored `build/`, so a fixture build
-            # leaves nothing untracked in the board package.
-            "target_dir": "build/fixture-target",
             "derived": True,
-        })
+        }
+        if ex.lang == "rust":
+            # Under the example's own ignored `build/`, so a fixture build
+            # leaves nothing untracked in the board package. A C/C++ image
+            # builds where `nros build` puts it, which `derive_cmake_build_dirs`
+            # asks the CLI for (under the same ignored `build/`).
+            row["target_dir"] = "build/fixture-target"
+        rows.append(row)
     return rows
 
 
@@ -1133,6 +1196,11 @@ def row_artifact_root(entry):
     (`require_west_leaf_in_lane`, keyed on the build-dir name both halves
     already agree on), so they are narrowed by coordinate like everything else
     and `row_is_lane_skippable` returns True for them.
+
+    A generated cmake image whose build dir is UNKNOWN (the CLI could not be
+    asked, `derive_cmake_build_dirs`) also returns "". For such a row an empty
+    root DOES mean fail closed: `row_is_lane_skippable` refuses to omit it, and
+    the run side reads an empty root on a non-west row as unattributable.
     """
     d = (entry.get("dir") or "").rstrip("/")
     if not d:
@@ -1147,6 +1215,8 @@ def row_artifact_root(entry):
     # root is phase-350 W1.d; it needs the row to name the build-dir NAME and
     # the resolver to join it with the workspace root it already discovers.
     if entry.get("builder") == "west":
+        return ""
+    if entry.get(BUILD_DIR_UNKNOWN):
         return ""
     if not is_cargo_row(entry):
         return f"{d}/{cmake_build_subdir(entry)}"
@@ -1278,6 +1348,8 @@ def row_is_lane_skippable(entry, all_entries, kind="fixture"):
     That is the 0828 fix overshooting: 0828 was under-building, and a blanket
     root rule turns it into over-building on the other table.
     """
+    if entry.get(BUILD_DIR_UNKNOWN):
+        return False
     if kind == "workspace_fixture":
         return True
     key = id(all_entries)
@@ -2669,6 +2741,7 @@ def main():
         # almost every row.
         fixture_rows = load(a.manifest)
         workspace_rows = load_workspace_fixtures(a.manifest)
+        warn_unknown_build_dirs(workspace_rows)
         for kind, rows in (
             ("fixture", fixture_rows),
             ("workspace_fixture", workspace_rows),

@@ -3166,9 +3166,10 @@ pub fn build_workspace_cmake_entry_in(
 /// phase-481 W4 — a GENERATED workspace cmake entry resolved from its row
 /// alone, for a workspace that is not under `examples/workspaces/` (a test-only
 /// workspace under `packages/testing/nros-tests/fixtures/`). The build dir is
-/// the row's (`build_subdir`, checked against `cmake_coordinate` by the CLI's
-/// `every_generated_workspace_fixture_row_names_its_cmake_build_dir`), and a
-/// generated entry lands at its top.
+/// the row's (`build_subdir`, which the manifest derives from the CLI's own
+/// `cmake_coordinate`, held to it by
+/// `the_build_dir_query_is_the_planners_derivation`), and a generated entry
+/// lands at its top.
 pub fn build_workspace_cmake_generated_entry(
     fixture_id: &str,
     binary_name: &str,

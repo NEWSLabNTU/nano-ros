@@ -217,6 +217,11 @@ def in_scope(row):
         return False
     if row.get("builder") in ("west", "cmake"):
         return False
+    # A C/C++ image builds on cmake unless its row authors the cargo road. Not
+    # "carries a `build_subdir`": a generated cmake image's build dir is the
+    # CLI's answer now, which `examples/fixtures.toml` no longer spells.
+    if row.get("lang") in ("c", "cpp", "mixed") and row.get("builder") != "cargo":
+        return False
     return not any(k in row for k in ("cmake_defs", "build_subdir", "west_build_name"))
 
 

@@ -1021,7 +1021,21 @@ pub fn attribute_group_binary_in<'a>(
 
 /// [`skip_reason_for_path`] for a `[[workspace_fixture]]` id.
 pub fn skip_reason_for_workspace_id(fixture_id: &str, coords: &BTreeSet<Coord>) -> Option<String> {
-    let row = attribute_workspace_id(fixture_id)?;
+    skip_reason_for_workspace_row(attribute_workspace_id(fixture_id)?, coords)
+}
+
+/// [`skip_reason_for_workspace_id`] over a given row, for tests.
+///
+/// A row with an EMPTY artifact root is never skipped. `coords` drops west
+/// rows, so for every row here an empty root means the manifest could not
+/// learn where the row builds: a generated cmake image whose build dir the
+/// CLI was not there to answer (`fixtures-manifest.py`
+/// `derive_cmake_build_dirs`). Such a row is unattributable, and an
+/// unattributable row fails closed: it runs, and its resolver refuses.
+pub fn skip_reason_for_workspace_row(row: &Row, coords: &BTreeSet<Coord>) -> Option<String> {
+    if row.artifact_root.is_empty() {
+        return None;
+    }
     (!is_in_lane(row, coords)).then(|| out_of_lane(row))
 }
 
@@ -1484,6 +1498,26 @@ mod tests {
             attribute_path_in(&ws, bin).map(|r| r.coord_str()),
             Some("linux,rust,zenoh".to_string())
         );
+    }
+
+    /// A generated cmake row whose build dir the manifest could not learn (no
+    /// fresh CLI: an empty root) is never skipped, even out of lane, while the
+    /// same row with a known root is.
+    #[test]
+    fn a_row_with_an_unknown_build_dir_is_never_skipped() {
+        let c = |p: &str, l: &str| (p.to_string(), l.to_string(), "zenoh".to_string());
+        let mut row = Row {
+            kind: "workspace_fixture".into(),
+            coord: c("freertos", "cpp"),
+            dir: "examples/workspaces/cpp".into(),
+            id: "cpp-row".into(),
+            artifact_root: "examples/workspaces/cpp/build/x/cmake".into(),
+            serves: Vec::new(),
+        };
+        let lane: BTreeSet<Coord> = [c("linux", "rust")].into_iter().collect();
+        assert!(skip_reason_for_workspace_row(&row, &lane).is_some());
+        row.artifact_root = String::new();
+        assert_eq!(skip_reason_for_workspace_row(&row, &lane), None);
     }
 
     /// Issue 2139 — a row is in a lane through a coordinate it SERVES, and

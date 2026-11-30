@@ -376,6 +376,16 @@ pub fn workspace_artifact_dir(fixture_id: &str) -> TestResult<PathBuf> {
              fixture's artifacts land, so an id it does not carry cannot be resolved."
         ))
     })?;
+    // An empty root is a build dir the manifest could not learn: the CLI was
+    // not there to answer it (`fixtures-manifest.py` `derive_cmake_build_dirs`).
+    // Refuse rather than resolve the repo root as the row's build dir.
+    if row.artifact_root.is_empty() {
+        return Err(TestError::BuildFailed(format!(
+            "the build dir of workspace fixture {fixture_id:?} is unknown: \
+             examples/fixtures.toml derives it from the in-tree nros CLI, which \
+             is missing or stale here. Rebuild it with `just setup-cli`."
+        )));
+    }
     Ok(project_root().join(&row.artifact_root))
 }
 
