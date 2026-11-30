@@ -187,33 +187,21 @@ if [ -n "${NROS_FIXTURE_COORDS:-}" ]; then
     coords_args=(--coords-from "$NROS_FIXTURE_COORDS")
 fi
 
-# Issue 2702 -- every C/C++ workspace image has a cmake configure, and so two
-# cargo trees (the C/C++ API's and the workspace runtime's), of its own: ~1.3 GB
-# a configure, measured, nearly all of it cargo's intermediates. Once the row's
-# image has linked, the lane keeps what the link reads (each tree's archive
-# `<tree>/[<triple>/]<profile>/*.a`) and drops the rest: `deps/`, `build/`,
-# `incremental/` and `examples/`, host and target. A later build of the row
-# recompiles them, from sccache, so this is the fixture lane's trade
-# (disk over a warm incremental tree) and never `nros build`'s.
-# `NROS_FIXTURE_KEEP_CARGO=1` keeps everything (to debug a row's cargo build).
-nros_prune_cargo_intermediates() {
-    local cmake_dir="$1" tree d
-    [ "${NROS_FIXTURE_KEEP_CARGO:-0}" = 1 ] && return 0
-    [ -n "$cmake_dir" ] && [ -d "$cmake_dir/cargo" ] || return 0
-    # A shared cargo group (`nros_share_corrosion_cargo_dir` makes `cargo` a
-    # symlink into it) holds sibling leaves' trees, some mid-compile in a
-    # parallel unit: never prune one.
-    [ -L "$cmake_dir/cargo" ] && return 0
-    for tree in "$cmake_dir"/cargo/*/; do
-        [ -d "$tree" ] || continue
-        for d in "$tree"nros-*/deps "$tree"nros-*/build "$tree"nros-*/incremental \
-                 "$tree"nros-*/examples "$tree"release/deps "$tree"release/build \
-                 "$tree"*/nros-*/deps "$tree"*/nros-*/build "$tree"*/nros-*/incremental \
-                 "$tree"*/nros-*/examples "$tree"*/release/deps "$tree"*/release/build; do
-            [ -d "$d" ] && [ ! -L "$d" ] && rm -rf -- "$d"
-        done
-    done
-    return 0
+# Issue 2702 -- the fixture lane prunes a linked C/C++ image's cargo
+# intermediates, unless its row keeps them (`keep_cargo_intermediates`).
+# shellcheck source=scripts/build/prune-cargo-intermediates.sh
+source "$repo_root/scripts/build/prune-cargo-intermediates.sh"
+
+# The row's `keep_cargo_intermediates` reason, or nothing.
+nros_row_keep_cargo() { # <row id>
+    set -- "$repo_root/scripts/build/fixtures-manifest.py" "$repo_root/examples/fixtures.toml" "$1"
+    python3 - "$@" <<'PYROW'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("_nros_fm", sys.argv[1])
+fm = importlib.util.module_from_spec(spec); spec.loader.exec_module(fm)
+print(next((r.get("keep_cargo_intermediates", "") for r in fm.load_workspace_fixtures(sys.argv[2])
+            if r.get("id") == sys.argv[3]), ""))
+PYROW
 }
 
 manifest() {
@@ -600,10 +588,10 @@ build_workspace() {
                 generated_entry="$(printf '%s' "$image" | tr -- '-./' '___')_entry"
                 if [ "$entry" != "$generated_entry" ] && [ -d "$build_subdir/pkg/$entry" ]; then
                     echo "     built: $dir/$build_subdir/pkg/$entry (owned entry)"
-                    nros_prune_cargo_intermediates "$build_subdir"
+                    nros_prune_cargo_intermediates "$build_subdir" "$(nros_row_keep_cargo "$id")"
                 elif [ -x "$build_subdir/$entry" ]; then
                     echo "     built: $dir/$build_subdir/$entry"
-                    nros_prune_cargo_intermediates "$build_subdir"
+                    nros_prune_cargo_intermediates "$build_subdir" "$(nros_row_keep_cargo "$id")"
                 else
                     # A generated entry lands at the TOP of the cmake binary
                     # dir, not under `src/<entry>/` — it is emitted by the root

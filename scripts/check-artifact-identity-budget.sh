@@ -119,6 +119,17 @@ source scripts/lib/grep-q.sh
 # fixture BUILD writes through (`cmake -B <build_subdir>`) and the test resolver
 # reads through. No path is spelled here, so a layout move cannot strand it.
 IDENTITY_BUDGET_ROW="workspace-mixed-native"
+# The row's `keep_cargo_intermediates` reason, or nothing, read through the
+# manifest's own loader (derived rows included).
+nros_row_keep_cargo() { # <fixtures-manifest.py> <manifest> <row id>
+    python3 - "$@" <<'PYROW'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("_nros_fm", sys.argv[1])
+fm = importlib.util.module_from_spec(spec); spec.loader.exec_module(fm)
+print(next((r.get("keep_cargo_intermediates", "") for r in fm.load_workspace_fixtures(sys.argv[2])
+            if r.get("id") == sys.argv[3]), ""))
+PYROW
+}
 _resolve_tree() { # <manifest> -> the row's artifact root (repo-relative), or nothing
     python3 scripts/build/fixtures-manifest.py --manifest "$1" coords \
         | awk -F '\037' -v id="$IDENTITY_BUDGET_ROW" '$6 == id && !done { print $7; done = 1 }'
@@ -321,11 +332,22 @@ if [ "${1:-}" = "--self-test" ]; then
         'platform = "linux"' 'lang = "mixed"' 'builder = "cmake"' 'rmw = "zenoh"' \
         "dir = \"$_st_ws\"" 'bringup = "src/demo_bringup"' \
         'build_subdir = "build/img-a/cmake"' \
+        'keep_cargo_intermediates = "self-test"' \
         '' '[[workspace_fixture]]' 'id = "workspace-mixed-img-b"' \
         'platform = "threadx-linux"' 'lang = "mixed"' 'builder = "cmake"' \
         'rmw = "zenoh"' "dir = \"$_st_ws\"" \
         'bringup = "src/demo_bringup"' \
         'build_subdir = "build/img-b/cmake"' > "$_st_xman"
+    # Re-cut 6 -- the measured row must keep its cargo intermediates, or the
+    # lane deletes what this gate counts. A row without the field is refused.
+    _st_nokeep="$_st_tmp/nokeep-fixtures.toml"
+    grep -v '^keep_cargo_intermediates' "$_st_xman" > "$_st_nokeep"
+    _st_out="$(NROS_IDENTITY_BUDGET_MANIFEST="$_st_nokeep" _st_gate)" && _st_rc=0 || _st_rc=$?
+    case "$_st_rc:$_st_out" in
+        1:*"does not keep"*) echo "  ok   (l) a measured row that does not keep its intermediates is refused" ;;
+        *) echo "  FAIL (l) a row without keep_cargo_intermediates was not refused (rc=$_st_rc)" >&2
+           _st_fails=$((_st_fails + 1)) ;;
+    esac
     _st_shared="1919191919191919"
     _st_mk() { # <dir under ws/build> <rlib name> <date>
         mkdir -p "$_st_ws/build/$1"
@@ -480,7 +502,7 @@ if [ "${1:-}" = "--self-test" ]; then
         echo "check-artifact-identity-budget --self-test: $_st_fails case(s) FAILED" >&2
         exit 1
     fi
-    echo "check-artifact-identity-budget --self-test: 11 case(s) OK"
+    echo "check-artifact-identity-budget --self-test: 12 case(s) OK"
     exit 0
 fi
 
@@ -527,6 +549,17 @@ else
     if [ -z "$TREE" ]; then
         echo "FAIL: artifact-identity budget: $MANIFEST has no row '$IDENTITY_BUDGET_ROW'" >&2
         echo "      (the row this budget measures; rename IDENTITY_BUDGET_ROW with it)" >&2
+        exit 1
+    fi
+    # Re-cut 6 -- the fixture lane deletes a C/C++ image's cargo intermediates
+    # once it links (issue 2702), which are exactly the rlibs this budget
+    # counts; for eight days from 2026-11-22 the gate measured nothing. Its row
+    # must keep them, and say why.
+    _keep="$(nros_row_keep_cargo scripts/build/fixtures-manifest.py "$MANIFEST" "$IDENTITY_BUDGET_ROW")"
+    if [ -z "$_keep" ]; then
+        echo "FAIL: artifact-identity budget: row '$IDENTITY_BUDGET_ROW' in $MANIFEST does not keep" >&2
+        echo "      its cargo intermediates, so the fixture lane deletes the rlibs this gate" >&2
+        echo "      counts once the image links. Set keep_cargo_intermediates = \"<why>\" on it." >&2
         exit 1
     fi
     _roots="$(_resolve_ws_roots "$MANIFEST")"
@@ -947,15 +980,26 @@ if [ -n "$_ref" ] && [ -n "$_all" ]; then
     rm -f "$_ref"
     _n_all=$(printf '%s\n' "$_all" | grep -c . || true)
     _n_cur=$(printf '%s\n' "$rlibs" | grep -c . || true)
-    if [ "$_n_cur" -eq 0 ]; then
-        # Nothing newer than the build's own start: the tree predates the stamp
-        # entirely. Say so instead of reporting a count about the past.
-        echo "[SKIP] artifact-identity budget: all $_n_all rlib(s) in $TREE predate"
-        echo "       started_at=$_started$_started_src — this tree is history, not that build."
+    if [ "$_n_cur" -eq 0 ] && [[ "$_all" == *"/lib${BUDGET_CRATE}-"* ]]; then
+        # Nothing was rebuilt since the build's start: the row was up to date,
+        # and the tree is that build's tree. Measure it, unfiltered and labelled
+        # so. This used to SKIP, and the skip PASSED: for eight days from
+        # 2026-11-22 the gate measured nothing on the tier 1 runner while
+        # reporting green (re-cut 6).
+        rlibs="$_all"
+        _era_filtered=0
+        IDENTITY_ERA_NOTE="  nothing was rebuilt since started_at=$_started (an up-to-date row), so
+  this counts ALL $_n_all rlib(s) in the tree; an accumulated tree can inflate it (issue 0499)."
+    elif [ "$_n_cur" -eq 0 ]; then
+        # No artifact of the budget crate at all, fresh or old: nothing to
+        # measure. RECORDED, so a lane that built this row goes red on it.
+        echo "[SKIP] artifact-identity budget: $TREE holds no $BUDGET_CRATE rlib"
         echo "       Rebuild to measure:  $BUILD_HINT"
-        # The other build roots of the workspace may still have written in
-        # the window (issue 1919 was the threadx-linux image and the probe).
         cross_root_axis || exit 1
+        # shellcheck source=scripts/build/check-skip.sh
+        source scripts/build/check-skip.sh
+        nros_check_unverified artifact-identity-budget \
+            "$TREE holds no $BUDGET_CRATE rlib to count" || exit 1
         exit 0
     fi
     IDENTITY_ERA_NOTE="  counted $_n_cur of $_n_all rlib(s) — those written since started_at=$_started$_started_src (issue 0499)."
@@ -1008,6 +1052,11 @@ if [ -z "$rlibs" ]; then
     echo "       (configured but not built, or built for a non-Rust target)."
     echo "       To give it something to read:  $BUILD_HINT"
     cross_root_axis || exit 1
+    # Re-cut 6 -- RECORDED, like the no-tree arm above: a skip that is a quiet
+    # rc=0 is a gate that reports green having measured nothing.
+    # shellcheck source=scripts/build/check-skip.sh
+    source scripts/build/check-skip.sh
+    nros_check_unverified artifact-identity-budget "$TREE holds no compiled rlibs" || exit 1
     exit 0
 fi
 

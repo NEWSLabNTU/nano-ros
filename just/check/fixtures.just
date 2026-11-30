@@ -322,6 +322,14 @@ fixture-artifact-dir-inputs:
 image-locator-bake:
     @python3 scripts/check-image-locator-bake.py
 
+# The fixture lane prunes a linked C/C++ image's cargo intermediates (issue
+# 2702), and a row that sets `keep_cargo_intermediates` is never pruned: a gate
+# reads them (re-cut 6 -- the identity budget measured nothing for eight days).
+# The self-test builds both shapes and checks the prune keeps the right one.
+[private]
+prune-keeps-kept-rows:
+    @bash scripts/build/prune-cargo-intermediates.sh --self-test
+
 # issue 0720 — a test asks a fixture resolver for an artifact BY NAME, and a
 # name no CMake target produces resolves to a missing path, which the test
 # reports as a `fixture missing` SKIP. So the failure mode is silence, not red.
