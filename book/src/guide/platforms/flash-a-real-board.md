@@ -81,19 +81,18 @@ or a command that power-cycles the board (`power_cycle`).
 
 The scan matches the USB id the board's descriptor states for its console.
 A console read through your own USB-to-UART adapter, as the Nucleo-F767ZI's
-is, has no id the board can state, so record the adapter by hand. Its name
-under `/dev/serial/by-id/` ends with its serial number. Add an entry to
-`bench.toml` that names the board and that serial number:
+is, has no id the board can state, so record the adapter for the board
+yourself, naming its device:
 
-```toml
-[[board]]
-name   = "nucleo-f767zi-zephyr"
-serial = "A50285BI"
+```bash probe=425 track=installed variant=bench
+nros bench add nucleo-f767zi-zephyr --port /dev/ttyUSB0
 ```
 
-`nros flash` and `nros test` then find the adapter on any USB port. An
-adapter with no serial number cannot be recorded. Pass `--port` to each run,
-or set `NROS_PORT`, instead.
+> **Not replayed.** No probe runs this line (a CI runner has no board), so it is written from the command's own tests, not measured ([tracking issue](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/issues/archived/2176-unprobed-fvp-sitl-flash-lines.md)).
+
+It is recorded by its USB serial number, as a scanned board is, so `nros
+flash` and `nros test` find it on any USB port. An adapter with no serial
+number is refused: pass `--port` to each run, or set `NROS_PORT`, instead.
 
 ### Read the flash plan
 
