@@ -831,6 +831,29 @@ impl BoardFamily {
     }
 }
 
+/// The RTOS family of a board descriptor's `platform`, or `None` for a
+/// platform this table does not know.
+///
+/// Issue 3049. The family used to come from [`BOARD_KEYS`] alone, so an
+/// out-of-tree board (a descriptor on `NROS_EXTRA_BOARD_PATH`) had none: a
+/// Zephyr one got the owned-spin entry and did not compile. The descriptor's
+/// `platform` is the board's own statement, read the same way for every
+/// board; `every_in_tree_descriptor_platform_agrees_with_its_key_family`
+/// holds this table to [`BOARD_KEYS`] for the in-tree boards
+/// (in nros-macros, which has the descriptors' parser).
+#[must_use]
+pub fn family_for_platform(platform: &str) -> Option<BoardFamily> {
+    Some(match platform {
+        "posix" => BoardFamily::Linux,
+        "zephyr" => BoardFamily::Zephyr,
+        "nuttx" => BoardFamily::Nuttx,
+        "freertos" => BoardFamily::Freertos,
+        "threadx-linux" | "threadx-riscv64" => BoardFamily::Threadx,
+        "bare-metal" => BoardFamily::Baremetal,
+        _ => return None,
+    })
+}
+
 /// The entry shape the board `key` imposes ([`BoardFamily::entry_shape`]);
 /// `None` for a key outside [`BOARD_KEYS`] (an out-of-tree board states its
 /// own, through its crate's `[package.metadata.nros.board] framework`).

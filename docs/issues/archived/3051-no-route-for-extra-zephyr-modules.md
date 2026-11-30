@@ -1,12 +1,14 @@
 ---
 id: 3051
 title: "No board or image route adds a Zephyr module (such as hal_nxp) that the workspace manifest omits"
-status: open
+status: resolved
 type: bug
 severity: medium
 area: [cli, boards, zephyr]
 related: [phase-578]
 found: 2026-11-30
+resolved: 2026-11-30
+resolved_in: "fix/out-of-tree-board-zephyr"
 ---
 
 ## What happens
@@ -41,3 +43,12 @@ passes. The modules are located like any source (the west workspace's
 
 The mr_canhubk3 image builds with its HAL stated in the descriptor or the
 image, and no `cmake_args`.
+
+## Fix
+
+`[board.zephyr] modules = ["modules/hal/nxp"]`, each relative to the west
+workspace, joins the `ZEPHYR_EXTRA_MODULES` that `nros build` passes, on the
+generated and the owned road alike. A stated module the workspace lacks is
+refused, naming the directory and the remedy (measured on host 241, which
+has no `hal_nxp`). The `cmake_args` refusal now points at the key, and the
+Zephyr platform guide documents it.

@@ -298,19 +298,14 @@ impl PlatformKind {
     /// `Posix` is the host platform, whose family is `Native` and whose sched task key
     /// is `posix`. `freertos-posix` is `Freertos` here, because its nodes run
     /// as FreeRTOS tasks. Exhaustive, so a new kind has to choose.
+    ///
+    /// Issue 3049 -- the mapping is `nros_entry_lower::family_for_platform`,
+    /// the one `nros::main!` reads an image's descriptor `platform` through,
+    /// so the CLI and the macro cannot answer a board's family differently.
+    /// (Bare metal has a family for its C/C++ entry, phase-553 W4; its sched
+    /// task key is still the empty one. `stm32` has none.)
     pub fn board_family(self) -> Option<nros_entry_lower::BoardFamily> {
-        use nros_entry_lower::BoardFamily as F;
-        match self {
-            PlatformKind::Posix => Some(F::Linux),
-            PlatformKind::Freertos => Some(F::Freertos),
-            PlatformKind::Zephyr => Some(F::Zephyr),
-            PlatformKind::Nuttx => Some(F::Nuttx),
-            PlatformKind::ThreadxLinux | PlatformKind::ThreadxRiscv64 => Some(F::Threadx),
-            // phase-553 W4 -- bare metal has a family for its C/C++ entry;
-            // its sched task key is still the empty one.
-            PlatformKind::BareMetal => Some(F::Baremetal),
-            PlatformKind::Stm32 => None,
-        }
+        nros_entry_lower::family_for_platform(self.kebab())
     }
 
     /// Does an image on this platform honor the per-entry executor sizing the
@@ -914,6 +909,16 @@ pub struct BoardZephyr {
     /// default to every line.
     #[serde(default)]
     pub lines: Vec<String>,
+    /// Zephyr modules every image on this board needs beyond nano-ros's own,
+    /// each a directory RELATIVE TO THE WEST WORKSPACE (`modules/hal/nxp`),
+    /// holding a `zephyr/module.yml` (issue 3051). `nros build` appends them
+    /// to the `ZEPHYR_EXTRA_MODULES` it passes, so a board whose HAL the
+    /// workspace manifest does not list (nano-ros's left `hal_nxp`) states it
+    /// once instead of every image restating the nano-ros module by hand in
+    /// `cmake_args`. A directory the workspace does not hold is refused
+    /// naming it, never dropped.
+    #[serde(default)]
+    pub modules: Vec<String>,
 }
 
 impl BoardZephyr {
@@ -2713,6 +2718,25 @@ impl std::error::Error for BoardLoadError {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Issue 3049 -- every platform but `stm32` has a family, through the one
+    /// mapping the macro shares (`nros_entry_lower::family_for_platform`).
+    #[test]
+    fn every_platform_kind_but_stm32_has_a_family() {
+        use nros_entry_lower::BoardFamily as F;
+        for (k, want) in [
+            (PlatformKind::Posix, Some(F::Linux)),
+            (PlatformKind::Freertos, Some(F::Freertos)),
+            (PlatformKind::Zephyr, Some(F::Zephyr)),
+            (PlatformKind::Nuttx, Some(F::Nuttx)),
+            (PlatformKind::ThreadxLinux, Some(F::Threadx)),
+            (PlatformKind::ThreadxRiscv64, Some(F::Threadx)),
+            (PlatformKind::BareMetal, Some(F::Baremetal)),
+            (PlatformKind::Stm32, None),
+        ] {
+            assert_eq!(k.board_family(), want, "{k:?}");
+        }
+    }
 
     // ── phase-351 W4 — supported_netstacks ────────────────────────────────
 

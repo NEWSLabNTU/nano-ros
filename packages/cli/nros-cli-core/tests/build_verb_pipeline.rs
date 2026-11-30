@@ -1068,6 +1068,44 @@ fn a_materialized_entry_is_left_alone_and_still_builds() {
     assert!(entry.join(STAMP_FILE).is_file(), "the stamp survives");
 }
 
+/// Issue 3050 -- a C/C++ west entry is generated too: it has no `Cargo.toml`,
+/// only its `CMakeLists.txt` and `prj.conf`, and materialising it used to
+/// report "no generated entry". Its CMakeLists paths, written relative to the
+/// generated depth, are rebased to `src/<entry>/`.
+#[test]
+fn a_generated_cmake_only_entry_materialises_with_its_paths_rebased() {
+    let tmp = tempfile::tempdir().unwrap();
+    fixture(tmp.path());
+    let generated = tmp.path().join("build/posix-zenoh/linux_entry");
+    write(
+        &generated.join("CMakeLists.txt"),
+        "get_filename_component(NROS_IMAGE_SYSTEM_DIR\n    \
+         \"${CMAKE_CURRENT_SOURCE_DIR}/../../../src/demo_bringup\" ABSOLUTE)\n",
+    );
+    write(&generated.join("prj.conf"), "CONFIG_NROS=y\n");
+
+    pin_policy();
+    nros_cli_core::cmd::materialize::run(nros_cli_core::cmd::materialize::Args {
+        image: "linux".to_string(),
+        workspace: Some(tmp.path().to_path_buf()),
+        nano_ros_path: Some(repo_root()),
+        force: false,
+    })
+    .expect("a CMakeLists-only entry materialises");
+
+    let entry = tmp.path().join("src/linux_entry");
+    assert!(entry.join("prj.conf").is_file());
+    assert!(
+        !entry.join("Cargo.toml").exists(),
+        "no manifest was invented"
+    );
+    let cmake = std::fs::read_to_string(entry.join("CMakeLists.txt")).unwrap();
+    assert!(
+        cmake.contains("\"${CMAKE_CURRENT_SOURCE_DIR}/../demo_bringup\""),
+        "the bringup path is rebased to the owned depth: {cmake}"
+    );
+}
+
 #[test]
 fn a_materialized_entry_keeps_every_path_dependency_resolvable() {
     // issue 2175 — `nros materialize` copied the generated manifest verbatim,
@@ -1082,14 +1120,21 @@ fn a_materialized_entry_keeps_every_path_dependency_resolvable() {
     // the generator's shape — paths relative to its own directory (phase-383
     // W3.c) — with a target dir beside it, as `nros build` leaves it.
     let generated = tmp.path().join("build/posix-zenoh/linux_entry");
+    // Issue 3050 — the generator's REAL shape since issue 2322: a workspace
+    // crate is reached through the entry's `_ws -> ../../..` link, which is a
+    // link to a directory. This test used the pre-2322 `../../../src/…` form
+    // and no link, so it passed while every real materialise failed.
     write(
         &generated.join("Cargo.toml"),
         "[package]\nname = \"linux_entry\"\nversion = \"0.0.0\"\n\n\
          [[bin]]\nname = \"linux_entry\"\npath = \"src/main.rs\"\n\n\
-         [dependencies]\ntalker_pkg = { path = \"../../../src/talker_pkg\" }\n",
+         [dependencies]\ntalker_pkg = { path = \"_ws/src/talker_pkg\" }\n\n\
+         [workspace]\nexclude = [\"_ws\"]\n",
     );
     write(&generated.join("src/main.rs"), "fn main() {}\n");
     write(&generated.join("target/debug/linux_entry"), "");
+    nros_cli_core::builder::paths::ensure_ws_link(&generated).expect("the entry's _ws link");
+    assert!(generated.join("_ws/src/talker_pkg/Cargo.toml").is_file());
 
     pin_policy();
     nros_cli_core::cmd::materialize::run(nros_cli_core::cmd::materialize::Args {
@@ -1104,6 +1149,10 @@ fn a_materialized_entry_keeps_every_path_dependency_resolvable() {
     assert!(
         !entry.join("target").exists(),
         "the generated entry's target dir is build state, not the entry"
+    );
+    assert!(
+        entry.join("_ws").symlink_metadata().is_err(),
+        "the generated entry's `_ws` link means nothing at `src/<entry>`"
     );
     let manifest: toml::Table = std::fs::read_to_string(entry.join("Cargo.toml"))
         .unwrap()

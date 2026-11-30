@@ -92,7 +92,17 @@ pub fn rebase_relative(from_dir: &Path, to_dir: &Path, rel: &str) -> Result<Stri
     if Path::new(rel).is_absolute() {
         return Ok(rel.to_string());
     }
-    let target = lexical_normalize(&from_dir.join(rel));
+    // Issue 3050 — a path through a generated entry's [`WS_LINK`] names the
+    // entry's WORKSPACE, which the link reaches; a lexical join would keep the
+    // link's name and point into a directory the new location does not have.
+    let through_link = Path::new(rel)
+        .strip_prefix(WS_LINK)
+        .ok()
+        .zip(entry_workspace(from_dir));
+    let target = match through_link {
+        Some((rest, ws)) => lexical_normalize(&ws.join(rest)),
+        None => lexical_normalize(&from_dir.join(rel)),
+    };
     relative_or_err(&lexical_normalize(to_dir), &target)
 }
 

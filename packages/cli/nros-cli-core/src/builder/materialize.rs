@@ -250,6 +250,41 @@ const CACHEDIR_TAG: &str = "Signature: 8a477f597d28d172789f06886806bc55\n\
 /// `[patch.<source>]` row. `[lib]` / `[[bin]]` paths are relative to the
 /// package itself and travel with it, so they are left alone. Formatting and
 /// comments are kept (`toml_edit`).
+/// Issue 3050 -- [`rebase_manifest_paths`] for a west application's
+/// `CMakeLists.txt`: every `${CMAKE_CURRENT_SOURCE_DIR}/<rel>` was written
+/// relative to where the entry was GENERATED (`<ws>/build/<coord>/<entry>`),
+/// and `src/<entry>/` sits at a different depth. Unrebased, the image's
+/// `NROS_IMAGE_SYSTEM_DIR` named a directory outside the workspace, its
+/// Kconfig fragment was never rendered, and the configure aborted on
+/// undefined `NROS_*` symbols.
+///
+/// # Errors
+///
+/// A path that cannot be expressed relative to the new location.
+pub fn rebase_cmake_paths(text: &str, from_dir: &Path, to_dir: &Path) -> Result<String, String> {
+    let re =
+        regex::Regex::new(r"\$\{CMAKE_CURRENT_SOURCE_DIR\}/([^\s\x22)]+)").expect("static regex");
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0;
+    for c in re.captures_iter(text) {
+        let (whole, rel) = (c.get(0).unwrap(), c.get(1).unwrap());
+        out.push_str(&text[last..whole.start()]);
+        // A path INSIDE the entry moves with the copy, so it stays as written.
+        let inside = super::paths::lexical_normalize(&from_dir.join(rel.as_str()))
+            .starts_with(super::paths::lexical_normalize(from_dir));
+        let rebased = if inside {
+            rel.as_str().to_string()
+        } else {
+            super::paths::rebase_relative(from_dir, to_dir, rel.as_str())?
+        };
+        out.push_str("${CMAKE_CURRENT_SOURCE_DIR}/");
+        out.push_str(&rebased);
+        last = whole.end();
+    }
+    out.push_str(&text[last..]);
+    Ok(out)
+}
+
 pub fn rebase_manifest_paths(text: &str, from_dir: &Path, to_dir: &Path) -> Result<String, String> {
     use toml_edit::{DocumentMut, Item};
 
@@ -393,6 +428,23 @@ pub fn owned_source(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_west_applications_cmake_paths_are_rebased_to_the_owned_depth() {
+        let from = Path::new("/w/build/zephyr-zenoh/zephyr_entry");
+        let to = Path::new("/w/src/zephyr_entry");
+        let text = "get_filename_component(D\n    \"${CMAKE_CURRENT_SOURCE_DIR}/../../../src/b\" ABSOLUTE)\n\
+                    set(X ${CMAKE_CURRENT_SOURCE_DIR}/src/lib.rs)\n";
+        let got = rebase_cmake_paths(text, from, to).unwrap();
+        assert!(
+            got.contains("\"${CMAKE_CURRENT_SOURCE_DIR}/../b\""),
+            "{got}"
+        );
+        assert!(
+            got.contains("${CMAKE_CURRENT_SOURCE_DIR}/src/lib.rs)"),
+            "{got}"
+        );
+    }
 
     /// RFC-0071 D13 / RFC-0065 D5 — materialising hands the derived features
     /// and the registration back to the adapter, and keeps the rest.
