@@ -436,7 +436,7 @@ class Talker {
 ```cpp probe=541 track=installed variant=qemu file=src/sensor_node/src/Talker.cpp
 #include "sensor_node/Talker.hpp"
 
-#include <cstdio>
+#include <stdio.h>
 
 namespace sensor_node {
 
@@ -446,9 +446,9 @@ void Talker::on_tick() {
     msg.sequence = count_;
     msg.temperature_mc = 21000 + (count_ % 10) * 100;
     if (pub_.publish(msg).ok()) {
-        std::printf("Publishing: reading %d (%d mC)\n",
-                    static_cast<int>(msg.sequence),
-                    static_cast<int>(msg.temperature_mc));
+        printf("Publishing: reading %d (%d mC)\n",
+               static_cast<int>(msg.sequence),
+               static_cast<int>(msg.temperature_mc));
     }
 }
 
@@ -616,14 +616,14 @@ class Listener {
 ```cpp probe=546 track=installed variant=qemu file=src/monitor_node/src/Listener.cpp
 #include "monitor_node/Listener.hpp"
 
-#include <cstdio>
+#include <stdio.h>
 
 namespace monitor_node {
 
 void Listener::on_reading(const ::tutorial_msgs::msg::Reading& msg) {
-    std::printf("I heard: reading %d (%d mC)\n",
-                static_cast<int>(msg.sequence),
-                static_cast<int>(msg.temperature_mc));
+    printf("I heard: reading %d (%d mC)\n",
+           static_cast<int>(msg.sequence),
+           static_cast<int>(msg.temperature_mc));
     ++recv_;
 }
 

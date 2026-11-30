@@ -208,7 +208,7 @@ before it publishes. Replace `src/eigen_node/src/Talker.cpp` with:
 ```cpp probe=132 track=installed variant=own-library file=src/eigen_node/src/Talker.cpp
 #include "eigen_node/Talker.hpp"
 
-#include <cstdio>
+#include <stdio.h>
 
 #include <Eigen/Dense>
 
@@ -220,12 +220,12 @@ void Talker::on_tick() {
     const Eigen::Matrix2f turn{{0.0f, -1.0f}, {1.0f, 0.0f}};
     const Eigen::Vector2f v = turn * Eigen::Vector2f(float(count_), 0.0f);
     char payload[64];
-    std::snprintf(payload, sizeof(payload), "Hello World: %d (%.0f, %.0f)", count_,
-                  double(v.x()), double(v.y()));
+    snprintf(payload, sizeof(payload), "Hello World: %d (%.0f, %.0f)", count_,
+             double(v.x()), double(v.y()));
     std_msgs::msg::String msg;
     msg.data = payload;
     if (pub_.publish(msg).ok()) {
-        std::printf("Publishing: '%s'\n", msg.data.c_str());
+        printf("Publishing: '%s'\n", msg.data.c_str());
     }
 }
 

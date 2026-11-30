@@ -141,9 +141,9 @@ AddTwoIntsServer::on_request(
     const example_interfaces::srv::AddTwoInts::Request& req) {
     example_interfaces::srv::AddTwoInts::Response resp;
     resp.sum = req.a + req.b;
-    std::printf("[server_node] %lld + %lld = %lld\n",
-                static_cast<long long>(req.a), static_cast<long long>(req.b),
-                static_cast<long long>(resp.sum));
+    printf("[server_node] %lld + %lld = %lld\n",
+           static_cast<long long>(req.a), static_cast<long long>(req.b),
+           static_cast<long long>(resp.sum));
     return resp;
 }
 ```
