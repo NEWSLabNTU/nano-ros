@@ -36,7 +36,11 @@ waits for the walk to read its frames. A report without `big_frames` predates
 this gate and fails, never counted as clean, and so does finding no report at
 all: a gate that read nothing would pass on any tree.
 
-  scripts/check-max-frame.py [--write-baseline [--merge]] [--self-test]
+  scripts/check-max-frame.py [--write-baseline [--merge]] [--self-test] [--check-allow]
+
+`--check-allow` reads no report. It checks only that every `[[frame_allow]]`
+row has a reason and names text a tracked source still holds, and it runs on
+the fast line through `just check stack-floor-table`.
 """
 from __future__ import annotations
 
@@ -342,6 +346,40 @@ def load_reports(paths: list[Path], zroot: Path | None = None) -> list[dict]:
     return out
 
 
+# B55's class one table over. A `[[frame_allow]]` row is a symbol SUBSTRING, so
+# a row whose name left the tree matches nothing today and is read as inert. It
+# is not: it stays an exemption, waiting for any later symbol that happens to
+# contain it. The image gate cannot see that, because it only reads frames
+# that exist. So the rows are checked against the tracked sources, offline, on
+# the fast line (`just check stack-floor-table`): every row names text some
+# tracked source still holds, and gives a reason.
+ALLOW_SOURCES = ("packages", "examples")
+
+
+def stale_allow_rows(allow: list[dict], in_source) -> list[str]:
+    """The problems with the `[[frame_allow]]` rows: a missing or empty `match`
+    or `reason`, or a `match` that `in_source` finds in no tracked source."""
+    out = []
+    for i, a in enumerate(allow):
+        m, why = (a.get("match") or "").strip(), (a.get("reason") or "").strip()
+        if not m:
+            out.append(f"[[frame_allow]] row {i + 1}: no `match`")
+            continue
+        if not why:
+            out.append(f"[[frame_allow]] `{m}`: no `reason`")
+        if not in_source(m):
+            out.append(f"[[frame_allow]] `{m}`: no tracked source under "
+                       f"{', '.join(ALLOW_SOURCES)} holds it, so the row exempts no "
+                       "frame today and would exempt any later symbol containing it. "
+                       "Delete the row, or point it at the symbol it was written for")
+    return out
+
+
+def git_source_holds(text: str) -> bool:
+    import git_grep  # issue 1816 -- a failed search is not "no match"
+    return git_grep.any_match(["-F", "-e", text, "--", *ALLOW_SOURCES], ROOT)
+
+
 def read_baseline() -> dict[str, int]:
     if not BASELINE.is_file():
         return {}
@@ -482,10 +520,20 @@ def self_test(quiet: bool = False) -> int:
     _, probs = offenders([{"image": "old@b"}], crates, allow)
     if not probs:
         fails.append("a report without big_frames is a problem, never clean")
+    # Allow rows, both directions: a row naming live source passes, one whose
+    # name left the tree fails by name, and a row with no reason fails.
+    held = {"bind_subscription"}.__contains__
+    if stale_allow_rows(allow, held):
+        fails.append("an allow row naming live source, with a reason, passes")
+    gone = stale_allow_rows([{"match": "retired_trampoline", "reason": "r"}], held)
+    if len(gone) != 1 or "retired_trampoline" not in gone[0]:
+        fails.append("an allow row naming no tracked source fails, by name")
+    if not stale_allow_rows([{"match": "bind_subscription", "reason": " "}], held):
+        fails.append("an allow row with no reason fails")
     for f in fails:
         print(f"check-max-frame self-test FAIL: {f}", file=sys.stderr)
     if not quiet or fails:
-        print(f"check-max-frame self-test: {len(cases) + 20} checks, {len(fails)} failed")
+        print(f"check-max-frame self-test: {len(cases) + 23} checks, {len(fails)} failed")
     return 1 if fails else 0
 
 
@@ -497,6 +545,16 @@ def main(argv: list[str]) -> int:
     if self_test(quiet=True):
         return 1
     table = tomllib.loads(TABLE.read_text())
+    if "--check-allow" in argv:
+        rows = table.get("frame_allow", [])
+        probs = stale_allow_rows(rows, git_source_holds)
+        if probs:
+            print("check-max-frame --check-allow: FAIL --\n  " + "\n  ".join(probs),
+                  file=sys.stderr)
+            return 1
+        print(f"check-max-frame --check-allow: OK -- {len(rows)} [[frame_allow]] row(s), "
+              "each with a reason and naming tracked source")
+        return 0
     cap = int(table["max_frame"])
     allow = table.get("frame_allow", [])
     paths = find_reports()
