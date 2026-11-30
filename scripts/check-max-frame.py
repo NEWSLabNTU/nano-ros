@@ -272,6 +272,72 @@ def scope(reports: list[dict], coords: set | None, roots, in_coords
     return keep, skip
 
 
+# B55 -- a report whose SOURCE this tree does not hold. B52 attempt 2 (tier 2 on
+# newslab-118) failed on three frames in `bins/lifecycle-freertos-mps2`, a bin
+# that came in with e22905498c, after the release commit ef0adcd9d2 the run had
+# checked out. A later main build had left its report in the runner's persistent
+# fixture tree, the bin's rows were not in that commit's manifest, so the report
+# was unattributable and kept (fail closed), and the gate judged code the commit
+# does not contain. Lane scoping cannot see this: no row names the directory.
+#
+# The test is the checkout's own index, not a manifest or an mtime. Build output
+# sits in gitignored directories inside a tracked leaf (`<leaf>/build/`,
+# `<leaf>/target-*/`), so the shallowest ancestor of a live report that holds
+# no tracked file is IGNORED. A report under a directory that holds no tracked
+# file and is NOT ignored was built from a leaf this tree lacks: residue. A
+# report under the Zephyr build root, or outside the checkout, has no source
+# directory to ask about, so it stays checked. So does any report whose leaf is
+# tracked, which is every report a present fixture can write. The one thing this
+# skips that a check should not is an uncommitted new leaf in a developer's own
+# tree; CI's checkout holds every committed leaf, so it judges those.
+def tracked_dirs(paths: list[str]) -> set[str]:
+    """Every directory (checkout-relative, `/`-separated) holding a tracked file."""
+    out = set()
+    for p in paths:
+        parts = p.split("/")[:-1]
+        for i in range(1, len(parts) + 1):
+            out.add("/".join(parts[:i]))
+    return out
+
+
+def untracked_top(where: str, tracked: set[str]) -> str | None:
+    """The shallowest directory on the way to the report at `where` that holds no
+    tracked file, or None when the path is not checkout-relative."""
+    if where.startswith(("<", "/")):
+        return None
+    parts = where.split("/")[:-1]
+    for i in range(1, len(parts) + 1):
+        d = "/".join(parts[:i])
+        if d not in tracked:
+            return d
+    return None
+
+
+def source_absent(reports: list[dict], tracked: set[str], is_ignored
+                  ) -> tuple[list[dict], list[tuple[dict, str]]]:
+    """(the reports to go on with, (report, the absent directory) for each whose
+    leaf this tree does not hold)."""
+    keep, gone = [], []
+    for r in reports:
+        top = untracked_top(r.get("_path", ""), tracked)
+        if top is not None and not is_ignored(top):
+            gone.append((r, top))
+        else:
+            keep.append(r)
+    return keep, gone
+
+
+def git_is_ignored(path: str) -> bool:
+    return subprocess.run(["git", "-C", str(ROOT), "check-ignore", "-q", path],
+                          capture_output=True).returncode == 0
+
+
+def git_tracked_dirs() -> set[str]:
+    out = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", "--", *SCAN_DIRS],
+                         capture_output=True, text=True, check=True)
+    return tracked_dirs([p for p in out.stdout.split("\0") if p])
+
+
 def offenders(reports: list[dict], crates: set[str], allow: list[dict]
               ) -> tuple[dict[str, tuple[int, str]], list[str]]:
     """(the nros-owned frames over the cap that no allow row accepts, keyed by
@@ -482,10 +548,33 @@ def self_test(quiet: bool = False) -> int:
     _, probs = offenders([{"image": "old@b"}], crates, allow)
     if not probs:
         fails.append("a report without big_frames is a problem, never clean")
+    # B55, both directions: a stale report beside a bin this tree lacks is
+    # skipped, a real over-cap frame in a present bin still fails.
+    bins = "packages/testing/nros-tests/bins"
+    tracked = tracked_dirs([f"{bins}/present/.colcon_workspace", f"{bins}/present/src/a.c",
+                            "examples/x/Cargo.toml"])
+    ignored = {f"{bins}/present/build", "examples/x/target-freertos"}
+    gone_r = {"image": "g@b", "_path": f"{bins}/missing/build/nros/stack-floor/i/report.json",
+              "big_frames": big}
+    here_r = {"image": "h@b", "_path": f"{bins}/present/build/nros/stack-floor/i/report.json",
+              "big_frames": big}
+    cargo_r = {"image": "c@b", "_path": "examples/x/target-freertos/nros-stack-floor/report.json",
+               "big_frames": big}
+    zeph_r = {"image": "z@b", "_path": "<zephyr-builds>/3.7/build-zz/nros/stack-floor/report.json",
+              "big_frames": big}
+    keep, gone = source_absent([gone_r, here_r, cargo_r, zeph_r], tracked, ignored.__contains__)
+    if [g for g, _ in gone] != [gone_r] or gone[0][1] != f"{bins}/missing":
+        fails.append("a report under a bin this tree does not hold is residue, named by its directory")
+    if here_r not in keep or not compare(offenders([here_r], crates, allow)[0], {}, 4096):
+        fails.append("a report in a present bin is checked, and fails over the cap")
+    if cargo_r not in keep or zeph_r not in keep:
+        fails.append("a present cargo leaf, and the Zephyr build root, stay checked")
+    if source_absent([gone_r], tracked, lambda _d: True)[0] != [gone_r]:
+        fails.append("an ignored untracked directory is build output, not an absent leaf")
     for f in fails:
         print(f"check-max-frame self-test FAIL: {f}", file=sys.stderr)
     if not quiet or fails:
-        print(f"check-max-frame self-test: {len(cases) + 20} checks, {len(fails)} failed")
+        print(f"check-max-frame self-test: {len(cases) + 24} checks, {len(fails)} failed")
     return 1 if fails else 0
 
 
@@ -501,13 +590,17 @@ def main(argv: list[str]) -> int:
     allow = table.get("frame_allow", [])
     paths = find_reports()
     reports = load_reports(paths, zephyr_root())
+    reports, absent = source_absent(reports, git_tracked_dirs(), git_is_ignored)
+    for r, d in absent:
+        print(f"  skipped (residue, no such leaf in this tree: {d}/): {r.get('_path')}")
     stamp_text = STAMP.read_text() if STAMP.is_file() else None
     coords, why = lane_coords(stamp_text)
     fm = _manifest()
     reports, residue = scope(reports, coords, row_roots(fm, ROOT / fm.DEFAULT_MANIFEST),
                              fm.row_in_coords)
     print(f"check-max-frame: {why}; {len(reports)} report(s) judged, {len(residue)} "
-          "skipped as residue of rows outside the lane")
+          f"skipped as residue of rows outside the lane, {len(absent)} as residue of "
+          "leaves this tree does not hold")
     for r in residue:
         print(f"  skipped (residue): {r.get('_path')}")
     if not reports:
