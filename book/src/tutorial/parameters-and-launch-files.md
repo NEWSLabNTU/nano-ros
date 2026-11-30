@@ -246,6 +246,10 @@ static rcl_ret_t talker_configure(rcl_node_t* node, rclc_executor_t* executor,
     if (rc != RCL_RET_OK) {
         return rc;
     }
+    rc = rclc_parameter_declare_int(&self->params, "period_ms", 1000);
+    if (rc != RCL_RET_OK) {
+        return rc;
+    }
     int64_t period_ms = 1000;
     (void)rclc_parameter_get_int(&self->params, "period_ms", &period_ms);
     printf("Publishing every %d ms\n", (int)period_ms);
@@ -268,9 +272,10 @@ static rcl_ret_t talker_configure(rcl_node_t* node, rclc_executor_t* executor,
 RCLC_C_COMPONENT(talker_t, talker_configure)
 ```
 
-The C node reads parameters through rclc's parameter server, which needs the
-image's parameter services. Every image serves them unless it opts out, so
-there is nothing to declare.
+The C node keeps its parameters in rclc's parameter server.
+`rclc_parameter_declare_int` states that the node has `period_ms`, with
+1000 as its default; a value the launch file gives is kept. The declaration
+is what chapter 9's host image records and compares with the contract.
 
 #### C++
 
@@ -298,8 +303,7 @@ void Talker::on_tick() {
     ::rclcpp::Result r = node.create_publisher(pub_, "/reading");
     if (!r.ok()) return r;
     // The launch file's <param name="period_ms" .../>; 1000 ms when it sets none.
-    int64_t period_ms = 1000;
-    (void)node.get_parameter<int64_t>("period_ms", period_ms);
+    const int64_t period_ms = node.declare_parameter<int64_t>("period_ms", 1000);
     printf("Publishing every %d ms\n", static_cast<int>(period_ms));
     return node.create_wall_timer<Talker, &Talker::on_tick>(
         timer_, static_cast<uint32_t>(period_ms), this);
@@ -308,8 +312,10 @@ void Talker::on_tick() {
 } // namespace sensor_node
 ```
 
-`node.get_parameter` reads from the image's parameter store, which comes
-with the parameter services every image has unless it opts out.
+`node.declare_parameter` states that the node has `period_ms`, with 1000 as
+its default, and returns the value the launch file gives when it gives one,
+as rclcpp's does. The declaration is what chapter 9's host image records and
+compares with the contract.
 
 <!-- /tabs -->
 

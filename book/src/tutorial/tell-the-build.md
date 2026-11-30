@@ -82,6 +82,10 @@ warning: nros-rmw-zenoh@0.6.0: the parameter family's requests are not priced: t
 A contract is a YAML file with the launch file's name and `.contract.yaml`,
 in the same directory. Write `launch/system.contract.yaml`:
 
+<!-- tabs -->
+
+#### Rust
+
 ```yaml probe=820 track=installed variant=qemu file=src/sensor_node_bringup/launch/system.contract.yaml
 # What the system in system.launch.xml creates, so the build can size the
 # image for exactly that. Names are the names the code and the launch file
@@ -138,6 +142,140 @@ actions:
     client: [action_client_node/fibonacci]
 ```
 
+#### C
+
+```yaml probe=820 track=installed variant=qemu file=src/sensor_node_bringup/launch/system.contract.yaml
+# What the system in system.launch.xml creates, so the build can size the
+# image for exactly that. Names are the names the code and the launch file
+# give: local endpoint names under nodes:, resolved names under topics:.
+version: 1
+
+nodes:
+  sensor_node:
+    params:
+      period_ms: { type: integer }
+    paths:
+      on_tick:
+        trigger: { timer: { rate: 2Hz } }
+        output: [reading]
+    pub:
+      reading: { qos: { depth: 1, durability: volatile } }
+  monitor_node:
+    params: {}
+    sub:
+      reading: { qos: { depth: 1, durability: volatile } }
+  server_node:
+    params: {}
+    srv:
+      add_two_ints: {}
+  client_node:
+    params: {}
+    paths:
+      issue_call:
+        trigger: { timer: { rate: 1Hz } }
+        output: []
+    cli:
+      add_two_ints: {}
+  action_server_node:
+    params: {}
+    paths:
+      tick:
+        trigger: { timer: { rate: 2Hz } }
+        output: []
+  action_client_node:
+    params: {}
+    paths:
+      tick:
+        trigger: { timer: { rate: 1Hz } }
+        output: []
+
+topics:
+  /sensor/reading:
+    type: tutorial_msgs/msg/Reading
+    pub: [sensor_node/reading]
+    sub: [monitor_node/reading]
+
+services:
+  /add_two_ints:
+    type: example_interfaces/srv/AddTwoInts
+    server: [server_node/add_two_ints]
+    client: [client_node/add_two_ints]
+
+actions:
+  /fibonacci:
+    type: example_interfaces/action/Fibonacci
+    server: [action_server_node/fibonacci]
+    client: [action_client_node/fibonacci]
+```
+
+#### C++
+
+```yaml probe=820 track=installed variant=qemu file=src/sensor_node_bringup/launch/system.contract.yaml
+# What the system in system.launch.xml creates, so the build can size the
+# image for exactly that. Names are the names the code and the launch file
+# give: local endpoint names under nodes:, resolved names under topics:.
+version: 1
+
+nodes:
+  sensor_node:
+    params:
+      period_ms: { type: integer }
+    paths:
+      on_tick:
+        trigger: { timer: { rate: 2Hz } }
+        output: [reading]
+    pub:
+      reading: { qos: { depth: 1, durability: volatile } }
+  monitor_node:
+    params: {}
+    sub:
+      reading: { qos: { depth: 1, durability: volatile } }
+  server_node:
+    params: {}
+    srv:
+      add_two_ints: {}
+  client_node:
+    params: {}
+    paths:
+      issue_call:
+        trigger: { timer: { rate: 1Hz } }
+        output: []
+    cli:
+      add_two_ints: {}
+  action_server_node:
+    params: {}
+    paths:
+      tick:
+        trigger: { timer: { rate: 2Hz } }
+        output: []
+  action_client_node:
+    params: {}
+    paths:
+      tick:
+        trigger: { timer: { rate: 1Hz } }
+        output: []
+
+topics:
+  /sensor/reading:
+    type: tutorial_msgs/msg/Reading
+    pub: [sensor_node/reading]
+    sub: [monitor_node/reading]
+
+services:
+  /add_two_ints:
+    type: example_interfaces/srv/AddTwoInts
+    server: [server_node/add_two_ints]
+    client: [client_node/add_two_ints]
+
+actions:
+  /fibonacci:
+    type: example_interfaces/action/Fibonacci
+    server: [action_server_node/fibonacci]
+    client: [action_client_node/fibonacci]
+```
+
+<!-- /tabs -->
+
 Read it from the top:
 
 - **`nodes:`** has one entry per node, under the name the launch file gives
@@ -150,7 +288,9 @@ Read it from the top:
   out, which says nothing.
 - **`paths:`** is where timers live. A path with a `timer` trigger and no
   input is a periodic callback: the talker's `on_tick` at 2 Hz (the 500 ms
-  of chapter 7) and the client's `issue_call` at 1 Hz.
+  of chapter 7) and the client's `issue_call` at 1 Hz. The C and C++ action
+  nodes do their work from a timer too, so their contract adds a `tick` path
+  for each: the server at 2 Hz, the client at 1 Hz.
 - **`qos:`** states the quality of service an endpoint uses. `depth: 1`
   keeps one sample, and `durability: volatile` keeps none for late joiners.
 - **`topics:`, `services:` and `actions:`** wire the endpoints together under

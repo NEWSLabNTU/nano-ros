@@ -1,0 +1,1 @@
+Tutorial chapter 8's contract has a tab per language. The C and C++ contracts state the timer each action node does its work from, and chapter 7's C and C++ talkers declare `period_ms` (`rclc_parameter_declare_int`, `declare_parameter<int64_t>`) instead of only reading it, so chapter 9's census of a C or C++ project agrees with the contract.
