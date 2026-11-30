@@ -44,7 +44,7 @@ fallback_rust_main_stack = 32768
 # the protection. Every linked frame over it is recorded in the build's report;
 # `just check max-frame` fails a fixture image with one in nros-owned code that
 # neither a [[frame_allow]] row nor the shrink-only baseline
-# (config/max-frame-baseline.toml) accepts.
+# (config/max-frame-baseline.json) accepts.
 max_frame = 4096
 # Counted once: Zephyr's timer `elapsed` <-> `sys_clock_elapsed`, and
 # `Arc<ComponentCell>` drop reaching a ctx drop that drops an Arc.
