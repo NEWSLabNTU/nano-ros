@@ -817,14 +817,14 @@ mod tests {
             board: "linux".into(),
             place: "host".into(),
             verdict: Verdict::Pass,
-            seconds: 3.14,
+            seconds: 2.94,
             detail: "matched".into(),
             log: None,
         };
         let l = line(&f);
         assert!(l.starts_with("PASS  talker_bringup:linux"), "{l}");
         assert!(
-            l.contains("host") && l.contains("3.1 s") && !l.contains("matched"),
+            l.contains("host") && l.contains("2.9 s") && !l.contains("matched"),
             "{l}"
         );
         f.verdict = Verdict::Fail;
