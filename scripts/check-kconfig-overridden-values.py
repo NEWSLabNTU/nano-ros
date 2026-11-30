@@ -56,6 +56,20 @@ LEAVES = os.path.join(ROOT, "scripts", "build", "zephyr-fixture-leaves.sh")
 ASSIGN = re.compile(r"^\s*(CONFIG_[A-Za-z0-9_]+)\s*=\s*(.+?)\s*$")
 
 
+def _fixture_rows():
+    """scripts/lib/fixture_rows.py: the manifest with its DERIVED rows
+    (check-fixture-row-readers)."""
+    import sys as _s
+    from pathlib import Path as _P
+
+    _lib = str(_P(__file__).resolve().parent / "lib")
+    if _lib not in _s.path:
+        _s.path.insert(0, _lib)
+    import fixture_rows
+
+    return fixture_rows
+
+
 def parse_fragment(path):
     """{symbol: value} for one .conf, or None when it does not exist."""
     try:
@@ -216,7 +230,7 @@ def workspace_rows(manifest=None, root=ROOT, index=None):
     manifest = manifest or os.path.join(root, "examples", "fixtures.toml")
     index = index if index is not None else descriptor_index(Path(root))
     rows = []
-    for row in _load_toml(manifest).get("workspace_fixture", []):
+    for row in _fixture_rows().load_manifest(manifest).get("workspace_fixture", []):
         if row.get("platform") not in ZEPHYR_WEST_PLATFORMS:
             continue
         image_id, west_board = row.get("image"), row.get("board")

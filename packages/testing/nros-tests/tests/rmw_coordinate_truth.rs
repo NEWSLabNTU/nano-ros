@@ -915,6 +915,14 @@ fn row_peer_env(
     env
 }
 
+/// Whether `id`'s resolved manifest row is `build_only` (no test runs it).
+fn row_is_build_only(id: &str) -> bool {
+    nros_tests::fixtures::baked_locator::resolved_row(&nros_tests::project_root(), id)
+        .unwrap_or_else(|e| panic!("read the manifest row `{id}`: {e}"))
+        .and_then(|r| r.get("build_only").and_then(|v| v.as_bool()))
+        .unwrap_or(false)
+}
+
 /// Issue 1310 — a row's entry must actually REGISTER ITS NODES, not merely
 /// link the backend its coordinate names.
 ///
@@ -943,6 +951,13 @@ fn a_rows_entry_registers_its_nodes_at_runtime() {
         // whose behaviour its own e2e test owns -- a probe that spins until
         // killed, say -- so it is not a row this test can judge.
         if !row_entry_is_generated(&row.id) {
+            continue;
+        }
+        // A `build_only` row (a board example, a copy-out template) states no
+        // locator of its own, so nothing here could start the router it
+        // dials; its cell is BuildOnly. Read from the RESOLVED row, since the
+        // board examples' rows are derived (re-cut 6 nightly red).
+        if row_is_build_only(&row.id) {
             continue;
         }
         if let Some(bin) = built_row_binary(row, &mut promised) {

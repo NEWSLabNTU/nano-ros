@@ -133,6 +133,20 @@ class LedgerError(Exception):
     pass
 
 
+def _fixture_rows():
+    """scripts/lib/fixture_rows.py: the manifest with its DERIVED rows
+    (check-fixture-row-readers)."""
+    import sys as _s
+    from pathlib import Path as _P
+
+    _lib = str(_P(__file__).resolve().parent / "lib")
+    if _lib not in _s.path:
+        _s.path.insert(0, _lib)
+    import fixture_rows
+
+    return fixture_rows
+
+
 def read_ledger(path: Path, *, required: bool) -> str:
     """The ledger's text. A MISSING tracked ledger is an error, never "".
 
@@ -502,7 +516,7 @@ def host_builds_for(cells, ids) -> list[str]:
 # string literal is a row it resolves. A false match costs one extra build; a
 # missed one is that red, so the reading errs toward building.
 def _table_ids(table: str) -> set[str]:
-    data = tomllib.loads(FIXTURES_TOML.read_text())
+    data = _fixture_rows().load_manifest(FIXTURES_TOML)
     return {r["id"] for r in data.get(table, []) if "id" in r}
 
 
@@ -700,7 +714,7 @@ _PAIR_CALLS = (
 def _linux_pair_rows(rows=None) -> "list[dict]":
     """[{id, lang, rmw, role}] for every linux pair image in the manifest."""
     if rows is None:
-        rows = tomllib.loads(FIXTURES_TOML.read_text()).get("workspace_fixture", [])
+        rows = _fixture_rows().load_manifest(FIXTURES_TOML).get("workspace_fixture", [])
     out = []
     for r in rows:
         if r.get("platform") != "linux" or r.get("bringup") not in PAIR_BRINGUPS:
@@ -741,7 +755,7 @@ def _linux_pair_rows(rows=None) -> "list[dict]":
 def _linux_migrated_leaf_rows(rows=None) -> "list[dict]":
     """[{id, lang, rmw, dir}] for every migrated linux leaf row in the manifest."""
     if rows is None:
-        rows = tomllib.loads(FIXTURES_TOML.read_text()).get("workspace_fixture", [])
+        rows = _fixture_rows().load_manifest(FIXTURES_TOML).get("workspace_fixture", [])
     return [
         {"id": r["id"], "lang": r.get("lang"), "rmw": r.get("rmw", "zenoh"),
          "dir": r.get("dir", "")}
@@ -2760,8 +2774,8 @@ def main(argv: list[str]) -> int:
         if args.host_workspace_fixtures:
             try:
                 rows = host_workspace_fixtures_for(cells, passing)
-                platform = {r["id"]: r.get("platform") for r in tomllib.loads(
-                    FIXTURES_TOML.read_text()).get("workspace_fixture", [])}
+                platform = {r["id"]: r.get("platform") for r in _fixture_rows().load_manifest(
+                    FIXTURES_TOML).get("workspace_fixture", [])}
             except (LedgerError, OSError, tomllib.TOMLDecodeError) as e:
                 print(f"check-interop-verdicts: {e}", file=sys.stderr)
                 return 1

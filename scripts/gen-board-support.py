@@ -71,6 +71,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts/lib"))
 import board_registry  # noqa: E402
+import fixture_rows  # noqa: E402  the manifest with its derived rows
 import book_charter  # noqa: E402
 
 REGISTRY = "packages/boards/board-support.toml"
@@ -179,8 +180,10 @@ class Registry:
         self.digest = hashlib.sha256(data).hexdigest()[:16]
         self.fixture_boards = board_registry.fixture_nros_boards((root / FIXTURES).read_text())
         # Issue 2811 -- the west board ids Zephyr fixtures build.
+        # The derived board-example rows build images too
+        # (check-fixture-row-readers).
         self.fixture_west_boards = board_registry.fixture_west_boards(
-            board_registry.load(root / FIXTURES))
+            fixture_rows.load_manifest(root / FIXTURES))
         self.built_platforms = {c["at"][0] for c in self.cells
                                 if c["status"].startswith(("Runtime", "BuildOnly"))}
 

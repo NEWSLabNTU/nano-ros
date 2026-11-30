@@ -42,21 +42,66 @@ fn str_at<'a>(t: &'a toml::Value, keys: &[&str]) -> Option<&'a str> {
     keys.iter().try_fold(t, |v, k| v.get(k))?.as_str()
 }
 
-/// The `examples/fixtures.toml` row with this `id`, from any row table.
-fn manifest_row(manifest: &toml::Value, fixture_id: &str) -> Option<toml::Value> {
-    manifest.as_table()?.values().find_map(|rows| {
-        rows.as_array()?
-            .iter()
-            .find(|r| r.get("id").and_then(|v| v.as_str()) == Some(fixture_id))
-            .cloned()
-    })
+/// The row with this `id` in `<root>/examples/fixtures.toml`, as the manifest
+/// reader RESOLVES it (`fixtures-manifest.py row`): authored rows, the rows
+/// derived from the board packages, and derived fields. Parsing the file here
+/// saw none of the derived ones, so a board example's row did not exist for
+/// this module (re-cut 6, `a_rows_entry_registers_its_nodes_at_runtime`).
+/// `Ok(None)` when no row has the id.
+pub fn resolved_row(root: &Path, fixture_id: &str) -> Result<Option<toml::Value>, String> {
+    Ok(resolved_rows(root)?
+        .into_iter()
+        .find(|r| r.get("id").and_then(|v| v.as_str()) == Some(fixture_id)))
+}
+
+/// Every row of `<root>/examples/fixtures.toml`, of every kind, as
+/// [`resolved_row`] reads them (derived rows and fields included). Read once
+/// per process and root, as `workspace_fixture_records` reads its records
+/// (issue 1984).
+pub fn resolved_rows(root: &Path) -> Result<Vec<toml::Value>, String> {
+    static CACHE: std::sync::Mutex<
+        std::collections::BTreeMap<std::path::PathBuf, Vec<toml::Value>>,
+    > = std::sync::Mutex::new(std::collections::BTreeMap::new());
+    let mut cache = CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(rows) = cache.get(root) {
+        return Ok(rows.clone());
+    }
+    let manifest = root.join("examples/fixtures.toml");
+    let script = crate::project_root().join("scripts/build/fixtures-manifest.py");
+    let out = std::process::Command::new("python3")
+        .arg(&script)
+        .arg("--manifest")
+        .arg(&manifest)
+        .arg("row")
+        .current_dir(crate::project_root())
+        .output()
+        .map_err(|e| format!("run {}: {e}", script.display()))?;
+    if !out.status.success() {
+        return Err(format!(
+            "{} row: {}",
+            script.display(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    let mut rows = Vec::new();
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let doc: serde_json::Value =
+            serde_json::from_str(line).map_err(|e| format!("parse `{line}`: {e}"))?;
+        rows.push(toml::Value::try_from(&doc["row"]).map_err(|e| format!("parse `{line}`: {e}"))?);
+    }
+    cache.insert(root.to_path_buf(), rows.clone());
+    Ok(rows)
 }
 
 /// A string field of `fixture_id`'s manifest row (`target`, …), or `None`
 /// when the row or the field is absent.
 pub fn row_str(fixture_id: &str, key: &str) -> Option<String> {
-    let manifest = read_doc(&crate::project_root().join("examples/fixtures.toml")).ok()?;
-    let row = manifest_row(&manifest, fixture_id)?;
+    let row = resolved_row(&crate::project_root(), fixture_id).ok()??;
     str_at(&row, &[key]).map(str::to_owned)
 }
 
@@ -75,8 +120,7 @@ fn stated_locator(doc: &toml::Value, id: &str) -> Option<String> {
 /// `root`. `Err` names what was missing.
 pub fn baked_locator_in(root: &Path, fixture_id: &str) -> Result<String, String> {
     let manifest_path = root.join("examples/fixtures.toml");
-    let manifest = read_doc(&manifest_path)?;
-    let row = manifest_row(&manifest, fixture_id)
+    let row = resolved_row(root, fixture_id)?
         .ok_or_else(|| format!("no row `{fixture_id}` in {}", manifest_path.display()))?;
 
     if let (Some(dir), Some(image)) = (str_at(&row, &["dir"]), str_at(&row, &["image"])) {
@@ -166,9 +210,8 @@ pub fn assert_row_dials_port(fixture_id: &str, port: u16) {
 /// index is 1, not 0): the image booted, sent CREATE_CLIENT to a port nobody
 /// listened on, and the cell failed in `Executor::open` with no fault anywhere.
 pub fn assert_row_dials_agent_port(fixture_id: &str, port: u16) {
-    let manifest = read_doc(&crate::project_root().join("examples/fixtures.toml"))
-        .unwrap_or_else(|e| panic!("issue 2780: {e}"));
-    let row = manifest_row(&manifest, fixture_id)
+    let row = resolved_row(&crate::project_root(), fixture_id)
+        .unwrap_or_else(|e| panic!("issue 2780: {e}"))
         .unwrap_or_else(|| panic!("issue 2780: no fixture row `{fixture_id}`"));
     let baked = row.get("west_xrce_agent_port").and_then(|v| v.as_integer());
     assert_eq!(
@@ -250,6 +293,19 @@ mod tests {
             locator_port(&loc),
             Some(crate::alloc::BAREMETAL_RTIC_RUN_PLAN_PORT),
             "issue 1865: the RTIC run-plan leaf bakes `{loc}`"
+        );
+    }
+
+    /// A row DERIVED from a board package (a board example) is a row here too:
+    /// this module used to parse fixtures.toml itself and saw only authored
+    /// rows, so the threadx-linux board example's talker had "no row".
+    #[test]
+    fn a_derived_board_example_row_is_found() {
+        let id = "board-example-threadx-linux-talker";
+        let got = baked_locator_in(&crate::project_root(), id);
+        assert!(
+            !got.as_ref().is_err_and(|e| e.starts_with("no row")),
+            "{id}: {got:?}"
         );
     }
 

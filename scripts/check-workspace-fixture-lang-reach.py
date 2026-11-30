@@ -38,6 +38,20 @@ WEST_PLATFORMS = {"zephyr", "zephyr-cortex-m", "zephyr-nucleo-f767zi"}
 CALL = re.compile(r"workspace-fixtures-build\.sh\s+(\S+)(?:\s+(rust|c|cpp|mixed)\b)?")
 
 
+def _fixture_rows():
+    """scripts/lib/fixture_rows.py: the manifest with its DERIVED rows
+    (check-fixture-row-readers)."""
+    import sys as _s
+    from pathlib import Path as _P
+
+    _lib = str(_P(__file__).resolve().parent / "lib")
+    if _lib not in _s.path:
+        _s.path.insert(0, _lib)
+    import fixture_rows
+
+    return fixture_rows
+
+
 def row_coords(rows):
     """{(platform, lang)} the build script must reach."""
     out = set()
@@ -85,8 +99,7 @@ def unreached(coords, calls):
 
 
 def check(root: pathlib.Path) -> int:
-    with open(root / "examples/fixtures.toml", "rb") as fh:
-        rows = tomllib.load(fh).get("workspace_fixture", [])
+    rows = _fixture_rows().load_manifest(root / "examples/fixtures.toml").get("workspace_fixture", [])
     listed = subprocess.run(
         ["git", "-C", str(root), "ls-files", "--", "justfile", "just/*.just"],
         check=True, capture_output=True, text=True).stdout.split()

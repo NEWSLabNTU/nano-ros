@@ -41,6 +41,20 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEP_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 
 
+def _fixture_rows():
+    """scripts/lib/fixture_rows.py: the manifest with its DERIVED rows
+    (check-fixture-row-readers)."""
+    import sys as _s
+    from pathlib import Path as _P
+
+    _lib = str(_P(__file__).resolve().parent / "lib")
+    if _lib not in _s.path:
+        _s.path.insert(0, _lib)
+    import fixture_rows
+
+    return fixture_rows
+
+
 def path_deps(doc):
     """Every `path =` a manifest names: dependency tables, per-target tables
     and `[patch.*]`."""
@@ -127,8 +141,7 @@ def check(leaves, manifests, realpath=os.path.realpath):
 
 
 def lane_leaves():
-    with open(os.path.join(ROOT, "examples/fixtures.toml"), "rb") as fh:
-        m = tomllib.load(fh)
+    m = _fixture_rows().load_manifest(os.path.join(ROOT, "examples/fixtures.toml"))
     return sorted(
         {
             os.path.join(ROOT, r["dir"])

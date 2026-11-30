@@ -48,6 +48,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import board_registry  # noqa: E402
+import fixture_rows  # noqa: E402  the manifest with its derived rows
 
 ROOT = Path(__file__).resolve().parent.parent
 REGISTRY = ROOT / "packages/boards/board-support.toml"
@@ -161,7 +162,8 @@ def built_of(doc, matrix_txt, fixtures_txt):
     rows = doc.get("board", [])
     kw = dict(built_platforms=build_platforms(matrix_txt),
               nros_boards=board_registry.fixture_nros_boards(fixtures_txt),
-              west_boards=board_registry.fixture_west_boards(board_registry.tomllib.loads(fixtures_txt)),
+              # The derived board-example rows build images too (check-fixture-row-readers).
+              west_boards=board_registry.fixture_west_boards(fixture_rows.loads_manifest(fixtures_txt, FIXTURES)),
               shared=board_registry.shared_crates(rows),
               index=board_registry.descriptor_index(ROOT))
     return lambda r: board_registry.row_built(r, **kw)
