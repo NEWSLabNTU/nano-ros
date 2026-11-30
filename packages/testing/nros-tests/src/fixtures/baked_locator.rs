@@ -49,9 +49,12 @@ fn str_at<'a>(t: &'a toml::Value, keys: &[&str]) -> Option<&'a str> {
 /// this module (re-cut 6, `a_rows_entry_registers_its_nodes_at_runtime`).
 /// `Ok(None)` when no row has the id.
 pub fn resolved_row(root: &Path, fixture_id: &str) -> Result<Option<toml::Value>, String> {
-    Ok(resolved_rows(root)?
-        .into_iter()
-        .find(|r| r.get("id").and_then(|v| v.as_str()) == Some(fixture_id)))
+    // Looked up in the shared copy: cloning every row to find one cost a
+    // measured 1.5 s -> 9 s on a test that asks once per row (debug build).
+    Ok(cached_rows(root)?
+        .iter()
+        .find(|r| r.get("id").and_then(|v| v.as_str()) == Some(fixture_id))
+        .cloned())
 }
 
 /// Every row of `<root>/examples/fixtures.toml`, of every kind, as
@@ -59,9 +62,13 @@ pub fn resolved_row(root: &Path, fixture_id: &str) -> Result<Option<toml::Value>
 /// per process and root, as `workspace_fixture_records` reads its records
 /// (issue 1984).
 pub fn resolved_rows(root: &Path) -> Result<Vec<toml::Value>, String> {
-    static CACHE: std::sync::Mutex<
-        std::collections::BTreeMap<std::path::PathBuf, Vec<toml::Value>>,
-    > = std::sync::Mutex::new(std::collections::BTreeMap::new());
+    Ok(cached_rows(root)?.as_ref().clone())
+}
+
+fn cached_rows(root: &Path) -> Result<std::sync::Arc<Vec<toml::Value>>, String> {
+    type Rows = std::sync::Arc<Vec<toml::Value>>;
+    static CACHE: std::sync::Mutex<std::collections::BTreeMap<std::path::PathBuf, Rows>> =
+        std::sync::Mutex::new(std::collections::BTreeMap::new());
     let mut cache = CACHE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -94,6 +101,7 @@ pub fn resolved_rows(root: &Path) -> Result<Vec<toml::Value>, String> {
             serde_json::from_str(line).map_err(|e| format!("parse `{line}`: {e}"))?;
         rows.push(toml::Value::try_from(&doc["row"]).map_err(|e| format!("parse `{line}`: {e}"))?);
     }
+    let rows = std::sync::Arc::new(rows);
     cache.insert(root.to_path_buf(), rows.clone());
     Ok(rows)
 }
