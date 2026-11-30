@@ -115,7 +115,9 @@ board.
 - **The build stops on RAM:** an image knob raised a pool past the board's
   budget. Lower it, or remove the image's override.
 - **On the bench, nothing on the console:** the console is USART6 on the
-  header pins, not the USB cable.
+  header pins, not the USB cable. Read it through a USB-to-UART adapter,
+  [recorded for the board](flash-a-real-board.md#record-the-board) or named
+  with `--port`.
 - **Everything else:** [Troubleshoot](../deploy/troubleshoot.md).
 
 ## Reference
