@@ -156,11 +156,13 @@ chip = "STM32F767ZITx"    # the part, in the flash method's own spelling (probe-
 baud = 921600             # a serial console's rate
 ```
 
-The flash table takes `method`, `command`, `chip` and `prepare` (steps run
-before the flash); the console table takes `kind`, `usb`, `baud` and
-`command`. For one run, `--runner <name>` picks the flash method's own runner
-(`west flash --runner jlink`), and arguments after `--` go to the flasher
-unchanged.
+The flash table takes `method`, `command`, `chip`, `runner` and `prepare`
+(steps run before the flash); the console table takes `kind`, `usb`, `baud`
+and `command`. `runner` picks the flash method's own runner, the tool that
+drives your probe (`runner = "pyocd"` makes it `west flash --runner pyocd`),
+for a bench whose probe is not the one the board's Zephyr definition
+defaults to. For one run, `--runner <name>` picks it instead, and arguments
+after `--` go to the flasher unchanged.
 
 ## Flash a board nano-ros does not ship
 

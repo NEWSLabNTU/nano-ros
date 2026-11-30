@@ -330,6 +330,11 @@ pub struct FlashTable {
     /// for espflash), in the method's own spelling.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chip: Option<String>,
+    /// The method's own runner, in the method's spelling (`pyocd` for
+    /// `west`, i.e. `west flash --runner pyocd`): which tool drives the
+    /// attached probe. `nros flash --runner` overrides it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runner: Option<String>,
     /// Steps run before the flash, in order (D7).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub prepare: Vec<PrepareStep>,
@@ -354,6 +359,20 @@ impl FlashTable {
                 ));
             }
             _ => {}
+        }
+        // Issue 3052 -- a command template is its own flasher.
+        if self.runner.is_some() && self.command.is_some() {
+            return Err(format!(
+                "{at}: `runner` picks the flash method's own runner; a `command` template \
+                 runs its own tool, so it takes none"
+            ));
+        }
+        if let Some(r) = &self.runner
+            && !is_word(r)
+        {
+            return Err(format!(
+                "{at}: `runner = {r:?}` must be a lowercase runner word (e.g. \"pyocd\")"
+            ));
         }
         if let Some(m) = &self.method
             && !is_word(m)
@@ -386,6 +405,13 @@ impl FlashTable {
                 base.command.clone()
             },
             chip: self.chip.clone().or_else(|| base.chip.clone()),
+            // The method's runner goes with the method: an image that states
+            // its own method starts from no runner of the board's.
+            runner: if how {
+                self.runner.clone()
+            } else {
+                self.runner.clone().or_else(|| base.runner.clone())
+            },
             prepare: if self.prepare.is_empty() {
                 base.prepare.clone()
             } else {
@@ -1230,5 +1256,49 @@ mod tests {
             m.method.is_none() && m.command.is_some(),
             "a command replaces the method"
         );
+    }
+
+    /// Issue 3052 -- the flash method's own runner: the image's over the
+    /// board's, gone with the board's method when the image names its own,
+    /// and refused beside a command template.
+    #[test]
+    fn a_flash_runner_merges_with_its_method() {
+        let base = FlashTable {
+            method: Some("west".into()),
+            runner: Some("jlink".into()),
+            ..FlashTable::default()
+        };
+        let image = FlashTable {
+            runner: Some("pyocd".into()),
+            ..FlashTable::default()
+        };
+        assert_eq!(image.over(&base).runner.as_deref(), Some("pyocd"));
+        assert_eq!(
+            FlashTable::default().over(&base).runner.as_deref(),
+            Some("jlink")
+        );
+        let other = FlashTable {
+            method: Some("probe-rs".into()),
+            ..FlashTable::default()
+        };
+        assert_eq!(
+            other.over(&base).runner,
+            None,
+            "a new method starts with no runner"
+        );
+        assert!(base.validate("[board.flash]", true).is_ok());
+        let bad = FlashTable {
+            command: Some(CommandTemplate::try_from("x {hex}".to_string()).unwrap()),
+            runner: Some("pyocd".into()),
+            ..FlashTable::default()
+        };
+        let e = bad.validate("[board.flash]", true).unwrap_err();
+        assert!(e.contains("takes none"), "{e}");
+        let shape = FlashTable {
+            method: Some("west".into()),
+            runner: Some("Py OCD".into()),
+            ..FlashTable::default()
+        };
+        assert!(shape.validate("[board.flash]", true).is_err());
     }
 }

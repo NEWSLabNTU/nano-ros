@@ -102,8 +102,10 @@ your RTOS yet, [add the platform](add-a-platform.md) first.
      `-C` (`"bp.smsc_91c111.enabled=1"`). Real silicon with no
      emulator twin leaves `[board.run]` out.
    - `[board.flash]` names the flasher `method` (`west`, `probe-rs`,
-     `openocd`, `picotool`, …), the `chip` in that flasher's spelling, and the
-     `prepare` steps a person does first. Each step is `say`, `wait_for` (an
+     `openocd`, `picotool`, …), the `chip` in that flasher's spelling, the
+     method's own `runner` when the board's default is not your probe
+     (`runner = "pyocd"` for `west`), and the `prepare` steps a person does
+     first. Each step is `say`, `wait_for` (an
      event such as `usb:<vid>:<pid>`) or `run`.
    - `[board.console]` gives the console `kind` (`stdio`, `serial`, `rtt` or
      `semihosting`), and for serial its `baud`, plus the `usb` id

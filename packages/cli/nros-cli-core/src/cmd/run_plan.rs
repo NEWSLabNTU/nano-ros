@@ -772,6 +772,15 @@ fn resolve_flash(i: Inputs<'_>) -> Result<RunPlan, ResolveError> {
             plan.args.insert("chip".into(), chip.clone());
             prov.set("args.chip", who(image_t.is_some_and(|t| t.chip.is_some())));
         }
+        // Issue 3052 -- the method's own runner (`west flash --runner`), the
+        // image's over the board's; `--runner` replaces it in `finish`.
+        if let Some(r) = &f.runner {
+            plan.args.insert("runner".into(), r.clone());
+            prov.set(
+                "args.runner",
+                who(image_t.is_some_and(|t| t.runner.is_some())),
+            );
+        }
         let steps_from_image = image_t.is_some_and(|t| !t.prepare.is_empty());
         for s in &f.prepare {
             // The table's step and the plan's step have one JSON form
@@ -2257,6 +2266,50 @@ mod tests {
         assert_eq!(p.provenance["runner"], IMAGE);
         assert_eq!(p.args["chip"], "STM32F767ZITx", "the board's chip survives");
         assert_eq!(p.provenance["args.chip"], BOARD);
+    }
+
+    /// Issue 3052 -- `[board.flash] runner` reaches the plan as
+    /// `args.runner` (what the west runner passes as `west flash -r`), the
+    /// image's over the board's, and `--runner` over both.
+    #[test]
+    fn the_flash_runner_comes_from_the_tables_then_the_invocation() {
+        let cat = BoardCatalog::load(&repo_root()).unwrap();
+        let mut d = board(&cat, "nucleo-f767zi-zephyr");
+        d.flash = Some(FlashTable {
+            method: Some("west".into()),
+            runner: Some("jlink".into()),
+            ..FlashTable::default()
+        });
+        let out = BuildOutput::West {
+            build_dir: Some("/b".into()),
+        };
+        let p = go(
+            Verb::Flash,
+            &d,
+            &out,
+            &ImageTables::default(),
+            &Invocation::default(),
+        )
+        .unwrap();
+        assert_eq!(p.args["runner"], "jlink");
+        assert_eq!(p.provenance["args.runner"], BOARD);
+        let tables = ImageTables {
+            flash: Some(FlashTable {
+                runner: Some("pyocd".into()),
+                ..FlashTable::default()
+            }),
+            ..ImageTables::default()
+        };
+        let p = go(Verb::Flash, &d, &out, &tables, &Invocation::default()).unwrap();
+        assert_eq!(p.args["runner"], "pyocd");
+        assert_eq!(p.provenance["args.runner"], IMAGE);
+        let inv = Invocation {
+            runner: Some("linkserver".into()),
+            ..Invocation::default()
+        };
+        let p = go(Verb::Flash, &d, &out, &tables, &inv).unwrap();
+        assert_eq!(p.args["runner"], "linkserver");
+        assert_eq!(p.provenance["args.runner"], INVOCATION);
     }
 
     /// Issue 2379 ruling: a Zephyr QEMU board's `[board.run.qemu]` does not

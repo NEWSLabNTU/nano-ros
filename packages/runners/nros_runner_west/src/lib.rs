@@ -221,8 +221,8 @@ pub fn flash_runner(requested: Option<&str>, yaml: &FlashRunners) -> Result<Stri
     match (requested, &yaml.default) {
         (Some(r), _) if yaml.runners.iter().any(|x| x == r) => Ok(r.to_string()),
         (Some(r), _) => Err(format!(
-            "`--runner {r}`: the board's Zephyr definition configures {} for this build \
-             (zephyr/runners.yaml)",
+            "flash runner `{r}` (from `--runner` or the flash table's `runner`): the board's \
+             Zephyr definition configures {} for this build (zephyr/runners.yaml)",
             have()
         )),
         (None, Some(d)) => Ok(d.clone()),

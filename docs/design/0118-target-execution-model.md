@@ -222,6 +222,8 @@ semihosting = true
 method  = "probe-rs"
 chip    = "STM32F767ZITx"
 prepare = []
+# runner = "pyocd"                # the method's own runner, e.g. `west flash
+#                                 # --runner pyocd` (issue 3052, 2026-11-30)
 
 [board.console]
 kind = "serial"
