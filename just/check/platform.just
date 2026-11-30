@@ -829,10 +829,14 @@ zephyr-rust-main-stack:
 # ceil8(max(static + allowances, measured) * (100 + margin) / 100). Offline;
 # `--validate-table` runs the walker's self-test first, so a broken formula
 # cannot pass the table.
+# Its `[[frame_allow]]` rows are symbol substrings, so each must still name
+# tracked source and carry a reason (`check-max-frame.py --check-allow`); a
+# row whose name left the tree would exempt any later symbol containing it.
 [group("checks")]
 stack-floor-table:
     @python3 scripts/nros-stack-floor.py --validate-table config/stack-floors.toml
     @python3 scripts/stack-floor-drift.py --self-test
+    @python3 scripts/check-max-frame.py --check-allow
 
 # issue 2815 -- no stack frame in nano-ros's own code is over the table's
 # `max_frame` (4096 B) unless the shrink-only `config/max-frame-baseline.json`
