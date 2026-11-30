@@ -96,7 +96,12 @@ def coverage() -> list[str]:
         for role in ROLES:
             d = bx.example_dir(b, role)
             rel = d.relative_to(ROOT)
-            if not d.is_dir():
+            if d.is_dir() and not bx.holds_tracked_files(d, ROOT):
+                # Build output from a checkout of another revision: not an
+                # example, so not a verdict about this tree. Said, not hidden.
+                print(f"{NAME}: note: {rel} holds no tracked file (left-over "
+                      f"build output?); it is not an example", file=sys.stderr)
+            if not d.is_dir() or not bx.holds_tracked_files(d, ROOT):
                 if b.key not in PENDING:
                     bad.append(f"board `{b.key}` has no {role}: expected {rel}")
                 continue
@@ -238,6 +243,26 @@ def self_test() -> None:
         assert "missing from the committed example: extra" in got, got
         assert "differs: src/x_bringup/system.toml" in got, got
         assert image_boards(a) == set(), image_boards(a)
+
+    # An example directory holding only UNTRACKED files is not an example.
+    from git_hook_env import nros_clear_inherited_git_env
+
+    saved = dict(os.environ)
+    nros_clear_inherited_git_env()  # never the caller's repository (issue 0986)
+    try:
+        with tempfile.TemporaryDirectory(prefix="nros-board-examples-selftest-") as t:
+            repo = Path(t)
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            for name in ("talker", "residue"):
+                (repo / name / "src/x_bringup").mkdir(parents=True)
+                (repo / name / "src/x_bringup/system.toml").write_text(
+                    '[image.one]\nboard = "my-board"\n')
+            subprocess.run(["git", "-C", str(repo), "add", "talker"], check=True)
+            assert bx.holds_tracked_files(repo / "talker", repo)
+            assert not bx.holds_tracked_files(repo / "residue", repo)
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
 
 
 def main() -> int:

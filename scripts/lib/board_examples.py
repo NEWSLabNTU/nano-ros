@@ -83,6 +83,13 @@ def boards(root: Path = REPO) -> list[Board]:
     ]
 
 
+def holds_tracked_files(d: Path, root: Path = REPO) -> bool:
+    """Does `d` hold a file this repository tracks? An example is committed
+    files; a directory with none (the build output a checkout of another
+    revision left behind) is not one, whatever its `system.toml` says."""
+    return any(True for _ in tracked(d, repo=root))
+
+
 def example_dir(board: Board, role: str) -> Path:
     name = f"{role}-{board.key}" if board.several else role
     return board.pkg / "examples" / name
@@ -108,7 +115,7 @@ def examples(root: Path = REPO) -> list[Example]:
     for b in boards(root):
         for role in ROLES:
             d = example_dir(b, role)
-            if not d.is_dir():
+            if not d.is_dir() or not holds_tracked_files(d, root):
                 continue
             for iid, (board, bringup) in sorted(images(d, root).items()):
                 if board in b.names:
