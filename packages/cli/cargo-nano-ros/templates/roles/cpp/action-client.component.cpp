@@ -110,7 +110,7 @@ void FibonacciClient::on_tick() {
     if (ret != 0) {
         return ::rclcpp::Result(ret);
     }
-    return node.create_wall_timer<FibonacciClient, &FibonacciClient::on_tick>(timer_, 500, this);
+    return node.create_wall_timer<FibonacciClient, &FibonacciClient::on_tick>(timer_, 1000, this);
 }
 
 } // namespace @NS@
