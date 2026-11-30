@@ -71,6 +71,11 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 serde_yaml_ng = "0.10"
 sha2 = "0.10"
+# `nros setup` unpacks a `.zip` / `.whl` store dist in-process, so a fresh host
+# needs no system `unzip` (the book's first `nros setup` failed on one). Deflate
+# only, through flate2 on zlib-rs (pure Rust): every zip the index ships is stored
+# or deflated, and nothing here writes one.
+zip = { version = "9.6.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 # The nearest names in a discovery verb's refusal (cmd::frame); clap already
 # builds it for its own suggestions.
 strsim = "0.11"

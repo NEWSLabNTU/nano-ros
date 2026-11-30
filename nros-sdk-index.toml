@@ -706,13 +706,12 @@ install = "cargo install --path . --root {prefix} --locked"
 version = "17.0.6-nros1"
 need = "required"
 upstream = "17.0.6" # = the clang-format wheel version on PyPI
-system = ["unzip"]
 smoke = [
     { run = "bin/clang-format --version", expect = "17.0.6" },
 ]
-dist.linux-x86_64 = { url = "https://files.pythonhosted.org/packages/89/df/5296c3eca534eedef32813cd38b3436c86f0eabcda2238060f73e45ef37d/clang_format-17.0.6-py2.py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", sha256 = "2a1323ca5322e0dead521223155fe2ae1ba81d50abab8e20aaac28f6a94f23b9", install = "unzip -q -o {archive} -d {prefix}/.wheel && install -Dm755 {prefix}/.wheel/clang_format/data/bin/clang-format {prefix}/bin/clang-format && rm -rf {prefix}/.wheel", floor = { glibc = "2.16", glibcxx = "3.4.19" } }
-dist.linux-arm64 = { url = "https://files.pythonhosted.org/packages/2e/a5/78fe6b7b6947a1d90dcb451caf9c63895fa84d7fc453865a64d770aae242/clang_format-17.0.6-py2.py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", sha256 = "5cda40badfb01818ece739509d9cde678fc02660180cc1a55156782ef203704d", install = "unzip -q -o {archive} -d {prefix}/.wheel && install -Dm755 {prefix}/.wheel/clang_format/data/bin/clang-format {prefix}/bin/clang-format && rm -rf {prefix}/.wheel", floor = { glibc = "2.17", glibcxx = "3.4.19" } }
-dist.macos-arm64 = { url = "https://files.pythonhosted.org/packages/5b/0a/d112aea9f0272e2c5558a2e9cf50229c846892dadf585f2a98fa0ba22385/clang_format-17.0.6-py2.py3-none-macosx_11_0_arm64.whl", sha256 = "195014a589fde9e2bec447ee1f2efd31f8c9f773b10aa66b510beae6997e6bc5", install = "unzip -q -o {archive} -d {prefix}/.wheel && install -Dm755 {prefix}/.wheel/clang_format/data/bin/clang-format {prefix}/bin/clang-format && rm -rf {prefix}/.wheel", floor = { macos = "11.0" } }
+dist.linux-x86_64 = { url = "https://files.pythonhosted.org/packages/89/df/5296c3eca534eedef32813cd38b3436c86f0eabcda2238060f73e45ef37d/clang_format-17.0.6-py2.py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", sha256 = "2a1323ca5322e0dead521223155fe2ae1ba81d50abab8e20aaac28f6a94f23b9", install = "install -Dm755 {unpacked}/clang_format/data/bin/clang-format {prefix}/bin/clang-format", floor = { glibc = "2.16", glibcxx = "3.4.19" } }
+dist.linux-arm64 = { url = "https://files.pythonhosted.org/packages/2e/a5/78fe6b7b6947a1d90dcb451caf9c63895fa84d7fc453865a64d770aae242/clang_format-17.0.6-py2.py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", sha256 = "5cda40badfb01818ece739509d9cde678fc02660180cc1a55156782ef203704d", install = "install -Dm755 {unpacked}/clang_format/data/bin/clang-format {prefix}/bin/clang-format", floor = { glibc = "2.17", glibcxx = "3.4.19" } }
+dist.macos-arm64 = { url = "https://files.pythonhosted.org/packages/5b/0a/d112aea9f0272e2c5558a2e9cf50229c846892dadf585f2a98fa0ba22385/clang_format-17.0.6-py2.py3-none-macosx_11_0_arm64.whl", sha256 = "195014a589fde9e2bec447ee1f2efd31f8c9f773b10aa66b510beae6997e6bc5", install = "install -Dm755 {unpacked}/clang_format/data/bin/clang-format {prefix}/bin/clang-format", floor = { macos = "11.0" } }
 
 # Micro-XRCE-DDS Agent — the host daemon the XRCE-DDS RMW connects to (the
 # counterpart to zenohd for the rmw-xrce path). Source build is a CMake
@@ -862,14 +861,14 @@ smoke = [
 # the FALLBACK for a host they ship no asset for; `dist_for(host)` is consulted
 # first, so it only runs where it has to.
 #
-# Each carries its own `install`, because the default unpack (`tar -xf` into the
-# prefix) cannot take these: they are zips, and they hold a BARE `ninja` with no
-# `bin/` directory. That is what an upstream asset looks like when it was not
-# built to our mirror's shape, and it is why `DistArtifact.install` exists.
-dist.linux-x86_64 = { url = "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-linux.zip", sha256 = "5749cbc4e668273514150a80e387a957f933c6ed3f5f11e03fb30955e2bbead6", install = "unzip -o {archive} -d {prefix}/bin && chmod +x {prefix}/bin/ninja", floor = { glibc = "2.15", glibcxx = "3.4.21" } }
-dist.linux-arm64 = { url = "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-linux-aarch64.zip", sha256 = "fd2cacc8050a7f12a16a2e48f9e06fca5c14fc4c2bee2babb67b58be17a607fc", install = "unzip -o {archive} -d {prefix}/bin && chmod +x {prefix}/bin/ninja", floor = { glibc = "2.17", glibcxx = "3.4.21" } }
-dist.macos-arm64 = { url = "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-mac.zip", sha256 = "c99048673aa765960a99cf10c6ddb9f1fad506099ff0a0e137ad8960a88f321b", install = "unzip -o {archive} -d {prefix}/bin && chmod +x {prefix}/bin/ninja", floor = { macos = "11.0" } }
-system = ["unzip"]
+# Each carries its own `install`, because these zips hold a BARE `ninja` with
+# no `bin/` directory: `nros setup` unpacks a zip in-process into `{unpacked}`
+# (issue 3044, so no host `unzip`), and the step places the binary. That is
+# what an upstream asset looks like when it was not built to our mirror's
+# shape, and it is why `DistArtifact.install` exists.
+dist.linux-x86_64 = { url = "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-linux.zip", sha256 = "5749cbc4e668273514150a80e387a957f933c6ed3f5f11e03fb30955e2bbead6", install = "mkdir -p {prefix}/bin && cp {unpacked}/ninja {prefix}/bin/ninja && chmod +x {prefix}/bin/ninja", floor = { glibc = "2.15", glibcxx = "3.4.21" } }
+dist.linux-arm64 = { url = "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-linux-aarch64.zip", sha256 = "fd2cacc8050a7f12a16a2e48f9e06fca5c14fc4c2bee2babb67b58be17a607fc", install = "mkdir -p {prefix}/bin && cp {unpacked}/ninja {prefix}/bin/ninja && chmod +x {prefix}/bin/ninja", floor = { glibc = "2.17", glibcxx = "3.4.21" } }
+dist.macos-arm64 = { url = "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-mac.zip", sha256 = "c99048673aa765960a99cf10c6ddb9f1fad506099ff0a0e137ad8960a88f321b", install = "mkdir -p {prefix}/bin && cp {unpacked}/ninja {prefix}/bin/ninja && chmod +x {prefix}/bin/ninja", floor = { macos = "11.0" } }
 # Fallback only. Verified 2026-08-31 that it does produce a 1.13.2 binary, so a
 # host off the three asset arches is not stranded.
 [tool.ninja.source]
@@ -1028,13 +1027,12 @@ smoke = [
     # when its pinned rust toolchain is absent.
     { run = "bin/verus --version", expect = "Verus" },
 ]
-# The dist is a zip; `tar` cannot read one. Same declaration, same reason, as
-# `[tool.ninja]`. Nothing else: the bundle's external closure is base glibc only.
-system = ["unzip"]
+# The dist is a zip, which `nros setup` unpacks in-process (issue 3044), so it
+# needs no host program. The bundle's external closure is base glibc only.
 upstream = "release/0.2026.06.28.1847ab3" # verus-lang/verus release tag (SSOT)
-dist.linux-x86_64 = { url = "https://github.com/verus-lang/verus/releases/download/release/0.2026.06.28.1847ab3/verus-0.2026.06.28.1847ab3-x86-linux.zip", sha256 = "b12a622a2f44c31e72a459fc8b764e8d4bd2275e54995d21c405771b316a81e7", install = "rm -rf {prefix}/bin {prefix}/.unpack && unzip -q -o {archive} -d {prefix}/.unpack && mv {prefix}/.unpack/verus-x86-linux {prefix}/bin && rmdir {prefix}/.unpack && chmod +x {prefix}/bin/verus {prefix}/bin/cargo-verus {prefix}/bin/z3 {prefix}/bin/rust_verify", floor = { glibc = "2.34", glibcxx = "3.4.26" } }
-dist.macos-arm64 = { url = "https://github.com/verus-lang/verus/releases/download/release/0.2026.06.28.1847ab3/verus-0.2026.06.28.1847ab3-arm64-macos.zip", sha256 = "225978b94c0f75edeeee76a042bc865afe0e76e87ceb97a305ea89ab21183d98", install = "rm -rf {prefix}/bin {prefix}/.unpack && unzip -q -o {archive} -d {prefix}/.unpack && mv {prefix}/.unpack/verus-arm64-macos {prefix}/bin && rmdir {prefix}/.unpack && chmod +x {prefix}/bin/verus {prefix}/bin/cargo-verus {prefix}/bin/z3 {prefix}/bin/rust_verify", floor = { macos = "11.0" } }
-dist.macos-x86_64 = { url = "https://github.com/verus-lang/verus/releases/download/release/0.2026.06.28.1847ab3/verus-0.2026.06.28.1847ab3-x86-macos.zip", sha256 = "4d6b27a6e96079b56d910ec9290485467985aa9f8d68de03c5ca19a91312be75", install = "rm -rf {prefix}/bin {prefix}/.unpack && unzip -q -o {archive} -d {prefix}/.unpack && mv {prefix}/.unpack/verus-x86-macos {prefix}/bin && rmdir {prefix}/.unpack && chmod +x {prefix}/bin/verus {prefix}/bin/cargo-verus {prefix}/bin/z3 {prefix}/bin/rust_verify", floor = { macos = "11.0" } }
+dist.linux-x86_64 = { url = "https://github.com/verus-lang/verus/releases/download/release/0.2026.06.28.1847ab3/verus-0.2026.06.28.1847ab3-x86-linux.zip", sha256 = "b12a622a2f44c31e72a459fc8b764e8d4bd2275e54995d21c405771b316a81e7", install = "rm -rf {prefix}/bin && mv {unpacked}/verus-x86-linux {prefix}/bin && chmod +x {prefix}/bin/verus {prefix}/bin/cargo-verus {prefix}/bin/z3 {prefix}/bin/rust_verify", floor = { glibc = "2.34", glibcxx = "3.4.26" } }
+dist.macos-arm64 = { url = "https://github.com/verus-lang/verus/releases/download/release/0.2026.06.28.1847ab3/verus-0.2026.06.28.1847ab3-arm64-macos.zip", sha256 = "225978b94c0f75edeeee76a042bc865afe0e76e87ceb97a305ea89ab21183d98", install = "rm -rf {prefix}/bin && mv {unpacked}/verus-arm64-macos {prefix}/bin && chmod +x {prefix}/bin/verus {prefix}/bin/cargo-verus {prefix}/bin/z3 {prefix}/bin/rust_verify", floor = { macos = "11.0" } }
+dist.macos-x86_64 = { url = "https://github.com/verus-lang/verus/releases/download/release/0.2026.06.28.1847ab3/verus-0.2026.06.28.1847ab3-x86-macos.zip", sha256 = "4d6b27a6e96079b56d910ec9290485467985aa9f8d68de03c5ca19a91312be75", install = "rm -rf {prefix}/bin && mv {unpacked}/verus-x86-macos {prefix}/bin && chmod +x {prefix}/bin/verus {prefix}/bin/cargo-verus {prefix}/bin/z3 {prefix}/bin/rust_verify", floor = { macos = "11.0" } }
 
 # --- retired host tools (issue 2716) ---
 #
@@ -2139,7 +2137,7 @@ check = { cmd = "cmake" }
 
 [prereq.unzip]
 role = "workspace"
-why = "unpacks the upstream ninja and verus release zips ([tool.ninja] / [tool.verus] dist install steps) and the dtc/libmetal archives the NuttX kernel build downloads ([source.nuttx-kernel], issue 2068); tar cannot read a zip"
+why = "unpacks the dtc/libmetal archives the NuttX kernel build downloads ([source.nuttx-kernel], issue 2068); store zips are unpacked by nros setup itself"
 apt = ["unzip"]
 dnf = ["unzip"]
 pacman = ["unzip"]
