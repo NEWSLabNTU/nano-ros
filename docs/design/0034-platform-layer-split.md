@@ -5,7 +5,7 @@ status: Stable
 area: platform-board-rtos
 since: 2026-06
 last-reviewed: 2026-11-14
-implements-tracked-by: [phase-230]
+implements-tracked-by: [phase-230, phase-593]
 supersedes: []
 superseded-by: null
 ---
@@ -222,6 +222,64 @@ outside the platform port that legitimately defines the `nros_platform_*`
 symbol. Advisory while the inventory is migrated; flips to hard-fail when
 the worklist is empty. This keeps the boundary from re-rotting.
 
+### D9. An unstated Zephyr heap is the RAM the image leaves free
+
+> **Ruled 2026-11-30 (user), built in [phase-593].** Closes
+> [issue 3055](../issues/3055-zephyr-rust-default-heap-overflows-small-ram.md).
+
+D4 says the port owns and initializes the arena. Through 2026-11 the Zephyr
+arena was a fixed `.bss` static whose size was a Kconfig arm chosen from the
+image's capabilities (64 KiB C/C++, 128 KiB Rust, 112 KiB with parameter
+services, 192 KiB with lifecycle, plus derived per-node terms). The arm is a
+DEMAND: what the image was measured to need, plus headroom. It does not
+depend on the board, so a board with less RAM than the in-tree ones overflows
+at link on its first image. Every small-RAM board patched that by hand with
+`[knobs.memory] heap_bytes`, and an out-of-tree board inherits none of those
+patches.
+
+On Zephyr, when nothing states the heap's size:
+
+1. **The arena is the rest of RAM.** At boot the port initialises the rlsf
+   arena over `[_end, SRAM end)`, aligned. This is the computation Zephyr's
+   own libc uses for `CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=-1`
+   (`lib/libc/common/source/stdlib/malloc.c`), so the arena is exactly the
+   RAM the link left unused, on any board.
+2. **The derived demand is a link-time floor.** The arm, with its derived
+   per-node and per-machine terms, keeps its meaning and becomes
+   `NROS_MEMORY_HEAP_FLOOR`. A linker `ASSERT` refuses an image whose free
+   RAM is below it, naming `heap_bytes` and both numbers. The failure moves
+   from "overflowed by N bytes" to "the heap this image needs does not fit",
+   at the same step, and it never moves to run time.
+3. **The span stays visible.** `mem-report` and the sizing descriptor read
+   symbols, so an arena set up at boot is invisible to them unless it says
+   what it is. The image carries the floor as a symbol, and the arena span
+   follows from `_end` and the SRAM end, which are in the ELF. Both tools
+   report "statics, floor, arena", so the question "how much RAM does this
+   image need" is answered by statics plus floor, never by "all of it". The
+   boot record prints the span the arena actually got.
+4. **The end of RAM must be free.** The arena is taken only where the link
+   placed nothing above `_end` in the SRAM region. A board whose end of RAM is
+   already claimed (a stack, a `noinit` or no-cache region, an Xtensa
+   `_heap_sentry` layout) is refused at build, never written over. The same
+   check runs post-link on every in-scope board.
+5. **libc gets a fixed arena.** Zephyr's libc defaults to `-1` too, and two
+   arenas cannot both be the rest of RAM. libc malloc still serves C++ `new`
+   and picolibc itself, so its fixed size is MEASURED (peak libc use, zenoh
+   and Cyclone, C and C++, native_sim and mps2) before it is chosen. An
+   undersized libc arena fails at run time, which is worse than the link
+   failure this decision removes.
+
+Stated sizes keep today's behaviour: `[image.<id>.knobs.memory]
+heap_bytes`, a board's `[knobs.memory]`, `CONFIG_NROS_MEMORY_HEAP_BYTES` or
+the environment give a fixed static of that size, and a stated size below the
+floor is warned about as before. These targets keep the fixed static:
+`native_sim` (`ARCH_POSIX` has no `_end`-to-SRAM-end range), MMU targets and
+`USERSPACE` builds, whose memory partitions the fixed static already fits.
+
+Not in scope: FreeRTOS, ThreadX and bare metal keep their own sizing (D4).
+The executor's backing static is unchanged; it is part of the statics the
+arena follows.
+
 ## Decision
 
 1. **C-side funnel first** (the starter): route zenoh-pico `z_malloc`/
@@ -330,6 +388,9 @@ scope (the lint excludes the vendored submodule).
   vendored zenoh-pico `z_*` scalar funnel (D3 on RTOS) + the alias-TU dedup
   (D3 "one bridge") are the CI-relink-gated remainder. D2 boundary recorded
   in [platform-c-abi.md].
+- 2026-11-30: D9 -- an unstated Zephyr heap is the RAM the image leaves free,
+  with the derived demand as a link-time floor (user ruling; [phase-593],
+  [issue 3055]).
 
 ## See also
 
@@ -346,9 +407,12 @@ scope (the lint excludes the vendored submodule).
 - [issue 0006](../issues/archived/0006-rtos-dual-heap.md) — the dual-heap / unified
   stats item this RFC's alloc unification resolves.
 - [phase-230](../roadmap/archived/phase-230-platform-layer-split.md) — work breakdown.
+- [phase-593] — D9, the Zephyr heap as the rest of RAM.
 
 [platform-c-abi.md]: ../../book/src/reference/platform-api.md
 [issue 0006]: ../issues/archived/0006-rtos-dual-heap.md
+[phase-593]: ../roadmap/phase-593-zephyr-heap-rest-of-ram.md
+[issue 3055]: ../issues/3055-zephyr-rust-default-heap-overflows-small-ram.md
 
 ## Review (2026-11-13, phase-555 W2)
 
