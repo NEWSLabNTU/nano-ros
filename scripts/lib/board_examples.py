@@ -17,6 +17,7 @@ derives a build row from each). The Rust side of the same rule is
 from __future__ import annotations
 
 from dataclasses import dataclass
+import functools
 from pathlib import Path
 
 try:
@@ -50,10 +51,32 @@ class Example:
     lang: str  # "rust" or "cpp": its node package's build file decides
 
 
+@functools.lru_cache(maxsize=None)
+def _board_tree(root: Path) -> tuple[Path, ...]:
+    """Every tracked file under `packages/boards`, listed ONCE per process and
+    root. Asking git per example and per question was 85 forks a manifest
+    read, paid by every reader of the derived rows (each Rust test that loads
+    the manifest among them)."""
+    return tuple(tracked(root / BOARDS_REL, repo=root))
+
+
+def _tracked_in(d: Path, root: Path, name: str | None = None) -> list[Path]:
+    """`tracked(d, name=name, repo=root)`, answered from the one listing when
+    `d` is under `packages/boards` (where every caller here asks)."""
+    base = root / BOARDS_REL
+    try:
+        Path(d).relative_to(base)
+    except ValueError:
+        return tracked(d, name=name, repo=root)
+    d = Path(d)
+    return [f for f in _board_tree(root)
+            if (f == d or d in f.parents) and (name is None or f.name == name)]
+
+
 def node_lang(example: Path, bringup: str, root: Path = REPO) -> str:
     """The example's node language: a tracked `Cargo.toml` in a package of
     `src/` other than the bringup is Rust, else C/C++ (`cpp`)."""
-    for f in tracked(example / "src", name="Cargo.toml", repo=root):
+    for f in _tracked_in(example / "src", root, name="Cargo.toml"):
         if f.parent != example / bringup:
             return "rust"
     return "cpp"
@@ -66,7 +89,7 @@ def boards(root: Path = REPO) -> list[Board]:
     `nros new --board <key>` resolves to this board: `threadx` is an alias on
     both ThreadX boards."""
     entries: list[tuple[Path, list[str], int]] = []
-    for f in sorted(tracked(root / BOARDS_REL, name="nros-board.toml", repo=root)):
+    for f in sorted(_tracked_in(root / BOARDS_REL, root, name="nros-board.toml")):
         if "examples" in f.relative_to(root / BOARDS_REL).parts:
             continue
         found = [b["names"] for b in tomllib.loads(f.read_text()).get("board", [])
@@ -87,7 +110,7 @@ def holds_tracked_files(d: Path, root: Path = REPO) -> bool:
     """Does `d` hold a file this repository tracks? An example is committed
     files; a directory with none (the build output a checkout of another
     revision left behind) is not one, whatever its `system.toml` says."""
-    return any(True for _ in tracked(d, repo=root))
+    return bool(_tracked_in(d, root))
 
 
 def zephyr_west_board(board: Board) -> str | None:
@@ -108,7 +131,7 @@ def images(example: Path, root: Path = REPO) -> dict[str, tuple[str, str]]:
     """`{image id: (board, bringup dir relative to the example)}` over every
     tracked `system.toml` in the example, build output excluded."""
     out: dict[str, tuple[str, str]] = {}
-    for f in tracked(example, name="system.toml", repo=root):
+    for f in _tracked_in(example, root, name="system.toml"):
         rel = f.relative_to(example)
         if BUILD_OUTPUT & set(rel.parts):
             continue
