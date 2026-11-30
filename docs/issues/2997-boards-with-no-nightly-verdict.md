@@ -114,3 +114,32 @@ run there are not evidence for any board's status.
 - A nightly, and a run-matrix run, whose `board-results` gives
   QemuBaremetal, NuttxArm and NuttxRiscv a verdict, or names the board in
   the lane-health report when it still has none.
+
+## Derived consumer lanes reverted for nros12 (2026-11-30)
+
+The derived per-board consumer set (cea04c37b0, with its follow-up
+5401f5432d) was reverted before the nros12 release. With it, the nightly at
+the release candidate c9cf98690d went red in five board jobs (ThreadxRiscv64,
+NuttxArm, QemuBaremetal, ThreadxLinux, FreertosMps2), with 12 real failures
+and none in product code:
+
+- 10 were `Test fixture binary MISSING for an in-lane coordinate`. Each board
+  job now ran a consumer whose host-side peer it never builds:
+  `bins/int32-sink` and `bins/lifecycle-driver` (`target-linux`), and the c
+  workspace's `linux_robot2` entry.
+- 2 were `[UNMET PRECONDITION]` for runner setup those jobs never had: the
+  XRCE Agent (QemuBaremetal) and the `qemu-br` host bridge (FreertosMps2).
+
+**Re-landing needs**, all together:
+
+1. cea04c37b0's derived consumers, with 5401f5432d.
+2. Serving-peer builds for platform scopes and boards: `lane-coords --scope
+   … --modules`, through one `nros_scope_build_peers` helper that `just build
+   <platform>`, `_test-scope` and the nightly Build step all use.
+3. Platform scopes unclaim `host-bridge` and `rt-sched`, so a bridge cell
+   lane-skips before it probes.
+4. `just qemu setup` provisions the XRCE Agent.
+5. The scope coverage test reads rows with a `--strict-coords` (a row's own
+   coordinate or its `serves` only). Plain `--coords-from` keeps every
+   fail-closed unattributable row, which over-reads a platform scope: that was
+   a 123-row disagreement on the linux scope.
