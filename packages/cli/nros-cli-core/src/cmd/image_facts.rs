@@ -97,6 +97,19 @@ pub struct Args {
     /// may or may not belong to a workspace.
     #[arg(long)]
     pub if_present: bool,
+
+    /// Resolve EVERY image the workspace declares and print them all, as a
+    /// JSON array (needs `--json`).
+    ///
+    /// The fixture manifest's question: where does each cmake image build?
+    /// The answer is the planner's own `cmake_build_dir`, so a reader never
+    /// restates the layout.
+    #[arg(long, requires = "json", conflicts_with_all = ["image", "for_entry", "cmake"])]
+    pub all: bool,
+
+    /// Print JSON instead of `key=value` lines.
+    #[arg(long, conflicts_with = "cmake")]
+    pub json: bool,
 }
 
 /// Walk up to the workspace root from anywhere inside it.
@@ -229,36 +242,18 @@ pub fn run(args: Args) -> Result<()> {
         }
     };
 
-    let build_args = crate::cmd::build::Args {
-        images: qualified_image(args.image.as_deref(), &start)
-            .into_iter()
-            .collect(),
-        workspace: Some(root.clone()),
-        nano_ros_path: args.nano_ros_path.clone(),
-        // A query resolves; it never runs west, so no Zephyr is looked for.
-        zephyr_workspace: None,
-        // Selecting BY ENTRY means every image has to be resolved before one
-        // can be chosen.
-        board: None,
-        all: args.for_entry.is_some(),
-        dry_run: true,
-        verbose: false,
-        explain_sizing: false,
-        offline: true,
-        // phase-420 W7 — a QUERY resolves the whole workspace. Narrowing it
-        // would answer a question nobody asked.
-        selection: Default::default(),
-        continue_on_error: false,
-        cmake_args: Vec::new(),
-        cargo_args: Vec::new(),
-        profile: None,
-        jobs: None,
-        parallel_workers: None,
-        build_base: None,
-        check: None,
-        allow_overriding: Vec::new(),
-        native_args: Vec::new(),
-    };
+    if args.all {
+        let rows = all_facts(&root, args.nano_ros_path.clone())?;
+        println!("{}", serde_json::to_string_pretty(&rows)?);
+        return Ok(());
+    }
+
+    let build_args = query_args(
+        qualified_image(args.image.as_deref(), &start),
+        &root,
+        args.nano_ros_path.clone(),
+        args.for_entry.is_some(),
+    );
 
     // `plan_query`, never `plan_builds`: issue 1716.
     let plans = match crate::cmd::build::plan_query(&build_args) {
@@ -314,12 +309,61 @@ pub fn run(args: Args) -> Result<()> {
             .ok()
             .map(|m| m.name)
     });
-    if args.cmake {
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&as_json(plan, &root))?);
+    } else if args.cmake {
         print!("{}", as_cmake(plan, &root, module_backend.as_deref()));
     } else {
         print!("{}", as_plain(plan, &root));
     }
     Ok(())
+}
+
+/// The build args a QUERY plans with: one image, or every image (`all`).
+fn query_args(
+    image: Option<String>,
+    root: &std::path::Path,
+    nano_ros_path: Option<PathBuf>,
+    all: bool,
+) -> crate::cmd::build::Args {
+    crate::cmd::build::Args {
+        images: image.into_iter().collect(),
+        workspace: Some(root.to_path_buf()),
+        nano_ros_path,
+        // A query resolves; it never runs west, so no Zephyr is looked for.
+        zephyr_workspace: None,
+        // Selecting BY ENTRY means every image has to be resolved before one
+        // can be chosen.
+        board: None,
+        all,
+        dry_run: true,
+        verbose: false,
+        explain_sizing: false,
+        offline: true,
+        // phase-420 W7 — a QUERY resolves the whole workspace. Narrowing it
+        // would answer a question nobody asked.
+        selection: Default::default(),
+        continue_on_error: false,
+        cmake_args: Vec::new(),
+        cargo_args: Vec::new(),
+        profile: None,
+        jobs: None,
+        parallel_workers: None,
+        build_base: None,
+        check: None,
+        allow_overriding: Vec::new(),
+        native_args: Vec::new(),
+    }
+}
+
+/// Every image of the workspace at `root`, as the JSON objects
+/// `nros dev image facts --all --json` prints.
+pub(crate) fn all_facts(
+    root: &std::path::Path,
+    nano_ros_path: Option<PathBuf>,
+) -> Result<Vec<serde_json::Value>> {
+    let plans = crate::cmd::build::plan_query(&query_args(None, root, nano_ros_path, true))?;
+    Ok(plans.iter().map(|p| as_json(p, root)).collect())
 }
 
 /// `set()` lines, quoted so a path with a space survives.
@@ -378,6 +422,24 @@ fn as_cmake(
         put("STACK_FLOOR_MODE", "raise");
     }
     out
+}
+
+/// The facts as one JSON object: the plain keys, with `cmake_build_dir`
+/// relative to the workspace root (or `null` off the cmake road).
+fn as_json(plan: &crate::cmd::build::ResolvedBuild, root: &std::path::Path) -> serde_json::Value {
+    serde_json::json!({
+        "qualified": plan.qualified,
+        "board": plan.board,
+        "platform": plan.platform,
+        "workspace": root.display().to_string(),
+        "driver": format!("{:?}", plan.driver).to_lowercase(),
+        "rmw": plan.rmw,
+        "entry_package": plan.entry_package,
+        "target": plan.target,
+        "profile": plan.profile,
+        "cmake_build_dir": plan.cmake_build_dir,
+        "features": plan.capabilities,
+    })
 }
 
 fn as_plain(plan: &crate::cmd::build::ResolvedBuild, root: &std::path::Path) -> String {

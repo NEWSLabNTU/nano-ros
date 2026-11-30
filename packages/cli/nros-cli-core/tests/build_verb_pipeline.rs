@@ -2040,6 +2040,8 @@ fn image_facts_writes_nothing() {
             cmake: true,
             for_entry: Some("linux_entry".to_string()),
             if_present: false,
+            all: false,
+            json: false,
         })
         .expect("the query answers");
     }

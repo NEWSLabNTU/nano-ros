@@ -15713,17 +15713,20 @@ mod per_image_configure_tests {
             .unwrap()
     }
 
-    /// Every GENERATED workspace fixture row (`image = …`) states its cmake
-    /// build dir as a literal `build_subdir`, and the fixture build and the
-    /// test locators both read that literal. Before W4 the coordinate could not
-    /// move under it; now an image's configuration moves it (`-cfg<hash>`), so
-    /// the literal is checked against the one derivation instead of trusted.
+    /// The query the fixture manifest asks for a generated cmake image's build
+    /// dir (`nros dev image facts --all --json`, read by
+    /// `scripts/lib/cmake_build_dirs.py`) is the planner's own
+    /// `cmake_build_dir_for`, never a second spelling of it: for every
+    /// generated cmake workspace row, the `cmake_build_dir` the query prints
+    /// equals what [`fixture_row_cmake_build_dir`] derives. The manifest names
+    /// no build dir, so this is what holds the derived value to `nros build`.
     #[test]
-    fn every_generated_workspace_fixture_row_names_its_cmake_build_dir() {
+    fn the_build_dir_query_is_the_planners_derivation() {
         let repo = repo_root();
         let manifest = fixtures_manifest(&repo);
         let catalog =
             crate::orchestration::board_descriptor::BoardCatalog::load(&repo).expect("catalog");
+        let mut facts: BTreeMap<String, Vec<serde_json::Value>> = BTreeMap::new();
         let mut checked = 0usize;
         let mut wrong = Vec::new();
         for row in manifest
@@ -15732,11 +15735,10 @@ mod per_image_configure_tests {
             .into_iter()
             .flatten()
         {
-            let (Some(dir), Some(bringup), Some(image_id), Some(subdir)) = (
+            let (Some(dir), Some(bringup), Some(image_id)) = (
                 row.get("dir").and_then(|v| v.as_str()),
                 row.get("bringup").and_then(|v| v.as_str()),
                 row.get("image").and_then(|v| v.as_str()),
-                row.get("build_subdir").and_then(|v| v.as_str()),
             ) else {
                 continue;
             };
@@ -15750,7 +15752,7 @@ mod per_image_configure_tests {
                     .map(nros_lang::Language::parse),
                 Some(Ok(nros_lang::Language::Rust))
             );
-            match fixture_row_cmake_build_dir(
+            let want = match fixture_row_cmake_build_dir(
                 &repo,
                 &catalog,
                 dir,
@@ -15758,16 +15760,32 @@ mod per_image_configure_tests {
                 Some(image_id),
                 non_rust,
             ) {
-                Err(e) => wrong.push(e),
-                Ok(None) => {}
-                Ok(Some(want)) => {
-                    checked += 1;
-                    if want != subdir {
-                        wrong.push(format!(
-                            "{dir} {bringup}:{image_id}: build_subdir = {subdir:?}, nros build uses {want:?}"
-                        ));
-                    }
+                Err(e) => {
+                    wrong.push(e);
+                    continue;
                 }
+                Ok(None) => continue,
+                Ok(Some(want)) => want,
+            };
+            let rows = facts.entry(dir.to_string()).or_insert_with(|| {
+                crate::cmd::image_facts::all_facts(&repo.join(dir), None).expect("image facts")
+            });
+            let qualified = format!(
+                "{}:{image_id}",
+                std::path::Path::new(bringup)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap()
+            );
+            let got = rows
+                .iter()
+                .find(|f| f["qualified"] == qualified.as_str())
+                .and_then(|f| f["cmake_build_dir"].as_str());
+            checked += 1;
+            if got != Some(want.as_str()) {
+                wrong.push(format!(
+                    "{dir} {qualified}: the query prints {got:?}, nros build uses {want:?}"
+                ));
             }
         }
         assert!(
@@ -15776,8 +15794,7 @@ mod per_image_configure_tests {
         );
         assert!(
             wrong.is_empty(),
-            "examples/fixtures.toml `build_subdir` disagrees with `cmake_coordinate` \
-             (phase-481 W4 — write what nros build uses):\n  {}",
+            "`nros dev image facts --all --json` disagrees with `cmake_coordinate`:\n  {}",
             wrong.join("\n  ")
         );
     }

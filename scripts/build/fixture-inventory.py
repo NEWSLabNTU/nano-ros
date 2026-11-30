@@ -162,8 +162,30 @@ def manifest_fixture_rows(manifest):
         }
 
 
-def workspace_rows(manifest):
-    for row in manifest.get("workspace_fixture", []):
+def workspace_rows(manifest_path):
+    # Through the manifest's own loader: it appends the derived board-example
+    # rows and DERIVES a generated cmake image's `build_subdir` from the CLI.
+    # Reading the TOML table here saw neither.
+    fm = _fixtures_manifest()
+    loaded = fm.load_workspace_fixtures(manifest_path)
+    fm.warn_unknown_build_dirs(loaded)
+    for row in loaded:
+        if row.get(fm.BUILD_DIR_UNKNOWN):
+            yield {
+                "source": "examples/fixtures.toml",
+                "id": row.get("id", ""),
+                "platform": row.get("platform", ""),
+                "kind": "workspace",
+                "lang": row.get("lang", ""),
+                "rmw": row.get("rmw", ""),
+                "role": row.get("entry", ""),
+                "dir": row.get("dir", ""),
+                "build_root": f"UNKNOWN ({row[fm.BUILD_DIR_UNKNOWN]})",
+                "scheduler": f"scripts/build/workspace-fixtures-build.sh {row.get('platform', '')}",
+                "shared_mutation": "",
+                "notes": f"bringup={row.get('bringup', '')}; entry={row.get('entry', '')}",
+            }
+            continue
         build_root = row.get("target_dir") if row.get("lang") == "rust" else row.get("build_subdir", "")
         mutations = [f"{row.get('dir', '')}/{row.get('codegen_out', '')}"]
         if row.get("lang") == "rust":
@@ -624,7 +646,7 @@ def collect(repo_root, args):
     manifest = load_toml(repo_root / args.manifest)
     rows = []
     rows.extend(manifest_fixture_rows(manifest))
-    rows.extend(workspace_rows(manifest))
+    rows.extend(workspace_rows(repo_root / args.manifest))
     rows.extend(prerequisite_rows())
     rows.extend(zephyr_rows(repo_root, args.include_zephyr))
     rows.extend(hand_authored_rows())

@@ -144,6 +144,17 @@ cli-reference:
 board-examples:
     @python3 scripts/gen-board-examples.py --check
 
+# A generated cmake image's fixture build dir is the CLI's answer
+# (`nros dev image facts --all --json`), never a literal in examples/fixtures.toml,
+# and with no fresh CLI it is UNKNOWN: such a row is never omitted by a lane
+# build and never skipped by a run. The self-test (negative controls for both,
+# a planted hand-written dir, a non-cmake answer) needs no CLI and runs every
+# time; the derived half needs one and is NOT VERIFIED without it. ~2 s cold.
+[private]
+[group('needs:cli')]
+fixture-cmake-build-dirs:
+    @python3 scripts/check-fixture-cmake-build-dirs.py
+
 # phase-537 W11 (RFC-0124 Principle 9) — the measured ros2/examples table in
 # `reference/rclcpp-compatibility` is rendered from nros-cpp's edits.json (the
 # record `edit_count.py --check` holds to the file pairs) between its markers,

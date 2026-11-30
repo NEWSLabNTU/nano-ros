@@ -164,22 +164,41 @@ is already a package. What is missing is measured in RFC-0135's Motivation:
   FreeRTOS and bare metal done (2026-11-30): `freertos` and
   `mps2-an385-baremetal` carry Rust pairs on their lanes; `mps3-an536-freertos`
   and `s32z270-freertos` carry C++ pairs (no Rust entry, issue 3040), measured
-  to build with zenoh, and wait on the follow-up below for their rows;
-  `s32z270-freertos-rtd` has no lane (gated NXP SDK). The example's language is
-  the CLI's answer (`nros board show --json` `entries`, the check `nros new`
-  refuses with). Still to come: Zephyr, NuttX and ThreadX on QEMU, the
-  follow-up below, and the `nros check` examples step.
-- **Follow-up: derive every CMake row's `build_subdir`.** A C/C++ image row
-  names the directory `nros build` configures into, a hashed path
-  (`build/freertos-cyclonedds-mps3-an536-freertos-cfg1ff0492eb1-demo_bringup-mps3_an536/cmake`)
-  that the AUTHORED rows copy in by hand and that goes stale whenever the hash
-  inputs change. A derived row cannot do that without modelling the layout,
-  so derived rows are Rust-only for now (the manifest refuses a C/C++ one).
-  The fix is one query from the CLI that owns the layout (`nros build
-  --print-build-dir <bringup>:<image>`, or a field of `nros build --dry-run
-  --json`), from which the manifest DERIVES `build_subdir` for every cmake
-  row, authored ones included, plus a gate that refuses a hand-written hashed
-  path. Then the two C++ boards above move into the `freertos` lane.
+  to build with zenoh, and since the follow-up below are rows on the
+  `freertos` lane too; `s32z270-freertos-rtd` has no lane (gated NXP SDK). The
+  example's language is the CLI's answer (`nros board show --json` `entries`,
+  the check `nros new` refuses with). Still to come: Zephyr, NuttX and ThreadX
+  on QEMU, and the `nros check` examples step.
+- **Follow-up DONE (2026-11-30): every generated cmake row's build dir is
+  the CLI's answer.** A C/C++ image row builds into the directory `nros build`
+  picks, `build/<coordinate>/cmake`, where the coordinate carries a hash of the
+  image's configuration (`-cfg<hash>`). The 248 authored rows used to copy that
+  path in by hand (a CLI unit test held each copy to the planner), and a
+  derived row could not, so derived rows were Rust-only.
+  - **The query:** `nros dev image facts --all --json` plans every image of a
+    workspace through `plan_query`, which writes nothing and needs no
+    configure, and prints each one's `cmake_build_dir`, the planner's own
+    `cmake_build_dir_for`. `the_build_dir_query_is_the_planners_derivation`
+    (nros-cli-core) holds the printed value to that function for every
+    generated cmake row, and fails when the printed value is mutated.
+  - **The manifest derives:** `fixtures-manifest.py`
+    `derive_cmake_build_dirs` asks it through `scripts/lib/cmake_build_dirs.py`
+    (one query per workspace, ~1.7 s for all 51, cached in the ignored
+    `build/fixture-cmake-build-dirs.json` keyed on the CLI's source stamp and
+    the tracked inputs' size and mtime), and refuses a hand-written
+    `build_subdir` on such a row. The fixture build, `coords`, the inventory
+    and the test resolver all read that one value, before any build.
+  - **No CLI is UNKNOWN, never a guess:** with no in-tree CLI, or a stale one,
+    such a row's artifact root is empty, the lane filter never omits it, the
+    run never skips it (`skip_reason_for_workspace_row`), its resolver refuses
+    with the remedy, and `coords` and the inventory say so on stderr.
+  - **Gate:** `just check fixture-cmake-build-dirs`, whose self-test (no CLI:
+    unknown, never omitted; a planted hand-written dir; a non-cmake answer) runs
+    on every call and fails under each of its mutations.
+  - The two C++ boards above are on the `freertos` lane.
+  - Not covered: the 62 Zephyr rows, which build on the west road and keep
+    their own artifact roots, and `[[compile_check_fixture]]` outputs inside a
+    cmake build dir (issue 2702's own check).
 - Every in-tree board key gains at least one example. On main
   (2026-11-29) none of the 17 in-tree board packages has an `examples/`
   directory, so all 19 keys need one, not only the five named when this item

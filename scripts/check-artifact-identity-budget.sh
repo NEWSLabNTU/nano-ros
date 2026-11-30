@@ -280,16 +280,19 @@ if [ "${1:-}" = "--self-test" ]; then
     # (d) issue 1832 — the tree is the budget row's artifact root, read from
     # the manifest: it moves when the row's `build_subdir` moves, and a sibling
     # configuration under the same `<ws>/build/` (another board, the metadata
-    # probe, a pre-rename `posix-zenoh-native`) is never part of it.
+    # probe, a pre-rename `posix-zenoh-native`) is never part of it. The
+    # synthetic rows name no `image`: a generated cmake image's build dir is
+    # the CLI's answer and may not be written, while an image-less row states
+    # its own, and either way the gate reads only the row's artifact root.
     _st_man="$_st_tmp/fixtures.toml"
     printf '%s\n' '[[workspace_fixture]]' "id = \"$IDENTITY_BUDGET_ROW\"" \
         'platform = "linux"' 'lang = "mixed"' 'builder = "cmake"' 'rmw = "zenoh"' \
         'dir = "examples/workspaces/mixed"' 'bringup = "src/demo_bringup"' \
-        'image = "linux"' 'build_subdir = "build/moved-here/cmake"' \
+        'build_subdir = "build/moved-here/cmake"' \
         '' '[[workspace_fixture]]' 'id = "workspace-mixed-other-board"' \
         'platform = "threadx-linux"' 'lang = "mixed"' 'builder = "cmake"' \
         'rmw = "zenoh"' 'dir = "examples/workspaces/mixed"' \
-        'bringup = "src/demo_bringup"' 'image = "threadx"' \
+        'bringup = "src/demo_bringup"' \
         'build_subdir = "build/other/cmake"' > "$_st_man"
     _st_got="$(_resolve_tree "$_st_man")" || true  # a probe: its failure is the case verdict, not SETUP
     if [ "$_st_got" != "examples/workspaces/mixed/build/moved-here/cmake" ]; then
@@ -317,11 +320,11 @@ if [ "${1:-}" = "--self-test" ]; then
     printf '%s\n' '[[workspace_fixture]]' "id = \"$IDENTITY_BUDGET_ROW\"" \
         'platform = "linux"' 'lang = "mixed"' 'builder = "cmake"' 'rmw = "zenoh"' \
         "dir = \"$_st_ws\"" 'bringup = "src/demo_bringup"' \
-        'image = "linux"' 'build_subdir = "build/img-a/cmake"' \
+        'build_subdir = "build/img-a/cmake"' \
         '' '[[workspace_fixture]]' 'id = "workspace-mixed-img-b"' \
         'platform = "threadx-linux"' 'lang = "mixed"' 'builder = "cmake"' \
         'rmw = "zenoh"' "dir = \"$_st_ws\"" \
-        'bringup = "src/demo_bringup"' 'image = "threadx"' \
+        'bringup = "src/demo_bringup"' \
         'build_subdir = "build/img-b/cmake"' > "$_st_xman"
     _st_shared="1919191919191919"
     _st_mk() { # <dir under ws/build> <rlib name> <date>
