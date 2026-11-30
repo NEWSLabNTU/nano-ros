@@ -174,13 +174,24 @@ pub fn run(args: Args) -> Result<()> {
     .map_err(|e| eyre::eyre!("{e}"))?;
 
     println!("wrote {}", dest.display());
-    println!(
-        "\nThis entry is YOURS now — `nros build` will not regenerate it.\n\
-         Its derivation stays live: `nros::main!` still reads the launch file at\n\
-         compile time, so adding a node needs no change here. What is frozen is\n\
-         the SHELL — the panic policy, the board boilerplate, the crate type.\n\
-         `nros build` warns if the shape this was cut for moves."
-    );
+    // A C/C++ west entry has no `nros::main!` and no crate: what the user now
+    // owns is its CMakeLists.txt and prj.conf, so the notice says that.
+    if manifest.is_file() {
+        println!(
+            "\nThis entry is YOURS now — `nros build` will not regenerate it.\n\
+             Its derivation stays live: `nros::main!` still reads the launch file at\n\
+             compile time, so adding a node needs no change here. What is frozen is\n\
+             the SHELL — the panic policy, the board boilerplate, the crate type.\n\
+             `nros build` warns if the shape this was cut for moves."
+        );
+    } else {
+        println!(
+            "\nThis entry is YOURS now — `nros build` will not regenerate it.\n\
+             What you own is the application's CMakeLists.txt and prj.conf: edit\n\
+             them as any Zephyr application's. `nros build` still configures the\n\
+             image from system.toml and warns if the shape this was cut for moves."
+        );
+    }
     Ok(())
 }
 
