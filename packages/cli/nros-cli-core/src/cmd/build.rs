@@ -3052,15 +3052,24 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                         eprintln!("nros build:   west application → {}", d.display());
                         d.clone()
                     }
-                    (None, None) => west_application_dir(
-                        &image_id,
-                        &image,
-                        descriptor,
-                        &found,
-                        &catalog,
-                        &bringup_dirs,
-                    )?
-                    .unwrap_or_else(|| bringup_dir.clone()),
+                    // Issue 3050 -- an entry `nros materialize` wrote at
+                    // `src/<entry>` is this image's application, a C/C++ one
+                    // too: it has no `package.xml` (only its CMakeLists), so
+                    // the package walk below never saw it and the build fell
+                    // back to the bringup ("doesn't contain a CMakeLists.txt").
+                    // The same predicate `generate_entry` stopped at.
+                    (None, None) => match owned_entry_dir(&root, &image_id, &image)? {
+                        Some(d) if image.entry.is_none() => d,
+                        _ => west_application_dir(
+                            &image_id,
+                            &image,
+                            descriptor,
+                            &found,
+                            &catalog,
+                            &bringup_dirs,
+                        )?
+                        .unwrap_or_else(|| bringup_dir.clone()),
+                    },
                 };
                 // Issue 2405 -- a HAND-WRITTEN C/C++ west application (an
                 // `entry =` package, not generated) gets the message-bound seed
@@ -3251,8 +3260,18 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                 // without re-configuring: only nros's own dir, and only when
                 // the caller handed west nothing of its own (a `-p`, a `-t`,
                 // a `-d` are west's to act on).
-                let reuse_dir = west_extra
-                    .is_empty()
+                // Issue 3050 -- nros's own build dir configured for ANOTHER
+                // application: `nros materialize` moved the image's entry from
+                // the generated `build/<coord>/<entry>` to `src/<entry>`, and
+                // west refuses a build dir whose cached application differs
+                // ("please clean it, use --pristine …"). That rebuild is the
+                // only answer, so it is made here, once, and said; a dir the
+                // caller named with `-d` stays west's to judge.
+                let own_dir_moved_app = (!names_west_build_dir(&west_extra)
+                    && !west_extra_pristine_always(&west_extra))
+                .then(|| west_build_dir(&root, &platform, &image, &bringup, &image_id))
+                .and_then(|dir| west_cache_other_application(&dir, &app).map(|old| (dir, old)));
+                let reuse_dir = (west_extra.is_empty() && own_dir_moved_app.is_none())
                     .then(|| west_build_dir(&root, &platform, &image, &bringup, &image_id));
                 // AFTER the application path, which looks unusual and is the
                 // point. `-p`/`--pristine` takes an OPTIONAL value
@@ -3274,8 +3293,26 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                         &root, &platform, &image, &bringup, &image_id,
                     ))
                 };
-                let pristine_always = west_extra_pristine_always(&west_extra);
+                let mut pristine_always = west_extra_pristine_always(&west_extra);
                 a.extend(west_extra);
+                if let Some((dir, old)) = &own_dir_moved_app {
+                    // Said once per directory: a build plans more than once.
+                    static SAID: std::sync::Mutex<BTreeSet<PathBuf>> =
+                        std::sync::Mutex::new(BTreeSet::new());
+                    if SAID.lock().map_or(true, |mut s| s.insert(dir.clone())) {
+                        eprintln!(
+                            "nros build: `{image_id}`: {} was configured for the application {}; \
+                         the image's application is now {} (materialised), so it is rebuilt \
+                         from scratch (`-p always`)",
+                            dir.display(),
+                            old.display(),
+                            app.display()
+                        );
+                    }
+                    a.push("-p".to_string());
+                    a.push("always".to_string());
+                    pristine_always = true;
+                }
                 let west_opts = crate::builder::zephyr::west_args(&overlays);
                 // RFC-0120 D2 (phase-530 W4) — no resolve path on the west
                 // line: the module hook runs `nros configure` for the image it
@@ -3343,12 +3380,23 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                     // Issue 2861 -- an OWNED entry's own workspace modules ride
                     // the same `-D`; a generated app appends its set from its
                     // CMakeLists. One derivation: `owned_entry_zephyr_modules`.
-                    let owned_modules = if image.entry.is_some() && generated.dir.is_none() {
+                    let mut owned_modules = if image.entry.is_some() && generated.dir.is_none() {
                         owned_entry_zephyr_modules(&root, &app)
                             .map_err(|e| eyre::eyre!("`{qual}`: {e}"))?
                     } else {
                         Vec::new()
                     };
+                    // Issue 3051 -- and the modules the BOARD states
+                    // (`[board.zephyr] modules`), on both roads: a generated
+                    // app appends only its workspace modules to this entry.
+                    owned_modules.extend(
+                        board_zephyr_modules(
+                            descriptor,
+                            &board,
+                            zephyr_base(&root, args.zephyr_workspace.as_deref()).as_deref(),
+                        )
+                        .map_err(|e| eyre::eyre!("`{qual}`: {e}"))?,
+                    );
                     resolved_opt.push(crate::builder::zephyr::image_module_arg(nr, &owned_modules));
                     // Issue 1998 -- and the root the generated app's
                     // `find_package(nano_ros)` imports. The cmake roads pass it
@@ -3383,9 +3431,14 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                     crate::cmd::build_next::BuildOutput::West { build_dir } => build_dir.clone(),
                     _ => None,
                 });
-                let already = west_dir
-                    .as_deref()
-                    .is_some_and(|d| west_build_dir_already_configured(d, &tail));
+                // Issue 3050 -- never under a pristine build: `-p always` wipes
+                // the cache that held them, so the configure would run with
+                // none (measured: no nano-ros module, every `NROS_*` symbol
+                // undefined). That held for a caller's own `-p always` too.
+                let already = !pristine_always
+                    && west_dir
+                        .as_deref()
+                        .is_some_and(|d| west_build_dir_already_configured(d, &tail));
                 if !tail.is_empty() && !already {
                     // Everything after `--` is a cmake option for the app.
                     a.push("--".to_string());
@@ -7885,6 +7938,43 @@ fn fvp_extra_flags_configure_arg(
 /// is what reaches a HAND-WRITTEN entry: the hook renders a `system.toml` only
 /// for a leaf or a generated application, so without this a workspace entry
 /// of the user's own (`nros new entry`) got no board snippet at all.
+/// Issue 3051 -- the board's `[board.zephyr] modules`, each resolved in the
+/// west workspace `zephyr_base` belongs to (its parent is the workspace
+/// topdir). Empty with no Zephyr found: the build refuses that on its own
+/// terms (`ZephyrAbsent`), and a dry run builds nothing. A stated module the
+/// workspace does not hold is an error naming the directory and the remedy,
+/// because building without it fails much later, deep in a header the HAL
+/// would have provided.
+fn board_zephyr_modules(
+    descriptor: &crate::orchestration::board_descriptor::BoardDescriptor,
+    board: &str,
+    zephyr_base: Option<&std::path::Path>,
+) -> Result<Vec<PathBuf>, String> {
+    let Some(z) = descriptor.zephyr.as_ref() else {
+        return Ok(Vec::new());
+    };
+    let Some(topdir) = zephyr_base.and_then(std::path::Path::parent) else {
+        return Ok(Vec::new());
+    };
+    z.modules
+        .iter()
+        .map(|rel| {
+            let dir = topdir.join(rel);
+            if dir.join("zephyr/module.yml").is_file() {
+                Ok(dir)
+            } else {
+                Err(format!(
+                    "board `{board}` needs the Zephyr module `{rel}` (`[board.zephyr] \
+                     modules`), and the west workspace at {} has no `{rel}/zephyr/module.yml`. \
+                     Add its project to the workspace's west manifest and run `west update`, \
+                     or build against a workspace that has it (`--zephyr-workspace`).",
+                    topdir.display()
+                ))
+            }
+        })
+        .collect()
+}
+
 fn board_snippets_configure_arg(
     descriptor: &crate::orchestration::board_descriptor::BoardDescriptor,
 ) -> Option<String> {
@@ -10238,6 +10328,29 @@ pub(crate) fn west_extra_pristine_always(west_extra: &[String]) -> bool {
 /// compared by canonical path, so two spellings of one tree agree. No cache,
 /// no such line, or an unresolvable path answers `None`: a dir nothing
 /// configured has no other tree to keep.
+/// Issue 3050 -- the application a west build dir was configured for, when it
+/// is not `app` (its cached `APPLICATION_SOURCE_DIR`); `None` for a dir with
+/// no cache, or one configured for `app`.
+pub(crate) fn west_cache_other_application(
+    build_dir: &std::path::Path,
+    app: &std::path::Path,
+) -> Option<PathBuf> {
+    let cache = std::fs::read_to_string(build_dir.join("CMakeCache.txt")).ok()?;
+    let cached = cache.lines().find_map(|l| {
+        let (k, v) = l.split_once('=')?;
+        (k.split_once(':').map_or(k, |(n, _)| n) == "APPLICATION_SOURCE_DIR").then(|| v.trim())
+    })?;
+    if cached.is_empty() {
+        return None;
+    }
+    let cached = PathBuf::from(cached);
+    let same = match (cached.canonicalize(), app.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => cached == app,
+    };
+    (!same).then_some(cached)
+}
+
 pub(crate) fn west_cache_other_zephyr_base(
     build_dir: &std::path::Path,
     zephyr_base: &std::path::Path,
@@ -13103,6 +13216,71 @@ mod zephyr_base_tests {
             west_cache_other_zephyr_base(&dir, &dotted),
             None,
             "same tree"
+        );
+    }
+
+    #[test]
+    fn a_boards_zephyr_modules_resolve_in_the_west_workspace_or_are_refused() {
+        let repo = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../..")
+            .canonicalize()
+            .unwrap();
+        let catalog =
+            crate::orchestration::board_descriptor::BoardCatalog::load(&repo).expect("catalog");
+        let crate::orchestration::board_descriptor::DeployResolution::Board(d) =
+            catalog.resolve_deploy("zephyr")
+        else {
+            panic!("the `zephyr` board resolves");
+        };
+        let mut d = d.clone();
+        d.zephyr.as_mut().unwrap().modules = vec!["modules/hal/nxp".to_string()];
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().join("zephyr");
+        std::fs::create_dir_all(&base).unwrap();
+        // No Zephyr found: nothing to resolve against, nothing passed.
+        assert!(board_zephyr_modules(&d, "x", None).unwrap().is_empty());
+        // Stated and absent: refused, naming the module.
+        let err = board_zephyr_modules(&d, "x", Some(&base)).unwrap_err();
+        assert!(err.contains("modules/hal/nxp"), "{err}");
+        // Stated and present: resolved under the workspace topdir.
+        let m = tmp.path().join("modules/hal/nxp/zephyr");
+        std::fs::create_dir_all(&m).unwrap();
+        std::fs::write(m.join("module.yml"), "name: hal_nxp\n").unwrap();
+        assert_eq!(
+            board_zephyr_modules(&d, "x", Some(&base)).unwrap(),
+            vec![tmp.path().join("modules/hal/nxp")]
+        );
+    }
+
+    #[test]
+    fn a_west_build_dir_configured_for_another_application_is_noticed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (gen_app, owned_app) = (
+            tmp.path().join("build/z/zephyr_entry"),
+            tmp.path().join("src/zephyr_entry"),
+        );
+        std::fs::create_dir_all(&gen_app).unwrap();
+        std::fs::create_dir_all(&owned_app).unwrap();
+        let dir = tmp.path().join("build/z/b");
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(
+            west_cache_other_application(&dir, &owned_app),
+            None,
+            "no cache"
+        );
+        std::fs::write(
+            dir.join("CMakeCache.txt"),
+            format!("APPLICATION_SOURCE_DIR:PATH={}\n", gen_app.display()),
+        )
+        .unwrap();
+        assert_eq!(
+            west_cache_other_application(&dir, &gen_app),
+            None,
+            "same application"
+        );
+        assert_eq!(
+            west_cache_other_application(&dir, &owned_app),
+            Some(gen_app)
         );
     }
 

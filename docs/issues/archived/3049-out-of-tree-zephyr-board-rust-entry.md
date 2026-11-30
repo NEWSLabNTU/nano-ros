@@ -1,12 +1,14 @@
 ---
 id: 3049
 title: "A Rust image on an out-of-tree Zephyr board gets the wrong entry shape and fails to compile"
-status: open
+status: resolved
 type: bug
 severity: medium
 area: [cli, boards, zephyr, macros]
 related: [phase-578]
 found: 2026-11-30
+resolved: 2026-11-30
+resolved_in: "fix/out-of-tree-board-zephyr"
 ---
 
 ## What happens
@@ -43,3 +45,19 @@ list of in-tree keys.
 
 `nros new talker --board <an out-of-tree Zephyr board> --template talker`
 (Rust) builds.
+
+## Fix
+
+`nros::main!` took the board's RTOS family from the in-tree key table at
+four sites: the entry shape, the sched-task sub-table, the spawned-stack
+check and the task memory. All four now take it from the image's
+descriptor `platform` (`DescriptorBoot.platform`, through
+`nros_entry_lower::family_for_platform`), with the key table as the
+fallback. The CLI's `PlatformKind::board_family` delegates to the same
+mapping, so the CLI and the macro answer one way.
+
+Measured on host 241 with a copy of the Nucleo-F767ZI descriptor renamed
+off the in-tree key list: the key-only rule reproduces this error, and with
+the fix the Rust talker builds. Tests: every in-tree descriptor's platform
+gives the family its keys have; an out-of-tree Zephyr descriptor gets the
+Zephyr shape and sub-table (and fails when the descriptor is ignored).

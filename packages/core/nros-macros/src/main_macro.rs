@@ -698,6 +698,9 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
             .map_err(|e| syn::Error::new(Span::call_site(), e))?,
         None => None,
     };
+    // Issue 3049 — the board's RTOS family, from its descriptor's `platform`
+    // (in-tree and out-of-tree alike), else from the in-tree key table.
+    let board_family = board_family_of(deploy_for_framework.as_deref(), board_descriptor.as_ref());
     // RFC-0111 D3 (phase-562 W2) — the image's own `framework`, resolved
     // against the board through `nros_orchestration_ir::image_framework`.
     let framework = match deploy_for_framework.as_deref() {
@@ -1087,7 +1090,7 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
         let rtos = if matches!(framework, Framework::Rtic) {
             "rtic".to_string()
         } else {
-            derive_target_rtos(deploy_for_framework.as_deref())
+            derive_target_rtos(deploy_for_framework.as_deref(), board_family)
         };
         let board_key = deploy_for_framework.as_deref().unwrap_or("linux");
 
@@ -1479,7 +1482,7 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
             // Issue 2732 -- the build sized the allocator that holds these
             // stacks (the ThreadX byte pool) from what the sizing descriptor
             // states; this table must spawn exactly that.
-            check_spawned_task_stacks(&table, deploy_for_framework.as_deref())
+            check_spawned_task_stacks(&table, board_family)
                 .map_err(|e| syn::Error::new(model_lit.span(), format!("nros::main!: {e}")))?;
             // Issue 2527 -- the C/C++ entry road's spin-period rule, from the
             // same function: an unset spin period is the sched task's fastest
@@ -2274,7 +2277,7 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
             // task memory (FreeRTOS) gets it as `.bss` statics too, through the
             // `_with_task_memory` twin; every other board keeps `run_sched_tasks`.
             let (run_sched_tasks_fn, task_memory_ts) =
-                match sched_task_memory_tokens(table, deploy_for_framework.as_deref()) {
+                match sched_task_memory_tokens(table, board_family) {
                     Some(ts) => (quote! { run_sched_tasks_with_task_memory }, quote! { #ts, }),
                     None => (quote! { run_sched_tasks }, quote! {}),
                 };
@@ -2472,7 +2475,8 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
             // entry owns the stack, sized from `stack_bytes`. The Zephyr arm is
             // Zephyr whatever the deploy key spells, so the family is fixed.
             let task_memory_ts =
-                sched_task_memory_tokens(table, Some("zephyr")).unwrap_or_else(|| quote! { &[] });
+                sched_task_memory_tokens(table, Some(nros_entry_lower::BoardFamily::Zephyr))
+                    .unwrap_or_else(|| quote! { &[] });
             quote! {
                 return ::nros_board_zephyr::ZephyrBoard::run_sched_tasks_with_task_memory(
                     &config,
@@ -4707,9 +4711,9 @@ mod image_plan_tests {
 /// no sched tasks.
 fn check_spawned_task_stacks(
     table: &ResolvedSchedTaskTable,
-    deploy: Option<&str>,
+    family: Option<nros_entry_lower::BoardFamily>,
 ) -> Result<(), String> {
-    let Some(family) = deploy.and_then(|k| nros_entry_lower::board_family(k).ok()) else {
+    let Some(family) = family else {
         return Ok(());
     };
     let declared: Vec<Option<u64>> = table
@@ -4811,17 +4815,42 @@ mod spawned_task_stack_tests {
 ///   documented host default, the native dev target's `posix` sub-table. That
 ///   is a stated default, not a derivation. Changing it would move every
 ///   explicit-`LinuxBoard` entry that authors host sched tasks.
-fn derive_target_rtos(deploy: Option<&str>) -> String {
+fn derive_target_rtos(
+    deploy: Option<&str>,
+    family: Option<nros_entry_lower::BoardFamily>,
+) -> String {
     match deploy {
-        Some(key) => nros_entry_lower::sched_task_rtos_key_for(key),
+        Some(_) => family.map_or(
+            nros_entry_lower::NO_RTOS_SCHED_TASK_KEY,
+            nros_entry_lower::BoardFamily::sched_task_rtos_key,
+        ),
         None => nros_entry_lower::BoardFamily::Linux.sched_task_rtos_key(),
     }
     .to_string()
 }
 
+/// The board's RTOS family: its descriptor's `platform` when a descriptor
+/// reached this expansion, else the in-tree key table.
+///
+/// Issue 3049. The family decides the entry shape, the sched-task sub-table,
+/// the spawned-stack check and the task memory, and it came from the in-tree
+/// key list alone, so an out-of-tree board had none: a Zephyr one got the
+/// owned-spin entry and did not compile. The descriptor is the board's own
+/// statement; an in-tree board's descriptor agrees with its key
+/// (`nros_entry_lower`'s `every_in_tree_descriptor_platform_agrees_with_its_key_family`).
+fn board_family_of(
+    deploy: Option<&str>,
+    descriptor: Option<&nros_orchestration_ir::DescriptorBoot>,
+) -> Option<nros_entry_lower::BoardFamily> {
+    descriptor
+        .and_then(|d| d.platform.as_deref())
+        .and_then(nros_entry_lower::family_for_platform)
+        .or_else(|| deploy.and_then(|k| nros_entry_lower::board_family(k).ok()))
+}
+
 #[cfg(test)]
 mod target_rtos_tests {
-    use super::derive_target_rtos;
+    use super::{board_family_of, derive_target_rtos};
 
     /// Every key the macro can reach with `Some` is a Rust-pack key, and each
     /// one answers from the family table.
@@ -4832,7 +4861,11 @@ mod target_rtos_tests {
                 nros_entry_lower::NO_RTOS_SCHED_TASK_KEY,
                 nros_entry_lower::BoardFamily::sched_task_rtos_key,
             );
-            assert_eq!(derive_target_rtos(Some(key)), want, "`{key}`");
+            assert_eq!(
+                derive_target_rtos(Some(key), board_family_of(Some(key), None)),
+                want,
+                "`{key}`"
+            );
         }
     }
 
@@ -4842,7 +4875,7 @@ mod target_rtos_tests {
     fn no_rtos_rust_keys_select_no_sub_table() {
         for key in ["mps2-an385-baremetal", "mps2-an385"] {
             assert_eq!(
-                derive_target_rtos(Some(key)),
+                derive_target_rtos(Some(key), board_family_of(Some(key), None)),
                 nros_entry_lower::NO_RTOS_SCHED_TASK_KEY,
                 "`{key}`"
             );
@@ -4865,7 +4898,11 @@ mod target_rtos_tests {
             ("threadx-riscv64", "threadx"),
             ("rv-virt-threadx", "threadx"),
         ] {
-            assert_eq!(derive_target_rtos(Some(key)), rtos, "`{key}`");
+            assert_eq!(
+                derive_target_rtos(Some(key), board_family_of(Some(key), None)),
+                rtos,
+                "`{key}`"
+            );
         }
     }
 
@@ -4883,7 +4920,7 @@ mod target_rtos_tests {
             "threadx-port",
         ] {
             assert_eq!(
-                derive_target_rtos(Some(key)),
+                derive_target_rtos(Some(key), board_family_of(Some(key), None)),
                 nros_entry_lower::NO_RTOS_SCHED_TASK_KEY,
                 "`{key}`"
             );
@@ -4892,7 +4929,7 @@ mod target_rtos_tests {
 
     #[test]
     fn an_explicit_board_keeps_the_documented_host_default() {
-        assert_eq!(derive_target_rtos(None), "posix");
+        assert_eq!(derive_target_rtos(None, None), "posix");
     }
 }
 
@@ -4932,10 +4969,10 @@ fn sched_task_executor_backing_tokens(table: &ResolvedSchedTaskTable) -> proc_ma
 /// sched task order minus the last; the board refuses a table that boots elsewhere.
 fn sched_task_memory_tokens(
     table: &ResolvedSchedTaskTable,
-    deploy: Option<&str>,
+    family: Option<nros_entry_lower::BoardFamily>,
 ) -> Option<proc_macro2::TokenStream> {
     use nros_entry_lower::BoardFamily;
-    let family = nros_entry_lower::board_family(deploy?).ok()?;
+    let family = family?;
     // The control block: FreeRTOS takes it from the entry (`StaticTask_t`, the
     // stated bound); Zephyr keeps `struct k_thread` in its pool (issue 1232 —
     // a Rust entry cannot size it), so its region is empty.
@@ -6156,7 +6193,8 @@ fn try_framework_for(
         .ok()
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty());
-    let mut entry_shape = nros_entry_lower::entry_shape_for_key(deploy);
+    let mut entry_shape = board_family_of(Some(deploy), descriptor)
+        .and_then(nros_entry_lower::BoardFamily::entry_shape);
     let one: [&str; 1];
     let listed: Vec<&str> = descriptor
         .map(nros_orchestration_ir::DescriptorBoot::framework_list)
@@ -7085,6 +7123,95 @@ mod framework_ssot_tests {
     /// descriptor: with `frameworks = ["owned-spin", "rtic"]` an absent
     /// `framework` is direct-exec and `framework = "rtic"` is RTIC; a
     /// framework outside the list is refused naming it.
+    /// Issue 3049 — `family_for_platform` (what an out-of-tree board's
+    /// descriptor answers through) and `BOARD_KEYS` (what an in-tree key
+    /// answers through) are two tables; every in-tree descriptor holds them
+    /// together: its `platform` names the family its keys have.
+    #[test]
+    fn every_in_tree_descriptor_platform_agrees_with_its_key_family() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../boards");
+        let mut checked = 0;
+        let mut stack = vec![root];
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(&d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    if p.file_name()
+                        .is_some_and(|n| n != "examples" && n != "target")
+                    {
+                        stack.push(p);
+                    }
+                } else if p.file_name().is_some_and(|n| n == "nros-board.toml") {
+                    let doc: toml::Table =
+                        toml::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+                    for b in doc
+                        .get("board")
+                        .and_then(|v| v.as_array())
+                        .into_iter()
+                        .flatten()
+                    {
+                        let Some(platform) = b.get("platform").and_then(|v| v.as_str()) else {
+                            continue;
+                        };
+                        for name in b
+                            .get("names")
+                            .and_then(|v| v.as_array())
+                            .into_iter()
+                            .flatten()
+                        {
+                            let Ok(family) = nros_entry_lower::board_family(name.as_str().unwrap())
+                            else {
+                                continue;
+                            };
+                            assert_eq!(
+                                nros_entry_lower::family_for_platform(platform),
+                                Some(family),
+                                "{}: board `{}` has platform `{platform}`",
+                                p.display(),
+                                name
+                            );
+                            checked += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked > 10, "only {checked} in-tree board name(s) checked");
+    }
+
+    /// Issue 3049 — an OUT-OF-TREE board (a key no in-tree table knows)
+    /// whose descriptor states `platform = "zephyr"` gets the Zephyr entry
+    /// shape and the Zephyr sched-task sub-table, as an in-tree Zephyr board
+    /// does. Without the descriptor it gets neither: the key alone says
+    /// nothing, which is the defect.
+    #[test]
+    fn an_out_of_tree_zephyr_descriptor_decides_the_entry_shape() {
+        let _env = super::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let key = "my-out-of-tree-zephyr-board";
+        assert!(
+            nros_entry_lower::board_family(key).is_err(),
+            "`{key}` must be out of tree"
+        );
+        let zephyr = nros_orchestration_ir::DescriptorBoot {
+            platform: Some("zephyr".into()),
+            ..Default::default()
+        };
+        assert!(matches!(
+            try_framework_for(key, None, Some(&zephyr)),
+            Ok(Framework::Zephyr)
+        ));
+        assert_eq!(
+            super::derive_target_rtos(Some(key), super::board_family_of(Some(key), Some(&zephyr))),
+            nros_entry_lower::BoardFamily::Zephyr.sched_task_rtos_key()
+        );
+        assert!(!matches!(
+            try_framework_for(key, None, None),
+            Ok(Framework::Zephyr)
+        ));
+    }
+
     #[test]
     fn the_descriptors_framework_list_decides_for_an_in_tree_board() {
         let _env = super::TEST_ENV_LOCK

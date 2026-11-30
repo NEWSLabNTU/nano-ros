@@ -123,7 +123,11 @@ pub const OWNED: &[OwnedDefine] = &[
     ),
     exact("NROS_WORKSPACE_ROOT", "the workspace root"),
     exact("NROS_WS_PREAMBLE", "the workspace's cmake preamble"),
-    exact("ZEPHYR_EXTRA_MODULES", "the nano-ros Zephyr module"),
+    exact(
+        "ZEPHYR_EXTRA_MODULES",
+        "the nano-ros Zephyr module; a module the board needs goes in its descriptor's \
+         `[board.zephyr] modules`",
+    ),
     exact("Zephyr_DIR", "the census probe's Zephyr stub"),
     exact(
         "_NANO_ROS_CODEGEN_TOOL",

@@ -117,38 +117,52 @@ pub fn run(args: Args) -> Result<()> {
     copy_tree(&src, &dest).wrap_err_with(|| format!("copying {}", src.display()))?;
 
     // Issue 2175 — the manifest's path deps were written relative to where it
-    // was GENERATED, and `src/<entry>/` sits at a different depth.
+    // was GENERATED, and `src/<entry>/` sits at a different depth. Issue 3050
+    // -- a C/C++ west entry has no manifest at all (its CMakeLists is the
+    // whole entry), so this half is the Rust entry's only.
     let manifest = dest.join("Cargo.toml");
-    let text = std::fs::read_to_string(&manifest)
-        .wrap_err_with(|| format!("reading {}", manifest.display()))?;
-    let rebased = crate::builder::materialize::rebase_manifest_paths(&text, &src, &dest)
-        .map_err(|e| eyre::eyre!("{}: {e}", manifest.display()))?;
-    // RFC-0071 D13 / RFC-0065 D5 — the derived features and the registration
-    // move to the owned entry's adapter crate, which `nros configure`
-    // regenerates, so the derivation stays live. `dest` is `<ws>/src/<entry>`.
-    let adapter_rel = format!(
-        "../../generated/{}/{pkg}",
-        nros_orchestration_ir::entry_names::ADAPTER_DIR
-    );
-    let rebased = crate::builder::materialize::owned_manifest(&rebased, &pkg, &adapter_rel);
-    for name in ["main.rs", "lib.rs"] {
-        let path = dest.join("src").join(name);
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            std::fs::write(&path, crate::builder::materialize::owned_source(&text))
-                .wrap_err_with(|| format!("writing {}", path.display()))?;
+    if manifest.is_file() {
+        let text = std::fs::read_to_string(&manifest)
+            .wrap_err_with(|| format!("reading {}", manifest.display()))?;
+        let rebased = crate::builder::materialize::rebase_manifest_paths(&text, &src, &dest)
+            .map_err(|e| eyre::eyre!("{}: {e}", manifest.display()))?;
+        // RFC-0071 D13 / RFC-0065 D5 — the derived features and the registration
+        // move to the owned entry's adapter crate, which `nros configure`
+        // regenerates, so the derivation stays live. `dest` is `<ws>/src/<entry>`.
+        let adapter_rel = format!(
+            "../../generated/{}/{pkg}",
+            nros_orchestration_ir::entry_names::ADAPTER_DIR
+        );
+        let rebased = crate::builder::materialize::owned_manifest(&rebased, &pkg, &adapter_rel);
+        for name in ["main.rs", "lib.rs"] {
+            let path = dest.join("src").join(name);
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                std::fs::write(&path, crate::builder::materialize::owned_source(&text))
+                    .wrap_err_with(|| format!("writing {}", path.display()))?;
+            }
         }
+        std::fs::write(&manifest, rebased)
+            .wrap_err_with(|| format!("writing {}", manifest.display()))?;
     }
-    std::fs::write(&manifest, rebased)
-        .wrap_err_with(|| format!("writing {}", manifest.display()))?;
+    // Issue 3050 -- a west entry's CMakeLists carries paths of the same kind.
+    let cmakelists = dest.join("CMakeLists.txt");
+    if let Ok(text) = std::fs::read_to_string(&cmakelists) {
+        let rebased = crate::builder::materialize::rebase_cmake_paths(&text, &src, &dest)
+            .map_err(|e| eyre::eyre!("{}: {e}", cmakelists.display()))?;
+        std::fs::write(&cmakelists, rebased)
+            .wrap_err_with(|| format!("writing {}", cmakelists.display()))?;
+    }
     // Write the adapter now, so the manifest resolves before the next build
     // (an editor's cargo loads it at once). `nros build` rewrites it each time.
-    write_adapter_now(
-        &root,
-        &plan.qualified,
-        &pkg,
-        &dest,
-        args.nano_ros_path.as_deref(),
-    );
+    if manifest.is_file() {
+        write_adapter_now(
+            &root,
+            &plan.qualified,
+            &pkg,
+            &dest,
+            args.nano_ros_path.as_deref(),
+        );
+    }
 
     crate::builder::materialize::Stamp::current(
         &image_id,
@@ -252,14 +266,26 @@ fn find_generated(root: &std::path::Path, pkg: &str) -> Option<PathBuf> {
     coords
         .into_iter()
         .map(|c| c.join(pkg))
-        .find(|d| d.join("Cargo.toml").is_file())
+        // Issue 3050 -- a Rust entry has a manifest; a C/C++ west entry has
+        // only its CMakeLists (and `prj.conf`), and is just as generated.
+        .find(|d| d.join("Cargo.toml").is_file() || d.join("CMakeLists.txt").is_file())
 }
 
 /// What the generated entry dir holds that is BUILD STATE, not the entry: the
 /// image's cargo target dir and its per-image settings file, both of which
 /// `nros build` keeps writing under `build/` (issue 2175 — copying them put a
 /// whole target dir into the user's source tree).
-const NOT_THE_ENTRY: [&str; 2] = ["target", crate::builder::cargo_config::FILE_NAME];
+// Issue 3050 — `_ws` ([`crate::builder::paths::WS_LINK`]) is the generated
+// entry's link to its workspace, and only means anything at the generated
+// depth (`<ws>/build/<coord>/<entry>`). The materialised entry at
+// `<ws>/src/<entry>` reaches the workspace directly: its manifest's `_ws/…`
+// paths are rebased through the link (`paths::rebase_relative`), so the link
+// itself is not copied. Copying it failed: it is a link to a DIRECTORY.
+const NOT_THE_ENTRY: [&str; 3] = [
+    "target",
+    crate::builder::cargo_config::FILE_NAME,
+    crate::builder::paths::WS_LINK,
+];
 
 fn copy_tree(src: &std::path::Path, dest: &std::path::Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dest)?;

@@ -89,6 +89,20 @@ descriptor only: an out-of-tree Zephyr board definition (its devicetree and
 [Add a board](../../extending/add-a-board.md) takes a board through the
 rest, and [Flash a real board](flash-a-real-board.md) flashes it.
 
+A board whose vendor HAL is a Zephyr module your west manifest does not
+list states it in its descriptor, relative to the west workspace:
+
+```toml
+[board.zephyr]
+modules = ["modules/hal/nxp"]
+```
+
+`nros build` adds each one to the modules it passes. If the workspace has no
+such directory, the build stops and names it: add the project to the west
+manifest and run `west update`. Don't pass `-DZEPHYR_EXTRA_MODULES` in an
+image's `cmake_args`; `nros build` refuses it, because that variable already
+carries nano-ros's own module.
+
 ## Extend the build the Zephyr way
 
 `nros build` runs a plain `west build`, so every Zephyr extension point is

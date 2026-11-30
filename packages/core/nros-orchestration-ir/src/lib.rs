@@ -396,6 +396,11 @@ pub struct DescriptorBoot {
     pub frameworks: Vec<String>,
     /// `entry_types`: framework -> the board crate's type for it.
     pub entry_types: BTreeMap<String, String>,
+    // Issue 3049 -- read so an out-of-tree board has a family at all.
+    /// `platform`: the software platform (`zephyr`, `freertos`, …). It is
+    /// what decides the board's RTOS family, for an in-tree board and an
+    /// out-of-tree one alike, never the in-tree key list.
+    pub platform: Option<String>,
 }
 
 /// The environment variable naming an image's board descriptor file on the
@@ -439,6 +444,9 @@ impl DescriptorBoot {
                 out.entry_types
                     .insert(fw.clone(), ty.as_str().ok_or(NOT_TABLE)?.to_string());
             }
+        }
+        if let Some(v) = board.get("platform") {
+            out.platform = Some(v.as_str().ok_or("`platform` is not a string")?.to_string());
         }
         Ok(Some(out))
     }
