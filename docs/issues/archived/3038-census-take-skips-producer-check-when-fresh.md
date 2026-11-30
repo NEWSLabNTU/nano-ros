@@ -1,11 +1,13 @@
 ---
 id: 3038
 title: "A cross image stays green on a leftover census after its host twin is removed: `entity-census take` checks freshness before it checks for a producer"
-status: open
+status: resolved
 type: bug
 severity: medium
 area: [cli, census, build]
 found: 2026-11-29
+resolved: 2026-11-30
+resolved_in: "fix/3038-census-producer"
 related: [phase-463]
 ---
 
@@ -61,7 +63,7 @@ is not wrong. What is wrong is that the build's green depends on residue that
 the configuration can no longer produce: the 0196/0828 shape, a state only a
 machine that once had the twin can reach.
 
-## Fix direction (not decided)
+## Fix direction (as filed)
 
 - In `take`, resolve the producer before the freshness short-circuit and
   refuse when there is none, whatever the census's state. The cost is one
@@ -71,3 +73,22 @@ machine that once had the twin can reach.
 
 A regression test: the three steps above, with the census present in step 2,
 must refuse.
+
+## Resolution
+
+Both directions above landed, in `packages/cli/nros-cli-core/src/cmd/entity_census.rs`:
+
+- `take` looks up the producer (`census_producer_for`) before anything else,
+  and the reuse choice is one pure function, `reuse_decision(producer,
+  freshness, census)`. No declared host image ⇒ refused, even with a fresh
+  census on disk; the refusal says a census is there and why it is not enough.
+- The census provenance records `producer`, the host image that took it. A
+  fresh census taken by a different image than the one declared now is
+  re-taken. A census with no recorded producer (written before this) is still
+  accepted, so existing build dirs do not all re-take on upgrade.
+
+Tests: `a_fresh_census_with_no_declared_producer_is_refused` (the bug's state;
+fails when the old order is restored), `a_census_is_kept_only_from_the_declared_producer`
+and `the_provenance_records_its_producer`. They exercise the decision, not a
+full `take`, which needs a resolved model and the launch resolver; the
+three-step reproduction is re-run end to end once the trace bringup lands.
