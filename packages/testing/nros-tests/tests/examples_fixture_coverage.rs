@@ -209,18 +209,18 @@ fn every_example_has_a_fixture_or_tracked_exception() {
     let mut covered: BTreeSet<String> = BTreeSet::new();
 
     // 1. fixtures.toml dir rows.
-    let fixtures_toml = fs::read_to_string(examples_root.join("fixtures.toml"))
-        .expect("read examples/fixtures.toml");
-    for line in fixtures_toml.lines() {
-        let l = line.trim();
-        if let Some(rest) = l.strip_prefix("dir") {
-            let rest = rest.trim_start();
-            if let Some(rest) = rest.strip_prefix('=') {
-                let v = rest.trim().trim_matches('"');
-                if let Some(rel) = v.strip_prefix("examples/") {
-                    covered.insert(rel.trim_end_matches('/').to_string());
-                }
-            }
+    // Through the manifest reader, so derived rows count too
+    // (check-fixture-row-readers).
+    let root = examples_root.parent().expect("examples/ has a parent");
+    for row in nros_tests::fixtures::baked_locator::resolved_rows(root)
+        .expect("read examples/fixtures.toml")
+    {
+        if let Some(rel) = row
+            .get("dir")
+            .and_then(|v| v.as_str())
+            .and_then(|d| d.strip_prefix("examples/"))
+        {
+            covered.insert(rel.trim_end_matches('/').to_string());
         }
     }
 

@@ -5809,21 +5809,13 @@ pub fn require_cmake_fixture(id: &str, rel: &str) -> TestResult<PathBuf> {
 /// absent path reads as "not built", not as a moved one. The row is the one
 /// place that spells it, and `check-cmake-build-dir-literals` refuses a second.
 pub fn require_cmake_fixture_output(id: &str) -> TestResult<PathBuf> {
-    let manifest = crate::project_root().join("examples/fixtures.toml");
-    let text = std::fs::read_to_string(&manifest)
-        .map_err(|e| TestError::BuildFailed(format!("cannot read {}: {e}", manifest.display())))?;
-    let table: toml::Table = text
-        .parse()
-        .map_err(|e| TestError::BuildFailed(format!("cannot parse {}: {e}", manifest.display())))?;
-    let output = table
-        .get("compile_check_fixture")
-        .and_then(|v| v.as_array())
-        .into_iter()
-        .flatten()
-        .find(|row| row.get("id").and_then(|v| v.as_str()) == Some(id))
-        .and_then(|row| row.get("output"))
-        .and_then(|v| v.as_str())
-        .map(str::to_owned)
+    let output = crate::fixtures::baked_locator::resolved_row(&crate::project_root(), id)
+        .map_err(TestError::BuildFailed)?
+        .and_then(|row| {
+            row.get("output")
+                .and_then(|v| v.as_str())
+                .map(str::to_owned)
+        })
         .ok_or_else(|| {
             TestError::BuildFailed(format!(
                 "no [[compile_check_fixture]] row with id {id:?} and an `output` in \

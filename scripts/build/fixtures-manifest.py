@@ -25,6 +25,7 @@ import os
 import functools
 import re
 import subprocess
+import json
 import sys
 from pathlib import Path
 import sys as _w3_sys  # noqa: E402
@@ -210,6 +211,13 @@ def board_example_rows(path, doc):
             "bringup": ex.bringup,
             "image": ex.image,
             "derived": True,
+            # A board example is a copy-out template: it states no locator of
+            # its own (the user picks the network), so no test can run it
+            # against the router it starts. Its cell is BuildOnly
+            # (BOARD_EXAMPLE_BUILD), and a reader that boots or probes rows
+            # skips a `build_only` one (rmw_coordinate_truth,
+            # check-image-locator-bake). Hardware runs are `nros test --board`.
+            "build_only": True,
         }
         if platform in ZEPHYR_WEST_PLATFORMS:
             # A west leaf: `board` is the `-b` a west build takes (the board
@@ -2455,6 +2463,7 @@ def main():
             # Issue 0406 — classify one id across ALL row kinds, so a builder
             # that matched nothing can say WHY instead of exiting 0 silently.
             "describe-id",
+            "row",
             # Issue 0406 — the platform vocabulary, so a builder can reject a
             # typo instead of sweeping zero rows successfully.
             "list-platforms",
@@ -2944,6 +2953,29 @@ def main():
             sys.stderr.write(f"fixtures-manifest.py: {exc}\n")
             sys.exit(1)
         sys.stdout.write(f"validated {count} fixture row(s)\n")
+        return
+
+    if a.command == "row":
+        # One row, as every reader must see it: the authored `[[fixture]]`,
+        # `[[workspace_fixture]]` and `[[compile_check_fixture]]` rows plus the
+        # rows DERIVED from the board packages (board examples), with derived
+        # fields (a generated cmake image's `build_subdir`) filled in. JSON
+        # `{"kind": ..., "row": {...}}`; no output when no row has the id.
+        # A reader that parses fixtures.toml itself sees neither the derived
+        # rows nor the derived fields (check-fixture-row-readers). With no
+        # `--id`, every row (a plain `[[fixture]]` row may have no id), one
+        # JSON line each, so a reader can load them once per process.
+        for kind, rows in (
+            ("fixture", load(a.manifest)),
+            ("workspace_fixture", load_workspace_fixtures(a.manifest)),
+            ("compile_check_fixture", load_compile_check_fixtures(a.manifest)),
+        ):
+            for e in rows:
+                if a.id and e.get("id") != a.id:
+                    continue
+                sys.stdout.write(json.dumps({"kind": kind, "row": e}, default=str) + "\n")
+                if a.id:
+                    return
         return
 
     if a.command == "describe-id":

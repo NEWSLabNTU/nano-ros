@@ -46,6 +46,20 @@ ROLES = ("talker", "listener", "service-server", "service-client",
          "action-server", "action-client")
 
 
+def _fixture_rows():
+    """scripts/lib/fixture_rows.py: the manifest with its DERIVED rows
+    (check-fixture-row-readers)."""
+    import sys as _s
+    from pathlib import Path as _P
+
+    _lib = str(_P(__file__).resolve().parent / "lib")
+    if _lib not in _s.path:
+        _s.path.insert(0, _lib)
+    import fixture_rows
+
+    return fixture_rows
+
+
 def emitted_leaves(env=None):
     """Every leaf the emitter would build. Read-only: it runs no build tool."""
     proc = subprocess.run(
@@ -87,8 +101,7 @@ def manifest_rows():
         import tomllib
     except ModuleNotFoundError:
         import tomli as tomllib
-    with open(REPO / "examples/fixtures.toml", "rb") as f:
-        manifest = tomllib.load(f)
+    manifest = _fixture_rows().load_manifest(REPO / "examples/fixtures.toml")
     out = set()
     for row in manifest.get("fixture", []):
         if row.get("builder") != "west":

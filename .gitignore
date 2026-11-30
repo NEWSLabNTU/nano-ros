@@ -234,6 +234,12 @@ packages/testing/**/build/
 packages/testing/**/build-zenoh/
 packages/testing/**/build-xrce/
 packages/testing/**/build-cyclonedds/
+# A board package's examples are fixture rows too, DERIVED from the package
+# (phase-577 W7), so the same names under them.
+packages/boards/**/examples/**/build/
+packages/boards/**/examples/**/build-zenoh/
+packages/boards/**/examples/**/build-xrce/
+packages/boards/**/examples/**/build-cyclonedds/
 
 # Phase 277 W7 — standalone example/workspace Cargo.locks are never committed.
 # They are not reproducibility-critical (scripts/build/cargo.sh prefetch

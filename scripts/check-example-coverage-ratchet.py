@@ -58,6 +58,20 @@ DEFAULT_RMW = "zenoh"
 FIELDS = ("platform", "lang", "driver", "shape", "launch", "entry")
 
 
+def _fixture_rows():
+    """scripts/lib/fixture_rows.py: the manifest with its DERIVED rows
+    (check-fixture-row-readers)."""
+    import sys as _s
+    from pathlib import Path as _P
+
+    _lib = str(_P(__file__).resolve().parent / "lib")
+    if _lib not in _s.path:
+        _s.path.insert(0, _lib)
+    import fixture_rows
+
+    return fixture_rows
+
+
 def _toml(path: Path) -> dict:
     try:
         with open(path, "rb") as f:
@@ -155,7 +169,11 @@ def workspace_tuple(root: Path, row: dict) -> tuple:
 
 
 def tuples(root: Path) -> set:
-    doc = _toml(root / MANIFEST)
+    # The manifest with its DERIVED rows (check-fixture-row-readers).
+    try:
+        doc = _fixture_rows().load_manifest(root / MANIFEST)
+    except (OSError, tomllib.TOMLDecodeError):
+        doc = {}
     out = set()
     for row in doc.get("fixture", []):
         out.add(fixture_tuple(root, row))

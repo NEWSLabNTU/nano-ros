@@ -129,6 +129,20 @@ NAMES_RE = re.compile(r"^\s*names\s*=\s*\[(.*?)\]", re.M | re.S)
 DEPLOY_RE = re.compile(r"^\s*DEPLOY\s+([^)\n#]*)", re.M)
 
 
+def _fixture_rows():
+    """scripts/lib/fixture_rows.py: the manifest with its DERIVED rows
+    (check-fixture-row-readers)."""
+    import sys as _s
+    from pathlib import Path as _P
+
+    _lib = str(_P(__file__).resolve().parent / "lib")
+    if _lib not in _s.path:
+        _s.path.insert(0, _lib)
+    import fixture_rows
+
+    return fixture_rows
+
+
 def tracked(*patterns):
     out = subprocess.run(
         ["git", "-C", ROOT, "ls-files", "-z", "--", *patterns],
@@ -350,9 +364,9 @@ def check_image_ids():
             continue
         problems += [(f"{rel}:{n}", f"`{w}` — a host image id is `linux…` (phase-500 W3)")
                      for n, w in image_id_problems(text)]
-    with open(os.path.join(ROOT, FIXTURES), "rb") as fh:
-        problems += [(FIXTURES, f"row `{i}` image = {img!r} (write `linux{img[6:]}`)")
-                     for i, img in fixture_image_problems(tomllib.load(fh))]
+    problems += [(FIXTURES, f"row `{i}` image = {img!r} (write `linux{img[6:]}`)")
+                 for i, img in fixture_image_problems(
+                     _fixture_rows().load_manifest(os.path.join(ROOT, FIXTURES)))]
     return problems
 
 

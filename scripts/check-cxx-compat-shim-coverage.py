@@ -93,12 +93,26 @@ LIBRARY_ROOTS = (
 CXX_LANGS = ("cpp", "mixed")
 
 
+def _fixture_rows():
+    """scripts/lib/fixture_rows.py: the manifest with its DERIVED rows
+    (check-fixture-row-readers)."""
+    import sys as _s
+    from pathlib import Path as _P
+
+    _lib = str(_P(__file__).resolve().parent / "lib")
+    if _lib not in _s.path:
+        _s.path.insert(0, _lib)
+    import fixture_rows
+
+    return fixture_rows
+
+
 def harvested_shims(root: Path = REPO) -> dict[str, tuple[str, ...]]:
     try:
         import tomllib
     except ModuleNotFoundError:  # 3.10
         import tomli as tomllib
-    rows = tomllib.loads((root / "examples" / "fixtures.toml").read_text())
+    rows = _fixture_rows().load_manifest(root / "examples" / "fixtures.toml")
     out = {}
     for shim, plats in SHIM_PLATFORMS.items():
         apps = sorted({

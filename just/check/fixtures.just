@@ -322,6 +322,16 @@ fixture-artifact-dir-inputs:
 image-locator-bake:
     @python3 scripts/check-image-locator-bake.py
 
+# The rows of examples/fixtures.toml include rows DERIVED from the board
+# packages (phase-577 W7) and derived fields (a generated cmake image's
+# `build_subdir`), so a reader that parses the file itself sees neither. Re-cut
+# 6's tier 2 nightly went red on one (`baked_locator`, "no row"). Every reader
+# goes through the manifest reader; an exemption names why its answer cannot
+# depend on a derived row. Buildless, self-testing.
+[private]
+fixture-row-readers:
+    @python3 scripts/check-fixture-row-readers.py
+
 # issue 0720 — a test asks a fixture resolver for an artifact BY NAME, and a
 # name no CMake target produces resolves to a missing path, which the test
 # reports as a `fixture missing` SKIP. So the failure mode is silence, not red.
