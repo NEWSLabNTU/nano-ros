@@ -56,6 +56,7 @@ user store
 user sync
 user system-toml-expand
 user template
+user test
 user toolchain
 user update
 user version
