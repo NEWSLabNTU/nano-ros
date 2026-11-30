@@ -1,12 +1,14 @@
 ---
 id: 3052
 title: "`[board.flash]` cannot name a flash runner, so a board whose Zephyr default runner is not the attached probe cannot be flashed by `nros flash` or `nros test`"
-status: open
+status: resolved
 type: bug
 severity: medium
 area: [cli, boards, flash]
 related: [phase-578]
 found: 2026-11-30
+resolved: 2026-11-30
+resolved_in: "fix/flash-monitor-batch"
 ---
 
 ## What happens
@@ -34,3 +36,11 @@ board), passed to `west flash --runner`.
 
 The mr_canhubk3 image flashes through pyocd with the runner stated in the
 descriptor (or the bench), and no `cmake_args`.
+
+## Fix
+
+`[board.flash]` and `[image.<id>.flash]` take `runner`, the flash method's
+own runner (`runner = "pyocd"` makes it `west flash --runner pyocd`), the
+image's over the board's, and `--runner` over both. It reaches the plan as
+`args.runner`, which the west runner already passes; beside a `command` it is
+refused. The book's flash-a-real-board and add-a-board pages name it.

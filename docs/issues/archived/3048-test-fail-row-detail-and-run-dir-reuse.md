@@ -1,12 +1,14 @@
 ---
 id: 3048
 title: "A board test's FAIL row shows the console-tail header instead of why it failed, and each run overwrites the last run's logs"
-status: open
+status: resolved
 type: bug
 severity: low
 area: [cli, test]
 related: [phase-578]
 found: 2026-11-30
+resolved: 2026-11-30
+resolved_in: "fix/flash-monitor-batch"
 ---
 
 ## What happens
@@ -40,3 +42,12 @@ logs out by hand between runs, which is what the reporter did.
 
 A forced failure's row reads `timed out after 30.0 s without …`, in the
 table and in `--json`. Two runs in a row leave both runs' logs.
+
+## Fix
+
+The row takes the last `nros …` line that is not a header ending in `:`
+(`failure_reason`), so it reads "nros monitor: timed out after 30.0 s
+without …". Each `nros test` run copies every test's `*.log` into
+`build/nros/test/run-<unix seconds>-<pid>/<image>/` and reports that copy as
+the test's log; the shared run directory is unchanged. Tests use the board
+run's own lines, and two runs in a row.
