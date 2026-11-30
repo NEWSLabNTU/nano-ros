@@ -170,6 +170,53 @@ pub fn add_freertos_includes(
         .include(port_dir);
 }
 
+/// The family header every FreeRTOS TU's layout check lives in
+/// (`nros_freertos_layout.h`), under [`nros_build_paths::freertos_family_config_dir`].
+pub const LAYOUT_HEADER: &str = "nros_freertos_layout.h";
+
+/// The kernel-side TU of the layout check, beside [`LAYOUT_HEADER`].
+pub const LAYOUT_KERNEL_TU: &str = "nros_freertos_layout_kernel.c";
+
+/// Compile the kernel's statement of its static object sizes INTO this build,
+/// which must be the one compiling the kernel.
+///
+/// It defines a `nros_freertos_layout_*` symbol named for the sizes of
+/// `StaticTask_t`, `StaticQueue_t`, `StaticTimer_t`, `StaticEventGroup_t` and
+/// `StaticStreamBuffer_t` under the kernel's own flags. Every TU built through
+/// [`require_kernel_layout`] references the symbol for ITS sizes, so a TU that
+/// saw a different `FreeRTOSConfig.h` branch than the kernel fails the link,
+/// naming its own sizes, instead of overrunning a kernel object at run time.
+/// The kernel's sizes are the one `nros_freertos_layout_*` symbol in the kernel
+/// library. The CMake road's twin is `nros_freertos_kernel_layout()`.
+// Issue 3034; the run-time overrun is issue 1657's deadlock.
+pub fn kernel_layout_definition(build: &mut cc::Build) {
+    let dir = nros_build_paths::freertos_family_config_dir();
+    let tu = dir.join(LAYOUT_KERNEL_TU);
+    let header = dir.join(LAYOUT_HEADER);
+    println!("cargo:rerun-if-changed={}", tu.display());
+    println!("cargo:rerun-if-changed={}", header.display());
+    build.file(tu);
+}
+
+/// State this build's view of the kernel's static object sizes in every TU it
+/// compiles: force-includes [`LAYOUT_HEADER`], which references the layout
+/// symbol the kernel's TU defines (see [`kernel_layout_definition`]).
+///
+/// Call it on every cargo-built C library that includes `FreeRTOS.h` and is
+/// linked with the kernel but not compiled WITH it: zenoh-pico and its shim
+/// (`nros-zpico-build`), and the boards' lwIP, platform and glue archives. The
+/// header includes `FreeRTOS.h`, so the build must already carry the kernel
+/// and config include dirs ([`add_freertos_includes`]). Agreeing TUs share one
+/// pointer-sized record for the whole image.
+// Issue 3034.
+pub fn require_kernel_layout(build: &mut cc::Build) {
+    let header = nros_build_paths::freertos_family_config_dir().join(LAYOUT_HEADER);
+    println!("cargo:rerun-if-changed={}", header.display());
+    build
+        .flag("-include")
+        .flag(header.to_string_lossy().as_ref());
+}
+
 /// lwIP core + FreeRTOS contrib-port include dirs.
 pub fn add_lwip_includes(build: &mut cc::Build, lwip_dir: &Path) {
     build

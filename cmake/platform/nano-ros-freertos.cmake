@@ -301,6 +301,11 @@ add_subdirectory(
     "${CMAKE_CURRENT_LIST_DIR}/../../packages/platform/nros-platform-freertos"
     nros_platform_freertos)
 
+# Issue 3034 -- the kernel states its static object sizes, for the link-time
+# check zenoh-pico's TUs reference. Every cmake FreeRTOS road (the boards, a
+# host project's own kernel, S32DS's IDE-built one) passes through here.
+nros_freertos_kernel_layout(${FREERTOS_KERNEL_TARGET} nros_platform_freertos)
+
 # ---------------------------------------------------------------------------
 # NanoRos::Platform alias. `freertos_platform` is the INTERFACE
 # umbrella the board overlay composed (kernel + lwip + netif). The

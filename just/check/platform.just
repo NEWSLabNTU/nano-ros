@@ -986,6 +986,17 @@ c-array-pool-floors:
 freertos-config-single-carrier:
     @python3 scripts/check-freertos-config-single-carrier.py
 
+# Issue 3034 -- the same rule's second carrier: a config header that DEFINES a
+# layout-changing `config*` macro under a branch on (or with a value from) a
+# macro the headers never define, i.e. a build file's -D under another name.
+# "Layout-changing" is derived from the pinned FreeRTOS.h, so this needs the
+# provisioned kernel, which no lane claims: gate.yml runs it in the job that
+# provisions it (after `clock-board-freertos`).
+[private]
+[group('needs:freertos-kernel')]
+freertos-config-branch-carriers:
+    @python3 scripts/check-freertos-config-single-carrier.py --branches
+
 # issue 1125 — the small/large payload split is a number TWO derivations
 # classify against and a THIRD routes on, in three files no build reads
 # together. cmake cannot read a Rust `const`, so agreement is checked here

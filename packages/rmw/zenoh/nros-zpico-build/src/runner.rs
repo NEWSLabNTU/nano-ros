@@ -2396,6 +2396,7 @@ pub fn run() {
                 &link_features,
                 &shim_config,
                 &board_capabilities,
+                use_freertos,
             );
         }
     }
@@ -3448,6 +3449,7 @@ fn build_zenoh_pico_unified(
     link: &LinkFeatures,
     shim: &ShimConfig,
     caps: &std::collections::BTreeMap<String, bool>,
+    freertos: bool,
 ) {
     let is_embedded = is_embedded_target(target);
     // Step 1 — validate required env vars (loud panic with help).
@@ -3774,6 +3776,15 @@ fn build_zenoh_pico_unified(
     // wrapper's overhead made the build script SLOWER (23.8 s vs 16.4 s); only
     // a re-run in the SAME target dir hit (10.6 s vs 13.8 s). Issue 1599's
     // resolution has the table.
+    // Issue 3034 -- zenoh-pico allocates kernel objects in its own memory
+    // (`xTaskCreateStatic`, the recursive mutexes), so every TU here states the
+    // static object sizes it sees, and a FreeRTOSConfig.h view that differs
+    // from the kernel's fails the image's link instead of overrunning at run
+    // time. The kernel's TU states its own (`kernel_layout_definition`). The
+    // shim rides in this build on FreeRTOS, so it is covered too.
+    if freertos {
+        nros_board_common::freertos_build::require_kernel_layout(&mut build);
+    }
     nros_cc_flags::header_deps::track_header_deps(&mut build);
     nros_cc_flags::compile_commands::compile(&mut build, "zenohpico");
     nros_cc_flags::header_deps::emit_header_deps(out_dir);

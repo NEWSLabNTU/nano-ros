@@ -320,6 +320,11 @@ fn main() {
         freertos.file(asm);
     }
     freertos.file(freertos_dir.join("portable/MemMang/heap_4.c"));
+    // Issue 3034 -- the kernel states its static object sizes; every other
+    // FreeRTOS archive this links (lwIP, platform, glue below, zenoh-pico in
+    // zpico-sys) references the symbol for ITS sizes, so a TU that read a
+    // different FreeRTOSConfig.h branch fails the link.
+    nros_board_common::freertos_build::kernel_layout_definition(&mut freertos);
     // issue 0478 — cc-rs would hand arm-none-eabi-gcc the clang-only
     // `-mno-omit-leaf-frame-pointer`, which gcc REJECTS. These sites route
     // through neither shared helper, so the policy has to be named here.
@@ -380,6 +385,7 @@ fn main() {
     // through neither shared helper, so the policy has to be named here.
     nros_cc_flags::gcc_safe_frame_pointer(&mut lwip);
     nros_cc_flags::header_deps::track_header_deps(&mut lwip);
+    nros_board_common::freertos_build::require_kernel_layout(&mut lwip);
     nros_cc_flags::compile_commands::compile(&mut lwip, "lwip");
 
     // --- Build nros-platform-freertos C port ---
@@ -429,6 +435,7 @@ fn main() {
     // through neither shared helper, so the policy has to be named here.
     nros_cc_flags::gcc_safe_frame_pointer(&mut platform);
     nros_cc_flags::header_deps::track_header_deps(&mut platform);
+    nros_board_common::freertos_build::require_kernel_layout(&mut platform);
     nros_cc_flags::compile_commands::compile(&mut platform, "nros_platform_freertos");
 
     // --- Generic glue (freertos_hooks + network_glue + freertos_run_sched_tasks) ---
@@ -463,6 +470,7 @@ fn main() {
     // through neither shared helper, so the policy has to be named here.
     nros_cc_flags::gcc_safe_frame_pointer(&mut glue);
     nros_cc_flags::header_deps::track_header_deps(&mut glue);
+    nros_board_common::freertos_build::require_kernel_layout(&mut glue);
     nros_cc_flags::compile_commands::compile(&mut glue, "freertos_glue");
 
     // issue 1580 — the rebuild edge for all four archives above: every file

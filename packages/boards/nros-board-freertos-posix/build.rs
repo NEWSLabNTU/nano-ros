@@ -125,6 +125,10 @@ fn main() {
         .file(port_dir.join("port.c"))
         .file(port_dir.join("utils/wait_for_event.c"))
         .file(freertos_dir.join("portable/MemMang/heap_3.c"));
+    // Issue 3034 -- the kernel states its static object sizes; the platform
+    // and glue archives below and zenoh-pico (zpico-sys) reference the symbol
+    // for theirs, so a TU on another FreeRTOSConfig.h branch fails the link.
+    nros_board_common::freertos_build::kernel_layout_definition(&mut kernel);
     nros_cc_flags::header_deps::track_header_deps(&mut kernel);
     nros_cc_flags::compile_commands::compile(&mut kernel, "freertos_posix_kernel");
 
@@ -149,6 +153,7 @@ fn main() {
         }
     }
     nros_cc_flags::header_deps::track_header_deps(&mut platform);
+    nros_board_common::freertos_build::require_kernel_layout(&mut platform);
     nros_cc_flags::compile_commands::compile(&mut platform, "nros_platform_freertos");
 
     // ---- glue: family task glue, board hooks, Rust-only glue --------------
@@ -161,6 +166,7 @@ fn main() {
         .file(manifest_dir.join("c/freertos_posix_hooks.c"))
         .file(manifest_dir.join("c/freertos_posix_rust.c"));
     nros_cc_flags::header_deps::track_header_deps(&mut glue);
+    nros_board_common::freertos_build::require_kernel_layout(&mut glue);
     nros_cc_flags::compile_commands::compile(&mut glue, "freertos_posix_glue");
 
     nros_cc_flags::header_deps::emit_header_deps(&PathBuf::from(

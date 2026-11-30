@@ -1,0 +1,1 @@
+A FreeRTOS image whose C is compiled with a different view of `FreeRTOSConfig.h` than its kernel now fails to link instead of corrupting kernel objects at run time. Every FreeRTOS translation unit names the sizes of the kernel's static object types it sees, and the link error says how to read the kernel's own: `nm <kernel lib> | grep nros_freertos_layout_`.

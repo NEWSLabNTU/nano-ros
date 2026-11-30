@@ -5280,6 +5280,23 @@ rmw-xrce:
 sched-dim-arms:
     @bash scripts/check-sched-dim-arms-compile.sh
 
+# Issue 3034 -- a FreeRTOS TU that sees other kernel object sizes than the
+# kernel must FAIL THE LINK. Compiles the kernel's layout TU and two consumer
+# TUs against the pinned kernel's real headers and a real board config, on the
+# host (GCC_POSIX port) and arm-none-eabi (ARM_CM3), and links them: agreeing
+# TUs link with one shared record, and one TU with a layout macro flipped (a
+# macro `scripts/lib/freertos_layout.py` derives from FreeRTOS.h) is refused
+# with an undefined `nros_freertos_layout_*` symbol. It needs the provisioned
+# kernel, which no lane claims, so gate.yml runs it by name in the job that
+# provisions the kernel and the pinned arm-none-eabi-gcc.
+[group('needs:cc')]
+[group('needs:freertos-kernel')]
+[group('needs:arm-gcc-any')]
+[group('cpu:2')]
+[metadata("cpu-basis", "default")]
+freertos-layout-link:
+    @bash scripts/check-freertos-layout-link.sh
+
 # Scheduling wiring matrix — parsed from sched_caps_for() (the function the
 # realizer executes) + SchedClass dispatch sites in spin.rs. Prose versions of
 # this drifted three ways at once (scheduling-models said EDF unused while

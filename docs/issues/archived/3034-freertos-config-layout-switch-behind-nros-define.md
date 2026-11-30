@@ -1,11 +1,13 @@
 ---
 id: 3034
 title: "A per-image NROS_* define that FreeRTOSConfig.h turns into a layout-changing config macro splits StaticTask_t, and the single-carrier gate cannot see it"
-status: open
+status: resolved
 type: bug
 severity: high
 area: [freertos, build, abi]
 found: 2026-11-29
+resolved: 2026-11-30
+resolved_in: "fix/3034-freertos-layout-symbol"
 related: [phase-575]
 ---
 
@@ -57,7 +59,7 @@ token on a command line". A header branch that selects a `config*` macro from
 a non-`config` define is the same fact with a different carrier, and nothing
 checks it.
 
-## Proposal (not built)
+## Proposal (as filed)
 
 Both, because each catches what the other cannot:
 1. **Static, in the gate.** For every `#if` in `FreeRTOSConfig.h`,
@@ -80,8 +82,61 @@ Both, because each catches what the other cannot:
 
 ## Related
 
-- [Issue 1657](archived/1657-freertos-zenoh-cmake-images-open-a-session-and-never-tick.md):
+- [Issue 1657](1657-freertos-zenoh-cmake-images-open-a-session-and-never-tick.md):
   the same split through `-DconfigUSE_TRACE_FACILITY`, which deadlocked every
   cmake-built zenoh FreeRTOS image.
-- [phase-575 W5](../roadmap/phase-575-r5f-out-of-tree-board.md): where it was
+- [phase-575 W5](../../roadmap/phase-575-r5f-out-of-tree-board.md): where it was
   found, and the layout-free design it moved to.
+
+## Resolution
+
+Both halves landed.
+
+**At link time.** `packages/boards/nros-board-freertos/config/nros_freertos_layout.h`
+mints a symbol from the sizes of `StaticTask_t`, `StaticQueue_t`,
+`StaticTimer_t`, `StaticEventGroup_t` and `StaticStreamBuffer_t` (the assembler
+prints each `sizeof` through an `"i"` operand's `%c`).
+- The kernel's TU, `nros_freertos_layout_kernel.c`, defines it. It is compiled
+  INTO the kernel on every road: `nros_board_common::freertos_build::kernel_layout_definition`
+  in `nros-board-freertos` and `nros-board-freertos-posix` (cargo), and
+  `nros_freertos_kernel_layout()` after the platform shim (cmake). A kernel cmake
+  only has headers for (S32DS's IDE build) gets it in the platform shim instead,
+  compiled against the same `FreeRTOSConfig.h`.
+- Every other FreeRTOS TU force-includes the header
+  (`freertos_build::require_kernel_layout`): zenoh-pico and its shim in
+  `nros-zpico-build`, and the boards' lwIP, platform and glue archives. Each
+  references the symbol for ITS sizes from a retained COMDAT section, so an
+  agreeing image keeps one pointer-sized record.
+- A TU on another layout fails the link. The referencing section's name, which
+  ld prints on the same line, says where the kernel's side is:
+  `nm <kernel lib> | grep nros_freertos_layout_`. GNU ld cannot print both sizes
+  from one undefined reference.
+
+Two measured traps the header avoids: a reference in an ordinary section is
+discarded by `--gc-sections`, and one in a non-allocated section links with the
+symbol undefined. Either would have passed the bug. A 32-bit word or a
+read-only section would refuse the POSIX port's position-independent link, so
+the reference is an address-sized word in a writable section.
+
+**Static.** `just check freertos-config-branch-carriers` refuses a config header
+that defines a layout-changing `config*` macro under a branch on (or with a
+value from) a macro the headers never define. The layout set is derived from
+the pinned `FreeRTOS.h` by `scripts/lib/freertos_layout.py`: 21 macros on
+V11.2.0, `configGENERATE_RUN_TIME_STATS` among them. Planting phase-575 W5's
+budget-server branch in the family config is refused at its line.
+
+**The negative control.** `just check freertos-layout-link` compiles the
+kernel's TU and two consumer TUs against the pinned kernel and a real board
+config, on the host (GCC_POSIX, PIE) and on arm-none-eabi (ARM_CM3), with
+`--gc-sections`. Agreeing TUs link with one shared record. One TU with
+`configUSE_TRACE_FACILITY` flipped (a macro taken from the derived set) is
+refused with the remedy line. Both kernel-dependent gates run in gate.yml's job
+that provisions the kernel and the pinned arm-none-eabi-gcc, on pull requests
+and the merge queue.
+
+**Real images.** Built and booted on this branch: the mps2-an385 C (cmake road)
+and Rust (cargo road) talker/listener pairs, which hold
+`nros_freertos_layout_task104_queue80_timer44_event32_stream40`, and the POSIX
+port's C zenoh entry (`task192_queue160_timer88_event64_stream80`).
+`test_rtos_pubsub_e2e` for FreeRTOS Rust and C and
+`freertos_posix_c_entry_delivers_over_zenoh` pass.

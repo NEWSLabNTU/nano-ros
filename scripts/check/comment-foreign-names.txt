@@ -91,7 +91,6 @@ ARM_CM4F
 BlockLink_t
 INCLUDE_uxTaskGetStackHigh
 Queue_t
-StaticQueue_t
 TCB_t
 configPRINTF
 configUSE_NEWLIB_REENTRANT
