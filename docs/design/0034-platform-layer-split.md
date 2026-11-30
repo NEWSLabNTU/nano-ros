@@ -240,10 +240,14 @@ patches.
 On Zephyr, when nothing states the heap's size:
 
 1. **The arena is the rest of RAM.** At boot the port initialises the rlsf
-   arena over `[_end, SRAM end)`, aligned. This is the computation Zephyr's
-   own libc uses for `CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=-1`
-   (`lib/libc/common/source/stdlib/malloc.c`), so the arena is exactly the
-   RAM the link left unused, on any board.
+   arena from the end of the highest allocated section in the `zephyr,sram`
+   region, aligned, to the SRAM end. That is the RAM the link left unused,
+   on any board. It is Zephyr libc's computation for
+   `CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=-1`
+   (`lib/libc/common/source/stdlib/malloc.c`) with one correction: libc
+   starts at `_end`, and on a board that runs from SRAM (s32z270) the
+   linker's `.last_section` marker is allocated at `_end`, inside RAM
+   ([phase-593] W0).
 2. **The derived demand is a link-time floor.** The arm, with its derived
    per-node and per-machine terms, keeps its meaning and becomes
    `NROS_MEMORY_HEAP_FLOOR`. A linker `ASSERT` refuses an image whose free

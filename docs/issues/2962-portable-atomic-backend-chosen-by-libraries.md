@@ -5,7 +5,7 @@ status: open
 type: bug
 severity: high
 area: [build, zephyr, boards]
-related: [2206, 2772]
+related: [2206, 2772, phase-593]
 found: 2026-11-25
 ---
 
