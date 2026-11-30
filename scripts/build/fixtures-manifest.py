@@ -198,6 +198,11 @@ def board_example_rows(path, doc):
             continue
         row = {
             "id": f"board-example-{ex.board.key}-{ex.role}",
+            # The nano-ros board key the example is for, so `lane-boards` can
+            # name what a lane's build reaches from the rows it selects. Not
+            # `board`: on a workspace row that is the Zephyr west board, and it
+            # is a record field (so a signature input).
+            "board_key": ex.board.key,
             "platform": platform,
             "lang": ex.lang,
             "rmw": "zenoh",
@@ -2483,6 +2488,10 @@ def main():
             # phase-535 W10 — the source dirs of every row a lane's fixture
             # build can reach, which is what scopes that build's codegen.
             "lane-dirs",
+            # The boards whose examples a lane's fixture build reaches
+            # (`[board_example_lanes]`), so the scope's setup can provision
+            # each with `nros setup <board>` (the board states its own needs).
+            "lane-boards",
         ],
     )
     p.add_argument("--manifest", default=DEFAULT_MANIFEST)
@@ -2532,6 +2541,24 @@ def main():
     # collision was found). One flag, two consumers, values disjoint.
     p.add_argument("--builder")
     a = p.parse_args()
+
+    if a.command == "lane-boards":
+        # One board key per line: the board of each derived board-example row
+        # the coordinates in `--coords-from` select, by the build's own
+        # predicate (`row_in_coords`), so setup provisions exactly the boards
+        # the build will reach. Required, so a caller that lost its scope gets
+        # an error, never every board.
+        if not a.coords_from:
+            sys.exit("fixtures-manifest: lane-boards needs --coords-from FILE (a scope's coordinates)")
+        coords = _coords_for(a.coords_from)
+        boards = {
+            e["board_key"]
+            for e in load_workspace_fixtures(a.manifest)
+            if e.get("derived") and row_in_coords(e, coords)
+        }
+        for key in sorted(boards):
+            sys.stdout.write(f"{key}\n")
+        return
 
     if a.command == "list-platforms":
         # Issue 0406. Every platform naming at least one buildable row, from

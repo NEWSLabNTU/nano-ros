@@ -5322,6 +5322,8 @@ setup target="" tier="" *extra:
                     # infra keys its tools declare, once, if any are missing.
                     just _setup-common package workspace
                     just "$target" setup $extra_args
+                    source scripts/build/fixture-lane.sh
+                    nros_setup_lane_boards "$target"
                     exit 0
                 fi
                 # phase-411 W4 — a PRESET provisions the set it names.
@@ -5359,6 +5361,7 @@ setup target="" tier="" *extra:
                         if nros_scope_module_has_verb "$m" setup; then
                             printf '\n=== just setup %s ===\n' "$m"
                             just "$m" setup
+                            nros_setup_lane_boards "$m"
                         else
                             printf 'setup: %s has no `setup` recipe — nothing to provision\n' "$m"
                         fi
