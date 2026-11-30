@@ -1,0 +1,1 @@
+`nros test` names why a board test failed on its result line ("timed out after 30.0 s without …"), not the header of the console tail that follows it. Each `nros test` run also keeps its own copy of every test's logs under `build/nros/test/run-<time>-<pid>/`, and the summary's `log:` line points there, so the next run no longer overwrites them.
