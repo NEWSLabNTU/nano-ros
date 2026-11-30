@@ -93,6 +93,22 @@ before the history existed, prints `not recorded in this checkout` there.
 [Board Support Levels](../../reference/board-support-levels.md) says what
 each status word means.
 
+`nros board show <board>` also lists the board's `examples`: workspaces its
+package ships, ready to copy out. Start a project from one:
+
+```bash probe=3135 track=installed
+nros new board_ws --example talker --board linux
+```
+
+```text
+nros new: copied example `talker` for board `linux` to board_ws
+  next: cd board_ws && nros build
+```
+
+The copy is yours from then on. Each example's talker is already a test
+(`nros test`). An example is in one language, Rust on most boards and C++ on
+a few; for another language, start from a template.
+
 ### See the project templates
 
 ```bash probe=3140 track=installed
