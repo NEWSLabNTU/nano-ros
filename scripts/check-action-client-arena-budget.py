@@ -400,9 +400,12 @@ def derived_roots():
         if len(row) > 6 and row[2] and row[6]:
             roots.add(os.path.join(ROOT, row[2], row[6]))
     # The west lane builds outside cargo's layout; field 6 is its build-dir name.
+    import west_leaf_fields
+
     for row in _manifest("west-leaves"):
-        if len(row) > 6 and row[6]:
-            roots.add(os.path.join(zephyr_root, row[6]))
+        name = west_leaf_fields.parse(row)["build_name"]
+        if name:
+            roots.add(os.path.join(zephyr_root, name))
     # Two named dirs under `<build_root>` that no manifest row places: the
     # metadata half of issue 0900 builds host probes in the first, and CMake
     # reaches cargo through Corrosion into the second — which is where the

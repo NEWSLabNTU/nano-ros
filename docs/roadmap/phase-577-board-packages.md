@@ -171,8 +171,18 @@ is already a package. What is missing is measured in RFC-0135's Motivation:
   to build with zenoh, and since the follow-up below are rows on the
   `freertos` lane too; `s32z270-freertos-rtd` has no lane (gated NXP SDK). The
   example's language is the CLI's answer (`nros board show --json` `entries`,
-  the check `nros new` refuses with). Still to come: Zephyr, NuttX and ThreadX
-  on QEMU, and the `nros check` examples step.
+  the check `nros new` refuses with). Zephyr done (2026-11-30): all five Zephyr
+  keys carry Rust pairs; `zephyr`, `mps2-an385-zephyr` and
+  `nucleo-f767zi-zephyr` are derived west rows on their lanes, BUILD-ONLY: they
+  take no isolation values and bake the image's own default (what a user who
+  copies the example builds), and the run side refuses to run one
+  (`lane::refuse_build_only_leaf`, reached from `require_west_leaf_in_lane`).
+  The `west-leaves` record layout is defined once, in
+  `scripts/lib/west_leaf_fields.py`, and every reader takes its columns from
+  it. `rpi-pico-w-zephyr` (no lane provisions the RP2040 target) and
+  `s32z270-rtu0-zephyr` (needs `hal_nxp`, which the default west manifest does
+  not fetch) have no lane. Still to come: NuttX and ThreadX on QEMU, and the
+  `nros check` examples step.
 - **Follow-up DONE (2026-11-30): every generated cmake row's build dir is
   the CLI's answer.** A C/C++ image row builds into the directory `nros build`
   picks, `build/<coordinate>/cmake`, where the coordinate carries a hash of the

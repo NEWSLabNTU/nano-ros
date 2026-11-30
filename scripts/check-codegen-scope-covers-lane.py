@@ -37,6 +37,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 import codegen_scope  # noqa: E402
+import west_leaf_fields  # noqa: E402  the west-leaves record layout
 
 SEP = "\x1f"
 MANIFEST = "scripts/build/fixtures-manifest.py"
@@ -59,7 +60,7 @@ def built_dirs(coords: str) -> set[str]:
     dirs = set()
     dirs |= {r[0] for r in _fm("list", "--coords-from", coords)}
     dirs |= {r[2] for r in _fm("list-workspaces", "--coords-from", coords)}
-    dirs |= {r[5] for r in _fm("west-leaves", "--coords-from", coords) if len(r) > 5}
+    dirs |= {west_leaf_fields.parse(r)["dir"] for r in _fm("west-leaves", "--coords-from", coords)}
     dirs |= {r[2] for r in _fm("list-compile-checks", "--coords-from", coords) if len(r) > 2}
     return {d.rstrip("/") for d in dirs if d}
 

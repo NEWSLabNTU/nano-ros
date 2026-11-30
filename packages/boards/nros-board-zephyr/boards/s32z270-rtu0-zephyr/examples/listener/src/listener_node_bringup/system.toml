@@ -1,0 +1,20 @@
+# What this workspace runs, and on what. Its launch file is
+# generated from the [[component]] rows; add launch/system.launch.xml to
+# this package when you need a launch argument, a remap or a parameter.
+
+[system]
+name = "listener_node"
+rmw = "zenoh"
+ros_edition = "humble"
+domain_id = 0
+
+[[component]]
+pkg = "listener_node"
+class = "listener_node::Listener"
+name = "listener_node"
+
+[image.zephyr]
+board = "s32z270-rtu0-zephyr"
+# The stack allowance this image is measured under: the
+# template it was made from. Remove it once the image no longer is one.
+stack_floor_image = "listener/rust/zenoh@s32z270-rtu0-zephyr"

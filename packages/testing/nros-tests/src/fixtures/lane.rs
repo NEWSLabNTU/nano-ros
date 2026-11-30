@@ -240,6 +240,38 @@ pub struct WestLeaf {
     pub build_name: String,
     pub coord: Coord,
     pub dir: String,
+    /// A build-only leaf (a derived board example): built with no isolation
+    /// values, so no test may run it ([`refuse_build_only_leaf`]).
+    pub build_only: bool,
+}
+
+static WEST_LEAF_FIELDS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+
+/// The `west-leaves` record layout, from `fixtures-manifest.py
+/// west-leaf-fields` (`scripts/lib/west_leaf_fields.py`): the ONE definition
+/// every reader takes its columns from, so this side reads columns by NAME.
+pub fn west_leaf_fields() -> &'static [String] {
+    WEST_LEAF_FIELDS.get_or_init(|| {
+        let root = project_root();
+        let out = std::process::Command::new("python3")
+            .arg(root.join("scripts/build/fixtures-manifest.py"))
+            .arg("west-leaf-fields")
+            .current_dir(&root)
+            .output();
+        match out {
+            Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .filter(|l| !l.is_empty())
+                .map(str::to_string)
+                .collect(),
+            Ok(o) => panic!(
+                "fixtures-manifest.py west-leaf-fields failed ({}): {}",
+                o.status,
+                String::from_utf8_lossy(&o.stderr)
+            ),
+            Err(e) => panic!("could not run fixtures-manifest.py west-leaf-fields: {e}"),
+        }
+    })
 }
 
 static WEST_LEAVES: std::sync::OnceLock<Vec<WestLeaf>> = std::sync::OnceLock::new();
@@ -279,43 +311,89 @@ pub fn west_leaves() -> &'static [WestLeaf] {
 /// point: this side is the RUN's skip predicate and `--coords-from` is the
 /// BUILD's, and the two must be one computation.
 fn parse_west_leaf(line: &str) -> WestLeaf {
+    parse_west_leaf_with(line, west_leaf_fields())
+}
+
+/// One column of a `west-leaves` record, by NAME (the layout in
+/// `scripts/lib/west_leaf_fields.py`), for a reader that needs a column
+/// [`WestLeaf`] does not carry. Panics on a record of the wrong width.
+pub fn west_leaf_column(line: &str, name: &str) -> String {
+    let fields = west_leaf_fields();
     let f: Vec<&str> = line.split('\x1f').collect();
-    // 16 since issue 1016 appended `coord` (phase-383 W9.b appended `ws_dir`
-    // and `nros_image` before it). Kept as an exact count rather than a lower
-    // bound: this assertion is the only thing that notices when the emitter and
-    // its readers drift, and it is what caught both additions.
     assert_eq!(
         f.len(),
-        16,
-        "unexpected `west-leaves` record shape (expected 16 \\x1f-separated \
-         fields): {line:?}"
+        fields.len(),
+        "unexpected `west-leaves` record shape (expected {} fields): {line:?}",
+        fields.len()
     );
-    // board, lang, lang_tag, rmw, role, dir, build_name, id, …, coord
-    //
-    // issue 1016 — the coordinate is READ, not re-derived. This used to rebuild
-    // the triple from `board` and the rmw LABEL with two local special cases
-    // (`mps2_an385` → `zephyr-cortex-m`, so the witness leaves do not share
-    // their native_sim siblings' coordinate; `default` → `zenoh`, which is how
-    // logging-smoke spells its absent rmw). Both were faithful mirrors of
-    // `row_coord` and nothing held them there — a drift would be a leaf the
-    // lane omits and the run demands, i.e. issue 0828's shape for the west
-    // table, arriving as a STALE verdict nobody can distinguish from a failure.
-    let coord: Vec<&str> = f[15].split(',').collect();
+    let i = fields
+        .iter()
+        .position(|n| n == name)
+        .unwrap_or_else(|| panic!("the west-leaves layout has no `{name}` column"));
+    f[i].to_string()
+}
+
+/// [`parse_west_leaf`] over a given layout, for tests.
+fn parse_west_leaf_with(line: &str, fields: &[String]) -> WestLeaf {
+    let f: Vec<&str> = line.split('\x1f').collect();
+    // An exact count, not a lower bound: the emitter and this reader drifting
+    // apart is what this catches, and the layout is the one in
+    // `scripts/lib/west_leaf_fields.py`.
+    assert_eq!(
+        f.len(),
+        fields.len(),
+        "unexpected `west-leaves` record shape (expected {} \\x1f-separated \
+         fields, the layout in scripts/lib/west_leaf_fields.py): {line:?}",
+        fields.len()
+    );
+    let col = |name: &str| -> &str {
+        let i = fields
+            .iter()
+            .position(|n| n == name)
+            .unwrap_or_else(|| panic!("the west-leaves layout has no `{name}` column"));
+        f[i]
+    };
+    // issue 1016 — the coordinate is READ, not re-derived. It used to be
+    // rebuilt from `board` and the rmw LABEL with two local special cases
+    // (`mps2_an385` → `zephyr-cortex-m`, `default` → `zenoh`), faithful mirrors
+    // of `row_coord` that nothing held there: a drift would be a leaf the lane
+    // omits and the run demands (issue 0828's shape for the west table).
+    let coord: Vec<&str> = col("coord").split(',').collect();
     assert_eq!(
         coord.len(),
         3,
         "west leaf {:?}: `coord` must be `platform,lang,rmw`, got {:?}",
-        f[6],
-        f[15]
+        col("build_name"),
+        col("coord")
     );
     WestLeaf {
-        build_name: f[6].to_string(),
+        build_name: col("build_name").to_string(),
         coord: (
             coord[0].to_string(),
             coord[1].to_string(),
             coord[2].to_string(),
         ),
-        dir: f[5].to_string(),
+        dir: col("dir").to_string(),
+        build_only: col("build_only") == "1",
+    }
+}
+
+/// Refuse to run the west leaf built into `build_name` when it is BUILD-ONLY.
+///
+/// A build-only leaf (a derived board example) is built with no isolation
+/// values: it bakes the image's own default router, which is what a user who
+/// copies the example gets, and which a test sharing the host would dial. So
+/// a build-only leaf may be BUILT by a lane and never RUN by one, and this is
+/// what makes that an invariant rather than a convention: every west resolver
+/// reaches [`require_west_leaf_in_lane`], which asks here first.
+pub fn refuse_build_only_leaf(build_name: &str, leaves: &[WestLeaf]) -> TestResult<()> {
+    match leaves.iter().find(|l| l.build_name == build_name) {
+        Some(l) if l.build_only => Err(crate::TestError::BuildFailed(format!(
+            "west leaf `{build_name}` is build-only (a board example, built with \
+             no isolation values): no test may run it. Give the test its own \
+             fixture row instead."
+        ))),
+        _ => Ok(()),
     }
 }
 
@@ -414,6 +492,7 @@ pub fn off_line_reason(
 /// always a missing-or-stale message — which reads character-for-character like
 /// a cell that ran and failed. The floor is `check-west-leaf-vocabulary.py`.
 pub fn require_west_leaf_in_lane(build_name: &str, label: &str) -> TestResult<()> {
+    refuse_build_only_leaf(build_name, west_leaves())?;
     // Issue 2804 — the LINE first, and whatever the coordinate scope: the line
     // is a property of the run (`NROS_ZEPHYR_VERSION`), and a leaf whose board
     // is not on it has no fixture to find, so probing for one turned a board
@@ -1585,14 +1664,14 @@ mod tests {
     /// verdict issue 0968 read six times as a failure.
     #[test]
     fn a_west_leaf_takes_its_coordinate_from_the_manifest_not_from_its_board() {
-        let mut f = vec![""; 16];
-        f[0] = "mps2_an385"; // board — the old platform special case
-        f[1] = "rust";
-        f[3] = "default"; // rmw LABEL — the old rmw special case
-        f[5] = "examples/zephyr/rust/talker";
-        f[6] = "build-rust-talker-xrce";
-        f[15] = "zephyr,rust,xrce"; // …and what `row_coord` actually says
-        let leaf = parse_west_leaf(&f.join("\x1f"));
+        let leaf = parse_west_leaf(&west_leaf_record(&[
+            ("board", "mps2_an385"), // the old platform special case
+            ("lang", "rust"),
+            ("rmw", "default"), // rmw LABEL — the old rmw special case
+            ("dir", "examples/zephyr/rust/talker"),
+            ("build_name", "build-rust-talker-xrce"),
+            ("coord", "zephyr,rust,xrce"), // …and what `row_coord` actually says
+        ]));
         assert_eq!(
             leaf.coord,
             ("zephyr".to_string(), "rust".to_string(), "xrce".to_string()),
@@ -1603,12 +1682,79 @@ mod tests {
         assert_eq!(leaf.dir, "examples/zephyr/rust/talker");
     }
 
+    /// A record in the real layout with the named columns set, the rest empty.
+    fn west_leaf_record(set: &[(&str, &str)]) -> String {
+        west_leaf_fields()
+            .iter()
+            .map(|n| set.iter().find(|(k, _)| k == n).map_or("", |(_, v)| *v))
+            .collect::<Vec<_>>()
+            .join("\x1f")
+    }
+
     #[test]
-    #[should_panic(expected = "expected 16")]
+    #[should_panic(expected = "unexpected `west-leaves` record shape")]
     fn a_west_leaf_record_of_the_wrong_width_is_refused() {
         // The emitter and this reader drifting apart silently would shift every
         // column; both prior appends were caught by this assertion.
-        parse_west_leaf(&vec![""; 15].join("\x1f"));
+        let width = west_leaf_fields().len();
+        parse_west_leaf(&vec![""; width - 1].join("\x1f"));
+    }
+
+    /// A build-only leaf is refused by the run side, and an ordinary one is
+    /// not: the invariant that keeps a leaf with no isolation values (one that
+    /// dials the image's default router) out of every runtime cell.
+    #[test]
+    fn a_build_only_west_leaf_is_refused_at_run_time() {
+        let leaf = |name: &str, build_only: &str| {
+            parse_west_leaf(&west_leaf_record(&[
+                ("build_name", name),
+                ("coord", "zephyr,rust,zenoh"),
+                ("build_only", build_only),
+            ]))
+        };
+        let leaves = vec![
+            leaf("build-board-example-x-talker", "1"),
+            leaf("build-rust-talker-zenoh", ""),
+        ];
+        assert!(leaves[0].build_only && !leaves[1].build_only);
+        let refused = refuse_build_only_leaf("build-board-example-x-talker", &leaves);
+        assert!(
+            matches!(&refused, Err(crate::TestError::BuildFailed(m)) if m.contains("build-only")),
+            "a build-only leaf must be refused, got {refused:?}"
+        );
+        assert!(refuse_build_only_leaf("build-rust-talker-zenoh", &leaves).is_ok());
+        assert!(refuse_build_only_leaf("build-no-such-leaf", &leaves).is_ok());
+    }
+
+    /// The refusal is WIRED: the chokepoint every west resolver reaches
+    /// refuses a real build-only leaf, in or out of a scoped run.
+    #[test]
+    fn the_west_resolver_chokepoint_refuses_a_build_only_leaf() {
+        let got = require_west_leaf_in_lane("build-board-example-zephyr-talker", "self-test");
+        assert!(
+            matches!(&got, Err(crate::TestError::BuildFailed(m)) if m.contains("build-only")),
+            "require_west_leaf_in_lane must refuse a build-only leaf, got {got:?}"
+        );
+    }
+
+    /// Every derived board-example west leaf in the real manifest is build-only.
+    #[test]
+    fn every_board_example_west_leaf_is_build_only() {
+        let examples: Vec<&WestLeaf> = west_leaves()
+            .iter()
+            .filter(|l| l.build_name.starts_with("build-board-example-"))
+            .collect();
+        assert!(
+            !examples.is_empty(),
+            "no board-example west leaf: the check is vacuous"
+        );
+        for l in examples {
+            assert!(
+                l.build_only,
+                "board-example leaf {} is not build-only",
+                l.build_name
+            );
+        }
     }
 
     #[test]
