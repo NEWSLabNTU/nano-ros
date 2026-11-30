@@ -1,0 +1,1 @@
+The book says how to record a console read through your own USB-to-UART adapter, such as the Nucleo-F767ZI's, which `nros bench scan` cannot find: add a `[[board]]` entry naming the board and the adapter's serial number, or pass `--port`. *Add a board* says to state `[board.console] usb` only when the USB bridge is on the board.

@@ -86,8 +86,8 @@ your RTOS yet, [add the platform](add-a-platform.md) first.
    - `[board.entry] type`, the board's marker type that `nros::main!`
      names (`"::my_board::MyBoard"`), for any board whose images have a
      Rust entry. `nros build` hands it to the macro, and the generated entry
-     depends on the crate it names. A Linux host board copied from the
-     in-tree one keeps `"::nros_board_linux::LinuxBoard"`.
+     depends on the crate it names. A copied Linux host board keeps
+     `"::nros_board_linux::LinuxBoard"`.
    - The rest of `[board.entry]`, when `entry_kind = "board-run"`: the
      `main` signature the generated entry calls. Copy the block from the
      in-tree board nearest yours.
@@ -98,15 +98,16 @@ your RTOS yet, [add the platform](add-a-platform.md) first.
    - `[board.run]` holds `emulator = "<kind>:<machine>"` (`qemu`, `fvp`
      or `renode`) or `host = true`. A QEMU board adds
      `[board.run.qemu]`. An Arm FVP board adds `[board.run.fvp] params`
-     for the model parameters every image on it needs, each written as it
-     would follow `-C` (`"bp.smsc_91c111.enabled=1"`). Real silicon with no
+     for the parameters every image on it needs, each as it would follow
+     `-C` (`"bp.smsc_91c111.enabled=1"`). Real silicon with no
      emulator twin leaves `[board.run]` out.
    - `[board.flash]` names the flasher `method` (`west`, `probe-rs`,
      `openocd`, `picotool`, …), the `chip` in that flasher's spelling, and the
      `prepare` steps a person does first. Each step is `say`, `wait_for` (an
      event such as `usb:<vid>:<pid>`) or `run`.
    - `[board.console]` gives the console `kind` (`stdio`, `serial`, `rtt` or
-     `semihosting`), and for serial the adapter's `usb` id and `baud`.
+     `semihosting`), and for serial its `baud`, plus the `usb` id
+     `nros bench scan` matches when the USB bridge is on the board.
 
    Rerun `nros board info my-board` after each edit. An unknown key fails the
    load and names the key, the file and every key that is allowed.

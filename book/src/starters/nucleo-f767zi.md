@@ -210,7 +210,9 @@ USART3 is the ST-LINK's virtual COM port, so the zenoh link arrives as a USB
 serial device (`/dev/ttyACM0`, say), and the router listens there instead of
 on Renode's terminal device. Name the device with `--port` when more than one
 is attached. The console, USART6, is on the board's pins, not on the USB
-cable.
+cable. To read it, wire a USB-to-UART adapter to D0 and D1, and
+[record the adapter](../guide/platforms/flash-a-real-board.md#record-the-board)
+for the board: `nros bench scan` cannot find it on its own.
 
 ## See it in ROS 2
 

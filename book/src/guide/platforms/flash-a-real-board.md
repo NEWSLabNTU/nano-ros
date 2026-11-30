@@ -79,6 +79,22 @@ The file belongs to your machine and is never committed. A rescan keeps
 what you added by hand, such as a debug probe's serial number (`probe`)
 or a command that power-cycles the board (`power_cycle`).
 
+The scan matches the USB id the board's descriptor states for its console.
+A console read through your own USB-to-UART adapter, as the Nucleo-F767ZI's
+is, has no id the board can state, so record the adapter by hand. Its name
+under `/dev/serial/by-id/` ends with its serial number. Add an entry to
+`bench.toml` that names the board and that serial number:
+
+```toml
+[[board]]
+name   = "nucleo-f767zi-zephyr"
+serial = "A50285BI"
+```
+
+`nros flash` and `nros test` then find the adapter on any USB port. An
+adapter with no serial number cannot be recorded. Pass `--port` to each run,
+or set `NROS_PORT`, instead.
+
 ### Read the flash plan
 
 From the workspace root, print what `nros flash`
