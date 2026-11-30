@@ -301,7 +301,7 @@ class Talker {
 ```cpp probe=2130 track=installed variant=qemu file=src/control_node/src/Talker.cpp
 #include "control_node/Talker.hpp"
 
-#include <cstdio>
+#include <stdio.h>
 
 namespace control_node {
 
@@ -316,12 +316,12 @@ void Talker::on_tick() {
     if (ticks_ % 100 == 0) {
         const bool late = worst_ns_ > kBudgetNs;
         if (late) ++late_;
-        std::printf("[control_node] ticks %d-%d: longest gap %lld us (%s)\n",
-                    ticks_ - 99, ticks_, (long long)(worst_ns_ / 1000),
-                    late ? "late" : "on time");
+        printf("[control_node] ticks %d-%d: longest gap %lld us (%s)\n",
+               ticks_ - 99, ticks_, (long long)(worst_ns_ / 1000),
+               late ? "late" : "on time");
         worst_ns_ = 0;
         if (ticks_ == 1000) {
-            std::printf("[control_node] 10 windows, %d late\n", late_);
+            printf("[control_node] 10 windows, %d late\n", late_);
         }
     }
 }

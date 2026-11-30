@@ -1,0 +1,1 @@
+The book's C++ listings use `<stdio.h>` and unqualified `printf` and `snprintf`, as `nros new --lang cpp` writes them, instead of `std::printf`, which a freestanding C++ library does not have to provide.

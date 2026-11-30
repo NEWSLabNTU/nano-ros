@@ -222,14 +222,14 @@ class Talker {
 
 ```cpp probe=43 track=installed variant=west-app-cpp file=apps/my_app/src/Talker.cpp
 #include "Talker.hpp"
-#include <cstdio>
+#include <stdio.h>
 
 namespace my_app {
 void Talker::on_tick() {
     std_msgs::msg::Int32 m;
     m.data = count_;
     if (pub_.publish(m).ok()) {
-        std::printf("Published: %d\n", count_);
+        printf("Published: %d\n", count_);
     }
     ++count_;
 }

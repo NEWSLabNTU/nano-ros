@@ -277,7 +277,7 @@ there is nothing to declare.
 ```cpp probe=720 track=installed variant=qemu file=src/sensor_node/src/Talker.cpp
 #include "sensor_node/Talker.hpp"
 
-#include <cstdio>
+#include <stdio.h>
 
 namespace sensor_node {
 
@@ -287,9 +287,9 @@ void Talker::on_tick() {
     msg.sequence = count_;
     msg.temperature_mc = 21000 + (count_ % 10) * 100;
     if (pub_.publish(msg).ok()) {
-        std::printf("Publishing: reading %d (%d mC)\n",
-                    static_cast<int>(msg.sequence),
-                    static_cast<int>(msg.temperature_mc));
+        printf("Publishing: reading %d (%d mC)\n",
+               static_cast<int>(msg.sequence),
+               static_cast<int>(msg.temperature_mc));
     }
 }
 
@@ -300,7 +300,7 @@ void Talker::on_tick() {
     // The launch file's <param name="period_ms" .../>; 1000 ms when it sets none.
     int64_t period_ms = 1000;
     (void)node.get_parameter<int64_t>("period_ms", period_ms);
-    std::printf("Publishing every %d ms\n", static_cast<int>(period_ms));
+    printf("Publishing every %d ms\n", static_cast<int>(period_ms));
     return node.create_wall_timer<Talker, &Talker::on_tick>(
         timer_, static_cast<uint32_t>(period_ms), this);
 }
