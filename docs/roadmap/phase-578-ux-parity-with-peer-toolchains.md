@@ -286,7 +286,9 @@ copies and builds.
     fix, every fresh linux talker logs one. (2) The board-example fixture rows
     (#5103) build the generated talkers but do not run them; with `nros test`
     they can run each one's test table, which is the end-to-end guard in CI.
-    (3) Hardware evidence: one `nros test --board` pass and one forced failure
+    That waits on issue 3045: `nros test` reuses whatever router is on the
+    image's default locator, so runs on one host cross-talk; the rows stay
+    build-only until each run owns its router. (3) Hardware evidence: one `nros test --board` pass and one forced failure
     on a real board.
 
 Run a project's test images on their target (host, emulator, or an attached
