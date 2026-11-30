@@ -19,3 +19,7 @@ locator = "serial/UART_0#baudrate=115200"
 # The stack allowance this image is measured under: the
 # template it was made from. Remove it once the image no longer is one.
 stack_floor_image = "talker/rust/zenoh@mps2-an385-baremetal"
+
+# `nros test` runs this image and passes once the talker publishes.
+[image.baremetal.test]
+expect = ["Publishing:"]
