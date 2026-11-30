@@ -51,8 +51,12 @@ fn a_timed_out_wait_returns_z_etimedout_not_the_platform_code() {
         assert_eq!(_z_condvar_init(cv), 0);
         assert_eq!(_z_mutex_init(m), 0);
 
-        let deadline = nros_platform_clock_ns() / 1_000_000 + WAIT_MS;
+        // Start the timer BEFORE reading the deadline's clock. The other order
+        // lets a preemption between the two readings come off the measured
+        // wait, so a correct timed wait read as early under load (nros12 B56,
+        // the tier-2 nightly at ef0adcd9d2).
         let start = Instant::now();
+        let deadline = nros_platform_clock_ns() / 1_000_000 + WAIT_MS;
         assert_eq!(_z_mutex_lock(m), 0);
         // A spurious wake returns 0 early; wait again for the same deadline.
         let rc = loop {
@@ -61,13 +65,26 @@ fn a_timed_out_wait_returns_z_etimedout_not_the_platform_code() {
                 break rc;
             }
         };
+        let returned_ms = nros_platform_clock_ns() / 1_000_000;
+        let elapsed = start.elapsed();
         assert_eq!(_z_mutex_unlock(m), 0);
 
         assert_eq!(
             rc, Z_ETIMEDOUT,
             "a timed-out wait must return zenoh-pico's Z_ETIMEDOUT (-71), got {rc}"
         );
-        assert!(start.elapsed() >= Duration::from_millis(WAIT_MS - 1));
+        // The contract, on the deadline's own clock: no return before it.
+        assert!(
+            returned_ms >= deadline,
+            "the wait returned at {returned_ms} ms, before its deadline {deadline} ms"
+        );
+        // The same bound in wall time. `start` precedes the deadline reading,
+        // so this holds however long the thread was preempted between them;
+        // the 1 ms is the deadline's truncation to whole milliseconds.
+        assert!(
+            elapsed >= Duration::from_millis(WAIT_MS - 1),
+            "a {WAIT_MS} ms timed wait returned after {elapsed:?}"
+        );
 
         assert_eq!(_z_condvar_drop(cv), 0);
         assert_eq!(_z_mutex_drop(m), 0);
