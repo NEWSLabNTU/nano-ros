@@ -159,8 +159,12 @@ is already a package. What is missing is measured in RFC-0135's Motivation:
   `nros build`. Derived fixture rows done (2026-11-29): `fixtures-manifest.py`
   derives one `[[workspace_fixture]]` row per example (6 today), on the lane
   `[board_example_lanes]` in `examples/fixtures.toml` names, with
-  `[board_example_no_lane]` giving the reason for a board no lane builds yet
-  (`linux-aarch64-musl`: zig provisioning in a lane would cover it).
+  `[board_example_no_lane]` giving the reason for a board no lane builds yet.
+  `linux-aarch64-musl` joined the `linux` lane (2026-11-30): each scope's
+  `just setup` runs `nros setup <board>` for the boards its fixture build
+  reaches (`fixtures-manifest.py lane-boards`), so the linux lane gets zig
+  from the board's own declaration. Its rows are BuildOnly: no lane has an
+  aarch64 user-mode QEMU.
   FreeRTOS and bare metal done (2026-11-30): `freertos` and
   `mps2-an385-baremetal` carry Rust pairs on their lanes; `mps3-an536-freertos`
   and `s32z270-freertos` carry C++ pairs (no Rust entry, issue 3040), measured

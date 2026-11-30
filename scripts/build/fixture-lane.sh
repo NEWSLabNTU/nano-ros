@@ -416,6 +416,36 @@ nros_scope_coords_file() {
     esac
 }
 
+# nros_setup_lane_boards <just module>
+#
+# Provision every board whose examples this module's fixture build reaches.
+# A board example row is DERIVED (`[board_example_lanes]` in fixtures.toml), and
+# the board states its own needs (its SDK index entry, its road's build tools),
+# so the lane provisions it with `nros setup <board>` and never with a tool list
+# written here: a list beside the table is a second spelling that drifts the
+# day a board joins a lane (linux-aarch64-musl needs zig, the C++ FreeRTOS
+# boards their SDKs). The module's coordinates come from `lane-coords --scope`,
+# the same answer `just <module> build-fixtures` builds, so setup and build
+# cannot select different boards. A module that owns no board example row
+# provisions nothing.
+nros_setup_lane_boards() {
+    local module="${1:?usage: nros_setup_lane_boards <just module>}"
+    local coords boards board
+    if ! coords="$(nros_scope_coords_file "$module")"; then
+        echo "fixture-lane: could not read the coordinates of \`just $module\`" >&2
+        return 1
+    fi
+    [ -n "$coords" ] || return 0
+    if ! boards="$(python3 scripts/build/fixtures-manifest.py lane-boards --coords-from "$coords")"; then
+        echo "fixture-lane: fixtures-manifest.py lane-boards failed for \`just $module\`" >&2
+        return 1
+    fi
+    for board in $boards; do
+        printf '\n=== nros setup %s (a board example on the %s lane) ===\n' "$board" "$module"
+        nros setup "$board" || return 1
+    done
+}
+
 # The fixture BUILD lane a RUN of `<lane>` needs — issue 0482.
 #
 # `nros_lane_coords_file` answers "which fixtures must be FRESH": the lane's own
