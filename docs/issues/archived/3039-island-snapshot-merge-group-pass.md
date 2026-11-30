@@ -1,11 +1,13 @@
 ---
 id: 3039
 title: "The island-snapshot trailer rule passes every merge-queue run, so a pull request last checked before the rule landed merges a stale snapshot"
-status: open
+status: resolved
 type: bug
 severity: medium
 area: [ci, zephyr, testing]
 found: 2026-11-29
+resolved: 2026-11-30
+resolved_in: "fix-3039-island-merge-group"
 related: [2957, 3004]
 ---
 
@@ -48,3 +50,28 @@ The merge-group event names the queue's base and the entry's head, so the
 queue run can judge the entry's own commits the way the pull-request run
 does, instead of passing. Then measure: a queue entry editing a listed input
 with no trailer and no snapshot edit must fail the queue run.
+
+## Fix
+
+On `merge_group`, `check-island-snapshot-inputs.py` reads the queue's base
+(`merge_group.base_sha`) and the entry's head (`merge_group.head_sha`) from
+the event payload and judges that range exactly as it judges a branch on a
+pull request: a listed input edited with no snapshot edit and no matching
+trailer is refused. The refusal says it judged a queue entry and asks for a
+live check, a pushed trailer and a re-queue. A merge-group run with no
+payload to read (the pristine checkout's clone, which clears the CI identity)
+still passes, because the job's own run of the same gate judges the entry.
+Push, schedule and dispatch runs are unchanged.
+
+## Test
+
+The gate's self-test, which runs on every invocation, gained three cases on a
+scratch repository with a written event payload:
+
+- a queue entry whose pull-request run predates the rule (edits
+  `zephyr/Kconfig`, no trailer, no snapshot edit): exit 1;
+- a queue entry that edits no input: exit 0;
+- a merge-group run with no payload: exit 0.
+
+Mutation: with the payload read disabled, the first case reports
+`exit 0, want 1` and the self-test fails.
