@@ -993,6 +993,7 @@ Usage: nros bench <COMMAND>
 
 Commands:
   scan  Record the attached devices whose USB id a board's `[board.console] usb` states, in `$NROS_HOME/bench.toml`
+  add   Record one attached device as a board, by hand: for a console on a USB-UART adapter the board's descriptor does not state
   list  Print the bench file and whether each device is attached now
   help  Print this message or the help of the given subcommand(s)
 
@@ -1010,6 +1011,24 @@ Usage: nros bench scan [OPTIONS]
 
 Options:
       --nano-ros-path <NANO_ROS_PATH>  nano-ros checkout (auto-detected if omitted): whose board descriptors to match against
+      --dry-run                        Print what would be recorded and write nothing
+  -h, --help                           Print help
+  -V, --version                        Print version
+```
+
+#### `nros bench add`
+
+```text
+Record one attached device as a board, by hand: for a console on a USB-UART adapter the board's descriptor does not state
+
+Usage: nros bench add [OPTIONS] --port <PORT> <BOARD>
+
+Arguments:
+  <BOARD>  The board key the device is (a board descriptor's name)
+
+Options:
+      --port <PORT>                    The device: its `/dev/tty…` node or its `/dev/serial/by-id/` link
+      --nano-ros-path <NANO_ROS_PATH>  nano-ros checkout (auto-detected if omitted): whose boards to check the name against
       --dry-run                        Print what would be recorded and write nothing
   -h, --help                           Print help
   -V, --version                        Print version

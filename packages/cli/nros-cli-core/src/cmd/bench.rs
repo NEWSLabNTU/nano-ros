@@ -167,6 +167,60 @@ impl BenchFile {
         }
         report
     }
+
+    // Issue 3053 -- a board whose console is on a USB-UART adapter it does
+    // not state (`[board.console] usb`) is never matched by a scan, rightly:
+    // the adapter is the user's, not the board's. This records it by hand.
+    /// Record the device at `port` (its `/dev/tty…` node or its
+    /// `/dev/serial/by-id/` link) as `board`, keyed by its USB serial number
+    /// like a scanned entry. An entry with that serial is renamed and keeps
+    /// its hand-added fields. Returns the report line.
+    ///
+    /// # Errors
+    ///
+    /// No attached serial device at `port`, or one with no USB serial number
+    /// to key it by.
+    pub fn add(&mut self, board: &str, port: &Path, ports: &[SerialPort]) -> Result<String> {
+        let want = std::fs::canonicalize(port).unwrap_or_else(|_| port.to_path_buf());
+        let same = |p: &Path| std::fs::canonicalize(p).is_ok_and(|c| c == want) || p == port;
+        let Some(dev) = ports
+            .iter()
+            .find(|p| same(&p.device) || p.by_id.as_deref().is_some_and(same))
+        else {
+            eyre::bail!(
+                "no attached serial device is {}; `nros bench list` shows what is attached",
+                port.display()
+            );
+        };
+        let Some(serial) = dev.serial_number.clone() else {
+            eyre::bail!(
+                "{} has no USB serial number, so the bench file cannot key it; pass `--port {}` \
+                 to each run instead",
+                dev.stable_path().display(),
+                port.display()
+            );
+        };
+        let stable = dev.by_id.as_ref().map(|b| b.display().to_string());
+        let shown = dev.stable_path().display().to_string();
+        Ok(match self.boards.iter_mut().find(|e| e.serial == serial) {
+            Some(e) => {
+                let was = std::mem::replace(&mut e.name, board.to_string());
+                e.port = stable.or_else(|| e.port.take());
+                format!("{shown}: {board} (serial {serial}, was {was})")
+            }
+            None => {
+                self.boards.push(BenchEntry {
+                    name: board.to_string(),
+                    serial: serial.clone(),
+                    port: stable,
+                    probe: None,
+                    power_cycle: None,
+                    other: toml::Table::new(),
+                });
+                format!("{shown}: {board} (serial {serial}, new)")
+            }
+        })
+    }
 }
 
 /// This machine's bench: the file and what is attached now.
@@ -275,8 +329,27 @@ pub enum Sub {
     /// Record the attached devices whose USB id a board's `[board.console]
     /// usb` states, in `$NROS_HOME/bench.toml`.
     Scan(ScanArgs),
+    /// Record one attached device as a board, by hand: for a console on a
+    /// USB-UART adapter the board's descriptor does not state.
+    Add(AddArgs),
     /// Print the bench file and whether each device is attached now.
     List,
+}
+
+#[derive(clap::Args, Debug)]
+pub struct AddArgs {
+    /// The board key the device is (a board descriptor's name).
+    pub board: String,
+    /// The device: its `/dev/tty…` node or its `/dev/serial/by-id/` link.
+    #[arg(long)]
+    pub port: PathBuf,
+    /// nano-ros checkout (auto-detected if omitted): whose boards to check
+    /// the name against.
+    #[arg(long)]
+    pub nano_ros_path: Option<PathBuf>,
+    /// Print what would be recorded and write nothing.
+    #[arg(long)]
+    pub dry_run: bool,
 }
 
 #[derive(clap::Args, Debug)]
@@ -331,10 +404,38 @@ pub fn run(args: Args) -> Result<()> {
             if report.is_empty() {
                 println!(
                     "no attached device matches the USB id of a board's `[board.console] usb` \
-                     ({} board(s) state one)",
+                     ({} board(s) state one). A console on a USB-UART adapter the board does \
+                     not state is recorded by hand: `nros bench add <board> --port <device>`",
                     wanted.len()
                 );
             }
+            if a.dry_run {
+                println!("(dry run: {} not written)", file.display());
+            } else {
+                bench.save(&file)?;
+                println!("wrote {}", file.display());
+            }
+            Ok(())
+        }
+        Sub::Add(a) => {
+            let cwd = std::env::current_dir().unwrap_or_default();
+            let root = crate::orchestration::nano_ros_root::resolve(a.nano_ros_path, &cwd)
+                .ok_or_else(|| eyre::eyre!("no nano-ros checkout found; pass --nano-ros-path"))?;
+            let catalog = crate::orchestration::board_descriptor::BoardCatalog::load(&root)?;
+            let Some(d) = catalog
+                .descriptors()
+                .iter()
+                .find(|d| d.answers_to(&a.board))
+            else {
+                eyre::bail!(
+                    "`{}` is no board this checkout knows (`nros board list` names them)",
+                    a.board
+                );
+            };
+            let name = d.canonical_name().to_string();
+            let mut bench = BenchFile::load(&file)?;
+            let ports = nros_extension::usb::list_serial_ports()?;
+            println!("{}", bench.add(&name, &a.port, &ports)?);
             if a.dry_run {
                 println!("(dry run: {} not written)", file.display());
             } else {
@@ -650,5 +751,57 @@ mod tests {
         assert_eq!(plan.args["probe"], "AAA111");
         assert_eq!(plan.provenance["args.probe"], run_plan::BENCH);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Issue 3053 -- a device the scan cannot match (its board states no
+    /// console USB id) is recorded by hand, by its node or its by-id link,
+    /// keyed by serial; a rerun renames it and keeps hand-added fields.
+    #[test]
+    fn a_device_is_added_by_hand_and_keyed_by_serial() {
+        let d = tempfile::tempdir().unwrap();
+        let node = d.path().join("ttyUSB0");
+        std::fs::write(&node, "").unwrap();
+        let link = d.path().join("usb-FTDI_FT232R_A10K-if00-port0");
+        std::os::unix::fs::symlink(&node, &link).unwrap();
+        let port = |serial: Option<&str>| SerialPort {
+            device: node.clone(),
+            by_id: Some(link.clone()),
+            usb: Some(UsbId {
+                vid: 0x0403,
+                pid: 0x6001,
+            }),
+            serial_number: serial.map(str::to_string),
+            manufacturer: None,
+            product: None,
+        };
+        let mut bench = BenchFile::default();
+        let line = bench
+            .add("mr-canhubk3-zephyr", &node, &[port(Some("A10K"))])
+            .unwrap();
+        assert!(
+            line.contains("mr-canhubk3-zephyr (serial A10K, new)"),
+            "{line}"
+        );
+        let e = bench.entry("mr-canhubk3-zephyr").unwrap();
+        assert_eq!(
+            e.port.as_deref(),
+            Some(link.to_str().unwrap()),
+            "the stable path is kept"
+        );
+        // A hand-added field survives a re-add under another name, by its link.
+        bench.boards[0].probe = Some("P1".into());
+        let line = bench
+            .add("other-board", &link, &[port(Some("A10K"))])
+            .unwrap();
+        assert!(line.contains("was mr-canhubk3-zephyr"), "{line}");
+        assert_eq!(bench.boards.len(), 1);
+        assert_eq!(bench.boards[0].probe.as_deref(), Some("P1"));
+        // Not attached, or no serial: refused, naming why.
+        let e = bench
+            .add("x", &d.path().join("nope"), &[port(Some("A10K"))])
+            .unwrap_err();
+        assert!(e.to_string().contains("no attached serial device"), "{e}");
+        let e = bench.add("x", &node, &[port(None)]).unwrap_err();
+        assert!(e.to_string().contains("no USB serial number"), "{e}");
     }
 }

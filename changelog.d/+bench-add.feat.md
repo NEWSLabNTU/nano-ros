@@ -1,0 +1,1 @@
+`nros bench add <board> --port <device>` records a board whose console is on a USB-UART adapter its descriptor does not state, which `nros bench scan` cannot match, keyed by the adapter's USB serial number like a scanned entry. A run that finds no console port, and a scan that matches nothing, now say so and name this command or `--port`.

@@ -137,7 +137,10 @@ pub fn settings(plan: &RunPlan) -> Result<Settings, String> {
     let port = plan.console.port.clone().ok_or(
         // RFC-0118 D6
         "the plan carries no console port. nros resolves one from `--port`, `NROS_PORT`, the \
-         bench file (`nros bench scan`) or exactly one attached device",
+         bench file or exactly one attached device matching the board's `[board.console] usb`. \
+         `nros bench scan` records a board whose descriptor states that id; a console on a \
+         USB-UART adapter it does not state is recorded with `nros bench add <board> --port \
+         <device>`, or pass `--port`",
     )?;
     let baud = plan.console.baud.unwrap_or(DEFAULT_BAUD);
     if speed(baud).is_none() {
