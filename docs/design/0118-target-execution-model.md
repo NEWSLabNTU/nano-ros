@@ -143,7 +143,7 @@ which bytes are which.
 | Verb | Does | Main flags |
 | --- | --- | --- |
 | `nros run` | launches a host process or an emulator, attaches the console, starts the router if one is needed, streams the console | `--expect <pattern>`, `--timeout <s>`, `--router auto\|none\|<locator>`, `--prefix <cmd>`, `--plan <file>`, `--dry-run`, `--why`, arguments after `--` |
-| `nros flash` | programs a real board, then optionally opens the console | `--runner <name>`, `--port <dev>`, `--probe <serial>`, `--no-prompt`, `--monitor`, `--expect`, `--timeout`, `--plan`, `--dry-run`, `--why`, arguments after `--` |
+| `nros flash` | programs a real board, and optionally watches its console (from before the flash when a debug-probe runner flashes, issue 3047) | `--runner <name>`, `--port <dev>`, `--probe <serial>`, `--no-prompt`, `--monitor`, `--expect`, `--timeout`, `--plan`, `--dry-run`, `--why`, arguments after `--` |
 | `nros monitor` | opens the console only | `--port`, `--baud`, `--expect`, `--timeout`, `--send <line>` |
 | `nros bench scan\|list` | records which boards are on this machine (D6) | — |
 | `nros debug` | reserved for a debugger attach; not designed here | — |

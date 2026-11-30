@@ -138,52 +138,9 @@ pub fn no_passthrough(plan: &RunPlan) -> Result<(), String> {
     }
 }
 
-/// What a finished west build's `zephyr/runners.yaml` says about flashing:
-/// the runners the board's `board.cmake` configured, and the one `west flash`
-/// uses when `--runner` is not given.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct FlashRunners {
-    /// `runners:`, in file order.
-    pub runners: Vec<String>,
-    /// `flash-runner:`.
-    pub default: Option<String>,
-}
-
-/// Read the top-level `runners:` list and `flash-runner:` key of a
-/// `runners.yaml`. Zephyr writes this file itself (`runners_yaml.py`) in a
-/// fixed, flat shape, so only those two top-level keys are read; everything
-/// nested (`config:`, `args:`) is skipped.
-#[must_use]
-pub fn parse_runners_yaml(text: &str) -> FlashRunners {
-    let mut out = FlashRunners::default();
-    let mut in_runners = false;
-    for line in text.lines() {
-        let l = line.split('#').next().unwrap_or("").trim_end();
-        if l.trim().is_empty() {
-            continue;
-        }
-        let top = !l.starts_with([' ', '\t', '-']);
-        if top {
-            in_runners = false;
-            if let Some((k, v)) = l.split_once(':') {
-                let v = v.trim().trim_matches(['"', '\'']);
-                match k.trim() {
-                    "runners" => in_runners = true,
-                    "flash-runner" if !v.is_empty() => out.default = Some(v.to_string()),
-                    _ => {}
-                }
-            }
-        } else if in_runners {
-            if let Some(item) = l.trim_start().strip_prefix('-') {
-                let item = item.trim().trim_matches(['"', '\'']);
-                if !item.is_empty() {
-                    out.runners.push(item.to_string());
-                }
-            }
-        }
-    }
-    out
-}
+// The runners.yaml reader is shared with nros's own flash ordering
+// (`nros flash --monitor`), so it lives in nros-extension (issue 3047).
+pub use nros_extension::flash_runner::{FlashRunners, parse_runners_yaml};
 
 /// The flash runners of the build in `build_dir` (`zephyr/runners.yaml`).
 ///

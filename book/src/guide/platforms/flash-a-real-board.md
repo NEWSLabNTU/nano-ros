@@ -133,8 +133,15 @@ Flash with `--monitor` to have `nros flash` then serve
 the board's link on your host, the way `nros run` did for the twin: for a
 serial link it starts the router on the board's USB serial device. With
 `--expect '<text>'` it exits 0 when the console prints that text, and
-`--timeout <seconds>` bounds the wait. From a second terminal,
-`ros2 topic echo` hears the board as it heard the twin.
+`--timeout <seconds>` bounds the wait, counted from the end of the flash.
+When the board is flashed through a debug probe (`jlink`, `pyocd`,
+`openocd`, `linkserver`, `probe-rs`, …), the console opens before the flash,
+so the lines the board prints as it boots are seen too, and if the probe's
+USB device drops off the bus while it flashes, the console reopens it. A
+flasher that may use the console's own port (a serial bootloader such as
+`bossac`, or a `command`) flashes first, and the console opens after it;
+`nros flash` then says that boot lines may be missing. From a second
+terminal, `ros2 topic echo` hears the board as it heard the twin.
 
 ### Attach again later
 

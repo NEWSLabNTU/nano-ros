@@ -1272,6 +1272,52 @@ pub fn execute(plan: &RunPlan, x: &Execution<'_>) -> u8 {
 
 /// [`execute`], returning how the run ended rather than only its code.
 pub fn execute_report(plan: &RunPlan, x: &Execution<'_>, sink: ConsoleSink) -> Report {
+    execute_report_gated(plan, x, sink, None)
+}
+
+// Issue 3047 -- `nros flash --monitor` opened the console after the flasher
+// exited, by which time the post-flash reset had printed the boot lines.
+/// When a console opened before a flash may start being graded: pending
+/// until the flash ends, then open (it succeeded) or shut (it failed).
+#[derive(Debug, Default)]
+pub struct Gate(std::sync::Mutex<Option<bool>>);
+
+impl Gate {
+    /// The flash succeeded: grade from now.
+    pub fn open(&self) {
+        if let Ok(mut g) = self.0.lock() {
+            *g = Some(true);
+        }
+    }
+
+    /// The flash failed: stop the console.
+    pub fn shut(&self) {
+        if let Ok(mut g) = self.0.lock() {
+            *g = Some(false);
+        }
+    }
+
+    /// `None` while pending.
+    #[must_use]
+    pub fn state(&self) -> Option<bool> {
+        self.0.lock().ok().and_then(|g| *g)
+    }
+}
+
+/// [`execute_report`], with the console's grading held behind `gate`.
+///
+/// The target starts at once and its console is captured to the log and
+/// queued for grading from the first byte; the grading (and `--timeout`'s
+/// clock) starts only when the gate opens, so a line printed while the gate
+/// was pending is graded then, and the time a flash takes is not the
+/// console's. A shut gate stops the target and reports a failure. The plan
+/// is written as `console-plan.json`, beside the flash's own `plan.json`.
+pub fn execute_report_gated(
+    plan: &RunPlan,
+    x: &Execution<'_>,
+    sink: ConsoleSink,
+    gate: Option<&Gate>,
+) -> Report {
     let terminal = sink == ConsoleSink::Terminal;
     let fail = |code: u8, msg: &str| {
         if terminal {
@@ -1342,7 +1388,11 @@ pub fn execute_report(plan: &RunPlan, x: &Execution<'_>, sink: ConsoleSink) -> R
             &format!("creating {}: {e}", dir.display()),
         );
     }
-    let plan_path = dir.join("plan.json");
+    let plan_path = dir.join(if gate.is_some() {
+        "console-plan.json"
+    } else {
+        "plan.json"
+    });
     if let Err(e) = plan.write(&plan_path) {
         return fail(
             exit::RUNNER_FAILED,
@@ -1524,12 +1574,31 @@ pub fn execute_report(plan: &RunPlan, x: &Execution<'_>, sink: ConsoleSink) -> R
         drop(tx);
     }
 
+    // Issue 3047 -- the console is running and captured; grade it from the
+    // moment the flash ends well.
+    let watch_from = match gate {
+        None => started,
+        Some(g) => loop {
+            if ts::interrupted() {
+                group.teardown(ts::TEARDOWN_GRACE);
+                return fail(ts::INTERRUPTED, "interrupted");
+            }
+            match g.state() {
+                Some(true) => break Instant::now(),
+                Some(false) => {
+                    group.teardown(ts::TEARDOWN_GRACE);
+                    return fail(exit::RUNNER_FAILED, "the flash failed; the console stopped");
+                }
+                None => std::thread::sleep(Duration::from_millis(20)),
+            }
+        },
+    };
     let mut session = Session::new(group, "runner", timeout);
     session.required = required;
     session.settle = settle;
     let nano_ros_root = x.nano_ros_root.map(Path::to_path_buf);
     let mut linked = false;
-    let outcome = session.watch(&rx, started, |endpoint, s| {
+    let outcome = session.watch(&rx, watch_from, |endpoint, s| {
         let HostSide::AfterLink { zenoh, options } = &side else {
             return Ok(());
         };
