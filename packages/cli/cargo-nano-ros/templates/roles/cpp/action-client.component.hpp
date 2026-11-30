@@ -12,7 +12,7 @@
 
 namespace @NS@ {
 
-/// FibonacciClient — a typed component whose 500 ms timer drives the POLL-model action client
+/// FibonacciClient — a typed component whose 1 s timer drives the POLL-model action client
 /// (`create_action_client_raw` + the raw `send_goal_async` / `get_result_async` / `poll` FFI — a
 /// component callback must never block the executor, so there is no blocking call). Each tick
 /// pumps `nros_cpp_action_client_poll` (which drains the GET-query replies into the registered

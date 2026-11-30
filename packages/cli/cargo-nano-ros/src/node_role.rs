@@ -326,6 +326,194 @@ mod tests {
         }
     }
 
+    // Issue 3054 -- the C/C++ client templates called every 500 ms while the
+    // Rust client called once a second, and the C action server ticked at
+    // 20 ms against C++'s 500 ms; nothing compared the languages, so a
+    // tutorial contract written for one failed the census of the others.
+    /// The entity kind a line of template code creates, by the call that
+    /// creates it in rclc, nros-cpp or the Rust declarative API. Checked in
+    /// this order, so an action client is never read as a service client.
+    const KINDS: &[(&str, &[&str])] = &[
+        (
+            "action_server",
+            &[
+                "action_server_init",
+                "create_action_server",
+                "bind_action_server",
+            ],
+        ),
+        (
+            "action_client",
+            &["action_client_init", "create_action_client"],
+        ),
+        (
+            "client",
+            &["client_init", "create_client", "create_service_client"],
+        ),
+        (
+            "service",
+            &["service_init(", "create_service", "bind_service"],
+        ),
+        (
+            "subscription",
+            &[
+                "subscription_init",
+                "create_subscription",
+                "bind_subscription",
+            ],
+        ),
+        ("publisher", &["publisher_init", "create_publisher"]),
+        (
+            "timer",
+            &[
+                "rclc_timer_init_default",
+                "create_wall_timer",
+                "create_timer",
+            ],
+        ),
+    ];
+
+    /// Code lines only: no comments, no preprocessor lines.
+    fn code_lines(src: &str) -> impl Iterator<Item = &str> {
+        src.lines()
+            .map(|l| l.split("//").next().unwrap_or("").trim())
+            .filter(|l| {
+                !l.is_empty() && !l.starts_with('*') && !l.starts_with("/*") && !l.starts_with('#')
+            })
+    }
+
+    /// A timer's period in ms, read from its creating line: rclc's
+    /// nanoseconds (`500ULL * 1000000ULL`), nros-cpp's milliseconds (the
+    /// first plain number argument) or a Rust `TimerDuration`.
+    fn period_ms(line: &str) -> Option<u64> {
+        let num = |t: &str| {
+            t.trim()
+                .trim_end_matches("ULL")
+                .trim_end_matches("UL")
+                .parse::<u64>()
+                .ok()
+        };
+        for (f, scale) in [("from_secs(", 1000), ("from_millis(", 1)] {
+            if let Some(rest) = line.split(f).nth(1) {
+                return num(rest.split(')').next()?).map(|n| n * scale);
+            }
+        }
+        let args = line.rsplit('(').next()?.split(')').next()?;
+        for a in args.split(',') {
+            let factors: Option<Vec<u64>> = a.split('*').map(num).collect();
+            if let Some(f) = factors {
+                let v: u64 = f.iter().product();
+                return Some(if line.contains("rclc_timer_init_default") {
+                    v / 1_000_000
+                } else {
+                    v
+                });
+            }
+        }
+        None
+    }
+
+    /// `(kinds other than timers, sorted; timer periods in ms, sorted)`.
+    fn shape(src: &str) -> (Vec<&'static str>, Vec<u64>) {
+        let (mut kinds, mut timers) = (Vec::new(), Vec::new());
+        for line in code_lines(src) {
+            let Some((k, _)) = KINDS
+                .iter()
+                .find(|(_, pats)| pats.iter().any(|p| line.contains(p)))
+            else {
+                continue;
+            };
+            if *k == "timer" {
+                timers.push(period_ms(line).unwrap_or_else(|| panic!("no period in `{line}`")));
+            } else {
+                kinds.push(*k);
+            }
+        }
+        kinds.sort_unstable();
+        timers.sort_unstable();
+        (kinds, timers)
+    }
+
+    /// The timer a C/C++ COMPONENT of `role` has and the Rust node does not:
+    /// rclc and nros-cpp components do their action work from a timer tick
+    /// (the executor offers them no other periodic hook), while the Rust
+    /// declarative node does it in its tick callback, which creates no
+    /// timer entity. One period across both languages, so a contract can
+    /// state one row for C and C++.
+    fn component_only_timer(role: Role) -> Option<u64> {
+        match role {
+            Role::ActionServer => Some(500),
+            Role::ActionClient => Some(1000),
+            _ => None,
+        }
+    }
+
+    /// For every role, the Rust node, the C and C++ components and the C and
+    /// C++ executables create the same entities, and the components and the
+    /// Rust node run the same timers, except the stated component-only
+    /// action timer. The executables' timers are compared with each other
+    /// only: an executable issues its calls from its own loop.
+    #[test]
+    fn every_language_states_the_same_entities_and_periods() {
+        for role in Role::ALL {
+            let r = role.name();
+            let rust = shape(role.rust_node());
+            let c = shape(role.c_component());
+            let (h, cc) = role.cpp_component();
+            let cpp = shape(&format!("{h}\n{cc}"));
+            let c_main = shape(role.main_source(Language::C));
+            let cpp_main = shape(role.main_source(Language::Cpp));
+            for (lang, s) in [
+                ("C component", &c),
+                ("C++ component", &cpp),
+                ("C main", &c_main),
+                ("C++ main", &cpp_main),
+            ] {
+                assert_eq!(
+                    s.0, rust.0,
+                    "{r}: the {lang} creates other entities than the Rust node"
+                );
+            }
+            let mut want = rust.1.clone();
+            want.extend(component_only_timer(role));
+            want.sort_unstable();
+            assert_eq!(
+                c.1, want,
+                "{r}: the C component's timers (ms) differ from the Rust node's"
+            );
+            assert_eq!(
+                cpp.1, want,
+                "{r}: the C++ component's timers (ms) differ from the Rust node's"
+            );
+            assert_eq!(
+                c_main.1, cpp_main.1,
+                "{r}: the C and C++ executables' timers (ms) differ"
+            );
+        }
+    }
+
+    /// The reader the parity test rests on: each spelling of a period.
+    #[test]
+    fn a_timer_period_reads_in_every_spelling() {
+        assert_eq!(
+            period_ms("rclc_timer_init_default(&t, NULL, 500ULL * 1000000ULL, cb);"),
+            Some(500)
+        );
+        assert_eq!(
+            period_ms("rclc_timer_init_default(&t, &s, 1000000000ULL, cb),"),
+            Some(1000)
+        );
+        assert_eq!(
+            period_ms("node.create_wall_timer<T, &T::f>(timer_, 1000, this);"),
+            Some(1000)
+        );
+        assert_eq!(
+            period_ms("create_timer_for_callback_name(\"x\", TimerDuration::from_secs(1))?;"),
+            Some(1000)
+        );
+        assert_eq!(period_ms("TimerDuration::from_millis(250))?;"), Some(250));
+    }
+
     #[test]
     fn node_names_follow_ros() {
         assert!(validate_node_name("talker_1").is_ok());

@@ -103,7 +103,7 @@ static rcl_ret_t fib_server_configure(rcl_node_t* node, rclc_executor_t* executo
         return rc;
     }
     self->timer = rcl_get_zero_initialized_timer();
-    rc = rclc_timer_init_default(&self->timer, NULL, 20ULL * 1000000ULL, fib_server_on_tick);
+    rc = rclc_timer_init_default(&self->timer, NULL, 500ULL * 1000000ULL, fib_server_on_tick);
     if (rc != RCL_RET_OK) {
         return rc;
     }

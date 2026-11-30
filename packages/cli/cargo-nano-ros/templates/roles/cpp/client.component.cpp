@@ -54,7 +54,7 @@ void AddTwoIntsClient::on_tick() {
     if (!r.ok()) {
         return r;
     }
-    return node.create_wall_timer<AddTwoIntsClient, &AddTwoIntsClient::on_tick>(timer_, 500, this);
+    return node.create_wall_timer<AddTwoIntsClient, &AddTwoIntsClient::on_tick>(timer_, 1000, this);
 }
 
 } // namespace @NS@
