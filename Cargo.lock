@@ -1837,6 +1837,7 @@ dependencies = [
  "nros-diagnostic-msgs",
  "nros-lifecycle-msgs",
  "nros-log",
+ "nros-log-wire",
  "nros-node",
  "nros-orchestration-ir",
  "nros-platform",
