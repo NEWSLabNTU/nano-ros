@@ -1,0 +1,5 @@
+{
+  "key": "rust:AddSinkError",
+  "verdict": "extension",
+  "why": "why `try_add_sink` refused a sink: the table is full, or the sink needs finished text and this image logs in the compact format (RFC-0145 D7). rcutils' output handlers have no such refusal because it has no compact format. Phase-578 W10."
+}

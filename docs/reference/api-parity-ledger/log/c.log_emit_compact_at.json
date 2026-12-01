@@ -1,0 +1,5 @@
+{
+  "key": "c:log_emit_compact_at",
+  "verdict": "extension",
+  "why": "the call the `RCLC_LOG_*` macros expand to when the image logs in the compact format (RFC-0145): it receives the call site's interned entry and walks the printf arguments into an encoded record instead of formatting them. rcutils has no compact format, so there is no upstream counterpart; the macros a user writes are unchanged. Phase-578 W10."
+}
