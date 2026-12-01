@@ -125,10 +125,24 @@ stdio), the line splitting in `spawn_console`, `console.log` and `--expect`,
 and a terminal that is not running `nros monitor`. A raw binary frame would
 need its own framing on every one of those paths.
 
-At boot, an image in `compact` mode sends one `\x1bNL1:` table line that
-names its `.nros_log` table: a 64-bit hash of the section's contents,
-computed at build time and baked into the image. The host compares it with
-the hash of the ELF it loaded.
+**Amended (2026-11-29, during the build): the GNU build-id, not a table
+hash.** There is no boot table line. Every frame starts with a version byte
+and the first 4 bytes of the image's GNU build-id (the linker's
+`.note.gnu.build-id`, placed in flash between `__nros_build_id_start` and
+`__nros_build_id_end`), then the entry's index, the call site's line and its
+format length, a flags byte, the optional timestamp and the arguments. The
+host compares the build-id with the ELF it loaded; the line and format
+length are a second check per record. Reasons: a per-frame check needs no
+state across lines, so a monitor attached mid-run decodes from its first
+line; and the build-id is a property every linker already writes, where a
+table hash needed a post-link step on every road. A road with a compact
+image links with `--build-id`, and the linker script refuses an image
+without one.
+
+The logger name and severity are not in the frame either: the board's text
+prefix (`[LEVEL] name: `, and the timestamp the platform sink adds) stays as
+text in front of the marker, and the host replaces only the marker and its
+payload.
 
 ### D6 — The host: `nros monitor` formats with the image's ELF
 
@@ -148,8 +162,8 @@ from `run_plan::elf(plan)` once at start. Then, for each console line:
 - **No ELF** (a bare `--port` and no `--elf`): each compact line prints as
   `[compact log #<index>, <n> argument bytes: no ELF to read it; pass --elf]`.
   It is never dropped.
-- **Table hash mismatch** (the board runs another build): one warning naming
-  both hashes, then every line printed as above.
+- **Build-id mismatch** (the board runs another build): each line prints as
+  `[compact log #<index>: the board runs build <id>, the ELF is build <id>]`.
 - **Index not in the table:** the same, per line.
 - **A text-only sink in a compact image:** `rosout` (it publishes a finished
   string) and a user sink added at run time both need text. A compact image
@@ -197,3 +211,5 @@ from `run_plan::elf(plan)` once at start. Then, for each console line:
 
 - 2026-11 — created (Draft) for phase-578 W10.
 - 2026-11-29 — Stable: the user ruled (1) base64 lines, (2) `rosout` refused with the way back named, (3) C/C++ in v1. Open questions resolved into Rulings and Not in scope.
+- 2026-11-29 — D5 amended: the GNU build-id prefix in every frame replaces the boot table hash; the frame carries no logger name or severity.
+- 2026-12-01 — Implementation notes: a C/C++ call site keeps its format string in flash too, because the board walks it to read its va_list (D4); C++'s `RCLCPP_*` and `NROS_*` macros share the C call site. Measured in phase-578 W10.
