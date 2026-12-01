@@ -994,6 +994,16 @@ pub fn construction_capacity_env() -> [(&'static str, String); 5] {
     ]
 }
 
+/// The log format every host probe builds with, whatever the image states.
+///
+/// A probe runs on the host to see what a component declares, and nothing it
+/// records depends on how log records are encoded. A compact image's
+/// `NROS_LOG_FORMAT=compact`, inherited, made the probe's own nros-log refuse
+/// to build (the host has no `.nros_log` placement), and the component went
+/// unprobed. Not part of [`probe_knob_key`] for the same reason: no sidecar
+/// differs by it.
+pub const PROBE_LOG_FORMAT: (&str, &str) = ("NROS_LOG_FORMAT", "text");
+
 /// The knobs [`pin_probe_env`] states, as `NAME=value` pairs: part of
 /// `probe_inputs_key`, so a sidecar produced under other values reads stale
 /// and is probed again rather than trusted.
@@ -1258,6 +1268,7 @@ fn pin_probe_env(cmd: &mut Command, nano_ros: &Path) {
     cmd.env("NROS_WORKSPACE", nano_ros);
     // Issue 2640 -- and the parameter store's slots, for the same reason.
     cmd.envs(construction_capacity_env());
+    cmd.env(PROBE_LOG_FORMAT.0, PROBE_LOG_FORMAT.1);
     if let Ok(exe) = std::env::current_exe() {
         cmd.env("NROS_CLI", exe);
     }
@@ -1720,6 +1731,21 @@ mod tests {
         assert!(probe_knob_key().contains(&format!(
             "NROS_PARAMS_MAX_PARAMETERS={PROBE_MAX_PARAMETERS}"
         )));
+    }
+
+    /// A compact image's log format does not reach the host probe, whose
+    /// nros-log would refuse it.
+    #[test]
+    fn the_probe_logs_in_text_whatever_the_image_states() {
+        let mut cmd = Command::new("cmake");
+        cmd.env("NROS_LOG_FORMAT", "compact");
+        pin_probe_env(&mut cmd, Path::new("/nano-ros"));
+        let format = cmd
+            .get_envs()
+            .find(|(k, _)| *k == "NROS_LOG_FORMAT")
+            .and_then(|(_, v)| v)
+            .and_then(|v| v.to_str());
+        assert_eq!(format, Some("text"));
     }
 
     fn opts() -> CmakeProbeOptions {
