@@ -36,7 +36,9 @@
 
 // Test isolation of the route view: issue 3064.
 use core::cell::UnsafeCell;
-use portable_atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicUsize, Ordering};
+#[cfg(any(test, feature = "test-hooks"))]
+use portable_atomic::AtomicPtr;
+use portable_atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 
 /// A node name or namespace is held in 64 bytes everywhere in the executor
 /// (`NodeRecord`), so a longer value could never be applied.
@@ -120,6 +122,10 @@ struct View {
 }
 
 fn view() -> View {
+    // Issue 3076: test-only, so a shipped image's `view()` is the slot reads
+    // alone. The branch's indirect call through `ThreadKey` is one a static
+    // stack walk cannot bound, and it never fires outside a test.
+    #[cfg(any(test, feature = "test-hooks"))]
     if let Some(v) = TEST_VIEW.for_this_thread() {
         return v;
     }
@@ -132,6 +138,7 @@ fn view() -> View {
 
 /// A test's identity of its own thread, as the caller computes it (the
 /// address of one of its thread-locals). Never 0.
+#[cfg(any(test, feature = "test-hooks"))]
 #[doc(hidden)]
 pub type ThreadKey = fn() -> usize;
 
@@ -140,6 +147,7 @@ pub type ThreadKey = fn() -> usize;
 /// slots, which no test writes. The fields are written while `owner` is 0 and
 /// published by the release store of `owner`; another thread never reads
 /// them, because its key differs. One view at a time: its users serialise.
+#[cfg(any(test, feature = "test-hooks"))]
 struct TestView {
     owner: AtomicUsize,
     key: AtomicPtr<()>,
@@ -149,14 +157,17 @@ struct TestView {
 }
 
 /// `count` encoding: no stated count.
+#[cfg(any(test, feature = "test-hooks"))]
 const VIEW_UNSTATED: usize = usize::MAX;
 
 /// An optional `&'static str` in atomics (pointer 0 = none).
+#[cfg(any(test, feature = "test-hooks"))]
 struct StaticStr {
     ptr: AtomicPtr<u8>,
     len: AtomicUsize,
 }
 
+#[cfg(any(test, feature = "test-hooks"))]
 impl StaticStr {
     const fn new() -> Self {
         Self {
@@ -185,6 +196,7 @@ impl StaticStr {
     }
 }
 
+#[cfg(any(test, feature = "test-hooks"))]
 impl TestView {
     const fn new() -> Self {
         Self {
@@ -221,6 +233,7 @@ impl TestView {
     }
 }
 
+#[cfg(any(test, feature = "test-hooks"))]
 static TEST_VIEW: TestView = TestView::new();
 
 /// Test hook for the route tests (Rust here, C in `nros-c`): on THIS thread
@@ -231,6 +244,7 @@ static TEST_VIEW: TestView = TestView::new();
 /// serialise: one view at a time. Never called outside tests: the count of a
 /// real image is a build fact, not something to set.
 // Issue 3064: a global override here renamed parallel tests' nodes.
+#[cfg(any(test, feature = "test-hooks"))]
 #[doc(hidden)]
 pub fn set_for_tests(
     key: ThreadKey,
@@ -254,6 +268,7 @@ pub fn set_for_tests(
 }
 
 /// Test hook: end this test's view; its thread reads the real slots again.
+#[cfg(any(test, feature = "test-hooks"))]
 #[doc(hidden)]
 pub fn clear_for_tests() {
     TEST_VIEW.owner.store(0, Ordering::Release);

@@ -484,6 +484,11 @@ nros-c = { path = ".", features = ["alloc", "env", "log", "rmw-cffi", "test-harn
 # host port every real consumer links. NOT `c-stub-test`: the two are mutually
 # exclusive and a workspace build unifies both on.
 nros-platform-cffi = { workspace = true, features = ["posix-c-port"] }
+# Issue 3076 -- `src/node.rs`'s env-identity route tests set a per-thread view
+# through `nros_node::executor::env_identity::set_for_tests`, which exists only
+# under `cfg(test)` (nros-node's own) or `test-hooks`. A dependency is never
+# built `cfg(test)`, so the feature is what reaches it.
+nros-node = { workspace = true, features = ["test-hooks"] }
 
 [package.metadata.docs.rs]
 all-features = true

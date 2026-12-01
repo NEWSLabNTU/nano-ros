@@ -235,6 +235,15 @@ lifecycle-services = ["dep:nros-lifecycle-msgs"]
 # ROS operator on the far end should pay neither.
 rosout = ["dep:nros-rcl-interfaces", "nros-log/rosout"]
 
+# Issue 3076 -- the env-identity route tests' per-thread view
+# (`executor::env_identity::{set_for_tests, clear_for_tests}`). OFF in every
+# image: with it, `view()` makes an indirect call through a stored thread-key
+# function pointer on the node-init path, which a static stack walk cannot
+# bound. This crate's own tests reach it through `cfg(test)`; nros-c's route
+# tests turn it on as a dev-dependency feature. Nothing that builds an image
+# may.
+test-hooks = []
+
 [dependencies]
 nros-executor-layout = { path = "../nros-executor-layout" }
 nros-core = { workspace = true, default-features = false }
