@@ -1818,3 +1818,20 @@ status = 'BuildOnly(TEMPLATE_SCAFFOLD_BUILD)'
 [[cell]]
 at = ["FreertosPosix", "Cpp", "Zenoh", "EntryPubsub", "Workspace"]
 status = 'BuildOnly(TEMPLATE_SCAFFOLD_BUILD)'
+
+[[cell]]
+comment = '''
+// Issue 2837 stage B — the stock templates as `nros new` scaffolds them for a
+// Zephyr board, built by derived build-only west rows; the coordinates the
+// board examples and stage A had not opened.
+'''
+at = ["ZephyrNucleoF767zi", "C", "Zenoh", "EntryPubsub", "Workspace"]
+status = 'BuildOnly(TEMPLATE_SCAFFOLD_BUILD)'
+
+[[cell]]
+at = ["ZephyrNucleoF767zi", "Cpp", "Zenoh", "EntryPubsub", "Workspace"]
+status = 'BuildOnly(TEMPLATE_SCAFFOLD_BUILD)'
+
+[[cell]]
+at = ["ZephyrQemuCortexM", "C", "Zenoh", "EntryPubsub", "Workspace"]
+status = 'BuildOnly(TEMPLATE_SCAFFOLD_BUILD)'

@@ -703,4 +703,10 @@ const CELLS_GENERATED: &[Cell] = &[
     cell(QemuBaremetal, Cpp, Zenoh, EntryPubsub, Workspace, BuildOnly(TEMPLATE_SCAFFOLD_BUILD)),
     cell(FreertosPosix, Rust, Cyclonedds, EntryPubsub, Workspace, BuildOnly(TEMPLATE_SCAFFOLD_BUILD)),
     cell(FreertosPosix, Cpp, Zenoh, EntryPubsub, Workspace, BuildOnly(TEMPLATE_SCAFFOLD_BUILD)),
+    // Issue 2837 stage B — the stock templates as `nros new` scaffolds them for a
+    // Zephyr board, built by derived build-only west rows; the coordinates the
+    // board examples and stage A had not opened.
+    cell(ZephyrNucleoF767zi, C, Zenoh, EntryPubsub, Workspace, BuildOnly(TEMPLATE_SCAFFOLD_BUILD)),
+    cell(ZephyrNucleoF767zi, Cpp, Zenoh, EntryPubsub, Workspace, BuildOnly(TEMPLATE_SCAFFOLD_BUILD)),
+    cell(ZephyrQemuCortexM, C, Zenoh, EntryPubsub, Workspace, BuildOnly(TEMPLATE_SCAFFOLD_BUILD)),
 ];
