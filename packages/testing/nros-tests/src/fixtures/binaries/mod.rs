@@ -5992,6 +5992,16 @@ pub fn build_threadx_rv64_rust_example_rmw(
     binary_name: &str,
     rmw: Rmw,
 ) -> TestResult<PathBuf> {
+    // phase-531 W7 — a one-package workspace keeps its CMakeLists and builds it
+    // as each image's OWNED entry, so its rows name the binary there.
+    if let Some(r) = migrated_leaf_binary_named(
+        &format!("examples/rv-virt-threadx/rust/{case}"),
+        rmw,
+        crate::fixtures::migrated_leaf::LeafVariant::Plain,
+        binary_name,
+    ) {
+        return r;
+    }
     let root = project_root();
     let example_dir = root.join(format!("examples/rv-virt-threadx/rust/{}", case));
     if !example_dir.exists() {
@@ -9280,7 +9290,7 @@ mod tests {
     /// everything" would pass the first arm.
     /// Issue 1874 -- a lane that selects the platform at ONE coordinate (tier 2:
     /// `baremetal,c,zenoh`) skips a shared-dir binary whose own row sits at
-    /// another (`qemu-bsp-listener`, a Rust row), and still sends an in-lane row's
+    /// another (`qemu-rs-test`, a Rust row), and still sends an in-lane row's
     /// binary to the hard presence check: the same binary, under a lane that
     /// selects its row's coordinate. Before, both fell through and the Rust one
     /// failed as "MISSING for an in-lane coordinate" because the build had,
@@ -9297,12 +9307,12 @@ mod tests {
         .into_iter()
         .collect();
         assert_eq!(
-            crate::fixtures::lane::rows_producing_binary("baremetal", "qemu-bsp-listener").len(),
+            crate::fixtures::lane::rows_producing_binary("baremetal", "qemu-rs-test").len(),
             1,
             "the binary name attributes to exactly one row"
         );
         let out = std::panic::catch_unwind(|| {
-            shared_group_lane_check("baremetal", "qemu-bsp-listener", Some(&tier2))
+            shared_group_lane_check("baremetal", "qemu-rs-test", Some(&tier2))
         });
         let msg = match out {
             Err(p) => p
@@ -9321,7 +9331,7 @@ mod tests {
         .into_iter()
         .collect();
         assert!(
-            shared_group_lane_check("baremetal", "qemu-bsp-listener", Some(&rust_lane)).is_ok(),
+            shared_group_lane_check("baremetal", "qemu-rs-test", Some(&rust_lane)).is_ok(),
             "an in-lane row's binary still falls through to the presence check"
         );
         assert!(

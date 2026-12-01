@@ -51,19 +51,12 @@ fi
 EXAMPLE_DIR="examples/mps2-an385-baremetal/rust/${QEMU_ROLE}"
 IMAGE="docker"
 
-# phase-531 W6 — the talker is a one-package workspace (RFC-0122 D3): its
-# `docker` image is in the bringup, and `nros build` generates the entry
-# `docker_entry`, here into a target dir of its own. The listener is still a
-# leaf, which `nros build` builds in `build/<image>/`.
-if [ -f "/work/${EXAMPLE_DIR}/.colcon_workspace" ]; then
-    SYSTEM_DIR="${EXAMPLE_DIR}/src/qemu_bsp_${QEMU_ROLE}_bringup"
-    BUILD_ARGS="${IMAGE} -- --release --target-dir target-docker"
-    BINARY="/work/${EXAMPLE_DIR}/target-docker/thumbv7m-none-eabi/release/${IMAGE}_entry"
-else
-    SYSTEM_DIR="${EXAMPLE_DIR}"
-    BUILD_ARGS="${IMAGE} -- --release"
-    BINARY="/work/${EXAMPLE_DIR}/build/${IMAGE}/target/thumbv7m-none-eabi/release/qemu-bsp-${QEMU_ROLE}"
-fi
+# phase-531 W6/W7 — both roles are one-package workspaces (RFC-0122 D3):
+# the `docker` image is in the bringup, and `nros build` generates the entry
+# `docker_entry`, here into a target dir of its own.
+SYSTEM_DIR="${EXAMPLE_DIR}/src/qemu_bsp_${QEMU_ROLE}_bringup"
+BUILD_ARGS="${IMAGE} -- --release --target-dir target-docker"
+BINARY="/work/${EXAMPLE_DIR}/target-docker/thumbv7m-none-eabi/release/${IMAGE}_entry"
 
 echo "============================================"
 echo "  QEMU Container: ${QEMU_ROLE} (${QEMU_EXAMPLE})"

@@ -1,0 +1,35 @@
+# What this example deploys to (RFC-0098 D3/D5) — the bringup of a
+# one-package workspace (phase-531 W7, RFC-0122 D3). The package keeps its own
+# CMakeLists and Corrosion import (the board's `nros_threadx_rv64_rust_app`),
+# so each image builds it as its OWNED entry (RFC-0071 D19): the workspace's
+# CMake road builds the package, and the package's staticlib provides
+# `app_main`.
+
+
+[system]
+name = "rv_virt_threadx_action_client"
+rmw = "zenoh"
+domain_id = 0
+default_images = ["rv-virt-threadx"]
+
+# ThreadX on the QEMU RISC-V virt machine. The network identity reaches the
+# board `Config` via `BoardEntry::run_with_deploy`; CycloneDDS ignores the
+# locator (no router).
+[image.rv-virt-threadx]
+board = "rv-virt-threadx"
+entry = "rv_virt_threadx_action_client"
+locator = "tcp/10.0.2.2:9420"
+os_config = ["board-net-rv-virt-threadx.toml"]
+
+# The Cyclone build of the same board, as its own image (issue 1946): the
+# domain is a property of the BUILD — 127 is `alloc::domain_of(ThreadxRiscv64, Rust,
+# Pubsub)` — so a lane selects this image with
+# `-DNROS_IMAGE=rv-virt-threadx-cyclonedds` rather than passing a `-DNROS_DOMAIN_ID`
+# this file would contradict.
+[image.rv-virt-threadx-cyclonedds]
+board = "rv-virt-threadx"
+entry = "rv_virt_threadx_action_client"
+rmw = "cyclonedds"
+domain_id = 127
+locator = "tcp/10.0.2.2:9420"
+os_config = ["board-net-rv-virt-threadx-cyclonedds.toml"]

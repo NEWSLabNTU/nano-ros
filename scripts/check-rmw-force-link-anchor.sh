@@ -56,8 +56,12 @@ check_example() {
     # shellcheck disable=SC2086
     if src_text=$(python3 scripts/lib/comments.py --lang rust $src_files); then cat_rc=0; else cat_rc=$?; fi
     src_bytes=${#src_text}
-    # Only examples that actually use the facade entry macro are in scope.
-    nros_grep_q 'zephyr_component_main!' <<<"$src_text" || return 0
+    # In scope: a HAND-WRITTEN Zephyr Rust entry — the facade entry macro, or
+    # (phase-531 W7) an owned entry that is a `zephyr` staticlib of its own. A
+    # generated west entry calls `<backend>::register()` directly, which is the
+    # reference the anchor stands in for, so it needs none.
+    nros_grep_q 'zephyr_component_main!' <<<"$src_text" \
+        || nros_grep_q 'extern crate zephyr;' <<<"$src_text" || return 0
     for pair in "rmw-zenoh:nros_rmw_zenoh:nros-rmw-zenoh" \
                 "rmw-xrce:nros_rmw_xrce_cffi:nros-rmw-xrce-cffi"; do
         feature="${pair%%:*}"
@@ -130,7 +134,17 @@ self_test
 
 fail=0
 n=0
-for manifest in examples/zephyr/rust/*/Cargo.toml examples/zephyr/rust/*/*/Cargo.toml; do
+# phase-531 W7 — the population is DERIVED from content: every tracked crate
+# whose sources hand-write a Zephyr Rust entry. It used to be a glob over
+# `examples/zephyr/rust/*`, which emptied when the last such leaf became a
+# workspace whose entry is generated, while an owned Zephyr entry under
+# `packages/testing/` was never in it at all (issue 0196's reach gap).
+nros_git_grep _entry_srcs -l -e 'zephyr_component_main!' -e 'extern crate zephyr;' \
+    -- 'examples/**/src/*.rs' 'packages/testing/**/src/*.rs'
+manifests=$(printf '%s\n' "$_entry_srcs" \
+    | while read -r f; do [ -n "$f" ] || continue; d="$(dirname "$(dirname "$f")")"; [ -f "$d/Cargo.toml" ] && echo "$d/Cargo.toml"; done \
+    | sort -u)
+for manifest in $manifests; do
     [ -f "$manifest" ] || continue
     dir="$(dirname "$manifest")"
     [ -d "$dir/src" ] || continue
@@ -142,7 +156,7 @@ for manifest in examples/zephyr/rust/*/Cargo.toml examples/zephyr/rust/*/*/Cargo
     # shellcheck disable=SC2086
     check_example "$manifest" $src_files || fail=1
 done
-[ "$n" -gt 0 ] || { echo "check-rmw-force-link-anchor: examined no Zephyr Rust example — refusing to pass" >&2; exit 1; }
+[ "$n" -gt 0 ] || { echo "check-rmw-force-link-anchor: examined no hand-written Zephyr Rust entry — refusing to pass" >&2; exit 1; }
 
 if [ "$fail" -ne 0 ]; then
     echo "RMW force-link anchor gate FAILED." >&2

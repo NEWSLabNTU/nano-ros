@@ -198,9 +198,12 @@ fn every_node_declaring_example_is_a_metadata_candidate() {
     // the mps2-an385 bare-metal Rust talker a one-package workspace, 40 -> 39.
     // Issue 2552 classified by the CLI's own verb list, which added the 83
     // split-spelling C/C++ packages (`nano_ros_auto_add_library` +
-    // `nros_components_register_node`), 42 -> 125.
+    // `nros_components_register_node`), 42 -> 125. phase-531 W7 made the
+    // threadx-linux and mps2-an385 bare-metal Rust listeners, the Zephyr Rust
+    // action server and the six rv-virt-threadx Rust examples one-package
+    // workspaces, 125 -> 119 (measured).
     assert!(
-        counted >= 125,
+        counted >= 119,
         "only {counted} node-declaring example packages found; the tree has far \
          more, so the classifier stopped recognising a shape"
     );

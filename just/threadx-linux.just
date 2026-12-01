@@ -236,34 +236,14 @@ ci: doctor test
 # or other file capabilities are needed.
 # =============================================================================
 
-# Helper: build and run.
-_run example:
-    #!/usr/bin/env bash
-    set -e
-    # phase-336 — the ambient profile (a hosted ThreadX process has no timing
-    # floor or codegen carve-out), with the run path derived from it.
-    source "{{justfile_directory()}}/scripts/build/cargo.sh"
-    # issue 0488 residue 2 — build into the SHARED group, not a per-leaf
-    # `target-zenoh/`. `threadx-linux` is in `NROS_FIXTURE_SHARED_PLATFORMS`, so
-    # the fixture lane already compiles this exact configuration once for the
-    # whole platform; an authored dir here re-did all of it per leaf. The flag
-    # and the run path come from ONE `nros_fixture_group` call, so the recipe
-    # cannot look where it did not write (phase-340 item 7).
-    source "{{justfile_directory()}}/scripts/build/fixtures-target-dir.sh"
-    args=""
-    leaf="examples/threadx-linux/rust/{{example}}"
-    tdir_flag="$(nros_fixture_target_dir_flag threadx-linux "$args" "")"
-    artifact_dir="$(nros_fixture_row_artifact_dir "$leaf" threadx-linux "$args" "")"
-    cd "{{justfile_directory()}}/$leaf"
-    # shellcheck disable=SC2086
-    cargo build $(nros_cargo_profile_arg_string) $args $tdir_flag
-    exec "$artifact_dir/$(nros_cargo_target_profile_dir)/threadx-linux-{{example}}"
-
+# One-package workspaces (phase-531 W6/W7): `nros run` builds and boots each.
 # Run ThreadX Linux talker
-talker: (_run "talker")
+talker:
+    cd examples/threadx-linux/rust/talker && nros run threadx-linux
 
 # Run ThreadX Linux listener
-listener: (_run "listener")
+listener:
+    cd examples/threadx-linux/rust/listener && nros run threadx-linux
 
 # Start zenohd router for ThreadX Linux examples (allocator rust-pubsub port 9000, bridge-networked)
 zenohd model="":

@@ -230,17 +230,25 @@ pub fn build_threadx_talker() -> TestResult<&'static Path> {
 
 /// The listener built with `NROS_ZENOH_CONNECT_FOREVER=1` (issue 2207): it
 /// keeps trying until its router answers, where the default listener makes one
-/// connect attempt. Row-selected by its env, like the peer-mode pair.
+/// connect attempt. A one-package workspace (phase-531 W7): its image is the
+/// generated entry of the `[[workspace_fixture]]` row that states this env.
 pub fn build_threadx_listener_connect_forever() -> TestResult<&'static Path> {
+    const DIR: &str = "examples/threadx-linux/rust/listener";
     THREADX_LISTENER_CONNECT_FOREVER_BINARY
         .get_or_try_init(|| {
-            let row = crate::fixtures::groups::select_row(
-                "examples/threadx-linux/rust/listener",
-                &crate::fixtures::groups::FixtureVariant::platform_rmw(crate::fixtures::Rmw::Zenoh)
-                    .with_env(&[("NROS_ZENOH_CONNECT_FOREVER", "1")]),
-            )?;
-            let rel = PathBuf::from(format!("{}/listener", super::cargo_target_profile_dir()));
-            super::require_prebuilt_row_binary_fresh(row, &rel)
+            super::migrated_leaf_binary(
+                DIR,
+                super::Rmw::Zenoh,
+                crate::fixtures::migrated_leaf::LeafVariant::Env(&[(
+                    "NROS_ZENOH_CONNECT_FOREVER",
+                    "1",
+                )]),
+            )
+            .unwrap_or_else(|| {
+                Err(TestError::BuildFailed(format!(
+                    "{DIR}: no [[workspace_fixture]] row with NROS_ZENOH_CONNECT_FOREVER=1"
+                )))
+            })
         })
         .map(|p| p.as_path())
 }

@@ -60,7 +60,7 @@ threadx-riscv64 c cmake single generated generated
 threadx-riscv64 c cmake single generated manual
 threadx-riscv64 rust cargo single generated generated
 threadx-riscv64 rust cargo single generated manual
-threadx-riscv64 rust cmake single generated generated
+threadx-riscv64 rust cmake multi generated generated
 zephyr c west multi authored generated
 zephyr c west multi generated generated
 zephyr c west single generated generated
