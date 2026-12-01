@@ -3671,8 +3671,13 @@ retest-failures-solo junit="":
         echo "no real failures in $junit — nothing to re-run solo."
         exit 0
     fi
+    # #5204 — keep the RED run's junit: the solo run below rewrites the
+    # default junit (and its junit-real.xml snapshot), and the triage compares
+    # the two.
+    red="$(dirname "$junit")/junit-red.xml"
+    [ "$junit" -ef "$red" ] || cp -f "$junit" "$red"
     echo "re-running solo (--test-threads=1), one at a time:"
-    python3 scripts/test/failed-filterset.py "$junit" --names | sed 's/^/    /'
+    python3 scripts/test/failed-filterset.py "$red" --names | sed 's/^/    /'
     echo
     # --test-threads=1 is the point: the hypothesis under test is CONTENTION,
     # so a solo re-run that keeps the parallelism proves nothing.
@@ -3682,6 +3687,16 @@ retest-failures-solo junit="":
     rc=$?
     set -e
     echo
+    # #5204 — per test: FLAKE (passed solo), DEFECT (failed solo too) or
+    # NOT RE-RUN, and a quarantine entry drafted for each FLAKE. Written beside
+    # the junit so CI can publish it; the verdict is still the red run's.
+    set +u
+    source scripts/test/nextest-profile.sh
+    set -u
+    solo="$(nros_nextest_junit_path)"
+    python3 scripts/test/flake-triage.py "$red" "$solo" \
+        --lane "${NROS_TRIAGE_LANE:-local}" --run "${NROS_TRIAGE_RUN:-}" \
+        | tee "$(dirname "$red")/flake-triage.md"
     if [ $rc -eq 0 ]; then
         echo "PASSED SOLO. That is the flake evidence: same tests, no contention."
         echo "  Record the MARGIN (solo duration vs the lane's timeout) in the"

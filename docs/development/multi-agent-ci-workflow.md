@@ -556,6 +556,27 @@ run's failures with `--test-threads=1`, since the hypothesis under test is
 contention. If they fail solo too, that is a defect and must not be
 quarantined.
 
+**Quarantine is the normal path for a flake, and it is fast** (#5204,
+dev-workflow migration 2026-12-02). Nothing here re-rolls a red: nextest has no
+`retries` (the 2026-11-02 ruling, `check-nextest-no-retries`), and the red
+verdict always stands. What changed is what happens next:
+
+1. When the merge queue's `test-unit` goes red, the same job re-runs the
+   failures solo (`just retest-failures-solo`). `scripts/test/flake-triage.py`
+   compares the red junit (`junit-red.xml`) with the solo one and calls each
+   failure FLAKE (passed solo), DEFECT (failed solo too) or NOT RE-RUN. For
+   every FLAKE it drafts a `[[quarantined]]` entry. The report goes in the job
+   summary and in the `flake-triage-test-unit` artifact. Locally,
+   `just retest-failures-solo` writes the same report to
+   `target/nextest/<profile>/flake-triage.md`.
+2. **Within the hour**, whoever owns the ejected PR (or the red lane) reserves
+   an issue with `just issue-new <slug>`, puts its id in the drafted entry's
+   `issue = "NNNN"`, and lands the entry. The test keeps running and
+   reporting, but it stops ejecting innocent batches. `check-flake-quarantine`
+   refuses the placeholder, an expired entry and a closed issue.
+3. The race is then fixed under that issue, and the entry is deleted. A DEFECT
+   is never quarantined: it is fixed, or the PR that caused it is reverted.
+
 `_nextest-tolerant` and the skip budget are most of the mechanism already. What
 is missing is a registry and the does-not-block half.
 
