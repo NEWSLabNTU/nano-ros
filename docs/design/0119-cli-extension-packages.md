@@ -368,9 +368,9 @@ from `PATH`, which is the rule issue 0285 set for `nros-launch-resolve`.
   - the exit codes.
 
   It is published to crates.io, so an out-of-tree Rust runner uses the same
-  types. A runner in another language reads and writes the JSON. *(This amends
-  [RFC-0040](0040-distribution-and-scaffolding-deps.md) D1, which publishes no
-  `nros*` crate: the protocol library is the one carve-out, ruled 2026-11-14.)*
+  types. A runner in another language reads and writes the JSON. *(The one carve-out from
+  [RFC-0095](0095-nros-store-is-the-root.md) D13, which publishes no `nros*`
+  crate; ruled 2026-11-14.)*
 
 ### D6 — The runner contract, protocol 1
 

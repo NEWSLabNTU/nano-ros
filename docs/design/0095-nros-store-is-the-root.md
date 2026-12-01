@@ -7,7 +7,7 @@ since: 2026-09
 last-reviewed: 2026-11
 implements-tracked-by: [phase-440, phase-443, phase-447]
 amends: [0014]
-supersedes: []
+supersedes: [0040]
 superseded-by: null
 ---
 
@@ -290,6 +290,28 @@ toolchain* meeting an environment where a different machine does not imply a
 different `$HOME` — one variable, not a mode. It also makes D2 load-bearing
 sooner than W4: until the store is version- and toolchain-keyed, every
 environment that shares `$HOME` needs a hand-set `NROS_HOME`.
+
+## D13 — No `nros*` crate is published to crates.io (from RFC-0040 D1)
+
+This RFC supersedes [RFC-0040](archived/0040-distribution-and-scaffolding-deps.md),
+and its D1 lives here now:
+
+- **No crates.io.** No `nros*` crate is published. nano-ros reaches a project as
+  source: the user's pinned toolchain in the store (D2), or a contributor's
+  checkout (D4's last rung). Host tools come from `nros setup`.
+- **One carve-out:** `nros-extension`, the runner and command protocol library
+  of [RFC-0119](0119-cli-extension-packages.md) D5, may be published. It is a
+  protocol library, not the runtime, and an out-of-tree runner must not have to
+  depend on this repository through git to speak the protocol. Its manifest
+  says publication waits on phases 528 and 529.
+- A project names nano-ros crates by path or git, never by a crates.io version.
+  A `version = "x"` requirement appears only as the name side of a
+  `[patch.crates-io]` redirect. `nros configure` renders those rows into
+  `<leaf>/build/<image>/nros-cargo.toml`
+  ([RFC-0098](0098-generated-leaf-build-config.md) D1/D2).
+- The CLI is installed from a release, with that release's `install.sh`, or
+  built from a checkout with `just setup-cli`. It is never installed from
+  crates.io (RFC-0040 D4).
 
 ## What this already broke
 

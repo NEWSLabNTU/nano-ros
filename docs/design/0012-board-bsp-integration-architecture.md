@@ -28,8 +28,8 @@ superseded-by: null
 > - **The ABI is not "~30 C functions".** RFC-0064 counted 92, and RFC-0076
 >   lets a port say what it does not do.
 > - **Layer 2.5 overlay crates are not the mechanism.** RFC-0072 replaces them
->   with a board package in the user's own workspace (RFC-0087), and RFC-0040
->   D1 rules out "crates.io namespace is open": no `nros*` crate is ever
+>   with a board package in the user's own workspace (RFC-0087), and RFC-0095
+>   D13 rules out "crates.io namespace is open": no `nros*` crate is ever
 >   published.
 
 **Date.** 2026-05-18
@@ -288,7 +288,7 @@ Small (~50 LOC) crates that depend on a generic board crate and patch:
 Naming convention: `nros-board-<vendor>-<chip-or-board>-<rtos>`.
 Vendors / community can publish their own overlays without nano-ros
 project ownership. ~~Crates.io namespace is open per Phase 111.B.2
-audit.~~ *(Superseded: RFC-0040 D1, no `nros*` crate is published to
+audit.~~ *(Superseded: RFC-0095 D13, no `nros*` crate is published to
 crates.io; an out-of-tree board is a package in the user's workspace, RFC-0072
 and RFC-0087.)*
 
@@ -433,7 +433,7 @@ Stale references, each checked with `git ls-files` or `git grep` on main:
 Where newer designs or the code disagree:
 
 - "~30 C functions" against RFC-0064's count of 92.
-- "Crates.io namespace is open" for overlay crates, against RFC-0040 D1: no `nros*` crate is ever published.
+- "Crates.io namespace is open" for overlay crates, against RFC-0095 D13: no `nros*` crate is ever published.
 - The Layer 2.5 overlay crates against RFC-0072. The banner admits this, but only in the FreeRTOS section.
 
 Any text change that alters the design waits for the area's decision brief, `docs/roadmap/data/phase-555-w2-platform-board-rtos.md`.
