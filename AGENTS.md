@@ -366,7 +366,7 @@ every job, runs `if: always()`, and inspects `needs.*.result`. Individual jobs
 may be skipped, path-filtered or renamed freely — only `CI` is required.
 The gate's own work runs as parallel `check-*` sibling jobs (phase-489 W1); `CI` excuses a sibling's skip only on an event its `if:` excludes, and `check-default-gates-run-somewhere` R3 holds both lists equal.
 
-**So do not add a job name to the required set, ever.** The reason is a defect
+**So do not add a job name to the required set, ever** ([GL-0094](docs/guidelines/0094-required-check-is-ci-only.md)). The reason is a defect
 that froze this repo four ways in one day: a required check that produces no
 VERDICT blocks forever, because GitHub cannot tell "not applicable" from "not
 yet". Path-filter a required workflow and a pull request touching other paths
@@ -790,7 +790,7 @@ Each rule lives in its guideline (`docs/guidelines/`, RFC-0147); the line here i
 heredoc cannot be used — its terminator must sit at column 0 — and `just`'s own
 body-dedent then fights any `sed` strip you add to compensate.
 
-Use `printf` with one argument per line and the indentation inside the quotes:
+Use `printf` with one argument per line and the indentation inside the quotes ([GL-0122](docs/guidelines/0122-no-heredoc-in-recipes.md)):
 
 ```
 recipe:

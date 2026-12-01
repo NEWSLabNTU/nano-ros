@@ -11,6 +11,9 @@ the audit runs are read from here too (`scripts/audit-nets.py` imports
     python3 scripts/guidelines.py --check-index      # gate: guideline-index
     python3 scripts/guidelines.py --check-gate-links # gate: guideline-gate-links
     python3 scripts/guidelines.py --update-gate-baseline  # shrink the baseline
+    python3 scripts/guidelines.py --check-restated   # gate: guideline-restated
+    python3 scripts/guidelines.py --report-restated  # every hit, baselined or not
+    python3 scripts/guidelines.py --update-restated-baseline  # shrink the baseline
     python3 scripts/guidelines.py --self-test
 
 Each mode runs the self-test first, so no mode ships its negative controls
@@ -36,6 +39,14 @@ GUIDELINES = Path("docs/guidelines")
 INDEX = Path("docs/development/codebase-audit-checklist.md")
 GATE_BASELINE = Path("config/guideline-gate-baseline.txt")
 CHECK_JUST = [Path("just/check.just"), Path("just/check")]
+RESTATED_BASELINE = Path("config/guideline-restated-baseline.txt")
+# Restatement (RFC-0147 D7.4). Tuned on the converted corpus (phase-594 W7):
+# 6-word shingles, code spans stripped, a hit at 3 shared shingles or 40% of
+# the rule's. Looser settings let a quoted doc title through.
+SHINGLE = 6
+MIN_SHARED = 3
+MIN_FRACTION = 0.4
+RESTATED_SCAN = ["CLAUDE.md", "AGENTS.md", "docs", "book-internals", ".claude/skills"]
 
 CATEGORIES = {
     "A": "Build system / CMake",
@@ -358,6 +369,110 @@ def gate_links(root: Path, recipes: set[str] | None = None,
     return probs, unlinked, counts
 
 
+
+def words_of(text: str) -> list[str]:
+    """Normalized words: link targets, code spans, case and punctuation go."""
+    t = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    t = re.sub(r"`[^`\n]*`", " ", t)
+    return re.sub(r"[^a-z0-9]+", " ", t.lower()).split()
+
+
+def shingles(words: list[str]) -> set[tuple]:
+    return {tuple(words[i : i + SHINGLE]) for i in range(len(words) - SHINGLE + 1)}
+
+
+def restated_files(root: Path) -> list[Path]:
+    out = subprocess.run(
+        ["git", "ls-files", "-z", "--", *RESTATED_SCAN],
+        cwd=root, capture_output=True, text=True, check=True,
+    ).stdout.split("\0")
+    keep = []
+    for p in out:
+        if not p.endswith(".md") or "/archived/" in p:
+            continue
+        if p.startswith((str(GUIDELINES) + "/", "docs/issues/")):
+            continue
+        keep.append(Path(p))
+    return keep
+
+
+def paragraphs(text: str):
+    para: list[str] = []
+    start = 1
+    for i, line in enumerate(text.splitlines(), 1):
+        if line.strip():
+            if not para:
+                start = i
+            para.append(line)
+        elif para:
+            yield start, "\n".join(para)
+            para = []
+    if para:
+        yield start, "\n".join(para)
+
+
+def restatements(root: Path, gl: list[Guideline] | None = None) -> list[tuple[str, str, int, int, int]]:
+    """(GL id, path, line, shared, rule shingles) for each paragraph that
+    restates a rule without linking it."""
+    if gl is None:
+        gl = load(root)
+    rules = []
+    for g in gl:
+        sh = shingles(words_of(g.sections.get("Rule", "")))
+        if sh:
+            rules.append((g, sh))
+    hits = []
+    for f in restated_files(root):
+        text = (root / f).read_text(encoding="utf-8", errors="replace")
+        for line, para in paragraphs(text):
+            ps = shingles(words_of(para))
+            if not ps:
+                continue
+            for g, sh in rules:
+                shared = len(sh & ps)
+                if shared and (shared >= MIN_SHARED or shared >= MIN_FRACTION * len(sh)):
+                    if g.id in para or g.path.name in para:
+                        continue
+                    hits.append((g.id, str(f), line, shared, len(sh)))
+    return sorted(hits)
+
+
+def read_restated_baseline(root: Path) -> set[str]:
+    p = root / RESTATED_BASELINE
+    if not p.is_file():
+        return set()
+    return {
+        x.strip() for x in p.read_text(encoding="utf-8").splitlines()
+        if x.strip() and not x.startswith("#")
+    }
+
+
+RESTATED_BASELINE_HEAD = """# RFC-0147 D7.4: paragraphs that restated a guideline's rule without linking it
+# on the day `guideline-restated` landed, as `GL-NNNN <path>`. This list may only
+# shrink: link the guideline (or cut the copy), then run
+#   python3 scripts/guidelines.py --update-restated-baseline
+"""
+
+
+def restated_problems(root: Path, gl: list[Guideline] | None = None) -> tuple[list[str], set[str]]:
+    hits = restatements(root, gl)
+    keys = {f"{h[0]} {h[1]}" for h in hits}
+    base = read_restated_baseline(root)
+    probs = []
+    for gid, path, line, shared, total in hits:
+        if f"{gid} {path}" not in base:
+            probs.append(
+                f"{path}:{line} restates {gid}'s rule ({shared} of {total} shingles) without "
+                f"linking it; link docs/guidelines/... or name {gid}, or cut the copy"
+            )
+    for k in sorted(base - keys):
+        probs.append(
+            f"baseline entry `{k}` no longer restates; remove it "
+            "(python3 scripts/guidelines.py --update-restated-baseline)"
+        )
+    return probs, keys
+
+
 def render_index(gl: list[Guideline]) -> str:
     active = [g for g in gl if g.meta.get("status") == "active"]
     lines = [
@@ -513,6 +628,53 @@ def self_test() -> None:
         for p in (t / GUIDELINES).glob("*.md"):
             p.unlink()
         (t / GUIDELINES / "0007-sample.md").write_text(SAMPLE)
+        # Restatement (D7.4): a copied rule and a lightly reworded one are
+        # refused; a paragraph that links or names the guideline passes.
+        rule_text = ("A pull request that changes a public header regenerates the "
+                     "bindings in the same commit and never edits the generated file by hand.")
+        rg = SAMPLE.replace("Do the thing.", rule_text)
+        for p in (t / GUIDELINES).glob("*.md"):
+            p.unlink()
+        (t / GUIDELINES / "0007-sample.md").write_text(rg)
+        doc = t / "docs" / "notes.md"
+        rgl = load(t)
+
+        def restated(text: str, base: str | None = None) -> list[str]:
+            doc.write_text(text)
+            subprocess.run(["git", "add", "-A", "docs"], cwd=t, check=True)
+            bp = t / RESTATED_BASELINE
+            if base is None:
+                bp.unlink(missing_ok=True)
+            else:
+                bp.parent.mkdir(parents=True, exist_ok=True)
+                bp.write_text(base)
+            return restated_problems(t, rgl)[0]
+
+        reworded = ("Any pull request which changes a public header regenerates the "
+                    "bindings in the same commit, and never edits a generated file by hand.")
+        restated_cases = {
+            "a copied rule": f"Intro.\n\n{rule_text}\n",
+            "a lightly reworded rule": f"Intro.\n\n{reworded}\n",
+            "a stale restated baseline entry": ("Unrelated.\n", "GL-0007 docs/notes.md\n"),
+        }
+        for what, case in restated_cases.items():
+            text, base = case if isinstance(case, tuple) else (case, None)
+            if not restated(text, base):
+                raise SystemExit(f"guidelines self-test: {what} was not refused")
+        for what, text in {
+            "a paragraph linking the guideline": f"{rule_text} See [GL-0007](../docs/guidelines/0007-sample.md).\n",
+            "a paragraph naming the guideline": f"{rule_text} (GL-0007)\n",
+            "an unrelated paragraph": "The board boots and prints its banner.\n",
+        }.items():
+            if restated(text):
+                raise SystemExit(f"guidelines self-test: {what} was refused")
+        if restated(f"{rule_text}\n", "GL-0007 docs/notes.md\n"):
+            raise SystemExit("guidelines self-test: a baselined restatement was refused")
+        doc.unlink()
+        subprocess.run(["git", "add", "-A", "docs"], cwd=t, check=True)
+        for p in (t / GUIDELINES).glob("*.md"):
+            p.unlink()
+        (t / GUIDELINES / "0007-sample.md").write_text(SAMPLE)
         # The index carries a count of nets, never their text (one source, D6).
         g = load(t)
         idx = render_index(g)
@@ -534,6 +696,9 @@ def main() -> int:
     g.add_argument("--check-index", action="store_true")
     g.add_argument("--check-gate-links", action="store_true")
     g.add_argument("--update-gate-baseline", action="store_true")
+    g.add_argument("--check-restated", action="store_true")
+    g.add_argument("--report-restated", action="store_true")
+    g.add_argument("--update-restated-baseline", action="store_true")
     g.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
     self_test()
@@ -551,6 +716,32 @@ def main() -> int:
             print("  The schema: docs/guidelines/README.md (RFC-0147 D2).", file=sys.stderr)
             return 1
         print(f"guideline-schema: OK ({len(load(root, archived=True))} guideline(s))")
+        return 0
+    if args.report_restated:
+        for h in restatements(root):
+            print(f"{h[0]} {h[1]}:{h[2]} {h[3]}/{h[4]}")
+        return 0
+    if args.check_restated or args.update_restated_baseline:
+        probs, keys = restated_problems(root)
+        if args.update_restated_baseline:
+            base = read_restated_baseline(root)
+            grown = keys - base
+            if (root / RESTATED_BASELINE).exists() and grown:
+                print(f"refusing to GROW {RESTATED_BASELINE}: link these instead: "
+                      f"{', '.join(sorted(grown))}", file=sys.stderr)
+                return 1
+            (root / RESTATED_BASELINE).parent.mkdir(parents=True, exist_ok=True)
+            (root / RESTATED_BASELINE).write_text(
+                RESTATED_BASELINE_HEAD + "".join(f"{k}\n" for k in sorted(keys)), encoding="utf-8")
+            print(f"wrote {RESTATED_BASELINE}: {len(keys)} entr(y/ies)")
+            return 0
+        if probs:
+            print(f"guideline-restated: {len(probs)} problem(s):", file=sys.stderr)
+            for x in probs:
+                print(f"  {x}", file=sys.stderr)
+            print("  The rule: GL-0053; the method: RFC-0147 D7.4.", file=sys.stderr)
+            return 1
+        print(f"guideline-restated: OK ({len(keys)} baselined restatement(s))")
         return 0
     if args.check_gate_links or args.update_gate_baseline:
         probs, unlinked, c = gate_links(root)

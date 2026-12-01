@@ -9,6 +9,7 @@ source: []
 gate:
 - fixture-row-readers
 - fixture-row-rmw
+- guideline-restated
 nets: []
 incidents:
 - 42
@@ -26,3 +27,9 @@ configured in one place and derived everywhere else.
 
 Issue 0042: capability macros were stated across about ten sites, and
 they drifted.
+
+## How to apply
+
+A project rule is a fact too: it lives in its guideline, and any other document
+links the guideline or names its `GL-` id instead of restating the rule
+(`guideline-restated`, RFC-0147 D7.4).

@@ -66,6 +66,9 @@ Gates:
   The recipes not yet linked sit in `config/guideline-gate-baseline.txt`,
   which may only shrink. After linking one, run
   `python3 scripts/guidelines.py --update-gate-baseline`.
+- `guideline-restated`: no other document restates a rule without linking
+  its guideline or naming its `GL-` id (GL-0053). Copy the link, not the
+  sentence. `--report-restated` lists every hit.
 
 ## Auditing
 
