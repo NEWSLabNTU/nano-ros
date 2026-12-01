@@ -40,10 +40,11 @@ nros build
 the way `cargo` builds against a `rust-toolchain.toml` without the user ever
 siting the Rust source tree.
 
-This RFC does not implement that. It removes the assumptions that make it
-unreachable, in an order where each step is worth landing on its own. The step
-that is still missing (fetching and selecting the pinned version from the store)
-is [issue 2531](../issues/2531-store-resolved-nano-ros-install-not-built.md).
+This RFC removed the assumptions that made it unreachable, in an order where
+each step was worth landing on its own. The last step, fetching and selecting
+the pinned version from the store, is built: the launcher (phase-443) does it
+from the project's `nros-toolchain.toml`. The audit is in
+[issue 2531](../issues/archived/2531-store-resolved-nano-ros-install-not-built.md).
 
 ## D0 — Two audiences, and the difference is ownership
 
