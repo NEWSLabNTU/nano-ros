@@ -40,7 +40,7 @@ pub enum NodeInterfaces {
     /// stock set resolves to when it logs in the compact format, which has no
     /// finished text for `/rosout` to publish ([`compact_log_default`]).
     /// Never written by a user: `system.toml` refuses the spelling, and only
-    /// the overlay `nros sync` writes carries it.
+    /// the overlay `nros configure` writes carries it.
     // RFC-0145 D8 (user ruling 2026-12-01).
     #[serde(skip_deserializing, rename = "stock-without-rosout")]
     StockWithoutRosout,
@@ -230,7 +230,7 @@ pub fn resolve(
     image.or(image_defaults).or(system).or(entry)
 }
 
-/// [`from_table`] for the overlay `nros sync` writes, which may also carry the
+/// [`from_table`] for the overlay `nros configure` writes, which may also carry the
 /// resolved-only [`NodeInterfaces::StockWithoutRosout`].
 pub fn from_overlay_table(
     t: Option<&toml::Value>,
