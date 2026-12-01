@@ -55,6 +55,24 @@ const fn parse_usize(s: &str) -> usize {
 
 static HEAP: FreeListHeap<HEAP_SIZE> = FreeListHeap::new();
 
+/// Hand the arena the RAM the link left free, `[base, base + len)`.
+///
+/// Called once by the C platform at boot, before the first allocation. Only a
+/// rest-of-RAM image (`NROS_MEMORY_HEAP_BYTES=0`, which the Zephyr configure
+/// passes when `CONFIG_NROS_MEMORY_HEAP_REST_OF_RAM` is on and no size was
+/// stated) takes it; a fixed-size arena refuses it. Returns the bytes taken.
+///
+/// # Safety
+/// `base..base + len` is RAM nothing else uses, and no allocation has run.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nros_zephyr_heap_use_rest_of_ram(base: *mut u8, len: usize) -> usize {
+    if HEAP_SIZE != 0 {
+        return 0;
+    }
+    // SAFETY: the caller's contract is `use_region`'s.
+    unsafe { HEAP.use_region(base, len) }
+}
+
 /// The C funnel's backing. Callers hold the funnel's `k_spinlock`.
 #[unsafe(no_mangle)]
 pub extern "C" fn nros_zephyr_heap_alloc(size: usize) -> *mut core::ffi::c_void {

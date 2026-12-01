@@ -1454,6 +1454,18 @@ fn dotconfig_str(kconfig_key: &str) -> Option<String> {
     }
 }
 
+/// Whether the `.config` named by `$DOTCONFIG` sets the bool option
+/// `kconfig_key` (`CONFIG_<SYM>`) to `y`. `false` outside a Zephyr build and
+/// for an unset bool (Kconfig writes `# CONFIG_X is not set`, never `=n`).
+/// An unreadable `.config` is the issue-1134 refusal.
+///
+/// For a Kconfig bool that is not a registry knob (phase-593 W1:
+/// `CONFIG_NROS_MEMORY_HEAP_REST_OF_RAM`), which [`knob`] cannot read.
+#[must_use]
+pub fn kconfig_enabled(kconfig_key: &str) -> bool {
+    dotconfig_str(kconfig_key).is_some_and(|v| v == "y")
+}
+
 /// Pure core of [`dotconfig`]: `.config` body → the key's integer value.
 ///
 /// A bool option reads `y` (an unset bool is absent from the file, never `n`),

@@ -178,6 +178,16 @@ knob-env-refusal:
 zephyr-heap-param-floor:
     @bash scripts/check/check-zephyr-heap-param-floor.sh
 
+# phase-593 W2 -- on a rest-of-RAM Zephyr image the heap is the SRAM above the
+# image's highest placement, so a section the link puts there would be handed
+# out and overwritten. `scripts/nros-heap-end-check.py` runs after every such
+# link (a Zephyr post-build command) and refuses it, naming the section. Its
+# negative controls run here: a section at the top of RAM, one straddling
+# `_end`, and s32z270's `.last_section` marker, which sits below the arena
+# only while the load region ends past it. Buildless, ~0.1 s.
+zephyr-heap-end-of-ram:
+    @python3 scripts/nros-heap-end-check.py --self-test
+
 # RFC-0135 D2 (phase-577 W8) -- a board KEY reaches its family through ONE
 # CLI function, `orchestration::board_key::board_family`: nano-ros's
 # compiled-in table first, then the board catalog, so a board package outside

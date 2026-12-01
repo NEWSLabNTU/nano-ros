@@ -156,6 +156,11 @@ pub struct FreeListHeap<const N: usize, const FLLEN: usize = 18> {
     slab_used_bitmap: AtomicU8,
     /// #190 — count of foreign-pointer `free`/`realloc` calls refused.
     foreign_frees: AtomicUsize,
+    /// phase-593 W1 (RFC-0034 D9) — an arena handed over at run time
+    /// ([`FreeListHeap::use_region`]), used INSTEAD of the `[u8; N]` field.
+    /// Zero means "none": the static stays all-zero, so it stays in `.bss`.
+    region_base: AtomicUsize,
+    region_len: AtomicUsize,
     #[cfg(feature = "stats")]
     used_bytes: AtomicUsize,
     #[cfg(feature = "stats")]
@@ -220,6 +225,8 @@ impl<const N: usize, const FLLEN: usize> FreeListHeap<N, FLLEN> {
             slab: UnsafeCell::new(Aligned([0u8; SLAB_REGION_SIZE])),
             slab_used_bitmap: AtomicU8::new(0), // all 8 slots free (set = used)
             foreign_frees: AtomicUsize::new(0),
+            region_base: AtomicUsize::new(0),
+            region_len: AtomicUsize::new(0),
             #[cfg(feature = "stats")]
             used_bytes: AtomicUsize::new(0),
             #[cfg(feature = "stats")]
@@ -245,8 +252,8 @@ impl<const N: usize, const FLLEN: usize> FreeListHeap<N, FLLEN> {
             // was too small to hold even one block — which `N` cannot be,
             // given the constructor's `MAX_POOL` bound and rlsf's own
             // granularity minimum.
-            let base = self.heap.get() as *mut u8;
-            let region = ptr::slice_from_raw_parts_mut(base, N);
+            let (base, len) = self.arena();
+            let region = ptr::slice_from_raw_parts_mut(base, len);
             unsafe {
                 let tlsf = &mut *self.tlsf.get();
                 let accepted = tlsf
@@ -256,6 +263,46 @@ impl<const N: usize, const FLLEN: usize> FreeListHeap<N, FLLEN> {
             }
             self.initialized.store(true, Ordering::Relaxed);
         }
+    }
+
+    /// The main arena: the region handed over by [`use_region`](Self::use_region),
+    /// or the `[u8; N]` field when none was.
+    #[inline]
+    fn arena(&self) -> (*mut u8, usize) {
+        let len = self.region_len.load(Ordering::Relaxed);
+        if len != 0 {
+            (self.region_base.load(Ordering::Relaxed) as *mut u8, len)
+        } else {
+            (self.heap.get() as *mut u8, N)
+        }
+    }
+
+    // phase-593 W1, RFC-0034 D9.
+    /// Hand the heap a region of RAM to manage instead of its own `[u8; N]`
+    /// field (on Zephyr, the RAM the link left free). Declare the static with
+    /// `N = 0` so the field costs nothing.
+    ///
+    /// Returns the bytes the heap will manage: `len` clamped to
+    /// [`MAX_POOL`](Self::MAX_POOL), or 0 when refused. It is refused once
+    /// the heap is initialised (any allocation initialises it), and for a
+    /// null or misaligned `base`.
+    ///
+    /// # Safety
+    ///
+    /// `base..base + len` must be RAM that nothing else uses for the rest of
+    /// the program, aligned to [`ALIGN`]. Call it before the first allocation
+    /// and before any other thread can allocate.
+    pub unsafe fn use_region(&self, base: *mut u8, len: usize) -> usize {
+        if self.initialized.load(Ordering::Relaxed)
+            || base.is_null()
+            || (base as usize) % ALIGN != 0
+        {
+            return 0;
+        }
+        let len = len.min(Self::MAX_POOL);
+        self.region_base.store(base as usize, Ordering::Relaxed);
+        self.region_len.store(len, Ordering::Relaxed);
+        len
     }
 
     // ── Slab fast-path ─────────────────────────────────────────────────
@@ -277,9 +324,10 @@ impl<const N: usize, const FLLEN: usize> FreeListHeap<N, FLLEN> {
     /// Check if `ptr` points into the main heap region (#190 guard).
     #[inline]
     fn is_in_heap(&self, ptr: *mut u8) -> bool {
-        let base = self.heap.get() as usize;
+        let (base, len) = self.arena();
+        let base = base as usize;
         let addr = ptr as usize;
-        addr >= base + HEADER_SIZE && addr < base + N
+        addr >= base + HEADER_SIZE && addr < base + len
     }
 
     /// Count of `free`/`realloc` calls that handed us a pointer
@@ -537,8 +585,8 @@ impl<const N: usize, const FLLEN: usize> FreeListHeap<N, FLLEN> {
     /// Always available (no atomics). Those two are not links because
     /// both are `#[cfg(feature = "stats")]`, which a default doc pass
     /// does not enable.
-    pub const fn capacity(&self) -> usize {
-        N + SLAB_REGION_SIZE
+    pub fn capacity(&self) -> usize {
+        self.arena().1 + SLAB_REGION_SIZE
     }
 
     /// Current heap usage in bytes (slab + free-list, including headers).
@@ -564,7 +612,7 @@ impl<const N: usize, const FLLEN: usize> FreeListHeap<N, FLLEN> {
     /// [`free_shape`](Self::free_shape).
     #[cfg(feature = "stats")]
     pub fn free_bytes(&self) -> usize {
-        (N + SLAB_REGION_SIZE).saturating_sub(self.used_bytes.load(Ordering::Relaxed))
+        self.capacity().saturating_sub(self.used_bytes.load(Ordering::Relaxed))
     }
 
     /// The shape of the main arena's free memory, by WALKING
@@ -589,7 +637,7 @@ impl<const N: usize, const FLLEN: usize> FreeListHeap<N, FLLEN> {
         unsafe {
             self.ensure_init();
             let tlsf = &*self.tlsf.get();
-            let base = self.heap.get() as *mut u8;
+            let base = self.arena().0;
             let len = self.pool_len.load(Ordering::Relaxed);
             if len == 0 {
                 return shape;
@@ -813,6 +861,34 @@ impl HeapStats {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// phase-593 W1 -- a heap declared `N = 0` manages the region it is
+    /// handed: allocations land inside it, its capacity is the region's, and
+    /// a region offered after the first allocation is refused.
+    #[test]
+    fn a_heap_manages_the_region_it_is_handed() {
+        #[repr(C, align(16))]
+        struct Ram([u8; 8192]);
+        let mut ram = Ram([0; 8192]);
+        let base = ram.0.as_mut_ptr();
+        let heap: FreeListHeap<0> = FreeListHeap::new();
+        assert_eq!(unsafe { heap.use_region(base, 8192) }, 8192);
+        assert_eq!(heap.capacity(), 8192 + SLAB_REGION_SIZE);
+        let p = heap.alloc(1024) as usize;
+        assert!(p >= base as usize && p + 1024 <= base as usize + 8192, "{p:#x}");
+        heap.free(p as *mut core::ffi::c_void);
+        assert_eq!(heap.foreign_free_count(), 0, "a region pointer is not foreign");
+        assert_eq!(unsafe { heap.use_region(base, 4096) }, 0, "refused once initialised");
+    }
+
+    #[test]
+    fn a_misaligned_region_is_refused() {
+        let mut ram = [0u8; 256];
+        let heap: FreeListHeap<0> = FreeListHeap::new();
+        let odd = unsafe { ram.as_mut_ptr().add(1) };
+        let odd = if (odd as usize) % ALIGN == 0 { unsafe { odd.add(1) } } else { odd };
+        assert_eq!(unsafe { heap.use_region(odd, 128) }, 0);
+    }
 
     #[test]
     fn slab_alloc_and_free() {

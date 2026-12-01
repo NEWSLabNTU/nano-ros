@@ -68,6 +68,19 @@ fn main() {
         .rung(rung)
         .resolve(DEFAULT_HEAP_SIZE);
 
+    // phase-593 W1 (RFC-0034 D9) -- on a rest-of-RAM image the arena is the
+    // RAM the link left free, and the arena's own size is 0. The C lane's
+    // configure decides that and hands cargo `NROS_MEMORY_HEAP_BYTES=0`
+    // (`nros_cargo_build.cmake`; the floor lives on the C side). The Rust lane
+    // inherits no cmake environment (issue 0460), so with no value in the
+    // environment it reads the same Kconfig bool here. A size in the
+    // environment is a stated one, so a fixed arena.
+    let env_size = std::env::var("NROS_MEMORY_HEAP_BYTES").ok();
+    let size = match env_size.as_deref() {
+        None if nros_zephyr_build::kconfig_enabled("CONFIG_NROS_MEMORY_HEAP_REST_OF_RAM") => 0,
+        _ => size,
+    };
+
     // `zephyr_heap.rs` keeps its `option_env!` read; this simply makes the
     // value it sees the RESOLVED one rather than whatever happened to be in
     // the ambient environment.
