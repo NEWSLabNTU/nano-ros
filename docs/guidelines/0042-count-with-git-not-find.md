@@ -25,3 +25,9 @@ checkout root.
 
 `find` walks `.claude/worktrees/*` and every submodule, and counts other
 repositories (issue 1565).
+
+## How to apply
+
+For untracked artifacts, scope a `find` to a build directory, or use
+`python3 scripts/lib/repo_walk.py PATTERN…`, which stops at every nested
+repository.

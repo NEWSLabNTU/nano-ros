@@ -26,13 +26,17 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0076](../guidelines/0076-sources-keyword-after-multivalue.md) | — | Verbs take an explicit `SOURCES` keyword | convention | 0 |
 | [GL-0077](../guidelines/0077-toolchain-files-never-removed.md) | — | A file under `cmake/toolchain/` is never renamed away or deleted | `toolchain-paths-persist` | 0 |
 | [GL-0117](../guidelines/0117-no-rm-rf-find-the-edge.md) | — | Don't wipe a build to fix it; find the missing edge | `reconfigure-stale` | 0 |
+| [GL-0146](../guidelines/0146-configure-time-emitter-reconfigures.md) | — | A configure-time emitter puts its tool in `CMAKE_CONFIGURE_DEPENDS` | `codegen-tool-reconfigure` | 0 |
+| [GL-0148](../guidelines/0148-whole-archive-libs-need-link-depends.md) | — | A library linked through a raw `-Wl,` flag gets `LINK_DEPENDS` | convention | 0 |
+| [GL-0149](../guidelines/0149-usage-requirement-conditions-on-consumer.md) | — | A propagated usage requirement's condition is a property of the consumer | `runtime-umbrella-link-sites` | 0 |
+| [GL-0150](../guidelines/0150-cargo-from-cmake-passes-target.md) | — | Every cargo command CMake emits passes `--target`, host included | `cargo-target-spelling` | 0 |
 
 ## B. Rust / C / C++ code
 
 | Guideline | Legacy | Rule | Gate | Nets |
 | --- | --- | --- | --- | --- |
 | [GL-0007](../guidelines/0007-unsafe-has-safety-comment.md) | B1 | Every `unsafe` block has a `// SAFETY:` rationale | convention | 0 |
-| [GL-0008](../guidelines/0008-ffi-boundary-repr-c.md) | B2 | FFI types are `#[repr(C)]`, and symbols are defined once | `ffi-struct-mirrors` | 0 |
+| [GL-0008](../guidelines/0008-ffi-boundary-repr-c.md) | B2 | FFI types are `#[repr(C)]`, and symbols are defined once | `ffi-struct-mirrors`, `platform-abi-mirror`, `board-abi-mirror` | 0 |
 | [GL-0009](../guidelines/0009-no-unwrap-on-embedded-runtime.md) | B3 | No `unwrap`, `expect` or `panic!` on embedded runtime paths | convention | 0 |
 | [GL-0010](../guidelines/0010-no-dead-code-sprawl.md) | B4 | Dead code is removed, not allowed | convention | 0 |
 | [GL-0011](../guidelines/0011-core-crates-no-std.md) | B5 | Core crates stay `no_std` | `no-std-stdio` | 1 |
@@ -45,6 +49,16 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0069](../guidelines/0069-embedded-cyclone-ddsrt-allocators.md) | — | Embedded Cyclone allocates through `ddsrt_*` | convention | 0 |
 | [GL-0072](../guidelines/0072-zpico-shim-shares-zenoh-config.md) | — | The zpico shim and zenoh-pico build from one generated config | convention | 0 |
 | [GL-0109](../guidelines/0109-capability-requires-not-grants.md) | — | A capability requires what it needs; it never grants it | convention | 0 |
+| [GL-0121](../guidelines/0121-read-the-merged-zephyr-config.md) | — | Read Zephyr's merged configuration before editing a conf | `kconfig-overridden-values`, `nsos-single-source` | 0 |
+| [GL-0130](../guidelines/0130-rustdoc-denies-warnings.md) | — | rustdoc runs with warnings denied, over both scopes | `rustdoc-links`, `rustdoc-workspace` | 0 |
+| [GL-0131](../guidelines/0131-nros-log-not-std-stdio.md) | — | Log through `nros_log`, never Rust `std` stdio, in a `no_std` crate | `no-std-stdio` | 0 |
+| [GL-0132](../guidelines/0132-freertos-fpu-context-on-r-profile.md) | — | FreeRTOS on an A/R-profile port saves the FPU context per task | `freertos-fpu-context` | 0 |
+| [GL-0133](../guidelines/0133-executor-backing-is-stated.md) | — | The executor backing size is stated by its knob, never copied from `nm` | `executor-backing-arena-pairing` | 0 |
+| [GL-0135](../guidelines/0135-host-threads-stay-out-of-the-kernel.md) | — | On a host-sim RTOS, a host library's threads never enter a kernel service | convention | 0 |
+| [GL-0136](../guidelines/0136-stack-bytes-is-a-floor.md) | — | A task's `stack_bytes` is a floor the port raises | convention | 0 |
+| [GL-0137](../guidelines/0137-fallible-entity-allocation.md) | — | An entity-creation allocation with an error return is fallible | convention | 0 |
+| [GL-0139](../guidelines/0139-one-target-dir-per-workspace-root.md) | — | A cargo `--target-dir` serves one workspace root | convention | 0 |
+| [GL-0152](../guidelines/0152-no-rerun-on-path-env.md) | — | Never `rerun-if-env-changed` on a path variable; watch the content | `path-env-fingerprints` | 0 |
 
 ## C. API design & layering
 
@@ -64,7 +78,13 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0106](../guidelines/0106-system-models-are-build-artifacts.md) | — | SystemModels are build artifacts, never committed | `no-tracked-models` | 0 |
 | [GL-0107](../guidelines/0107-message-deps-are-path-deps.md) | — | Message crates are path dependencies, never registry names | convention | 0 |
 | [GL-0108](../guidelines/0108-user-generated-and-leaf-locks-uncommitted.md) | — | User-side `generated/` trees and leaf locks are never committed | `cargo-registry-pins` | 0 |
-| [GL-0116](../guidelines/0116-config-header-from-out-dir.md) | — | A per-build config header is read from cargo's `$OUT_DIR` | convention | 0 |
+| [GL-0116](../guidelines/0116-config-header-from-out-dir.md) | — | A per-build config header is read from cargo's `$OUT_DIR` | `config-fallback-macros` | 0 |
+| [GL-0134](../guidelines/0134-one-authored-vs-derived-predicate.md) | — | Authored-versus-derived placement is decided by one predicate, per fact | convention | 0 |
+| [GL-0140](../guidelines/0140-knobs-through-the-one-ladder.md) | — | A knob is read through the one ladder, and its spellings are one registry row | `knob-registry`, `knob-single-reader` | 0 |
+| [GL-0141](../guidelines/0141-pool-floor-at-the-consumer.md) | — | A pool's floor belongs to the consumer that names the knob | `c-array-pool-floors`, `c-array-guard-probe` | 0 |
+| [GL-0144](../guidelines/0144-abi-headers-are-the-source.md) | — | The C ABI headers are the source; Rust bindings are regenerated | `abi-bindings` | 0 |
+| [GL-0147](../guidelines/0147-ament-inputs-compared-by-content.md) | — | The ament install is a codegen input, compared by content | convention | 0 |
+| [GL-0153](../guidelines/0153-lockfiles-move-only-on-purpose.md) | — | A lockfile moves only when a developer means it | `cargo-registry-pins` | 0 |
 
 ## D. Codegen / interfaces
 
@@ -97,6 +117,10 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0113](../guidelines/0113-read-stale-verdict-probe-lines.md) | — | Read a STALE verdict's `probe:` and NOT RUN lines before believing it | `staleness-probe-exemptions` | 0 |
 | [GL-0114](../guidelines/0114-check-fixture-age-before-filing.md) | — | Before filing from a failing fixture, check its age and rerun it solo | convention | 0 |
 | [GL-0115](../guidelines/0115-delete-nextest-override-with-target.md) | — | Delete a test target's nextest override with the target | `nextest-binary-filters` | 0 |
+| [GL-0142](../guidelines/0142-dds-isolation-both-sides.md) | — | Pin both sides of a DDS pair to loopback, or neither | `dds-isolation-symmetry` | 0 |
+| [GL-0143](../guidelines/0143-ros2-queries-without-daemon.md) | — | A graph-reading `ros2` query runs with `--no-daemon` | `ros2-daemon-queries` | 0 |
+| [GL-0145](../guidelines/0145-consumers-name-the-fixture-row.md) | — | A consumer of a lane-built artifact names its fixture row | `fixture-artifact-dir-inputs` | 0 |
+| [GL-0151](../guidelines/0151-builds-have-a-fixture-row.md) | — | A build gets a fixture row, or derives its target dir from one | `example-leaf-target-dirs` | 0 |
 
 ## F. CLI / developer UX
 
@@ -109,6 +133,11 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0064](../guidelines/0064-activate-after-clone.md) | — | After cloning, activate the environment | convention | 0 |
 | [GL-0065](../guidelines/0065-router-through-the-helpers.md) | — | Find, start and name the zenoh router through the helpers | `zenohd-flag-invocations` | 0 |
 | [GL-0104](../guidelines/0104-launch-resolver-absolute-path.md) | — | Init `play_launch` non-recursively and call the resolver by absolute path | convention | 0 |
+| [GL-0118](../guidelines/0118-pair-a-hand-started-router.md) | — | A router started by hand runs with its own zenoh library | convention | 0 |
+| [GL-0119](../guidelines/0119-dist-floor-is-measured.md) | — | A dist row's floor is measured off the artifact | `dist-floors` | 0 |
+| [GL-0120](../guidelines/0120-zephyr-modules-from-the-index.md) | — | Zephyr modules are edited in the index; the west manifests mirror it | `zephyr-module-allowlist` | 0 |
+| [GL-0138](../guidelines/0138-store-paths-are-constructed.md) | — | SDK store paths are constructed from the pin, never enumerated | `sdk-store-not-enumerated`, `cmake-find-program-shadowed` | 0 |
+| [GL-0154](../guidelines/0154-cli-closure-is-generated.md) | — | The CLI freshness closure is generated, not walked | `cli-source-dirs`, `stale-cli-attribution` | 0 |
 
 ## G. Repo hygiene & self-containment
 
@@ -123,6 +152,8 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0063](../guidelines/0063-vendored-trees-untouched.md) | — | Vendored trees and build output are not edited | convention | 0 |
 | [GL-0101](../guidelines/0101-submodule-two-shapes.md) | — | A submodule pins an untouched release or tracks our fork's patch branch | convention | 0 |
 | [GL-0103](../guidelines/0103-vendored-pin-is-a-decision.md) | — | A vendored submodule's pin is a decision, not a lag | convention | 0 |
+| [GL-0126](../guidelines/0126-reroot-inherited-checkout-paths.md) | — | An inherited path into another checkout is re-rooted here | `inherited-checkout-paths` | 0 |
+| [GL-0127](../guidelines/0127-ask-git-for-its-layout.md) | — | Never model git's layout; ask `rev-parse --git-path` | `git-dir-layout-assumptions` | 0 |
 
 ## H. Docs / DX
 
@@ -147,7 +178,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 
 | Guideline | Legacy | Rule | Gate | Nets |
 | --- | --- | --- | --- | --- |
-| [GL-0056](../guidelines/0056-examples-are-boilerplate-free.md) | J1 | Copy-out examples are boilerplate-free | `example-cargo-dirs` | 1 |
+| [GL-0056](../guidelines/0056-examples-are-boilerplate-free.md) | J1 | Copy-out examples are boilerplate-free | `example-cargo-dirs`, `workspace-root-build-files`, `example-workspace-members` | 1 |
 | [GL-0105](../guidelines/0105-feature-is-a-node-package.md) | — | A workspace feature is a node package; a configuration is a fixture axis | convention | 0 |
 
 ## K. Gate reach
@@ -166,7 +197,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0061](../guidelines/0061-submodule-rebase-on-pull.md) | — | Rebase local submodule work when a pull moves its pointer | convention | 0 |
 | [GL-0062](../guidelines/0062-push-fork-branch-first.md) | — | Push a vendored fork's branch before bumping its pointer | convention | 0 |
 | [GL-0081](../guidelines/0081-bisect-protocol-matches-failure.md) | — | A bisect step reproduces the failing environment's protocol | convention | 0 |
-| [GL-0083](../guidelines/0083-history-reads-through-helpers.md) | — | Old trees are read through the history helpers | `history-object-reads` | 0 |
+| [GL-0083](../guidelines/0083-history-reads-through-helpers.md) | — | Old trees are read through the history helpers | `history-object-reads`, `ancestry-truncation` | 0 |
 | [GL-0084](../guidelines/0084-reserve-numbers-with-new-recipes.md) | — | Numbers are reserved only with the `*-new` recipes | `issue-ids` | 0 |
 | [GL-0085](../guidelines/0085-resolved-issue-digest-in-archive.md) | — | A resolved issue's digest goes in its archived file | `issue-index` | 0 |
 | [GL-0086](../guidelines/0086-no-git-stash-as-scratch.md) | — | Don't use `git stash` as a scratch buffer | convention | 0 |
@@ -186,3 +217,9 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0100](../guidelines/0100-read-fork-remotes-with-ls-remote.md) | — | Read a fork's remote with `git ls-remote` | convention | 0 |
 | [GL-0102](../guidelines/0102-prove-superset-before-force-push.md) | — | Prove a replacement is a superset before force-pushing a patch line | convention | 0 |
 | [GL-0110](../guidelines/0110-scratch-files-outside-checkout-tmpdir.md) | — | Scratch files go in the project's `tmp/`; `TMPDIR` never points into a checkout | `gate-scratch` | 0 |
+| [GL-0122](../guidelines/0122-no-heredoc-in-recipes.md) | — | No heredoc in a `just` recipe or a YAML `run:` block | convention | 0 |
+| [GL-0123](../guidelines/0123-no-committed-file-every-pr-touches.md) | — | Don't commit a generated file every pull request touches | convention | 0 |
+| [GL-0124](../guidelines/0124-inspect-a-status-safely-under-set-e.md) | — | Capture a command's status so `set -e` cannot swallow it | `set-e-bare-assignment`, `workflow-indexed-apt` | 0 |
+| [GL-0125](../guidelines/0125-hook-scripts-clear-git-env.md) | — | A script a git hook reaches clears the inherited git environment | `hook-repo-side-effects` | 0 |
+| [GL-0128](../guidelines/0128-triage-a-red-lane-by-step.md) | — | Triage a red lane by the step that failed | `lane-stage-reporting` | 0 |
+| [GL-0129](../guidelines/0129-runner-deps-in-the-image.md) | — | A missing dependency on a self-hosted runner is fixed in its image | convention | 0 |

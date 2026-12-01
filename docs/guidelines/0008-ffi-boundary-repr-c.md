@@ -8,6 +8,8 @@ status: active
 source: []
 gate:
 - ffi-struct-mirrors
+- platform-abi-mirror
+- board-abi-mirror
 nets: []
 incidents: []
 since: 2026-12
@@ -32,3 +34,9 @@ A struct mirrored by hand on the other side drifts when a field is appended
 passes a shorter struct by value and the tail field is garbage.
 `ffi-struct-mirrors` and the cross-include unit in `check-c` catch it. Include
 order is one-way: `nros_cpp_ffi.h` before `component.h`.
+
+The function side is gated too: the platform and board seams are free
+symbols, so each hand-written `extern "C"` declaration is compared positionally
+with `generated.rs` (`platform-abi-mirror`, `board-abi-mirror`, issue 1208). A
+symbol absent from `generated.rs` needs an `out_of_surface` entry with a
+reason.
