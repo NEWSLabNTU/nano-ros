@@ -863,8 +863,20 @@ fn test_qemu_zenoh_large_publish(qemu_large_msg_test_binary: PathBuf) {
 // One probe (`bins/large-msg`), one image per RMW, each image sized for the
 // largest payload its backend carries here. Every cell sends five samples of
 // a `std_msgs/UInt8MultiArray` and the listener checks every byte of each, so
-// a cell passes on CONTENT, not arrival. XRCE stops at 16 KiB: its DATA
-// submessage length is 16 bits on the wire (issue 2978).
+// a cell passes on CONTENT, not arrival. XRCE stops at a 65,531-byte
+// serialized sample: its DATA submessage is counted in 16 bits
+// (issue 2978, and the boundary cells below).
+
+/// The probe's CDR bytes before the data: encapsulation header, `layout.dim`,
+/// `layout.data_offset` and the data sequence's length (`bins/large-msg`).
+const PROBE_CDR_PREFIX: usize = 16;
+
+/// Issue 2978 -- the largest serialized sample XRCE carries: 65,531 bytes. Its
+/// DATA submessage is the 4-byte object request plus the sample without its
+/// 4-byte CDR header, and the Agent's reliable stream counts that submessage
+/// with its own 4-byte subheader in 16 bits. One byte more wedges the Agent
+/// (measured), so the publisher refuses it.
+const XRCE_LARGEST_SAMPLE: usize = 65_531;
 
 /// `key=value` from a probe summary line.
 fn summary_field<'a>(line: &'a str, key: &str) -> Option<&'a str> {
@@ -896,6 +908,7 @@ fn summary_line<'a>(output: &'a str, marker: &str) -> Option<&'a str> {
 #[case::zenoh_4m(nros_tests::fixtures::Rmw::Zenoh, 4 << 20)]
 #[case::xrce_1k(nros_tests::fixtures::Rmw::Xrce, 1 << 10)]
 #[case::xrce_16k(nros_tests::fixtures::Rmw::Xrce, 16 << 10)]
+#[case::xrce_largest_sample(nros_tests::fixtures::Rmw::Xrce, XRCE_LARGEST_SAMPLE - PROBE_CDR_PREFIX)]
 #[case::cyclonedds_1k(nros_tests::fixtures::Rmw::Cyclonedds, 1 << 10)]
 #[case::cyclonedds_16k(nros_tests::fixtures::Rmw::Cyclonedds, 16 << 10)]
 #[case::cyclonedds_64k(nros_tests::fixtures::Rmw::Cyclonedds, 64 << 10)]
@@ -994,13 +1007,14 @@ fn large_message_is_delivered_intact_on_the_host(
 /// The image's reliable stream (8 KiB MTU x 16) is wider than 64 KiB, so a
 /// 64 KiB sample fits the stream and only the length check can refuse it.
 /// Before the check, every such publish returned `Ok` and the sample was lost,
-/// or delivered cut to its size modulo 65,536. The 16 KiB cell above is the
-/// same image delivering intact. `one_byte_over_the_largest_sample` is the
-/// boundary: a 65,532-byte serialized sample fits the 16-bit field and still
-/// wedges the Agent, so it is refused too. The sizes here are data bytes; the
-/// serialized sample is `PROBE_CDR_PREFIX` more.
+/// or delivered cut to its size modulo 65,536. `xrce_largest_sample` above is
+/// the other side of the boundary: the same image delivering a 65,531-byte
+/// serialized sample intact. A 65,532-byte sample fits the 16-bit field and
+/// still wedges the Agent, so it is refused too. The sizes here are data
+/// bytes; the serialized sample is `PROBE_CDR_PREFIX` more.
 #[rstest]
 #[case::one_byte_over_the_largest_sample(XRCE_LARGEST_SAMPLE + 1 - PROBE_CDR_PREFIX)]
+#[case::two_bytes_over_the_largest_sample(XRCE_LARGEST_SAMPLE + 2 - PROBE_CDR_PREFIX)]
 #[case::at_64k(64 << 10)]
 #[case::at_70000(70_000)]
 fn xrce_sample_over_the_write_data_length_is_refused_at_publish(#[case] size: usize) {
