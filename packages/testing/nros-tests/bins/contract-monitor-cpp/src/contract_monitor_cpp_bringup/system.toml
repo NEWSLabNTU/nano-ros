@@ -1,0 +1,15 @@
+# What this fixture deploys to (RFC-0098 D3/D5): the same shape the C++
+# talker example takes, a one-package workspace whose bringup names the
+# program's own main() as the image's entry.
+
+[system]
+name = "contract_monitor_cpp"
+rmw = "zenoh"
+domain_id = 0
+
+# Host build. The locator and domain stay runtime env on native
+# (`NROS_LOCATOR` / `ROS_DOMAIN_ID`); the board applies only the node name.
+[image.linux]
+board = "linux"
+# The hand-written main() is the image's owned entry (RFC-0071 D19).
+entry = "contract_monitor_cpp"

@@ -2063,19 +2063,23 @@ def _self_test_runner_split(
 
     # The host-build derivation: mapped, deduplicated, board cells ignored, and
     # an unmapped language a LOUD error rather than a silently dropped build.
-    # The pairs are ones the shipped manifest still has `[[fixture]]` rows for
-    # (`linux c zenoh`: custom-platform; `linux rust xrce`): the derivation
-    # reads the real manifest, so a pair whose last leaf row moved to a
-    # workspace (`linux c cyclonedds`, phase-535 W6) builds nothing here.
+    # It reads the real manifest, and the expectations below are WRITTEN, not
+    # derived from it, so a pair losing its last `[[fixture]]` row fails here:
+    # `linux rust zenoh` and `linux rust xrce` still have rows. A host C or
+    # C++ program is no `[[fixture]]` row since phase-531 W7 (every linux
+    # C/C++ zenoh one is a `[[workspace_fixture]]` the host job builds through
+    # `--host-workspace-fixtures`), so a C cell derives no `fixtures-build.sh`
+    # token, which is asserted too: a row coming back would show up here.
     _hc = [
-        {"id": "a", "platform": HOST_PLATFORM, "lang": "C", "rmw": "Zenoh"},
-        {"id": "b", "platform": HOST_PLATFORM, "lang": "C", "rmw": "Zenoh"},
+        {"id": "a", "platform": HOST_PLATFORM, "lang": "Rust", "rmw": "Zenoh"},
+        {"id": "b", "platform": HOST_PLATFORM, "lang": "Rust", "rmw": "Xrce"},
         {"id": "c", "platform": HOST_PLATFORM, "lang": "Rust", "rmw": "Xrce"},
         {"id": "d", "platform": "ZephyrQemuCortexM", "lang": "C", "rmw": "Zenoh"},
+        {"id": "e", "platform": HOST_PLATFORM, "lang": "C", "rmw": "Zenoh"},
     ]
-    assert host_builds_for(_hc, ["a", "b", "c", "d"]) == [
-        "linux c zenoh", "linux rust xrce"
-    ], host_builds_for(_hc, ["a", "b", "c", "d"])
+    assert host_builds_for(_hc, ["a", "b", "c", "d", "e"]) == [
+        "linux rust xrce", "linux rust zenoh"
+    ], host_builds_for(_hc, ["a", "b", "c", "d", "e"])
     try:
         host_builds_for(
             [{"id": "x", "platform": HOST_PLATFORM, "lang": "Cobol", "rmw": "Zenoh"}],

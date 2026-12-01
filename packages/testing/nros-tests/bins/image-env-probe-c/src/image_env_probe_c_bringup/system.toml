@@ -1,4 +1,7 @@
-# issue 1712 — the cmake road's APP rung, observed.
+# issue 1712 — the cmake road's APP rung, observed. Since phase-531 W7 the
+# probe is a one-package workspace, so this is the WORKSPACE cmake road: the
+# image's owned entry is built under the bringup's configure, and the knobs
+# below must reach the cargo builds that configure drives.
 #
 # Two knobs from two different crates' build scripts, each at a value that is
 # neither its builtin nor anything the `native` board or a derivation states:
@@ -12,20 +15,18 @@
 #
 # `tests/image_env_cmake_knob.rs` reads both from this file and asserts the
 # BUILT binary reports them. Before issue 1712 a C leaf's `env` was parsed and
-# dropped, and the binary reported the builtins.
+# dropped, and the binary reported the builtins. `image_config_workspace.rs`
+# asks the same of a GENERATED entry; this probe asks it of an owned one.
 
 [system]
 name = "image_env_probe_c"
 rmw = "zenoh"
 domain_id = 0
 
-[[component]]
-pkg = "image_env_probe_c"
-class = "image_env_probe_c::Probe"
-name = "image_env_probe"
-
 [image.linux]
 board = "linux"
+# The hand-written main() is the image's owned entry (RFC-0071 D19).
+entry = "image_env_probe_c"
 
 [image.linux.knobs.executor]
 max_cbs = 13
