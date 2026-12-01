@@ -58,8 +58,16 @@ def self_test() -> None:
     os.environ.pop("NROS_GATE_SKIP_ROOT", None)
     os.environ["NROS_CHECK_SKIP_STRICT"] = "1"
     try:
-        if unverified("check-skip-selftest", "probe") != 1:
-            raise SystemExit("check_skip self-test FAILED: unverified() passed under strict mode")
+        # Issue 3060: under strict mode `unverified()` prints a real
+        # `[FAIL] ... NOT VERIFIED` line, which on a passing run read as a
+        # finding in every gate that runs this. Held, shown only on failure.
+        import quiet_selftest
+        with quiet_selftest.captured() as read:
+            rc = unverified("check-skip-selftest", "probe")
+            out = read()
+        if rc != 1:
+            raise SystemExit("check_skip self-test FAILED: unverified() passed under strict "
+                             "mode; its output:\n" + out)
     finally:
         for k, v in saved.items():
             if v is None:

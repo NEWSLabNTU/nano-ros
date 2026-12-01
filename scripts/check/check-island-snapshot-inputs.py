@@ -59,6 +59,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 from git_hook_env import nros_clear_inherited_git_env  # noqa: E402
 import check_skip  # noqa: E402  the NOT VERIFIED ledger
 import git_history  # noqa: E402
+import quiet_selftest  # noqa: E402  issue 3060: a passing self-test prints one line
 
 NAME = "island-snapshot-inputs"
 
@@ -309,6 +310,7 @@ def self_test():
             failures += 1
     if FIX.main(["knob-delivery-fixture.py", "--self-test"]) != 0:
         failures += 1
+    failures += quiet_selftest.self_test()
     print("%s self-test: %s" % (NAME, "FAILED (%d)" % failures if failures else "ok"))
     return 1 if failures else 0
 
@@ -347,7 +349,9 @@ def main(argv):
     if argv and argv[0] != "--base":
         print(__doc__.strip().splitlines()[-2:], file=sys.stderr)
         return 2
-    rc = self_test()
+    # Issue 3060: the self-test provokes the gate's own reds (a stale
+    # snapshot, a refused dispatch); on a pass they stay out of the log.
+    rc = quiet_selftest.run(NAME, self_test)
     if rc != 0:
         return rc
     return require(argv)

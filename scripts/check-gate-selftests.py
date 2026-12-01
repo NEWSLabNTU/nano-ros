@@ -258,6 +258,14 @@ def _classify_py(text):
             return
         if isinstance(node, ast.Call):
             callee = _py_callee(node)
+            # Issue 3060: `quiet_selftest.run(NAME, self_test)` runs the
+            # routine it is HANDED, with its output held back on a pass.
+            f = node.func
+            if (isinstance(f, ast.Attribute) and f.attr == "run"
+                    and isinstance(f.value, ast.Name) and f.value.id == "quiet_selftest"
+                    and any(isinstance(a, ast.Name) and SELFTEST_NAME.search(a.id)
+                            for a in node.args)):
+                callee = "self_test"
             if callee and SELFTEST_NAME.search(callee):
                 if guarded:
                     guarded_seen[0] = True
@@ -652,6 +660,10 @@ def self_test(quiet=True):
         ("unreached", "py", DEF + "CASES = ['self_test()']\n"),
         ("unreached", "py", DEF + "def main():\n    self_test()\n"),
         ("none", "py", "def main():\n    return 0\n"),
+        ("auto", "py", "import quiet_selftest\ndef self_test():\n    return 0\n"
+                       "def main():\n    return quiet_selftest.run('x', self_test)\nmain()\n"),
+        ("unreached", "py", "import quiet_selftest\ndef self_test():\n    return 0\n"
+                            "def main():\n    return quiet_selftest.run('x', other)\nmain()\n"),
         # --- Shell, inline.
         ("auto", "sh", "self_test() {\n    return 0\n}\n\nself_test || exit 1\n"),
         ("auto", "sh", "_cc_selftest() {\n    return 0\n}\n\n_cc_selftest\n"),
