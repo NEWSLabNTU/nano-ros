@@ -335,6 +335,16 @@ release-lanes-green:
 lane-fix-dispatch:
     @python3 scripts/ci/lane-fix-dispatch.py --gate
 
+# A `/claim` comment on an issue assigns the commenter only when the issue has
+# no assignee, none of the hold labels and no open linked pull request;
+# `/release` unassigns only the commenter (`automation.yml` `claim`). The
+# self-test runs every refusal (an assignee, each hold label, an open linked
+# pull request, a release by a non-assignee) and holds that a closed or merged
+# linked pull request does not block. Buildless, offline, ~0.1 s.
+[private]
+issue-claim:
+    @python3 scripts/ci/issue-claim.py --gate
+
 # phase-567 W2 — a release branch may be re-cut while `nros-<ver>` does not
 # exist; once it does the branch is frozen at the tag, and anything on top of
 # a cut is a `git cherry-pick -x` of a main commit. `release-nros.yml`'s
