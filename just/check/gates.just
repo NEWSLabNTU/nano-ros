@@ -358,17 +358,12 @@ nextest-gates *args:
     # TMPDIR's free space (the `scratch-tree` resource, issue 2356), so TMPDIR's
     # floor is only room for one unit (~5 GiB) and the fixtures. `=0` turns
     # either off.
-    floor() {   # <dir> <min-gib> <knob>
-        local free_kb
-        free_kb="$(df -Pk "$1" | awk 'NR==2 {print $4}')"
-        if [ "$2" -gt 0 ] && [ "$((free_kb / 1048576))" -lt "$2" ]; then
-            echo "nextest-gates: $((free_kb / 1048576)) GiB free under $1, below $2 GiB" >&2
-            echo "  Remedy: python3 scripts/build/trim-caches.py --apply, or free space; $3=<n> sets the floor" >&2
-            exit 1
-        fi
-    }
-    floor "$PWD" "${NROS_GATE_MIN_FREE_GIB:-30}" NROS_GATE_MIN_FREE_GIB
-    floor "${TMPDIR:-/tmp}" "${NROS_GATE_MIN_FREE_TMP_GIB:-8}" NROS_GATE_MIN_FREE_TMP_GIB
+    # #5201: one helper for every entry point's floor, whose refusal names
+    # what to clean (scripts/build/disk-floor.sh).
+    # shellcheck source=scripts/build/disk-floor.sh
+    source scripts/build/disk-floor.sh
+    nros_disk_floor nextest-gates "$PWD" 30 NROS_GATE_MIN_FREE_GIB
+    nros_disk_floor nextest-gates "${TMPDIR:-/tmp}" 8 NROS_GATE_MIN_FREE_TMP_GIB
     just _check-skip-reset >/dev/null
     # The tool config (W4): resource groups, threads-required, and priority from
     # the previous run's junit. Generated per run from the recipe attributes.

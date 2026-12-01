@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# #5201 — a build or gate entry point refuses to START below a free-space
+# floor, and the refusal names what to clean.
+#
+# A build that runs out of disk mid-link fails as a compile error about
+# something else, or as a truncated log, and on a shared host it takes every
+# other session's build down with it. Refusing up front costs nothing and says
+# what the problem is. `nextest-gates` has had a floor since phase-543 W4; this
+# is that floor as ONE helper, so every entry point uses the same check and
+# the same remedy text.
+#
+# Usage (source it, then call):
+#   nros_disk_floor <who> <dir> <min-gib> <knob>
+# Exits the CALLER's shell with status 1 when <dir>'s filesystem has less than
+# <min-gib> GiB free. `<knob>=<n>` in the environment overrides <min-gib>;
+# `<knob>=0` turns the floor off (for a host whose operator chose to).
+#
+# The remedy names, in this order:
+#   * this checkout's own gitignored build output and its size;
+#   * `just worktree-prune`, a dry run listing YOUR worktrees whose work is on
+#     main, which `--apply` removes;
+#   * `python3 scripts/build/trim-caches.py --apply`, for the multi-target caches;
+#   * `just disk-sweep`, cargo-sweep over your worktrees' target dirs.
+# It deletes nothing itself: freeing space is the caller's decision.
+
+nros_disk_floor() {
+    local who="$1" dir="$2" min="$3" knob="$4" free_kb free_gib
+    if [ -n "$knob" ] && [ -n "${!knob:-}" ]; then
+        min="${!knob}"
+    fi
+    [ "$min" -gt 0 ] 2>/dev/null || return 0
+    free_kb="$(df -Pk "$dir" 2>/dev/null | awk 'NR==2 {print $4}')"
+    case "$free_kb" in
+        '' | *[!0-9]*)
+            # Cannot measure: say so, and do not refuse on a guess.
+            echo "$who: cannot read free space under $dir; skipping the disk floor" >&2
+            return 0
+            ;;
+    esac
+    free_gib=$((free_kb / 1048576))
+    [ "$free_gib" -lt "$min" ] || return 0
+    {
+        echo "$who: REFUSED — $free_gib GiB free under $dir, below the $min GiB floor (#5201)."
+        echo "  Nothing was built. Free space first; the biggest wins, roughly in order:"
+        local root
+        root="$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null || true)"
+        if [ -n "$root" ]; then
+            local d sz
+            for d in "$root"/target "$root"/target-* "$root"/build; do
+                [ -d "$d" ] || continue
+                git -C "$root" check-ignore -q "$d" || continue
+                sz="$(timeout 20 du -sh "$d" 2>/dev/null | cut -f1)"
+                echo "    ${sz:-?}	$d   (gitignored build output of this checkout)"
+            done
+        fi
+        echo "    just worktree-prune            # lists YOUR worktrees whose work is on main; --apply removes them"
+        echo "    python3 scripts/build/trim-caches.py --apply   # multi-target caches over their budget"
+        echo "    just disk-sweep                # cargo-sweep: artifacts unused for 14 days, in your worktrees"
+        echo "  $knob=<n> sets this floor."
+    } >&2
+    exit 1
+}
