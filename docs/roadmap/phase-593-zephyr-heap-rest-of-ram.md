@@ -1,7 +1,8 @@
 # Phase 593 — An unstated Zephyr heap is the rest of RAM
 
-**Status (2026-11-30). OPEN: RFC-0034 D9 ruled 2026-11-30 (user); W0 done for every board that builds
-(end-of-RAM survey and libc peaks); W1 next, nothing built.** Implements
+**Status (2026-12-01). OPEN: RFC-0034 D9 ruled 2026-11-30 (user); W0 done for every board that builds
+(end-of-RAM survey and libc peaks); W1 and W2 done and W3's mem-report half done, on
+mps2_an385 under QEMU; W3's sizing-descriptor half, W4's boot runs, W5 and W6 open.** Implements
 [RFC-0034 D9](../design/0034-platform-layer-split.md). Closes
 [issue 3055](../issues/3055-zephyr-rust-default-heap-overflows-small-ram.md).
 
@@ -150,7 +151,12 @@ What the numbers decide for W4:
 ### W1 — The arena over the free top of SRAM
 
 - **Owner:** unassigned.
-- **Status:** OPEN
+- **Status:** DONE (2026-12-01). On mps2_an385 under QEMU the C talker prints
+  `nros: heap arena 3829136 bytes at 0x20059270 (the rest of RAM; floor 114688)`
+  and the Rust talker 3,833,024 B at 0x20058340; both publish. Heap peaks: C
+  33,424 B, equal to W0; Rust 35,776 B, 288 B above W0's 35,488 B, cause not
+  traced (W0 was measured on an older main). The libc fixed arena this needs
+  (16 KiB) landed here too; W4 keeps its boot runs.
 - The arena spans from the end of the highest allocated section in the
   `zephyr,sram` region (W0: on s32z270 that is past `_end`) to the SRAM end.
 - `zpico-alloc` gains an arena over a region given at init, beside the
@@ -167,7 +173,15 @@ What the numbers decide for W4:
 ### W2 — The floor and the end-of-RAM check refuse at build
 
 - **Owner:** unassigned.
-- **Status:** OPEN
+- **Status:** DONE (2026-12-01). Both negative controls measured on mps2_an385: a floor
+  forced to 8,388,608 B fails the link with `nros: the RAM this image leaves
+  free is below its heap floor of 8388608 bytes...`; and adding a 256 B
+  allocated section at 0x203fff00 to a linked image is refused by
+  `scripts/nros-heap-end-check.py`, naming the section. The check runs as a
+  Zephyr post-build command, so on both roads; `just check
+  zephyr-heap-end-of-ram` runs its seven synthetic cases (including s32z270's
+  `.last_section`). ld cannot format numbers, so the link message names the
+  floor and `heap_bytes` but not the free bytes; `mem-report` gives those.
 - A linker fragment `ASSERT`s that free RAM is at least
   `NROS_MEMORY_HEAP_FLOOR`. Its message names `heap_bytes`, the floor and
   the free bytes.
@@ -182,7 +196,12 @@ What the numbers decide for W4:
 ### W3 — The floor and the span stay visible
 
 - **Owner:** unassigned.
-- **Status:** OPEN
+- **Status:** PARTLY DONE (2026-12-01). The floor symbol and the boot print landed with
+  W1. `just mem-report` on the mps2_an385 C talker prints statics 365,160 B,
+  floor 114,688 B and arena 3,829,136 B at 0x20059270..0x20400000, the same
+  arena and floor the boot prints. The arena rule is one Python module
+  (`scripts/lib/zephyr_heap_arena.py`) that the W2 check reads too. OPEN: the
+  sizing descriptor's half.
 - The image carries the floor as a symbol (`nros_heap_floor_bytes`).
   `just mem-report` and the sizing descriptor report statics, floor and
   arena span (from `_end` and the SRAM end in the ELF), so "how much RAM
