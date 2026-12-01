@@ -2,12 +2,14 @@
 # Issue 2043 (phase-518 W3) — a ported ament workspace is sized from its own
 # program, and no pool the census answers is left at its embedded default.
 #
-# Builds `packages/testing/nros-tests/bins/ament-census-port`: a stock
-# ament_cmake node with six subscriptions, six publishers and two timers, on
-# the add_subdirectory road, whose `system.toml` states `entities = "census"`
-# and no size. Its configure takes the census (a host build of the same
-# sources, run once) and writes the sizing descriptor the runtime crates read.
-# The check then asserts, from the build's own outputs:
+# Builds `packages/testing/nros-tests/bins/ament-census-port`: a one-package
+# workspace holding a stock ament_cmake node (six subscriptions, six
+# publishers, two timers) whose CMakeLists names no nano-ros. Its bringup makes
+# that program the linux image's owned entry and states `[system] entities =
+# "census"` and no size (RFC-0120 D4, amended 2026-12-02), so `nros build`'s
+# configure takes the census (a host build of the same sources, run once) and
+# writes the sizing descriptor the runtime crates read. The check then
+# asserts, from the build's own outputs:
 #
 #   1. the descriptor STATES the image-wide counts the census answers
 #      (`subscriber_count`, `publisher_count`, `callback_slots`), each at
@@ -28,9 +30,10 @@
 set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-leaf="$repo/packages/testing/nros-tests/bins/ament-census-port"
-build="$leaf/build/linux"
-logs="$leaf/build"
+ws="$repo/packages/testing/nros-tests/bins/ament-census-port"
+image="ament_census_port_bringup:linux"
+entry="census_port_fanout"
+logs="$ws/build"
 
 # verify <descriptor> <nros_node_config.rs>
 # Prints the reason and returns 1 when a pool the census answers is unsized.
@@ -59,22 +62,46 @@ verify() {
     echo "subscribers $subs, publishers $pubs, callback slots $cbs; MAX_CBS $max_cbs, default $default_cbs"
 }
 
-# linked_node_config <build-dir>
+# linked_cargo_archives <build-dir> <entry>
+# Prints the cargo archive(s) the entry's link consumes, read from the build's
+# own rules. With Ninja, build.ninja names them. With Makefiles (the generator
+# a workspace configure uses), the entry's `link.txt` names the archives, and
+# a cargo-built one there is the copy that `copy_if_different` placed beside
+# its CMake target. The rule that placed it names the cargo original.
+linked_cargo_archives() {
+    local b="$1" e="$2" link a base src found="" build_dir="$1"
+    if [ -f "$b/build.ninja" ]; then
+        grep -o '[^ ]*/cargo/[^ ]*\.a' "$b/build.ninja" | sort -u
+        return
+    fi
+    link="$b/pkg/$e/CMakeFiles/$e.dir/link.txt"
+    [ -f "$link" ] || return 1
+    for a in $(tr ' ' '\n' <"$link" | grep '\.a$'); do
+        base="$(basename "$a")"
+        # A scan of the BUILD dir for an untracked artifact, not of the tree.
+        src="$(grep -rhoE "copy_if_different [^ ]*/cargo/[^ ]*/$base " "$build_dir" --include=build.make |
+            sed 's/^copy_if_different //; s/ $//' | sort -u)" || continue
+        [ -n "$src" ] && found="$found$src"$'\n'
+    done
+    [ -n "$found" ] || return 1
+    printf '%s' "$found" | sort -u
+}
+
+# linked_node_config <build-dir> <entry>
 # Prints the nros_node_config.rs the CURRENT link compiled: the one cargo
-# archive build.ninja links, and the nros-node build output that archive's own
+# archive the entry links, and the nros-node build output that archive's own
 # dep-info names. A persistent build dir keeps the out dir of every image an
 # earlier configure built (cargo never deletes one), so a `find` over it picks
 # by directory order: CI's persistent fixture tree read an old `nros-c-image`
 # output's MAX_CBS 14 beside the live `nros-cpp-image`'s 15.
 linked_node_config() {
-    local b="$1" archives="" n dep cfg=""
-    [ -f "$b/build.ninja" ] || { echo "no build.ninja in $b"; return 1; }
-    if ! archives="$(grep -o '[^ ]*/cargo/[^ ]*\.a' "$b/build.ninja" | sort -u)"; then
-        echo "build.ninja in $b links no cargo archive"
+    local b="$1" e="$2" archives="" n dep cfg=""
+    if ! archives="$(linked_cargo_archives "$b" "$e")"; then
+        echo "the link of \`$e\` in $b consumes no cargo archive"
         return 1
     fi
     n="$(printf '%s\n' "$archives" | wc -l)"
-    [ "$n" -eq 1 ] || { echo "build.ninja in $b links $n cargo archives, want one: ${archives//$'\n'/ }"; return 1; }
+    [ "$n" -eq 1 ] || { echo "the link of \`$e\` in $b consumes $n cargo archives, want one: ${archives//$'\n'/ }"; return 1; }
     dep="${archives%.a}.d"
     [ -f "$dep" ] || { echo "the linked archive has no cargo dep-info ($dep)"; return 1; }
     if ! cfg="$(grep -o '[^ ]*/build/nros-node-[^ /]*/out/nros_node_config\.rs' "$dep" | sort -u)"; then
@@ -119,16 +146,39 @@ self_test() {
     printf 'build app: CXX_EXECUTABLE_LINKER main.o %s\n' "$b/cargo/nros-cpp-image_1/x/p/libnros_cpp.a" >"$b/build.ninja"
     printf '%s: %s %s\n' "$b/cargo/nros-cpp-image_1/x/p/libnros_cpp.a" "$b/src/lib.rs" "$live" \
         >"$b/cargo/nros-cpp-image_1/x/p/libnros_cpp.d"
-    if ! got="$(linked_node_config "$b")" || [ "$got" != "$live" ]; then
+    if ! got="$(linked_node_config "$b" app)" || [ "$got" != "$live" ]; then
         echo "self-test: the linked nros-node output was not selected beside a stale one: $got" >&2
         rc=1
     fi
     rm "$b/cargo/nros-cpp-image_1/x/p/libnros_cpp.d"
-    if got="$(linked_node_config "$b")"; then
+    if got="$(linked_node_config "$b" app)"; then
         echo "self-test: an archive with no dep-info was accepted: $got" >&2
         rc=1
     fi
-    [ "$rc" -eq 0 ] && echo "check-ament-census-sizing: self-test OK (sized accepted; default, refused and missing rejected; the linked output chosen over a stale one)"
+    # The Makefile generator: the entry's link.txt names the PLACED copy, and
+    # the rule that placed it names the cargo archive.
+    local m="$t/m" mlive
+    mlive="$m/cargo/nros-cpp-image_1/x/p/build/nros-node-aa/out/nros_node_config.rs"
+    mkdir -p "$(dirname "$mlive")" "$m/cargo/nros-c-image_2/x/p/build/nros-node-bb/out" \
+        "$m/pkg/app/CMakeFiles/app.dir" "$m/nano_ros/cpp/CMakeFiles/_cargo-build_nros_cpp.dir"
+    : >"$mlive"
+    : >"$m/cargo/nros-c-image_2/x/p/build/nros-node-bb/out/nros_node_config.rs"
+    printf '/usr/bin/c++ main.o -o app ../../nano_ros/cpp/libnros_cpp.a\n' >"$m/pkg/app/CMakeFiles/app.dir/link.txt"
+    printf '\tcd %s && cmake -E copy_if_different %s %s\n' "$m/nano_ros/cpp" \
+        "$m/cargo/nros-cpp-image_1/x/p/libnros_cpp.a" "$m/nano_ros/cpp" \
+        >"$m/nano_ros/cpp/CMakeFiles/_cargo-build_nros_cpp.dir/build.make"
+    printf '%s: %s\n' "$m/cargo/nros-cpp-image_1/x/p/libnros_cpp.a" "$mlive" \
+        >"$m/cargo/nros-cpp-image_1/x/p/libnros_cpp.d"
+    if ! got="$(linked_node_config "$m" app)" || [ "$got" != "$mlive" ]; then
+        echo "self-test: the Makefile link's nros-node output was not selected: $got" >&2
+        rc=1
+    fi
+    rm "$m/nano_ros/cpp/CMakeFiles/_cargo-build_nros_cpp.dir/build.make"
+    if got="$(linked_node_config "$m" app)"; then
+        echo "self-test: a link with no placing rule was accepted: $got" >&2
+        rc=1
+    fi
+    [ "$rc" -eq 0 ] && echo "check-ament-census-sizing: self-test OK (sized accepted; default, refused and missing rejected; the linked output chosen over a stale one, on both generators)"
     return "$rc"
 }
 
@@ -146,8 +196,6 @@ self_test || exit 1
 
 # shellcheck source=scripts/build/cargo.sh
 source "$repo/scripts/build/cargo.sh"
-# shellcheck source=scripts/build/copy-out-cmake.sh
-source "$repo/scripts/build/copy-out-cmake.sh"
 nros=""
 if ! nros="$(nros_cli_bin --checkout-only)"; then
     fail "this checkout has no built nros CLI (run \`just setup-cli\`)"
@@ -159,31 +207,34 @@ for v in $(env | sed -n 's/^\(NROS_\(EXECUTOR\|ZENOH\|RMW\|MAX\)_[A-Z_]*\)=.*/\1
     knobs+=("$v")
 done
 
-mkdir -p "$build"
-echo "check-ament-census-sizing: configure + build $leaf (census taken by the configure)"
+mkdir -p "$logs"
+echo "check-ament-census-sizing: nros build $image in $ws (census taken by the configure)"
 if ! (
     [ "${#knobs[@]}" -eq 0 ] || unset "${knobs[@]}"
     export PATH="$cli_path"
-    nros_copy_out_cmake_configure -S "$leaf" -B "$build" -G Ninja
-) >"$logs/linux.configure.log" 2>&1; then
-    tail -40 "$logs/linux.configure.log" >&2
-    fail "configure failed (log: $logs/linux.configure.log)"
-fi
-if ! (
-    [ "${#knobs[@]}" -eq 0 ] || unset "${knobs[@]}"
-    export PATH="$cli_path"
-    cmake --build "$build"
-) >"$logs/linux.build.log" 2>&1; then
-    grep -m20 -E 'error|Error' "$logs/linux.build.log" >&2 || true
-    fail "build failed (log: $logs/linux.build.log)"
+    cd "$ws"
+    "$nros" build "$image"
+) >"$logs/census-sizing.build.log" 2>&1; then
+    grep -m20 -E 'error|Error' "$logs/census-sizing.build.log" >&2 || true
+    fail "build failed (log: $logs/census-sizing.build.log)"
 fi
 
+# Where the image's configure built: the CLI's own answer, never a path
+# composed here.
+facts=""
+if ! facts="$("$nros" dev image facts "$image" --workspace "$ws" 2>&1)"; then
+    fail "cannot resolve $image: $facts"
+fi
+build_rel="$(printf '%s\n' "$facts" | sed -n 's/^cmake_build_dir=//p')"
+[ -n "$build_rel" ] || fail "\`nros dev image facts $image\` names no cmake_build_dir"
+build="$ws/$build_rel"
+
 cfg=""
-if ! cfg="$(linked_node_config "$build")"; then
+if ! cfg="$(linked_node_config "$build" "$entry")"; then
     fail "$cfg"
 fi
 verdict=""
-if ! verdict="$(verify "$build/nros/sizing/ament_census_port.toml" "$cfg")"; then
+if ! verdict="$(verify "$build/nros/sizing/$entry.toml" "$cfg")"; then
     fail "$verdict"
 fi
 echo "check-ament-census-sizing: OK ($verdict)"

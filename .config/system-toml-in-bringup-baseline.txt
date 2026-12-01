@@ -28,7 +28,6 @@ examples/templates/zephyr-byo/app/system.toml
 examples/threadx-linux/rust/listener/system.toml
 examples/zephyr/rust/action-server/system.toml
 packages/testing/nros-tests/bins/action-raw-goal-probe/system.toml
-packages/testing/nros-tests/bins/ament-census-port/system.toml
 packages/testing/nros-tests/bins/component-node-poc/system.toml
 packages/testing/nros-tests/bins/component-poc/system.toml
 packages/testing/nros-tests/bins/contract-monitor-cpp/system.toml
