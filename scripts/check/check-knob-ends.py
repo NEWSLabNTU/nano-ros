@@ -189,7 +189,19 @@ def xrce_manifest_readers(text: str) -> set[str]:
     return {env for _t, _token, env, _d, _m in knobs} | {env for _m, env, _min in defines}
 
 
-def readers_in(path: str, text: str, read_callees: set[str]) -> set[str]:
+# phase-581 W11 -- the run-time reader's rows (`nros-env`'s `rows.rs`). A row
+# is read by passing it to a reader, `row(&nros_env::NROS_NODE_NAME)`, so no
+# string literal names it at the read.
+ENV_ROWS_PATH = "packages/core/nros-env/src/rows.rs"
+
+
+def env_rows_in(text: str) -> set[str]:
+    """The env names `rows.rs` declares as `pub static <NAME>: EnvRow`."""
+    return set(re.findall(r"pub\s+static\s+(" + NAME + r")\s*:\s*EnvRow\b", text))
+
+
+def readers_in(path: str, text: str, read_callees: set[str],
+               env_rows: frozenset[str] | set[str] = frozenset()) -> set[str]:
     """Names read from the environment, or consumed as a C macro, in one file."""
     if is_doc(path):
         return set()
@@ -218,6 +230,12 @@ def readers_in(path: str, text: str, read_callees: set[str]) -> set[str]:
         # A (env, CONFIG_*) pair table is a READ table: `kconfig_fallback`
         # looks the env name up in it (nros-zpico-build's KCONFIG_KNOBS).
         out |= set(re.findall(r"\(\s*\"(" + NAME + r")\"\s*,\s*\"CONFIG_", t))
+        # A run-time row handed to a reader by reference: `row(&nros_env::X)`,
+        # `nros_env::usize_or(&X, 10)`. Its declaration in rows.rs is not a read.
+        if path != ENV_ROWS_PATH and env_rows:
+            for n in re.findall(r"&\s*(?:[A-Za-z_][A-Za-z0-9_]*::)*(" + NAME + r")\b", t):
+                if n in env_rows:
+                    out.add(n)
     elif path.endswith((".c", ".h", ".cpp", ".hpp", ".cc", ".in")):
         for line in t.splitlines():
             if re.match(r"\s*#\s*define\s", line):
@@ -313,10 +331,11 @@ def evaluate(texts: dict[str, str], read_callees: set[str], extra_readers: set[s
     producers = set(ladder)
     zdefaults: dict[str, str] = {}
     zfwd: set[str] = set()
+    env_rows = env_rows_in(texts.get(ENV_ROWS_PATH, ""))
     for path, text in texts.items():
         for n in claims_in(path, text):
             claims.setdefault(n, set()).add(path)
-        readers |= readers_in(path, text, read_callees)
+        readers |= readers_in(path, text, read_callees, env_rows)
         producers |= producers_in(path, text)
         for n in zephyr_c_defaults(path, text):
             zdefaults[n] = path
@@ -359,6 +378,16 @@ def self_test() -> None:
     c, p, _ = evaluate(broken, callees, set(), set(), {"NROS_ORPHAN_KNOB"})
     assert set(c) == {"ZPICO_DEAD_SIZE"}, f"selftest: rule 1 found {sorted(c)}"
     assert set(p) == {"NROS_ORPHAN_KNOB", "NROS_ZEPHYR_POOL"}, f"selftest: rule 2 found {sorted(p)}"
+
+    # phase-581 W11 -- a run-time row passed to a reader is a read; the row's own
+    # declaration, and a row nothing passes, are not.
+    rowed = dict(broken)
+    rowed[ENV_ROWS_PATH] = ("pub static NROS_ROW_READ: EnvRow = EnvRow {};\n"
+                            "pub static ZPICO_DEAD_SIZE: EnvRow = EnvRow {};\n")
+    rowed["packages/z/src/env.rs"] = "let n = row(&nros_env::NROS_ROW_READ);\n"
+    rowed["book/src/reference/environment-variables.md"] += "| `NROS_ROW_READ` | z | x |\n"
+    c, _, _ = evaluate(rowed, callees, set(), set(), {"NROS_ORPHAN_KNOB"})
+    assert set(c) == {"ZPICO_DEAD_SIZE"}, f"selftest: row reads found {sorted(c)}"
 
     fixed = dict(broken)
     fixed["packages/y/build.rs"] = 'let d = env_usize("ZPICO_DEAD_SIZE", 1);\n'
