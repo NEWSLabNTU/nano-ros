@@ -1,0 +1,1 @@
+The default talker builds for `s32z270-rtu0-zephyr` again, in Rust and C++. The S32ZE SoC sets a 1 KiB main stack, which outranked the default nano-ros gives main and tripped its own floor. The board now states 32 KiB, so no image needs an `os_config` fragment to raise it.

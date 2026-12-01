@@ -10,8 +10,8 @@
 # first consumer is ASI's `s32z` image.
 #
 # What an image on this board states itself (issue 2631, measured by a link):
-# `CONFIG_MAIN_STACK_SIZE` (the S32ZE SoC defconfig's 1024 wins over the nros
-# module's default) and its C++ runtime. `hal_nxp` is not in nano-ros's own
+# its C++ runtime. Main's stack is stated by this board's `prj.conf`, since the
+# S32ZE SoC defconfig's 1024 wins over the nros module's default (issue 3057). `hal_nxp` is not in nano-ros's own
 # west allowlist (`[zephyr_module.hal_nxp]`), so a consumer imports it, with
 # `cmsis` and `zephyr-lang-rust`, from `west-downstream.yml` beside this file.
 
