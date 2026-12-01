@@ -69,6 +69,7 @@ LINK_IP	yes	yes	yes
 LOG_BUFFER_BYTES	yes	yes	yes	
 LOG_DYNAMIC_LOGGERS	yes	yes	yes	
 LOG_EARLY_RECORDS	yes	yes	yes	
+LOG_FORMAT	yes	yes	yes	
 LOG_MAX_LEVEL	yes	yes	yes	
 LOG_ROSOUT_RECORDS	yes	yes	yes	
 MEMORY_APP_STACK_BYTES	yes	yes	yes	
