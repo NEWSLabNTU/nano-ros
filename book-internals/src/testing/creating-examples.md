@@ -319,9 +319,10 @@ The build command is `nros build` (Rust and workspaces) or `cmake --build`
 | `esp32` | `src/main.rs` | `nros build` + `espflash save-image` | bare-metal `esp-hal`; no cargo `runner`. |
 | `zephyr` | `src/lib.rs` (staticlib) or `src/main.cpp` | `west build` (after `nros configure`) | Kconfig + west module — the one carve-out where `nros build` is not the verb. |
 
-Artifacts land under `<leaf>/build/<image-id>/target/[<triple>/]<profile>/<bin>`:
-`examples/mps2-an385-baremetal/rust/listener` gives
-`build/mps2-an385-baremetal/target/thumbv7m-none-eabi/debug/qemu-bsp-listener`.
+A one-package workspace's image is the generated entry, and `nros build`
+prints its path: `examples/mps2-an385-baremetal/rust/listener` gives
+`mps2_an385_baremetal_entry` under
+`build/<coord>/mps2_an385_baremetal_entry/target/thumbv7m-none-eabi/debug/`.
 
 Per-platform deep-dives — toolchain setup, Kconfig variables,
 runner scripts — live in the [Platform Guides](../../../book/src/guide/platforms/).

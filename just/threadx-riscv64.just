@@ -1,14 +1,8 @@
-# The Rust leaves this lane builds. ONE list: it was written out three times
-# (the codegen pre-sync, the Corrosion fan-out, the fixture loop), and a role
-# added to two of the three is a leaf that silently never gets synced or never
-# gets built — the "one shared spelling, not a second one" rule. phase-535 W5:
-# on zenoh only the talker is a leaf now (the board's road witness, RFC-0122
-# D3); the other five roles are images of `examples/workspaces/rust`'s behaviour
-# bringups. On Cyclone all six stay leaves: a generated Rust entry registers no
-# Cyclone backend (issue 2313's class), so `RV64_RUST_ZENOH_ROLES` is the subset
-# whose zenoh leg is still a leaf.
+# The six Rust examples on this board. phase-531 W7: each is a one-package
+# workspace whose package keeps its CMakeLists and Corrosion import, built as
+# its images' OWNED entry by the workspace rows at the end of `build-fixtures`.
+# This list is only for `clean`.
 RV64_RUST_ROLES := "talker listener service-server service-client action-server action-client"
-RV64_RUST_ZENOH_ROLES := "talker"
 
 set working-directory := '..'
 
@@ -178,17 +172,14 @@ build-examples:
     # (`force = true`), carried by the generated cargo config and by `nros ws
     # board-facts`, and the cmake board module sets its own. Per-fixture
     # options come from the SSOT manifest (examples/fixtures.toml).
-    # phase-369 W2 — the six rust example leaves are no longer cargo rows.
-    #
-    # They are cmake rows now (`builder = "cmake"`, `build-zenoh/`), built by
-    # `build_threadx_cmake_rmw` in `build-fixture-extras` alongside their
-    # cyclonedds twins — one mechanism for both RMWs, which is the point of
-    # issue 0666. Calling the cargo builder here as well would build them a
-    # second time, by the path this phase is removing.
+    # phase-369 W2 — the six rust examples are no longer cargo rows. Since
+    # phase-531 W7 they are one-package workspaces whose images build their
+    # package as an owned entry on the CMake road (`builder = "cmake"`
+    # workspace rows), at the end of `build-fixtures`.
     #
     # `logging-smoke-threadx-riscv64` is still a genuine cargo row and is built
     # by id in `build-fixture-extras`.
-    echo "ThreadX QEMU RISC-V rust leaves build via cmake (phase-369); see build-fixture-extras."
+    echo "ThreadX QEMU RISC-V rust examples build as workspace rows; see build-fixtures."
     echo "ThreadX QEMU RISC-V examples built!"
 
 # Build all example binaries used as test fixtures (Rust + C + C++).
@@ -236,26 +227,6 @@ build-fixture-extras:
     if [ -z "$(nros_riscv64_prefix)" ]; then
         nros_lane_skip_note threadx-riscv64 "no riscv64 bare-metal gcc (run: nros setup rv-virt-threadx)"; exit 0
     fi
-    # issue 1038 follow-up — sync the six rust roles' message crates BEFORE
-    # cmake ever configures them.
-    #
-    # `nros_ensure_central_patch` above (and again, idempotently, before the
-    # `logging-smoke` cargo row below) fixes the include-target half of issue
-    # 0463 for this lane, but talker/listener/service-{server,client}/
-    # action-{server,client} each also patch a generated message crate
-    # (`std_msgs`, `builtin_interfaces`, …) that ONLY `nros configure` — not
-    # `ws central-patch` — materialises. They build through
-    # `nros_threadx_rv64_rust_app` (Corrosion/CMake), the one seam in this repo
-    # that never goes through `fixtures-build.sh`'s per-row presync, so nothing
-    # else in this lane ever ran it. Serial, once per role, before the six
-    # leaves fan out below — same shape as `nros_presync_row_dirs`.
-    for _rc_sync in {{RV64_RUST_ROLES}}; do
-        _rc_sync_dir="examples/rv-virt-threadx/rust/$_rc_sync"
-        if [ -d "$_rc_sync_dir" ]; then
-            echo "  → (role codegen) $_rc_sync_dir"
-            nros_ensure_leaf_synced "$_rc_sync_dir"
-        fi
-    done
     echo "Building ThreadX-RV64 test fixtures..."
     # Phase 176 — cmake parallelism via the fifo jobserver when present.
     if [ "${NROS_JOBSERVER:-}" = "1" ] || [ "${NROS_INHERIT_JOBSERVER:-}" = "1" ]; then unset CMAKE_BUILD_PARALLEL_LEVEL; else export CMAKE_BUILD_PARALLEL_LEVEL="${NROS_BUILD_JOBS:-8}"; fi
@@ -285,60 +256,6 @@ build-fixture-extras:
     echo "  → host nros-codegen (cargo)"
     nros_cargo_ensure_codegen_c
     codegen="$(nros_cargo_codegen_c_bin)"
-    # Phase 118.C — collapsed-shape ThreadX-RV64 C / C++. The Rust
-    # zenoh role binaries are produced by `build-examples`.
-    # Phase 175.B adds CMake/Corrosion Cyclone cells for talker/listener
-    # coverage because Cyclone is a C++ backend and cannot link from
-    # cargo alone.
-
-    build_threadx_cmake_rmw() {
-        local dir="$1"
-        local rmw="$2"
-        local build_dir="$3"
-        echo "  → $dir (-DNROS_RMW=$rmw, $build_dir/)"
-        # Cyclone RUST role builds bake the allocator domain
-        # (nros_tests::alloc::domain_of(ThreadxRiscv64, Rust, Pubsub) = 127),
-        # which the leaf states in its `[image.rv-virt-threadx-cyclonedds]`
-        # (issue 1946): select that image, and fold it into the cache sig so a
-        # change of image forces a rebuild. Empty for zenoh (the default image).
-        local _image=""
-        [ "$rmw" = "cyclonedds" ] && _image="rv-virt-threadx-cyclonedds"
-        local sig
-        sig="$(printf '%s\n' \
-          "platform=threadx_riscv64" \
-          "rmw=$rmw" \
-          "image=${_image}" \
-          "src=$dir" \
-          "toolchain=$toolchain" \
-          "threadx_dir=$threadx_dir" \
-          "netx_dir=$netx_dir" \
-          "codegen=$codegen" \
-          "cyclonedds_prefix=${cyclonedds_prefix:-}")"
-        # issue 0805 — one Corrosion cargo dir per (platform, resolved feature
-        # inputs) instead of one per leaf. cmake keys the subdirectory itself:
-        # the leaf's capabilities are not knowable here, and keying on
-        # "platform + rmw" alone would let two leaves with different
-        # capabilities overwrite each other's unhashed `libnros_c.a`.
-        # `nros_run_quiet`, NOT `> /dev/null`: this build's stdout carries
-        # ninja's `FAILED:` and every compiler diagnostic, so the redirect that
-        # kept the log readable also discarded the reason on the day it broke.
-        # The 2026-09-22 nightly reported `0/12 ok, 12 failed` over a log with
-        # no `FAILED:` line in it at all. Success stays silent; failure prints
-        # the tail of what was captured.
-        THREADX_DIR="$threadx_dir" NETX_DIR="$netx_dir" \
-          nros_run_quiet "$dir (-DNROS_RMW=$rmw, $build_dir/)" \
-          nros_cmake_fixture_build "$dir" "$dir/$build_dir" "$sig" \
-            -DNROS_SHARED_CARGO_ROOT="$shared_cargo_root" \
-            -DNROS_PLATFORM=threadx_riscv64 \
-            -DNROS_RMW="$rmw" \
-            ${_image:+-DNROS_IMAGE=$_image} \
-            -DCMAKE_TOOLCHAIN_FILE="$toolchain" \
-            -DTHREADX_DIR="$threadx_dir" \
-            -DNETX_DIR="$netx_dir" \
-            -DCMAKE_BUILD_TYPE=Release \
-            -D_NANO_ROS_CODEGEN_TOOL="$codegen" \
-            -DNROS_RMW_CYCLONEDDS_MSG_TO_IDL="$root/scripts/cyclonedds/msg_to_cyclone_idl.py"
-    }
 
     # Phase 181.5.e — collapsed-shape ThreadX-RV64 C / C++ from the SSOT
     # manifest. The Rust zenoh role binaries are produced by `build-examples`.
@@ -351,11 +268,9 @@ build-fixture-extras:
     # the platform must now come from the invocation (mirrors threadx-linux's
     # recipe). Without it the root default "posix" configures
     # nros-platform-posix under the riscv64 cross toolchain → FindThreads dies.
-    # issue 0805 — the C/C++ leaves reach cmake through `fixtures-build.sh`
-    # via NROS_CMAKE_EXTRA_DEFS, a different path from the Rust leaves'
-    # `build_threadx_cmake_rmw`. BOTH need the shared root or only half the
-    # leaves collapse — measured: wiring only the Rust path left 17 of 29
-    # per-leaf cargo dirs in place.
+    # issue 0805 — the C leaves reach cmake through `fixtures-build.sh` via
+    # NROS_CMAKE_EXTRA_DEFS, so the shared cargo root goes there (the Rust
+    # examples are workspace rows since phase-531 W7).
     shared_cargo_root="$(nros_build_dir "$NROS_KIND_CORROSION_CARGO" threadx-riscv64)"
     base_defs="-DNROS_SHARED_CARGO_ROOT=$shared_cargo_root -DNROS_PLATFORM=threadx_riscv64 -DCMAKE_TOOLCHAIN_FILE=$toolchain -DTHREADX_DIR=$threadx_dir -DNETX_DIR=$netx_dir -DCMAKE_BUILD_TYPE=Release -D_NANO_ROS_CODEGEN_TOOL=$codegen -DNROS_RMW_CYCLONEDDS_MSG_TO_IDL=$root/scripts/cyclonedds/msg_to_cyclone_idl.py"
     export NROS_CMAKE_EXTRA_DEFS="$base_defs"
@@ -365,7 +280,6 @@ build-fixture-extras:
     # left here are typed-carrier and errno-isolation; no C++ leaf is left.
     bash scripts/build/fixtures-build.sh threadx-riscv64 c zenoh
 
-    cyclonedds_prefix="$root/build/cyclonedds-threadx-rv64-install"
     # Phase 203 decision — build the ThreadX-RV64 Cyclone fixtures BY DEFAULT so a
     # clean `build-all` compiles every fixture (the runtime works e2e since Phase
     # 177.26; Phase 186 self-provisions Cyclone from source, no separate probe).
@@ -402,71 +316,11 @@ build-fixture-extras:
         if ! command -v idlc >/dev/null 2>&1; then
             nros_lane_skip_note threadx-riscv64 "Cyclone fixtures need a host 'idlc' — just cyclonedds setup (builds build/cyclonedds/bin/idlc), or put an idlc on PATH, or NROS_THREADX_RV64_CYCLONEDDS_FIXTURES=0 to opt out"
         else
-            # Each ThreadX-RV64 Cyclone lang pass bakes ITS allocator domain
-            # (alloc::domain_of(ThreadxRiscv64, lang, Pubsub): c=128, cpp=129,
-            # rust roles 127). The leaf states it in its
-            # `[image.rv-virt-threadx-cyclonedds]`, which the row (and the
-            # helper above, for the rust roles) selects with `NROS_IMAGE` —
-            # issue 1946; this lane used to pass `-DNROS_DOMAIN_ID` over a leaf
-            # stating 0. A pair (talker+listener) shares its lang's domain;
-            # different langs stay SPDP-disjoint.
-            # phase-531 W6 — no C/C++ Cyclone leaf is left: the talker
-            # witnesses' `rv-virt-threadx-cyclonedds` images are workspace rows,
-            # built at the end of this recipe.
-            # phase-369 W2 — BOTH RMWs go through this seam now.
-            #
-            # The zenoh image used to be built by cargo from `src/main.rs`
-            # (`fixtures-build.sh threadx-riscv64 rust`), which is what gave
-            # these six leaves two entry points and two build paths — issue 0666,
-            # and the reason 0688's panic policy was missed on the CMake side.
-            # The seam is RMW-neutral since W1, so one loop covers both.
-            # issue 0805 — dispatch these CONCURRENTLY, at the same width the
-            # C/C++ leaves already get from `fixtures-build.sh`'s `make -j`.
-            #
-            # This was a plain serial for-loop, and a per-leaf span measurement
-            # showed it WAS the critical path: 6-7 leaves ran together for the
-            # first ~60 s, then 12 rust builds went one at a time for 256 s of a
-            # 331 s wall — 77%, at ~20 s each, on a 32-core box. Every earlier
-            # component fix in this issue (cargo recompiles, archive
-            # post-processing) shaved overlapped work and moved the wall barely
-            # at all, because THIS is what bounded it.
-            #
-            # Failures must still be fatal: a backgrounded job escapes `set -e`,
-            # so each records its own status and the loop below re-raises. A
-            # silent pass here would be the "reports PASS on unmet
-            # preconditions" failure this repo gates against elsewhere.
-            _tx_jobs="$(nros_cargo_frontend_jobs)"
-            _tx_status_dir="$(mktemp -d)"
-            _tx_n=0
-            for _rc in {{RV64_RUST_ROLES}}; do
-                if [ -d "examples/rv-virt-threadx/rust/$_rc" ]; then
-                    _tx_pairs="cyclonedds build-cyclonedds"
-                    case " {{RV64_RUST_ZENOH_ROLES}} " in *" $_rc "*) _tx_pairs="$_tx_pairs|zenoh build-zenoh" ;; esac
-                    IFS='|' read -ra _tx_pair_list <<< "$_tx_pairs"
-                    for _tx_pair in "${_tx_pair_list[@]}"; do
-                        # shellcheck disable=SC2086
-                        set -- $_tx_pair
-                        while [ "$(jobs -rp | wc -l)" -ge "$_tx_jobs" ]; do wait -n || true; done
-                        _tx_n=$((_tx_n + 1))
-                        (
-                            if build_threadx_cmake_rmw \
-                                "examples/rv-virt-threadx/rust/$_rc" "$1" "$2"; then
-                                : > "$_tx_status_dir/$_rc-$1.ok"
-                            else
-                                : > "$_tx_status_dir/$_rc-$1.fail"
-                            fi
-                        ) &
-                    done
-                fi
-            done
-            wait
-            _tx_ok="$(find "$_tx_status_dir" -name '*.ok' | wc -l)"
-            _tx_bad="$(find "$_tx_status_dir" -name '*.fail' | wc -l)"
-            rm -rf "$_tx_status_dir"
-            if [ "$_tx_bad" -ne 0 ] || [ "$_tx_ok" -ne "$_tx_n" ]; then
-                echo "  ThreadX-RV64 rust leaves: $_tx_ok/$_tx_n ok, $_tx_bad failed" >&2
-                exit 1
-            fi
+            # phase-531 W7 — no Rust leaf is left either: the six Rust
+            # examples are one-package workspaces whose Cyclone (and the
+            # talker's zenoh) images are workspace rows, built at the end of
+            # this recipe. This block only puts a host `idlc` on PATH for them.
+            :
         fi
     fi
     unset NROS_CMAKE_EXTRA_DEFS
@@ -534,48 +388,10 @@ test-all verbose="":
 [group("full-matrix")]
 ci: doctor test
 
-# =============================================================================
-# Run examples (build + launch QEMU RISC-V 64 virt with slirp networking)
-#
-# QEMU ignores SIGINT — each recipe runs QEMU in the background and
-# traps INT/TERM to kill it explicitly (Ctrl-C works).
-# peer_index: 0=talker/server (MAC :56), 1=listener/client (MAC :57)
-# =============================================================================
-
-[no-exit-message]
-_run-qemu example binary peer_index:
-    #!/usr/bin/env bash
-    set -e
-    rv_config="$(pwd)/packages/boards/nros-board-threadx-qemu-riscv64/config"
-    # phase-336 — ambient profile, and the kernel path below derived from it.
-    source "{{justfile_directory()}}/scripts/build/cargo.sh"
-    # issue 0488 residue 2 — the SHARED group, not a per-leaf `target-zenoh/`.
-    # `threadx-riscv64` is migrated, so the fixture lane compiles this exact
-    # configuration once for the platform. Flag and `-kernel` path come from ONE
-    # `nros_fixture_group` call, so this recipe cannot look where it did not
-    # write (phase-340 item 7's failure, on esp32).
-    source "{{justfile_directory()}}/scripts/build/fixtures-target-dir.sh"
-    TX_DIR="$(nros_cargo_target_profile_dir)"
-    TX_ARGS="--no-default-features --features rmw-zenoh"
-    TX_LEAF="examples/rv-virt-threadx/rust/{{example}}"
-    tx_tdir_flag="$(nros_fixture_target_dir_flag threadx-riscv64 "$TX_ARGS" "")"
-    tx_artifacts="$(nros_fixture_row_artifact_dir "$TX_LEAF" threadx-riscv64 "$TX_ARGS" "")"
-    cd "{{justfile_directory()}}/$TX_LEAF"
-    # shellcheck disable=SC2086
-    THREADX_CONFIG_DIR="$rv_config" NETX_CONFIG_DIR="$rv_config" cargo build $(nros_cargo_profile_arg_string) $TX_ARGS $tx_tdir_flag
-    MAC="52:54:00:12:34:$(printf '%02x' $((0x56 + {{peer_index}})))"
-    trap 'kill $PID 2>/dev/null; wait $PID 2>/dev/null; exit 130' INT TERM
-    source "{{justfile_directory()}}/scripts/lib/qemu-bin.sh"
-    "$(nros_qemu_bin qemu-system-riscv64)" -M virt -m 256M -bios none -nographic \
-        -global virtio-mmio.force-legacy=false \
-        -kernel "$tx_artifacts/riscv64gc-unknown-none-elf/$TX_DIR/{{binary}}" \
-        -netdev user,id=net0 \
-        -device "virtio-net-device,netdev=net0,bus=virtio-mmio-bus.0,mac=$MAC" &
-    PID=$!
-    wait $PID
-
+# A one-package workspace since phase-531 W7: `nros run` builds and boots it.
 # Run ThreadX RISC-V talker on QEMU
-talker: (_run-qemu "talker" "rv-virt-threadx-talker" "0")
+talker:
+    cd examples/rv-virt-threadx/rust/talker && nros run rv-virt-threadx
 
 # Start zenohd router for ThreadX RISC-V examples (allocator rust-pubsub port 9400)
 zenohd model="":
@@ -590,9 +406,6 @@ clean:
     #!/usr/bin/env bash
     rm -rf build/cmake-threadx-riscv64-zenoh
     for example in {{RV64_RUST_ROLES}}; do
-        rm -rf "examples/rv-virt-threadx/rust/$example/target" \
-               "examples/rv-virt-threadx/rust/$example/target-zenoh"
-        rm -rf "examples/rv-virt-threadx/c/$example/build-zenoh" \
-               "examples/rv-virt-threadx/cpp/$example/build-zenoh"
+        rm -rf "examples/rv-virt-threadx/rust/$example/build"
     done
     echo "ThreadX RISC-V build artifacts cleaned"

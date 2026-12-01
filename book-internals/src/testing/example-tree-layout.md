@@ -83,16 +83,16 @@ the FFI half **PX4's own** build links.
 For **Rust it varies by platform**, and that variation is the whole of
 what gets called "the Zephyr layout":
 
-| | Rust leaf files | trees |
+| | Rust package files | trees |
 | --- | --- | --- |
-| **cargo owns the link** | `Cargo.toml` + `src/main.rs` (plus `src/lib.rs` where the node logic is shared) | `linux`, `mps2-an385-baremetal`, `mps2-an385-freertos`, `qemu-armv7a-nuttx`, `threadx-linux` |
-| **cmake owns the link** | `CMakeLists.txt` + `src/lib.rs` + `src/app_main.rs`; cargo emits a **staticlib**, and cmake links it into an image whose startup is C | `zephyr/rust/*`, `rv-virt-threadx/rust/*` |
+| **cargo owns the link** | `Cargo.toml` + `src/lib.rs`; the generated entry (or, in an application-shaped leaf, `src/main.rs`) is the binary | `linux`, `mps2-an385-baremetal`, `mps2-an385-freertos`, `qemu-armv7a-nuttx`, `threadx-linux` |
+| **cmake owns the link** | `CMakeLists.txt` + `src/lib.rs` + `src/app_main.rs`; cargo emits a **staticlib**, and cmake links it into an image whose startup is C | `rv-virt-threadx/rust/*` (the package's own `CMakeLists.txt`); `zephyr/rust/*` (the generated west application's) |
 
 The predicate is mechanical, so recount rather than trusting the lists above —
-a Rust leaf holding a `CMakeLists.txt` is in the second row:
+a Rust package holding a `CMakeLists.txt` is in the second row:
 
 ```sh
-git ls-files ':(glob)examples/*/rust/*/CMakeLists.txt' | xargs -n1 dirname
+git ls-files ':(glob)examples/*/rust/**/CMakeLists.txt' | xargs -n1 dirname
 ```
 
 **`rv-virt-threadx/rust/*` is why this is written down.** It carries the shape
@@ -101,7 +101,10 @@ startup path and Cyclone needs cmake-time C descriptors, so the link goes
 through `nros_threadx_rv64_rust_app` — and it has **no `prj.conf` at all**. Both
 its RMWs build that way (`builder = "cmake"` on its zenoh *and* its cyclonedds
 `fixtures.toml` rows since phase-369 W2, which retired the cargo row and
-`src/main.rs` with it). Meanwhile `threadx-linux/rust/*` sits in the *other*
+`src/main.rs` with it). Since phase-531 W7 each is a one-package workspace whose
+package keeps that `CMakeLists.txt`: its images name the package as their
+owned `entry` (RFC-0071 D19), a workspace whose entry is owned rather than
+generated. Meanwhile `threadx-linux/rust/*` sits in the *other*
 row: same platform family, opposite answer, correctly so. **Zephyr is this row
 plus `prj.conf` + `prj-<rmw>.conf`** — the conf files are what make it Zephyr,
 not the staticlib.
@@ -133,7 +136,7 @@ by phase-445 W5).
 | **1b** | workspace with **no bringup** | `.colcon_workspace`, no `*_bringup` — builds every package in dependency order, colcon's default | `templates/local-msg-package` (a `system.toml` beside a *package*) and `templates/workspace-shadowing` (none at all) |
 | **3** | leaf, cargo owns the link, node-class | leaf has `Cargo.toml`, no `CMakeLists.txt`, and a `system.toml` | most Rust leaves (question 1, first row) |
 | **3a** | leaf, cargo owns the link, **application-shaped** | `[package.metadata.nros.application]` in `Cargo.toml`; the leaf owns `main` and its executor; **no `system.toml`**, never built through `nros build` | 14 `linux/rust/*` leaves — the RTIC, custom-transport, serial, lifecycle and logging demos. They show what the node-class shape cannot express (the imperative executor API, a user-supplied transport, an RTIC app), so they are a class, not a backlog |
-| **4** | leaf, cmake owns the link | leaf has `CMakeLists.txt` (`+ prj*.conf` on Zephyr) | every C and C++ leaf; plus `zephyr/rust/*` and `rv-virt-threadx/rust/*` |
+| **4** | leaf, cmake owns the link | leaf has `CMakeLists.txt` (`+ prj*.conf` on Zephyr) | every C and C++ leaf |
 | **X** | foreign-build integration | no `system.toml` and nothing for `nros build` to generate; a *foreign* build consumes the tree | `examples/px4/` — see below |
 
 **1 and 1z are properties of an IMAGE, not of a directory.** The same workspace

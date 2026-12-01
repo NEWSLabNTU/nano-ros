@@ -192,15 +192,10 @@ NROS_LOCATOR=tls/localhost:7447 \
 **Bare-metal** (QEMU ARM):
 
 On bare-metal, only base64-encoded certificates are supported (no filesystem).
-Build with `--features link-tls`:
-
-```bash
-# Build TLS-enabled examples
-cd examples/mps2-an385-baremetal/rust/listener && nros configure
-cd .. && cargo build --release --features link-tls \
-      --manifest-path listener/Cargo.toml \
-      --config listener/build/mps2-an385-baremetal/nros-cargo.toml
-```
+The capability is the board crate's `link-tls` feature
+(`nros-board-mps2-an385`). The bare-metal Rust examples are one-package
+workspaces and none of their images turns it on, so a TLS image is one you
+add to a bringup, the way the native talker's `linux_tls` image does.
 
 The CA certificate must be passed via `ZENOH_TLS_ROOT_CA_CERTIFICATE_BASE64` at runtime
 (through the zenoh config), or embedded in the binary at build time.
@@ -304,9 +299,9 @@ ZENOH_CONFIG_OVERRIDE='listen/endpoints=["tcp/0.0.0.0:7447"];scouting/multicast/
 talker=examples/mps2-an385-baremetal/rust/talker/target-fixtures/thumbv7m-none-eabi/nros-relwithdebinfo
 ./scripts/qemu/launch-mps2-an385.sh --tap tap-qemu0 --binary "$talker/mps2_an385_baremetal_entry"
 
-# Terminal 3: Listener (192.0.2.11)
-bin=build/cargo-fixtures/baremetal/thumbv7m-none-eabi/nros-relwithdebinfo
-./scripts/qemu/launch-mps2-an385.sh --tap tap-qemu1 --binary "$bin/qemu-bsp-listener"
+# Terminal 3: Listener (192.0.2.11) — a one-package workspace too
+listener=examples/mps2-an385-baremetal/rust/listener/target-fixtures/thumbv7m-none-eabi/nros-relwithdebinfo
+./scripts/qemu/launch-mps2-an385.sh --tap tap-qemu1 --binary "$listener/mps2_an385_baremetal_entry"
 ```
 
 Build those first with `just qemu build-fixtures` (or `just

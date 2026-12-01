@@ -489,6 +489,12 @@ gaining an `rmw` field is a follow-up.
   them. `examples/zephyr/rust/action-server` stays a leaf for its zenoh row
   (the `reply-slot: refusals=` heartbeat the workspace action server does not
   print); only its cyclonedds row moved.
+  **Taken over by phase-531 W7 (2026-12-01)**, as were the
+  `mps2-an385-baremetal/rust/listener` and `threadx-linux/rust/listener`
+  leaves this phase kept: each is now a one-package workspace in place. The
+  action server keeps its heartbeat, since its zenoh image turns on the
+  node's `reply-slot-diag` feature (`node_features`), and the consumer cell
+  resolves the same west build dir.
 
 All per RFC-0122 D2.
 
@@ -531,6 +537,10 @@ and a test asks for it by name (`resolve_coord_variant`).
   2313). Each leaf keeps its own directory and is to be migrated in place to
   a one-package workspace later (RFC-0122 D3 ruling). The Rust talker is
   phase-531 W6's witness.
+  **Done by phase-531 W7 (2026-12-01)**, which took over the remaining
+  leaf moves of this item: all six are one-package workspaces in place, each
+  package keeping its `CMakeLists.txt` as its images' owned entry, so no
+  generated Rust entry (and no issue 2313 ruling) is needed.
 - **linux `*-rtic` (keep their `main`s).** The six Rust examples are hand-written `main`s, and
   that is what they demonstrate: the caller owns the loop (a zero-arena
   executor driven by `spin_once(0)`, publishing outside it), which a

@@ -292,7 +292,12 @@ def self_test():
     # Issue 1660: the population is every leaf, Rust included — the hole was a
     # Rust leaf's board that resolved nowhere and was never read.
     pop = system_tomls(ROOT)
-    assert "examples/rv-virt-threadx/rust/talker/system.toml" in pop, "Rust leaf not read"
+    # (phase-531 W7 moved this example into a one-package workspace; its
+    # bringup's system.toml is what states the board now.)
+    assert (
+        "examples/rv-virt-threadx/rust/talker/src/rv_virt_threadx_talker_bringup/system.toml"
+        in pop
+    ), "Rust example's system.toml not read"
     assert any(is_cxx_leaf(ROOT, f) for f in pop), "no C/C++ leaf system.toml found"
     ns = {"cmake": {"c1"}, "index": {"c1", "i1"}, "crate": set(), "fixture": set(),
           "catalog": {"cat1"}}
