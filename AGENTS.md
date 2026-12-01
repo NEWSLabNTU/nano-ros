@@ -697,222 +697,92 @@ and verified.
 
 ## Practices & Pitfalls
 
+Each rule lives in its guideline (`docs/guidelines/`, RFC-0147); the line here is a pointer. Facts that are not rules follow each list.
+
 ### Agent Practices
 
-- **Run `just ci quick` before every push** (#5199): the diff picks `check fast`, the changed packages' clippy and `rdeps()` unit tests, or the full `just ci gate`. The merge queue's batch run is the verdict; `just ci gate` reproduces a queue red. Run `just ci` when the change earns fixture-backed coverage. Never `sudo` — tell the user.
-- **The push tier is chosen by the diff** (user ruling 2026-11-14). If every path that differs from the merge base with `origin/main` (committed, staged, unstaged, or untracked and not ignored) is documentation, the push needs `just check fast` alone. `just ci gate` detects that case itself, prints `ci gate: docs-only diff (...)`, and runs only `check::fast`. `scripts/ci/gate-tier.py` decides which paths count:
-  - **Docs:** anything under `book/` or `book-internals/`, and any `*.md` file.
-  - **Excluded:** a file Rust source reads, through `include_str!` or as a repo-path string literal. Unit tests read book pages; cargo-nano-ros's scaffold tests are one example.
-  - **Full gate:** anything else, including non-Markdown files under `docs/`, an empty diff, and a diff the script cannot compute. There is no knob for choosing the tier. Gate: `just check gate-tier`. Its negative control is a docs change plus one `.rs` file, which takes the full gate.
-  - **Quick (`just ci quick` only):** every non-doc path is inside a package of the root, `packages/cli` or `packages/runners` workspace, and none is a workspace-wide input (a root `Cargo.toml`, a `Cargo.lock`, `rust-toolchain*`, `.cargo/`, `.config/nextest.toml`) or a submodule pin. It runs `check fast`, `cargo clippy -p <changed> --all-targets`, and `cargo nextest run -E 'rdeps(=<changed>)'` per workspace. A change to a root crate the CLI compiles (`packages/cli/cli-source-dirs.txt`) also runs the CLI workspace's whole unit suite. `scripts/ci/quick-scope.py` decides; gate: `just check quick-scope`.
-- **Green CI locally BEFORE pushing** — run `just format` then `just ci`. CI stops at the first failing step; re-run until fully green. A toolchain bump can surface new pre-existing lints (e.g. rust-1.96 `unnecessary_cast` / `drop_non_drop` / `not_unsafe_ptr_arg_deref`) — fix them locally rather than discovering them remotely.
+- [GL-0058](docs/guidelines/0058-run-the-tier-the-diff-earns.md) before every push, run `just ci quick`; the diff picks the tier
+- [GL-0059](docs/guidelines/0059-rustfmt-is-nightly.md) format Rust with nightly `rustfmt`
+- [GL-0060](docs/guidelines/0060-never-merge-in-git.md) never create a merge commit
+- [GL-0061](docs/guidelines/0061-submodule-rebase-on-pull.md) rebase local submodule work when a pull moves its pointer
+- [GL-0062](docs/guidelines/0062-push-fork-branch-first.md) push a vendored fork's branch before bumping its pointer
+- [GL-0063](docs/guidelines/0063-vendored-trees-untouched.md) vendored trees and build output are not edited
+- [GL-0017](docs/guidelines/0017-generated-code-is-not-edited.md) generated code is never edited by hand
+- [GL-0044](docs/guidelines/0044-packages-are-self-contained.md) packages are self-contained, colcon-style
+- [GL-0056](docs/guidelines/0056-examples-are-boilerplate-free.md) copy-out examples are boilerplate-free
+- [GL-0010](docs/guidelines/0010-no-dead-code-sprawl.md) dead code is removed, not allowed
+- [GL-0038](docs/guidelines/0038-bootstrap-is-idempotent.md) bootstrap is idempotent and never uses `sudo`
 - **Shared compiler cache (#5202).** Each host keeps a dedicated nano-ros sccache dir (`~/.cache/sccache-nano-ros`, or `NROS_SHARED_CACHE_DIR`), and `scripts/build/shared-cache.sh` rsyncs it with the lab NAS over SSH: a pull before `just ci gate` and `build-test-fixtures`, and a push after, which sends only the entries written since the last sync. With the cache on, every nano-ros compile uses its own sccache server (port `NROS_SHARED_CACHE_PORT`, default 4400 + uid % 1000) with that dir and the basedirs, so another project's compile can never start it with the wrong ones; `just cache status` warns if it reports another dir. It is off unless `~/.config/nano-ros/shared-cache.env` sets `NROS_SHARED_CACHE_REMOTE` (and `SCCACHE_BASEDIRS`, the directory your checkouts live under). A sync failure is one warning line and the build uses the local cache. **Rust objects hit only at the SAME checkout path**: sccache 0.17 strips basedirs from C/C++ preprocessor output alone, and a Rust key carries the cwd and an out-of-root path dep's `-C metadata`. So the runners, which build at one fixed path, share everything, while worktrees at their own paths share C/C++ objects only (#5228, measured 0.44 % across paths). `just cache status|pull|push` runs it by hand. Never sync a cargo `target/`.
-- **Always nightly for `rustfmt`** — `rustfmt.toml` enables nightly-only options; stable produces different output. Run `cargo +nightly fmt`.
-- **Never merge in git.** Use `git pull --rebase` or `git fetch` + `git rebase`. Never create merge commits unless asked.
-- **Submodule rebase on superproject pull:** if a pull advances a submodule pointer AND local work exists → enter it, fetch, rebase local onto upstream, check out the expected commit, record in parent. Never leave a submodule at an older commit when remote advanced.
-- **Vendored-fork branch workflow** (cyclonedds, netxduo): land fixes with linear history. **Push the fork branch FIRST, then bump the superproject pointer.** By default, the agent does NOT push fork remotes (exfiltration guard) — the agent commits + rebases locally and leaves the branch ready; the maintainer pushes.
-- **Don't modify vendored/generated:** `third-party/`, `packages/interfaces/*/generated/`, build output — unless the task explicitly requires regeneration. Preserve worktree changes.
-- **Examples are standalone copy-out projects** (`examples/<plat>/<lang>/<example>/`); no workspace walk-up. Non-example bins under `packages/testing/{nros-tests/bins,nros-bench,nros-smoke}/`.
-- **Unused vars:** `_name` + comment, or `#[allow(dead_code)]` for test struct fields.
 
 ### Platform Pitfalls
 
-- **After clone, run ONE of** `direnv allow` / `source ./activate.sh` / `source ./activate.fish` — else `zpico-sys/build.rs` panics `"FREERTOS_PORT not set"`.
-- **The router is ROS's `rmw_zenohd`; nano-ros ships none** (RFC-0075 / phase-362) — `third-party/zenoh/zenoh/` and `build/zenohd/` are GONE, and a doc naming either is stale. Resolve with `nros_zenohd_bin`, start with `nros_router_exec` / `just zenohd`, print for a human with `nros_router_hint`. zenoh-pico is pinned at 1.10.1 (the submodule's `version.txt` is authoritative) at `packages/rmw/zenoh/zpico-sys/zenoh-pico/`; its wire is proto-stable across 1.x, so it interops with a newer ROS zenoh (issue 0291).
-- **Rust edition 2024:** `unsafe extern "C" {}`, `#[unsafe(no_mangle)]`, explicit `unsafe {}` in `unsafe fn`. `nros-c` keeps `#![allow(unsafe_op_in_unsafe_fn)]`.
-- **No POSIX-style Rust ctor sections on Zephyr/native_sim/RTOS** — backend registration is an explicit call. A pure-Rust image needs the REAL backend dep (`rmw-zenoh = ["dep:nros-rmw-zenoh"]`) — and a direct reference, or rustc's staticlib DCE drops the dep's `#[no_mangle]` export (symbol in the rlib, absent from the `.a`).
-- **Domain ID:** compile-time on embedded (Kconfig / per-example `config.toml`), runtime env on native. `CONFIG_NROS_CYCLONEDDS_DOMAIN_ID` defaults to `NROS_DOMAIN_ID` — never pin it to a literal in confs (the phase-180 split-brain silently ran every cyclone image on domain 0). Cyclone fixture pairs bake distinct domains (50–58) for parallel SPDP.
-- **FreeRTOS:** IP-seeded `srand()`; poll-task priority ≥ 4; manual action server needs `try_handle_get_result()`. `APP_TASK_STACK` was deleted in phase-76 — the live knob is `app_stack_bytes` (default **128 KiB**, MEASURED in issue 1146 against a worst in-tree peak of 36 152 bytes; override `NROS_MEMORY_APP_STACK_BYTES`), it is charged PER TASK, every image prints its own peak at boot, and the executor arena it was once sized for has not been on that stack since phase-271. → platform-implementation-notes.md "FreeRTOS pitfalls".
-- **Zephyr POSIX:** raise `CONFIG_MAX_PTHREAD_MUTEX_COUNT` (zenoh-pico needs ~8+; default 5 fails with -80).
-- **Zephyr zsock serializes send/recv per-fd:** `Z_CONFIG_SOCKET_TIMEOUT` must stay 100 ms (5 s starves tx → lease death); intra-image pub→sub needs `Z_FEATURE_LOCAL_SUBSCRIBER=1`.
-- **NuttX spin uses `sem_timedwait`** (pthread condvar hangs).
-- **NetX Duo BSD `SO_RCVTIMEO` takes `nx_bsd_timeval*`, not `INT` ms** (deadlock otherwise).
-- **smoltcp multicast:** join the GROUP addr, not `0.0.0.0`; LAN9118 needs promiscuous in QEMU.
-- **QEMU:** `-icount shift=auto`; use `nros_tests::qemu::qemu_system_arm_cmd()`.
-- **Embedded Cyclone:** transient samples use `ddsrt_{malloc,calloc,free}`, never libc — RTOS heap is separate.
-- **XRCE:** flush `uxr_buffer_request_data` immediately; reliable `STREAM_HISTORY ≥ 2`.
-- **Zephyr Rust allocator is the nros heap** (`CONFIG_NROS_MEMORY_HEAP_BYTES`, issue 1324) — NOT picolibc `malloc` (`CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE`, which no Rust allocation reaches: issue 1611 measured zero calls) and NOT `CONFIG_HEAP_MEM_POOL_SIZE`.
-- **Manual native_sim pair repros need distinct `--seed`** — unseeded processes share entropy → identical GUIDs/ports → discovery sees the peer as itself → false-negative "no delivery".
-- **Never clang-format `cmake/templates/*`** — reflow splits `@VAR@` configure_file tokens → generated TU fails "stray '@'". `.clang-format-ignore` guards.
-- **Hand-mirrored FFI structs drift on append** (QoS `tx_express`, `callback_group` — 3×): mirror-only TU passes a SHORTER struct by value → tail field garbage. Gated: `check-ffi-struct-mirrors` (push lane) + cross-include TU in `check-c`. Include order is one-way: `nros_cpp_ffi.h` BEFORE `component.h`.
-- **zpico shim + zenoh-pico library MUST share the generated zenoh config** — flag-gated struct fields (`Z_FEATURE_LOCAL_QUERYABLE`…) make mismatched TUs a silent ABI break. `build_c_shim` injects `ZENOH_GENERIC` + the OUT_DIR config. Local fixture binaries embed the shim — rebuild fixtures after zpico config changes.
+- [GL-0064](docs/guidelines/0064-activate-after-clone.md) after cloning, activate the environment
+- [GL-0065](docs/guidelines/0065-router-through-the-helpers.md) find, start and name the zenoh router through the helpers
+- [GL-0007](docs/guidelines/0007-unsafe-has-safety-comment.md) every `unsafe` block has a `// SAFETY:` rationale
+- [GL-0066](docs/guidelines/0066-rtos-backend-registration-explicit.md) on an RTOS, register backends by an explicit call
+- [GL-0067](docs/guidelines/0067-domain-id-never-a-literal.md) never pin a ROS domain id to a literal in a conf
+- [GL-0068](docs/guidelines/0068-zephyr-socket-timeout-100ms.md) keep the Zephyr zenoh socket timeout at 100 ms
+- [GL-0033](docs/guidelines/0033-launches-from-runner-metadata.md) runtime launches come from the framework's runner metadata
+- [GL-0069](docs/guidelines/0069-embedded-cyclone-ddsrt-allocators.md) embedded Cyclone allocates through `ddsrt_*`
+- [GL-0070](docs/guidelines/0070-native-sim-pairs-distinct-seed.md) give each process of a native_sim pair its own `--seed`
+- [GL-0071](docs/guidelines/0071-no-clang-format-on-cmake-templates.md) never clang-format `cmake/templates/`
+- [GL-0008](docs/guidelines/0008-ffi-boundary-repr-c.md) FFI types are `#[repr(C)]`, and symbols are defined once
+- [GL-0072](docs/guidelines/0072-zpico-shim-shares-zenoh-config.md) the zpico shim and zenoh-pico build from one generated config
+
+- zenoh-pico is pinned at `packages/rmw/zenoh/zpico-sys/zenoh-pico/`; read its `version.txt`, not a doc. Its wire is proto-stable across 1.x, so it interoperates with a newer ROS zenoh (issue 0291).
+- FreeRTOS: IP-seeded `srand()`; poll-task priority ≥ 4; a manual action server needs `try_handle_get_result()`; the app stack knob is `app_stack_bytes` (`NROS_MEMORY_APP_STACK_BYTES`), charged per task. Details: platform-implementation-notes.md "FreeRTOS pitfalls".
+- Zephyr POSIX: zenoh-pico needs about 8 pthread mutexes, so raise `CONFIG_MAX_PTHREAD_MUTEX_COUNT` (the default 5 fails with -80).
+- Zephyr's Rust allocator is the nros heap (`CONFIG_NROS_MEMORY_HEAP_BYTES`, issue 1324), not picolibc `malloc` and not `CONFIG_HEAP_MEM_POOL_SIZE`.
+- NuttX spin uses `sem_timedwait` (a pthread condvar hangs). NetX Duo BSD `SO_RCVTIMEO` takes `nx_bsd_timeval*`, not `INT` ms.
+- smoltcp multicast joins the group address, not `0.0.0.0`; LAN9118 needs promiscuous mode in QEMU.
+- QEMU runs with `-icount shift=auto`; start it through `nros_tests::qemu::qemu_system_arm_cmd()`.
+- XRCE: flush `uxr_buffer_request_data` immediately; reliable `STREAM_HISTORY ≥ 2`.
 
 ### CMake Pitfalls
 
-- **A cmake `include()` inside a FUNCTION scope drops the included file's normal
-  variables when the frame pops** — only the function/macro *definitions* survive.
-  Any module that captures its own dir (`set(_X_DIR "${CMAKE_CURRENT_LIST_DIR}")`)
-  for later `configure_file` template lookups must use `CACHE INTERNAL` (the
-  `_NROS_ENTRY_DIR` pattern). 287-W6: `_NROS_NODE_REGISTER_DIR` was a normal var,
-  the workspace path includes NodeRegister inside `_nros_import_once()` (a
-  function), and every FreeRTOS workspace member failed `configure_file` on
-  `"/templates/freertos_entry_main_c_typed.cpp.in"` — posix never touches the
-  templates, which hid it for months.
-- **`find_program` HINTS are searched BEFORE the environment PATH.** A resolver
-  that lists `~/.nros/bin` as a HINT lets a stale provisioned binary shadow the
-  activate.sh-wired in-tree CLI (a June-era `nros` baked the retired pre-258
-  bake shape and turned every `nros_system_generate` west fixture red). Use
-  `PATHS` (searched AFTER PATH) for fallback locations, and keep
-  `~/.nros/bin/nros` fresh after CLI-shape changes.
-- **Case-normalize enum-ish cmake args at the function top**
-  (`string(TOUPPER …)`) — the RFC-0048 verbs pass inferred values in lowercase
-  (`cpp`), and a case-sensitive `STREQUAL "CPP"` chain silently falls into the
-  wrong branch (287-W6: the Zephyr interface generator emitted C bindings for a
-  C++ leaf → "std_msgs.hpp: No such file"). The canonical generator already
-  normalizes; keep siblings in lockstep.
-- **`cmake_parse_arguments` swallows positional args after a multi-value
-  keyword** — a call like `nano_ros_add_node(n CALLBACK_GROUPS g src/A.cpp)`
-  loses the source. Verbs accept an explicit `SOURCES` keyword for this; when
-  extending a verb, add new multi-value keywords BEFORE the positional-sources
-  convention breaks someone.
-- **Old-shape CMake surface is retired** (287-W8 + post-287): `nano_ros_bootstrap`
-  / `nano_ros_link` are `_nros_*` config internals, `nano_ros_deploy` /
-  `nano_ros_application` / `nano_ros_component_register` are gone. The ament
-  shape (`find_package(nano_ros REQUIRED)` + `nano_ros_add_executable` /
-  `nano_ros_add_node`, deploy tuple in package.xml) is the only leaf shape;
-  `example_shape.rs`'s FORBIDDEN list gates regressions.
-- **A file under `cmake/toolchain/` is never renamed away or deleted** -- a build
-  dir includes the toolchain path recorded in `CMakeFiles/<ver>/CMakeSystem.cmake`
-  on every reconfigure, whatever `-DCMAKE_TOOLCHAIN_FILE` says (PR #3500 stranded
-  every NuttX build dir). Keep the old name as a one-line forward and list it in
-  `.config/cmake-toolchain-paths.txt`; gate `check-toolchain-paths-persist`.
+- [GL-0073](docs/guidelines/0073-cmake-dir-capture-cache-internal.md) a CMake module that captures its own directory uses `CACHE INTERNAL`
+- [GL-0074](docs/guidelines/0074-find-program-paths-not-hints.md) fallback locations for `find_program` go in `PATHS`, not `HINTS`
+- [GL-0075](docs/guidelines/0075-case-normalize-cmake-enum-args.md) case-normalize enum-like CMake arguments first
+- [GL-0076](docs/guidelines/0076-sources-keyword-after-multivalue.md) verbs take an explicit `SOURCES` keyword
+- [GL-0051](docs/guidelines/0051-code-follows-the-current-design.md) code follows the current design, not a superseded one
+- [GL-0077](docs/guidelines/0077-toolchain-files-never-removed.md) a file under `cmake/toolchain/` is never renamed away or deleted
+
+- The ament shape (`find_package(nano_ros REQUIRED)`, `nano_ros_add_executable` / `nano_ros_add_node`, the deploy tuple in package.xml) is the only leaf shape; `nano_ros_bootstrap`, `nano_ros_link`, `nano_ros_deploy`, `nano_ros_application` and `nano_ros_component_register` are retired (`example_shape.rs` gates them).
 
 ### Rust Consumption (RFC-0048 W9)
 
-- **An EXAMPLE has no `.cargo/` at all — phase-445 W6 / RFC-0098 D1.** Everything
-  below is about the leaves OUTSIDE `examples/` (23 tracked configs under
-  `packages/**` and `tests/simple-workspace`). An example's build configuration
-  is generated from the one board its `system.toml` names, into
-  `<leaf>/build/<image>/nros-cargo.toml`, and cargo reads it with `--config`.
-  78 tracked files went with that change, along with the per-leaf board
-  projection (`.cargo/nros-board.toml`, phase-341) and the derived `[env]`
-  sidecar (`.cargo/nros-managed-env.toml`, issue 0827). `check-example-cargo-dirs`
-  refuses a tracked `examples/**/.cargo/*`; `check-cargo-config-tracked` keeps
-  the rest. A leaf may still hold a GITIGNORED `config.toml` on disk: sync writes
-  the central patch include for a leaf a plain `cargo` or the metadata probe runs
-  inside, and the Zephyr west lane has no `--config` seam (issue 1288).
-- **`nros sync` owns each Rust leaf's `.cargo/config.toml` managed surface**: one
-  `include = ["…/nros-patch.toml"]` line (the central, gitignored, absolute-path
-  patch file at the checkout root) + the leaf-local
-  platform-specific `# nros-managed` patch lines. Never hand-edit them; a moved
-  checkout needs one `nros sync` to re-point the central file.
-- **The managed rows split by ORIGIN (issues 0457/0463), not by "sync wrote it":**
-  - **in-repo** rows (`nros-log`, board crates, `mps2-an385-pac`) are relative
-    paths identical in every checkout → INLINE in the tracked `config.toml`,
-    tagged `# nros-managed`. A clone needs them; 183 of them across the tree.
-  - **`generated/`** rows are built per host from the consumer's ament install →
-    the gitignored sidecar `.cargo/nros-managed-patch.toml`, whose `include` is
-    written ONLY when that file is. 88 of them.
+- [GL-0078](docs/guidelines/0078-nros-sync-owns-managed-cargo.md) `nros configure` owns a leaf's managed cargo config
+- [GL-0079](docs/guidelines/0079-central-patch-universal-crates-only.md) only universal crates go in the central patch file
 
-  A leaf with no message dependency therefore has no sidecar, no include, and
-  resolves in a fresh clone with no sync at all; only ament-derived content sits
-  behind sync. 0457 moved the WHOLE set to the sidecar and stranded every leaf on
-  `no matching package named 'mps2-an385-pac'` — an in-repo patch. Dropping the
-  include alone does not fix that, it only changes the message.
-- **A missing `include` target is a HARD cargo error during MANIFEST PARSE**, not
-  a silent drop — the leaf becomes unreadable, so `cargo metadata` and every gate
-  walking it fail four frames deep without ever naming sync. Both #272 and #457
-  assumed the opposite, inherited from a comment written before `include`
-  stabilised in 1.93; measured false on 1.96/1.97. `_require-leaf-includes` is the
-  preflight that says "run `nros sync`" first, and `check-cargo-config-tracked`
-  rejects an include naming a target no generator writes.
-- The rule "after a sync the tracked config gains the sidecar `include` on disk —
-  never commit that line" RETIRED with phase-445 W6. It was about the 45 tracked
-  example configs, which are gone; the tracked configs that remain outside
-  `examples/` have no `generated/` dep and so gain no sidecar include. A rule
-  guarding a generated file that lives in git is a rule that gets broken — this
-  one was, twice — and deleting the file is the structural fix.
-- **Central-patch membership rule:** a crate may live in `nros-patch.toml` only
-  if it is registry-named in EVERY consumer's dependency graph — cargo emits
-  "patch `X` was not used in the crate graph" per unused entry, and the file is
-  shared by all leaves. That limits it to the universal trio
-  (`nros`/`nros-core`/`nros-serdes`); RMW/board/driver crates are NOT universal
-  (verified: a freertos entry's slim graph lacks the cyclone/xrce crates).
-- cargo's `config-include` is STABLE (verified on 1.96) — no nightly gate.
+- A missing cargo `include` target is a hard error at manifest parse, not a silent drop (measured on 1.96/1.97); `_require-leaf-includes` is the preflight that names the command to run.
+- cargo's `config-include` is stable (1.96); no nightly gate.
 
 ### Test Pitfalls
 
-- **A test never skips for a missing prerequisite — it fails; the lane's SCOPE decides what runs** (issue 1758). In scope and unmet ⇒ `nros_tests::unmet!` (red). Out of scope ⇒ `nros_tests::lane_skip!`, reached only from the lane's coordinates (`NROS_TEST_COORDS`) or the capabilities it does not claim (`NROS_TEST_UNCLAIMED=ros2`), checked BEFORE any host probe. `require_*()` helpers fail by themselves. A bare `eprintln!`+`return` reports PASS — never. Same rule at runtime: panic, never silent early-return.
-- **No compilation inside tests.** Compile in the build stage; test consumes prebuilt fixture.
-- **Fixture mtime treadmill:** any pull/rebase — and any `git stash push`/`pop`, which rewrites tracked files just the same — refreshes source mtimes → EVERY prebuilt fixture reads STALE. Rebase once → rebuild affected fixtures → test WITHOUT pulling again. Core-crate or repr(C)-struct changes ⇒ wipe workspace build dirs (incremental mixes pre/post-append objects). Long-unrebuilt families "pass" on museum binaries — trust only a fresh full sweep.
-- **Bare `cargo nextest` counts `lane_skip!` panics as FAILURES.** Only `just test-all`'s junit rewrite converts `[SKIPPED:lane]` into a skip. When triaging a bare-run red, read the panic text first — `[SKIPPED:lane]` is a deselection in CI semantics; `[UNMET PRECONDITION]` (incl. "fixture not built") is a real red everywhere.
-- **Full-sweep QEMU lanes flake under load.** With the whole suite fanned out, concurrent QEMU boots miss readiness banners (287-W7: all six nuttx C/C++ rtos lanes failed 3/3 retries in-sweep, then passed solo). Retest a QEMU-lane red SOLO before filing an issue from it.
-- **A bisect whose per-step protocol differs from the failing environment measures the protocol, not the code.** Issue 0268's lesson: the red was the sizes-header mirror race (stale shadow `nros_config_generated.h` in incrementally-rebuilt fixture trees → executor placement-new overflow), so any bisect step that wiped caches and rebuilt CLEAN went green regardless of revision — the run "converged" on a docs-only commit. Two rules: (1) a first-bad that cannot plausibly cause the symptom (docs-only, unrelated subsystem) means the verdicts tracked a confounder (build staleness, host load, re-baked ports) — rerun ONE rev N times under both protocols before trusting any boundary; (2) when the same symptom is debugged from two sides in parallel, reconcile root causes before landing a fix — a plausible-but-wrong story (e.g. "load flake" from build-state coincidence) can motivate a fix that MASKS the real defect's loud failure.
-- **A lower bound on a duration belongs on the HOST clock, never on a guest's tick count** (issue 2935). A simulated kernel (FreeRTOS's POSIX port, QEMU under `-icount`, native_sim) counts time in ticks a loaded host delivers late, so a guest-measured duration comes out SHORT and a `>= N ms` on it fails on code that waited correctly (measured: a 200 ms wait reported as 132 ms at load 64 on 32 cores). To prove a wait, time it on the host (`CLOCK_MONOTONIC` in the test harness, or the test's own wall clock). A guest-tick figure gets an upper bound or a presence check only.
-- **Build-side stale probes and test-side stale gates must watch the SAME inputs** (issue 0196): the native-rust fixture probe missed `generated/**`, so a month-old museum binary passed every "native OK" sweep while the test gate failed it. When adding a fixture family, source one shared staleness helper.
-- **Test greps use `nros_tests::output::*` constants, never literal strings** — example banners/markers get slimmed (phase-277 broke ~10 tests grepping `"Result:"`/`"[OK]"`/old banners). If a test times out, FIRST diff the grep pattern against what the fixture actually prints.
-- **Test names describe behavior, not phase numbers** — cross-reference a phase in a doc-comment, never the identifier.
+- [GL-0026](docs/guidelines/0026-no-pass-on-unmet-precondition.md) a test never passes because a precondition is unmet
+- [GL-0036](docs/guidelines/0036-setup-build-test-chain-is-honest.md) `setup → build → test` is complete for each scope
+- [GL-0025](docs/guidelines/0025-tests-never-compile.md) tests never compile; they resolve prebuilt fixtures and check staleness
+- [GL-0080](docs/guidelines/0080-fixture-mtime-treadmill.md) rebase once, rebuild, then test without pulling
+- [GL-0028](docs/guidelines/0028-ignored-tests-name-their-issue.md) every ignored test names its reason and issue
+- [GL-0081](docs/guidelines/0081-bisect-protocol-matches-failure.md) a bisect step reproduces the failing environment's protocol
+- [GL-0082](docs/guidelines/0082-duration-bounds-on-host-clock.md) a lower bound on a duration is measured on the host clock
+- [GL-0055](docs/guidelines/0055-class-fixes-sweep-siblings.md) a class fix sweeps every site, with one shared helper
+- [GL-0031](docs/guidelines/0031-output-markers-in-one-place.md) output markers live in `output.rs`
+- [GL-0027](docs/guidelines/0027-tests-named-by-behaviour.md) tests are named by behaviour, never by phase
+
+- Bare `cargo nextest` counts `lane_skip!` panics as failures; only `just test-all`'s junit rewrite turns `[SKIPPED:lane]` into a skip. `[UNMET PRECONDITION]` (including "fixture not built") is a real red everywhere.
 
 ### Multi-Session / Shell Pitfalls
 
-- **CI's history is TREELESS, not shallow (issue 2442).** Gate lanes get
-  `git fetch --filter=tree:0 --unshallow`: every commit, no old trees or blobs.
-  A gate that reads old trees (`git log -- <path>`, `--name-status`, `ls-tree`,
-  `show` or `diff` of a non-HEAD revision) fetches them one object at a time.
-  Go through `scripts/lib/git_history.py` / `git-history.sh`
-  (`tree_present`, `history_git`); `check-history-object-reads` refuses a raw
-  read.
-- **Parallel agent sessions push to `main` concurrently.** `git fetch` + check
-  `origin/main`'s highest issue id (including `archived/`) immediately before
-  filing a `docs/issues/` entry. The generated list is `docs/issues/open.md`, a
-  GITIGNORED build artifact (issues 0883/0884), so two agents filing concurrently
-  no longer conflict — regenerate it with `python3 scripts/gen-issue-index.py`
-  and NEVER `git add` it. `merge=union` was tried first and retired: the driver
-  does not run in GitHub's server-side merge or rebase, which is the only place
-  the conflict mattered. Renumber only your own files. Stash-wrap local-only files
-  (`packages/rmw/zenoh/zpico-sys/c/include/zpico.h`-style) around every rebase.
-- **Resolving an issue: the digest goes in `archived/<id>-*.md`, not in
-  `docs/issues/README.md`.** That file's "Recently resolved" block is frozen and
-  ratcheted by `check-issue-index`. Every entry was prepended at the same offset
-  in one shared authored file, so two agents resolving issues on the same day
-  conflicted by construction — issue 0883's class, one file over, except this
-  one cannot be fixed by generating it because the digests are prose. Read the
-  list with `just issues --all --status resolved`, which is derived from the
-  files and so cannot drift.
-- **`git stash` is SHARED ACROSS WORKTREES, and it is not a scratch buffer.**
-  The stash lives in the common `.git` dir, so `git stash` in one agent's
-  worktree pops into the same list every other worktree sees — two agents
-  stashing concurrently interleave entries nobody can attribute, and a
-  `git stash pop` in the wrong tree applies someone else's diff. Even
-  single-session it is sharper than it looks: it REWRITES every tracked file it
-  touches, so it is one of the fixture-mtime treadmill's triggers (same class as
-  a pull, a rebase or a `just format`), and an accidental `git stash` with
-  uncommitted work is a silent loss until you notice the tree is clean. Use a
-  branch and a commit, or `git diff > $project/tmp/x.patch`. If you do stash,
-  `git stash list` before and after, and pop immediately.
-- **Never `git submodule deinit` in a linked worktree; remove a finished one
-  with `just worktree-prune` or `git worktree remove --force` (issue 2505).**
-  A submodule's registration (`submodule.<name>.active`/`.url`) lives in the
-  config every worktree SHARES, so a deinit in one worktree unregisters that
-  submodule in all of them, the main checkout included. Their files stay, so
-  nothing looks wrong until a sibling's next gate refuses on "unmet
-  provisioning". `git worktree remove` refuses a worktree holding submodules;
-  `--force` is the answer, never a deinit first. `just setup-worktree` and the
-  lane preflight name the state (`deregistered`) and re-register it without
-  touching the checkout.
-- **An agent worktree INHERITS the parent checkout's `activate.sh` exports, so
-  gates measure the WRONG TREE.** `NROS_C_INCLUDE` / `NROS_CPP_INCLUDE` and the
-  rest are absolute paths baked into the environment when `activate.sh` ran;
-  entering a `git worktree` does not re-resolve them. A gate then reads headers
-  from the shared checkout while compiling sources from the worktree, and the
-  two disagree in whichever direction is hardest to see — a green that describes
-  someone else's tree. Re-source `./activate.sh` FROM the worktree after
-  entering it, and `just setup-cli` as well, for the same reason a branch switch
-  needs one (issue 0466: the CLI's source stamp is what fixtures key on).
-- **A stale in-tree CLI makes the census step fail EVERY ninja run** of a
-  census-sized leaf (`nros_census_step`, phase-530 W6) until `just setup-cli`:
-  the step runs `nros` before ninja checks `build.ninja`, so a commit that
-  touches CLI sources breaks even a no-op build with "in-tree nros CLI is STALE".
-- **Write full logs of background builds/tests to files** and grep afterwards;
-  `cmd | tail -N` swallows the mid-log error that explains the failure.
-- **`pkill -f <pattern>` matches your OWN wrapper shell** when the pattern
-  appears in the command string you are currently running (the agent shell's
-  `zsh -c 'bash -c "… just check …"'` self-killed with exit 144). Kill by PID,
-  or pick a pattern the current command line cannot contain.
-- **zsh gotchas in agent shells:** unmatched globs abort the whole compound
-  command (`rm -rf foo* && build` never builds — use `find`), and unquoted
-  `$var` does NOT word-split (a loop over `$FILES` sees one giant argument —
-  use `xargs` or explicit arrays).
+- [GL-0083](docs/guidelines/0083-history-reads-through-helpers.md) old trees are read through the history helpers
+- [GL-0084](docs/guidelines/0084-reserve-numbers-with-new-recipes.md) numbers are reserved only with the `*-new` recipes
+- [GL-0085](docs/guidelines/0085-resolved-issue-digest-in-archive.md) a resolved issue's digest goes in its archived file
+- [GL-0086](docs/guidelines/0086-no-git-stash-as-scratch.md) don't use `git stash` as a scratch buffer
+- [GL-0087](docs/guidelines/0087-no-submodule-deinit-in-worktree.md) never `git submodule deinit` in a linked worktree
+- [GL-0088](docs/guidelines/0088-re-source-activate-in-worktree.md) after entering a worktree, re-source `activate.sh` and run `just setup-cli`
+- [GL-0089](docs/guidelines/0089-log-background-runs-to-files.md) write a background run's full log to a file
+- [GL-0090](docs/guidelines/0090-kill-by-pid.md) kill by PID, not by `pkill -f` on your own command line
+- [GL-0091](docs/guidelines/0091-zsh-glob-and-word-split.md) in agent shells, guard globs and split lists explicitly
 
 ## Editing a justfile recipe or a workflow `run:` block
 
