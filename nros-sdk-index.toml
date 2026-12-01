@@ -208,6 +208,20 @@ git = "https://github.com/NEWSLabNTU/qemu"
 ref = "nano-ros-v11.0.0-patches" # patched fork branch (no tags upstream)
 configure = "./configure --prefix={prefix} --target-list=arm-softmmu,riscv64-softmmu --enable-slirp --disable-docs --disable-tools --disable-gtk --disable-vnc --disable-sdl --disable-spice"
 install = "make -j$(nproc) && make install"
+# Issue 2852's follow-up — QEMU USER mode, `qemu-aarch64`, which runs the
+# linux-aarch64-musl board's images on an x86_64 host. The board's runner
+# needs QEMU 7.2 or later, and an LTS distro ships older (Ubuntu 22.04: 6.2),
+# so the store carries it. A STATIC build (it needs no library from the
+# host), so it cannot share the system emulators' configure above: a second
+# build from the same tree, in its own build directory, into the same prefix.
+# On x86_64 Linux only: an arm64 host runs those images natively, and macOS
+# has no Linux user mode. nano-ros-sdk's build-qemu.sh reads this table too.
+# Measured 2026-11-29 with this recipe: the board's 1 kHz talker published at
+# 975 Hz under it, against 982 Hz native on a glibc host.
+[tool.qemu.source.extra]
+hosts = ["linux-x86_64"]
+configure = "mkdir -p build-user && cd build-user && ../configure --prefix={prefix} --target-list=aarch64-linux-user --static --disable-docs --disable-tools"
+install = "cd build-user && make -j$(nproc) && make install"
 
 # issue 0928 — -nros2 bundles ncurses 5 into the x86_64 dist, so the two
 # packages -nros1 required a user to apt-install are gone and the `system`
@@ -1471,7 +1485,9 @@ packages = [] # host daemon comes from the RMW axis (default rmw.zenoh)
 [board.linux-aarch64-musl]
 arch = "aarch64"
 platform = "posix"
-packages = ["zig"]
+# `qemu` for its user mode, which runs the board's images on an x86_64 host
+# (`[tool.qemu.source.extra]`).
+packages = ["zig", "qemu"]
 
 # phase-437 W5 (RFC-0093 §4) — ONE key where W2 marked a mirrored PAIR.
 # `qemu-arm-baremetal` (the examples dir) and `mps2-an385` (the board crate)

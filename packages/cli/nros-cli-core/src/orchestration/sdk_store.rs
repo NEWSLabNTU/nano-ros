@@ -19,7 +19,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::file_lock::lock_exclusive;
 
-use super::sdk_index::{SourceLocation, SourcePackage, SourceProvision, ToolPackage};
+use super::sdk_index::{
+    SourceLocation, SourcePackage, SourceProvision, ToolPackage, ToolSourceExtra,
+};
 
 /// The lockfile name (written in cwd by `nros setup` / auto-setup — pins the
 /// installed toolset for the workspace it's run in). Single source for the name.
@@ -856,7 +858,8 @@ pub fn execute(
     tool: &ToolPackage,
     prefix: &Path,
 ) -> Result<Provenance> {
-    let mut provenance = execute_install(action, name, &tool.version, prefix)?;
+    let extra = source_extra(tool, &super::sdk_index::host_key());
+    let mut provenance = execute_install(action, name, &tool.version, prefix, extra)?;
     // issue 1259 — unpacking is not installing. This is the ONE place the two
     // are paired, for the same reason `execute_and_probe` is the one place the
     // install and its smoke probe are: three call sites reach this function,
@@ -946,11 +949,22 @@ fn run_post_install(
     Ok(())
 }
 
+/// The recipe's second build (`[tool.<t>.source.extra]`), when it names
+/// `host`; a source install runs it after the first.
+fn source_extra<'t>(tool: &'t ToolPackage, host: &str) -> Option<&'t ToolSourceExtra> {
+    tool.source
+        .as_ref()?
+        .extra
+        .as_ref()
+        .filter(|e| e.hosts.iter().any(|h| h == host))
+}
+
 fn execute_install(
     action: &InstallAction,
     tool: &str,
     version: &str,
     prefix: &Path,
+    extra: Option<&ToolSourceExtra>,
 ) -> Result<Provenance> {
     match action {
         // The unpack already happened; only the post-install is outstanding, and
@@ -1143,6 +1157,19 @@ fn execute_install(
                     toolchain,
                 )
                 .wrap_err("install step")?;
+            }
+            if let Some(e) = extra {
+                for (step, what) in [
+                    (&e.configure, "extra configure step"),
+                    (&e.install, "extra install step"),
+                ] {
+                    sh_with_toolchain(
+                        &["sh", "-c", &step.replace("{prefix}", &prefix_abs)],
+                        Some(&src),
+                        toolchain,
+                    )
+                    .wrap_err(what)?;
+                }
             }
             // Issue 2321 — a source build records WHAT it was built from, or the
             // lock says `provenance = "source"` and nothing a reviewer can
@@ -3884,6 +3911,54 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// A recipe's second build (`[tool.<t>.source.extra]`: QEMU's static
+    /// user mode) reaches the source install on the hosts it names, and only
+    /// there; the shipped index's QEMU names x86_64 Linux.
+    #[test]
+    fn a_second_source_build_runs_on_its_hosts_only() {
+        let idx: SdkIndex = toml::from_str(
+            r#"
+            [tool.q]
+            version = "1"
+            [tool.q.source]
+            git = "https://example.invalid/q"
+            ref = "v1"
+            configure = "./configure --prefix={prefix}"
+            install = "make install"
+            [tool.q.source.extra]
+            hosts = ["linux-x86_64"]
+            configure = "mkdir -p b && cd b && ../configure --prefix={prefix} --static"
+            install = "cd b && make install"
+            "#,
+        )
+        .unwrap();
+        let fresh = tmp("extra");
+        let _ = std::fs::remove_dir_all(&fresh);
+        assert!(matches!(
+            plan_install(&idx.tool["q"], "linux-x86_64", &fresh),
+            InstallAction::Source { .. }
+        ));
+        let e = source_extra(&idx.tool["q"], "linux-x86_64").expect("named host");
+        assert!(e.configure.contains("--static") && e.install.contains("cd b"));
+        assert!(source_extra(&idx.tool["q"], "linux-arm64").is_none());
+        assert!(source_extra(&idx.tool["q"], "macos-arm64").is_none());
+
+        let shipped = SdkIndex::load(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../nros-sdk-index.toml"),
+        )
+        .unwrap();
+        let extra = shipped.tool["qemu"]
+            .source
+            .as_ref()
+            .unwrap()
+            .extra
+            .as_ref()
+            .unwrap();
+        assert_eq!(extra.hosts, ["linux-x86_64"]);
+        assert!(extra.configure.contains("--target-list=aarch64-linux-user"));
+        assert!(extra.configure.contains("--static"));
+    }
+
     /// The opt-out must survive the index → action hop, or a recipe that needs
     /// its own nightly would be built with the workspace channel anyway.
     #[test]
@@ -4266,7 +4341,7 @@ mod tests {
             panic!("no source to fall back to must be Refused, got {action:?}");
         };
         assert!(reason.contains("2.31"), "{reason}");
-        let err = execute_install(&action, "nosrc", "1", &fresh).unwrap_err();
+        let err = execute_install(&action, "nosrc", "1", &fresh, None).unwrap_err();
         assert!(
             format!("{err:#}").contains("Nothing was downloaded"),
             "{err:#}"

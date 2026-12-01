@@ -94,14 +94,24 @@ pub struct Ctx<'a> {
 }
 
 /// `QEMU_SYSTEM_ARM` for `qemu-system-arm` — the override's variable name,
-/// shared with `nros_qemu_bin`.
+/// shared with `nros_qemu_bin` — and `QEMU_USER_AARCH64` for user mode's
+/// `qemu-aarch64`.
 #[must_use]
 pub fn env_var(exe: &str) -> String {
-    let arch = exe.strip_prefix("qemu-system-").unwrap_or(exe);
+    let (kind, arch) = match exe.strip_prefix("qemu-system-") {
+        Some(a) => ("SYSTEM", a),
+        None => ("USER", exe.strip_prefix("qemu-").unwrap_or(exe)),
+    };
     format!(
-        "QEMU_SYSTEM_{}",
+        "QEMU_{kind}_{}",
         arch.to_ascii_uppercase().replace('-', "_")
     )
+}
+
+/// Whether `exe` is QEMU user mode (`qemu-aarch64`), not a system emulator.
+#[must_use]
+pub fn is_user_mode(exe: &str) -> bool {
+    exe.starts_with("qemu-") && !exe.starts_with("qemu-system-")
 }
 
 /// The `-softmmu` arches a QEMU `./configure` line's `--target-list` names.
@@ -139,7 +149,13 @@ pub fn locate(exe: &str, ctx: &Ctx<'_>) -> QemuBin {
         };
     }
     let arch = exe.strip_prefix("qemu-system-").unwrap_or(exe);
-    if let Some(targets) = &ctx.store_targets
+    // `store_targets` lists the SYSTEM emulators the store builds. User mode
+    // is the store's second build where the index has one
+    // (`[tool.qemu.source.extra]`); whether it is there is answered by the
+    // store's own `bin/`, and a caller with another source for it (`$PATH`)
+    // falls back on `Missing`.
+    if !is_user_mode(exe)
+        && let Some(targets) = &ctx.store_targets
         && !targets.iter().any(|t| t == arch)
     {
         return QemuBin::Host {
@@ -849,5 +865,50 @@ mod tests {
         assert_eq!(system_exe("aarch64"), "qemu-system-aarch64");
         assert!(plan_line(&BTreeMap::from([("system".into(), "arm".into())])).is_err());
         assert!(plan_line(&BTreeMap::from([("board".into(), "x".into())])).is_err());
+    }
+
+    /// User mode is on the same ladder: its own variable, and the store's
+    /// `bin/` answers whether the store holds it, whatever the system target
+    /// list says.
+    #[test]
+    fn user_mode_is_on_the_same_ladder() {
+        assert_eq!(env_var("qemu-aarch64"), "QEMU_USER_AARCH64");
+        assert_eq!(env_var("qemu-system-arm"), "QEMU_SYSTEM_ARM");
+        assert!(is_user_mode("qemu-aarch64") && !is_user_mode("qemu-system-arm"));
+        let d = std::env::temp_dir().join(format!("nros-ladder-user-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("bin")).unwrap();
+        let none = |_: &str| None;
+        let ctx = |store: Option<PathBuf>| Ctx {
+            getenv: &none,
+            project_prefix: None,
+            pin: Some("11.0.0-nros9".into()),
+            store_dir: store,
+            store_targets: Some(vec!["arm".into(), "riscv64".into()]),
+            stale_prefix: StalePrefix::Skip,
+        };
+        // Not in the store: missing (the caller may try `$PATH`), never `Host`.
+        assert!(matches!(
+            locate("qemu-aarch64", &ctx(Some(d.clone()))),
+            QemuBin::Missing { .. }
+        ));
+        std::fs::write(d.join("bin/qemu-aarch64"), "").unwrap();
+        assert_eq!(
+            locate("qemu-aarch64", &ctx(Some(d.clone()))),
+            QemuBin::Found {
+                path: d.join("bin/qemu-aarch64"),
+                rung: "store"
+            }
+        );
+        let env =
+            |k: &str| (k == "QEMU_USER_AARCH64").then(|| OsString::from("/opt/q/qemu-aarch64"));
+        let c = Ctx {
+            getenv: &env,
+            ..ctx(Some(d.clone()))
+        };
+        assert!(matches!(
+            locate("qemu-aarch64", &c),
+            QemuBin::Found { rung: "env", .. }
+        ));
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
