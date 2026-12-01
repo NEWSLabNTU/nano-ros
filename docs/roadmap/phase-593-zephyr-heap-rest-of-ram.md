@@ -156,7 +156,8 @@ What the numbers decide for W4:
   and the Rust talker 3,833,024 B at 0x20058340; both publish. Heap peaks: C
   33,424 B, equal to W0; Rust 35,776 B, 288 B above W0's 35,488 B, cause not
   traced (W0 was measured on an older main). The libc fixed arena this needs
-  (16 KiB) landed here too; W4 keeps its boot runs.
+  landed here too, first at 16 KiB and then at 4 KiB (W4); W4 keeps its boot
+  runs.
 - The arena spans from the end of the highest allocated section in the
   `zephyr,sram` region (W0: on s32z270 that is past `_end`) to the SRAM end.
 - `zpico-alloc` gains an arena over a region given at init, beside the
@@ -213,7 +214,38 @@ What the numbers decide for W4:
 ### W4 — libc gets a fixed arena
 
 - **Owner:** unassigned.
-- **Status:** OPEN
+- **Status:** OPEN. The size is chosen (2026-12-02): 4 KiB, about 46 times W0's
+  88 B zenoh peak. Zephyr's 16 KiB measures nothing here, and on mr_canhubk3
+  the 12 KiB difference decides whether the C++ talker's arena reaches its
+  floor (table below). The boot runs against a live peer remain.
+- **Arena against floor, per W0 survey row** (2026-12-02, arithmetic from the
+  survey: free RAM, plus the fixed heap the image no longer carries, minus
+  the 4 KiB libc arena and up to 16 B of alignment; the floor check allows
+  32 B of slack):
+
+  | Board | Lang | Heap today | Arena under D9 | Floor | Result |
+  | --- | --- | --- | --- | --- | --- |
+  | mps2-an385 | Rust | derived 114,688 | about 3,845,300 | 114,688 | fits |
+  | mps2-an385 | C++ | derived 114,688 | about 3,844,170 | 114,688 | fits |
+  | nucleo-f767zi | Rust | derived 114,688 | about 266,100 | 114,688 | fits |
+  | nucleo-f767zi | C++ | derived 114,688 | about 282,100 | 114,688 | fits |
+  | rpi-pico-w | C++ | 32,768 (board knob) | fixed, unchanged | none | unchanged until W5 |
+  | mr_canhubk3 | Rust | 98,304 (stated) | about 106,650 | 114,688 | refused, about 8 KB short |
+  | mr_canhubk3 | C++ | derived 114,688 | about 122,030 | 114,688 | fits, about 7.3 KB over |
+  | s32z270-rtu0 | Rust | 2,097,152 (board knob) | fixed, unchanged | none | unchanged until W5 |
+  | s32z270-rtu0 | C++ | 2,097,152 (board knob) | fixed, unchanged | none | unchanged until W5 |
+
+  The mr_canhubk3 Rust row was already the 3055 failure. The user ruled on
+  2026-12-02 to keep the derived floor, so that board states `heap_bytes`
+  for Rust and issue 3055 stays open as a documented limitation. At 16 KiB
+  the mr_canhubk3 C++ row would have been refused too (about 109,750 B),
+  which would have been a regression.
+- **Kernel heap.** mr_canhubk3's `HEAP_MEM_POOL_SIZE` of 8,192 is the
+  module's own default (`configdefault HEAP_MEM_POOL_SIZE` in
+  `zephyr/Kconfig`): Zephyr drivers allocate from it, and
+  it was measured on mps2_an385, nucleo_f767zi and native_sim only. Removing
+  it on mr_canhubk3 needs that board's link map and a driver survey, so it is
+  not done here.
 - `COMMON_LIBC_MALLOC_ARENA_SIZE` defaults to W0's measured size on the
   in-scope targets, so the two arenas never both claim the rest of RAM.
   Cyclone keeps its own measured 256 KiB (issue 1633).

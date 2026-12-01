@@ -1667,8 +1667,10 @@ function(nros_resolve_knobs)
             "                   ? (__rom_region_start + _flash_used) : _end)\n"
             "       >= ${NROS_HEAP_FLOOR_BYTES} + 32,\n"
             "       \"nros: the RAM this image leaves free is below its heap floor of "
-            "${NROS_HEAP_FLOOR_BYTES} bytes. Free RAM (lower the statics), or state "
-            "[image.<id>.knobs.memory] heap_bytes for a fixed arena.\")\n")
+            "${NROS_HEAP_FLOOR_BYTES} bytes, so this board cannot take the default heap. "
+            "State [image.<id>.knobs.memory] heap_bytes (or the board's "
+            "[knobs.memory] heap_bytes) for a fixed arena that fits, or free RAM "
+            "by lowering the statics.\")\n")
         file(COPY_FILE "${_nros_floor_ld}.tmp" "${_nros_floor_ld}" ONLY_IF_DIFFERENT)
         zephyr_linker_sources(SECTIONS "${_nros_floor_ld}")
         # phase-593 W2 -- after the link, refuse an image that places anything

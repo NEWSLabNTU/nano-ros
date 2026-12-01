@@ -55,3 +55,42 @@ the RAM, refuse before the link, naming `heap_bytes` and the numbers.
 On a 320 KB-RAM Zephyr board (the MR-CANHUBK344, or a descriptor stating
 that RAM), the default Rust talker links with no `heap_bytes` stated. This
 is the regression case.
+
+## Ruling (2026-12-02, user): the derived floor stays, and this is a documented limitation
+
+phase-593 makes an unstated Zephyr heap the RAM the link leaves free and keeps
+the derived arm (RFC-0034 D9) as a link-time floor. On this board that does not
+reach the acceptance above, and the user ruled to keep the floor as it is
+rather than lower it to a measured need. A board whose rest-of-RAM arena falls
+below the derived floor states `heap_bytes`. This issue stays open as the
+record of that limitation.
+
+The numbers, from phase-593's W0 survey (mr_canhubk3, 320 KiB SRAM, Zephyr
+3.7.2). The arena under phase-593 is the survey's free RAM, plus the fixed
+heap the image no longer carries, minus libc's new fixed arena (4 KiB) and up
+to 16 B of alignment:
+
+| Image | Free today | Heap today | Arena under phase-593 | Floor (+32 B slack) | Result |
+| --- | --- | --- | --- | --- | --- |
+| Rust talker | 12,456 B | 98,304 B (stated) | about 106,650 B | 114,688 B | refused at link, about 8 KB short |
+| C++ talker | 11,456 B | 114,688 B (derived) | about 122,030 B | 114,688 B | links, about 7.3 KB over |
+
+With libc at Zephyr's 16 KiB the Rust talker's arena would have been about
+94 KB, and the C++ talker would also have been refused; that is why libc's
+fixed arena is 4 KiB.
+
+The floor is the derived param_services arm, 112 KiB (114,688 B). The need it
+stands for is far lower: the measured Rust params peak is 45,840 B
+(features' zephyr_rust_params on native_sim/native/64), about 70 KB with the
+24,576 B headroom, and the default Rust talker peaked at 35,776 B on
+mps2_an385. Lowering the floor to a measured need is the change the ruling
+declined.
+
+**What a user does.** The link refuses with:
+
+```text
+nros: the RAM this image leaves free is below its heap floor of 114688 bytes, so this board cannot take the default heap. State [image.<id>.knobs.memory] heap_bytes (or the board's [knobs.memory] heap_bytes) for a fixed arena that fits, or free RAM by lowering the statics.
+```
+
+and the image (or its board descriptor) states a size, as the workaround
+above does: `heap_bytes = 98304` links at 96.20 % RAM.
