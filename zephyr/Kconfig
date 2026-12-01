@@ -3660,7 +3660,7 @@ config NROS_MEMORY_HEAP_REST_OF_RAM
       (ARCH_POSIX), MMU targets and USERSPACE builds keep the fixed arena.
 
       Zephyr's libc arena defaults to the rest of RAM too, so with this on
-      it gets a fixed size instead (COMMON_LIBC_MALLOC_ARENA_SIZE below).
+      it gets a fixed 4 KiB instead (COMMON_LIBC_MALLOC_ARENA_SIZE below).
       On zenoh, every nano-ros allocation goes to the nros heap, and libc
       was measured holding 88 B in every default template. Application
       code that allocates through C++ `new` or the standard containers
@@ -3669,11 +3669,17 @@ config NROS_MEMORY_HEAP_REST_OF_RAM
 
 # phase-593 W1 (RFC-0034 D9) -- with the nros heap taking the rest of RAM,
 # libc cannot ALSO be "the rest of RAM" (Zephyr's own default, -1), so it gets
-# a fixed size. 16 KiB is what Zephyr gives ARCH_POSIX and MMU targets;
-# measured, libc holds 88 B in every zenoh default template (phase-593 W0).
+# a fixed size. Measured, libc holds 88 B in every zenoh default template, C,
+# C++ and Rust alike (phase-593 W0, mps2_an385): every nano-ros allocation goes
+# through the platform funnel. 4 KiB is about 46 times that. Zephyr's own
+# 16 KiB for ARCH_POSIX and MMU targets is not a measurement of anything here,
+# and on a 320 KiB board the 12 KiB difference is what decides whether the
+# arena reaches its floor. Application code that allocates through C++ `new`
+# or the standard containers allocates from libc, so such an image states a
+# larger CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE.
 # After the RMW blocks, so Cyclone's own measured 256 KiB above still wins.
 configdefault COMMON_LIBC_MALLOC_ARENA_SIZE
-    default 16384 if NROS_MEMORY_HEAP_REST_OF_RAM
+    default 4096 if NROS_MEMORY_HEAP_REST_OF_RAM
 
 # Issue 2875 -- the socket service thread's stack, for every image that gets
 # the thread. Zephyr starts that thread (`net_socket_service`) when anything
