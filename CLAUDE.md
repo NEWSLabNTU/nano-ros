@@ -98,7 +98,12 @@ to — `net/` `serial/` `ipc/` `sys/` — documented in `packages/drivers/README
     **The tier is chosen by the diff** (user ruling 2026-11-14): a docs-only diff
     needs `just check fast` alone, and `just ci gate` detects one and runs only that
     (`scripts/ci/gate-tier.py`; a `.md` that Rust source reads does not count).
-    Run this before every push. It is `check` + `test-unit`, and it needs no
+    **Before a push, run `just ci quick`** (#5199, user ruling 2026-12-02):
+    the diff picks `check fast` alone, `check fast` + clippy + the nextest
+    `rdeps()` of every changed package, or this full gate for anything a
+    package scope cannot describe (`scripts/ci/quick-scope.py` says which and
+    why). The merge queue's batch run is the full verdict; run `just ci gate`
+    itself to reproduce a queue red. The gate is `check` + `test-unit`, and it needs no
     fixture build, no SDK, no QEMU and no cross toolchain — only `test`/
     `test-all` depend on fixtures, and 74 of 163 test files never needed them.
     **That claim is now GATED (`check-lane-contracts`) because it was FALSE**:

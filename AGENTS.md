@@ -699,11 +699,12 @@ and verified.
 
 ### Agent Practices
 
-- **Run `just ci l1` before every push** (~6 min, no fixtures); run `just ci` when the change earns fixture-backed coverage. Never `sudo` — tell the user.
+- **Run `just ci quick` before every push** (#5199): the diff picks `check fast`, the changed packages' clippy and `rdeps()` unit tests, or the full `just ci gate`. The merge queue's batch run is the verdict; `just ci gate` reproduces a queue red. Run `just ci` when the change earns fixture-backed coverage. Never `sudo` — tell the user.
 - **The push tier is chosen by the diff** (user ruling 2026-11-14). If every path that differs from the merge base with `origin/main` (committed, staged, unstaged, or untracked and not ignored) is documentation, the push needs `just check fast` alone. `just ci gate` detects that case itself, prints `ci gate: docs-only diff (...)`, and runs only `check::fast`. `scripts/ci/gate-tier.py` decides which paths count:
   - **Docs:** anything under `book/` or `book-internals/`, and any `*.md` file.
   - **Excluded:** a file Rust source reads, through `include_str!` or as a repo-path string literal. Unit tests read book pages; cargo-nano-ros's scaffold tests are one example.
   - **Full gate:** anything else, including non-Markdown files under `docs/`, an empty diff, and a diff the script cannot compute. There is no knob for choosing the tier. Gate: `just check gate-tier`. Its negative control is a docs change plus one `.rs` file, which takes the full gate.
+  - **Quick (`just ci quick` only):** every non-doc path is inside a package of the root, `packages/cli` or `packages/runners` workspace, and none is a workspace-wide input (a root `Cargo.toml`, a `Cargo.lock`, `rust-toolchain*`, `.cargo/`, `.config/nextest.toml`) or a submodule pin. It runs `check fast`, `cargo clippy -p <changed> --all-targets`, and `cargo nextest run -E 'rdeps(=<changed>)'` per workspace. A change to a root crate the CLI compiles (`packages/cli/cli-source-dirs.txt`) also runs the CLI workspace's whole unit suite. `scripts/ci/quick-scope.py` decides; gate: `just check quick-scope`.
 - **Green CI locally BEFORE pushing** — run `just format` then `just ci`. CI stops at the first failing step; re-run until fully green. A toolchain bump can surface new pre-existing lints (e.g. rust-1.96 `unnecessary_cast` / `drop_non_drop` / `not_unsafe_ptr_arg_deref`) — fix them locally rather than discovering them remotely.
 - **Always nightly for `rustfmt`** — `rustfmt.toml` enables nightly-only options; stable produces different output. Run `cargo +nightly fmt`.
 - **Never merge in git.** Use `git pull --rebase` or `git fetch` + `git rebase`. Never create merge commits unless asked.

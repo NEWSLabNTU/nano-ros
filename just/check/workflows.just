@@ -108,6 +108,13 @@ gate-tier:
     @python3 scripts/ci/gate-tier.py --self-test
     @bash tests/gate-tier-diff-tests.sh
 
+# #5199 — `just ci quick`'s scope: which packages a diff touches, and
+# every case that must take the full gate instead (a script, a workspace-wide
+# input, a submodule pin, a path outside every package). Buildless.
+[private]
+quick-scope:
+    @python3 scripts/ci/quick-scope.py --self-test
+
 # A tracked YAML file names no mapping key twice. PyYAML keeps the last
 # duplicate silently, and GitHub refuses a workflow that has one: on
 # 2026-11-15 a rebase left `gate.yml`'s `changes` job with two `permissions:`

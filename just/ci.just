@@ -157,6 +157,94 @@ _gate-housekeeping:
 [group("main")]
 l1: gate
 
+# #5199 — the local tier before a push, chosen by the DIFF. The merge
+# queue's batch run is the full verdict; this is the cheapest run that can
+# still catch what the diff could break. `scripts/ci/quick-scope.py` says which
+# of three it owes, and why:
+#   docs   `check fast` alone (gate-tier.py's docs tier, unchanged);
+#   quick  `check fast`, clippy over the changed packages, and the unit tests
+#          of every package that depends on one (nextest `rdeps()`), per
+#          workspace;
+#   full   `just ci gate`, unchanged: a script, a gate, a lock, a toolchain
+#          pin, a submodule, or anything the scope cannot see.
+# No knob picks the tier. `just ci gate` stays, for debugging a queue red.
+# One per host, under the same lock as the gate (issue 2602).
+# Diff-chosen pre-push tier: docs, quick (rdeps) or the full gate.
+[group("main")]
+quick:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    scope_out="$(python3 scripts/ci/quick-scope.py)" || scope_out="full"
+    tier="$(head -n 1 <<<"$scope_out")"
+    echo "ci quick: $tier ($(sed -n 2p <<<"$scope_out"))."
+    if [ "$tier" != "quick" ] && [ "$tier" != "docs" ]; then
+        exec just ci gate
+    fi
+    exec bash scripts/ci/gate-host-lock.sh just ci::_quick-inner "$tier" "$(tail -n +3 <<<"$scope_out")"
+
+# The quick tier's body, run only under the host lock (issue 2602). `scope` is
+# quick-scope.py's per-workspace lines: `<workspace>\t<pkg> <pkg>...`.
+[private]
+_quick-inner tier scope="":
+    #!/usr/bin/env bash
+    set -uo pipefail
+    if ! just _require-worktree-provisioning; then
+        echo "ci quick: NOT RUN — provisioning first (issue 1513)." >&2
+        exit 1
+    fi
+    rc=0
+    bash scripts/ci/run-lane-steps.sh gate check::fast || rc=$?
+    if [ "{{tier}}" = "docs" ] || [ "$rc" -ne 0 ]; then
+        [ "$rc" -eq 0 ] && echo "ci quick passed (docs-only diff: check fast)."
+        exit "$rc"
+    fi
+    source scripts/build/cargo.sh
+    # shellcheck source=scripts/build/pyo3-python.sh
+    source scripts/build/pyo3-python.sh
+    nros_pin_pyo3_python
+    while IFS=$'\t' read -r ws pkgs; do
+        [ -n "$ws" ] || continue
+        filter=""
+        clip=()
+        for p in $pkgs; do
+            if [ "$p" = "*" ]; then
+                filter="all()"
+                continue
+            fi
+            clip+=(-p "$p")
+            [ "$filter" = "all()" ] || filter="${filter:+$filter | }rdeps(=$p)"
+        done
+        if [ "$ws" = "." ]; then
+            manifest=()
+            nx=($(nros_cargo_nextest_args))
+            # `test-unit`'s own exclusions (see its comment in the justfile):
+            # nros-tests needs fixtures, and the xrce-cffi shims need features
+            # a workspace run does not turn on. They are still clipped below.
+            nx+=(--exclude nros-tests --exclude nros-rmw-xrce-cffi
+                 --exclude nros-rmw-xrce-cffi-staticlib)
+        else
+            manifest=(--manifest-path "$ws/Cargo.toml")
+            nx=()
+        fi
+        if [ "${#clip[@]}" -gt 0 ]; then
+            echo "--- ci quick: clippy ${clip[*]} ($ws) ---"
+            cargo clippy "${manifest[@]}" "${clip[@]}" --all-targets -- -D warnings || rc=1
+        fi
+        echo "--- ci quick: nextest -E '$filter' ($ws) ---"
+        # A change to a package with no tests and no dependents selects none,
+        # which is a fine answer, hence `--no-tests=pass`.
+        trc=0
+        cargo nextest run "${manifest[@]}" --workspace "${nx[@]}" --no-fail-fast \
+            -E "$filter" --no-tests=pass || trc=$?
+        [ "$trc" -eq 0 ] || rc=1
+    done <<<"{{scope}}"
+    if [ "$rc" -eq 0 ]; then
+        echo "ci quick passed (check fast + the changed packages and their dependents)."
+    else
+        echo "ci quick: RED. The queue's batch run is the verdict; \`just ci gate\` reproduces it locally." >&2
+    fi
+    exit "$rc"
+
 
 # `just ci tier1 [part]` — `all` (the default) is the tier as it has always
 # run: preconditions, `just check`, then `rust-rtos-link-check` + `test-all`.
