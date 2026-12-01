@@ -399,12 +399,12 @@ entity-census:
 shared-build-dir:
     @bash scripts/check-shared-build-dir.sh
 
-# Issue 2043 (phase-518 W3) -- a ported ament workspace is sized from its own
-# program: `bins/ament-census-port` states `entities = "census"` and no size,
-# and this fails if a pool the census answers is left at its default. It
-# builds the fixture twice (the census host build and the image), so it is a
-# BUILD-tier gate (`build-serial`), and gate.yml runs it in the merge group
-# beside `template-copy-out`.
+# Issue 2043 (phase-518 W3) -- a ported ament package is sized from its own
+# program: `bins/ament-census-port`'s bringup states `[system] entities =
+# "census"` and no size, and this fails if a pool the census answers is left at
+# its default. It builds the fixture twice (the census host build and the
+# image), so it is a BUILD-tier gate (`build-serial`), and gate.yml runs it in
+# the merge group beside `template-copy-out`.
 [metadata("tier", "build")]
 [group('cpu:2')]
 [metadata("cpu-basis", "default")]

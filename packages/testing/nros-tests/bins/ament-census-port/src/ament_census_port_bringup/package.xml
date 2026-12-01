@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>ament_census_port_bringup</name>
+  <version>0.1.0</version>
+  <description>What census_port_fanout runs on, and that it is sized from its census.</description>
+  <maintainer email="you@example.com">Your Name</maintainer>
+  <license>Apache-2.0</license>
+  <exec_depend>census_port_fanout</exec_depend>
+  <export>
+    <build_type>nros_cmake</build_type>
+  </export>
+</package>

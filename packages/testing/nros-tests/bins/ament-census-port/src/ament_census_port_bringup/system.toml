@@ -1,0 +1,16 @@
+# Issue 2043 — a ported ament package sized from its own program. The fixture
+# states what it IS (a Linux image whose program is the stock package's own
+# `main`) and that its entities are what that program creates. Nothing here is
+# a size. `[system] entities = "census"` is the host opt-in (RFC-0120 D4,
+# amended 2026-12-02): without it a Linux image is not census-sized.
+# `scripts/check-ament-census-sizing.sh` builds this and asserts the census
+# sized it.
+[system]
+name = "ament_census_port"
+rmw = "zenoh"
+domain_id = 0
+entities = "census"
+
+[image.linux]
+board = "linux"
+entry = "census_port_fanout"
