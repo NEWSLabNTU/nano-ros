@@ -12017,3 +12017,35 @@ mod level_tests {
         }
     }
 }
+
+/// Issue 3065: this crate's lib test binary runs its tests as threads, so the
+/// `nros_rmw::sync::Mutex` it reaches must be a real lock (`sync-spin`, from
+/// this crate's dev-dependencies), not the single-thread `RefCell` fallback.
+/// The fallback panics `already borrowed` when a second thread enters while
+/// the first holds it, which is exactly the step below; a real lock waits.
+#[cfg(test)]
+mod rmw_mutex_is_a_lock_in_tests {
+    extern crate std;
+
+    #[test]
+    fn a_second_thread_waits_for_the_rmw_mutex_instead_of_panicking() {
+        use std::sync::{Arc, Barrier};
+        static M: nros_rmw::sync::Mutex<u32> = nros_rmw::sync::Mutex::new(0);
+        let inside = Arc::new(Barrier::new(2));
+        let holder = {
+            let inside = inside.clone();
+            std::thread::spawn(move || {
+                M.with(|v| {
+                    inside.wait();
+                    std::thread::sleep(core::time::Duration::from_millis(20));
+                    *v += 1;
+                });
+            })
+        };
+        // The holder is inside `with` now, and stays there for 20 ms.
+        inside.wait();
+        M.with(|v| *v += 1);
+        holder.join().expect("the holding thread");
+        assert_eq!(M.with(|v| *v), 2, "nros-cpp: both increments landed");
+    }
+}

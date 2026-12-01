@@ -1,12 +1,13 @@
 ---
 id: 3065
 title: "nros-c's lib tests run on parallel threads over `nros-rmw`'s single-thread `RefCell` Mutex, and abort with `already borrowed` under load"
-status: open
+status: resolved
 type: bug
 severity: medium
 area: [testing, rmw]
 related: [issue-3064]
 found: 2026-12-01
+resolved: 2026-12-01
 ---
 
 ## Measured
@@ -45,3 +46,7 @@ fallback refuses to compile when the harness is multi-threaded. Then sweep
 every crate whose test binary reaches `nros_rmw::sync::Mutex` without a sync
 feature. Acceptance: the same 12-loop campaign with 0 aborts, plus a
 mutation that drops the feature and brings the abort back.
+
+## Resolution
+
+Fixed by sync-spin dev-dependency features (this PR); see the fix commit for the change, its tests, its mutation and its sweep. Acceptance is the campaign above at 0 failures, run on a gate host.

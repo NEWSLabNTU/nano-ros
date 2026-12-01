@@ -339,6 +339,13 @@ nros-build-helpers = { workspace = true }
 # `ffi-size-markers` to its own `--features=<resolved>` (issue 1765).
 
 [dev-dependencies]
+# Issue 3065: a lib test binary is a hosted, multi-threaded process (`cargo
+# test` runs its tests as threads), so it must not get `nros_rmw::sync::Mutex`'s
+# single-thread `RefCell` fallback, which `nros-rmw` picks when neither
+# `sync-spin` nor `sync-critical-section` is on. Two tests reaching one of its
+# statics at once panicked `already borrowed`, which aborts the whole binary.
+# Dev-dependency features reach the test build only, never an image.
+nros-rmw = { workspace = true, default-features = false, features = ["sync-spin"] }
 # issue 0619 — a lib TEST is a final artifact and links no platform port, so the
 # platform ABI's `extern "C"` symbols (`nros_platform_log_write`,
 # `nros_platform_clock_ns`, …) have no definition and the harness fails to link.
