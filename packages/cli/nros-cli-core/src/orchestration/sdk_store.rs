@@ -2734,13 +2734,6 @@ enum Transient {
 }
 
 fn transient_failure(output: &str) -> Option<Transient> {
-    const SERVER: &[&str] = &[
-        "returned error: 429",
-        "returned error: 500",
-        "returned error: 502",
-        "returned error: 503",
-        "returned error: 504",
-    ];
     const NETWORK: &[&str] = &[
         "Could not resolve host",
         "Could not resolve proxy",
@@ -2755,14 +2748,40 @@ fn transient_failure(output: &str) -> Option<Transient> {
         "RPC failed",
         "gnutls_handshake() failed",
         "SSL_ERROR_SYSCALL",
-        "returned error: 408",
     ];
-    if SERVER.iter().any(|m| output.contains(m)) {
-        Some(Transient::ServerOutage)
-    } else if NETWORK.iter().any(|m| output.contains(m)) || curl_network_exit(output) {
+    if let Some(status) = http_status(output) {
+        return http_transient(status);
+    }
+    if NETWORK.iter().any(|m| output.contains(m)) || curl_network_exit(output) {
         Some(Transient::Network)
     } else {
         None
+    }
+}
+
+/// The HTTP status a `curl --fail` failure names (`… returned error: 618`).
+fn http_status(output: &str) -> Option<u16> {
+    output.match_indices("returned error: ").find_map(|(i, m)| {
+        let rest = &output[i + m.len()..];
+        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        digits.parse().ok()
+    })
+}
+
+// Issue 3061 -- the status used to be matched as text, a list of 429 and
+// 500-504, so a GitHub release asset answering a non-standard 618 failed
+// `nros setup` at once, where the same URL served a minute later.
+/// Whether an HTTP status is worth retrying, by its NUMBER: 408 is the
+/// connection's (a network blip); 429, every 5xx and any status outside the
+/// standard range (a proxy's or CDN's own code) say the server cannot serve
+/// now (an outage window). Every other 4xx — a 404, a 403 — is the request's,
+/// and fails at once.
+fn http_transient(status: u16) -> Option<Transient> {
+    match status {
+        408 => Some(Transient::Network),
+        429 | 500..=599 => Some(Transient::ServerOutage),
+        400..=499 => None,
+        _ => Some(Transient::ServerOutage),
     }
 }
 
@@ -3572,6 +3591,52 @@ mod fetch_retry_tests {
             fetch("echo 'curl: (22) The requested URL returned error: 404' >&2; exit 22");
         assert!(r.is_err());
         assert_eq!(attempts, 1);
+    }
+
+    /// Issue 3061 -- an HTTP status is classified by its number: every 5xx
+    /// and a non-standard code (a GitHub release asset once answered 618) are
+    /// the server's and retried; a 404 or 403 is the request's and is not.
+    #[test]
+    fn an_http_status_is_classified_by_its_number() {
+        let line = |n: u16| format!("curl: (22) The requested URL returned error: {n}");
+        for n in [500, 505, 520, 599, 429, 618, 999] {
+            assert_eq!(
+                transient_failure(&line(n)),
+                Some(Transient::ServerOutage),
+                "{n}"
+            );
+        }
+        assert_eq!(transient_failure(&line(408)), Some(Transient::Network));
+        for n in [400, 401, 403, 404, 410, 416, 451] {
+            assert_eq!(transient_failure(&line(n)), None, "{n}");
+        }
+    }
+
+    /// Issue 3061, through a real `curl` against a server that fails once
+    /// with the non-standard status the nightly saw and then serves: the
+    /// download succeeds on its second request. A 404 fails on its first,
+    /// and a body that does not match its checksum is fetched once and
+    /// refused (the check runs after the download, outside the retry).
+    #[test]
+    fn a_download_rides_out_a_transient_status_and_not_a_missing_file() {
+        use std::sync::atomic::Ordering;
+        let d = tempfile::tempdir().unwrap();
+        let dest = d.path().join("a.zip");
+
+        let (url, hits) = serve(&[618, 200], "payload");
+        download(&url, &dest).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"payload");
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+
+        let (url, hits) = serve(&[404], "never");
+        assert!(download(&url, &d.path().join("b.zip")).is_err());
+        assert_eq!(hits.load(Ordering::SeqCst), 1, "a 404 was retried");
+
+        let (url, hits) = serve(&[200], "tampered");
+        let tampered = d.path().join("c.zip");
+        download(&url, &tampered).unwrap();
+        assert!(verify_sha256(&tampered, &"0".repeat(64)).is_err());
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
     }
 
     #[test]
