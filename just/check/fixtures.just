@@ -849,3 +849,13 @@ offline-build-warmed:
 # row's name; NOT VERIFIED where it cannot read them. Buildless, under a second.
 fixture-row-rmw:
     @python3 scripts/check/check-fixture-row-rmw.py
+
+# Issue 2837 -- every stock-template scaffold (`nros new --template <role>
+# --lang <lang> --rmw <rmw> --board <board>`) the fixture lanes are asked to
+# build has a lane or a refusal with its reason, and every refusal names a
+# scaffold the set still derives. The set's one reader is
+# scripts/lib/template_scaffolds.py (floor table, book chapters, host role x
+# language); its self-test runs first. Buildless, ~0.2 s.
+[private]
+template-scaffolds:
+    @python3 scripts/lib/template_scaffolds.py --check
