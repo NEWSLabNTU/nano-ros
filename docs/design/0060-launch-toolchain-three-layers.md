@@ -6,14 +6,14 @@ area: workspace-system-model
 since: 2026-07
 last-reviewed: 2026-11-14
 implements-tracked-by: [phase-312, phase-332, phase-486]
-supersedes: []
+supersedes: [0059]
 superseded-by: null
 ---
 
 # RFC-0060 — Three layers: spec, resolver, runtime
 
 **Status:** Stable (2026-07-28; amended 2026-10-10, revised 2026-10-12 — [what the SystemModel may carry](#amendment-2026-10-10--what-the-systemmodel-may-carry-and-where-nano-ross-own-facts-go); amended 2026-11-14: [the stock node interfaces are on by default](#amendment-2026-11-14-the-stock-node-interfaces-are-on-by-default))
-**Supersedes nothing. Amends:** RFC-0059 (launch-toolchain-split) — this is the
+**Supersedes:** [RFC-0059](archived/0059-launch-toolchain-split.md) (launch-toolchain-split) — this is the
 repository-level answer to the same problem RFC-0059 framed at crate level.
 **Motivated by:** issue 0285 (a PATH-resolved `play_launch` broke every
 platform's fixture build), issue 0293 (two parsers for one file), and the

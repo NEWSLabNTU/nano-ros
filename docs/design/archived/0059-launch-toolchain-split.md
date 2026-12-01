@@ -1,7 +1,19 @@
+---
+rfc: 0059
+title: "Split the launch toolchain: Python-linked front-end, in-tree compiler"
+status: Superseded
+area: workspace-system-model
+since: 2026-07
+last-reviewed: 2026-12
+implements-tracked-by: []
+supersedes: []
+superseded-by: 0060
+---
+
 # RFC-0059 — Split the launch toolchain: Python-linked front-end, in-tree compiler
 
-**Status:** Superseded by [RFC-0060](0060-launch-toolchain-three-layers.md)
-(2026-07-28). Kept for the measurement and the boundary analysis, both of which
+**Status:** Superseded by [RFC-0060](../0060-launch-toolchain-three-layers.md)
+(2026-07-28; archived 2026-12-02). Kept for the measurement and the boundary analysis, both of which
 carried over; the *structure* it proposed did not.
 **Supersedes nothing. Amends:** RFC-0050 (SystemModel) §ownership table.
 **Motivated by:** issue 0285 (version skew broke every platform's fixture build),

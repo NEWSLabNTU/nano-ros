@@ -470,6 +470,6 @@ how this meets the three build roads is
 
 `Draft` RFCs are where the design is still moving, among them RFC-0072 (RTOS integration,
 which absorbed the archived RFC-0003), RFC-0121 (the workspace-first layout) and, for
-the build, RFC-0040 (distribution), RFC-0119 (CLI extension packages), RFC-0120
+the build, RFC-0119 (CLI extension packages), RFC-0120
 (`nros configure`) and RFC-0130 (one C/C++ build method). [docs/design/README.md](README.md)
 holds each RFC's status; a `Stable` RFC changes by refinements tracked in its Changelog.

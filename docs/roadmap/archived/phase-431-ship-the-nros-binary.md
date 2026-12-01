@@ -9,7 +9,7 @@ rather than after.
 
 **Implements:** [RFC-0014](../../design/0014-nros-setup-toolchain-management.md)
 (provisioning) extended to the CLI itself, and
-[RFC-0040](../../design/0040-distribution-and-scaffolding-deps.md).
+[RFC-0040](../../design/archived/0040-distribution-and-scaffolding-deps.md).
 **Unblocks:** [#0171](../../issues/archived/0171-no-external-distribution-path.md)'s
 D1/D2 — *"ship the `nros` CLI as an installable artifact … the single
 highest-leverage unlock"*, blocked since phase-287/288.
