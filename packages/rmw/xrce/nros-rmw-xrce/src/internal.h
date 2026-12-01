@@ -960,6 +960,16 @@ rmw_ret_t xrce_output_refusal(const xrce_session_state_t* st);
  * Agent reads a wrapped length and the sample is lost, or delivered cut to its
  * size modulo 65,536, while the call reports success.
  *
+ * The usable limit is 4 bytes lower than the field. The Agent forwards a
+ * sample to a subscribing client through its reliable output stream, whose
+ * fragmenter counts the submessage WITH its 4-byte subheader in a `uint16_t`
+ * (`ReliableOutputStream::push_submessage`, Agent 2.4.3). From 65,532 bytes of
+ * object request plus body that count wraps, the sample never finishes, and
+ * the Agent stops serving the client while holding a core (measured
+ * 2026-12-01: a 65,531-byte serialized sample delivered 3 of 3, a 65,532-byte
+ * one 0 of 3 with the Agent at 82 % CPU and 516 MB). So the subheader is
+ * counted here too: object request, prefix and body fit 65,531 bytes.
+ *
  * These four wrappers are the only calls in this backend that buffer a
  * WRITE_DATA (a test in nros-rmw-xrce-cffi refuses a direct `uxr_buffer_topic`,
  * `uxr_buffer_request`, `uxr_buffer_reply` or `uxr_prepare_output_stream`
@@ -969,6 +979,7 @@ rmw_ret_t xrce_output_refusal(const xrce_session_state_t* st);
  * what the client returned, with `*too_large` false. */
 #define XRCE_WRITE_DATA_LENGTH_MAX 65535u
 #define XRCE_WRITE_DATA_REQUEST_LEN 4u
+#define XRCE_SUBMESSAGE_HEADER_LEN 4u
 #define XRCE_SAMPLE_IDENTITY_LEN 24u
 
 /* True when a body of `body_len` bytes after `prefix_len` bytes of its own

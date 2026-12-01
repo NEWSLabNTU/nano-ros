@@ -1247,7 +1247,8 @@ rmw_ret_t xrce_output_refusal(const xrce_session_state_t* st) {
 }
 
 bool xrce_write_data_fits(size_t body_len, size_t prefix_len) {
-    const size_t room = XRCE_WRITE_DATA_LENGTH_MAX - XRCE_WRITE_DATA_REQUEST_LEN;
+    const size_t room =
+        XRCE_WRITE_DATA_LENGTH_MAX - XRCE_SUBMESSAGE_HEADER_LEN - XRCE_WRITE_DATA_REQUEST_LEN;
     return prefix_len <= room && body_len <= room - prefix_len;
 }
 

@@ -515,6 +515,7 @@ DELETE_CLIENT
 MICROCDR_VERSION_STR
 ORB_DEFINE
 Processor::process_get_info_submessage
+ReliableOutputStream::push_submessage
 UXRCE_DDS_DOM_ID
 UXRCE_DDS_PRT
 UXR_VERBOSE_LEVEL_TRACE
