@@ -2646,10 +2646,10 @@ mod board_crate_tests {
             check_board_crate_dependency(&img).unwrap_or_else(|e| panic!("{e}"));
             checked += 1;
         }
-        assert!(
-            checked >= 10,
-            "the walk reached only {checked} cargo leaves"
-        );
+        // A floor, so a walk that silently reaches nothing fails. 10 -> 8 for
+        // the threadx-linux and mps2-an385 bare-metal Rust listeners
+        // (phase-531 W7: one-package workspaces), measured.
+        assert!(checked >= 8, "the walk reached only {checked} cargo leaves");
     }
 
     /// Issue 1305 — the leaves NOT on the selection package, each with the
@@ -2927,9 +2927,11 @@ mod board_crate_tests {
         // `nros-tests` bins (the condvar-contract, logging-smoke and
         // pool-exhaustion images; W7: owned entries whose adapter carries only
         // the board half, issue 2448), 14 -> 12 for the mps2-an385 bare-metal
-        // C and C++ talkers (phase-553 W5: CMake components, no cargo leaf).
+        // C and C++ talkers (phase-553 W5: CMake components, no cargo leaf),
+        // 12 -> 10 for the threadx-linux and mps2-an385 bare-metal Rust
+        // listeners (phase-531 W7: one-package workspaces).
         assert!(
-            on_selection >= 12,
+            on_selection >= 10,
             "only {on_selection} leaves on the selection package"
         );
     }
@@ -3049,11 +3051,11 @@ mod board_crate_tests {
         // mps2-an385 bare-metal Rust talker (phase-531 W6), 25 -> 18 for the
         // seven board-only `nros-tests` bins (phase-531 W7), 18 -> 16 for the
         // mps2-an385 bare-metal C and C++ talkers (phase-553 W5: CMake
-        // components, no cargo leaf). Each count measured.
-        assert!(
-            checked >= 16,
-            "the walk reached only {checked} cargo leaves"
-        );
+        // components, no cargo leaf), 16 -> 8 for the six rv-virt-threadx
+        // Rust examples and the threadx-linux and mps2-an385 bare-metal Rust
+        // listeners (phase-531 W7: one-package workspaces). Each count
+        // measured.
+        assert!(checked >= 8, "the walk reached only {checked} cargo leaves");
     }
 
     #[test]

@@ -222,3 +222,12 @@ this issue, so the threadx-riscv64 Rust Cyclone leaves keep their rows.
 **Deferred (maintainer, 2026-11-12).** The choice between the two roads is
 deferred, so `examples/rv-virt-threadx/rust/talker` stays a leaf for both
 RMWs (phase-531 W6).
+
+**The threadx-riscv64 examples no longer wait on it (phase-531 W7,
+2026-12-01).** The six `examples/rv-virt-threadx/rust/*` examples became
+one-package workspaces without a generated Rust entry: each package keeps its
+own `CMakeLists.txt` (the board's Corrosion import), and its images name it as
+an owned `entry`, which the workspace's CMake road builds. Cyclone links on
+that road, and `test_threadx_riscv64_cyclonedds_two_qemu_rust_pubsub` passes.
+The question this issue asks, a GENERATED Rust entry that runs Cyclone, is
+still open.

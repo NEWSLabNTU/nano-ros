@@ -67,7 +67,6 @@ build::check::template-copy-out#scaffold:runner-package                         
 build::check::template-copy-out#scaffold:mps2-an385-baremetal                   85358
 build::check::scaffold-builds#rust_project_listener                             84660
 build::check::scaffold-builds#rust_project_client                               76772
-build::check::linux-check#mps2-an385-baremetal-rust-listener                    75148
 build::check::cpp-ffi-tests                                                     74266
 build::check::linux-check#linux-rust-lifecycle-node                             69313
 build::check::linux-check#linux-rust-custom-transport-listener                  69011

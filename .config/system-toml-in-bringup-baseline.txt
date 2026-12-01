@@ -7,13 +7,6 @@
 # listed path that no longer violates fails until its line is deleted. Phase-531
 # W6 and phase-535 empty it. Regenerate (shrink only):
 #   python3 scripts/check-system-toml-in-bringup.py --write-baseline
-examples/mps2-an385-baremetal/rust/listener/system.toml
-examples/rv-virt-threadx/rust/action-client/system.toml
-examples/rv-virt-threadx/rust/action-server/system.toml
-examples/rv-virt-threadx/rust/listener/system.toml
-examples/rv-virt-threadx/rust/service-client/system.toml
-examples/rv-virt-threadx/rust/service-server/system.toml
-examples/rv-virt-threadx/rust/talker/system.toml
 examples/templates/ament-workspace-port/mps2-an385-freertos/system.toml
 examples/templates/ament-workspace-port/zephyr/system.toml
 examples/templates/cpp-port-minimal-publisher/mps2-an385-freertos/system.toml
@@ -25,8 +18,6 @@ examples/templates/rclcpp-compat-smoke/zephyr/system.toml
 examples/templates/topic-state-monitor-port/mps2-an385-freertos/system.toml
 examples/templates/topic-state-monitor-port/zephyr/system.toml
 examples/templates/zephyr-byo/app/system.toml
-examples/threadx-linux/rust/listener/system.toml
-examples/zephyr/rust/action-server/system.toml
 packages/testing/nros-tests/bins/action-raw-goal-probe/system.toml
 packages/testing/nros-tests/bins/ament-census-port/system.toml
 packages/testing/nros-tests/bins/component-node-poc/system.toml

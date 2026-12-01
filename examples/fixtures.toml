@@ -3397,17 +3397,25 @@ image = "mps2-an385-baremetal"
 target_dir = "target-fixtures"
 target = "thumbv7m-none-eabi"
 
-[[fixture]]
+# phase-531 W7 — the Rust listener is a one-package workspace too, the
+# talker's shape: same coordinate, its own `target-fixtures/`.
+[[workspace_fixture]]
+id = "baremetal-rust-zenoh-listener"
 platform = "baremetal"
 lang = "rust"
+rmw = "zenoh"
 dir = "examples/mps2-an385-baremetal/rust/listener"
+bringup = "src/qemu_bsp_listener_bringup"
+image = "mps2-an385-baremetal"
+target_dir = "target-fixtures"
+target = "thumbv7m-none-eabi"
 
 # phase-535 W5 (RFC-0122 D1) — the bare-metal Rust pubsub pair as images of
 # the Rust workspace's pubsub bringup. `test_qemu_bsp_pubsub_e2e` resolves
 # both roles through `fixtures::workspace_image`. The `rust/talker` witness
-# stays (a one-package workspace since phase-531 W6); the `rust/listener` leaf stays for its `docker`
-# image, which `tests/qemu-baremetal` builds in the leaf (a configuration:
-# W6). There are no plain Rust service or action leaves on this board, only
+# and the `rust/listener` (one-package workspaces since phase-531 W6 and W7)
+# stay for their `docker` images, which `tests/qemu-baremetal` builds from
+# their bringups. There are no plain Rust service or action leaves on this board, only
 # RTIC ones (images below since W6), so the pubsub pair is the only move.
 [[workspace_fixture]]
 id = "workspace-rust-baremetal-talker"
@@ -4087,11 +4095,17 @@ target_dir = "target-fixtures"
 # connect attempt, so the late-router behaviour exists only where an image asks
 # for it; this row is that image. The env is part of the group signature, so it
 # lands in its own artifact root and the default listener stays one-attempt.
-[[fixture]]
+# phase-531 W7 — a one-package workspace like the talker above: node package
+# `src/threadx_linux_rs_listener`, image the bringup's `threadx-linux`.
+[[workspace_fixture]]
+id = "threadx-linux-rust-zenoh-listener-connect-forever"
 platform = "threadx-linux"
 lang = "rust"
 rmw = "zenoh"
 dir = "examples/threadx-linux/rust/listener"
+bringup = "src/threadx_linux_rs_listener_bringup"
+image = "threadx-linux"
+target_dir = "target-fixtures"
 env = { NROS_ZENOH_CONNECT_FOREVER = "1" }
 
 [[workspace_fixture]]
@@ -4161,17 +4175,19 @@ target_dir = "target"
 # are platform env exported by the recipe before the shared builder.
 # ===========================================================================
 
-[[fixture]]
-# phase-369 W2 — the zenoh build of this rust leaf is driven through
-# `build_threadx_cmake_rmw` into `build-zenoh/`, NOT through cargo. It used to
-# be a cargo row, which is what gave these six leaves two build paths and two
-# entry points (issues 0666/0668). Features are no longer named here: the
-# RMW-neutral seam supplies them, so the manifest cannot disagree with it.
+# phase-531 W7 — the Rust talker is a one-package workspace whose package keeps
+# its own CMakeLists and Corrosion import: each image builds it as its OWNED
+# entry (RFC-0071 D19) on the CMake road, so the row states `builder = "cmake"`
+# and the binary is the package's own executable.
+[[workspace_fixture]]
+id = "threadx-riscv64-rust-zenoh-talker"
 platform = "threadx-riscv64"
 lang = "rust"
 rmw = "zenoh"
 builder = "cmake"
 dir = "examples/rv-virt-threadx/rust/talker"
+bringup = "src/rv_virt_threadx_talker_bringup"
+image = "rv-virt-threadx"
 
 [[workspace_fixture]]
 id = "threadx-riscv64-logging-smoke"
@@ -6594,71 +6610,77 @@ bringup = "src/demo_bringup"
 image = "linux_xrce"
 codegen_out = "build-workspace-codegen/demo_bringup"
 
-[[fixture]]
-# phase-344 W2 — the cyclonedds build of this rust leaf is driven through
-# `build_threadx_cmake_rmw` (just/threadx-riscv64.just) into `build-cyclonedds/`,
-# NOT through cargo. Without a row its output was unattributable and
-# `row_artifact_root()` named a `target/` dir nothing writes.
+# phase-531 W7 — the same talker's Cyclone image, the same owned entry on the
+# CMake road: the image's `rmw` picks the crate's backend.
+[[workspace_fixture]]
+id = "threadx-riscv64-rust-cyclonedds-talker"
 platform = "threadx-riscv64"
 lang = "rust"
 rmw = "cyclonedds"
 builder = "cmake"
 dir = "examples/rv-virt-threadx/rust/talker"
+bringup = "src/rv_virt_threadx_talker_bringup"
+image = "rv-virt-threadx-cyclonedds"
 
-[[fixture]]
-# phase-344 W2 — the cyclonedds build of this rust leaf is driven through
-# `build_threadx_cmake_rmw` (just/threadx-riscv64.just) into `build-cyclonedds/`,
-# NOT through cargo. Without a row its output was unattributable and
-# `row_artifact_root()` named a `target/` dir nothing writes.
+# phase-531 W7 — a one-package workspace like the Rust talker above: its
+# package keeps its CMakeLists and builds as the Cyclone image's OWNED entry.
+[[workspace_fixture]]
+id = "threadx-riscv64-rust-cyclonedds-listener"
 platform = "threadx-riscv64"
 lang = "rust"
 rmw = "cyclonedds"
 builder = "cmake"
 dir = "examples/rv-virt-threadx/rust/listener"
+bringup = "src/rv_virt_threadx_listener_bringup"
+image = "rv-virt-threadx-cyclonedds"
 
-[[fixture]]
-# phase-344 W2 — the cyclonedds build of this rust leaf is driven through
-# `build_threadx_cmake_rmw` (just/threadx-riscv64.just) into `build-cyclonedds/`,
-# NOT through cargo. Without a row its output was unattributable and
-# `row_artifact_root()` named a `target/` dir nothing writes.
+# phase-531 W7 — a one-package workspace like the Rust talker above: its
+# package keeps its CMakeLists and builds as the Cyclone image's OWNED entry.
+[[workspace_fixture]]
+id = "threadx-riscv64-rust-cyclonedds-service-server"
 platform = "threadx-riscv64"
 lang = "rust"
 rmw = "cyclonedds"
 builder = "cmake"
 dir = "examples/rv-virt-threadx/rust/service-server"
+bringup = "src/rv_virt_threadx_service_server_bringup"
+image = "rv-virt-threadx-cyclonedds"
 
-[[fixture]]
-# phase-344 W2 — the cyclonedds build of this rust leaf is driven through
-# `build_threadx_cmake_rmw` (just/threadx-riscv64.just) into `build-cyclonedds/`,
-# NOT through cargo. Without a row its output was unattributable and
-# `row_artifact_root()` named a `target/` dir nothing writes.
+# phase-531 W7 — a one-package workspace like the Rust talker above: its
+# package keeps its CMakeLists and builds as the Cyclone image's OWNED entry.
+[[workspace_fixture]]
+id = "threadx-riscv64-rust-cyclonedds-service-client"
 platform = "threadx-riscv64"
 lang = "rust"
 rmw = "cyclonedds"
 builder = "cmake"
 dir = "examples/rv-virt-threadx/rust/service-client"
+bringup = "src/rv_virt_threadx_service_client_bringup"
+image = "rv-virt-threadx-cyclonedds"
 
-[[fixture]]
-# phase-344 W2 — the cyclonedds build of this rust leaf is driven through
-# `build_threadx_cmake_rmw` (just/threadx-riscv64.just) into `build-cyclonedds/`,
-# NOT through cargo. Without a row its output was unattributable and
-# `row_artifact_root()` named a `target/` dir nothing writes.
+# phase-531 W7 — a one-package workspace like the Rust talker above: its
+# package keeps its CMakeLists and builds as the Cyclone image's OWNED entry.
+[[workspace_fixture]]
+id = "threadx-riscv64-rust-cyclonedds-action-server"
 platform = "threadx-riscv64"
 lang = "rust"
 rmw = "cyclonedds"
 builder = "cmake"
 dir = "examples/rv-virt-threadx/rust/action-server"
+bringup = "src/rv_virt_threadx_action_server_bringup"
+image = "rv-virt-threadx-cyclonedds"
 
-[[fixture]]
-# phase-344 W2 — the cyclonedds build of this rust leaf is driven through
-# `build_threadx_cmake_rmw` (just/threadx-riscv64.just) into `build-cyclonedds/`,
-# NOT through cargo. Without a row its output was unattributable and
-# `row_artifact_root()` named a `target/` dir nothing writes.
+# phase-531 W7 — a one-package workspace like the Rust talker above: its
+# package keeps its CMakeLists and builds as the Cyclone image's OWNED entry.
+[[workspace_fixture]]
+id = "threadx-riscv64-rust-cyclonedds-action-client"
 platform = "threadx-riscv64"
 lang = "rust"
 rmw = "cyclonedds"
 builder = "cmake"
 dir = "examples/rv-virt-threadx/rust/action-client"
+bringup = "src/rv_virt_threadx_action_client_bringup"
+image = "rv-virt-threadx-cyclonedds"
 
 # phase-535 W5 (RFC-0122 D1) — the threadx-riscv64 example pairs as images
 # of the behaviour bringups (zenoh; Cyclone for C/C++ pubsub). The cells
@@ -6930,21 +6952,29 @@ cmake_defs = { NROS_PLATFORM = "threadx", NROS_BOARD = "rv-virt-threadx" }
 #                   about the fixture)
 # ===========================================================================
 
-# phase-535 W4 — kept (RFC-0122: a leaf may stay, with its reason):
-# `zephyr_rust_zenoh_action_goal_completion_rate` reads this leaf's
-# `reply-slot: refusals=` heartbeat, which the workspace action server does not
-# print. Issue 2313 moved this leaf's cyclonedds row to the workspace image;
-# the leaf retires once the workspace action server prints the heartbeat
-# (issue 2313's follow-up).
-[[fixture]]
+# phase-535 W4 — kept as its own example (RFC-0122: a leaf may stay, with its
+# reason): `zephyr_rust_zenoh_action_goal_completion_rate` reads this
+# example's `reply-slot: refusals=` heartbeat, which the workspace action
+# server does not print. Issue 2313 moved its cyclonedds row to the workspace
+# image. phase-531 W7 made it a one-package workspace like the Rust talker:
+# the base `prj.conf` is the bringup's `boards/native_sim_native_64/prj.conf`,
+# the image's `os_config` names the zenoh fragment, and the image turns on
+# the node's `reply-slot-diag` feature. The west role, build name and id are
+# the leaf's, so the consumer resolves the same build dir.
+[[workspace_fixture]]
+id = "zephyr-rust-action-server-zenoh"
 platform = "zephyr"
 lang = "rust"
 rmw = "zenoh"
-builder = "west"
 dir = "examples/zephyr/rust/action-server"
+bringup = "src/zephyr_action_server_node_bringup"
+image = "zephyr_zenoh"
 board = "native_sim/native/64"
-conf_files = ["prj.conf"]
-west_image = "zephyr_zenoh"
+west_role = "action-server"
+west_build_name = "build-rust-action-server-zenoh"
+west_id = "zephyr/native_sim/native/64/rust/action-server/zenoh"
+node_features = ["reply-slot-diag"]
+skip_probe = true
 
 # phase-482 W3 — the ported ROS 2 tutorial publisher on Zephyr, the
 # (ZephyrQemuCortexM, Cpp, Port) cell. Port 10898 =

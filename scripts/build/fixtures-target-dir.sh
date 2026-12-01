@@ -103,8 +103,10 @@
 # phase-531 W7 — `nuttx`, `threadx-riscv64` and `freertos` LEFT the list: their
 # last Rust `[[fixture]]` rows (the logging smokes, the condvar contract and the
 # FreeRTOS benches) became owned-entry workspace rows, and an entry here with no
-# rust row is one the gate cannot check (A1).
-export NROS_FIXTURE_SHARED_PLATFORMS="${NROS_FIXTURE_SHARED_PLATFORMS:-baremetal linux threadx-linux}"
+# rust row is one the gate cannot check (A1). `threadx-linux` left with the
+# same move: its last Rust `[[fixture]]` row, the connect-forever listener,
+# became a workspace row.
+export NROS_FIXTURE_SHARED_PLATFORMS="${NROS_FIXTURE_SHARED_PLATFORMS:-baremetal linux}"
 
 # _nros_fixture_variant_sig <cargo-args> <envstr>
 # Signature of everything in the grouping key BEYOND platform+triple.

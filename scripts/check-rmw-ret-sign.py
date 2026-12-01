@@ -289,7 +289,7 @@ def scan_multiplexers(rel):
 # attributes to a nearby slot name) — the list shrinks, it never grows.
 BASELINE = {
     "examples/linux/cpp/parameters/src/cpp_parameters/src/main.cpp": 1,
-    "examples/zephyr/rust/action-server/node/src/lib.rs": 1,
+    "examples/zephyr/rust/action-server/src/zephyr_action_server_node/src/lib.rs": 1,
     "packages/api/nros/src/node_runtime.rs": 1,
     "packages/rmw/cffi/tests/request_sequence.rs": 1,
     "packages/rmw/cyclonedds/nros-rmw-cyclonedds/tests/graph_node_set.cpp": 1,

@@ -829,6 +829,17 @@ from before W6.
     the other, so the talker stays a leaf until that decision.
     The maintainer DEFERRED that decision on 2026-11-12, so the talker stays
     a leaf until it is taken.
+    **Unblocked by W7 (2026-12-01) without that decision.** The talker and
+    the other five `rv-virt-threadx/rust/*` examples are one-package
+    workspaces whose package KEEPS its `CMakeLists.txt` and Corrosion import
+    (`nros_threadx_rv64_rust_app`), and each image names that package as its
+    OWNED `entry` (RFC-0071 D19). An owned CMake package goes through the
+    workspace's CMake road, not the Rust-rooted generated entry that D7
+    refuses, so Cyclone links. Measured on the talker: both images build, the
+    zenoh image publishes on QEMU, and
+    `test_threadx_riscv64_cyclonedds_two_qemu_rust_pubsub` passes with the
+    talker and listener both on this road. Issue 2313's question (a
+    GENERATED Rust entry with Cyclone) is unchanged.
 - **`examples/linux/c/custom-platform` (branch
   `phase-531-w6-linux-c-custom-platform`).** A one-package workspace where it
   stands (RFC-0122 D2: "stays a single-node workspace: it witnesses the
