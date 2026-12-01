@@ -1,6 +1,6 @@
 # Phase 594 — Guidelines: the project's rules, one per file
 
-**Status (2026-12-01). OPEN: W0 done; W1+W2, W3, W4 and W5 built (154 guidelines; W4's CLAUDE.md block applied on the user's approval), in review; W5's CLAUDE.md block awaits the user; W6–W8 open.**
+**Status (2026-12-01). OPEN: W0 done; W1+W2, W3, W4 and W5 built (154 guidelines; the W4 and W5 CLAUDE.md blocks applied on the user's approval), in review; W6–W8 open.**
 Implements [RFC-0147](../design/0147-guidelines-series.md). Lands after the
 nros12 cut, unless 243 rules otherwise.
 
@@ -148,12 +148,12 @@ leaving one-line pointers.
 
 ### W5 — Slice 4: CLAUDE.md Pitfall index
 
-- **Status:** OPEN (guidelines built 2026-12-01; the CLAUDE.md diff awaits the user's approval)
+- **Status:** OPEN (built 2026-12-01; CLAUDE.md block applied 2026-12-02 on the user's approval; in review)
 - **Built:** 37 new guidelines, GL-0118–GL-0154. GL-0008, GL-0042, GL-0056,
   GL-0057, GL-0083 and GL-0116 gained How-to-apply text, and GL-0008, GL-0056,
   GL-0083 and GL-0116 gained the gates that already enforced them.
-- **Proposed CLAUDE.md diff (not applied):** "Pitfall index" 850 → 99 lines;
-  CLAUDE.md 1,024 → 273 on top of W4's diff.
+- **CLAUDE.md (applied 2026-12-02, the user's ruling):** "Pitfall index" 850 →
+  99 lines; CLAUDE.md 1,024 → 273.
 - As W4.
 - **Acceptance:** as W4.
 
