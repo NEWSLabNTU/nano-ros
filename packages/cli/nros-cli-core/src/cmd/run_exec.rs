@@ -1508,6 +1508,10 @@ pub fn execute_report_gated(
     let (tx, rx) = ts::channel();
     let mut log = Some(log);
     let mut consoles = Vec::new();
+    // A compact-log image's records are decoded before anything reads the
+    // console: the echo, the log and the `--expect` grading all see text.
+    let table = crate::compact_log::table_for(crate::cmd::run_plan::elf(plan));
+    let decoded = |r| crate::compact_log::Decoding::new(r, table.clone());
     let chains = group.chain_log();
     match group.spawn("runner", cmd) {
         Ok(m) => {
@@ -1516,7 +1520,7 @@ pub fn execute_report_gated(
             if console_cmd.is_some() {
                 let (side_tx, _side_rx) = ts::channel();
                 ts::spawn_console(
-                    out,
+                    decoded(out),
                     Box::new(io::stderr()),
                     None,
                     ts::Grade::default(),
@@ -1524,7 +1528,7 @@ pub fn execute_report_gated(
                 );
             } else {
                 consoles.push(ts::spawn_console(
-                    out,
+                    decoded(out),
                     console_out(sink),
                     log.take(),
                     grade.clone(),
@@ -1555,7 +1559,7 @@ pub fn execute_report_gated(
             Ok(m) => {
                 let out = m.child.stdout.take().expect("piped");
                 consoles.push(ts::spawn_console(
-                    out,
+                    decoded(out),
                     console_out(sink),
                     log.take(),
                     grade.clone(),

@@ -941,6 +941,7 @@ dependencies = [
  "nros-lang",
  "nros-launch-parser",
  "nros-launcher",
+ "nros-log-wire",
  "nros-msg-to-idl",
  "nros-orchestration-ir",
  "nros-params",
@@ -1039,6 +1040,10 @@ dependencies = [
  "tempfile",
  "toml",
 ]
+
+[[package]]
+name = "nros-log-wire"
+version = "0.6.0"
 
 [[package]]
 name = "nros-msg-to-idl"
