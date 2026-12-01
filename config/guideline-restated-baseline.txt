@@ -1,0 +1,4 @@
+# RFC-0147 D7.4: paragraphs that restated a guideline's rule without linking it
+# on the day `guideline-restated` landed, as `GL-NNNN <path>`. This list may only
+# shrink: link the guideline (or cut the copy), then run
+#   python3 scripts/guidelines.py --update-restated-baseline

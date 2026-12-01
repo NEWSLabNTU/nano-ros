@@ -21,7 +21,8 @@ superseded-by: null
 - **W0 approved the same day,** with two open questions ruled:
   - process rules get a new category L;
   - legacy ids are dropped once migration ends (D10).
-- **Still open:** the restatement thresholds (question 2). W7 measures them.
+- **Question 2 settled in W7:** the restatement thresholds were measured on the
+  converted corpus and set there.
 
 ## Summary
 
@@ -230,7 +231,8 @@ first file written.
 3. **`guideline-index`.** The generated checklist matches a fresh generation.
 4. **`guideline-restated`, against restatement.**
    - Each active guideline's `## Rule` paragraph is normalized: lower case,
-     punctuation and markup stripped. It is then cut into 8-word shingles.
+     punctuation, markup and code spans stripped. It is then cut into 6-word
+     shingles.
    - A paragraph elsewhere in the scanned set is a restatement when it shares
      at least 3 shingles, or 40% of a short rule's shingles, and it neither
      links the guideline's file nor names its `GL-` id.
@@ -242,8 +244,7 @@ first file written.
      only links the guideline passes.
    - Text that already existed when the check landed goes into
      `config/guideline-restated-baseline.txt`. That baseline may only shrink.
-   - Thresholds are tuned on the W2 corpus, and the false-positive rate is
-     measured there (open question 2).
+   - Thresholds were tuned on the converted corpus (question 2, set in W7).
 
 All four run in `just check fast`, so every pull request runs them. They are
 gate scripts, so the PR that adds them takes a full gate.
@@ -318,9 +319,14 @@ both numbers, so nobody reads a moved line as a deleted one.
 ## Open questions
 
 1. **Category L.** Ruled 2026-12-01: yes, a new category L (D5).
-2. **Restatement thresholds.** 3 shared 8-word shingles, or 40% for a short
-   rule, is a starting point. W7 measures false positives on the converted
-   corpus and sets the final numbers before the check leaves report mode.
+2. **Restatement thresholds.** Set in W7 (2026-12-02), as the user ruled. The
+   numbers are 6-word shingles with code spans stripped, and a hit at 3 shared
+   or 40% of a short rule. On the converted corpus they found 5 paragraphs,
+   all real restatements, and 0 false positives.
+   - The starting point (8-word shingles, code kept) found 4: 2 real, and 2
+     false positives that matched only code and path spellings.
+   - One step looser (2 shared or 30%) adds a false positive: a quoted doc
+     title.
 3. **Legacy ids.** Ruled 2026-12-01: dropped after the migration. References
    are rewritten per slice, findings logs get one mapping table, and a gate
    refuses a bare legacy id afterwards (D10).

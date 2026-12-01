@@ -485,6 +485,15 @@ guideline-index:
 guideline-gate-links:
     @python3 scripts/guidelines.py --check-gate-links
 
+# RFC-0147 D7.4 (phase-594 W7) -- a paragraph in CLAUDE.md, AGENTS.md, docs/,
+# book-internals/ or .claude/skills/ that shares 3 six-word shingles (or 40%)
+# with a guideline's `## Rule`, and neither links the file nor names its GL-
+# id, is a restatement. config/guideline-restated-baseline.txt may only shrink.
+# guideline: GL-0053
+[private]
+guideline-restated:
+    @python3 scripts/guidelines.py --check-restated
+
 # issue 1103 — a phase SECTION whose declared `**Files:**` all exist while its
 # boxes stay open. `check-roadmap-claims` beside this compares a document against
 # ITSELF (status text vs box counts, an `**Owns:**` link vs an issue's

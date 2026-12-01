@@ -141,7 +141,8 @@ all confirmed this run:
 The rule that follows: grep for every sibling before fixing, land ONE shared
 helper rather than a second spelling, and record the sweep command in the commit
 message so it can be re-run. Added as a `CLAUDE.md` practice ("Fix the CLASS,
-not the reported site") and cross-linked from both #326 and #328.
+not the reported site") and cross-linked from both #326 and #328. It is now
+[GL-0055](../guidelines/0055-class-fixes-sweep-siblings.md).
 
 **Second-order version of the same problem — gates narrower than their rule.**
 Four found this run: #321 (the marker gate lints sources whose binaries the sweep

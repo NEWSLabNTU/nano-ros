@@ -1,6 +1,6 @@
 # Phase 594 — Guidelines: the project's rules, one per file
 
-**Status (2026-12-01). OPEN: W0 done; W1+W2, W3, W4 and W5 built (154 guidelines; the W4 and W5 CLAUDE.md blocks applied on the user's approval), and W6's gate, in review; W7–W8 open.**
+**Status (2026-12-01). OPEN: W0 done; W1+W2, W3, W4 and W5 built (154 guidelines; the W4 and W5 CLAUDE.md blocks applied on the user's approval), and W6's and W7's gates, in review; W8 open.**
 Implements [RFC-0147](../design/0147-guidelines-series.md). Lands after the
 nros12 cut, unless 243 rules otherwise.
 
@@ -185,7 +185,24 @@ leaving one-line pointers.
 
 ### W7 — Against restatement
 
-- **Status:** OPEN
+- **Status:** OPEN (built 2026-12-02; in review)
+- **Measured (2026-12-02):** 0 false positives at the chosen thresholds (6-word
+  shingles, code spans stripped, 3 shared or 40%). All 5 hits were real
+  restatements:
+  - GL-0094 twice, in AGENTS.md and phase-489;
+  - GL-0122 in AGENTS.md;
+  - GL-0105 in a phase-555 data file;
+  - GL-0055 in the 2026-07-28 findings log.
+
+  Each now links its guideline, so the baseline is seeded empty. The
+  RFC's starting point (8-word shingles, code kept) found 2 of those 5 plus
+  2 false positives on code and path spellings. Looser thresholds (2 shared
+  or 30%) add a false positive.
+- **Built:** `guideline-restated` in `scripts/guidelines.py` (GL-0053), with
+  six self-test cases:
+  - refused: a copied rule, a lightly reworded rule, a stale baseline entry;
+  - passed: a paragraph that links the guideline, one that names it, a
+    baselined one.
 - `guideline-restated` (D7.4) in report mode first: run on the converted
   corpus, record false positives, then set the thresholds (RFC-0147 open
   question 2). It becomes a refusal once the false-positive rate on the

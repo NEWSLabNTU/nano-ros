@@ -105,7 +105,7 @@ What does not hold is the ladder's "when" column against the cadence ruling:
 
 ### RFC-0066: keep
 
-Its two rules are live, and CLAUDE.md quotes them: a feature is a node
+Its two rules are live, now [GL-0105](../../guidelines/0105-feature-is-a-node-package.md): a feature is a node
 package, and a configuration is a fixture axis.
 
 - `examples/workspaces/features/` exists, and the language workspaces carry

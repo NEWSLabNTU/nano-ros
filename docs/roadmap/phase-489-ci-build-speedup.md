@@ -128,7 +128,7 @@ workspace-all, cli-tests, test-unit and compile-smoke. Run them as sibling
 jobs that the `CI` aggregator waits on, so the critical path is the longest
 one (`check fast`, about 10–15 min) plus setup, not their sum (about 33 min).
 
-The aggregator stays the ONE required context (CLAUDE.md: never add a job
+The aggregator stays the ONE required context ([GL-0094](../guidelines/0094-required-check-is-ci-only.md): never add a job
 name to the required set). Each sibling restores the same CLI cache, which
 W3 makes cheap.
 
