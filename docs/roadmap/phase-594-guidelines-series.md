@@ -1,0 +1,154 @@
+# Phase 594 — Guidelines: the project's rules, one per file
+
+**Status (2026-12-01). OPEN: W0 drafted (RFC-0147, for review); nothing converted.**
+Implements [RFC-0147](../design/0147-guidelines-series.md). Lands after the
+nros12 cut, unless 243 rules otherwise.
+
+## Why
+
+The project's rules are stated in four places, which drift apart:
+
+- the audit checklist, 54 items, 551 lines;
+- CLAUDE.md's Practices (about 555 lines) and Pitfall index (about 850 lines);
+- AGENTS.md's Practices & Pitfalls (217 lines);
+- the RFCs and issues the rules came from.
+
+The user ruled (2026-12-01) that rules become a numbered series of one rule
+per file, gated in both directions. The restated copies are then deleted,
+leaving one-line pointers.
+
+## Scope
+
+- **In:**
+  - every rule-shaped statement in the checklist, AGENTS.md "Practices &
+    Pitfalls", and CLAUDE.md "Practices" and "Pitfall index";
+  - the series tooling (reservation, schema, index generator);
+  - the four gates of RFC-0147 D7;
+  - audit-nets reading nets from guidelines;
+  - the `/audit` skill reading guidelines through the index.
+- **Out:**
+  - the RFCs' own design text;
+  - the book;
+  - rules in other docs (`docs/development/*`, `book-internals/`), which
+    the restatement check will report later;
+  - changing any rule's substance. A conflict between two sources goes to
+    the user, not into a guideline.
+- **CLAUDE.md:** this phase never edits it directly. Each CLAUDE.md slice is
+  an exact diff, sent to the manager for the user.
+
+## Baseline (origin/main 7f97f7c754, 2026-12-01)
+
+| Source | Lines | Rule-shaped entries (first count) |
+| --- | ---: | ---: |
+| `docs/development/codebase-audit-checklist.md` | 551 | 54 items, 23 nets |
+| CLAUDE.md, whole | 1,496 | — |
+| CLAUDE.md "Practices" (lines 89–643) | 555 | 41 top-level bullets |
+| CLAUDE.md "Pitfall index" (lines 644–1493) | 850 | 72 top-level bullets |
+| AGENTS.md, whole | 980 | — |
+| AGENTS.md "Practices & Pitfalls" (lines 698–914) | 217 | 62 bullets |
+
+## Work items
+
+### W0 — RFC and plan
+
+- **Status:** OPEN (drafted 2026-12-01)
+- RFC-0147 and this phase, reviewed by the manager and ruled where they ask.
+- **Acceptance:** open questions 1–3 answered, and the RFC flipped to Stable.
+
+### W1 — Series tooling
+
+- **Status:** OPEN
+- **Reservation:** a new `guideline-new` recipe plus `scripts/reserve-guideline-id.sh`
+  over `scripts/lib/reserve-ref.sh`, with refs in `refs/guideline-ids/`.
+- **Docs:** `docs/guidelines/README.md`, holding the series rules and the
+  audit method moved from the checklist (D4).
+- **Generator:** `scripts/gen-guideline-index.py`.
+- **Nets:** `scripts/audit-nets.py` reads `nets:` from guideline frontmatter
+  (D6). Its self-test keeps the negative control that a span not starting
+  `git grep` is ignored.
+- **Gates:** `guideline-schema` and `guideline-index` (D7.1, D7.3). Each has
+  a `--self-test` that plants its defect, and both are on `just check fast`.
+- **The first guideline, GL-0001:** "a gate names the rule it enforces, and a
+  rule names its gate".
+- **Lands with W2,** because the generator needs content to be the checklist.
+- **Acceptance:**
+  - each self-test goes red on its planted defect;
+  - `audit-nets.py --check` runs the same nets as before. Compare the
+    before/after net lists: same count, same commands;
+  - a full gate on the 241 chain, since this adds gate scripts.
+
+### W2 — Slice 1: the audit checklist
+
+- **Status:** OPEN
+- Each of the 54 items is classified (rule, reference or stale, D3), and the
+  rules become guidelines. Legacy ids are kept.
+- The checklist is replaced by its generated index, and its method text
+  moves to the README.
+- The `/audit` skill reads the README method and the index.
+- **Acceptance:**
+  - `wc -l` of the checklist before and after, plus the lines of the new
+    guideline files, are in the PR body;
+  - every legacy id resolves through the index;
+  - `audit-nets.py --since <last baseline>` gives the same totals as on
+    main.
+
+### W3 — Slice 2: AGENTS.md
+
+- **Status:** OPEN
+- Each bullet of "Practices & Pitfalls" is classified. A rule already
+  converted in W2 becomes a pointer to that guideline, and a new rule becomes
+  a new file. The restated text is deleted.
+- **Acceptance:**
+  - AGENTS.md line count down, measured;
+  - conflicts with the checklist are listed for a ruling, not resolved
+    silently.
+
+### W4 — Slice 3: CLAUDE.md Practices
+
+- **Status:** OPEN
+- Same as W3, but delivered as an exact diff to the manager, for the user.
+  Guideline files and the AGENTS.md side land in a PR. The CLAUDE.md hunk
+  lands only once approved.
+- **Acceptance:** the diff, its line count, and the classification table go
+  to the manager. The PR lands after approval.
+
+### W5 — Slice 4: CLAUDE.md Pitfall index
+
+- **Status:** OPEN
+- As W4.
+- **Acceptance:** as W4.
+
+### W6 — The gate-to-rule direction
+
+- **Status:** OPEN
+- `guideline-gate-links` (D7.2), with `config/guideline-gate-baseline.txt`
+  seeded with the recipes unlinked on the day it lands.
+- Recipes the slices cover get their `# guideline:` line as each slice lands.
+  The plumbing recipes get `none -- <reason>`.
+- **Acceptance:**
+  - the self-test refuses a guideline naming a missing recipe, a recipe
+    naming a missing guideline, and a one-sided link;
+  - the baseline can only shrink;
+  - its size is reported per slice.
+
+### W7 — Against restatement
+
+- **Status:** OPEN
+- `guideline-restated` (D7.4) in report mode first: run on the converted
+  corpus, record false positives, then set the thresholds (RFC-0147 open
+  question 2). It becomes a refusal once the false-positive rate on the
+  corpus is zero, with a shrinking baseline for what pre-existed.
+- **Acceptance:**
+  - the self-test refuses a copied rule and a lightly reworded one;
+  - a paragraph that links the guideline passes;
+  - the measured false-positive count is written here.
+
+## Acceptance (phase)
+
+- Every rule-shaped entry of the three sources is a guideline, a pointer, a
+  reference line or deleted, as each slice's table records.
+- The checklist is generated, and audit-nets reads guidelines only.
+- Both gate directions and the restatement check run on `just check fast`,
+  with baselines that only shrink.
+- CLAUDE.md, AGENTS.md and the checklist line counts are reported before and
+  after.
