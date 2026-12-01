@@ -79,14 +79,19 @@ the newest.
 - **When:** monthly, on a day announced in advance.
 - **The cut:** on that day `release/nrosN` is branched from `main`. It is not
   re-cut from a newer `main` afterwards.
-- **The bar:** the five release lanes are measured on the branch:
+- **The bar:** the release lanes are measured on the branch. They are the
+  `LANES` that `scripts/release/release-lanes-green.py` reads, which today
+  are five lanes in four workflows:
   - `nightly.yml`;
+  - `run-matrix.yml` job `tier 1 (cells)`;
+  - `run-matrix.yml` job `tier 2 (1-wise matrix)`;
   - `host-tests.yml`;
-  - `live-peer.yml`;
-  - `run-matrix.yml` tier 1 and tier 2.
+  - `live-peer.yml`.
 
-  The island CI (`island-snapshot-check.yml`) is measured there too. The
-  branch only changes by cherry-pick, so a green run stays meaningful.
+  `LANES` stays the one list, so a lane added there joins the bar. The safety
+  island's own CI runs against the branch's candidate too: its fresh
+  `nros build` and its Zephyr FVP lane, where nros12's B43 and B44 were found.
+  The branch only changes by cherry-pick, so a green run stays meaningful.
 - **Blockers:** a blocker is fixed on `main` first, then reaches the branch as
   `git cherry-pick -x <main-sha>`.
 - **Freeze:** the migration page and the breaking-change list freeze at the
@@ -131,8 +136,7 @@ amendment applies to releases from nros13 on.
 
 `nros setup` with no channel installs the latest stable release. The book
 documents nightly as opt-in. It says what a nightly promises (it passed
-`ci gate` and the installed probe) and what it does not (the five release
-lanes).
+`ci gate` and the installed probe) and what it does not (the release lanes).
 
 ## D6 — nros12 is the last release cut the old way
 
@@ -143,7 +147,7 @@ publishes.
 ## Alternatives considered
 
 - **Keep one channel and relax the lane bar.** Fixes would ship sooner, but
-  stable would no longer mean the five lanes passed. Rejected: nightly gives
+  stable would no longer mean the release lanes passed. Rejected: nightly gives
   speed without weakening stable.
 - **Keep cutting stable from `main` and retry until one commit passes every
   lane.** This is the nros12 experience. Its cost grows with how fast `main`

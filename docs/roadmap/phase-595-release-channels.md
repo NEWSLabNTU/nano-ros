@@ -50,8 +50,12 @@ writes down the policy.
 
 - **Status:** OPEN
 - `release/nrosN` is branched from `main` on the announced day.
-- The five lanes and `island-snapshot-check.yml` run on the branch.
-- `scripts/release/release-lanes-green.py` reads the branch's runs, not `main`'s.
+- The release lanes run on the branch. They are `LANES` in
+  `scripts/release/release-lanes-green.py`, which today holds five lanes in four workflows:
+  `nightly.yml`, `run-matrix.yml` tier 1 and tier 2, `host-tests.yml` and `live-peer.yml`.
+- The safety island's CI runs against the branch's candidate: its fresh `nros build` and its
+  Zephyr FVP lane.
+- `release-lanes-green.py` reads the branch's runs, not `main`'s.
 - `release-branch-frozen.py` keeps refusing any commit on top of the cut that is not a `-x`
   cherry-pick. It also refuses re-cutting a stable name from `main`.
 - AGENTS.md "Release branches" is rewritten to match, applying from nros13.
@@ -78,7 +82,7 @@ writes down the policy.
 
 - **Status:** OPEN
 - The install pages say that stable is the default. They show nightly as opt-in, and state what
-  a nightly promises (`ci gate` plus the installed probe) and what it does not (the five release
+  a nightly promises (`ci gate` plus the installed probe) and what it does not (the release
   lanes).
 - **Acceptance:** the install page shows the two channels, with commands told apart from their
   output.
