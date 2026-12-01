@@ -73,7 +73,7 @@ fn declarative_zenoh_to_xrce_bridge_to_nros_listener(zenohd_unique: ZenohRouter)
         .to_path_buf();
 
     let zenoh_locator = zenohd_unique.locator();
-    let agent = XrceAgent::start_unique().expect("XRCE Agent start");
+    let mut agent = XrceAgent::start_unique().expect("XRCE Agent start");
     let xrce_locator = agent.addr().to_string();
     let domain = nros_tests::unique_ros_domain_id();
     // The agent's accept loop needs ~1 s to settle before clients connect (else
@@ -122,12 +122,14 @@ fn declarative_zenoh_to_xrce_bridge_to_nros_listener(zenohd_unique: ZenohRouter)
     let mut listener =
         ManagedProcess::spawn_image(listener_cmd, "xrce-listener-declarative-bridge")
             .expect("spawn xrce listener");
-    listener
-        .wait_for_output_pattern(
-            nros_tests::output::INT32_SINK_READY_MARKER,
-            Duration::from_secs(8),
-        )
-        .expect("xrce listener did not become ready");
+    // Issue 3071 (B63) — wait on the listener's own XRCE session outcome, not
+    // a fixed 8 s, and name the stage when it does not come.
+    nros_tests::fixtures::wait_for_xrce_client_ready(
+        &mut listener,
+        &mut agent,
+        nros_tests::output::INT32_SINK_READY_MARKER,
+    )
+    .expect("xrce listener did not become ready");
 
     let talker_binary = build_native_talker_header()
         .require("talker `header` (row `header-chatter-talker`)")
