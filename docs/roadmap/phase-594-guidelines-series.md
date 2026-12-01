@@ -1,6 +1,6 @@
 # Phase 594 — Guidelines: the project's rules, one per file
 
-**Status (2026-12-01). OPEN: W0 done; W1+W2 built (57 guidelines, the checklist generated), in review; W3–W8 open.**
+**Status (2026-12-01). OPEN: W0 done; W1+W2 and W3 built (91 guidelines; checklist generated; AGENTS.md pointers), in review; W4–W8 open.**
 Implements [RFC-0147](../design/0147-guidelines-series.md). Lands after the
 nros12 cut, unless 243 rules otherwise.
 
@@ -112,7 +112,15 @@ leaving one-line pointers.
 
 ### W3 — Slice 2: AGENTS.md
 
-- **Status:** OPEN
+- **Status:** OPEN (built 2026-12-01 on top of W1+W2; in review, not merged)
+- **Ruled 2026-12-01 (user):** the tier rule names `just ci gate` plus the
+  tier-by-diff rule (the `just ci l1` wording goes); numbers are reserved only
+  through the `*-new` recipes (the "check origin's highest id" sentence goes;
+  "never `git add` open.md" stays).
+- **Measured:** "Practices & Pitfalls" 217 → 88 lines; AGENTS.md 980 → 851.
+  62 bullets classified: 50 rules (13 pointers to W2 guidelines, 34 new
+  guidelines GL-0058–GL-0091, 3 merged into those), 12 reference lines kept
+  short, 1 stale bullet deleted. GL-0008 gained the `ffi-struct-mirrors` gate.
 - Each bullet of "Practices & Pitfalls" is classified. A rule already
   converted in W2 becomes a pointer to that guideline, and a new rule becomes
   a new file. The restated text is deleted.

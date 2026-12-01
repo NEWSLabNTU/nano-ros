@@ -6,7 +6,8 @@ legacy:
 - B2
 status: active
 source: []
-gate: convention
+gate:
+- ffi-struct-mirrors
 nets: []
 incidents: []
 since: 2026-12
@@ -23,3 +24,11 @@ config is current, and no `#[no_mangle]` symbol is defined twice.
 
 A layout the other side does not expect corrupts silently; a duplicate
 symbol is the E0428 class.
+
+## How to apply
+
+A struct mirrored by hand on the other side drifts when a field is appended
+(QoS `tx_express` and `callback_group` did, three times): a mirror-only unit
+passes a shorter struct by value and the tail field is garbage.
+`ffi-struct-mirrors` and the cross-include unit in `check-c` catch it. Include
+order is one-way: `nros_cpp_ffi.h` before `component.h`.
