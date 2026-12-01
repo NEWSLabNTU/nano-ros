@@ -187,6 +187,23 @@ function(nros_stack_floor_cargo_env _target)
     _nros_stack_floor_merge_env(${_env_target} RUSTFLAGS "-Csave-temps")
     _nros_stack_floor_merge_env(${_env_target} CFLAGS "${_cflags}")
     _nros_stack_floor_merge_env(${_env_target} CXXFLAGS "${_cflags}")
+    # No compiler cache, as on the Zephyr lanes: a sccache hit restores the
+    # rlib and not the save-temps bitcode, and cc-rs adopts a sccache
+    # RUSTC_WRAPPER for the C it compiles, whose hit drops the `.su`
+    # (issues 2400 and 3058). An empty value disables the wrapper.
+    _nros_stack_floor_set_env(${_env_target} RUSTC_WRAPPER "")
+endfunction()
+
+# Set `_var=_value` in a Corrosion env target's environment, replacing any
+# `_var=` entry already there.
+function(_nros_stack_floor_set_env _env_target _var _value)
+    get_target_property(_envs ${_env_target} ${_CORR_PROP_ENV_VARS})
+    if(NOT _envs)
+        set(_envs "")
+    endif()
+    list(FILTER _envs EXCLUDE REGEX "^${_var}=")
+    list(APPEND _envs "${_var}=${_value}")
+    set_target_properties(${_env_target} PROPERTIES ${_CORR_PROP_ENV_VARS} "${_envs}")
 endfunction()
 
 # The same flags as `cmake -E env` rows, for a cargo command Corrosion does not
@@ -219,6 +236,7 @@ function(nros_stack_floor_cargo_env_list _out)
         "RUSTFLAGS=-Csave-temps"
         "CFLAGS=${_cflags}"
         "CXXFLAGS=${_cflags}"
+        "RUSTC_WRAPPER="
         PARENT_SCOPE)
 endfunction()
 
@@ -293,6 +311,64 @@ function(_nros_stack_floor_tools _what _ok)
     set(${_ok} TRUE PARENT_SCOPE)
 endfunction()
 
+# No compile of a walked image goes through a compiler cache. A sccache hit
+# restores the object and NOT the `.su` / `.ci` files `-fstack-usage` and
+# `-fcallgraph-info` write beside it (measured, sccache 0.17.0: a miss writes
+# `t.o` and `t.su`, a hit writes `t.o` only), so every file served from the
+# cache reaches the walk with no frame, and WHICH files those are depends on
+# what the cache holds: two builds of one commit disagree (issue 3058, the C
+# twin of issue 2400's `RUSTC_WRAPPER=`). The launcher can come from
+# `-DCMAKE_C_COMPILER_LAUNCHER` (the Zephyr fixture leaves), from a variable a
+# subdirectory sets for its own targets (CycloneDDS's
+# ProvideCycloneDDS.cmake), or from `RULE_LAUNCH_COMPILE` (Zephyr's ccache), so
+# all three are cleared on every target of the configure, once it has run and
+# every target exists. Called only where the walk applies to an image.
+function(_nros_stack_floor_uncached_compiles)
+    get_property(_once GLOBAL PROPERTY NROS_STACK_FLOOR_UNCACHED)
+    if(_once)
+        return()
+    endif()
+    set_property(GLOBAL PROPERTY NROS_STACK_FLOOR_UNCACHED TRUE)
+    set(_cleared "")
+    get_property(_global GLOBAL PROPERTY RULE_LAUNCH_COMPILE)
+    if(NOT "${_global}" STREQUAL "")
+        set_property(GLOBAL PROPERTY RULE_LAUNCH_COMPILE "")
+        list(APPEND _cleared "${_global}")
+    endif()
+    set(_dirs "${CMAKE_SOURCE_DIR}")
+    while(_dirs)
+        list(POP_FRONT _dirs _d)
+        get_property(_sub DIRECTORY "${_d}" PROPERTY SUBDIRECTORIES)
+        list(APPEND _dirs ${_sub})
+        get_property(_rule DIRECTORY "${_d}" PROPERTY RULE_LAUNCH_COMPILE)
+        if(NOT "${_rule}" STREQUAL "")
+            set_property(DIRECTORY "${_d}" PROPERTY RULE_LAUNCH_COMPILE "")
+            list(APPEND _cleared "${_rule}")
+        endif()
+        get_property(_targets DIRECTORY "${_d}" PROPERTY BUILDSYSTEM_TARGETS)
+        foreach(_t IN LISTS _targets)
+            get_target_property(_type "${_t}" TYPE)
+            if(_type STREQUAL "INTERFACE_LIBRARY" OR _type STREQUAL "UTILITY")
+                continue()
+            endif()
+            foreach(_p C_COMPILER_LAUNCHER CXX_COMPILER_LAUNCHER RULE_LAUNCH_COMPILE)
+                get_target_property(_l "${_t}" ${_p})
+                if(_l)
+                    set_property(TARGET "${_t}" PROPERTY ${_p} "")
+                    list(APPEND _cleared "${_l}")
+                endif()
+            endforeach()
+        endforeach()
+    endwhile()
+    if(_cleared)
+        list(REMOVE_DUPLICATES _cleared)
+        list(JOIN _cleared " | " _what)
+        message(STATUS "nano-ros: stack floor: this image's C/C++ compiles bypass the "
+            "compiler cache (${_what}): a cache hit restores the object but not the "
+            "-fstack-usage frames the walk reads")
+    endif()
+endfunction()
+
 # `-fstack-usage` on every target an image links, applied once the whole
 # configure has run. The images travel by GLOBAL property and the deferred
 # call takes no arguments: `cmake_language(DEFER … CALL fn "${_x}")` expands
@@ -326,6 +402,7 @@ function(_nros_stack_floor_apply_closures)
             endif()
         endforeach()
     endforeach()
+    _nros_stack_floor_uncached_compiles()
     _nros_stack_floor_decide_program_keys()
 endfunction()
 
@@ -855,6 +932,7 @@ endfunction()
 # (`<rclc/detail/sched_task_memory_zephyr.h>`), read off zephyr.elf; its
 # thread enters at the board runner's `zephyr_sched_task`.
 function(_nros_stack_floor_zephyr_write)
+    _nros_stack_floor_uncached_compiles()
     get_property(_cmd GLOBAL PROPERTY NROS_STACK_FLOOR_ZEPHYR_CMD)
     get_property(_dir GLOBAL PROPERTY NROS_STACK_FLOOR_ZEPHYR_DIR)
     get_property(_key GLOBAL PROPERTY NROS_STACK_FLOOR_ZEPHYR_KEY)

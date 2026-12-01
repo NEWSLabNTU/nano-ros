@@ -175,6 +175,31 @@ cmake-support-library:
     fi
     ./tests/cmake-support-library-tests.sh
 
+# Issue 3058 -- a walked image's C/C++ compiles bypass the compiler cache. A
+# sccache hit restores the object and not its `-fstack-usage` `.su`, so the
+# stack walk found no frame for those files and refused the image (re-cut 6's
+# aarch64 Zephyr red: one commit passed in one job and failed in the next,
+# depending on the cache). A three-library project, one per way a launcher
+# reaches a compile (the `-D` cache variable, a subdirectory's own variable as
+# CycloneDDS sets it, RULE_LAUNCH_COMPILE as Zephyr's ccache does), built into
+# fresh dirs against a private sccache: a walk-off control that HITS and loses
+# every `.su` (the negative control), then the walked build, which must keep
+# every `.su` and take no hit. Plus the FreeRTOS cargo env emptying
+# RUSTC_WRAPPER. Host compiler, ~10 s. Skips when sccache is absent.
+[group('needs:cmake')]
+[group('needs:cc')]
+stack-floor-compiler-cache:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if ! command -v sccache >/dev/null 2>&1; then
+        # shellcheck source=scripts/build/check-skip.sh
+        source scripts/build/check-skip.sh
+        nros_check_skip stack-floor-compiler-cache \
+            "no sccache on PATH (nros setup --tool sccache)"
+        exit 0
+    fi
+    ./tests/stack-floor-compiler-cache-tests.sh
+
 # Issue 2092 -- a SECOND Rust staticlib in one image (the Zephyr C++ message-FFI
 # archive, whole-archived beside `libnros_cpp.a`) must keep its own surface strong
 # and weaken every other global, or the compiler-rt intrinsics both archives

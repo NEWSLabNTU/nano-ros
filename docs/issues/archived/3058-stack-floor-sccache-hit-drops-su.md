@@ -1,15 +1,17 @@
 ---
 id: 3058
 title: "A Zephyr C file compiled through sccache has no stack frame for the walk: a cache hit restores the object and not its `-fstack-usage` file"
-status: open
+status: resolved
 type: bug
 severity: high
 area: [memory, zephyr, build, ci]
 found: 2026-11-30
+resolved: 2026-12-01
+resolved_in: "fix/3058-stack-walk-no-compiler-cache"
 related: [issue-2400, issue-2897]
 ---
 
-The C twin of the Rust half of [issue 2400](2400-stack-floor-from-measured-frames.md)'s
+The C twin of the Rust half of [issue 2400](../2400-stack-floor-from-measured-frames.md)'s
 cache defect: `nros_stack_floor_zephyr_cargo_env` already empties
 `RUSTC_WRAPPER`, because "a sccache hit restores the rlib and not the save-temps
 bitcode". The C files of a Zephyr image still go through sccache, and a hit drops
@@ -93,7 +95,8 @@ measurement above is the evidence for the mechanism.
 
 ## Interim for re-cut 7
 
-243 decides this with its user. Two honest options:
+Ruled (243's user, 2026-12-01): no interim; the fix lands before re-cut 7.
+The options that were on the table:
 - build the Zephyr fixture images with sccache disabled;
 - or one cold-cache rebuild of the failing image.
 
@@ -103,3 +106,40 @@ A plain re-run may pass or fail, depending on what is cached.
 
 Tier 1 reports the same test as FAIL on every run. That is the out-of-lane skip
 (`nros_tests::fixtures::lane`), which a bare nextest run prints as a failure.
+
+## Resolution
+
+The four steps of the plan, as built:
+
+1. **No compiler cache where the walk applies.**
+   `_nros_stack_floor_uncached_compiles()` in `cmake/NanoRosStackFloor.cmake`
+   clears `C_COMPILER_LAUNCHER`, `CXX_COMPILER_LAUNCHER` and
+   `RULE_LAUNCH_COMPILE` on every target and directory of the configure, and
+   the GLOBAL `RULE_LAUNCH_COMPILE`. It runs once the configure has run, from
+   both deferred hooks the walk already had: the cmake road's
+   `_nros_stack_floor_apply_closures` and the Zephyr road's
+   `_nros_stack_floor_zephyr_write`. So it applies exactly to images the walk
+   checks, and the configure says which launcher it bypassed.
+2. **The siblings.**
+   - CycloneDDS's own launcher (a variable `ProvideCycloneDDS.cmake` sets in its
+     directory) is cleared by the same pass, since its targets are in the
+     image's configure.
+   - The FreeRTOS cmake road's cargo env (`nros_stack_floor_cargo_env` and
+     `nros_stack_floor_cargo_env_list`) now empties `RUSTC_WRAPPER`, as the
+     Zephyr lanes and `nros stack-floor` already did.
+3. **The walk names the cause.** `note_cache_dropped_frames` maps each frameless
+   function to the object the link map placed it from. When that object was
+   compiled under the build dir and no `.su` there carries its stem, the
+   refusal adds a line saying a compiler cache restored the object without its
+   `-fstack-usage` frames, naming the objects and the launcher settings.
+4. **The regression test.** `just check stack-floor-compiler-cache`
+   (`tests/stack-floor-compiler-cache-tests.sh`) builds one three-library
+   project against a private sccache: one library per way a launcher reaches a
+   compile (the `-D` variable, a subdirectory's variable, RULE_LAUNCH_COMPILE).
+   - A walk-off control that hits the cache loses every `.su`. This is the
+     negative control.
+   - The walked build keeps all three and takes no hit.
+   - Removing the clear from the cmake hook turns it red (0 of 3 `.su`, 4 hits),
+     and so does dropping `RUSTC_WRAPPER=` from the FreeRTOS env.
+   - The walker's own selftest covers step 3, and fails when the `.su` stem
+     check is removed.
