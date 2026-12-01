@@ -552,9 +552,9 @@ def worst_path(g: Graph, root: str, *, indirect_charge: int | None,
                         + (" ..." if len(missing) > 20 else "")
                         + "".join(f"\n      {fn}: {BUILTIN_HINTS[fn]}"
                                   for fn in sorted(missing)[:20] if fn in BUILTIN_HINTS))
-        cached = cache_hint_problem(set(missing))
-        if cached:
-            problems.append(cached)
+        for hint in (cache_hint_problem(set(missing)), non_c_frameless_problem(set(missing))):
+            if hint:
+                problems.append(hint)
     if cycles and recursion_allowance is None:
         shown = "; ".join(" -> ".join(c) for c in cycles[:5])
         problems.append(f"recursion has no static bound ({len(cycles)} cycle(s): {shown}); "
@@ -1716,6 +1716,48 @@ def placed_symbol_files(map_text: str) -> dict[str, str]:
 # function reaches the walk with no frame; read by the refusal, which names the
 # cause instead of a bare "no frame".
 CACHE_HINTS: dict[str, str] = {}
+# Issue 3067 -- frameless functions in objects this build compiled that no C or
+# C++ compile produced (assembly, a Rust codegen unit, compiler-rt inside
+# `compiler_builtins`). `-fstack-usage` never states a frame for these, cache
+# or not, so the cache hint would name a cause that cannot apply.
+FRAMELESS_NON_C: dict[str, str] = {}
+
+# A CMake / Zephyr object named after its source: `net_if.c.obj`, `x.cpp.o`.
+_C_OBJECT_NAME = re.compile(r"\.(c|cc|cp|cpp|cxx|c\+\+|C)\.(o|obj)$")
+_CXX_SOURCE = (".c", ".cc", ".cp", ".cpp", ".cxx", ".c++", ".C")
+
+
+def c_compile_objects(compile_commands: list[str]) -> set[str]:
+    """Base names of the objects a C or C++ compile in these
+    `compile_commands.json` files (a build system's, or a cc-rs fragment
+    `nros_cc_flags::compile_commands` wrote, issue 2658) produces: the positive
+    evidence that an object could have had a `.su`. Unreadable files add
+    nothing."""
+    out: set[str] = set()
+    for cc in compile_commands:
+        try:
+            doc = json.loads(Path(cc).read_text())
+        except (OSError, ValueError):
+            continue
+        for e in doc if isinstance(doc, list) else []:
+            if not str(e.get("file", "")).endswith(_CXX_SOURCE):
+                continue
+            obj = e.get("output") or _c_object(_c_command_args(e))
+            if obj:
+                out.add(Path(obj).name)
+    return out
+
+
+def _from_c_compile(holder: str, obj: str, c_objects: set[str]) -> bool:
+    """Did `obj` (inside archive `holder`, or the file itself) come from a C or
+    C++ compile? A compile command naming it says so; otherwise the object's
+    source suffix does. A member of an `.rlib` is Rust's unless a compile
+    command names it."""
+    if obj in c_objects:
+        return True
+    if holder.endswith(".rlib"):
+        return False
+    return bool(_C_OBJECT_NAME.search(obj))
 
 
 def _object_stem(name: str) -> str:
@@ -1724,12 +1766,18 @@ def _object_stem(name: str) -> str:
     return name.rsplit(".", 1)[0] if "." in name else name
 
 
-def note_cache_dropped_frames(g: "Graph", map_text: str, build_roots: list[str]) -> int:
+def note_cache_dropped_frames(g: "Graph", map_text: str, build_roots: list[str],
+                              c_objects: set[str] | None = None) -> int:
     """Fill `CACHE_HINTS` for each function with no frame whose defining object
     sits under one of `build_roots` (compiled by this build, not shipped
-    prebuilt) while no `.su` file under those roots carries its stem. Returns
-    how many functions it names."""
+    prebuilt), came from a C or C++ compile (`_from_c_compile`, over
+    `c_objects` from `c_compile_objects`), and has no `.su` under those roots
+    carrying its stem. Such an object from no C/C++ compile goes to
+    `FRAMELESS_NON_C` instead (issue 3067). Returns how many functions
+    `CACHE_HINTS` names."""
     CACHE_HINTS.clear()
+    FRAMELESS_NON_C.clear()
+    c_objects = c_objects or set()
     roots = [Path(r).resolve() for r in build_roots if Path(r).is_dir()]
     if not roots or not map_text:
         return 0
@@ -1751,7 +1799,10 @@ def note_cache_dropped_frames(g: "Graph", map_text: str, build_roots: list[str])
             continue
         if _object_stem(obj) in stems:
             continue
-        CACHE_HINTS[fn] = obj
+        if _from_c_compile(holder, obj, c_objects):
+            CACHE_HINTS[fn] = obj
+        else:
+            FRAMELESS_NON_C[fn] = obj
     return len(CACHE_HINTS)
 
 
@@ -1767,6 +1818,20 @@ def cache_hint_problem(missing: set[str]) -> str | None:
             "-fstack-usage frames. Build the image's C and C++ without a compiler "
             "launcher (CMAKE_<LANG>_COMPILER_LAUNCHER, RULE_LAUNCH_COMPILE, or a sccache "
             "RUSTC_WRAPPER, which cc-rs adopts), then rebuild those objects")
+
+
+def non_c_frameless_problem(missing: set[str]) -> str | None:
+    """The refusal's line for frameless functions in objects no C or C++
+    compile produced (issue 3067): a cache bypass cannot help them."""
+    hit = sorted(fn for fn in missing if fn in FRAMELESS_NON_C)
+    if not hit:
+        return None
+    objs = sorted({FRAMELESS_NON_C[fn] for fn in hit})
+    return (f"{len(hit)} of them are defined by objects outside any C/C++ compile "
+            f"({', '.join(objs[:6])}{' ...' if len(objs) > 6 else ''}): assembly or Rust, "
+            "which -fstack-usage never states a frame for, cache or not. State each "
+            "frame with --frame NAME=BYTES (read off its prologue), or accept a leaf "
+            "with --external")
 
 
 _LLD_ROW = re.compile(r"^\s*[0-9a-f]+\s+[0-9a-f]+\s+[0-9a-f]+\s+\d+( +)(\S.*?)\s*$")
@@ -4694,12 +4759,19 @@ def run(args: argparse.Namespace) -> int:
     cuts = tuple(args.cut or [])
 
     if args.link_map and args.su:
+        c_cmds = sorted({str(Path(c)) for c in (getattr(args, "compile_commands", None) or [])}
+                        | set(cc_fragments(getattr(args, "cc_fragments", None) or []))
+                        | set(getattr(args, "cc_fragment_files", None) or []))
         n = note_cache_dropped_frames(g, Path(args.link_map).read_text(errors="replace"),
-                                      list(args.su))
+                                      list(args.su), c_compile_objects(c_cmds))
         if n:
-            print(f"nros-stack-floor: {n} function(s) with no frame are in objects this build "
-                  "compiled with no `.su` beside them (a compiler cache hit drops it)",
-                  file=sys.stderr)
+            print(f"nros-stack-floor: {n} function(s) with no frame are in objects a C/C++ "
+                  "compile in this build produced with no `.su` beside them (a compiler "
+                  "cache hit drops it)", file=sys.stderr)
+        if FRAMELESS_NON_C:
+            print(f"nros-stack-floor: {len(FRAMELESS_NON_C)} function(s) with no frame are in "
+                  "objects this build compiled outside any C/C++ compile (assembly, Rust); "
+                  "-fstack-usage never states their frames", file=sys.stderr)
 
     mode, allowance = parse_indirect(args.indirect)
     # Why the walk cannot be held to a measurement on this host, when it cannot:
@@ -6280,6 +6352,65 @@ def self_test() -> int:
         else:
             check("cache drop: the walk refuses a frameless root", False)
         CACHE_HINTS.clear()
+
+    # Issue 3067: only an object a C or C++ compile produced is blamed on the
+    # cache. Assembly, a Rust rlib member and compiler-rt never get a `.su`, so
+    # they go to their own line; a compile command naming an object with no
+    # source suffix (cc-rs's `<hash>-x.o`) makes it C.
+    with tempfile.TemporaryDirectory() as d:
+        build = Path(d, "build")
+        (build / "arch").mkdir(parents=True)
+        (build / "kernel").mkdir()
+        (build / "kernel" / "unrelated.c.su").write_text("unrelated.c:1:6:other\t8\tstatic\n")
+        lib_a = build / "arch" / "libarch.a"
+        rlib = build / "deps" / "libcompiler_builtins-0123.rlib"
+        lib_cc = build / "out" / "libshim.a"
+        amap = ("Linker script and memory map\n\n"
+                f" .text.idle      0x0000000000001000       0x10 {lib_a}(cpu_idle.S.obj)\n"
+                "                0x0000000000001000                arch_cpu_idle\n"
+                f" .text.init      0x0000000000002000       0x10 {lib_a}(prep_c.c.obj)\n"
+                "                0x0000000000002000                z_prep_c\n"
+                f" .text.udiv      0x0000000000003000       0x10 {rlib}(compiler_builtins-0123.cgu.07.rcgu.o)\n"
+                "                0x0000000000003000                __aeabi_uidiv\n"
+                f" .text.udivsi3   0x0000000000004000       0x10 {rlib}(udivsi3.o)\n"
+                "                0x0000000000004000                __udivsi3\n"
+                f" .text.shim      0x0000000000005000       0x10 {lib_cc}(0a1b2c-shim.o)\n"
+                "                0x0000000000005000                shim_open\n")
+        ga = Graph()
+        ga.functions |= {"arch_cpu_idle", "z_prep_c", "__aeabi_uidiv", "__udivsi3", "shim_open"}
+        n = note_cache_dropped_frames(ga, amap, [str(build)])
+        check("cache drop: only the .c.obj is hinted, without compile commands",
+              n == 1 and CACHE_HINTS == {"z_prep_c": "prep_c.c.obj"})
+        check("cache drop: assembly, rlib members and a bare .o are frameless non-C",
+              set(FRAMELESS_NON_C) == {"arch_cpu_idle", "__aeabi_uidiv", "__udivsi3",
+                                       "shim_open"})
+        cc = Path(d, "compile_commands.json")
+        cc.write_text(json.dumps([
+            {"directory": str(build / "out"), "file": "shim.c",
+             "arguments": ["cc", "-c", "shim.c", "-o", "0a1b2c-shim.o"]},
+            {"directory": str(build / "arch"), "file": "cpu_idle.S",
+             "arguments": ["cc", "-c", "cpu_idle.S", "-o", "cpu_idle.S.obj"]}]))
+        objs = c_compile_objects([str(cc), str(Path(d, "absent.json"))])
+        check("c objects: a C compile's output counts, an assembler's does not",
+              objs == {"0a1b2c-shim.o"})
+        n = note_cache_dropped_frames(ga, amap, [str(build)], objs)
+        check("cache drop: a compile command makes a suffixless object C",
+              n == 2 and set(CACHE_HINTS) == {"z_prep_c", "shim_open"})
+        line = non_c_frameless_problem({"arch_cpu_idle", "z_prep_c"})
+        check("non-C frameless: its own line, naming the object and the remedy",
+              line is not None and line.startswith("1 of them") and "cpu_idle.S.obj" in line
+              and "--frame" in line and "compiler cache" not in line)
+        check("non-C frameless: nothing to say for a C object",
+              non_c_frameless_problem({"z_prep_c"}) is None)
+        try:
+            worst_path(ga, "arch_cpu_idle", indirect_charge=0, recursion_allowance=0)
+        except WalkRefused as e:
+            check("non-C frameless: the refusal names it, not the cache",
+                  "outside any C/C++ compile" in str(e) and "compiler cache" not in str(e))
+        else:
+            check("non-C frameless: the walk refuses a frameless root", False)
+        CACHE_HINTS.clear()
+        FRAMELESS_NON_C.clear()
 
     # .su parsing
     import tempfile
