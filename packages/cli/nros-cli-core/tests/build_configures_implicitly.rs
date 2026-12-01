@@ -162,17 +162,20 @@ fn build_dry_run_takes_no_census() {
         "packages/testing/nros-tests/bins/ament-census-port",
         "census",
     );
-    let sys = fs::read_to_string(leaf.join("system.toml")).unwrap();
+    // A one-package workspace now: the bringup states the census.
+    let sys = fs::read_to_string(leaf.join("src/ament_census_port_bringup/system.toml")).unwrap();
     assert!(
         sys.contains("entities = \"census\""),
         "the fixture states a census"
     );
     let _ = nros(&["build", "--dry-run", "--workspace", leaf.to_str().unwrap()]);
-    assert!(
-        !leaf.join("build/census-host").exists(),
-        "a dry run took a census: {} exists",
-        leaf.join("build/census-host").display()
-    );
+    for host_build in ["build/census-host", "build/nros/census-host"] {
+        assert!(
+            !leaf.join(host_build).exists(),
+            "a dry run took a census: {} exists",
+            leaf.join(host_build).display()
+        );
+    }
     assert!(
         !leaf.join("build/nros/models").exists(),
         "a dry run configured"

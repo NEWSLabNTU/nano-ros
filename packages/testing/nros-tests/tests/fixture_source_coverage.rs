@@ -29,6 +29,15 @@ use std::{collections::BTreeSet, fs};
 /// is the failure mode, not a tidy-up.
 const BINS_ALLOWLIST: &[(&str, &str)] = &[
     (
+        "ament-census-port",
+        "a stock ament package in a one-package workspace whose bringup opts \
+         its host image into the census. It is built by `just check \
+         ament-census-sizing` (scripts/check-ament-census-sizing.sh, a \
+         build-tier gate), which reads the sizing descriptor and the \
+         nros_node_config.rs the build wrote. No test resolves the built \
+         program as a fixture, so a `fixtures.toml` row would have no consumer.",
+    ),
+    (
         "owned-census-local-msgs",
         "issue 2805: a workspace whose owned entry's census is taken by `just \
          check owned-census-local-msgs` (scripts/check-owned-census-local-msgs.sh, \
