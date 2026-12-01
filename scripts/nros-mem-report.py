@@ -1130,8 +1130,45 @@ def analyse(elf, pools_by_name, measured_pools=None, sizes_header=None):
         elf_mtime = None
     headers = [sizes_header] if sizes_header else find_sizes_headers(elf)
     sizes = read_sizes(headers, None if sizes_header else elf_mtime)
-    return analyse_symbols(elf, syms, sections, pools_by_name, measured_pools, sizes,
-                           read_task_kconfig(elf))
+    res = analyse_symbols(elf, syms, sections, pools_by_name, measured_pools, sizes,
+                          read_task_kconfig(elf))
+    res["heap_arena"] = read_heap_arena(elf)
+    return res
+
+
+def read_heap_arena(elf):
+    """phase-593 W3 -- on a rest-of-RAM Zephyr image, the three numbers that
+    answer "how much RAM does this image need": the SRAM its link places
+    (statics), the heap floor it carries (`nros_heap_floor_bytes`), and the
+    arena the boot code will hand the heap. None on any other image. Read
+    through `scripts/lib/zephyr_heap_arena.py`, the rule the post-link
+    refusal uses too, so the two never disagree about where the arena is."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
+    import struct
+
+    import zephyr_heap_arena as arena
+
+    kconfig = arena.read_kconfig(elf)
+    if not kconfig or kconfig.get("CONFIG_NROS_MEMORY_HEAP_REST_OF_RAM") != "y":
+        return None
+    rng = arena.sram_range(kconfig)
+    if rng is None:
+        return {"error": "the image's .config names no CONFIG_SRAM_BASE_ADDRESS/SIZE"}
+    try:
+        facts = arena.read_elf(elf)
+    except (OSError, ValueError, struct.error) as exc:
+        return {"error": f"could not read {elf}: {exc}"}
+    if "_end" not in facts.symbols:
+        return {"error": f"{elf} has no `_end` symbol"}
+    base, length = arena.arena_span(facts.symbols, *rng)
+    return {
+        "sram_base": rng[0],
+        "sram_end": rng[1],
+        "statics": arena.arena_start(facts.symbols, *rng) - rng[0],
+        "floor": facts.floor,
+        "arena_base": base,
+        "arena_bytes": length,
+    }
 
 
 def fmt(n):
@@ -1232,6 +1269,17 @@ def report(res, top, baseline=None):
         )
     add(f"rodata in symbols:                 {fmt(res['rodata_symbol_total'])} bytes")
     add(f"text in symbols:                   {fmt(res['text_symbol_total'])} bytes")
+    heap = res.get("heap_arena")
+    if heap and "error" in heap:
+        add(f"heap arena: not read -- {heap['error']}")
+    elif heap:
+        floor = "none stated" if heap["floor"] is None else f"{fmt(heap['floor'])} bytes"
+        add(f"SRAM placed by the link (statics): {fmt(heap['statics'])} bytes")
+        add(f"heap floor (nros_heap_floor_bytes): {floor}")
+        add(f"heap arena (the rest of RAM):      {fmt(heap['arena_bytes'])} bytes "
+            f"at {heap['arena_base']:#x}..{heap['sram_end']:#x}")
+        add("  this image needs statics plus the floor; the arena is what the boot "
+            "code hands the heap")
     if cmp:
         add(
             f"vs baseline: section RAM {cmp['section_ram']:+,}, "
