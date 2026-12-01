@@ -49,6 +49,15 @@ gate-lists:
 gate-selftests:
     @python3 scripts/check-gate-selftests.py
 
+# Issue 3062: a committed script mutates a Python source only through
+# `scripts/mutant.py`, which disables bytecode and drops the module's .pyc,
+# so a stale .pyc cannot run a mutant after the restore. Refuses `sed -i` on
+# a .py, a backup copy of one and shutil.copy of one; runs the tool's
+# stale-bytecode control. Buildless, under a second.
+[group("hygiene")]
+mutation-via-helper:
+    @python3 scripts/check/check-mutation-via-helper.py
+
 # Issue 1241's class, for EVERY ratchet baseline. A baseline's header is the
 # part no gate reads, so a `sort` that scrambles it leaves every lane green —
 # it did, twice (prose-issue-ref, then gate-selftest). Sorted comment blocks
