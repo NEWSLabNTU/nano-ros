@@ -109,6 +109,10 @@ _gate-inner:
         exit "$docs_rc"
     fi
     echo "ci gate: full lane ($(sed -n 2p <<<"$tier_out"))."
+    # #5202 — fill this host's compiler cache from the NAS first. A docs-only
+    # diff compiles nothing, so it never gets here. Off unless configured,
+    # bounded by its own timeout, and never a verdict.
+    bash scripts/build/shared-cache.sh pull
     # phase-584 W2 (RFC-0131 D3): the full gate is the `ci` lane
     # (`.config/gate-lanes.toml`), ONE nextest run with one junit. Its tiers
     # (fast, build, gate) hold every gate the old step list named, each once;
@@ -150,6 +154,8 @@ _gate-housekeeping:
     # worktree of yours that `just worktree-prune --apply` would remove is over
     # 10 GB. Advisory.
     python3 scripts/worktree-prune.py --reminder 2>/dev/null || true
+    # #5202 — share what this gate compiled. Never fails (see the script).
+    bash scripts/build/shared-cache.sh push
     exit "$hk_rc"
 
 # Deprecated spelling of `just ci gate`. Kept because it is what CLAUDE.md,
