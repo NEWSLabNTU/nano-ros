@@ -9,7 +9,7 @@ area: examples
 related: []
 ---
 
-## Finding (deep audit 2026-07-17, J1)
+## Finding (deep audit 2026-07-17, GL-0056)
 
 `examples/stm32f4/rust/action-{server,client}-rtic/` READMEs walk the user
 through build + flash with no warning, but the referenced board
@@ -26,7 +26,7 @@ delivery work already provides the pieces.
 
 ## RESOLVED (2026-07-17) — the premise was stale documentation
 
-The audit (J1) read the example headers' "Skeleton status" sections, which
+The audit (GL-0056) read the example headers' "Skeleton status" sections, which
 still said `init_hardware` is `todo!()` and "a real flash will hit the
 panic". That text predates phase-289: the RTIC board's
 `RticBoardEntry::init_hardware` does the full bringup (clocks / RMII /

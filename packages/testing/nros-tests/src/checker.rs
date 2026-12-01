@@ -6,7 +6,7 @@
 //! wait-ready → collect → count → assert dance the 2026-07-17 survey found
 //! across the per-cell e2e files, and the 22 hardcoded `"Received:"`
 //! literals (every marker string lives in [`crate::output`]; a grep gate
-//! keeps it that way — audit E7).
+//! keeps it that way — audit GL-0031).
 //!
 //! The checker is TRANSPORT- and PEER-agnostic: it reads process output.
 //! The same functions assert a nano-ros listener, a `ros2 topic echo`

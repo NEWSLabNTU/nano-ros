@@ -7,7 +7,7 @@ area: core
 related: []
 ---
 
-## Finding (deep audit 2026-07-17, I4)
+## Finding (deep audit 2026-07-17, GL-0053)
 
 `handles.rs:2098`, `handles.rs:2711`, `nros-c/src/service.rs:1593`,
 `nros-c/src/action/client.rs:353` each define their own

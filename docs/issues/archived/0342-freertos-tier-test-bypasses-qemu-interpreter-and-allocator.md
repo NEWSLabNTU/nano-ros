@@ -8,7 +8,7 @@ area: testing
 related: [rfc-0051, issue-0327]
 ---
 
-## Finding (quick audit E8/E9 + deep audit E9, 2026-07-28)
+## Finding (quick audit GL-0032/E9 + deep audit GL-0033, 2026-07-28)
 
 One test file bypasses both test-harness seams, and in each case a sibling in the
 **same file** shows the sanctioned way.
@@ -55,7 +55,7 @@ at `:114` (`tcp/10.0.2.2:7447`), so the test and its fixture can silently disagr
 ## Note
 
 Both halves were found in the quick run and recorded in
-`docs/development/audit-findings-2026-07-28.md`; the deep run re-derived the E9 half
+`docs/development/audit-findings-2026-07-28.md`; the deep run re-derived the GL-0033 half
 independently and added the "sibling test in the same file uses the interpreter"
 evidence. Filed now because neither half got an issue in the quick run's batch.
 

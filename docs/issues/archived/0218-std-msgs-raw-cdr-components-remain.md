@@ -23,7 +23,7 @@ messages:
 
 Generated C typesupport exists for std_msgs everywhere (the native C
 examples consume it), so these are stale conventions, not capability gaps —
-exactly the class phase-293 fixed for custom msgs, and the same J1 audit
+exactly the class phase-293 fixed for custom msgs, and the same GL-0056 audit
 violation (examples teach byte-offset wire coding; Architecture §5 says
 messages are never hand-written).
 

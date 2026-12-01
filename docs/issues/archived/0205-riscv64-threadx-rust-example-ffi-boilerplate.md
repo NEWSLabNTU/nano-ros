@@ -7,7 +7,7 @@ area: examples
 related: [issue-0195, rfc-0026]
 ---
 
-## Problem (audit 2026-07-16, J1)
+## Problem (audit 2026-07-16, GL-0056)
 
 All 6 `examples/qemu-riscv64-threadx/rust/*` copy-out examples ship glue a
 user should never copy:

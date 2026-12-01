@@ -53,7 +53,7 @@ coarse (one row per platform slice).
 | `docs/roadmap/phase-226-fixture-build-orchestration-audit.md` §3 | Shared crates (`nros-c`, `nros-cpp`, heapless…) recompile **3×+** because standalone examples use isolated per-example `target/` dirs. Manifest supports `target_dir` pooling but it is not broadly used. |
 | phase-226 §4 | Scheduler bypasses: GNU `parallel`, raw shell `&` jobs, static `NROS_*_JOBS` splits hidden from the jobserver → uneven CPU use. |
 | phase-226 §5 | Lock contention: multiple cargo frontends serialize on registry/index/cache + rustup component locks. |
-| `docs/development/codebase-audit-checklist.md` §F1 | CLI error-message quality + bootstrap friction; provisioning has no progress feedback. |
+| `docs/development/codebase-audit-checklist.md` §GL-0037 | CLI error-message quality + bootstrap friction; provisioning has no progress feedback. |
 
 ## Slow spots (evident)
 - **Cold C library builds** — `libzenoh_pico.a`, CycloneDDS; large single units with no

@@ -233,7 +233,7 @@ cheapest ThreadX runtime lane.
      hand-picked: it is `nros_tests::alloc::port_of(ThreadxLinux, Rust,
      RealtimeTiers)` = 9000 (platform base) + 91 (RealtimeTiers offset) + 0
      (rust lane), per the phase-295 W4 allocator SSoT (hand-picked `17xxx`
-     ports trip the E8 audit grep). NSOS dials the host loopback directly —
+     ports trip the GL-0032 audit grep). NSOS dials the host loopback directly —
      no slirp gateway like the nuttx rows. Deps: `nros` (`std`, `rmw-cffi`,
      `ros-humble`),
      `nros-board-threadx-linux` (feature `rmw-zenoh`), `nros-platform`

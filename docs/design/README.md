@@ -198,7 +198,7 @@ Retired RFCs live in [archived/](archived/) with `status: Superseded` and a forw
 | RFC | Title | Superseded by | Why |
 | --- | --- | --- | --- |
 | 0008 | [service-qos-gap](archived/0008-service-qos-gap.md) | RFC-0007 | gap analysis of the `create_service_*` no-QoS path, resolved by RFC-0007 (Phase 189.M3.3) |
-| 0020 | [thin-wrapper-audit](archived/0020-thin-wrapper-audit.md) | RFC-0019 | the phase-83 thin-wrapper audit; its checklist moved to RFC-0019, its method to audit category C1 |
+| 0020 | [thin-wrapper-audit](archived/0020-thin-wrapper-audit.md) | RFC-0019 | the phase-83 thin-wrapper audit; its checklist moved to RFC-0019, its method to audit category GL-0015 |
 | 0025 | [workspace-layout-by-case](archived/0025-workspace-layout-by-case.md) | RFC-0121 | its five file trees predate RFC-0121's workspace-first layout, and its "single node, no bringup" cases are what RFC-0121 D2 refuses (phase-555 W3, 2026-11-14) |
 | 0027 | [ros2-user-workflow](archived/0027-ros2-user-workflow.md) | RFC-0121 | RFC-0121 decides the project shape it argued for (phase-555 W3, 2026-11-14) |
 | 0037 | [rust-c-user-api-surface](archived/0037-rust-c-user-api-surface.md) | RFC-0089 | a hand-written record of the Rust and C user surfaces; replaced by the generated, gated api-surface and api-parity ledger |

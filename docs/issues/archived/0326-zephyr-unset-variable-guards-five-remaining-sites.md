@@ -42,7 +42,7 @@ if(NANO_ROS_PLATFORM STREQUAL "zephyr")
 
 with the variable UNSET — cmake compares the literal string
 `"NANO_ROS_PLATFORM"` against `"zephyr"` → FALSE, and the branch silently takes
-the wrong path (`if(X)` truthiness is the safe idiom; see checklist A2).
+the wrong path (`if(X)` truthiness is the safe idiom; see checklist GL-0003).
 
 `docs/issues/archived/0282-*.md` records this residual itself: "the legacy fused
 `nano_ros_node_register` Zephyr branch carries the same unset-variable guard at

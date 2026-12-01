@@ -9,7 +9,7 @@ area: testing
 related: [issue-0215, issue-0196]
 ---
 
-## Findings (deep audit 2026-07-17, E1)
+## Findings (deep audit 2026-07-17, GL-0025)
 
 - `packages/testing/nros-tests/src/fixtures/binaries/{freertos,nuttx,
   threadx_linux,threadx_riscv64}.rs` resolve with bare

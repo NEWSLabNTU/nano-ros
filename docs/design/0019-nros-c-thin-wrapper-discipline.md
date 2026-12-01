@@ -16,7 +16,7 @@ superseded-by: null
 2026-05-13 was not pursued (ruled 2026-11-14, below).
 **Date:** 2026-05-13; ruled and merged with RFC-0020 2026-11-14 (phase-555 W3).
 **Owner:** Phase 122 (Unify C / C++ / Rust API code paths), then phase-83's
-audit method, now the periodic audit's category C1.
+audit method, now the periodic audit's category GL-0015.
 
 > **Ruling 2026-11-14 (phase-555 W3).** The principle stands: the Rust API is
 > the source of truth, and C and C++ delegate, with no logic or state machine
@@ -33,7 +33,7 @@ audit method, now the periodic audit's category C1.
 >
 > [RFC-0020](archived/0020-thin-wrapper-audit.md), the phase-83 audit and its
 > checklist, is merged here: the checklist is "Compliance checklist" below,
-> and the audit method is category C1 of
+> and the audit method is category GL-0015 of
 > [codebase-audit-checklist.md](../development/codebase-audit-checklist.md).
 
 > **Build/link contract.** The C ABI nros-c wraps resolves through one canonical

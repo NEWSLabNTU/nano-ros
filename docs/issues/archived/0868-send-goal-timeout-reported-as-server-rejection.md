@@ -136,7 +136,7 @@ It now asserts the rejection marker (which only a `REJECTED` return can
 produce) AND the absence of the no-response marker, so a transport failure
 fails the test instead of passing it.
 
-### Audit finding E7, closed for the right reason
+### Audit finding GL-0031, closed for the right reason
 
 `docs/development/audit-findings-2026-07-28-deep-CE.md` looked straight at this
 test five weeks ago. It correctly found `assert!(!client_output.contains("[OK]"))`

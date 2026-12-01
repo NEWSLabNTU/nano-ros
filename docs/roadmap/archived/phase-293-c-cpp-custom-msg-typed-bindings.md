@@ -15,7 +15,7 @@ native/RTOS C example consumes it for `std_msgs`, and the Rust custom-msg
 workspace already uses generated `custom_msgs::msg::Reading`. This phase is
 wiring + example modernization, NOT a new generator.
 
-**Audit context (2026-07-16 J1).** Copy-out examples teach hand-rolled wire
+**Audit context (2026-07-16 GL-0056).** Copy-out examples teach hand-rolled wire
 format — offset drift on any msg change; violates Architecture §5
 ("messages are never hand-written"). Both CMakeLists frame the raw path as
 deliberate edge-dodging: "dodges any cpp codegen edge AND the

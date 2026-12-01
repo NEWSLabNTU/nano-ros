@@ -22,7 +22,7 @@ Two files define the public verb `nano_ros_link_rmw`:
   `third-party/` and build dirs, returns nothing. Nothing includes it; it is not
   installed.
 
-This is already recorded as audit finding **A1** in
+This is already recorded as audit finding **GL-0002** in
 `docs/development/audit-findings-2026-07-28.md` ("A dead 261-line duplicate of
 `cmake/NanoRosLink.cmake` defining the same public verbs from a retired design
 era, sitting beside four live modules so it reads as authoritative"). It is filed

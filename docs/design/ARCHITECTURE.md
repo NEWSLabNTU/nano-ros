@@ -443,7 +443,7 @@ how this meets the three build roads is
   `nros-node` that bypasses `nros-c`: RFC-0018 (RFC-0096 is the freestanding core).
 - nros-c / nros-cpp hold no logic and no state machine, and delegate to Rust; mirrored
   registration fields are accepted: RFC-0019, which carries the review checklist (RFC-0020,
-  archived); the periodic audit is category C1 of `docs/development/codebase-audit-checklist.md`.
+  archived); the periodic audit is category GL-0015 of `docs/development/codebase-audit-checklist.md`.
 - A C++ component IS-A `rclcpp::Node`, takes the executor-bound `rclcpp::NodeHandle` in its
   constructor and wires typed member callbacks there: RFC-0044; registered with upstream's
   `rclcpp_components_register_node` keywords: RFC-0057.

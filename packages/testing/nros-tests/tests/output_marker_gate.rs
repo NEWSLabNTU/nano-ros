@@ -1,4 +1,4 @@
-//! RFC-0051 / phase-295 W2.b — output-marker literal gate (audit E7).
+//! RFC-0051 / phase-295 W2.b — output-marker literal gate (audit GL-0031).
 //!
 //! Every stock-demo output marker lives ONCE in `nros-tests/src/output.rs`;
 //! test files consume the constants/helpers (`output::*`,
@@ -104,7 +104,7 @@ fn marker_literals_only_in_output_rs() {
     }
     assert!(
         offenders.is_empty(),
-        "output-marker literals outside output.rs (audit E7):\n{}",
+        "output-marker literals outside output.rs (audit GL-0031):\n{}",
         offenders.join("\n")
     );
 }

@@ -15,7 +15,7 @@ configures by its README's own line, the copied-out mps2 talker builds with
 checkout.
 
 **Status (2026-10-25). W1–W4 and W6 landed; W5 waits on a logo decision; W7
-opened.** W7 homes three copy-out defects the audit's new G2/C8 items found
+opened.** W7 homes three copy-out defects the audit's new GL-0044/C8 items found
 (issues 2044–2046): the documented copy-out configure fails, example manifests
 pin the ROS edition the declaration owns, and the px4 bridge reaches core by
 repository layout.
@@ -335,7 +335,7 @@ hatch" section showed code that does not compile.
 
 ### W7 — a copied-out example builds by its README, from its declaration
 
-Found 2026-10-24/25 measuring checklist G2 (colcon-style self-containment) and
+Found 2026-10-24/25 measuring checklist GL-0044 (colcon-style self-containment) and
 C8 (language-neutral selection). Each item below was reproduced on a copy made
 the way a user makes it, not argued from a grep.
 

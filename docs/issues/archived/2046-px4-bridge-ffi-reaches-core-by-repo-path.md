@@ -34,7 +34,7 @@ toolchain supplies the path in one place: the generated `[patch.crates-io]`,
 root explicitly (`-DNROS_REPO_DIR` / `-Dnano_ros_ROOT`, its `CMakeLists.txt:19-27`).
 So the cargo half is the one place that assumes where it sits.
 
-Checklist G2 ("a path into another package"). Found while measuring that item
+Checklist GL-0044 ("a path into another package"). Found while measuring that item
 on 2026-10-24.
 
 ## Fix direction

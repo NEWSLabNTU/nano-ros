@@ -231,7 +231,7 @@ no-op or a bug.
 
 ## Why a diagnosed defect survived a year
 
-`docs/development/audit-findings-2026-07-28.md` line 77 (A1/A4, P2) already
+`docs/development/audit-findings-2026-07-28.md` line 77 (GL-0002/A4, P2) already
 recorded mechanism 2 — both sites, the `NO_DEFAULT_PATH` consequence, and the
 resulting GNU-ld fallback into the picolibc `errno` failure — a year before this
 issue. It was correct and specific, and nothing acted on it.

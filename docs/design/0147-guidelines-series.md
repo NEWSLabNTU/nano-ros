@@ -126,11 +126,12 @@ sanctioned exceptions.
 Rules for the file:
 
 - **One rule.** If a file needs two `## Rule` paragraphs, it is two files.
-- **The rule is short.** About 80 words at most for `## Rule`. Detail goes in
-  `## How to apply`.
+- **The rule is short.** 100 words at most for `## Rule` (the schema refuses
+  more). Detail goes in `## How to apply`.
 - **Gate is required.** `gate` is either a non-empty list or the literal
   `convention`. An empty list is refused, because it can't be told apart from
-  "forgot".
+  "forgot". An entry is a `just check` recipe name, or `test:<path>` for a
+  rule enforced by a test target (the file must exist).
 - **Nets are runnable.** Each starts with `git grep ` (audit-nets runs only
   those, as today) and must run (D6).
 - **No measurements as rules.** Counts and dates ("113 lines on 2026-10-24")

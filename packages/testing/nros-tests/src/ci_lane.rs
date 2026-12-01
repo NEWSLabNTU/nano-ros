@@ -3,7 +3,7 @@
 //! Which cells a given CI lane runs, **computed from [`crate::matrix::CELLS`]**
 //! rather than listed. A hand-maintained list is the thing this replaces: adding
 //! a platform to the matrix must extend the lanes without a second edit, or the
-//! lanes silently skip it (audit E5, issue 0341).
+//! lanes silently skip it (audit GL-0029, issue 0341).
 //!
 //! Naming: [`crate::matrix::Tier`] already means Runtime / BuildOnly / CarveOut —
 //! a property of a CELL. These are lanes a RUN selects, so they are [`CiLane`].
@@ -1603,7 +1603,7 @@ _tier-build:
     /// `PlatformId`. If a platform is added whose family name the script cannot
     /// produce, `check-out-of-lane-deselected.py` (which selects the negation)
     /// would silently stop checking that platform's tests deselect under the
-    /// `linux` scope — the rot this whole module exists to prevent (audit E5 /
+    /// `linux` scope — the rot this whole module exists to prevent (audit GL-0029 /
     /// issue 0341; issue 1900 moved the filter from scoping runs to that check).
     #[test]
     fn lane_filter_tokens_cover_every_non_native_platform() {

@@ -782,7 +782,7 @@ fn test_cpp_action_goal_rejection(zenohd_unique: ZenohRouter) {
          reporting a transport failure as a server decision (issue 0868).\nOutput:\n{}",
         client_output
     );
-    // Audit 2026-07-28 finding E7 — this used to be `!contains("[OK]")`, a
+    // Audit 2026-07-28 finding GL-0031 — this used to be `!contains("[OK]")`, a
     // marker the C++ action client never prints, so the negative assertion
     // could not fail. The audit spotted it and DOWNGRADED it on the grounds
     // that "the positive assertion two lines above carries the test" — which

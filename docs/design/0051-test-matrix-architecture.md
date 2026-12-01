@@ -101,7 +101,7 @@ artifacts are NOT moved into `fixtures.toml`).
   three rstest functions become the single consumer pattern for EVERY
   runtime family (entry, workspace, sched tasks, roundtrip, multihost).
 - Unsupported combinations are declared as `CarveOut("nuttx is arm+riscv
-  only by design")` IN the table — the audit's E5 "tribal-memory carve-out"
+  only by design")` IN the table — the audit's GL-0029 "tribal-memory carve-out"
   smell becomes impossible.
 - `examples_fixture_coverage.rs` inverts: instead of hand-listing what
   exists, it asserts fixtures.toml ⊇ matrix (every Runtime cell has a
@@ -431,7 +431,7 @@ property, built in the build stage.
   RFC-0048 (workspace shape the workspace lanes build), phase-215
   (board-owned runner metadata), phase-289 (rtos_e2e as the proven consumer
   shape), issues #215/#222 (freshness discipline the fixture generator
-  inherits), audit checklist §E (E5 coverage matrix; E6–E9 added by this
+  inherits), audit checklist §E (GL-0029 coverage matrix; GL-0030–GL-0034 added by this
   RFC's phase).
 
 ## Open questions

@@ -8,7 +8,7 @@ area: build
 related: []
 ---
 
-## Findings (deep audit 2026-07-17, A5/I1)
+## Findings (deep audit 2026-07-17, GL-0006/I1)
 
 - `cmake/nano_ros_workspace_metadata.cmake:24` — `find_program(... HINTS ENV
   NROS_CLI ENV NROS_HOME PATHS "$ENV{HOME}/.nros/bin")`: HINTS are searched

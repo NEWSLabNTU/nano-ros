@@ -9,7 +9,7 @@ related: [issue-0327, issue-0352, rfc-0051]
 resolved_in: 2fabffd33
 ---
 
-## Finding (deep audit C,E 2026-07-28 — E5/E6, lead-verified)
+## Finding (deep audit C,E 2026-07-28 — GL-0029/E6, lead-verified)
 
 The deep run did the cell-by-cell cross-read of ARCHITECTURE §2 × `matrix.rs` ×
 `fixtures.toml` that the quick pass could not. Two concrete divergences.

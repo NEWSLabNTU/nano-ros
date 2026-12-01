@@ -10,7 +10,7 @@ area: cpp
 related: [rfc-0045, rfc-0004]
 ---
 
-## Problem (audit 2026-07-16, C1/I1/I3)
+## Problem (audit 2026-07-16, GL-0015/I1/I3)
 
 `packages/core/nros-cpp/include/nros/node.hpp:686-760`:
 

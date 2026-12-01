@@ -7,7 +7,7 @@ area: core
 related: []
 ---
 
-## Finding (deep audit 2026-07-17, C5)
+## Finding (deep audit 2026-07-17, GL-0019)
 
 `packages/core/nros-node/src/cyclonedds_register.rs` is behaviorally
 agnostic (forwards through `nros_rmw::register_type_descriptor`, no direct
