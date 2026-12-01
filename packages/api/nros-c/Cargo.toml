@@ -457,6 +457,13 @@ nros-build-helpers = { workspace = true }
 # `cargo build -p nros-c` is unchanged. (It used to name `std`; phase-359 W10
 # stage C deleted that feature, and `alloc`/`env`/`log` are what it carried.)
 [dev-dependencies]
+# Issue 3065: a lib test binary is a hosted, multi-threaded process (`cargo
+# test` runs its tests as threads), so it must not get `nros_rmw::sync::Mutex`'s
+# single-thread `RefCell` fallback, which `nros-rmw` picks when neither
+# `sync-spin` nor `sync-critical-section` is on. Two tests reaching one of its
+# statics at once panicked `already borrowed`, which aborts the whole binary.
+# Dev-dependency features reach the test build only, never an image.
+nros-rmw = { workspace = true, default-features = false, features = ["sync-spin"] }
 # phase-417 stage 3 — `rmw-cffi` joined `std` here, and the reason is issue
 # 1226's rule: a test that WORKS is not a test that RUNS. Eleven of this crate's
 # modules — `node`, `service`, `subscription`, `publisher`, `timer`, `executor`,

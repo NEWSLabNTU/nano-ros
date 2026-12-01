@@ -338,6 +338,13 @@ nros-sizing-descriptor = { path = "../../tooling/nros-sizing-descriptor" }
 # Embedded targets (`target_os = "none"`) see an empty dev-dep set,
 # so the unification path collapses.
 [target.'cfg(not(target_os = "none"))'.dev-dependencies]
+# Issue 3065: a lib test binary is a hosted, multi-threaded process (`cargo
+# test` runs its tests as threads), so it must not get `nros_rmw::sync::Mutex`'s
+# single-thread `RefCell` fallback, which `nros-rmw` picks when neither
+# `sync-spin` nor `sync-critical-section` is on. Two tests reaching one of its
+# statics at once panicked `already borrowed`, which aborts the whole binary.
+# Dev-dependency features reach the test build only, never an image.
+nros-rmw = { workspace = true, default-features = false, features = ["sync-spin"] }
 nros-ghost-types = { version = "0.6.0", path = "../../verification/nros-ghost-types" }
 # phase-359 W10 — the crate's own UNIT tests link the POSIX C port for
 # `nros_platform_{task,wake}_*`, which `src/` reaches through bare `extern "C"`
