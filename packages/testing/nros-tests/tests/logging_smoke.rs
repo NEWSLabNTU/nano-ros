@@ -25,10 +25,11 @@ use nros_tests::{
     assert_output_contains,
     fixtures::{
         ManagedProcess, QemuProcess, build_logging_smoke_freertos_mps2,
-        build_logging_smoke_mps2_baremetal, build_logging_smoke_nuttx_qemu_arm,
-        build_logging_smoke_threadx_linux, build_logging_smoke_threadx_riscv64,
-        build_logging_smoke_zephyr_native_sim, build_native_logging, is_arm_toolchain_available,
-        is_qemu_available, is_qemu_riscv64_available, nuttx, threadx_linux,
+        build_logging_smoke_freertos_mps2_compact, build_logging_smoke_mps2_baremetal,
+        build_logging_smoke_nuttx_qemu_arm, build_logging_smoke_threadx_linux,
+        build_logging_smoke_threadx_riscv64, build_logging_smoke_zephyr_native_sim,
+        build_native_logging, is_arm_toolchain_available, is_qemu_available,
+        is_qemu_riscv64_available, nuttx, threadx_linux,
     },
     output::LOGGING_SMOKE_CHILD_RECORD,
 };
@@ -152,6 +153,63 @@ fn logging_smoke_freertos_mps2_emits_every_severity() {
 
     assert_output_contains(&strip_clock(&output), EXPECTED_LINES);
     assert_output_contains(&strip_clock(&output), &[LOGGING_SMOKE_CHILD_RECORD]);
+}
+
+/// RFC-0145 — the same FreeRTOS MPS2 logging program built in the compact log
+/// format. The board prints each record as an index into its ELF's
+/// `.nros_log` section plus the raw arguments, so its format strings must be
+/// in that section and in no section the board loads; decoded against the ELF
+/// (`nros run` boots it and decodes with `nros_log_wire`, and any line it left
+/// encoded is decoded here), the console must read exactly as the text
+/// image's does.
+#[test]
+fn logging_smoke_freertos_mps2_compact_decodes_to_every_severity() {
+    nros_tests::fixtures::lane::require_platform_in_lane(
+        &[nros_tests::matrix::PlatformId::FreertosMps2],
+        "the FreeRTOS MPS2 compact logging image",
+    );
+    if !is_qemu_available() {
+        nros_tests::unmet!("qemu-system-arm not available");
+    }
+    if !is_arm_toolchain_available() {
+        nros_tests::unmet!("thumbv7m-none-eabi target not installed");
+    }
+
+    let binary = build_logging_smoke_freertos_mps2_compact()
+        .require("freertos-logging-smoke-mps2-compact — run `just freertos build-fixtures`");
+    let table = nros_tests::compact_log::table(binary).expect("read the image's log table");
+    let loaded = nros_tests::compact_log::loaded_bytes(binary).expect("read the loaded sections");
+    for line in EXPECTED_LINES {
+        let message = line.rsplit(": ").next().unwrap_or(line);
+        assert!(
+            contains(&table.section, message.as_bytes()),
+            "`{message}` is not in the image's .nros_log section"
+        );
+        // A text image keeps it here; the point of the format is that this
+        // one does not.
+        assert!(
+            !contains(&loaded, message.as_bytes()),
+            "`{message}` is still in a section the board loads"
+        );
+    }
+
+    let mut qemu = QemuProcess::start_mps2_an385_networked(binary)
+        .expect("failed to start QEMU (networked slirp)");
+    let output = qemu
+        .wait_for_output(Duration::from_secs(30))
+        .expect("QEMU timed out waiting for log output");
+
+    let (decoded, _) = nros_tests::compact_log::decode(&output, &table);
+    assert!(
+        !decoded.contains("[compact log") && !decoded.contains(nros_log_wire::LINE_MARKER),
+        "a record did not decode:\n{decoded}"
+    );
+    assert_output_contains(&strip_clock(&decoded), EXPECTED_LINES);
+    assert_output_contains(&strip_clock(&decoded), &[LOGGING_SMOKE_CHILD_RECORD]);
+}
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|w| w == needle)
 }
 
 /// Phase 88.15.c — NuttX QEMU ARM virt. NuttX uses the POSIX C

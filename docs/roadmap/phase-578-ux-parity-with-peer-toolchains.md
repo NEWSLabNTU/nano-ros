@@ -514,6 +514,17 @@ path is smaller and prints the same lines in `nros monitor`.
   `nros monitor` for both formats.
 - The negative cases of RFC-0145 D7 each have a test: no ELF, a build-id
   mismatch, and a `rosout` named in a compact image's `features` refused.
+- Same lines, as a fixture: `freertos-logging-smoke-mps2-compact` is the
+  logging smoke's second image (`format = "compact"`).
+  `logging_smoke_freertos_mps2_compact_decodes_to_every_severity` asserts each
+  expected message is in the ELF's `.nros_log` and in no loaded section, then
+  decodes the console against the ELF and asserts the text image's lines.
+  Pointed at the text image it fails.
+- An image with no build-id: `just check compact-log-build-id` links a probe
+  object through the mps2-an385 FreeRTOS scripts. Compact without a build-id
+  is refused with the script's message; with one it links, and so does a text
+  object without one. Both mutants of the ASSERT (never fires, always fires)
+  fail it.
 - RFC-0145 D8 (user ruling 2026-12-01): a stock image that turns compact on
   builds without the stock `/rosout`, keeps the other stock node interfaces,
   and the build prints a note. Tested at the rule, in each `system.toml`

@@ -3884,6 +3884,21 @@ image = "mps2-an385-freertos"
 target_dir = "target"
 target = "thumbv7m-none-eabi"
 
+# The SAME logging image in the compact log format
+# (`[image.mps2-an385-freertos-compact]`, `log.format = "compact"`): the test
+# decodes its console against its own ELF and asserts the text image's lines.
+# Consumed by tests/logging_smoke.rs.
+[[workspace_fixture]]
+id = "freertos-logging-smoke-mps2-compact"
+platform = "freertos"
+lang = "rust"
+dir = "packages/testing/nros-tests/bins/logging-smoke-freertos-mps2"
+rmw = "zenoh"
+bringup = "src/logging_smoke_freertos_mps2_bringup"
+image = "mps2-an385-freertos-compact"
+target_dir = "target-compact"
+target = "thumbv7m-none-eabi"
+
 # issue 1906 — the platform condvar contract (`nros-condvar-contract`) run on
 # FreeRTOS: a timed wait returns 1 and not early, and a broadcast wakes every
 # waiter. Opens no session.
