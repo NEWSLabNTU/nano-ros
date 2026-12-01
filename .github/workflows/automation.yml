@@ -1,7 +1,7 @@
 # Repository plumbing — phase-559 W8.
 #
 # Jobs that judge no code and run none from a pull request (five were
-# workflows of their own; the last two were written here):
+# workflows of their own; the rest were written here):
 #
 #   job            from                 runs on
 #   arm            arm-auto-merge.yml   pull_request_target
@@ -12,6 +12,7 @@
 #   triage         nightly-report.yml   workflow_run of `nightly`; dispatch job=nightly-report
 #   lane-fix       (phase-591 W2)       push to main; schedule 07:15; dispatch job=lane-fix
 #   lane-fix-name  (phase-591 W2)       pull_request_target
+#   claim          (written here)       issue_comment on an issue
 #
 # They share a file because nothing forces them apart (phase-559's rule: a file
 # boundary exists only where a named constraint forces it). The constraint that
@@ -298,6 +299,9 @@ on:
   workflow_run:
     workflows: [gate, queue, nightly]
     types: [completed]
+  # `claim` only: `/claim` and `/release` comments on an issue.
+  issue_comment:
+    types: [created]
   schedule:
     - cron: "0 9 * * *"   # sweep
     - cron: "0 21 * * *"  # sweep
@@ -1022,3 +1026,57 @@ jobs:
           else
             python3 scripts/ci/lane-fix-dispatch.py --deferred --repo "$GITHUB_REPOSITORY"
           fi
+
+# ============================================================================
+# claim (`/claim` and `/release` on an issue)
+# ============================================================================
+#
+# `/claim` on an issue assigns the commenter when the issue has no assignee,
+# none of the labels S-held, S-parked, S-deferred, S-needs-ruling, and no open
+# linked pull request; otherwise it replies naming each reason. `/release`
+# unassigns the commenter, or replies why not. Success is a +1 reaction on the
+# command comment. The rules are `scripts/ci/issue-claim.py`'s `decide()`,
+# tested offline by `just check issue-claim`; this job only runs it.
+#
+# `issue_comment` fires for pull-request comments too, so the `if:` refuses
+# those. It runs the DEFAULT branch's script (an `issue_comment` run's checkout
+# is the default branch), never pull-request code, so H6 holds. The comment
+# body and author reach the script through `env`, never through `${{ }}` in
+# the script text, since both are written by whoever commented.
+#
+# Concurrency per issue, never cancelled: two `/claim`s racing on one issue
+# run one after the other, so the second sees the first's assignee.
+
+  claim:
+    permissions:
+      # The checkout.
+      contents: read
+      # Assign, unassign, comment and react.
+      issues: write
+      # `closedByPullRequestsReferences` reads pull request objects.
+      pull-requests: read
+    concurrency:
+      group: claim-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    if: >-
+      ${{ github.event_name == 'issue_comment'
+          && !github.event.issue.pull_request
+          && (startsWith(github.event.comment.body, '/claim')
+              || startsWith(github.event.comment.body, '/release')) }}
+    runs-on: ubuntu-latest
+    # One query and at most three small writes; floor 10.
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Apply /claim or /release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          COMMENT_AUTHOR: ${{ github.event.comment.user.login }}
+          ISSUE: ${{ github.event.issue.number }}
+          COMMENT_ID: ${{ github.event.comment.id }}
+        run: >-
+          python3 scripts/ci/issue-claim.py --run
+          --repo "$GITHUB_REPOSITORY" --issue "$ISSUE" --comment-id "$COMMENT_ID"
