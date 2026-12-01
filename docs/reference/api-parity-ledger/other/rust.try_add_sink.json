@@ -1,0 +1,5 @@
+{
+  "key": "rust:try_add_sink",
+  "verdict": "extension",
+  "why": "`add_sink` that returns its refusal (`AddSinkError`) instead of logging it: in a compact-format image a sink that needs finished text is refused (RFC-0145 D7). rclrs 0.5.1 exposes no log sink API, so this is ours-only. Phase-578 W10."
+}

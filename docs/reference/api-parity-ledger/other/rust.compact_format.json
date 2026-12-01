@@ -1,0 +1,5 @@
+{
+  "key": "rust:compact_format",
+  "verdict": "extension",
+  "why": "whether this image logs in the compact format (RFC-0145), so a caller can tell before adding a text-only sink. A build fact with no rcutils/rclrs counterpart, since neither has a compact format. Phase-578 W10."
+}
