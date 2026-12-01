@@ -129,6 +129,9 @@ def wants_derived_build_dir(entry):
 # guessed: `row_artifact_root` returns "" (unattributable), the lane filter
 # never omits the row, and the run never skips it.
 BUILD_DIR_UNKNOWN = "build_dir_unknown"
+# Issue 2837 -- set beside BUILD_DIR_UNKNOWN on a scaffold row whose project
+# the build step has not written yet: unknown BY DESIGN, not for want of a CLI.
+SCAFFOLD_PENDING = "scaffold_pending"
 _UNKNOWN_WARNED = []
 
 
@@ -149,6 +152,7 @@ def derive_cmake_build_dirs(rows):
     repo = Path(__file__).resolve().parents[2]
     unscaffolded = [e for e in wanted if e.get("scaffold") and not (repo / e["dir"]).is_dir()]
     for e in unscaffolded:
+        e[SCAFFOLD_PENDING] = True
         e[BUILD_DIR_UNKNOWN] = (
             f"{e['dir']} is not scaffolded yet (scripts/build/scaffold-fixtures.py writes it "
             f"before a lane builds the row)"
@@ -1324,6 +1328,14 @@ def row_artifact_root(entry):
     # the resolver to join it with the workspace root it already discovers.
     if entry.get("builder") == "west":
         return ""
+    # Issue 2837 -- a stock-template scaffold row OWNS its whole dir
+    # (`build/scaffolds/<name>`, written by `scaffold-fixtures.py`), so the dir
+    # itself is a root no other row shares. It is the same answer before and
+    # after the project is scaffolded, so the build side and the run side agree
+    # on every host, whether or not the step has run there; the cmake build dir
+    # inside it is asked of the CLI only once the project exists.
+    if entry.get("scaffold"):
+        return d
     if entry.get(BUILD_DIR_UNKNOWN):
         return ""
     if not is_cargo_row(entry):
@@ -1456,7 +1468,11 @@ def row_is_lane_skippable(entry, all_entries, kind="fixture"):
     That is the 0828 fix overshooting: 0828 was under-building, and a blanket
     root rule turns it into over-building on the other table.
     """
-    if entry.get(BUILD_DIR_UNKNOWN):
+    # Issue 2837 -- a scaffold row's build dir may be unknown (not yet
+    # scaffolded, or no CLI to ask), but it owns its dir (`row_artifact_root`)
+    # and is attributed by id like every workspace row, so a lane may skip it
+    # as it skips its siblings.
+    if entry.get(BUILD_DIR_UNKNOWN) and not entry.get("scaffold"):
         return False
     if kind == "workspace_fixture":
         return True
