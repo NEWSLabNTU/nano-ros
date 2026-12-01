@@ -1,7 +1,7 @@
 ---
 rfc: 0147
 title: "Guidelines: one rule per file, a fourth numbered series, gated both ways"
-status: Draft
+status: Accepted
 area: process
 since: 2026-12
 last-reviewed: 2026-12
@@ -12,11 +12,16 @@ superseded-by: null
 
 # RFC-0147 — Guidelines: one rule per file, a fourth numbered series, gated both ways
 
-**Status:** Draft. The user ruled the form, the scope and the gating
-(2026-12-01, through the manager): a fourth numbered series of one rule per
-file, covering everything rule-shaped in the audit checklist, AGENTS.md and
-CLAUDE.md, gated in both directions. This RFC writes down how. Its open
-questions are details inside that ruling.
+**Status:** Accepted.
+
+- **First ruling (user, 2026-12-01, through the manager):** the form, the
+  scope and the gating. That is a fourth numbered series of one rule per
+  file, covering everything rule-shaped in the audit checklist, AGENTS.md and
+  CLAUDE.md, gated in both directions.
+- **W0 approved the same day,** with two open questions ruled:
+  - process rules get a new category L;
+  - legacy ids are dropped once migration ends (D10).
+- **Still open:** the restatement thresholds (question 2). W7 measures them.
 
 ## Summary
 
@@ -86,7 +91,7 @@ same rule text restated outside its file is refused.
 guideline: 0012
 title: "A test never passes because something it needs is absent"
 category: E               # audit category, A–K or L (D5)
-legacy: [E11]             # checklist item ids it replaces; [] for new rules
+legacy: [E11]             # checklist ids it replaces; during migration only (D10)
 status: active            # active | retired
 source: [rfc-0061]        # RFCs it comes from; [] when none
 gate: [preconditions-provisioned, no-vacuous-tests]   # check recipe names
@@ -181,15 +186,16 @@ cheaply", the severity scale, category K's mutation method and the findings
 log. The `/audit` skill reads that section plus the generated index. The
 skill says not to restate the checklist's content, and it keeps saying so.
 
-Legacy ids (`G2`, `C8`) stay findable: the index shows them, and audit-nets'
-`--only` accepts either spelling. Old findings logs therefore still resolve.
+During migration, the index shows each guideline's legacy id (`G2`, `C8`),
+and audit-nets' `--only` accepts either spelling. Both go away when D10's
+last step lands.
 
 ### D5 — Categories
 
 A–K are the audit's existing categories. CLAUDE.md's Practices hold rules
 about how work is done: CI tiers, pushing, multi-session safety, reporting
-measured against reasoned. Those don't fit A–K. This RFC adds **L — Process:
-sessions, git and CI**. (Open question 1.)
+measured against reasoned. Those don't fit A–K. They get a new category,
+**L — Process: sessions, git and CI** (ruled 2026-12-01).
 
 ### D6 — Nets have one source
 
@@ -254,6 +260,31 @@ under them is pointers, plus whatever D3 classified as reference. CLAUDE.md
 is edited only with the user's approval: each CLAUDE.md slice is prepared as
 an exact diff and goes to the user through the manager.
 
+### D10 — Legacy ids are retired
+
+The checklist's item ids (`A2` … `K4`) last only as long as the migration,
+as ruled on 2026-12-01.
+
+1. **Each slice rewrites the references it converts.** When an item becomes
+   `GL-NNNN`, every reference to it in the tree moves to `GL-NNNN` in the
+   same slice. That includes issues, phase docs, RFCs, the `/audit` skill,
+   CLAUDE.md and AGENTS.md. CLAUDE.md's hunk is part of that slice's diff for
+   the user.
+2. **Findings logs are records, not edited.** The audit-findings logs under
+   `docs/development/` and the archived phase findings are left as written.
+   Each gets one mapping table, appended once (legacy id → `GL-NNNN`), rather
+   than per-reference edits. Commit messages can't be rewritten; the tables
+   are how an old message's id resolves.
+3. **Then the field goes.** Once the last slice lands, `legacy:` is removed
+   from every guideline, along with the index column and audit-nets'
+   legacy-id spelling of `--only`.
+4. **A gate keeps them gone.** `guideline-legacy-ids` refuses a bare legacy
+   id in the tree. It matches the checklist spellings only: a bolded `**G2`,
+   and `item G2`, `checklist G2` or `audit G2`, in any case. Two places are
+   exempt: the findings logs carrying the mapping table, and
+   `docs/guidelines/archived/`. The self-test plants each spelling, plus a
+   chip name such as `B5` with no audit context, which must pass.
+
 ### D9 — Measuring each slice
 
 Each slice reports, in its PR body:
@@ -285,16 +316,18 @@ both numbers, so nobody reads a moved line as a deleted one.
 
 ## Open questions
 
-1. **Category L.** Should the process rules get a new category L, or be
-   spread across H (docs) and G (repo hygiene)? Proposed: L. The audit's
-   categories describe the code, and these rules describe the work.
+1. **Category L.** Ruled 2026-12-01: yes, a new category L (D5).
 2. **Restatement thresholds.** 3 shared 8-word shingles, or 40% for a short
    rule, is a starting point. W7 measures false positives on the converted
    corpus and sets the final numbers before the check leaves report mode.
-3. **Legacy ids.** Keep them forever in the index, or drop them once no open
-   findings log cites them? Proposed: keep them. They cost one column.
+3. **Legacy ids.** Ruled 2026-12-01: dropped after the migration. References
+   are rewritten per slice, findings logs get one mapping table, and a gate
+   refuses a bare legacy id afterwards (D10).
 
 ## Changelog
 
 - 2026-12 — created (phase-594 W0). Form, scope and gating as ruled by the
   user on 2026-12-01.
+- 2026-12 — W0 approved, so the status is now Accepted. Questions 1 and 3
+  were ruled: category L, and legacy ids retired (new D10). Question 2 is
+  left to W7.

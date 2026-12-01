@@ -1,6 +1,6 @@
 # Phase 594 — Guidelines: the project's rules, one per file
 
-**Status (2026-12-01). OPEN: W0 drafted (RFC-0147, for review); nothing converted.**
+**Status (2026-12-01). OPEN: W0 done (RFC-0147 Accepted; L and legacy-id retirement ruled); W1+W2 next; nothing converted.**
 Implements [RFC-0147](../design/0147-guidelines-series.md). Lands after the
 nros12 cut, unless 243 rules otherwise.
 
@@ -51,9 +51,12 @@ leaving one-line pointers.
 
 ### W0 — RFC and plan
 
-- **Status:** OPEN (drafted 2026-12-01)
-- RFC-0147 and this phase, reviewed by the manager and ruled where they ask.
-- **Acceptance:** open questions 1–3 answered, and the RFC flipped to Stable.
+- **Status:** DONE (2026-12-01)
+- RFC-0147 and this phase were approved by the manager. The user ruled
+  question 1 (a new category L) and question 3 (legacy ids retired, D10).
+  Question 2 is left to W7.
+- **Acceptance:** met. RFC-0147 is Accepted; it becomes Stable once W7 sets
+  the thresholds.
 
 ### W1 — Series tooling
 
@@ -118,6 +121,15 @@ leaving one-line pointers.
 - As W4.
 - **Acceptance:** as W4.
 
+### Every slice (W2–W5): legacy references
+
+- Each converted item's references in the tree are rewritten to its
+  `GL-NNNN` in the same slice (D10.1). The findings logs are the exception:
+  they stay as written.
+- **Acceptance per slice:** for each converted item, a search for its
+  legacy spelling outside the findings logs returns nothing, and the PR body
+  lists the files rewritten.
+
 ### W6 — The gate-to-rule direction
 
 - **Status:** OPEN
@@ -143,6 +155,21 @@ leaving one-line pointers.
   - a paragraph that links the guideline passes;
   - the measured false-positive count is written here.
 
+### W8 — Retire the legacy ids
+
+- **Status:** OPEN (after W5)
+- Append one mapping table (legacy id → `GL-NNNN`) to each audit-findings
+  log under `docs/development/` and to the archived phase findings (10 files
+  on 2026-12-01).
+- Remove `legacy:` from every guideline, along with the index column and
+  audit-nets' legacy spelling of `--only`.
+- Add the `guideline-legacy-ids` gate (D10.4) on `just check fast`.
+- **Acceptance:**
+  - the self-test refuses each checklist spelling and passes a chip-name
+    `B5` with no audit context;
+  - the tree is clean outside the exempt logs;
+  - a full gate, since this adds a gate script.
+
 ## Acceptance (phase)
 
 - Every rule-shaped entry of the three sources is a guideline, a pointer, a
@@ -152,3 +179,5 @@ leaving one-line pointers.
   with baselines that only shrink.
 - CLAUDE.md, AGENTS.md and the checklist line counts are reported before and
   after.
+- No legacy checklist id remains outside the mapped findings logs, and the
+  legacy-id gate keeps it that way.
