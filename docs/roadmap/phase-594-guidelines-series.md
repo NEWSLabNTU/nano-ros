@@ -1,6 +1,6 @@
 # Phase 594 — Guidelines: the project's rules, one per file
 
-**Status (2026-12-01). OPEN: W0 done; W1+W2, W3 and W4's guidelines built (117 guidelines), in review; W4's CLAUDE.md diff awaits the user; W5–W8 open.**
+**Status (2026-12-01). OPEN: W0 done; W1+W2, W3 and W4 built (117 guidelines; W4's CLAUDE.md block applied on the user's approval), in review; W5–W8 open.**
 Implements [RFC-0147](../design/0147-guidelines-series.md). Lands after the
 nros12 cut, unless 243 rules otherwise.
 
@@ -131,15 +131,15 @@ leaving one-line pointers.
 
 ### W4 — Slice 3: CLAUDE.md Practices
 
-- **Status:** OPEN (guidelines built 2026-12-01; the CLAUDE.md diff awaits the user's approval)
+- **Status:** OPEN (built 2026-12-01; CLAUDE.md block applied 2026-12-02 on the user's approval; in review)
 - **Ruled 2026-12-01 (manager, citing the maintainer's 2026-11-02 ruling):**
   GL-0062 states that an agent may push a vendored fork to its `.gitmodules`
   branch, fast-forward only. AGENTS.md's "does not push fork remotes" was stale
   and went in W3.
 - **Built:** 26 new guidelines, GL-0092–GL-0117. GL-0025, GL-0080 and GL-0082
   gained How-to-apply text from CLAUDE.md.
-- **Proposed CLAUDE.md diff (not applied):** "Practices" 555 → 83 lines;
-  CLAUDE.md 1,496 → 1,024.
+- **CLAUDE.md (applied 2026-12-02, the user's ruling):** "Practices" 555 → 83
+  lines; CLAUDE.md 1,496 → 1,024.
 - Same as W3, but delivered as an exact diff to the manager, for the user.
   Guideline files and the AGENTS.md side land in a PR. The CLAUDE.md hunk
   lands only once approved.

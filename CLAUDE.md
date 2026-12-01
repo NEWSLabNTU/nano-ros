@@ -87,564 +87,87 @@ to — `net/` `serial/` `ipc/` `sys/` — documented in `packages/drivers/README
 (phase-321 W2.f). RFC-0012 is board/BSP integration and defines no such split.
 
 ## Practices
-- **Run the SCHED TASK your change earns, after every task** (RFC-0061 / phase-318).
-  **Never `sudo`** — tell the user.
-  - `just ci gate` (was `just ci l1`, still forwards) — **compile + unit, NO
-    FIXTURES** (phase-395 W2; renamed phase-410 W4 because it visits no
-    coordinates, so it was never a rung on the breadth ladder). Measured 230 s.
-    Depth is a positional arg on the tiers: `just ci matrix` runs, `just ci
-    matrix build` builds+links only (27 s) — `name=value` does NOT parse for a
-    module recipe.
-    **The tier is chosen by the diff** (user ruling 2026-11-14): a docs-only diff
-    needs `just check fast` alone, and `just ci gate` detects one and runs only that
-    (`scripts/ci/gate-tier.py`; a `.md` that Rust source reads does not count).
-    **Before a push, run `just ci quick`** (#5199, user ruling 2026-12-02):
-    the diff picks `check fast` alone, `check fast` + clippy + the nextest
-    `rdeps()` of every changed package, or this full gate for anything a
-    package scope cannot describe (`scripts/ci/quick-scope.py` says which and
-    why). The merge queue's batch run is the full verdict; run `just ci gate`
-    itself to reproduce a queue red. The gate is `check` + `test-unit`, and it needs no
-    fixture build, no SDK, no QEMU and no cross toolchain — only `test`/
-    `test-all` depend on fixtures, and 74 of 163 test files never needed them.
-    **That claim is now GATED (`check-lane-contracts`) because it was FALSE**:
-    `check-source-gates` reached `platform_header_compile`, which resolves a
-    fixture stamp nothing in the lane produced, so the lane silently required
-    `build-test-fixtures`. Nobody noticed for as long as the claim had existed —
-    the push lane runs `check-fast` alone — until this lane became a REQUIRED
-    status check and every CI run went red on `BuildFailed("Test fixture binary
-    not prebuilt")`. A gate in an affordability sched task may resolve a COMPILE-stage
-    stamp only if the lane BUILDS it (~13 s); a runtime fixture is banned
-    outright.
-    **CI runs a SUBSET of it, deliberately, and the subset DIFFERS BY EVENT**
-    (phase-395 "PR cheap, batch thorough"; phase-396/399). On `pull_request` the
-    required `CI` context is `check-fast` + `check-submodule-commits-reachable` +
-    `check-compile-smoke` + `check-cli-tests` + `check-workspace-all` +
-    `check-lane-contracts` (phase-489 W9: 4 of 6 queue ejections, parallel, no added wall).
-    **`test-unit` is NOT in it** — it runs on `merge_group` (and
-    dispatch), where it costs a measured ~3.5 min per batch instead of
-    per PR push; so does `check template-copy-out` (merge_group + dispatch,
-    issue 1453). **`workspace-all` moved the other way on 2026-09-10**, out of
-    the batch lane and onto the PR: it is 28 s against `test-unit`'s 3.5 min, so
-    it never belonged under the same cost argument, and a feature-combination
-    break there costs a batch rather than a PR — `grouping_strategy` is ALLGREEN
-    over 5 entries, so one red entry ejects every entry behind it — though
-    measured, that was mostly not what happened: of 31 ejections of #741, #768
-    and #779, 27 carried the PR's OWN defect (#741's `result_unit_err`,
-    #768/#779's `declared-fact-carriers`) and `clippy::derivable_impls`
-    appeared in 3. (That 28 s was the
-    EMBEDDED clippy alone: the host half was an `echo`, so until 2026-09-11 no
-    merge-gating lane ran a host clippy. It now runs `check-test-targets`,
-    workspace-wide AND per crate — `--workspace` unifies features, which hid
-    20 errors in nros-node's own test target.) So a green `CI` on a pull request
-    means "it compiles and the source gates hold", NOT "the unit tests pass";
-    nothing broken lands, because the queue runs them before the merge, but the
-    feedback arrives at the queue and an ejection is how you hear about it
-    (`automation.yml`'s `notify` job comments on the PR). Run `just ci gate` locally if you
-    want that answer sooner — it is the same lane. (`check-cli-tests` was added
-    2026-09-02 — it lived only in `check-build`, which no merge-gating event
-    runs, so issue 0896's two reds landed and stayed; no fixture/SDK/ROS, ~2 min
-    warm / ~8 min cold, including the `nros-launch-resolve` it must build
-    first.) `ci-l1` also runs `check-build`; `check-api-parity` left that list
-    for the FAST line (issue 1066), so the required PR context now carries it —
-    217.5 s, the lane's slowest gate, not its critical path. Your local tier is STRONGER than the gate, so you catch
-    compile-tier breakage before the queue does and the queue stays cheap and
-    always-satisfiable. `check-build` is now `schedule`/`workflow_dispatch` only,
-    in `host-tests.yml` since phase-559 W7 —
-    it was on the merge group and could never pass there (it needs generated
-    bindings and prebuilt `.compile-ok` that no CI job builds), so the required
-    check was red for EVERY pull request for a day. **A gate in an affordability
-    tier may only resolve artifacts the JOB ITSELF builds** — `check-lane-contracts`
-    enforces this for every merge-gating lane, not just `ci-l1`.
-    It caught two reds on main in its first two runs (three clippy `-D warnings`
-    errors and an unregenerated pool inventory), both in the compile tier that
-    the `pre-push` `check-fast` hook deliberately excludes.
-  - `just ci` — **tier 1**, host only. Gates and runs only native fixtures, so a
-    stale ThreadX fixture cannot block it. Costs a fixture build; run it when
-    you need fixture-backed coverage, not as the reflex before every push.
-  - `just ci matrix` — **tier 2**, when the diff touches `packages/core`, codegen,
-    or `cmake/`. 1-wise over platform/lang/rmw/kind: every value once, ~28 % of
-    the coordinates. It sees each platform and each language, but NOT their
-    pairing. `just build-test-fixtures lane=tier2` is the build it needs
-    (phase-340 W3): the RUN narrows to the same coordinates at fixture
-    RESOLUTION time, so an out-of-lane fixture SKIPS rather than failing. Between
-    #482 and W3 this lane required `lane=all` — the ~26 % was the FRESHNESS gate,
-    not the build. **Skipping needs ATTRIBUTION** — a row whose
-    artifact root is shared fails CLOSED, so it is in the RUN set at every lane
-    whatever its coordinate. Issue 0828 (FIXED): the build omitted exactly those
-    rows, so after a core-crate edit `lane=tier2` left them stale, `_lane-gate`
-    PASSED, and `test-all` reported ~190 stale-fixture failures — green only on
-    a machine carrying older `lane=all` residue. `--coords-from` now omits a row
-    only if the run could have skipped it too, which moved tier 2 from 114 to
-    142 of 258 rows. Bound by
-    `lane_build_covers_run::every_unskippable_row_is_in_its_lane_build`, which
-    checks MEMBERSHIP: its first version compared counts (114 >= 28) and passed
-    the mutation it existed to catch.
-  - `just ci matrix-nightly` — the pairwise cover (~70 %). Where the
-    platform×language and rmw×language classes actually surface (0268/0245 sizes
-    headers, 0332 freestanding headers, 0331 vtable ABI). Tier 2 costs a day of
-    latency on those, which is the price of a middle tier anyone can afford.
-  - `just ci full` — **tier 3**, the whole matrix. Pre-release, on demand.
-  Green tier 1 means "the logic and the seams are sound", never "it builds on the
-  targets". Say which tier you ran; do not report a tier-1 green as if it were a
-  sweep. The old single `just ci` WAS tier 3 — an instruction nobody could afford
-  per task, so it got followed selectively, which is worse than a smaller
-  instruction followed honestly.
-- **Fix the CLASS, not the reported site — then prove the sweep.** Every bug here that
-  recurred did so because a fix landed only where the symptom was seen: the sizes-header
-  mirror (0088→0114→0122→0123→0245→0268), the Zephyr unset-variable guard (#282 fixed 1
-  of 6 sites — and added a *second* idiom instead of a shared helper → #326), the fixture
-  freshness probe (#222 fixed 4 RTOS resolvers, left ~30 in `binaries/mod.rs` → #328).
-  So: grep for every sibling of the pattern, fix them together, add ONE shared helper
-  rather than a second spelling, and put the sweep command in the commit message so the
-  next person can re-run it. If a gate exists for the class, check the gate actually
-  covers the new site (issue-0196 rule) — audit 2026-07-28 found four gates whose
-  coverage was narrower than the rule they enforce.
-- **Green CI locally BEFORE pushing — don't iterate on remote CI.** Run `just format`
-  then the tier your change earns (above) locally and fix every failure first, so the
-  push passes remote CI on the first try. `just ci full` = `check` (fast + build, incl. embedded
-  clippy + every per-feature/per-example clippy, and the per-component lanes `check-c` /
-  `check-cpp` / `check-rmw-cyclonedds` / `check-cli-tests`) + `rust-rtos-link-check` +
-  `test-all`. A backend's own test suite belongs in a `check-*` lane, never as a named step
-  on the `ci` line — the Cyclone suite had one, and a red sat on main for two days because
-  `just check` never ran it (issue 0319). Note: `check` runs clippy with `-D warnings`, so a toolchain bump can
-  surface NEW pre-existing lints (e.g. rust-1.96 `unnecessary_cast` / `drop_non_drop` /
-  `not_unsafe_ptr_arg_deref`); fix them locally rather than discovering them remotely. CI
-  stops at the first failing step, so one fix can unmask the next — re-run until fully green.
-- **`just format` before broad changes** (Rust + C/C++ + Python).
-- **Always nightly for `rustfmt` / `cargo fmt`** — `rustfmt.toml` enables nightly-only options;
-  stable produces different output. Run `cargo +nightly fmt`.
-- **C/C++ style:** `.clang-format` LLVM-based, 4-space indent, 100-col.
-- **Linear history:** `git pull --rebase` or `git fetch` + `git rebase`. Never merge unless asked.
-  **Now ENFORCED SERVER-SIDE** — the `main-rules` ruleset on `refs/heads/main` blocks
-  force-pushes, deletions and MERGE COMMITS, with no bypass actors. So the old failure
-  mode is gone: an accidental `git pull` merge used to LAND silently (three did, on
-  2026-05-15) and now the push is REJECTED. Recovery is `git rebase origin/main`, never
-  `--force`. **DIRECT PUSH TO `main` NO LONGER WORKS** (live 2026-08-28): the
-  ruleset also requires a pull request and the merge queue, with no bypass. Work
-  goes `just claim` -> branch -> `just ci l1` -> PR -> `gh pr merge --auto
-  --rebase`. ONE required check, the aggregator `CI` — never add a job name to
-  the required set, and never path-filter a required workflow: a check that
-  produces no verdict blocks forever, which deadlocked two PRs on 2026-08-28.
-  Read AGENTS.md "Branch policy" — it has the flow and the break-glass.
-- **A STACKED pull request cannot arm auto-merge, and rebasing its parent strands
-  it.** Auto-merge is a property of the BASE branch: `main` has the ruleset and
-  the queue, a feature branch has neither, so GitHub refuses
-  (`Protected branch rules not configured for this branch`) — and `gh pr merge
-  --auto` still exits 0, so only `autoMergeRequest` proves anything armed. A stack
-  also never enters the queue, so it forfeits the 5-way speculative build and
-  SERIALISES what it was reached for. Prefer basing on `main` and cherry-picking
-  only what you need from the parent: the queue rebase-merges, so the carried
-  commits drop by patch-id on the next rebase with no intervention (#699 22->1,
-  #550 4->1, #626 2->1, each drop verified on main). Check the commit count after
-  every rebase — a patch-id skip and a silently lost commit look identical until
-  you do. The one thing stacking still buys is that a REJECTED parent cannot ship
-  inside the child. -> AGENTS.md "What stacking costs".
-- **Never wait idle on CI — keep working while a PR's checks run** (user ruling,
-  2026-11-07). Once a PR is up and its `CI`, gate, merge-queue or any other
-  online job is running, start the next item or a parallel one; don't sit
-  watching it. If the next item needs the in-flight PR's commits, branch from
-  that PR's head and keep working locally. When the earlier PR finishes, push
-  the new one as its own PR based on `main` (per the bullet above, not a
-  GitHub stack): the carried commits drop by patch-id once the earlier PR
-  merges, and the merge queue absorbs them. Watch the in-flight job with a
-  background monitor (`Monitor` with an until-loop on `gh pr checks` /
-  `gh run view`), not a foreground wait, and come back when it reports. A
-  red result still comes first: fix the earlier PR before you push anything
-  stacked on it.
-- **Never `git add -A` / `git add .`** — stage the paths you actually changed
-  (`git add <path>…`, or `git add -u <dir>` for tracked-only edits). A blanket add
-  scoops up build output, leftover dirs and stray artifacts. Twice in one session it
-  re-added a submodule dir that upstream had MOVED, as an embedded git repo — a
-  gitlink with no `.gitmodules` entry, which clones as an empty directory nobody can
-  populate. git prints a warning; a blanket add buries it in noise. Read `git status`
-  before staging, and when a warning does appear, stop rather than push.
-- **Submodule rebase on superproject pull:** if a pull advances a submodule pointer AND local work
-  exists in the submodule → enter it, fetch, rebase local onto upstream, check out the
-  superproject’s expected commit, record the result in the parent. Never leave a submodule at an
-  older local commit when the remote pointer advanced.
-- **A submodule pin moves FORWARD only** — every submodule keeps linear history on
-  its branch, so a bump is a fast-forward to a descendant. A rewind silently unships
-  whatever the skipped commits fixed, and `-Subproject commit <hex>` is two hex
-  strings no reviewer can order by eye: on 2026-08-15 a 24-file commit about
-  issue-ID renumbering moved zenoh-pico BACK over a Zephyr `socklen_t` build fix and
-  nothing noticed for seven hours. Gated by `check-submodule-pins` (fast line) AND
-  the `pre-push` hook — the hook because a rewind is usually INHERITED from a rebase
-  rather than authored, which is exactly the window a pre-commit check misses.
-  Deliberate rollback: `NROS_ALLOW_SUBMODULE_REWIND=1`, and say why.
-  **The gate has THREE outcomes, not two** (issue 1043): FAIL (ancestry MEASURED,
-  not a fast-forward), NOT VERIFIED (no object store here — a reported skip, via the
-  `nros_check_skip` ledger, because no lane checks out all 20 submodules) and OK. It
-  reads `.git/modules/<name>` when the worktree is empty, which is EVERY agent
-  worktree — before that, every pin move evaluated from one failed `CANNOT VERIFY`.
-  `NROS_SUBMODULE_PINS_STRICT=1` restores fail-closed for a lane that really provides
-  every submodule; setting it on a lane that provides a subset re-creates 1043.
-  **`just setup-hooks` also sets the three git BUILTINS that make a pin move
-  legible** — git has no setting that refuses a rewind, but it does know how to
-  describe one, and by default it does not: `diff.submodule=log` prints
-  `(rewind)` and the dropped commits with `<`; `status.submoduleSummary=true`
-  shows the same BEFORE you commit; `push.recurseSubmodules=check` refuses a push
-  whose pins are on no remote. Visibility from git, enforcement from the gate.
-- **Vendored-fork branch workflow (cyclonedds, netxduo, zenoh-pico, …):** land fixes with linear
-  history (commit in submodule → `git fetch origin` + `git remote prune origin` →
-  `git rebase origin/<branch>` → push). **Push the fork branch FIRST, then bump the superproject
-  pointer** to the pushed commit.
-  **The agent MAY push any vendored fork — only to the branch its `.gitmodules` `branch =`
-  names, fast-forward only, and the fork BEFORE the superproject pin** (maintainer ruling
-  2026-11-02). Never `main`, never a new branch, never `--force`: fetch the tracked branch and
-  check `git merge-base --is-ancestor FETCH_HEAD HEAD` before `git -C <submodule> push origin
-  HEAD:refs/heads/<branch>`; if that fails, rebase onto it first. Push the superproject commit
-  that moves the pin only after the fork push succeeded, so no pin ever names an unpublished
-  commit.
-  **The patch branch is a PATCHSET ON A STABLE VERSION, and it is not squashed.** Its commits are
-  the readable history of what we changed and why, so they stay individual — a squash to "one
-  delta commit" trades the only record of intent for a tidier graph, which is the wrong trade.
-  New work REBASES onto the branch tip and pushes; that is what keeps it linear.
-  **Upstream contribution is a SEPARATE line with no 1:1 correspondence, deliberately.** A
-  contributor may also PR the same fix to the project's own `main`, and the two versions will
-  differ in shape, because upstream `main` and the stable version we pin have diverged. Do NOT
-  try to keep the commits identical, and do not hold our branch back waiting for upstream to
-  merge: the contributor CHERRY-PICKS onto our patch branch and pushes there. Ours is the line
-  that ships; upstream's is a courtesy that lands on its own schedule.
-  **Reading a fork's remote: use `git ls-remote`, not `git branch -r`.** A submodule clone is
-  often single-branch (`+refs/heads/main:refs/remotes/origin/main`), so remote-tracking refs show
-  ONE branch however many the remote has, and every check built on them answers "what has my
-  clone fetched", not "what exists". `push.recurseSubmodules=check` reads those same local refs,
-  so on such a clone it refuses a pin that IS published, and the refusal reads exactly like an
-  unpushed commit. On 2026-08-31 that cost a false data-loss alarm — zenoh-pico's 28 remote
-  branches looked like one, and a pin sitting on the tracked branch looked like 31 orphan commits.
-  Widen the refspec (`git config --add remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'`)
-  and re-fetch before believing anything about a fork's remote.
-- **A submodule has exactly two legitimate shapes, and patching decides which.** Either it
-  **pins a stable version on an untouched third-party repo** (a tag or release commit — the
-  usual case, and the pin is a decision, see below), or it **tracks a patch-line branch on OUR
-  fork**. There is no third shape where we patch someone else's repo in place.
-  The distinction that matters is *fork* vs *ours*: a fork of an upstream project keeps its
-  patches on a named branch and its `main` clean, while a repo WE AUTHOR (`play_launch`,
-  `px4-rs`) has no upstream to mirror, so its `main` IS the line and `branch = main` is correct
-  there. Both still record the branch.
-  **Before writing the first patch line, make the fork and the branch exist** — fork the repo,
-  create the patch-line branch (`nano-ros` by convention; `nros-lp64-ulong`, `nuttx-0.2`,
-  `nano-ros-v11.0.0-patches` where a narrower name reads better), and point the submodule at
-  it. Doing this after the fact is how a patch line ends up somewhere nobody can find it.
-  **The fork's `main` mirrors upstream.** It is the thing you diff against and the thing you
-  rebase onto; the moment patches land on it, "what have we changed?" stops having an answer.
-  On 2026-08-23 zenoh-pico's fork had it backwards — `main` was a four-commit orphan carrying
-  the patches (root `07de44f`, no upstream history beneath it) while the real `nano-ros` branch
-  sat four months stale without the IVC or CUSTOM links. Reconstructing which patches were live
-  took a tree-level audit, because commit history could not answer it.
-  **Record the branch in `.gitmodules`** (`git submodule set-branch --branch <b> <path>`), for
-  every fork, always. Be precise about what that buys: the gitlink is still a COMMIT and still
-  what a clone and CI check out — `branch =` only tells `git submodule update --remote` which
-  line to follow, and tells a reader where the patches live without an archaeology session
-  against the remote. Absence of `branch =` should mean "unmodified upstream", so it is only
-  informative if every fork has one: as of 2026-08-23, 11 of 20 submodules are forks and all 11
-  declare a branch; the other 9 are untouched upstream.
-  **Resolve the branch by containment, not by guessing.** A pin is often BEHIND its branch tip,
-  so matching the pin against branch heads finds nothing and matching it against `main` is a
-  coin flip — `ros2_rust_examples` pins a commit on `add-justfile`, not `main`. Fetch the
-  candidate branches and ask `git merge-base --is-ancestor <pin> <branch>`.
-  **Before force-pushing a patch line, prove the replacement is a superset.** Not "the commits
-  look similar" — compare the trees: `comm -23 <(git ls-tree -r --name-only OLD|sort)
-  <(git ls-tree -r --name-only NEW|sort)` must be empty, and spot-check each old patch's content
-  in the new tree. And recover the old ref first (`git reflog show refs/remotes/origin/<branch>`,
-  anchor it to a branch, push it) so the check is reversible rather than merely careful.
-- **Two kinds of submodule, and the difference decides whether a lag is a BUG.** A `git status`
-  showing a submodule dirty is not uniformly "stale, update it":
-  - **Vendored third-party (`third-party/dds/cyclonedds`, `third-party/threadx/kernel`,
-    netxduo, zenoh-pico, nuttx, …) = a chosen upstream release PLUS our commits.** The pin is a
-    DECISION, not a lag — cyclonedds tracks the version ROS ships, so bumping it off that is how
-    you stop interoperating (the class issue 0609 measured for the zenoh router). Never
-    "update to latest" on these; move them only with a reason, and re-read `nros-sdk-index.toml`
-    /the RMW pin notes first.
-  - **Ours (`packages/cli/third-party/play_launch`) = we author it, so it TRACKS ITS LATEST
-    `main`.** A lag here is just a lag. Advance it with
-    `git -C packages/cli/third-party/play_launch fetch origin && … checkout origin/main`, then
-    `just setup-launch-resolve` (issue 0409 — a resolver from a different layer-2 checkout writes
-    models that are MISSING DATA rather than failing) and `just check submodule-pinned-locks`.
-    Still forward-only, and still non-recursive (layer-3 `src/vendor/*`, container, msgs are never
-    built here, so `src/play_launch_container` showing modified is expected, not dirt to fix).
 
-  What both share: when `check-tier-preconditions` says a submodule is BEHIND the recorded pointer,
-  that is the superproject's pin disagreeing with your checkout, and the fix is
-  `git submodule update <path>` regardless of kind. Three of them sat behind for a whole session
-  because a dirty-looking `git status` line was read as someone else's mess.
-- **Codegen + orchestration CLI lives in-tree at `packages/cli/`** (a sub-workspace, own
-  `Cargo.toml`/`Cargo.lock`). Edits to codegen / `colcon_nano_ros` / orchestration land there; build
-  via `just setup-cli`. The retired `packages/codegen` submodule is fully gone (no stray leftover).
-  `packages/cli/` nests `third-party/play_launch` + `testing_workspaces/ros2_rust_examples`.
-- **Launch toolchain (RFC-0060, amended to TWO repositories — phase-332 W1/W2 landed):** nano-ros
-  pins the **`play_launch`** repo at `packages/cli/third-party/play_launch`; layer 2 (the resolver,
-  launch tree → SystemModel, needs CPython NOT ROS/colcon) is REGULAR FILES at
-  `src/ros-launch-resolve`. Init NON-recursively (`git submodule update --init
-  packages/cli/third-party/play_launch`) — layer-3 runtime submodules (`src/vendor/*`, container,
-  msgs) are never built by nano-ros. `ros-launch-manifest` (spec) is a git-TAG cargo dep — ONE tag
-  across every nano-ros crate, no longer nested (the 0285 double-vendoring is gone), and the old
-  `--recursive` landmine is retired. The one other tag in the tree is play_launch's own
-  in `play_launch/tests/`, which is its pin, not ours. **This line no longer states the version,
-  because stating it here has drifted twice** — it read `v0.1.0` until 2026-08-18 and `v0.1.8`
-  until 2026-09-22, when the manifests already said `v0.1.37`. Read it where it is true:
-  `git grep 'ros-launch-manifest.*tag' -- '*/Cargo.toml'`.
-  The `nros-launch-resolve` helper is built by `just setup-launch-resolve` and
-  invoked by ABSOLUTE PATH, never `$PATH` (issue 0285).
-- **Don’t modify vendored/generated:** `third-party/`, `packages/interfaces/*/generated/`, build
-  output — unless the task explicitly requires regeneration. Preserve worktree changes.
-- **Examples are standalone copy-out projects** (`examples/<plat>/<lang>/<example>/`); no workspace
-  walk-up. Non-example bins live under `packages/testing/{nros-tests/bins,nros-bench,nros-smoke}/`.
-  Detail → RFC-0026 + `examples/README.md` coverage matrix.
-- **Workspace examples follow RFC-0066 (phase-331, landed): a FEATURE is a node package,
-  a CONFIGURATION is a fixture axis — never a new directory.** Feature demos (params/lifecycle/
-  qos/custom-msg/remap) live as node pkgs in the native-only `workspaces/features/`; RMW ×
-  feature-set variants are `fixtures.toml` rows over the four large workspaces
-  (`workspaces/{rust,c,cpp,mixed}`). The themed `ws-*` dirs are GONE (W3, verified zero remain) —
-  don't reintroduce one. Naming rules (no language prefixes in single-language workspaces,
-  role-not-payload pkg names, one platform vocabulary for entries) →
-  `docs/development/example-workspace-layout.md`. West-built zephyr entry leaves need BOTH the nested
-  workspace `exclude` AND a repo-root `Cargo.toml` exclude, and their dep keys must match the
-  generated `<entry>_nros_selection` package name (phase-331 fallout class, 2026-08-03).
-- **SystemModels are BUILD ARTIFACTS — never committed, never referenced by entries**
-  (phase-330 W4.a/W7, landed 2026-08-03). Dims/params/capabilities are authored in
-  `system.toml` (+ launch files); `nros sync` resolves into `<ws>/build/nros/models/
-  <bringup>/`; entries name their INPUT (`nros::main!(launch = "bringup[:file]")`,
-  `nano_ros_entry(BRINGUP … LAUNCH …)`); consumers locate the artifact via
-  `nros_orchestration_ir::model_location` (never a hand-derived path). `model =`/`MODEL`
-  are deprecated expert overrides. Gate: `check-no-tracked-models` (issue 0380 was four
-  hand-edit deletions; the ban is the structural fix). Inspect with `nros ws model-dims`.
-- **Message deps are PATH deps pinned `0.0.0` (RFC-0067 / phase-333)** — never registry-name a
-  message crate (`std_msgs = "*"`) in a leaf manifest; #378 showed a bare name resolving against
-  the PUBLIC crates.io.
-- **`generated/` in examples/fixtures/tests is USER-side — never commit it, and therefore never
-  commit their `Cargo.lock`.** Those trees are codegen'd from the USER's own msg packages, so they
-  don't exist in a fresh clone; a lock committed beside one names crates nobody has and every cargo
-  command in that leaf fails (this made `build-test-fixtures` unrunnable on a fresh host,
-  2026-08-03 — ten such locks deleted). Tell users to run `nros sync`. When a lock and a missing
-  `generated/` collide, DELETE THE LOCK — never commit a `generated/` tree to keep one.
-  **Exception: the core pre-generated msg packages** (`packages/interfaces/*`), committed under
-  `nros-`prefixed names because core crates need those messages BEFORE any codegen runs and the
-  prefix keeps them from colliding with a user package of the same ROS name. They resolve from a
-  bare clone, so their LOCKS are tracked — but their crate version is still the constant `0.0.0`
-  like every generated crate, and consumers must path-dep them with NO version (pinning either
-  spelling broke root-workspace resolution twice, #394).
-  Invariant since phase-485 W2 (RFC-0104 D3), enforced by `check-cargo-registry-pins`: **a lock is
-  tracked ⟺ its directory is in the index's `[rust] locked_roots`**, and every locked root is a
-  subset of the ONE registry pin set `locks/cargo-registry.lock`. Every other cargo root is a leaf
-  whose lock is SEEDED from the pins on its first build (`nros build`, or `nros_seed_leaf_lock` /
-  `nros ws seed-lock` for a script that runs cargo itself), never committed.
-- **`std` is DELETED from the core crates; write `core::`/`alloc::`, never `std::`** (ARCHITECTURE
-  §2, phase-359). All nine are `core` / `core+alloc` with no `std` feature (W10 stages A–C) — `std`
-  there was a second implementation of the platform layer, not a convenience over it. A C/C++
-  image's Rust root is `#![no_std]` on every platform (posix and native_sim included): its panic
-  ends in `nros_platform_panic`, its heap is the port's, and a test binary is the only libstd root
-  (`nros-c/test-harness`). A capability needs what its FACILITY
-  needs: `env` is the process environment and reads through the C library's `getenv`
-  (`nros::env`, one reader for the std Linux board and the no_std host simulators), so it needs a
-  C library, not `std`. A capability REQUIRES what it needs (`compile_error!`) rather than granting
-  it — **a capability that grants what it needs can never reach its own guard** (`metadata-mode`
-  carried an unreachable `compile_error!` for two phases). A hosted image's `std` is its BINARY's
-  (a `main` crate, or a board whose root is not `#![no_std]`), never a core crate's.
-  A manifest-READING sweep of this looks complete while half the tree is red — build the candidates.
-- **Messages are generated** (`nros generate-rust` from `package.xml`) — never hand-write. Detail
-  → RFC-0023 + [docs/guides/message-generation.md](docs/guides/message-generation.md).
-- Unused vars: `_name` + comment, or `#[allow(dead_code)]` for test struct fields.
-- Reusable tests → `packages/testing/nros-tests/tests/` (Rust) or `tests/` (sh). Temp tests → Bash
-  then promote. Temp files in `$project/tmp/` (gitignored, holds no tracked file), not `/tmp`;
-  use Write/Edit not heredoc. That is for files YOU write: never point `TMPDIR` inside a
-  checkout — a gate's scratch repo there discovered and wrecked the enclosing checkout, and
-  `just check fast` now refuses it (issue 2240). Past one-shot migration recipes live in `scripts/oneshot/` —
-  they sat in `tmp/` until issue 1524, where `rm -rf tmp` deleted them.
-- **A test never SKIPS because something it needs is absent — it FAILS; SCOPE decides what
-  runs** (issue 1758). Missing tool, router, SDK, peer, fixture ⇒ `nros_tests::unmet!` (a red,
-  `[UNMET PRECONDITION]`), never a pass. The only skip is `lane_skip!` (`[SKIPPED:lane]`),
-  reached from the lane's declared scope BEFORE any probe: its coordinates (`NROS_TEST_COORDS`,
-  via `fixtures::lane::require_*_in_lane`) and the host capabilities it does not claim
-  (`NROS_TEST_UNCLAIMED=ros2`, via `lane_scope`). Unset ⇒ everything claimed, so a bare
-  `cargo nextest` on a host lacking X is red, honestly. A scope is a property of the LANE, never
-  of what the host happens to have: the same lane deselects the same tests everywhere. So to
-  "not run" something, narrow the lane (or its fixture build) — do not add a probe that skips.
-  Every runner of a scope takes BOTH axes from one place in `scripts/build/fixture-lane.sh`
-  (`nros_lane_unclaimed`, `nros_scope_coords_file`): `just ci tier1` and `just test tier1`
-  deselect the same tests, and `just test <platform>` is narrowed to that platform's rows. The
-  chain `just setup|doctor|build|test <scope>` must agree link by link — a `doctor` that says OK
-  over something `build` then refuses (a stale CLI was one) is the same lie.
-  Put the scope check FIRST: a probe ahead of it turns out-of-lane into red. `check-skip-budget`
-  fails any non-`lane` skip, with no allowlist (issue 1161's capability baseline was one; its
-  router lines let a lane without `rmw_zenohd` read green). `require_*()` helpers return `()`
-  and fail themselves. Tier 1 "passed" 61 ROS 2 interop tests for months this way.
-  Bare `eprintln!`+`return` reports PASS — never. Same for runtime: panic, not silent early-return.
-  Gate: `check-no-vacuous-tests` — a test body whose only effects are PRINTS. 17 of these
-  existed (10 files, 2 literal cross-file duplicates), each reading `is_*_available()` probes
-  and printing them, so each passed on the very host it was meant to warn about; one said so
-  itself ("These are informational - don't fail if Zephyr isn't set up"). The same probes were
-  already load-bearing three lines away as the precondition guards, so the call read as coverage in
-  one place and as a precondition in the other. The gate keys on "prints only", NOT on "has no
-  `assert!`" — ~40 correct tests delegate to an asserting helper, and a bare call statement is
-  exactly the shape whose assertion is one frame down.
-  **A target behind `required-features` that no recipe enables is the same lie one level up** —
-  cargo skips it SILENTLY (not reported as filtered, simply never built) so it reads as coverage.
-  Gate: `check-required-features-reachable`; lane: `just check required-features-tests`. When the
-  laned targets finally ran, four were broken and one capability was entirely non-functional
-  (issues 0652/0612/0667). Assert LOWER bounds on timing too: an upper-bound-only wake test
-  passes a `spin_once` that never waited.
-- **No retries: a flaky start is a START RACE to fix, never re-rolled** (maintainer ruling
-  2026-11-02). `.config/nextest.toml` holds no `retries` (gate `check-nextest-no-retries`); a
-  library retry is designed from the library's goal, never sized so a test passes. Fix the
-  readiness edge or narrow the test-group's `max-threads`. Open races → issue 2221.
-- **No compilation inside tests** — never `cargo`/`cmake`/`idf.py`/`west build` at run time. Compile in
-  the build stage (`build-test-fixtures` + `examples/fixtures.toml`); the test consumes the prebuilt
-  fixture. "Does it compile?" intent → make it a build-step fixture and assert the artifact. "Must it FAIL to
-  compile?" is the same rule: a `*-verdict` row records exit + stderr, the test asserts them (issue 1620). → AGENTS.md Testing.
-- **Fixture builds are LANE-SCOPED (#393):** `just build-test-fixtures lane=<all|linux|tier1|tier2|tier2-nightly>`
-  narrows both the platform-family fan-out and the manifest rows; the `.fixtures-built` stamp
-  records `lane=` + per-coordinate rows, and `_require-fixtures` checks COVERAGE against the run's
-  lane. Build the lane you'll test — tier 1 doesn't need all 314 rows.
-  **A lane answers TWO questions and they have different answers (#482):** which fixtures must be
-  FRESH (its cell cover) vs which must EXIST (a property of the RUN). `nros_lane_build_lane` maps
-  lane→required build and `CiLane::run_scope` declares it. **EVERY tier now narrows by
-  COORDINATE in the fixture RESOLVER** (`NROS_TEST_COORDS` → `nros_tests::fixtures::lane`;
-  tier 2 / nightly since phase-340 W3, tier 1 since phase-395 W19), so each is its own build
-  lane — `nros_lane_build_lane tier1` is `tier1`, not `linux`. This line said tier 1 narrowed
-  by NAME (`NROS_TEST_SCOPE`) and needed the broader `native` build long after W19 changed both,
-  and it was not a harmless lag: the tier-1 case in `lane_build_covers_run` asserted the same
-  retired premise and failed 10/11 on EVERY invocation, read as a flake because its target was in
-  no lane at all (issue 1314). The doc, the `run_scope` comment and the test all had to move
-  together, which is 0828's lesson — the build side and the run side of a lane are ONE fact, and
-  a doc that keeps the old half aims the next reader at the wrong one. Name filtering could never
-  express tier 2 anyway — it is
-  1-wise over platform, so every platform is in it (#357/#482); the resolver attributes an
-  artifact back to its manifest row via `row_artifact_root()`, the sibling of `row_coord()`, so
-  build-set and run-set are ONE predicate on one coordinate file. The skip is keyed on the
-  COORDINATE, never on "artifact absent": an in-lane fixture that is missing or stale still fails
-  hard, and an unattributable path (zephyr west leaves, compile-check — built module-level) is
-  never skipped. A row's coordinate still has exactly one computation, `row_coord()` in
-  `fixtures-manifest.py` (`rmw` defaults to zenoh THERE) — `matrix_fixture_coverage.rs` consumes
-  its `coords` subcommand rather than re-deriving. The second derivation left 67 of 240 rows in
-  no lane at all. **Zephyr WEST leaves route by build-dir NAME, not by path, and the lookup
-  FAILS OPEN — so a name the manifest does not model is built by no lane and skippable by no
-  lane, and its verdict is a STALE message indistinguishable from a cell that ran and failed**
-  (issue 1016; 19 such spellings existed, all dead — the `-a9` aliases, `build-rs-*`, the bare
-  `"build"` fallback). Gate: `check-west-leaf-vocabulary`, which harvests the alias table, the
-  `require_west_leaf_in_lane` call sites AND every `…/zephyr/zephyr.{exe,elf}` path literal.
-  A narrow BUILD with an un-narrowed RUN — a bare `cargo nextest`, which no preflight reaches —
-  now reads the build STAMP: `recorded_build_omits()`, on the FAILURE path only, so a fresh
-  fixture can never be laundered into a skip. New runtime tests join a
-  matrix: cells in `matrix::CELLS` / `interop::CELLS` (RFC-0051; phase-331 W4 put workspace RMW
-  cells there too), not new hand-coordinated files — the consolidation plan is phase-329.
-- **Fixture mtime treadmill:** any pull/rebase — and any `git stash push`/`pop`, which rewrites
-  tracked files just the same — refreshes source mtimes → EVERY prebuilt fixture
-  reads STALE. `just format` rewrites only files it changes, and only TRACKED ones
-  (rustfmt per file since issue 2464, so no `generated/` member), yet a format run that
-  changes anything still stales what depends on it: format BEFORE building fixtures. **A refresh re-arms the in-tree CLI's source stamp too, not just fixtures
-  (issue 0466)** — and the order is load-bearing: rebuild the CLI FIRST (`just setup-cli`),
-  THEN fixtures, because fixtures key on that stamp; doing it the other way re-stales
-  everything you just built. `just check tier-preconditions` reports every unmet
-  precondition at once (CLI, leaf `nros sync`, build sources, fixtures for the lane)
-  instead of one per attempt; it runs at the head of `just ci`. Rebase once → rebuild affected fixtures → test WITHOUT pulling again. Core-crate
-  or repr(C)-struct changes ⇒ wipe workspace build dirs (incremental mixes pre/post-append
-  objects → garbage-pointer SEGVs). Long-unrebuilt families "pass" on museum binaries — trust
-  only a fresh full sweep, and re-measure any perf number on cleanly rebuilt fixtures before
-  filing an issue from it (→ archived issues 0148/0164). A `nros` CLI rebuild also stales every
-  WORKSPACE fixture (the codegen tool is in the input signature + CONFIGURE_DEPENDS since #182 —
-  rebuild the family, don't debug the "runtime bug").
-- **A STALE verdict is ABSORBING — read the `probe:` and NOT RUN lines before believing it**
-  (issue 0445). The fixture never launches, so whatever it would have done at runtime is
-  replaced by a message that explains itself; issue 0444 hid behind 0442 for exactly that
-  long, and my first explanation of the symptom was plausible and wrong. Verdicts now print
-  what the probe examined and exempted, and count consecutive non-running resolutions —
-  `x2+` means suspect the probe, not just the fixture. `just fixture-staleness` lists every
-  coordinate producing no runtime result. Exemptions have ONE spelling
-  (`nros_tests::fixtures::staleness::exempt_probe_input`, gated by
-  `check-staleness-probe-exemptions`) because per-arm subsets ARE 0442.
-- **A test result is only about the tree its FIXTURES were built from — check the mtimes
-  before filing (issues 0859/0860/0861/0862, all four retracted).** A sweep, then a rebase,
-  then reading the sweep's output is four ghost issues: the artifacts were built at 03:19
-  against a tree rebased past 04:48, so each red reproduced a bug that had ALREADY BEEN
-  FIXED, in convincing detail. Two of the four also got a confident wrong ROOT CAUSE written
-  into them (an allocator that was fine; a "no compilation inside tests" violation in a test
-  that answers in 82 ms), which is worse than the bogus filing — it aims the next person at
-  a dead end. Before filing from a failing fixture: `stat -c '%y' <artifact>` against
-  `git log -1 --format=%ci` of the code being blamed, and re-run the single test SOLO — a
-  60 s timeout under a 32-way build was 0.082 s alone. `Real failures: N` from the junit
-  rewrite counts what the RUN saw, not what is true of HEAD.
-- **Test greps use `nros_tests::output::*` constants, never literal strings** — example
-  banners/markers get slimmed (phase-277 broke ~10 tests grepping `"Result:"`/`"[OK]"`/old
-  banners while delivery worked). If a test times out, FIRST diff the grep pattern against what
-  the fixture actually prints. → archived issues 0157/0164.
-- **Test names describe behavior, not phase numbers** (`zephyr_xrce_service_e2e`, not `phase212_n9_…`).
-  Phases go stale; cross-ref a phase in a doc-comment, never the identifier. → AGENTS.md Testing.
-- **Two test-intent lists (RFC-0051 / phase-324):** `matrix::CELLS` = baked/self-contained;
-  interop & bridge cells live in `interop::CELLS` (nano `Cell` + peer + dir + build + test) —
-  they have NO `fixtures.toml` row (ephemeral peer, west-leaves/native nano side). Gated by
-  `matrix_fixture_coverage.rs` G1–G4; each interop test carries an `interop::assert_test_bound`
-  coordinate tripwire. Don't add an interop test that hand-picks a fixture without a matching
-  `interop::CELLS` row. `ros_editions_e2e` is the docker edition axis (#0327), not a cell.
-- **Deleting a test target strands its `.config/nextest.toml` override, and a stale `binary()`
-  is a PARSE ERROR, not a no-op** (issue 0743) — "operator didn't match any binary names" kills
-  EVERY nextest run in the repo, not just that lane, and `just check` never notices because it
-  runs no nextest. Gate: `check-nextest-binary-filters`. A stale `test()` degrades the other
-  way — silently inert, dropping its timeout/retries/test-group (five did, phase-329 W1) — and
-  is NOT statically checkable: those are rstest-generated case names (`Platform__Nuttx`) that
-  appear nowhere in the sources. Delete the override with the target, or keep the note in a
-  COMMENT.
-- **Bare `cargo nextest` counts `lane_skip!` panics as FAILURES** — only `just test-all`'s
-  junit rewrite makes `[SKIPPED:lane]` a skip. Read the panic text before filing a bare-run red
-  as a regression; an `[UNMET PRECONDITION]` red is real everywhere (provision, or narrow the lane).
-  And full-sweep QEMU lanes flake under load (287-W7: six nuttx lanes failed 3/3 in-sweep, passed
-  solo) — retest a QEMU red SOLO before filing. A "solo red" can ALSO be a stale-build artifact,
-  not code (issue 0268: the sizes-header mirror race made incremental trees red and clean trees
-  green — a bisect whose steps rebuilt clean "converged" on a docs-only commit). When a bisect's
-  first-bad is implausible for the symptom, the test tracked a confounder (build state, load,
-  ports) — rerun one rev N times before trusting any boundary. → AGENTS.md Test Pitfalls.
-- **A per-build config header lives in cargo's `$OUT_DIR` ONLY (issue 1824).** The flat
-  `$CARGO_TARGET_DIR/nros-{c,cpp}-generated/` copy and its `.h.stamp` are gone — every
-  reader took the header from whichever build wrote it last, and the stamp's orphan was
-  issue 0834's absorbing state, which went with it. A non-cargo consumer runs its cargo
-  under `scripts/build/cargo-out-dir-headers.py --dest <dir>` (shell:
-  `nros_cargo_placed`) and asks `nros locate artifact <c|cpp>-include --placed-dir <dir>`,
-  which REFUSES a header without one; a cargo dependent reads `DEP_NROS_{C,CPP}_CONFIG_INCLUDE`.
-  A C++ build places `nros-cpp nros-c` — its C header is nros-c's build script's.
-- **`rm -rf` + rebuild is an ANTIPATTERN — it destroys the evidence and fixes nothing.**
-  The build system supports incremental builds; if an incremental build produces a wrong
-  artifact, that is a MISSING DEPENDENCY EDGE and the edge is the bug. Wiping proves only
-  that a full build works, which was never in doubt, and it costs the one reproduction you
-  needed to find the edge. It also teaches the next person that the tree is untrustworthy,
-  so they wipe too, and the real defect never gets filed.
-  Before reaching for `rm -rf`, in this order: `ninja -C <dir> -t query <target>` (does the
-  artifact actually depend on what changed?), `touch` the input and confirm a relink, and
-  read the `.d`/`build.ninja` edge. Issue 0475 is the canonical case — a lib inside a raw
-  `-Wl,` flag gets NO edge, and the fix was `LINK_DEPENDS`, not a wipe.
-  The rule has exactly one exemption, about a build that CANNOT converge: a
-  core-crate/`repr(C)` change mixing pre/post-append objects. (The sizes-header mirror's
-  unrepairable stamp state, issue 0834, was the second until issue 1824 deleted the
-  stamp.) Outside it, if you wiped
-  and it worked, you have a lead — not a diagnosis; say so, and go find the edge.
-  **When a GENERATED build file is itself the problem, re-configure — do not wipe.**
-  `cmake <build-dir>` re-runs the host configure from the cached settings and regenerates
-  `build.ninja` in place. This is the escape hatch for the one state ninja cannot recover
-  from on its own: `multiple rules generate <x>` is raised at LOAD, before any rule runs,
-  so ninja can never re-run cmake to fix itself (issue 0882 hit exactly this after a
-  half-applied fix). `just reconfigure-stale` does it across the tree, re-runs `cmake` on
-  the ones that fail, and REPORTS rather than deletes anything it cannot repair (a wedged
-  dir is the only reproduction of whatever wedged it). `just reconfigure-stale check`
-  reports without repairing; gate `check-reconfigure-stale` is its negative control, since
-  "N build dir(s) load" is also what a probe that can never fail would print.
-  **"Does it LOAD" and "will it BUILD" are different questions, and for two weeks it
-  asked only the first** (issue 1406). Ninja does not stat an edge's inputs until it runs
-  the edge, so a manifest naming a source retired on 2026-09-04 loads fine — 38 did, in
-  the OK column, until one killed the native fixture build as a `cc1plus: fatal error …
-  No such file or directory` 400 lines into a log. Second sighting of one blind spot: the
-  first was 130 caches holding a deleted `CMAKE_MAKE_PROGRAM`, invisible for the same
-  reason (the probe asked ninja; ninja never looks). `scripts/lib/ninja_stale_refs.py`
-  now answers BOTH — edge inputs minus declared outputs, plus `CMakeCache.txt`
-  `:FILEPATH=` values **outside** the build dir (inside it they are this build's own
-  byproducts, so the exclusion is structural, never a list of variable names). 75 of 350
-  dirs stale on first run; +2 s over 352 dirs, and the fast line is untouched because the
-  gate runs the SELFTEST, not the scan. That selftest's four original cases all wedge the
-  manifest so it cannot PARSE, and all four passed the day this was filed — a manifest
-  that LOADS and names a missing input is now case 6.
-- **Build-side stale probes must watch the same inputs as test-side gates** — a probe that misses
-  `generated/**` lets a museum binary pass every sweep while tests fail STALE (issue 0196).
-- **Sweep contract:** every `just <plat>` invocation needs `source ./activate.sh` first (PATH wires
-  `nros`). `just doctor` enforces it. The pre-218
-  `export PATH="$HOME/.nros/bin:$PATH"` is insufficient.
+Each rule lives in its guideline (`docs/guidelines/`, RFC-0147); the line here is a pointer. **Never `sudo`** — tell the user. Facts that are not rules follow each list.
+
+### CI and pushing
+
+- [GL-0058](docs/guidelines/0058-run-the-tier-the-diff-earns.md) before every push, run `just ci quick`; the diff picks the tier
+- [GL-0092](docs/guidelines/0092-say-which-tier-you-ran.md) report which tier you ran
+- [GL-0093](docs/guidelines/0093-backend-suites-in-check-lanes.md) a backend's test suite runs in a `check-*` lane
+- [GL-0094](docs/guidelines/0094-required-check-is-ci-only.md) the required status check is `CI` alone, and is never path-filtered
+- [GL-0095](docs/guidelines/0095-base-prs-on-main.md) base a pull request on `main`, not on another pull request
+- [GL-0096](docs/guidelines/0096-never-idle-on-ci.md) never wait idle on CI
+- [GL-0057](docs/guidelines/0057-gate-can-fail-runs-and-says-not-verified.md) a gate can fail on its case, runs in a lane, and says NOT VERIFIED when blind
+- [GL-0038](docs/guidelines/0038-bootstrap-is-idempotent.md) bootstrap is idempotent and never uses `sudo`
+
+- Tiers: `just check fast` (a docs-only diff needs only this); `just ci gate` = compile + unit, no fixtures; `just ci` = tier 1, host fixtures; `just ci matrix` = tier 2, 1-wise over platform/lang/rmw/kind, when the diff touches `packages/core`, codegen or `cmake/` (`just build-test-fixtures lane=tier2` builds it); `just ci matrix-nightly` = pairwise; `just ci full` = tier 3, pre-release. Which jobs CI runs on a pull request and which on the merge group: AGENTS.md "Where each tier runs".
+
+### Code
+
+- [GL-0055](docs/guidelines/0055-class-fixes-sweep-siblings.md) a class fix sweeps every site, with one shared helper
+- [GL-0059](docs/guidelines/0059-rustfmt-is-nightly.md) format Rust with nightly `rustfmt`
+- [GL-0011](docs/guidelines/0011-core-crates-no-std.md) core crates stay `no_std`
+- [GL-0109](docs/guidelines/0109-capability-requires-not-grants.md) a capability requires what it needs; it never grants it
+- [GL-0017](docs/guidelines/0017-generated-code-is-not-edited.md) generated code is never edited by hand
+- [GL-0010](docs/guidelines/0010-no-dead-code-sprawl.md) dead code is removed, not allowed
+
+- C/C++ style: `.clang-format`, LLVM-based, 4-space indent, 100 columns. `just format` covers Rust, C/C++ and Python.
+- Messages come from `nros generate-rust` over `package.xml` (RFC-0023, docs/guides/message-generation.md).
+
+### Git and submodules
+
+- [GL-0060](docs/guidelines/0060-never-merge-in-git.md) never create a merge commit
+- [GL-0097](docs/guidelines/0097-stage-paths-by-name.md) stage paths by name, never `git add -A`
+- [GL-0061](docs/guidelines/0061-submodule-rebase-on-pull.md) rebase local submodule work when a pull moves its pointer
+- [GL-0098](docs/guidelines/0098-submodule-pins-move-forward.md) a submodule pin moves forward only
+- [GL-0062](docs/guidelines/0062-push-fork-branch-first.md) push a vendored fork's branch before bumping its pointer
+- [GL-0099](docs/guidelines/0099-fork-patch-branch-is-a-patchset.md) a fork's patch branch is a patchset, rebased and never squashed
+- [GL-0100](docs/guidelines/0100-read-fork-remotes-with-ls-remote.md) read a fork's remote with `git ls-remote`
+- [GL-0101](docs/guidelines/0101-submodule-two-shapes.md) a submodule pins an untouched release or tracks our fork's patch branch
+- [GL-0102](docs/guidelines/0102-prove-superset-before-force-push.md) prove a replacement is a superset before force-pushing a patch line
+- [GL-0103](docs/guidelines/0103-vendored-pin-is-a-decision.md) a vendored submodule's pin is a decision, not a lag
+
+### Layout and build
+
+- [GL-0063](docs/guidelines/0063-vendored-trees-untouched.md) vendored trees and build output are not edited
+- [GL-0044](docs/guidelines/0044-packages-are-self-contained.md) packages are self-contained, colcon-style
+- [GL-0056](docs/guidelines/0056-examples-are-boilerplate-free.md) copy-out examples are boilerplate-free
+- [GL-0105](docs/guidelines/0105-feature-is-a-node-package.md) a workspace feature is a node package; a configuration is a fixture axis
+- [GL-0104](docs/guidelines/0104-launch-resolver-absolute-path.md) init `play_launch` non-recursively and call the resolver by absolute path
+- [GL-0106](docs/guidelines/0106-system-models-are-build-artifacts.md) SystemModels are build artifacts, never committed
+- [GL-0107](docs/guidelines/0107-message-deps-are-path-deps.md) message crates are path dependencies, never registry names
+- [GL-0108](docs/guidelines/0108-user-generated-and-leaf-locks-uncommitted.md) user-side `generated/` trees and leaf locks are never committed
+- [GL-0116](docs/guidelines/0116-config-header-from-out-dir.md) a per-build config header is read from cargo's `$OUT_DIR`
+- [GL-0117](docs/guidelines/0117-no-rm-rf-find-the-edge.md) don't wipe a build to fix it; find the missing edge
+- [GL-0110](docs/guidelines/0110-scratch-files-outside-checkout-tmpdir.md) scratch files go in the project's `tmp/`; `TMPDIR` never points into a checkout
+- [GL-0064](docs/guidelines/0064-activate-after-clone.md) after cloning, activate the environment
+
+- The codegen and orchestration CLI lives in-tree at `packages/cli/` (its own workspace); build it with `just setup-cli`.
+- `ros-launch-manifest` is one git tag across every crate; read it with `git grep 'ros-launch-manifest.*tag' -- '*/Cargo.toml'`, not from a doc.
+- Non-example bins live under `packages/testing/{nros-tests/bins,nros-bench,nros-smoke}/`; reusable tests under `packages/testing/nros-tests/tests/` (Rust) or `tests/` (sh).
+
+### Tests
+
+- [GL-0026](docs/guidelines/0026-no-pass-on-unmet-precondition.md) a test never passes because a precondition is unmet
+- [GL-0036](docs/guidelines/0036-setup-build-test-chain-is-honest.md) `setup → build → test` is complete for each scope
+- [GL-0035](docs/guidelines/0035-every-test-in-a-lane-and-tier.md) every test belongs to a lane, and every lane to a tier
+- [GL-0111](docs/guidelines/0111-no-test-retries.md) no test retries: fix the start race
+- [GL-0025](docs/guidelines/0025-tests-never-compile.md) tests never compile; they resolve prebuilt fixtures and check staleness
+- [GL-0080](docs/guidelines/0080-fixture-mtime-treadmill.md) rebase once, rebuild, then test without pulling
+- [GL-0113](docs/guidelines/0113-read-stale-verdict-probe-lines.md) read a STALE verdict's `probe:` and NOT RUN lines before believing it
+- [GL-0114](docs/guidelines/0114-check-fixture-age-before-filing.md) before filing from a failing fixture, check its age and rerun it solo
+- [GL-0031](docs/guidelines/0031-output-markers-in-one-place.md) output markers live in `output.rs`
+- [GL-0027](docs/guidelines/0027-tests-named-by-behaviour.md) tests are named by behaviour, never by phase
+- [GL-0030](docs/guidelines/0030-e2e-lanes-are-matrix-cells.md) runtime e2e lanes are cells of the declared matrix
+- [GL-0112](docs/guidelines/0112-west-leaf-names-are-modelled.md) a Zephyr west leaf's build-dir name is one the manifest models
+- [GL-0115](docs/guidelines/0115-delete-nextest-override-with-target.md) delete a test target's nextest override with the target
+- [GL-0028](docs/guidelines/0028-ignored-tests-name-their-issue.md) every ignored test names its reason and issue
+- [GL-0081](docs/guidelines/0081-bisect-protocol-matches-failure.md) a bisect step reproduces the failing environment's protocol
+- [GL-0082](docs/guidelines/0082-duration-bounds-on-host-clock.md) a lower bound on a duration is measured on the host clock
+
+- `just build-test-fixtures lane=<all|linux|tier1|tier2|tier2-nightly>` builds a lane; build the lane you will test. A lane's build set and run set are one predicate over one coordinate file (`row_coord()` in `fixtures-manifest.py`).
+- Bare `cargo nextest` counts `lane_skip!` panics as failures; only `just test-all`'s junit rewrite makes `[SKIPPED:lane]` a skip.
 
 ## Pitfall index
 
