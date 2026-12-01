@@ -476,7 +476,7 @@ pieces, each still whole.
 | Knob | Scope | Default | What it is |
 | --- | --- | --- | --- |
 | [`cyclonedds.config_xml`](#cycloneddsconfig_xml) | image | `` | Cyclone raw config XML (empty = default) |
-| [`cyclonedds.domain_id`](#cycloneddsdomain_id) | image | `NROS_DOMAIN_ID` | DDS domain ID |
+| [`cyclonedds.domain_id`](#cycloneddsdomain_id) | image | `CONFIG_NROS_DOMAIN_ID` | DDS domain ID |
 | [`cyclonedds.max_descriptor_types`](#cycloneddsmax_descriptor_types) | image | chosen by the build | (no description yet) |
 | [`cyclonedds.max_fields`](#cycloneddsmax_fields) | image | chosen by the build | (no description yet) |
 | [`cyclonedds.max_kinds`](#cycloneddsmax_kinds) | image | chosen by the build | (no description yet) |
@@ -511,13 +511,14 @@ DDS domain ID
 - **Scope:** image
 - **Package:** `nros_rmw_cyclonedds`
 - **Values:** an integer from 0 to 232
-- **Default:** `NROS_DOMAIN_ID`
+- **Default:** `CONFIG_NROS_DOMAIN_ID`
 
 DDS domain ID passed to dds_create_domain_with_rawconfig at init.
 Must match the ROS 2 peer's ROS_DOMAIN_ID for discovery. Defaults to
-NROS_DOMAIN_ID so the two knobs cannot split-brain (an earlier split silently pinned Cyclone to 0 while the 177.37 fixture
-driver baked per-role-set NROS_DOMAIN_ID values); set it explicitly
-only when the DDS domain must intentionally differ from the ROS one.
+the image's ROS domain (`domain_id` in system.toml) so the two cannot
+split-brain (an earlier split silently pinned Cyclone to 0 while the
+fixture driver baked a domain per role set); set it explicitly only
+when the DDS domain must intentionally differ from the ROS one.
 
 ### `cyclonedds.max_descriptor_types`
 
@@ -1002,8 +1003,7 @@ nano-ros executor preemption levels per core
 - **Default:** `8`
 
 The image's cap on preemption levels. The sched_task derivation reads it from this image's
-.config (nros dev codegen entry --dotconfig, and nros::main! through
-DOTCONFIG): one level per distinct contract rank, merged from the
+.config (the entry codegen, and nros::main! through DOTCONFIG): one level per distinct contract rank, merged from the
 least urgent end until the count fits, every member that loses its
 rank reported as a `level-budget` degradation in
 nros_priority_plan.json. Authored sched_tasks are pins and count toward
@@ -2462,7 +2462,7 @@ whose log does.
 | [`xrce.buffer_bytes`](#xrcebuffer_bytes) | image | `1024` | Per-slot static buffer size |
 | [`xrce.builtin_service_request_buffer_bytes`](#xrcebuiltin_service_request_buffer_bytes) | image | chosen by the build | (no description yet) |
 | [`xrce.builtin_service_servers`](#xrcebuiltin_service_servers) | image | chosen by the build | (no description yet) |
-| [`xrce.custom_transport_mtu`](#xrcecustom_transport_mtu) | board | `NROS_XRCE_TRANSPORT_MTU` | XRCE custom-transport MTU |
+| [`xrce.custom_transport_mtu`](#xrcecustom_transport_mtu) | board | `CONFIG_NROS_XRCE_TRANSPORT_MTU` | XRCE custom-transport MTU |
 | [`xrce.graph_resync_ms`](#xrcegraph_resync_ms) | image | `5000` | Graph re-sync period (ms) |
 | [`xrce.max_service_clients`](#xrcemax_service_clients) | image | `-1` | Maximum concurrent service clients |
 | [`xrce.max_service_servers`](#xrcemax_service_servers) | image | `-1` | Maximum concurrent service servers |
@@ -2552,7 +2552,7 @@ XRCE custom-transport MTU
 - **Scope:** board
 - **Package:** `nros_rmw_xrce`
 - **Values:** an integer from 128 to 65535
-- **Default:** `NROS_XRCE_TRANSPORT_MTU`
+- **Default:** `CONFIG_NROS_XRCE_TRANSPORT_MTU`
 
 MTU of the CUSTOM transport, which on Zephyr is the ONLY transport
 compiled in (see `xrce.transport_mtu` for why). It sizes the
@@ -3919,11 +3919,11 @@ session. DEFAULT ON for Zephyr; mirrors config/zephyr/nros-platform.toml
 | [`zephyr.max_sched_tasks`](#zephyrmax_sched_tasks) | image | `4` (varies) | nano-ros Zephyr sched task thread slots |
 | [`zephyr.max_tiers`](#zephyrmax_tiers) | image | `0` | DEPRECATED: renamed `zephyr.max_sched_tasks` (0 = unset) |
 | [`zephyr.sched_task_stack_bytes`](#zephyrsched_task_stack_bytes) | image | `16384` | nano-ros Zephyr level thread stack size when no member states one (bytes) |
-| [`zephyr.sched_task_stacks_in_dtcm`](#zephyrsched_task_stacks_in_dtcm) | board | `NROS_ZEPHYR_TIER_STACKS_IN_DTCM` | Place nano-ros sched task (level) stacks in DTCM |
+| [`zephyr.sched_task_stacks_in_dtcm`](#zephyrsched_task_stacks_in_dtcm) | board | `CONFIG_NROS_ZEPHYR_TIER_STACKS_IN_DTCM` | Place nano-ros sched task (level) stacks in DTCM |
 | [`zephyr.stacks_in_dtcm`](#zephyrstacks_in_dtcm) | board | `false` | Place nano-ros task stacks in DTCM |
 | [`zephyr.task_slots`](#zephyrtask_slots) | image | `4` (varies) | nano-ros Zephyr task stack slots |
 | [`zephyr.task_stack_bytes`](#zephyrtask_stack_bytes) | image | `16384` | nano-ros Zephyr task stack size (bytes) |
-| [`zephyr.tier_stacks_in_dtcm`](#zephyrtier_stacks_in_dtcm) | board | `NROS_ZEPHYR_STACKS_IN_DTCM` | DEPRECATED: renamed `zephyr.sched_task_stacks_in_dtcm` |
+| [`zephyr.tier_stacks_in_dtcm`](#zephyrtier_stacks_in_dtcm) | board | `CONFIG_NROS_ZEPHYR_STACKS_IN_DTCM` | DEPRECATED: renamed `zephyr.sched_task_stacks_in_dtcm` |
 
 ### `zephyr.edma_warm_reset_quiesce`
 
@@ -4020,7 +4020,7 @@ nano-ros Zephyr sched task thread slots
 - **Package:** `nros_platform_zephyr`
 - **Values:** an integer from 1 to 64
 - **Default:** the first that applies:
-  - `NROS_ZEPHYR_MAX_TIERS` if the deprecated zephyr.max_tiers is set
+  - `CONFIG_NROS_ZEPHYR_MAX_TIERS` if the deprecated zephyr.max_tiers is set
   - `4` otherwise
 
 `zephyr.max_sched_tasks` in zephyr/nros_platform_zephyr_shims.c — how many
@@ -4078,7 +4078,7 @@ Place nano-ros sched task (level) stacks in DTCM
 - **Scope:** board
 - **Package:** `nros_platform_zephyr`
 - **Values:** true or false
-- **Default:** `NROS_ZEPHYR_TIER_STACKS_IN_DTCM`
+- **Default:** `CONFIG_NROS_ZEPHYR_TIER_STACKS_IN_DTCM`
 
 Put the sched_task/level thread stacks in DTCM, beside the task stacks: the
 shim's pool (`nros_sched_task_stacks`, `zephyr.max_sched_tasks` slots of
@@ -4223,7 +4223,7 @@ DEPRECATED: renamed `zephyr.sched_task_stacks_in_dtcm`
 - **Scope:** board
 - **Package:** `nros_platform_zephyr`
 - **Values:** true or false
-- **Default:** `NROS_ZEPHYR_STACKS_IN_DTCM`
+- **Default:** `CONFIG_NROS_ZEPHYR_STACKS_IN_DTCM`
 
 Deprecated: the old name of
 `zephyr.sched_task_stacks_in_dtcm`, kept for one release. Its value
