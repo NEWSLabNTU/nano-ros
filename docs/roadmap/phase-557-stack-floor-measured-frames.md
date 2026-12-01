@@ -1579,6 +1579,63 @@ naming the board's rows. On pico-w it is refused below 32,768 B, naming the
 fallback, with a warning. A measured talker is not refused by the board
 floor. `git grep NROS_RUST_MAIN_STACK_FLOOR` finds no number.
 
+### W11 — Every stock template is built as `nros new` writes it (issue 2837)
+
+- **Status:** OPEN (stage A in review 2026-12-01; stage B, the Zephyr west rows, next)
+
+Nothing built what `nros new` writes for each stock template and board. So the
+floor table's action-server image on nucleo-f767zi-zephyr failed its link, and
+the first build it got was a user's (issue 2837).
+
+**Route (ruled by the manager 2026-12-01; replaces the 2026-11-27 copy-out
+design).** Each scaffold is a derived `[[workspace_fixture]]` row, not a step of
+`check-template-copy-out`. That way it gets the lane machinery, the
+`lane-boards` provisioning and the stale checks with no second spelling, and
+nothing generated is committed.
+
+- **The set has one reader**, `scripts/lib/template_scaffolds.py`. It takes:
+  - every template image the floor table names (`[[observed]]` and
+    `[[drift]]`);
+  - every board scaffold a book chapter shows, with `nros new`'s defaults;
+  - every role × language on `linux`.
+
+  Measured on main: 57 scaffolds.
+- **Refusals** (`config/template-scaffold-refusals.toml`): a scaffold that
+  cannot build is listed with its reason and an issue. Today there are 10: the
+  book's `my-board` placeholder, and 9 on the NuttX and riscv64 ThreadX boards,
+  which no lane builds.
+- **Gate `template-scaffolds`** (fast tier) holds the list both ways: every
+  scaffold has a lane or a refusal, and every refusal names a scaffold that
+  still exists.
+- **Rows**: `scaffold_rows` in `fixtures-manifest.py` derives the rows, with the
+  lane taken from `[board_example_lanes]`.
+- **Scaffolding**: `scripts/build/scaffold-fixtures.py` runs `nros new` into
+  each row's ignored `build/scaffolds/<name>` before the builder lists its
+  rows. It copies only the files that changed, so an unchanged template keeps
+  the row fresh and a template edit re-stales it.
+- **Build dirs**: until the step has run, a C/C++ row's build dir is a named
+  unknown, never a default.
+- **Matrix**: four new `BuildOnly(TEMPLATE_SCAFFOLD_BUILD)` cells model the
+  coordinates the board examples had not already opened.
+
+**Stage A, measured 2026-12-01** (one host, each row built alone through
+`workspace-fixtures-build.sh`):
+
+- **Host:** all 21 host rows build, 25–50 s each. As 18 role × language
+  scaffolds built by hand, the total was 598 s cold.
+- **Other lanes:** all 15 rows on freertos-posix, baremetal, freertos and
+  threadx-linux build, 16–56 s each, 567 s in all.
+- **Nothing to fix.** No stock template is broken on these lanes today; the rows
+  guard against regressions.
+- **Off the merge queue.** Fixture rows are built only by the fixture lanes
+  (tier 1, tier 2, the nightly), never by the PR or merge-queue `ci gate`, so
+  they add nothing to its latency.
+
+**Stage B**: the Zephyr west rows, reusing the board examples' west-leaf
+plumbing (`west_leaf_fields.py`, the build-only west row). They include the
+acceptance image `action-server/rust/zenoh@nucleo-f767zi-zephyr`, which issue
+2772's fix (#4843) should make build. Issue 2837 closes with stage B.
+
 ## Issues homed here (2026-11-15)
 
 Rehomed from [phase-548](archived/phase-548-three-languages-every-board.md) when it closed.

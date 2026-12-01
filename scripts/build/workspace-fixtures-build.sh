@@ -187,6 +187,17 @@ if [ -n "${NROS_FIXTURE_COORDS:-}" ]; then
     coords_args=(--coords-from "$NROS_FIXTURE_COORDS")
 fi
 
+# Issue 2837 -- a stock-template scaffold row's project is written by `nros
+# new` into its ignored dir before the rows are listed, so a C/C++ row's build
+# dir can be asked of the CLI and its sources are the template's current ones.
+# A scaffold that `nros new` refuses fails the lane here, naming the row.
+python3 "$repo_root/scripts/build/scaffold-fixtures.py" --platform "$platform" \
+    --nros "$nros_cli" ${id_filter:+--id "$id_filter"} "${coords_args[@]}" || {
+    rc=$?
+    echo "workspace-fixtures-build.sh: a stock-template scaffold could not be written (rc=$rc)" >&2
+    exit "$rc"
+}
+
 # Issue 2702 -- the fixture lane prunes a linked C/C++ image's cargo
 # intermediates, unless its row keeps them (`keep_cargo_intermediates`).
 # shellcheck source=scripts/build/prune-cargo-intermediates.sh
