@@ -373,3 +373,11 @@ release-branch-frozen:
 [private]
 disk-floor:
     @bash tests/disk-floor-tests.sh
+
+# #5202 — the shared compiler cache's sync: off unless configured, both
+# directions without overwriting an entry, the server restarted only when no
+# compiler runs, and an unreachable NAS a warning, never a failed build. A
+# local directory stands in for the NAS, so this needs no network.
+[private]
+shared-cache:
+    @bash tests/shared-cache-tests.sh

@@ -2117,7 +2117,7 @@ _require-fixture-disk-floor:
 # tracked edits, whose HEAD a successful `gate` run already checked. Then it
 # names that run and skips. Every other case, including any doubt, runs it.
 [group("full-matrix")]
-build-test-fixtures lane="all": (_require-owned-provisioned-roots lane) _require-fixture-disk-floor _check-fast-unless-green-gate _require-build-sources _clear-fixture-stamp (_codegen lane) build-zenoh-posix-fixture (build-test-fixtures-leaves lane)
+build-test-fixtures lane="all": (_require-owned-provisioned-roots lane) _require-fixture-disk-floor _shared-cache-pull _check-fast-unless-green-gate _require-build-sources _clear-fixture-stamp (_codegen lane) build-zenoh-posix-fixture (build-test-fixtures-leaves lane)
     #!/usr/bin/env bash
     set -e
     source scripts/build/fixture-lane.sh
@@ -2207,6 +2207,8 @@ build-test-fixtures lane="all": (_require-owned-provisioned-roots lane) _require
     # having just built fixtures, "examined nothing" means the build did not
     # happen, and a check that verified nothing must never read as a pass.
     just check action-client-arena-budget
+    # #5202 — share what this build compiled with the other hosts. Never fails.
+    bash scripts/build/shared-cache.sh push
 
 # phase-319 W1 (issue 0351) — clear the stamp BEFORE building, so a failed or
 # interrupted run leaves none and `_require-fixtures` fails with its build hint
@@ -4246,6 +4248,21 @@ disk-sweep *flags:
 [group("maintenance")]
 setup-disk-sweep:
     @bash scripts/maint/setup-disk-sweep.sh
+
+# #5202 — the shared compiler cache: rsync this host's sccache dir with the lab
+# NAS. Off unless `~/.config/nano-ros/shared-cache.env` names a remote; a
+# failure is one warning line, never a failed build. `scripts/build/
+# shared-cache.sh` has the design. `pull` runs before `ci gate` and
+# `build-test-fixtures`, and `push` after them.
+# Sync the shared compiler cache with the NAS: pull | push | status
+[group("maintenance")]
+cache verb="status":
+    @bash scripts/build/shared-cache.sh {{verb}}
+
+# The pull a build starts with (#5202). A dependency so it runs first.
+[private]
+_shared-cache-pull:
+    @bash scripts/build/shared-cache.sh pull
 
 [group("maintenance")]
 test-kill-orphans:
