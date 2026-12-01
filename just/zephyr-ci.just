@@ -416,6 +416,18 @@ build-fixtures:
     # `build-test-fixtures`, which took every census before any stage started.
     bash scripts/build/census-prepass.sh --platform zephyr
 
+    # Issue 2837 -- a stock-template scaffold row's workspace is written by `nros
+    # new` into its ignored dir before the leaves are emitted and built. The
+    # emitter only PRINTS records (fast gates run it with no CLI), so the step
+    # is here, beside the other workspace prep: every Zephyr west platform
+    # (`--west`), narrowed by the lane's coordinates and row id like the leaves.
+    if ! python3 scripts/build/scaffold-fixtures.py --west --nros "$nros_cli" \
+        ${NROS_FIXTURE_ID:+--id "$NROS_FIXTURE_ID"} \
+        ${NROS_FIXTURE_COORDS:+--coords-from "$NROS_FIXTURE_COORDS"}; then
+        echo "  ✗ a stock-template scaffold could not be written" >&2
+        exit 1
+    fi
+
     # Issue 2251 — the allocator's isolation values (router port, Agent port,
     # DDS domain) come from `nros_tests::alloc` through `cell-isolation`; the
     # leaves script no longer computes them. `if !` rather than a bare
