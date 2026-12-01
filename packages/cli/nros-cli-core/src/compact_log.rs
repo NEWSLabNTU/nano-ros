@@ -67,10 +67,10 @@ pub fn table_for(elf: Option<&Path>) -> Option<Arc<Table>> {
 
 /// A console stream with its compact log lines decoded.
 ///
-/// Bytes pass through as they arrive. An `ESC` that starts the line marker is
+/// Bytes pass through as they arrive. An escape byte that starts the line marker is
 /// held, with the rest of its line, until the line ends; the held bytes are
 /// then replaced by the decoded text (or by a bracketed reason, never
-/// dropped). An `ESC` that turns out to start something else (a colour code)
+/// dropped). An escape byte that turns out to start something else (a colour code)
 /// is released as soon as it stops matching the marker.
 pub struct Decoding<R> {
     inner: R,
