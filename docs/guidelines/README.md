@@ -53,10 +53,19 @@ guideline and run `python3 scripts/guidelines.py --gen-index`.
 One rule per file: if it needs two `## Rule` paragraphs, it is two files. A
 measurement or a date is not a rule; it goes in a findings log, or dated in
 `## How to apply`. A gate that enforces the rule names it back with a
-`# guideline: GL-NNNN` line in its recipe's doc comment (GL-0001).
+`# guideline: GL-NNNN` line in its recipe's comment block (GL-0001). Name
+several as `# guideline: GL-0012, GL-0031`. A recipe that enforces no rule, such
+as a lane verb that runs other gates, says `# guideline: none -- <reason>`.
 
-Gates: `guideline-schema` (every file against this schema) and
-`guideline-index` (the checklist is current).
+Gates:
+
+- `guideline-schema`: every file against this schema.
+- `guideline-index`: the checklist is current.
+- `guideline-gate-links`: both directions agree. Every recipe a `gate:` lists
+  names that guideline back, and every guideline a recipe names lists it.
+  The recipes not yet linked sit in `config/guideline-gate-baseline.txt`,
+  which may only shrink. After linking one, run
+  `python3 scripts/guidelines.py --update-gate-baseline`.
 
 ## Auditing
 

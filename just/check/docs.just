@@ -370,6 +370,7 @@ fork-deltas:
 doc-refs:
     @bash scripts/check-doc-refs.sh
 
+# guideline: GL-0084
 # Issue-id integrity: ids unique across docs/issues/ + archived/, and each
 # file's `id:` frontmatter matching its filename. Parallel sessions kept
 # picking the same "next free" id — six were duplicated across thirteen files
@@ -388,6 +389,7 @@ issue-ids:
 diag-codes:
     @scripts/ci/diag-codes-check.sh --no-remote
 
+# guideline: none -- phase-596 W11f's issue lookup; no guideline states it yet
 # The one issue lookup (`scripts/lib/issue_status.py`, phase-596 W11f): every
 # gate that asks "is issue N open?" calls it, for an old docs/issues id (through
 # docs/issues/MIGRATED.jsonl once it moved) and for a GitHub `issue #N` (through
@@ -399,6 +401,7 @@ diag-codes:
 issue-resolver:
     @python3 scripts/lib/issue_status.py --self-test
 
+# guideline: GL-0085
 # The "Open issues" list in docs/issues/README.md must name EXACTLY the files in
 # docs/issues/. The rule is already written in that file's Conventions #3 —
 # nothing enforced it, and it drifted twice in two consecutive pulls (#0465,
@@ -424,6 +427,7 @@ issue-index:
 ledger-doc-single-home:
     @python3 scripts/check-ledger-doc-single-home.py
 
+# guideline: GL-0048
 # issue 1085 — a markdown LINK must resolve EXACTLY, where `doc-refs` above is
 # deliberately loose.
 #
@@ -469,6 +473,17 @@ guideline-schema:
 [private]
 guideline-index:
     @python3 scripts/guidelines.py --check-index
+
+# RFC-0147 D7.2 (phase-594 W6) -- the gate-to-rule direction. Every check
+# recipe's comment block carries `# guideline: GL-NNNN[, GL-NNNN]` or
+# `# guideline: none -- <reason>`; each named guideline lists the recipe back in
+# its `gate:`, and a guideline's `gate:` recipe names it back. The recipes that
+# were unlinked on the day this landed sit in config/guideline-gate-baseline.txt,
+# which may only shrink (`python3 scripts/guidelines.py --update-gate-baseline`).
+# guideline: GL-0001
+[private]
+guideline-gate-links:
+    @python3 scripts/guidelines.py --check-gate-links
 
 # issue 1103 — a phase SECTION whose declared `**Files:**` all exist while its
 # boxes stay open. `check-roadmap-claims` beside this compares a document against
@@ -565,6 +580,7 @@ roadmap-commit-refs:
 roadmap-status:
     @bash scripts/check-roadmap-status.sh
 
+# guideline: GL-0130
 # Issue 1110 — the PUBLISHED API docs must still build, on a lane a PR runs.
 #
 # rustdoc's broken-link lint is deny-level here, and NOTHING on a merge-gating
@@ -677,6 +693,7 @@ rustdoc-links:
         "${pkgs[@]}"
     echo "rustdoc-links OK — the ${#NROS_RUSTDOC_CRATES[@]} published crates document cleanly."
 
+# guideline: GL-0130
 # Issue 1116 / phase-452 W4 — the OTHER scope: every workspace crate documents,
 # not just the six the book deploys.
 #

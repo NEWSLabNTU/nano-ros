@@ -96,6 +96,7 @@ ci-cli-from-source:
 ci-doc-workflow-refs:
     @python3 scripts/check-ci-doc-workflow-refs.py
 
+# guideline: GL-0058
 # `just ci gate` picks its tier from the diff (user ruling 2026-11-14): a
 # docs-only diff runs `check fast` alone. The classifier's cases include the
 # negative control (docs plus one `.rs` takes the full gate) and the Markdown a
@@ -202,6 +203,7 @@ ci-no-verb-fallback:
 claim-protocol:
     @bash scripts/reserve-claim.sh --selftest
 
+# guideline: GL-0040
 # Issue 0926 / phase-327 W4 — a dist's `system = [..]` must cover the libraries
 # it ACTUALLY needs, re-measured from the provisioned dists themselves.
 #
@@ -226,6 +228,7 @@ claim-protocol:
 dist-runtime-deps:
     @python3 scripts/check-dist-runtime-deps.py
 
+# guideline: GL-0119
 # RFC-0099 D5 / phase-447 D1 — every `[tool.*].dist.<host>` row declares a
 # MEASURED floor (`scripts/sdk/measure-dist-floor.py`), or is recorded debt in
 # `.config/dist-floor-baseline.txt`, which may only SHRINK.
@@ -273,6 +276,7 @@ peer-sweep-lanes:
 platform-provider-features:
     @python3 scripts/check-platform-provider-features.py
 
+# guideline: GL-0036
 # Every tier precondition must have a provisioner, and it must be reachable
 # from `just setup <scope>`. `check-tier-preconditions` asserts host facts;
 # `_setup-common` provisions them; nothing kept the two lists in agreement, so
@@ -334,10 +338,12 @@ board-alias-unique:
 leaf-deployment-spelling:
     @python3 scripts/check-leaf-deployment-spelling.py
 
+# guideline: GL-0040
 [group("checks")]
 prereq-roles:
     @python3 scripts/check-prereq-roles.py
 
+# guideline: GL-0040
 # RFC-0099 D8 / phase-447 D3 — the vendored rosdep snapshot is pinned,
 # normalized, unprobed and MARKED.
 #
@@ -435,6 +441,7 @@ ps-zombie-blind:
 ros-env-spelling:
     @python3 scripts/check-ros-env-spelling.py
 
+# guideline: GL-0143
 # Issue 1333 — the sibling of the gate above, one layer in. That one asks WHICH
 # environment a `ros2` peer gets; this one asks whether a graph QUERY is allowed
 # to answer from a daemon that does not share it.
@@ -700,6 +707,7 @@ sdk-index:
 dist-or-reason:
     @python3 scripts/sdk/check-dist-or-reason.py
 
+# guideline: GL-0138
 # phase-365 W4 / issue 0625 — the SDK store is CONSTRUCTED from the project's
 # pin, never enumerated. A wildcard where the version belongs means a consumer
 # is picking a version by searching a store SHARED between projects, to answer a
@@ -744,6 +752,7 @@ lane-stop-kills-fanout:
 support-status:
     @python3 scripts/gen-support-status.py --check
 
+# guideline: GL-0040
 # phase-327 W3 (issue 0368) — no hand-written sudo-apt remedy text in just
 # recipes; the [system.*] index class + `nros setup --system` own that text.
 sysdep-remedies:
@@ -765,6 +774,7 @@ sysdep-remedies:
 workflow-pin-baseline:
     @python3 scripts/check-workflow-pin-baseline.py
 
+# guideline: GL-0035
 # Every tier RFC-0061 declares must be RUN by some workflow. Two of four were
 # invoked by nothing at all, and a tier nobody runs cannot go red to say so
 # (phase-411).
@@ -819,6 +829,7 @@ version-lockstep:
 release-manifest:
     @python3 scripts/check-release-manifest.py
 
+# guideline: GL-0036
 # phase-413 W2 — a job asserts its runner's labels AFTER `just setup`, never
 # before. `runner-doctor.sh` looks for `build/qemu/bin/qemu-system-arm` FIRST
 # and `just setup tier2` is what creates it, so doctoring first asks the host
@@ -829,6 +840,7 @@ release-manifest:
 workflow-doctor-after-setup:
     @python3 scripts/check-workflow-doctor-after-setup.py
 
+# guideline: GL-0040, GL-0124
 [group("main")]
 workflow-indexed-apt:
     @python3 scripts/check-workflow-indexed-apt.py
@@ -887,6 +899,7 @@ lane-health-selftest:
 queue-timeout-selftest:
     @python3 scripts/ci/queue-timeout-agreement.py --selftest >/dev/null
 
+# guideline: GL-0128
 # issue 1158 — `run-matrix.yml`'s stage report must still describe the steps that
 # exist. The step->stage map is AUTHORED (the workflow hands `lane-stage.py` a
 # copy of its own `- name:` lines), and an authored map drifts the moment a step
@@ -1054,6 +1067,7 @@ fixture-tree-persistence:
 workflow-setup-spelling:
     @python3 scripts/check-workflow-setup-spelling.py
 
+# guideline: GL-0125
 # A hook must leave the repository it guards byte-identical — issues 0986/0988.
 #
 # The three scripts above build throwaway repos in their selftests, and an

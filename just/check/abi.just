@@ -13,6 +13,7 @@
 # `just/check.just` became the worst conflict surface in the tree at 48 of
 # 300 commits.
 
+# guideline: GL-0144
 # issue 2186 — `--check` generates into a TEMP DIR and compares; it never
 # writes the tree. It used to run the write mode and then `git diff`, so the
 # gate rewrote the committed bindings exactly when it found them stale (every
@@ -23,6 +24,7 @@
 abi-bindings:
     @bash scripts/gen-abi-bindings.sh --check
 
+# guideline: GL-0008
 # Phase 176.4 — verify <nros/board.h> matches the Rust extern block
 # and the `nros_board_export!` macro emission in nros-board-cffi.
 [private]
@@ -94,6 +96,7 @@ cpp-ffi-error-mapping:
 abi-enum-width:
     @python3 scripts/check/check-abi-enum-width.py
 
+# guideline: GL-0008
 # Issue 0160 — hand-mirrored FFI structs (component.h vs cbindgen's
 # nros_cpp_ffi.h) must not drift on append (the #131 stale-mirror ABI class).
 [private]
@@ -112,6 +115,7 @@ goal-cdr-stripped:
 opaque-storage-guards:
     @python3 scripts/check-opaque-storage-guards.py
 
+# guideline: GL-0008
 # Phase 121.4.b — verify <nros/platform.h> matches the Rust extern block
 # and the `nros_platform_export_*!` macro emissions in nros-platform-cffi.
 [private]
@@ -131,6 +135,7 @@ platform-abi-mirror:
 ret-code-citations:
     @python3 scripts/check-ret-code-citations.py
 
+# guideline: GL-0021
 # Phase 376 W5 — the campaign's claim, re-proven per commit.
 #
 # `check-rmw-api-parity` asks "is every contract symbol CLASSIFIED?"; this asks
@@ -164,6 +169,7 @@ rmw-doc-slot-names:
 rmw-api-comparison:
     @python3 scripts/gen-rmw-api-comparison.py --check
 
+# guideline: GL-0021
 # Phase 376 — every symbol in the rmw implementation contract is classified:
 # a vtable slot, another layer, or a declined RTOS reason. Reads the RECORDED
 # contracts — Humble's measured one and every later edition's (Jazzy:
@@ -332,6 +338,7 @@ size-markers-unlinked:
 size-markers-image:
     @python3 scripts/check-size-markers-unlinked.py --built
 
+# guideline: GL-0141
 # The BUILD-tier half of `check-c-array-pool-floors` — issue 1015.
 #
 # That gate is on the fast line and reasons about the SOURCE: a guard must sit

@@ -115,6 +115,7 @@ cmake-guard-stale-make:
 fixtures-manifest-subcommands:
     @./tests/fixtures-manifest-subcommands-tests.sh
 
+# guideline: GL-0151
 # phase-340 P2 — nothing may write an `examples/**/target/` dir. That is the
 # invariant item 7 / P4 stands on (`examples/**/target-*/` is globally ignored;
 # a plain `target/` survives only through 391 per-leaf .gitignore files), and it
@@ -189,6 +190,7 @@ scaffold-builds:
     bash scripts/check-scaffold-builds.sh --self-test
     bash scripts/check-scaffold-builds.sh
 
+# guideline: GL-0110
 # issue 2239 — the rule both build gates above and below use for their scratch
 # trees outside the checkout (`scripts/build/gate-scratch.sh`). A passing tree
 # goes at once. A failing one is kept until the next run of the same gate and
@@ -238,6 +240,7 @@ workspace-fixture-signature-batch:
 workspace-fixture-lang-reach:
     @python3 scripts/check-workspace-fixture-lang-reach.py
 
+# guideline: GL-0044
 #
 # phase-489 W8 — `NROS_TEMPLATE_COPY_OUT_SHARD=<k>/<n>` builds one share of the
 # units (projects, scaffolds, the self-test). The n shards together build
@@ -302,6 +305,7 @@ copy-out-cmake-root:
 verdict-cli-refusal:
     @bash scripts/check-verdict-cli-refusal.sh
 
+# guideline: GL-0145
 # Issue 1025 -- a packer must not invent the row's cargo args or env. The shared
 # cargo group key is a function of (platform, args, env); a consumer supplying
 # two of the three gets a directory the build never wrote to, and only once that
@@ -523,6 +527,7 @@ image-launch-files:
 lane-scope-consumers:
     @python3 scripts/check-lane-scope-consumers.py
 
+# guideline: GL-0036
 # Issue 1900 — a test of a platform the lane did not select DESELECTS
 # (`[SKIPPED:lane]`) whatever the host has: the scope check comes before any
 # probe (issue 1758). Runs every platform-token `nros-tests` test under the
@@ -571,6 +576,7 @@ interop-cell-runners:
 interop-verdict-ledger:
     @python3 scripts/check-interop-verdicts.py
 
+# guideline: GL-0115
 # Issue 0743 fallout — a `binary()` in .config/nextest.toml naming a deleted test
 # target makes nextest refuse to PARSE the config, which kills every nextest run
 # in the repo, not just that lane. It went unnoticed behind a green `just check`
@@ -581,6 +587,7 @@ interop-verdict-ledger:
 nextest-binary-filters:
     @python3 scripts/check-nextest-binary-filters.py
 
+# guideline: GL-0111
 # Maintainer ruling 2026-11-02 — no `retries` anywhere in .config/nextest.toml.
 # A test that passes only on a second attempt has a start race; fix the edge or
 # narrow its test-group, never re-roll. 27 overrides carried one when the rule
@@ -618,6 +625,7 @@ log-first-errors:
 nextest-test-filters:
     @python3 scripts/check-nextest-test-filters.py
 
+# guideline: GL-0106
 [private]
 no-tracked-models:
     @bash scripts/check-no-tracked-models.sh
@@ -644,6 +652,7 @@ self-pkg-package-xml:
 no-tracked-workspace-roots:
     @python3 scripts/check-no-tracked-workspace-roots.py
 
+# guideline: GL-0035
 # Issue 0652 — a `required-features` target no recipe enables is invisible:
 # cargo does not report it as filtered, it simply never builds it, so it looks
 # like coverage while running nothing. phase-510 W1 (RFC-0051 §7b) made the
@@ -655,6 +664,7 @@ no-tracked-workspace-roots:
 required-features-reachable:
     @python3 scripts/feature-lanes.py check
 
+# guideline: GL-0035
 # A test that can SKIP must be run by a runner that understands skips.
 # `nros_tests::lane_skip!` PANICS with a `[SKIPPED:lane]` marker (Rust's harness
 # has no native skip), and only `_nextest-tolerant` rewrites it before tallying —
@@ -664,6 +674,7 @@ required-features-reachable:
 skippable-tests-tolerant:
     @python3 scripts/check-skippable-tests-tolerant.py
 
+# guideline: GL-0113
 # issue 0445 / 0442 — every freshness probe shares ONE exemption rule and ONE
 # verdict. A staleness verdict is absorbing: the fixture never launches, so the
 # runtime result it would have produced is replaced by a self-explaining
@@ -731,6 +742,7 @@ test-domain-assignment:
 test-scripts-have-callers:
     python3 scripts/check-test-scripts-have-callers.py
 
+# guideline: GL-0142
 # Issue 1137 — if the PEER's bus is pinned, OUR side's must be too.
 #
 # Issue 1009 confined every DDS interop peer to loopback, and measured that

@@ -132,6 +132,7 @@ capability-flavour-guards:
     @python3 scripts/check-std-census.py --self-test
     @python3 scripts/check-std-census.py --check-guards
 
+# guideline: GL-0078
 # A leaf `.cargo/config.toml` under `packages/` or `tests/` is tracked iff it
 # holds content `nros configure` cannot regenerate. `**/.cargo/config.toml` is
 # gitignored (most are pure sync output); this is the discrimination the blanket
@@ -140,6 +141,7 @@ capability-flavour-guards:
 cargo-config-tracked:
     @bash scripts/check-cargo-config-tracked.sh
 
+# guideline: GL-0044, GL-0056
 # phase-445 W6 (RFC-0098 D1) — an example TRACKS nothing under `.cargo/`. Its
 # build configuration is generated into `build/<image>/nros-cargo.toml` from the
 # one board its `system.toml` names.
@@ -160,6 +162,7 @@ example-path-deps:
 managed-msg-deps:
     @python3 scripts/check-managed-msg-deps.py
 
+# guideline: GL-0056
 # phase-445 W6 (RFC-0098 D9) — a workspace is a directory of packages with no
 # root `Cargo.toml` / `CMakeLists.txt`. A single-package example under
 # `examples/templates/` is exempt by SHAPE (a `package.xml` at its root).
@@ -195,6 +198,7 @@ system-toml-one-reader:
 node-package-selection-free:
     @python3 scripts/check-node-package-selection-free.py
 
+# guideline: GL-0056
 # issue 1366 (RFC-0098 D9) — the ON-DISK half of the rule above. The root that
 # takes a build down is the one phase-383 W3.a GENERATED: it is gitignored, so
 # the tracked-file gate cannot see it, and it sits in every checkout that ran
@@ -281,6 +285,7 @@ nested-cargo-build-dir:
 cargo-profile-mirror:
     @bash scripts/check-cargo-profile-mirror.sh
 
+# guideline: GL-0150
 # phase-340 W3 — ONE `--target` spelling for every cargo command cmake emits.
 #
 # `--target <host-triple>` and no `--target` are different cargo identities on
@@ -318,6 +323,7 @@ zephyr-api-cargo-target-dirs:
 cc-build-policy:
     @bash scripts/check-cc-build-policy.sh
 
+# guideline: GL-0154
 # Issue 0604 — `packages/cli/cli-source-dirs.txt` must equal cargo's resolve.
 #
 # That file IS the CLI freshness closure: `source_stamp.rs` hashes `packages/cli`
@@ -413,6 +419,7 @@ probe-size-neutral-features:
     root="$(NROS_REPO_ROOT="$PWD" nros_build_root)"
     cargo run -q -p nros-sizes-build --example probe-size-neutral-features -- "$root/size-neutral-features"
 
+# guideline: GL-0154
 # Issue 1018 — every input the CLI source stamp folds must be one the stale-CLI
 # refusal can NAME.
 #
@@ -445,6 +452,7 @@ stale-cli-attribution:
 core-only-predicate:
     @bash packages/testing/nros-tests/tests/core_only_predicate.sh
 
+# guideline: GL-0022
 # phase-361 W4 — the `std`/`alloc` feature contract (ARCHITECTURE.md §2).
 # Six clauses over every crate in `packages/`: `std` implies `alloc` in the
 # MANIFEST and nowhere else, the heap gate has one spelling, no `no_std` crate
@@ -460,6 +468,7 @@ core-only-predicate:
 feature-contract:
     @python3 scripts/check-feature-contract.py
 
+# guideline: GL-0022
 # Phase: crate-version lockstep — every workspace crate shares the release
 # version (the bump script edits them atomically). Mirrors the `check.yml`
 # version-lockstep step so `just check` ⊇ the CI fast gate (single source of
@@ -636,6 +645,7 @@ no-allow-multiple-def:
 no-tracked-file-find:
     @./scripts/check-no-tracked-file-find.sh
 
+# guideline: GL-0042
 # issue 1565 — the CORRECTNESS half of the rule above. A walk from the checkout
 # root also counts every agent worktree under `.claude/worktrees/` and every
 # submodule's tree: measured, 19 copies of a generated header where this tree
@@ -647,6 +657,7 @@ no-tracked-file-find:
 repo-root-walk-scope:
     @python3 scripts/check-repo-root-walk-scope.py
 
+# guideline: GL-0152
 # issue 0491 — the sibling rule to the gate above: a `cargo:rerun-if-env-changed`
 # on a PATH-valued variable fingerprints the SPELLING of a directory, and one
 # directory has a different spelling per example leaf (`relative = true`), from
@@ -690,6 +701,7 @@ cc-header-deps:
 cc-compile-commands:
     @python3 scripts/check/check-cc-compile-commands.py
 
+# guideline: GL-0126
 # issue 1280 — the OTHER thing a path-valued variable does wrong. 0491 is about
 # how its SPELLING is fingerprinted; this is about the spelling being right at
 # all. Every such variable resolves ENV-FIRST, and a linked git worktree
@@ -712,6 +724,7 @@ cc-compile-commands:
 inherited-checkout-paths:
     @python3 scripts/check-inherited-checkout-paths.py
 
+# guideline: GL-0127
 # issue 1336 (which absorbed 1306) — the THIRD thing a linked worktree breaks,
 # after 1280's inherited paths: code that models where git keeps its own files.
 # `nros-cli-core/build.rs` watched `root.join(".git/index")`, and a worktree's
@@ -733,6 +746,7 @@ inherited-checkout-paths:
 git-dir-layout-assumptions:
     @python3 scripts/check-git-dir-layout-assumptions.py
 
+# guideline: GL-0045
 # issue 1641 — the FOURTH time one rule was fixed where its symptom was seen.
 # `$NROS_REPO_DIR` in a linked worktree names the PARENT checkout (it is
 # inherited from the shell that spawned the worktree), and each Rust reader that
@@ -909,6 +923,7 @@ zephyr-pin-drift:
 submodule-pinned-locks:
     @python3 scripts/check-submodule-pinned-locks.py
 
+# guideline: GL-0098
 # Its subject is a moved pin's ANCESTRY, which only the submodule's own history
 # can answer, so a checkout with no submodules can only report NOT VERIFIED —
 # and `pristine-checkout` (no submodules, a skip is a red) then failed every

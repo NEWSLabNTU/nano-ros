@@ -185,7 +185,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 
 | Guideline | Legacy | Rule | Gate | Nets |
 | --- | --- | --- | --- | --- |
-| [GL-0001](../guidelines/0001-gate-names-its-rule.md) | — | A gate names the rule it enforces, and a rule names its gate | `guideline-schema` | 0 |
+| [GL-0001](../guidelines/0001-gate-names-its-rule.md) | — | A gate names the rule it enforces, and a rule names its gate | `guideline-schema`, `guideline-gate-links` | 0 |
 | [GL-0057](../guidelines/0057-gate-can-fail-runs-and-says-not-verified.md) | K1, K2, K3, K4 | A gate can fail on its case, runs in a lane, and says NOT VERIFIED when blind | `default-gates-run-somewhere`, `lane-contracts`, `gate-selftests` | 0 |
 
 ## L. Process: sessions, git and CI
