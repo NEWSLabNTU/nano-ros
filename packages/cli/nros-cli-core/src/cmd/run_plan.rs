@@ -1545,7 +1545,7 @@ pub fn attach_tools(
         return notes;
     }
     if plan.runner.name == "qemu-user" {
-        if let Some(note) = attach_qemu_user(plan, std::env::var_os("PATH").as_deref()) {
+        if let Some(note) = attach_qemu_user(plan, qemu, std::env::var_os("PATH").as_deref()) {
             notes.push(note);
         }
         return notes;
@@ -1597,14 +1597,22 @@ pub fn attach_ld_prefix(plan: &mut RunPlan, sysroot: Option<&crate::cmd::link_ch
         .insert("args.ld_prefix".into(), s.rung.to_string());
 }
 
+// Issue 2852's follow-up -- the host's own qemu-user was the only source, and
+// an LTS distro's (Ubuntu 22.04: 6.2) is below what the runner accepts, so a
+// fresh host could not run the musl board at all.
 /// The QEMU user-mode program a `qemu-user:<arch>` plan runs under (RFC-0118
-/// D4b, issue 2852), named in `tools` as `qemu-user`. The SDK's QEMU holds no
-/// user-mode binary, so it is the host's own: `qemu-<arch>` (the distro's
-/// `qemu-user`) or `qemu-<arch>-static` (`qemu-user-static`), from `PATH`,
-/// resolved here so the plan names it absolutely. `path` is the `PATH` to
-/// search. Returns why none was found; the plan then carries none, and the
-/// runner refuses.
-fn attach_qemu_user(plan: &mut RunPlan, path: Option<&std::ffi::OsStr>) -> Option<String> {
+/// D4b), named in `tools` as `qemu-user`: `qemu-<arch>` through the ONE QEMU
+/// ladder (`qemu`: `QEMU_USER_<ARCH>`, the project prefix, the store, whose
+/// QEMU carries user mode on the hosts the index builds it for), else the
+/// host's own from `path` (`qemu-<arch>`, the distro's `qemu-user`, or
+/// `qemu-<arch>-static`), resolved here so the plan names it absolutely.
+/// Returns why none was found; the plan then carries none, and the runner
+/// refuses.
+fn attach_qemu_user(
+    plan: &mut RunPlan,
+    qemu: &dyn Fn(&str) -> nros_qemu_ladder::QemuBin,
+    path: Option<&std::ffi::OsStr>,
+) -> Option<String> {
     let arch = plan
         .target
         .emulator
@@ -1612,6 +1620,12 @@ fn attach_qemu_user(plan: &mut RunPlan, path: Option<&std::ffi::OsStr>) -> Optio
         .and_then(|e| e.split_once(':'))
         .map(|(_, a)| a.to_string())?;
     let names = qemu_user_programs(&arch);
+    if let nros_qemu_ladder::QemuBin::Found { path: p, rung } = qemu(&names[0]) {
+        plan.tools.insert("qemu-user".into(), p);
+        plan.provenance
+            .insert("tools.qemu-user".into(), format!("{METHOD} ({rung})"));
+        return None;
+    }
     // An empty entry (or an unset PATH) searches nothing, never the cwd.
     let found = names.iter().find_map(|n| {
         path.into_iter()
@@ -1628,9 +1642,10 @@ fn attach_qemu_user(plan: &mut RunPlan, path: Option<&std::ffi::OsStr>) -> Optio
             None
         }
         None => Some(format!(
-            "QEMU user mode for `{arch}` is not installed: none of {} is on PATH. The SDK's \
-             QEMU is system emulation only; install the distro's `qemu-user-static` (or \
-             `qemu-user`) package.",
+            "QEMU user mode for `{arch}` is not installed: no ${}, none in the nros store, and \
+             none of {} on PATH. Provision it with `nros setup --tool qemu` (the store's QEMU \
+             carries it on x86_64 Linux), or install the distro's `qemu-user-static` package.",
+            nros_qemu_ladder::env_var(&names[0]),
             names.join(", ")
         )),
     }
@@ -2402,24 +2417,55 @@ mod tests {
             )
             .unwrap()
         };
+        use nros_qemu_ladder::QemuBin;
+        let missing = |_: &str| QemuBin::Missing { why: "none".into() };
         let mut p = plan();
-        let why = attach_qemu_user(&mut p, Some(dir.as_os_str())).unwrap();
+        let why = attach_qemu_user(&mut p, &missing, Some(dir.as_os_str())).unwrap();
         assert!(
-            why.contains("qemu-aarch64") && why.contains("qemu-user-static"),
+            why.contains("qemu-aarch64")
+                && why.contains("qemu-user-static")
+                && why.contains("QEMU_USER_AARCH64")
+                && why.contains("nros setup --tool qemu"),
             "{why}"
         );
         assert!(!p.tools.contains_key("qemu-user"));
 
         std::fs::write(dir.join("qemu-aarch64-static"), "").unwrap();
         let mut p = plan();
-        assert_eq!(attach_qemu_user(&mut p, Some(dir.as_os_str())), None);
+        assert_eq!(
+            attach_qemu_user(&mut p, &missing, Some(dir.as_os_str())),
+            None
+        );
         assert_eq!(p.tools["qemu-user"], dir.join("qemu-aarch64-static"));
         assert_eq!(p.provenance["tools.qemu-user"], METHOD);
 
         std::fs::write(dir.join("qemu-aarch64"), "").unwrap();
         let mut p = plan();
-        assert_eq!(attach_qemu_user(&mut p, Some(dir.as_os_str())), None);
+        assert_eq!(
+            attach_qemu_user(&mut p, &missing, Some(dir.as_os_str())),
+            None
+        );
         assert_eq!(p.tools["qemu-user"], dir.join("qemu-aarch64"));
+
+        // The ladder's answer (env, project prefix or store) comes before
+        // `PATH`, and is asked for `qemu-aarch64`.
+        let store = |exe: &str| {
+            assert_eq!(exe, "qemu-aarch64");
+            QemuBin::Found {
+                path: "/store/qemu/11.0.0-nros9/bin/qemu-aarch64".into(),
+                rung: "store",
+            }
+        };
+        let mut p = plan();
+        assert_eq!(
+            attach_qemu_user(&mut p, &store, Some(dir.as_os_str())),
+            None
+        );
+        assert_eq!(
+            p.tools["qemu-user"],
+            Path::new("/store/qemu/11.0.0-nros9/bin/qemu-aarch64")
+        );
+        assert_eq!(p.provenance["tools.qemu-user"], format!("{METHOD} (store)"));
     }
 
     /// The verb picks the target: the Nucleo's `run` is its Renode twin through
