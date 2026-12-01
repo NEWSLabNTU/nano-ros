@@ -74,11 +74,17 @@ if ! link compact --build-id; then
     sed 's/^/    /' "$work/compact--build-id.log"
     fail=1
 fi
-if ! link text --build-id=none; then
-    say "FAIL: a text image without a build-id did not link (the refusal is not keyed on compact):"
-    sed 's/^/    /' "$work/text--build-id=none.log"
-    fail=1
-fi
+# The negative control, on every run: a text object without a build-id must
+# link. Without it, a script that refused every link without a build-id would
+# pass the compact case above.
+selftest() {
+    if ! link text --build-id=none; then
+        say "FAIL (selftest): a text image without a build-id did not link (the refusal is not keyed on compact):"
+        sed 's/^/    /' "$work/text--build-id=none.log"
+        return 1
+    fi
+}
+selftest || fail=1
 
 if [ "$fail" -eq 0 ]; then
     say "OK (compact without a build-id refused; with one, and text without one, link)"
