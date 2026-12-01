@@ -37,9 +37,11 @@ CHECKS=0
 fail() { log_error "$*"; FAILURES=$((FAILURES + 1)); CHECKS=$((CHECKS + 1)); }
 pass() { CHECKS=$((CHECKS + 1)); log_success "$*"; }
 
-SCCACHE="${NROS_TEST_SCCACHE:-$(command -v sccache || true)}"
-if [ -z "$SCCACHE" ]; then
-    log_error "no sccache on PATH (nros setup --tool sccache); the recipe skips before this"
+# The pinned sccache the index resolves (issue 3063): the recipe passes it, and
+# a direct run resolves it the same way rather than reading PATH.
+SCCACHE="${NROS_TEST_SCCACHE:-$(python3 "$PROJECT_ROOT/scripts/lib/index_tool.py" resolve sccache sccache 2>/dev/null || true)}"
+if [ -z "$SCCACHE" ] || [ ! -x "$SCCACHE" ]; then
+    log_error "the pinned sccache is not installed (nros setup --tool sccache); the recipe skips before this"
     exit 2
 fi
 

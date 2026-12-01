@@ -1,0 +1,1 @@
+The `stack-floor-compiler-cache` gate now finds the pinned sccache through the SDK index instead of PATH, and declares sccache as a lane capability. A shell that had not sourced `activate.sh` no longer turns the gate into a failure that blocks a push, and a developer worktree without sccache lists the gate as not run.
