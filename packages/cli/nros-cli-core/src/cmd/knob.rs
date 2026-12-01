@@ -213,6 +213,14 @@ pub fn package_items(cat: &Catalog) -> Vec<KnobItem> {
     items
 }
 
+/// A Kconfig `default` that names another symbol (`NROS_DOMAIN_ID`) rather
+/// than a literal (`8`, `0x10`).
+fn is_kconfig_symbol(v: &str) -> bool {
+    v.chars().next().is_some_and(|c| c.is_ascii_uppercase())
+        && v.chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+}
+
 /// An out-of-tree package's knob as an item: everything comes from its row.
 pub fn package_item(r: &Row) -> KnobItem {
     let (group, name) = r.name.rsplit_once('.').unwrap_or(("", &r.name));
@@ -230,6 +238,11 @@ pub fn package_item(r: &Row) -> KnobItem {
                 value: match (r.meta.ty.as_deref(), v.as_str()) {
                     (Some("bool"), "y") => "true".to_string(),
                     (Some("bool"), "n") => "false".to_string(),
+                    // `default NROS_DOMAIN_ID` names another Kconfig symbol,
+                    // not a value; printed bare it reads as an env spelling.
+                    (Some("int" | "hex"), sym) if is_kconfig_symbol(sym) => {
+                        format!("CONFIG_{sym}")
+                    }
                     _ => v.clone(),
                 },
                 when: None,
@@ -590,6 +603,7 @@ fn value_word(r: &KnobRow, v: &str) -> String {
         (KnobValues::String | KnobValues::Enum | KnobValues::EnumList, v) => {
             v.trim_matches('"').to_string()
         }
+        (_, sym) if is_kconfig_symbol(sym) => format!("CONFIG_{sym}"),
         _ => v.to_string(),
     }
 }
