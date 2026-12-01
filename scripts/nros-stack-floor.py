@@ -552,6 +552,9 @@ def worst_path(g: Graph, root: str, *, indirect_charge: int | None,
                         + (" ..." if len(missing) > 20 else "")
                         + "".join(f"\n      {fn}: {BUILTIN_HINTS[fn]}"
                                   for fn in sorted(missing)[:20] if fn in BUILTIN_HINTS))
+        cached = cache_hint_problem(set(missing))
+        if cached:
+            problems.append(cached)
     if cycles and recursion_allowance is None:
         shown = "; ".join(" -> ".join(c) for c in cycles[:5])
         problems.append(f"recursion has no static bound ({len(cycles)} cycle(s): {shown}); "
@@ -1660,6 +1663,110 @@ def placed_from(map_text: str, member_pred) -> set[str]:
             if m:
                 out.add(m["name"])
     return out
+
+
+def placed_symbol_files(map_text: str) -> dict[str, str]:
+    """Each function symbol a link map PLACES -> the input it was placed from
+    (`archive(member)` or an object path), GNU ld or LLD. The first input
+    wins: a symbol two inputs place is a duplicate the link already refused."""
+    out: dict[str, str] = {}
+    _, sep, body = map_text.partition("Linker script and memory map")
+    if sep:
+        cur = None
+        pending = False
+        for line in body.splitlines():
+            m = _MAP_SECTION.match(line)
+            if m:
+                if m["file"] is None:
+                    pending, cur = True, None
+                    continue
+                pending = False
+                cur = m["file"].strip() if int(m["addr"], 16) else None
+                continue
+            if pending:
+                m = _MAP_FILE.match(line)
+                pending = False
+                if m:
+                    cur = m["file"].strip() if int(m["addr"], 16) else None
+                    continue
+            if cur:
+                m = _MAP_SYMBOL.match(line)
+                if m:
+                    out.setdefault(m["name"], cur)
+        return out
+    cur = None
+    for line in map_text.splitlines():
+        m = _LLD_ROW.match(line)
+        if not m:
+            continue
+        indent, text = len(m[1]), m[2]
+        if indent <= 2:
+            cur = None
+        elif indent <= 10:
+            src = re.match(r"^(.*?):\(", text)
+            cur = src[1] if src else None
+        elif cur and not text.startswith((".L", "$")):
+            out.setdefault(text, cur)
+    return out
+
+
+# Issue 3058 -- per frameless function, the object THIS build compiled it into
+# when that object has no `.su` beside it. A compiler cache (sccache, ccache)
+# restores an object on a hit and not the `-fstack-usage` output, so such a
+# function reaches the walk with no frame; read by the refusal, which names the
+# cause instead of a bare "no frame".
+CACHE_HINTS: dict[str, str] = {}
+
+
+def _object_stem(name: str) -> str:
+    """`net_if.c.obj` -> `net_if.c`: GCC names a `.su` after the object it
+    writes, with that object's last suffix dropped."""
+    return name.rsplit(".", 1)[0] if "." in name else name
+
+
+def note_cache_dropped_frames(g: "Graph", map_text: str, build_roots: list[str]) -> int:
+    """Fill `CACHE_HINTS` for each function with no frame whose defining object
+    sits under one of `build_roots` (compiled by this build, not shipped
+    prebuilt) while no `.su` file under those roots carries its stem. Returns
+    how many functions it names."""
+    CACHE_HINTS.clear()
+    roots = [Path(r).resolve() for r in build_roots if Path(r).is_dir()]
+    if not roots or not map_text:
+        return 0
+    stems = set()
+    for r in roots:
+        for f in frame_files(r):
+            if f.suffix == ".su":
+                stems.add(f.name[: -len(".su")])
+    for fn, src in placed_symbol_files(map_text).items():
+        if fn in g.frames or g.locals.get(fn, fn) in g.frames:
+            continue
+        mem = re.match(r"^(.*)\(([^()]+)\)$", src)
+        holder, obj = (mem[1], mem[2]) if mem else (src, Path(src).name)
+        try:
+            where = Path(holder).resolve()
+        except OSError:
+            continue
+        if not any(where == r or r in where.parents for r in roots):
+            continue
+        if _object_stem(obj) in stems:
+            continue
+        CACHE_HINTS[fn] = obj
+    return len(CACHE_HINTS)
+
+
+def cache_hint_problem(missing: set[str]) -> str | None:
+    """The refusal's line for frameless functions a compiler cache explains."""
+    hit = sorted(fn for fn in missing if fn in CACHE_HINTS)
+    if not hit:
+        return None
+    objs = sorted({CACHE_HINTS[fn] for fn in hit})
+    return (f"{len(hit)} of them are defined by objects this build compiled with no `.su` "
+            f"beside them ({', '.join(objs[:6])}{' ...' if len(objs) > 6 else ''}): a "
+            "compiler cache (sccache, ccache) restored those objects without their "
+            "-fstack-usage frames. Build the image's C and C++ without a compiler "
+            "launcher (CMAKE_<LANG>_COMPILER_LAUNCHER, RULE_LAUNCH_COMPILE, or a sccache "
+            "RUSTC_WRAPPER, which cc-rs adopts), then rebuild those objects")
 
 
 _LLD_ROW = re.compile(r"^\s*[0-9a-f]+\s+[0-9a-f]+\s+[0-9a-f]+\s+\d+( +)(\S.*?)\s*$")
@@ -4586,6 +4693,14 @@ def run(args: argparse.Namespace) -> int:
         externals |= {fn for fn in g.functions if sub in fn and fn not in g.frames}
     cuts = tuple(args.cut or [])
 
+    if args.link_map and args.su:
+        n = note_cache_dropped_frames(g, Path(args.link_map).read_text(errors="replace"),
+                                      list(args.su))
+        if n:
+            print(f"nros-stack-floor: {n} function(s) with no frame are in objects this build "
+                  "compiled with no `.su` beside them (a compiler cache hit drops it)",
+                  file=sys.stderr)
+
     mode, allowance = parse_indirect(args.indirect)
     # Why the walk cannot be held to a measurement on this host, when it cannot:
     # a C image's call sites are typed from clang's IR, and without it every C
@@ -6115,6 +6230,57 @@ def self_test() -> int:
            "  DW_CFA_def_cfa: reg13 +24\n")
     check("cfi: deepest SP offset; leaf 0; frame pointer untrusted",
           parse_cfi(cfi) == {0x313dc: 112, 0x40: 0, 0x60: None, 0xa0: 24})
+    # issue 3058: a frameless function whose object THIS build compiled has no
+    # `.su` beside it is named as a compiler-cache drop; a prebuilt object, or
+    # one whose `.su` is there, is not.
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        build = Path(d, "build")
+        (build / "net").mkdir(parents=True)
+        (build / "kernel").mkdir()
+        (build / "kernel" / "sched.c.su").write_text("sched.c:1:6:z_sched\t32\tstatic\n")
+        lib_net = build / "net" / "libnet.a"
+        lib_k = build / "kernel" / "libkernel.a"
+        gmap = ("Linker script and memory map\n\n"
+                f" .text.net_if_init\n                0x0000000000001000       0x40 {lib_net}(net_if.c.obj)\n"
+                "                0x0000000000001000                net_if_init\n"
+                f" .text.z_sched   0x0000000000002000       0x20 {lib_k}(sched.c.obj)\n"
+                "                0x0000000000002000                z_sched\n"
+                "                0x0000000000002010                z_sched_asm_stub\n"
+                f" .text.k_mem_map 0x0000000000003000       0x20 {lib_k}(mmu.c.obj)\n"
+                "                0x0000000000003000                k_mem_map_phys_bare\n"
+                " .text.memcpy    0x0000000000004000       0x10 /opt/tc/libc.a(memcpy.o)\n"
+                "                0x0000000000004000                memcpy\n")
+        check("map: symbol -> its placing input",
+              placed_symbol_files(gmap).get("net_if_init") == f"{lib_net}(net_if.c.obj)"
+              and placed_symbol_files(gmap).get("memcpy") == "/opt/tc/libc.a(memcpy.o)")
+        gc = Graph()
+        # z_sched_asm_stub: frameless, but its object's `.su` IS there (an asm
+        # body GCC states no frame for) -- not a cache drop.
+        gc.functions |= {"net_if_init", "z_sched", "z_sched_asm_stub", "k_mem_map_phys_bare",
+                         "memcpy"}
+        load_su(gc, build)
+        n = note_cache_dropped_frames(gc, gmap, [str(build)])
+        check("cache drop: built here, no .su -> named",
+              n == 2 and CACHE_HINTS == {"net_if_init": "net_if.c.obj",
+                                         "k_mem_map_phys_bare": "mmu.c.obj"})
+        check("cache drop: a .su beside it, or a prebuilt object, is not named",
+              "z_sched" not in CACHE_HINTS and "z_sched_asm_stub" not in CACHE_HINTS
+              and "memcpy" not in CACHE_HINTS)
+        line = cache_hint_problem({"net_if_init", "memcpy"})
+        check("cache drop: the refusal names the cause and the object",
+              line is not None and line.startswith("1 of them") and "net_if.c.obj" in line
+              and "compiler cache" in line and "COMPILER_LAUNCHER" in line)
+        check("cache drop: nothing to say for a function it does not explain",
+              cache_hint_problem({"memcpy"}) is None)
+        try:
+            worst_path(gc, "net_if_init", indirect_charge=0, recursion_allowance=0)
+        except WalkRefused as e:
+            check("cache drop: the walk's refusal carries the cause", "compiler cache" in str(e))
+        else:
+            check("cache drop: the walk refuses a frameless root", False)
+        CACHE_HINTS.clear()
+
     # .su parsing
     import tempfile
     with tempfile.TemporaryDirectory() as d:

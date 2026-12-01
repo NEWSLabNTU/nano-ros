@@ -1,0 +1,1 @@
+An image whose stack floor is checked no longer compiles its C and C++ through a compiler cache (sccache, ccache). A cache hit restored the object without its `-fstack-usage` frames, so the walk refused images depending on what the cache held. The walk now also says so when a frameless function comes from an object built with no `.su` beside it.
