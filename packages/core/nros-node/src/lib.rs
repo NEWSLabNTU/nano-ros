@@ -85,6 +85,10 @@ extern crate std;
 #[cfg(feature = "alloc")]
 extern crate alloc;
 
+// Issue 3068 — the one capture sink this crate's tests log into.
+#[cfg(test)]
+mod test_log_capture;
+
 /// The wire framing of action messages: one spelling of every payload offset.
 pub mod action_frame;
 /// The boot self-report, for boards with no reachable log sink.

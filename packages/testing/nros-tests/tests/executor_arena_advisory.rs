@@ -42,6 +42,13 @@ impl LogSink for CapturingSink {
         // would have failed the test anyway.
         CAPTURED.lock().unwrap().push(record.message.to_string());
     }
+
+    // Issue 3068: re-entrant, so the advisory never waits in nros_log's
+    // 4-deep hold queue behind another test's logging and gets lost. It only
+    // pushes under a Mutex and never logs.
+    fn reentrant(&self) -> bool {
+        true
+    }
 }
 
 static SINK: CapturingSink = CapturingSink;

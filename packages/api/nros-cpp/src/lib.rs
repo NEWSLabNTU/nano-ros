@@ -4175,6 +4175,14 @@ mod node_logger_name_tests {
                 SEEN_LEN[slot].store(record.logger_name.len(), Ordering::SeqCst);
             }
         }
+
+        // Issue 3068: a capture sink that is not re-entrant waits in
+        // nros_log's 4-deep hold queue whenever another test is logging,
+        // and loses the record it waits for. This one only touches atomics
+        // and never logs, which is the re-entrant contract.
+        fn reentrant(&self) -> bool {
+            true
+        }
     }
     static SINK: NameCapturingSink = NameCapturingSink;
     static SINKS: &[&dyn nros_log::LogSink] = &[&SINK];

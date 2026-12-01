@@ -1937,6 +1937,13 @@ mod tests {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .push(record.message.into());
         }
+
+        // Issue 3068: re-entrant, so a record never waits in nros_log's
+        // 4-deep hold queue behind another test's logging and gets lost.
+        // It only pushes under a Mutex and never logs.
+        fn reentrant(&self) -> bool {
+            true
+        }
     }
 
     static CAPTURE: std::sync::OnceLock<&'static CapturingSink> = std::sync::OnceLock::new();
