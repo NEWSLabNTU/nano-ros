@@ -39,7 +39,7 @@ def refusals(sections: list[Section], symbols: dict[str, int], sram_base: int,
             for s in arena.overlapping(sections, symbols, sram_base, sram_base + sram_size)]
 
 
-def self_test() -> int:
+def self_test(quiet: bool = False) -> int:
     base, size = 0x20000000, 0x1000
     syms = {"_end": 0x20000800}
     ok = [Section(".bss", 0x20000700, 0x100, SHF_ALLOC),
@@ -71,7 +71,8 @@ def self_test() -> int:
             bad += 1
     if bad:
         return 1
-    print(f"nros-heap-end-check: self-test {len(cases)} case(s) OK")
+    if not quiet:
+        print(f"nros-heap-end-check: self-test {len(cases)} case(s) OK")
     return 0
 
 
@@ -85,6 +86,13 @@ def main() -> int:
     a = ap.parse_args()
     if a.self_test:
         return self_test()
+    # The negative controls run on every check too (they are pure and take
+    # well under a millisecond), so a refusal rule that stopped refusing
+    # fails the link that relies on it rather than passing it.
+    if self_test(quiet=True):
+        print("nros: the heap end-of-RAM check failed its own self-test, so its "
+              "verdict on this image cannot be trusted", file=sys.stderr)
+        return 2
     if not (a.elf and a.sram_base is not None and a.sram_size_kib):
         ap.error("--elf, --sram-base and --sram-size-kib are required")
     facts = arena.read_elf(a.elf)
