@@ -29,8 +29,6 @@ examples/threadx-linux/rust/listener/system.toml
 examples/zephyr/rust/action-server/system.toml
 packages/testing/nros-tests/bins/action-raw-goal-probe/system.toml
 packages/testing/nros-tests/bins/ament-census-port/system.toml
-packages/testing/nros-tests/bins/component-node-poc/system.toml
-packages/testing/nros-tests/bins/component-poc/system.toml
 packages/testing/nros-tests/bins/contract-monitor-cpp/system.toml
 packages/testing/nros-tests/bins/image-env-probe-c/system.toml
 packages/testing/nros-tests/bins/log-arena-probe/system.toml
@@ -38,7 +36,6 @@ packages/testing/nros-tests/bins/matched-events-probe-c/system.toml
 packages/testing/nros-tests/bins/rosout-talker-c/system.toml
 packages/testing/nros-tests/bins/rosout-talker-cpp/system.toml
 packages/testing/nros-tests/bins/service-info-client-cpp/system.toml
-packages/testing/nros-tests/bins/transform-poc/system.toml
 packages/testing/nros-tests/fixtures/n9_workspace/src/demo_entry/system.toml
 packages/testing/nros-tests/fixtures/n_board_agnostic_run_plan/src/freertos_entry/system.toml
 packages/testing/nros-tests/fixtures/n_board_agnostic_run_plan/src/posix_entry/system.toml

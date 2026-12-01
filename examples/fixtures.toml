@@ -4548,31 +4548,35 @@ dir = "examples/linux/cpp/lifecycle-pair"
 bringup = "src/cpp_lifecycle_pair_bringup"
 image = "linux_cyclonedds"
 
-# Phase 275 W2 (#102 H3) — linux/cpp variant examples that shipped with zero
-# fixtures. Standard `-DNROS_RMW` path (default zenoh); `target=` mirrors the
-# cmake project/exe NAME (differs from the hyphenated dir), matching the
-# cpp/parameters pattern above. UNVERIFIED (host RAM #115) — confirm the POC
-# targets build under the fixture harness; add runtime assertions as follow-up.
-[[fixture]]
+# Phase 275 W2 (#102 H3) — the three C++ component POCs, kept as build
+# fixtures. Each is a one-package workspace whose `main()` is the linux
+# image's owned entry (RFC-0071 D19).
+[[workspace_fixture]]
+id = "component-poc"
 platform = "linux"
 lang = "cpp"
 rmw = "zenoh"
 dir = "packages/testing/nros-tests/bins/component-poc"
-target = "component_poc"
+bringup = "src/component_poc_bringup"
+image = "linux"
 
-[[fixture]]
+[[workspace_fixture]]
+id = "component-node-poc"
 platform = "linux"
 lang = "cpp"
 rmw = "zenoh"
 dir = "packages/testing/nros-tests/bins/component-node-poc"
-target = "component_node_poc"
+bringup = "src/component_node_poc_bringup"
+image = "linux"
 
-[[fixture]]
+[[workspace_fixture]]
+id = "transform-poc"
 platform = "linux"
 lang = "cpp"
 rmw = "zenoh"
 dir = "packages/testing/nros-tests/bins/transform-poc"
-target = "transform_poc"
+bringup = "src/transform_poc_bringup"
+image = "linux"
 
 [[workspace_fixture]]
 id = "linux-cpp-zenoh-logging"

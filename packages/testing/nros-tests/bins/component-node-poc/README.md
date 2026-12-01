@@ -10,27 +10,32 @@ Standalone: nothing above this directory is required ([RFC-0026](https://github.
 
 ## Build
 
+A one-package workspace: `src/component_node_poc` holds the program, and
+`src/component_node_poc_bringup` holds the `system.toml` that says what to build. The
+program keeps its own `main`, so the `linux` image names it as its owned entry
+(`entry = "component_node_poc"`) and `nros build` builds it rather than generating one.
+
 ```bash
 cp -r packages/testing/nros-tests/bins/component-node-poc ~/my-component-node-poc && cd ~/my-component-node-poc
-cmake -S . -B build -Dnano_ros_ROOT=/path/to/nano-ros   # or: nros build
-cmake --build build
+source /path/to/nano-ros/activate.sh     # puts that checkout's nros on PATH
+nros build component_node_poc_bringup:linux
 ```
 
-No `nros configure` here: a C/C++ leaf's message bindings are a CMake-time
-output. `-Dnano_ros_ROOT` only says where the checkout is — the board, the
-RMW and the domain come from `system.toml` (below), never from a `-D` flag.
+No `nros configure` here: a C/C++ package's message bindings are a CMake-time
+output.
 
 ## Run
 
+```bash
+nros run linux
+```
+
 Needs a zenoh router (`ros2 run rmw_zenoh_cpp rmw_zenohd`).
-The built binary lands under `build/`.
 
 ## Config
 
-Board, RMW, domain and locator: `system.toml` beside `CMakeLists.txt`
-(`[image.linux]` + `[system]`, RFC-0098 D3/D5). `find_package(nano_ros)`
-reads it while CMake configures, so switching board is editing that one
-line and re-configuring (`cmake -B build`); no build command and no
-manifest names a board.
+Board, RMW, domain and locator: `src/component_node_poc_bringup/system.toml`
+(`[image.linux]` + `[system]`, RFC-0098 D3/D5). No build command carries any
+of them.
 
 Copy-out contract + the full example matrix: [`examples/README.md`](https://github.com/NEWSLabNTU/nano-ros/blob/main/examples/README.md).
