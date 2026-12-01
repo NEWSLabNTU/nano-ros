@@ -5727,18 +5727,16 @@ fn an_exhausted_arena_decodes_to_the_knob_an_operator_must_set() {
     static CAPTURED: std::sync::Mutex<alloc::vec::Vec<alloc::string::String>> =
         std::sync::Mutex::new(alloc::vec::Vec::new());
 
-    struct CapturingSink;
-    impl nros_log::LogSink for CapturingSink {
-        fn log(&self, record: &nros_log::Record<'_>) {
-            // unwrap: poisoned only if another thread already panicked, which
-            // would have failed this test anyway.
-            CAPTURED
-                .lock()
-                .unwrap()
-                .push(alloc::string::ToString::to_string(record.message));
-        }
+    fn capture(record: &nros_log::Record<'_>) {
+        // unwrap: poisoned only if another thread already panicked, which
+        // would have failed this test anyway.
+        CAPTURED
+            .lock()
+            .unwrap()
+            .push(alloc::string::ToString::to_string(record.message));
     }
-    static SINK: CapturingSink = CapturingSink;
+    static SINK: crate::test_log_capture::CaptureSink =
+        crate::test_log_capture::CaptureSink::new(capture);
     static SINKS: &[&dyn nros_log::LogSink] = &[&SINK];
     nros_log::init(SINKS);
 
@@ -12785,18 +12783,16 @@ fn two_nodes_on_one_executor_emit_under_their_own_names() {
     /// claim is about: a name with no message cannot be attributed to a node.
     static CAPTURED: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
 
-    struct CapturingSink;
-    impl nros_log::LogSink for CapturingSink {
-        fn log(&self, record: &nros_log::Record<'_>) {
-            // unwrap: poisoned only if another thread already panicked, which
-            // would be the failure worth reading rather than this one.
-            CAPTURED.lock().unwrap().push((
-                alloc::string::ToString::to_string(record.logger_name),
-                alloc::string::ToString::to_string(record.message),
-            ));
-        }
+    fn capture(record: &nros_log::Record<'_>) {
+        // unwrap: poisoned only if another thread already panicked, which
+        // would be the failure worth reading rather than this one.
+        CAPTURED.lock().unwrap().push((
+            alloc::string::ToString::to_string(record.logger_name),
+            alloc::string::ToString::to_string(record.message),
+        ));
     }
-    static SINK: CapturingSink = CapturingSink;
+    static SINK: crate::test_log_capture::CaptureSink =
+        crate::test_log_capture::CaptureSink::new(capture);
     static SINKS: &[&dyn nros_log::LogSink] = &[&SINK];
     nros_log::init(SINKS);
 
@@ -14835,21 +14831,19 @@ fn a_full_store_reports_the_refusal_and_names_its_knob() {
     use std::{string::String, sync::Mutex, vec::Vec};
 
     static SEEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
-    struct Capture;
-    impl nros_log::LogSink for Capture {
-        fn log(&self, record: &nros_log::Record<'_>) {
-            // Other tests log into the same sinks; keep only this one's lines
-            // and the two knob lines that follow a full-store report.
-            let m = record.message;
-            if m.contains("store_full_probe_4018")
-                || m == nros_params::STORE_SIZE_KNOB
-                || m == nros_params::STORE_SIZE_DERIVED
-            {
-                SEEN.lock().unwrap().push(String::from(m));
-            }
+    fn capture(record: &nros_log::Record<'_>) {
+        // Other tests log into the same sinks; keep only this one's lines
+        // and the two knob lines that follow a full-store report.
+        let m = record.message;
+        if m.contains("store_full_probe_4018")
+            || m == nros_params::STORE_SIZE_KNOB
+            || m == nros_params::STORE_SIZE_DERIVED
+        {
+            SEEN.lock().unwrap().push(String::from(m));
         }
     }
-    static CAPTURE: Capture = Capture;
+    static CAPTURE: crate::test_log_capture::CaptureSink =
+        crate::test_log_capture::CaptureSink::new(capture);
     assert!(
         nros_log::add_sink(&CAPTURE),
         "the capture sink is installed"
@@ -14943,19 +14937,17 @@ fn a_declaration_past_the_stock_carve_is_refused_naming_the_knob() {
     use std::{string::String, sync::Mutex, vec::Vec};
 
     static SEEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
-    struct Capture;
-    impl nros_log::LogSink for Capture {
-        fn log(&self, record: &nros_log::Record<'_>) {
-            let m = record.message;
-            if m.contains("stock_carve_probe")
-                || m == nros_params::STORE_SIZE_KNOB
-                || m == nros_params::STORE_SIZE_DERIVED
-            {
-                SEEN.lock().unwrap().push(String::from(m));
-            }
+    fn capture(record: &nros_log::Record<'_>) {
+        let m = record.message;
+        if m.contains("stock_carve_probe")
+            || m == nros_params::STORE_SIZE_KNOB
+            || m == nros_params::STORE_SIZE_DERIVED
+        {
+            SEEN.lock().unwrap().push(String::from(m));
         }
     }
-    static CAPTURE: Capture = Capture;
+    static CAPTURE: crate::test_log_capture::CaptureSink =
+        crate::test_log_capture::CaptureSink::new(capture);
     assert!(
         nros_log::add_sink(&CAPTURE),
         "the capture sink is installed"
@@ -15588,16 +15580,14 @@ fn t4_an_overrun_after_arming_is_the_one_stored_violation() {
         static MARKS: RefCell<alloc::vec::Vec<(u32, u32)>> =
             const { RefCell::new(alloc::vec::Vec::new()) };
     }
-    struct Capture;
-    impl nros_log::LogSink for Capture {
-        fn log(&self, r: &nros_log::Record<'_>) {
-            let msg = r.message;
-            if msg.starts_with("contract violation") && msg.contains(ENDPOINT) {
-                LINES.lock().unwrap().push(alloc::string::String::from(msg));
-            }
+    fn capture(r: &nros_log::Record<'_>) {
+        let msg = r.message;
+        if msg.starts_with("contract violation") && msg.contains(ENDPOINT) {
+            LINES.lock().unwrap().push(alloc::string::String::from(msg));
         }
     }
-    static CAPTURE: Capture = Capture;
+    static CAPTURE: crate::test_log_capture::CaptureSink =
+        crate::test_log_capture::CaptureSink::new(capture);
     static SINKS: &[&dyn nros_log::LogSink] = &[&CAPTURE];
     nros_log::init(SINKS);
     // Issue 1939 -- the sink stays installed after this test returns, and

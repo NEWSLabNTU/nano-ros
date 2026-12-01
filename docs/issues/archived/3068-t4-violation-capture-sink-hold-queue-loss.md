@@ -1,12 +1,13 @@
 ---
 id: 3068
 title: "`t4_an_overrun_after_arming_is_the_one_stored_violation` reads `[]` when its record is lost to nros-log's hold queue: the test's capture sink is not re-entrant"
-status: open
+status: resolved
 type: bug
 severity: medium
 area: [testing, logging]
 related: [issue-2762, issue-2102, issue-2000, issue-3064]
 found: 2026-12-01
+resolved: 2026-12-01
 ---
 
 ## Measured
@@ -56,3 +57,7 @@ hold queue. One shared capture-sink helper for nros-node's tests would keep
 the next one from forgetting. Acceptance: the same campaign (3,000 runs at
 load ~200) with 0 failures, plus the mutation that drops `reentrant` and
 brings back a `[]` capture with a nonzero overflow count.
+
+## Resolution
+
+Fixed by the shared re-entrant CaptureSink (this PR); see the fix commit for the change, its tests, its mutation and its sweep. Acceptance is the campaign above at 0 failures, run on a gate host.

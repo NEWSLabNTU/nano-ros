@@ -5216,22 +5216,21 @@ mod dropped_take_log_tests {
     use super::{drop_is_reported, log_dropped_take};
     use nros_rmw::TransportError;
 
-    struct CapturingSink {
-        lines: std::sync::Mutex<std::vec::Vec<std::string::String>>,
-    }
+    static LINES: std::sync::Mutex<std::vec::Vec<std::string::String>> =
+        std::sync::Mutex::new(std::vec::Vec::new());
 
-    impl nros_log::LogSink for CapturingSink {
-        fn log(&self, record: &nros_log::Record<'_>) {
-            if record.message.contains("subscription take DROPPED") {
-                self.lines
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .push(record.message.into());
-            }
+    fn capture(record: &nros_log::Record<'_>) {
+        if record.message.contains("subscription take DROPPED") {
+            LINES
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(record.message.into());
         }
     }
 
-    static CAPTURE: std::sync::OnceLock<&'static CapturingSink> = std::sync::OnceLock::new();
+    static CAPTURE: crate::test_log_capture::CaptureSink =
+        crate::test_log_capture::CaptureSink::new(capture);
+    static INSTALLED: std::sync::Once = std::sync::Once::new();
     static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     /// The line this call logged. The sink is process-global, so another
@@ -5241,17 +5240,10 @@ mod dropped_take_log_tests {
         let _g = SERIAL
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let sink = CAPTURE.get_or_init(|| {
-            let sink: &'static CapturingSink =
-                std::boxed::Box::leak(std::boxed::Box::new(CapturingSink {
-                    lines: std::sync::Mutex::new(std::vec::Vec::new()),
-                }));
-            assert!(nros_log::add_sink(sink), "no sink slot left");
-            sink
-        });
+        INSTALLED.call_once(|| assert!(nros_log::add_sink(&CAPTURE), "no sink slot left"));
         let marker = std::format!("{cap}-byte buffer");
         let mine = || -> std::vec::Vec<std::string::String> {
-            sink.lines
+            LINES
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .iter()
@@ -5259,7 +5251,7 @@ mod dropped_take_log_tests {
                 .cloned()
                 .collect()
         };
-        sink.lines
+        LINES
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear();
