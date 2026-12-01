@@ -1,0 +1,90 @@
+# First-pass review agent — #5210 (dev-workflow migration, user rulings
+# 2026-12-02).
+#
+# A code-review agent comments on correctness BEFORE a human or the manager
+# reviews. It runs `anthropics/claude-code-action` on a hosted runner, on every
+# non-draft pull request: when one is opened ready, marked ready, or pushed to
+# while ready. It advises only. It is not a required check, it never approves
+# or requests changes, and it never pushes.
+#
+# THE SECRET. The action authenticates with the repository secret
+# `ANTHROPIC_API_KEY`, which the user adds. Until it exists the job SKIPS and
+# says why in the run summary: an absent key is not a failure, and the job
+# must not turn every pull request red.
+#
+# WHY A FILE OF ITS OWN (phase-559's rule: a file boundary only where a named
+# constraint forces it). Two constraints force it:
+#   H6 — `automation.yml` is privileged plumbing (`pull_request_target`,
+#        `workflow_run` with a write token) that never runs pull-request
+#        content. This job reads the pull request's checkout.
+#   R1 — this job carries a THIRD-PARTY secret. `gate.yml` and `queue.yml` are
+#        the merge verdict, and their jobs must not be able to read that secret
+#        or be delayed by it. One file per trust boundary.
+#
+# SAFETY. `pull_request`, never `pull_request_target`: a fork's pull request
+# gets no secrets, so the job skips on one. The action's own `allow_fork_prs`
+# stays off as a second guard. The agent's tools are limited to reading the
+# tree and commenting: no shell, no package manager, no test runner. The
+# token can read contents and write pull-request comments, and nothing else.
+
+name: review
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, synchronize]
+
+permissions: {}
+
+concurrency:
+  group: review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    name: first-pass review (advisory)
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    env:
+      HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+    steps:
+      - name: skip without the API key
+        if: ${{ env.HAS_KEY != 'true' }}
+        run: |
+          {
+            echo "### First-pass review: SKIPPED"
+            echo
+            echo "The repository secret \`ANTHROPIC_API_KEY\` is not set (or this pull request"
+            echo "comes from a fork, which gets no secrets). Nothing was reviewed. #5210."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=review skipped::ANTHROPIC_API_KEY is not set; no first-pass review ran (#5210)."
+      - uses: actions/checkout@v4
+        if: ${{ env.HAS_KEY == 'true' }}
+        with:
+          fetch-depth: 1
+          submodules: false
+      - name: claude-code-action review
+        if: ${{ env.HAS_KEY == 'true' }}
+        # v1.0.291, pinned by commit like every third-party action here.
+        uses: anthropics/claude-code-action@b316733c35db57a22f891345e735bf74e2ed4ac8
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          use_sticky_comment: "true"
+          prompt: |
+            Review pull request #${{ github.event.pull_request.number }} in ${{ github.repository }}
+            for CORRECTNESS: bugs this change introduces, broken invariants, and
+            missed sites of the same pattern. The repository's rules are in
+            CLAUDE.md and AGENTS.md; a finding that breaks one of them should name
+            the rule. Do not comment on style or formatting, which `check fast`
+            enforces, and do not restate what the description already says.
+            Post at most 10 inline comments, each on the line it concerns, with a
+            concrete failure scenario. If you find nothing, say so in one
+            sentence. You are advisory: never approve or request changes.
+          claude_args: >-
+            --allowedTools
+            "Read,Glob,Grep,mcp__github_inline_comment__create_inline_comment,Bash(gh pr diff:*),Bash(gh pr view:*)"
