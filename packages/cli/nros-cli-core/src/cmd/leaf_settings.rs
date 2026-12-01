@@ -1987,6 +1987,7 @@ mod tests {
             },
             components: Vec::new(),
             system_entities_defaults: false,
+            system_entities_census: false,
             env: env
                 .iter()
                 .map(|(k, v)| ((*k).to_string(), (*v).to_string()))

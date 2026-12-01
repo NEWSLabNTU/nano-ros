@@ -295,6 +295,26 @@ Consequences:
   a census records one program, and splitting it across components would
   invent an attribution. The fix is an `entities = [...]` list per component,
   or `entities = "defaults"`.
+- **A host workspace image may opt in** (amended 2026-12-02, user ruling).
+  On the workspace road, a host image is the census producer and its owned
+  entry is sized only by what its bringup declares (issue 2904). A bringup
+  that states `[system] entities = "census"` changes that for an image whose
+  program is its OWNED entry (RFC-0071 D19) in a bringup with no
+  `[[component]]` row: that entry is sized by its census, by the same host
+  build and run a cross image's owned entry gets (issue 2433). A host image
+  whose bringup does not state the word is unchanged.
+  - The word sits on `[system]`, not on a component row, because such a
+    program has no component, and `[system] entities` is already part of the
+    bringup schema the workspace road reads: `"defaults"` lives there
+    (Ruling R29).
+  - A stock ament package that builds a program (`add_executable`,
+    `ament_auto_add_executable`) in its own unedited `CMakeLists.txt` counts
+    as such a program on the host. Its census build gives it the root a
+    ported workspace writes (nano-ros added, then the ament surface), so
+    `find_package(rclcpp)` resolves to nano-ros as it does when the workspace
+    builds the image. A cross board still needs `nano_ros_add_executable`.
+  - On any other host image the word is refused, never ignored: it would
+    size nothing.
 
 ### D5 — Every host configure takes one pass
 
@@ -509,6 +529,11 @@ configure, is answered by D2: the stamp records it.)
   the hosted defaults; a component-less leaf with a program is census-sized
   (opt-out `[system] entities = "defaults"`), one with no program and a
   multi-component leaf are refused (phase-530 W2, Ruling R29).
+- 2026-12-02 — D4: a host workspace image whose program is its bringup's owned
+  entry is census-sized when the bringup opts in with `[system] entities =
+  "census"` (user ruling 2026-12-02, phase-531 W7). A stock ament program
+  counts on the host. Without the word a host image keeps issue 2904's
+  declared-only sizing.
 - 2026-11 — Summary, D5, D8: the NuttX `apps/external` make road is a GUEST
   road sized by its Kconfig knobs, not a hooked host: it builds only the
   runtime archive and carries no nros project, so there is nothing to

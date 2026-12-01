@@ -315,6 +315,15 @@ pub struct LeafSystem {
     /// port that names its executable in CMake), which has no component row
     /// to write it on. The same word as a component's.
     pub system_entities_defaults: bool,
+    // User ruling 2026-12-02; the cross-image census is issue 2433, the
+    // declared-only host road issue 2904.
+    /// `[system] entities = "census"` in a workspace BRINGUP: a HOST image
+    /// whose program is the bringup's owned entry is sized by that entry's
+    /// census, as a cross image's is, instead of only by what the bringup
+    /// declares. Refused in
+    /// a standalone leaf's `system.toml`, where the census goes on a
+    /// `[[component]]`.
+    pub system_entities_census: bool,
     /// `[image.<id>] env` — the APP rung of the board-configuration hierarchy,
     /// stated per image.
     ///
@@ -872,13 +881,21 @@ fn entities_key(t: &toml::Table, file: &Path) -> Result<EntitiesKey, String> {
     })
 }
 
-/// `[system] entities`: absent, or [`ENTITIES_DEFAULTS`] (Ruling R29). A list
-/// or `"census"` belongs on a `[[component]]`, and the census is already the
-/// default for a C/C++ cross leaf, so nothing else is accepted here.
-fn system_entities_key(system: Option<&toml::Table>, file: &Path) -> Result<bool, String> {
+/// `[system] entities`, as `(defaults, census)`: absent, or
+/// [`ENTITIES_DEFAULTS`] (Ruling R29), or -- in a workspace BRINGUP only --
+/// [`ENTITIES_FROM_CENSUS`], the opt-in that sizes a host image's owned entry
+/// by its census (user ruling 2026-12-02). In a standalone leaf a list or
+/// `"census"` belongs on a `[[component]]`, and the census is already the
+/// default for a C/C++ cross leaf, so nothing else is accepted there.
+fn system_entities_key(
+    system: Option<&toml::Table>,
+    file: &Path,
+    bringup: bool,
+) -> Result<(bool, bool), String> {
     match system.and_then(|s| s.get("entities")) {
-        None => Ok(false),
-        Some(v) if v.as_str() == Some(ENTITIES_DEFAULTS) => Ok(true),
+        None => Ok((false, false)),
+        Some(v) if v.as_str() == Some(ENTITIES_DEFAULTS) => Ok((true, false)),
+        Some(v) if bringup && v.as_str() == Some(ENTITIES_FROM_CENSUS) => Ok((false, true)),
         Some(v) => Err(format!(
             "{}: `[system] entities = {v}` -- only \"{ENTITIES_DEFAULTS}\" is accepted there (the \
              crate defaults, written down); a list or \"{ENTITIES_FROM_CENSUS}\" goes on a \
@@ -1016,6 +1033,8 @@ fn image_system(
     origin: Origin,
 ) -> Result<LeafSystem, String> {
     let system = as_table(doc.get("system"));
+    let (system_entities_defaults, system_entities_census) =
+        system_entities_key(system, path, matches!(origin, Origin::Bringup(_)))?;
     let defaults = as_table(doc.get("image_defaults"));
     let image = as_table(doc.get("image")).and_then(|t| as_table(t.get(id)));
     // `[image.<id>]` over `[image_defaults]` — the one overlay RFC-0065 D5.1
@@ -1263,7 +1282,8 @@ fn image_system(
         ros_edition,
         network,
         components,
-        system_entities_defaults: system_entities_key(system, path)?,
+        system_entities_defaults,
+        system_entities_census,
         env,
         knobs,
         features,
@@ -2556,6 +2576,40 @@ domain_id = 4
             e.contains("[system] entities") && e.contains("\"defaults\""),
             "{e}"
         );
+    }
+
+    /// User ruling 2026-12-02 -- a workspace BRINGUP (a `system.toml` with no
+    /// `Cargo.toml`/`CMakeLists.txt` beside it) may state `[system] entities =
+    /// "census"`, the opt-in that sizes a host image's owned entry by its
+    /// census. A standalone leaf still refuses it (above): its census goes on
+    /// a `[[component]]`.
+    #[test]
+    fn a_bringup_may_state_the_system_level_census() {
+        let body = |entities: &str| {
+            format!(
+                "[system]\nname = \"t\"\nrmw = \"zenoh\"\n{entities}\n[image.a]\nboard = \"x\"\n"
+            )
+        };
+        let d = leaf(&[("system.toml", &body("entities = \"census\""))]);
+        let l = read_image(d.path(), "a").unwrap().unwrap();
+        assert!(l.system_entities_census);
+        assert!(!l.system_entities_defaults);
+
+        std::fs::write(d.path().join(SYSTEM_TOML), body("entities = \"defaults\"")).unwrap();
+        let l = read_image(d.path(), "a").unwrap().unwrap();
+        assert!(!l.system_entities_census);
+        assert!(l.system_entities_defaults);
+
+        std::fs::write(d.path().join(SYSTEM_TOML), body("entities = \"other\"")).unwrap();
+        let e = read_image(d.path(), "a").unwrap_err();
+        assert!(e.contains("[system] entities"), "{e}");
+
+        // The same word beside a manifest is a leaf's, and refused there.
+        let leaf_dir = leaf(&[
+            ("Cargo.toml", CARGO),
+            ("system.toml", &body("entities = \"census\"")),
+        ]);
+        assert!(read_image(leaf_dir.path(), "a").is_err());
     }
 
     /// RFC-0120 D4 -- `entities = "defaults"` is the WRITTEN opt-out of the

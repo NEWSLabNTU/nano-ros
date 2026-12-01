@@ -508,6 +508,14 @@ finding 4 (`entities = "census"` from a bringup row) is open. Its 13 sites
 are NuttX C/C++ leaves (12) and one `packages/testing` bin, which move in
 W6 / phase-535, and NuttX cannot build on this host.
 
+User ruling 2026-12-02 (W7 slice D) closes the host half of finding 4 with a
+bringup word rather than a component row: `[system] entities = "census"`
+sizes a host image's owned entry by its census (RFC-0120 D4, amended that
+day). The `packages/testing` bin, `bins/ament-census-port`, is a stock
+ament program with no component, so this is the road it moves onto, and
+`check-ament-census-sizing.sh` keeps asserting the same four facts through
+it. A cross image's owned entry was already census-sized (issue 2433).
+
 ### W6 — Migrate the tree
 
 > **Scope amended 2026-11-04 ([RFC-0122](../design/0122-behaviour-bringups-road-witnesses-cadence-backed-ci.md),

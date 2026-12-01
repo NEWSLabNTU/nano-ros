@@ -2534,29 +2534,19 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                         .flatten()
                         .and_then(|s| s.lifecycle_managed_nodes)
                         .is_some();
+                    // User ruling 2026-12-02 -- the census arm comes first:
+                    // on a cross board it is issue 2433's, and on the host it
+                    // applies only when the bringup opts in with `[system]
+                    // entities = "census"` (`owned_entry_census_applies_to`).
+                    // A host image that does not keeps issue 2904's
+                    // declared-only arm.
                     let census = match owned_entry_dir(&root, &id, &img) {
-                        Ok(Some(pkg)) if platform == "posix" && declares_managed => {
-                            Some(crate::builder::cmake_root::OwnedCensus {
-                                bringup: bd
-                                    .strip_prefix(&root)
-                                    .unwrap_or(&bd)
-                                    .to_string_lossy()
-                                    .into_owned(),
-                                name: bringup.clone(),
-                                image: id.clone(),
-                                package: pkg
-                                    .strip_prefix(&root)
-                                    .unwrap_or(&pkg)
-                                    .to_string_lossy()
-                                    .into_owned(),
-                                declared_only: true,
-                            })
-                        }
                         Ok(Some(pkg))
-                            if platform != "posix"
-                                && crate::cmd::entity_census::owned_entry_census_applies(
-                                    &bd, &pkg,
-                                ) =>
+                            if crate::cmd::entity_census::owned_entry_census_applies_to(
+                                &bd,
+                                &pkg,
+                                platform == "posix",
+                            ) =>
                         {
                             Some(crate::builder::cmake_root::OwnedCensus {
                                 // Issue 2862 -- its path, not `src/<name>`:
@@ -2574,6 +2564,23 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                                     .to_string_lossy()
                                     .into_owned(),
                                 declared_only: false,
+                            })
+                        }
+                        Ok(Some(pkg)) if platform == "posix" && declares_managed => {
+                            Some(crate::builder::cmake_root::OwnedCensus {
+                                bringup: bd
+                                    .strip_prefix(&root)
+                                    .unwrap_or(&bd)
+                                    .to_string_lossy()
+                                    .into_owned(),
+                                name: bringup.clone(),
+                                image: id.clone(),
+                                package: pkg
+                                    .strip_prefix(&root)
+                                    .unwrap_or(&pkg)
+                                    .to_string_lossy()
+                                    .into_owned(),
+                                declared_only: true,
                             })
                         }
                         _ => None,
@@ -8435,12 +8442,34 @@ fn resolve_image(
     // sized by the census of its program (issue 2433): its configure records
     // it, on the cmake road from the generated root and on the west road from
     // the module hook. Nothing here composes it, and nothing failed.
-    let owned_census_road = platform != "posix"
-        && crate::cmd::entity_census::owned_entry_without_model(bringup_dir, image)
-        && matches!(
-            owned_entry_dir(root, image_id, image),
-            Ok(Some(pkg)) if crate::cmd::entity_census::owned_entry_census_applies(bringup_dir, &pkg)
+    // User ruling 2026-12-02 -- and on the host when the bringup states
+    // `[system] entities = "census"` (`owned_entry_census_applies_to`).
+    let owned_census_road =
+        crate::cmd::entity_census::owned_entry_without_model(bringup_dir, image)
+            && matches!(
+                owned_entry_dir(root, image_id, image),
+                Ok(Some(pkg)) if crate::cmd::entity_census::owned_entry_census_applies_to(
+                    bringup_dir,
+                    &pkg,
+                    platform == "posix",
+                )
+            );
+    // The opt-in has one reading: an owned entry, on the host, in a bringup
+    // with no `[[component]]`. Anywhere else on the host it would size
+    // nothing, so it is refused rather than ignored.
+    if platform == "posix"
+        && crate::cmd::entity_census::bringup_asks_census(bringup_dir)
+        && !owned_census_road
+    {
+        eyre::bail!(
+            "`{image_id}`: `[system] entities = \"census\"` sizes a host image by the census of \
+             its OWNED entry, and this image is not one: it needs `entry = \"<package>\"` naming \
+             a C/C++ package that builds a program, in a bringup that declares no \
+             `[[component]]` and authors no launch. A generated entry is sized from its \
+             components' declarations and the metadata probe. Remove the line from `[system]`, \
+             or give the image an owned entry."
         );
+    }
     // Issue 2871 -- `runs_nano_ros = false` states an owned entry's census
     // empty; any other image runs nano-ros, so the statement is false.
     if image.runs_nano_ros == Some(false) && !owned_census_road {

@@ -135,6 +135,25 @@ nano-ros has no exceptions, and a few handles observe rather than own.
    entities = "census"
    ```
 
+   On Linux the census is opt-in, for a bringup whose image runs your
+   program as its `entry` and declares no components. Your package's
+   `CMakeLists.txt` stays as it is:
+
+   ```toml
+   [system]
+   name = "my_system"
+   rmw = "zenoh"
+   domain_id = 0
+   entities = "census"
+
+   [image.linux]
+   board = "linux"
+   entry = "my_pkg"
+   ```
+
+   `nros build my_bringup:linux` then builds your program for the host once,
+   counts what it creates, and sizes the image's pools from that.
+
    The census build needs a host C and C++ compiler, CMake, Ninja, the host
    Rust target and the store's Corrosion; the configure names whichever is
    missing. A component whose sources call an RTOS API directly cannot build
