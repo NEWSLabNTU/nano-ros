@@ -24,19 +24,26 @@ frag_max_bytes = 4196352
 [image.linux.knobs.subscriber]
 buffer_bytes = 4195328
 
-# XRCE: one sample is one DATA submessage, whose length is 16 bits on the wire,
-# so no configuration carries 64 KiB; this image receives the 16 KiB cell. The
-# reliable stream reassembles up to `transport_mtu x stream_history` bytes, and
-# the subscriber's ring entry holds the whole sample. The window (128 KiB) is
-# wider than the 16-bit length on purpose: a 64 KiB publish then fits the
-# stream, so only the length check can refuse it.
+# XRCE: one sample is one DATA submessage, which the Agent counts with its
+# subheader in 16 bits, so the largest sample is 65,531 serialized bytes (4 of
+# subheader, 4 of object request, then the body, which leaves out the 4-byte
+# CDR header). The reliable stream
+# reassembles up to `transport_mtu x stream_history` bytes, and the
+# subscriber's ring entry holds that whole largest sample (issue 2978's
+# boundary cell). The window (128 KiB) is wider than the 16-bit length on
+# purpose: a 64 KiB publish then fits the stream, so only the length check can
+# refuse it.
 [image.linux_xrce]
 entry = "large-msg"
 rmw = "xrce"
 [image.linux_xrce.knobs.xrce]
 transport_mtu = 8192
+# The fragment size the receive window is counted in is the CUSTOM MTU,
+# which otherwise stays 4096: the largest sample then needs 17 fragments of a
+# 16-fragment window, and the header refuses the subscriber buffer.
+custom_transport_mtu = 8192
 stream_history = 16
-subscriber_buffer_bytes = 17408
+subscriber_buffer_bytes = 65531
 subscriber_ring_depth = 4
 
 [image.linux_cyclonedds]
