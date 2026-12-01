@@ -26,8 +26,8 @@ tool, not a rule. Around that:
 
 - Rust tests are selected by the crates a change reaches;
 - issues and phase tracking move to GitHub, with RFCs staying in the repository;
-- flaky tests are detected and quarantined, never retried into a pass;
-- a compiler cache is shared across hosts;
+- a red stays red; a solo re-run classifies it, and a flake is quarantined;
+- a compiler cache is shared across hosts, served from the lab NAS;
 - disk has a floor and a weekly sweep;
 - self-hosted runners are ephemeral;
 - a red scheduled lane is classified automatically;
@@ -109,22 +109,66 @@ repository, tracking issues and bug reports on GitHub.
 
 The migration is its own phase item (phase-596 W11).
 
-### D4 — Flaky tests are detected by retries, never passed by them (configure)
+### D4 — Flaky tests: the red stands, the solo re-run classifies (ours, existing)
 
-nextest retries mark a test FLAKY for detection only. A FLAKY result still
-fails the run. A test that passes when re-run solo enters
-`.config/flake-quarantine.toml` within the hour, with evidence, an expiry and
-an issue. Phase-395 W5 already defines that file and its evidence rule.
+The maintainer ruling of 2026-11-02 stands: no test retries; fix the start
+race (`check-nextest-no-retries`, GL-0111). A red verdict is never retried into
+a pass.
 
-This **amends `check-nextest-no-retries`** and the no-retries rule (GL-0111):
-retries become allowed only where a FLAKY verdict cannot turn a run green.
+Detection is the existing out-of-band solo re-run. After a red,
+`just retest-failures-solo` re-runs the failures alone:
 
-### D5 — A compiler cache shared across hosts (configure)
+- **failing solo** means a real failure;
+- **passing solo** means a load or start-race flake. It gets an entry in
+  `.config/flake-quarantine.toml` within the hour, with the solo pass as
+  evidence, an expiry and an issue, and it is fixed as a race.
 
-sccache with a remote backend, shared by every host and runner. The hosting
-design is pending (the manager is researching it). A cargo target directory is
-**never** shared across workspace roots: two roots in one directory build two
-copies of every shared crate, and they collide (issue 0616, GL-0139).
+The quarantine and its evidence rule are phase-395 W5's. This decision makes
+the solo re-run the normal path after every red.
+
+### D5 — A compiler cache shared across hosts, on the lab NAS (configure)
+
+Hosting ruled 2026-12-02 (user).
+
+- **The server is any WebDAV-capable server on the lab NAS:** LAN-only, basic
+  auth, one prefix per project. Candidates, in order:
+  1. Synology's built-in WebDAV Server package, plus a scheduled cleanup job
+     that holds the cache to its size cap;
+  2. a container serving WebDAV (`nginx-dav` or `rclone serve webdav`);
+  3. bazel-remote, only if a smoke test proves sccache works against it. Its
+     HTTP API serves `/ac/` and `/cas/` paths, and sccache's WebDAV writes
+     have not been shown to land there.
+
+  The server is a generic lab service. Each heavy project gets its own
+  instance, or at least its own size cap and credentials, and nano-ros has
+  one. No read is unauthenticated.
+- **The network is the lab's only.** The NAS firewall allows internal lab
+  addresses and nothing else. There is no public exposure and no SSH tunnel
+  (the NAS has no SSH).
+- **The client is sccache's WebDAV backend:**
+  - `SCCACHE_WEBDAV_ENDPOINT` set to the NAS's LAN address;
+  - basic auth through `SCCACHE_WEBDAV_USERNAME` and `SCCACHE_WEBDAV_PASSWORD`;
+  - a `key_prefix` per project;
+  - `SCCACHE_BASEDIRS` in the sccache server's environment, so that two
+    checkouts at different paths share entries.
+
+  The sccache version is pinned to one that supports base directories.
+- **Only trusted writers.** Cache poisoning is the threat. Only trusted lab
+  hosts and the self-hosted runners hold write credentials. A read-only client
+  gets separate credentials, or an instance of its own.
+- **A contained server.** A container runs non-root and unprivileged, with only
+  its own data folder mounted. The cache folder sits on SSD where there is one,
+  and is excluded from NAS backups and snapshots.
+- **Hosted GitHub runners keep the GitHub Actions cache.** Each host keeps its
+  local sccache as a fallback until the shared hit rate is proven.
+- **The measure:** the hit rate on a cold build from a second host. The target
+  is over 80%.
+- A cargo target directory is **never** shared across workspace roots: two
+  roots in one directory build two copies of every shared crate, and they
+  collide (issue 0616, GL-0139).
+
+The user deploys the server and the firewall. nros 118 configures the clients
+and measures.
 
 ### D6 — A free-space floor and a weekly sweep (adopt + configure)
 
@@ -181,8 +225,8 @@ Everything else in D1–D10 adopts or configures an existing tool.
 | --- | --- | --- |
 | R1 | Policy (D1, D2) and the move to GitHub issues (D3) | — |
 | R2 | Disk (D6) and ephemeral runners (D7) | — |
-| R3 | Shared cache (D5) | the hosting design |
-| R4 | Triage (D4, D8) and review (D9) | RFC-0148 D8 |
+| R3 | Shared cache (D5) | the user's NAS deployment |
+| R4 | Flakes (D4), triage (D8) and review (D9) | RFC-0148 D8 |
 
 D10 goes with RFC-0148's phase-595 W8.
 
@@ -198,3 +242,6 @@ D10 goes with RFC-0148's phase-595 W8.
 
 - 2026-12-02: drafted from the user-approved decisions D1–D10. D3 rewritten the
   same day by the user's ruling: issues and phase tracking move to GitHub.
+- 2026-12-02: D5's hosting ruled by the user: a LAN-only WebDAV server on
+  the lab NAS behind sccache's WebDAV backend (Synology WebDAV first, a WebDAV container second, bazel-remote only after a
+  smoke test).
