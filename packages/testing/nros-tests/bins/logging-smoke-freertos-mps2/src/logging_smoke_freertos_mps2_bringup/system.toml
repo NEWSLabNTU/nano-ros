@@ -18,5 +18,17 @@ domain_id = 0
 entry = "logging-smoke-freertos-mps2"
 board = "freertos"
 
+# The same program logging in the compact format: the board sends each record
+# as an index into the ELF's `.nros_log` section plus its raw arguments, and
+# the test decodes them against this image's ELF. Stating the format here also
+# drops the stock `/rosout` (it needs finished text), which this image never
+# opens a session to publish anyway.
+[image.mps2-an385-freertos-compact]
+entry = "logging-smoke-freertos-mps2"
+board = "freertos"
+
+[image.mps2-an385-freertos-compact.knobs.log]
+format = "compact"
+
 [board_config."mps2-an385-freertos"]
 netstack = "lwip"

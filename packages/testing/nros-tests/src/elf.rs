@@ -154,6 +154,17 @@ fn read_at(f: &File, offset: u64, len: u64, what: &str) -> Result<Vec<u8>, Strin
     Ok(buf)
 }
 
+/// The contents of the section called `name` in `path`, or `None` when the
+/// ELF has no such section.
+pub fn section_data(path: &Path, name: &str) -> Result<Option<Vec<u8>>, String> {
+    let elf = read(path)?;
+    let Some(s) = elf.sections.iter().find(|s| s.name == name) else {
+        return Ok(None);
+    };
+    let f = File::open(path).map_err(|e| format!("open: {e}"))?;
+    read_at(&f, s.offset, s.size, name).map(Some)
+}
+
 /// Read `path`'s section headers and every `SHT_SYMTAB` section's symbols.
 ///
 /// `Err` names what was wrong: not an ELF, truncated, or a reserved layout
