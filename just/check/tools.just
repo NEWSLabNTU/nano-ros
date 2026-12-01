@@ -345,3 +345,10 @@ lane-fix-dispatch:
 [private]
 release-branch-frozen:
     @python3 scripts/release/release-branch-frozen.py --self-test
+
+# #5201 — the disk floor every build/gate entry point starts with refuses
+# below its floor and names what to clean. Negative controls, buildless.
+# (`disk-sweep` runs its own ownership self-test on every invocation.)
+[private]
+disk-floor:
+    @bash tests/disk-floor-tests.sh

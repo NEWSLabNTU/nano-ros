@@ -2055,6 +2055,18 @@ build-compile-check-fixtures builder="":
     @NROS_FIXTURE_BUILDER="{{builder}}" bash scripts/build/compile-check-fixtures.sh
 
 
+# #5201 — a fixture build refuses to START below a free-space floor:
+# a full lane writes tens of GiB, and running out mid-link fails as a compile
+# error about something else and takes the host's other builds down too.
+# `NROS_FIXTURE_MIN_FREE_GIB` / `NROS_FIXTURE_MIN_FREE_TMP_GIB` move the floors.
+[private]
+_require-fixture-disk-floor:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source scripts/build/disk-floor.sh
+    nros_disk_floor build-test-fixtures "$PWD" 60 NROS_FIXTURE_MIN_FREE_GIB
+    nros_disk_floor build-test-fixtures "${TMPDIR:-/tmp}" 4 NROS_FIXTURE_MIN_FREE_TMP_GIB
+
 # Pre-build every example binary the test suite reaches.
 #
 # The contract is: tests only verify a binary exists at a known path —
@@ -2104,7 +2116,7 @@ build-compile-check-fixtures builder="":
 # tracked edits, whose HEAD a successful `gate` run already checked. Then it
 # names that run and skips. Every other case, including any doubt, runs it.
 [group("full-matrix")]
-build-test-fixtures lane="all": (_require-owned-provisioned-roots lane) _check-fast-unless-green-gate _require-build-sources _clear-fixture-stamp (_codegen lane) build-zenoh-posix-fixture (build-test-fixtures-leaves lane)
+build-test-fixtures lane="all": (_require-owned-provisioned-roots lane) _require-fixture-disk-floor _check-fast-unless-green-gate _require-build-sources _clear-fixture-stamp (_codegen lane) build-zenoh-posix-fixture (build-test-fixtures-leaves lane)
     #!/usr/bin/env bash
     set -e
     source scripts/build/fixture-lane.sh
@@ -4199,6 +4211,25 @@ acceptance: setup-cli
 [group("maintenance")]
 worktree-prune *flags:
     @python3 scripts/worktree-prune.py {{flags}}
+
+# #5201 — cargo-sweep YOUR worktrees' ignored `target`/`target-*` dirs:
+# artifacts no build used in 14 days (`--days N`). Same ownership marker as
+# `worktree-prune`; the main checkout and other owners' worktrees are skipped.
+# Dry run by default; `--apply` deletes.
+# cargo-sweep your worktrees' stale target artifacts (dry run; --apply deletes)
+[group("maintenance")]
+disk-sweep *flags:
+    @python3 scripts/maint/disk-sweep.py {{flags}}
+
+# #5201 — install the WEEKLY cleanup for the caller, as systemd USER units
+# (no root): `nros-disk-sweep@<owner>.timer` runs `disk-sweep --apply` for the
+# worktrees marked with <owner>, and a `systemd-tmpfiles` rule ages the
+# caller's own scratch (`/tmp/claude-<uid>`, 7 days). It writes only under
+# `~/.config`, and prints each file before enabling anything.
+# Install the weekly user timer for disk-sweep and scratch cleanup
+[group("maintenance")]
+setup-disk-sweep:
+    @bash scripts/maint/setup-disk-sweep.sh
 
 [group("maintenance")]
 test-kill-orphans:

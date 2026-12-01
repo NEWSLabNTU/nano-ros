@@ -171,6 +171,12 @@ TOOL_RECIPES = {
     # went stale. This gate's both-directions check caught that itself — which
     # is the point of checking an authored map in both directions rather than
     # only asking "is every mention classified".
+    "setup-disk-sweep": (
+        "manual",
+        "#5201: installs systemd USER units and a tmpfiles rule under the "
+        "caller's ~/.config, i.e. a host change. It is installed per host after "
+        "review, never by `just setup`.",
+    ),
     "setup-hooks": (
         "manual",
         "Writes to the user's git config (hooks path, diff.submodule, "
