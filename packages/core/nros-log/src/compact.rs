@@ -105,29 +105,60 @@ pub struct Writer<'b> {
     w: FrameWriter<'b>,
 }
 
+// Every push is one out-of-line call: a call site's closure is then a
+// sequence of calls, not a copy of the encoder for each argument.
 impl Writer<'_> {
     /// Text the board formatted.
+    #[inline(never)]
     pub fn text(&mut self, s: &str) {
         let _ = self.w.push_text(s);
     }
 
+    /// An `f32`.
+    #[inline(never)]
+    pub fn float(&mut self, v: f32) {
+        let _ = self.w.push_f32(v);
+    }
+
+    /// A `bool`.
+    #[inline(never)]
+    pub fn boolean(&mut self, v: bool) {
+        let _ = self.w.push_bool(v);
+    }
+
+    /// A `char`.
+    #[inline(never)]
+    pub fn character(&mut self, v: char) {
+        let _ = self.w.push_char(v);
+    }
+
+    /// A string.
+    #[inline(never)]
+    pub fn string(&mut self, v: &str) {
+        let _ = self.w.push_str(v);
+    }
+
     /// An unsigned integer (a C `%u`, `%x`, `%o`, `%p` or `%c` argument).
+    #[inline(never)]
     pub fn unsigned(&mut self, v: u64) {
         let _ = self.w.push_u64(v);
     }
 
     /// A signed integer (a C `%d` or `%i` argument, or a `*` width).
+    #[inline(never)]
     pub fn signed(&mut self, v: i64) {
         let _ = self.w.push_i64(v);
     }
 
     /// A C `double` (every `%f`, `%e` and `%g` argument: varargs promote
     /// `float`).
+    #[inline(never)]
     pub fn double(&mut self, v: f64) {
         let _ = self.w.push_f64(v);
     }
 
     /// A string argument, sent as its bytes.
+    #[inline(never)]
     pub fn bytes(&mut self, s: &[u8]) {
         let _ = self.w.push_bytes(s);
     }
@@ -176,7 +207,7 @@ macro_rules! encode_uint {
     ($($t:ty),*) => {$(
         impl Encode for $t {
             fn encode(&self, w: &mut Writer<'_>) {
-                let _ = w.w.push_u64(*self as u64);
+                w.unsigned(*self as u64);
             }
         }
         impl EncodeInt for $t {}
@@ -186,7 +217,7 @@ macro_rules! encode_int {
     ($($t:ty),*) => {$(
         impl Encode for $t {
             fn encode(&self, w: &mut Writer<'_>) {
-                let _ = w.w.push_i64(*self as i64);
+                w.signed(*self as i64);
             }
         }
         impl EncodeInt for $t {}
@@ -197,27 +228,27 @@ encode_int!(i8, i16, i32, i64, isize);
 
 impl Encode for f32 {
     fn encode(&self, w: &mut Writer<'_>) {
-        let _ = w.w.push_f32(*self);
+        w.float(*self);
     }
 }
 impl Encode for f64 {
     fn encode(&self, w: &mut Writer<'_>) {
-        let _ = w.w.push_f64(*self);
+        w.double(*self);
     }
 }
 impl Encode for bool {
     fn encode(&self, w: &mut Writer<'_>) {
-        let _ = w.w.push_bool(*self);
+        w.boolean(*self);
     }
 }
 impl Encode for char {
     fn encode(&self, w: &mut Writer<'_>) {
-        let _ = w.w.push_char(*self);
+        w.character(*self);
     }
 }
 impl Encode for str {
     fn encode(&self, w: &mut Writer<'_>) {
-        let _ = w.w.push_str(self);
+        w.string(self);
     }
 }
 impl<T: Encode + ?Sized> Encode for &T {
@@ -291,8 +322,20 @@ impl<T: EncodeInt + ?Sized> ViaEncodeInt for &Wrap<'_, T> {
 }
 
 fn formatted<T: ?Sized>(w: &mut Writer<'_>, v: &T, f: impl FnOnce(&mut Scratch, &T)) {
+    let mut f = Some(f);
+    formatted_with(w, &mut |s| {
+        if let Some(f) = f.take() {
+            f(s, v);
+        }
+    });
+}
+
+/// The scratch buffer and the text push, once for the image: a call site
+/// keeps only its own formatting call.
+#[inline(never)]
+fn formatted_with(w: &mut Writer<'_>, f: &mut dyn FnMut(&mut Scratch)) {
     let mut s = Scratch::new();
-    f(&mut s, v);
+    f(&mut s);
     w.text(s.as_str());
 }
 
