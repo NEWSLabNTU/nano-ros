@@ -12,19 +12,30 @@ then builds it with `nros build`, like every other workspace row. This step
 runs BEFORE the builder lists its rows, so a C/C++ row's build dir can be
 asked of the CLI.
 
-The project is regenerated every time, into a sibling temp dir, and only the
-files whose content moved are copied in: an unchanged template leaves every
-mtime alone (so the row stays fresh), and a template edit reaches the row's
-sources (so it re-stales and rebuilds). A file the new scaffold no longer
-writes is removed; the build's own output (`build/`) is never touched.
+The project is regenerated every time, into a sibling temp dir, and a file is
+copied in only when what the TEMPLATE writes for it moved since the last run
+(the record holds a hash of each generated file). A build legitimately edits
+some of them -- `nros configure` rewrites a node's `Cargo.toml` `# nros-managed`
+lines -- and comparing against the file on disk would revert that edit every
+run, moving the sources under the build's metadata probe so the image refuses
+as stale. So an unchanged template leaves every file alone, and a template edit
+reaches the row's sources (so it re-stales and rebuilds). A file the new
+scaffold no longer writes is removed; the build's own output (`build/`) is
+never touched. Progress goes to stderr: a caller may read stdout as records.
 
-    scaffold-fixtures.py --platform <lane> [--id <row>] [--coords-from FILE]
+    scaffold-fixtures.py [--platform <lane> | --west] [--lang L] [--rmw R] [--id ROW] [--coords-from FILE]
+
+With neither --platform nor --west, every scaffold row the filters select.
+
+The filters are `fixtures-manifest.py`'s (`matches_filters`): pass the ones the
+caller passes to its own listing.
 """
 from __future__ import annotations
 
 import argparse
-import filecmp
+import hashlib
 import importlib.util
+import json
 import os
 import shutil
 import subprocess
@@ -36,7 +47,7 @@ REPO = Path(__file__).resolve().parents[2]
 MANIFEST = REPO / "examples" / "fixtures.toml"
 # What `nros new` writes is the project; what a build writes is not.
 BUILD_OUTPUT = {"build", "install", "log", "target"}
-RECORD = ".nros-scaffold-files"
+RECORD = ".nros-scaffold-files.json"
 
 
 def _manifest():
@@ -49,15 +60,20 @@ def _manifest():
     return mod
 
 
-def rows(platform: str, row_id: str | None, coords_from: str | None) -> list[dict]:
-    fm = _manifest()
-    out = [r for r in fm.load_workspace_fixtures(str(MANIFEST)) if r.get("scaffold")]
-    out = [r for r in out if r.get("platform") == platform]
-    if row_id:
-        out = [r for r in out if r.get("id") == row_id]
-    if coords_from:
-        coords = fm._coords_for(coords_from)
-        out = [r for r in out if fm.row_in_coords(r, coords)]
+def rows(fm, args) -> list[dict]:
+    """The scaffold rows the CALLER is about to list, by the manifest's own
+    predicate (`matches_filters`, as `list-workspaces` and `census-images`
+    apply it), so a builder never lists a row this step did not write.
+    `--west` is every Zephyr west platform (`ZEPHYR_WEST_PLATFORMS`)."""
+    ws_rows = fm.load_workspace_fixtures(str(MANIFEST))
+    out = []
+    for r in ws_rows:
+        if not r.get("scaffold"):
+            continue
+        if args.west and r.get("platform") not in fm.ZEPHYR_WEST_PLATFORMS:
+            continue
+        if fm.matches_filters(r, args, all_entries=ws_rows, kind="workspace_fixture"):
+            out.append(r)
     return out
 
 
@@ -95,34 +111,55 @@ def scaffold(row: dict, nros: str) -> bool:
             )
             return False
         fresh = Path(tmp) / s["name"]
-        new = project_files(fresh)
-        old = set()
+        generated = {
+            rel: hashlib.sha256((fresh / rel).read_bytes()).hexdigest()
+            for rel in project_files(fresh)
+        }
+        recorded: dict[str, str] = {}
         if (dest / RECORD).is_file():
-            old = set((dest / RECORD).read_text().split())
+            try:
+                recorded = json.loads((dest / RECORD).read_text())
+            except ValueError:
+                recorded = {}
         changed = 0
-        for rel in sorted(new):
-            src, dst = fresh / rel, dest / rel
-            if dst.is_file() and filecmp.cmp(src, dst, shallow=False):
-                continue
+        for rel, digest in sorted(generated.items()):
+            dst = dest / rel
+            if dst.is_file() and recorded.get(rel) == digest:
+                continue  # the template wrote this before; keep what the build made of it
             dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dst)
+            shutil.copy2(fresh / rel, dst)
             changed += 1
-        for rel in sorted(old - new):
+        for rel in sorted(set(recorded) - set(generated)):
             (dest / rel).unlink(missing_ok=True)
             changed += 1
-        (dest / RECORD).write_text("\n".join(sorted(new)) + "\n")
-    print(f"  scaffold {row['id']}: {changed} file(s) changed")
+        (dest / RECORD).write_text(json.dumps(generated, indent=1, sort_keys=True) + "\n")
+    print(f"  scaffold {row['id']}: {changed} file(s) changed", file=sys.stderr)
+    # A user's next step after `nros new` is `nros configure` (or a build that
+    # runs it). The west lane builds a leaf with `nros build --dry-run` first,
+    # which REFUSES a workspace never synced, and only the census pre-pass of
+    # the native_sim platform would have synced it: configure here, where the
+    # workspace is made. Up to date, it rewrites nothing (~0.1 s).
+    r = subprocess.run(
+        [nros, "configure", "--no-provider-index"],
+        cwd=dest, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    )
+    if r.returncode != 0:
+        sys.stderr.write(f"  !! {row['id']}: `nros configure` failed (rc={r.returncode}):\n{r.stdout}")
+        return False
     return True
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--platform", required=True)
+    ap.add_argument("--platform")
+    ap.add_argument("--west", action="store_true", help="every Zephyr west platform")
+    ap.add_argument("--lang")
+    ap.add_argument("--rmw")
     ap.add_argument("--id")
-    ap.add_argument("--coords-from")
+    ap.add_argument("--coords-from", dest="coords_from")
     ap.add_argument("--nros", default=os.environ.get("NROS_CLI", "nros"))
     a = ap.parse_args()
-    want = rows(a.platform, a.id, a.coords_from)
+    want = rows(_manifest(), a)
     failed = [r["id"] for r in want if not scaffold(r, a.nros)]
     if failed:
         sys.stderr.write(f"scaffold-fixtures: {len(failed)} scaffold(s) failed: {', '.join(failed)}\n")

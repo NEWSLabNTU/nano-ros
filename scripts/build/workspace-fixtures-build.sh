@@ -192,7 +192,8 @@ fi
 # dir can be asked of the CLI and its sources are the template's current ones.
 # A scaffold that `nros new` refuses fails the lane here, naming the row.
 python3 "$repo_root/scripts/build/scaffold-fixtures.py" --platform "$platform" \
-    --nros "$nros_cli" ${id_filter:+--id "$id_filter"} "${coords_args[@]}" || {
+    --nros "$nros_cli" ${lang_filter:+--lang "$lang_filter"} ${id_filter:+--id "$id_filter"} \
+    "${coords_args[@]}" || {
     rc=$?
     echo "workspace-fixtures-build.sh: a stock-template scaffold could not be written (rc=$rc)" >&2
     exit "$rc"
