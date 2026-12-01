@@ -155,17 +155,111 @@ counter (checked 2026-11-27; the latest release is v3.0.2).
   this Agent. It would matter only for an Agent that fragments correctly and
   still wraps the header length.
 
+## The boundary, end to end (2026-12-01)
+
+**The usable limit is 4 bytes below the 16-bit field.** The Agent forwards a
+sample to a subscribing client through its reliable output stream, whose
+fragmenter counts the DATA submessage together with its 4-byte subheader in a
+`uint16_t` (`ReliableOutputStream::push_submessage`). Measured with the
+large-message probe through the SDK's Agent 2.4.3-nros1, three samples each:
+
+| serialized sample | publish | listener | Agent after |
+| --- | --- | --- | --- |
+| 65,531 bytes | 3 sent | 3 received, every byte valid | idle |
+| 65,532 bytes | 3 sent | none | 82 % of a core, 516 MB resident |
+
+So the publish-side check written on 2026-11-26 (body up to 65,531 bytes,
+a 65,535-byte serialized sample) still let a sample through that wedges the
+Agent. It now counts the subheader too: a sample or request carries at most
+65,531 serialized bytes, a reply 65,507. One byte more is `MessageTooLarge`.
+
+**What changed.**
+- `xrce_write_data_fits` counts the 4-byte subheader; the unit table in
+  `tests/smoke.c` moves with it (65,527-byte body fits, 65,528 does not, and
+  65,531 is kept as the case that fits the field and still wedges the Agent).
+- The build refuses a receive buffer no sample can fill: a subscriber or
+  service-request entry above 65,531 bytes, a reply entry above 65,507, each
+  `#error` naming the knob to lower (`internal.h`, so every build road). The
+  cargo lane's derivation clamps a declared bound above that to the same
+  numbers instead, since a type whose bound is larger still has samples the
+  wire carries.
+- `tests/large_msg.rs` has both sides of the boundary on one image:
+  `xrce_largest_sample` delivers a 65,531-byte serialized sample intact, and
+  the refusal cells cover 65,532 and 65,533 bytes beside 64 KiB and 70,000.
+  The probe image now states `custom_transport_mtu`, which is the MTU the
+  receive window is counted in: left at 4,096, its window was 64 KiB rather
+  than the 128 KiB its comment claimed, and the largest sample needs 17
+  fragments of 16.
+
+**The hang at close is the session delete, and it is bounded.** The listener
+that "hung at close" after receiving nothing was waiting on
+`uxr_delete_session` against the wedged Agent: 10 attempts 1,000 ms apart
+(`UCLIENT_MAX_SESSION_CONNECTION_ATTEMPTS`, `..._INTERVAL`). Measured against
+an Agent stopped with SIGSTOP: the listener's loop ended at 5.2 s and the
+process exited 0 at 15.3 s, 10.1 s later. A healthy Agent answers the delete
+at once.
+
+**Still open: a relayed DDS sample of 65,532 to 65,535 bytes.** Our Agent
+fork's drop (4c92c06) tests the DATA payload's size against 65,535, without
+the subheader its own fragmenter counts, so a DDS publisher's sample in that
+4-byte band still wedges the Agent. The fork needs the same 4 bytes, and a new
+Agent release in the SDK index; nano-ros's own publishers can no longer send
+one.
+
+The fork's patch, ready for the `nano-ros-2.4.3` line on top of 4c92c06 (and
+cherry-picked to `nano-ros-2.4.2`, which carries the same check). It counts
+the subheader with the same expression `push_submessage` uses. Checked with
+`git apply --check` against 4c92c06; not yet built. A DDS publisher's sample
+of 65,532 bytes is the case that shows it: dropped with the log line, the
+small samples after it still delivered, as
+`an_oversized_relayed_sample_is_dropped_and_the_stream_goes_on` asserts at
+70,000.
+
+```diff
+diff --git a/src/cpp/processor/Processor.cpp b/src/cpp/processor/Processor.cpp
+index 01fca37..d2a25c8 100644
+--- a/src/cpp/processor/Processor.cpp
++++ b/src/cpp/processor/Processor.cpp
+@@ -838,12 +838,16 @@ bool Processor<EndPoint>::read_data_callback(
+      * nothing else from this session. Drop the sample instead, say so on
+      * stderr (whatever the logger profile), and report it as handled so the
+      * reader moves on to the next one. */
+-    const size_t submessage_size = data_payload.getCdrSerializedSize();
++    /* The reliable stream counts the submessage together with its 4-byte
++     * subheader, so that sum is what must fit 16 bits: a payload of 65,532 to
++     * 65,535 bytes fits the length field and still wraps the fragmenter. */
++    const size_t submessage_size = data_payload.getCdrSerializedSize()
++            + dds::xrce::SubmessageHeader().getCdrSerializedSize();
+     if (submessage_size > UINT16_MAX)
+     {
+         std::fprintf(stderr,
+-                "[xrce-agent] dropped a sample for client 0x%08X: its DATA submessage is %zu bytes, "
+-                "over the 65535 a submessage length can state\n",
++                "[xrce-agent] dropped a sample for client 0x%08X: its DATA submessage is %zu bytes "
++                "with its subheader, over the 65535 the reliable stream can count\n",
+                 static_cast<unsigned>(conversion::clientkey_to_raw(cb_args.client_key)),
+                 submessage_size);
+         return true;
+```
+
 ## Reproduce
+
+The bench as first measured used a 1 MiB subscriber entry and a 2 MiB stream
+window. No sample can fill more than 65,531 bytes of either, so the build now
+refuses an entry above that (see "The boundary, end to end" above), and the
+bench is sized to the wire's own maximum: 17 fragments of 4,096 bytes hold the
+largest sample, and 32 leaves the reliable stream its retransmit headroom.
 
 ```
 cd packages/testing/nros-bench/stress-xrce
 nros dev codegen rust
 NROS_XRCE_TRANSPORT_MTU=4096 NROS_XRCE_CUSTOM_TRANSPORT_MTU=4096 \
-NROS_XRCE_STREAM_HISTORY=512 NROS_XRCE_SUBSCRIBER_BUFFER_BYTES=1049600 \
+NROS_XRCE_STREAM_HISTORY=32 NROS_XRCE_SUBSCRIBER_BUFFER_BYTES=65531 \
 NROS_XRCE_SUBSCRIBER_RING_DEPTH=2 NROS_PARAMS_SERVICE_INBOX_BYTES=8192 \
   cargo build --release
 MicroXRCEAgent udp4 -p 2019 &
 MODE=listener PAYLOAD_SIZE=70000 EXPECTED_COUNT=5 ./target/release/xrce-stress-test &
 MODE=talker PAYLOAD_SIZE=70000 PUBLISH_COUNT=5 ./target/release/xrce-stress-test
-# listener: Received: seq=0 size=4464 valid=false (x5)
+# before the fix -- listener: Received: seq=0 size=4464 valid=false (x5)
+# now -- every publish fails with MessageTooLarge; the listener takes nothing
 ```
