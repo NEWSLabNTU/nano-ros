@@ -30,7 +30,7 @@
 //! keeps its stated identity, as before.
 //!
 //! Tests never touch those slots. The route tests' values are a
-//! view only the thread that set them reads ([`set_for_tests`]): a global
+//! view only the thread that set them reads (`set_for_tests`): a global
 //! override, serialised by a lock only those tests took, renamed a parallel
 //! test's `talker` to `w0node` under load.
 
