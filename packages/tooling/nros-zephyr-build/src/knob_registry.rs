@@ -589,7 +589,7 @@ pub const KNOBS: &[KnobRow] = &[
         class: crate::KnobClass::Public,
         carries: None,
         prompt: Some("DDS domain ID"),
-        help: Some("DDS domain ID passed to dds_create_domain_with_rawconfig at init.\nMust match the ROS 2 peer's ROS_DOMAIN_ID for discovery. Defaults to\nNROS_DOMAIN_ID so the two knobs cannot split-brain (an earlier split silently pinned Cyclone to 0 while the 177.37 fixture\ndriver baked per-role-set NROS_DOMAIN_ID values); set it explicitly\nonly when the DDS domain must intentionally differ from the ROS one."),
+        help: Some("DDS domain ID passed to dds_create_domain_with_rawconfig at init.\nMust match the ROS 2 peer's ROS_DOMAIN_ID for discovery. Defaults to\nthe image's ROS domain (`domain_id` in system.toml) so the two cannot\nsplit-brain (an earlier split silently pinned Cyclone to 0 while the\nfixture driver baked a domain per role set); set it explicitly only\nwhen the DDS domain must intentionally differ from the ROS one."),
         default: crate::KnobDefault::Kconfig(&[
             crate::KconfigDefault { value: "NROS_DOMAIN_ID", when: None },
         ]),
@@ -1411,7 +1411,7 @@ pub const KNOBS: &[KnobRow] = &[
         class: crate::KnobClass::Public,
         carries: None,
         prompt: Some("nano-ros executor preemption levels per core"),
-        help: Some("The image's cap on preemption levels. The sched_task derivation reads it from this image's\n.config (nros dev codegen entry --dotconfig, and nros::main! through\nDOTCONFIG): one level per distinct contract rank, merged from the\nleast urgent end until the count fits, every member that loses its\nrank reported as a `level-budget` degradation in\nnros_priority_plan.json. Authored sched_tasks are pins and count toward\nthe cap. The Zephyr runner spawns one worker thread per level, so this also bounds the image's level threads."),
+        help: Some("The image's cap on preemption levels. The sched_task derivation reads it from this image's\n.config (the entry codegen, and nros::main! through DOTCONFIG): one level per distinct contract rank, merged from the\nleast urgent end until the count fits, every member that loses its\nrank reported as a `level-budget` degradation in\nnros_priority_plan.json. Authored sched_tasks are pins and count toward\nthe cap. The Zephyr runner spawns one worker thread per level, so this also bounds the image's level threads."),
         default: crate::KnobDefault::Kconfig(&[
             crate::KconfigDefault { value: "8", when: None },
         ]),
