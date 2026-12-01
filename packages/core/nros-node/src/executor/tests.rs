@@ -34,6 +34,9 @@ use nros_params::ParameterServerOps as _; // phase-515 R10 stage 2
 struct SimTimeGuard {
     was_active: bool,
     _lock: std::sync::MutexGuard<'static, ()>,
+    // Issue 3066: the ROS time override's one test lock, shared with every
+    // crate's override tests. Declared last, so it is released last.
+    _override: nros_core::clock::RosTimeOverrideTestGuard,
 }
 
 #[cfg(feature = "sim-time")]
@@ -44,9 +47,11 @@ impl SimTimeGuard {
         // is a failure being reported elsewhere, not a reason to fail here too,
         // so take the guard anyway and let the real failure be the one read.
         let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _override = nros_core::clock::RosTimeOverrideTestGuard::acquire();
         Self {
             was_active: crate::time_source::is_active(),
             _lock,
+            _override,
         }
     }
 }

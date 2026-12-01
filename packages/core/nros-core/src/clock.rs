@@ -568,6 +568,56 @@ impl Clock {
     }
 }
 
+// Issue 3066.
+/// Test hook: the ONE lock every test that sets, clears or
+/// reads the process-global ROS time override holds, in every crate whose
+/// test binary reaches it (nros-core's clock tests, nros-node's
+/// `SimTimeGuard`, nros-c's clock tests).
+///
+/// The override is process-wide and `cargo test` runs tests as threads, so a
+/// test that sets it and reads it back races every test that clears it. Each
+/// crate had its own guard, or none: nros-c's
+/// `ros_time_agrees_with_the_rust_surface` cleared the override while
+/// `ros_time_override_drives_a_ros_clock` was reading it, and the ROS clock
+/// read the wall time. One spelling, here where the override lives, so the
+/// guards cannot disagree.
+///
+/// A spin lock, because this crate is `no_std`. Dropping the guard clears the
+/// override, so a test that does not take it sees the documented default.
+/// Never taken outside tests: nothing in an image waits on it.
+#[doc(hidden)]
+pub struct RosTimeOverrideTestGuard(());
+
+static ROS_TIME_OVERRIDE_TEST_LOCK: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+
+impl RosTimeOverrideTestGuard {
+    /// Wait for, and take, the override's test lock.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn acquire() -> Self {
+        while ROS_TIME_OVERRIDE_TEST_LOCK
+            .compare_exchange(
+                false,
+                true,
+                core::sync::atomic::Ordering::Acquire,
+                core::sync::atomic::Ordering::Relaxed,
+            )
+            .is_err()
+        {
+            core::hint::spin_loop();
+        }
+        Self(())
+    }
+}
+
+impl Drop for RosTimeOverrideTestGuard {
+    fn drop(&mut self) {
+        Clock::clear_ros_time_override();
+        ROS_TIME_OVERRIDE_TEST_LOCK.store(false, core::sync::atomic::Ordering::Release);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -587,31 +637,30 @@ mod tests {
     /// and `std` is a FEATURE, so a `Mutex` here would confine the guard — and
     /// therefore every test using it — to the `std` flavour, which is not where
     /// the `platform-clock` tests need to live.
-    struct ClockGuard;
-
-    static CLOCK_LOCK: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+    ///
+    /// Issue 3066: the lock is the crate's [`RosTimeOverrideTestGuard`], the
+    /// one every crate's override tests take, held as the last field so it is
+    /// released after the resets below.
+    struct ClockGuard {
+        _override: RosTimeOverrideTestGuard,
+    }
 
     impl ClockGuard {
         fn acquire() -> Self {
-            while CLOCK_LOCK
-                .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-                .is_err()
-            {
-                core::hint::spin_loop();
+            Self {
+                _override: RosTimeOverrideTestGuard::acquire(),
             }
-            Self
         }
     }
 
     impl Drop for ClockGuard {
         fn drop(&mut self) {
             // Leave the globals as a fresh process has them, so a test that
-            // does NOT take the guard still sees the documented defaults.
-            Clock::clear_ros_time_override();
+            // does NOT take the guard still sees the documented defaults. The
+            // override is cleared by `_override`'s own drop, after this.
             Clock::set_steady_time(0);
             #[cfg(feature = "platform-clock")]
             fake_port::reset();
-            CLOCK_LOCK.store(false, Ordering::Release);
         }
     }
 

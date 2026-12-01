@@ -683,6 +683,10 @@ mod tests {
     /// between two `clock_gettime` calls and nine below the defect.
     #[test]
     fn ros_time_agrees_with_the_rust_surface() {
+        // Issue 3066: the override is process-global. Clearing it unguarded
+        // raced `ros_time_override_drives_a_ros_clock`, which then read the
+        // wall time where it had set one.
+        let _override = nros_core::clock::RosTimeOverrideTestGuard::acquire();
         nros_core::clock::Clock::clear_ros_time_override();
 
         let c_side = get_ros_time_ns();
@@ -930,6 +934,10 @@ mod tests {
     /// thread pool.
     #[test]
     fn ros_time_override_drives_a_ros_clock() {
+        // Issue 3066: one test is not enough when another test clears the
+        // same process-global override; every test that touches it holds
+        // this lock.
+        let _override = nros_core::clock::RosTimeOverrideTestGuard::acquire();
         let mut ros = rclc_clock_get_zero_initialized();
         let mut system = rclc_clock_get_zero_initialized();
         unsafe {

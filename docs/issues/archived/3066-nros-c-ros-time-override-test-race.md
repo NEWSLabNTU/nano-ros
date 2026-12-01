@@ -1,12 +1,13 @@
 ---
 id: 3066
 title: "nros-c's `ros_time_override_drives_a_ros_clock` races `ros_time_agrees_with_the_rust_surface` over the process-global ROS time override"
-status: open
+status: resolved
 type: bug
 severity: medium
 area: [testing, time]
 related: [issue-3064, issue-0789]
 found: 2026-12-01
+resolved: 2026-12-01
 ---
 
 ## Measured
@@ -42,3 +43,7 @@ nros-node's `SimTimeGuard`), or the override becomes something a test can
 scope to its own thread, as issue 3064 did for the node identity. Acceptance:
 the 12-loop campaign with 0 failures in either test, and the mutation that
 removes the guard from `ros_time_agrees_with_the_rust_surface` reddens it.
+
+## Resolution
+
+Fixed by the shared RosTimeOverrideTestGuard (this PR); see the fix commit for the change, its tests, its mutation and its sweep. Acceptance is the campaign above at 0 failures, run on a gate host.
