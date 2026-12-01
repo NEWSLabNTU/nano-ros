@@ -86,6 +86,7 @@ pub mod sdk_front;
 pub mod sdk_path;
 pub mod sdk_root;
 pub mod search;
+pub mod self_update;
 pub mod setup;
 /// phase-440 W6 — `nros store list|gc` (RFC-0095 D11).
 pub mod sizing_descriptor;
@@ -355,6 +356,12 @@ pub enum Cmd {
     /// already-generated code warns before anything is written.
     // phase-443 W2; the codegen-delta warning is RFC-0097 D7.
     Pin(pin::Args),
+
+    /// Update this `nros` to the newest release on its channel. Pins do not move.
+    // issue 3073 (RFC-0095 D7/D8, RFC-0148 channels). `main` answers it
+    // before the pin redispatch, so a pinned older release never sees it.
+    #[command(name = "self")]
+    SelfCmd(self_update::Args),
 
     /// Move one pin, leaving one diff to review.
     ///
