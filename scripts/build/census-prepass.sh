@@ -215,6 +215,15 @@ if [ -z "$rows" ]; then
 fi
 
 need_cli
+# Issue 2837 -- a stock-template scaffold row's workspace is written by `nros
+# new` at build time, and this pass runs before the builders that would write
+# it: scaffold exactly the rows the listing above selected (same filters).
+if ! python3 "$repo_root/scripts/build/scaffold-fixtures.py" "${filter_args[@]}" \
+    --nros "$nros_cli"; then
+    echo "census-prepass: a stock-template scaffold could not be written" >&2
+    exit 1
+fi
+
 synced=""
 # One image's take, run as a row (`nros_fixture_row`): `set -e` holds inside
 # it, and a failure ends this image only when the lane keeps going.
