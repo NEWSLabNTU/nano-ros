@@ -66,7 +66,8 @@ pub struct Args {
     #[command(flatten)]
     pub sources: crate::cmd::build::BasePathsArgs,
     // RFC-0118 D9.
-    /// The ELF a fault line's addresses are looked up in: needed with
+    /// The ELF a fault line's addresses are looked up in, and compact log
+    /// lines are decoded with: needed with
     /// `--port` alone, or for an image this workspace did not build (else
     /// the selected image's own).
     #[arg(long, value_name = "FILE")]

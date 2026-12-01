@@ -109,6 +109,10 @@ nros-rt-driver = { path = "../../tooling/nros-rt-driver" }
 nros-rt-views = { path = "../../tooling/nros-rt-views" }
 # Issue 2927 -- ROS name expansion, the one spelling the runtime uses too.
 nros-core = { path = "../../core/nros-core", default-features = false }
+# The compact log format's host half: `nros run` / `nros monitor` turn a
+# board's `\x1bNL1:` lines back into text with the image's `.nros_log` table,
+# through the decoder the board's encoder is tested against.
+nros-log-wire = { path = "../../core/nros-log-wire", features = ["decode"] }
 # Issue 2829 -- the device's own reading of a launch parameter's baked text
 # (`launch_text_type`), so a build counts each launch seed by the type the
 # image will give it, never by a second inference that could disagree.

@@ -156,6 +156,9 @@ pub mod target_session;
 // phase-578 W2 (RFC-0118 D9) — a fault line's addresses as source lines,
 // for every target verb's console.
 pub mod fault_lines;
+// The host half of the compact log format: a console stream with its
+// `\x1bNL1:` records turned back into text from the image's ELF.
+pub mod compact_log;
 // Issue 0455 — one `scratch_dir` for every unit test in this crate. Nine
 // hand-written `temp_dir().join(...)` spellings raced each other; the
 // differences between them WERE the bug. Test-only, so it ships nothing.
