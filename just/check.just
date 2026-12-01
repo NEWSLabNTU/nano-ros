@@ -80,6 +80,7 @@ import 'check/rmw.just'
 import 'check/tools.just'
 import 'check/workflows.just'
 
+# guideline: none -- lane verb, runs the fast and build tiers
 # Check everything: Rust (native + embedded + features + examples), C, C++, Python
 # `decoupling` is IN this gate now (phase-444 W4.b, issue 1219). It guarded the
 # Phase-104.A "no concrete backend/platform refs in nros/nros-node" goal; its
@@ -134,6 +135,7 @@ default: cli-fresh fast api-parity probe-workspace-caps build
     source scripts/build/check-skip.sh
     nros_check_skip_report "All checks passed!"
 
+# guideline: none -- lane verb, runs the fast tier
 # The source-gate tier — FANNED OUT since phase-395 W11 (issue 0726 closed).
 #
 # 90 s serial -> ~8.3 s at -P24, and it runs on every pull request, every merge
@@ -163,6 +165,7 @@ fast:
     scope="$(bash scripts/build/gate-scope.sh)"
     exec bash scripts/build/gate-lane.sh "$scope" -E 'test(/^fast::/)'
 
+# guideline: none -- lane verb, runs the fast tier one gate at a time
 # The serial runner — phase-395 W11, emptied by this commit.
 #
 # The 230-name dependency list that used to live here is GONE, for the third
@@ -195,6 +198,7 @@ fast-serial:
     scope="$(bash scripts/build/gate-scope.sh)"
     NROS_GATE_JOBS=1 exec bash scripts/build/gate-lane.sh "$scope" -E 'test(/^fast::/)' --fail-fast
 
+# guideline: none -- lane verb, runs the build tier
 # Build tier — gates that COMPILE or need the workspace to RESOLVE (workspace +
 # embedded clippy, feature combos, riscv32 no_std, nros-tests source gates,
 # staticlib link-proof, dep-chain codegen, the example-matrix clippy, and the
@@ -272,6 +276,7 @@ build:
     fi
     bash scripts/build/gate-lane.sh "$scope" -E "$filter"
 
+# guideline: none -- retired alias for `fast`
 # Fast tier — BUILDLESS, SOURCE-FREE gates only (fmt/clang-format AST checks,
 # ABI/board mirrors, manifest + convention scripts). No cargo build/clippy/test
 # AND no `cargo tree`/metadata (which would need the workspace — i.e. every `-sys`

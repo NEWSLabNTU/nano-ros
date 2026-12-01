@@ -13,6 +13,7 @@
 # `just/check.just` became the worst conflict surface in the tree at 48 of
 # 300 commits.
 
+# guideline: GL-0057
 # issue 1040 — `check-api-parity` sat in `just check`'s DEFAULT list and ran in
 # NO workflow at all: not pull_request, not merge_group, not nightly, not
 # dispatch. Its reds were therefore invisible between local full-tier runs, and
@@ -45,6 +46,7 @@ gate-cache-keys-agree:
 gate-lists:
     @python3 scripts/check/check-gate-lists.py
 
+# guideline: GL-0057
 [private]
 gate-selftests:
     @python3 scripts/check-gate-selftests.py
@@ -110,6 +112,7 @@ grep-q-error-conflation:
 interlock-visibility:
     @python3 scripts/check-interlock-visibility.py
 
+# guideline: GL-0036, GL-0057
 # A tier's affordability claim must be TRUE. `ci-l1` says "NO FIXTURES"; it
 # reached a fixture-resolving test for as long as anyone had written the claim
 # down, and nothing noticed until that lane became a REQUIRED status check and
@@ -172,6 +175,7 @@ named-lane-fails:
 test-capture-bounded:
     @python3 scripts/check-test-capture-bounded.py
 
+# guideline: GL-0026, GL-0036
 # A test whose body only PRINTS cannot fail, so it reports PASS on exactly the
 # host it was supposed to warn about. The 2026-08-21 cleanup removed 17 of these
 # (10 files, 2 of them literal cross-file duplicates); this keeps the shape from
@@ -189,6 +193,7 @@ no-vacuous-tests:
 nros-tests-ignore-reasons:
     @python3 scripts/check-nros-tests-ignore-reasons.py
 
+# guideline: GL-0036
 # Issue 1135 — the sibling of `no-vacuous-tests`, one level up. That gate reads a
 # test BODY ("it only prints"); this one reads a test-local GUARD's SIGNATURE. A
 # `require_*`/`ensure_*`/`need_*`/`maybe_*` helper that hands back a `bool` (or an

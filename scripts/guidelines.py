@@ -9,6 +9,8 @@ the audit runs are read from here too (`scripts/audit-nets.py` imports
     python3 scripts/guidelines.py --check-schema     # gate: guideline-schema
     python3 scripts/guidelines.py --gen-index        # rewrite the checklist
     python3 scripts/guidelines.py --check-index      # gate: guideline-index
+    python3 scripts/guidelines.py --check-gate-links # gate: guideline-gate-links
+    python3 scripts/guidelines.py --update-gate-baseline  # shrink the baseline
     python3 scripts/guidelines.py --self-test
 
 Each mode runs the self-test first, so no mode ships its negative controls
@@ -32,6 +34,8 @@ import yaml
 
 GUIDELINES = Path("docs/guidelines")
 INDEX = Path("docs/development/codebase-audit-checklist.md")
+GATE_BASELINE = Path("config/guideline-gate-baseline.txt")
+CHECK_JUST = [Path("just/check.just"), Path("just/check")]
 
 CATEGORIES = {
     "A": "Build system / CMake",
@@ -231,6 +235,129 @@ def check_schema(root: Path, recipes: set[str] | None = None) -> list[str]:
     return out
 
 
+RECIPE_HEAD = re.compile(r"^@?([A-Za-z_][A-Za-z0-9_-]*)(?:\s[^:=\n]*)?:(?!=)")
+LINK_LINE = re.compile(r"^#\s*guideline:\s*(.*?)\s*$")
+LINK_IDS = re.compile(r"^GL-\d{4}(?:\s*,\s*GL-\d{4})*$")
+LINK_NONE = re.compile(r"^none\s+--\s+\S")
+
+
+def just_files(root: Path) -> list[Path]:
+    out = []
+    for c in CHECK_JUST:
+        d = root / c
+        out += sorted(d.glob("*.just")) if d.is_dir() else ([d] if d.is_file() else [])
+    return out
+
+
+def recipe_links(root: Path, recipes: set[str]) -> dict[str, list[str]]:
+    """Each check recipe's `# guideline:` lines, read from the comment block
+    above its header (attribute lines such as `[private]` sit in between).
+    `just --dump` keeps only the last comment line, so the source is read."""
+    out: dict[str, list[str]] = {}
+    for f in just_files(root):
+        lines = f.read_text(encoding="utf-8").splitlines()
+        for i, line in enumerate(lines):
+            m = RECIPE_HEAD.match(line)
+            if not m or m.group(1) not in recipes:
+                continue
+            found, j = [], i - 1
+            while j >= 0 and lines[j].startswith(("#", "[")):
+                lm = LINK_LINE.match(lines[j])
+                if lm:
+                    found.append(lm.group(1))
+                j -= 1
+            out[m.group(1)] = found
+    return out
+
+
+def read_gate_baseline(root: Path) -> set[str]:
+    p = root / GATE_BASELINE
+    if not p.is_file():
+        return set()
+    return {
+        x.strip() for x in p.read_text(encoding="utf-8").splitlines()
+        if x.strip() and not x.startswith("#")
+    }
+
+
+GATE_BASELINE_HEAD = """# RFC-0147 D7.2: the check recipes that carried no `# guideline:` line on the
+# day `guideline-gate-links` landed. This list may only shrink: link a recipe
+# (or mark it `none -- <reason>`), then run
+#   python3 scripts/guidelines.py --update-gate-baseline
+"""
+
+
+def gate_links(root: Path, recipes: set[str] | None = None,
+               gl: list[Guideline] | None = None) -> tuple[list[str], list[str], dict]:
+    """(problems, unlinked recipes, counts) for the gate-to-rule direction."""
+    if recipes is None:
+        recipes = check_recipes(root)
+    if gl is None:
+        gl = load(root)
+    by_id = {g.id: g for g in gl}
+    links = recipe_links(root, recipes)
+    probs, unlinked = [], []
+    counts = {"linked": 0, "none": 0, "unlinked": 0}
+    named_by: dict[str, set[str]] = {}
+    for g in gl:
+        for r in g.gates:
+            if r.startswith("test:"):
+                continue
+            if r not in recipes:
+                probs.append(f"{g.path}: gate `{r}` is not a `just check` recipe")
+            named_by.setdefault(r, set()).add(g.id)
+    for r in sorted(recipes):
+        lines = links.get(r, [])
+        if not lines:
+            counts["unlinked"] += 1
+            unlinked.append(r)
+            if r in named_by:
+                probs.append(
+                    f"recipe `{r}` has no `# guideline:` line, but {', '.join(sorted(named_by[r]))} "
+                    f"name it as a gate; add `# guideline: {', '.join(sorted(named_by[r]))}`"
+                )
+            continue
+        if len(lines) > 1:
+            probs.append(f"recipe `{r}` has {len(lines)} `# guideline:` lines; keep one")
+        text = lines[0]
+        if LINK_NONE.match(text):
+            counts["none"] += 1
+            if r in named_by:
+                probs.append(
+                    f"recipe `{r}` says `none`, but {', '.join(sorted(named_by[r]))} name it as a gate"
+                )
+            continue
+        if not LINK_IDS.match(text):
+            probs.append(
+                f"recipe `{r}`: `# guideline: {text}` is neither `GL-NNNN[, GL-NNNN]` "
+                "nor `none -- <reason>`"
+            )
+            continue
+        counts["linked"] += 1
+        ids = {x.strip() for x in text.split(",")}
+        for i in sorted(ids):
+            if i not in by_id:
+                probs.append(f"recipe `{r}` names {i}, which is not an active guideline")
+            elif r not in by_id[i].gates:
+                probs.append(f"recipe `{r}` names {i}, but {by_id[i].path} does not list it in `gate:`")
+        for i in sorted(named_by.get(r, set()) - ids):
+            probs.append(f"{by_id[i].path} lists `{r}` in `gate:`, but the recipe does not name {i}")
+    base = read_gate_baseline(root)
+    for r in unlinked:
+        if r not in base and r not in named_by:
+            probs.append(
+                f"recipe `{r}` has no `# guideline:` line; add `# guideline: GL-NNNN` "
+                "(and list it in that guideline's `gate:`) or `# guideline: none -- <reason>`"
+            )
+    for r in sorted(base - set(unlinked)):
+        probs.append(
+            f"baseline entry `{r}` is linked now or no longer a recipe; remove it "
+            "(python3 scripts/guidelines.py --update-gate-baseline)"
+        )
+    counts["baselined"] = len(base)
+    return probs, unlinked, counts
+
+
 def render_index(gl: list[Guideline]) -> str:
     active = [g for g in gl if g.meta.get("status") == "active"]
     lines = [
@@ -346,6 +473,46 @@ def self_test() -> None:
             raise SystemExit("guidelines self-test: a real recipe name was refused")
         if not probs("0007-sample.md", SAMPLE.replace("gate: convention", "gate: [\"test:no/such.rs\"]")):
             raise SystemExit("guidelines self-test: a missing test file was not refused")
+        # Gate links (D7.2): both directions, and a baseline that only shrinks.
+        (t / "just" / "check").mkdir(parents=True)
+        jf = t / "just" / "check" / "x.just"
+        linked = SAMPLE.replace("gate: convention", "gate: [no-vacuous-tests]")
+
+        def links(just_text: str, guideline: str, base: str | None = None) -> list[str]:
+            for p in (t / GUIDELINES).glob("*.md"):
+                p.unlink()
+            (t / GUIDELINES / "0007-sample.md").write_text(guideline)
+            jf.write_text(just_text)
+            bp = t / GATE_BASELINE
+            if base is None:
+                bp.unlink(missing_ok=True)
+            else:
+                bp.parent.mkdir(parents=True, exist_ok=True)
+                bp.write_text(base)
+            return gate_links(t, {"no-vacuous-tests", "other"})[0]
+
+        ok_just = ("# what it checks\n# guideline: GL-0007\n[private]\nno-vacuous-tests:\n    @true\n\n"
+                   "# guideline: none -- an aggregator\nother:\n    @true\n")
+        if links(ok_just, linked):
+            raise SystemExit(f"guidelines self-test: a two-sided link was refused: {links(ok_just, linked)}")
+        link_cases = {
+            "a guideline naming a missing recipe": (ok_just, linked.replace("[no-vacuous-tests]", "[no-vacuous-tests, gone]"), None),
+            "a recipe naming a missing guideline": (ok_just.replace("GL-0007", "GL-0009"), linked, None),
+            "a one-sided link (recipe only)": (ok_just, SAMPLE, None),
+            "a one-sided link (guideline only)": (ok_just.replace("# guideline: GL-0007\n", ""), linked, None),
+            "a malformed link": (ok_just.replace("GL-0007", "gl7"), linked, None),
+            "a `none` with no reason": (ok_just.replace("none -- an aggregator", "none"), linked, None),
+            "an unlinked recipe outside the baseline": (ok_just.replace("# guideline: none -- an aggregator\n", ""), linked, None),
+            "a stale baseline entry": (ok_just, linked, "other\n"),
+        }
+        for what, (j, g_text, base) in link_cases.items():
+            if not links(j, g_text, base):
+                raise SystemExit(f"guidelines self-test: {what} was not refused")
+        if links(ok_just.replace("# guideline: none -- an aggregator\n", ""), linked, "other\n"):
+            raise SystemExit("guidelines self-test: a baselined unlinked recipe was refused")
+        for p in (t / GUIDELINES).glob("*.md"):
+            p.unlink()
+        (t / GUIDELINES / "0007-sample.md").write_text(SAMPLE)
         # The index carries a count of nets, never their text (one source, D6).
         g = load(t)
         idx = render_index(g)
@@ -365,6 +532,8 @@ def main() -> int:
     g.add_argument("--check-schema", action="store_true")
     g.add_argument("--gen-index", action="store_true")
     g.add_argument("--check-index", action="store_true")
+    g.add_argument("--check-gate-links", action="store_true")
+    g.add_argument("--update-gate-baseline", action="store_true")
     g.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
     self_test()
@@ -382,6 +551,36 @@ def main() -> int:
             print("  The schema: docs/guidelines/README.md (RFC-0147 D2).", file=sys.stderr)
             return 1
         print(f"guideline-schema: OK ({len(load(root, archived=True))} guideline(s))")
+        return 0
+    if args.check_gate_links or args.update_gate_baseline:
+        probs, unlinked, c = gate_links(root)
+        if args.update_gate_baseline:
+            base = read_gate_baseline(root)
+            grown = set(unlinked) - base
+            if (root / GATE_BASELINE).exists() and grown:
+                print(
+                    f"refusing to GROW {GATE_BASELINE} ({len(grown)} new): link these "
+                    f"instead: {', '.join(sorted(grown))}",
+                    file=sys.stderr,
+                )
+                return 1
+            (root / GATE_BASELINE).parent.mkdir(parents=True, exist_ok=True)
+            (root / GATE_BASELINE).write_text(
+                GATE_BASELINE_HEAD + "".join(f"{r}\n" for r in sorted(unlinked)), encoding="utf-8"
+            )
+            print(f"wrote {GATE_BASELINE}: {len(unlinked)} recipe(s)")
+            return 0
+        if probs:
+            print(f"guideline-gate-links: {len(probs)} problem(s):", file=sys.stderr)
+            for x in probs:
+                print(f"  {x}", file=sys.stderr)
+            print("  The rule: GL-0001; the link format: docs/guidelines/README.md (RFC-0147 D7.2).",
+                  file=sys.stderr)
+            return 1
+        print(
+            f"guideline-gate-links: OK ({c['linked']} recipe(s) linked, {c['none']} `none`, "
+            f"{c['baselined']} baselined)"
+        )
         return 0
     text = render_index(load(root))
     if args.gen_index:

@@ -98,6 +98,7 @@ pipefail-sigpipe-assertions:
 just-recipe-paths:
     @python3 scripts/check-just-recipe-paths.py
 
+# guideline: GL-0124
 # Issue 1249 — a command substitution whose non-zero exit is meant to be
 # INSPECTED, written as a bare `var="$(cmd)"` under `set -e`, so the inspection
 # never runs and the script dies with no message of its own. Two independent
@@ -134,6 +135,7 @@ process-substitution-status:
 read-array-substitution:
     @python3 scripts/check-read-array-substitution.py
 
+# guideline: GL-0083
 # Issue 1476 — `git merge-base --is-ancestor` answers NO both when it walked
 # the history and found nothing, and when there is no history here to walk. A
 # shallow checkout produces the second, and a SELF-HOSTED runner's persistent
@@ -154,6 +156,7 @@ read-array-substitution:
 ancestry-truncation:
     @python3 scripts/check/check-ancestry-truncation.py
 
+# guideline: GL-0083
 # Issue 2442 — CI's history is `--filter=tree:0 --unshallow`: not shallow (so
 # the rule above lets it through), but every old tree and blob is on the
 # promisor remote, and any git command that reads one fetches it lazily, one
@@ -282,6 +285,7 @@ retired-runtime-aliases:
 source-refs:
     @python3 scripts/check/check-source-refs.py
 
+# guideline: GL-0108, GL-0153
 # phase-485 W1/W2 (RFC-0104 D2/D3) — ONE Rust registry pin set: `[rust]
 # registry_pins` holds one version per semver-compatible range, each
 # `[rust] locked_roots` lock is a subset of it, and a `Cargo.lock` is tracked

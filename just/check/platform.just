@@ -411,6 +411,7 @@ board-runner-resolves:
 board-vocabulary:
     @python3 scripts/check-board-vocabulary.py
 
+# guideline: GL-0120
 # phase-447 F1 (issue 1275, RFC-0099 D10) — the west manifests' module
 # allowlists must be exactly what `[zephyr_module.*]` declares, per Zephyr line.
 # The set used to live ONLY in west.yml, so `west update` fetched 2.5 GB of
@@ -684,6 +685,7 @@ zephyr-panic-suffix:
 kconfig-knob-forwarding:
     @bash scripts/check-kconfig-knob-forwarding.sh
 
+# guideline: GL-0022, GL-0140
 # phase-484 W5a (RFC-0103 D2b) — the knob registry is the ONE list of knob
 # spellings: `knobs.toml` is authored, the Rust table every build-script reader
 # resolves through is generated from it, and the two must agree. A hand edit to
@@ -750,6 +752,7 @@ zephyr-kconfig-knobs:
 rmw-choice:
     @python3 scripts/gen-rmw-choice.py --check
 
+# guideline: GL-0121
 [group("checks")]
 kconfig-overridden-values:
     @python3 scripts/check-kconfig-overridden-values.py
@@ -762,6 +765,7 @@ kconfig-overridden-values:
 zephyr-log-markers-lossless:
     @python3 scripts/check/check-zephyr-log-markers-lossless.py
 
+# guideline: GL-0132
 # issue 0997 — a FreeRTOS board on an FPU-optional port (ARM_CRx/CR5/CA9/AArch64)
 # sets `configUSE_TASK_FPU_SUPPORT 2` in its FreeRTOSConfig.h and states
 # `configFPU_D32` as a compile definition portASM.S can see. Without the first,
@@ -771,6 +775,7 @@ zephyr-log-markers-lossless:
 freertos-fpu-context:
     @python3 scripts/check-freertos-fpu-context.py
 
+# guideline: GL-0022
 # phase-481 W2 (RFC-0098 D10/D11) — a tracked `examples/**/*.conf` may not
 # assign a nano-ros knob (the RMW choice, the language API, the deploy endpoint,
 # or any `CONFIG_NROS_*` an `[image.<id>] env` row renders to): the module's
@@ -807,6 +812,7 @@ platform-tcp-eof:
 host-send-nosignal:
     @python3 scripts/check-host-send-nosignal.py
 
+# guideline: GL-0121
 # issue 2157 — native_sim's network (NSOS) has ONE source, the module's
 # `nros-nsos` snippet, which a board package names: no tracked conf elsewhere
 # enables it or names a line-specific TAP-driver symbol.
@@ -969,6 +975,7 @@ knob-delivery:
 knob-one-pass:
     @python3 scripts/check-knob-one-pass.py --self-test
 
+# guideline: GL-0141
 # Issue 1015 — a knob that SIZES A FIXED C ARRAY states its smallest legal
 # value, and the floor is applied by the CONSUMER that names the knob.
 #
@@ -1041,6 +1048,7 @@ payload-class-ceiling:
 c-knob-guard-order:
     @python3 scripts/check-c-knob-guard-order.py
 
+# guideline: GL-0133
 # issue 1171 — the picolibc arena and the executor backing are ONE decision, and
 # 1145 wrote half of it as a literal copied out of `nm`.
 #
@@ -1075,6 +1083,7 @@ executor-backing-arena-pairing:
 knob-resolved-once:
     @python3 scripts/check-knob-resolved-once.py
 
+# guideline: GL-0022, GL-0140
 # phase-400 W8 — a knob migrated into the RFC-0049 ladder has exactly one
 # reader. Retirement is a wave, not a side effect: a mechanism that still
 # resolves is one people still use, and a fallback that silently wins is how
@@ -1101,6 +1110,7 @@ no-board-init:
 no-direct-kernel-alloc:
     @bash scripts/check-no-direct-kernel-alloc.sh
 
+# guideline: GL-0011, GL-0131
 # Issue 0589 — no `std::`-qualified stdio in a `#![no_std]` crate's `src/`.
 #
 # On Zephyr `native_sim` a Rust `std::eprintln!` does not print, it SIGSEGVs the
@@ -1497,6 +1507,7 @@ zephyr-workspace-resolve:
 zephyr-module-binding:
     @python3 scripts/check-zephyr-module-binding.py
 
+# guideline: GL-0112
 # Issue 1016 — `require_west_leaf_in_lane` fails OPEN on a build-dir name the
 # manifest does not model, so such a name is a leaf every lane's RUN demands and
 # no lane's BUILD produces. The verdict is a STALE message nobody can tell from a

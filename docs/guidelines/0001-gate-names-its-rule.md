@@ -8,6 +8,7 @@ source:
 - rfc-0147
 gate:
 - guideline-schema
+- guideline-gate-links
 nets: []
 incidents: []
 since: 2026-12

@@ -484,6 +484,7 @@ zpico-connect-eintr:
     printf '%s\n' "$out"
     exit "$rc"
 
+# guideline: GL-0065
 zenohd-flag-invocations:
     @python3 scripts/check-zenohd-flag-invocations.py
 

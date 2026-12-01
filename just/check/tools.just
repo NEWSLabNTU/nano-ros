@@ -94,6 +94,7 @@ violation-record:
 python:
     @echo "No in-tree Python package to check (nros-cli owns the colcon extension)."
 
+# guideline: GL-0117
 # Issue 0882 / the stale-`build.ninja` class -- a manifest error is raised at
 # LOAD, before any rule runs, so ninja can never re-run cmake to repair itself.
 # The dir is wedged and every ninja invocation in it reports the same error
@@ -251,6 +252,7 @@ nros-installer:
     export NROS_CLI="$_cli"
     ./tests/nros-installer-tests.sh
 
+# guideline: GL-0036, GL-0041
 # Issue 0466 — report EVERY unmet tier precondition at once (CLI stamp, leaf
 # includes, build sources, fixtures for the lane) instead of one per ~40-minute
 # attempt. Run at the head of `ci`; callable directly to check a tree before

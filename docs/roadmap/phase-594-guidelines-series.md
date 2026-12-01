@@ -1,6 +1,6 @@
 # Phase 594 — Guidelines: the project's rules, one per file
 
-**Status (2026-12-01). OPEN: W0 done; W1+W2, W3, W4 and W5 built (154 guidelines; the W4 and W5 CLAUDE.md blocks applied on the user's approval), in review; W6–W8 open.**
+**Status (2026-12-01). OPEN: W0 done; W1+W2, W3, W4 and W5 built (154 guidelines; the W4 and W5 CLAUDE.md blocks applied on the user's approval), and W6's gate, in review; W7–W8 open.**
 Implements [RFC-0147](../design/0147-guidelines-series.md). Lands after the
 nros12 cut, unless 243 rules otherwise.
 
@@ -168,7 +168,11 @@ leaving one-line pointers.
 
 ### W6 — The gate-to-rule direction
 
-- **Status:** OPEN
+- **Status:** OPEN (built 2026-12-01; in review)
+- **Built:** `guideline-gate-links` in `scripts/guidelines.py`, with eight planted
+  defects in its self-test. The 84 recipes the guidelines name carry their
+  `# guideline:` line, and the 5 lane verbs say `none`. The baseline holds the
+  693 recipes not yet linked, of 784.
 - `guideline-gate-links` (D7.2), with `config/guideline-gate-baseline.txt`
   seeded with the recipes unlinked on the day it lands.
 - Recipes the slices cover get their `# guideline:` line as each slice lands.

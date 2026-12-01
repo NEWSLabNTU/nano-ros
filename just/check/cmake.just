@@ -75,6 +75,7 @@ cmake-reconfigure-remedy:
 cmake-log-level-export:
     @bash scripts/check/check-cmake-log-level-export.sh
 
+# guideline: GL-0138
 # Issue 0726 — `find_program(VAR ...)` is a NO-OP when VAR is already defined,
 # so the "initialise then search" spelling never searches. All three sites in
 # this tree paired it with a quiet fallback (FetchContent clone, "no SDK
@@ -246,6 +247,7 @@ cpp-fmt:
     git ls-files -z 'examples/*/cpp/**/*.cpp' 'examples/*/cpp/**/*.hpp' ':!examples/px4/**' | xargs -0 "$CF" --dry-run --Werror
     echo "C++ formatting OK."
 
+# guideline: GL-0012
 # Issue 0332 — nros-cpp public headers must not include a hosted STL header
 # (`<string>`/`<vector>`/…) outside an `#ifdef NROS_CPP_STD` region. Source-level
 # gate: the `-ffreestanding` compile probe runs against the host's full
@@ -962,6 +964,7 @@ deferred-call-args:
 cmake-verb-reachable:
     @python3 scripts/check-cmake-verb-reachable.py
 
+# guideline: GL-0149
 # issue 1467 — a PROPAGATED runtime-umbrella link must go through the resolver.
 #
 # `if(TARGET NanoRos::NanoRosCpp)` asks what the build tree DEFINES, not what
@@ -1040,6 +1043,7 @@ cmake-user-output-refs:
 toolchain-change-reconfigure:
     @bash scripts/check/check-toolchain-change-reconfigure.sh
 
+# guideline: GL-0077
 # A path under cmake/toolchain/ never disappears: CMake records a build dir's
 # toolchain file in CMakeFiles/<version>/CMakeSystem.cmake at first configure
 # and includes that path on every later configure, whatever

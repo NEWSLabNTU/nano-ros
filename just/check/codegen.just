@@ -90,6 +90,7 @@ codegen-size-bound-golden:
 codegen-stamp-inputs:
     @./tests/codegen-stamp-tests.sh
 
+# guideline: GL-0146
 # A codegen emitter must state every edge that can leave it museum code — two
 # rules, one class.
 #
@@ -189,6 +190,7 @@ codegen-tool-cache:
 config-header-single-writer:
     @python3 scripts/check-config-header-single-writer.py
 
+# guideline: GL-0116
 # Issue 1115 — a COMMITTED fallback config header must be a superset of what
 # generated code reads.
 #
