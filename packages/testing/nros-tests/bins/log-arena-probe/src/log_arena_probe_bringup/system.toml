@@ -16,8 +16,13 @@ name = "log_arena_probe"
 rmw = "zenoh"
 domain_id = 0
 
+# The program is the owned entry `src/log-arena-probe` (RFC-0071 D19): it
+# keeps its own `main`, opens no session and declares no component, so the
+# bringup has no component table. `rmw` is stated because every image names
+# one; nothing here links it.
 [image.linux]
 board = "linux"
+entry = "log-arena-probe"
 env = { NROS_BOOT_REPORT = "1" }
 
 [image.linux.knobs.log]

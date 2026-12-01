@@ -27,7 +27,7 @@ use std::{
 
 use nros_tests::{fixtures, fixtures::RequireFixture, output, project_root};
 
-/// The loggers the probe creates (`bins/log-arena-probe/src/main.rs`).
+/// The loggers the probe creates (`bins/log-arena-probe/src/log-arena-probe/src/main.rs`).
 const PROBE_LOGGERS: usize = 5;
 
 /// The crate's builtin, which neither rung may coincide with.
@@ -62,7 +62,9 @@ fn board_statement() -> usize {
 /// `[image.linux.knobs.log] dynamic_loggers` of the probe (the APP rung,
 /// RFC-0103 D6; it reaches the build as `NROS_LOG_DYNAMIC_LOGGERS`).
 fn image_statement() -> usize {
-    let v = read_toml("packages/testing/nros-tests/bins/log-arena-probe/system.toml");
+    let v = read_toml(
+        "packages/testing/nros-tests/bins/log-arena-probe/src/log_arena_probe_bringup/system.toml",
+    );
     let n = v["image"]["linux"]["knobs"]["log"]["dynamic_loggers"]
         .as_integer()
         .expect("the probe image states `[image.linux.knobs.log] dynamic_loggers`");
@@ -231,7 +233,9 @@ fn an_image_env_outranks_the_board_for_the_runtime_logger_arena() {
 /// `nros-platform.toml` declares `[capabilities] clock = true`.
 #[test]
 fn every_log_knob_is_read_back_from_the_image_env() {
-    let v = read_toml("packages/testing/nros-tests/bins/log-arena-probe/system.toml");
+    let v = read_toml(
+        "packages/testing/nros-tests/bins/log-arena-probe/src/log_arena_probe_bringup/system.toml",
+    );
     // `[image.linux.knobs.log]`, each knob reaching the build as its
     // `NROS_LOG_<NAME>` env spelling (RFC-0103 D6).
     let knobs = &v["image"]["linux"]["knobs"]["log"];

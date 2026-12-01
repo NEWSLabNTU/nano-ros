@@ -1816,7 +1816,7 @@ pub const MESSAGE_INFO_PEER_TAKE_GID: &str = "PEER_TAKE_GID ";
 pub const LOG_ARENA_PROBE_LINE: &str = "log-arena-probe: ";
 
 // ---------------------------------------------------------------------------
-// issue 1712 — the cmake road's APP rung (`image-env-probe-c`,
+// issue 1712 — the workspace cmake road's APP rung (`image-env-probe-c`,
 // `tests/image_env_cmake_knob.rs`).
 // ---------------------------------------------------------------------------
 

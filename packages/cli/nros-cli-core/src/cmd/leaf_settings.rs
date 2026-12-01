@@ -2647,10 +2647,11 @@ mod board_crate_tests {
             check_board_crate_dependency(&img).unwrap_or_else(|e| panic!("{e}"));
             checked += 1;
         }
-        // A floor, so a walk that silently reaches nothing fails. 10 -> 8 for
-        // the threadx-linux and mps2-an385 bare-metal Rust listeners
-        // (phase-531 W7: one-package workspaces), measured.
-        assert!(checked >= 8, "the walk reached only {checked} cargo leaves");
+        // A floor, so a walk that silently reaches nothing fails. 10 -> 7 for
+        // the threadx-linux and mps2-an385 bare-metal Rust listeners and
+        // `bins/log-arena-probe` (phase-531 W7: one-package workspaces),
+        // measured.
+        assert!(checked >= 7, "the walk reached only {checked} cargo leaves");
     }
 
     /// Issue 1305 — the leaves NOT on the selection package, each with the
@@ -2663,20 +2664,14 @@ mod board_crate_tests {
     /// [`check_board_crate_dependency`]). A leaf for a "Not supported"
     /// board is skipped by that DERIVED property, never listed here. A prefix
     /// matches a leaf path relative to the checkout.
-    const NOT_ON_THE_SELECTION: &[(&str, &str)] = &[
-        (
-            "examples/rv-virt-threadx/rust/",
-            "lib-only staticlibs a CMake image links (no `nros::main!`): the CMake \
+    const NOT_ON_THE_SELECTION: &[(&str, &str)] = &[(
+        "examples/rv-virt-threadx/rust/",
+        "lib-only staticlibs a CMake image links (no `nros::main!`): the CMake \
              road picks the RMW (`-DNROS_RMW`) and links the backend itself, so the \
              cargo-road selection package — one `[image]`'s board, RMW and runtime — \
              has nothing to select; the board crate is target-scoped so the node \
              still builds for the host probe",
-        ),
-        (
-            "packages/testing/nros-tests/bins/log-arena-probe",
-            "names no board crate at all (issue 1815)",
-        ),
-    ];
+    )];
 
     /// Issue 1305 phase C — the gate the sweep leaves behind: every in-tree
     /// cargo-road leaf outside [`NOT_ON_THE_SELECTION`] depends on its
@@ -3052,11 +3047,11 @@ mod board_crate_tests {
         // mps2-an385 bare-metal Rust talker (phase-531 W6), 25 -> 18 for the
         // seven board-only `nros-tests` bins (phase-531 W7), 18 -> 16 for the
         // mps2-an385 bare-metal C and C++ talkers (phase-553 W5: CMake
-        // components, no cargo leaf), 16 -> 8 for the six rv-virt-threadx
-        // Rust examples and the threadx-linux and mps2-an385 bare-metal Rust
-        // listeners (phase-531 W7: one-package workspaces). Each count
-        // measured.
-        assert!(checked >= 8, "the walk reached only {checked} cargo leaves");
+        // components, no cargo leaf), 16 -> 7 for the six rv-virt-threadx
+        // Rust examples, the threadx-linux and mps2-an385 bare-metal Rust
+        // listeners and `bins/log-arena-probe` (phase-531 W7: one-package
+        // workspaces). Each count measured.
+        assert!(checked >= 7, "the walk reached only {checked} cargo leaves");
     }
 
     #[test]
