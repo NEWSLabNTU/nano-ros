@@ -507,6 +507,13 @@ def distinct_apps(images):
     })
 
 
+def in_root_target(profile_dir):
+    """Is this profile dir inside the root workspace's own `target/`?"""
+    root_target = os.path.join(ROOT, "target")
+    p = os.path.abspath(profile_dir)
+    return p == root_target or p.startswith(root_target + os.sep)
+
+
 def attributable(profile_dir, images):
     """None when this profile dir's config can be attributed to its images,
     else the reason it cannot (issue 1885).
@@ -522,6 +529,16 @@ def attributable(profile_dir, images):
     if is_class_build_dir(profile_dir):
         return None
     n = distinct_apps(images)
+    if n > 1 and in_root_target(profile_dir):
+        # Issue 3046 -- no fixture row builds into the root workspace's own
+        # target/ (its `cargo test` runs and the `nros-tests` bins do), so a
+        # fixture rebuild cannot change this line; say what it is instead.
+        return (
+            f"{n} programs share this profile dir's one generated config "
+            f"(last build script wins): the root workspace's own cargo builds "
+            f"(`cargo test` and the `nros-tests` bins), which no fixture row "
+            f"writes, so nothing here is a fixture to examine"
+        )
     if n > 1:
         return (
             f"{n} programs share this profile dir's one generated config "
@@ -895,6 +912,17 @@ def self_test(quiet=True):
         got = attributable(prof, apps) is not None
         if got != want_ambiguous:
             fails.append(f"attributable({prof}, {apps}): expected {want_ambiguous}")
+
+    # Issue 3046 -- the root workspace's own target/ is still not attributable,
+    # but its reason must not prescribe a fixture rebuild that never writes it;
+    # a fixture root keeps that remedy.
+    two = ["a-1111111111111111", "b-2222222222222222"]
+    root_why = attributable(os.path.join(ROOT, "target", "debug"), two) or ""
+    if not root_why or "rebuild the fixtures" in root_why or "root workspace" not in root_why:
+        fails.append(f"attributable(<root>/target/debug): wrong reason {root_why!r}")
+    fixture_why = attributable(os.path.join("t", "debug"), two) or ""
+    if "rebuild the fixtures" not in fixture_why:
+        fails.append(f"attributable(<fixture root>): lost its remedy {fixture_why!r}")
 
     # Phase-413 W7 / issue 1001. Two properties of the scoping, both of which
     # a "it printed OK" reading cannot distinguish from their absence.
