@@ -982,6 +982,34 @@ rmw_ret_t xrce_output_refusal(const xrce_session_state_t* st);
 #define XRCE_SUBMESSAGE_HEADER_LEN 4u
 #define XRCE_SAMPLE_IDENTITY_LEN 24u
 
+/* Issue 2978 -- the largest receive entry any sample can fill. A staged sample
+ * is the WRITE_DATA body plus the XRCE_CDR_HEADER_LEN the receive path puts
+ * back, so a topic sample or a service request is at most 65,531 bytes and a
+ * reply 24 fewer (its SampleIdentity rides in the same length). A buffer above
+ * that is memory no sample can use, and an image sized past it measures
+ * nothing the wire can carry: refused below, by the knob's name. The cargo
+ * lane's derivation clamps to the same numbers. */
+#define XRCE_LARGEST_STAGED_SAMPLE                                                                 \
+    (XRCE_WRITE_DATA_LENGTH_MAX - XRCE_SUBMESSAGE_HEADER_LEN - XRCE_WRITE_DATA_REQUEST_LEN +       \
+     XRCE_CDR_HEADER_LEN)
+#define XRCE_LARGEST_STAGED_REPLY (XRCE_LARGEST_STAGED_SAMPLE - XRCE_SAMPLE_IDENTITY_LEN)
+#if XRCE_SUBSCRIBER_BUFFER_SIZE > XRCE_LARGEST_STAGED_SAMPLE
+#error                                                                                             \
+    "XRCE_SUBSCRIBER_BUFFER_SIZE is above 65531 bytes, the largest sample XRCE carries (a DATA submessage and its subheader are counted in 16 bits), so no sample can fill the rest. Lower NROS_XRCE_SUBSCRIBER_BUFFER_BYTES (or NROS_XRCE_BUFFER_BYTES, its default) to 65531 or less."
+#endif
+#if XRCE_SERVICE_REQUEST_BUFFER_SIZE > XRCE_LARGEST_STAGED_SAMPLE
+#error                                                                                             \
+    "XRCE_SERVICE_REQUEST_BUFFER_SIZE is above 65531 bytes, the largest request XRCE carries (a DATA submessage and its subheader are counted in 16 bits), so no request can fill the rest. Lower NROS_XRCE_SERVICE_REQUEST_BUFFER_BYTES (or NROS_XRCE_BUFFER_BYTES, its default) to 65531 or less."
+#endif
+#if XRCE_BUILTIN_SERVICE_REQUEST_BUFFER_SIZE > XRCE_LARGEST_STAGED_SAMPLE
+#error                                                                                             \
+    "XRCE_BUILTIN_SERVICE_REQUEST_BUFFER_SIZE is above 65531 bytes, the largest request XRCE carries (a DATA submessage and its subheader are counted in 16 bits). Lower NROS_XRCE_BUILTIN_SERVICE_REQUEST_BUFFER_BYTES or NROS_PARAMS_SERVICE_INBOX_BYTES to 65531 or less."
+#endif
+#if XRCE_SERVICE_REPLY_BUFFER_SIZE > XRCE_LARGEST_STAGED_REPLY
+#error                                                                                             \
+    "XRCE_SERVICE_REPLY_BUFFER_SIZE is above 65507 bytes, the largest reply XRCE carries (a DATA submessage and its subheader are counted in 16 bits, and the reply's 24-byte SampleIdentity shares them), so no reply can fill the rest. Lower NROS_XRCE_SERVICE_REPLY_BUFFER_BYTES (or NROS_XRCE_BUFFER_BYTES, its default) to 65507 or less."
+#endif
+
 /* True when a body of `body_len` bytes after `prefix_len` bytes of its own
  * (0 for a sample or a request, XRCE_SAMPLE_IDENTITY_LEN for a reply) fits the
  * 16-bit WRITE_DATA length. */
