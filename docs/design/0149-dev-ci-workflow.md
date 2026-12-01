@@ -25,7 +25,7 @@ per-batch run is the full verdict, so a local full gate becomes a debugging
 tool, not a rule. Around that:
 
 - Rust tests are selected by the crates a change reaches;
-- claims and holds become state on the mirrored GitHub issue;
+- issues and phase tracking move to GitHub, with RFCs staying in the repository;
 - flaky tests are detected and quarantined, never retried into a pass;
 - a compiler cache is shared across hosts;
 - disk has a floor and a weekly sweep;
@@ -78,16 +78,36 @@ crates the diff touches (adopt). `gate-tier.py` stays only for inputs that
 are not Rust: docs, CMake, scripts and workflows (ours). The reason it stays
 ours is that it knows the lane and fixture model, which no generic tool does.
 
-### D3 — Claims and holds are state on the mirrored GitHub issue (configure)
+### D3 — Issues and phase tracking move to GitHub, on the Rust model (configure)
 
-- The assignee is the claim.
-- Labels `held`, `parked` and `deferred` are the holds.
-- Linked PRs come from the issue's Development panel.
+Ruled 2026-12-02 (user). This is how rust-lang/rust works: RFCs in a
+repository, tracking issues and bug reports on GitHub.
 
-Starting work on an issue is refused when it is held, already has an open PR,
-or is assigned to someone else. Where an issue's *content* lives is a
-separate question the user is deciding; this decision covers only the
-operational state.
+- **RFCs stay in-repo**, in `docs/design/`, unchanged.
+- **Each active phase becomes a GitHub tracking issue** (label `C-tracking`).
+  It holds the phase's work-item checklist, with the linked PRs. Long
+  measurements and rationale go into the RFC or a findings doc, never into the
+  tracking issue.
+- **New and open issues move to GitHub Issues.** That is 111 files in
+  `docs/issues/` today. The 2,874 archived files stay in-repo as read-only
+  history. GitHub numbers continue above the highest existing id (3073 today),
+  so a reference never means two issues.
+- **Labels come in five families:**
+  - `A-` area;
+  - `C-` category: `C-bug`, `C-limitation`, `C-tech-debt`, `C-tracking`;
+  - `S-` status: `S-held`, `S-parked`, `S-blocked`, `S-needs-ruling`;
+  - `P-` priority;
+  - `R-` release: `R-blocker`, `R-nrosN`.
+- **The claim is the GitHub assignee**, set by a `/claim` command, run by a bot
+  or an Action. It assigns only an unassigned issue. It refuses one carrying
+  `S-held` or `S-parked`, and one with an open linked PR. This retires
+  `just claim` and `just issue-new`.
+- **Agents read from a local mirror, never by polling the API.** A scheduled
+  export writes the issues to a git branch or JSON, read through `just issues`.
+  Only claims, labels and comments are writes, which keeps every session
+  inside the API quota.
+
+The migration is its own phase item (phase-596 W11).
 
 ### D4 — Flaky tests are detected by retries, never passed by them (configure)
 
@@ -159,7 +179,7 @@ Everything else in D1–D10 adopts or configures an existing tool.
 
 | Step | Contents | With |
 | --- | --- | --- |
-| R1 | Policy (D1, D2) and claims (D3) | — |
+| R1 | Policy (D1, D2) and the move to GitHub issues (D3) | — |
 | R2 | Disk (D6) and ephemeral runners (D7) | — |
 | R3 | Shared cache (D5) | the hosting design |
 | R4 | Triage (D4, D8) and review (D9) | RFC-0148 D8 |
@@ -176,4 +196,5 @@ D10 goes with RFC-0148's phase-595 W8.
 
 ## Changelog
 
-- 2026-12-02: drafted from the user-approved decisions D1–D10.
+- 2026-12-02: drafted from the user-approved decisions D1–D10. D3 rewritten the
+  same day by the user's ruling: issues and phase tracking move to GitHub.

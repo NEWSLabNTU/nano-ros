@@ -48,15 +48,21 @@ Measured before R1 and after R4. Each item says which metric it moves.
 - **Acceptance:** a change to one leaf crate runs that crate's reverse dependencies only, and a
   change to a core crate runs everything that depends on it.
 
-### W3 — R1: claims and holds on the issue (D3)
+### W3 — R1: labels and `/claim` on GitHub (D3)
 
 - **Status:** OPEN
 - **Owner:** nros 175.
-- The assignee is the claim. The labels `held`, `parked` and `deferred` are the holds. Linked PRs
-  come from the Development panel. Starting work is refused when the issue is held, has an open
-  PR, or is assigned to someone else.
-- **Acceptance:** the start command refuses each of those three cases and names the reason.
-  Where issue content lives follows the user's separate decision.
+- Create the label families: `A-` area; `C-bug`, `C-limitation`, `C-tech-debt` and `C-tracking`;
+  `S-held`, `S-parked`, `S-blocked` and `S-needs-ruling`; `P-` priority; and `R-blocker` with
+  `R-nrosN`.
+- A `/claim` command, run by a bot or an Action, assigns an issue only if it is unassigned. It
+  refuses an issue carrying `S-held` or `S-parked`, and one with an open linked PR.
+- A scheduled export mirrors the issues to a git branch or JSON. Agents read it through
+  `just issues`. Only claims, labels and comments write to the API.
+- **Acceptance:**
+  - `/claim` refuses each of the three cases and names the reason;
+  - `just issues` answers offline from the mirror;
+  - no agent recipe polls the issues API.
 
 ### W4 — R2: disk floor and sweep (D6)
 
@@ -125,3 +131,34 @@ Measured before R1 and after R4. Each item says which metric it moves.
   a pin). Adopt it, or record why not.
 - **Acceptance:** the evaluation is written in phase-595 W8, and `nros self update` uses its
   outcome.
+
+### W11 — The migration to GitHub issues and tracking issues (D3)
+
+- **Status:** OPEN
+- **Owner:** nros 175, with nros 118 for the gates.
+- The 111 open `docs/issues/` files become GitHub issues, numbered above the highest existing id
+  (3073 today). The 2,874 archived files stay in-repo, read-only.
+- The 52 active phase docs each become a `C-tracking` issue holding the work-item checklist and
+  the linked PRs. Long measurements and rationale move into the RFC or a findings doc first.
+- RFCs stay in `docs/design/`. `implements-tracked-by` names the tracking issue.
+- `just claim` and `just issue-new` retire.
+- **Gates that read `docs/issues/` or the phase docs, each ported to the mirror or retired:**
+  - `check-issue-index.sh` and `gen-issue-index.py` (the generated index);
+  - `ci/issue-ids-check.sh` (id reservation);
+  - `check-archived-issue-status.py`;
+  - `check-issue-phase-links.py`;
+  - `check-prose-issue-refs.py`;
+  - `check-doc-refs.sh` and `check-markdown-links.py`, for issue links;
+  - `check/check-changelog-issue-links.py`;
+  - `test/quarantine.py`, whose entries name an issue;
+  - `check-rfc-phase-tracking.py`, `check-phase-item-status.py`, `check-roadmap-status.sh`,
+    `check-roadmap-boxes.py` and `check-roadmap-claims.py`, for the phase side.
+
+  About 30 more check scripts name `docs/issues` only to leave it out of a scan. The item
+  confirms each of them.
+- **Acceptance:**
+  - every open issue and every active phase is reachable on GitHub;
+  - `just issues` works offline from the mirror;
+  - every gate in the list above is ported or retired, and the item records which;
+  - guidelines GL-0084 (numbers reserved only with the `*-new` recipes) and GL-0085 are updated
+    to the GitHub flow.
