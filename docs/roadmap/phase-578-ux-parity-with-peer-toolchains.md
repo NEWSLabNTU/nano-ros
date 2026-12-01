@@ -499,7 +499,7 @@ editor with symbols resolved.
   Rust `log_*!` and C/C++ `RCLC_LOG_*` / `RCLCPP_*` call with a literal format
   (D2). The table: a non-allocated `.nros_log` section, an entry's address its
   index (D3). Found by: `nros monitor` reading the run plan's ELF, checked
-  against a table hash the image sends at boot (D5, D6).
+  against the GNU build-id prefix every frame carries (D5 as amended, D6).
 
 Log arguments travel as indices into a string table in the ELF, formatted by
 `nros monitor` on the host, on the pattern of defmt.
@@ -512,8 +512,33 @@ path is smaller and prints the same lines in `nros monitor`.
   `just mem-report` for the RAM split.
 - Same lines: the `logging_smoke` test's expected lines match under
   `nros monitor` for both formats.
-- The negative cases of RFC-0145 D7 each have a test: no ELF, a table-hash
+- The negative cases of RFC-0145 D7 each have a test: no ELF, a build-id
   mismatch, and `rosout` refused in a compact image.
+
+Measured 2026-12-01 (mps2-an385 FreeRTOS, both formats run under QEMU with
+`nros run`; every compact record decoded to the text format's line and
+`--expect` matched):
+
+| Image | Flash (text + data), text | compact | Delta |
+|---|---|---|---|
+| `logging-smoke-freertos-mps2` (Rust) | 321,912 B | 317,952 B | -3,960 B (-1.2 %) |
+| `examples/mps2-an385-freertos/c/talker` (C) | 454,508 B | 444,628 B | -9,880 B (-2.2 %) |
+
+- RAM (data + bss) moves by at most 72 B either way: the frame and its
+  base64 are built on the stack the text format already formatted on.
+- The format strings leave the loaded image: `"warn payload"` occurs once in
+  the text image's flash and zero times in the compact one's, and once in its
+  9,406 B unloaded `.nros_log`.
+- The C talker was built with `node_interfaces = "none"` and features
+  `param_services` + `sim_time` for both formats, because the stock node
+  interfaces include `/rosout`, which a compact image refuses (open question
+  to the manager).
+- A C call site keeps its format string in flash, to walk its va_list; the C
+  saving comes from the log sites of the Rust runtime crates every C image
+  links. (The talker itself still calls `snprintf`, so `vsnprintf` stays.)
+- First measured, the C image was 2,992 B LARGER in compact: each call site
+  carried its own copy of the frame encoder and a second `Debug`
+  instantiation. Both are fixed in the branch; the table is after the fix.
 
 ### W11 — a timeline of tasks and deadlines
 
