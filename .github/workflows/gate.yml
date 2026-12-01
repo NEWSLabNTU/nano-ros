@@ -1840,10 +1840,48 @@ jobs:
       # deliberately leaves open — the gap that let three clippy `-D warnings`
       # errors and an unregenerated pool inventory reach main on 2026-08-27.
       - name: just test-unit (completes L1)
+        id: test-unit
         if: ${{ contains(fromJSON('["merge_group","workflow_dispatch"]'), github.event_name) && !cancelled() }}
         run: |
           source ./activate.sh
           just test-unit
+      # #5204 -- CLASSIFY a red, never re-roll it (the 2026-11-02 ruling
+      # stands; nextest has no `retries`). The failures re-run SOLO on this
+      # runner: one that fails again is a defect, one that passes is a start
+      # race or load flake, and the triage drafts its quarantine entry for the
+      # job summary and the `flake-triage` artifact. This step cannot change
+      # the verdict: the job is already red from the step above, and this one
+      # is `continue-on-error`.
+      - name: flake triage (solo re-run of the failures; verdict unchanged)
+        if: ${{ failure() && steps.test-unit.outcome == 'failure' }}
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          NROS_TRIAGE_LANE: ${{ github.event_name }} test-unit
+          NROS_TRIAGE_RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          source ./activate.sh
+          just retest-failures-solo || true
+          triage=""
+          for f in target/nextest/*/flake-triage.md; do
+            [ -f "$f" ] && { triage="$f"; break; }
+          done
+          if [ -n "$triage" ]; then
+            cat "$triage" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "flake triage: no report (the solo re-run did not reach the triage)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: upload flake triage
+        if: ${{ failure() && steps.test-unit.outcome == 'failure' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: flake-triage-test-unit
+          path: |
+            target/nextest/*/flake-triage.md
+            target/nextest/*/junit-red.xml
+          if-no-files-found: ignore
+          retention-days: 14
       # Issue 3016 -- the C++ runtime, scoped and header lanes of `check cpp`,
       # under BOTH compilers, once per merge-queue batch. Until this step they
       # ran only inside `check build` (schedule / dispatch), so no merge-gating
