@@ -45,13 +45,84 @@ fi
 
 TMP="$(mktemp -d)" || exit 1
 export SCCACHE_DIR="$TMP/cache"
-export SCCACHE_SERVER_PORT=$((20000 + RANDOM % 20000))
 export SCCACHE_IDLE_TIMEOUT=0
+export SCCACHE_ERROR_LOG="$TMP/sccache-server.log"
 unset RUSTC_WRAPPER SCCACHE_GHA_ENABLED SCCACHE_BUCKET SCCACHE_REDIS SCCACHE_GCS_BUCKET
-stop_server() { "$SCCACHE" --stop-server >/dev/null 2>&1 || true; }
+HOLDER_PID=""
+stop_server() {
+    [ -n "${SCCACHE_SERVER_PORT:-}" ] && "$SCCACHE" --stop-server >/dev/null 2>&1 || true
+    [ -n "$HOLDER_PID" ] && kill "$HOLDER_PID" 2>/dev/null || true
+}
 trap 'stop_server; rm -rf "$TMP"' EXIT
-stop_server
-"$SCCACHE" --start-server >/dev/null 2>&1 || { log_error "sccache would not start"; exit 1; }
+
+# Issue 3069 -- the private server's port. It was `20000 + RANDOM % 20000`,
+# which overlaps the kernel's ephemeral range (32768-60999 on Linux), so under
+# a gate run's load the port was sometimes a client socket's already, and the
+# server failed with `Address in use` -- printed to a stderr this script threw
+# away, so the gate said only "sccache would not start". Now: a port BELOW the
+# ephemeral range, which only an explicit listener can hold, confirmed free by
+# binding it; where the range leaves no room below it, the kernel assigns one.
+pick_port() {
+    python3 - <<'PY'
+import random, socket
+def free(port):
+    s = socket.socket()
+    try:
+        s.bind(("127.0.0.1", port))
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+try:
+    lo = int(open("/proc/sys/net/ipv4/ip_local_port_range").read().split()[0])
+except (OSError, ValueError, IndexError):
+    lo = 0
+if lo - 1 >= 2048:
+    for port in random.sample(range(max(1024, lo - 10000), lo), 64):
+        if free(port):
+            print(port)
+            raise SystemExit
+s = socket.socket()
+s.bind(("127.0.0.1", 0))
+print(s.getsockname()[1])
+s.close()
+PY
+}
+
+# start_on <port> <stderr file>: 0 started, 3 the port was taken (a bind
+# collision, proven by sccache's own `Address in use`), 1 anything else.
+start_on() {
+    if SCCACHE_SERVER_PORT="$1" "$SCCACHE" --start-server >/dev/null 2>"$2"; then
+        return 0
+    fi
+    # A collision only on sccache's own words; a stderr we cannot read is not
+    # proof of one (issue 1077: grep's 2 is an error, never a "no").
+    nros_grep_q "Address in use" "$2"
+    case $? in
+        0) return 3 ;;
+        *) return 1 ;;
+    esac
+}
+
+# Retry ONLY on a proven bind collision, with a fresh port, at most 3 times;
+# any other failure stops at once. Every attempt's stderr is printed on failure.
+started=0
+for attempt in 1 2 3; do
+    port="$(pick_port)" || { log_error "could not pick a port for sccache"; exit 1; }
+    rc=0; start_on "$port" "$TMP/start.$attempt.err" || rc=$?
+    if [ "$rc" = 0 ]; then
+        export SCCACHE_SERVER_PORT="$port"; started=1; break
+    fi
+    log_warn "sccache could not start on port $port (attempt $attempt):"
+    sed 's/^/    /' "$TMP/start.$attempt.err" >&2
+    [ "$rc" = 3 ] || break
+done
+if [ "$started" != 1 ]; then
+    log_error "sccache would not start (stderr above; server log below)"
+    [ -s "$SCCACHE_ERROR_LOG" ] && sed 's/^/    /' "$SCCACHE_ERROR_LOG" >&2
+    exit 1
+fi
 
 src="$TMP/src"
 mkdir -p "$src/sub"
@@ -153,6 +224,26 @@ if [[ "$env_out" == *"ENV="*"RUSTC_WRAPPER="* ]]; then
 else
     fail "the FreeRTOS cargo env keeps RUSTC_WRAPPER:"; sed 's/^/    /' <<<"$env_out" >&2
 fi
+
+# Negative control for the port handling (issue 3069): a port somebody holds
+# must read as a bind COLLISION -- the one failure the start loop retries --
+# with sccache's own reason kept, not as an anonymous failure.
+held="$(mktemp -u "$TMP/held.XXXXXX")"
+python3 -c 'import socket,sys,time
+s=socket.socket(); s.bind(("127.0.0.1",0)); s.listen()
+open(sys.argv[1],"w").write(str(s.getsockname()[1])); time.sleep(120)' "$held" &
+HOLDER_PID=$!
+for _ in $(seq 50); do [ -s "$held" ] && break; sleep 0.1; done
+hport="$(cat "$held" 2>/dev/null)"
+rc=0; start_on "$hport" "$TMP/held.err" || rc=$?
+kept=0; nros_grep_q "Address in use" "$TMP/held.err" || kept=$?
+if [ "$rc" = 3 ] && [ "$kept" = 0 ]; then
+    pass "a held port is reported as a bind collision, with sccache's reason kept"
+else
+    fail "a held port (${hport:-none}) read as rc=$rc, not a bind collision:"
+    sed 's/^/    /' "$TMP/held.err" >&2 2>/dev/null || true
+fi
+kill "$HOLDER_PID" 2>/dev/null || true; HOLDER_PID=""
 
 if [ "$FAILURES" -ne 0 ]; then
     log_error "stack-floor-compiler-cache: $FAILURES of $CHECKS check(s) failed"
