@@ -511,16 +511,79 @@ static void nros_zephyr_heap_peak_look(struct k_work* work) {
         s_heap_peak_stable = 0;
     } else if (peak != s_heap_peak_printed && ++s_heap_peak_stable >= HEAP_PEAK_STABLE_LOOKS) {
         const size_t capacity = nros_zephyr_heap_capacity();
-        printk("nros: heap peak %zu of %zu bytes (%zu free at the peak) "
-               "- raise with [image.<id>.knobs.memory] heap_bytes\n",
-               peak, capacity, capacity > peak ? capacity - peak : 0);
+        /* On a rest-of-RAM image the arena is already all the RAM the link
+         * left, so the remedy is fewer statics, not a larger size. */
+#ifdef CONFIG_NROS_MEMORY_HEAP_REST_OF_RAM
+        const char* remedy = "the arena is the rest of RAM; free statics to grow it";
+#else
+        const char* remedy = "raise with [image.<id>.knobs.memory] heap_bytes";
+#endif
+        printk("nros: heap peak %zu of %zu bytes (%zu free at the peak) - %s\n", peak,
+               capacity, capacity > peak ? capacity - peak : 0, remedy);
         s_heap_peak_printed = peak;
     }
     k_work_schedule(&s_heap_peak_work,
                     K_MSEC(s_heap_peak_printed == 0 ? HEAP_PEAK_PERIOD_MS : HEAP_PEAK_SETTLED_MS));
 }
 
+#ifdef CONFIG_NROS_MEMORY_HEAP_REST_OF_RAM
+/* phase-593 W1 (RFC-0034 D9) -- the arena is the RAM the link left free.
+ *
+ * It starts at the end of the highest allocated section in the SRAM region,
+ * not at `_end`: on a board that runs from SRAM (s32z270) the linker's
+ * `.last_section` marker is allocated AT `_end`, inside RAM (phase-593 W0).
+ * The image's load region ends at `__rom_region_start + _flash_used`; when
+ * that end lies inside SRAM and past `_end`, the arena starts there. This is
+ * Zephyr libc's `COMMON_LIBC_MALLOC_ARENA_SIZE=-1` computation with that one
+ * correction, and libc gets a fixed arena while this is on (zephyr/Kconfig).
+ *
+ * PRE_KERNEL_1, priority 0: before anything can allocate. A fixed-size arena
+ * (a size was stated) refuses the region, and the Rust side says 0. */
+extern char _end[];
+extern char __rom_region_start[];
+extern char _flash_used[];
+extern size_t nros_zephyr_heap_use_rest_of_ram(uint8_t* base, size_t len);
+
+/* The arena's FLOOR: what the image's capabilities were measured to need. The
+ * link refuses an image whose free RAM is below it (nros_heap_floor.ld). The
+ * configure generates its definition (nros_heap_floor.c, nros_cargo_build.cmake). */
+extern const size_t nros_heap_floor_bytes;
+
+#define NROS_SRAM_LO ((uintptr_t)CONFIG_SRAM_BASE_ADDRESS)
+#define NROS_SRAM_HI (NROS_SRAM_LO + (uintptr_t)KB(CONFIG_SRAM_SIZE))
+#define NROS_HEAP_REGION_ALIGN 16
+
+static uintptr_t s_heap_region_base;
+static size_t s_heap_region_len;
+
+static int nros_zephyr_heap_rest_of_ram_init(void) {
+    uintptr_t base = (uintptr_t)_end;
+    const uintptr_t image_end = (uintptr_t)__rom_region_start + (uintptr_t)_flash_used;
+    if (image_end > base && image_end > NROS_SRAM_LO && image_end <= NROS_SRAM_HI) {
+        base = image_end;
+    }
+    base = ROUND_UP(base, NROS_HEAP_REGION_ALIGN);
+    if (base >= NROS_SRAM_HI) {
+        return 0;
+    }
+    const size_t len = ROUND_DOWN(NROS_SRAM_HI - base, NROS_HEAP_REGION_ALIGN);
+    s_heap_region_len = nros_zephyr_heap_use_rest_of_ram((uint8_t*)base, len);
+    s_heap_region_base = s_heap_region_len ? base : 0;
+    return 0;
+}
+
+SYS_INIT(nros_zephyr_heap_rest_of_ram_init, PRE_KERNEL_1, 0);
+#endif
+
 static int nros_zephyr_heap_peak_reporter_init(void) {
+#ifdef CONFIG_NROS_MEMORY_HEAP_REST_OF_RAM
+    /* W3 -- the span the arena got, beside the floor the link checked, so
+     * "how much RAM does this image need" reads as statics plus floor. */
+    if (s_heap_region_len != 0) {
+        printk("nros: heap arena %zu bytes at 0x%lx (the rest of RAM; floor %zu)\n",
+               s_heap_region_len, (unsigned long)s_heap_region_base, nros_heap_floor_bytes);
+    }
+#endif
     k_work_init_delayable(&s_heap_peak_work, nros_zephyr_heap_peak_look);
     k_work_schedule(&s_heap_peak_work, K_MSEC(HEAP_PEAK_PERIOD_MS));
     return 0;

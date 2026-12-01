@@ -696,6 +696,19 @@ pub fn defaults_text(leaf: &LeafSystem, r: &Rendered) -> String {
             s.push_str(&format!("\nendif # {c}\n"));
         }
     }
+    // phase-593 W1 (RFC-0034 D9) -- a STATED heap size is a fixed arena. With
+    // none stated, the arena is the rest of RAM and the size is its floor.
+    if let Some(l) = r
+        .knobs
+        .iter()
+        .find(|l| l.symbol == "CONFIG_NROS_MEMORY_HEAP_BYTES")
+    {
+        s.push_str(&format!(
+            "\n# {}: a stated heap size is a fixed arena, not the rest of RAM\n\
+             config NROS_MEMORY_HEAP_REST_OF_RAM\n    bool\n    default n\n",
+            l.from
+        ));
+    }
     s
 }
 
@@ -865,6 +878,8 @@ config NROS_CAPABILITY_LIFECYCLE
     bool \"lc\"
 config NROS_CAPABILITY_PARAM_SERVICES
     bool \"ps\"
+config NROS_MEMORY_HEAP_BYTES
+    int
 endif # NROS
 ";
 
@@ -1182,6 +1197,32 @@ endif # NROS
             let m = rows(&render(&l, Some(lang), &syms, &BTreeMap::new()).unwrap());
             assert!(!m.contains_key("CONFIG_RUST"), "{lang:?}: {m:?}");
         }
+    }
+
+    /// phase-593 W1 (RFC-0034 D9) -- a stated heap size turns the
+    /// rest-of-RAM arena off; with none stated the module default stands.
+    #[test]
+    fn a_stated_heap_is_a_fixed_arena_and_an_unstated_one_is_not() {
+        let syms = KconfigSymbols::parse(KCONFIG);
+        let off = "config NROS_MEMORY_HEAP_REST_OF_RAM\n    bool\n    default n\n";
+        let (_d, l) = leaf(
+            "[system]\nname = \"t\"\nrmw = \"zenoh\"\n\n\
+             [image.zephyr]\nboard = \"zephyr\"\n\
+             knobs = { memory = { heap_bytes = 98304 } }\n",
+            &[],
+        );
+        let r = render(&l, Some(Language::Rust), &syms, &BTreeMap::new()).unwrap();
+        assert!(
+            defaults_text(&l, &r).contains(off),
+            "{}",
+            defaults_text(&l, &r)
+        );
+        let (_d, l) = leaf(
+            "[system]\nname = \"t\"\nrmw = \"zenoh\"\n\n[image.zephyr]\nboard = \"zephyr\"\n",
+            &[],
+        );
+        let r = render(&l, Some(Language::Rust), &syms, &BTreeMap::new()).unwrap();
+        assert!(!defaults_text(&l, &r).contains("NROS_MEMORY_HEAP_REST_OF_RAM"));
     }
 
     /// Each row kind: RMW, language API, endpoint, a paired env row (different
