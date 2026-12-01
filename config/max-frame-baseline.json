@@ -48,6 +48,11 @@
       "seen_in": "demo_bringup@mps2-an385-freertos (examples/workspaces/rust/target-fixtures/freertos/nros-stack-floor)"
     },
     {
+      "function": "_RINvNtC19nros_board_freertos5entry22app_task_entry_runtimeNtC30nros_board_mps2_an385_freertos9Mps2An385NCNvC19freertos_rust_entry16___nros_entry_run0NtNtNtC13nros_platform5board7runtime12RuntimeErrorEB_",
+      "bytes": 6280,
+      "seen_in": "lifecycle_freertos_bringup@mps2-an385-freertos (packages/testing/nros-tests/bins/lifecycle-freertos-mps2/target/nros-stack-floor)"
+    },
+    {
       "function": "_RINvNtC19nros_board_freertos5entry22app_task_entry_runtimeNtC30nros_board_mps2_an385_freertos9Mps2An385NCNvC21freertos_talker_entry16___nros_entry_run0NtNtNtC13nros_platform5board7runtime12RuntimeErrorEB_",
       "bytes": 5800,
       "seen_in": "pubsub_bringup@mps2-an385-freertos (examples/workspaces/rust/target-fixtures/freertos-talker/nros-stack-floor)"
@@ -119,8 +124,8 @@
     },
     {
       "function": "_RINvNtC4nros12node_runtime11out_of_lineINtNtC4core6result6ResultuNtNtB_4node13NodeDeclErrorENCNvXB_NtB_12ExecutorSinkNtB_9FrameSink13create_entitys3_0EB_",
-      "bytes": 4544,
-      "seen_in": "pubsub_bringup@zephyr_cortex_m_talker_clock_sntp_resync (<zephyr-builds>/3.7/build-ws-rust-mps2-talker-clock-sntp-resync-zenoh/nros/stack-floor)"
+      "bytes": 4552,
+      "seen_in": "lifecycle_freertos_bringup@mps2-an385-freertos (packages/testing/nros-tests/bins/lifecycle-freertos-mps2/target/nros-stack-floor)"
     },
     {
       "function": "_RINvNtC4nros12node_runtime11out_of_lineINtNtC4core6result6ResultuNtNtB_4node13NodeDeclErrorENCNvXB_NtB_12ExecutorSinkNtB_9FrameSink13create_entitys6_0EB_",
@@ -138,6 +143,11 @@
       "seen_in": "pubsub_bringup@zephyr_cortex_m_talker_clock_sntp_resync (<zephyr-builds>/3.7/build-ws-rust-mps2-talker-clock-sntp-resync-zenoh/nros/stack-floor)"
     },
     {
+      "function": "_RINvNtC4nros12node_runtime29install_in_with_launch_paramsNtC11talker_node6TalkerKj2_Kj1_Kj0_KB_KB_KB_KB_EB_",
+      "bytes": 8048,
+      "seen_in": "talker/rust/zenoh@mps2-an385-zephyr (<zephyr-builds>/3.7/build-board-example-mps2-an385-zephyr-talker/nros/stack-floor)"
+    },
+    {
       "function": "_RINvNtC4nros12node_runtime29install_in_with_launch_paramsNtC12listener_pkg8ListenerKj2_Kj0_KB_KB_KB_KB_KB_EB_",
       "bytes": 9128,
       "seen_in": "pubsub_bringup@qemu-armv7a-nuttx (examples/workspaces/rust/target-fixtures/nuttx-listener/nros-stack-floor)"
@@ -146,6 +156,16 @@
       "function": "_RINvNtC4nros12node_runtime29install_in_with_launch_paramsNtC12nuttx_talker6TalkerKj2_Kj1_Kj0_KB_KB_KB_KB_EB_",
       "bytes": 7824,
       "seen_in": "nuttx_talker_bringup@nuttx (examples/qemu-armv7a-nuttx/rust/talker/target-fixtures/nros-stack-floor)"
+    },
+    {
+      "function": "_RINvNtC4nros12node_runtime29install_in_with_launch_paramsNtC13listener_node8ListenerKj2_Kj0_KB_KB_KB_KB_KB_EB_",
+      "bytes": 7752,
+      "seen_in": "listener/rust/zenoh@mps2-an385-zephyr (<zephyr-builds>/3.7/build-board-example-mps2-an385-zephyr-listener/nros/stack-floor)"
+    },
+    {
+      "function": "_RINvNtC4nros12node_runtime29install_in_with_launch_paramsNtC14lc_rust_talker6TalkerKj2_Kj1_Kj0_KB_KB_KB_KB_EB_",
+      "bytes": 7784,
+      "seen_in": "lifecycle_freertos_bringup@mps2-an385-freertos (packages/testing/nros-tests/bins/lifecycle-freertos-mps2/target/nros-stack-floor)"
     },
     {
       "function": "_RINvNtC4nros12node_runtime29install_in_with_launch_paramsNtC17action_client_pkg15FibonacciClientKj2_Kj0_KB_Kj1_KB_KB_KB_EB_",

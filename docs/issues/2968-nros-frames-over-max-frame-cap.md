@@ -5,7 +5,7 @@ status: open
 type: tech-debt
 severity: low
 area: [stack-floor, nros-node, boards]
-related: [issue-2815, issue-2070, phase-557]
+related: [issue-2815, issue-2070, issue-3072, phase-557]
 found: 2026-11-25
 ---
 
@@ -36,6 +36,33 @@ then `python3 scripts/check-max-frame.py --write-baseline --merge`.
 | FreeRTOS `app_task_entry_runtime` / `_bare` / `_sched_tasks`, mps2 `run_bare` | up to 10,056 B | board entries | generic over the user's app closure, which is inlined, AND the board's own boot bring-up / executor open / `init_hardware` inline beside it, so the frame is part ours, part the user's | call the user closure out of line (`#[inline(never)]` on a small trampoline): then the board's own frame is measurable on its own, and only the closure, which is the user's, needs a `[[frame_allow]]` |
 | `create_entity` closure (`out_of_line<...create_entity...>`) | 5,744 B | Zephyr Rust talker | grew 24 B since the baseline | with the registration-path work above |
 | raised rows | +8 to +120 B | board entries, `create_entity` | since the baseline was written (2026-11-22): every FreeRTOS `app_task_entry_runtime` grew 24 B (5,776 to 5,800 B), `app_task_entry_bare` 120 B, `_sched_tasks` 40 B, mps2 `run_bare` 8 B; param_five_node's `app_task_entry_runtime` is 7,072 B because its app is larger | the board-entry fix above |
+
+### Added 2026-12-01: newly judged leaves, not growth
+
+The tier-2 nightly of 2026-12-01 failed `max-frame` on five frames. Four are new
+keys and one is a raised row. All come from leaves that joined the tree after the
+baseline was written (commit 0b770ede24, 2026-11-25):
+
+- `lifecycle-freertos-mps2` (commit e22905498c, 2026-11-28);
+- the Zephyr board-example talker and listener (commits 7f8477165f and
+  16040781f3, 2026-11-29/30).
+
+The two nightlies between them (a797054dbb, c9cf98690d) never ran `max-frame`.
+Each size equals, or falls inside, the range of the existing rows for the same
+generic. They are in the baseline, measured at main 7991091627 with the
+tier2-nightly coordinates built for the freertos and zephyr modules.
+
+| frame | size | seen in | same generic already baselined at |
+| --- | ---: | --- | --- |
+| `app_task_entry_runtime<Mps2An385, freertos_rust_entry closure>` | 6,280 B | lifecycle-freertos-mps2 | 5,800–7,072 B (ten other FreeRTOS entries) |
+| `install_in_with_launch_params<lc_rust_talker::Talker>` | 7,784 B | lifecycle-freertos-mps2 | `freertos_rs_talker::Talker` 7,784 B |
+| `install_in_with_launch_params<talker_node::Talker>` | 8,048 B | Zephyr mps2 board-example talker | `talker_pkg::Talker` 8,048 B |
+| `install_in_with_launch_params<listener_node::Listener>` | 7,752 B | Zephyr mps2 board-example listener | `listener_pkg::Listener` 9,128 B |
+| `out_of_line<…create_entity s3…>` | 4,544 → 4,552 B | lifecycle-freertos-mps2 | 4,544 B, seen in a Zephyr talker the baseline did read |
+
+Each new key is a user type wrapped by a nano-ros generic. Issue 3072 stops that
+reading as a new frame. The fixes above shrink these rows with the rest of their
+families.
 
 ## Acceptance
 
