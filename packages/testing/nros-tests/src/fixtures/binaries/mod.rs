@@ -6841,17 +6841,12 @@ pub fn build_rosout_talker() -> TestResult<&'static Path> {
 /// for the `native` board (which states `[knobs.log] dynamic_loggers`)
 /// with an `[image.linux] env` that states `NROS_LOG_DYNAMIC_LOGGERS`, so the
 /// capacity it reports says which rung won. Consumed by
-/// `tests/log_arena_knob.rs`. Own Cargo workspace, built through its leaf's
-/// generated `build/linux/nros-cargo.toml`.
+/// `tests/log_arena_knob.rs`. A one-package workspace since phase-531 W7: the
+/// program's own `main` is the `linux` image's owned entry (RFC-0071 D19).
 pub fn build_log_arena_probe() -> TestResult<&'static Path> {
     NATIVE_LOG_ARENA_PROBE_BINARY
         .get_or_try_init(|| {
-            let row = crate::fixtures::groups::select_sole_row(
-                "packages/testing/nros-tests/bins/log-arena-probe",
-            )?;
-            let profile = cargo_target_profile_dir();
-            let rel = PathBuf::from(format!("{profile}/log-arena-probe"));
-            require_prebuilt_row_binary_fresh(row, &rel)
+            linux_rust_owned_entry("packages/testing/nros-tests/bins/log-arena-probe")
         })
         .map(|p| p.as_path())
 }

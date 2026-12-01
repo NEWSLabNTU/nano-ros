@@ -2662,20 +2662,14 @@ mod board_crate_tests {
     /// [`check_board_crate_dependency`]). A leaf for a "Not supported"
     /// board is skipped by that DERIVED property, never listed here. A prefix
     /// matches a leaf path relative to the checkout.
-    const NOT_ON_THE_SELECTION: &[(&str, &str)] = &[
-        (
-            "examples/rv-virt-threadx/rust/",
-            "lib-only staticlibs a CMake image links (no `nros::main!`): the CMake \
+    const NOT_ON_THE_SELECTION: &[(&str, &str)] = &[(
+        "examples/rv-virt-threadx/rust/",
+        "lib-only staticlibs a CMake image links (no `nros::main!`): the CMake \
              road picks the RMW (`-DNROS_RMW`) and links the backend itself, so the \
              cargo-road selection package — one `[image]`'s board, RMW and runtime — \
              has nothing to select; the board crate is target-scoped so the node \
              still builds for the host probe",
-        ),
-        (
-            "packages/testing/nros-tests/bins/log-arena-probe",
-            "names no board crate at all (issue 1815)",
-        ),
-    ];
+    )];
 
     /// Issue 1305 phase C — the gate the sweep leaves behind: every in-tree
     /// cargo-road leaf outside [`NOT_ON_THE_SELECTION`] depends on its
@@ -3049,9 +3043,10 @@ mod board_crate_tests {
         // mps2-an385 bare-metal Rust talker (phase-531 W6), 25 -> 18 for the
         // seven board-only `nros-tests` bins (phase-531 W7), 18 -> 16 for the
         // mps2-an385 bare-metal C and C++ talkers (phase-553 W5: CMake
-        // components, no cargo leaf). Each count measured.
+        // components, no cargo leaf), 16 -> 15 for `bins/log-arena-probe`
+        // (phase-531 W7). Each count measured.
         assert!(
-            checked >= 16,
+            checked >= 15,
             "the walk reached only {checked} cargo leaves"
         );
     }

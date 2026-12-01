@@ -2803,17 +2803,20 @@ lang = "cpp"
 rmw = "zenoh"
 dir = "packages/testing/nros-tests/bins/rosout-talker-cpp"
 
-# issue 1712 — the CMAKE road's APP rung. A C leaf whose `system.toml` states
-# `[image.linux] env` knobs for two crates' build scripts; the cmake road hands
-# the rows to every cargo build as a `--config` file (below an exported
-# variable). `tests/image_env_cmake_knob.rs` asserts the built binary reports
-# them. One RMW: the knobs are not backend-specific.
-[[fixture]]
+# issue 1712 — the CMAKE road's APP rung. A one-package C workspace whose
+# bringup states `[image.linux.knobs]` for two crates' build scripts, with the
+# program's own main() as the image's owned entry; the workspace cmake road
+# hands the rows to every cargo build its configure drives.
+# `tests/image_env_cmake_knob.rs` asserts the built binary reports them. One
+# RMW: the knobs are not backend-specific.
+[[workspace_fixture]]
 id = "image-env-probe-c"
 platform = "linux"
 lang = "c"
 rmw = "zenoh"
 dir = "packages/testing/nros-tests/bins/image-env-probe-c"
+bringup = "src/image_env_probe_c_bringup"
+image = "linux"
 
 # phase-479 W5 (RFC-0102 D5) — the runtime-logger arena knob. The leaf's
 # `system.toml` names the `native` board (which states
@@ -2821,11 +2824,15 @@ dir = "packages/testing/nros-tests/bins/image-env-probe-c"
 # states NROS_LOG_DYNAMIC_LOGGERS=24, so the capacity the binary reports says
 # which rung won; `tests/log_arena_knob.rs` asserts it, reads the boot record
 # out of the live process, and asks `mem-report` for the capacity too.
-[[fixture]]
+[[workspace_fixture]]
 id = "log-arena-probe"
 platform = "linux"
 lang = "rust"
 dir = "packages/testing/nros-tests/bins/log-arena-probe"
+rmw = "zenoh"
+bringup = "src/log_arena_probe_bringup"
+image = "linux"
+target_dir = "target-fixtures"
 
 # phase-433 W6 — the advertised-state probe. Holds a Cyclone publisher and
 # subscription open and prints what the matched-count, GID, actual-QoS and
@@ -3125,15 +3132,18 @@ env = { NROS_EXECUTOR_MAX_MONITORS = "14" }
 # phase-462 W1 (RFC-0052) -- the C++ twin of contract-monitor-pub: the same
 # min_rate_hz row installed through `nros_cpp_install_monitors`, the stock
 # `Publisher<Header>` bumping its cell, `nros_cpp_executor_drain_violations`
-# reporting. A CMake C++ leaf like any other; consumed by the two C++ cases
-# in tests/contract_monitor_parity.rs (violating twin reports
-# rate-hierarchy-runtime; the CM_CONTRACT=0 twin installs zero rows and stays
-# silent).
-[[fixture]]
+# reporting. A one-package C++ workspace whose main() is the image's owned
+# entry; consumed by the two C++ cases in tests/contract_monitor_parity.rs
+# (violating twin reports rate-hierarchy-runtime; the CM_CONTRACT=0 twin
+# installs zero rows and stays silent).
+[[workspace_fixture]]
+id = "contract-monitor-cpp"
 platform = "linux"
 lang = "cpp"
 rmw = "zenoh"
 dir = "packages/testing/nros-tests/bins/contract-monitor-cpp"
+bringup = "src/contract_monitor_cpp_bringup"
+image = "linux"
 
 # issue 0441 — the zero-copy pair. Both halves are the MessageInfo OBSERVER, not
 # the listener example: `CallbackCtx` exposes no MessageInfo, so no example

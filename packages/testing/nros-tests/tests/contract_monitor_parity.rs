@@ -215,9 +215,9 @@ fn contract_monitor_compliant_pair_stays_silent(zenohd_unique: ZenohRouter) {
     );
 }
 
-/// phase-462 W1 -- the C++ twin, a CMake C++ leaf like any other
-/// (`examples/fixtures.toml` row `contract-monitor-cpp`, prebuilt by the
-/// linux/cpp/zenoh fixture lane).
+/// phase-462 W1 -- the C++ twin, a one-package C++ workspace whose `main()`
+/// is the image's owned entry (`examples/fixtures.toml` row
+/// `contract-monitor-cpp`, prebuilt by the linux/cpp/zenoh fixture lane).
 fn build_contract_monitor_cpp() -> TestResult<PathBuf> {
     build_cmake_leaf_rmw(
         "packages/testing/nros-tests/bins/contract-monitor-cpp",
