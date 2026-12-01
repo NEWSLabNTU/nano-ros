@@ -447,6 +447,13 @@ slow-timeout = { period = "60s", terminate-after = 2 }
 filter = "binary(isr_wake_rtos) or (binary(emulator) and test(=test_qemu_rtic_levels_preempt_and_wake_on_time))"
 threads-required = "num-test-threads"
 
+# phase-575 W5 -- three QEMU runs whose boot-level lateness is compared, so it
+# runs alone for the reason above, and each run collects 15 s of releases.
+[[profile.default.overrides]]
+filter = "binary(freertos_budget_e2e)"
+threads-required = "num-test-threads"
+slow-timeout = { period = "120s", terminate-after = 3 }
+
 [[profile.default.overrides]]
 filter = "binary(emulator) or binary(large_msg)"
 test-group = "qemu-baremetal"

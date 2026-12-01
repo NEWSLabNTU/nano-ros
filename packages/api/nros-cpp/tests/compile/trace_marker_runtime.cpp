@@ -49,7 +49,7 @@ int main() {
     rclc_set_trace_sink(capture);
     CHECK(rclcpp::trace_marker(rclcpp::kTraceAppMarkerFirst, 0xdeadbeefu).ok());
     CHECK(rclcpp::trace_marker(rclcpp::kTraceAppMarkerLast, 42u).ok());
-    for (uint32_t id = 16; id <= 27; id++) {
+    for (uint32_t id = 16; id <= 31; id++) {
         rclcpp::Result r = rclcpp::trace_marker(id, 1u);
         CHECK(!r.ok());
         CHECK(r.code() == rclcpp::ErrorCode::InvalidArgument);

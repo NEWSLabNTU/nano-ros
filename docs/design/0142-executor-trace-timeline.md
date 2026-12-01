@@ -14,10 +14,10 @@ superseded-by: null
 # RFC-0142 — Executor trace timeline
 
 **Status:** Stable (ruled 2026-11-26). Drafted the same day for phase-578
-W11. All three questions were ruled as drafted (see "Rulings" below). Nothing
-is built yet, and no code is written until phase-575 W5 (budget enforcement
-and deadline monitors on FreeRTOS) lands, because that work item writes the
-emitters for D1's new events. Tracked by phase-578 W11.
+W11. All three questions were ruled as drafted (see "Rulings" below). D1 was
+amended on 2026-11-29 (the task field is the sched task's level). D1's
+emitters are built with phase-575 W5 (budget enforcement on FreeRTOS); the
+converter, the viewer and the acceptance are phase-578 W11.
 
 ## Summary
 
@@ -114,8 +114,8 @@ already does.
 
 | id | event | arg | emitted |
 | --- | --- | --- | --- |
-| 28 | job released | `task << 24 \| job seq` (seq low 24 bits) | when a scheduled task's job is released: the start of its deadline window |
-| 29 | job complete | `task << 24 \| job seq` | when that job's last callback returns |
+| 28 | job released | `task << 24 \| job seq` (seq low 24 bits) | when a scheduled task's job is released: the first callback start of a pass that runs work |
+| 29 | job complete | `task << 24 \| job seq` | when that pass ends |
 | 30 | budget exhausted (throttled) | `task << 24 \| job seq` | when the budget server stops the task |
 | 31 | budget replenished | `task << 24 \| job seq` | when the server lets it run again |
 
@@ -125,10 +125,38 @@ is reported as a violation, with `measured` the time the job ran and
 throttled; the violation is the instant a person reads and the log reports.
 Phase-575 W5 owns both emitters; this RFC owns only the ids and their meaning.
 
+**Where each is emitted** (amended 2026-11-29):
+- **28 and 29 come from the executor's pass itself,** so every runner and
+  platform gets them from one place. A level's pass keeps no release grid,
+  so a job is a pass that runs work. It is released at the first callback
+  start the pass emits and complete when the pass ends, and a pass that
+  dispatches nothing is no job. The sequence is a per-level counter in the
+  executor. A timer tick that the sampling leaves untraced
+  (`NROS_TRACE_TIMER_EVERY`) emits no callback start, so it opens no job.
+- **30 and 31 come from the port's budget server,** which emits them
+  through `nros_trace_sched_event`, with the level the runner gave it and
+  that level's current job sequence.
+- **The violation goes through the executor's one record path.** The server
+  detects the overrun on its timer task, which cannot reach the executor.
+  So it posts it, lock-free and per level (`nros_sched_budget_overrun`), and
+  that level's next dispatching pass records it. `measured` is the CPU the
+  task used in the window, and `declared` its `budget_us`. One report is
+  kept pending per level, and a newer one replaces it and is counted.
+
 **Which task an event belongs to.** Events 28..31 carry the scheduled task's
-index (its position in the image's sched task table, so at most 255 tasks) in
-the top 8 bits, and the converter (D3) attributes them by that field, never
-by the thread that happened to be running.
+LEVEL in the top 8 bits (amended 2026-11-29). In a level image the level is
+unique per sched task, and both the executor's pass and the port's server
+know it. The task's position in the sched task table, which this section
+first named, is known to neither at run time, since a runner derives the
+levels from the table by urgency. The converter (D3) attributes the events
+by that field, never by the thread that happened to be running, and maps a
+level to its sched task's name from the image's model.
+
+**Limitation: a tier image emits no 28..31.** A tier image runs one executor
+per task, and each is its own level 0, so the task field would collide.
+Until such an image carries a task id it emits none of these events
+([issue 3035](../issues/3035-tier-images-emit-no-sched-trace-events.md)).
+Its callbacks and violations are still traced.
 
 The current thread would be wrong for half of them. 28 and 29 are emitted on
 the task's own thread. But the budget server detects exhaustion (30) while the
@@ -322,6 +350,12 @@ work item writes their emitters.
   converter attributes them by that field. Exhaustion (30) and refill (31)
   are detected in a timer or tick context, not on the task's own thread, so
   attributing by the running thread would credit the wrong task.
+- 2026-11-29 — Amended D1 (the user's ruling, relayed by the manager
+  session): the task field is the sched task's LEVEL, since nothing knows
+  the table position at run time. 28 and 29 come from the executor's pass,
+  30 and 31 from the port's budget server, and the overrun is recorded
+  through the one violation path by the level's next pass. A tier image
+  emits no 28..31 (issue 3035). The emitters landed with phase-575 W5.
 
 ## Related
 
@@ -335,3 +369,4 @@ work item writes their emitters.
 - Issue 2641 (the application marker block).
 - Issue 2766 (the Zephyr CTF marker patch).
 - Issue 2971 (guest time under QEMU icount).
+- Issue 3035 (a tier image emits no scheduling events).

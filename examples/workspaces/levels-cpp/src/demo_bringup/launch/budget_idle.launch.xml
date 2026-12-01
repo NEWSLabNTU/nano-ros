@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<!-- phase-575 W5 - the idle twin of budget.launch.xml: `load_capped` on the same
+     budgeted `capped` sched task, burning 100 us per release instead of 80 ms.
+     The FreeRTOS budget test runs it first and takes `load_boot`'s worst
+     lateness here as the floor the throttled run is judged against: what the
+     shared executor costs the boot level with nothing overrunning beside it. -->
+<launch>
+    <node pkg="load_pkg" exec="load" name="load_capped">
+        <param name="burn_us" value="100"/>
+    </node>
+    <node pkg="load_pkg" exec="load" name="load_boot">
+        <param name="burn_us" value="100"/>
+    </node>
+</launch>

@@ -529,6 +529,11 @@ path is smaller and prints the same lines in `nros monitor`.
 Record executor and scheduling events (task start and end, budget overrun,
 deadline miss) and export them in a format an existing viewer opens.
 
+The emitters landed with phase-575 W5, per RFC-0142 D1 as amended on
+2026-11-29: the task field is the level, which the converter maps to a name
+from the image's model. A tier image emits no scheduling events
+([issue 3035](../issues/3035-tier-images-emit-no-sched-trace-events.md)).
+
 Acceptance: a QEMU run's trace opens in the chosen viewer and shows an
 injected deadline miss.
 

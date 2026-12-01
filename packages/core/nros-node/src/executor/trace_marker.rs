@@ -9,7 +9,7 @@
 //! |------------|--------------------------------------------------------|
 //! | 0          | reserved: what a zeroed id reads as; never emitted     |
 //! | 1 ..= 15   | the APPLICATION ([`APP_MARKER_FIRST`]..=[`APP_MARKER_LAST`]) |
-//! | 16 and up  | the executor (16-27 today; the block grows upward)     |
+//! | 16 and up  | the executor (16-31 today; the block grows upward)     |
 //!
 //! An id outside the application block is REFUSED, never clamped: a clamped
 //! id would land on another marker's meaning, and a capture with confidently
@@ -27,7 +27,7 @@
 // contiguously" -- ids 1..7 were already the safety island's hand-placed
 // phase markers (`sys_trace_app_marker` called directly), and 8..15 is the
 // room that sentence left them. Choosing that block means every capture
-// already taken with ids 1..7 keeps its meaning, and no executor id (16-27,
+// already taken with ids 1..7 keeps its meaning, and no executor id (16-31,
 // growing upward) can ever be reached by an application call.
 
 /// First application marker id.
@@ -82,6 +82,44 @@ pub fn emit_app_marker(id: u32, arg: u32) -> Result<(), AppMarkerIdOutOfRange> {
     Ok(())
 }
 
+// RFC-0142 D1.
+/// The first and last scheduling event ids (job released ..
+/// budget replenished). The executor's own sources and a port's budget server
+/// emit them; the application cannot ([`emit_app_marker`] refuses them).
+pub(crate) const SCHED_EVENT_FIRST: u32 = 28;
+/// See [`SCHED_EVENT_FIRST`].
+pub(crate) const SCHED_EVENT_LAST: u32 = 31;
+
+/// Emit one scheduling event `(id, task << 24 | job seq)` through the
+/// installed sink. `id` outside [`SCHED_EVENT_FIRST`]..=[`SCHED_EVENT_LAST`]
+/// emits nothing. Ungated, so a caller needs no `cfg`; without the
+/// `trace-callbacks` feature it is the range check alone.
+#[inline]
+pub(crate) fn emit_sched_event(id: u32, task: u8, job_seq: u32) {
+    if !(SCHED_EVENT_FIRST..=SCHED_EVENT_LAST).contains(&id) {
+        return;
+    }
+    #[cfg(all(any(has_rmw, test), feature = "trace-callbacks"))]
+    super::callback_trace::app_marker(id, super::callback_trace::sched_event_arg(task, job_seq));
+    #[cfg(not(all(any(has_rmw, test), feature = "trace-callbacks")))]
+    let _ = (task, job_seq);
+}
+
+/// [`emit_sched_event`] for a port's C budget server (the FreeRTOS port's
+/// `freertos_task_glue.c`), which emits the budget events 30 and 31 from the
+/// timer service task. `task` is the sched task's level; the job sequence is
+/// that level's current job's. Safe from any task context; not from an ISR
+/// (the sink is the image's, and need not be).
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn nros_trace_sched_event(id: u32, task: u32) {
+    let task = task.min(255) as u8;
+    #[cfg(all(any(has_rmw, test), feature = "trace-callbacks"))]
+    let seq = super::callback_trace::job_seq(task);
+    #[cfg(not(all(any(has_rmw, test), feature = "trace-callbacks")))]
+    let seq = 0;
+    emit_sched_event(id, task, seq);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -91,9 +129,9 @@ mod tests {
         assert_eq!(APP_MARKER_FIRST, 1);
         assert!(!is_app_marker(0));
         assert!(is_app_marker(1) && is_app_marker(15));
-        // 16-27 are the executor's (register .. take stamp), and the block
-        // grows upward from there.
-        for id in 16..=27 {
+        // 16-31 are the executor's (register .. budget replenished), and the
+        // block grows upward from there.
+        for id in 16..=31 {
             assert!(!is_app_marker(id), "{id} is an executor id");
             assert_eq!(emit_app_marker(id, 0), Err(AppMarkerIdOutOfRange(id)));
         }

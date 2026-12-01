@@ -1339,6 +1339,13 @@ pub const NON_CELL_TESTS: &[(&str, NonCell)] = &[
     ),
     ("fixture_group_resolution", NonCell::Static),
     ("fixture_source_coverage", NonCell::Static),
+    // phase-575 W5 -- the FreeRTOS port's sporadic server.
+    (
+        "freertos_budget_e2e",
+        NonCell::Probe(
+            "the FreeRTOS port's budget server: a level past its budget is throttled and the others keep their idle lateness",
+        ),
+    ),
     ("freertos_firmware_entry", NonCell::CompileCheck),
     (
         "freertos_libc_clock",

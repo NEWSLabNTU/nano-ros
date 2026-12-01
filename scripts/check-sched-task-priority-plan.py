@@ -114,6 +114,31 @@ def cross_reference(plans, errors):
             f"{[d.value for d in pdefs] or 'none'} but the freertos priority plan's "
             f"range tops out at {plan['range'][1]}: the board runs priorities the "
             "plan does not describe")
+    # phase-575 W5 -- the port's sporadic server lowers a throttled sched task
+    # to this priority. It must be the plan's `throttle_floor` and lie below
+    # every priority a sched task may hold, or a throttled task would share a
+    # priority with a level, and the throttle would only round-robin.
+    glue = ROOT / "packages/boards/nros-board-freertos/c/freertos_task_glue.c"
+    tfloor = plan.get("throttle_floor")
+    floor = [d for d in per_item.c_defines(glue.read_text(encoding="utf-8"))
+             if d.name == "NROS_FREERTOS_BUDGET_FLOOR_PRIORITY" and not d.conditional]
+    if len(floor) != 1 or not (floor[0].value or "").isdigit():
+        errors.append(
+            f"{glue.relative_to(ROOT)}: expected exactly one unconditional numeric "
+            f"`#define NROS_FREERTOS_BUDGET_FLOOR_PRIORITY`, found "
+            f"{[(d.line, d.value) for d in floor] or 'none'}")
+    else:
+        fv = int(floor[0].value)
+        app_lo = plan["pool"].get("app", (None, None))[0]
+        if tfloor is None or fv != tfloor:
+            errors.append(
+                f"NROS_FREERTOS_BUDGET_FLOOR_PRIORITY = {fv} ({glue.relative_to(ROOT)}) "
+                f"is not the freertos priority plan's throttle_floor = {tfloor}")
+        elif app_lo is not None and fv >= app_lo:
+            errors.append(
+                f"NROS_FREERTOS_BUDGET_FLOOR_PRIORITY = {fv} is not below the freertos "
+                f"pool.app's lowest priority {app_lo}: a throttled sched task would "
+                "share a priority with a level")
     threadx_plan = plans.get("threadx")
     if threadx_plan is not None:
         tlo, thi = threadx_plan["reserved"].get("foreign", (None, None))

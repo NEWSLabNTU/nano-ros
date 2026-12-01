@@ -1015,6 +1015,21 @@ fn write_link_libs_sidecar(
             "set_property(TARGET {exe_target} PROPERTY NROS_LEVEL_IMAGE 1)"
         );
     }
+    // phase-575 W5 -- a `real_time` sched task with a budget and a period gets
+    // the port's sporadic server where the port has one, and the server needs
+    // the kernel's per-task CPU time, which is compiled into the kernel too.
+    // So the entry states the fact and the board decides (`NanoRosEntry.cmake`:
+    // `NROS_FREERTOS_BUDGET_SERVER` on FreeRTOS). Absent when no row asks.
+    if lowered
+        .sched_tasks
+        .as_ref()
+        .is_some_and(|t| t.rows.iter().any(sched_task_row_wants_budget_server))
+    {
+        let _ = writeln!(
+            out,
+            "set_property(TARGET {exe_target} PROPERTY NROS_BUDGET_IMAGE 1)"
+        );
+    }
     if let Some(parent) = sidecar.parent() {
         std::fs::create_dir_all(parent)
             .wrap_err_with(|| format!("create sidecar parent `{}`", parent.display()))?;
@@ -1024,9 +1039,54 @@ fn write_link_libs_sidecar(
     Ok(())
 }
 
+/// phase-575 W5 -- the ONE rule for "this row engages a port's budget server":
+/// a `real_time` row with both a budget and a period, the same test the
+/// executor's `SchedContext::from_sched_task_policy` makes for a sporadic
+/// server, and the cargo road's `schedule_board_features` asks.
+#[must_use]
+pub fn sched_task_row_wants_budget_server(row: &nros_entry_lower::SchedTaskRow) -> bool {
+    row.class.as_deref() == Some("real_time") && row.budget_us > 0 && row.period_us > 0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// phase-575 W5 -- the sidecar's `NROS_BUDGET_IMAGE` rule: a `real_time`
+    /// row with a budget AND a period, nothing else.
+    #[test]
+    fn only_a_budgeted_real_time_row_asks_for_the_budget_server() {
+        let row =
+            |class: Option<&str>, budget_us: u64, period_us: u64| nros_entry_lower::SchedTaskRow {
+                class: class.map(str::to_string),
+                budget_us,
+                period_us,
+                ..Default::default()
+            };
+        assert!(sched_task_row_wants_budget_server(&row(
+            Some("real_time"),
+            2_000,
+            10_000
+        )));
+        assert!(!sched_task_row_wants_budget_server(&row(
+            Some("real_time"),
+            0,
+            10_000
+        )));
+        assert!(!sched_task_row_wants_budget_server(&row(
+            Some("real_time"),
+            2_000,
+            0
+        )));
+        assert!(!sched_task_row_wants_budget_server(&row(
+            Some("best_effort"),
+            2_000,
+            10_000
+        )));
+        assert!(!sched_task_row_wants_budget_server(&row(
+            None, 2_000, 10_000
+        )));
+    }
 
     /// A language with no typed entry pack is REFUSED by name, not sent to
     /// the C++ pack.

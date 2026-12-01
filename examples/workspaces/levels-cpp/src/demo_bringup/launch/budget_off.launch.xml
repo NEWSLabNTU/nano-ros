@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<!-- phase-575 W5 - the unthrottled twin of budget.launch.xml: the same 80 ms
+     burn on `load_uncapped`, whose `uncapped` sched task has `capped`'s
+     priority and deadline and NO budget, so nothing throttles it. The FreeRTOS
+     budget test shows `load_boot`'s lateness beside it is far above the
+     throttled run's. -->
+<launch>
+    <node pkg="load_pkg" exec="load" name="load_uncapped">
+        <param name="burn_us" value="80000"/>
+    </node>
+    <node pkg="load_pkg" exec="load" name="load_boot">
+        <param name="burn_us" value="100"/>
+    </node>
+</launch>

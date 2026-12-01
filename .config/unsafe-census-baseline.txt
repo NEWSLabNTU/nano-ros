@@ -35,7 +35,7 @@ nros                                     145  36     6      33      0
 nros-baremetal-common                     24   0     0      21      0
 nros-board-cffi                            3   0     0       6      0
 nros-board-fixture-r5f-freertos            1   0     0       1      0
-nros-board-freertos                       70   1     1      21      0
+nros-board-freertos                       71   1     1      22      0
 nros-board-freertos-posix                  5   0     0       2      0
 nros-board-linux                          25   0     0       8      0
 nros-board-mps2-an385                     50  11     1      24      0
@@ -58,12 +58,12 @@ nros-core                                  3   0     2       3      0
 nros-cpp                                1190  51     0     471      0
 nros-log                                  25   0     7       2      0
 nros-macros                               25   0     1       4      0
-nros-node                                950  290    44     204      0
+nros-node                                953  290    44     207      0
 nros-nuttx-ffi                             1   0     0       1      0
 nros-nuttx-riscv-ffi                       1   0     0       1      0
 nros-orchestration-ir                      4   0     0       0      0
 nros-params                                4   1     0       0      0
-nros-platform                             16   5     1       8      0
+nros-platform                             20   5     1       9      0
 nros-platform-api                         22   5     1      10      0
 nros-platform-cffi                       106   0     4     130      0
 nros-platform-critical-section             2   2     1       1      0

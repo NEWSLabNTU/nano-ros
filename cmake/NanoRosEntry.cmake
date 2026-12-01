@@ -984,6 +984,24 @@ function(nano_ros_entry)
         endif()
     endif()
 
+    # phase-575 W5 -- a `real_time` sched task with a budget and a period gets
+    # the FreeRTOS port's sporadic server, which reads each task's CPU time
+    # from the kernel. Run-time stats are compiled into the kernel, so the
+    # entry's sidecar states the fact (`NROS_BUDGET_IMAGE`) and this turns them
+    # on in every TU that includes `FreeRTOSConfig.h`, the same carrier and
+    # once-per-configure rule as `NROS_FREERTOS_LEVEL_IMAGE` above. An image
+    # with no budget states nothing and pays nothing.
+    if(TARGET ${_NRA_NAME} AND TARGET freertos_config)
+        get_target_property(_nra_budget_image ${_NRA_NAME} NROS_BUDGET_IMAGE)
+        if(_nra_budget_image)
+            get_property(_nra_budget_done GLOBAL PROPERTY _NROS_FREERTOS_BUDGET_SERVER)
+            if(NOT _nra_budget_done)
+                set_property(GLOBAL PROPERTY _NROS_FREERTOS_BUDGET_SERVER 1)
+                nros_freertos_config_define("NROS_FREERTOS_BUDGET_SERVER=1")
+            endif()
+        endif()
+    endif()
+
     # phase-263 C2c — on Zephyr the generated entry TU is compiled INTO `app` (not into
     # ${_NRA_NAME}), and a TYPED C++ entry `#include`s each node's component CLASS header
     # (`<pkg>/<Class>.hpp`). The sidecar above linked the component libs PRIVATE to the

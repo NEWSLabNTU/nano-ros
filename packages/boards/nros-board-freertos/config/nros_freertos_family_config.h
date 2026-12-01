@@ -206,6 +206,30 @@
 #define configTIMER_QUEUE_LENGTH                10
 #define configTIMER_TASK_STACK_DEPTH            (configMINIMAL_STACK_SIZE * 2)
 
+/* ---- Budget server ---- */
+/* phase-575 W5 -- an image with a `real_time` sched task that states a budget
+ * and a period gets the port's sporadic server
+ * (`nros_freertos_apply_current_budget`, freertos_task_glue.c), which needs each
+ * budgeted task's CPU time. The kernel's switch hooks charge it: they expand
+ * only inside the kernel's own tasks.c, so they change no structure any other
+ * file sees. The kernel's run-time stats would do the same job, but they add a
+ * field to `StaticTask_t`, and zenoh-pico (built by cargo, which this input does
+ * not reach on the cmake road) allocates its own: the two would disagree on the
+ * size of a task's control block. The input is per image, through the carriers
+ * NROS_FREERTOS_LEVEL_IMAGE uses, which reach the kernel on both roads: the
+ * cmake road's `nano_ros_entry` (the entry's sidecar says `NROS_BUDGET_IMAGE`)
+ * and the cargo road's `budget-server` board feature. An image without a budget
+ * pays nothing, not even the per-switch call. */
+#if defined(NROS_FREERTOS_BUDGET_SERVER) && NROS_FREERTOS_BUDGET_SERVER
+#ifndef __ASSEMBLER__
+extern void nros_freertos_budget_switched_in(void);
+extern void nros_freertos_budget_switched_out(unsigned long mutexes_held);
+#endif
+/* The switch hooks themselves are defined at the END of this file, after the
+ * Tonbandgeraet header: under NROS_TRACE that header defines the same two
+ * hooks, and both must run. */
+#endif
+
 /* ---- Optional API functions ---- */
 #define INCLUDE_vTaskPrioritySet                1
 #define INCLUDE_uxTaskPriorityGet               1
@@ -274,6 +298,36 @@ extern void nros_board_task_stack_guard_arm(const void *stack_lowest);
  * a kernel type's layout. */
 #ifdef NROS_TRACE
 #include "tband.h"
+#endif
+
+/* phase-575 W5 -- the budget server's switch hooks, after every other
+ * definer. Under NROS_TRACE, Tonbandgeraet's `tband_freertos.h` defines the
+ * same two hooks (its switch-in records the task, its switch-out is empty),
+ * so the budget arm undefines them and calls both: tband's recorder first,
+ * then the server. The tband call is spelled as its header spells it, for the
+ * pinned submodule; a bump that changes it fails to compile here rather than
+ * dropping the trace's task switches.
+ *
+ * The outgoing task's held-mutex count rides along on the switch-out: the
+ * macro expands inside tasks.c, where the TCB is in scope, and the server
+ * never lowers a task that holds a mutex (a waiter that blocked while the
+ * holder outranked it would be left behind the floor: the kernel inherits
+ * only when a waiter blocks). */
+#if defined(NROS_FREERTOS_BUDGET_SERVER) && NROS_FREERTOS_BUDGET_SERVER
+#if defined(NROS_TRACE) && defined(tband_configFREERTOS_TASK_TRACE_ENABLE) && \
+    (tband_configFREERTOS_TASK_TRACE_ENABLE == 1)
+#undef traceTASK_SWITCHED_IN
+#undef traceTASK_SWITCHED_OUT
+#define traceTASK_SWITCHED_IN()                                                                  \
+    do {                                                                                         \
+        impl_tband_freertos_task_switched_in((uint32_t)(pxCurrentTCB)->uxTaskNumber);            \
+        nros_freertos_budget_switched_in();                                                      \
+    } while (0)
+#else
+#define traceTASK_SWITCHED_IN() nros_freertos_budget_switched_in()
+#endif
+#define traceTASK_SWITCHED_OUT() \
+    nros_freertos_budget_switched_out((unsigned long)pxCurrentTCB->uxMutexesHeld)
 #endif
 
 #endif /* FREERTOS_CONFIG_H */
