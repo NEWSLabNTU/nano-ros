@@ -4492,8 +4492,8 @@ image = "linux"
 # owned entry) that opens two sessions in one process and logs one line:
 # `tests/host_env_notices.rs` counts each IGNORE row's notice (once per
 # process), finds the enforced-security refusal, and reads rcutils' console
-# format. Its image states a knob (`max_sessions = 2`), so its build_subdir
-# carries the `-cfg<hash>` suffix `cmake_coordinate` derives.
+# format. Its image states a knob (`max_sessions = 2`); its build dir is the
+# CLI's, with the `-cfg<hash>` suffix `cmake_coordinate` derives.
 [[workspace_fixture]]
 id = "env-notice-probe-c"
 platform = "linux"
@@ -4502,7 +4502,6 @@ rmw = "zenoh"
 dir = "packages/testing/nros-tests/bins/env-notice-probe-c"
 bringup = "src/env_notice_probe_c_bringup"
 image = "linux"
-build_subdir = "build/posix-zenoh-linux-cfg35d0ccd796-env_notice_probe_c_bringup-linux/cmake"
 
 # RFC-0071 D19 (issue 2406) — one owned entry, the application with its own
 # `main` that issue 1556's census test runs, built per RMW image.
