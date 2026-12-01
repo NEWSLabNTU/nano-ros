@@ -86,12 +86,22 @@ on.
 Tests run one after another, since two can need the same port, router or
 emulator network.
 
-## A test shares the router
+## A test owns its router
 
-A test on the host or in an emulator uses the router at the image's
-locator, `tcp/127.0.0.1:7447` for a scaffolded image, as `nros run` does. It
-starts one there, or joins the one already listening, and then says it is
-reusing it. So a test run beside your own `zenohd` joins your graph: your
-nodes see the test's topics, and a test can pass on a line another process
-caused. Two `nros test` runs on one host share one router the same way. Stop
-your own router before you run the tests, and run one `nros test` at a time.
+A test on the host or in QEMU starts a zenoh router of its own, on a free
+port, and points the image at it. So a test run beside your own `zenohd`
+stays off your graph, and two `nros test` runs on one host never hear each
+other. A host image is given the port through `NROS_LOCATOR`. A QEMU image
+keeps the locator it was built with, and QEMU's network sends that
+connection to the test's router. No rebuild is needed.
+
+Three cases still use the router or agent at the image's own locator, as
+`nros run` does, and the test says so:
+
+- an image whose locator is built in, with no emulator to redirect it, such
+  as a Zephyr `native_sim` image;
+- a board test (`--board`);
+- an image that talks through an XRCE agent.
+
+For those, stop your own router or agent first, and run one `nros test` at
+a time. `nros run --router own` gives a single run its own router.

@@ -166,9 +166,11 @@ pub struct ExecArgs {
     pub timeout: Option<f64>,
     /// What serves the image's link on this host: `auto` starts the zenoh
     /// router or the XRCE agent when the link needs one here (reusing a zenoh
-    /// router already listening there), `none` starts nothing, a locator
-    /// names a router that is already running.
-    #[arg(long, value_name = "auto|none|LOCATOR", default_value = "auto")]
+    /// router already listening there), `own` starts a zenoh router of the
+    /// run's own on a free port and points the image at it (shared with
+    /// nothing else on this host), `none` starts nothing, a locator names a
+    /// router that is already running.
+    #[arg(long, value_name = "auto|own|none|LOCATOR", default_value = "auto")]
     pub router: String,
     /// Run a host image under this command (`--prefix 'valgrind -q'`).
     #[arg(long, value_name = "CMD")]
@@ -206,6 +208,9 @@ impl ExecArgs {
 pub enum RouterMode {
     /// Start what the link needs, if anything.
     Auto,
+    /// A zenoh router of the run's own, on a free port, never shared: see
+    /// [`own_router`]. Otherwise as [`RouterMode::Auto`].
+    Own,
     /// Start nothing.
     None,
     /// A router already running at this locator.
@@ -221,6 +226,7 @@ impl RouterMode {
     pub fn parse(s: &str) -> Result<Self, String> {
         match s {
             "auto" => Ok(RouterMode::Auto),
+            "own" => Ok(RouterMode::Own),
             "none" => Ok(RouterMode::None),
             loc if loc.split_once('/').is_some_and(|(p, a)| {
                 !p.is_empty() && !a.is_empty() && p.chars().all(|c| c.is_ascii_lowercase())
@@ -229,7 +235,7 @@ impl RouterMode {
                 Ok(RouterMode::External(loc.to_string()))
             }
             other => Err(format!(
-                "`--router {other}`: expected `auto`, `none` or a locator such as \
+                "`--router {other}`: expected `auto`, `own`, `none` or a locator such as \
                  `tcp/127.0.0.1:7447`"
             )),
         }
@@ -433,7 +439,7 @@ pub fn host_side(plan: &RunPlan, mode: &RouterMode) -> HostSide {
     match mode {
         RouterMode::None => return HostSide::Nothing("`--router none`".into()),
         RouterMode::External(l) => return HostSide::Nothing(format!("the router at {l}")),
-        RouterMode::Auto => {}
+        RouterMode::Auto | RouterMode::Own => {}
     }
     // Issue 2381 -- the RMW's declared host peer decides, never its name.
     let rmw = link.rmw.as_deref().unwrap_or("the image's");
@@ -513,6 +519,97 @@ fn local_listen_host(host: &str, emulator: bool) -> Option<String> {
     std::net::TcpListener::bind(SocketAddr::new(ip, 0))
         .ok()
         .map(|_| host.to_string())
+}
+
+// Issue 3045 -- `nros test` reused whatever zenoh router answered on the
+// image's default locator, so two runs on one host, or a run beside a
+// developer's own router, shared one graph and could grade each other's
+// traffic.
+/// A zenoh router of the run's own: where it listens, and how the image is
+/// pointed at it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnRouter {
+    /// The router's listen endpoint (`tcp/127.0.0.1:<free port>`).
+    pub listen: String,
+    /// For an image that reads its locator at launch: the variable and the
+    /// value the runner is started with.
+    pub env: Option<(String, String)>,
+}
+
+/// The plan key an image's locator variable is named under: an image that
+/// reads its locator from the environment at launch (a host process, or a
+/// Linux image under QEMU user mode, built by cargo or CMake) states it, and
+/// one whose locator is baked (Zephyr `native_sim`, a QEMU board) does not.
+pub const LOCATOR_ENV_ARG: &str = "locator_env";
+
+/// How the run serves `plan`'s link with a zenoh router listening on `port`
+/// of this host's loopback, and the plan to run (a QEMU image gains the
+/// user-network redirect of its baked locator). `Err` says why this image
+/// cannot be pointed elsewhere; the run then shares the default as `auto`
+/// does.
+///
+/// # Errors
+///
+/// The image needs no zenoh router, or its locator can be neither set at
+/// launch nor redirected (a baked locator outside QEMU, a UDP link under
+/// QEMU, an address other than QEMU's host alias).
+pub fn own_router(plan: &RunPlan, port: u16) -> Result<(OwnRouter, Option<RunPlan>), String> {
+    let link = plan
+        .link
+        .as_ref()
+        .ok_or_else(|| "the image has no network link".to_string())?;
+    match link.host_peer {
+        Some(HostPeer::ZenohRouter) => {}
+        Some(HostPeer::XrceAgent) => {
+            return Err(
+                "the image talks through an XRCE agent, which a run does not give one of its own"
+                    .into(),
+            );
+        }
+        _ => return Err("the image's link needs no zenoh router".into()),
+    }
+    let Some((proto, host, guest_port)) = split_locator(&link.locator) else {
+        return Err(format!("cannot read the locator `{}`", link.locator));
+    };
+    if !matches!(proto.as_str(), "tcp" | "udp") {
+        return Err(format!("its link is `{proto}`"));
+    }
+    let listen = format!("{proto}/127.0.0.1:{port}");
+    if let Some(var) = plan.args.get(LOCATOR_ENV_ARG) {
+        let env = Some((var.clone(), listen.clone()));
+        return Ok((OwnRouter { listen, env }, None));
+    }
+    let qemu = plan
+        .target
+        .emulator
+        .as_deref()
+        .is_some_and(|e| e.starts_with("qemu:"));
+    if qemu && proto == "tcp" && host == "10.0.2.2" {
+        let mut p = plan.clone();
+        p.args.insert(
+            "user_net_redirect".into(),
+            format!("10.0.2.2:{guest_port}-127.0.0.1:{port}"),
+        );
+        return Ok((OwnRouter { listen, env: None }, Some(p)));
+    }
+    Err(format!(
+        "its locator `{}` was built in and cannot be redirected here",
+        link.locator
+    ))
+}
+
+/// A free port on this host's loopback for `proto` (`tcp` or `udp`).
+fn free_port(proto: &str) -> std::io::Result<u16> {
+    let any = SocketAddr::from(([127, 0, 0, 1], 0));
+    if proto == "udp" {
+        std::net::UdpSocket::bind(any)?
+            .local_addr()
+            .map(|a| a.port())
+    } else {
+        std::net::TcpListener::bind(any)?
+            .local_addr()
+            .map(|a| a.port())
+    }
 }
 
 // ── The zenoh router and the XRCE agent ─────────────────────────────────
@@ -1381,6 +1478,52 @@ pub fn execute_report_gated(
         return fail(exit::RUNNER_FAILED, &e);
     }
 
+    // Issue 3045 -- a router of the run's own, on a free port, when the
+    // image can be pointed at one; otherwise the link is served as `auto`.
+    let mut own: Option<OwnRouter> = None;
+    let owned_plan;
+    let plan: &RunPlan = if mode == RouterMode::Own {
+        let proto = plan
+            .link
+            .as_ref()
+            .and_then(|l| l.locator.split('/').next())
+            .unwrap_or("tcp")
+            .to_string();
+        let decided = free_port(&proto)
+            .map_err(|e| format!("no free {proto} port: {e}"))
+            .and_then(|port| own_router(plan, port));
+        match decided {
+            Ok((r, redirected)) => {
+                own = Some(r);
+                match redirected {
+                    Some(p) => {
+                        owned_plan = p;
+                        &owned_plan
+                    }
+                    None => plan,
+                }
+            }
+            Err(why) => {
+                if plan.link.as_ref().is_some_and(|l| {
+                    matches!(
+                        l.host_peer,
+                        Some(HostPeer::ZenohRouter | HostPeer::XrceAgent)
+                    )
+                }) {
+                    eprintln!(
+                        "nros {}: nothing of its own serves this run's link ({why}); serving it \
+                         as `--router auto` does, which shares what is already on the image's \
+                         locator",
+                        verb_word(plan.verb)
+                    );
+                }
+                plan
+            }
+        }
+    } else {
+        plan
+    };
+
     let dir = run_dir(x.ws, &plan.image);
     if let Err(e) = std::fs::create_dir_all(&dir) {
         return fail(
@@ -1426,26 +1569,39 @@ pub fn execute_report_gated(
             }
         }
         HostSide::ZenohListen(endpoint) => 'router: {
-            let (listen, connect) = match plan_router(endpoint) {
-                Ok(RouterStart::Reuse(at)) => {
-                    eprintln!(
-                        "nros {}: reusing the zenoh router already listening on {at} (it \
+            let (listen, connect, endpoint) = if let Some(r) = &own {
+                eprintln!(
+                    "nros {}: starting a zenoh router of its own on {} (shared with nothing else \
+                     on this host)",
+                    verb_word(plan.verb),
+                    r.listen
+                );
+                (vec![r.listen.clone()], Vec::new(), r.listen.clone())
+            } else {
+                match plan_router(endpoint) {
+                    Ok(RouterStart::Reuse(at)) => {
+                        eprintln!(
+                            "nros {}: reusing the zenoh router already listening on {at} (it \
                          answered a zenoh handshake as a router); starting none",
-                        verb_word(plan.verb)
-                    );
-                    break 'router;
+                            verb_word(plan.verb)
+                        );
+                        break 'router;
+                    }
+                    Ok(RouterStart::Start { listen, connect }) => {
+                        eprintln!(
+                            "nros {}: starting the zenoh router on {endpoint}",
+                            verb_word(plan.verb)
+                        );
+                        (listen, connect, endpoint.clone())
+                    }
+                    Err(e) => return fail(exit::RUNNER_FAILED, &e),
                 }
-                Ok(RouterStart::Start { listen, connect }) => (listen, connect),
-                Err(e) => return fail(exit::RUNNER_FAILED, &e),
             };
+            let endpoint = &endpoint;
             let cmd = match zenoh_router(&listen, &connect) {
                 Ok(c) => c,
                 Err(e) => return fail(exit::RUNNER_FAILED, &e),
             };
-            eprintln!(
-                "nros {}: starting the zenoh router on {endpoint}",
-                verb_word(plan.verb)
-            );
             if let Err(e) = start_member(&mut group, "router", cmd, &dir) {
                 return fail(exit::RUNNER_FAILED, &e);
             }
@@ -1497,6 +1653,9 @@ pub fn execute_report_gated(
         .stderr(Stdio::piped());
     if let RouterMode::External(l) = &mode {
         cmd.env("NROS_LOCATOR", l);
+    }
+    if let Some((var, value)) = own.as_ref().and_then(|r| r.env.as_ref()) {
+        cmd.env(var, value);
     }
     // A stated console command attaches the console instead of the runner
     // (`[board.console] command`): its stdout is what is graded and logged,
@@ -2614,5 +2773,63 @@ mod tests {
             ..ExecArgs::default()
         };
         assert_eq!(exec_with(d.path(), p, x), 2);
+    }
+
+    /// Issue 3045 -- how each kind of image is given a router of its own: an
+    /// image that reads its locator at launch through the environment, a QEMU
+    /// guest dialling its baked `10.0.2.2` through the user network's
+    /// redirect, and anything else refused (it then shares, as `auto`).
+    #[test]
+    fn a_run_points_each_kind_of_image_at_its_own_router() {
+        let plan = |target: &str, locator: &str, peer: &str, args: &str| {
+            RunPlan::from_json(&format!(
+                r#"{{"image":"i","verb":"run","runner":{{"package":"p","name":"n"}},
+                "target":{target},"console":{{"kind":"stdio"}},
+                "link":{{"kind":"tcp","locator":"{locator}","host_peer":"{peer}"}},
+                "args":{{{args}}}}}"#
+            ))
+            .unwrap()
+        };
+        // A host image that reads `$NROS_LOCATOR`: the variable, no new plan.
+        let host = plan(
+            r#"{"host":true}"#,
+            "tcp/127.0.0.1:7447",
+            "zenoh-router",
+            r#""locator_env":"NROS_LOCATOR""#,
+        );
+        let (r, p) = own_router(&host, 17447).unwrap();
+        assert_eq!(r.listen, "tcp/127.0.0.1:17447");
+        assert_eq!(
+            r.env,
+            Some(("NROS_LOCATOR".into(), "tcp/127.0.0.1:17447".into()))
+        );
+        assert!(p.is_none());
+        // A QEMU guest: its baked locator redirected to the run's port.
+        let guest = plan(
+            r#"{"emulator":"qemu:mps2-an385"}"#,
+            "tcp/10.0.2.2:7447",
+            "zenoh-router",
+            "",
+        );
+        let (r, p) = own_router(&guest, 17447).unwrap();
+        assert_eq!(r.env, None);
+        assert_eq!(
+            p.unwrap().args["user_net_redirect"],
+            "10.0.2.2:7447-127.0.0.1:17447"
+        );
+        // Baked and not under QEMU (Zephyr native_sim), a UDP guest, and an
+        // XRCE link: each refused, naming why.
+        let native_sim = plan(r#"{"host":true}"#, "tcp/127.0.0.1:7447", "zenoh-router", "");
+        assert!(own_router(&native_sim, 1).unwrap_err().contains("built in"));
+        let udp = plan(
+            r#"{"emulator":"qemu:mps2-an385"}"#,
+            "udp/10.0.2.2:7447",
+            "zenoh-router",
+            "",
+        );
+        assert!(own_router(&udp, 1).is_err());
+        let xrce = plan(r#"{"host":true}"#, "udp/127.0.0.1:2018", "xrce-agent", "");
+        assert!(own_router(&xrce, 1).unwrap_err().contains("XRCE agent"));
+        assert_eq!(RouterMode::parse("own"), Ok(RouterMode::Own));
     }
 }

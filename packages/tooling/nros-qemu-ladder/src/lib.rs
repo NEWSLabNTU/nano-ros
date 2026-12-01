@@ -371,6 +371,69 @@ impl Board {
 ///
 /// An unknown `board` word, or a table line missing `system` or `machine`.
 pub fn plan_line(args: &std::collections::BTreeMap<String, String>) -> Result<PlanLine, String> {
+    let mut line = plan_line_unredirected(args)?;
+    if let Some(r) = args.get("user_net_redirect") {
+        let opts = user_net_redirect_options(r)?;
+        if !redirect_user_net(&mut line.before_kernel, &opts)
+            && !redirect_user_net(&mut line.after_kernel, &opts)
+        {
+            return Err(
+                "`args.user_net_redirect` needs QEMU's user network, and this line has none".into(),
+            );
+        }
+    }
+    Ok(line)
+}
+
+// Issue 3045 -- a run that owns its router (`nros test`) serves it on a port
+// of its own, while a QEMU image dials the locator it was BUILT with
+// (`tcp/10.0.2.2:7447`). QEMU's user network redirects that connection with
+// no rebuild: `guestfwd` on the guest-visible address, after moving slirp's
+// own host alias off `10.0.2.2`, which slirp refuses a forward on (measured
+// on mps2-an385, 2026-12-01).
+/// The host address slirp is given when a redirect takes `10.0.2.2`.
+pub const REDIRECT_HOST_ALIAS: &str = "10.0.2.4";
+
+/// The `-netdev user`/`-nic user` options that send the guest's TCP
+/// connections to `guest` (`10.0.2.2:7447`) to `host` (`127.0.0.1:17447`):
+/// `redirect` is `<guest>-<host>`.
+///
+/// # Errors
+///
+/// `redirect` is not `<ip>:<port>-<ip>:<port>`.
+pub fn user_net_redirect_options(redirect: &str) -> Result<String, String> {
+    let bad =
+        || format!("`args.user_net_redirect = {redirect:?}` is not `<ip>:<port>-<ip>:<port>`");
+    let (guest, host) = redirect.split_once('-').ok_or_else(bad)?;
+    for side in [guest, host] {
+        let (ip, port) = side.rsplit_once(':').ok_or_else(bad)?;
+        ip.parse::<std::net::Ipv4Addr>().map_err(|_| bad())?;
+        port.parse::<u16>().map_err(|_| bad())?;
+    }
+    let alias = if guest.starts_with("10.0.2.2:") {
+        format!("host={REDIRECT_HOST_ALIAS},")
+    } else {
+        String::new()
+    };
+    Ok(format!("{alias}guestfwd=tcp:{guest}-tcp:{host}"))
+}
+
+/// Append `opts` to the user network in `argv` (`-nic user,…` or
+/// `-netdev user,…`); whether there was one.
+fn redirect_user_net(argv: &mut [String], opts: &str) -> bool {
+    let at = argv.windows(2).position(|w| {
+        (w[0] == "-nic" || w[0] == "-netdev") && (w[1] == "user" || w[1].starts_with("user,"))
+    });
+    let Some(i) = at else {
+        return false;
+    };
+    argv[i + 1] = format!("{},{opts}", argv[i + 1]);
+    true
+}
+
+fn plan_line_unredirected(
+    args: &std::collections::BTreeMap<String, String>,
+) -> Result<PlanLine, String> {
     if let Some(w) = args.get("board") {
         let board = Board::from_word(w).ok_or_else(|| {
             format!(
@@ -849,5 +912,51 @@ mod tests {
         assert_eq!(system_exe("aarch64"), "qemu-system-aarch64");
         assert!(plan_line(&BTreeMap::from([("system".into(), "arm".into())])).is_err());
         assert!(plan_line(&BTreeMap::from([("board".into(), "x".into())])).is_err());
+    }
+
+    /// A run's own router reaches a QEMU guest that dials its baked locator:
+    /// the user network gains the forward (and, for `10.0.2.2`, a moved host
+    /// alias) on both line shapes; a line with no user network is refused.
+    #[test]
+    fn a_user_net_redirect_reaches_both_line_shapes() {
+        use std::collections::BTreeMap;
+        let mut a: BTreeMap<String, String> = [
+            ("system", "arm"),
+            ("machine", "mps2-an385"),
+            ("nic", "user,model=lan9118"),
+            ("user_net_redirect", "10.0.2.2:7447-127.0.0.1:17447"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        let l = plan_line(&a).unwrap();
+        assert!(
+            l.before_kernel.contains(
+                &"user,model=lan9118,host=10.0.2.4,guestfwd=tcp:10.0.2.2:7447-tcp:127.0.0.1:17447"
+                    .to_string()
+            ),
+            "{:?}",
+            l.before_kernel
+        );
+        let b: BTreeMap<String, String> = [
+            ("board", "threadx-riscv64"),
+            ("user_net_redirect", "10.0.2.2:7447-127.0.0.1:17447"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        let l = plan_line(&b).unwrap();
+        assert!(
+            l.argv("k")
+                .iter()
+                .any(|w| w.starts_with("user,id=net0,host=10.0.2.4,guestfwd=")),
+            "{:?}",
+            l.argv("k")
+        );
+        a.insert("nic".into(), "none".into());
+        assert!(plan_line(&a).unwrap_err().contains("user network"));
+        a.insert("nic".into(), "user".into());
+        a.insert("user_net_redirect".into(), "nonsense".into());
+        assert!(plan_line(&a).is_err());
     }
 }
