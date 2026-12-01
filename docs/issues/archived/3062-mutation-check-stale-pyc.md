@@ -1,7 +1,8 @@
 ---
 id: 3062
 title: "A mutation check that edits a Python module and loads it with importlib can run a stale .pyc, so its mutant reads as caught or missed falsely"
-status: open
+status: resolved
+resolved: 2026-12-01
 type: tech-debt
 severity: low
 area: [ci, gates]
@@ -62,3 +63,24 @@ the tree today.
 - Write the rule down where agents read mutation advice (AGENTS.md test
   pitfalls): after a hand-run mutation of an importlib-loaded module, delete
   its `.pyc` before trusting the next result.
+
+## Resolved (2026-12-01)
+
+Fixed by the PR that archives this file.
+
+- `scripts/mutant.py <file> --replace OLD NEW -- <check>` is the one way to
+  mutate a Python source. It runs the baseline, applies the edit (each OLD
+  must occur exactly once), and runs the check with
+  `PYTHONDONTWRITEBYTECODE=1`. It drops the module's `.pyc` before the edit,
+  after it and on restore, always restores byte for byte, and prints CAUGHT
+  or SURVIVED. Its self-test reproduces this hazard deterministically as its
+  control (explicit mtimes: the raw restore runs the mutant's bytecode) and
+  shows the tool immune to it.
+- `check-mutation-via-helper` (fast line) refuses a tracked script that
+  edits a `.py` in place (`sed -i`, a backup copy, `shutil.copy`) and runs
+  the tool's self-test on every run. It found zero sites when it landed.
+- GL-0155 states the rule (`docs/guidelines/0155-mutate-python-through-helper.md`).
+- Survey: all 68 committed `importlib` path loads target fixed in-tree
+  modules, and the scripts that copy scripts into temp trees never edit and
+  re-run them. The exposure was hand-run mutation, which the tool and
+  GL-0155 address.
