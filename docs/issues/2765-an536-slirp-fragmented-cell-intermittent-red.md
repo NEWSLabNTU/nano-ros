@@ -111,3 +111,45 @@ and its one failure is the XRCE cell
 passed in 45868139877, 45946078598 and 46011729927 (78-79 s each). The
 close rule stands.
 
+
+## Not reproduced solo, 20 of 20 (2026-12-01)
+
+Run locally on host 139, with no runner dispatch, at main `571b71e691`. The
+row `workspace-cpp-mps3-an536-freertos-slirp-bulk` was built fresh, then the
+cell
+`nros_freertos_an536_cyclone_listener_keeps_receiving_a_fragmented_sample`
+ran 20 times in a row, alone, with the host's load average at 16 to 20
+throughout.
+
+All 20 passed, in 77 to 171 s each (about 72 s of delivery). Received of
+sent, per run:
+
+| run | received / sent | run | received / sent |
+| --- | --- | --- | --- |
+| 1 | 706 / 747 | 11 | 725 / 752 |
+| 2 | 716 / 750 | 12 | 725 / 752 |
+| 3 | 721 / 748 | 13 | 725 / 752 |
+| 4 | 725 / 751 | 14 | 725 / 751 |
+| 5 | 725 / 751 | 15 | 711 / 750 |
+| 6 | 725 / 750 | 16 | 725 / 752 |
+| 7 | 723 / 750 | 17 | 717 / 751 |
+| 8 | 717 / 747 | 18 | 721 / 747 |
+| 9 | 724 / 751 | 19 | 716 / 751 |
+| 10 | 725 / 751 | 20 | 717 / 746 |
+
+Every run's received samples are one contiguous run of sequence numbers
+(count = last seq - first seq + 1, in all 20). The samples not received are
+only these:
+
+- the head, sent before the reader had matched (the first one received was
+  seq 20 to 35);
+- the 5 or 6 still in flight when the test's window closed.
+
+No run lost a sample mid-stream, and none showed the 2026-11-11 shape (no
+sample at all). With no red, there was no console, discovery trace or pcap
+to keep.
+
+Classification: not reproducible on a workstation, with no evidence of a
+code fault. That is consistent with something on the runner, or a one-off
+discovery miss, on 2026-11-11. The close rule stands: not reproduced if the
+cell stays green through 2026-12-20.
