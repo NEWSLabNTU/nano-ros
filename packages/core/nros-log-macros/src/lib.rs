@@ -246,10 +246,14 @@ impl Site {
                 format!("{{:{spec}}}")
             };
             // The closure formats the argument with its own placeholder; only
-            // the text path calls it.
+            // the text path calls it. It formats `*__nros_v`, the argument's
+            // own type, as the text-format macro does: formatting the
+            // reference would instantiate `<&T as Trait>::fmt` beside the
+            // `<T as Trait>::fmt` other sites reach, and LLVM inlines a whole
+            // derived `Debug` into each (measured: +1.5 KiB per such type).
             pushes.push_str(&format!(
                 "(&&__nros_c::Wrap({binding})).{}(__nros_w, |__nros_b, __nros_v| \
-                 {{ let _ = ::core::write!(__nros_b, {}, __nros_v); }});",
+                 {{ let _ = ::core::write!(__nros_b, {}, *__nros_v); }});",
                 tr.method(),
                 Literal::string(&one)
             ));
