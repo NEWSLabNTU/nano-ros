@@ -1739,6 +1739,12 @@ impl SystemToml {
     )> {
         // phase-556 W13 -- the image's `node_interfaces` (already over
         // `[image_defaults]`) wins over the system's.
+        let declared: Vec<&String> = self
+            .system
+            .features
+            .iter()
+            .chain(img.map(|i| i.features.as_slice()).unwrap_or_default())
+            .collect();
         let switch = nros_orchestration_ir::node_interfaces::resolve(
             img.as_ref().and_then(|i| i.node_interfaces),
             None,
@@ -1746,17 +1752,16 @@ impl SystemToml {
             // Issue 2772 -- with no table stating a switch, the entry decides.
             nros_orchestration_ir::node_interfaces::entry_default(
                 img.as_ref().and_then(|i| i.framework.as_deref()),
-                &self
-                    .system
-                    .features
-                    .iter()
-                    .chain(
-                        img.as_ref()
-                            .map(|i| i.features.as_slice())
-                            .unwrap_or_default(),
-                    )
-                    .collect::<Vec<_>>(),
+                &declared,
             ),
+        );
+        // A compact-format image gets the stock set without `/rosout`.
+        let switch = nros_orchestration_ir::node_interfaces::compact_log_default(
+            switch,
+            &declared,
+            img.is_some_and(|i| {
+                nros_orchestration_ir::node_interfaces::states_compact_log(&i.knobs.0)
+            }),
         );
         // Issue 2700 -- composed by the ONE function every road shares; the
         // result is already through the switch, and applying the same switch
@@ -3158,6 +3163,41 @@ board = "linux"
     /// `image_for` folds `[image_defaults]` under the block. Forgetting the
     /// base is a silent wrong answer — the field reads `None` and the caller
     /// falls through to a default the author already overrode workspace-wide.
+    #[test]
+    fn a_compact_image_drops_the_stock_rosout_but_not_a_named_one() {
+        let sys = |extra: &str| -> SystemToml {
+            toml::from_str(&format!(
+                "[system]\nname=\"d\"\nrmw=\"zenoh\"\ndomain_id=0\n{extra}\
+                 [image.a]\nboard=\"linux\"\n[image.a.knobs.log]\nformat=\"compact\"\n\
+                 [image.b]\nboard=\"linux\"\n"
+            ))
+            .unwrap()
+        };
+        let s = sys("");
+        let a = s.with_image_features(Some("a"));
+        assert_eq!(a.effective_features(), vec!["param_services", "sim_time"]);
+        assert!(!a.capability_enabled("rosout"));
+        assert!(a.capability_enabled("param_services"));
+        assert!(
+            s.with_image_features(Some("b"))
+                .capability_enabled("rosout")
+        );
+        let named = sys("features=[\"rosout\"]\n");
+        assert!(
+            named
+                .with_image_features(Some("a"))
+                .capability_enabled("rosout")
+        );
+        // The resolved state is never a user's spelling.
+        assert!(
+            toml::from_str::<SystemToml>(
+                "[system]\nname=\"d\"\nrmw=\"zenoh\"\ndomain_id=0\n\
+                 node_interfaces=\"stock-without-rosout\"\n"
+            )
+            .is_err()
+        );
+    }
+
     #[test]
     fn image_for_folds_the_defaults_table() {
         let sys: SystemToml = toml::from_str(

@@ -228,8 +228,11 @@ fn compact_refusal(rosout: bool, platform: Option<&str>, placed: Option<bool>) -
     if rosout {
         return Some(
             "/rosout needs finished log text, and this image logs in the compact format \
-             (NROS_LOG_FORMAT=compact). Set `[knobs.log] format = \"text\"` to publish \
-             /rosout, or turn the `rosout` feature off."
+             (NROS_LOG_FORMAT=compact). An image that states `log.format = \"compact\"` \
+             in its own `[image.<id>.knobs.log]` already builds without the stock /rosout, \
+             so this one either names `rosout` in its `features` or takes the format \
+             from elsewhere (the environment or its board). Remove `rosout` from \
+             `features`, set `node_interfaces = \"none\"`, or log in the text format."
                 .to_string(),
         );
     }

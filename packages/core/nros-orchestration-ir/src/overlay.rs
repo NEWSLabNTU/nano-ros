@@ -227,8 +227,28 @@ impl Overlay {
                     .chain(list_at(Some(block), &format!("[image.{id}]"))?)
                     .collect();
                 let entry = crate::node_interfaces::entry_default(framework, &declared);
-                if let Some(sw) = crate::node_interfaces::resolve(own, defaults_switch, None, entry)
-                {
+                let mut switch = crate::node_interfaces::resolve(own, defaults_switch, None, entry);
+                // A compact-format image gets the stock set without `/rosout`,
+                // decided over every table (`[system]` included), so the one
+                // resolved switch is what the overlay records.
+                let knob_table = |t: Option<&toml::Value>, what: &str| {
+                    t.and_then(|t| t.get("knobs"))
+                        .and_then(|k| k.as_table())
+                        .map(|k| crate::leaf_system::flatten_knobs(k, what))
+                        .transpose()
+                        .map(Option::unwrap_or_default)
+                };
+                let mut knobs = knob_table(doc.get("image_defaults"), "[image_defaults.knobs]")?;
+                knobs.extend(knob_table(Some(block), &format!("[image.{id}.knobs]"))?);
+                let compact = crate::node_interfaces::compact_log_default(
+                    switch.or(node_interfaces),
+                    &declared,
+                    crate::node_interfaces::states_compact_log(&knobs),
+                );
+                if compact == Some(crate::node_interfaces::NodeInterfaces::StockWithoutRosout) {
+                    switch = compact;
+                }
+                if let Some(sw) = switch {
                     image_node_interfaces.insert(id.clone(), sw);
                 }
                 let mut add = defaults.clone();
@@ -436,9 +456,11 @@ impl Overlay {
         let mut images = BTreeMap::new();
         if let Some(tbl) = doc.get("image").and_then(|i| i.as_table()) {
             for (id, block) in tbl {
-                if let Some(sw) =
-                    crate::node_interfaces::from_table(Some(block), &format!("[image.{id}]"))
-                        .map_err(at)?
+                if let Some(sw) = crate::node_interfaces::from_overlay_table(
+                    Some(block),
+                    &format!("[image.{id}]"),
+                )
+                .map_err(at)?
                 {
                     image_node_interfaces.insert(id.clone(), sw);
                 }
@@ -958,6 +980,55 @@ mod tests {
                         [image.r]\nboard = \"x\"\nframework = \"rtic\"\n");
         assert_eq!(
             stated.features_for_image("r"),
+            vec!["param_services", "rosout", "sim_time"]
+        );
+    }
+
+    /// A compact-format image gets the stock set without `/rosout`, whichever
+    /// table states the format or the switch, and the overlay file carries
+    /// that to every reader; an image that names `rosout` keeps it, for
+    /// `nros-log` to refuse.
+    #[test]
+    fn a_compact_image_gets_the_stock_set_without_rosout() {
+        let compact = "[image.a.knobs.log]\nformat = \"compact\"\n";
+        for text in [
+            format!("[system]\nname = \"t\"\n[image.a]\nboard = \"x\"\n{compact}"),
+            format!(
+                "[system]\nname = \"t\"\nnode_interfaces = \"stock\"\n\
+                 [image.a]\nboard = \"x\"\n{compact}"
+            ),
+            "[system]\nname = \"t\"\n[image_defaults.knobs.log]\nformat = \"compact\"\n\
+             [image.a]\nboard = \"x\"\n"
+                .to_string(),
+        ] {
+            let ov = o(&text);
+            assert_eq!(
+                ov.features_for_image("a"),
+                vec!["param_services", "sim_time"],
+                "{text}"
+            );
+            let back = Overlay::parse(&ov.render(), Path::new("nros.toml")).unwrap();
+            assert_eq!(
+                back.features_for_image("a"),
+                vec!["param_services", "sim_time"],
+                "{text}"
+            );
+        }
+        let named = o(&format!(
+            "[system]\nname = \"t\"\nfeatures = [\"rosout\"]\n[image.a]\nboard = \"x\"\n{compact}"
+        ));
+        assert_eq!(
+            named.features_for_image("a"),
+            vec!["rosout", "param_services", "sim_time"]
+        );
+        let none = o(&format!(
+            "[system]\nname = \"t\"\n[image.a]\nboard = \"x\"\nnode_interfaces = \"none\"\n{compact}"
+        ));
+        assert!(none.features_for_image("a").is_empty());
+        let text = o("[system]\nname = \"t\"\n[image.a]\nboard = \"x\"\n\
+                      [image.a.knobs.log]\nformat = \"text\"\n");
+        assert_eq!(
+            text.features_for_image("a"),
             vec!["param_services", "rosout", "sim_time"]
         );
     }

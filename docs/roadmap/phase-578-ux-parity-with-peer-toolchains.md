@@ -513,7 +513,12 @@ path is smaller and prints the same lines in `nros monitor`.
 - Same lines: the `logging_smoke` test's expected lines match under
   `nros monitor` for both formats.
 - The negative cases of RFC-0145 D7 each have a test: no ELF, a build-id
-  mismatch, and `rosout` refused in a compact image.
+  mismatch, and a `rosout` named in a compact image's `features` refused.
+- RFC-0145 D8 (user ruling 2026-12-01): a stock image that turns compact on
+  builds without the stock `/rosout`, keeps the other stock node interfaces,
+  and the build prints a note. Tested at the rule, in each `system.toml`
+  reader, and end to end on the C talker (stock + compact builds, runs and
+  decodes; the same image naming `rosout` is refused).
 
 Measured 2026-12-01 (mps2-an385 FreeRTOS, both formats run under QEMU with
 `nros run`; every compact record decoded to the text format's line and
@@ -531,8 +536,9 @@ Measured 2026-12-01 (mps2-an385 FreeRTOS, both formats run under QEMU with
   9,406 B unloaded `.nros_log`.
 - The C talker was built with `node_interfaces = "none"` and features
   `param_services` + `sim_time` for both formats, because the stock node
-  interfaces include `/rosout`, which a compact image refuses (open question
-  to the manager).
+  interfaces then included `/rosout`, which a compact image refused (since
+  RFC-0145 D8 a stock compact image drops it instead). Both formats were
+  measured with the same features, so the delta is the format alone.
 - A C call site keeps its format string in flash, to walk its va_list; the C
   saving comes from the log sites of the Rust runtime crates every C image
   links. (The talker itself still calls `snprintf`, so `vsnprintf` stays.)
