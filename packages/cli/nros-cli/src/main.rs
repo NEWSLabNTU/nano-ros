@@ -101,7 +101,14 @@ fn run() -> Result<()> {
     if let Some(e) = nros_cli_core::orchestration::store::retired_in_env() {
         eyre::bail!(e);
     }
-    nros_cli_core::orchestration::dispatch::redispatch()?;
+    // issue 3073 -- `nros self …` is answered by THIS binary, the fronted one,
+    // never handed to a project's pinned release: that release may predate
+    // the command, and the command moves this binary, not the pin. The one
+    // argv word read before dispatch, and no toolchain subcommand is spelled
+    // `self`.
+    if std::env::args_os().nth(1).as_deref() != Some(std::ffi::OsStr::new("self")) {
+        nros_cli_core::orchestration::dispatch::redispatch()?;
+    }
     // phase-569 W4 (RFC-0133 D7) — a `<Tab>`: the shell runs
     // `COMPLETE=<shell> nros …`, and this answers it and exits. After the
     // redispatch, so a pinned toolchain's `nros` answers with its own names;
@@ -270,5 +277,15 @@ mod user_report_tests {
         let shown = format!("{:?}", r.unwrap_err());
         assert_eq!(shown, "the refusal\n\nCaused by:\n    the inner cause");
         assert!(!shown.contains("Location"), "{shown}");
+    }
+
+    /// clap checks the whole tree only in a debug build, at startup, so a
+    /// collision (an argument spelled like the `--version` that
+    /// `propagate_version` gives every subcommand, a repeated name) reaches a
+    /// user as a panic in the one verb that has it. Check it once, here.
+    #[test]
+    fn the_command_tree_passes_clap_s_own_checks() {
+        use clap::CommandFactory;
+        crate::Cli::command().debug_assert();
     }
 }

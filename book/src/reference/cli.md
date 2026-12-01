@@ -93,6 +93,7 @@ Toolchain:
   toolchain    List, remove and garbage-collect installed toolchains and SDK packages
   pin          Report this project's `nros-toolchain.toml`, or move it
   update       Move one pin, leaving one diff to review
+  self         Update this `nros` to the newest release on its channel. Pins do not move
   locate       Print where a resource is, and with `--why`, which rung answered
 
 Other:
@@ -2285,6 +2286,47 @@ Options:
 
   -V, --version
           Print version
+```
+
+### `nros self`
+
+```text
+Update this `nros` to the newest release on its channel. Pins do not move
+
+Usage: nros self <COMMAND>
+
+Commands:
+  update  Move `nros` to the newest release on its channel. Pins do not move
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help     Print help
+  -V, --version  Print version
+```
+
+#### `nros self update`
+
+```text
+Move `nros` to the newest release on its channel. Pins do not move.
+
+A project's `nros-toolchain.toml` still names the release that builds it, so its next build uses the same nano-ros as before. Move a pin with `nros pin`.
+
+Usage: nros self update [OPTIONS]
+
+Options:
+      --channel <CHANNEL>
+          `stable` (the newest release) or `nightly` (the newest nightly build). Default: the channel this installation was last updated from, else `stable`. Choosing one records it for the next update
+          
+          [possible values: stable, nightly]
+
+      --version <VERSION>
+          Install this release instead of the channel's newest. The recorded channel does not change
+
+      --dry-run
+          Print what would be installed, and change nothing
+
+  -h, --help
+          Print help (see a summary with '-h')
 ```
 
 ### `nros locate`

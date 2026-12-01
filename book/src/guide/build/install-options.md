@@ -193,14 +193,13 @@ nros setup linux --rmw cyclonedds
 nros build
 ```
 
-Move the pin forward only. `nros pin <newer>` reports the codegen delta
-before it writes (`--dry-run` writes nothing), the next `nros build`
-regenerates the bindings, and `nros setup <board>` brings the store up to
-the new index:
+Move the pin forward only. `nros self update` moves your `nros` and no
+pin. `nros pin <newer>` reports the codegen delta first (`--dry-run` writes
+nothing), `nros build` regenerates the bindings, and `nros setup <board>`
+updates the store:
 
 ```console
-curl -fsSL https://raw.githubusercontent.com/NEWSLabNTU/nano-ros/main/scripts/install.sh \
-    | sh -s -- --version <newer>
+nros self update
 nros pin <newer>
 nros setup <board>
 nros build

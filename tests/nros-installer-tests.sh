@@ -264,6 +264,179 @@ else
 $(cat "$home.log")"
 fi
 
+# --- 9: the release channel (RFC-0148) ------------------------------------
+# Served as a mirror of GitHub's `releases/` tree (NROS_INSTALL_RELEASES_URL),
+# so the channel URLs the installer builds are the ones it would build against
+# GitHub: `latest/download/<asset>` for stable, `download/nros-nightly/<asset>`
+# for the rolling nightly, `download/nros-<v>/<asset>` for a version.
+case "$(uname -m)" in aarch64|arm64) h_arch=arm64 ;; *) h_arch=x86_64 ;; esac
+asset="nros-linux-$h_arch.tar.zst"
+mirror_put() { # <dir under the mirror>
+    mkdir -p "$tmp/serve/rel-mirror/$1"
+    cp "$tmp/serve/nros-asset.tar.zst" "$tmp/serve/rel-mirror/$1/$asset"
+    cp "$tmp/serve/keep.sha256" "$tmp/serve/rel-mirror/$1/$asset.sha256"
+}
+mirror_put latest/download
+mirror_put download/nros-9.9.9-nros7
+releases="$base/rel-mirror"
+channel_install() { # <home> [env…] — NROS_INSTALL_URL deliberately unset
+    local home="$1"; shift
+    env -u NROS_INSTALL_URL NROS_HOME="$home" NROS_INSTALL_RELEASES_URL="$releases" "$@" \
+        sh "$installer" >"$home.log" 2>&1
+}
+arm_start
+home="$tmp/c1"
+if channel_install "$home" NROS_INSTALL_CHANNEL=beta; then
+    fail "9: an unknown channel installed"
+else
+    nros_grep_q 'unknown channel `beta`' "$home.log" || fail "9: the refusal does not name the channel
+$(cat "$home.log")"
+    [ ! -e "$home/channel" ] || fail "9: a refused channel was recorded"
+fi
+home="$tmp/c2"
+if channel_install "$home"; then
+    [ "$(cat "$home/channel" 2>/dev/null)" = stable ] || fail "9: the default channel was not recorded as stable"
+    [ -x "$home/sdk/nros/9.9.9-nros7/bin/nros" ] || fail "9: stable did not install from latest/download"
+else
+    fail "9: the stable channel failed
+$(cat "$home.log")"
+fi
+home="$tmp/c3"
+if channel_install "$home" NROS_INSTALL_CHANNEL=nightly; then
+    fail "9: nightly installed with no nros-nightly release published"
+else
+    nros_grep_q "no nightly published yet; stay on stable or retry after the next nightly" "$home.log" \
+        || fail "9: an unpublished nightly is not explained
+$(cat "$home.log")"
+    [ ! -e "$home/channel" ] || fail "9: an unpublished nightly was recorded"
+fi
+# Only a 404 is "not published": a server nobody answers on is a download
+# failure, and saying "no nightly yet" there would send the user to wait.
+home="$tmp/c3b"
+if env -u NROS_INSTALL_URL NROS_HOME="$home" NROS_INSTALL_RELEASES_URL="http://127.0.0.1:9/releases" \
+    NROS_INSTALL_CHANNEL=nightly sh "$installer" >"$home.log" 2>&1; then
+    fail "9: nightly installed from a server that is not there"
+else
+    nros_grep_q "could not download" "$home.log" || fail "9: an unreachable server is not a download failure
+$(cat "$home.log")"
+    ! nros_grep_q "no nightly published yet" "$home.log" || fail "9: an unreachable server was called an unpublished nightly"
+fi
+mirror_put download/nros-nightly
+home="$tmp/c4"
+if channel_install "$home" NROS_INSTALL_CHANNEL=nightly; then
+    [ "$(cat "$home/channel" 2>/dev/null)" = nightly ] || fail "9: the nightly channel was not recorded"
+else
+    fail "9: the published nightly did not install
+$(cat "$home.log")"
+fi
+# The channel is sticky: a plain re-run of the installer (no --channel) stays
+# on the recorded nightly; only an explicit `--channel stable` leaves it.
+home="$tmp/c4"
+if channel_install "$home"; then
+    nros_grep_q "the newest nightly" "$home.log" || fail "9: a plain re-run did not install from the recorded nightly
+$(cat "$home.log")"
+    [ "$(cat "$home/channel")" = nightly ] || fail "9: a plain re-run switched the recorded nightly back to stable"
+else
+    fail "9: a plain re-run on the nightly channel failed
+$(cat "$home.log")"
+fi
+home="$tmp/c4s"
+mkdir -p "$home"; printf 'nightly\n' >"$home/channel"
+if channel_install "$home" NROS_INSTALL_CHANNEL=stable; then
+    [ "$(cat "$home/channel")" = stable ] || fail "9: --channel stable did not leave the nightly"
+else
+    fail "9: --channel stable from nightly failed
+$(cat "$home.log")"
+fi
+# A recorded value that is not a channel is refused, never guessed at.
+home="$tmp/c4b"
+mkdir -p "$home"; printf 'beta\n' >"$home/channel"
+if channel_install "$home"; then
+    fail "9: a recorded non-channel was installed over"
+else
+    nros_grep_q "holds 'beta', which is not a channel" "$home.log" || fail "9: a bad channel file is not named
+$(cat "$home.log")"
+fi
+# An explicit version, and an explicit URL, take precedence over the channel,
+# and neither moves the recorded one.
+home="$tmp/c4"
+if channel_install "$home" NROS_INSTALL_CHANNEL=stable NROS_INSTALL_VERSION=9.9.9-nros7; then
+    [ "$(cat "$home/channel")" = nightly ] || fail "9: a version install moved the recorded channel"
+else
+    fail "9: a version install under a channel failed
+$(cat "$home.log")"
+fi
+if NROS_HOME="$home" NROS_INSTALL_CHANNEL=stable NROS_INSTALL_URL="$base/nros-asset.tar.zst" \
+    sh "$installer" >"$home.log" 2>&1; then
+    [ "$(cat "$home/channel")" = nightly ] || fail "9: a URL install moved the recorded channel"
+else
+    fail "9: a URL install under a channel failed
+$(cat "$home.log")"
+fi
+arm_ok "channels: stable by default and recorded, nightly refused until published then recorded, an unknown channel refused, a version or URL wins and records nothing"
+
+# --- 10: `nros self update` moves the front, never a pin -------------------
+# The asset each prefix carries ships `share/nros/install.sh`, as a release
+# does, so `self update` runs the installer that came with it.
+mkdir -p "$tmp/rel/share/nros" "$tmp/rel8/bin" "$tmp/rel8/share/nros"
+cp "$installer" "$tmp/rel/share/nros/install.sh"
+tar --zstd -cf "$tmp/serve/self7.tar.zst" -C "$tmp/rel" bin share
+cp "$cli" "$tmp/rel8/bin/nros"
+cp "$installer" "$tmp/rel8/share/nros/install.sh"
+echo "9.9.9-nros8" >"$tmp/rel8/share/nros/VERSION"
+tar --zstd -cf "$tmp/serve/self8.tar.zst" -C "$tmp/rel8" bin share
+publish() { # <dir under the mirror> <tarball>
+    mkdir -p "$tmp/serve/rel-mirror/$1"
+    cp "$tmp/serve/$2" "$tmp/serve/rel-mirror/$1/$asset"
+    ( cd "$tmp/serve/rel-mirror/$1" && sha256sum "$asset" >"$asset.sha256" )
+}
+arm_start
+publish latest/download self7.tar.zst
+home="$tmp/s1"
+if channel_install "$home"; then
+    proj="$tmp/pinned-proj"
+    mkdir -p "$proj"
+    printf '[toolchain]\nversion = "9.9.9-nros7"\n' >"$proj/nros-toolchain.toml"
+    cp "$proj/nros-toolchain.toml" "$tmp/pin-before"
+    publish latest/download self8.tar.zst
+    if ( cd "$proj" && NROS_HOME="$home" NROS_INSTALL_RELEASES_URL="$releases" \
+            "$home/bin/nros" self update >"$tmp/self.log" 2>&1 ); then
+        [ "$(readlink "$home/bin/nros")" = "$home/sdk/nros/9.9.9-nros8/bin/nros" ] \
+            || fail "10: the front did not move to the newer release ($(readlink "$home/bin/nros"))"
+        [ -x "$home/sdk/nros/9.9.9-nros7/bin/nros" ] || fail "10: the pinned release left the store"
+        cmp -s "$proj/nros-toolchain.toml" "$tmp/pin-before" || fail "10: self update moved the pin"
+        [ "$(cat "$home/channel")" = stable ] || fail "10: the channel changed without --channel"
+    else
+        fail "10: self update failed
+$(cat "$tmp/self.log")"
+    fi
+    publish download/nros-nightly self8.tar.zst
+    # The project stays pinned to nros7, and nros7 now stands in for a release
+    # that PREDATES the command. `self` must be answered by the fronted binary
+    # (nros8), never handed to the pinned one by the redispatch.
+    printf '#!/bin/sh\necho "error: unrecognized subcommand self (the pinned release answered)" >&2\nexit 2\n' \
+        >"$home/sdk/nros/9.9.9-nros7/bin/nros"
+    if ( cd "$proj" && NROS_HOME="$home" NROS_INSTALL_RELEASES_URL="$releases" \
+            "$home/bin/nros" self update --channel nightly >"$tmp/self.log" 2>&1 ); then
+        [ "$(cat "$home/channel")" = nightly ] || fail "10: --channel nightly was not recorded"
+        cmp -s "$proj/nros-toolchain.toml" "$tmp/pin-before" || fail "10: --channel moved the pin"
+    else
+        fail "10: self update --channel nightly failed
+$(cat "$tmp/self.log")"
+    fi
+else
+    fail "10: could not install the first release
+$(cat "$home.log")"
+fi
+# A checkout build has no installer beside it, and says how it updates instead.
+if "$cli" self update >"$tmp/self-checkout.log" 2>&1; then
+    fail "10: a checkout build claimed to update itself"
+else
+    nros_grep_q "just setup-cli" "$tmp/self-checkout.log" || fail "10: the checkout refusal names no remedy
+$(cat "$tmp/self-checkout.log")"
+fi
+arm_ok "self update: the front moves to the channel's newest, the pinned release stays, the pin is byte-identical, --channel is recorded, a checkout build refuses"
+
 if [ "$FAILURES" -ne 0 ]; then
     echo "nros-installer-tests: $FAILURES failure(s)" >&2
     exit 1
