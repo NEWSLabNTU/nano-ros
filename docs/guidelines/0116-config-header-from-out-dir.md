@@ -4,7 +4,8 @@ title: A per-build config header is read from cargo's `$OUT_DIR`
 category: C
 status: active
 source: []
-gate: convention
+gate:
+- config-fallback-macros
 nets: []
 incidents:
 - 1824
@@ -25,3 +26,9 @@ copy shared between builds.
 
 A shared copy is taken from whichever build wrote last (issue 1824), and
 its stamp was issue 0834's absorbing state.
+
+## How to apply
+
+NuttX compiles against the per-build headers through the `links` channels; the
+committed snapshot is for buildless checks only, reached under
+`NROS_CONFIG_BUILDLESS`, which no build defines.

@@ -6,6 +6,7 @@ status: active
 source: []
 gate:
 - history-object-reads
+- ancestry-truncation
 nets: []
 incidents:
 - 2442
@@ -25,3 +26,10 @@ A gate that reads old trees (`git log -- <path>`, `--name-status`,
 
 CI's history is treeless, not shallow (`--filter=tree:0`): every commit is
 there, but old trees are fetched one object at a time (issue 2442).
+
+## How to apply
+
+Ancestry goes through the same helpers: a positive `--is-ancestor` counts from any
+clone, a negative from a truncated one is NOT VERIFIED, never "not an ancestor"
+(issue 1476). Fetching full depth is not the fix: it costs every lane, and a
+targeted fetch cannot prove a path.

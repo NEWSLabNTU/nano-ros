@@ -10,6 +10,8 @@ source:
 - rfc-0098
 gate:
 - example-cargo-dirs
+- workspace-root-build-files
+- example-workspace-members
 nets:
 - git grep -nE '#\[(unsafe\()?no_mangle|extern "C"|__nros_|-Wl,' -- examples ':!*/generated/*'
 incidents: []
@@ -35,3 +37,8 @@ boilerplate hides it (RFC-0026, RFC-0098 D1).
 Read each example's `src/` and `CMakeLists.txt` for anything a ROS 2 user
 would not recognize from the rclcpp/rclpy equivalent; file the gap. A
 tracked `examples/**/.cargo/*` is gated.
+
+Where a leaf `[env]` row goes now: a hardware budget to the board's `[knobs]`;
+a link choice to `[image.<id>] transport`; an image-only knob to
+`[image.<id>.knobs.<group>]`; a derivable pool nowhere. No workspace-root
+`Cargo.toml`/`CMakeLists.txt` sits under `examples/{workspaces,templates}`.

@@ -52,3 +52,6 @@ emitter with no reconfigure edge (`codegen-tool-reconfigure`, 1018); a usage
 requirement conditioned on the build tree (`runtime-umbrella-link-sites`,
 1467); a build reading the root from the environment (`repo-dir-readers`,
 1280/1641).
+
+A failure message names the cell to write and the row that wants it, never
+index tuples (issue 1226).
