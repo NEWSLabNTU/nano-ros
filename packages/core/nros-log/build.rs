@@ -169,6 +169,10 @@ fn main() {
         }
     }
 
+    // nros-c and nros-cpp read this as `DEP_NROS_LOG_COMPACT`, so their
+    // C/C++ call sites take the format this crate resolved, never a second
+    // reading of the knob.
+    println!("cargo::metadata=compact={}", u8::from(compact));
     println!("cargo::rustc-check-cfg=cfg(nros_log_compact)");
     if compact {
         println!("cargo::rustc-cfg=nros_log_compact");

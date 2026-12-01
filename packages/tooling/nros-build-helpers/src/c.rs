@@ -336,7 +336,8 @@ fn generate_config(
             "@CODEGEN_VERSION_MIN@",
             &crate::codegen_version::NROS_CODEGEN_VERSION_MIN.to_string(),
         )
-        .replace("@HAS_PARAM_SERVICES@", has_param_services());
+        .replace("@HAS_PARAM_SERVICES@", has_param_services())
+        .replace("@NROS_LOG_COMPACT@", log_compact());
     // Phase 119.3: source-tree header is now a committed STUB that
     // `#error`s. Real header gets written PER-BUILD to
     // `<OUT_DIR>/nros-c-generated/rclc/detail/` (issue 1824).
@@ -427,7 +428,8 @@ fn generate_config(
             "@CODEGEN_VERSION_MIN@",
             &crate::codegen_version::NROS_CODEGEN_VERSION_MIN.to_string(),
         )
-        .replace("@HAS_PARAM_SERVICES@", has_param_services());
+        .replace("@HAS_PARAM_SERVICES@", has_param_services())
+        .replace("@NROS_LOG_COMPACT@", log_compact());
 
     // Issue 0360 — stamp the variant into the header, and emit the matching
     // symbol into the archive, so a mismatch is a link error. issue 0369 —
@@ -608,6 +610,21 @@ fn emit_variant_symbol(out_dir: &str, suffix: Option<&str>) {
 /// channel (`DEP_NROS_C_PARAM_SERVICES`) so nros-cpp's companion copy of the
 /// header states the SAME value rather than re-deriving it from its own
 /// features, which feature unification could make disagree.
+/// `log.format`, as nros-log resolved it (its `links = "nros_log"` channel):
+/// the C/C++ log macros encode in that format, never a second reading of the
+/// knob.
+pub(crate) fn log_compact() -> &'static str {
+    println!("cargo:rerun-if-env-changed=DEP_NROS_LOG_COMPACT");
+    match std::env::var("DEP_NROS_LOG_COMPACT").as_deref() {
+        Ok("1") => "1",
+        Ok("0") => "0",
+        other => panic!(
+            "DEP_NROS_LOG_COMPACT is {other:?}, not 0 or 1 -- is nros-log's \
+             `links = \"nros_log\"` configured?"
+        ),
+    }
+}
+
 fn has_param_services() -> &'static str {
     let on = std::env::var_os("CARGO_FEATURE_PARAM_SERVICES").is_some()
         && std::env::var_os("CARGO_FEATURE_RMW_CFFI").is_some();

@@ -10,6 +10,9 @@ authors.workspace = true
 homepage.workspace = true
 documentation.workspace = true
 readme = "README.md"
+# The `links` channel publishes `log.format` to nros-c and nros-cpp, whose
+# C/C++ call sites must agree with it: `DEP_NROS_LOG_COMPACT` (0 or 1).
+links = "nros_log"
 keywords = ["ros2", "logging", "embedded", "no-std"]
 categories = ["embedded", "no-std", "development-tools::debugging"]
 
