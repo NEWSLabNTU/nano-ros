@@ -60,11 +60,24 @@ pub fn line(
     fmt_len: usize,
     args: &mut dyn FnMut(&mut Writer<'_>),
 ) -> FormatBuffer {
+    // The section starts at address 0, so the address is the offset.
+    line_at(site.as_ptr() as usize as u32, line, fmt_len, args)
+}
+
+/// [`line`] for a call site whose entry is not a Rust static: a C or C++
+/// call site passes its entry's address, which is its index for the same
+/// reason.
+#[must_use]
+pub fn line_at(
+    index: u32,
+    line: u32,
+    fmt_len: usize,
+    args: &mut dyn FnMut(&mut Writer<'_>),
+) -> FormatBuffer {
     let mut frame = [0u8; FRAME_CAP];
     let head = FrameHead {
         build_id: build_id(),
-        // The section starts at address 0, so the address is the offset.
-        index: site.as_ptr() as usize as u32,
+        index,
         line,
         fmt_len: fmt_len as u32,
         // `PlatformSink` prints the record's stamp in its text prefix.
@@ -96,6 +109,27 @@ impl Writer<'_> {
     /// Text the board formatted.
     pub fn text(&mut self, s: &str) {
         let _ = self.w.push_text(s);
+    }
+
+    /// An unsigned integer (a C `%u`, `%x`, `%o`, `%p` or `%c` argument).
+    pub fn unsigned(&mut self, v: u64) {
+        let _ = self.w.push_u64(v);
+    }
+
+    /// A signed integer (a C `%d` or `%i` argument, or a `*` width).
+    pub fn signed(&mut self, v: i64) {
+        let _ = self.w.push_i64(v);
+    }
+
+    /// A C `double` (every `%f`, `%e` and `%g` argument: varargs promote
+    /// `float`).
+    pub fn double(&mut self, v: f64) {
+        let _ = self.w.push_f64(v);
+    }
+
+    /// A string argument, sent as its bytes.
+    pub fn bytes(&mut self, s: &[u8]) {
+        let _ = self.w.push_bytes(s);
     }
 }
 

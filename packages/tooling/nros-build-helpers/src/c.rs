@@ -340,7 +340,8 @@ fn generate_config(
         .replace(
             "@C_COMPONENT_INSTANCES@",
             &c_component_instances().to_string(),
-        );
+        )
+        .replace("@NROS_LOG_COMPACT@", log_compact());
     // Phase 119.3: source-tree header is now a committed STUB that
     // `#error`s. Real header gets written PER-BUILD to
     // `<OUT_DIR>/nros-c-generated/rclc/detail/` (issue 1824).
@@ -435,7 +436,8 @@ fn generate_config(
         .replace(
             "@C_COMPONENT_INSTANCES@",
             &c_component_instances().to_string(),
-        );
+        )
+        .replace("@NROS_LOG_COMPACT@", log_compact());
 
     // Issue 0360 — stamp the variant into the header, and emit the matching
     // symbol into the archive, so a mismatch is a link error. issue 0369 —
@@ -624,6 +626,21 @@ pub(crate) fn c_component_instances() -> usize {
         .unwrap_or_else(|e| panic!("{e}"))
         .and_then(|d| d.image.class_instances().stated().copied())
         .unwrap_or(0)
+}
+
+/// `log.format`, as nros-log resolved it (its `links = "nros_log"` channel):
+/// the C/C++ log macros encode in that format, never a second reading of the
+/// knob.
+pub(crate) fn log_compact() -> &'static str {
+    println!("cargo:rerun-if-env-changed=DEP_NROS_LOG_COMPACT");
+    match std::env::var("DEP_NROS_LOG_COMPACT").as_deref() {
+        Ok("1") => "1",
+        Ok("0") => "0",
+        other => panic!(
+            "DEP_NROS_LOG_COMPACT is {other:?}, not 0 or 1 -- is nros-log's \
+             `links = \"nros_log\"` configured?"
+        ),
+    }
 }
 
 fn has_param_services() -> &'static str {

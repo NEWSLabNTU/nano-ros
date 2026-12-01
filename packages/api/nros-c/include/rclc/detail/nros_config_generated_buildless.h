@@ -79,6 +79,11 @@
  * carries. A bound that is too SMALL would be the unsafe direction, and 64
  * cannot be. */
 #define NROS_EXECUTOR_MAX_HANDLES 64
+
+/* The format the image's log records leave the board in (the `log.format`
+ * knob, as nros-log resolved it): 1 = compact, so <rclc/log.h>'s macros send
+ * an index and their arguments instead of formatting. */
+#define NROS_LOG_COMPACT 0
 #undef SUBSCRIPTION_OPAQUE_U64S
 #define SUBSCRIPTION_OPAQUE_U64S 224
 #undef SERVICE_SERVER_OPAQUE_U64S

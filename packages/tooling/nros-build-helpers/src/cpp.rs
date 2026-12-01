@@ -579,6 +579,11 @@ typedef struct ActionServerRawHandle {{
  * the same reader nros-c renders it with. */
 #define RCLC_DERIVED_C_COMPONENT_INSTANCES {c_component_instances}
 
+/* The format the image's log records leave the board in (the `log.format`
+ * knob, as nros-log resolved it): 1 = compact, so <rclc/log.h>'s macros send
+ * an index and their arguments instead of formatting. */
+#define NROS_LOG_COMPACT {log_compact}
+
 #endif /* NROS_CONFIG_GENERATED_H */
 ",
         codegen_version = crate::codegen_version::NROS_CODEGEN_VERSION,
@@ -588,6 +593,7 @@ typedef struct ActionServerRawHandle {{
             .filter(|v| v == "1")
             .map_or("0", |_| "1"),
         c_component_instances = crate::c::c_component_instances(),
+        log_compact = crate::c::log_compact(),
     );
     // phase-308 follow-up — nros-c OWNS this file; check it agrees with ours
     // (issue 1824: against nros-c's own `$OUT_DIR` copy, never a shared one).

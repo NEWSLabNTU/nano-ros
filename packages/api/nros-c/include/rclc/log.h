@@ -31,6 +31,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* NROS_LOG_COMPACT: the image's log format, which picks the macros below.
+ * The per-build config header states it; the library's own implementation
+ * file, which uses none of the macros, states it first. */
+#ifndef NROS_LOG_COMPACT
+#include "rclc/detail/nros_config_generated.h"
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -204,6 +211,63 @@ void rclc_log_emit_fmt_at(rclc_logger_t logger, rcl_log_severity_t severity, con
                           uint32_t line, const char* fmt, ...)
     __attribute__((format(printf, 5, 6)));
 
+/**
+ * The compact form of a log call site, used by every `RCLC_LOG_*` macro when
+ * the image's log format is compact (`NROS_LOG_COMPACT`).
+ *
+ * It does not format. It walks `fmt`'s `%` conversions over the arguments and
+ * sends each one as a value, with `entry` (the call site's record in the
+ * image's `.nros_log` section, of which only the address is used) standing in
+ * for the format string; the host formats the line from the image's ELF.
+ * `line` and `fmt_len` (`fmt`'s length) let the host tell a different build.
+ *
+ * Conversions: `d i u x X o c s p f F e E g G a A` with the `hh h l ll j z t L`
+ * lengths, flags, and `*` widths and precisions. `%n` is not supported: its
+ * argument is skipped and nothing is written through it.
+ */
+void rclc_log_emit_compact_at(rclc_logger_t logger, rcl_log_severity_t severity, const void* entry,
+                              const char* file, uint32_t line, uint32_t fmt_len, const char* fmt,
+                              ...) __attribute__((format(printf, 7, 8)));
+
+/* The first of the macro arguments: the format, which must be a literal. */
+#define RCLC_LOG_FMT_(...) RCLC_LOG_FMT_I_(__VA_ARGS__, 0)
+#define RCLC_LOG_FMT_I_(fmt, ...) fmt
+/* A byte of a little-endian field, for the entry header below. */
+#define RCLC_LOG_LE_(v, n) ((unsigned char)(((uint32_t)(v) >> (8 * (n))) & 0xffu))
+
+/* One call site. Text: format here and emit the string. Compact: place the
+ * call site's `.nros_log` entry (the layout `nros-log-wire` reads: kind,
+ * severity, line, format length, file length, then both strings, each ending
+ * in its NUL) and emit an index and the arguments.
+ *
+ * The compact form is a statement expression (GCC and Clang, C and C++), so a
+ * level macro stays an expression in both forms. Its format must be a string
+ * literal: a run-time format string does not compile here (call
+ * `rclc_log_emit` with a string you formatted instead). */
+#if NROS_LOG_COMPACT
+#define RCLC_LOG_AT_(logger, severity, ...)                                                        \
+    __extension__({                                                                                \
+        static const struct {                                                                      \
+            unsigned char head[10];                                                                \
+            char fmt[sizeof(RCLC_LOG_FMT_(__VA_ARGS__))];                                          \
+            char file[sizeof(__FILE__)];                                                           \
+        } _nros_log_entry __attribute__((section(".nros_log"), used)) = {                          \
+            {1u, 0xffu, RCLC_LOG_LE_(__LINE__, 0), RCLC_LOG_LE_(__LINE__, 1),                      \
+             RCLC_LOG_LE_(__LINE__, 2), RCLC_LOG_LE_(__LINE__, 3),                                 \
+             RCLC_LOG_LE_(sizeof(RCLC_LOG_FMT_(__VA_ARGS__)), 0),                                  \
+             RCLC_LOG_LE_(sizeof(RCLC_LOG_FMT_(__VA_ARGS__)), 1),                                  \
+             RCLC_LOG_LE_(sizeof(__FILE__), 0), RCLC_LOG_LE_(sizeof(__FILE__), 1)},                \
+            RCLC_LOG_FMT_(__VA_ARGS__),                                                            \
+            __FILE__};                                                                             \
+        rclc_log_emit_compact_at(                                                                  \
+            (logger), (severity), &_nros_log_entry, __FILE__, (uint32_t)__LINE__,                  \
+            (uint32_t)(sizeof(RCLC_LOG_FMT_(__VA_ARGS__)) - 1u), __VA_ARGS__);                     \
+    })
+#else
+#define RCLC_LOG_AT_(logger, severity, ...)                                                        \
+    rclc_log_emit_fmt_at((logger), (severity), __FILE__, (uint32_t)__LINE__, __VA_ARGS__)
+#endif
+
 /* ---- Convenience macros ---- */
 /* The macros stage the printf args into a stack buffer inside
  * `rclc_log_emit_fmt_at`, which attaches `__FILE__` / `__LINE__`.
@@ -251,44 +315,32 @@ void rclc_log_emit_fmt_at(rclc_logger_t logger, rcl_log_severity_t severity, con
 #define RCLC_LOG_COMPILED_OUT_(...) ((void)0)
 
 #if RCLC_LOG_MIN_SEVERITY <= RCLC_LOG_MIN_SEVERITY_TRACE
-#define RCLC_LOG_TRACE(logger, ...)                                                                \
-    rclc_log_emit_fmt_at((logger), RCLC_LOG_SEVERITY_TRACE, __FILE__, (uint32_t)__LINE__,          \
-                         __VA_ARGS__)
+#define RCLC_LOG_TRACE(logger, ...) RCLC_LOG_AT_((logger), RCLC_LOG_SEVERITY_TRACE, __VA_ARGS__)
 #else
 #define RCLC_LOG_TRACE(logger, ...) RCLC_LOG_COMPILED_OUT_()
 #endif
 #if RCLC_LOG_MIN_SEVERITY <= RCLC_LOG_MIN_SEVERITY_DEBUG
-#define RCLC_LOG_DEBUG(logger, ...)                                                                \
-    rclc_log_emit_fmt_at((logger), RCLC_LOG_SEVERITY_DEBUG, __FILE__, (uint32_t)__LINE__,          \
-                         __VA_ARGS__)
+#define RCLC_LOG_DEBUG(logger, ...) RCLC_LOG_AT_((logger), RCLC_LOG_SEVERITY_DEBUG, __VA_ARGS__)
 #else
 #define RCLC_LOG_DEBUG(logger, ...) RCLC_LOG_COMPILED_OUT_()
 #endif
 #if RCLC_LOG_MIN_SEVERITY <= RCLC_LOG_MIN_SEVERITY_INFO
-#define RCLC_LOG_INFO(logger, ...)                                                                 \
-    rclc_log_emit_fmt_at((logger), RCLC_LOG_SEVERITY_INFO, __FILE__, (uint32_t)__LINE__,           \
-                         __VA_ARGS__)
+#define RCLC_LOG_INFO(logger, ...) RCLC_LOG_AT_((logger), RCLC_LOG_SEVERITY_INFO, __VA_ARGS__)
 #else
 #define RCLC_LOG_INFO(logger, ...) RCLC_LOG_COMPILED_OUT_()
 #endif
 #if RCLC_LOG_MIN_SEVERITY <= RCLC_LOG_MIN_SEVERITY_WARN
-#define RCLC_LOG_WARN(logger, ...)                                                                 \
-    rclc_log_emit_fmt_at((logger), RCLC_LOG_SEVERITY_WARN, __FILE__, (uint32_t)__LINE__,           \
-                         __VA_ARGS__)
+#define RCLC_LOG_WARN(logger, ...) RCLC_LOG_AT_((logger), RCLC_LOG_SEVERITY_WARN, __VA_ARGS__)
 #else
 #define RCLC_LOG_WARN(logger, ...) RCLC_LOG_COMPILED_OUT_()
 #endif
 #if RCLC_LOG_MIN_SEVERITY <= RCLC_LOG_MIN_SEVERITY_ERROR
-#define RCLC_LOG_ERROR(logger, ...)                                                                \
-    rclc_log_emit_fmt_at((logger), RCLC_LOG_SEVERITY_ERROR, __FILE__, (uint32_t)__LINE__,          \
-                         __VA_ARGS__)
+#define RCLC_LOG_ERROR(logger, ...) RCLC_LOG_AT_((logger), RCLC_LOG_SEVERITY_ERROR, __VA_ARGS__)
 #else
 #define RCLC_LOG_ERROR(logger, ...) RCLC_LOG_COMPILED_OUT_()
 #endif
 #if RCLC_LOG_MIN_SEVERITY <= RCLC_LOG_MIN_SEVERITY_FATAL
-#define RCLC_LOG_FATAL(logger, ...)                                                                \
-    rclc_log_emit_fmt_at((logger), RCLC_LOG_SEVERITY_FATAL, __FILE__, (uint32_t)__LINE__,          \
-                         __VA_ARGS__)
+#define RCLC_LOG_FATAL(logger, ...) RCLC_LOG_AT_((logger), RCLC_LOG_SEVERITY_FATAL, __VA_ARGS__)
 #else
 #define RCLC_LOG_FATAL(logger, ...) RCLC_LOG_COMPILED_OUT_()
 #endif
@@ -552,7 +604,7 @@ bool rclc_log_throttle_admit_at(uint64_t* last_ns, uint64_t interval_ms, uint64_
         static uint64_t _nros_log_throttle_last = 0;                                               \
         if (rclc_logger_is_enabled((logger), (severity)) &&                                        \
             rclc_log_throttle_admit(&_nros_log_throttle_last, (uint64_t)(interval_ms))) {          \
-            rclc_log_emit_fmt_at((logger), (severity), __FILE__, (uint32_t)__LINE__, __VA_ARGS__); \
+            RCLC_LOG_AT_((logger), (severity), __VA_ARGS__);                                       \
         }                                                                                          \
     } while (0)
 
