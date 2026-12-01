@@ -25,6 +25,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0075](../guidelines/0075-case-normalize-cmake-enum-args.md) | — | Case-normalize enum-like CMake arguments first | convention | 0 |
 | [GL-0076](../guidelines/0076-sources-keyword-after-multivalue.md) | — | Verbs take an explicit `SOURCES` keyword | convention | 0 |
 | [GL-0077](../guidelines/0077-toolchain-files-never-removed.md) | — | A file under `cmake/toolchain/` is never renamed away or deleted | `toolchain-paths-persist` | 0 |
+| [GL-0117](../guidelines/0117-no-rm-rf-find-the-edge.md) | — | Don't wipe a build to fix it; find the missing edge | `reconfigure-stale` | 0 |
 
 ## B. Rust / C / C++ code
 
@@ -43,6 +44,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0068](../guidelines/0068-zephyr-socket-timeout-100ms.md) | — | Keep the Zephyr zenoh socket timeout at 100 ms | convention | 0 |
 | [GL-0069](../guidelines/0069-embedded-cyclone-ddsrt-allocators.md) | — | Embedded Cyclone allocates through `ddsrt_*` | convention | 0 |
 | [GL-0072](../guidelines/0072-zpico-shim-shares-zenoh-config.md) | — | The zpico shim and zenoh-pico build from one generated config | convention | 0 |
+| [GL-0109](../guidelines/0109-capability-requires-not-grants.md) | — | A capability requires what it needs; it never grants it | convention | 0 |
 
 ## C. API design & layering
 
@@ -59,6 +61,10 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0067](../guidelines/0067-domain-id-never-a-literal.md) | — | Never pin a ROS domain id to a literal in a conf | convention | 0 |
 | [GL-0078](../guidelines/0078-nros-sync-owns-managed-cargo.md) | — | `nros configure` owns a leaf's managed cargo config | `cargo-config-tracked` | 0 |
 | [GL-0079](../guidelines/0079-central-patch-universal-crates-only.md) | — | Only universal crates go in the central patch file | convention | 0 |
+| [GL-0106](../guidelines/0106-system-models-are-build-artifacts.md) | — | SystemModels are build artifacts, never committed | `no-tracked-models` | 0 |
+| [GL-0107](../guidelines/0107-message-deps-are-path-deps.md) | — | Message crates are path dependencies, never registry names | convention | 0 |
+| [GL-0108](../guidelines/0108-user-generated-and-leaf-locks-uncommitted.md) | — | User-side `generated/` trees and leaf locks are never committed | `cargo-registry-pins` | 0 |
+| [GL-0116](../guidelines/0116-config-header-from-out-dir.md) | — | A per-build config header is read from cargo's `$OUT_DIR` | convention | 0 |
 
 ## D. Codegen / interfaces
 
@@ -86,6 +92,11 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0070](../guidelines/0070-native-sim-pairs-distinct-seed.md) | — | Give each process of a native_sim pair its own `--seed` | convention | 0 |
 | [GL-0080](../guidelines/0080-fixture-mtime-treadmill.md) | — | Rebase once, rebuild, then test without pulling | convention | 0 |
 | [GL-0082](../guidelines/0082-duration-bounds-on-host-clock.md) | — | A lower bound on a duration is measured on the host clock | convention | 0 |
+| [GL-0111](../guidelines/0111-no-test-retries.md) | — | No test retries: fix the start race | `nextest-no-retries` | 0 |
+| [GL-0112](../guidelines/0112-west-leaf-names-are-modelled.md) | — | A Zephyr west leaf's build-dir name is one the manifest models | `west-leaf-vocabulary` | 0 |
+| [GL-0113](../guidelines/0113-read-stale-verdict-probe-lines.md) | — | Read a STALE verdict's `probe:` and NOT RUN lines before believing it | `staleness-probe-exemptions` | 0 |
+| [GL-0114](../guidelines/0114-check-fixture-age-before-filing.md) | — | Before filing from a failing fixture, check its age and rerun it solo | convention | 0 |
+| [GL-0115](../guidelines/0115-delete-nextest-override-with-target.md) | — | Delete a test target's nextest override with the target | `nextest-binary-filters` | 0 |
 
 ## F. CLI / developer UX
 
@@ -97,6 +108,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0040](../guidelines/0040-dependencies-through-package-xml.md) | F4 | Dependencies are declared in `package.xml` and resolved through one list | `prereq-roles`, `rosdep-snapshot`, `dist-runtime-deps`, `workflow-indexed-apt`, `sysdep-remedies` | 1 |
 | [GL-0064](../guidelines/0064-activate-after-clone.md) | — | After cloning, activate the environment | convention | 0 |
 | [GL-0065](../guidelines/0065-router-through-the-helpers.md) | — | Find, start and name the zenoh router through the helpers | `zenohd-flag-invocations` | 0 |
+| [GL-0104](../guidelines/0104-launch-resolver-absolute-path.md) | — | Init `play_launch` non-recursively and call the resolver by absolute path | convention | 0 |
 
 ## G. Repo hygiene & self-containment
 
@@ -109,6 +121,8 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0045](../guidelines/0045-nano-ros-not-found-by-checkout-path.md) | G2 | nano-ros is found by `find_package`, never by a checkout path | `repo-dir-readers` | 1 |
 | [GL-0046](../guidelines/0046-todo-density.md) | G3 | TODO, FIXME and HACK markers name their issue | convention | 1 |
 | [GL-0063](../guidelines/0063-vendored-trees-untouched.md) | — | Vendored trees and build output are not edited | convention | 0 |
+| [GL-0101](../guidelines/0101-submodule-two-shapes.md) | — | A submodule pins an untouched release or tracks our fork's patch branch | convention | 0 |
+| [GL-0103](../guidelines/0103-vendored-pin-is-a-decision.md) | — | A vendored submodule's pin is a decision, not a lag | convention | 0 |
 
 ## H. Docs / DX
 
@@ -134,6 +148,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | Guideline | Legacy | Rule | Gate | Nets |
 | --- | --- | --- | --- | --- |
 | [GL-0056](../guidelines/0056-examples-are-boilerplate-free.md) | J1 | Copy-out examples are boilerplate-free | `example-cargo-dirs` | 1 |
+| [GL-0105](../guidelines/0105-feature-is-a-node-package.md) | — | A workspace feature is a node package; a configuration is a fixture axis | convention | 0 |
 
 ## K. Gate reach
 
@@ -160,3 +175,14 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0089](../guidelines/0089-log-background-runs-to-files.md) | — | Write a background run's full log to a file | convention | 0 |
 | [GL-0090](../guidelines/0090-kill-by-pid.md) | — | Kill by PID, not by `pkill -f` on your own command line | convention | 0 |
 | [GL-0091](../guidelines/0091-zsh-glob-and-word-split.md) | — | In agent shells, guard globs and split lists explicitly | convention | 0 |
+| [GL-0092](../guidelines/0092-say-which-tier-you-ran.md) | — | Report which tier you ran | convention | 0 |
+| [GL-0093](../guidelines/0093-backend-suites-in-check-lanes.md) | — | A backend's test suite runs in a `check-*` lane | convention | 0 |
+| [GL-0094](../guidelines/0094-required-check-is-ci-only.md) | — | The required status check is `CI` alone, and is never path-filtered | convention | 0 |
+| [GL-0095](../guidelines/0095-base-prs-on-main.md) | — | Base a pull request on `main`, not on another pull request | convention | 0 |
+| [GL-0096](../guidelines/0096-never-idle-on-ci.md) | — | Never wait idle on CI | convention | 0 |
+| [GL-0097](../guidelines/0097-stage-paths-by-name.md) | — | Stage paths by name, never `git add -A` | convention | 0 |
+| [GL-0098](../guidelines/0098-submodule-pins-move-forward.md) | — | A submodule pin moves forward only | `submodule-pins` | 0 |
+| [GL-0099](../guidelines/0099-fork-patch-branch-is-a-patchset.md) | — | A fork's patch branch is a patchset, rebased and never squashed | convention | 0 |
+| [GL-0100](../guidelines/0100-read-fork-remotes-with-ls-remote.md) | — | Read a fork's remote with `git ls-remote` | convention | 0 |
+| [GL-0102](../guidelines/0102-prove-superset-before-force-push.md) | — | Prove a replacement is a superset before force-pushing a patch line | convention | 0 |
+| [GL-0110](../guidelines/0110-scratch-files-outside-checkout-tmpdir.md) | — | Scratch files go in the project's `tmp/`; `TMPDIR` never points into a checkout | `gate-scratch` | 0 |

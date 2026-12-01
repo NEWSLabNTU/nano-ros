@@ -14,12 +14,19 @@ since: 2026-12
 
 ## Rule
 
-For a vendored fork (cyclonedds, netxduo), land the fix with linear history
-and push the fork branch first, then bump the superproject pointer. An agent
-does not push fork remotes: it commits and rebases locally and leaves the branch
-for the maintainer to push.
+Land a vendored fork's fix with linear history, push the fork branch first,
+then bump the superproject pointer to the pushed commit. An agent may push a
+vendored fork only to the branch its `.gitmodules` `branch =` names,
+fast-forward only (`git merge-base --is-ancestor FETCH_HEAD HEAD` first), and
+never to `main`, a new branch or with `--force`.
 
 ## Why
 
-A pointer to a commit no remote has breaks every clone. Pushing fork
-remotes from an agent is an exfiltration risk.
+A pin to a commit no remote has breaks every clone. Maintainer ruling,
+2026-11-02 (it replaced the earlier rule that agents never push fork remotes).
+
+## How to apply
+
+A session's own permission layer can still refuse such a push. The session
+then reports the refusal and leaves the branch ready; it never works around the
+refusal.
