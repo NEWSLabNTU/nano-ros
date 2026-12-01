@@ -8658,9 +8658,21 @@ pub fn zenoh_stress_test_large_buf_binary() -> PathBuf {
 }
 
 /// Build the xrce-stress-test binary (cached).
+///
+/// Issue 3075 — the row states `rmw = "xrce"` (its build links
+/// `nros-rmw-xrce-cffi`), so it is selected as a `platform_rmw` row: a
+/// `plain()` selector names `rmw = ""`, which is the zenoh-lane coordinate
+/// the row no longer claims.
 pub fn build_xrce_stress_test() -> TestResult<&'static Path> {
     XRCE_STRESS_TEST_BINARY
-        .get_or_try_init(|| build_test_fixture("nros-bench/stress-xrce", "xrce-stress-test", None))
+        .get_or_try_init(|| {
+            let row = crate::fixtures::groups::select_row(
+                "packages/testing/nros-bench/stress-xrce",
+                &crate::fixtures::groups::FixtureVariant::platform_rmw(Rmw::Xrce),
+            )?;
+            let rel = PathBuf::from(format!("{}/xrce-stress-test", cargo_target_profile_dir()));
+            require_prebuilt_row_binary_fresh(row, &rel)
+        })
         .map(|p| p.as_path())
 }
 
@@ -8686,7 +8698,7 @@ pub fn build_xrce_stress_test_large_buf() -> TestResult<&'static Path> {
         .get_or_try_init(|| {
             let row = crate::fixtures::groups::select_row(
                 "packages/testing/nros-bench/stress-xrce",
-                &crate::fixtures::groups::FixtureVariant::plain()
+                &crate::fixtures::groups::FixtureVariant::platform_rmw(Rmw::Xrce)
                     .with_env(&[("NROS_XRCE_BUFFER_BYTES", "8192")]),
             )?;
             let rel = PathBuf::from(format!("{}/xrce-stress-test", cargo_target_profile_dir()));
