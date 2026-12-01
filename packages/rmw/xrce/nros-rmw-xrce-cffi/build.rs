@@ -1033,6 +1033,17 @@ use std::collections::BTreeMap;
 // is four bytes short of every message that actually reaches the bound.
 const CDR_HEADER_LEN: usize = 4;
 
+/// Issue 2978 -- the largest receive entry a sample can fill, mirroring
+/// `XRCE_LARGEST_STAGED_SAMPLE` / `_REPLY` in `nros-rmw-xrce/src/internal.h`:
+/// the Agent counts a DATA submessage and its 4-byte subheader in 16 bits, 4
+/// more are the object request, and the receive path puts the 4-byte CDR
+/// header back; a reply's 24-byte SampleIdentity shares the same length. The
+/// header REFUSES a stated buffer
+/// above these; a DERIVED one is clamped to them, since a declared type whose
+/// bound is larger still has samples the wire carries, and none above it.
+const LARGEST_STAGED_SAMPLE: usize = 65_535 - 4 - 4 + CDR_HEADER_LEN;
+const LARGEST_STAGED_REPLY: usize = LARGEST_STAGED_SAMPLE - 24;
+
 // phase-556 W11 -- the wire bound of `rosgraph_msgs/msg/Clock`: one
 // `builtin_interfaces/Time`, an `int32` and a `uint32`.
 const CLOCK_SAMPLE_BOUND: usize = 8;
@@ -1388,8 +1399,10 @@ impl XrceDemand {
             };
             bound = bound.max(b);
         }
-        self.values
-            .insert(ENV_SERVICE_REQUEST, bound + CDR_HEADER_LEN);
+        self.values.insert(
+            ENV_SERVICE_REQUEST,
+            (bound + CDR_HEADER_LEN).min(LARGEST_STAGED_SAMPLE),
+        );
     }
 
     /// Issue 1808 — a STATED server total leaves the split underived: the
@@ -1448,8 +1461,10 @@ impl XrceDemand {
             };
             bound = bound.max(b);
         }
-        self.values
-            .insert(ENV_SERVICE_REPLY, bound + CDR_HEADER_LEN);
+        self.values.insert(
+            ENV_SERVICE_REPLY,
+            (bound + CDR_HEADER_LEN).min(LARGEST_STAGED_REPLY),
+        );
     }
 
     /// Reliability gates the two reliable stream buffers.
@@ -1582,8 +1597,10 @@ impl XrceDemand {
             bound = bound.max(CLOCK_SAMPLE_BOUND);
             depth = depth.max(1);
         }
-        self.values
-            .insert(ENV_SUBSCRIBER_BUFFER, bound + CDR_HEADER_LEN);
+        self.values.insert(
+            ENV_SUBSCRIBER_BUFFER,
+            (bound + CDR_HEADER_LEN).min(LARGEST_STAGED_SAMPLE),
+        );
         self.values.insert(ENV_SUBSCRIBER_RING_DEPTH, depth);
     }
 }
@@ -1840,6 +1857,23 @@ fn xrce_demand_selftest() {
     )])));
     assert_eq!(d.for_knob(ENV_SUBSCRIBER_BUFFER), Some(CDR_HEADER_LEN));
     assert_eq!(d.for_knob(ENV_SUBSCRIBER_RING_DEPTH), Some(1));
+
+    // 14. Issue 2978 -- a declared bound past what one DATA submessage carries
+    //     derives the largest entry a sample can fill, never more (the header
+    //     refuses a buffer above it), and the boundary itself is kept exact.
+    let big = |bound: usize| {
+        XrceDemand::derive(Some(&image(vec![endpoint(
+            EndpointKind::Subscription,
+            "/image",
+            be,
+            Some(1),
+            Some(bound),
+        )])))
+        .for_knob(ENV_SUBSCRIBER_BUFFER)
+    };
+    assert_eq!(big(65_527), Some(65_531), "the largest sample, exact");
+    assert_eq!(big(65_528), Some(LARGEST_STAGED_SAMPLE));
+    assert_eq!(big(1 << 20), Some(LARGEST_STAGED_SAMPLE));
 
     // 13. phase-556 W11 -- the runtime's `/clock` subscription (the `clock`
     //     family) is never left without a ring slot or an entry that holds a

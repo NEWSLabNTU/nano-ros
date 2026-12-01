@@ -1,0 +1,1 @@
+A build now refuses an XRCE receive buffer larger than the Micro XRCE-DDS Agent can relay (65,531 serialized bytes for a sample or request, 65,507 for a reply), naming the setting to lower, and buffers derived from the declared message sizes stop at that limit.
