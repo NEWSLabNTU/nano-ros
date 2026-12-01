@@ -68,9 +68,15 @@ def _tracked_in(d: Path, root: Path, name: str | None = None) -> list[Path]:
         Path(d).relative_to(base)
     except ValueError:
         return tracked(d, name=name, repo=root)
+    # A string prefix, not `d in f.parents`: that walks every parent of every
+    # file per question and was most of a manifest read's CPU (85 questions
+    # over ~5k files measured 1.2 s of 1.9 s), which a loaded 4-vCPU runner
+    # stretched past a test's 60 s ceiling.
     d = Path(d)
+    prefix = str(d) + "/"
     return [f for f in _board_tree(root)
-            if (f == d or d in f.parents) and (name is None or f.name == name)]
+            if (f == d or str(f).startswith(prefix))
+            and (name is None or f.name == name)]
 
 
 def node_lang(example: Path, bringup: str, root: Path = REPO) -> str:
