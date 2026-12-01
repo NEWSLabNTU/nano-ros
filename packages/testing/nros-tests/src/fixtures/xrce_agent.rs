@@ -368,6 +368,126 @@ impl XrceAgent {
             .and_then(|l| std::fs::read_to_string(&l.path).ok())
             .unwrap_or_default()
     }
+
+    /// Issue 3071 — `None` while the agent runs, else how it ended.
+    pub fn exit_state(&mut self) -> Option<String> {
+        match self.handle.try_wait() {
+            Ok(None) => None,
+            Ok(Some(status)) => Some(format!("had exited ({status})")),
+            Err(e) => Some(format!("state unknown ({e})")),
+        }
+    }
+
+    /// Issue 3071 — kill the agent and keep its port lease, so a client
+    /// pointed at it meets a DEAD Agent rather than a stranger that took the
+    /// port. The negative control of [`wait_for_xrce_client_ready`].
+    pub fn kill_keeping_port(&mut self) {
+        kill_process_group(&mut self.handle);
+        let _ = self.handle.wait();
+    }
+}
+
+/// Issue 3071 (B63) — how long an XRCE client image may go without ANY
+/// session outcome before [`wait_for_xrce_client_ready`] calls it stalled.
+///
+/// This is a watchdog, not a readiness budget. The wait ends on the client's
+/// own edges: its readiness marker (printed after its session and entities
+/// exist), its session-open failure report (`XRCE session open: ...`, issue
+/// 1932) and its exit. The client bounds those itself, at
+/// `XRCE_SESSION_CREATION_RETRIES` (3) x 1000 ms for the session and 1000 ms
+/// per entity, so a client that reaches the session open always reports well
+/// inside this. Only one that never got there (a process start or an
+/// `nros run` that the host has not scheduled) reaches it, and the report
+/// says so. A fixed 8 s readiness budget killed a listener under tier-1 load
+/// with nothing printed at all, so nothing said which stage it was in.
+pub const XRCE_CLIENT_OUTCOME_WATCHDOG: Duration = Duration::from_secs(45);
+
+/// Issue 3071 (B63) — wait until the XRCE client `client` prints `marker`,
+/// ending on the client's own session outcome rather than a fixed budget.
+///
+/// On failure the error names the stage, so a no-show is attributable:
+/// - the Agent `agent` is dead: no session can open, and the wait says so at
+///   once instead of waiting out the client's retries;
+/// - the client exited: with its own `XRCE session open` report when it gave
+///   one, or without any;
+/// - nothing at all within [`XRCE_CLIENT_OUTCOME_WATCHDOG`]: it stalled before
+///   its session open.
+///
+/// Every failure carries the Agent's state and output and the client's whole
+/// output, stdout and stderr together.
+pub fn wait_for_xrce_client_ready(
+    client: &mut crate::process::ManagedProcess,
+    agent: &mut XrceAgent,
+    marker: &str,
+) -> TestResult<String> {
+    wait_for_xrce_client_ready_within(client, agent, marker, XRCE_CLIENT_OUTCOME_WATCHDOG)
+}
+
+/// [`wait_for_xrce_client_ready`] with the watchdog named: for the negative
+/// control, and for nothing else.
+pub fn wait_for_xrce_client_ready_within(
+    client: &mut crate::process::ManagedProcess,
+    agent: &mut XrceAgent,
+    marker: &str,
+    watchdog: Duration,
+) -> TestResult<String> {
+    // One slice is short, so a dead Agent or an exited client is seen quickly.
+    // The output is kept ACROSS slices, so a marker whose line was split
+    // between two of them still matches.
+    const SLICE: Duration = Duration::from_millis(500);
+    let start = std::time::Instant::now();
+    let mut seen = String::new();
+    loop {
+        seen.push_str(&client.collect_until(marker, SLICE));
+        if seen.contains(marker) {
+            return Ok(seen);
+        }
+        let why = if let Some(state) = agent.exit_state() {
+            format!(
+                "the XRCE Agent on udp port {} {state} before the client reported a session, \
+                 so no session could open",
+                agent.port()
+            )
+        } else if !client.is_running() {
+            let status = match client.handle_mut().try_wait() {
+                Ok(Some(s)) => s.to_string(),
+                _ => "status unknown".to_string(),
+            };
+            if seen.contains("XRCE session open") {
+                format!(
+                    "its XRCE session open failed and it exited ({status}); its own report is below"
+                )
+            } else {
+                format!("it exited ({status}) without a readiness marker or an XRCE session report")
+            }
+        } else if start.elapsed() >= watchdog {
+            format!(
+                "it reported no XRCE session outcome within {watchdog:?}: no readiness marker, \
+                 no session-open failure, no exit. Its own session budget (3 attempts x \
+                 1000 ms, then 1000 ms per entity) ends far inside that, so it stalled before \
+                 its session open (process start or `nros run` not yet scheduled) or inside it"
+            )
+        } else {
+            continue;
+        };
+        let agent_state = agent
+            .exit_state()
+            .unwrap_or_else(|| "still running".to_string());
+        return Err(TestError::ProcessFailed(format!(
+            "{} never printed `{marker}`: {why}.\n\
+             XRCE Agent on udp port {}: {agent_state}; its output:\n{}\n\
+             {}'s output (stdout and stderr):\n{}",
+            client.name(),
+            agent.port(),
+            AgentLog::tail(&agent.output()),
+            client.name(),
+            if seen.is_empty() {
+                "  (no output)"
+            } else {
+                seen.as_str()
+            },
+        )));
+    }
 }
 
 /// Why an agent did not come up — split so `start_unique` can tell a port a

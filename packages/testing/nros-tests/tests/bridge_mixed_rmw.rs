@@ -44,7 +44,8 @@ use nros_tests::{
     count_pattern,
     fixtures::{
         ManagedProcess, RequireFixture, XrceAgent, ZenohRouter, build_bridge_zenoh_to_xrce_fwd,
-        require_xrce_agent, require_zenohd, talker_binary, xrce_listener_binary, zenohd_unique,
+        require_xrce_agent, require_zenohd, talker_binary, wait_for_xrce_client_ready,
+        wait_for_xrce_client_ready_within, xrce_listener_binary, zenohd_unique,
     },
 };
 use rstest::rstest;
@@ -71,7 +72,7 @@ fn test_zenoh_to_xrce_bridge_e2e(
         .to_path_buf();
 
     let zenoh_locator = zenohd_unique.locator();
-    let agent = XrceAgent::start_unique().expect("XRCE Agent start");
+    let mut agent = XrceAgent::start_unique().expect("XRCE Agent start");
     let xrce_locator = agent.addr().to_string();
 
     // Sibling `xrce_ros2_interop` tests show the agent's accept loop needs ~1 s
@@ -91,8 +92,9 @@ fn test_zenoh_to_xrce_bridge_e2e(
         .env("XRCE_LOCATOR", &xrce_locator);
     let mut bridge =
         ManagedProcess::spawn_image(bridge_cmd, "bridge-zenoh-to-xrce-fwd").expect("spawn bridge");
-    bridge
-        .wait_for_output_pattern("Spinning", Duration::from_secs(8))
+    // Issue 3071 (B63) — "Spinning" follows the bridge's XRCE egress session,
+    // so wait on that session's outcome, not a fixed budget.
+    wait_for_xrce_client_ready(&mut bridge, &mut agent, "Spinning")
         .expect("bridge did not finish session setup");
 
     // 2. Spawn xrce listener — bridge's egress publisher is now declared, so
@@ -111,12 +113,16 @@ fn test_zenoh_to_xrce_bridge_e2e(
         .env("NROS_LOCATOR", format!("udp/{xrce_locator}"));
     let mut listener = ManagedProcess::spawn_image(listener_cmd, "xrce-listener-bridge-e2e")
         .expect("spawn xrce listener");
-    listener
-        .wait_for_output_pattern(
-            nros_tests::output::LISTENER_READY_MARKER,
-            Duration::from_secs(8),
-        )
-        .expect("xrce listener did not become ready");
+    // Issue 3071 (B63) — the marker is printed once the listener's XRCE
+    // session and subscription exist. A fixed 8 s here killed it under tier-1
+    // load with nothing printed, which named no stage; the wait now ends on
+    // the client's own session outcome and names what it saw.
+    wait_for_xrce_client_ready(
+        &mut listener,
+        &mut agent,
+        nros_tests::output::LISTENER_READY_MARKER,
+    )
+    .expect("xrce listener did not become ready");
 
     // 3. Spawn zenoh talker.
     let mut talker_cmd = Command::new(&talker_binary);
@@ -157,4 +163,44 @@ fn test_zenoh_to_xrce_bridge_e2e(
         "expected ≥ 2 bridged samples to reach the xrce listener (zenoh → bridge → xrce), got {received}.\n\
          Full listener output:\n{listener_output}"
     );
+}
+
+/// Issue 3071 (B63) — the negative control for the readiness wait: a listener
+/// pointed at a DEAD Agent fails with the Agent named as the reason, at once,
+/// instead of a bare timeout over empty output.
+#[rstest]
+fn a_dead_xrce_agent_is_named_as_why_the_listener_never_became_ready(
+    xrce_listener_binary: PathBuf,
+) {
+    require_xrce_agent();
+    let mut agent = XrceAgent::start_unique().expect("XRCE Agent start");
+    agent.kill_keeping_port();
+
+    let mut listener_cmd = Command::new(&xrce_listener_binary);
+    listener_cmd
+        .env("RUST_LOG", "info")
+        .env("NROS_LOCATOR", format!("udp/{}", agent.addr()));
+    let mut listener =
+        ManagedProcess::spawn_image(listener_cmd, "xrce-listener-dead-agent").expect("spawn");
+    let started = std::time::Instant::now();
+    let err = wait_for_xrce_client_ready_within(
+        &mut listener,
+        &mut agent,
+        nros_tests::output::LISTENER_READY_MARKER,
+        Duration::from_secs(30),
+    )
+    .expect_err("a listener whose Agent is dead became ready");
+    let msg = err.to_string();
+    assert!(
+        msg.contains(&format!("XRCE Agent on udp port {}", agent.port()))
+            && msg.contains("had exited")
+            && msg.contains("no session could open"),
+        "the failure must name the dead Agent, got:\n{msg}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "a dead Agent is seen at once, not after the watchdog: {:?}",
+        started.elapsed()
+    );
+    listener.kill();
 }
