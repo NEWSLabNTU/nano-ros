@@ -2,7 +2,7 @@
 
 **Status (2026-12-02). OPEN: ruled by the user 2026-12-02; nothing built. Starts after nros12
 publishes.** Implements [RFC-0148](../design/0148-release-channels.md).
-**Owner:** nros 243 (release).
+**Owner:** nros 243 (release); W8 is nros 175's.
 
 ## Why
 
@@ -25,9 +25,13 @@ writes down the policy.
   dispatches `release-nros.yml`. The job publishes a GitHub prerelease tagged
   `nros-nightly-YYYY-MM-DD`.
 - The asset manifest records `codegen` and the runtime commit (RFC-0097 D7).
+- The same run replaces the assets of the rolling prerelease `nros-nightly`
+  (`nros-linux-<arch>.tar.zst` and `.sha256`), so the newest nightly is found at
+  `releases/download/nros-nightly/<asset>` without an API call.
 - A night that fails either check publishes nothing.
 - **Acceptance:** two consecutive nights publish, and `nros toolchain manifest` reads each
-  one's `codegen` and commit. A night with a red `ci gate` publishes nothing.
+  one's `codegen` and commit. `nros-nightly`'s assets match the newest dated nightly. A night
+  with a red `ci gate` publishes nothing.
 
 ### W2 — Opting in: `--channel nightly` and `nightly-<date>` pins (D1, D5)
 
@@ -35,7 +39,10 @@ writes down the policy.
 - `nros setup --channel nightly` installs the newest nightly.
 - `nros pin nightly-<date>` pins a project to one nightly.
 - `nros setup` with no channel installs the latest stable release.
-- **Acceptance:** a CLI test for each of the three, run against the release list.
+- The installed channel is recorded in `$NROS_HOME/channel`. `install.sh` sets it from
+  `NROS_INSTALL_CHANNEL`, and `nros setup --channel` and `nros self update` (W8) read it.
+- **Acceptance:** a CLI test for each of the three, run against the release list, plus one
+  that `NROS_INSTALL_CHANNEL=nightly` writes the channel file.
 
 ### W3 — Pruning nightlies (D1)
 
@@ -94,3 +101,15 @@ writes down the policy.
   announced once nros12 publishes, and nros13 is cut under W4 and W5.
 - **Acceptance:** nros13 publishes from a branch that was never re-cut, and its lanes are
   measured on that branch.
+
+### W8 — `nros self update` (RFC-0148 D7; issue 3073)
+
+- **Status:** OPEN
+- **Owner:** nros 175, with the interface agreed with nros 243.
+- Ruled 2026-12-02 (user): build it. It is launcher-scoped: it moves the launcher and never a
+  project pin (RFC-0095 D7/D8). It honours the channel in `$NROS_HOME/channel` (W2): stable
+  from `releases/latest/download/`, nightly from the rolling `nros-nightly` tag (W1).
+- **Acceptance:**
+  - an older launcher self-updates within its installed channel;
+  - no project pin moves;
+  - a launcher too old for a toolchain gets a clear message from that toolchain.
