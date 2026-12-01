@@ -612,7 +612,8 @@ impl<const N: usize, const FLLEN: usize> FreeListHeap<N, FLLEN> {
     /// [`free_shape`](Self::free_shape).
     #[cfg(feature = "stats")]
     pub fn free_bytes(&self) -> usize {
-        self.capacity().saturating_sub(self.used_bytes.load(Ordering::Relaxed))
+        self.capacity()
+            .saturating_sub(self.used_bytes.load(Ordering::Relaxed))
     }
 
     /// The shape of the main arena's free memory, by WALKING
@@ -875,10 +876,21 @@ mod tests {
         assert_eq!(unsafe { heap.use_region(base, 8192) }, 8192);
         assert_eq!(heap.capacity(), 8192 + SLAB_REGION_SIZE);
         let p = heap.alloc(1024) as usize;
-        assert!(p >= base as usize && p + 1024 <= base as usize + 8192, "{p:#x}");
+        assert!(
+            p >= base as usize && p + 1024 <= base as usize + 8192,
+            "{p:#x}"
+        );
         heap.free(p as *mut core::ffi::c_void);
-        assert_eq!(heap.foreign_free_count(), 0, "a region pointer is not foreign");
-        assert_eq!(unsafe { heap.use_region(base, 4096) }, 0, "refused once initialised");
+        assert_eq!(
+            heap.foreign_free_count(),
+            0,
+            "a region pointer is not foreign"
+        );
+        assert_eq!(
+            unsafe { heap.use_region(base, 4096) },
+            0,
+            "refused once initialised"
+        );
     }
 
     #[test]
@@ -886,7 +898,11 @@ mod tests {
         let mut ram = [0u8; 256];
         let heap: FreeListHeap<0> = FreeListHeap::new();
         let odd = unsafe { ram.as_mut_ptr().add(1) };
-        let odd = if (odd as usize) % ALIGN == 0 { unsafe { odd.add(1) } } else { odd };
+        let odd = if (odd as usize) % ALIGN == 0 {
+            unsafe { odd.add(1) }
+        } else {
+            odd
+        };
         assert_eq!(unsafe { heap.use_region(odd, 128) }, 0);
     }
 

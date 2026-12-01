@@ -2019,30 +2019,6 @@ config NROS_MEMORY_HEAP_BYTES
       them, and it names the value to state.
 
 
-config NROS_MEMORY_HEAP_REST_OF_RAM
-    bool
-    default y if !ARCH_POSIX && !MMU && !USERSPACE
-    help
-      The nros heap arena is the RAM the link left free (RFC-0034 D9,
-      phase-593): at boot it is set up from the end of the highest
-      allocated section in the SRAM region to the SRAM end. Then
-      NROS_MEMORY_HEAP_BYTES is no longer the arena's size. It is its FLOOR:
-      the link refuses an image whose free RAM is below it, naming
-      `heap_bytes`, so a heap that does not fit still fails at link and
-      never at run time.
-
-      A board or an image that STATES `[knobs.memory] heap_bytes` turns
-      this off and gets a fixed arena of that size, as before. native_sim
-      (ARCH_POSIX), MMU targets and USERSPACE builds keep the fixed arena.
-
-      Zephyr's libc arena defaults to the rest of RAM too, so with this on
-      it gets a fixed size instead (COMMON_LIBC_MALLOC_ARENA_SIZE below).
-      On zenoh, every nano-ros allocation goes to the nros heap, and libc
-      was measured holding 88 B in every default template. Application
-      code that allocates through C++ `new` or the standard containers
-      still allocates from libc, so such an image may need a larger libc
-      arena.
-
 # prompt: /parameter_events publisher history depth
 config NROS_PARAMS_EVENTS_DEPTH
     int
@@ -3666,6 +3642,30 @@ configdefault MAIN_STACK_SIZE
     default 16384
 
 endif # NROS_RMW_XRCE
+
+config NROS_MEMORY_HEAP_REST_OF_RAM
+    bool
+    default y if !ARCH_POSIX && !MMU && !USERSPACE
+    help
+      The nros heap arena is the RAM the link left free (RFC-0034 D9,
+      phase-593): at boot it is set up from the end of the highest
+      allocated section in the SRAM region to the SRAM end. Then
+      NROS_MEMORY_HEAP_BYTES is no longer the arena's size. It is its FLOOR:
+      the link refuses an image whose free RAM is below it, naming
+      `heap_bytes`, so a heap that does not fit still fails at link and
+      never at run time.
+
+      A board or an image that STATES `[knobs.memory] heap_bytes` turns
+      this off and gets a fixed arena of that size, as before. native_sim
+      (ARCH_POSIX), MMU targets and USERSPACE builds keep the fixed arena.
+
+      Zephyr's libc arena defaults to the rest of RAM too, so with this on
+      it gets a fixed size instead (COMMON_LIBC_MALLOC_ARENA_SIZE below).
+      On zenoh, every nano-ros allocation goes to the nros heap, and libc
+      was measured holding 88 B in every default template. Application
+      code that allocates through C++ `new` or the standard containers
+      still allocates from libc, so such an image may need a larger libc
+      arena.
 
 # phase-593 W1 (RFC-0034 D9) -- with the nros heap taking the rest of RAM,
 # libc cannot ALSO be "the rest of RAM" (Zephyr's own default, -1), so it gets
