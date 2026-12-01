@@ -133,6 +133,7 @@ fixture-boards-declared
 fixture-build-dirs-ignored
 fixture-groups
 fixture-id-guard
+fixture-row-rmw
 fixture-staleness-probes
 fixture-stamp-honesty
 fixture-tree-persistence

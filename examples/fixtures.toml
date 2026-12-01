@@ -25,8 +25,10 @@
 #              this line used to say "(informational/filter)" and a second
 #              reader applied a different default, which left 67 rows in no
 #              lane at all (issue 0482). Omitting `rmw` is fine for a leaf whose
-#              default features select zenoh; naming a DIFFERENT backend and
-#              omitting it puts the row in the wrong lane.
+#              build links zenoh, or links no backend at all; a row whose build
+#              links a DIFFERENT backend and omits it sits in the wrong lane,
+#              and `just check fixture-row-rmw` refuses it (issue 3075: three
+#              XRCE rows were built by the zenoh lane and skipped by their own).
 #   id         optional  stable id (default: derived from dir+target_dir+features)
 #   # --- rust (cargo) ---
 #   image               optional  one `[image.<id>]` of a single-package leaf
@@ -3358,11 +3360,13 @@ dir = "packages/testing/nros-bench/executor-fairness"
 platform = "linux"
 lang = "rust"
 dir = "packages/testing/nros-bench/stress-xrce"
+rmw = "xrce"
 
 [[fixture]]
 platform = "linux"
 lang = "rust"
 dir = "packages/testing/nros-bench/large-msg-xrce"
+rmw = "xrce"
 
 # Large-buffer variant of stress-zenoh (env-tuned subscriber buffer).
 [[fixture]]
@@ -3379,6 +3383,7 @@ env = { NROS_SUBSCRIBER_BUFFER_BYTES = "8192" }
 platform = "linux"
 lang = "rust"
 dir = "packages/testing/nros-bench/stress-xrce"
+rmw = "xrce"
 env = { NROS_XRCE_BUFFER_BYTES = "8192" }
 
 # ===========================================================================

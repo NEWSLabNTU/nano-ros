@@ -825,3 +825,13 @@ fixture-filter-fields:
 [group("check")]
 offline-build-warmed:
     @python3 scripts/check/check-offline-build-warmed.py
+
+# Issue 3075 -- a `[[fixture]]` row's coordinate names the backend its build
+# links. `rmw` defaults to zenoh in `row_coord()`, and the coordinate is what a
+# lane-scoped fixture build selects on, so three rows linking XRCE with no
+# `rmw` were built by the zenoh lane and skipped by their own. Reads the inputs
+# the build reads (the leaf's dependency edges into `packages/rmw/<backend>/`,
+# its `system.toml` image `rmw`, a west leaf's `CONFIG_NROS_RMW_*`), never the
+# row's name; NOT VERIFIED where it cannot read them. Buildless, under a second.
+fixture-row-rmw:
+    @python3 scripts/check/check-fixture-row-rmw.py
