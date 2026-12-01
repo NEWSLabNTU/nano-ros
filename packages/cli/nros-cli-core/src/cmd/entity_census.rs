@@ -1738,6 +1738,12 @@ pub(crate) const LEAF_CENSUS_HOST_ENV: &str = "NROS_LEAF_CENSUS_HOST";
 pub(crate) fn census_host_env() -> Vec<(&'static str, String)> {
     std::iter::once((LEAF_CENSUS_HOST_ENV, "1".to_string()))
         .chain(crate::orchestration::metadata_probe_cmake::construction_capacity_env())
+        // A compact image's log format would stop the host build: the host
+        // has no `.nros_log` placement (`PROBE_LOG_FORMAT`).
+        .chain(std::iter::once({
+            let (name, value) = crate::orchestration::metadata_probe_cmake::PROBE_LOG_FORMAT;
+            (name, value.to_string())
+        }))
         .collect()
 }
 
