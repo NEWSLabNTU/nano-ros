@@ -872,6 +872,17 @@ fn summary_field<'a>(line: &'a str, key: &str) -> Option<&'a str> {
         .find_map(|kv| kv.strip_prefix(key)?.strip_prefix('='))
 }
 
+/// The probe's CDR bytes before the data: encapsulation header, `layout.dim`,
+/// `layout.data_offset` and the data sequence's length (`bins/large-msg`).
+const PROBE_CDR_PREFIX: usize = 16;
+
+/// Issue 2978 -- the largest serialized sample XRCE carries: 65,531 bytes. Its
+/// DATA submessage is the 4-byte object request plus the sample without its
+/// 4-byte CDR header, and the Agent's reliable stream counts that submessage
+/// with its own 4-byte subheader in 16 bits. One byte more wedges the Agent
+/// (measured), so the publisher refuses it.
+const XRCE_LARGEST_SAMPLE: usize = 65_531;
+
 fn summary_line<'a>(output: &'a str, marker: &str) -> Option<&'a str> {
     output.lines().find(|l| l.contains(marker))
 }
@@ -984,8 +995,12 @@ fn large_message_is_delivered_intact_on_the_host(
 /// 64 KiB sample fits the stream and only the length check can refuse it.
 /// Before the check, every such publish returned `Ok` and the sample was lost,
 /// or delivered cut to its size modulo 65,536. The 16 KiB cell above is the
-/// same image delivering intact.
+/// same image delivering intact. `one_byte_over_the_largest_sample` is the
+/// boundary: a 65,532-byte serialized sample fits the 16-bit field and still
+/// wedges the Agent, so it is refused too. The sizes here are data bytes; the
+/// serialized sample is `PROBE_CDR_PREFIX` more.
 #[rstest]
+#[case::one_byte_over_the_largest_sample(XRCE_LARGEST_SAMPLE + 1 - PROBE_CDR_PREFIX)]
 #[case::at_64k(64 << 10)]
 #[case::at_70000(70_000)]
 fn xrce_sample_over_the_write_data_length_is_refused_at_publish(#[case] size: usize) {

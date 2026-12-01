@@ -1,0 +1,1 @@
+An XRCE publish, service request or reply larger than the Micro XRCE-DDS Agent can relay now fails with `MessageTooLarge` instead of being sent: the largest sample or request is 65,531 serialized bytes and the largest reply 65,507. A sample of 65,532 to 65,535 bytes used to be accepted and then stalled the Agent for every client of its session.

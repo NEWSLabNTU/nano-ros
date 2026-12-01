@@ -148,13 +148,14 @@ static int check_write_data_limit(void) {
         bool fits;
     } cases[] = {
         {0, 0, true},
-        {65531, 0, true},  /* 4 + 65531 = 65535: the largest sample or request */
-        {65532, 0, false}, /* one over */
+        {65527, 0, true},  /* 4 + 4 + 65527 = 65535: the largest the Agent relays */
+        {65528, 0, false}, /* one over: the Agent's fragment count wraps */
+        {65531, 0, false}, /* fits the 16-bit field alone, and still wedges the Agent */
         {65536, 0, false}, /* would wrap to a short length */
         {70000, 0, false}, /* the measured case: delivered as 4,464 bytes */
-        {65507, 24, true}, /* the largest reply */
-        {65508, 24, false},
-        {0, 65532, false},     /* a prefix past the room never fits */
+        {65503, 24, true}, /* the largest reply */
+        {65504, 24, false},
+        {0, 65528, false},     /* a prefix past the room never fits */
         {(size_t)-1, 0, false} /* no overflow in the arithmetic */
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
