@@ -1,7 +1,8 @@
 ---
 id: 3060
 title: "A passing gate self-test prints its expected red word for word like a real verdict, so a green run reads as a stale snapshot"
-status: open
+status: resolved
+resolved: 2026-12-01
 type: tech-debt
 severity: low
 area: [ci, gates]
@@ -67,3 +68,25 @@ print for a real failure, so a passing run carries that output.
   sweep command in the commit.
 - A test asserts that a passing self-test emits nothing verdict-shaped, and
   that a failing one still shows its captured report.
+
+## Resolved (2026-12-01)
+
+Fixed by the PR that archives this file.
+
+- `scripts/lib/quiet_selftest.py`: `run(name, fn)` captures fds 1 and 2
+  (child processes too) and prints `<name> self-test: ok` on a pass, or
+  FAILED and then the captured output on a failure. Its own self-test
+  asserts that a passing self-test which provokes reds prints nothing
+  verdict-shaped.
+- Sites fixed: `check-island-snapshot-inputs` (its normal-run self-test,
+  including the fixture's census and refused-dispatch reds);
+  `check_skip.self_test` (a real `[FAIL] check-skip-selftest: NOT VERIFIED`
+  line in `dist-runtime-deps`, `size-markers-unlinked` and
+  `sizes-header-mirrors`); `check-fixture-id-guard` (a `BrokenPipeError`
+  traceback from `| head -1`).
+- `check-gate-selftests` counts `quiet_selftest.run(NAME, self_test)` as the
+  normal path.
+- Sweep: each of the 669 passing fast-line gates was run directly, and every
+  verdict-word hit in its passing output was read (47 gates). The rest are
+  labelled case lines or real NOT VERIFIED skips. No shell gate was a
+  member.
