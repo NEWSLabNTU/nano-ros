@@ -62,8 +62,12 @@ fn plan(dir: &Dir, console: &str, args: &str) -> PathBuf {
     p
 }
 
-/// Read from `r` on a thread until `want` has arrived or 10 s pass.
-fn read_until(mut r: impl Read + Send + 'static, want: &'static [u8]) -> Vec<u8> {
+/// Read the board's side `board` on a thread, through its own clone, until
+/// `want` has arrived or 10 s pass. It BORROWS: a thread that owned the only
+/// read end of a pipe would close it when done, and the runner's stdout goes
+/// through a [`Tap`] for that reason.
+fn read_until(board: &File, want: &'static [u8]) -> Vec<u8> {
+    let mut r = board.try_clone().unwrap();
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let mut got = Vec::new();
@@ -78,6 +82,52 @@ fn read_until(mut r: impl Read + Send + 'static, want: &'static [u8]) -> Vec<u8>
     });
     rx.recv_timeout(Duration::from_secs(10))
         .unwrap_or_else(|_| panic!("timed out waiting for {:?}", String::from_utf8_lossy(want)))
+}
+
+// The race (a release blocker, 2026-12-01): `read_until(child.stdout, …)` moved the runner's ONLY stdout read
+// end into a thread and dropped it once the wanted bytes arrived. The next
+// byte the runner relayed then hit a closed pipe (EPIPE), which `serve` reads
+// as "nros stopped the console": the runner exited and its port closed. In
+// the reconnect test the board kept printing every 50 ms, so whether `ping`
+// was forwarded before the runner exited was a race (2/30 failed on main,
+// the board reading only its pre-raw echo and then EOF).
+/// The runner's stdout, read for the whole test by one thread that keeps the
+/// pipe open, as nros does while a console runs.
+struct Tap(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl Tap {
+    fn new(mut r: impl Read + Send + 'static) -> Self {
+        let got = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = std::sync::Arc::clone(&got);
+        std::thread::spawn(move || {
+            let mut b = [0u8; 256];
+            loop {
+                match r.read(&mut b) {
+                    Ok(0) | Err(_) => return,
+                    Ok(n) => sink.lock().unwrap().extend_from_slice(&b[..n]),
+                }
+            }
+        });
+        Tap(got)
+    }
+
+    /// Everything read so far, once `want` is in it; panics after 10 s.
+    fn wait_for(&self, want: &[u8]) -> Vec<u8> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let got = self.0.lock().unwrap().clone();
+            if got.windows(want.len()).any(|w| w == want) {
+                return got;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for {:?}; got {:?}",
+                String::from_utf8_lossy(want),
+                String::from_utf8_lossy(&got)
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
 }
 
 fn spawn(plan: &Path) -> Child {
@@ -104,13 +154,14 @@ fn the_console_streams_both_ways_with_the_line_ending() {
     let mut child = spawn(&plan);
 
     // `--send` reaches the board first, with the plan's line ending.
-    let got = read_until(board.try_clone().unwrap(), b"status\r\n");
+    let got = read_until(&board, b"status\r\n");
     assert!(got.ends_with(b"status\r\n"), "{got:?}");
 
     // What the board prints reaches stdout unmodified (no newline mapping).
     let mut b = board.try_clone().unwrap();
     b.write_all(b"Publishing: 0\nraw\r\n").unwrap();
-    let out = read_until(child.stdout.take().unwrap(), b"raw\r\n");
+    let stdout = Tap::new(child.stdout.take().unwrap());
+    let out = stdout.wait_for(b"raw\r\n");
     assert_eq!(out, b"Publishing: 0\nraw\r\n");
 
     // stdin goes to the board, translated.
@@ -121,7 +172,7 @@ fn the_console_streams_both_ways_with_the_line_ending() {
         .write_all(b"reboot\n")
         .unwrap();
     child.stdin.as_mut().unwrap().flush().unwrap();
-    let got = read_until(board.try_clone().unwrap(), b"reboot\r\n");
+    let got = read_until(&board, b"reboot\r\n");
     assert!(got.ends_with(b"reboot\r\n"), "{got:?}");
 
     // The console runs until it is stopped.
@@ -144,7 +195,7 @@ fn a_port_that_goes_away_is_the_runners_failure() {
         r#""send":"hi","reconnect_secs":"1""#,
     );
     let mut child = spawn(&plan);
-    let _ = read_until(board.try_clone().unwrap(), b"hi\n");
+    let _ = read_until(&board, b"hi\n");
     drop(board);
     let deadline = Instant::now() + Duration::from_secs(10);
     let status = loop {
@@ -195,7 +246,7 @@ fn a_port_that_comes_back_at_the_same_path_is_reopened() {
         r#""reconnect_secs":"8""#,
     );
     let mut child = spawn(&plan);
-    let mut stdout = child.stdout.take().unwrap();
+    let stdout = Tap::new(child.stdout.take().unwrap());
 
     let mut b = board.try_clone().unwrap();
     // The runner may open the port a moment after it starts: keep printing.
@@ -208,13 +259,7 @@ fn a_port_that_comes_back_at_the_same_path_is_reopened() {
             std::thread::sleep(Duration::from_millis(100));
         }
     });
-    let mut seen = Vec::new();
-    let mut chunk = [0u8; 256];
-    while !String::from_utf8_lossy(&seen).contains("before") {
-        let n = stdout.read(&mut chunk).unwrap();
-        assert!(n > 0, "stdout closed");
-        seen.extend_from_slice(&chunk[..n]);
-    }
+    stdout.wait_for(b"before");
     let _ = tx.send(());
 
     // The device goes away: its node vanishes and the link dangles.
@@ -233,8 +278,7 @@ fn a_port_that_comes_back_at_the_same_path_is_reopened() {
             std::thread::sleep(Duration::from_millis(50));
         }
     });
-    let out = read_until(stdout, b"after\n");
-    assert!(!out.is_empty(), "nothing after the reconnect");
+    stdout.wait_for(b"after\n");
     assert!(
         child.try_wait().unwrap().is_none(),
         "the runner exited instead of reopening the port"
@@ -243,7 +287,7 @@ fn a_port_that_comes_back_at_the_same_path_is_reopened() {
     // Typing reaches the new device.
     child.stdin.as_mut().unwrap().write_all(b"ping\n").unwrap();
     child.stdin.as_mut().unwrap().flush().unwrap();
-    let got = read_until(board2.try_clone().unwrap(), b"ping\n");
+    let got = read_until(&board2, b"ping\n");
     assert!(got.ends_with(b"ping\n"), "{got:?}");
 
     child.kill().unwrap();
