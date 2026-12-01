@@ -195,7 +195,7 @@ stock node interfaces are kept
 The drop is one rule in the node-interface module that every `system.toml`
 reader composes an image's features through, so the build, the pools and the
 sizing descriptor agree. It is recorded as a resolved switch,
-`stock-without-rosout`, in the overlay `nros sync` writes; `system.toml`
+`stock-without-rosout`, in the overlay `nros configure` writes; `system.toml`
 refuses that spelling, since nobody states it.
 
 Two cases still meet D7's refusal, by design:
