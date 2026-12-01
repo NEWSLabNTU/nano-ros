@@ -11,7 +11,7 @@ superseded-by: null
 
 # RFC-0148 — Release channels: a nightly prerelease, a monthly stable cut from a branch that stops moving
 
-**Status:** Draft. **Ruled 2026-12-02 (user, through the manager):** D1–D6 as
+**Status:** Draft. **Ruled 2026-12-02 (user, through the manager):** D1–D7 as
 written. The release owner (nros 243) builds it in
 [phase-595](../roadmap/phase-595-release-channels.md), after nros12 publishes.
 nros12 finishes under the current process (D6).
@@ -65,8 +65,16 @@ to measure.
   as for a stable release ([RFC-0097](0097-release-composition-and-version-axes.md)
   D7). A consumer can tell from it whether moving to that nightly re-emits
   generated code.
+- **A rolling tag, too:** beside each dated prerelease, a prerelease tagged
+  `nros-nightly` has its assets (`nros-linux-<arch>.tar.zst` and its
+  `.sha256`) replaced each night. Finding the newest nightly is then
+  `releases/download/nros-nightly/<asset>`, the same shape without an API
+  call that stable gets from `releases/latest/download/<asset>`.
 - **Opting in:** `nros setup --channel nightly` installs the newest nightly.
   `nros pin nightly-<date>` pins a project to one.
+- **The installed channel is recorded** in `$NROS_HOME/channel`. `install.sh`
+  sets it from `NROS_INSTALL_CHANNEL`, and both `nros setup --channel` and
+  `nros self update` (D7) read it.
 - **Pruning:** nightlies older than about 30 days are deleted, release and tag.
   A project pinned to a pruned nightly is told to move its pin; nothing is
   rebuilt silently.
@@ -144,6 +152,23 @@ nros12 finishes under the current process ([phase-590](../roadmap/phase-590-nros
 nros13 is the first monthly release. Its date is announced once nros12
 publishes.
 
+## D7 — `nros self update` moves the launcher, within its channel
+
+Ruled 2026-12-02 (user): build it.
+
+- **Launcher-scoped.** It replaces the installed `nros` launcher and nothing
+  else. It never moves a project's pin ([RFC-0095](0095-nros-store-is-the-root.md)
+  D7/D8: the shim, the toolchain and the project pin are three versions, and
+  updating one moves none of the others).
+- **It honours the channel.** It updates to the newest release of the channel
+  recorded in `$NROS_HOME/channel` (D1): `releases/latest/download/` for
+  stable, the rolling `nros-nightly` tag for nightly.
+- **A launcher too old for a toolchain** gets a clear message from that
+  toolchain naming `nros self update`, rather than a failure deeper in.
+
+Work: phase-595 W8, owned by nros 175, with the interface agreed with the
+release owner (nros 243). Issue 3073.
+
 ## Alternatives considered
 
 - **Keep one channel and relax the lane bar.** Fixes would ship sooner, but
@@ -155,4 +180,6 @@ publishes.
 
 ## Changelog
 
-- 2026-12-02: drafted from the user's ruling (D1–D6).
+- 2026-12-02: drafted from the user's ruling (D1–D6). D1 gains the rolling
+  `nros-nightly` tag and `$NROS_HOME/channel` (agreed by the release owner and
+  nros 175); D7 `nros self update`, ruled the same day.
