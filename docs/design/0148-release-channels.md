@@ -1,0 +1,154 @@
+---
+rfc: 0148
+title: "Release channels: a nightly prerelease, a monthly stable cut from a branch that stops moving"
+status: Draft
+since: 2026-12
+last-reviewed: 2026-12
+implements-tracked-by: [phase-595]
+supersedes: []
+superseded-by: null
+---
+
+# RFC-0148 — Release channels: a nightly prerelease, a monthly stable cut from a branch that stops moving
+
+**Status:** Draft. **Ruled 2026-12-02 (user, through the manager):** D1–D6 as
+written. The release owner (nros 243) builds it in
+[phase-595](../roadmap/phase-595-release-channels.md), after nros12 publishes.
+nros12 finishes under the current process (D6).
+
+## Summary
+
+The `nros` CLI gets two channels.
+
+- **Nightly** is automatic: every night that `main` passes its compile and
+  unit lane and the installed-CLI probe, the release workflow publishes a
+  prerelease named for the date. Opting in is one command.
+- **Stable** is monthly, on an announced day. The release branch is cut from
+  `main` that day and then stops moving. The release lanes are measured on
+  the branch, and fixes reach it only as cherry-picks of commits already on
+  `main`.
+
+Patch releases are cherry-picks only, for a short list of causes. The blocker
+criteria are written down before each cut, and a flaky red no longer forces a
+re-cut. `nros setup` installs the latest stable release unless told
+otherwise.
+
+## Why
+
+Measured from the GitHub releases list:
+
+- **Releases came too often.** Eleven stable releases went out between
+  2026-10-15 and 2026-11-16 (`0.6.0-nros1` to `0.6.0-nros11`). Three of them
+  went out on 2026-10-15, and three on consecutive days (2026-11-14, -15 and
+  -16).
+- **Then a release could not be cut at all.** nros12 stalled from its dry run
+  on 2026-11-17 through re-cut 8. The current rule needs one `main` commit that
+  every release lane passed, but the lanes run nightly and `main` kept moving.
+  A fix landing on `main` made a new candidate, and that candidate had to wait
+  for the next night's lanes.
+- **Consumers waited on fixes that were already on `main`.** Internal consumers
+  such as the NXP board session waited days for them, because the only way to
+  receive a fix was a stable release.
+
+Both problems come from the same shape. Stable is the only channel, and its
+candidate is a moving target. A nightly channel gives consumers fixes the day
+after they land. A branch that stops moving gives the stable bar a fixed thing
+to measure.
+
+## D1 — Nightly channel, automatic
+
+- **When:** every night that `main`'s compile-and-unit lane (`just ci gate`)
+  and the installed-CLI probe both pass at the same commit.
+- **What:** a GitHub prerelease tagged `nros-nightly-YYYY-MM-DD`. It is built
+  by the existing `release-nros.yml` build, never on a developer machine.
+- **Manifest:** the asset's manifest records `codegen` and the runtime commit,
+  as for a stable release ([RFC-0097](0097-release-composition-and-version-axes.md)
+  D7). A consumer can tell from it whether moving to that nightly re-emits
+  generated code.
+- **Opting in:** `nros setup --channel nightly` installs the newest nightly.
+  `nros pin nightly-<date>` pins a project to one.
+- **Pruning:** nightlies older than about 30 days are deleted, release and tag.
+  A project pinned to a pruned nightly is told to move its pin; nothing is
+  rebuilt silently.
+
+A night that fails either check publishes nothing. The previous nightly stays
+the newest.
+
+## D2 — Stable channel, monthly, from a branch that stops moving
+
+- **When:** monthly, on a day announced in advance.
+- **The cut:** on that day `release/nrosN` is branched from `main`. It is not
+  re-cut from a newer `main` afterwards.
+- **The bar:** the five release lanes are measured on the branch:
+  - `nightly.yml`;
+  - `host-tests.yml`;
+  - `live-peer.yml`;
+  - `run-matrix.yml` tier 1 and tier 2.
+
+  The island CI (`island-snapshot-check.yml`) is measured there too. The
+  branch only changes by cherry-pick, so a green run stays meaningful.
+- **Blockers:** a blocker is fixed on `main` first, then reaches the branch as
+  `git cherry-pick -x <main-sha>`.
+- **Freeze:** the migration page and the breaking-change list freeze at the
+  cut. A change that lands on `main` after the cut goes into the next month's
+  release.
+
+This **amends AGENTS.md "Release branches" (phase-567 W1/W2)** in two places,
+from nros13 on:
+
+- the lanes run on the release branch, where today they never do;
+- a stable release is never re-cut from `main` under the same name, where
+  today it may be until the tag exists.
+
+The frozen-branch refusal (`scripts/release/release-branch-frozen.py`) stays:
+every commit on top of the cut is still a `-x` cherry-pick.
+
+## D3 — Patch releases: cherry-picks only, for three causes
+
+`nrosN.1`, `nrosN.2` and so on are cut from `release/nrosN` only for:
+
+- a security fix;
+- a data-loss fix;
+- a regression that blocks a consumer.
+
+A patch is cherry-picks of commits already on `main`, and nothing else. Any
+other fix waits for the next monthly release, or a consumer takes it from
+nightly.
+
+## D4 — Blocker criteria, written down before the cut
+
+Each release's phase doc lists its blocker criteria before the cut day.
+
+- **A reproducible failure blocks.**
+- **A flaky red does not force a re-cut.** It gets an issue and a fix on
+  `main`. That fix reaches the branch only as a clean cherry-pick.
+
+This **amends the earlier rule that a flaky red is a blocker to fix before
+release** (phase-590's "the release check has no flake allowance"). The
+amendment applies to releases from nros13 on.
+
+## D5 — `nros setup` defaults to stable
+
+`nros setup` with no channel installs the latest stable release. The book
+documents nightly as opt-in. It says what a nightly promises (it passed
+`ci gate` and the installed probe) and what it does not (the five release
+lanes).
+
+## D6 — nros12 is the last release cut the old way
+
+nros12 finishes under the current process ([phase-590](../roadmap/phase-590-nros12-release-plan.md)).
+nros13 is the first monthly release. Its date is announced once nros12
+publishes.
+
+## Alternatives considered
+
+- **Keep one channel and relax the lane bar.** Fixes would ship sooner, but
+  stable would no longer mean the five lanes passed. Rejected: nightly gives
+  speed without weakening stable.
+- **Keep cutting stable from `main` and retry until one commit passes every
+  lane.** This is the nros12 experience. Its cost grows with how fast `main`
+  moves.
+
+## Changelog
+
+- 2026-12-02: drafted from the user's ruling (D1–D6).
