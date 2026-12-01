@@ -1943,18 +1943,27 @@ pub struct SystemHeader {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node_interfaces: Option<nros_orchestration_ir::node_interfaces::NodeInterfaces>,
     /// phase-530 W2 (Ruling R29) -- `entities = "defaults"`: the census
-    /// opt-out for a leaf with no `[[component]]` to write it on. Only that
-    /// word; `leaf_system` reads the same key.
+    /// opt-out for a program with no `[[component]]` to write it on; or
+    /// `entities = "census"` (user ruling 2026-12-02): the opt-in that sizes
+    /// a HOST image's owned entry by its census. `leaf_system` reads the same
+    /// key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entities: Option<SystemEntities>,
 }
 
-/// `[system] entities` (Ruling R29): the one word a system table takes.
+/// `[system] entities`: the words a system table takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SystemEntities {
-    /// The crate defaults, written down.
+    /// The crate defaults, written down (Ruling R29).
     Defaults,
+    /// User ruling 2026-12-02 -- a host image whose program is the bringup's
+    /// OWNED entry, and whose bringup declares no `[[component]]`, is sized by
+    /// that entry's census (issue 2433's road), as a cross image is. Without
+    /// it a host image is the census's producer and is sized only by what its
+    /// bringup declares (issue 2904). A cross image's owned entry is counted
+    /// by its census either way.
+    Census,
 }
 
 impl SystemHeader {
@@ -2933,6 +2942,24 @@ crc = false
 
     /// Phase 255 — `resolved_rmw` applies the RFC-0031 precedence:
     /// `--rmw` > `[image.<t>].rmw` > `[system].rmw` > `zenoh`.
+    #[test]
+    fn system_entities_takes_defaults_and_census() {
+        let parse = |word: &str| {
+            toml::from_str::<SystemToml>(&format!(
+                "[system]\nname = \"s\"\nrmw = \"zenoh\"\ndomain_id = 0\nentities = \"{word}\"\n"
+            ))
+        };
+        assert_eq!(
+            parse("defaults").unwrap().system.entities,
+            Some(SystemEntities::Defaults)
+        );
+        assert_eq!(
+            parse("census").unwrap().system.entities,
+            Some(SystemEntities::Census)
+        );
+        assert!(parse("everything").is_err());
+    }
+
     #[test]
     fn resolved_rmw_precedence_ladder() {
         let sys: SystemToml = toml::from_str(

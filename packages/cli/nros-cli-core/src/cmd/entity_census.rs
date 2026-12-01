@@ -676,19 +676,20 @@ fn take_census(args: TakeArgs) -> Result<()> {
     // component: an owned entry that boots the bringup's `[[component]]` rows
     // has a model, and its entities are the components', which the model
     // road below takes (`owned_entry_census_applies`).
-    let owned = if is_host(&image) {
-        None
-    } else {
-        crate::cmd::build::owned_entry_dir(&root, &image_id, &image)?
-            .filter(|d| owned_entry_census_applies(&bringup_dir, d))
-    };
+    // User ruling 2026-12-02 -- a HOST image's owned entry too, when its
+    // bringup opts in with `[system] entities = "census"`
+    // (`owned_entry_census_applies_to`).
+    let host = is_host(&image);
+    let owned = crate::cmd::build::owned_entry_dir(&root, &image_id, &image)?
+        .filter(|d| owned_entry_census_applies_to(&bringup_dir, d, host));
     // Issue 2871 -- `runs_nano_ros = false` is a statement about an owned
-    // entry's census; on any other image it states something false.
-    if image.runs_nano_ros == Some(false) && owned.is_none() {
+    // entry's census on a cross board; on any other image it states something
+    // false.
+    if image.runs_nano_ros == Some(false) && (owned.is_none() || host) {
         return Err(runs_nano_ros_misplaced(&asked_q, &bringup_dir));
     }
 
-    if is_host(&image) {
+    if host && owned.is_none() {
         crate::build_notes::detail_out(format!(
             "entity-census take {asked_q}: a host image is the census PRODUCER, and its own \
              configure checks nothing -- nothing to take"
@@ -1431,6 +1432,55 @@ pub(crate) fn owned_entry_census_applies(bringup_dir: &Path, pkg: &Path) -> bool
     owned_entry_is_census_sized(pkg) && !bringup_declares_components(bringup_dir)
 }
 
+/// User ruling 2026-12-02 -- whether `image`'s owned entry `pkg` is sized by
+/// its census. A cross image's is whenever [`owned_entry_census_applies`]
+/// holds (issue 2433). A HOST image is the census's producer and is sized only
+/// by what its bringup declares (issue 2904), unless the bringup opts in with
+/// `[system] entities = "census"` ([`bringup_asks_census`]); then its owned
+/// entry is counted the same way, by a host build of the package run once.
+/// The one predicate every site that chooses the owned-entry census asks.
+pub(crate) fn owned_entry_census_applies_to(bringup_dir: &Path, pkg: &Path, host: bool) -> bool {
+    if !host {
+        return owned_entry_census_applies(bringup_dir, pkg);
+    }
+    bringup_asks_census(bringup_dir)
+        && (owned_entry_is_census_sized(pkg) || builds_ament_program(pkg))
+        && !bringup_declares_components(bringup_dir)
+}
+
+/// User ruling 2026-12-02 -- a stock ament package that builds a program
+/// (`add_executable(` / `ament_auto_add_executable(` in its own, unedited
+/// `CMakeLists.txt`): the ported node the book's "Port a C++ node" keeps as it
+/// is. On the HOST that program builds as written, so its census can be taken
+/// the way a `nano_ros_add_executable` program's is; the host build's program
+/// manifest names the executable (issue 2043). A cross board still needs
+/// `nano_ros_add_executable` (the book's board step), so only the host opt-in
+/// asks this.
+fn builds_ament_program(pkg: &Path) -> bool {
+    let Ok(raw) = std::fs::read_to_string(pkg.join("CMakeLists.txt")) else {
+        return false;
+    };
+    raw.lines()
+        .map(|l| l.split('#').next().unwrap_or(""))
+        .any(|l| {
+            let l = l.trim_start();
+            l.starts_with("add_executable(") || l.starts_with("ament_auto_add_executable(")
+        })
+}
+
+/// User ruling 2026-12-02 -- does the bringup state `[system] entities =
+/// "census"`? Read through the bringup schema
+/// ([`crate::orchestration::cargo_metadata_schema::SystemToml`]); an
+/// unreadable or unparseable file answers `false`, which is what it answered
+/// before the word existed.
+pub(crate) fn bringup_asks_census(bringup_dir: &Path) -> bool {
+    use crate::orchestration::cargo_metadata_schema::{SystemEntities, SystemToml};
+    nros_system_include::read_to_string(bringup_dir.join("system.toml"))
+        .ok()
+        .and_then(|t| toml::from_str::<SystemToml>(&t).ok())
+        .is_some_and(|s| s.system.entities == Some(SystemEntities::Census))
+}
+
 /// Does the bringup's `system.toml` declare a `[[component]]` row? An
 /// unreadable or unparseable file answers `false`, the old behaviour.
 fn bringup_declares_components(bringup_dir: &Path) -> bool {
@@ -1720,6 +1770,27 @@ fn census_program_binary(leaf: &Path, build: &Path) -> Result<PathBuf> {
 /// The file `CMAKE_PROJECT_INCLUDE` names in the host census build.
 const CENSUS_PROJECT_INCLUDE: &str = "census-project-include.cmake";
 
+/// User ruling 2026-12-02 -- what the host census build of a STOCK ament
+/// package ([`builds_ament_program`]) runs after its `project()`: the root a
+/// ported ament workspace writes by hand (the book's "Port a C++ node", step
+/// 2), so its unedited `find_package(rclcpp)` resolves to nano-ros's find
+/// module and the program it builds links nano-ros, as it does in the
+/// workspace that builds the image (`NanoRosWorkspace.cmake` includes the same
+/// surface). Once: `project()` calls under nano-ros's own tree run this file
+/// too, and the guard is inherited by every subdirectory.
+const CENSUS_AMENT_ROOT: &str = "\
+# A stock ament package: the root its ported workspace writes, once.
+if(NOT _NROS_CENSUS_AMENT_ROOT)
+    set(_NROS_CENSUS_AMENT_ROOT TRUE)
+    set(NROS_PLATFORM posix)
+    if(NOT NROS_RMW)
+        set(NROS_RMW zenoh)
+    endif()
+    add_subdirectory(\"${NROS_REPO_DIR}\" nano_ros)
+    include(\"${NROS_REPO_DIR}/cmake/NanoRosAmentSurface.cmake\")
+endif()
+";
+
 /// Issue 2086 -- a Zephyr application's `CMakeLists.txt` opens with
 /// `find_package(Zephyr ...)`, because Zephyr owns that build. The host census
 /// build compiles the same sources for the host, where that call would either
@@ -1730,7 +1801,7 @@ const CENSUS_PROJECT_INCLUDE: &str = "census-project-include.cmake";
 ///
 /// The stub defines none of what Zephyr does (`zephyr_interface`, `app`), so
 /// `find_package(nano_ros)` takes its host arm, not its Zephyr one.
-fn write_zephyr_census_stub(build: &Path, deps: &[ProbeDep]) -> Result<PathBuf> {
+fn write_zephyr_census_stub(build: &Path, deps: &[ProbeDep], ament_root: bool) -> Result<PathBuf> {
     let dir = build.join("zephyr-census-stub");
     std::fs::create_dir_all(&dir).wrap_err_with(|| format!("create `{}`", dir.display()))?;
     // See issue 2086.
@@ -1748,6 +1819,9 @@ fn write_zephyr_census_stub(build: &Path, deps: &[ProbeDep]) -> Result<PathBuf> 
         "# GENERATED by `nros dev image entity-census take --leaf` -- do not edit.\n\
          if(NOT CMAKE_C_COMPILER_LOADED)\n    enable_language(C)\nendif()\n",
     );
+    if ament_root {
+        include.push_str(CENSUS_AMENT_ROOT);
+    }
     include.push_str(&census_deps_cmake(deps));
     crate::atomic_file::atomic_write(&dir.join(CENSUS_PROJECT_INCLUDE), &include)
         .map_err(|e| eyre::eyre!("write `{}`: {e}", dir.display()))?;
@@ -2034,6 +2108,7 @@ pub(crate) fn take_leaf_census_with(
             src: &leaf,
             workspace_deps: &[],
             freshness_dirs: Vec::new(),
+            ament_root: false,
             build: leaf.join("build").join("census-host"),
             out,
             named,
@@ -2199,6 +2274,7 @@ pub(crate) fn take_owned_census(
             src: pkg,
             workspace_deps: &deps,
             freshness_dirs: owned_entry_dirs(pkg, &deps),
+            ament_root: !owned_entry_is_census_sized(pkg) && builds_ament_program(pkg),
             build: root
                 .join("build")
                 .join("nros")
@@ -2297,6 +2373,11 @@ pub(crate) struct HostProgram<'a> {
     /// ([`RunArgs::program_dirs`]). Empty on the leaf road, whose own rules
     /// keep its `system.toml` out of them.
     pub freshness_dirs: Vec<PathBuf>,
+    /// User ruling 2026-12-02 -- the program is a stock ament package's
+    /// ([`builds_ament_program`]), whose own `CMakeLists.txt` names no
+    /// nano-ros: the census build gives it the root its workspace would
+    /// ([`CENSUS_AMENT_ROOT`]).
+    pub ament_root: bool,
 }
 
 /// phase-583 W4 -- the programs the host census build states,
@@ -2331,7 +2412,7 @@ pub(crate) fn census_host_program(
             crate::builder::preflight::report(&missing)
         );
     }
-    let zephyr_stub = write_zephyr_census_stub(build, p.workspace_deps)?;
+    let zephyr_stub = write_zephyr_census_stub(build, p.workspace_deps, p.ament_root)?;
     let refused = |step: &str, status: std::process::ExitStatus| {
         eyre::eyre!(
             "{}",
@@ -3668,6 +3749,113 @@ mod tests {
         assert!(owned_entry_census_applies(&without, &entry));
     }
 
+    /// User ruling 2026-12-02 -- a HOST image's owned entry is sized by its
+    /// census only when the bringup states `[system] entities = "census"`; a
+    /// cross image's is either way, and the opt-in does not override the
+    /// rule that a bringup with components takes no owned-entry census.
+    #[test]
+    fn a_host_owned_entry_takes_a_census_only_when_its_bringup_opts_in() {
+        let t = tempfile::tempdir().unwrap();
+        let entry = t.path().join("census_port_fanout");
+        std::fs::create_dir_all(&entry).unwrap();
+        std::fs::write(
+            entry.join("CMakeLists.txt"),
+            "nano_ros_add_executable(census_port_fanout src/fanout.cpp)\n",
+        )
+        .unwrap();
+        let bringup = |name: &str, system_extra: &str, rest: &str| {
+            let d = t.path().join(name);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(
+                d.join("system.toml"),
+                format!(
+                    "[system]\nname = \"b\"\nrmw = \"zenoh\"\ndomain_id = 0\n{system_extra}\n\
+                     [image.linux]\nboard = \"linux\"\nentry = \"census_port_fanout\"\n{rest}"
+                ),
+            )
+            .unwrap();
+            d
+        };
+        let plain = bringup("plain", "", "");
+        let opted = bringup("opted", "entities = \"census\"", "");
+        let defaults = bringup("defaults", "entities = \"defaults\"", "");
+        let opted_with_components = bringup(
+            "opted_with_components",
+            "entities = \"census\"",
+            "\n[[component]]\npkg = \"p\"\nclass = \"p::C\"\nname = \"c\"\n",
+        );
+        assert!(owned_entry_is_census_sized(&entry));
+        assert!(!bringup_asks_census(&plain));
+        assert!(bringup_asks_census(&opted));
+        assert!(!bringup_asks_census(&defaults));
+
+        // Host: only the opted-in bringup.
+        assert!(!owned_entry_census_applies_to(&plain, &entry, true));
+        assert!(owned_entry_census_applies_to(&opted, &entry, true));
+        assert!(!owned_entry_census_applies_to(&defaults, &entry, true));
+        assert!(!owned_entry_census_applies_to(
+            &opted_with_components,
+            &entry,
+            true
+        ));
+        // Cross: unchanged by the word.
+        assert!(owned_entry_census_applies_to(&plain, &entry, false));
+        assert!(owned_entry_census_applies_to(&opted, &entry, false));
+        assert!(!owned_entry_census_applies_to(
+            &opted_with_components,
+            &entry,
+            false
+        ));
+
+        // A stock ament package (the book's ported node, CMakeLists unedited)
+        // is a program on the host opt-in only; a cross board still needs
+        // `nano_ros_add_executable`.
+        let ament = t.path().join("ament_node");
+        std::fs::create_dir_all(&ament).unwrap();
+        std::fs::write(
+            ament.join("CMakeLists.txt"),
+            "find_package(ament_cmake REQUIRED)\n\
+             # add_executable(commented_out x.cpp)\n\
+             add_executable(my_node src/my_node.cpp)\n\
+             ament_package()\n",
+        )
+        .unwrap();
+        assert!(!owned_entry_is_census_sized(&ament));
+        assert!(builds_ament_program(&ament));
+        assert!(owned_entry_census_applies_to(&opted, &ament, true));
+        assert!(!owned_entry_census_applies_to(&plain, &ament, true));
+        assert!(!owned_entry_census_applies_to(&opted, &ament, false));
+        let lib_only = t.path().join("lib_only");
+        std::fs::create_dir_all(&lib_only).unwrap();
+        std::fs::write(
+            lib_only.join("CMakeLists.txt"),
+            "# add_executable(x y.cpp)\nadd_library(core src/core.cpp)\n",
+        )
+        .unwrap();
+        assert!(!builds_ament_program(&lib_only));
+    }
+
+    /// User ruling 2026-12-02 -- the host census build of a stock ament
+    /// program gets the root a ported workspace writes (nano-ros, then the
+    /// ament surface), once, behind a guard every nested `project()` inherits;
+    /// any other program's census build gets none of it.
+    #[test]
+    fn the_census_build_of_an_ament_program_gets_the_ported_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ament = write_zephyr_census_stub(&tmp.path().join("a"), &[], true).unwrap();
+        let text = std::fs::read_to_string(ament.join(CENSUS_PROJECT_INCLUDE)).unwrap();
+        assert!(text.contains("if(NOT _NROS_CENSUS_AMENT_ROOT)"), "{text}");
+        assert!(text.contains("set(_NROS_CENSUS_AMENT_ROOT TRUE)"), "{text}");
+        assert!(
+            text.contains("add_subdirectory(\"${NROS_REPO_DIR}\" nano_ros)"),
+            "{text}"
+        );
+        assert!(text.contains("cmake/NanoRosAmentSurface.cmake"), "{text}");
+        let plain = write_zephyr_census_stub(&tmp.path().join("p"), &[], false).unwrap();
+        let text = std::fs::read_to_string(plain.join(CENSUS_PROJECT_INCLUDE)).unwrap();
+        assert!(!text.contains("NanoRosAmentSurface"), "{text}");
+    }
+
     /// Issue 2433 -- an owned entry's census that cannot be taken refuses by
     /// default; `[census] on_missing = "warn"` turns it into one warning that
     /// names the image, the package, the reason and the file that chose it.
@@ -4447,7 +4635,7 @@ executable=prog_b=/b/b
             Some(1)
         );
 
-        let stub = write_zephyr_census_stub(&leaf.join("build/census-host"), &[]).unwrap();
+        let stub = write_zephyr_census_stub(&leaf.join("build/census-host"), &[], false).unwrap();
         let text = std::fs::read_to_string(stub.join("ZephyrConfig.cmake")).unwrap();
         assert!(text.contains("set(Zephyr_FOUND TRUE)"), "{text}");
         assert!(
@@ -4693,7 +4881,8 @@ executable=prog_b=/b/b
 
         let tmp = tempfile::tempdir().unwrap();
         let stub =
-            write_zephyr_census_stub(tmp.path(), &[dep("base_lib", "/ws/src/base_lib")]).unwrap();
+            write_zephyr_census_stub(tmp.path(), &[dep("base_lib", "/ws/src/base_lib")], false)
+                .unwrap();
         let include = std::fs::read_to_string(stub.join(CENSUS_PROJECT_INCLUDE)).unwrap();
         assert!(include.contains("enable_language(C)"), "{include}");
         assert!(include.contains("nros-census-deps/base_lib"), "{include}");
