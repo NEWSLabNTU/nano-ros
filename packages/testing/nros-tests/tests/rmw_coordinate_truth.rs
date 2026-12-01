@@ -762,20 +762,19 @@ fn run_entry(
     (status, text)
 }
 
-/// Issue 1819 — the peers this test starts for itself, so a row whose session
-/// cannot open is a finding, never "this host runs no router".
-struct Peers {
-    zenoh: Option<nros_tests::fixtures::ZenohRouter>,
-    xrce: Option<nros_tests::fixtures::XrceAgent>,
-}
-
-impl Peers {
-    fn zenoh_locator(&self) -> Option<String> {
-        self.zenoh.as_ref().map(|r| r.locator())
-    }
-    fn xrce_locator(&self) -> Option<String> {
-        self.xrce.as_ref().map(|a| format!("udp/{}", a.addr()))
-    }
+/// Issue 1819 — the locators of the peers this test starts for one row, so a
+/// row whose session cannot open is a finding, never "this host runs no
+/// router".
+///
+/// Issue 3074 — the zenoh router is shared by every row, but the XRCE
+/// Agent is the ROW's own. One Agent served every xrce row on the pool, and it
+/// creates each client's DDS entities one request at a time, while a client
+/// waits at most `XRCE_ENTITY_CREATION_TIMEOUT_MS` (1 s) for each answer. An
+/// action client, which confirms the most entities, then timed out behind its
+/// neighbours and read as issue 1295's `NodeRegister` defect (re-cut 8 tier 1).
+struct RowPeers {
+    zenoh: Option<String>,
+    xrce: Option<String>,
 }
 
 /// The `[[node]]` endpoints of a bridge row's tracked `nros-bridge.toml`, as
@@ -867,10 +866,10 @@ fn dials_a_peer(rmw: &str) -> bool {
 }
 
 /// Which peer a backend needs, or `None` for one that needs none (DDS).
-fn peer_locator(peers: &Peers, rmw: &str) -> Option<String> {
+fn peer_locator(peers: &RowPeers, rmw: &str) -> Option<String> {
     match rmw {
-        "zenoh" => peers.zenoh_locator(),
-        "xrce" => peers.xrce_locator(),
+        "zenoh" => peers.zenoh.clone(),
+        "xrce" => peers.xrce.clone(),
         _ => {
             debug_assert!(!dials_a_peer(rmw));
             None
@@ -884,7 +883,7 @@ fn peer_locator(peers: &Peers, rmw: &str) -> Option<String> {
 fn row_peer_env(
     row: &nros_tests::fixtures::lane::Row,
     baked: Option<&str>,
-    peers: &Peers,
+    peers: &RowPeers,
 ) -> Vec<(String, String)> {
     let mut env = Vec::new();
     // A baked image ignores this; it is set so the run's command line still
@@ -1038,27 +1037,43 @@ fn a_rows_entry_registers_its_nodes_at_runtime() {
             other => unreachable!("baked_row_locator answered for `{other}`, which dials no peer"),
         }
     }
-    let peers = Peers {
-        zenoh: needs("zenoh").then(|| {
-            nros_tests::fixtures::ZenohRouter::start_unique().unwrap_or_else(|e| {
-                nros_tests::unmet!("a row needs a zenoh router and none could start: {e}")
+    let router = needs("zenoh").then(|| {
+        nros_tests::fixtures::ZenohRouter::start_unique().unwrap_or_else(|e| {
+            nros_tests::unmet!("a row needs a zenoh router and none could start: {e}")
+        })
+    });
+    // Issue 3074 — an Agent per row that dials one at run time (its own
+    // backend, or a bridge endpoint), never one Agent for the pool: see
+    // `RowPeers`. A baked-port Agent above stays shared, because the image
+    // names that port. `start_unique` returns once the Agent's own socket holds
+    // the port (`wait_until_listening`), which is the readiness this test
+    // needs, so the fixed 1 s settle that stood here is gone.
+    let mut row_agents: Vec<Option<nros_tests::fixtures::XrceAgent>> = targets
+        .iter()
+        .zip(&baked_locs)
+        .map(|((row, _), baked)| {
+            let dials = (row.coord.2 == "xrce" && baked.is_none())
+                || bridge_nodes(&nros_tests::project_root().join(&row.dir))
+                    .iter()
+                    .any(|(_, rmw)| rmw == "xrce");
+            dials.then(|| {
+                nros_tests::fixtures::XrceAgent::start_unique().unwrap_or_else(|e| {
+                    nros_tests::unmet!("{}: no XRCE Agent could start for it: {e}", row.id)
+                })
             })
-        }),
-        xrce: needs("xrce").then(|| {
-            nros_tests::fixtures::XrceAgent::start_unique().unwrap_or_else(|e| {
-                nros_tests::unmet!("a row needs an XRCE Agent and none could start: {e}")
-            })
-        }),
-    };
-    if peers.xrce.is_some() || !baked_agents.is_empty() {
-        // The Agent's accept loop needs a moment before a client's session
-        // opens (the same settle `bridge_mixed_rmw` measured).
-        std::thread::sleep(std::time::Duration::from_secs(1));
-    }
+        })
+        .collect();
     let envs: Vec<Vec<(String, String)>> = targets
         .iter()
         .zip(&baked_locs)
-        .map(|((row, _), baked)| row_peer_env(row, baked.as_deref(), &peers))
+        .zip(&row_agents)
+        .map(|(((row, _), baked), agent)| {
+            let peers = RowPeers {
+                zenoh: router.as_ref().map(|r| r.locator()),
+                xrce: agent.as_ref().map(|a| format!("udp/{}", a.addr())),
+            };
+            row_peer_env(row, baked.as_deref(), &peers)
+        })
         .collect();
 
     // Issue 1690 — each row on the pool, each bounded by RUN_BUDGET, each
@@ -1103,7 +1118,12 @@ fn a_rows_entry_registers_its_nodes_at_runtime() {
             .join(", ")
     );
 
-    for (((row, bin), (status, text, took)), baked) in targets.iter().zip(runs).zip(&baked_locs) {
+    for ((((row, bin), (status, text, took)), baked), agent) in targets
+        .iter()
+        .zip(runs)
+        .zip(&baked_locs)
+        .zip(row_agents.iter_mut())
+    {
         // Issue 1875 -- what "completed" looks like is per LANGUAGE. A Rust
         // board prints `ENTRY_COMPLETE_MARKER` before it exits 0, always. A C or
         // C++ entry returns its funnel's code from `main`, and every funnel
@@ -1141,8 +1161,13 @@ fn a_rows_entry_registers_its_nodes_at_runtime() {
         let session_up = text.contains(nros_tests::output::SESSION_OPEN_MARKER)
             && !text.contains(nros_tests::output::SESSION_OPEN_FAILED_MARKER);
         if session_up && text.contains(nros_tests::output::ENTRY_NODE_REGISTER_ERROR) {
+            // Issue 3074 — the entry's own last lines travel with this
+            // verdict too, as issue 2420 made them for a no-session one:
+            // `NodeRegister` is four collapses away from its cause, and the
+            // lines above it are the only place a CI failure says which create
+            // failed.
             failed.push(format!(
-                "  {} ({}) — {}\n      {}",
+                "  {} ({}) — {}\n      {}\n{}{}",
                 row.id,
                 row.coord.2,
                 bin.display(),
@@ -1150,7 +1175,9 @@ fn a_rows_entry_registers_its_nodes_at_runtime() {
                     .filter(|l| l.contains(nros_tests::output::ENTRY_ERROR_MARKER)
                         || l.contains(nros_tests::output::ENTRY_NODE_REGISTER_ERROR))
                     .collect::<Vec<_>>()
-                    .join("\n      ")
+                    .join("\n      "),
+                output_tail(&text, NO_SESSION_TAIL_LINES),
+                agent_report(agent.as_mut()),
             ));
             continue;
         }
@@ -1174,12 +1201,18 @@ fn a_rows_entry_registers_its_nodes_at_runtime() {
         // budget that ran out, a protocol error) is only in the entry's
         // output, and a verdict without it cannot be diagnosed from CI.
         no_session.push(format!(
-            "  {} ({}) — {why}\n{}",
+            "  {} ({}) — {why}\n{}{}",
             row.id,
             row.coord.2,
-            output_tail(&text, NO_SESSION_TAIL_LINES)
+            output_tail(&text, NO_SESSION_TAIL_LINES),
+            agent_report(agent.as_mut()),
         ));
     }
+    // Issue 3074 — each failing row's verdict already names its own
+    // Agent, so the Agents go before the asserts: a drop while panicking prints
+    // every Agent's log, and with one per row that would bury the one that
+    // matters.
+    drop(row_agents);
 
     if located == 0 {
         none_located(promised, "no workspace_fixture row's artifact was located");
@@ -1204,6 +1237,23 @@ fn a_rows_entry_registers_its_nodes_at_runtime() {
         no_session.join("\n"),
     );
     eprintln!("rmw-coordinate-truth: {ran} of {located} entries registered");
+}
+
+/// Issue 3074 — what a failing row's own XRCE Agent was doing, as one
+/// more verdict line: whether it was still running and its last output. Empty
+/// for a row with no Agent of its own.
+fn agent_report(agent: Option<&mut nros_tests::fixtures::XrceAgent>) -> String {
+    let Some(agent) = agent else {
+        return String::new();
+    };
+    let state = agent
+        .exit_state()
+        .unwrap_or_else(|| "still running".to_string());
+    format!(
+        "\n      its XRCE Agent (udp {}): {state}\n{}",
+        agent.port(),
+        output_tail(&agent.output(), NO_SESSION_TAIL_LINES)
+    )
 }
 
 /// Issue 2420 — a no-session verdict carries the entry's last lines, and says
