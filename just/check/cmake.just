@@ -185,20 +185,27 @@ cmake-support-library:
 # fresh dirs against a private sccache: a walk-off control that HITS and loses
 # every `.su` (the negative control), then the walked build, which must keep
 # every `.su` and take no hit. Plus the FreeRTOS cargo env emptying
-# RUSTC_WRAPPER. Host compiler, ~10 s. Skips when sccache is absent.
+# RUSTC_WRAPPER. Host compiler, ~10 s.
+#
+# Issue 3063 -- sccache is opt-in, so it is a declared capability: a lane that
+# does not claim it lists this gate as not run, instead of the gate's own skip
+# turning red under the harness. The binary is the pinned one the index
+# resolves (the store's, else a PATH copy passing the pin's smoke), not
+# whatever PATH holds, so a shell that never sourced activate.sh still finds it.
 [group('needs:cmake')]
 [group('needs:cc')]
+[group('needs:sccache')]
 stack-floor-compiler-cache:
     #!/usr/bin/env bash
     set -euo pipefail
-    if ! command -v sccache >/dev/null 2>&1; then
+    if ! sccache="$(python3 scripts/lib/index_tool.py resolve sccache sccache)"; then
         # shellcheck source=scripts/build/check-skip.sh
         source scripts/build/check-skip.sh
         nros_check_skip stack-floor-compiler-cache \
-            "no sccache on PATH (nros setup --tool sccache)"
+            "the pinned sccache is not installed (nros setup --tool sccache)"
         exit 0
     fi
-    ./tests/stack-floor-compiler-cache-tests.sh
+    NROS_TEST_SCCACHE="$sccache" ./tests/stack-floor-compiler-cache-tests.sh
 
 # Issue 2092 -- a SECOND Rust staticlib in one image (the Zephyr C++ message-FFI
 # archive, whole-archived beside `libnros_cpp.a`) must keep its own surface strong

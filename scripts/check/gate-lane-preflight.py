@@ -193,6 +193,15 @@ def probe_arm_gcc() -> str | None:
     return None if r.returncode == 0 else "the pinned arm-none-eabi-gcc is not installed"
 
 
+def probe_sccache() -> str | None:
+    """The pinned sccache (issue 3063): the store's copy, else a PATH copy that
+    passes the pin's smoke probe. Asked of the index, not of PATH, so a shell
+    that never sourced activate.sh still finds the store's copy."""
+    r = subprocess.run(["python3", "scripts/lib/index_tool.py", "resolve", "sccache", "sccache"],
+                       cwd=ROOT, capture_output=True, text=True)
+    return None if r.returncode == 0 else "the pinned sccache is not installed"
+
+
 def probe_nextest() -> str | None:
     """The harness's own runner, at the index's pin. Not a capability a gate
     needs: every lane needs it, so it is asked first, with the same remedy."""
@@ -236,6 +245,7 @@ PROBES = {
     "tiarmclang": probe_tiarmclang,
     "zsh": lambda: on_path("zsh"),
     "fish": lambda: on_path("fish"),
+    "sccache": probe_sccache,
 }
 
 
