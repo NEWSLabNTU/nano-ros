@@ -2,7 +2,7 @@
 
 **Status (2026-12-02). OPEN: ruled by the user 2026-12-02; nothing built. Starts after nros12
 publishes.** Implements [RFC-0148](../design/0148-release-channels.md).
-**Owner:** nros 243 (release); W8 is nros 175's.
+**Owner:** nros 243 (release), including W9 and W10; W8 is nros 175's.
 
 ## Why
 
@@ -102,7 +102,7 @@ writes down the policy.
 - **Acceptance:** nros13 publishes from a branch that was never re-cut, and its lanes are
   measured on that branch.
 
-### W8 — `nros self update` (RFC-0148 D7; issue 3073)
+### W8 — `nros self update` (RFC-0148 D7)
 
 - **Status:** OPEN
 - **Owner:** nros 175, with the interface agreed with nros 243.
@@ -113,3 +113,25 @@ writes down the policy.
   - an older launcher self-updates within its installed channel;
   - no project pin moves;
   - a launcher too old for a toolchain gets a clear message from that toolchain.
+
+### W9 — The release lanes stay green (RFC-0148 D8)
+
+- **Status:** OPEN
+- **Owner:** nros 243. The CI and flakes session does the daily triage.
+- A red scheduled release lane (`LANES`) gets an issue the same day. Within one working day it
+  is fixed or classified: an infrastructure re-run, or a flake with its own issue. Triage is by
+  failed step (`just nightly-triage`, `just matrix-triage`).
+- **Acceptance:** over the first monthly cycle, every red release lane run has an issue filed
+  the day it ran, and a fix or a classification within one working day. The cut finds no red
+  that was not already known.
+
+### W10 — Cheap release checks on pull requests (RFC-0148 D9)
+
+- **Status:** OPEN
+- **Owner:** nros 243.
+- The checks that judge build output and cost minutes also run on a pull request that adds or
+  moves an example, a board or a fixture row. Examples are `just check max-frame` and the
+  identity and stack budgets. They are scoped to the rows that pull request touches.
+- **Acceptance:** a pull request adding an example whose frame exceeds the budget is refused
+  on the pull request, not at the cut. A pull request that touches no such row does not run
+  the checks.

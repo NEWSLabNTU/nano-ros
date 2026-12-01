@@ -11,7 +11,7 @@ superseded-by: null
 
 # RFC-0148 — Release channels: a nightly prerelease, a monthly stable cut from a branch that stops moving
 
-**Status:** Draft. **Ruled 2026-12-02 (user, through the manager):** D1–D7 as
+**Status:** Draft. **Ruled 2026-12-02 (user, through the manager):** D1–D9 as
 written. The release owner (nros 243) builds it in
 [phase-595](../roadmap/phase-595-release-channels.md), after nros12 publishes.
 nros12 finishes under the current process (D6).
@@ -49,6 +49,23 @@ Measured from the GitHub releases list:
 - **Consumers waited on fixes that were already on `main`.** Internal consumers
   such as the NXP board session waited days for them, because the only way to
   receive a fix was a stable release.
+
+**Re-cut 7 shows what one attempt costs:**
+
+- the release lanes take 1 h 45 m to 3 h, plus about 1 h of re-runs for
+  recurring runner infrastructure failures;
+- the safety island's CI takes about 1 h;
+- the release rehearsal takes about 1 h 20 m.
+
+So each red cost most of a day: diagnose, fix PR, acceptance, gate, queue,
+then a full re-dispatch. nros12's first dry run was 11-17 and its cut 11-26,
+after 8 attempts. **What blocked the attempts:**
+
+- about a third were flaky tests;
+- about a quarter were checks judging build output for the first time;
+- about a quarter were real bugs found late;
+- the rest were `main` moving under the release;
+- recurring runner infrastructure failures came on top.
 
 Both problems come from the same shape. Stable is the only channel, and its
 candidate is a moving target. A nightly channel gives consumers fixes the day
@@ -167,7 +184,29 @@ Ruled 2026-12-02 (user): build it.
   toolchain naming `nros self update`, rather than a failure deeper in.
 
 Work: phase-595 W8, owned by nros 175, with the interface agreed with the
-release owner (nros 243). Issue 3073.
+release owner (nros 243). Its issue is nros 175's to file.
+
+## D8 — The release lanes stay green continuously
+
+A red scheduled release lane is treated like a red `main`. That covers
+`nightly.yml`, `host-tests.yml`, `live-peer.yml` and `run-matrix.yml` tier 1
+and tier 2, the `LANES` of D2. An issue is filed the same day. Within one
+working day the red is fixed or classified: an infrastructure re-run, or a
+flake with its own issue. The CI and flakes session owns the triage and works
+by failed step (`just nightly-triage`, `just matrix-triage`).
+
+**Why:** in the nros12 cycle the lanes ran at full strength only at the cut,
+so reds piled up unseen and were found eight re-cuts deep.
+
+## D9 — Cheap release checks shift left
+
+A check that judges build output and costs minutes also runs on a pull
+request that adds or moves an example, a board or a fixture row. Examples are
+`just check max-frame` and the identity and stack budgets. On a pull request
+it is scoped to the rows that pull request touches.
+
+**Why:** nros12's B62 was five frames of examples added days earlier. They
+were judged for the first time at the cut.
 
 ## Alternatives considered
 
@@ -183,3 +222,6 @@ release owner (nros 243). Issue 3073.
 - 2026-12-02: drafted from the user's ruling (D1–D6). D1 gains the rolling
   `nros-nightly` tag and `$NROS_HOME/channel` (agreed by the release owner and
   nros 175); D7 `nros self update`, ruled the same day.
+- 2026-12-02: D8 (the release lanes stay green) and D9 (cheap release checks
+  shift left), ruled by the user; the Why gains re-cut 7's costs and the
+  blocker mix.
