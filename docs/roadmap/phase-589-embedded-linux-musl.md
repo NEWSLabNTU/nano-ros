@@ -112,6 +112,28 @@ Each piece of hand wiring is a work item below.
     config handles cc-rs's `--target=` if zig still rejects it. zig 0.17.1 does:
     `aarch64-unknown-linux-musl` is `UnknownOperatingSystem` to it, while
     `aarch64-linux-musl` builds, and the last `--target=` wins.
+- **Follow-up: the store carries QEMU user mode (OPEN, nros 175).** The
+  run needs `qemu-aarch64` 7.2 or later, and an LTS distro ships older
+  (Ubuntu 22.04: 6.2), so a fresh x86_64 host could not run the board.
+  - **The recipe:** `[tool.qemu.source.extra]` is a static
+    `aarch64-linux-user` build from the same QEMU tree, into the same prefix,
+    on x86_64 Linux only. An arm64 host runs the images natively, and macOS
+    has no Linux user mode.
+  - **Who builds it:** `nros setup` builds it from source, and nano-ros-sdk's
+    `build-qemu.sh` puts it in the prebuilt from the same table.
+  - **How nros finds it:** through the one QEMU ladder, then the host's
+    `PATH`. The ladder is `QEMU_USER_AARCH64`, then the project prefix, then
+    the store.
+  - **Provisioning:** `[board.linux-aarch64-musl] packages` names `qemu`.
+  - **Steps:** (1) this repo's half; (2) the build script's half, a PR on
+    nano-ros-sdk; (3) the `qemu-11.0.0-nros9` release; (4) the index's pin
+    and floors moved to it, after nros12 is cut.
+  - **Done when:** on a fresh host, `nros setup linux-aarch64-musl`
+    provisions it, and the board's 1 kHz talker runs under it in the
+    975 Hz class.
+  - **Waits on issue 3045:** the musl rows in CI stay build-only. Running
+    them waits on 3045, since `nros run` on one host shares a router across
+    runs.
 - **Acceptance:** in the issue.
 
 ### W6 — Large messages without hand-set transport sizes
