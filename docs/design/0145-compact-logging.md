@@ -194,16 +194,14 @@ stock node interfaces are kept
 
 The drop is one rule in the node-interface module that every `system.toml`
 reader composes an image's features through, so the build, the pools and the
-sizing descriptor agree. The result is
-the ordinary list form of the switch,
-`node_interfaces = ["param_services", "sim_time"]`, and the overlay `nros sync`
-writes records it that way.
+sizing descriptor agree. The result is the ordinary list form of the switch,
+`node_interfaces = ["param_services", "sim_time"]`, and the overlay
+`nros configure` writes records it that way.
 
 Two cases still meet D7's refusal, by design:
 
 - An image that names `rosout`, in `features` or in a `node_interfaces` list.
-  A statement is never dropped
-  in silence.
+  A statement is never dropped in silence.
 - An image that takes `compact` from somewhere other than its own knob table
   (the environment, a board's `[knobs]`). The feature list is composed before
   those rungs are resolved, so the stock `/rosout` stays and `nros-log`
