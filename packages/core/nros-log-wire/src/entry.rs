@@ -10,6 +10,12 @@
 //! 10      ..    fmt bytes, then file bytes
 //! ```
 //!
+//! A [`KIND_PRINTF`] entry's two strings each end in one NUL, counted in its
+//! length: a C++ array cannot be sized to a string literal without its NUL,
+//! and C and C++ share one macro. [`parse`] drops it, so a reader sees the
+//! same strings for both kinds, and the frame's `fmt_len` is the length
+//! without it.
+//!
 //! The entry is 1-aligned, so its offset in the section is exact, and that
 //! offset is the record's index. The section is `(INFO)`: never loaded, so the
 //! board only ever takes an entry's address, never reads it.
@@ -97,18 +103,42 @@ pub fn parse(section: &[u8], index: u32) -> Option<Entry<'_>> {
     let fmt_len = usize::from(u16::from_le_bytes([h[6], h[7]]));
     let file_len = usize::from(u16::from_le_bytes([h[8], h[9]]));
     let body = section.get(at + HEADER_LEN..at + HEADER_LEN + fmt_len + file_len)?;
+    let (mut fmt, mut file) = body.split_at(fmt_len);
+    if h[0] == KIND_PRINTF {
+        fmt = fmt.strip_suffix(&[0])?;
+        file = file.strip_suffix(&[0])?;
+    }
     Some(Entry {
         kind: h[0],
         severity: h[1],
         line: u32::from_le_bytes([h[2], h[3], h[4], h[5]]),
-        fmt: &body[..fmt_len],
-        file: &body[fmt_len..],
+        fmt,
+        file,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_printf_entry_drops_its_strings_nuls() {
+        // What the C macro lays down: both lengths count the NUL.
+        let mut e = [0u8; HEADER_LEN + 6 + 4];
+        e[0] = KIND_PRINTF;
+        e[1] = 20;
+        e[2..6].copy_from_slice(&7u32.to_le_bytes());
+        e[6..8].copy_from_slice(&6u16.to_le_bytes());
+        e[8..10].copy_from_slice(&4u16.to_le_bytes());
+        e[HEADER_LEN..].copy_from_slice(b"n=%d\n\0a.c\0");
+        let got = parse(&e, 0).unwrap();
+        assert_eq!(got.fmt, b"n=%d\n");
+        assert_eq!(got.file, b"a.c");
+        assert_eq!(got.line, 7);
+        // A printf entry without its NUL is not one this build wrote.
+        e[HEADER_LEN + 5] = b'!';
+        assert_eq!(parse(&e, 0), None);
+    }
 
     #[test]
     fn an_entry_round_trips_at_its_offset() {

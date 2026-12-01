@@ -519,6 +519,10 @@ pub fn format_printf(fmt: &str, args: &[Arg]) -> String {
         }
         let Some(&conv) = b.get(i) else { break };
         i += 1;
+        // `%n` prints nothing and the board sends no argument for it.
+        if conv == b'n' {
+            continue;
+        }
         let arg = it.next();
         let sign = |neg: bool| {
             if neg {
@@ -719,6 +723,8 @@ mod tests {
     #[test]
     fn printf_specs_match_c() {
         let a = |v: &[Arg]| v.to_vec();
+        // `%n` takes no argument on the wire and prints nothing.
+        assert_eq!(format_printf("a%nb%d", &a(&[Arg::I(3)])), "ab3");
         assert_eq!(format_printf("seq=%d", &a(&[Arg::I(-5)])), "seq=-5");
         assert_eq!(
             format_printf(

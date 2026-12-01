@@ -190,6 +190,125 @@ pub unsafe extern "C" fn rclc_log_emit_at(
     logger.dispatch(&record);
 }
 
+// RFC-0145 D4: the compact form of a C or C++ call site. `<rclc/log.h>`'s
+// macros reach this through `rclc_log_emit_compact_at` (c-stubs/log_fmt.c),
+// which walks the format's `%` conversions over its `va_list` and hands each
+// argument to one of the `nros_log_compact_push_*` functions below. The
+// frame, its encoding and the console line are `nros_log`'s, the same code a
+// Rust call site reaches.
+
+/// The C walker: given its context and the frame writer, push every argument.
+pub type CompactWalk = unsafe extern "C" fn(ctx: *mut c_void, writer: *mut c_void);
+
+/// Emit one compact record for a C or C++ call site.
+///
+/// `entry` is the call site's `.nros_log` entry; only its address is used.
+/// `line` and `fmt_len` are the call site's, sent so the host can tell a
+/// stale ELF. `walk` is called once, with `ctx` and an opaque writer, while
+/// the record is built; it pushes the arguments.
+///
+/// # Safety
+/// * `logger` is NULL or a handle from `rclc_log_get_logger` /
+///   `rclc_log_default_logger` / `rclc_node_get_logger`.
+/// * `file` is NULL or a NUL-terminated string with static storage duration.
+/// * `walk` is safe to call with `ctx` and the writer it is given, and pushes
+///   only through the `nros_log_compact_push_*` functions.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nros_log_compact_emit(
+    logger: *const c_void,
+    severity: rcl_log_severity_t,
+    entry: *const c_void,
+    line: u32,
+    fmt_len: u32,
+    file: *const c_char,
+    walk: Option<CompactWalk>,
+    ctx: *mut c_void,
+) {
+    if logger.is_null() {
+        return;
+    }
+    ensure_default_sinks();
+    let logger: &'static nros_log::Logger = &*(logger as *const nros_log::Logger);
+    let sev = severity.to_facade();
+    if !logger.is_enabled(sev) {
+        return;
+    }
+    let text = nros_log::__compact::line_at(
+        entry as usize as u32,
+        line,
+        fmt_len as usize,
+        &mut |w: &mut nros_log::__compact::Writer<'_>| {
+            if let Some(walk) = walk {
+                // SAFETY: the caller's promise about `walk`; the writer
+                // outlives the call.
+                unsafe { walk(ctx, (w as *mut nros_log::__compact::Writer<'_>).cast()) };
+            }
+        },
+    );
+    let record = nros_log::Record {
+        severity: sev,
+        logger_name: logger.name(),
+        message: text.as_str(),
+        file: static_str(file).unwrap_or("<nros-c>"),
+        line,
+        timestamp_ns: nros_log::__timestamp_ns(),
+    };
+    logger.dispatch(&record);
+}
+
+/// # Safety
+/// `writer` is the pointer [`nros_log_compact_emit`] handed its walk.
+unsafe fn compact_writer<'a>(writer: *mut c_void) -> &'a mut nros_log::__compact::Writer<'a> {
+    &mut *writer.cast::<nros_log::__compact::Writer<'a>>()
+}
+
+/// Push an unsigned argument into the record being built.
+///
+/// # Safety
+/// `writer` is the pointer [`nros_log_compact_emit`] handed its walk.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nros_log_compact_push_unsigned(writer: *mut c_void, v: u64) {
+    compact_writer(writer).unsigned(v);
+}
+
+/// Push a signed argument into the record being built.
+///
+/// # Safety
+/// `writer` is the pointer [`nros_log_compact_emit`] handed its walk.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nros_log_compact_push_signed(writer: *mut c_void, v: i64) {
+    compact_writer(writer).signed(v);
+}
+
+/// Push a floating-point argument into the record being built.
+///
+/// # Safety
+/// `writer` is the pointer [`nros_log_compact_emit`] handed its walk.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nros_log_compact_push_double(writer: *mut c_void, v: f64) {
+    compact_writer(writer).double(v);
+}
+
+/// Push a string argument into the record being built. NULL is sent as
+/// `(null)`, as glibc prints it.
+///
+/// # Safety
+/// * `writer` is the pointer [`nros_log_compact_emit`] handed its walk.
+/// * `s` is NULL or readable for `len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nros_log_compact_push_bytes(
+    writer: *mut c_void,
+    s: *const c_char,
+    len: usize,
+) {
+    let bytes: &[u8] = if s.is_null() {
+        b"(null)"
+    } else {
+        core::slice::from_raw_parts(s.cast::<u8>(), len)
+    };
+    compact_writer(writer).bytes(bytes);
+}
+
 /// Borrow a caller-owned NUL-terminated C string as a `&'static str`.
 ///
 /// The `'static` is the CALLER's promise, stated in every doc comment that
