@@ -25,3 +25,11 @@ Each of those rewrites source mtimes, so every prebuilt fixture reads
 stale; an incremental build mixes objects from before and after a struct
 append. Fixture families left unrebuilt "pass" on museum binaries, so trust
 only a fresh full sweep.
+
+## How to apply
+
+Order matters: rebuild the in-tree CLI first (`just setup-cli`), then the
+fixtures, because fixtures key on the CLI's source stamp (issue 0466). Run `just
+format` before building fixtures. A CLI rebuild also stales every workspace
+fixture. `just check tier-preconditions` reports every unmet precondition at
+once.

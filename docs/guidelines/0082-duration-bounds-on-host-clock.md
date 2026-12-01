@@ -25,3 +25,8 @@ A simulated kernel (FreeRTOS's POSIX port, QEMU with `-icount`,
 native_sim) counts ticks a loaded host delivers late, so a guest-measured
 duration comes out short: a 200 ms wait was reported as 132 ms at load 64 on 32
 cores (issue 2935).
+
+## How to apply
+
+Assert lower bounds on timing too: an upper-bound-only wake test passes a
+`spin_once` that never waited.
