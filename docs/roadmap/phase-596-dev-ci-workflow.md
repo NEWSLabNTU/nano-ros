@@ -87,34 +87,30 @@ Measured before R1 and after R4. Each item says which metric it moves.
 - Self-hosted runners register with `--ephemeral`.
 - **Acceptance:** two consecutive jobs on one runner see no file from each other.
 
-### W6 — R3: shared compiler cache on the lab NAS (D5)
+### W6 — R3: shared compiler cache through the lab NAS (D5)
 
 - **Status:** OPEN
 - **Issue:** [#5202](https://github.com/NEWSLabNTU/nano-ros/issues/5202)
-- **Owners:** the user deploys the server and the NAS firewall. nros 118
-  configures the clients and measures.
-- **Server:** a WebDAV-capable server for nano-ros on the lab Synology NAS. It is LAN-only, with
-  basic auth and a per-project prefix, and it refuses unauthenticated reads. Candidates in
-  order: Synology's WebDAV Server package plus a scheduled cleanup job, then a WebDAV container
-  (`nginx-dav` or `rclone serve webdav`), then bazel-remote only if a smoke test proves sccache
-  works against it. The container is
-  non-root and unprivileged, with only its data folder mounted. That folder is on SSD if there is
-  one, and excluded from NAS backups and snapshots. The firewall allows lab-internal addresses
-  only.
-- **Clients:** sccache's WebDAV backend, with `SCCACHE_WEBDAV_ENDPOINT`, the
-  `SCCACHE_WEBDAV_USERNAME`/`PASSWORD` basic auth and a per-project `key_prefix`, plus
-  `SCCACHE_BASEDIRS` in the sccache server's environment. The sccache version is pinned to one
-  that supports base directories.
-- **Credentials:** write credentials only on trusted lab hosts and the self-hosted runners. A
-  read-only client gets separate credentials or its own instance.
-- Hosted GitHub runners keep the GitHub Actions cache. Per-host sccache stays as a fallback until
-  the hit rate is proven. A cargo target directory is never shared across workspace roots
-  (GL-0139).
-- **Acceptance:**
-  - a cold build on a second host of a commit another host built shows **over 80%** remote hits,
-    measured and recorded here;
-  - an unauthenticated read is refused;
-  - a read-only credential cannot write;
+- **Owners:** the user sets up the NAS side. nros 118 configures the clients and measures.
+- **Step (a), first:** each host keeps its local sccache directory and syncs it with a NAS
+  shared folder over the existing SFTP access with SSH keys. Before a build, with sccache
+  stopped, it pulls with `rsync --ignore-existing`; after the build it pushes. A NAS age-cleanup
+  job holds the folder to its cap. No new service.
+- **Step (b), the upgrade if the sync delay hurts:** a LAN-only WebDAV container (`nginx-dav` or
+  `rclone serve webdav`; Synology's built-in WebDAV has passwords only). sccache's WebDAV backend
+  uses a bearer token per host (`SCCACHE_WEBDAV_TOKEN`) and a per-project `key_prefix`.
+- **Both:**
+  - `SCCACHE_BASEDIRS` in the sccache server's environment, with the version pinned;
+  - write access only for trusted lab hosts and the self-hosted runners;
+  - the cache folder on SSD if there is one, and excluded from NAS backups and snapshots.
+
+  Hosted GitHub runners keep the GitHub Actions cache. Local sccache stays the fallback. A
+  cargo target directory is never shared across workspace roots (GL-0139).
+- **Acceptance, for each step taken:**
+  - a cold build on a second host, of a commit another host built, shows **over 80%** cache
+    hits, measured and recorded here (in step (a), after a sync);
+  - an unauthorized client cannot read or write;
+  - a read-only client cannot write;
   - local time-to-push is measured before and after.
 
 ### W7 — R4: flakes classified by the solo re-run (D4)

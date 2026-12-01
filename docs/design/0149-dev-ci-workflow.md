@@ -126,49 +126,53 @@ Detection is the existing out-of-band solo re-run. After a red,
 The quarantine and its evidence rule are phase-395 W5's. This decision makes
 the solo re-run the normal path after every red.
 
-### D5 — A compiler cache shared across hosts, on the lab NAS (configure)
+### D5 — A compiler cache shared across hosts, through the lab NAS (configure)
 
-Hosting ruled 2026-12-02 (user).
+Hosting, 2026-12-02 (the user's final pick is pending): two steps, both
+LAN-only, with no public exposure.
 
-- **The server is any WebDAV-capable server on the lab NAS:** LAN-only, basic
-  auth, one prefix per project. Candidates, in order:
-  1. Synology's built-in WebDAV Server package, plus a scheduled cleanup job
-     that holds the cache to its size cap;
-  2. a container serving WebDAV (`nginx-dav` or `rclone serve webdav`);
-  3. bazel-remote, only if a smoke test proves sccache works against it. Its
-     HTTP API serves `/ac/` and `/cas/` paths, and sccache's WebDAV writes
-     have not been shown to land there.
+**(a) First: an rsync-synced cache. No new service.**
 
-  The server is a generic lab service. Each heavy project gets its own
-  instance, or at least its own size cap and credentials, and nano-ros has
-  one. No read is unauthenticated.
-- **The network is the lab's only.** The NAS firewall allows internal lab
-  addresses and nothing else. There is no public exposure and no SSH tunnel
-  (the NAS has no SSH).
-- **The client is sccache's WebDAV backend:**
-  - `SCCACHE_WEBDAV_ENDPOINT` set to the NAS's LAN address;
-  - basic auth through `SCCACHE_WEBDAV_USERNAME` and `SCCACHE_WEBDAV_PASSWORD`;
-  - a `key_prefix` per project;
-  - `SCCACHE_BASEDIRS` in the sccache server's environment, so that two
-    checkouts at different paths share entries.
+- Each host keeps its local sccache directory.
+- Before a build, with the sccache server stopped, the host pulls from a NAS
+  shared folder: `rsync --ignore-existing`, over the NAS's existing SFTP access
+  with SSH keys.
+- After the build it pushes its new entries the same way.
+- A scheduled age-cleanup job on the NAS holds the shared folder to its cap.
+- The cost is that a hit is delayed by the sync interval: one host's build
+  helps the others only after its push and their next pull.
 
-  The sccache version is pinned to one that supports base directories.
+**(b) The upgrade, if the sync delay hurts: a LAN-only WebDAV container.**
+
+- sccache's WebDAV backend, with `SCCACHE_WEBDAV_ENDPOINT` set to the NAS's LAN
+  address and a `key_prefix` per project.
+- A bearer token per host, through `SCCACHE_WEBDAV_TOKEN`, so one host's
+  access can be revoked alone. Synology's built-in WebDAV Server offers
+  passwords only, so the server is a container (`nginx-dav` or
+  `rclone serve webdav`).
+- The container runs non-root and unprivileged, with only its own data folder
+  mounted.
+
+**Both steps:**
+
+- `SCCACHE_BASEDIRS` is set in the sccache server's environment, so that two
+  checkouts at different paths share entries. The sccache version is pinned
+  to one that supports it.
 - **Only trusted writers.** Cache poisoning is the threat. Only trusted lab
-  hosts and the self-hosted runners hold write credentials. A read-only client
-  gets separate credentials, or an instance of its own.
-- **A contained server.** A container runs non-root and unprivileged, with only
-  its own data folder mounted. The cache folder sits on SSD where there is one,
-  and is excluded from NAS backups and snapshots.
-- **Hosted GitHub runners keep the GitHub Actions cache.** Each host keeps its
-  local sccache as a fallback until the shared hit rate is proven.
-- **The measure:** the hit rate on a cold build from a second host. The target
-  is over 80%.
+  hosts and the self-hosted runners can write: SFTP keys in (a), write tokens
+  in (b). A read-only client gets read-only access or its own folder.
+- The cache folder sits on SSD where there is one, and is excluded from NAS
+  backups and snapshots.
+- Hosted GitHub runners keep the GitHub Actions cache. Each host's local
+  sccache stays as the fallback.
+- **The measure:** the hit rate on a cold build from a second host, over 80%.
+  In (a) the second host builds after a sync.
 - A cargo target directory is **never** shared across workspace roots: two
   roots in one directory build two copies of every shared crate, and they
   collide (issue 0616, GL-0139).
 
-The user deploys the server and the firewall. nros 118 configures the clients
-and measures.
+The user sets up the NAS side (the shared folder, SFTP keys and cleanup for
+(a), the container for (b)). nros 118 configures the clients and measures.
 
 ### D6 — A free-space floor and a weekly sweep (adopt + configure)
 
@@ -242,6 +246,6 @@ D10 goes with RFC-0148's phase-595 W8.
 
 - 2026-12-02: drafted from the user-approved decisions D1–D10. D3 rewritten the
   same day by the user's ruling: issues and phase tracking move to GitHub.
-- 2026-12-02: D5's hosting ruled by the user: a LAN-only WebDAV server on
-  the lab NAS behind sccache's WebDAV backend (Synology WebDAV first, a WebDAV container second, bazel-remote only after a
-  smoke test).
+- 2026-12-02: D5's hosting written as two steps, pending the user's pick: an
+  rsync-synced NAS folder first, and a LAN-only WebDAV container with per-host
+  tokens as the upgrade.
