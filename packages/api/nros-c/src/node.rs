@@ -2536,13 +2536,22 @@ mod env_identity_route_tests {
         sync::{Mutex, MutexGuard},
     };
 
+    /// This thread's key for `set_for_tests`, spelled as nros-node's route
+    /// tests spell it: the address of a thread-local.
+    fn thread_key() -> usize {
+        std::thread_local!(static K: u8 = const { 0 });
+        K.with(|k| core::ptr::from_ref(k) as usize)
+    }
+
+    /// The view is read only by the thread that set it (issue 3064); these
+    /// tests take turns because there is one view.
     static LOCK: Mutex<()> = Mutex::new(());
 
     struct Env(#[allow(dead_code)] MutexGuard<'static, ()>);
     impl Env {
-        fn set(name: Option<&str>, ns: Option<&str>, count: Option<usize>) -> Self {
+        fn set(name: Option<&'static str>, ns: Option<&'static str>, count: Option<usize>) -> Self {
             let g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-            set_for_tests(name, ns, count);
+            set_for_tests(thread_key, name, ns, count);
             Env(g)
         }
     }
@@ -2598,5 +2607,44 @@ mod env_identity_route_tests {
             init(b"talker\0", b"/fleet\0"),
             ("talker".into(), "/w0ns2".into())
         );
+    }
+
+    /// Issue 3064: a C node initialised on another thread while a route test
+    /// holds its view keeps its stated identity. The writer's own node proves
+    /// the view was live the whole time.
+    #[test]
+    fn a_route_view_is_invisible_to_a_node_initialised_on_another_thread() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, AtomicUsize, Ordering},
+        };
+        const ROUNDS: usize = 2000;
+        let stop = Arc::new(AtomicBool::new(false));
+        let rounds = Arc::new(AtomicUsize::new(0));
+        let writer = {
+            let (stop, rounds) = (stop.clone(), rounds.clone());
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::Acquire) {
+                    let _e = Env::set(Some("w0node"), Some("/w0ns2"), Some(1));
+                    assert_eq!(
+                        init(b"talker\0", b"/fleet\0"),
+                        ("w0node".into(), "/w0ns2".into())
+                    );
+                    rounds.fetch_add(1, Ordering::AcqRel);
+                }
+            })
+        };
+        let mut built = 0;
+        // A writer that panicked stops counting: stop and let `join` report it.
+        while (built < ROUNDS || rounds.load(Ordering::Acquire) < ROUNDS) && !writer.is_finished() {
+            assert_eq!(
+                init(b"talker\0", b"/fleet\0"),
+                ("talker".into(), "/fleet".into()),
+                "round {built}: another thread's view reached this node"
+            );
+            built += 1;
+        }
+        stop.store(true, Ordering::Release);
+        writer.join().expect("the writer's own node took the view");
     }
 }

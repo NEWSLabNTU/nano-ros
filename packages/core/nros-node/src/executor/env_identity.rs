@@ -28,9 +28,15 @@
 //! before any executor exists. They are installed once, by the edge that read
 //! them; nothing on an embedded target installs anything, so there every node
 //! keeps its stated identity, as before.
+//!
+//! Tests never touch those slots. The route tests' values are a
+//! view only the thread that set them reads ([`set_for_tests`]): a global
+//! override, serialised by a lock only those tests took, renamed a parallel
+//! test's `talker` to `w0node` under load.
 
+// Test isolation of the route view: issue 3064.
 use core::cell::UnsafeCell;
-use portable_atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use portable_atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicUsize, Ordering};
 
 /// A node name or namespace is held in 64 bytes everywhere in the executor
 /// (`NodeRecord`), so a longer value could never be applied.
@@ -83,11 +89,6 @@ impl Slot {
         true
     }
 
-    /// Test hook only (`set_for_tests`): forget the value.
-    fn reset(&self) {
-        self.state.store(EMPTY, Ordering::Release);
-    }
-
     fn get(&self) -> Option<&str> {
         if self.state.load(Ordering::Acquire) != READY {
             return None;
@@ -107,43 +108,155 @@ static WARNED_RENAME: AtomicBool = AtomicBool::new(false);
 static NOTED_NAME_IGNORED: AtomicBool = AtomicBool::new(false);
 static WARNED_NAMESPACE: AtomicBool = AtomicBool::new(false);
 
-/// Test hook: `NO_OVERRIDE` reads the build's [`crate::config::STATED_NODE_COUNT`];
-/// `OVERRIDE_UNSTATED` answers `None`; any other value is that count.
-static COUNT_OVERRIDE: AtomicUsize = AtomicUsize::new(NO_OVERRIDE);
-const NO_OVERRIDE: usize = usize::MAX;
-const OVERRIDE_UNSTATED: usize = usize::MAX - 1;
+/// What the rule reads: the environment's values and the image's stated node
+/// count. Production reads the slots and the build's
+/// [`crate::config::STATED_NODE_COUNT`]; a thread holding a test view reads
+/// that instead.
+#[derive(Clone, Copy)]
+struct View {
+    name: Option<&'static str>,
+    namespace: Option<&'static str>,
+    count: Option<usize>,
+}
 
-/// The image's stated node count, as the rule reads it.
-fn stated_count() -> Option<usize> {
-    match COUNT_OVERRIDE.load(Ordering::Acquire) {
-        NO_OVERRIDE => crate::config::STATED_NODE_COUNT,
-        OVERRIDE_UNSTATED => None,
-        n => Some(n),
+fn view() -> View {
+    if let Some(v) = TEST_VIEW.for_this_thread() {
+        return v;
+    }
+    View {
+        name: ENV_NODE_NAME.get(),
+        namespace: ENV_NODE_NAMESPACE.get(),
+        count: crate::config::STATED_NODE_COUNT,
     }
 }
 
-/// Test hook for the route tests (Rust here, C in `nros-c`): install `name` /
-/// `namespace` as if the environment had them, and answer `count` as the
-/// image's stated node count, replacing whatever a previous call installed and
-/// re-arming the once-per-process messages. Never called outside tests: the
-/// count of a real image is a build fact, not something to set.
+/// A test's identity of its own thread, as the caller computes it (the
+/// address of one of its thread-locals). Never 0.
 #[doc(hidden)]
-pub fn set_for_tests(name: Option<&str>, namespace: Option<&str>, count: Option<usize>) {
-    ENV_NODE_NAME.reset();
-    ENV_NODE_NAMESPACE.reset();
-    install(name, namespace);
-    COUNT_OVERRIDE.store(count.unwrap_or(OVERRIDE_UNSTATED), Ordering::Release);
+pub type ThreadKey = fn() -> usize;
+
+/// The route tests' view (issue 3064). It is read only on the thread whose
+/// key is `owner`, so a test building a node on any other thread reads the
+/// slots, which no test writes. The fields are written while `owner` is 0 and
+/// published by the release store of `owner`; another thread never reads
+/// them, because its key differs. One view at a time: its users serialise.
+struct TestView {
+    owner: AtomicUsize,
+    key: AtomicPtr<()>,
+    name: StaticStr,
+    namespace: StaticStr,
+    count: AtomicUsize,
+}
+
+/// `count` encoding: no stated count.
+const VIEW_UNSTATED: usize = usize::MAX;
+
+/// An optional `&'static str` in atomics (pointer 0 = none).
+struct StaticStr {
+    ptr: AtomicPtr<u8>,
+    len: AtomicUsize,
+}
+
+impl StaticStr {
+    const fn new() -> Self {
+        Self {
+            ptr: AtomicPtr::new(core::ptr::null_mut()),
+            len: AtomicUsize::new(0),
+        }
+    }
+
+    fn store(&self, v: Option<&'static str>) {
+        let (p, n) = v.map_or((core::ptr::null_mut(), 0), |s| {
+            (s.as_ptr().cast_mut(), s.len())
+        });
+        self.len.store(n, Ordering::Relaxed);
+        self.ptr.store(p, Ordering::Relaxed);
+    }
+
+    fn load(&self) -> Option<&'static str> {
+        let p = self.ptr.load(Ordering::Relaxed);
+        if p.is_null() {
+            return None;
+        }
+        // SAFETY: `p`/`len` were stored together from a `&'static str` by the
+        // thread now reading them (`TestView` is read only by its owner).
+        let bytes = unsafe { core::slice::from_raw_parts(p, self.len.load(Ordering::Relaxed)) };
+        core::str::from_utf8(bytes).ok()
+    }
+}
+
+impl TestView {
+    const fn new() -> Self {
+        Self {
+            owner: AtomicUsize::new(0),
+            key: AtomicPtr::new(core::ptr::null_mut()),
+            name: StaticStr::new(),
+            namespace: StaticStr::new(),
+            count: AtomicUsize::new(VIEW_UNSTATED),
+        }
+    }
+
+    fn for_this_thread(&self) -> Option<View> {
+        let owner = self.owner.load(Ordering::Acquire);
+        if owner == 0 {
+            return None;
+        }
+        let key = self.key.load(Ordering::Acquire);
+        if key.is_null() {
+            return None;
+        }
+        // SAFETY: `key` was stored from a `ThreadKey` in `set_for_tests`, and a
+        // function pointer round-trips through a data pointer on every target
+        // this crate builds for.
+        let key: ThreadKey = unsafe { core::mem::transmute::<*mut (), ThreadKey>(key) };
+        if key() != owner {
+            return None;
+        }
+        let count = self.count.load(Ordering::Relaxed);
+        Some(View {
+            name: self.name.load(),
+            namespace: self.namespace.load(),
+            count: (count != VIEW_UNSTATED).then_some(count),
+        })
+    }
+}
+
+static TEST_VIEW: TestView = TestView::new();
+
+/// Test hook for the route tests (Rust here, C in `nros-c`): on THIS thread
+/// only, as `key` identifies it, read `name` / `namespace` as if the
+/// environment had them and `count` as the image's stated node count, and
+/// re-arm the once-per-process messages. Every other thread keeps reading the
+/// process's real slots, which a test never writes. The callers
+/// serialise: one view at a time. Never called outside tests: the count of a
+/// real image is a build fact, not something to set.
+// Issue 3064: a global override here renamed parallel tests' nodes.
+#[doc(hidden)]
+pub fn set_for_tests(
+    key: ThreadKey,
+    name: Option<&'static str>,
+    namespace: Option<&'static str>,
+    count: Option<usize>,
+) {
+    let me = key();
+    debug_assert_ne!(me, 0, "a thread key is never 0");
+    TEST_VIEW.owner.store(0, Ordering::Release);
+    TEST_VIEW.name.store(name);
+    TEST_VIEW.namespace.store(namespace);
+    TEST_VIEW
+        .count
+        .store(count.unwrap_or(VIEW_UNSTATED), Ordering::Relaxed);
+    TEST_VIEW.key.store(key as *mut (), Ordering::Release);
+    TEST_VIEW.owner.store(me, Ordering::Release);
     for f in [&WARNED_RENAME, &NOTED_NAME_IGNORED, &WARNED_NAMESPACE] {
         f.store(false, Ordering::Release);
     }
 }
 
-/// Test hook: back to "the environment said nothing", the build's own count.
+/// Test hook: end this test's view; its thread reads the real slots again.
 #[doc(hidden)]
 pub fn clear_for_tests() {
-    ENV_NODE_NAME.reset();
-    ENV_NODE_NAMESPACE.reset();
-    COUNT_OVERRIDE.store(NO_OVERRIDE, Ordering::Release);
+    TEST_VIEW.owner.store(0, Ordering::Release);
 }
 
 /// Record the environment's node name and namespace for this process.
@@ -179,14 +292,15 @@ pub fn install(node_name: Option<&str>, namespace: Option<&str>) {
 /// image states exactly one node.
 #[must_use]
 pub fn renames_node() -> bool {
-    ENV_NODE_NAME.get().is_some() && stated_count() == Some(1)
+    let v = view();
+    v.name.is_some() && v.count == Some(1)
 }
 
 /// Whether this process's `$NROS_NODE_NAMESPACE` replaces every node's
 /// namespace.
 #[must_use]
 pub fn replaces_namespace() -> bool {
-    ENV_NODE_NAMESPACE.get().is_some()
+    view().namespace.is_some()
 }
 
 /// What the environment did to `$NROS_NODE_NAME`, for the notice and the tests.
@@ -256,13 +370,8 @@ pub fn resolve<'a>(
 /// legacy `rclc_node_init_ex`.
 #[must_use]
 pub fn apply<'a>(stated_name: &'a str, stated_namespace: &'a str) -> Resolved<'a> {
-    let r = resolve(
-        ENV_NODE_NAME.get(),
-        ENV_NODE_NAMESPACE.get(),
-        stated_count(),
-        stated_name,
-        stated_namespace,
-    );
+    let v = view();
+    let r = resolve(v.name, v.namespace, v.count, stated_name, stated_namespace);
     let logger = || nros_log::get_logger("nros");
     match r.name_rule {
         NameRule::Renamed
@@ -280,7 +389,7 @@ pub fn apply<'a>(stated_name: &'a str, stated_namespace: &'a str) -> Resolved<'a
                 logger(),
                 "NROS_NODE_NAME={} is ignored: this image creates {} nodes, and one name \
                  cannot name them all. Name each node in system.toml, or with a launch remap",
-                ENV_NODE_NAME.get().unwrap_or(""),
+                v.name.unwrap_or(""),
                 n
             );
         }
@@ -290,7 +399,7 @@ pub fn apply<'a>(stated_name: &'a str, stated_namespace: &'a str) -> Resolved<'a
                 "NROS_NODE_NAME={} is ignored: this image does not state how many nodes it \
                  creates ([image] node_count, which `nros build` writes from the contract), \
                  so a rename could collide. Name the node in system.toml, or with a launch remap",
-                ENV_NODE_NAME.get().unwrap_or("")
+                v.name.unwrap_or("")
             );
         }
         _ => {}
@@ -386,15 +495,23 @@ mod route_tests {
     use crate::{executor::Executor, mock::MockSession};
     use std::sync::{Mutex, MutexGuard};
 
-    /// The slots are process-wide: these tests take turns, and put the
-    /// environment back for every other test in the binary.
+    /// This thread's key for `set_for_tests`: the address of a thread-local,
+    /// distinct for every live thread. nros-c's route tests spell the same.
+    fn thread_key() -> usize {
+        std::thread_local!(static K: u8 = const { 0 });
+        K.with(|k| core::ptr::from_ref(k) as usize)
+    }
+
+    /// The view is read only by the thread that set it (issue 3064), so no
+    /// other test sees it; these tests still take turns, because there is
+    /// one view.
     static LOCK: Mutex<()> = Mutex::new(());
 
     struct Env(#[allow(dead_code)] MutexGuard<'static, ()>);
     impl Env {
-        fn set(name: Option<&str>, ns: Option<&str>, count: Option<usize>) -> Self {
+        fn set(name: Option<&'static str>, ns: Option<&'static str>, count: Option<usize>) -> Self {
             let g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-            set_for_tests(name, ns, count);
+            set_for_tests(thread_key, name, ns, count);
             Env(g)
         }
     }
@@ -471,5 +588,57 @@ mod route_tests {
             .resolve_entity_name_on(Some(id), "chatter")
             .expect("resolve");
         assert_eq!(r.as_str(), "/remapped");
+    }
+
+    /// Issue 3064: a node built on another thread while a route test holds its
+    /// view keeps its stated identity, and neither rule reads the view there.
+    /// The writer's own node proves the view was live the whole time.
+    #[test]
+    fn a_route_view_is_invisible_to_a_node_built_on_another_thread() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, AtomicUsize, Ordering},
+        };
+        const ROUNDS: usize = 2000;
+        let stop = Arc::new(AtomicBool::new(false));
+        let rounds = Arc::new(AtomicUsize::new(0));
+        let writer = {
+            let (stop, rounds) = (stop.clone(), rounds.clone());
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::Acquire) {
+                    let _e = Env::set(Some("w0node"), Some("/w0ns2"), Some(1));
+                    let mut exec: Executor = Executor::from_session(MockSession::new());
+                    let id = exec.node_builder("talker").build().expect("node");
+                    assert_eq!(identity(&exec, id), ("w0node".into(), "/w0ns2".into()));
+                    rounds.fetch_add(1, Ordering::AcqRel);
+                }
+            })
+        };
+        let mut built = 0;
+        // A writer that panicked stops counting: stop and let `join` report it.
+        while (built < ROUNDS || rounds.load(Ordering::Acquire) < ROUNDS) && !writer.is_finished() {
+            assert!(
+                !super::renames_node(),
+                "round {built}: another thread's view renamed"
+            );
+            assert!(
+                !super::replaces_namespace(),
+                "round {built}: another thread's view replaced the namespace"
+            );
+            let mut exec: Executor = Executor::from_session(MockSession::new());
+            let id = exec.node_builder("talker").build().expect("node");
+            let (name, ns) = identity(&exec, id);
+            assert_eq!(
+                name, "talker",
+                "round {built}: renamed by another thread's view"
+            );
+            assert_ne!(
+                ns, "/w0ns2",
+                "round {built}: re-namespaced by another thread's view"
+            );
+            built += 1;
+        }
+        stop.store(true, Ordering::Release);
+        writer.join().expect("the writer's own node took the view");
     }
 }
