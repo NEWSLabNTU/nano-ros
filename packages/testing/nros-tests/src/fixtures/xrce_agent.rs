@@ -387,6 +387,46 @@ impl XrceAgent {
     }
 }
 
+/// Issue 3071 — what [`wait_for_xrce_client_ready`] needs to know about the
+/// Agent a client talks to, so one wait serves the UDP Agent ([`XrceAgent`])
+/// and the serial one ([`XrceSerialAgent`]) alike.
+pub trait XrceAgentWatch {
+    /// `None` while the Agent runs, else how it ended.
+    fn exit_state(&mut self) -> Option<String>;
+    /// The Agent's whole output so far, stdout and stderr.
+    fn output(&self) -> String;
+    /// Which Agent this is, for a failure report.
+    fn describe(&self) -> String;
+}
+
+impl XrceAgentWatch for XrceAgent {
+    fn exit_state(&mut self) -> Option<String> {
+        XrceAgent::exit_state(self)
+    }
+    fn output(&self) -> String {
+        XrceAgent::output(self)
+    }
+    fn describe(&self) -> String {
+        format!("XRCE Agent on udp port {}", self.port)
+    }
+}
+
+impl XrceAgentWatch for XrceSerialAgent {
+    fn exit_state(&mut self) -> Option<String> {
+        match self.agent_handle.try_wait() {
+            Ok(None) => None,
+            Ok(Some(status)) => Some(format!("had exited ({status})")),
+            Err(e) => Some(format!("state unknown ({e})")),
+        }
+    }
+    fn output(&self) -> String {
+        std::fs::read_to_string(&self.log.path).unwrap_or_default()
+    }
+    fn describe(&self) -> String {
+        format!("serial XRCE Agent on {}", self.client_ptys.join(", "))
+    }
+}
+
 /// Issue 3071 (B63) — how long an XRCE client image may go without ANY
 /// session outcome before [`wait_for_xrce_client_ready`] calls it stalled.
 ///
@@ -417,17 +457,33 @@ pub const XRCE_CLIENT_OUTCOME_WATCHDOG: Duration = Duration::from_secs(45);
 /// output, stdout and stderr together.
 pub fn wait_for_xrce_client_ready(
     client: &mut crate::process::ManagedProcess,
-    agent: &mut XrceAgent,
+    agent: &mut impl XrceAgentWatch,
     marker: &str,
 ) -> TestResult<String> {
     wait_for_xrce_client_ready_within(client, agent, marker, XRCE_CLIENT_OUTCOME_WATCHDOG)
+}
+
+/// Issue 3071 — the readiness wait of a test that runs one client over
+/// several RMWs. Over XRCE (`agent` is `Some`) it is
+/// [`wait_for_xrce_client_ready`]. Over any other RMW the client opens no XRCE
+/// session, and `other_rmw` bounds the wait as it did before.
+pub fn wait_for_client_ready(
+    client: &mut crate::process::ManagedProcess,
+    agent: Option<&mut XrceAgent>,
+    marker: &str,
+    other_rmw: Duration,
+) -> TestResult<String> {
+    match agent {
+        Some(agent) => wait_for_xrce_client_ready(client, agent, marker),
+        None => client.wait_for_output_pattern(marker, other_rmw),
+    }
 }
 
 /// [`wait_for_xrce_client_ready`] with the watchdog named: for the negative
 /// control, and for nothing else.
 pub fn wait_for_xrce_client_ready_within(
     client: &mut crate::process::ManagedProcess,
-    agent: &mut XrceAgent,
+    agent: &mut impl XrceAgentWatch,
     marker: &str,
     watchdog: Duration,
 ) -> TestResult<String> {
@@ -444,9 +500,8 @@ pub fn wait_for_xrce_client_ready_within(
         }
         let why = if let Some(state) = agent.exit_state() {
             format!(
-                "the XRCE Agent on udp port {} {state} before the client reported a session, \
-                 so no session could open",
-                agent.port()
+                "the {} {state} before the client reported a session, so no session could open",
+                agent.describe()
             )
         } else if !client.is_running() {
             let status = match client.handle_mut().try_wait() {
@@ -475,10 +530,10 @@ pub fn wait_for_xrce_client_ready_within(
             .unwrap_or_else(|| "still running".to_string());
         return Err(TestError::ProcessFailed(format!(
             "{} never printed `{marker}`: {why}.\n\
-             XRCE Agent on udp port {}: {agent_state}; its output:\n{}\n\
+             {}: {agent_state}; its output:\n{}\n\
              {}'s output (stdout and stderr):\n{}",
             client.name(),
-            agent.port(),
+            agent.describe(),
             AgentLog::tail(&agent.output()),
             client.name(),
             if seen.is_empty() {
@@ -1072,6 +1127,155 @@ mod tests {
             ports.len(),
             total,
             "two concurrently-held leases shared a port"
+        );
+    }
+}
+
+/// Issue 3071 — the class guard: no test waits a FIXED duration for an XRCE
+/// client's readiness.
+///
+/// A fixed budget on a client's session setup fails under load with nothing
+/// that names the stage (B63's listener printed nothing within 8 s), and the
+/// many `let _ =` forms of it discarded the failure altogether. So inside any
+/// test function that holds an XRCE Agent, a `wait_for_output_pattern` or an
+/// `expect_ready` is refused unless the 4 lines above it say why it is not a
+/// readiness wait (`// Not an XRCE readiness wait: <why>`): a result after a
+/// request, a zenoh peer in a bridge test, a callback a `ros2` call drove.
+/// Readiness goes through [`wait_for_xrce_client_ready`], or
+/// [`wait_for_client_ready`] in a test that runs several RMWs.
+#[cfg(test)]
+mod xrce_readiness_guard {
+    use std::path::Path;
+
+    const EXEMPTION: &str = "Not an XRCE readiness wait";
+    const FIXED_WAITS: [&str; 2] = [".wait_for_output_pattern(", ".expect_ready("];
+    /// How far above a wait its exemption may sit (a `let x = proc` line and
+    /// a comment block above it).
+    const EXEMPTION_REACH: usize = 4;
+
+    /// A line without its `//` comment.
+    fn code(line: &str) -> &str {
+        line.split("//").next().unwrap_or("")
+    }
+
+    fn is_fn_start(line: &str) -> bool {
+        let mut t = line.trim_start();
+        if let Some(rest) = t.strip_prefix("pub") {
+            t = match rest.strip_prefix('(') {
+                Some(scoped) => scoped.split_once(')').map_or("", |(_, r)| r),
+                None => rest,
+            }
+            .trim_start();
+        }
+        t.starts_with("fn ")
+    }
+
+    /// Does the line hold an XRCE Agent: the type, or a binding named for it.
+    fn names_an_agent(line: &str) -> bool {
+        code(line)
+            .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .any(|w| matches!(w, "XrceAgent" | "XrceSerialAgent" | "agent" | "_agent"))
+    }
+
+    /// The 1-based lines of `src` holding a fixed wait, inside a function that
+    /// holds an XRCE Agent, with no exemption above it. A wait belongs to the
+    /// innermost function whose body contains it.
+    pub(super) fn unexcused_waits(src: &str) -> Vec<usize> {
+        let lines: Vec<&str> = src.lines().collect();
+        let mut fns = Vec::new();
+        for (start, line) in lines.iter().enumerate() {
+            if !is_fn_start(line) {
+                continue;
+            }
+            let mut depth = 0i64;
+            let mut opened = false;
+            for (end, l) in lines.iter().enumerate().skip(start) {
+                let c = code(l);
+                depth += c.matches('{').count() as i64 - c.matches('}').count() as i64;
+                opened |= c.contains('{');
+                if opened && depth <= 0 {
+                    fns.push((start, end));
+                    break;
+                }
+                if !opened && c.contains(';') {
+                    break; // a declaration, no body
+                }
+            }
+        }
+        let mut out = Vec::new();
+        for (i, line) in lines.iter().enumerate() {
+            if !FIXED_WAITS.iter().any(|w| code(line).contains(w)) {
+                continue;
+            }
+            let Some(&(start, end)) = fns.iter().filter(|(s, e)| *s <= i && i <= *e).max() else {
+                continue;
+            };
+            if !lines[start..=end].iter().any(|l| names_an_agent(l)) {
+                continue;
+            }
+            let from = start.max(i.saturating_sub(EXEMPTION_REACH));
+            if lines[from..=i].iter().any(|l| l.contains(EXEMPTION)) {
+                continue;
+            }
+            out.push(i + 1);
+        }
+        out
+    }
+
+    /// The guard's own negative control: it refuses the shape, takes the
+    /// exemption, and leaves a function with no XRCE Agent alone.
+    #[test]
+    fn a_fixed_wait_on_an_xrce_client_is_refused() {
+        let fixed = "fn t() {\n    let mut agent = XrceAgent::start_unique().unwrap();\n    \
+                     let _ = p.wait_for_output_pattern(M, D);\n}\n";
+        assert_eq!(unexcused_waits(fixed), vec![3]);
+        let role = fixed.replace("p.wait_for_output_pattern(M, D)", "p.expect_ready(R, L, D)");
+        assert_eq!(unexcused_waits(&role), vec![3]);
+        let serial = fixed.replace("XrceAgent::start_unique()", "XrceSerialAgent::start(1)");
+        assert_eq!(unexcused_waits(&serial), vec![3]);
+        let in_a_method = "impl Bus {\n    fn start(&mut self) {\n        \
+                           p.wait_for_output_pattern(M, D).unwrap();\n        \
+                           let _a = self._agent.as_mut();\n    }\n}\n";
+        assert_eq!(unexcused_waits(in_a_method), vec![3]);
+        let excused = fixed.replace(
+            "    let _ = p.wait",
+            "    // Not an XRCE readiness wait: a reply.\n    let _ = p.wait",
+        );
+        assert!(unexcused_waits(&excused).is_empty());
+        let zenoh = "fn t() {\n    let r = ZenohRouter::start_unique();\n    \
+                     p.wait_for_output_pattern(M, D).unwrap();\n}\n";
+        assert!(unexcused_waits(zenoh).is_empty());
+    }
+
+    #[test]
+    fn no_test_waits_a_fixed_duration_for_an_xrce_client() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(&dir).expect("read the nros-tests tests dir") {
+            let path = entry.expect("a tests dir entry").path();
+            if path.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
+            let src = std::fs::read_to_string(&path).expect("read a test source");
+            let name = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            found.extend(
+                unexcused_waits(&src)
+                    .into_iter()
+                    .map(|n| format!("{name}:{n}")),
+            );
+        }
+        assert!(
+            found.is_empty(),
+            "issue 3071: a fixed-duration wait in a test that holds an XRCE Agent. Wait \
+             for a client's readiness with `wait_for_xrce_client_ready` (or \
+             `wait_for_client_ready` across RMWs), which ends on the client's own session \
+             outcome and names the stage. A wait that is not on readiness carries \
+             `// {EXEMPTION}: <why>` in the {EXEMPTION_REACH} lines above it.\n  {}",
+            found.join("\n  ")
         );
     }
 }

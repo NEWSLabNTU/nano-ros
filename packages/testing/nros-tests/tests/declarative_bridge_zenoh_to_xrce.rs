@@ -144,6 +144,8 @@ fn declarative_zenoh_to_xrce_bridge_to_nros_listener(zenohd_unique: ZenohRouter)
         .env("NROS_LOCATOR", &zenoh_locator);
     let mut talker = ManagedProcess::spawn_image(talker_cmd, "native-rs-talker-xrce-bridge")
         .expect("spawn talker");
+    // Not an XRCE readiness wait: this talker is a zenoh client of the
+    // router, and opens no XRCE session.
     talker
         .wait_for_output_pattern(
             nros_tests::output::INT32_TALKER_LOG_PREFIX,

@@ -11,8 +11,8 @@ use nros_tests::{
     count_pattern,
     fixtures::{
         ManagedProcess, XrceAgent, ZenohRouter, or_unmet, qemu_large_msg_test_binary,
-        require_xrce_agent, require_zenohd, xrce_stress_test_binary,
-        xrce_stress_test_large_buf_binary, zenoh_stress_test_binary,
+        require_xrce_agent, require_zenohd, wait_for_client_ready, wait_for_xrce_client_ready,
+        xrce_stress_test_binary, xrce_stress_test_large_buf_binary, zenoh_stress_test_binary,
         zenoh_stress_test_large_buf_binary, zenohd_unique,
     },
 };
@@ -291,7 +291,7 @@ fn test_zenoh_e2e_large_receive(
 fn xrce_roundtrip(binary: &std::path::Path, payload: &str, topic: &str) -> String {
     use std::process::Command;
 
-    let agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
+    let mut agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
     let addr = agent.addr();
 
     let mut listener_cmd = Command::new(binary);
@@ -304,8 +304,9 @@ fn xrce_roundtrip(binary: &std::path::Path, payload: &str, topic: &str) -> Strin
         .env("TIMEOUT_SECS", "20");
     let mut listener = ManagedProcess::spawn_image(listener_cmd, "xrce-ring-listener")
         .expect("Failed to start listener");
-    listener
-        .wait_for_output_pattern("Ready: listening", Duration::from_secs(10))
+    // Issue 3071 — "Ready: listening" follows the listener's XRCE session and
+    // subscription, so the wait ends on that session's outcome, not 10 s.
+    wait_for_xrce_client_ready(&mut listener, &mut agent, "Ready: listening")
         .expect("XRCE listener did not become ready");
 
     let mut talker_cmd = Command::new(binary);
@@ -582,7 +583,7 @@ fn test_xrce_e2e_integrity(xrce_stress_test_binary: PathBuf) {
     require_xrce_agent();
 
     let _xrce_guard = XRCE_LARGE_MSG_LOCK.lock().expect("XRCE test lock poisoned");
-    let agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
+    let mut agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
     let addr = agent.addr();
 
     // Start listener
@@ -597,8 +598,9 @@ fn test_xrce_e2e_integrity(xrce_stress_test_binary: PathBuf) {
     let mut listener = ManagedProcess::spawn_image(listener_cmd, "xrce-stress-listener")
         .expect("Failed to start listener");
 
-    listener
-        .wait_for_output_pattern("Ready: listening", Duration::from_secs(10))
+    // Issue 3071 — "Ready: listening" follows the listener's XRCE session and
+    // subscription, so the wait ends on that session's outcome, not 10 s.
+    wait_for_xrce_client_ready(&mut listener, &mut agent, "Ready: listening")
         .expect("XRCE stress listener did not become ready");
 
     // Start talker
@@ -689,7 +691,7 @@ fn test_xrce_throughput_100hz(xrce_stress_test_binary: PathBuf) {
     require_xrce_agent();
 
     let _xrce_guard = XRCE_LARGE_MSG_LOCK.lock().expect("XRCE test lock poisoned");
-    let agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
+    let mut agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
     let addr = agent.addr();
 
     let mut listener_cmd = Command::new(&xrce_stress_test_binary);
@@ -703,8 +705,9 @@ fn test_xrce_throughput_100hz(xrce_stress_test_binary: PathBuf) {
     let mut listener = ManagedProcess::spawn_image(listener_cmd, "xrce-100hz-listener")
         .expect("Failed to start listener");
 
-    listener
-        .wait_for_output_pattern("Ready: listening", Duration::from_secs(10))
+    // Issue 3071 — "Ready: listening" follows the listener's XRCE session and
+    // subscription, so the wait ends on that session's outcome, not 10 s.
+    wait_for_xrce_client_ready(&mut listener, &mut agent, "Ready: listening")
         .expect("XRCE 100Hz listener did not become ready");
 
     let mut talker_cmd = Command::new(&xrce_stress_test_binary);
@@ -747,7 +750,7 @@ fn test_xrce_throughput_burst(xrce_stress_test_binary: PathBuf) {
     require_xrce_agent();
 
     let _xrce_guard = XRCE_LARGE_MSG_LOCK.lock().expect("XRCE test lock poisoned");
-    let agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
+    let mut agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
     let addr = agent.addr();
 
     let mut listener_cmd = Command::new(&xrce_stress_test_binary);
@@ -761,8 +764,9 @@ fn test_xrce_throughput_burst(xrce_stress_test_binary: PathBuf) {
     let mut listener = ManagedProcess::spawn_image(listener_cmd, "xrce-burst-listener")
         .expect("Failed to start listener");
 
-    listener
-        .wait_for_output_pattern("Ready: listening", Duration::from_secs(10))
+    // Issue 3071 — "Ready: listening" follows the listener's XRCE session and
+    // subscription, so the wait ends on that session's outcome, not 10 s.
+    wait_for_xrce_client_ready(&mut listener, &mut agent, "Ready: listening")
         .expect("XRCE burst listener did not become ready");
 
     let mut talker_cmd = Command::new(&xrce_stress_test_binary);
@@ -957,9 +961,14 @@ fn large_message_is_delivered_intact_on_the_host(
 
     let mut listener = ManagedProcess::spawn_image(command("listener"), "large-msg-listener")
         .expect("spawn the large-message listener");
-    listener
-        .wait_for_output_pattern(LARGE_MSG_READY_MARKER, Duration::from_secs(15))
-        .expect("the large-message listener did not become ready");
+    // Issue 3071 — over XRCE the wait ends on the listener's session outcome.
+    wait_for_client_ready(
+        &mut listener,
+        _agent.as_mut(),
+        LARGE_MSG_READY_MARKER,
+        Duration::from_secs(15),
+    )
+    .expect("the large-message listener did not become ready");
     let mut talker = ManagedProcess::spawn_image(command("talker"), "large-msg-talker")
         .expect("spawn the large-message talker");
 
