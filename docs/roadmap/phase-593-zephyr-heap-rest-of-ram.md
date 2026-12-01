@@ -196,7 +196,7 @@ What the numbers decide for W4:
 ### W3 — The floor and the span stay visible
 
 - **Owner:** unassigned.
-- **Status:** PARTLY DONE (2026-12-01). The floor symbol and the boot print landed with
+- **Status:** OPEN. Partly done 2026-12-01: the floor symbol and the boot print landed with
   W1. `just mem-report` on the mps2_an385 C talker prints statics 365,160 B,
   floor 114,688 B and arena 3,829,136 B at 0x20059270..0x20400000, the same
   arena and floor the boot prints. The arena rule is one Python module

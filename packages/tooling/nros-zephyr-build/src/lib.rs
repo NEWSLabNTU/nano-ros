@@ -1305,6 +1305,18 @@ impl<'a> Knob<'a> {
         Some(value.trim().to_string())
     }
 
+    /// Rung 1 alone: whether the ENVIRONMENT stated this knob, and its text.
+    ///
+    /// For a reader whose behaviour depends on WHO stated a value, not just
+    /// on the value -- the Zephyr heap, where a size in the environment (or
+    /// an image's `env`, which the cargo road delivers there) is a fixed
+    /// arena and a Kconfig default is not. Watches every spelling, like the
+    /// full ladder does.
+    #[must_use]
+    pub fn stated_env(&self) -> Option<String> {
+        env_spelled(self.env_name, true).map(|(_, v)| v)
+    }
+
     /// Rungs 1–3: what a person, a `.config` or a descriptor STATED, or `None`.
     ///
     /// For a knob whose builtin is not a number this script can name — a const

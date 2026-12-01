@@ -75,10 +75,15 @@ fn main() {
     // inherits no cmake environment (issue 0460), so with no value in the
     // environment it reads the same Kconfig bool here. A size in the
     // environment is a stated one, so a fixed arena.
-    let env_size = std::env::var("NROS_MEMORY_HEAP_BYTES").ok();
-    let size = match env_size.as_deref() {
-        None if nros_zephyr_build::kconfig_enabled("CONFIG_NROS_MEMORY_HEAP_REST_OF_RAM") => 0,
-        _ => size,
+    let env_stated = nros_zephyr_build::knob("NROS_MEMORY_HEAP_BYTES")
+        .stated_env()
+        .is_some();
+    let size = if !env_stated
+        && nros_zephyr_build::kconfig_enabled("CONFIG_NROS_MEMORY_HEAP_REST_OF_RAM")
+    {
+        0
+    } else {
+        size
     };
 
     // `zephyr_heap.rs` keeps its `option_env!` read; this simply makes the
