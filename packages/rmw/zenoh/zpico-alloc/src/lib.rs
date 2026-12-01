@@ -295,7 +295,7 @@ impl<const N: usize, const FLLEN: usize> FreeListHeap<N, FLLEN> {
     pub unsafe fn use_region(&self, base: *mut u8, len: usize) -> usize {
         if self.initialized.load(Ordering::Relaxed)
             || base.is_null()
-            || (base as usize) % ALIGN != 0
+            || !(base as usize).is_multiple_of(ALIGN)
         {
             return 0;
         }
@@ -898,7 +898,7 @@ mod tests {
         let mut ram = [0u8; 256];
         let heap: FreeListHeap<0> = FreeListHeap::new();
         let odd = unsafe { ram.as_mut_ptr().add(1) };
-        let odd = if (odd as usize) % ALIGN == 0 {
+        let odd = if (odd as usize).is_multiple_of(ALIGN) {
             unsafe { odd.add(1) }
         } else {
             odd
