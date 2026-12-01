@@ -898,7 +898,11 @@ order, each step with its own PR and gate run:
      `component-node-poc`, `component-poc`, `contract-monitor-cpp`,
      `image-env-probe-c`, `log-arena-probe`, `matched-events-probe-c`,
      `rosout-talker-c`, `rosout-talker-cpp`, `service-info-client-cpp`,
-     `transform-poc`). Re-run with:
+     `transform-poc`). The five C/C++ programs with a hand-written `main`
+     (`action-raw-goal-probe`, `matched-events-probe-c`, `rosout-talker-c`,
+     `rosout-talker-cpp`, `service-info-client-cpp`) are now one-package
+     workspaces whose `main` is the image's owned entry (RFC-0071 D19), so
+     their interop tests run the same programs. 7 remain. Re-run with:
      `for d in $(git ls-tree -d --name-only HEAD packages/testing/nros-tests/bins/); do test -e $d/.colcon_workspace || { test -e $d/system.toml && echo $d; }; done`
 
    A leaf that is still one after that is a true leaf. It moves in place onto

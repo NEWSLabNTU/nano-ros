@@ -1,0 +1,14 @@
+# issue 0454 — the C raw-goal wire probe, the only caller of
+# `rclc_polling_action_client_send_goal_raw`.
+
+[system]
+name = "action_raw_goal_probe"
+rmw = "zenoh"
+domain_id = 0
+
+# Host build: the hand-written main() is the image's owned entry
+# (RFC-0071 D19). The locator and domain stay runtime env on native
+# (`NROS_LOCATOR` / `ROS_DOMAIN_ID`).
+[image.linux]
+board = "linux"
+entry = "action_raw_goal_probe"
