@@ -1,12 +1,13 @@
 ---
 id: 3075
 title: "A `[[fixture]]` row that links XRCE but states no `rmw` sits in the zenoh lane"
-status: open
+status: resolved
 type: bug
 severity: medium
 area: [testing, build, ci]
 related: [issue-0482, issue-2978]
 found: 2026-12-02
+resolved: 2026-12-02
 ---
 
 ## What happens
@@ -72,7 +73,7 @@ rule ("naming a DIFFERENT backend and omitting it puts the row in the wrong
 lane"). Nothing checks it, so it holds only as far as whoever added the row
 read that line.
 
-## Proposed fix (lands after the nros12 cut)
+## Proposed fix (as filed)
 
 1. State `rmw = "xrce"` on the three XRCE rows. That is the defect.
 2. A gate, on the fast line, that refuses a `[[fixture]]` row whose image
@@ -99,3 +100,35 @@ Acceptance: `fixtures-build.sh linux rust xrce` builds both `stress-xrce`
 rows and `large-msg-xrce`, and `large_msg` XRCE runs 14 of 14 after building
 only that lane. The gate refuses a mutation that drops `rmw = "xrce"` from
 one of those three rows.
+
+## Resolution
+
+- The three rows state `rmw = "xrce"`. A linux/rust/xrce fixture coordinate
+  already existed, so `matrix_fixture_coverage` models them with no new cell
+  (12 of 12 pass).
+- The two `stress-xrce` test locators select
+  `FixtureVariant::platform_rmw(Rmw::Xrce)` in the same commit. A `plain()`
+  selector names `rmw = ""`, and with the rows restated every XRCE stress cell
+  failed closed (`no [[fixture]] row ... with Selector { rmw: "" ... }`) until
+  it moved.
+- `just check fixture-row-rmw` (fast line,
+  `scripts/check/check-fixture-row-rmw.py`) reads the inputs a row's build
+  takes its backend from: the leaf's dependency edges into
+  `packages/rmw/<backend>/`, its `system.toml` image `rmw` (`image` or
+  `west_image`), and a west leaf's `CONFIG_NROS_RMW_*`. A cmake row and every
+  C / C++ row passes `rmw` as `NROS_RMW`, so a stated coordinate there is the
+  build's input. What it cannot read is NOT VERIFIED. A full `cargo metadata`
+  resolve was rejected as the input: it failed for 6 of 7 sampled rows in a
+  provisioned worktree and wrote a `Cargo.lock` into the leaf.
+- Question 3, both halves: `rmw` stays optional with the zenoh default, and
+  the five backend-free rows keep it with no new word and no exemption list.
+  A word such as `none` is an unmapped coordinate to `matrix_fixture_coverage`
+  (its `rmw_from_str` knows three backends); requiring `rmw` would make those
+  rows state a backend they do not link. The gate passes them because they
+  link nothing to disagree with.
+
+Measured on the fix: the gate passes all 60 rows and, on the manifest from
+before it, reports exactly the three. `fixtures-build.sh linux rust xrce`
+builds both `stress-xrce` rows and `large-msg-xrce`; with the
+`large-msg-probe-xrce` workspace row built as well, `large_msg` XRCE runs 12 of
+12 and `xrce::test_xrce_large_message_publish` passes.
