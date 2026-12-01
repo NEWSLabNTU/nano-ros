@@ -31,6 +31,9 @@ nros-qemu-ladder = { path = "../../tooling/nros-qemu-ladder" }
 # image's network by the ONE function the CLI's `nros ws qemu-nic` uses
 # (`nros_board_common::image_net::qemu_nic`), never spelled per launcher.
 nros-board-common = { path = "../../boards/nros-board-common", features = ["build-helpers"] }
+# RFC-0145 -- the compact log decoder, the one `nros run` uses, so a test of
+# a compact image asserts the lines a user sees.
+nros-log-wire = { path = "../../core/nros-log-wire", features = ["decode"] }
 # Test framework
 rstest = "0.24"
 duct = "0.13"
