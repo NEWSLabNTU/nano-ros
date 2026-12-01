@@ -1,0 +1,4 @@
+# #5210 (user ruling 2026-12-02): every path routes to the maintainer.
+# Review routing BETWEEN agents is the manager's job and is not encoded here.
+# Covers every top-level package directory, and everything else.
+* @jerry73204
