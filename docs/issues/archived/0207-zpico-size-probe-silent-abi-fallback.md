@@ -8,7 +8,7 @@ area: zpico
 related: [issue-0135]
 ---
 
-## Problem (audit 2026-07-16, I3)
+## Problem (audit 2026-07-16, GL-0052)
 
 `packages/rmw/zenoh/nros-zpico-build/src/runner.rs:956-980`: when the
 `size_probe` compile fails, the build warns and continues with hardcoded

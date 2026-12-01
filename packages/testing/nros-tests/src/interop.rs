@@ -1361,7 +1361,7 @@ mod tests {
         }
     }
 
-    /// Every carve-out reason is non-empty (audit E5, mirrored from matrix.rs).
+    /// Every carve-out reason is non-empty (audit GL-0029, mirrored from matrix.rs).
     #[test]
     fn gap_tiers_carry_reasons() {
         for c in CELLS {

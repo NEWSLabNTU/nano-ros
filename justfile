@@ -679,6 +679,16 @@ board-new *ARGS:
 rfc-new slug="":
     @scripts/reserve-rfc-id.sh {{slug}}
 
+# RFC-0147 D1 (phase-594 W1) -- the fourth numbered series: one project rule
+# per file in docs/guidelines/, cited as GL-NNNN. Numbered by the same
+# atomic reservation as issues and RFCs (`scripts/reserve-guideline-id.sh`),
+# because a collision resolves silently to the other rule.
+#
+# Reserve the next free guideline number atomically across parallel sessions.
+[group("docs")]
+guideline-new slug="":
+    @scripts/reserve-guideline-id.sh {{slug}}
+
 # Phase 378 W1 — move every `ros-launch-manifest` pin to one tag, atomically.
 #
 # Four manifests across TWO workspaces pin this crate. Bumping a subset does not

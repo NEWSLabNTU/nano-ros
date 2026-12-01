@@ -17,7 +17,7 @@ maintainer ruling first: it reverses an RFC-0085 finding (below).
 
 ## Problem
 
-The rule the audit now checks (checklist G2, colcon experience): a package is
+The rule the audit now checks (checklist GL-0044, colcon experience): a package is
 self-contained. It names what it depends on, and the toolchain supplies where
 that lives; it never reaches another package by a path that assumes the tree
 around it.
@@ -83,7 +83,7 @@ which is the gap.
    the way it does for a leaf (it does for a scaffolded workspace, per
    RFC-0085's two-tree check).
 3. Gate it: no tracked `examples/**/Cargo.toml` names an in-repo crate by a
-   path outside its own package. Today that is the checklist G2 net
+   path outside its own package. Today that is the checklist GL-0044 net
    (`git grep -nE 'path *= *"(\.\./){4,}packages/' -- 'examples/**/Cargo.toml'`),
    which a reader runs; it should be a fast-line gate so the 25th package
    cannot be written this way.

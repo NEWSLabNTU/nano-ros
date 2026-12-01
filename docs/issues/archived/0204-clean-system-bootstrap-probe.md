@@ -16,7 +16,7 @@ Nothing runs them on a clean system, so missing-prereq regressions (a new
 implicit host dependency, a setup recipe that assumes prior state, a doc step
 that rotted) surface only when a new user hits them.
 
-The `/audit` skill's F3 check (added 2026-07-16) statically cross-reads the
+The `/audit` skill's GL-0039 check (added 2026-07-16) statically cross-reads the
 book against `activate.sh` / `justfile` / `nros-sdk-index.toml` — that
 catches doc drift but NOT real-world breakage. This issue is the dynamic
 half.

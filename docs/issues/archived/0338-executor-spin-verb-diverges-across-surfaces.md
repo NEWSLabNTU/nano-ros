@@ -8,7 +8,7 @@ area: core, api
 related: [issue-0329, rfc-0018, rfc-0019]
 ---
 
-## Finding (deep audit C,E 2026-07-28 — C6, upstream-anchored)
+## Finding (deep audit C,E 2026-07-28 — GL-0020, upstream-anchored)
 
 ### 1. One name, three meanings
 

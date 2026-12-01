@@ -8,7 +8,7 @@ area: docs
 related: [issue-0209]
 ---
 
-## Findings (deep audit 2026-07-17, F3/H3)
+## Findings (deep audit 2026-07-17, GL-0039/H3)
 
 - `book/src/getting-started/esp32.md:26` — `nros setup esp32` survives (the
   #209 fix caught installation.md + cli.md but missed this page); the index
@@ -21,7 +21,7 @@ related: [issue-0209]
 Sweep ALL book pages for the phantom id (`rg 'nros setup esp32' book/`);
 diff the cli.md section list against the cmd enum and fill the gaps. Add the
 "every documented board id exists in nros-sdk-index.toml" assertion to the
-audit F3 grep so page-by-page misses stop recurring.
+audit GL-0039 grep so page-by-page misses stop recurring.
 
 ## Resolution (2026-07-17)
 

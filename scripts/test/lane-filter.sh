@@ -19,7 +19,7 @@
 #
 # Why derive instead of list: a hand-written exclusion list is the failure mode
 # this phase exists to remove — it rots the moment a platform is added, and the
-# lane then silently skips it (audit E5 / issue 0341). The tokens come from
+# lane then silently skips it (audit GL-0029 / issue 0341). The tokens come from
 # `PlatformId` in packages/testing/nros-tests/src/matrix.rs, so adding a platform
 # to the matrix extends this filter with no second edit.
 #

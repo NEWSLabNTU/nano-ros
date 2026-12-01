@@ -224,7 +224,7 @@ Status: **Complete — 2026-07-18** (Draft 2026-07-17) · Implements
 > were exercised with `NROS_SKIP_FIXTURE_CHECK=1`, all delivering).
 
 ### W7 — audit-skill extension
-- [x] W7.a (landed 2026-07-17 with the RFC, commit b75b8c028) Checklist §E gains: **E6** every runtime lane derives from the
+- [x] W7.a (landed 2026-07-17 with the RFC, commit b75b8c028) Checklist §E gains: **GL-0030** every runtime lane derives from the
   matrix SSoT (no hand-written cell files; detect: new `tests/*_e2e.rs`
   not consuming `matrix::CELLS`); **E7** output-marker discipline (all
   literals live in `output.rs`; the W2.b gate is the detector); **E8**
@@ -233,8 +233,8 @@ Status: **Complete — 2026-07-18** (Draft 2026-07-17) · Implements
   **E9** launch-convention conformance (runner metadata, not hand-rolled
   emulator lines outside `qemu.rs`) + micro-test budget (phase-named test
   files = automatic finding; tests/ file-count trend recorded per audit).
-- [x] W7.b (same commit — testing lane widened to E1–E9) `.claude/skills/audit/SKILL.md`: test-system audit named as a
-  first-class category pass (E, with the E6–E9 additions), so `/audit
+- [x] W7.b (same commit — testing lane widened to GL-0025–GL-0034) `.claude/skills/audit/SKILL.md`: test-system audit named as a
+  first-class category pass (E, with the GL-0030–GL-0034 additions), so `/audit
   quick E` runs the test-system sweep standalone.
 
 ## Non-goals
@@ -252,7 +252,7 @@ Status: **Complete — 2026-07-18** (Draft 2026-07-17) · Implements
 - tests/ file count reduced ~40 with cell coverage strictly increased;
   every carve-out has a reason string in the table.
 - `just test-all` parallel wall-clock improvement recorded.
-- Audit checklist E6–E9 live; `/audit quick E` exercises them.
+- Audit checklist GL-0030–GL-0034 live; `/audit quick E` exercises them.
 
 ## Outcome (2026-07-18)
 
@@ -267,5 +267,5 @@ formula (fixtures + tests derive from it — the 175xx hand-mirroring and the
 retired); launches read framework runner metadata (zephyr runners.yaml, IDF
 flasher_args.json); the fixtures⊆⊇matrix + injectivity + marker gates keep
 it honest. RMW-runtime debt is visible as reasoned BuildOnly/CarveOut cells
-(#233 tracks the implement-worthy ones). Audit §E6–E9 + the skill's E1–E9
+(#233 tracks the implement-worthy ones). Audit §GL-0030–GL-0034 + the skill's GL-0025–GL-0034
 testing lane landed with the RFC.

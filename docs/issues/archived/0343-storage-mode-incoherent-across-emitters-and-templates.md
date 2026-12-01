@@ -30,7 +30,7 @@ emits the owned-mode shape (`heapless::Vec::new()` + `.push(..).map_err(..)`) �
 **generated code that does not compile**. The failure is silent at config time and
 surfaces as a confusing rustc error in generated output.
 
-This is checklist item **D2** ("the two generators stay in sync — guard against
+This is checklist item **GL-0024** ("the two generators stay in sync — guard against
 new divergence") landing exactly where it was predicted to.
 
 ### 2. The three emitters disagree on the support matrix
@@ -112,7 +112,7 @@ container type is the only thing that changes there.
 Actually **supporting** heap/borrowed on srv/action payloads is a feature, filed
 as **#344** — the fix there is to factor the message templates' serde arms into
 shared jinja macros rather than hand-writing six more copies (the duplication is
-what allowed this divergence in the first place; checklist item D2).
+what allowed this divergence in the first place; checklist item GL-0024).
 
 ### Note on the second half of this issue
 

@@ -8,7 +8,7 @@ area: core
 related: []
 ---
 
-## Finding (deep audit 2026-07-17, I3)
+## Finding (deep audit 2026-07-17, GL-0052)
 
 `packages/core/nros-node/src/executor/handles.rs:~2994` —
 `parse_goal_accepted` / `parse_cancel_response` / `parse_result_response`

@@ -442,13 +442,33 @@ ledger-doc-single-home:
 markdown-links:
     @python3 scripts/check-markdown-links.py
 
-# The codebase audit's detection nets live in one place, the checklist
-# (`docs/development/codebase-audit-checklist.md`), and `scripts/audit-nets.py`
-# runs them for the audit. This gate runs every one, so a net with a typo
-# fails here instead of reading as "0 hits" during an audit. Buildless, ~0.3 s.
+# The codebase audit's detection nets live in one place, each guideline's
+# `nets:` frontmatter (`docs/guidelines/`, RFC-0147 D6), and
+# `scripts/audit-nets.py` runs them for the audit. This gate runs every one, so
+# a net with a typo fails here instead of reading as "0 hits" during an audit.
+# guideline: none -- runs the nets the guidelines own; GL-0001 owns the schema
 [private]
 audit-nets:
     @python3 scripts/audit-nets.py --check
+
+# RFC-0147 D7.1 (phase-594 W1) -- every guideline file in docs/guidelines/
+# parses against the schema: number matches the file, numbers unique (archived
+# included), `gate:` names real check recipes or `test:` files or says
+# `convention` (an empty list is refused), nets are runnable `git grep`s,
+# `source:` RFCs and `incidents:` issues exist, `## Rule` is short. The
+# self-test plants each defect first.
+# guideline: GL-0001
+[private]
+guideline-schema:
+    @python3 scripts/guidelines.py --check-schema
+
+# RFC-0147 D4 (phase-594 W1) -- the audit checklist is GENERATED from the
+# guideline files. A hand edit, or a guideline changed without regenerating,
+# is refused here: `python3 scripts/guidelines.py --gen-index` fixes it.
+# guideline: none -- freshness of a generated file
+[private]
+guideline-index:
+    @python3 scripts/guidelines.py --check-index
 
 # issue 1103 — a phase SECTION whose declared `**Files:**` all exist while its
 # boxes stay open. `check-roadmap-claims` beside this compares a document against

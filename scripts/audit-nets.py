@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Run the codebase audit's detection nets, and show a reader only what changed.
 
-The nets live in ONE place, `docs/development/codebase-audit-checklist.md`:
-each is a line holding a single backticked `git grep ...` command under a
-checklist item (`- **G2 ...**`). This script extracts them, so adding a net to
-the checklist is all it takes; it never carries a copy.
+The nets live in ONE place: the `nets:` list in each guideline's frontmatter
+(`docs/guidelines/NNNN-slug.md`, RFC-0147 D6). This script reads them through
+`scripts/guidelines.py`, so adding a net to a guideline is all it takes; it
+never carries a copy, and the generated checklist index shows only a count.
 
     python3 scripts/audit-nets.py                       # every net's count
     python3 scripts/audit-nets.py --since <sha>         # + hits in changed files
     python3 scripts/audit-nets.py --since <sha> --hits  # print those hit lines
-    python3 scripts/audit-nets.py --only G2,C8          # restrict to items
+    python3 scripts/audit-nets.py --only GL-0012,G2     # restrict (GL id or legacy id)
     python3 scripts/audit-nets.py --self-test
     python3 scripts/audit-nets.py --check               # the gate: every net runs
 
@@ -17,8 +17,7 @@ the checklist is all it takes; it never carries a copy.
 counts as CHANGED when its file differs between that commit and the worktree
 (committed or not), which is the only part of a net worth a reader's tokens;
 the totals are printed so a count that moved with no changed file is visible
-too. Only commands starting `git grep ` are run: the checklist is prose, and
-this keeps a stray backticked span from becoming a shell command.
+too. Only commands starting `git grep ` are run, whatever a file says.
 """
 
 import argparse
@@ -28,25 +27,25 @@ import shlex
 import subprocess
 import sys
 
-CHECKLIST = "docs/development/codebase-audit-checklist.md"
-ITEM = re.compile(r"^- \*\*([A-K][0-9]+)\b")
-NET = re.compile(r"^\s+`(git grep [^`]+)`")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import guidelines  # noqa: E402  (scripts/guidelines.py, the one reader)
 
 
-def extract(text):
-    """`[(item, command)]` in file order; a net belongs to the nearest item
-    heading above it."""
-    item = None
+def extract(gl):
+    """`[(label, legacy ids, command)]` in guideline order. Only `git grep`
+    commands are kept: a net is never an arbitrary shell command."""
     nets = []
-    for line in text.splitlines():
-        m = ITEM.match(line)
-        if m:
-            item = m.group(1)
-            continue
-        m = NET.match(line)
-        if m and item:
-            nets.append((item, m.group(1)))
+    for g in sorted(gl, key=lambda x: x.meta["guideline"]):
+        for cmd in g.meta.get("nets") or []:
+            if isinstance(cmd, str) and cmd.startswith("git grep "):
+                nets.append((g.id, tuple(g.meta.get("legacy") or []), cmd))
     return nets
+
+
+def all_nets(root):
+    from pathlib import Path
+
+    return extract(guidelines.load(Path(root)))
 
 
 def run_net(cmd, root):
@@ -79,28 +78,26 @@ def changed_files(since, root):
 
 
 def self_test():
-    """The extractor binds nets to items and refuses non-`git grep` spans."""
-    sample = (
-        "- **A2 thing.** Detect:\n"
-        "  `git grep -n 'x' -- cmake`\n"
-        "  `rm -rf /` is prose, not a net\n"
-        "- **G2 other.**\n"
-        "  text `git grep inline` mid-line is not a net\n"
-        "  `git grep -nE 'a|b' -- examples`\n"
-    )
-    got = extract(sample)
+    """The extractor binds nets to guidelines and drops non-`git grep` spans."""
+    class G:
+        def __init__(self, n, legacy, nets):
+            self.meta = {"guideline": n, "legacy": legacy, "nets": nets}
+            self.id = f"GL-{n:04d}"
+
+    got = extract([
+        G(12, ["G2"], ["git grep -nE 'a|b' -- examples", "rm -rf /"]),
+        G(3, [], ["git grep -n 'x' -- cmake"]),
+    ])
     want = [
-        ("A2", "git grep -n 'x' -- cmake"),
-        ("G2", "git grep -nE 'a|b' -- examples"),
+        ("GL-0003", (), "git grep -n 'x' -- cmake"),
+        ("GL-0012", ("G2",), "git grep -nE 'a|b' -- examples"),
     ]
     if got != want:
         raise SystemExit(f"audit-nets self-test: extracted {got!r}, expected {want!r}")
-    root = repo_root()
-    with open(os.path.join(root, CHECKLIST), encoding="utf-8") as f:
-        real = extract(f.read())
+    real = all_nets(repo_root())
     if not real:
-        raise SystemExit(f"audit-nets self-test: no nets found in {CHECKLIST}")
-    print(f"audit-nets self-test: OK ({len(real)} nets in the checklist)")
+        raise SystemExit("audit-nets self-test: no nets found in docs/guidelines/")
+    print(f"audit-nets self-test: OK ({len(real)} nets in the guidelines)")
 
 
 def repo_root():
@@ -116,7 +113,7 @@ def main():
     ap = argparse.ArgumentParser(description="Run the codebase audit's detection nets.")
     ap.add_argument("--since", help="baseline commit (the last findings log's)")
     ap.add_argument("--hits", action="store_true", help="print changed-file hit lines")
-    ap.add_argument("--only", help="comma-separated item ids, e.g. G2,C8")
+    ap.add_argument("--only", help="comma-separated GL ids or legacy ids, e.g. GL-0012,G2")
     ap.add_argument("--self-test", action="store_true")
     ap.add_argument("--check", action="store_true", help="gate: every net runs")
     args = ap.parse_args()
@@ -129,29 +126,27 @@ def main():
         # The gate: every net in the checklist parses and runs. A net with a
         # typo would otherwise read as "0 hits" — the vacuous-pass shape.
         root = repo_root()
-        with open(os.path.join(root, CHECKLIST), encoding="utf-8") as f:
-            nets = extract(f.read())
-        for _item, cmd in nets:
+        nets = all_nets(root)
+        for _item, _legacy, cmd in nets:
             run_net(cmd, root)
         print(f"audit-nets: OK ({len(nets)} nets run)")
         return 0
 
     root = repo_root()
-    with open(os.path.join(root, CHECKLIST), encoding="utf-8") as f:
-        nets = extract(f.read())
+    nets = all_nets(root)
     if args.only:
         keep = {i.strip() for i in args.only.split(",")}
-        nets = [n for n in nets if n[0] in keep]
+        nets = [n for n in nets if n[0] in keep or keep & set(n[1])]
     changed = changed_files(args.since, root) if args.since else None
 
-    print(f"{'item':5} {'total':>6} {'changed':>8}  net")
-    for item, cmd in nets:
+    print(f"{'item':7} {'total':>6} {'changed':>8}  net")
+    for item, _legacy, cmd in nets:
         hits = run_net(cmd, root)
         fresh = [
             h for h in hits if changed is not None and h.split(":", 1)[0] in changed
         ]
         col = f"{len(fresh):>8}" if changed is not None else f"{'-':>8}"
-        print(f"{item:5} {len(hits):>6} {col}  {cmd}")
+        print(f"{item:7} {len(hits):>6} {col}  {cmd}")
         if args.hits:
             for h in fresh:
                 print(f"      {h}")

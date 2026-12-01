@@ -7,7 +7,7 @@ area: cpp
 related: [issue-0201]
 ---
 
-## Finding (deep audit 2026-07-17, C1)
+## Finding (deep audit 2026-07-17, GL-0015)
 
 `packages/core/nros-cpp/include/nros/parameter.hpp:459` —
 `ParameterServer<Cap,SeqSlots,SeqPoolBytes>` implements the sequence-

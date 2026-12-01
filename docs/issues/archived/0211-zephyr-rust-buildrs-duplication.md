@@ -7,7 +7,7 @@ area: examples
 related: [phase-291]
 ---
 
-## Problem (audit 2026-07-16, J1/I1)
+## Problem (audit 2026-07-16, GL-0056/I1)
 
 `examples/zephyr/rust/*/build.rs` and every workspace `zephyr_entry`
 `build.rs` (`ws-lifecycle`/`ws-params`/`ws-qos`/`ws-realtime`/`ws-safety`

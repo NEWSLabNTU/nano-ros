@@ -12,12 +12,12 @@
 //! exist).
 //!
 //! Rules:
-//! - Carve-outs carry their REASON in the table (audit E5: no
+//! - Carve-outs carry their REASON in the table (audit GL-0029: no
 //!   tribal-memory carve-outs).
 //! - New platform / language / RMW support adds cells HERE first; the
-//!   matrix consumer then runs them without new test files (audit E6).
+//!   matrix consumer then runs them without new test files (audit GL-0030).
 //! - `Workload` values map 1:1 onto the stock-ROS-demo behavior contracts
-//!   the shared checker asserts (audit E7).
+//!   the shared checker asserts (audit GL-0031).
 
 use crate::platform::{TestLang, TestVariant};
 
@@ -810,7 +810,7 @@ pub enum Tier {
     /// string says what unlocks it.
     BuildOnly(&'static str),
     /// Deliberately unsupported / not applicable. The string is the
-    /// recorded reason (audit E5).
+    /// recorded reason (audit GL-0029).
     CarveOut(&'static str),
     /// A runtime test exists and its consumer binds it, but it runs only in
     /// the lane the string names, which no CI tier selects: the prerequisite
@@ -2087,7 +2087,7 @@ mod tests {
         }
     }
 
-    /// Every carve-out / build-only reason is non-empty (audit E5).
+    /// Every carve-out / build-only reason is non-empty (audit GL-0029).
     #[test]
     fn gap_sched_tasks_carry_reasons() {
         for c in CELLS {

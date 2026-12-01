@@ -76,7 +76,7 @@ review the same way a `#[allow(dead_code)]` without a reason does.
 
 Both are "the harness has the mechanism and doesn't apply it", both live in
 `packages/testing`, and both are the kind of gap that makes a green sweep
-misleading — the audit checklist's E1/E4 pair.
+misleading — the audit checklist's GL-0025/E4 pair.
 
 ## Resolved (2026-07-28)
 

@@ -1,7 +1,7 @@
 # Phase 472 — gate reach sweep
 
 **Status (2026-10-03): COMPLETE.** W1–W9 done; issues 1614–1618, 1636 and 1660 closed; the acceptance re-run finds no confirmed hole (see "Acceptance — MET"). Previously (2026-10-01): **ACCEPTANCE RE-RUN — NOT MET.** The re-run ([audit-findings-2026-10-01-rerun](../../development/audit-findings-2026-10-01-rerun.md)) found 75 holes still standing: 70 of the 156 recorded findings, plus 5 in new audits and spot-checks. They are filed by class as issues 1614–1617, with live defect 1618. See "Acceptance" below. An audit of every tracked
-`scripts/check-*` gate against one question, the codebase-audit checklist's **I6
+`scripts/check-*` gate against one question, the codebase-audit checklist's **GL-0057
 second-order** rule: *a gate must be able to fail on the case it names.*
 
 **155 of 320 gates failed it** — each by a demonstrated mutation, not by
@@ -9,7 +9,7 @@ argument. That is roughly one hole per two gates. The holes are not scattered:
 they fall into nine classes, and every class has a fix that is ONE shared helper
 rather than 155 local edits. This phase is that sweep.
 
-**Prior:** checklist I6 (a 2026-07-28 audit found four gates narrower than their
+**Prior:** checklist GL-0055 (a 2026-07-28 audit found four gates narrower than their
 rule — #321, #328, #332, #334); issue 0196 (a gate's reach must equal the rule it
 enforces); CLAUDE.md "Fix the CLASS, not the reported site". Issues 1362, 1379,
 1388, 1401 and 1431 were five instances of this class found one at a time in the

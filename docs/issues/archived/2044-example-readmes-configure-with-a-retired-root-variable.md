@@ -70,7 +70,7 @@ not example READMEs.
 - `_nros_bootstrap`'s refusal names `-Dnano_ros_ROOT` / `nros build`.
 - Close the reach gap so it cannot come back: either extend
   `check-repo-dir-readers` to Markdown command lines, or make the copy-out
-  probe run a README's own configure line (checklist G2: "DOCS are not gated,
+  probe run a README's own configure line (checklist GL-0045: "DOCS are not gated,
   so read them").
 
 ## Resolution (2026-10-26)

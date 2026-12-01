@@ -7,7 +7,7 @@ area: docs
 related: []
 ---
 
-## Problem (audit 2026-07-16, H1)
+## Problem (audit 2026-07-16, GL-0047)
 
 `packages/cli/CLAUDE.md` is wholesale the old "colcon-cargo-ros2:
 Development Guide" (rclrs `user-libs/`, PyPI wheels, dual-workspace, colcon

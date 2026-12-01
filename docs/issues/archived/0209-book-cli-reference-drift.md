@@ -8,7 +8,7 @@ area: docs
 related: []
 ---
 
-## Problem (audit 2026-07-16, F3/H3)
+## Problem (audit 2026-07-16, GL-0039/H3)
 
 - `book/src/getting-started/installation.md:182` and
   `book/src/reference/cli.md:64` advertise board id `esp32`, but

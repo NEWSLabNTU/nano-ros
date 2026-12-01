@@ -1,14 +1,17 @@
 ---
 name: audit
-description: Run the periodic codebase audit (quality / architecture / UX / gate reach) per docs/development/codebase-audit-checklist.md. Use when the user invokes /audit or asks for a tech-debt / antipattern / UX sweep, or a gate-reach re-audit. Args: [quick|deep|gates] [category letters, e.g. C,I,J]. quick (default) = grep-led triage + reader confirmation; deep = multi-agent fan-out with adversarial verify; gates = category K by mutation (phase-472's method).
+description: Run the periodic codebase audit (quality / architecture / UX / gate reach) against the project guidelines (docs/guidelines/, indexed by docs/development/codebase-audit-checklist.md). Use when the user invokes /audit or asks for a tech-debt / antipattern / UX sweep, or a gate-reach re-audit. Args: [quick|deep|gates] [category letters, e.g. C,I,J]. quick (default) = grep-led triage + reader confirmation; deep = multi-agent fan-out with adversarial verify; gates = category K by mutation (phase-472's method).
 ---
 
 # /audit — periodic codebase audit
 
 Automates the audit cycle defined in
-`docs/development/codebase-audit-checklist.md`. That checklist is the SSoT
-for categories (A–K), detection greps, and severity rules — read it FIRST
-each run; never duplicate its content here or drift from it.
+the project guidelines (`docs/guidelines/`, RFC-0147). Each guideline file is
+the SSoT for its rule, its nets and its gate; `docs/guidelines/README.md`
+§ Auditing holds the method and the severity scale; the generated
+`docs/development/codebase-audit-checklist.md` indexes them by category
+(A–L). Read the README's Auditing section and the index FIRST each run; never
+duplicate their content here or drift from them.
 
 Design + decisions: `docs/superpowers/specs/2026-07-16-audit-skill-design.md`.
 
@@ -17,9 +20,9 @@ Design + decisions: `docs/superpowers/specs/2026-07-16-audit-skill-design.md`.
 `/audit [quick|deep] [categories]`
 
 - Depth: `quick` (default), `deep`, `gates`, or `full`. Every depth but
-  `full` is DIFF-SCOPED against the last findings log (checklist "Running it
+  `full` is DIFF-SCOPED against the last findings log (README § Auditing, "Running it
   cheaply"); `full` reads every surface and is run only on request.
-- Categories: comma-separated checklist letters (`A`–`K`), default all
+- Categories: comma-separated category letters (`A`–`L`), default all
   (`gates` implies `K`).
   Example: `/audit deep C,I,J`.
 
@@ -38,9 +41,9 @@ that; never escalate to it on your own (see Guardrails).
   `just issues [text]` (offline, ~20 ms), plus `docs/issues/archived/`.
 - Work in a worktree branched from a fresh `origin/main` (`git fetch origin`),
   never in a dirty main checkout.
-- Where a checklist item names a gate, the item is enforced: do not re-judge
-  its grep hits — ask the K question of the gate instead (checklist "A gate
-  beats a grep").
+- Where a guideline names a gate, the rule is enforced: do not re-judge
+  its net hits — ask the K question of the gate instead (README § Auditing,
+  "A gate beats a grep").
 
 ### 2. Collect candidates
 
@@ -54,22 +57,22 @@ that; never escalate to it on your own (see Guardrails).
 - `git diff --name-only <sha>` — the surfaces that moved. An item none of them
   touches is carried over from the baseline with its count, unread.
 - Kick off the chain probe for this run's scope in the background
-  (checklist "Chain probe"); read only its failing step when it finishes.
+  (README § Auditing, "Chain probe"); read only its failing step when it finishes.
 
 **quick** — for each selected category still in scope after that, hand its
 changed-file hits to a reader. Spawn a small number of
 parallel Explore agents (one per 2–3 categories) to READ each grep hit and
 confirm or kill it — the grep is the net, not the verdict. Judgment-heavy
-categories (C — incl. the C5 axis-agnosticism, C6 user-API-shape-vs-rclc/
-rclcpp/rclrs/ament, and C7 rmw.h-vtable-mirror conformance reads — plus H,
-J, F3, and the E5–E9 test-system sweep — coverage-matrix cross-read,
+categories (C — incl. the GL-0019 axis-agnosticism, GL-0020 user-API-shape-vs-rclc/
+rclcpp/rclrs/ament, and GL-0021 rmw.h-vtable-mirror conformance reads — plus H,
+J, GL-0039, and the GL-0029–GL-0034 test-system sweep — coverage-matrix cross-read,
 matrix-derivation, output-marker/isolation discipline, launch convention +
 micro-test budget) get one reader each over their
 named surfaces; the API-shape items compare against the upstream ROS
 convention, so brief the reader to name the standard counterpart for every
 flagged divergence.
 
-**gates** — the checklist's category K, by mutation, as
+**gates** — category K (GL-0057), by mutation, as
 `docs/roadmap/archived/phase-472-gate-reach-sweep.md` ran it: per gate, plant
 the defect it names in a scratch tree (its own worktree when agents run in
 parallel, so mutations cannot collide), run it the way its lane does, restore,
@@ -85,15 +88,15 @@ refuter (no vote panels). Finder lanes, models, and efforts:
 
 | lane | categories | surface | model | effort |
 | --- | --- | --- | --- | --- |
-| cmake | A, C4, C8-cmake, G2-cmake | `cmake/`, board/platform tomls, package `CMakeLists.txt` | sonnet | medium |
-| core-code | B1/B3/B5/B6/B7, C5, I3/I5 | `packages/core` (pre-filtered) | sonnet | medium |
-| build-isolation | G2, C8 | every `Cargo.toml`/`build.rs`/`CMakeLists.txt` hit from the G2 + C8 greps, example READMEs | sonnet | medium |
-| API-shape | C1/C2, C6, C7, D | C/C++/Rust public API + vtable vs rclc/rclcpp/rclrs/rmw.h/ament | inherit | high |
-| testing | E1–E9 | `packages/testing`, `fixtures.toml`, `.config/nextest.toml`, coverage matrix | sonnet | medium |
+| cmake | A, GL-0018, GL-0022 (CMake half), GL-0044 (CMake half) | `cmake/`, board/platform tomls, package `CMakeLists.txt` | sonnet | medium |
+| core-code | GL-0007, GL-0009, GL-0011, GL-0012, GL-0013, GL-0014, GL-0019, GL-0052, GL-0054 | `packages/core` (pre-filtered) | sonnet | medium |
+| build-isolation | GL-0043–GL-0045, GL-0022 | every `Cargo.toml`/`build.rs`/`CMakeLists.txt` hit from the GL-0044, GL-0045 and GL-0022 nets, example READMEs | sonnet | medium |
+| API-shape | GL-0015, GL-0016, GL-0020, GL-0021, D | C/C++/Rust public API + vtable vs rclc/rclcpp/rclrs/rmw.h/ament | inherit | high |
+| testing | GL-0025–GL-0034 | `packages/testing`, `fixtures.toml`, `.config/nextest.toml`, coverage matrix | sonnet | medium |
 | docs/UX | F, H | book, justfile, activate | haiku | low |
-| examples | J, I1/I2 | `examples/` sample | sonnet | medium |
+| examples | J, GL-0050, GL-0051 | `examples/` sample | sonnet | medium |
 
-G2 (colcon-style self-containment) and C8 (language-neutral feature
+GL-0044 (colcon-style self-containment) and GL-0022 (language-neutral feature
 selection) are maintainer priorities: run them on EVERY audit, whatever the
 category filter, and record their grep baselines in the findings log so the
 counts trend. In `quick` mode they get a reader of their own.
@@ -112,7 +115,7 @@ P3 → report-only, unverified. A refuted finding is dropped with its
 refutation noted in the report.
 
 Both depths: every reported finding needs `file:line`, severity (P1–P3 per
-the checklist rubric), a one-line statement, and a fix sketch.
+the README's severity scale), a one-line statement, and a fix sketch.
 
 ### 3. Classify against baseline
 
@@ -130,10 +133,10 @@ Write `docs/development/audit-findings-<YYYY-MM-DD>.md`:
   `Baseline commit: <sha>` naming the commit THIS run audited (the next run's
   `--since`).
 - The `audit-nets.py` table (totals and changed counts), so counts trend.
-- Which rotating judgement item ran (C6 / J1 / H3 / I2), which scope the chain
+- Which rotating judgement item ran (GL-0020 / GL-0056 / GL-0049 / GL-0051), which scope the chain
   probe took, and which gates K mutated.
 - Findings ranked P1 → P3, each tagged new/carried-over, formatted per the
-  checklist (`category · file:line · severity · one-line · fix sketch`).
+  README (`guideline · file:line · severity · one-line · fix sketch`).
 - A `Resolved since last run` section.
 - A short `Coverage` note naming anything skipped (category filter, greps
   that could not run) — no silent truncation.
@@ -163,7 +166,7 @@ Reading is the cost; locating and counting are free. So:
 
 - Never hand an agent a whole net, a directory to "scan", or a file it must
   locate. Brief it with the changed-file hit list and exact paths.
-- `quick`: at most one reader per two or three categories, and G2 + C8 get
+- `quick`: at most one reader per two or three categories, and GL-0044 + GL-0022 get
   their own reader; nothing else spawns.
 - Carried-over items are copied from the baseline, not re-verified.
 - If a net's changed-hit list is still too long to read (over ~40 lines),
@@ -175,12 +178,12 @@ Reading is the cost; locating and counting are free. So:
 - Never fix findings in the same run — report and file only (the operator
   schedules fixes). Exception: none.
 - Respect CLAUDE.md pitfalls when reading (e.g. vendored `third-party/`,
-  `*/generated/` are out of audit scope except for the C3 boundary check).
+  `*/generated/` are out of audit scope except for the GL-0017 boundary check).
   Count what the tree holds with `git ls-files` / `git grep`, never a `find`
   from the checkout root (issue 1565).
-- The checklist is itself audited (H1): an item citing a path, phase or gate
-  that no longer exists is a P3 finding — report it in the findings doc rather
-  than silently skipping the item.
+- The guidelines are themselves audited (GL-0047): a guideline citing a path,
+  phase or gate that no longer exists is a P3 finding — report it in the
+  findings doc rather than silently skipping it.
 - Deep mode is token-heavy; do not auto-escalate quick → deep. If quick
   produces a suspicious-but-unconfirmable finding, note it in the report and
   recommend a targeted deep run (`/audit deep <category>`).

@@ -8,7 +8,7 @@ area: core
 related: [issue-0226, issue-0329]
 ---
 
-## Finding (deep audit C,E 2026-07-28 — C1)
+## Finding (deep audit C,E 2026-07-28 — GL-0015)
 
 `packages/api/nros-cpp/include/nros/parameter.hpp:559` — `ParameterServer` keeps
 array-parameter storage in a hand-rolled bump arena **inside the public header**:

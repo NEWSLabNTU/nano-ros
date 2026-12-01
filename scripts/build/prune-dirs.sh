@@ -3,7 +3,7 @@
 # Directory BASENAMES that hold build products and must never be walked by
 # `find`, read by `grep -r`, or hashed into a fixture signature. Before this
 # file the list was copy-pasted inline at 8+ sites, each a different
-# incomplete subset (audit F1/F3/F4/F6) — every new build-dir name (e.g.
+# incomplete subset (audit GL-0037/F3/F4/F6) — every new build-dir name (e.g.
 # `target-embedded`, `_deps`) had to be re-discovered per site.
 #
 # PREFER NOT WALKING AT ALL: for tracked files use `git ls-files <glob>`

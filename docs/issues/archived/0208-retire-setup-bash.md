@@ -7,7 +7,7 @@ area: ux
 related: []
 ---
 
-## Problem (audit 2026-07-16, F3/H1)
+## Problem (audit 2026-07-16, GL-0039/H1)
 
 Phase-218.C made `activate.sh`/`activate.fish` the activation SSoT, but:
 

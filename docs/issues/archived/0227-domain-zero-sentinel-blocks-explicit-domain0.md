@@ -9,7 +9,7 @@ area: cpp
 related: [issue-0206]
 ---
 
-## Finding (deep audit 2026-07-17, C6)
+## Finding (deep audit 2026-07-17, GL-0020)
 
 `packages/core/nros-cpp/include/nros/node.hpp:~736` — the baked-macro rung
 applies via `if (domain_id == 0) domain_id = NROS_ENTRY_DOMAIN_ID;`, so

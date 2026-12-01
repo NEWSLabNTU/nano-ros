@@ -5,7 +5,7 @@
 (issue 1507), so an ignore elsewhere rots in sight. nros-tests is out of that
 recipe — its tests need fixtures — so nothing runs an ignored test here, and
 its reason string is the only record of why it is off and what would turn it
-back on. Two audits (2026-07-17 stale-ignore, 2026-07-28 E4) found ignores
+back on. Two audits (2026-07-17 stale-ignore, 2026-07-28 GL-0028) found ignores
 here citing only a phase number, with no open item behind them; the cleanup
 that followed deleted four tests that could no longer pass at all (a fixture
 file gone, a retired fixture, an empty placeholder body).

@@ -1,6 +1,6 @@
 # Phase 594 — Guidelines: the project's rules, one per file
 
-**Status (2026-12-01). OPEN: W0 done (RFC-0147 Accepted; L and legacy-id retirement ruled); W1+W2 next; nothing converted.**
+**Status (2026-12-01). OPEN: W0 done; W1+W2 built (57 guidelines, the checklist generated), in review; W3–W8 open.**
 Implements [RFC-0147](../design/0147-guidelines-series.md). Lands after the
 nros12 cut, unless 243 rules otherwise.
 
@@ -60,7 +60,7 @@ leaving one-line pointers.
 
 ### W1 — Series tooling
 
-- **Status:** OPEN
+- **Status:** OPEN (built 2026-12-01 with W2; in review, not merged)
 - **Reservation:** a new `guideline-new` recipe plus `scripts/reserve-guideline-id.sh`
   over `scripts/lib/reserve-ref.sh`, with refs in `refs/guideline-ids/`.
 - **Docs:** `docs/guidelines/README.md`, holding the series rules and the
@@ -82,7 +82,22 @@ leaving one-line pointers.
 
 ### W2 — Slice 1: the audit checklist
 
-- **Status:** OPEN
+- **Status:** OPEN (built 2026-12-01; in review, not merged)
+- **Measured:**
+  - checklist 551 → 123 lines (now generated);
+  - 57 guideline files, 1,795 lines, plus a 146-line README holding the moved
+    method;
+  - the 54 items became 56 guidelines: B5 and E9 each held two rules, and
+    K1–K4 merged into GL-0057;
+  - with GL-0001, the gate↔rule meta rule, that is 57 files;
+  - longest `## Rule`, 45 words;
+  - audit-nets runs the same 21 net commands as on main, compared as sets;
+  - 80 legacy references rewritten across 57 files. 4 tokens were skipped
+    because they are each doc's own item ids. The 10 findings logs were left
+    as written (W8 maps them). One reference (`A1/A4` in a comment of
+    `packages/api/nros-c/cmake/nros-rtos-helpers.cmake`) is deferred to W8:
+    that file feeds the island-shaped Zephyr snapshot, whose check needs a
+    self-hosted run, and runners are in a quiet window.
 - Each of the 54 items is classified (rule, reference or stale, D3), and the
   rules become guidelines. Legacy ids are kept.
 - The checklist is replaced by its generated index, and its method text
@@ -158,6 +173,9 @@ leaving one-line pointers.
 ### W8 — Retire the legacy ids
 
 - **Status:** OPEN (after W5)
+- Includes the one reference W2 deferred: `A1/A4` in
+  `packages/api/nros-c/cmake/nros-rtos-helpers.cmake`, rewritten together
+  with an island-snapshot check outside a runner quiet window.
 - Append one mapping table (legacy id → `GL-NNNN`) to each audit-findings
   log under `docs/development/` and to the archived phase findings (10 files
   on 2026-12-01).

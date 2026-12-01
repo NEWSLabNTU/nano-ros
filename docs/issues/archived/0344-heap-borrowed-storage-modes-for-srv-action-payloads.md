@@ -43,7 +43,7 @@ container type is the only thing that changes.
 
 Factor the message templates' sequence/string serde arms into shared jinja
 macros/includes and have the six srv/action templates use them. That is the fix
-the checklist's **D2** item ("the two generators stay in sync — guard against new
+the checklist's **GL-0024** item ("the two generators stay in sync — guard against new
 divergence") points at: today the duplication is what allowed the divergence, so
 adding six more hand-written copies would be the wrong shape.
 

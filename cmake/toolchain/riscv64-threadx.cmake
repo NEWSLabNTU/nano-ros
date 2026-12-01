@@ -391,7 +391,7 @@ set(ENV{RUSTFLAGS} "-Ctarget-feature=+d")
 # The rustlib bin dir holding rust-lld is keyed on the HOST triple, so it
 # cannot be spelled as a literal. `nros_host_rustlib_bin` derives it from
 # `rustc -vV`; this file is its third caller (issue 0582, and the 2026-07-28
-# audit's A1/A4 before that). Including the layer-1 RTOS helpers from a
+# audit's GL-0002/A4 before that). Including the layer-1 RTOS helpers from a
 # toolchain file is safe: the module only defines functions behind an
 # include sentinel, so the re-execution CMake does for every try_compile
 # costs two `rustc` invocations and nothing else.

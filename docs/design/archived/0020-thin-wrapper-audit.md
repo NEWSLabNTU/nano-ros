@@ -14,7 +14,7 @@ superseded-by: 0019
 
 > **Superseded by [RFC-0019](../0019-nros-c-thin-wrapper-discipline.md)
 > (2026-11-14, phase-555 W3).** The compliance checklist below is merged into
-> RFC-0019 ("Compliance checklist"), and the audit method into category C1 of
+> RFC-0019 ("Compliance checklist"), and the audit method into category GL-0015 of
 > [codebase-audit-checklist.md](../../development/codebase-audit-checklist.md),
 > where the periodic re-run lives. This file is kept for the phase-83
 > findings table and the commits that closed each finding.

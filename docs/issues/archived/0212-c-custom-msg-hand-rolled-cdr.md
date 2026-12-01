@@ -7,7 +7,7 @@ area: codegen
 related: [issue-0203]
 ---
 
-## Problem (audit 2026-07-16, J1)
+## Problem (audit 2026-07-16, GL-0056)
 
 `examples/workspaces/ws-custom-msg-c/src/reading_talker_pkg/src/ReadingTalker.c:42`
 (and the mixed variant's C side): the example manually writes the 4-byte CDR
