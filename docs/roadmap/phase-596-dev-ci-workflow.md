@@ -233,13 +233,13 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
   | Frontmatter | Label |
   | --- | --- |
-  | `area`: build, cmake, toolchain, setup, sdk, submodules, templates | `A-build` |
+  | `area`: build, cmake, toolchain, setup, sdk, submodules, templates, store | `A-build` |
   | `area`: ci, gates, census, runners | `A-ci` |
   | `area`: disk | `A-infra` |
   | `area`: testing, test, fixtures, qemu | `A-testing` |
   | `area`: release | `A-release` |
-  | `area`: cli, tooling, orchestration, configure, run | `A-cli` |
-  | `area`: executor, runtime, memory, params, lifecycle, the API and language areas, rmw, codegen and the rest of the core | `A-runtime` |
+  | `area`: cli, tooling, orchestration, configure, run, launch | `A-cli` |
+  | `area`: executor, runtime, memory, params, lifecycle, the API and language areas (rust among them), rmw, codegen and the rest of the core | `A-runtime` |
   | `area`: rmw-zenoh or zenoh; rmw-xrce or xrce; rmw-cyclonedds | `A-rmw-zenoh`; `A-rmw-xrce`; `A-rmw-cyclonedds` |
   | `area`: platform, boards, hardware, baremetal, smoltcp, can, px4, integrations | `A-platform` |
   | `area`: zephyr, freertos, nuttx, threadx | `A-zephyr`, `A-freertos`, `A-nuttx`, `A-threadx` |

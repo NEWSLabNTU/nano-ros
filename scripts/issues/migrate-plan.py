@@ -38,15 +38,16 @@ REPO_URL = "https://github.com/NEWSLabNTU/nano-ros"
 # frontmatter `area` value -> A- label. Keep in step with the repo's labels.
 AREA = {
     "build": "A-build", "cmake": "A-build", "toolchain": "A-build", "setup": "A-build",
-    "sdk": "A-build", "submodules": "A-build", "templates": "A-build",
+    "sdk": "A-build", "submodules": "A-build", "templates": "A-build", "store": "A-build",
     "ci": "A-ci", "gates": "A-ci", "census": "A-ci", "disk": "A-infra", "runners": "A-ci",
     "testing": "A-testing", "test": "A-testing", "fixtures": "A-testing", "qemu": "A-testing",
     "release": "A-release",
     "cli": "A-cli", "tooling": "A-cli", "orchestration": "A-cli", "configure": "A-cli",
-    "run": "A-cli",
+    "run": "A-cli", "launch": "A-cli",
     "executor": "A-runtime", "runtime": "A-runtime", "memory": "A-runtime",
     "params": "A-runtime", "lifecycle": "A-runtime", "scheduling": "A-runtime",
     "c-api": "A-runtime", "cpp": "A-runtime", "rust-api": "A-runtime", "api": "A-runtime",
+    "rust": "A-runtime",
     "nros-node": "A-runtime", "components": "A-runtime", "logging": "A-runtime",
     "timing": "A-runtime", "time": "A-runtime", "clock": "A-runtime",
     "real-time": "A-runtime", "serdes": "A-runtime", "sizing": "A-runtime",
