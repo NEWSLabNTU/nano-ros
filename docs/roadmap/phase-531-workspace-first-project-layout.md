@@ -860,6 +860,8 @@ from before W6.
 
 ### W7 — Retirement
 
+- **Status:** OPEN (steps 1 and 2 done 2026-11-07, c01f64b809 and 3b34e42998; step 3 waits on its precondition)
+
 Delete what W1 listed as reachable only from the standalone shape, in this
 order, each step with its own PR and gate run:
 
@@ -975,6 +977,8 @@ replacement.
 
 ### W8 — Book rewrite
 
+- **Status:** OPEN
+
 The book teaches one shape, the workspace, from the first page.
 
 Page paths below are today's. [Phase-532](phase-532-two-books-by-audience.md)
@@ -1011,6 +1015,8 @@ workspace pages this item merges are already mapped to one target,
 code; `just book` builds; every touched page's probe track is green.
 
 ### W9 — Docs and pointers
+
+- **Status:** OPEN
 
 - CLAUDE.md: the lines describing standalone leaves (RFC-0098 single-package
   shapes, the `<pkg>_nros_selection` crate, the leaf `.cargo/config.toml`

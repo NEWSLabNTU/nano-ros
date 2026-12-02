@@ -29,6 +29,8 @@ done, or accepted, on a machine with no boards attached.
 
 ### W1 — The first probe runner, chosen by measurement
 
+- **Status:** BLOCKED (waits on the boards phase-524 W5 puts on the maintainer bench)
+
 - Decide between `probe-rs` and `openocd` (and `picotool`/UF2 for the
   RP2040) by the boards phase-524 W1 keeps, and by what `s32z270-freertos`
   uses on its bench today. Write that runner package, and only that one.
@@ -44,6 +46,8 @@ over a bootloader `espflash` or `west` already reaches), this item closes
 with that finding, and no runner is written.
 
 ### W2 — Hardware cells in the harness
+
+- **Status:** BLOCKED (waits on the boards phase-524 W5 puts on the maintainer bench)
 
 - Hardware cells (phase-524 W5) run through `nros flash --monitor --plan`,
   as emulator cells run through `nros run --plan` (phase-528 W5).

@@ -470,6 +470,8 @@ round-2 commit after `just setup-cli` and `nros configure --force` (issue
 
 ### W4 — The Zephyr hook calls `nros configure` (cases 1 and 4)
 
+- **Status:** DONE (2026-11-03, f9540e476a)
+
 - `nros_image_kconfig_hook` calls `nros configure` for the leaf or for the
   image owning the entry (RFC-0085 D14's walk-up). It returns at once when the
   stamp is current or `NROS_LEAF_CENSUS_HOST` is set. A guest application (no
@@ -619,6 +621,8 @@ against a stand-in CLI.
 
 ### W5 — The CMake and NuttX hooks
 
+- **Status:** DONE (2026-11-04, 354fef120c)
+
 - `find_package(nano_ros)` and `add_subdirectory(nano-ros)` call configure
   before any knob reader.
 - ~~The NuttX `apps/external` Makefile makes it a prerequisite.~~ Ruling
@@ -705,6 +709,8 @@ did for the Zephyr C/C++ leaf, `configure_zephyr_leaf`); it is what W7 needs
 before the unseeded fallback in `NanoRosPromise.cmake` can be deleted.
 
 ### W6 — The census step (or W0's fallback)
+
+- **Status:** DONE (2026-11-04, 13f164b3cb; the workspace road 3f62d4d5a5)
 
 - Wire the W0 result into every hooked road: the census step is a build edge
   whose digest is a host-configure dependency.
@@ -840,6 +846,8 @@ so every workspace census take FATALed ("has not been configured"); the
 census host build is the producer and reads no seed (case H).
 
 ### W7 — Delete the fixed point
+
+- **Status:** DONE (2026-11-04, f11fdfc77d)
 
 - Map the fifth producer first: the Cyclone C++ configure-time facts (issue
   1653; `NanoRosSizingDescriptor.cmake`'s `west-cargo.toml` settle and C++
@@ -1100,6 +1108,8 @@ build asserting 0 `Re-running CMake`), `cmake-sizing-descriptor`,
 
 ### W9 — Retire `nros sync` (RFC-0120 D2)
 
+- **Status:** OPEN (step 1 landed with W1 on 2026-11-03, a64f906539; steps 2 and 3 wait on tagged releases)
+
 `nros sync` is a temporary alias, not a permanent one (maintainer decision,
 2026-11-03). It retires in three steps, the way the `ZPICO_*` knob spellings
 did (phase-484 W8). Each step is its own change.
@@ -1138,7 +1148,7 @@ did (phase-484 W8). Each step is its own change.
 
 ### W10 — The census host build has its own tree (issue 2960)
 
-- **Status:** OPEN (the fix is in review; DONE once it merges)
+- **Status:** DONE (2026-11-25, d9fc6ebc11)
 
 User ruling 2026-11-25 (RFC-0120 D1 amended). W2's census host build went into
 the image's own `build/<coord>/cmake`, configured under

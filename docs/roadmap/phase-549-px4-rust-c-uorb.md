@@ -47,6 +47,8 @@ What exists to build on:
 
 ### W0 -- The design question (S)
 
+- **Status:** OPEN
+
 Decide, as an RFC-0039 amendment, for each language:
 
 - **The uORB binding.** C reuses the C++ backend through its C ABI. For Rust,
@@ -66,6 +68,8 @@ the C++ road.
 
 ### W1 -- A C module: hand-written entry, then generated (M)
 
+- **Status:** OPEN
+
 - A C PX4 module calls `nros_rmw_uorb_register()`, registers its topics with
   `nros_rmw_uorb_register_topic()`, and runs a C node through `nros-c`.
 - `nros_px4_add_module` accepts C `SRCS` and a C `BRINGUP` entry (`--lang c`).
@@ -77,6 +81,8 @@ console, and round-trips a uORB topic with the C++ firmware module or a stock PX
 module. It has a fixture row and a cell in the `px4-sitl` lane.
 
 ### W2 -- A Rust module (M-L, after W0)
+
+- **Status:** OPEN
 
 - A Rust PX4 module built as a staticlib for the PX4 target: the SITL host
   triple, and `thumbv7em-nuttx-eabihf` for a Pixhawk.
@@ -93,6 +99,8 @@ a cell in the `px4-sitl` lane.
 
 ### W3 -- The bridge in C and Rust (M, after W1/W2)
 
+- **Status:** OPEN
+
 The C++ bridge (`examples/px4/cpp/bridge`, uORB inward and zenoh or XRCE outward)
 gets a C and a Rust twin, or W0 rules that the bridge stays C++ and says why.
 
@@ -100,6 +108,8 @@ gets a C and a Rust twin, or W0 rules that the bridge stays C++ and says why.
 under SITL, or the ruling is recorded.
 
 ### W4 -- The book and the starter (S)
+
+- **Status:** OPEN
 
 The PX4 pages drop "C++ only" for each language W1 to W3 lands. The SITL starter
 gains the Rust and C tabs the three-language ruling asks for, each with its own

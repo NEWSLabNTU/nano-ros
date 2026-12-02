@@ -29,6 +29,8 @@ image that deliberately bakes no store, and two hand-written CI images.
 
 ### W0 — Rule RFC-0127
 
+- **Status:** DONE (2026-11-12, 4e37b1e744)
+
 Status: DONE (2026-11-12). Option B ruled 2026-11-11, the rest 2026-11-12;
 RFC-0127 rewritten from shape to decisions with a ruling recorded per
 question, D7's budget derived from Q9's link, and the PROVISIONAL marks
@@ -39,6 +41,8 @@ Gate: none.
 Acceptance: RFC-0127 status `Stable`, or a ruling recorded per question.
 
 ### W1 — The generator becomes a shared library
+
+- **Status:** DONE (2026-11-11, 349dd028da)
 
 Status: DONE (349dd028da). `scripts/ci/lib/image-context.sh`; the runner's
 context is held by `check-runner-context-golden`.
@@ -56,6 +60,8 @@ capabilities and the layer order are unchanged; `runner-doctor.sh` passes in
 the image.
 
 ### W2 — The `starter` target
+
+- **Status:** DONE (2026-11-11, 12c719a81d)
 
 Status: built and accepted LOCALLY (2026-11-11) against release `0.6.0-nros8`,
 with `scripts/ci/starter-image.sh`: 1.22 GB compressed (budget 2 GB), 4.3 GB
@@ -88,6 +94,8 @@ still removes the caches by hand until it is built from a release with the fix.
 
 ### W3 — The `starter-zephyr` target
 
+- **Status:** DONE (2026-11-15, on 0.6.0-nros10; 714e09668a)
+
 Gate: Q4, ruled 2026-11-12: on dispatch. `starter` plus the Zephyr SDK and the allowlisted workspace.
 
 Acceptance: built on dispatch; a Zephyr native_sim talker builds offline in
@@ -119,6 +127,8 @@ Measured with C++ warmed too: 15.89 GB raw, 4.87 GB compressed, so it fits,
 and it is in the default project list from the next release.
 
 ### W4 — Release job and tags
+
+- **Status:** DONE (2026-11-15, on 0.6.0-nros10; 351064e00b)
 
 Gate: Q1, Q5, ruled 2026-11-12 (`ghcr.io/newslabntu/nano-ros-starter`,
 public, every release). An image job in `release-nros.yml` after the asset; immutable
@@ -163,6 +173,8 @@ moved `latest` to `0.6.0-nros11` on 2026-11-21. Issue 2635 is resolved.
 
 ### W5 — The `image` probe track gates `latest`
 
+- **Status:** DONE (2026-11-12, 6feec1f998)
+
 Gate: Q9, ruled 2026-11-12 (100 Mbit/s shared by 30 seats; the size is the
 gate and the room's pull time is printed, RFC-0127 D7). A new probe track: a timed pull of the released tag on the probe
 runner (with a throttled link once Q9 sets its speed), then the first project
@@ -195,6 +207,8 @@ daily `host-tests.yml` run.
 
 ### W6 — Audience recipes
 
+- **Status:** DONE (2026-11-12, 6feec1f998)
+
 Gate: Q3, ruled 2026-11-12. Documented in the book:
 
 - newcomer: `docker run` then `nros new`;
@@ -221,6 +235,8 @@ the course recipe, and the no-network recipe (`probe=50`/`52`, `save` and
 run).
 
 ### W7 — The customer `FROM` recipe
+
+- **Status:** DONE (2026-11-11, e72ef4971d)
 
 Status: the recipe is `docker/starter-recipe/Dockerfile`, which adds a board
 and a ROS 2 package (`nav_msgs`, which the starter does not ship; the probe

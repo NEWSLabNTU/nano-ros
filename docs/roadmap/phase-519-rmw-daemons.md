@@ -49,6 +49,8 @@ phase is that home.
 
 ### W1 — a stated interface for the router rule — DEFERRED
 
+- **Status:** BLOCKED (deferred by the maintainer, 2026-10-26; waits for the first deployment that puts two consumers on one router)
+
 *Moved from phase-516 W1d.* An `[image.<id>]` deployment fact that lowers to
 the `downsampling` item's `interfaces`, so a router that is not an edge router
 applies the rule only on the link facing the device.
@@ -80,6 +82,8 @@ refused when the image's link cannot carry it. A cell shows a consumer on
 another link receiving full rate while the device's link is capped.
 
 ### W2 — upstream: a burst term for zenoh `downsampling` — DEFERRED
+
+- **Status:** BLOCKED (deferred by the maintainer, 2026-10-26; waits for a maintainer to file the feature request with eclipse-zenoh)
 
 *Moved from phase-516 W1e.* zenoh's interceptor enforces a minimum interval
 per keyexpr, so the router half of the ingress budget runs at burst 1

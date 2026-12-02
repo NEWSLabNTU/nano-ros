@@ -30,6 +30,8 @@ known.
 
 ### W0 — Purchase
 
+- **Status:** BLOCKED (deferred by the maintainer ruling of 2026-11-04: hardware work waits for the NXP board batch)
+
 **DEFERRED (maintainer ruling 2026-11-04):** hardware work waits.
 
 Nucleo-F767ZI, Arduino UNO R4 Minima (not the WiFi variant: same Zephyr reach,
@@ -41,6 +43,8 @@ Owner: the maintainer.
 - **Decision:** none; the spikes do not need the hardware.
 
 ### W1 — The three spikes
+
+- **Status:** DONE (2026-11-01, bf71ea6b40; the Pico W rerun 2dadd27dab)
 
 Run in the order RFC-0115's "Evaluation and decision steps" gives, each with a
 pass or fail log under `tmp/` and the exact commands in the log header.
@@ -193,6 +197,8 @@ row, with its conditions. Follow-ups, each in its work item's shape:
 
 ### W2 — Renode and Wokwi as `[tool.*]` entries
 
+- **Status:** DONE (2026-11-01, df837f0174; the Wokwi half removed by the 2026-11-06 ruling, 8cf3ef6821)
+
 Add `[tool.renode]` and `[tool.wokwi-cli]` to `nros-sdk-index.toml` as RFC-0099
 dist rows: pinned version, per-host URL and sha256, a measured `floor`
 (`scripts/sdk/measure-dist-floor.py`), `smoke` rows the release job runs. The
@@ -298,6 +304,8 @@ rerun brought the Pico W back, so W2 now adds the twin's client and the HAL.
   Pico W `[board.*]` row that names `wokwi-cli` in `packages` is W3's.
 
 ### W3 — Registry rows and board descriptors
+
+- **Status:** DONE (2026-11-01, 3d90c236b2; the FVP model parameters 2026-11-16, cbbcf089a6)
 
 After phase-522 W1 has landed the new registry fields. One row per surviving
 board: `package`, `platform = "zephyr"`, `runs = "emulator"`, `emulator`
@@ -541,6 +549,8 @@ maintainer:
   Resolution has the measurement).
 
 ### W4 — Probe tracks and serial-first chapters
+
+- **Status:** OPEN (W4a done 2026-11-02, c25eca840e; W4b's Nucleo half done 2026-11-05, e4800f0161; the ethernet follow-up is open)
 
 Generate the tracks `renode-uno-r4`, `renode-nucleo`, `wokwi-pico` from the
 registry (RFC-0114 D12): the `weekly.yml` matrix rows, the
@@ -795,6 +805,8 @@ What it changed in this phase's output:
 
 ### W4c — A `PlatformId` and a Renode smoke cell for the Nucleo
 
+- **Status:** DONE (2026-11-04, 09fe37368c)
+
 Maintainer ruling 2026-11-03 (RFC-0115 D4 "Breadth"): the Nucleo-F767ZI's
 status word is earned by a Runtime cell on its OWN platform, not by
 borrowing `ZephyrQemuCortexM` and not by counting the weekly probe track as
@@ -916,6 +928,8 @@ manifest; the next nightly is the first to carry it. Renode itself provisioned
 on the runner (`nros setup --tool renode: present 1.17.0`).
 
 ### W5 — Hardware runs
+
+- **Status:** BLOCKED (deferred by the maintainer ruling of 2026-11-04: hardware work waits for W0's boards)
 
 **DEFERRED (maintainer ruling 2026-11-04):** hardware work waits.
 
