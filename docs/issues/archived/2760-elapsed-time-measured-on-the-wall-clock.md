@@ -10,7 +10,7 @@ found: 2026-11-20
 related: [phase-582]
 ---
 
-**Home:** [phase-582](../../roadmap/phase-582-wall-clock-source.md) (found
+**Home:** [phase-582](../../roadmap/archived/phase-582-wall-clock-source.md) (found
 while landing W1b; fixed before W1c). Owner: nros 139.
 
 ## Two defects, one cause
