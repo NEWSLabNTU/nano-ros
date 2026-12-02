@@ -59,7 +59,9 @@ impl ExecutableNode for Talker {
             *state = state.wrapping_add(1);
             let mut msg = StringMsg::default();
             let _ = write!(msg.data, "Hello World: {}", *state);
-            let _ = ctx.publish_to_topic::<StringMsg, 64>("/chatter", &msg);
+            // SCRATCH (#5250 acceptance, never merged): an 8 KiB publish buffer, on
+            // the stack of nros's generic publish path, past max_frame.
+            let _ = ctx.publish_to_topic::<StringMsg, 8192>("/chatter", &msg);
             log::info!("Publishing: '{}'", msg.data);
         }
     }
