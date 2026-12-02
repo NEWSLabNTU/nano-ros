@@ -1,7 +1,6 @@
 # Phase 592 — Stack-floor walk precision
 
-**Status (2026-11-27). OPEN: RFC-0143 ruled 2026-11-27; W2 and W3 run in
-parallel (Q2), nothing started.** Implements
+**Status (2026-12-02). OPEN: W1 and W2 are done; W3-W6 are open.** Implements
 [RFC-0143](../design/0143-stack-walk-precision.md). Closes
 [issue 2550](../issues/2550-stack-walk-order-dependent-under-cycles.md) and
 [issue 2658](../issues/2658-stack-floor-walk-over-estimates-graph-and-param-images.md).
@@ -28,8 +27,12 @@ Recorded before W1, so each item's effect is a measured delta:
 
 ### W1 — Report the SCC
 
-- **Owner:** unassigned.
-- **Status:** OPEN
+- **Owner:** aeon (session 133).
+- **Status:** DONE (2026-12-02). Each role's report row carries
+  `scc: {functions, frame_bytes}` for its walked root, and the walk prints
+  the same as one line. It is measured on the two Nucleo rows (issue 2658,
+  "`dyn` sites bound to live vtables, measured"), not yet on every
+  `[[observed]]` row.
 - `report.json` and the walk's summary line carry, per root, the size of the
   largest SCC the root reaches and its frame sum, so every later item's
   effect is visible in an ordinary build.
@@ -37,8 +40,22 @@ Recorded before W1, so each item's effect is a measured delta:
 
 ### W2 — Rust `dyn` sites bind to live vtables (RFC-0143 D1)
 
-- **Owner:** unassigned.
-- **Status:** OPEN
+- **Owner:** aeon (session 133).
+- **Status:** DONE (2026-12-02). Measured on the two Nucleo rows: the action
+  server's walk fell 3.1 %, the C talker's rose 0.6 % (order-dependence,
+  issue 2550), and the largest cycle reached is unchanged on both. That
+  leaves the cycle to W3 and W4. The figures are in issue 2658. Realtime-c is
+  not re-measured: no row of it is one the drift check walks.
+- **As built:**
+  - A `dyn` site is a call through a pointer loaded with `!invariant.load`,
+    which rustc puts on vtable loads alone.
+  - It binds to that slot of every table global that is live. The tables
+    are found by structure, not by name, since rustc names a vtable
+    `vtable.N` or `anon.<hash>.N` depending on its version.
+  - A private table is dead only when every function that refers to it is
+    out of the image and a GNU link map names that function's section
+    discarded (LTO inlines referrers away).
+  - Address-taken functions with no IR type still join.
 - Read vtables and their slot functions from the IR, and their referrers
   from the linked objects' relocations; bind a `dyn` site in slot S to slot S
   of the vtables live code references.
