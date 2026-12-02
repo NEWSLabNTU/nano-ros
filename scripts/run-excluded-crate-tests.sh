@@ -147,8 +147,11 @@ for path in $(excluded_paths); do
     fi
     echo "== $path"
     rc=0
+    # Under nextest with a junit (#5204), so a quarantine entry reaches these
+    # tests; the store follows CARGO_TARGET_DIR, so no crate grows a `target/`.
     CARGO_TARGET_DIR="$(nros_scoped_target_dir excluded-tests)" \
-        cargo test --manifest-path "$path/Cargo.toml" --lib || rc=$?
+        bash scripts/test/gate-nextest.sh "excluded-${path##*/}" \
+        --manifest-path "$path/Cargo.toml" --lib || rc=$?
     if [ "$rc" -ne 0 ]; then
         echo "  FAILED (rc=$rc)" >&2
         failed=$((failed + 1))
