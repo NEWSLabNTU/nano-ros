@@ -380,7 +380,7 @@ Steps (each a commit; CI between the riskier ones):
       banners + a `status-note` on the frontmatter). The **fully-Stable flip (D3)
       MOVED → phase-249** (fires when it lands).
 - [x] **MOVED → phase-249: resolve issue 0042.** D1/D2/D4 landed; #42 closes when
-      D3 (= phase-249 / issue #62) lands — tracked in phase-249's inherited tail.
+      D3 (= phase-249 / issue 0062) lands — tracked in phase-249's inherited tail.
 - [x] Update the C/C++ integration docs to point at the capability block +
       manifest. **DONE:** `c-api-cmake.md` gained a "Board capabilities &
       deterministic build" section (one canonical `<nros/platform.h>`,

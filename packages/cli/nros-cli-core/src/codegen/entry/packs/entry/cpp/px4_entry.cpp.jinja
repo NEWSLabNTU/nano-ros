@@ -160,7 +160,7 @@ public:
     int print_status() override;
     void request_stop() override;
 
-    /* Open every sched task in table order (setups never overlap, issue #144),
+    /* Open every sched task in table order (setups never overlap, issue 0144),
      * then start them. */
     int32_t start();
 

@@ -560,7 +560,7 @@ function(_nros_rv64_image_locator out_var)
 endfunction()
 
 # ---------------------------------------------------------------------------
-# Issue #205 step 3 — one-call CMake seam for the Rust app shape.
+# Issue 0205 step 3 — one-call CMake seam for the Rust app shape.
 #
 # phase-369 W1 — RMW-neutral: the same seam builds the zenoh and cyclonedds
 # images, which is what lets these six leaves have ONE build path (issue 0666).
@@ -646,7 +646,7 @@ nros_stack_floor_cargo_env(${_crate_target}-static)
     # cargo from the workspace root).
     nros_board_facts_env(${_crate_target}-static)
 
-    # Issue #214 — DOMAIN bake for the Rust `Config::default()` (drives the
+    # Issue 0214 — DOMAIN bake for the Rust `Config::default()` (drives the
     # Executor/Cyclone participant; mirrors the C fixtures' `-DNROS_DOMAIN_ID`).
     # Reaches `option_env!("NROS_ENTRY_DOMAIN_ID")` via corrosion build env; falls
     # back to `-DNROS_DOMAIN_ID`, then the leaf image's `domain_id` (published

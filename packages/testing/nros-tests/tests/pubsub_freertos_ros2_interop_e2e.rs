@@ -46,7 +46,7 @@
 //! `/chatter` at 1 Hz. A stock `ros2 topic echo` (rmw_zenoh_cpp,
 //! multicast scouting off via the session config `ros2_env_setup_with_locator`
 //! writes) must receive one. That is the nano-pub → ros2-sub direction, the same
-//! direction issue #141 found dead against a healthy publisher on Zephyr.
+//! direction issue 0141 found dead against a healthy publisher on Zephyr.
 //!
 //! ## Preconditions, all of which FAIL when absent
 //!

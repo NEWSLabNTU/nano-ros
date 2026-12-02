@@ -26,7 +26,7 @@
 //!
 //! Cell nuances carried over (see each case's `note`): the mixed service
 //! cell is a genuinely cross-LANGUAGE pair (C server + C++ client) since
-//! issue #203 closed; the mixed action cell reuses the pure-C Fibonacci
+//! issue 0203 closed; the mixed action cell reuses the pure-C Fibonacci
 //! pkgs verbatim (cpp variant blocked on the action_msgs cpp-codegen gap —
 //! cross-language is preserved at the workspace level).
 //!

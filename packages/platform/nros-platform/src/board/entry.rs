@@ -29,8 +29,9 @@
 
 use super::runtime::RuntimeCtx;
 
+// issue 0048 cause 1
 /// Deploy-metadata overlay threaded from `nros::main!()` into the board's
-/// boot config (issue #48 cause 1).
+/// boot config.
 ///
 /// The `nros::main!()` macro reads the image's deployment identity
 /// (`system.toml`) at expansion time and bakes
@@ -44,8 +45,9 @@ use super::runtime::RuntimeCtx;
 /// [`BoardEntry::run_with_deploy`] body, which drops the overlay and calls
 /// [`BoardEntry::run`] — so adding a *network* field here never touches those
 /// boards. The exception is [`node_name`](DeployOverlay::node_name): hosted
-/// boards override `run_with_deploy` to apply it to the boot config (issue #98),
-/// since the ROS graph node name is a launch identity, not a network knob.
+// issue 0098
+/// boards override `run_with_deploy` to apply it to the boot config, since
+/// the ROS graph node name is a launch identity, not a network knob.
 #[derive(Clone, Copy, Default, Debug)]
 pub struct DeployOverlay {
     /// `locator = "tcp/10.0.2.2:7451"` — the zenoh/RMW endpoint the firmware
@@ -180,7 +182,7 @@ pub trait BoardEntry: super::Board {
         E: core::fmt::Debug;
 
     /// Boot like [`run`](Self::run) but apply a deploy-metadata overlay to the
-    /// board's boot config first (issue #48 cause 1).
+    /// board's boot config first (issue 0048 cause 1).
     ///
     /// The default body **ignores** `deploy` and forwards to
     /// [`run`](Self::run); boards that compile a network/locator config (the
@@ -196,7 +198,7 @@ pub trait BoardEntry: super::Board {
         Self::run(setup)
     }
 
-    /// phase-271 (issue #110) — boot like [`run_with_deploy`](Self::run_with_deploy)
+    /// phase-271 (issue 0110) — boot like [`run_with_deploy`](Self::run_with_deploy)
     /// but size the executor's callback table + arena to the entry's OWN declared
     /// topology (`max_cbs` / `max_sched_contexts`, from the entry's
     /// `[package.metadata.nros.entry]`), instead of the workspace-global

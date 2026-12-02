@@ -813,7 +813,7 @@ pub unsafe extern "C" fn rclc_action_get_result(
                 _ => rclc_goal_status_t::RCLC_GOAL_STATUS_UNKNOWN,
             };
 
-            // Issue #179 — the dispatch paths now deliver the result WITH its
+            // Issue 0179 — the dispatch paths now deliver the result WITH its
             // CDR encapsulation header (arena + poll both splice one in when a
             // C server's reply arrives raw), so copy verbatim. The old
             // unconditional re-header here double-framed a typed server's

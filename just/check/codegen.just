@@ -43,7 +43,7 @@ boot-report-layout:
 codegen-invocation:
     @scripts/ci/codegen-invocation-check.sh
 
-# issue #202 — run the CLI sub-workspace's test suite (unit tests across
+# issue 0202 — run the CLI sub-workspace's test suite (unit tests across
 # nros-cli-core / rosidl-* / nros-build + the plan-pipeline e2e). Before this
 # lane existed NOTHING ran `cargo test` on packages/cli — the orchestration
 # e2e suite sat 17/17 red for months without any lane noticing (the #181

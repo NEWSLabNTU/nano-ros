@@ -105,7 +105,7 @@ fn multi_node_workspace_cpp_typed_configures_and_builds() -> nros_tests::TestRes
     assert!(link_body.contains("talker_pkg_talker_component"));
     assert!(link_body.contains("listener_pkg_listener_component"));
 
-    // Phase 211.H (issue #52) — the talker node's launch `<param
+    // Phase 211.H (issue 0052) — the talker node's launch `<param
     // name="qos_overrides./chatter.publisher.depth" value="5"/>`
     // is baked by emit_cpp into a `set_qos_overrides` call BEFORE
     // `configure(node_0)`, with role/policy/value mapped to the C-ABI codes
@@ -150,7 +150,7 @@ fn multi_node_workspace_cpp_typed_configures_and_builds() -> nros_tests::TestRes
 /// receives the other's talker pubs. Asserts ≥1 `Received` (the typed
 /// `bind_subscription_raw` callback fired) and that the talker published.
 ///
-/// Phase 211.H (issue #52) — the talker's `/chatter` publisher is created under
+/// Phase 211.H (issue 0052) — the talker's `/chatter` publisher is created under
 /// the baked `qos_overrides…reliability=best_effort` (see the launch + the
 /// generated-TU assertions above), so this is also the cmake C++ qos_override
 /// runtime-delivery proof: delivery succeeds with the override applied.
@@ -262,7 +262,7 @@ fn multi_node_workspace_cpp_per_node_graph_nodes(
     // like /node_factory or /node0 does not trigger a false failure.
     assert!(
         !node_list.lines().any(|l| l.trim() == "/node"),
-        "W2 gate broken: bare '/node' line in ros2 node list (issue #104):\n{node_list}"
+        "W2 gate broken: bare '/node' line in ros2 node list (issue 0104):\n{node_list}"
     );
     Ok(())
 }

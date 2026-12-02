@@ -1,4 +1,4 @@
-# PROBE-OWNED verification (issue #204; rewritten phase-368 W4). Appended
+# PROBE-OWNED verification (issue 0204; rewritten phase-368 W4). Appended
 # after the book-extracted steps by run-bootstrap-probe.sh; runs in the same
 # shell (env + cwd carry over). The book's Run sections are interactive, so
 # they can't execute verbatim — this harness runs the QUICK START's runtime

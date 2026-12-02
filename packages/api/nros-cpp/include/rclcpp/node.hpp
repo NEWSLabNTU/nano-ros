@@ -3404,7 +3404,7 @@ inline Result init_in(const char* locator, uint8_t domain_id, const char* sessio
         return Result(-3);
     }
 #if defined(NROS_CPP_STD) || (__STDC_HOSTED__ + 0) // hosted-family: hosted-console
-    // Issue #39 — apply the same `$NROS_LOCATOR` / `$ROS_DOMAIN_ID` env
+    // Apply the same `$NROS_LOCATOR` / `$ROS_DOMAIN_ID` env
     // fallback as the 2-arg `init()` when `locator` is null / `domain_id` is
     // 0. This makes `init_in(argc, argv)` (which delegates here with a
     // null locator) honor the env overlay instead of passing a null locator

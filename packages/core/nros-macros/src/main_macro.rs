@@ -893,7 +893,7 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
     // phase-432 W2.4 — the per-node runtime bake, ONE struct per node.
     //
     // This was FOUR parallel vectors — ~~`node_param_bakes`~~ (phase-264 W4a),
-    // ~~`node_qos_bakes`~~ (issue #52), ~~`node_identity_bakes`~~ (phase-268 W1),
+    // ~~`node_qos_bakes`~~ (issue 0052), ~~`node_identity_bakes`~~ (phase-268 W1),
     // ~~`node_remap_bakes`~~ (phase-305 W3 / issue 0255) — each indexed
     // positionally against `pkg_idents` and each pushed from a different arm.
     // Two failure modes went with that shape: an arm that pushes to three of
@@ -1160,7 +1160,7 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
             // Issue 2638 -- a list as `[a, b]`, which the seed reads as an array.
             // Issue 2640 -- the one projection every bake and the probe share.
             let resolved = nros_orchestration_ir::launch_param_text::baked_params(inst, fqn);
-            // Issue #52 — `qos_overrides.*` are NOT declared parameters: they
+            // Issue 0052 — `qos_overrides.*` are NOT declared parameters: they
             // decompose into the node's QoS-override table. Until this, the
             // Rust path baked them as ordinary params and applied no QoS at
             // all, while the same model configured QoS on a C/C++ image.
@@ -1956,7 +1956,7 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
     // per-sched-task spin. Single-sched-task / no sched tasks keeps the unchanged
     // `BoardEntry::run` path (`setup` owns the bounded hosted spin) — so the
     // emitted TU is byte-identical to pre-228 for every current example.
-    // Issue #48 cause 1 — bake the deploy overlay from the leaf's deployment
+    // Issue 0048 cause 1 — bake the deploy overlay from the leaf's deployment
     // identity (RFC-0098 D5: `system.toml`; the manifest
     // `[package.metadata.nros.deploy.<board>]` is refused). An entry with no leaf
     // declaration gets an all-`None` overlay, so `run_with_deploy` then
@@ -1965,7 +1965,7 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
         (Some(_), Some(leaf)) => overlay_from_leaf(leaf),
         _ => DeployOverlayLit::default(),
     };
-    // Issue #98 — a single-node launch names the primary session (the ROS graph
+    // Issue 0098 — a single-node launch names the primary session (the ROS graph
     // node name) after that node, instead of the board default `"node"`. With
     // multiple nodes they share one primary session, so naming it after one would
     // be wrong — per-node naming is the deferred multi-node piece, so leave the
@@ -1996,7 +1996,7 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
     };
     let deploy_overlay_ts = deploy_overlay_tokens(&deploy_overlay_lit);
 
-    // Issue #129 (RFC-0031 C5b amendment) — explicit backend register for the
+    // Issue 0129 (RFC-0031 C5b amendment) — explicit backend register for the
     // Zephyr framework arm. On every OwnedSpin board the BOARD's boot path owns
     // `nros_rmw_<x>::register()` (Phase 248 C5a); Zephyr has no BoardEntry and
     // its board crate is NetworkWait-only, so registration must come from the
@@ -2125,7 +2125,7 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
             }
         };
 
-    // phase-271 (issue #110) — per-entry executor sizing from the entry's own
+    // phase-271 (issue 0110) — per-entry executor sizing from the entry's own
     // `[package.metadata.nros.entry] max_callbacks`. `None` → default sizing
     // (byte-identical to pre-271); `Some` → emit the `_sized` board entry so the
     // hosted board opens via `Executor::open_sized`.
@@ -2283,7 +2283,7 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
                 };
             quote! {
                 <#board_path>::#run_sched_tasks_fn(
-                    // Issue #48 cause 1 — thread the deploy overlay into the
+                    // Issue 0048 cause 1 — thread the deploy overlay into the
                     // multi-sched-task path too (firmware boards apply it to their boot
                     // `Config`; hosted boards ignore it).
                     &#deploy_overlay_ts,
@@ -2328,13 +2328,13 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
                     ::core::result::Result::Ok(())
                 }
             };
-            // Issue #48 cause 1 — `run_with_deploy{,_sized}` applies the
+            // Issue 0048 cause 1 — `run_with_deploy{,_sized}` applies the
             // deploy-metadata overlay (locator / ip / gateway / domain) to the
             // board's boot config. The default trait bodies ignore the overlay +
             // sizing and forward to `run`, so hosted / framework boards are
             // byte-identical; the FreeRTOS / bare-metal boards override
             // `run_with_deploy`, and the posix board overrides
-            // `run_with_deploy_sized` (phase-271, issue #110) to open at the
+            // `run_with_deploy_sized` (phase-271, issue 0110) to open at the
             // entry's declared `max_callbacks`.
             match exec_sizing {
                 EntrySizing::Declared(max_cbs, max_sc) => quote! {
@@ -2463,7 +2463,7 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
     // `#[rtic::app(...)]` skeleton that delegates to
     // `RticBoardEntry::init_hardware` from the framework-generated
     // `#[init]` body.
-    // issue #128 (half 2) — the Zephyr arm's spin-or-sched-tasks tail. Multi-sched-task
+    // issue 0128 (half 2) — the Zephyr arm's spin-or-sched-tasks tail. Multi-sched-task
     // systems route through `ZephyrBoard::run_sched_tasks` (one k_thread per sched task
     // over the one shared session, RFC-0015 Model 1); single-sched-task keeps the
     // plain register+spin scaffold, byte-identical to pre-#128-half-2.
@@ -2518,7 +2518,7 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
                 &mut node_runtime,
             );
             let runtime = &mut ctx;
-            // Issue #128 — OwnedSpin parity for the capability emits. Param
+            // Issue 0128 — OwnedSpin parity for the capability emits. Param
             // services BEFORE the node registers (the store must exist when
             // each cell captures it — W4c), lifecycle AFTER (the executor is
             // built, the nodes are installed). Both are inert token streams
@@ -2739,7 +2739,7 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
                 // fails with undefined references.)
                 let _ = ::nros_platform::zephyr::wait_network(2000);
 
-                // Issue #129 (RFC-0031 C5b amendment) — explicit backend register.
+                // Issue 0129 (RFC-0031 C5b amendment) — explicit backend register.
                 // Zephyr has no BoardEntry boot path to own it (the C5a home) and
                 // `.init_array` ctors are compiled out on `target_os = "none"`, so
                 // the codegen emits the register from the entry's own backend dep
@@ -2802,7 +2802,7 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
                 };
                 let config = ctx.config(::core::env!("CARGO_PKG_NAME"));
                 #zephyr_rmw_selector_ts
-                // issue #128 (half 2) — spin-or-sched-tasks tail: multi-sched-task
+                // issue 0128 (half 2) — spin-or-sched-tasks tail: multi-sched-task
                 // systems route through `ZephyrBoard::run_sched_tasks`; single-sched-task
                 // keeps the plain single-executor register+spin body.
                 #zephyr_body_tail
@@ -3546,7 +3546,7 @@ fn read_entry_node_pkgs(cargo_toml: &Path) -> Result<Option<Vec<String>>, String
     Ok(Some(out))
 }
 
-/// phase-271 (issue #110) — read the per-entry executor sizing from
+/// phase-271 (issue 0110) — read the per-entry executor sizing from
 /// `[package.metadata.nros.entry] max_callbacks = N` (+ optional
 /// `max_sched_contexts = M`). Returns `Some((max_callbacks, max_sched_contexts))`
 /// (`max_sched_contexts` defaulting to `0` = "board uses the build default") or
@@ -3930,7 +3930,7 @@ fn executor_capacity_assert(
     }
 }
 
-/// Issue #48 cause 1 — the deploy-overlay values read from the image's
+/// Issue 0048 cause 1 — the deploy-overlay values read from the image's
 /// deployment identity (`system.toml`). Every field is `Option`
 /// (absent key → `None`), baked into a `DeployOverlay` const by
 /// [`deploy_overlay_tokens`] and threaded through `BoardEntry::run_with_deploy`.
@@ -3952,7 +3952,7 @@ struct DeployOverlayLit {
     /// The image's declared RMW (`LeafSystem::rmw`). A board keys backend
     /// registration on THIS, never on `transport` (issue 1601).
     rmw: Option<String>,
-    /// Issue #98 — the ROS graph node name for the primary session, set from the
+    /// Issue 0098 — the ROS graph node name for the primary session, set from the
     /// launch file's single `<node name>` (only when the launch declares exactly
     /// one node). NOT read from `[deploy.*]`: it is a launch identity, threaded
     /// in by the caller after the launch is parsed.
@@ -3981,7 +3981,7 @@ fn overlay_from_leaf(leaf: &nros_orchestration_ir::leaf_system::LeafSystem) -> D
         domain_id: net.domain_id,
         transport: net.transport.clone(),
         rmw: leaf.rmw.clone(),
-        // Issue #98 — not a deployment key; the caller fills this from the
+        // Issue 0098 — not a deployment key; the caller fills this from the
         // parsed launch when it declares exactly one node.
         node_name: None,
         session_properties: false,
@@ -4295,7 +4295,7 @@ mod baked_boot_config_namespace_tests {
             .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
             .collect();
         let mut lit = DeployOverlayLit::default();
-        // Issue #98's rule, mirrored so the fixture emits the identity pair the
+        // Issue 0098's rule, mirrored so the fixture emits the identity pair the
         // macro really emits: a single-node image names the primary session.
         if let [only] = instances.as_slice() {
             lit.node_name = Some(only.clone());
@@ -6132,7 +6132,7 @@ enum Framework {
     Zephyr,
 }
 
-// Phase 225.O follow-up (known-issue #18) — NOTE on NuttX. NuttX does
+// Phase 225.O follow-up (known-issue 0018) — NOTE on NuttX. NuttX does
 // NOT get its own `Framework` variant: it rides `Framework::OwnedSpin`.
 // The NuttX flat-build init task calls the board defconfig's
 // `CONFIG_INIT_ENTRYPOINT="nros_nuttx_entry"`, which the board crate
@@ -6417,7 +6417,7 @@ pub(crate) fn render_register_calls(nodes: &[LoweredNode]) -> Vec<proc_macro2::T
                 let t = LitStr::new(to, Span::call_site());
                 quote! { (#f, #t) }
             });
-            // Issue #52 — the node's QoS-override table, in the same wire form
+            // Issue 0052 — the node's QoS-override table, in the same wire form
             // the C/C++ ABIs use.
             let qos_lits = node.qos_overrides.iter().map(|o| {
                 let t = LitStr::new(&o.topic, Span::call_site());
@@ -6923,7 +6923,7 @@ mod derived_sizing_tests {
         assert!(executor_capacity_assert(9, None, EntrySizing::BuildDefault).is_empty());
     }
 
-    /// Issue #52 — `qos_overrides.<topic>.<role>.<policy>` params decompose into
+    /// Issue 0052 — `qos_overrides.<topic>.<role>.<policy>` params decompose into
     /// the primitive codes `RuntimeCtx::qos_overrides` carries, using the same
     /// numbering as `nros_cpp_qos_override_t` and the CLI's C/C++ emitters.
     #[test]

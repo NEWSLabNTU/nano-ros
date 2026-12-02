@@ -27,7 +27,7 @@ SECTIONS
     *(.rodata .rodata.*)
   }
 
-  /* Issue #195 — static-constructor table. The Cyclone message descriptors
+  /* Issue 0195 — static-constructor table. The Cyclone message descriptors
    * register via `__attribute__((constructor))` TUs (register_std_msgs_*);
    * on this flat bare-metal image nothing walks .init_array unless the board
    * does it explicitly (board_threadx_qemu_riscv64.c), and the walk needs
@@ -110,7 +110,7 @@ SECTIONS
   }
 
   PROVIDE(_end = .);
-  /* Issue #195 — newlib's canonical heap-base symbol. The Cyclone fixtures
+  /* Issue 0195 — newlib's canonical heap-base symbol. The Cyclone fixtures
    * link the SDK (newlib-built) libstdc++ whose libnosys `_sbrk` stub
    * references `end`; the stub never runs (picolibc + the ThreadX byte pool
    * own allocation), but the symbol must resolve. */

@@ -1648,7 +1648,7 @@ impl ::nros_platform::NodeDispatchRuntime for ExecutorNodeRuntime {
                 let (c, m) = cell.dispatch_counts();
                 (callbacks + c, messages + m)
             });
-        // issue #140 — install-seam components (`nros::node!` →
+        // issue 0140 — install-seam components (`nros::node!` →
         // `install_node_typed*` → `register_node_borrowed`) never enter
         // `self.components`; their cells live only as the executor's enrolled
         // component slots (leaked `Arc<ComponentCell>`s). Without folding them
@@ -1736,7 +1736,7 @@ struct ExecutorSink<'a> {
     /// first rule wins). Empty → names still get ROS 2 expansion, no
     /// substitution.
     remaps: crate::node::LaunchParams<'a>,
-    /// Issue #52 — the component's baked QoS-override codes, installed on each
+    /// Issue 0052 — the component's baked QoS-override codes, installed on each
     /// node this sink creates (`Executor::set_node_qos_overrides`) BEFORE the
     /// component declares entities, so `create_publisher`/`create_subscription`
     /// fold the matching ones in. Empty → nothing installed, zero cost.
@@ -1884,7 +1884,7 @@ impl crate::node::FrameSink for ExecutorSink<'_> {
             };
             crate::census_hooks::on_node_create(name, landed, options.domain_id);
         }
-        // Issue #52 — install the bake BEFORE the component declares any
+        // Issue 0052 — install the bake BEFORE the component declares any
         // entity on this node; entities created earlier could not be folded.
         if !self.qos_overrides.is_empty() {
             executor.set_node_qos_overrides(node_id, self.qos_overrides);
@@ -2096,7 +2096,7 @@ impl crate::node::FrameSink for ExecutorSink<'_> {
                     .as_ref()
                     .ok_or(NodeDeclError::Runtime)?;
                 let cb_id_owned = id_str(cb_id.as_str())?;
-                // Issue #505 — prefer the microsecond field; fall back to
+                // Issue 0505 — prefer the microsecond field; fall back to
                 // the millisecond one only for metadata that predates it.
                 let period = match metadata.period_us {
                     Some(us) => nros_node::TimerDuration::from_micros(us),
@@ -3118,7 +3118,7 @@ where
         node_identity,
         // Phase 305 W3 (issue 0255) — thread the per-component remap bake.
         remaps,
-        // Issue #52 — thread the per-component QoS-override bake.
+        // Issue 0052 — thread the per-component QoS-override bake.
         qos_overrides,
         // issue 1272 -- the launch `<param>` initials, seeded on the node
         // `create_node` builds rather than on the executor's primary node.

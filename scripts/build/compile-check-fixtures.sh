@@ -1333,7 +1333,7 @@ cxx_syntax_check() {
     mkdir -p "$staged"
     rm -f "$staged/.compile-ok" "$staged/.verdict" "$staged"/verdict.*
     local cxx="${CXX:-c++}"
-    # Issue #34 — the per-build generated config headers MUST precede the
+    # Issue 0034 — the per-build generated config headers MUST precede the
     # source include dir: `packages/api/nros-cpp/include/rclcpp/detail/nros_cpp_config_generated.h`
     # is a stub that `#error`s, so if it is searched first the real header
     # (placed into $cc_placed by the generation build below, issue 1824) is
@@ -1542,7 +1542,7 @@ cxx_skipped=""
 _cc_cxx_rows="$( { _lane_on cxx-syntax && compile_check_records cxx-syntax; } || true)"
 _cc_cxxv_rows="$( { _lane_on cxx-syntax-verdict && compile_check_records cxx-syntax-verdict; } || true)"
 if [ -n "$_cc_cxx_rows$_cc_cxxv_rows" ] && command -v "${CXX:-c++}" >/dev/null 2>&1; then
-    # Issue #34 — generate the per-build config headers the snippets need
+    # Issue 0034 — generate the per-build config headers the snippets need
     # (`nros_cpp_config_generated.h` / `nros_config_generated.h`). nros-cpp's /
     # nros-c's build.rs emit them under `target/nros-{cpp,c}-generated/` on a host
     # build; `cxx_syntax_check` then prepends those dirs. Best-effort: if the host

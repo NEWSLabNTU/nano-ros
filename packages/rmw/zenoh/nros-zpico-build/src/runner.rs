@@ -2851,7 +2851,7 @@ fn probe_net_type_sizes(
         apply_arch(arch, &mut build, out_dir);
     }
     build.include(zenoh_pico_include);
-    // Issue #135 — the ZENOH_GENERIC branches below used to find
+    // Issue 0135 — the ZENOH_GENERIC branches below used to find
     // <zenoh_generic_config.h> via the stale c/platform copy (deleted);
     // give every probe the OUT_DIR-generated config the library uses.
     build.include(out_dir.join("zenoh-config"));
@@ -3032,7 +3032,7 @@ fn probe_net_type_sizes(
         // the wrong call-site registers) and the runtime failure mode is a
         // silent `Transport(ConnectionFailed)` at session open (zero-length
         // send, no read) — the issue-0135 mismatched-TU class, reintroduced
-        // dynamically. Issue #207: on CROSS targets there is no defensible
+        // dynamically. Issue 0207: on CROSS targets there is no defensible
         // guess, so fail the build loudly instead of shipping a corrupt ABI.
         //
         // To diagnose: rerun `cargo build` with `-vv` to see the underlying
@@ -3312,7 +3312,7 @@ fn build_c_shim(
 
     // Include paths
     //
-    // Issue #135 — the generated zenoh config MUST come first and the shim
+    // Issue 0135 — the generated zenoh config MUST come first and the shim
     // MUST compile with `ZENOH_GENERIC`, exactly like the zenoh-pico library
     // TUs built by `build_zenoh_pico_unified`. `z_get_options_t` (and other
     // public structs) change LAYOUT with `Z_FEATURE_LOCAL_QUERYABLE` /
@@ -3372,7 +3372,7 @@ fn build_c_shim(
         if link.serial && !has_network {
             build.define("ZPICO_SERIAL", None);
         }
-        // ZENOH_GENERIC is set unconditionally above (issue #135).
+        // ZENOH_GENERIC is set unconditionally above (issue 0135).
         build.define("Z_FEATURE_MULTI_THREAD", "0");
         // Phase 134.4 — every `Z_FEATURE_LINK_*` / `Z_FEATURE_RAWETH_*`
         // / `Z_FEATURE_UNSTABLE_API` value

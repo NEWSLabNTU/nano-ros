@@ -237,7 +237,7 @@ links the kernel/export libs (the `apps/external/` + `libapps.a` link of §4, or
 `build.rs` that links the prebuilt `nuttx-export/libs/*.a` + `dramboot.ld`). A
 standalone `cargo build` against arm-none-eabi **newlib** is the only context
 where they go unresolved — a missing-link issue, not a reason to drop std. See
-known-issue #18 (`docs/known-issues.md`).
+known-issue 0018 (`docs/known-issues.md`).
 
 **Consequence.** Do not "fix" a NuttX link failure by forcing the path to
 `no_std` — going no_std only shrinks the symbol surface, it does not remove the
@@ -252,7 +252,7 @@ std/alloc choice and the deploy's link inputs are independent axes.
 Stale references, each checked with `git ls-files` or `git grep` on main:
 
 - `zephyr/cmake/nros_component_link.cmake`, `zephyr/Kconfig.system` and `zenoh_platforms.toml` are gone from the tree.
-- The "known-issue #18" link points at `docs/known-issues.md`, which is now a stub pointing at `docs/issues/`.
+- The "known-issue 0018" link points at `docs/known-issues.md`, which is now a stub pointing at `docs/issues/`.
 - Section 9 says `nros` and `nros-node` have a `std` feature and that NuttX images use `std`. Neither holds: the core crates have no `std` feature (phase-359), and `nros-board-nuttx` is `no_std` unconditionally (`src/lib.rs`, phase-359 W7).
 
 Where newer designs or the code disagree:

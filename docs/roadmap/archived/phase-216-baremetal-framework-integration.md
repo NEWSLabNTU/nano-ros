@@ -47,7 +47,7 @@ naming (see "Trait surface after 212.N.12 + 214.K.1" below).
 * **216.E.1 / E.2 / E.3** remain explicitly deferred per spec.
 
 **Status update 2026-07-15.** The Track-B e2e gate (four
-`test_qemu_rtic_*_e2e` lanes) is still red at runtime: issue #178 found a
+`test_qemu_rtic_*_e2e` lanes) is still red at runtime: issue 0178 found a
 three-layer RTIC ↔ blocking-connect mismatch (open-in-`#[init]` [fixed] →
 missing `wfi` idle-yield → no armed periodic IRQ through RTIC's vector
 table). The fix landed as

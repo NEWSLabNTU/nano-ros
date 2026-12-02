@@ -1,6 +1,6 @@
 # Phase 248 — Platform/RMW-agnosticism convergence
 
-**Goal.** Converge the code onto the target architecture audited in **issue #60**:
+**Goal.** Converge the code onto the target architecture audited in **issue 0060**:
 core packages + user C/C++/Rust libraries are platform- AND RMW-agnostic (carry
 only functional features); RMW + platform reached purely via the vtable ABI;
 hardware specifics in board packages; workspace RMW/platform selection
@@ -9,7 +9,7 @@ does NOT redesign — the target is already RFC-0004 (config) + RFC-0031 (RMW
 selection) + the platform vtable (`nros-platform-api`/`-cffi`) + the RMW vtable
 (`nros-rmw-cffi`).
 
-**Status.** Proposed 2026-06-14. Implements issue #60. **Wave 1 COMPLETE**
+**Status.** Proposed 2026-06-14. Implements issue 0060. **Wave 1 COMPLETE**
 (C1 boards, C2 nros-node, C3.1 nros-c/nros-cpp, C4 docs — landed + integration-
 verified: umbrella builds zenoh+posix; nros-node 162+5 / nros-rmw 44 /
 cyclonedds 15 pass; native cross-process pub/sub e2e green). **Wave 2 IN
@@ -22,7 +22,7 @@ cyclonedds}` + `platform-{posix,bare-metal,freertos,nuttx,threadx,cffi,orin-spe}
 + the optional backend deps + the umbrella force-link statics; nros-c/nros-cpp
 route platform via a direct `nros-platform` dep (full-agnostic choice, preserving
 D3's single-runtime backend bundle).** **C3.2 SUPERSEDED by 241.D3-rev**; issue
-#61 closed `wontfix`. **Phase essentially complete** — validated: nros builds
+0061 closed `wontfix`. **Phase essentially complete** — validated: nros builds
 agnostic (std/no_std) + default, nros-c (zenoh single-runtime)/nros-cpp/native/
 px4-xrce build, nros-c 71 + cli generate 21 pass, nm proves the native binary
 self-registers zenoh (app-owned force-link, independent of nros); embedded path
@@ -220,7 +220,7 @@ generic hook), and any new vtable op added to `nros-platform-api`/`-cffi`.
       Phase-1's agnostic `src/lib.rs` (no `platform-*` cfg) STANDS — D3 carries
       it via the `global-allocator`/`critical-section` vtable routing. Net: the
       C/C++ libs follow D3 on `main`; only the umbrella `nros` + the example/
-      codegen layer (C5/C6) go feature-agnostic. **Issue #61 closed `wontfix`**
+      codegen layer (C5/C6) go feature-agnostic. **Issue 0061 closed `wontfix`**
       (its premise — features removed — is void; they remain on `main`).
 
   *(superseded checklist item kept for history:)*
@@ -236,14 +236,14 @@ generic hook), and any new vtable op added to `nros-platform-api`/`-cffi`.
 
 ## C4 — Docs/RFC: formalize the agnostic-core principle (#60 docs)
 
-**Owns:** `docs/design/` (RFC edits) + this phase doc + issue #60.
+**Owns:** `docs/design/` (RFC edits) + this phase doc + issue 0060.
 **Blocked-until:** none (Wave 1).
 
 - [x] Made the **agnostic-core + vtable-seam + config-selection** principle
       explicit: added the **Agnosticism contract** to ARCHITECTURE §2 (names the
       crates that must NOT carry `platform-*`/`rmw-*`, the vtable seams they use
       instead, config-driven selection) + cross-links RFC-0004/0005/0006/0031 +
-      issue #60. RFC-0006 (the vtable interface) gains an "enforcement role" note.
+      issue 0060. RFC-0006 (the vtable interface) gains an "enforcement role" note.
 - [x] CI-guard idea noted (a `just` grep over core/user-lib `Cargo.toml`s for
       forbidden `platform-*`/`rmw-*` features) — specced in ARCHITECTURE §2 as a
       post-convergence enforcement; implementation is an optional follow-up.
@@ -401,7 +401,7 @@ nros keeps its features for now):**
       nros's `rmw-*`/`platform-*` features + the `__FORCE_LINK_{ZENOH,XRCE,
       CYCLONEDDS_SYS}` statics + the `__register_linked_rmw` body + the platform
       mutual-exclusion `compile_error!` + the `platform-posix` cfg force-link from
-      `nros/src/lib.rs` → embedded smoke on the harness.** Plus issue #61 (zephyr
+      `nros/src/lib.rs` → embedded smoke on the harness.** Plus issue 0061 (zephyr
       cmake). NOT a consumer sweep anymore.
 
 **Parallel dispatch:** Wave 2a = C5a ‖ C5b (boards vs cli — disjoint). Wave 2b =
@@ -453,7 +453,7 @@ feature).** Two alternatives were explored and rejected:
   bin-based Form-1 (which registers via `<pkg>::register` and emits `fn main`). Would need new
   proc-macro work, unvalidatable, for 8 zephyr-only examples.
 - *Move macro → `nros-board-zephyr`* (board-owns-bringup) — REJECTED on UX + maintainability:
-  it leaks `nros_board_zephyr::` into user source (issue #49-class coupling; native examples
+  it leaks `nros_board_zephyr::` into user source (issue 0049-class coupling; native examples
   never name their board in source), fragments the zephyr entry across 3 crates, and forces a
   board crate to dep the full `nros` umbrella.
 - **A (chosen):** the real #60 violation is the `platform-zephyr` *feature* (a platform
@@ -506,7 +506,7 @@ residual reframed to the entry-macro principle.
 > archived), and the `just ci` box is superseded by the phase-287 W7
 > full-matrix sweeps. No open work remains.
 
-**PHASE COMPLETE (2026-06-15) — issue #60 closed + archived.** All clusters
+**PHASE COMPLETE (2026-06-15) — issue 0060 closed + archived.** All clusters
 landed (C1 boards / C2 nros-node / C3.1+C3.2-via-D3 / C4 docs / C5a-c / C6+tail /
 C7); `nros`/`nros-c`/`nros-cpp` are RMW+platform-agnostic at the feature/dep/cfg
 layer; selection is board+config-driven (RFC-0031). Runtime-green on
@@ -522,4 +522,4 @@ sweep, and the registration-trigger unification (#62 / phase-249).
   boards + vtable ops to build on.
 - Single-binary APPLICATION examples (`examples/native/rust/{talker,listener}`,
   `[[bin]]`) may keep an explicit platform — they're apps, not reusable libs
-  (see issue #60 + #49).
+  (see issue 0060 + #49).

@@ -36,7 +36,7 @@ overwrites a borrowed slot. On a true SPSC backend (zpico) this needs no extra
 lock; multi-producer backends guard only slot (de)allocation, not the borrow
 (D3). Copy #2 (CDR deserialize into the message struct) is out of scope here — it
 is removed for borrowed `&'a` message types by the borrowed-deserialization
-codegen of **issue #7 / RFC-0033**, using the same borrow window this RFC opens.
+codegen of **issue 0007 / RFC-0033**, using the same borrow window this RFC opens.
 
 **Interface minimality.** The change crosses the RMW boundary as exactly **two
 `Subscriber` trait methods** — `process_raw_in_place` (already present) and
@@ -47,8 +47,8 @@ backend-internal and optional, reached only through those methods. The design is
 `NrosTransportOps`) is configured below the RMW boundary, and switching links
 does not touch the receive path (see *Transport portability*).
 
-This is the design-of-record for **issue #8** (two-copy receive + static
-pre-allocation at scale). It is **"Form B"** from the issue #8 design discussion:
+This is the design-of-record for **issue 0008** (two-copy receive + static
+pre-allocation at scale). It is **"Form B"** from the issue 0008 design discussion:
 a true single-copy data plane (network → slot → user), chosen over "Form A"
 (drop the arena, accept one global compile-time ring depth) because Form A cannot
 honor per-subscription ROS QoS history depth.
@@ -189,7 +189,7 @@ messages.
   model that resolves the static-array-vs-runtime-QoS tension. ROS-QoS-respecting
   via drop-oldest, matching rmw_zenoh and DDS `KEEP_LAST`.
 - DDS's **is_plain gate** + **slot-pin-during-borrow** are the portable parts of
-  the loan model; they apply to copy #2 elimination for borrowed types (issue #7).
+  the loan model; they apply to copy #2 elimination for borrowed types (issue 0007).
 
 ## RMW interface surface — what crosses the boundary (and what does not)
 
@@ -364,7 +364,7 @@ RFC for owned message types — deserialization inherently writes the struct. It
 **is** removed for **borrowed `&'a` message types** (e.g. `Image<'a>`), whose
 `deserialize_view` slices directly out of the borrowed slot inside the same
 D2 window. The `is_plain` gate (DDS) decides per type whether the borrowed path
-is available. The borrowed-deserialization codegen is **issue #7 / RFC-0033**
+is available. The borrowed-deserialization codegen is **issue 0007 / RFC-0033**
 (owned / heap / borrowed modes); this RFC provides the borrow window it needs.
 
 ### D5. A core slot pool with per-slot claim and release (amendment, 2026-11-27)
@@ -597,9 +597,9 @@ All seven open questions are resolved (2026-06; discussion folded in here):
 
 ## Relationship to other work
 
-- **issue #8** (`docs/issues/archived/0008-two-copy-receive.md`) — this RFC is its
-  design-of-record; issue #8 flips to point here.
-- **issue #7 / RFC-0033** — copy #2 elimination for borrowed types uses D2's
+- **issue 0008** (`docs/issues/archived/0008-two-copy-receive.md`) — this RFC is its
+  design-of-record; issue 0008 flips to point here.
+- **issue 0007 / RFC-0033** — copy #2 elimination for borrowed types uses D2's
   borrow window; the `is_plain` gate decides availability per type.
 - **RFC-0035** (RMW vtable ABI) — a cffi in-place take slot is an append-to-tail
   ABI change governed by 0035's evolution rule.

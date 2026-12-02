@@ -202,7 +202,7 @@ if(EXISTS "${_riscv_threadx_cxx_compat}/cstdio")
         "${CMAKE_CXX_FLAGS_INIT} -nostdinc++ -isystem ${_riscv_threadx_cxx_compat}")
 endif()
 
-# Issue #195 — locate a rv64gc/lp64d `libstdc++.a` for the Cyclone DDS RMW
+# Issue 0195 — locate a rv64gc/lp64d `libstdc++.a` for the Cyclone DDS RMW
 # (NanoRosRmwDispatch adds `stdc++` to the cyclone link set: the wrapper is
 # C++ — operator new/delete, guards). The Debian
 # `gcc-riscv64-unknown-elf`/picolibc packages ship NO libstdc++, so resolve:

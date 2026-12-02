@@ -82,7 +82,7 @@ the CI-conventions baseline), Phase 218 (in-tree CLI build), RFC-0014
       the `build-all || build-examples || build` chain.
 - [x] **dep-chain** (196.6) green — `qemu-arm-baremetal` codegen tripped the
       `nros-core` abi_guard (CLI 0.5.0 vs the example's stale 0.1.0 `Cargo.lock` —
-      known-issue #12); the resolution-only lane now sets `NROS_SKIP_VERSION_CHECK=1`.
+      known-issue 0012); the resolution-only lane now sets `NROS_SKIP_VERSION_CHECK=1`.
 - [x] **nros-node embedded compile** — Phase 239.1's service-client callback
       (`arena.rs`) called `Svc::Reply::deserialize` with `Deserialize` not in
       scope under `rmw-cffi`; fully-qualified it. Was the dominant platform-ci

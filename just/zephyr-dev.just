@@ -56,7 +56,7 @@ build-one example rmw="zenoh" board="native_sim/native/64":
     zpy="$(nros_zephyr_python "$workspace")"
     west_cmd=(west)
     [ -z "$zpy" ] || west_cmd=("$zpy" -m west)
-    # issues #87 + 0698 — host gcc toolchain for native_sim on ANY line
+    # issues 0087 + 0698 — host gcc toolchain for native_sim on ANY line
     # (board-keyed, not version-keyed); real boards name `zephyr` rather than
     # leaving the variant unset, which is what CMake 4 rejects. Shared rule:
     # scripts/build/zephyr-toolchain.sh. The venv python switch above stays
@@ -548,7 +548,7 @@ test-xrce verbose="":
 
 # An nros zenoh-pico publisher in a Zephyr NATIVE_SIM image reaches a stock
 # `ros2 topic echo`
-# subscriber (issue #141) — the only `interop::CELLS` cell built through the
+# subscriber (issue 0141) — the only `interop::CELLS` cell built through the
 # west leaves rather than native fixtures, so it has TWO build channels and
 # fails on either missing (phase-433 / issue 1127; a skip before issue 1758).
 #

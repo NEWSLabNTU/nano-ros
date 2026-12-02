@@ -92,7 +92,7 @@ Task T9: complete (commits 9646045b4..f78467600 + fixup 3eddd79a1; review: spec 
   quality high). W4 DONE. Critical cyclone Int32.msg→String.msg fixed (zephyr rust pair; verified
   by pattern vs C twin — local zephyr-cyclone lane env-broken, REMOTE CI is the runtime gate).
   Codegen NUL-truncation regression test added (rosidl-codegen cpp_heap_compile_check.rs). Issues
-  #127-#130 filed+committed (ef73e3278) for the pre-existing findings. Minor left: NuttX listener
+  0127-0130 filed+committed (ef73e3278) for the pre-existing findings. Minor left: NuttX listener
   ignores CDR endianness flag (platform-consistent); zephyr build-one cyclone lane has pre-existing
   $<JOIN> generator-expression break on this box.
 Task T10: implemented (9 commits b80ef5aba..6c518db20, review pending). Filed #131 (native zenoh svc/action query path broken at origin/main — REMOTE CI gates zenoh svc lane). Concerns: C-over-XRCE svc roundtrip fails at baseline (triage); zephyr/rust/service-client-async source-less leftover dir (W6/W7 cleanup); embedded declarative action clients send-only (no feedback/result seam); da0503682 test relaxation needs review scrutiny.
@@ -103,7 +103,7 @@ Task T11: implemented (6 commits 691bf81b1..84544b625; agent died post-report pr
 Task T11: complete (6 commits 691bf81b1..84544b625, review PASS/PASS — copy-out smoke independently reproduced). W6 DONE. Minor: nros sync writes relative patch paths for out-of-repo copies (CLI UX nit, follow-up); collapsible_if warning in a W4 example callback (drive-by candidate).
 Task T12: implemented (14 commits 31e67f6c0..61b304b9e, review pending). Phase doc CLOSED (all boxes ticked). Concerns: baremetal moved fixtures' runtime tests hit pre-existing guest alloc panic (remote CI gates); fixtures-build.sh --id silently no-ops on id-less rows (fail-loud candidate); stale stm32f4 *_pkg root-excludes noted.
 Task T12: complete (14 commits 31e67f6c0..61b304b9e, review PASS/PASS-high, minors only: bins/ lock-tracking convention split; stale entry-poc path comment in o5_nav2 demo_entry; -portable README 'byte-identical' overstatement; native README case-table shorthand). W7 DONE. ALL TASKS DONE — final whole-branch review next.
-Final whole-branch review: READY-WITH-FIXES (F1 docs cross-wave sweep ~15 files + 4 trivia + follow-up issues #133/#134). Fix agent dispatched. Remote-CI-gated: zephyr-cyclone runtime, threadx-riscv64 runtime (#127), native zenoh svc lane (#131), riscv32-nuttx build (#130).
+Final whole-branch review: READY-WITH-FIXES (F1 docs cross-wave sweep ~15 files + 4 trivia + follow-up issues 0133/0134). Fix agent dispatched. Remote-CI-gated: zephyr-cyclone runtime, threadx-riscv64 runtime (#127), native zenoh svc lane (#131), riscv32-nuttx build (#130).
 FINAL: fix wave landed (a25ce3bd3, 44403b76c, 0dc70be00). End-state verified by controller:
   0 cfg in tracked examples/**/*.rs; 0 tracked examples/**/Cargo.lock; check-example-matrix.sh pass;
   README Int32 gone; mdbook clean. Branch examples-ux-overhaul = 57 commits over main, phase-277
@@ -115,7 +115,7 @@ MERGED+PUSHED 2026-07-03: rebased 57 commits onto origin/main 5f1b83124 (5 liste
   check exit 0. main ff-merged to 17e042721, pushed. Checkpoint tag phase-277-pre-rebase (local
   only) at 0dc70be00.
 
-# Issue #135 fix (2026-07-04, on main post-phase-277)
+# Issue 0135 fix (2026-07-04, on main post-phase-277)
 ROOT CAUSE: build_c_shim compiled zpico.c WITHOUT the generated zenoh config (ZENOH_GENERIC) while
   the zenoh-pico library used it; 8e6a5cf2a (0096 loopback) made Z_FEATURE_LOCAL_QUERYABLE diverge
   → z_get_options_t layout mismatch → library read shim target=ALL(1) as SESSION_LOCAL(1) → queries
@@ -133,7 +133,7 @@ PUSHED: #135 fix rebased onto 276-W2 main → 3228714f2; plus 9f000e35d fmt-fix 
   Locally verified after fixture refresh: multihost_runtime_e2e PASS 1.36s + multihost_zephyr_entry_e2e
   PASS 3.95s (zephyr robot1 → zenohd → native robot2, cross-host). Gotcha: west leaf build re-staled
   the native robot2 .inputsig (shared codegen inputs) — needed a second `just native
-  build-workspace-fixtures` pass. Phase-276 archived upstream; new issues #144 (tiers declare race),
+  build-workspace-fixtures` pass. Phase-276 archived upstream; new issues 0144 (tiers declare race),
   #145 (zephyr tx ceiling).
 
 # 13x platform lanes (2026-07-04)

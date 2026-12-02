@@ -369,7 +369,7 @@ verdict).**
   `activate.fish`, `justfile` setup recipes, `nros-sdk-index.toml`, RFC-0014
   provisioning. Every documented command/env var/package must still exist and
   match; every required step must be documented. (A REAL clean-system run of
-  those steps is issue #204 — a containerized probe, out of audit scope.)
+  those steps is issue 0204 — a containerized probe, out of audit scope.)
 
 - **F4 Dependencies are declared in `package.xml`, resolved through ONE
   list, and obtained by `nros setup` — the rosdep experience.** A user states

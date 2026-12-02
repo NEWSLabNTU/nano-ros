@@ -41,7 +41,7 @@ pub struct PlatformSink;
 
 impl LogSink for PlatformSink {
     fn log(&self, record: &Record<'_>) {
-        // Issue #503 — prefix the rendered line with the record's monotonic
+        // Issue 0503 — prefix the rendered line with the record's monotonic
         // stamp as `[sssss.uuuuuu]`. Done by message rewrite because the
         // `nros_platform_log_write` ABI has no timestamp parameter and widening
         // it would touch every platform port; the prefix is additive, not a

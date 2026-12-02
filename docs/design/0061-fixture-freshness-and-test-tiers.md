@@ -14,7 +14,7 @@ superseded-by: null
 
 **Status:** Draft (2026-07-28; amended 2026-08-31 — see the breadth/depth amendment; amended 2026-10-22 — the `config` axis, phase-510)
 **Supersedes nothing. Amends:** the fixture-freshness contract established by
-issue #182 (tool in the signature) and phase-300 W2.1 (git-index enumeration).
+issue 0182 (tool in the signature) and phase-300 W2.1 (git-index enumeration).
 **Motivated by:** a `just ci` run on 2026-07-28 that passed every code stage and
 was then blocked by 40 "stale" workspace fixtures, none of which were
 semantically stale; plus issue 0337 (remote `pr-checks` red for 60+ runs while
@@ -68,7 +68,7 @@ nros_bin="$repo_root/packages/cli/target/release/nros"
 printf 'tool:nros\0'; sha256sum "$nros_bin" | awk '{printf "%s", $1}'
 ```
 
-Issue #182 added this for a real reason: a fixture built by a pre-`fd32a0f75`
+Issue 0182 added this for a real reason: a fixture built by a pre-`fd32a0f75`
 emitter verified as fresh, and realtime tier lanes ran museum TUs with
 correct-looking sources. Hashing the tool is right. Hashing the **binary** is an
 over-approximation of the property that matters, which is *"would this tool emit

@@ -380,7 +380,7 @@ first; a change in the emit mechanics updates RFC-0032 first. RT acceptance
 harness + hardware gates are Phase 162; this phase is the codegen, not the test
 rig.
 
-### Coordination — issue #8 (two-copy receive) touches this executor
+### Coordination — issue 0008 (two-copy receive) touches this executor
 
 `docs/issues/0008-two-copy-receive.md` has a fix that lands in the same
 `packages/core/nros-node/src/executor/` this phase is actively editing (228.B
@@ -396,6 +396,6 @@ A zero-copy in-place path already exists on the `Subscriber` trait
 the opt-in `lending`/`SlotBorrowing` API, but the main arena loop doesn't use
 it. Routing arena dispatch through the in-place borrow eliminates copy #1 and
 lets the per-subscriber `entry.buffer` shrink/disappear (a static-RAM win on
-embedded). Copy #2 needs the borrowed-deserialization codegen of issue #7
+embedded). Copy #2 needs the borrowed-deserialization codegen of issue 0007
 (picked up separately). No action required for this phase — just awareness so a
 future executor edit here doesn't collide with, or can absorb, the #8 rewire.

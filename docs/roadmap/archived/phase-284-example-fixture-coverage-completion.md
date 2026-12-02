@@ -1,6 +1,6 @@
 # Phase 284 — Example fixture coverage completion (resolve #102)
 
-Status: **Complete — 2026-07-09** · Resolves issue #102 · Follows
+Status: **Complete — 2026-07-09** · Resolves issue 0102 · Follows
 [phase-275](archived/phase-275-example-fixture-gap-fill.md) (H2–H6 mechanical
 gap-fill, Complete) + [phase-276](archived/phase-276-capability-coverage-on-embedded.md)
 (H1 embedded capabilities, Complete) · Informs RFC-0026 (examples).

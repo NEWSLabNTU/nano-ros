@@ -373,24 +373,24 @@ Each is a minimal product-shaped workspace demonstrating ONE differentiator end-
   **zenoh ↔ cyclonedds** declared via `[[bridge]]` in system.toml — **forwards
   end-to-end** (a stock `rmw_cyclonedds_cpp` subscriber receives `std_msgs/Int32`
   published over zenoh). The cascade landed as phase-267: planner transform +
-  synthetic node metadata resolve the bridge (issue #99), `nros::main!` emits
+  synthetic node metadata resolve the bridge (issue 0099), `nros::main!` emits
   `run_from_config_str` + backend `register()` (#106), and `run_from_config` stages
   the Cyclone descriptor from the config field schema (#107) on the correct domain
   (#109). Only a *gated automated* test remains (deferred). The historical gap
   analysis below is retained for context. The engine foundations (W0) landed here. **Landed this session:** (Step 1) the planner transform
-  (`system.{bridges,domains}` → `build.transports` + `plan.bridges`, issue #99
+  (`system.{bridges,domains}` → `build.transports` + `plan.bridges`, issue 0099
   step 0) — `nros plan` on `ws-bridge-rust` emits a correct bridge plan; (cyclone
   codegen) native Rust entries now link + register `nros-rmw-cyclonedds-sys`
   (board-gated, no C/cpp regression, test
   `cyclone_backend_dep_gated_on_native_board`); (workspace skeleton) `talker_pkg`
-  + bridge `system.toml` authored (talker builds). **Remaining (issue #99
+  + bridge `system.toml` authored (talker builds). **Remaining (issue 0099
   cascade) — B3 is phase-sized:** (1) `cmd/codegen_system.rs::render_plan_json` is
   a SECOND, thin plan emitter that doesn't carry the transform; (2) topic
   resolution needs component metadata (a launch-only plan leaves `interfaces=[]`
   → `topics=[]`); (3) no existing lane builds a pure-cargo BAKED Rust entry (Rust
   workspaces build the `nros::main!` macro entry, which emits no bridge relay); (4)
   per-type cyclone descriptor staging for non-baked types (`std_msgs/Int32` is
-  baked, so the demo type needs none). Each is its own gap; see issue #99. A
+  baked, so the demo type needs none). Each is its own gap; see issue 0099. A
   3-explorer deep-dive (bake codegen + imperative ref/runtime + build infra)
   reframed B3: the build is **not** the blocker (plain `cargo build` links both
   backends; vendored C++ CycloneDDS is ~90s first build, sccache'd after; no

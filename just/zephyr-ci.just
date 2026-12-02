@@ -103,7 +103,7 @@ build-fixtures:
     # Python3>=3.12) and skip the 3.7-only patch set. The proven 4.4 fixture
     # subset is zenoh native_sim, which needs none of these patches (NSOS
     # multicast/recvmsg re-anchors are Tasks 5-6, only the cyclonedds path).
-    # issue #87 — the host-toolchain export used to live here (version-keyed,
+    # issue 0087 — the host-toolchain export used to live here (version-keyed,
     # so only 4.4). It is now set per-leaf in zephyr-fixture-run-one.sh, keyed
     # on the native_sim BOARD, so 3.7's native_sim subset is SDK-free too while
     # real embedded boards stay SDK-gated.

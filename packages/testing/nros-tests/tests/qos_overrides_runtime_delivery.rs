@@ -82,7 +82,7 @@ fn qos_override_best_effort_honored_and_delivers(zenohd_unique: ZenohRouter) {
         "qos-listener",
     )
     .expect("spawn listener");
-    // Issue #75 — wait for the LAST readiness marker (`Waiting for`) in ONE call,
+    // Issue 0075 — wait for the LAST readiness marker (`Waiting for`) in ONE call,
     // then assert the earlier `qos effective` line is in the SAME accumulated
     // buffer. Two sequential `wait_for_output_pattern` calls were racy: the call
     // returns its whole read buffer on match, so when the listener prints

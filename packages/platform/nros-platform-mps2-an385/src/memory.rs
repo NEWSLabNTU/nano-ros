@@ -56,7 +56,7 @@ const fn parse_usize(s: &str) -> usize {
     n
 }
 
-// Issue #6 — the unified heap. This `FreeListHeap` is the board's ARENA: it
+// Issue 0006 — the unified heap. This `FreeListHeap` is the board's ARENA: it
 // backs `z_malloc` on the C side and, through `Mps2An385Platform`'s
 // `PlatformAlloc` impl below, the Rust `#[global_allocator]` too. One arena,
 // both languages.

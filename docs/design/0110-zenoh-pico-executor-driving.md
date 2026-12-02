@@ -168,7 +168,7 @@ pieces make that work:
    under the executor's mutex, taken with `try_lock`. A caller that loses
    the race returns `false` without blocking ("another sched task is draining").
    - This replaces `threadx_read_mutex` and `_zpico_threadx_locked_read`.
-     The executor's own mutex is now the single-reader rule from issue #247.
+     The executor's own mutex is now the single-reader rule from issue 0247.
    - Calling it while the thread IS started returns `false` and does
      nothing, so the two modes cannot run at once.
 2. **A receive that does not block.** ThreadX's links reach the socket
@@ -236,7 +236,7 @@ which sends one keep-alive through the transport's TX path.
 | executor stack high-water mark, per THREAD platform | one stack now holds read + lease + reconnect + callbacks (D2) | boot-time peak print, the issue 1146 method |
 | keep-alive delay under a blocked receive | NuttX sets `Z_CONFIG_SOCKET_TIMEOUT = 5000`; a 5 s blocked receive delays the keep-alive against `rmw_zenohd`'s 10 s lease | quiet-link soak on NuttX against `rmw_zenohd`; if it is marginal, lower the timeout to Zephyr's 100 ms (issue 0129's reasoning) |
 | `Z_RUNTIME_MAX_TASKS` floor | the default of 8 is an estimate | count live tasks at open, reconnect and close in a test image |
-| ThreadX multi-sched-task contention | the try-lock replaces `threadx_read_mutex`; a spawned sched task's interest reply must still arrive (issue #247) | the multi-sched-task ThreadX e2e that caught #247 |
+| ThreadX multi-sched-task contention | the try-lock replaces `threadx_read_mutex`; a spawned sched task's interest reply must still arrive (issue 0247) | the multi-sched-task ThreadX e2e that caught #247 |
 | app-thread latency on spawn and cancel | spawning from an app thread waits for the current executor poll (D2, fact 1) | only advanced pub/sub and session open spawn from app threads; confirm nano-ros reaches neither in steady state |
 
 ### Results (2026-10-27)
@@ -324,7 +324,7 @@ the executor's timers never ran, so the lease and keep-alive never ran.
 - **Keep `zp_read` in CALLER builds and add the executor beside it.**
   Rejected: the polled read resets the buffer the read future compacts
   (`read.c:133` against `read.c:82-115`), so mixing the two loses frames,
-  the class of issue #247.
+  the class of issue 0247.
 - **Keep the lease knobs and ignore them.** Rejected: an accepted knob with
   no effect is a silent wrong answer (D2).
 

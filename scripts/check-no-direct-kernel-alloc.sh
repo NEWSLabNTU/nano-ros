@@ -7,7 +7,7 @@
 # allocator directly (that is how it implements the ABI). Every other nros
 # crate — RMW shims, the language wrappers' `#[global_allocator]`, core —
 # must route through `nros_platform_alloc`, so a single counter sees the
-# true C+Rust heap total (closes issue #6).
+# true C+Rust heap total (closes issue 0006).
 #
 # This gate scans nros's OWN source (the vendored zenoh-pico submodule and
 # mbedtls are out of scope — Wave 1 guards the vendored scalar defs behind

@@ -43,7 +43,7 @@ use crate::{TestError, project_root};
 
 /// Headers that are REGENERATED IN PLACE: cbindgen writes them on every build
 /// of any feature set, moving the mtime without changing a byte. "Newer than my
-/// binary" therefore says nothing about this fixture's inputs — issue #222's
+/// binary" therefore says nothing about this fixture's inputs — issue 0222's
 /// cross-family false-stale.
 const REGENERATED_INPLACE_HEADERS: &[&str] = &[
     "packages/api/nros-c/include/rclc/detail/nros_generated.h",

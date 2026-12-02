@@ -8,7 +8,7 @@ find_package(nano_ros REQUIRED)
 find_package(custom_msgs REQUIRED)
 
 # Typed component (RFC-0043) subscribing through the GENERATED
-# `custom_msgs::msg::Reading` bindings (phase-293 / issue #212).
+# `custom_msgs::msg::Reading` bindings (phase-293 / issue 0212).
 nano_ros_auto_add_library(cpp_reading_listener_lib STATIC src/ReadingListener.cpp)
 
 nros_components_register_node(cpp_reading_listener_lib

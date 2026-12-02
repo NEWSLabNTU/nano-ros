@@ -61,7 +61,7 @@ use nros_node::executor::ffi::ExecutorFfi as _;
 #[cfg(test)]
 use nros_platform_cffi as _;
 
-// Opt-in RTOS heap-usage tracking (issue #6). A single shared `HeapStats`
+// Opt-in RTOS heap-usage tracking (issue 0006). A single shared `HeapStats`
 // counter instruments whichever RTOS global allocator is active (exactly one
 // platform feature is on at a time). `STATS` sees the Rust global allocator's
 // footprint only — zenoh-pico's direct C-side z_malloc/pvPortMalloc traffic is
@@ -246,7 +246,7 @@ mod shutdown;
 /// Return type for nros C++ FFI functions.
 pub type nros_cpp_ret_t = c_int;
 
-// Issue #229 — ONE return-code numbering across all three spaces: these
+// Issue 0229 — ONE return-code numbering across all three spaces: these
 // constants are value-identical to nros-c's `RCLC_RET_*` (and to C++
 // `rclcpp::ErrorCode`); `Result(any C code)` is correct by identity. The
 // static_assert pin tables in nros-cpp's result.hpp / parameter.hpp fail
@@ -1592,7 +1592,7 @@ unsafe fn init_rmw_over(
         return ret;
     }
 
-    // RFC-0045 / issue #206 — route through the ONE boot-config resolver
+    // RFC-0045 / issue 0206 — route through the ONE boot-config resolver
     // (precedence model A: hosted env > baked overlay > compiled default).
     // The header's arg/NROS_ENTRY_* chain arrives as the BAKED rung here;
     // the env rung (NROS_LOCATOR/ROS_DOMAIN_ID/NROS_NODE_NAME, hosted only)
@@ -1603,7 +1603,7 @@ unsafe fn init_rmw_over(
     let baked = nros_node::BootConfig {
         node_name: Some(node_name_str),
         locator: locator_str,
-        // Issue #227 — 255 (NROS_DOMAIN_ID_EXPLICIT_ZERO) = explicit domain 0;
+        // Issue 0227 — 255 (NROS_DOMAIN_ID_EXPLICIT_ZERO) = explicit domain 0;
         // 0 stays the unset sentinel; 233..=254 flow to the resolver's range
         // check and fail loudly.
         domain_id: nros_node::baked_domain_from_c_abi(domain_id),
@@ -3174,7 +3174,7 @@ pub struct nros_cpp_node_t {
     /// Reserved for future use; pad to next u64 boundary.
     pub _reserved: [u8; NROS_CPP_NODE_RESERVED],
 
-    // Phase 211.H (issue #52) — per-topic QoS overrides the deploy plan lowered
+    // Phase 211.H (issue 0052) — per-topic QoS overrides the deploy plan lowered
     // from `qos_overrides.<topic>.<role>.<policy>` launch params. Set by
     // `nros_cpp_node_set_qos_overrides`; folded into each entity's QoS at
     // publisher/subscription create time. Appended at the END so existing field
@@ -3279,7 +3279,8 @@ pub(crate) unsafe fn apply_qos_overrides(
     qos
 }
 
-/// Install the per-topic QoS override table on `node` (issue #52). Every entity
+// issue 0052
+/// Install the per-topic QoS override table on `node`. Every entity
 /// created afterwards folds the matching `(topic, role)` entries into its QoS —
 /// the C++ mirror of Rust's `NodeHandle::set_qos_overrides`. `overrides` must
 /// outlive the node. `len == 0` (or null) clears.
@@ -9339,7 +9340,7 @@ pub unsafe extern "C" fn nros_board_native_run_sched_tasks_in(
     // Issue 1733 — held across each spawned sched task's open + `setup`, so no two
     // sched tasks declare on the shared session at once (the boot sched task's setup has
     // already returned above). Every RTOS runner serializes by chaining its
-    // spawns (issue #144) and the Linux Rust runner by this same gate (issue
+    // spawns (issue 0144) and the Linux Rust runner by this same gate (issue
     // 0447); this runner spawned every sched task at once and let their setups
     // race, through `&mut` aliases of ONE backend session.
     let setup_gate = Arc::new(nros_node::executor::SchedTaskSetupGate::new());
@@ -10008,7 +10009,7 @@ pub unsafe extern "C" fn nros_board_native_run_levels_in(
     }
     // Issue 2018 -- the adopted level owns the session and drives the
     // transport, so it gets no kernel reservation (a throttled owner stalls
-    // every level's I/O, issue #246's shape); its context's budget, if any,
+    // every level's I/O, issue 0246's shape); its context's budget, if any,
     // is the executor's, which gates only its own callbacks.
     unsafe { native_level_sched_policy(sched, bt, false) };
     let sched_task_name = |t: &NativeSchedTaskSpecC| -> alloc::string::String {

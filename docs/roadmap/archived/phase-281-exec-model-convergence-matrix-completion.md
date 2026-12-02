@@ -8,7 +8,7 @@ is empty. (Sandbox caveat: the nuttx e2e stamps intermittently 144s on the
 router + int32-sinks, like the C/C++ nuttx cells.) ·
 Implements the RFC-0015 Model 1 convergence to
 its full lang×platform matrix · Finishes what phases 272–274 started · Cross-links
-issues #128 (Zephyr macro parity lineage) and #130 (nuttx runtime, owned by
+issues 0128 (Zephyr macro parity lineage) and #130 (nuttx runtime, owned by
 phase-280) · Informs phase-263 (broad feature-workspace completion) and phase-275
 (#102 fixture coverage).
 

@@ -1,4 +1,4 @@
-//! Issue #53 — zenoh → Cyclone DDS mixed-RMW bridge e2e (stock-cyclonedds
+//! Issue 0053 — zenoh → Cyclone DDS mixed-RMW bridge e2e (stock-cyclonedds
 //! variant; the cyclonedds sibling of `bridge_mixed_rmw.rs`).
 //!
 //! ## Topology

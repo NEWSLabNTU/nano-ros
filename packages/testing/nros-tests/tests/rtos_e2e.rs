@@ -404,7 +404,7 @@ impl Platform {
                 // phase-484 W4b-2 (RFC-0103 D10) — one plan for both languages.
                 // The C/C++ images used to run a static `192.0.3.10` lwIP plan
                 // behind a launcher that reconfigured SLIRP to match, while the
-                // Rust ones ran QEMU's default network (issue #181's "unifying
+                // Rust ones ran QEMU's default network (issue 0181's "unifying
                 // the plans is follow-up work"). The board now states
                 // `network = "qemu"`, so every image is on QEMU's own network
                 // and one launcher serves both.
@@ -1209,9 +1209,9 @@ fn listener_ready_marker(platform: Platform, lang: Lang) -> &'static str {
         (Platform::Nuttx, Lang::Rust) | (Platform::ThreadxRiscv64, Lang::Rust) => {
             "nros entry ready"
         }
-        // issue #181 — the freertos rust `*-entry` images (the runnables since
+        // issue 0181 — the freertos rust `*-entry` images (the runnables since
         // 212.L made the role crates lib-only) print the entry-runtime banner,
-        // not the C examples' "Waiting for messages". issue #194 — the
+        // not the C examples' "Waiting for messages". issue 0194 — the
         // threadx-linux rust lane consumes the same `*-entry` image shape.
         (Platform::Freertos, Lang::Rust) | (Platform::ThreadxLinux, Lang::Rust) => {
             "Application setup complete"
@@ -1734,8 +1734,8 @@ fn test_rtos_service_e2e(
         (Platform::Nuttx, Lang::Rust) | (Platform::ThreadxRiscv64, Lang::Rust) => {
             "nros entry ready"
         }
-        // issue #181 — see the pubsub gate: freertos rust entries print the
-        // entry-runtime banner. issue #194 — threadx-linux rust entries too.
+        // issue 0181 — see the pubsub gate: freertos rust entries print the
+        // entry-runtime banner. issue 0194 — threadx-linux rust entries too.
         (Platform::Freertos, Lang::Rust) | (Platform::ThreadxLinux, Lang::Rust) => {
             "Application setup complete"
         }
@@ -1893,8 +1893,8 @@ fn test_rtos_action_e2e(
         (Platform::Nuttx, Lang::Rust) | (Platform::ThreadxRiscv64, Lang::Rust) => {
             "nros entry ready"
         }
-        // issue #181 — freertos rust entries print the entry-runtime banner.
-        // issue #194 — threadx-linux rust entries too.
+        // issue 0181 — freertos rust entries print the entry-runtime banner.
+        // issue 0194 — threadx-linux rust entries too.
         (Platform::Freertos, Lang::Rust) | (Platform::ThreadxLinux, Lang::Rust) => {
             "Application setup complete"
         }

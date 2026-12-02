@@ -999,7 +999,7 @@ mod tests {
     /// slack 100 ms / 10 Hz loop, NO `execution.tasks`.
     ///
     /// phase-495 W1 - each timer path carries its `trigger` (rlm v0.1.37,
-    /// design issue #52): the timer's rate lives on the path, and an empty
+    /// design issue 0052): the timer's rate lives on the path, and an empty
     /// `input` says nothing about what fires it. phase-495 W2 - the
     /// publishers' rate PROMISES that W1 kept beside the timers are gone,
     /// because nothing derives a period from them any more: the schedule

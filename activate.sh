@@ -145,7 +145,7 @@ _nros_dir_has_gcc() {
 # FUTURE shells pick up `~/.cargo/bin` (rustup edits .bashrc/.profile). The
 # book's fresh-machine flow stays in the bootstrap shell, so wire it here —
 # otherwise `nros setup`'s source builds die with `cargo: not found`
-# (issue #204 probe finding).
+# (issue 0204 probe finding).
 if [ -d "$HOME/.cargo/bin" ]; then
     case ":$PATH:" in
         *":$HOME/.cargo/bin:"*) ;;
@@ -361,7 +361,7 @@ fi
 # `NROS_ARM_NONE_EABI_PREFIX=/opt/gcc/bin/arm-none-eabi`; before issue 1117 the
 # only such knob was NROS_RISCV64_PREFIX, documented nowhere outside its own
 # file.
-# `zenohd` was on this whitelist for the book's first-node flow (issue #204),
+# `zenohd` was on this whitelist for the book's first-node flow (issue 0204),
 # back when `nros setup native` installed a router into the store. It is gone:
 # RFC-0075 / phase-362 retired the vendored router, nothing provisions one, and
 # the entry outlived it — a RETIRED store copy kept winning `command -v` for
@@ -381,7 +381,7 @@ if [ -d "$_nros_sdk" ]; then
         [ -n "$_nros_tcbin" ] || continue
         # Cross-gcc toolchains, plus build host tools the RTOS `make` invokes by
         # bare name (genromfs — the NuttX rv-virt etc/ ROMFS bake, Phase 194.3c),
-        # and sccache (issue #74) — the justfile's `RUSTC_WRAPPER` + the zephyr
+        # and sccache (issue 0074) — the justfile's `RUSTC_WRAPPER` + the zephyr
         # fixture CMake launcher auto-use it once it's on PATH.
         # espflash joined for issue 0486: `just esp32 build-qemu` packs its
         # flash image by invoking `espflash` by BARE NAME, so provisioning it

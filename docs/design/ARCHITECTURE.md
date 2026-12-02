@@ -254,7 +254,7 @@ ROS edition) and reach platform/RMW exclusively through the **vtable seams**: `n
 `nros-rmw-cffi` (RMW) and `nros-platform-api` + `nros-platform-cffi` (platform). Workspace
 selection is config-file-driven (`system.toml` `[system].rmw` / `[deploy.<id>]` rmw+board); a user
 never edits a `platform-*`/`rmw-*` cargo feature on their node package. (Convergence to this
-contract is tracked by issue #60 / phase-248; a `just`-level grep guard over core/user-lib
+contract is tracked by issue 0060 / phase-248; a `just`-level grep guard over core/user-lib
 `Cargo.toml`s can enforce it once converged.)
 
 **Entry macros are framework API, not platform-impl (phase-248 C7, RESOLVED 2026-06-14).** `nros`
@@ -274,7 +274,7 @@ that don't fit `main!`'s bin-based Form-1. Tracked as a future entry-macro unifi
 blocker.)
 
 → RFC-0005 (rmw-layer-design), RFC-0006 (portable-rmw-platform-interface), RFC-0031 (RMW
-selection & lowering), RFC-0004 (config home), issue #60 / phase-248 (agnosticism convergence).
+selection & lowering), RFC-0004 (config home), issue 0060 / phase-248 (agnosticism convergence).
 
 ## 3. RMW & data plane
 

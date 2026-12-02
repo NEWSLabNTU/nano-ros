@@ -1,7 +1,7 @@
 # Phase 286 — Zephyr test-suite health & parallelism (#166 speedup + #164 residuals)
 
-Status: **Complete — 2026-07-11** · Drives issue #166 (test parallelism) +
-the live residuals from issue #164 (zephyr family re-triage) to resolution ·
+Status: **Complete — 2026-07-11** · Drives issue 0166 (test parallelism) +
+the live residuals from issue 0164 (zephyr family re-triage) to resolution ·
 Follows #163 (resolved — pure-Rust backend restored). W1 (all six serial groups +
 the ws-entry follow-up now parallel), W2 (content-aware staleness guard), W3 (XRCE
 C/C++ delivery — #174), and W4 (Cyclone action completion — #175, incl. the C/C++
@@ -15,7 +15,7 @@ register `-100` residual) all landed.
 > Do **W1 (#166) first** — it is the highest wall-clock win and unblocks faster
 > iteration on the remaining tracks.
 
-## Context — the 2026-07-09 re-triage (issue #164, step 2)
+## Context — the 2026-07-09 re-triage (issue 0164, step 2)
 
 Provisioned the host (`just zephyr setup`, doctor OK), built all 66 fixtures, ran
 `--test zephyr` twice (pre/post #163). Post-#163: **21 / 24 / 1**. Validated the
@@ -392,7 +392,7 @@ in parallel once W1/W2 land.
 
 ## References
 
-Issue #166 (parallelism design), issue #164 (the family re-triage — this phase's
-source), issue #163 (resolved — pure-Rust backend), the #147 staleness class,
+Issue 0166 (parallelism design), issue 0164 (the family re-triage — this phase's
+source), issue 0163 (resolved — pure-Rust backend), the #147 staleness class,
 `packages/testing/nros-tests/{src/platform.rs,tests/zephyr.rs}`,
 `.config/nextest.toml`, `scripts/build/zephyr-fixture-leaves.sh`.

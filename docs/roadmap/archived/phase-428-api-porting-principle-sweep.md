@@ -1244,7 +1244,7 @@ measured is stated apart from what was reasoned.
    `api-parity`'s C extractor needed the duplicate
    `nros_node_get_fully_qualified_name` fixed. That was cherry-picked as a
    temporary aid when this was written, and attributed to PR #612 — which never
-   carried it. The fix is `add92bfcf` (PR #630, issue #1162), it is on `main`,
+   carried it. The fix is `add92bfcf` (PR #630, issue 1162), it is on `main`,
    and this branch is rebased onto it, so no aid is needed any more.
 
 | disposition | before (the Q1 leftovers baseline) | after |

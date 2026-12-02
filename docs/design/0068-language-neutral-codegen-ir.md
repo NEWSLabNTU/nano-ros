@@ -100,7 +100,7 @@ the transitive type-description closure, compute the RIHS hash (the RFC-0056 eng
 here from `rosidl-codegen/rihs.rs`). Output `ResolvedType` is **target-neutral** — one hash
 serves every target. Supports **resolve-only dependency packages** (resolve `std_msgs` etc. for
 correct hashes without emitting them — RFC-0067 / phase-333 direction, relieves the `0.0.0`
-per-package tension of issue #378).
+per-package tension of issue 0378).
 
 ### Stage 2 — Lower (new: `rosidl-lower`)
 > **Amended by [RFC-0091](0091-one-entry-codegen-producer-many-language-packs.md)

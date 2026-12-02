@@ -485,7 +485,7 @@ here so the later amendment starts from them:
 - **One locator plan, priced.** `build/<image>/<profile>/` moves every
   artifact path: the fixture dirs, the sizing descriptor, the runner's
   `build_dir`, and every `model_location` consumer. Without one locator and
-  its cost measured first, it repeats issue #393's class.
+  its cost measured first, it repeats issue 0393's class.
 - **No custom `CMAKE_BUILD_TYPE`.** A custom type cannot be checked before
   configure, so only the four standard types are accepted.
 - **Vocabulary (coordinated with #4082).** "Profile" means one thing to a

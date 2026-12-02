@@ -1,4 +1,4 @@
-//! Issue #53 — minimal mixed-RMW bridge fixture, **Cyclone DDS egress**.
+//! Issue 0053 — minimal mixed-RMW bridge fixture, **Cyclone DDS egress**.
 //!
 //! Forwards bytes from a zenoh raw subscription on `/chatter` to a raw
 //! publisher on the same topic, on a Cyclone DDS egress session (DDS
@@ -38,7 +38,7 @@ static STRING_FIELDS: &[Field] = &[Field {
 
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
-    info!("=== Issue #53 bridge: zenoh → Cyclone DDS (String) ===");
+    info!("=== Issue 0053 bridge: zenoh → Cyclone DDS (String) ===");
 
     nros_rmw_zenoh::register().expect("register zenoh backend");
     nros_rmw_cyclonedds_sys::register().expect("register cyclonedds backend");

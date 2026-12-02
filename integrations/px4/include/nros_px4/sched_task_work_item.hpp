@@ -83,7 +83,7 @@ public:
 	/// `rclcpp::init_in`, so its executor is the global one; every other sched task
 	/// borrows that session into `storage` (`nros_cpp_executor_open_over_session`),
 	/// exactly as the RTOS sched task runners do. Setups run one after another, never
-	/// overlapping (issue #144): the caller opens the sched tasks in table order.
+	/// overlapping (issue 0144): the caller opens the sched tasks in table order.
 	int32_t open(const SchedTaskSpec &spec, ImageState &image, SchedTaskStorage *storage, void *session,
 		     const char *session_name, const char *node_namespace)
 	{

@@ -126,7 +126,7 @@ fn pre_kernel_host_setup() {
     unsafe { nros_threadx_linux_install_termination_guard() }
 }
 
-/// Issue #194 — line-buffer stdout before any output. The Rust Entry image's
+/// Issue 0194 — line-buffer stdout before any output. The Rust Entry image's
 /// `nros::main!` `fn main` overrides the board `startup.c` weak C `main` (which
 /// carried the `setvbuf` fix), so when a test harness pipes stdout glibc
 /// full-buffers it and the readiness banner never reaches the harness within
@@ -167,14 +167,14 @@ impl nros_platform::BoardEntry for ThreadxLinux {
         nros_board_threadx::run_entry::<ThreadxLinux, Config, F, E>(Config::default(), None, setup)
     }
 
-    /// Issue #48 cause 1 / Phase 244 E5 — apply the `nros::main!()` deploy overlay
+    /// Issue 0048 cause 1 / Phase 244 E5 — apply the `nros::main!()` deploy overlay
     /// (`[image.*]` in the leaf's `system.toml`: locator / ip / gateway /
     /// netmask / domain_id) onto `Config::default()` before boot, so the firmware
     /// dials the deploy-named endpoint instead of the inert compiled-in default.
     /// Fields the deploy block omits keep the board default. (NSOS routes through
     /// the host kernel, so `locator`/`domain_id` are the load-bearing fields here.)
     ///
-    /// Issue #98 / RFC-0045 — also threads `deploy.boot_config` so the node name
+    /// Issue 0098 / RFC-0045 — also threads `deploy.boot_config` so the node name
     /// comes from the baked `.nros_boot_config`.
     fn run_with_deploy<F, E>(deploy: &nros_platform::DeployOverlay, setup: F) -> Result<(), E>
     where

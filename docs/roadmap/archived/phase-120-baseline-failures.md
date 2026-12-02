@@ -293,7 +293,7 @@ So the actual root cause is whatever set SP to a `.text` address
 
 ### Web research findings (eclipse-threadx GitHub issues)
 
-- **Issue #269** (`Question for RISCV-64 timer interrupt`,
+- **Issue 0269** (`Question for RISCV-64 timer interrupt`,
   `eclipse-threadx/threadx`): user noted the upstream RV64 timer
   interrupt was written **without** `_tx_thread_context_save` /
   `_tx_thread_context_restore` (unlike RV32). Maintainer
@@ -302,7 +302,7 @@ So the actual root cause is whatever set SP to a `.text` address
   upstream. **Our board crate already adds save/restore via
   `trap_entry` in `tx_initialize_low_level.S` — this is NOT the
   bug.** Cross-checked.
-- **Issue #389** (`FPU support RISCV-64`, `eclipse-threadx/threadx`):
+- **Issue 0389** (`FPU support RISCV-64`, `eclipse-threadx/threadx`):
   user reported `tx_thread_schedule.S` resets `mstatus.FS` to 0,
   which traps on subsequent FP register access. Fix offered by
   user: `li t0, 0x3880` (FS = 1 = Initial) instead of `0x1880`

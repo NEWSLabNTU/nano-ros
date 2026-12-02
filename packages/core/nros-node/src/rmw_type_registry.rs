@@ -11,8 +11,9 @@
 //! `register_type::<M>` *before* asking the cffi vtable to create the
 //! entity so the descriptor exists when the backend's `dds_create_topic`
 //! (or equivalent) runs.
+// issue 0060, Tier 1
 //!
-//! # No named-backend dependency (issue #60, Tier 1)
+//! # No named-backend dependency
 //!
 //! Previously this module depended directly on `nros-rmw-cyclonedds` and
 //! called `nros_rmw_cyclonedds::register::<M>()`, baking a concrete-RMW

@@ -110,7 +110,7 @@ impl nros_platform::BoardEntry for NuttxQemu {
         nros_board_nuttx::run_entry::<Self, F, E>(None, cfg.locator(), cfg.domain_id(), setup)
     }
 
-    /// Issue #98 / RFC-0045 — thread the baked boot-config into the NuttX family
+    /// Issue 0098 / RFC-0045 — thread the baked boot-config into the NuttX family
     /// driver so the node name comes from the launch-baked `.nros_boot_config`
     /// static rather than the hardcoded `"nros_app"` default.
     ///
@@ -180,7 +180,7 @@ impl NuttxQemu {
 /// (issue 1836).
 ///
 /// Issue 2048 — this also used to push `cfg.ip()` / netmask / gateway into
-/// `eth0` with `SIOCSIFADDR` (issue #130). NuttX owns that interface
+/// `eth0` with `SIOCSIFADDR` (issue 0130). NuttX owns that interface
 /// (RFC-0109 D2) and brings it up from the same `defconfig` before `main`, so
 /// the push wrote back what the kernel had already applied. The entry now
 /// only READS it, and prints it ([`crate::node::report_kernel_eth0`]) so the

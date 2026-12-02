@@ -3128,7 +3128,7 @@ unsafe fn add_timer_inner(
         return Err(RCLC_RET_FULL);
     }
 
-    // Issue #505 — this used to truncate ns to MILLISECONDS, so the ABI
+    // Issue 0505 — this used to truncate ns to MILLISECONDS, so the ABI
     // promised nanoseconds and rejected every sub-millisecond period with
     // INVALID_ARGUMENT (while the Rust API silently turned the same request
     // into a fire-every-spin timer). The executor's timer accounting is

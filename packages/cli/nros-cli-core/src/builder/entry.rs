@@ -783,7 +783,7 @@ pub fn render_manifest(
     //
     // It is not decoration: `nros::main!`'s Zephyr arm gates
     // `::<backend>::register()` on exactly this feature, and nothing else
-    // registers a backend on `target_os = "none"` (issue #129). See
+    // registers a backend on `target_os = "none"` (issue 0129). See
     // `builder::west_app`.
     if let Some((feature, krate)) = spec.west.as_ref().and_then(|w| w.rmw_feature.as_ref()) {
         out.push_str("[features]\n");

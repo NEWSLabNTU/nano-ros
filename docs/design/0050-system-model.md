@@ -324,9 +324,9 @@ retires; the user perceives one kind of dump. Design of record: play_launch
 What this means for the nano-ros bake:
 
 - **`<node machine=>` → `execution.deploy[fqn].host`** — the one field you
-  genuinely need that the resolved model dropped (issue #236). play_launch is
+  genuinely need that the resolved model dropped (issue 0236). play_launch is
   landing the fix now (Phase 46.1), ahead of the rest, to unblock the
-  phase-296 R4 multihost migration. Your side (issue #236 step 3): the
+  phase-296 R4 multihost migration. Your side (issue 0236 step 3): the
   `host =` filter reads `deploy.host`.
   **RETIRED (phase-326 / issue 0364, 2026-07-31):** `machine=` turned out to
   be ROS 1 roslaunch syntax — ROS 2's frontend rejects it — so the capture,
@@ -370,6 +370,6 @@ alone (no system-config placement), emit an **unplaced** target — a new
 `Target::Unspecified` (or make `Deploy.target` optional) — instead of defaulting
 to `linux`. Then a launch-only model marks board as entry-determined and any
 board's entry bakes its host's nodes; an explicit system-config `target: linux`
-keeps its board-rejecting meaning. Detail + our consumer side in issue #236
+keeps its board-rejecting meaning. Detail + our consumer side in issue 0236
 (“Remaining sub-gap”). This is the only field blocking a board-heterogeneous
 multi-host workspace from fully leaving the `launch =` arm.

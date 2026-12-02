@@ -430,7 +430,7 @@ property, built in the build stage.
 - RFC-0026 (example layout — the nodes whose behavior the checker pins),
   RFC-0048 (workspace shape the workspace lanes build), phase-215
   (board-owned runner metadata), phase-289 (rtos_e2e as the proven consumer
-  shape), issues #215/#222 (freshness discipline the fixture generator
+  shape), issues 0215/0222 (freshness discipline the fixture generator
   inherits), audit checklist §E (E5 coverage matrix; E6–E9 added by this
   RFC's phase).
 

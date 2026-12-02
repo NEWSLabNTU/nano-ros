@@ -20,8 +20,8 @@ criteria are CLOSED — multi-host 211.F (bake + 2-process runtime +
 qos_overrides 211.H (lowering + live runtime delivery), and the real-ROS
 acceptance (`demo_nodes_cpp` cross-vendor interop). ARCHIVED 2026-06-14. The two
 remnants are split out as standalone tracked issues — 211.H C++ typed-entry qos
-honoring → **issue #52** (behind the phase-242/244 emit work, collision risk),
-and 211.I's stock-cyclonedds bridge variant + book recipe → **issue #53** (needs
+honoring → **issue 0052** (behind the phase-242/244 emit work, collision risk),
+and 211.I's stock-cyclonedds bridge variant + book recipe → **issue 0053** (needs
 a cyclonedds-enabled bridge fixture, C++/CMake-side).
 
 ## Design drift & re-scope (2026-06-13)
@@ -415,7 +415,7 @@ superproject), and the planner lowers it into `host_id`.
       system.toml` declares `[deploy.robot1]`/`[deploy.robot2]` (both binding
       `multihost.launch.xml`); `multihost_deploy_targets_match_baked_hosts` ties
       the per-host bake to the deploy SSOT, and `nros check` validates the file
-      (3 targets). NOT `nros.toml` — issue #51 moved the deploy SSOT to
+      (3 targets). NOT `nros.toml` — issue 0051 moved the deploy SSOT to
       `system.toml` (`scaffold_deploy` writes there now).
 - [x] **Per-host bake — LANDED (`e7e9cbfff`).** The entry codegen partitions by
       host: `launch_parser::NodeSpec.machine` → `entry::PlanNode.host`;
@@ -455,7 +455,7 @@ superproject), and the planner lowers it into `host_id`.
       the same item in the 211.F body above: per-host `[deploy.<id>]` targets in
       `demo_bringup/system.toml`, id == launch `machine=` id, bound to
       `multihost.launch.xml`; `scaffold_deploy` writes this RFC-0004 home (issue
-      #51); coherence proven by `multihost_deploy_targets_match_baked_hosts`.
+      0051); coherence proven by `multihost_deploy_targets_match_baked_hosts`.
 - **Files (landed):** `nros-cli-core/{launch_parser,codegen/entry/{mod,emit_*},
   cmd/codegen}.rs`, `nros-macros/src/main_macro.rs` (host filter),
   `examples/workspaces/rust/src/native_entry_robot{1,2}/`,
@@ -528,12 +528,12 @@ generated entities and component-created entities take different create paths:
       onto all three generated-sub emit sites.
 - [x] **Plan→plan e2e (wave4, `1476d53fc`):** `plan_system_lowers_qos_overrides`
       proves the real launch-param→`nros-plan.json` path + full schema round-trip.
-- [→] **Typed C++ entry honoring (wave3b) — SPLIT OUT → issue #52.** Emitting
+- [→] **Typed C++ entry honoring (wave3b) — SPLIT OUT → issue 0052.** Emitting
       the static `QosOverride[]` table + a `nros_cpp_node_set_qos_overrides` FFI
       + the `set_qos_overrides` call in `emit_cpp` is the embedded/C++ extension.
       It touches `emit_cpp.rs` + `component_node.hpp` — the maintainer's hot
       phase-242/244 emit territory (collision risk). Tracked independently as
-      issue #52; sequence after the 242/244 emit work settles.
+      issue 0052; sequence after the 242/244 emit work settles.
 - [x] **Runtime delivery e2e — LANDED (2026-06-13).** The wired runtime path
       (`set_qos_overrides` → `create_*_with_qos` → `apply_overrides`) is now
       proven on LIVE entities cross-process, not just in lowering unit tests.
@@ -579,12 +579,12 @@ the bridge was built for.
       publisher is declared before the listener subscribes) and
       asserts ≥ 2 bridged samples reach the listener within a 10 s
       window. Verified 2026-05-31: 2 samples received.
-- [→] **Stock cyclonedds variant + book recipe — SPLIT OUT → issue #53.** The
+- [→] **Stock cyclonedds variant + book recipe — SPLIT OUT → issue 0053.** The
       original "Autoware listener" framing replaces XRCE with stock
       `rmw_cyclonedds_cpp` (needs the bridge to grow a cyclonedds egress —
       C++/CMake-side), plus a "cross-RMW gateway" recipe under
       `book/src/user-guide/`. The zenoh↔XRCE round-trip above is the proven
-      foundation; the rest is tracked independently as issue #53.
+      foundation; the rest is tracked independently as issue 0053.
 - **Files:**
   *(this tree)*
   `packages/testing/nros-tests/bins/bridge-zenoh-to-xrce-fwd/*`,

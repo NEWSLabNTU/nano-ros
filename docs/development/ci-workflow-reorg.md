@@ -70,7 +70,7 @@ Goals (from the request):
 check + ci + host-unit + host-integration + platform-ci (×6) + zephyr-dual-line +
 deploy-book ≈ 10+ jobs. Heavy ones take 45–90 min; the next push (~10 min later)
 cancels them via `cancel-in-progress: true`. **Heavy lanes never finish on
-direct-to-main** (root of issue #57's chronic red). Triggers also overlap badly —
+direct-to-main** (root of issue 0057's chronic red). Triggers also overlap badly —
 nearly everything keys on `packages/**`.
 
 **P2 — `just check` ≠ `check.yml` (drift).** They run different gate sets both

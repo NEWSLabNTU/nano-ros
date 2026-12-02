@@ -10,7 +10,7 @@ W4 (package.xml deploy tuple) · W5 (nros setup presets + nros init, shape C′)
 W6 native (27 standalone leaves) + embedded (49 canonical leaves) + Zephyr
 (13 leaves) + workspace members (62) + roots (~24) + Entry pkgs (67) +
 `nros new` scaffolds · W7 shape lint + full cross-matrix (all 37 reds triaged;
-new issues #194/#195/#196) · W8 old-path removal (`_nros_bootstrap`/`_nros_link`
+new issues 0194/0195/0196) · W8 old-path removal (`_nros_bootstrap`/`_nros_link`
 internalised, dead shims retired; `nano_ros_deploy` carve-out below) ·
 W9 option E (central `nros-patch.toml` + one include per Rust leaf, 109
 consumer configs migrated).
@@ -49,7 +49,7 @@ carve-out below for why it stays for now).
   records + west/self-pkg fixtures 2/2 baked). The FVP AEMv8-R cyclone leaf
   configures + compiles through the migrated shape; its final link fails on a
   PRE-EXISTING museum-lane red (identical at HEAD from a wiped build dir) —
-  filed as issue #192 (picolibc SSP `getentropy`).
+  filed as issue 0192 (picolibc SSP `getentropy`).
 - **W6 workspace** — members DONE (2026-07-13). The **6 C-workspace node members** were migrated
   (`9c20918fc`): `nano_ros_workspace_pkg_guard()` + `nano_ros_node_register()` →
   `find_package(nano_ros)` + `nano_ros_add_node(<name> CLASS <c> [TYPED] <srcs>)`.

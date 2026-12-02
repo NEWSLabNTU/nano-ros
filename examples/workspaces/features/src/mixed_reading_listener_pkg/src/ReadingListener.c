@@ -4,7 +4,7 @@
 ///
 /// `listener_configure` subscribes to `/reading` with the C API and binds `on_msg`;
 /// the executor decodes each sample with the GENERATED
-/// `custom_msgs` typesupport (phase-293 / issue #212 — struct, `_deserialize`,
+/// `custom_msgs` typesupport (phase-293 / issue 0212 — struct, `_deserialize`,
 /// and type name all come from the bindings generated from `Reading.msg`) and
 /// prints the `sequence` + `temperature` fields so an external test can watch
 /// the custom message flow end-to-end across processes.

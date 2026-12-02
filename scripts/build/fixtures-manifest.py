@@ -1596,7 +1596,7 @@ def matches_filters(entry, args, *, for_probe=False, all_entries=None, kind="fix
             # then fail on staleness the lane never promised.
             if all_entries is None or row_is_lane_skippable(entry, all_entries, kind):
                 return False
-    # Issue #29 — `--core-only` excludes the isolated-`target_dir` variant cells
+    # Issue 0029 — `--core-only` excludes the isolated-`target_dir` variant cells
     # (the RMW/feature rebuilds that duplicate the dep graph + overrun disk).
     if getattr(args, "core_only", False) and row_is_variant(entry):
         return False
@@ -2546,7 +2546,7 @@ def main():
     # build path (fixtures-build.sh) already knows the platform from its
     # CLI arg, so it does NOT pass this flag and keeps the 3-field record.
     p.add_argument("--with-platform", action="store_true")
-    # Issue #29 — `--core-only` restricts to the default-config fixtures: rows
+    # Issue 0029 — `--core-only` restricts to the default-config fixtures: rows
     # that do NOT declare an isolated `target_dir`. The RMW/feature variant
     # cells (TLS, safety-e2e, zero-copy, zenoh, xrce, large-buf) each author an
     # isolated `target_dir`, so each is a full standalone rebuild of the dep

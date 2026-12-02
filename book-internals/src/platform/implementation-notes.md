@@ -22,7 +22,7 @@ never wrote to (#156).
 - **FreeRTOS QEMU (Cortex-M3) images require real optimization.** Not a
   miscompile — a timing floor. `qemu-system-arm` emulating an M3 is slow enough
   that a lightly-optimized zenoh-pico misses its session handshake window, and
-  the image boots but never connects. Issue #126 is the C-side face of the same
+  the image boots but never connects. Issue 0126 is the C-side face of the same
   constraint (fixture rows pin `CMAKE_BUILD_TYPE=Release`).
 
 Both resolve to `nros-minsizerel`, which carries the settings `[profile.release]`
@@ -273,7 +273,7 @@ liveliness declare, lease keepalive, publish, query reply) queues behind it.
 Consequences and rules:
 
 - **Total image tx ≈ sends-per-second on the shared socket, NOT the sum of
-  publish rates** (issue #145 / phase-279). Measured on native_sim (ws-realtime
+  publish rates** (issue 0145 / phase-279). Measured on native_sim (ws-realtime
   ctrl 100 Hz + telem 10 Hz, 20 s window): at the 100 ms default both sched tasks
   converge to ~4.3 msg/s each (~8.6 total — a 100 Hz and a 10 Hz publisher get
   the SAME throughput under contention); at 5 ms, ~39 total (ctrl 33 / telem 5.5).

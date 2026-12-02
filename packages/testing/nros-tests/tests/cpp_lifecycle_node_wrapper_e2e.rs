@@ -62,7 +62,7 @@ fn managed_node_wrapper_reaches_active_and_publishes(zenohd_unique: ZenohRouter)
             node.kill();
             panic!(
                 "managed node never published — the rclcpp_lifecycle::LifecycleNode did not \
-                 drive Configure→Activate (phase-270 / issue #103)"
+                 drive Configure→Activate (phase-270 / issue 0103)"
             )
         });
 

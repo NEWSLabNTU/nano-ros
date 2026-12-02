@@ -163,7 +163,7 @@ pub struct PackageMetadataNros {
     /// doesn't break the moment a board author authors the table.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub embedded: Option<toml::Value>,
-    /// Issue #391 / phase-333 — generated message crates carry a constant
+    /// Issue 0391 / phase-333 — generated message crates carry a constant
     /// cargo `version = "0.0.0"`; the UPSTREAM interface version
     /// (`4.9.2`, …) moved here. Emitted by the msg codegen into every
     /// generated crate's manifest; this reader must accept it or any
@@ -249,7 +249,7 @@ pub struct EntryMetadata {
     /// retiring spelling; empty when the leaf's `system.toml` names the board.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub deploy: String,
-    /// phase-271 (issue #110) — per-entry executor callback-table size. The
+    /// phase-271 (issue 0110) — per-entry executor callback-table size. The
     /// `nros::main!` macro reads this to open the executor sized to the entry's
     /// OWN declared topology (`Executor::open_sized`) instead of the
     /// workspace-global `NROS_EXECUTOR_MAX_CBS`. Absent → build default. The CLI

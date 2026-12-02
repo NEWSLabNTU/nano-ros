@@ -13,7 +13,7 @@ hit 11 MB free twice.
 ## W1 — toolchain fingerprint replaces the tool binary hash
 
 The workspace-fixture signature hashes `sha256(packages/cli/target/release/nros)`
-(issue #182, for a real reason: a museum emitter once verified as fresh). Rust
+(issue 0182, for a real reason: a museum emitter once verified as fresh). Rust
 binaries are not reproducible across rebuilds, so the hash moves whenever the CLI
 is rebuilt, whether or not emitted bytes changed.
 

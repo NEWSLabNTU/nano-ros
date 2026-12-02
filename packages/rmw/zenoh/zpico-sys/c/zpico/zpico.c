@@ -1997,7 +1997,7 @@ int32_t zpico_init_with_config(zpico_session_t* session, const char* locator, co
        own slot and cannot clobber the first session's registrations. The
        per-handle `initialized` / `session_open` lifecycle is unchanged (a FAILED
        `zpico_open()` leaves `s->session_open == false` and re-inits normally —
-       issue #64's esp32-c3 backoff depends on that). */
+       issue 0064's esp32-c3 backoff depends on that). */
 
     // Initialize storage
     memset(s->publishers, 0, sizeof(s->publishers));
@@ -3830,7 +3830,7 @@ int32_t zpico_undeclare_subscriber(zpico_session_t* session, int32_t handle) {
 // a CALLER build), so a quiet link costs one step. On ThreadX (RFC-0110 D4) the
 // fork's multi-thread `zp_spin_once` takes the executor's lock with a TRY-lock:
 // a sched task that loses the race returns at once, because the winner is draining —
-// the single-reader rule of issue #247, now enforced by zenoh-pico's own lock.
+// the single-reader rule of issue 0247, now enforced by zenoh-pico's own lock.
 #if defined(ZENOH_THREADX)
 // phase-521 W6 (RFC-0113 D4) — the link's TCP socket, or NULL when the session
 // has no TCP link (a reconnect in progress, a serial or UDP link).
@@ -3915,7 +3915,7 @@ int32_t zpico_spin_once(zpico_session_t* session, uint32_t timeout_ms) {
     // its queue, so this one loop replaces the polled `zp_read`, the hand-run
     // `_z_pending_query_process_timeout` and the per-spin keep-alive the old
     // arms made. Mixing the polled read with the executor is not an option: it
-    // resets the buffer the read future compacts (issue #247's frame loss).
+    // resets the buffer the read future compacts (issue 0247's frame loss).
     //
     // issue 1512 / issue 0387's class — a QUIET tick returns 0, never an error:
     // `rclc_executor_spin_period` gives up after SPIN_ERROR_TOLERANCE failed

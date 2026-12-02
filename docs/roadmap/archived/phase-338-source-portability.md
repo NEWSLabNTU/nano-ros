@@ -655,7 +655,7 @@ encapsulation header inside the envelope**, so the wire carries
 result one documents the failure mode of removing it naively:
 
 > "Without the header the reader eats the first data word (e.g. a sequence
-> length) → empty/garbage payload (issue #35 M-F.23 follow-up: action result
+> length) → empty/garbage payload (issue 0035 M-F.23 follow-up: action result
 > `sequence` deserialized to len 0)."
 
 ROS 2 expects a **single** header. So the raw path is self-consistent — nano-ros
@@ -666,7 +666,7 @@ layer down.
 **Why this is not a quick fix.** The raw CONSUMER is symmetric with the producer
 — `action_core.rs::try_recv_feedback_raw` reads the outer header, then the
 `goal_id`, and the body is read with `new_with_header` again — so removing the
-producer's header alone reproduces exactly the corruption issue #35 documents.
+producer's header alone reproduces exactly the corruption issue 0035 documents.
 Producer and consumer change together or not at all, and every action Runtime
 cell is raw↔raw, i.e. precisely the pairs the change breaks and must re-prove on
 real targets.

@@ -841,13 +841,13 @@ heapless = "0.8"
         nros_serdes_dep = nros_dep_line("nros-serdes", output_dir),
     );
 
-    // issue #234 — action packages register their fixed `action_msgs` protocol
+    // issue 0234 — action packages register their fixed `action_msgs` protocol
     // types (CancelGoal_{Request,Response}, GoalStatusArray) in
     // `RosAction::register_protocol_types` through the generic
     // `nros_rmw::register_type_descriptor` seam. That seam is a no-op unless a
     // descriptor-needing backend (Cyclone DDS) installs a registrar, so the dep
     // is unconditional and unfeatured — no named-backend dep and no cfg gate
-    // (issue #60). The pre-#234 `rmw-cyclonedds`-feature-gated
+    // (issue 0060). The pre-#234 `rmw-cyclonedds`-feature-gated
     // `nros_rmw_cyclonedds::register::<M>()` path compiled out whenever the
     // consumer did not also turn on this crate's `rmw-cyclonedds` feature (the
     // standard example build never did), leaving the CancelGoal / GoalStatusArray

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Clean-system bootstrap probe (issue #204).
+# Clean-system bootstrap probe (issue 0204).
 #
 # Executes the book's documented setup steps VERBATIM on a pristine
 # `ros:jazzy` container — `ubuntu:24.04` plus ROS 2 Jazzy, nothing else beyond

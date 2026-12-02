@@ -175,7 +175,7 @@ PY
         #    lockfile mismatch is a false positive here. Example Cargo.locks are
         #    gitignored since phase-277 W7 (never committed), but a stale local
         #    lock from an earlier checkout can still pin an old nros-core
-        #    (known-issue #12 pattern: 0.1.0 lock vs 0.5.0 tree after 218.J),
+        #    (known-issue 0012 pattern: 0.1.0 lock vs 0.5.0 tree after 218.J),
         #    tripping the guard. Bypass so codegen emits generated/ for the
         #    cargo-tree step.
         if [ -n "$ws_image" ]; then

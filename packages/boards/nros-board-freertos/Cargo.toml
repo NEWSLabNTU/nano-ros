@@ -124,7 +124,7 @@ posix-port = []
 # task priorities from `Config`. DDS-only builds leave it
 # off and reach the linker without the FFI call.
 #
-# Issue #48 (historical) — the Rust CFFI backend crate `nros-rmw-zenoh`
+# Issue 0048 (historical) — the Rust CFFI backend crate `nros-rmw-zenoh`
 # (the bridge that registers the zenoh-pico vtable into `nros-rmw-cffi`)
 # must be linked. Without it the firmware links only the generic vtable
 # shim + the zenoh-pico C transport (`zpico-sys`), no backend registers,

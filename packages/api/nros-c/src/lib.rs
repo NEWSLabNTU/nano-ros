@@ -53,7 +53,7 @@ use nros_platform_cffi as _;
 #[cfg(feature = "alloc")]
 extern crate alloc;
 
-// Opt-in RTOS heap-usage tracking (issue #6). A single shared `HeapStats`
+// Opt-in RTOS heap-usage tracking (issue 0006). A single shared `HeapStats`
 // counter instruments whichever RTOS global allocator is active (exactly one
 // platform feature is on at a time). `STATS` sees the Rust global allocator's
 // footprint only — zenoh-pico's direct C-side z_malloc/pvPortMalloc traffic is

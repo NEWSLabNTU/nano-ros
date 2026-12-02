@@ -450,7 +450,7 @@ pub const CELLS: &[InteropCell] = &[
     // claimed what the coordinate does not support: `ZephyrNativeSim` is
     // `native_sim/native/64`, where the sockets are OFFLOADED to the host and
     // the pointer width is the host's, so no RTOS network stack is in the path.
-    // The cell is real coverage (it caught issue #141) and it is not a witness
+    // The cell is real coverage (it caught issue 0141) and it is not a witness
     // for a device. `ZephyrQemuCortexM` is the coordinate that would be.
     // Issue 0341 — the ONLY runtime test of this shape
     // (qos_zephyr_ros2_interop_e2e.rs) boots the RUST `ws-qos-rust` zephyr entry
@@ -578,7 +578,7 @@ pub const CELLS: &[InteropCell] = &[
        LinuxFixtures, NanoBridge { ingress: Zenoh, egress: Xrce }, NanoToRos,
        "declarative_bridge_zenoh_to_xrce"),
 
-    // ── Imperative (issue #53) zenoh→cyclone bridge — the G4 blind spot the
+    // ── Imperative (issue 0053) zenoh→cyclone bridge — the G4 blind spot the
     //    binding closes (phase-329 W3). Same coordinate as the declarative
     //    sibling, distinct test. ──────────────────────────────────────────
     ic("bridge-zenoh-to-cyclone-imperative",
@@ -590,7 +590,7 @@ pub const CELLS: &[InteropCell] = &[
     //    (phase-329 W3). Each file mixes host-only cases with a ROS-2-facing
     //    lane; the coordinate below is the interop lane's. ─────────────────
     // tests/qos_override_e2e.rs — a plan QoS override reaches the ADVERTISED
-    // profile a stock rmw_zenoh_cpp peer reads (issue #52/0303/0306).
+    // profile a stock rmw_zenoh_cpp peer reads (issue 0052/0303/0306).
     ic("native-qos-override-rust-zenoh",
        c(Linux, Rust, Zenoh, Qos, Interop, Runtime),
        LinuxFixtures, RosEdition(Zenoh), NanoToRos, "qos_override_e2e"),

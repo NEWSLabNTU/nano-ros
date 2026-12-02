@@ -3344,7 +3344,7 @@ mod tests {
     }
 }
 
-/// Issue #514 — emit one violation to the log.
+/// Issue 0514 — emit one violation to the log.
 ///
 /// A log line is deliberately the floor rather than a `/diagnostics`
 /// publication: it needs no publisher, no topic wiring, and no contract
@@ -3413,7 +3413,7 @@ fn log_drained_violation(seq: u32, total: u32, dropped: u32, v: &Violation) {
     }
 }
 
-/// Issue #505 — periodic activations a timer dropped because its
+/// Issue 0505 — periodic activations a timer dropped because its
 /// executor was blocked past the period boundary.
 ///
 /// This rule exists because `check_rate` cannot see an isolated stall:
@@ -3451,7 +3451,7 @@ pub(crate) fn check_timer_overrun(
     })
 }
 
-/// Issue #515 — report a spin wake that arrived so late the cadence it
+/// Issue 0515 — report a spin wake that arrived so late the cadence it
 /// claims cannot have been met.
 ///
 /// Like `check_timer_overrun` and unlike the rate/age/latency rules, this

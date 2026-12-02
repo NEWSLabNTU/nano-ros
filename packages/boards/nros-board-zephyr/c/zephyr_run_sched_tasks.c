@@ -6,7 +6,7 @@
  * opens ONE RMW session on the calling thread (the Zephyr `main()` thread — an
  * already-running post-init thread), runs the boot sched task's setup, then
  * CHAIN-spawns the remaining sched tasks (each with a borrowed executor sharing the
- * one session) so their setups serialize (issue #144), and runs the boot sched task
+ * one session) so their setups serialize (issue 0144), and runs the boot sched task
  * on the caller.
  *
  * Zephyr deltas vs the FreeRTOS mirror:
@@ -333,7 +333,7 @@ extern void nros_platform_dealloc(void* ptr);
  * (`nros_cpp_executor_storage_check`). This used to be a `__has_include` of
  * the per-build header with a 98,304-byte fallback: exact here, where the
  * Zephyr module build puts the header on the path, but a guess on every lane
- * that compiles a runner without it (issue #245 was that guess going 32 bytes
+ * that compiles a runner without it (issue 0245 was that guess going 32 bytes
  * short; NuttX's 81,920 was 6,640 short). One number, from the object that is
  * built in the storage, is the only spelling that cannot drift. */
 extern size_t nros_cpp_executor_storage_size(void);
@@ -426,7 +426,7 @@ typedef struct {
     uint64_t spin_period_us;
     nros_sched_task_setup_fn_t setup;
     void* executor_storage;
-    /* issue #144 — chained spawn tail: the sched tasks still to bring up AFTER this
+    /* issue 0144 — chained spawn tail: the sched tasks still to bring up AFTER this
      * one. This task spawns rest[0] (carrying rest[1..]) only after its own
      * setup returns, so no two setups overlap on the shared session. */
     const nros_sched_task_spec_t* rest;
@@ -478,7 +478,7 @@ static zephyr_pool_create_fn zephyr_pool_create;
  *
  * Opens a borrowed executor over the shared session, gates it to the sched task's
  * callback groups, calls the sched task's setup function, spawns the next sched task
- * (issue #144), then spins forever at the sched task's declared period. On failure:
+ * (issue 0144), then spins forever at the sched task's declared period. On failure:
  * parks (never returns — the boot thread is the session owner and must outlive
  * all borrowed executors). Signature is `void* (*)(void*)` to match the
  * nros_zephyr_sched_task_create shim's entry type. */
@@ -519,7 +519,7 @@ static void* zephyr_sched_task(void* arg) {
     if (rc != 0 || owner == NULL) {
         /* phase-509 P9b -- FAIL THE BOOT. Parking here (as before) halted
          * the spawn chain, since the next level spawns after this one's
-         * setup (issue #144), and left the image half up with nothing to
+         * setup (issue 0144), and left the image half up with nothing to
          * say so. */
         printk("nros: level %u (`%s`) did not open (rc=%d): failing the boot\n",
                (unsigned)ctx->level, (ctx->name != NULL) ? ctx->name : "?", rc);
@@ -553,7 +553,7 @@ static void* zephyr_sched_task(void* arg) {
         }
     }
 
-    /* issue #144 — this sched task's setup is done, so bringing up the next sched task can
+    /* issue 0144 — this sched task's setup is done, so bringing up the next sched task can
      * no longer race our declares: spawn rest[0] (carrying rest[1..]). A failed
      * DOWNSTREAM spawn must NOT stop this sched task spinning its own work, so ignore
      * the return (zephyr_spawn_next_sched_task frees what it allocated on failure). */
@@ -585,7 +585,7 @@ static void* zephyr_sched_task(void* arg) {
     return NULL;
 }
 
-/* zephyr_spawn_next_sched_task — issue #144 chained sched task spawn.
+/* zephyr_spawn_next_sched_task — issue 0144 chained sched task spawn.
  *
  * Spawns exactly ONE k_thread (via the shim) for remaining[0], handing it
  * remaining[1..] as its own `rest` so the chain continues once its setup
@@ -1052,7 +1052,7 @@ static int32_t zephyr_run_sched_tasks(const char* locator, uint8_t domain_id, co
     }
 
     /* --- Run boot sched task (sched_tasks[0]) setup on THIS thread FIRST --- */
-    /* issue #144 — boot setup runs BEFORE any sched task spawn: concurrent entity
+    /* issue 0144 — boot setup runs BEFORE any sched task spawn: concurrent entity
      * declares from two threads race the zenoh-pico interest handshake, and the
      * losing publisher's write filter stays closed (every put silently
      * dropped). Running boot's declares first, then CHAINING the remaining

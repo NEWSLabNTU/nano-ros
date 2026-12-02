@@ -11,7 +11,7 @@
 //! }
 //! ```
 //!
-//! What it bakes (known-issue #17): `nros::main!`'s Zephyr branch and
+//! What it bakes (known-issue 0017): `nros::main!`'s Zephyr branch and
 //! `nros::zephyr_component_main!` read `option_env!("NROS_ENTRY_LOCATOR")` /
 //! `option_env!("NROS_ENTRY_DOMAIN_ID")` at compile time; without a baked value the
 //! locator falls back to EMPTY → zenoh-pico multicast scouting, which

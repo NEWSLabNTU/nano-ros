@@ -20,7 +20,7 @@ audit of this tree should parse or anchor, never grep bare.
 
 **Summary.** W0 (`a660be83f`) removed 23
 tests that could not fail and gated both shapes that admitted them. W1 restored
-the issue-#141 resource protection that phase-329's consolidation had silently
+the issue-0141 resource protection that phase-329's consolidation had silently
 switched off. W2 collapsed 23 repo-root helpers into the one that already
 existed. W3 shared the three helpers that were genuinely shared — and found a
 latent race doing it. W4 folded the two true duplicate pairs. W5 concluded that
@@ -105,7 +105,7 @@ test-group = "zephyr-qos-port"   # max-threads = 1
 `entry_e2e` therefore sits in `matrix-consumers-serial` while
 `qos_zephyr_ros2_interop_e2e` sits alone in `zephyr-qos-port`. **Different groups
 do not serialize against each other**, and the two share one baked image and its
-baked router port — which is the whole reason issue #141 created the group. The
+baked router port — which is the whole reason issue 0141 created the group. The
 protection is off and the flake it prevents is live.
 
 It cannot be repaired in place: nextest allows ONE group per test, so

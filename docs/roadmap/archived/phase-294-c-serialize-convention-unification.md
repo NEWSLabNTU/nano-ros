@@ -1,6 +1,6 @@
-# Phase 294 — unify the generated C serialize convention (issue #228)
+# Phase 294 — unify the generated C serialize convention (issue 0228)
 
-Status: **Complete — 2026-07-17** (W1–W4 same-day) · Resolves issue #228 · Related: RFC-0023
+Status: **Complete — 2026-07-17** (W1–W4 same-day) · Resolves issue 0228 · Related: RFC-0023
 (message generation), the deep-audit D-lane finding (2026-07-17).
 
 **Goal.** The generated C `_serialize` functions use two incompatible
@@ -55,7 +55,7 @@ mirror, so the in-house convention just has to be SINGULAR.
       service pair (5+7=12) and action pair (full Fibonacci round-trip).
 
 ### W4 — closure — DONE
-- [x] Issue #228 resolved + archived.
+- [x] Issue 0228 resolved + archived.
 - [x] Book grep: no doc snippet shows the old service serialize shape.
 
 ## Acceptance

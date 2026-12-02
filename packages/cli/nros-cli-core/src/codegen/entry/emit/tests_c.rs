@@ -47,7 +47,7 @@ fn fixture_plan(nodes: &[(&str, &str)]) -> Plan {
     }
 }
 
-/// Issue #52 — a C node carrying qos_overrides emits the static
+/// Issue 0052 — a C node carrying qos_overrides emits the static
 /// `nros_cpp_qos_override_t[]` table + the `nros_cpp_node_set_qos_overrides`
 /// call, BEFORE the component's configure registers entities. Until
 /// phase-296's residue sweep the C emitter dropped overrides entirely, so a

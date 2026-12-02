@@ -52,7 +52,7 @@ Three arms, all fatal:
       &[platform])` and had no mirror of the shell's hashed variant slug.  A
       platform whose rows carry features or env would have made the BUILD write
       `cargo-fixtures/<plat>-<hash>` while the TEST looked in
-      `cargo-fixtures/<plat>` — issue #393 verbatim — so the arm blocked every
+      `cargo-fixtures/<plat>` — issue 0393 verbatim — so the arm blocked every
       migration except the one accidentally collision-free platform.
 
       The Rust resolver now reads `fixtures-manifest.py fixture-groups`, which

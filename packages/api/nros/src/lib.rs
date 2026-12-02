@@ -950,7 +950,7 @@ macro_rules! zephyr_component_main {
             // The Rust path's spin loop lives in this macro (the node only owns
             // callbacks), so emit the same canonical marker here — without it a
             // fully-working Rust listener never signals readiness and the e2e
-            // times out at 30 s (issue #35: the zenoh native_sim rust pubsub /
+            // times out at 30 s (issue 0035: the zenoh native_sim rust pubsub /
             // service / action failures were this missing marker, not a
             // transport fault — `Executor::open` + `register_node` had already
             // succeeded).
@@ -1391,7 +1391,7 @@ pub use nros_node::{
     SessionSpec, Subscription, action_channel_type,
 };
 
-// phase-271 (issue #110) — per-entry executor sizing helper: the orchestration
+// phase-271 (issue 0110) — per-entry executor sizing helper: the orchestration
 // codegen's ~~`build_executor`~~ sizes its backing to the system's callback count
 // via `nros::arena_size_for(CALLBACK_COUNT)` + `ExecutorSizing`, replacing the
 // workspace-global `NROS_EXECUTOR_MAX_CBS`.

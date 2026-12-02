@@ -129,7 +129,7 @@ SECTIONS
         . = ALIGN(4);
     } > FLASH
 
-    /* Baked boot config (phase-266 / RFC-0045, issue #108) — `nros::main!()`
+    /* Baked boot config (phase-266 / RFC-0045, issue 0108) — `nros::main!()`
      * emits the node name + deploy overlay into `.nros_boot_config` via
      * `#[link_section]`. Read-only; MUST get a FLASH load address or it falls to
      * the default output and overlaps .data/RAM — exactly the class fixed above

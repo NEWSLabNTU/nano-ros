@@ -73,12 +73,12 @@ const CELLS_GENERATED: &[Cell] = &[
     cell(Linux, Cpp, Cyclonedds, Pubsub, Example, Runtime),
     cell(Linux, C, Cyclonedds, Service, Example, Runtime),
     cell(Linux, Cpp, Cyclonedds, Service, Example, Runtime),
-    // issue #233 cell 1 — proven: rust cyclone service pair delivers
+    // issue 0233 cell 1 — proven: rust cyclone service pair delivers
     // (test_native_cyclonedds_rust_service).
     cell(Linux, Rust, Cyclonedds, Service, Example, Runtime),
     cell(Linux, C, Cyclonedds, Action, Example, Runtime),
     cell(Linux, Cpp, Cyclonedds, Action, Example, Runtime),
-    // issue #234 — RESOLVED: rust cyclone action pair delivers the order-10
+    // issue 0234 — RESOLVED: rust cyclone action pair delivers the order-10
     // Fibonacci result (test_native_cyclonedds_rust_action). The action's
     // `register_protocol_types` now registers the `action_msgs` descriptors
     // through the generic `nros_rmw::register_type_descriptor` seam instead of
@@ -258,7 +258,7 @@ const CELLS_GENERATED: &[Cell] = &[
     cell(FreertosMps2, Cpp, Zenoh, Action, Example, Runtime),
     cell(FreertosMps2, Rust, Cyclonedds, Pubsub, Example,
          CarveOut("no fixture builds it: the cmake-bridge entry was retired in \
-                   phase-220.C and issue #233 closed without restoring it. \
+                   phase-220.C and issue 0233 closed without restoring it. \
                    Reviving it is a Cyclone cmake entry for the rust example, a \
                    fixtures.toml row and a runtime test (the two retired \
                    freertos_qemu.rs tests are in git history)")),
@@ -294,11 +294,11 @@ const CELLS_GENERATED: &[Cell] = &[
     // threadx-linux cyclone: C pubsub pair proven (linux_api #215 lane);
     // service/action fixtures build but have no runtime lane.
     cell(ThreadxLinux, C, Cyclonedds, Pubsub, Example, Runtime),
-    // issue #233 cell 3 — threadx C cyclone service proven (test_threadx_linux_cyclonedds_service).
+    // issue 0233 cell 3 — threadx C cyclone service proven (test_threadx_linux_cyclonedds_service).
     cell(ThreadxLinux, C, Cyclonedds, Service, Example, Runtime),
-    // issue #233 cell 3 — threadx C cyclone action proven (test_threadx_linux_cyclonedds_action).
+    // issue 0233 cell 3 — threadx C cyclone action proven (test_threadx_linux_cyclonedds_action).
     cell(ThreadxLinux, C, Cyclonedds, Action, Example, Runtime),
-    // issue #233 cell 4 — threadx C++ cyclone pubsub proven (test_threadx_linux_cyclonedds_cpp_talker_to_native_listener).
+    // issue 0233 cell 4 — threadx C++ cyclone pubsub proven (test_threadx_linux_cyclonedds_cpp_talker_to_native_listener).
     cell(ThreadxLinux, Cpp, Cyclonedds, Pubsub, Example, Runtime),
     // phase-535 W4 follow-up — threadx C++ cyclone service/action: the images
     // build (examples/workspaces/cpp's `threadx_<role>_cyclonedds`) and have no
@@ -330,7 +330,7 @@ const CELLS_GENERATED: &[Cell] = &[
     cell(ThreadxRiscv64, C, Zenoh, TypedCarrier, Example, Runtime),
     cell(ThreadxRiscv64, C, Cyclonedds, Pubsub, Example, Runtime),
     cell(ThreadxRiscv64, Rust, Cyclonedds, Pubsub, Example, Runtime),
-    // issue #235 — the cpp cyclone riscv64 fixtures existed (distinct
+    // issue 0235 — the cpp cyclone riscv64 fixtures existed (distinct
     // identity per node); the two-QEMU lane
     // (test_threadx_riscv64_cyclonedds_two_qemu_cpp_pubsub) now consumes them.
     cell(ThreadxRiscv64, Cpp, Cyclonedds, Pubsub, Example, Runtime),
@@ -572,7 +572,7 @@ const CELLS_GENERATED: &[Cell] = &[
     // described the WORKSPACE, not a lane; ws-qos-rust's only runtime lane
     // is the zephyr image). Single-entry natives also hit issue 0096
     // (in-process pub→sub never delivers), so wiring them needs split
-    // talker/listener entries first — issue #233.
+    // talker/listener entries first — issue 0233.
     cell(Linux, Rust, Zenoh, CustomMsg, Workspace,
          BuildOnly("ws-custom-msg-rust linux_entry has no fixture row or runtime lane \
                     (needs an 0096 two-entry split) — phase-295 W3.b finding, W6 wires it")),
@@ -669,7 +669,7 @@ const CELLS_GENERATED: &[Cell] = &[
     cell(Linux, Cpp, Zenoh, Action, Workspace, Runtime),
     cell(Linux, Mixed, Zenoh, Action, Workspace, Runtime),
 
-    // Workspace RMW variants (thin today: 80/82 rows are zenoh — issue #233).
+    // Workspace RMW variants (thin today: 80/82 rows are zenoh — issue 0233).
 
     // ── Interop & Bridge kinds — issue 0352 / phase-324 ────────────────
     // These cells carry a nano side that is BUILT plus an ephemeral PEER and a

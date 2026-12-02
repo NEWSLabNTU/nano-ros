@@ -233,7 +233,7 @@ else
     cmake_build_env=(CMAKE_BUILD_PARALLEL_LEVEL="$ninja_jobs")
 fi
 
-# issues #87 + 0698 — which toolchain this board builds with. native_sim uses
+# issues 0087 + 0698 — which toolchain this board builds with. native_sim uses
 # host gcc and needs no SDK; every other board names `zephyr` rather than
 # leaving the variant unset, because unset is what CMake 4 rejects. One rule for
 # all three callers, with the reasoning, in scripts/build/zephyr-toolchain.sh.

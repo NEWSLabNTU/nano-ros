@@ -15,7 +15,7 @@ not blocking closure.
 and book but missed one cluster — `cmd/scaffold_deploy.rs` (`nros new --deploy`)
 + `orchestration/root_config.rs` + the root-`nros.toml` branches in
 `cmd/{check,doctor}.rs` still wrote/read a workspace-root `nros.toml` that the
-loader rejects (`NrosTomlNotSupported`). Closed by issue #51 (migrated the
+loader rejects (`NrosTomlNotSupported`). Closed by issue 0051 (migrated the
 deploy-target SSOT to the `system.toml` `[deploy.<id>]` home; retired
 `root_config` + the dead vendor-deploy richness).
 

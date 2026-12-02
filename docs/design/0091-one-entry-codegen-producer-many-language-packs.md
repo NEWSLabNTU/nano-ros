@@ -382,7 +382,7 @@ pure-C TU failed at link; its definition moved to `<rclc/detail/main.h>`, the C 
 that already declares the runners it gates. And `NROS_ENTRY_LOCATOR` /
 `NROS_ENTRY_DOMAIN_ID` were derived in `main.hpp` while the C sibling defined
 them as `""` and `0` — a pure-C entry would compile, link, boot and dial
-nothing, which is issue #174 exactly; one ladder now lives in
+nothing, which is issue 0174 exactly; one ladder now lives in
 `<rclc/detail/entry_config.h>`, included by both languages. See phase-432 W3.1. That deletes the language-crossing branch from
 `cmd/codegen.rs` and lets the C pack serve every board the C++ one does.
 

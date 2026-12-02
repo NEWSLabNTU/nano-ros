@@ -2820,13 +2820,13 @@ def self_test() -> None:
         '#  warning can\'t \\\n    see phase-200\n'
         '#endif\n'
         'static const char *k = "RFC-0001 data";\n'
-        'static_assert(sizeof(int) == 4,\n              "int (issue #229)");\n'
+        'static_assert(sizeof(int) == 4,\n              "int (issue #0229)");\n'
         '__attribute__((deprecated("renamed (phase-515 C8)"))) void f(void);\n'
         '__attribute__((section("RFC-0002"))) int g;\n'
         'NROS_CPP_DEPRECATED_MSG("old (phase 536)") void h();\n'
     )
     got = [(ln, t) for ln, text in compile_time_literals(c, False) for t in ids(text)]
-    assert got == [(3, "issue 1015"), (4, "phase-200"), (9, "issue #229"), (10, "phase-515"),
+    assert got == [(3, "issue 1015"), (4, "phase-200"), (9, "issue #0229"), (10, "phase-515"),
                    (12, "phase 536")], f"self-test: compile-time C {got}"
     rs = (
         '// compile_error!("issue 1000")\n'

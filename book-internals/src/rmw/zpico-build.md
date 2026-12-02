@@ -237,7 +237,7 @@ states the per-platform tx defaults. The measurements behind them:
 `packages/testing/nros-bench/stress-zenoh-zephyr/` (streaming) and
 `packages/testing/nros-tests/tests/w1_zephyr_tx_throughput_measure.rs`
 (timer tiers). Background: `docs/roadmap/archived/phase-279-*.md`,
-`docs/roadmap/archived/phase-282-*.md` and issue #145. The Zephyr default
+`docs/roadmap/archived/phase-282-*.md` and issue 0145. The Zephyr default
 relies on the zenoh-pico fork fix from issue 0213 (declarations bypass the
 batch). See also `book-internals/src/platform/implementation-notes.md`.
 

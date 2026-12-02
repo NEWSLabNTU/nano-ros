@@ -1,4 +1,4 @@
-//! Issue #52 / 0303 / 0306 — a plan-level QoS override reaches a running
+//! Issue 0052 / 0303 / 0306 — a plan-level QoS override reaches a running
 //! entity's ADVERTISED profile.
 //!
 //! ## Why this test exists
