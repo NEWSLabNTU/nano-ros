@@ -1130,15 +1130,19 @@ impl core::fmt::Display for AddSinkError {
 pub fn add_sink(sink: &'static dyn LogSink) -> bool {
     match try_add_sink(sink) {
         Ok(()) => true,
+        // Only a compact image refuses for want of text, so only it carries
+        // the report: a text image links nothing it cannot reach.
+        #[cfg(nros_log_compact)]
         Err(e @ AddSinkError::NeedsText) => {
             report_refused_sink(e);
             false
         }
-        Err(AddSinkError::Full) => false,
+        Err(_) => false,
     }
 }
 
 /// Say, once per refusal, that a sink was refused for want of text.
+#[cfg(nros_log_compact)]
 fn report_refused_sink(e: AddSinkError) {
     if !severity_enabled_at_compile_time(Severity::Error) {
         return;
