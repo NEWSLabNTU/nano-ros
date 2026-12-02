@@ -1486,14 +1486,24 @@ cli-tests:
         echo "cli-tests: cannot read the recipe's declared weight" >&2
         exit 1
     fi
-    cargo test --manifest-path packages/cli/Cargo.toml --workspace --quiet -- --test-threads="$threads"
+    # The gate runner itself, end to end against a scratch crate (~5 s): an
+    # unquarantined failure is red and named, a quarantined one is demoted, a
+    # build failure is red. Here because this is the merge-gating lane that
+    # first depended on it.
+    bash tests/gate-nextest-tests.sh
+    # #5204 follow-up -- under nextest with a junit, so a quarantined flake
+    # (issue 3080) is demoted here too; doctests run separately, as nextest
+    # runs none.
+    bash scripts/test/gate-nextest.sh cli-tests-cli --manifest-path packages/cli/Cargo.toml --workspace --test-threads "$threads"
+    cargo test --manifest-path packages/cli/Cargo.toml --workspace --doc --quiet
     # phase-527 W3 — the runner packages workspace (RFC-0119 D5) is a SEPARATE
     # cargo root, so the CLI run above compiles `nros-extension` as a path dep
     # but runs none of its tests. It is a host-tool root the CLI depends on,
     # which is why it rides this lane rather than one of its own; it is small
     # (one crate, serde only) and lints here too, since no clippy lane reaches
     # a root outside the main workspace.
-    cargo test --manifest-path packages/runners/Cargo.toml --workspace --quiet -- --test-threads="$threads"
+    bash scripts/test/gate-nextest.sh cli-tests-runners --manifest-path packages/runners/Cargo.toml --workspace --test-threads "$threads"
+    cargo test --manifest-path packages/runners/Cargo.toml --workspace --doc --quiet
     cargo clippy --manifest-path packages/runners/Cargo.toml --workspace --all-targets --quiet -- -D warnings
     ros_share=""
     if [ -n "${ROS_DISTRO:-}" ] && [ -d "/opt/ros/$ROS_DISTRO/share" ]; then
@@ -1504,8 +1514,8 @@ cli-tests:
     fi
     if [ -n "$ros_share" ]; then
         echo "cli-tests: ROS 2 at $ros_share — running the ROS-dependent parity tests (--ignored)"
-        cargo test --manifest-path packages/cli/Cargo.toml -p rosidl-codegen \
-            --test parity_test --test comparison_test --quiet -- --ignored --test-threads="$threads"
+        bash scripts/test/gate-nextest.sh cli-tests-parity --manifest-path packages/cli/Cargo.toml -p rosidl-codegen \
+            --test parity_test --test comparison_test --run-ignored only --test-threads "$threads"
     else
         source scripts/build/check-skip.sh
         nros_check_unverified cli-tests "no ROS 2 install: the rosidl-codegen parity tests stayed IGNORED (issue 1552)" || exit 1
@@ -1517,8 +1527,8 @@ cli-tests:
     rre=packages/cli/testing_workspaces/ros2_rust_examples/rclrs/message_demo/package.xml
     if command -v colcon >/dev/null 2>&1 && [ -f "$rre" ]; then
         echo "cli-tests: colcon found -- running the colcon flag parity tests (--ignored)"
-        cargo test --manifest-path packages/cli/Cargo.toml -p nros-cli \
-            --test colcon_flag_parity --quiet -- --ignored --test-threads="$threads"
+        bash scripts/test/gate-nextest.sh cli-tests-colcon --manifest-path packages/cli/Cargo.toml -p nros-cli \
+            --test colcon_flag_parity --run-ignored only --test-threads "$threads"
     else
         source scripts/build/check-skip.sh
         nros_check_unverified cli-tests "no colcon on PATH, or ros2_rust_examples not checked out: the colcon flag parity tests stayed IGNORED (phase-526 W3)" || exit 1
@@ -4749,7 +4759,7 @@ node-std-tests:
     # hooks, lives in a `#[cfg(feature = "param-services")]` impl block.
     # phase-488 -- `lifecycle-services` joined: its mock-session tests (the
     # per-node naming one among them) were behind a feature no lane enabled.
-    cargo test -p nros-node --lib --features alloc,log,sim-time,param-services,lifecycle-services --quiet
+    bash scripts/test/gate-nextest.sh node-std-lib -p nros-node --lib --features alloc,log,sim-time,param-services,lifecycle-services
     # Issue 2727 -- `GuardCondition`'s lifetime is its soundness: a handle that
     # outlives the backing its executor borrowed is a use-after-free in safe
     # code. The proof is a `compile_fail` doctest and its compiling twin, and no
@@ -4814,16 +4824,16 @@ node-std-tests:
         esac
     }
     ran_tests "boot_report::tests" \
-        env NROS_BOOT_REPORT=1 cargo test -p nros-node --lib --features alloc,log --quiet \
+        env NROS_BOOT_REPORT=1 bash scripts/test/gate-nextest.sh node-std-boot-report -p nros-node --lib --features alloc,log \
         boot_report::tests
     ran_tests "the arena-to-record link test" \
-        env NROS_BOOT_REPORT=1 cargo test -p nros-node --lib --features alloc,log --quiet -- \
-        --exact executor::tests::arena_exhaustion_reaches_the_boot_record
+        env NROS_BOOT_REPORT=1 bash scripts/test/gate-nextest.sh node-std-arena-record -p nros-node --lib --features alloc,log \
+        -E 'test(=executor::tests::arena_exhaustion_reaches_the_boot_record)'
     # Issue 1856 -- the carved parameter home in a build without the services.
     # Issue 1897: that is the `param-store` feature now, not a knob, so the
     # whole store-only build runs (the full run above is the served branch).
     ran_tests "the store-only parameter build" \
-        cargo test -p nros-node --lib --features alloc,log,sim-time,param-store --quiet
+        bash scripts/test/gate-nextest.sh node-std-param-store -p nros-node --lib --features alloc,log,sim-time,param-store
     # Issue 1938 -- the executor's byte budget is a ceiling plus NAMED
     # allowances, one per feature-gated header field. A field added under a
     # feature no lane enables went over it with nothing reporting it
@@ -4831,8 +4841,8 @@ node-std-tests:
     # above enables a subset. `--all-features` is the build that holds every
     # such field at once, so it is the one this test must pass in.
     ran_tests "the executor byte budget under every feature" \
-        cargo test -p nros-node --lib --all-features --quiet -- \
-        --exact executor::storage::tests::the_executor_value_does_not_scale_with_the_knobs
+        bash scripts/test/gate-nextest.sh node-std-all-features -p nros-node --lib --all-features \
+        -E 'test(=executor::storage::tests::the_executor_value_does_not_scale_with_the_knobs)'
     # Issue 1036 -- the same failure, taken all the way to the tool an operator
     # runs: the record resolved by SYMBOL out of the ELF, its bytes decoded by
     # the boot-report reader under `scripts/`, and the verdict asserted to name
@@ -4845,8 +4855,8 @@ node-std-tests:
     # one-shot on a process-scoped latch, and this cell asserts the LOG channel
     # too.
     ran_tests "the boot-report decode cell" \
-        env NROS_BOOT_REPORT=1 cargo test -p nros-node --lib --features alloc,log --quiet -- \
-        --exact executor::tests::an_exhausted_arena_decodes_to_the_knob_an_operator_must_set
+        env NROS_BOOT_REPORT=1 bash scripts/test/gate-nextest.sh node-std-boot-decode -p nros-node --lib --features alloc,log \
+        -E 'test(=executor::tests::an_exhausted_arena_decodes_to_the_knob_an_operator_must_set)'
     # issues 1183/1186 — a THIRD process-global in this crate, found the same
     # way and answered the same way. `executor::backing::TAKEN` is a
     # process-scoped latch, and `spin.rs`'s `default_backing` claims it on every
@@ -4864,17 +4874,17 @@ node-std-tests:
     # `case` of its own: this check had two spellings for one rule, and a second
     # spelling is how a rule ends up enforced in one place and not the others.
     ran_tests "the executor-backing latch test" \
-        cargo test -p nros-node --lib \
-        --features alloc,log,sim-time,param-services --quiet -- --ignored --exact \
-        executor::backing::tests::the_static_is_handed_out_once_and_only_once
+        bash scripts/test/gate-nextest.sh node-std-backing-latch -p nros-node --lib \
+        --features alloc,log,sim-time,param-services --run-ignored only \
+        -E 'test(=executor::backing::tests::the_static_is_handed_out_once_and_only_once)'
     # Issues 2579/2576 — a failed `Executor::open`, and a dropped one, give the
     # static back. Its own
     # process for the same latch reason, and `rmw-cffi` because `open` exists
     # only there (no backend is registered, so every open fails).
     ran_tests "the failed-open backing give-back test" \
-        cargo test -p nros-node --lib \
-        --features alloc,log,sim-time,param-services,rmw-cffi --quiet -- --ignored --exact \
-        executor::backing::tests::the_static_comes_back_after_a_failed_open_or_a_drop
+        bash scripts/test/gate-nextest.sh node-std-backing-giveback -p nros-node --lib \
+        --features alloc,log,sim-time,param-services,rmw-cffi --run-ignored only \
+        -E 'test(=executor::backing::tests::the_static_comes_back_after_a_failed_open_or_a_drop)'
     # Issue 1284 — a STATED executor backing must MEET the executor's default.
     # `check-executor-backing-arena-pairing` (fast line) holds `arena + 8 *
     # words == base`, i.e. that the numbers SUM; whether `words` is ENOUGH was
@@ -4944,8 +4954,8 @@ node-std-tests:
                       END { for (k in c) print k "\t" c[k] }' | sort)
     ran_tests "the executor-backing claims test" \
         env NROS_BACKING_CROSS_VERIFIED="$cross_verified" \
-        cargo test -p nros-node --features alloc,log,rmw-cffi --test executor_backing_claims \
-        --quiet -- --ignored --exact every_stated_executor_backing_meets_the_measured_default
+        bash scripts/test/gate-nextest.sh node-std-backing-claims -p nros-node --features alloc,log,rmw-cffi --test executor_backing_claims \
+        --run-ignored only -E 'test(=every_stated_executor_backing_meets_the_measured_default)'
 
     # Issue 1370 — the PLATFORM arena's own counters, the same defect class one
     # crate over. `zpico-alloc`'s `stats` feature gates `request_spread`,
@@ -4956,7 +4966,7 @@ node-std-tests:
     # `--lib --tests`, not a bare `cargo test`: the crate's two doctests are
     # `ignore`d, and their `0 passed` line would trip the zero-tests guard.
     ran_tests "zpico-alloc stats tests (issue 1370)" \
-        cargo test -p zpico-alloc --features stats --lib --tests --quiet
+        bash scripts/test/gate-nextest.sh zpico-alloc-stats -p zpico-alloc --features stats --lib --tests
 
     # Issue 1155 — the same class again: `nros-board-common` is `no_std` unless
     # `build-helpers` is on, and its host-only modules — `arch_flags`, the
@@ -4965,7 +4975,7 @@ node-std-tests:
     # measured `cargo nextest list -p nros-board-common`: 0 `arch_flags` cases,
     # 6 with the feature. Issue 1154's bare-metal cortex-m4f test is one of them.
     ran_tests "nros-board-common build-helpers tests (issue 1155)" \
-        cargo test -p nros-board-common --features build-helpers --lib --quiet
+        bash scripts/test/gate-nextest.sh board-common-build-helpers -p nros-board-common --features build-helpers --lib
 
     # phase-412 #4 — the arena's host oracle, seen to FIRE. `arena_oracle` holds
     # the default arena to the declared model in a `const` item, and a const
@@ -5086,21 +5096,21 @@ node-std-tests:
     # model before asserting the new arithmetic covers it, so a pass here is a
     # positive control and not an accident of the numbers.
     ran_tests "the per-entry arena model test" \
-        env "${oracle_env[@]}" cargo test -p nros-node --lib --features alloc,log --quiet \
-        -- --ignored --exact \
-        config::arena_size_for_tests::the_scaling_this_replaced_was_short_of_the_declared_model
+        env "${oracle_env[@]}" bash scripts/test/gate-nextest.sh node-std-arena-model -p nros-node --lib --features alloc,log \
+        --run-ignored only \
+        -E 'test(=config::arena_size_for_tests::the_scaling_this_replaced_was_short_of_the_declared_model)'
     # `env,std` and NOT `rmw-cffi`: the cffi flavour makes the wall clock an
     # extern the linker wants a platform port for, and this lane links none.
-    cargo test -p nros --lib --features alloc,env --quiet
+    bash scripts/test/gate-nextest.sh nros-env -p nros --lib --features alloc,env
     # phase-482 W5 — the same unit tests WITH a parameter store, so the `-p` /
     # `--params-file` path of `init_with_args` runs (without it they refuse).
-    cargo test -p nros --lib --features alloc,env,param-services --quiet
+    bash scripts/test/gate-nextest.sh nros-env-params -p nros --lib --features alloc,env,param-services
     # phase-359 W10 follow-up — `std` AND `platform-clock`, the combination where
     # "which wall clock wins" is observable. `platform_port_outranks_std_for_the
     # _wall_clock` DEFINES the port symbol itself, so this lane needs no port
     # linked; without the combination the test is in no lane at all, which is how
     # the `not(std)` gate on `platform_wall_clock` survived unnoticed.
-    cargo test -p nros-core --lib --no-default-features --features alloc,platform-clock --quiet
+    bash scripts/test/gate-nextest.sh core-platform-clock -p nros-core --lib --no-default-features --features alloc,platform-clock
     echo "non-default-feature unit tests passed (nros-node alloc,log + boot-report, nros env, nros-core clock)!"
 
 # Phase 166.R.5 — guard `nros-log` on CAS-less ESP32-C3 /
@@ -5834,8 +5844,8 @@ cpp-ffi-tests:
     set -euo pipefail
     source scripts/build/cargo.sh
     export CARGO_TARGET_DIR="$(nros_scoped_target_dir check-cpp-ffi-tests)"
-    cargo test -p nros-cpp --lib --no-default-features --features alloc,env,log,rmw-cffi --quiet \
-        -- install_argv_remaps_tests tests_wait_lock
+    bash scripts/test/gate-nextest.sh cpp-ffi-tests -p nros-cpp --lib --no-default-features --features alloc,env,log,rmw-cffi \
+        install_argv_remaps_tests tests_wait_lock
 
 # Issue 1373 — the fast tier, run in a checkout with NO submodules (the shape
 # `git worktree add` produces), must be green. A gate whose subject lives in a

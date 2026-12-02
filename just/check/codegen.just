@@ -68,8 +68,8 @@ codegen-invocation:
 # on the merge-gating lane, which `check-lane-contracts` exists to forbid.
 [private]
 codegen-size-bound-golden:
-    @cargo test --manifest-path packages/cli/Cargo.toml -p rosidl-codegen \
-        --test codegen_golden --test message_size_bound_parity --quiet
+    @bash scripts/test/gate-nextest.sh codegen-size-bound-golden --manifest-path packages/cli/Cargo.toml -p rosidl-codegen \
+        --test codegen_golden --test message_size_bound_parity
     @echo "codegen size-bound golden + C/C++/Rust parity: OK"
 
 # Issue 1018 -- the `generated/` regeneration stamp keys on what the CLI EMITS.
@@ -331,8 +331,9 @@ census-hooks-complete:
     gen_no_store="$(nros_scoped_target_dir check-census-hooks-no-store)"
     export CARGO_TARGET_DIR="$gen"
     python3 scripts/check-census-hooks-complete.py
-    cargo test -p nros --lib --features alloc,metadata-mode --quiet -- metadata_mode
-    cargo test -p nros-rmw-metadata --quiet
+    bash scripts/test/gate-nextest.sh census-metadata-mode -p nros --lib --features alloc,metadata-mode metadata_mode
+    bash scripts/test/gate-nextest.sh census-rmw-metadata -p nros-rmw-metadata
+    cargo test -p nros-rmw-metadata --doc --quiet
     # issue 1532 — `census`, not `census_fixture`. The narrower filter left
     # `census_funnel_tests` out of the only lane that builds this feature set, so
     # a test asserting the schema version drifted against the emitter and sat red
@@ -347,17 +348,17 @@ census-hooks-complete:
     # phase-554 W2.b -- `lifecycle-services` too, for `census_lifecycle_tests`:
     # the lifecycle funnel's observation is compiled only with it, and this is
     # the one lane that builds `metadata-mode`.
-    cargo test -p nros-cpp --lib --no-default-features \
-        --features alloc,env,log,rmw-cffi,metadata-mode,param-services,lifecycle-services --quiet \
-        -- census --test-threads=1
+    bash scripts/test/gate-nextest.sh census-cpp -p nros-cpp --lib --no-default-features \
+        --features alloc,env,log,rmw-cffi,metadata-mode,param-services,lifecycle-services \
+        census --test-threads 1
     # issue 1679 -- and WITHOUT the store: the census of a C++ image whose
     # bringup declares no `param_services`. Every declare answers UNSUPPORTED
     # there, and the census must still record each parameter the code declares.
     # The hook used to sit inside the `param-store` cfg arm, so this
     # configuration recorded none -- and no lane built it, so nothing said so.
-    CARGO_TARGET_DIR="$gen_no_store" cargo test -p nros-cpp --lib --no-default-features \
-        --features alloc,env,log,rmw-cffi,metadata-mode --quiet \
-        -- census_without_store --test-threads=1
+    CARGO_TARGET_DIR="$gen_no_store" bash scripts/test/gate-nextest.sh census-cpp-no-store -p nros-cpp --lib --no-default-features \
+        --features alloc,env,log,rmw-cffi,metadata-mode \
+        census_without_store --test-threads 1
 
 # phase-463 W4 (issue 1419) -- the census RUNS where it can still refuse, and
 # it goes stale BY CONTENT.

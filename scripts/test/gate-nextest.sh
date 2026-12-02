@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+# #5204 follow-up -- run a GATE's tests under nextest with a junit, so the flake
+# quarantine reaches them.
+#
+#   scripts/test/gate-nextest.sh <name> [cargo nextest run args...]
+#
+# The quarantine (`scripts/test/quarantine.py --demote`) rewrites a nextest
+# junit. A gate that ran plain `cargo test` wrote none, so a quarantine entry
+# for one of its tests was INERT: it read as quarantined while the test still
+# blocked. Issue 3080 found that in `check cli-tests`. This is the ONE spelling
+# for a gate's test run, and it decides the verdict the way `test-unit` does:
+#
+#   * exit 0                         -> pass;
+#   * an exit other than 100, or no junit -> a build or setup failure, never
+#     tolerated (issue #29: a crate that does not compile writes no case);
+#   * exit 100                       -> the `[SKIPPED]` rewrite and the
+#     quarantine demotion are applied to the junit; the gate fails on any
+#     failure left, naming it, and passes if every failure was quarantined.
+#
+# Each gate gets its own nextest profile, `gate-<name>`, and so its own junit
+# (`<target>/nextest/gate-<name>/junit.xml`): gates run in parallel, and one
+# shared junit would be overwritten mid-read. The profile lives in a config
+# generated per run. For the ROOT workspace it is the repo's
+# `.config/nextest.toml` (its overrides and test groups apply) plus the profile,
+# inheriting `default`. For another workspace (`--manifest-path`) it is that
+# workspace's own `.config/nextest.toml` if it has one, else just the profile:
+# the root config's `binary()` filters name root binaries, and a filter that
+# matches no binary is a parse error (issue 0743).
+#
+# No retries, ever (the 2026-11-02 ruling): nothing here re-runs a test.
+set -uo pipefail
+
+# decide <name> <nextest exit> <junit> -- the verdict; returns 0 or 1.
+decide() {
+    local name="$1" rc="$2" junit="$3" left
+    [ "$rc" -eq 0 ] && return 0
+    if [ "$rc" -eq 4 ]; then
+        # nextest's NO_TESTS_RUN: the filter matched nothing, so a test was
+        # renamed or its cfg is off. Red, as `cargo test` exiting 0 on it never was.
+        echo "gate-nextest $name: the filter matched no test (renamed, or its cfg is off)" >&2
+        return 1
+    fi
+    if [ "$rc" -ne 100 ] || [ ! -f "$junit" ]; then
+        echo "gate-nextest $name: build or setup failed (nextest exit $rc), not a test result" >&2
+        return 1
+    fi
+    python3 "$root/scripts/test/rewrite-skipped-junit.py" "$junit" >/dev/null || true
+    python3 "$root/scripts/test/quarantine.py" --demote "$junit" || true
+    if ! left="$(python3 - "$junit" <<'PY'
+import sys, xml.etree.ElementTree as ET
+t = ET.parse(sys.argv[1])
+for tc in t.iter("testcase"):
+    if tc.find("failure") is not None or tc.find("error") is not None:
+        print(f"{tc.get('classname')} {tc.get('name')}")
+PY
+)"; then
+        echo "gate-nextest $name: cannot read $junit" >&2
+        return 1
+    fi
+    if [ -n "$left" ]; then
+        echo "gate-nextest $name: real failure(s), not quarantined:" >&2
+        sed 's/^/  /' <<<"$left" >&2
+        return 1
+    fi
+    echo "gate-nextest $name: every failure was quarantined (the entries above); the gate passes"
+    return 0
+}
+
+# The verdict's negative controls, on every call (no cargo; ~0.3 s): a pass,
+# a filter that matched nothing, a build failure, an unquarantined failure, and
+# the same failure quarantined. tests/gate-nextest-tests.sh drives the whole
+# runner against a real crate.
+decide_selftest() {
+    local d bad=""
+    d="$(mktemp -d "${TMPDIR:-/tmp}/gate-nextest-st.XXXXXX")" || return 1
+    printf '%s\n' '<?xml version="1.0"?>' '<testsuites><testsuite name="b">' \
+        '<testcase classname="b" name="t::f"><failure message="x">boom</failure></testcase>' \
+        '</testsuite></testsuites>' > "$d/j.xml"
+    cp "$d/j.xml" "$d/j2.xml"
+    : > "$d/none.toml"
+    printf '%s\n' '[[quarantined]]' 'test = "t::f"' 'binary = "b"' 'issue = "0001"' \
+        'added = "2026-12-02"' 'expires = "2099-01-01"' 'evidence = "selftest"' 'reason = "selftest"' > "$d/q.toml"
+    decide st 0 "$d/none" 2>/dev/null || bad="$bad pass;"
+    decide st 4 "$d/none" 2>/dev/null && bad="$bad no-tests-matched;"
+    decide st 101 "$d/none" 2>/dev/null && bad="$bad build-failure;"
+    NROS_QUARANTINE_REGISTRY="$d/none.toml" decide st 100 "$d/j.xml" >/dev/null 2>&1 && bad="$bad unquarantined;"
+    NROS_QUARANTINE_REGISTRY="$d/q.toml" decide st 100 "$d/j2.xml" >/dev/null 2>&1 || bad="$bad quarantined;"
+    rm -rf "$d"
+    if [ -n "$bad" ]; then
+        echo "gate-nextest selftest: FAILED:$bad" >&2
+        return 1
+    fi
+}
+
+name="${1:?usage: gate-nextest.sh <name> [cargo nextest run args...]}"
+shift
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+decide_selftest || exit 1
+
+manifest=""
+prev=""
+for a in "$@"; do
+    case "$a" in
+        --manifest-path=*) manifest="${a#--manifest-path=}" ;;
+        *) [ "$prev" = "--manifest-path" ] && manifest="$a" ;;
+    esac
+    prev="$a"
+done
+
+cfg="$(mktemp "${TMPDIR:-/tmp}/gate-nextest.XXXXXX.toml")" || exit 1
+trap 'rm -f "$cfg"' EXIT
+profile="gate-$name"
+ws_dir="$root"
+[ -n "$manifest" ] && ws_dir="$(cd "$(dirname "$manifest")" && pwd)"
+inherit=""
+if [ "$ws_dir" = "$root" ]; then
+    cat "$root/.config/nextest.toml" > "$cfg"
+    inherit='inherits = "default"'
+elif [ -f "$ws_dir/.config/nextest.toml" ]; then
+    cat "$ws_dir/.config/nextest.toml" > "$cfg"
+    inherit='inherits = "default"'
+else
+    : > "$cfg"
+fi
+printf '\n[profile.%s]\n%s\n[profile.%s.junit]\npath = "junit.xml"\n' "$profile" "$inherit" "$profile" >> "$cfg"
+
+meta_args=(--format-version 1 --no-deps)
+[ -n "$manifest" ] && meta_args+=(--manifest-path "$manifest")
+# nextest's store is `<workspace root>/target/nextest`, whatever
+# CARGO_TARGET_DIR says (measured: a CARGO_TARGET_DIR elsewhere still wrote the
+# junit under the workspace root).
+if ! wsroot="$(cargo metadata "${meta_args[@]}" 2>/dev/null \
+        | python3 -c 'import json,sys; print(json.load(sys.stdin)["workspace_root"])')"; then
+    echo "gate-nextest $name: cannot read the workspace root" >&2
+    exit 1
+fi
+junit="$wsroot/target/nextest/$profile/junit.xml"
+rm -f "$junit"
+
+rc=0
+cargo nextest run --config-file "$cfg" --profile "$profile" --no-fail-fast "$@" || rc=$?
+decide "$name" "$rc" "$junit"
+exit $?

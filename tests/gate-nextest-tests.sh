@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# #5204 follow-up -- scripts/test/gate-nextest.sh decides a gate's verdict the
+# way test-unit does, and the quarantine reaches it. A scratch crate outside
+# the checkout stands in for a gate's workspace:
+#   * a failing test that is NOT quarantined: red, and named;
+#   * the same test quarantined: green, and the demotion is reported;
+#   * a crate that does not compile: red as a build failure, never tolerated.
+set -uo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+t="$(mktemp -d)"; trap 'rm -rf "$t"' EXIT
+mkdir -p "$t/ws/src"
+cat > "$t/ws/Cargo.toml" <<'TOML'
+[package]
+name = "gate_probe"
+version = "0.1.0"
+edition = "2021"
+[workspace]
+TOML
+cat > "$t/ws/src/lib.rs" <<'RS'
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn passes() {}
+    #[test]
+    fn planted_failure() {
+        panic!("planted");
+    }
+}
+RS
+cat > "$t/none.toml" <<'TOML'
+TOML
+cat > "$t/q.toml" <<TOML
+[[quarantined]]
+test = "tests::planted_failure"
+binary = "gate_probe"
+issue = "0001"
+added = "2026-12-02"
+expires = "2099-01-01"
+evidence = "a test of the gate runner"
+reason = "a test of the gate runner"
+TOML
+fail=0
+check() { if eval "$2"; then echo "  ok   $1"; else echo "  FAIL $1"; fail=1; fi; }
+run() { NROS_QUARANTINE_REGISTRY="$1" CARGO_TARGET_DIR="$t/target" \
+    bash "$here/scripts/test/gate-nextest.sh" probe --manifest-path "$t/ws/Cargo.toml" >"$t/out" 2>&1; }
+
+run "$t/none.toml"; rc=$?
+out="$(<"$t/out")"
+check "an unquarantined failure is red, and named" '[ $rc -ne 0 ] && [[ $out == *"real failure"* ]] && [[ $out == *planted_failure* ]]'
+run "$t/q.toml"; rc=$?
+out="$(<"$t/out")"
+check "a quarantined failure is demoted, and the gate passes" '[ $rc -eq 0 ] && [[ $out == *"every failure was quarantined"* ]]'
+echo 'fn broken( {' >> "$t/ws/src/lib.rs"
+run "$t/q.toml"; rc=$?
+out="$(<"$t/out")"
+check "a build failure is red, never tolerated" '[ $rc -ne 0 ] && [[ $out == *"build or setup failed"* ]]'
+[ "$fail" -eq 0 ] && echo "gate-nextest tests: OK" || { echo "gate-nextest tests: FAILED" >&2; exit 1; }

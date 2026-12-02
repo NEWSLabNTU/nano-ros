@@ -19,6 +19,16 @@
 flake-quarantine:
     @python3 scripts/test/quarantine.py --check
 
+# #5204 follow-up (issue 3080) -- a gate's test run goes through
+# `scripts/test/gate-nextest.sh`, so the quarantine above can demote one of its
+# tests. A plain `cargo test` writes no junit and a quarantine entry for its
+# tests is inert. `--no-run` and `--doc` are not refused (nothing to flake; no
+# nextest for doctests); a recipe kept on `cargo test` is named with its reason.
+# Static, buildless; the self-test runs first.
+[private]
+gate-tests-nextest:
+    @python3 scripts/check-gate-tests-nextest.py
+
 # Phase 392 W1 — the declared arithmetic has to survive contact with a linker.
 # `check-pool-inventory` proves the FORMULA is present and evaluates; this proves
 # it equals the bytes the compiler actually reserved. Source-only here (the

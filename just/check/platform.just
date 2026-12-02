@@ -393,7 +393,7 @@ board-registry:
 [group("checks")]
 [metadata("tier", "exempt", "compiles the CLI test target; its test is one of `cli-tests`' (a `build-serial` gate), which runs on every event that lane does, so a second build-tier entry would only build it twice")]
 board-runner-resolves:
-    cargo test --quiet --manifest-path packages/cli/Cargo.toml -p nros-cli-core --test board_runner_resolves
+    bash scripts/test/gate-nextest.sh board-runner-resolves --manifest-path packages/cli/Cargo.toml -p nros-cli-core --test board_runner_resolves
 
 # A Kconfig line that a later CONF_FILE fragment overrides is a line that does
 # nothing, and nothing said so (issue 0876). A RATCHET, not a prohibition —
@@ -1338,8 +1338,8 @@ wall-clock-readers:
 [group('cpu:2')]
 [metadata("cpu-basis", "default", "two small cargo test builds, each a parallel build; knee not measured")]
 bare-metal-wall-clock:
-    cargo test -q --manifest-path packages/platform/nros-platform-stm32f4/Cargo.toml --lib wall_clock
-    cargo test -q --manifest-path packages/platform/nros-platform-mps2-an385/Cargo.toml --lib wall_clock
+    bash scripts/test/gate-nextest.sh wall-clock-stm32f4 --manifest-path packages/platform/nros-platform-stm32f4/Cargo.toml --lib wall_clock
+    bash scripts/test/gate-nextest.sh wall-clock-mps2 --manifest-path packages/platform/nros-platform-mps2-an385/Cargo.toml --lib wall_clock
 
 # Issue 1717 — an allocator never waits. ThreadX's `nros_platform_alloc` passed
 # `TX_WAIT_FOREVER` to `tx_byte_allocate`, so an exhausted pool SUSPENDED the

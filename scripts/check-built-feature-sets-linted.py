@@ -45,7 +45,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 BUILD_VERBS = {"test", "build", "check", "rustc", "nextest"}
-CARGO = re.compile(r"\bcargo\s+(?:\+\S+\s+)?(test|build|check|clippy|rustc|nextest)\b")
+# `scripts/test/gate-nextest.sh <name> <cargo nextest run args>` is a gate's
+# test run (#5204 follow-up); its arguments are cargo's, so it is a `test`
+# build here, or every converted gate's feature set would leave this lane.
+CARGO = re.compile(
+    r"\bcargo\s+(?:\+\S+\s+)?(test|build|check|clippy|rustc|nextest)\b"
+    r"|scripts/test/gate-nextest\.sh\s+\S+")
 ENV_ASSIGN = re.compile(r"^[A-Z_][A-Z0-9_]*=")
 # A build site's own target dir is the build's business; the lane uses its own.
 DROPPED_ENV = {"CARGO_TARGET_DIR"}
@@ -140,7 +145,7 @@ def parse_command(text: str, where: str, harvest: Harvest) -> None:
     m = CARGO.search(text)
     if not m:
         return
-    verb = m.group(1)
+    verb = m.group(1) or "test"
     head, tail = text[: m.start()], text[m.end():]
     # The command ends at the first shell separator; `--` ends cargo's args.
     tail = re.split(r"\s--(?:\s|$)|\|\||&&|;|\|(?!\|)", tail)[0]
@@ -328,6 +333,7 @@ def self_test() -> int:
         "assignments": {"SET": {"value": "alloc,log"}},
         "recipes": {
             "unlinted": recipe("cargo test -p a --no-default-features --features x,y --quiet"),
+            "gate-run": recipe("bash scripts/test/gate-nextest.sh g1 -p gr --features w,z"),
             "covered-build": recipe(
                 "cargo check -p b --features p", "cargo clippy -p b --features p -- -D warnings"
             ),
@@ -351,8 +357,10 @@ def self_test() -> int:
     h = harvest_dump(dump)
     got = {j["crate"]: j for j in uncovered(h)}
     problems = []
-    if set(got) != {"a", "c", "d", "f"}:
-        problems.append(f"uncovered crates {sorted(got)} != ['a', 'c', 'd', 'f']")
+    if set(got) != {"a", "c", "d", "f", "gr"}:
+        problems.append(f"uncovered crates {sorted(got)} != ['a', 'c', 'd', 'f', 'gr']")
+    if "gr" in got and not (got["gr"]["tests"] and got["gr"]["features"] == ["w", "z"]):
+        problems.append("gr: a gate-nextest.sh run is not read as a test build of its set")
     if "a" in got and not (got["a"]["no_default"] and got["a"]["tests"]):
         problems.append("a: --no-default-features / test build not carried")
     if "d" in got and got["d"]["env"] != {"NROS_PARAM_STORE": "1"}:
