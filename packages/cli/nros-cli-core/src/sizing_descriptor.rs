@@ -552,15 +552,25 @@ fn target_facts(inputs: &DescriptorInputs<'_>) -> Target {
         }
     }
     if inputs.heap_budget_bytes.is_none() {
-        // RFC-0100 D11
-        t.refuse(
-            "heap_budget_bytes",
-            "the board states no `[knobs.memory] heap_bytes`, so there is no budget to \
-             assert against",
-        );
+        // RFC-0100 D11, and phase-593 W3: on a Zephyr board without an MMU an
+        // unstated heap is the RAM the link leaves free. Its floor is resolved
+        // at configure (from Kconfig this writer never sees) and its size at
+        // link, so the honest answer here is a refusal that says where each
+        // number is decided and which command reports it -- never a re-derived
+        // floor, which would be a second derivation of a configure fact.
+        t.refuse("heap_budget_bytes", HEAP_UNSTATED_REASON);
     }
     t
 }
+
+/// Why `[target] heap_budget_bytes` is refused when the board states no
+/// `[knobs.memory] heap_bytes`. User-facing: it names the facts and the
+/// command, nothing else.
+pub(crate) const HEAP_UNSTATED_REASON: &str = "the board states no `[knobs.memory] heap_bytes`, so the build decides the heap and this \
+     file cannot state it. On a Zephyr board without an MMU the heap is the RAM the link \
+     leaves free: its floor is fixed at configure and its size at link, and \
+     `just mem-report <elf>` reports both beside the statics. Elsewhere it is the platform's \
+     configured default";
 
 /// The largest fundamental alignment a pool must satisfy.
 ///
@@ -3978,6 +3988,43 @@ mod tests {
                 .filter(|l| EntryLanguage::from(**l) == EntryLanguage::CFamily)
                 .count(),
             2
+        );
+    }
+
+    /// A Zephyr board that states no heap (the rest-of-RAM default on a board
+    /// without an MMU). The descriptor refuses the heap with the reason that
+    /// names `just mem-report`, and the RAM floor read from it never prints a
+    /// bare sum: the heap is named as not counted. Through the producer, not a
+    /// hand-built descriptor, so a change to either half fails here.
+    #[test]
+    fn an_unstated_zephyr_heap_is_refused_and_named_in_the_ram_floor() {
+        let inv = inventory(vec![sub("std_msgs/msg/String", "/chatter", Some(10))]);
+        let d = build(&DescriptorInputs {
+            heap_budget_bytes: None,
+            ..base(&inv)
+        });
+        let nros_sizing_descriptor::Fact::Refused(why) = d.target.heap_budget_bytes() else {
+            panic!("an unstated heap must be refused, not stated or absent");
+        };
+        assert_eq!(why, HEAP_UNSTATED_REASON);
+        for needle in [
+            "the RAM the link leaves free",
+            "floor is fixed at configure",
+            "size at link",
+            "`just mem-report <elf>`",
+        ] {
+            assert!(why.contains(needle), "{needle:?} missing from {why:?}");
+        }
+        let floor = nros_sizing_descriptor::stated_ram_floor(&d);
+        assert!(floor.parts.iter().all(|(what, _)| *what != "heap"));
+        assert_eq!(
+            floor.unstated,
+            vec![("heap", HEAP_UNSTATED_REASON.to_string())]
+        );
+        assert!(
+            floor.describe().contains("not counted: heap ("),
+            "{}",
+            floor.describe()
         );
     }
 

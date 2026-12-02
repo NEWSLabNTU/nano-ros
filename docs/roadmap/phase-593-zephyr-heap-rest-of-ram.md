@@ -196,20 +196,38 @@ What the numbers decide for W4:
 
 ### W3 — The floor and the span stay visible
 
-- **Owner:** unassigned.
-- **Status:** OPEN. Partly done 2026-12-01: the floor symbol and the boot print landed with
-  W1. `just mem-report` on the mps2_an385 C talker prints statics 365,160 B,
+- **Owner:** nros 241.
+- **Status:** DONE. The floor symbol and the boot print landed with W1.
+  `just mem-report` on the mps2_an385 C talker prints statics 365,160 B,
   floor 114,688 B and arena 3,829,136 B at 0x20059270..0x20400000, the same
   arena and floor the boot prints. The arena rule is one Python module
-  (`scripts/lib/zephyr_heap_arena.py`) that the W2 check reads too. OPEN: the
-  sizing descriptor's half.
+  (`scripts/lib/zephyr_heap_arena.py`) that the W2 check reads too.
 - The image carries the floor as a symbol (`nros_heap_floor_bytes`).
-  `just mem-report` and the sizing descriptor report statics, floor and
-  arena span (from `_end` and the SRAM end in the ELF), so "how much RAM
-  does this image need" is answered by statics plus floor.
+  `just mem-report` reports statics, floor and arena span (from `_end` and
+  the SRAM end in the ELF), so "how much RAM does this image need" is
+  answered by statics plus floor.
 - The boot record prints the arena span it got beside the floor.
+- **Amended 2026-12-02: the sizing descriptor REFUSES the heap instead of
+  stating these numbers.** The item first asked the descriptor to report
+  statics, floor and span too. It cannot. The descriptor is written by
+  `nros sync` / `nros build` before configure. Statics and span are link
+  facts, and the floor is a configure fact resolved from Kconfig
+  (`zephyr/cmake/nros_cargo_build.cmake`, the `NROS_MEMORY_HEAP_BYTES`
+  ladder) that the descriptor's producer never sees. Stating the floor there
+  would be a second derivation of a configure fact (the issue 0460/1025
+  class). Having configure write it back is circular, since the descriptor
+  is a configure input (Cyclone's heap budget is read from it). So when a
+  board states no `[knobs.memory] heap_bytes`, `[target] heap_budget_bytes`
+  is refused with a reason that names the facts and the command: the heap is
+  the RAM the link leaves free, its floor is fixed at configure, its size at
+  link, and `just mem-report <elf>` reports them. The pre-build RAM floor
+  (`stated_ram_floor`) names the heap as not counted, with that reason, and
+  never prints a bare sum without it.
 - **Acceptance:** `mem-report` on a W1 image lists the three numbers, and
-  they agree with the boot print.
+  they agree with the boot print (met, above). The descriptor half:
+  `an_unstated_zephyr_heap_is_refused_and_named_in_the_ram_floor`
+  (nros-cli-core) and `an_unstated_heap_is_named_not_dropped`
+  (nros-sizing-descriptor).
 
 ### W4 — libc gets a fixed arena
 
