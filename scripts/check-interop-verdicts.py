@@ -105,6 +105,7 @@ except ModuleNotFoundError:  # python < 3.11
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 from population import require_population  # noqa: E402  phase-472 W4
+import issue_status as issue_resolver  # noqa: E402  phase-596 W11f: the one issue lookup
 LEDGER = ROOT / ".config" / "interop-verdicts.toml"
 TESTS_DIR = ROOT / "packages" / "testing" / "nros-tests" / "tests"
 DEFAULT_JUNIT = ROOT / "target" / "nextest" / "default" / "junit.xml"
@@ -1262,17 +1263,13 @@ def load_ledger(text: str) -> list[dict]:
 
 
 def issue_status(num: str) -> tuple[bool, str | None]:
-    """(exists, status) for `docs/issues/NNNN-*.md` — mirrors quarantine.py."""
-    base = ROOT / "docs" / "issues"
-    for d in (base, base / "archived"):
-        if not d.is_dir():
-            continue
-        for p in d.iterdir():
-            if p.name.startswith(f"{num}-") and p.suffix == ".md":
-                head = p.read_text(encoding="utf-8", errors="replace")[:4000]
-                m = re.search(r"^status:\s*(\S+)", head, re.M)
-                return True, (m.group(1) if m else "?")
-    return False, None
+    """(exists, status) of the issue `num` names: an old id or `#N`.
+
+    The answer is `scripts/lib/issue_status.py`'s, the one lookup (phase-596
+    W11f); `issue_resolver.UNVERIFIED` when the issues mirror is unreadable.
+    """
+    st = issue_resolver.issue_status(num)
+    return st is not None, st
 
 
 def evaluate(
@@ -1359,18 +1356,22 @@ def evaluate(
             )
         elif verdict == "fail":
             num = str(e.get("issue", "")).strip()
-            if not re.fullmatch(r"\d{3,4}", num):
+            if not re.fullmatch(r"\d{3,4}|#\d+", num):
                 problems.append(
-                    f"  {who}: verdict `fail` with no `issue = \"NNNN\"`.\n"
+                    f"  {who}: verdict `fail` with no `issue = \"#N\"` "
+                    f"(or an old `\"NNNN\"`).\n"
                     f"      A failing cell is a FINDING, not a blocker (issue 1127\n"
                     f"      Direction item 2) — but an unattributed one is debt\n"
                     f"      nobody owns."
                 )
             else:
                 exists, status = issue_lookup(num)
-                if not exists:
+                if status == issue_resolver.UNVERIFIED:
+                    issue_resolver.why_not_open(num, lambda _n: status)
+                elif not exists:
                     problems.append(
-                        f"  {who}: issue {num} does not exist under docs/issues/."
+                        f"  {who}: issue {num} names no issue (no docs/issues file, "
+                        f"and not in the issues mirror)."
                     )
                 elif status != "open":
                     problems.append(
@@ -1752,7 +1753,8 @@ def record(args, cells, sources, owners) -> int:
         # moment to attribute it is while the output is still on screen.
         print(
             f"check-interop-verdicts: {', '.join(sorted(failed))} FAILED — record it "
-            f"with --issue NNNN. Reserve one with `just issue-new <slug>`; a failing "
+            f"with --issue '#N', an open GitHub issue (an old docs/issues id NNNN "
+            f"still resolves); a failing "
             f"cell is a finding, not a blocker, but an unattributed one is debt "
             f"nobody owns.",
             file=sys.stderr,
@@ -1898,7 +1900,9 @@ def self_test(verbose: bool = False, tmp: Path | None = None) -> None:
     owners = _sib.parse_case_owners(_MINI_RS)
     src = {"alpha_e2e": _ALPHA_RS, "beta_e2e": _BETA_RS, "gamma_e2e": _GAMMA_RS}
     today = datetime.date(2026, 9, 6)
-    issues = {"1137": (True, "open"), "0001": (True, "resolved")}
+    issues = {"1137": (True, "open"), "0001": (True, "resolved"),
+              "#5300": (True, "open"), "#5301": (True, "closed"),
+              "#5302": (True, issue_resolver.UNVERIFIED)}
     look = lambda n: issues.get(n, (False, None))  # noqa: E731
 
     # The binding-only classifier, both directions — the load-bearing rule.
@@ -1965,6 +1969,30 @@ def self_test(verbose: bool = False, tmp: Path | None = None) -> None:
         "is `resolved`, not open",
         "a failing verdict pointing at a closed issue was accepted",
     )
+    bad(
+        _OK_LEDGER.replace('verdict = "pass"', 'verdict = "fail"\nissue = "#5301"'),
+        "is `closed`, not open",
+        "a failing verdict pointing at a closed GitHub issue was accepted",
+    )
+    bad(
+        _OK_LEDGER.replace('verdict = "pass"', 'verdict = "fail"\nissue = "#9999"'),
+        "names no issue",
+        "a failing verdict pointing at no issue was accepted",
+    )
+    bad(
+        _OK_LEDGER.replace('verdict = "pass"', 'verdict = "fail"\nissue = "5300"'),
+        "names no issue",
+        "a bare GitHub number was read as an old id that exists",
+    )
+    # An open GitHub issue attributes a fail, and an unreadable mirror is NOT
+    # VERIFIED rather than a refusal.
+    for num in ("#5300", "#5302"):
+        issue_resolver._REPORTED.add(num)  # keep the skip ledger out of the self-test
+        got = evaluate(cells, _OK_LEDGER.replace(
+            'verdict = "pass"', f'verdict = "fail"\nissue = "{num}"'), src, look, today,
+            owners)[0]
+        assert not any("issue" in p and num in p for p in got), (
+            f"selftest: a failing verdict attributed to {num} was refused: {got}")
     bad(
         _OK_LEDGER.replace('date = "2026-09-06"', 'date = "2099-01-01"'),
         "in the future",
