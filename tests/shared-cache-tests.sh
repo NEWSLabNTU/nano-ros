@@ -83,4 +83,9 @@ echo "NROS_SHARED_CACHE_REMOTE=$t/remote3" >"$t/cfg/nano-ros/shared-cache.env"
 NROS_SHARED_CACHE_KEY="$t/no-such-key" sc "$t/a" push; rc=$?
 check "an unreadable runner key warns and exits 0" '[ $rc -eq 0 ] && has "$t/err" "cannot read the cache key"'
 check "and syncs nothing" '[ -z "$(ls -A "$t/remote3")" ]'
+# #5203: a pull-only host never pushes, and says so.
+mkdir -p "$t/remote4"; echo "NROS_SHARED_CACHE_REMOTE=$t/remote4" >"$t/cfg/nano-ros/shared-cache.env"
+echo po >"$t/a/2/pullonly"
+NROS_SHARED_CACHE_PULL_ONLY=1 sc "$t/a" push; rc=$?
+check "a pull-only host never pushes, and exits 0" '[ $rc -eq 0 ] && has "$t/err" "pull-only" && [ -z "$(ls -A "$t/remote4")" ]'
 [ "$fail" -eq 0 ] && echo "shared-cache tests: OK" || { echo "shared-cache tests: FAILED" >&2; exit 1; }

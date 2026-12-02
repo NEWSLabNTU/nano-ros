@@ -181,6 +181,10 @@ case "$verb" in
         fi
         ;;
     push)
+        if [ "${NROS_SHARED_CACHE_PULL_ONLY:-}" = 1 ]; then
+            say "push skipped: this host is pull-only (NROS_SHARED_CACHE_PULL_ONLY, #5203)"
+            exit 0
+        fi
         stamp="$(new_stamp)" || { say "push skipped: cannot write a stamp in $local_dir"; exit 0; }
         list="$(mktemp)"
         newer=()

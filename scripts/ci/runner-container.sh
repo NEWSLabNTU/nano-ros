@@ -167,6 +167,7 @@ CONFINE_ARGS=(
 # human-reviewed, code: a trusted writer in that limited sense.
 CACHE_KEY_DIR="${NROS_RUNNER_CACHE_KEY_DIR:-$HOME/.config/nano-ros/runner-cache-key}"
 CACHE_KEY_ARGS=()
+_repo="${GH_REPO:-NEWSLabNTU/nano-ros}"; _repo="${_repo##*/}"
 if [ -f "$CACHE_KEY_DIR/id_ed25519" ] && [ -f "$CACHE_KEY_DIR/known_hosts" ] \
     && [ -s "$CACHE_KEY_DIR/remote" ]; then
     CACHE_KEY_ARGS=(
@@ -178,8 +179,15 @@ if [ -f "$CACHE_KEY_DIR/id_ed25519" ] && [ -f "$CACHE_KEY_DIR/known_hosts" ] \
         # its default, ~/.cache/sccache-nano-ros, is the container's writable
         # layer and dies with it.
         -e NROS_SHARED_CACHE_DIR=/home/runner/.cache/sccache/nano-ros
-        -e "SCCACHE_BASEDIRS=/home/runner/fixture-tree/$(_r="${GH_REPO:-NEWSLabNTU/nano-ros}"; printf %s "${_r##*/}")"
+        # Both roots a job compiles under: the fixture tree (cargo resolves
+        # the `_work` link to it) and the job checkout. sccache 0.17 splits
+        # SCCACHE_BASEDIRS on `:` (measured: "/a/one/, /b/two/").
+        -e "SCCACHE_BASEDIRS=/home/runner/fixture-tree/${_repo}:/home/runner/_work/${_repo}/${_repo}"
     )
+    # A `pull-only` file in the key dir: this runner reads the shared cache
+    # and never writes it (give its NAS user Read-only too; this just keeps
+    # each push from failing on the permission).
+    [ -e "$CACHE_KEY_DIR/pull-only" ] && CACHE_KEY_ARGS+=(-e NROS_SHARED_CACHE_PULL_ONLY=1)
 elif [ -e "$CACHE_KEY_DIR" ]; then
     echo "runner-container: $CACHE_KEY_DIR lacks id_ed25519, known_hosts or remote -- the shared cache stays off" >&2
 fi
