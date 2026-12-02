@@ -1,15 +1,15 @@
 ---
 id: 3080
 title: "`a_failed_probe_flash_is_its_own_exit_and_stops_the_console` checks a wall clock, not the console, and fails under load"
-status: open
+status: resolved
 type: test-gap
 severity: low
 area: [cli, testing]
 related: [issue-3047]
 found: 2026-12-02
+resolved: 2026-12-02
+resolved_in: "fix/flash-console-stop-assert"
 ---
-
-**Owner for the fix:** nros 175 (the flash verb, issue 3047).
 
 ## What happens
 
@@ -32,9 +32,23 @@ but only after the 30 s `sleep` the fake console runs, so the 10 s bound does no
 
 ## Fix (not a retry, not a longer bound)
 
-Assert the thing named: the fake console records its pid on start. After `go()` returns, the test checks that
-this process no longer exists (`kill -0` fails). Keep a generous upper bound, far above anything load produces,
-only as a hang guard. The assertion then means "stopped", whatever the host load.
+The test asserts the thing named: the console's process is gone.
+
+- The fake console records its pid and `exec`s a ten-minute sleep, so it cannot end on its own inside the test.
+  With the old 30 s sleep a pid check alone would have PASSED an unstopped console: the run waits on a gate
+  that never opens, the console exits by itself, and its pid is gone either way.
+- The test expects a line the console never prints, with a 600 s timeout, so grading cannot end the run either.
+  Only the failed flash's stop can.
+- `go()` runs on its own thread behind a 120 s hang guard ("the console was not stopped: the run is still
+  waiting on it"), far above any load and far below the console's ten minutes.
+- After it returns, `/proc/<pid>` must be absent or a zombie.
+
+## Acceptance (2026-12-02)
+
+- Fixed test: passes in 1.09 s.
+- Mutation (`gate.shut()` removed from `flash_and_monitor`, so the console is never stopped): FAILS at the
+  guard after 120 s, "the console was not stopped: the run is still waiting on it". Restored, never committed.
+- A full gate on the fixing branch.
 
 ## Why no quarantine entry
 

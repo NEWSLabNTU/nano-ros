@@ -540,7 +540,7 @@ mod tests {
                  case \"$1\" in\n\
                  flash) i=0; while [ ! -e {d}/console-up ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i+1)); done; \
                  [ -e {d}/console-up ] && echo yes > {d}/saw-console; sleep 1; echo flashing; exit {flash_exit} ;;\n\
-                 console) touch {d}/console-up; echo 'Booted: ready'; sleep 30 ;;\n\
+                 console) echo $$ > {d}/console-pid; touch {d}/console-up; echo 'Booted: ready'; exec sleep 600 ;;\n\
                  esac\n\
                  exit 2\n",
                 d = dir.display()
@@ -585,13 +585,42 @@ mod tests {
         let mut plan = flash_plan("/dev/ttyACM7");
         plan.target.flasher = Some("pyocd".into());
         let mut a = args();
-        a.grade.expect = vec!["Booted: ready".into()];
-        let started = std::time::Instant::now();
-        assert_eq!(go(d.path(), &plan, &a, r), 2);
+        // Nothing grading could end: the console prints no such line and runs
+        // ten minutes, so only the failed flash's stop ends this run.
+        a.grade.expect = vec!["never printed".into()];
+        a.timeout = Some(600.0);
+        // Issue 3080 -- the proof is the console's process, not a duration: a
+        // wall-clock bound could not tell a stopped console from a loaded host.
+        // The hang guard is only that, far above any load and far below the
+        // console's own ten minutes.
+        let (tx, rx) = std::sync::mpsc::channel();
+        let dir = d.path().to_path_buf();
+        std::thread::spawn(move || {
+            let _ = tx.send(go(&dir, &plan, &a, r));
+        });
+        let code = rx
+            .recv_timeout(std::time::Duration::from_secs(120))
+            .expect("the console was not stopped: the run is still waiting on it");
+        assert_eq!(code, 2);
+        let pid = std::fs::read_to_string(d.path().join("console-pid"))
+            .expect("the console never started");
         assert!(
-            started.elapsed() < std::time::Duration::from_secs(10),
-            "the console was not stopped"
+            !process_running(pid.trim()),
+            "the console ({}) is still running after the failed flash",
+            pid.trim()
         );
+    }
+
+    /// Whether `pid` is a live process: present in `/proc` and not a zombie.
+    fn process_running(pid: &str) -> bool {
+        std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+            !stat
+                .rsplit(')')
+                .next()
+                .unwrap_or_default()
+                .trim_start()
+                .starts_with('Z')
+        })
     }
 
     /// A console opened before a flash reports its timeout in the timeout's
