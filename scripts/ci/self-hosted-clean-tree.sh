@@ -10,8 +10,9 @@
 # WHY THIS EXISTS
 #
 # A hosted runner is a fresh VM: whatever a job reads, that job made. A
-# self-hosted runner here is not. Its checkout lives in the `nros-runner-work`
-# volume, which outlives every ephemeral runner container, and is shared by
+# self-hosted runner here was not. Its checkout lived in the `nros-runner-work`
+# volume, which outlived every ephemeral runner container (since #5203 `_work`
+# is per container, and this script is a second line of defence), and was shared by
 # every workflow that lands on that machine (queue L3, the nightly matrix,
 # run-matrix, and now the gate siblings). `actions/checkout` cleans only half of
 # it: `git clean -ffdx` + `git reset --hard` in the SUPERPROJECT. A submodule's

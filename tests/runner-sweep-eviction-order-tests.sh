@@ -401,14 +401,14 @@ fi
 
 # --- issue 2191: the between-jobs sweep runs where the volumes are -------------
 #
-# The contained runner's tree lives in the `nros-runner-work` volume, which the
+# The contained runner's tree lives in the `nros-runner-fixtures` volume, which the
 # host cannot see, so `runner-loop-container.sh` sweeps through
 # `runner-container.sh --sweep`: a throwaway container from the runner image
 # with the job container's volumes. A stub engine stands in for docker — it
 # logs its argv and, for the sweep, runs the `-c` script here with the
 # container paths pointed at $w4.
 w4="$work/w4"
-tree4="$w4/work/nano-ros/nros-fixture-tree"
+tree4="$w4/work/nano-ros"   # NROS_RUNNER_WORK_DIR stands for the fixture-tree volume (#5203)
 mkdir -p "$tree4/.git" "$tree4/scripts/ci" "$w4/src/scripts/ci" "$tree4/scripts/lib" "$w4/src/scripts/lib"
 # The sweep asks each tree's own grep helper whether it knows --provision.
 cp "$repo_root/scripts/lib/grep-q.sh" "$tree4/scripts/lib/"

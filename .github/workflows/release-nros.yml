@@ -378,6 +378,23 @@ jobs:
       # issue 2325 — read the board-verifying lanes' last runs (record-lane-runs.py).
       actions: read
     steps:
+      # #5203 -- a self-hosted job starts in an EMPTY workspace: `_work` is the
+      # runner container's own volume. The first step, always
+      # (scripts/lib/fresh_workspace_step.py, check-runner-fresh-workspace).
+      - name: The job workspace is empty (#5203)
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          shopt -s nullglob dotglob
+          ws=("$GITHUB_WORKSPACE"/*)
+          up=("$(dirname "$GITHUB_WORKSPACE")"/*)
+          if [ "${NROS_RUNNER_FRESH_WORK:-}" != 1 ]; then
+            echo "::notice::NOT VERIFIED: this runner predates #5203 (NROS_RUNNER_FRESH_WORK unset), so its _work may hold an earlier job's files"
+          elif [ "${#ws[@]}" -ne 0 ] || [ "${#up[@]}" -ne 1 ] || [ "${up[0]}" != "$GITHUB_WORKSPACE" ]; then
+            echo "::error::the job workspace is not empty at job start (#5203): ${ws[*]} ${up[*]}"
+            exit 1
+          fi
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref || github.sha }}

@@ -32,8 +32,10 @@
 # inside that checkout either. It lives BESIDE it:
 #
 #     _work/<repo>/<repo>             actions/checkout, cleaned every job
-#     _work/<repo>/nros-fixture-tree  this tree, kept (the `nros-runner-work`
-#                                     volume outlives the runner container)
+#     _work/<repo>/nros-fixture-tree  this tree, kept: on a contained runner a
+#                                     link into the `nros-runner-fixtures`
+#                                     volume, which outlives the container
+#                                     (#5203, link_tree below)
 #
 # The workflow names the same place as the job's run default,
 # `${{ github.workspace }}/../nros-fixture-tree`;
@@ -89,6 +91,30 @@ RUN_MARK=nros-fixture-tree-run-start   # under .git/; its mtime is this run's st
 
 # The tree for a checkout at $1: a SIBLING of it, never inside it.
 tree_for() { printf '%s/%s' "$(dirname "$1")" "$TREE_NAME"; }
+
+# #5203 -- a runner's `_work` is per container now (empty at every job start),
+# so the tree cannot live in it. The container mounts a role-keyed named volume
+# at $NROS_FIXTURE_TREE_HOME, and the sibling path becomes a SYMLINK to
+# `$NROS_FIXTURE_TREE_HOME/<repo>`. Every spelling of the tree (the workflows'
+# `${{ github.workspace }}/../nros-fixture-tree`, `tree_for`) is unchanged.
+# Unset (a developer, an older runner): the sibling is a real directory, as
+# before. A real directory already at the sibling path is left alone.
+link_tree() {  # <checkout>
+    local home="${NROS_FIXTURE_TREE_HOME:-}" link real
+    [ -n "$home" ] || return 0
+    link="$(tree_for "$1")"
+    real="$home/$(basename "$(dirname "$1")")"
+    mkdir -p "$real"
+    if [ -L "$link" ]; then
+        [ "$(readlink "$link")" = "$real" ] && return 0
+        rm -f "$link"
+    elif [ -e "$link" ]; then
+        say "$link is a real directory; using it, not $real"
+        return 0
+    fi
+    ln -s "$real" "$link"
+    say "the tree is $real (named volume), linked from $link"
+}
 
 sync_tree() {
     local src="$1" tree="$2" max_age_days="$3"
@@ -237,7 +263,7 @@ sync_tree() {
 # '…/_temp/<id>.sh'` without starting (run 41280184109). Nothing then frees
 # the space, and every later job fails the same way. The between-jobs sweep in
 # `runner-loop-container.sh` cannot either: it runs on the HOST, and this tree
-# lives in the container's `nros-runner-work` volume.
+# lives in the container's `nros-runner-fixtures` volume.
 #
 # So each job sweeps first, from inside, with the tree as the checkout to sweep.
 # `sync` does it before it writes anything, which keeps the sync step directly
@@ -519,6 +545,22 @@ self_test() {
         && pass "sweep with no tree yet does nothing and succeeds" \
         || fail "sweep with no tree: $out"
 
+    # #5203: with a tree home, the sibling path is a link into it, and a sync
+    # through the link builds the tree there; a second link_tree is a no-op.
+    local lws="$t/_work2/repo/repo" home="$t/fixture-home" ltree
+    mkdir -p "$lws" && git init -q "$lws"
+    printf 'a\n' > "$lws/a.c" && git -C "$lws" add a.c && git -C "$lws" commit -qm one
+    NROS_FIXTURE_TREE_HOME="$home" link_tree "$lws" >/dev/null
+    NROS_FIXTURE_TREE_HOME="$home" link_tree "$lws" >/dev/null
+    ltree="$(tree_for "$lws")"
+    [ -L "$ltree" ] && [ "$(readlink "$ltree")" = "$home/repo" ] \
+        && pass "with a tree home, the sibling is a link to <home>/<repo>" \
+        || fail "tree home link: $(ls -la "$(dirname "$ltree")" 2>&1)"
+    in_sandbox sync_tree "$lws" "$ltree" 7 >/dev/null
+    [ "$(git -C "$home/repo" rev-parse HEAD 2>/dev/null)" = "$(git -C "$lws" rev-parse HEAD)" ] \
+        && pass "a sync through the link checks out into the tree home" \
+        || fail "sync through the link"
+
     echo "fixture-tree self-test: $ok ok, $bad failed"
     [ "$bad" -eq 0 ]
 }
@@ -538,6 +580,7 @@ cmd="${1:-}"
 case "$cmd" in
     sync)
         [ -n "${GITHUB_WORKSPACE:-}" ] || die "GITHUB_WORKSPACE is unset (this is a CI step)"
+        link_tree "$GITHUB_WORKSPACE"
         sweep_tree "$(tree_for "$GITHUB_WORKSPACE")"
         sync_tree "$GITHUB_WORKSPACE" "$(tree_for "$GITHUB_WORKSPACE")" \
             "${NROS_FIXTURE_TREE_MAX_AGE_DAYS:-7}"
@@ -554,6 +597,7 @@ case "$cmd" in
     sweep)
         [ -n "${GITHUB_WORKSPACE:-}" ] || die "GITHUB_WORKSPACE is unset (this is a CI step)"
         shift
+        link_tree "$GITHUB_WORKSPACE"
         sweep_tree "$(tree_for "$GITHUB_WORKSPACE")" "$@"
         ;;
     --self-test) self_test ;;

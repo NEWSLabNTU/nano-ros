@@ -58,7 +58,7 @@
 #              never be true here") is precisely the code that must not be lost.
 #   --sweep    sweep the runner's VOLUMES in a throwaway container from the
 #              image (issue 2191), then exit. The fixture tree lives in
-#              `nros-runner-work`, which only a container mounts, so a sweep on
+#              `nros-runner-fixtures`, which only a container mounts, so a sweep on
 #              the host — what `runner-loop-container.sh` ran between jobs —
 #              swept the operator's own checkout instead and never reached it.
 #   --check    print what would happen, touch nothing
@@ -100,7 +100,7 @@ while [ $# -gt 0 ]; do
 done
 . "$REPO_ROOT/scripts/lib/runner-name.sh"
 . "$REPO_ROOT/scripts/lib/runner-tmpfs.sh"
-. "$REPO_ROOT/scripts/lib/runner-work-volume.sh"
+. "$REPO_ROOT/scripts/lib/runner-fixture-volume.sh"
 . "$REPO_ROOT/scripts/lib/runner-host-label.sh"
 NAME="$(nros_require_runner_name runner-container)"
 
@@ -114,14 +114,22 @@ if [ "$DO_BUILD" -eq 0 ] && [ "$DO_RUN" -eq 0 ] && [ "$DO_SWEEP" -eq 0 ]; then D
 # The runner's volumes, ONE list for the job container and the sweep container:
 # a sweep that mounted a different set would measure a different disk.
 #
-# `_work` is mounted `nocopy`. Without it Docker copies the image's (empty)
-# `/home/runner/_work` into an EMPTY volume on first mount and hands the bind
-# directory to the image's uid, which is how host 241's `work-queue` changed
-# owner on 2026-11-14 (see runner-store.sh `ensure`). The toolchain volumes
-# below keep the copy: on a fresh host it is what puts the image's cargo and
-# rustup into them.
+# #5203: `_work` is an ANONYMOUS volume, so every job starts in an empty
+# workspace and nothing a job leaves there reaches the next one (issue 1476's
+# class: a persistent `_work` kept an earlier job's objects). Docker copies the
+# image's empty, runner-owned `_work` into it, and removes it with the
+# container (`--rm`, or `rm -v` in the loop's pre-start cleanup). It lives
+# under the engine's data root, so its size is one checkout per running job.
+# The fixture tree, the one thing worth keeping, is the role-keyed named volume
+# below (scripts/lib/runner-fixture-volume.sh), mounted `nocopy` like any bind
+# store: without it Docker copies the image's directory into an EMPTY volume
+# on first mount and hands the bind directory to the image's uid (host 241's
+# `work-queue`, 2026-11-14; runner-store.sh `ensure`). The toolchain volumes
+# keep the copy: on a fresh host it is what puts the image's cargo and rustup
+# into them.
 VOLUME_ARGS=(
-    -v "$(nros_runner_work_volume "$LABELS"):/home/runner/_work:nocopy"
+    -v "/home/runner/_work"
+    -v "$(nros_runner_fixture_volume "$LABELS"):/home/runner/fixture-tree:nocopy"
     -v "nros-runner-cargo:/home/runner/.cargo"
     -v "nros-runner-sccache:/home/runner/.cache/sccache"
     -v "nros-runner-nros:/home/runner/.nros"
@@ -141,6 +149,31 @@ CONFINE_ARGS=(
     --pids-limit 4096
     --tmpfs "$TMPFS_ARG"
 )
+
+# #5203 / #5202 -- the shared compiler cache, OPTIONAL. A runner reaches the
+# NAS only through a SEPARATE cache-only key (user ruling 2026-12-01), never
+# the host's own NAS key: a host directory holding `id_ed25519`,
+# `known_hosts` and `remote` (one line, e.g. `aeon@<nas-ip>:nano-ros/` under an
+# rrsync forced command). It is mounted READ-ONLY; shared-cache.sh copies the
+# key into the tmpfs at 0600 before use. No directory: no mount, no remote,
+# and jobs use this host's own sccache volume only. Runner jobs are
+# merge_group / schedule / dispatch only (check-workflow-runner-isolation),
+# so a runner writes the cache only from agent-enqueued, not always
+# human-reviewed, code: a trusted writer in that limited sense.
+CACHE_KEY_DIR="${NROS_RUNNER_CACHE_KEY_DIR:-$HOME/.config/nano-ros/runner-cache-key}"
+CACHE_KEY_ARGS=()
+if [ -f "$CACHE_KEY_DIR/id_ed25519" ] && [ -f "$CACHE_KEY_DIR/known_hosts" ] \
+    && [ -s "$CACHE_KEY_DIR/remote" ]; then
+    CACHE_KEY_ARGS=(
+        -v "$CACHE_KEY_DIR:/home/runner/.config/nano-ros/runner-cache-key:ro"
+        -e "NROS_SHARED_CACHE_REMOTE=$(head -n 1 "$CACHE_KEY_DIR/remote")"
+        -e NROS_SHARED_CACHE_KEY=/home/runner/.config/nano-ros/runner-cache-key/id_ed25519
+        -e NROS_SHARED_CACHE_KNOWN_HOSTS=/home/runner/.config/nano-ros/runner-cache-key/known_hosts
+        -e "SCCACHE_BASEDIRS=/home/runner/fixture-tree/$(_r="${GH_REPO:-NEWSLabNTU/nano-ros}"; printf %s "${_r##*/}")"
+    )
+elif [ -e "$CACHE_KEY_DIR" ]; then
+    echo "runner-container: $CACHE_KEY_DIR lacks id_ed25519, known_hosts or remote -- the shared cache stays off" >&2
+fi
 
 command -v "$ENGINE" >/dev/null 2>&1 || {
     echo "runner-container: '$ENGINE' not found (set NROS_CONTAINER_ENGINE)" >&2; exit 2; }
@@ -280,6 +313,9 @@ if [ "$DO_RUN" -eq 1 ]; then
         -e NROS_RUNNER_HOST="${NROS_RUNNER_HOST:-}" \
         -e NROS_RUNNER_MIN_FREE_GIB="${NROS_RUNNER_MIN_FREE_GIB:-}" \
         -e GH_REPO="${GH_REPO:-NEWSLabNTU/nano-ros}" \
+        -e NROS_FIXTURE_TREE_HOME=/home/runner/fixture-tree \
+        -e NROS_RUNNER_FRESH_WORK=1 \
+        "${CACHE_KEY_ARGS[@]}" \
         --env-file "$TOKEN_FILE" \
         -e RUNNER_NAME="${RUNNER_NAME:-$NAME}" \
         "$IMAGE"
@@ -316,8 +352,8 @@ if [ "$DO_SWEEP" -eq 1 ]; then
     SWEEP_SH='
 export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
 src="${NROS_SRC:-/home/runner/src/nano-ros}"
-work="${NROS_RUNNER_WORK_DIR:-/home/runner/_work}"
-tree="$work/${GH_REPO##*/}/nros-fixture-tree"
+work="${NROS_RUNNER_WORK_DIR:-/home/runner/fixture-tree}"
+tree="$work/${GH_REPO##*/}"
 root="$src"
 [ -e "$tree/.git" ] && root="$tree"
 sweep="$root/scripts/ci/runner-sweep.sh"

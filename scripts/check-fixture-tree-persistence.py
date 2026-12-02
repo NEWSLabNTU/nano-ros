@@ -46,6 +46,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 from population import require_population  # noqa: E402
+from fresh_workspace_step import NAME as FRESH_STEP  # noqa: E402  #5203
 
 try:
     import yaml
@@ -129,6 +130,10 @@ def job_problems(wf, name, job, gating):
                            f"reports without `if: always()`, so a red step before it "
                            f"uploads nothing.")
         if k == i:
+            continue
+        # #5203: the empty-workspace assertion runs before everything, in
+        # runner.temp, by design (check-runner-fresh-workspace holds it).
+        if k == 0 and s.get("name") == FRESH_STEP:
             continue
         if k < i and _run(s):
             out.append(f"{where} (R3): step {s.get('name', k)!r} runs before the tree is "

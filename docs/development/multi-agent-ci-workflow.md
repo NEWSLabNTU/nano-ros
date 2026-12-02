@@ -109,9 +109,16 @@ a `nros-queue` set that breaks either rule, and `just check queue-runner-label`
 holds the workflow side.
 
 To run both kinds on one host, run two loops with different `NROS_RUNNER_NAME`s.
-The job tree volume is keyed by role (`nros-runner-work` for a scheduled runner,
-`nros-runner-work-queue` for a queue runner), so the two containers never share
-`_work`. The SDK store and the caches are shared.
+Each job's `_work` is its container's own anonymous volume, so every job
+starts in an empty workspace and the two containers never share one (#5203;
+each self-hosted job's first step asserts it, gate
+`check-runner-fresh-workspace`). The run-matrix fixture tree, the one thing
+kept between jobs, is a named volume keyed by role (`nros-runner-fixtures` for
+a scheduled runner, `nros-runner-fixtures-queue` for a queue runner), linked
+from `_work/<repo>/nros-fixture-tree`. The SDK store and the caches are shared.
+A runner joins the shared compiler cache (#5202) only through a separate
+cache-only NAS key in `~/.config/nano-ros/runner-cache-key/` on the host,
+mounted read-only; with no such directory it uses the host's own sccache.
 
 ### Capacity: one runner serialises the queue
 
