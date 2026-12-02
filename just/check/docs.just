@@ -364,6 +364,14 @@ doc-commit-citations:
 fork-deltas:
     @python3 scripts/check/check-fork-deltas.py
 
+# Issue 2978 -- the ROS-paired XRCE Agent is built from a patch-line BRANCH
+# of our fork, so its build stamp names the branch's COMMIT: keyed on the
+# branch name, a fix pushed to it never reached an existing build. The
+# selftest moves a throwaway remote's branch under an unchanged stamp and
+# requires a rebuild. Buildless, ~1 s.
+xrce-agent-paired-stamp:
+    @bash scripts/check/check-xrce-agent-paired-stamp.sh
+
 # Every `docs/{design,issues}/NNNN-*.md` path written anywhere — prose, issue
 # frontmatter, or a cmake error message — must resolve. Renumbering on an id
 # collision is what breaks these.

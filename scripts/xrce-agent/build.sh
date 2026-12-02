@@ -94,17 +94,25 @@ if ros_prefix="$(nros_ros_fastdds_prefix)"; then
     agent_branch="nano-ros-${agent_ref#v}"
     PAIRED_DIR="$BUILD_DIR/ros-paired"
     stamp="$PAIRED_DIR/.stamp"
-    want="$agent_branch $agent_url $ros_prefix logger=$logger_profile"
+    src="$PAIRED_DIR/src"
+    # The branch MOVES, so the stamp names the commit it was built from: keyed
+    # on the branch name alone, every build made before a fix was pushed kept
+    # reporting "up to date" without it (scripts/xrce-agent/paired-stamp.sh).
+    source "$SCRIPT_DIR/paired-stamp.sh"
+    agent_head="$(nros_xrce_paired_head "$agent_url" "$agent_branch" "$src")"
+    want="$(nros_xrce_paired_want "$agent_branch" "$agent_head" "$agent_url" "$ros_prefix" "$logger_profile")"
     if [ -x "$BUILD_DIR/MicroXRCEAgent" ] && [ -f "$stamp" ]         && [ "$(cat "$stamp" 2>/dev/null)" = "$want" ]; then
-        echo "ROS-paired Micro-XRCE-DDS Agent up to date ($agent_branch against $ros_prefix, logger=$logger_profile)"
+        echo "ROS-paired Micro-XRCE-DDS Agent up to date ($agent_branch at ${agent_head:-an unknown commit} against $ros_prefix, logger=$logger_profile)"
         exit 0
     fi
-    echo "Building ROS-paired Micro-XRCE-DDS Agent $agent_branch against $ros_prefix ..."
+    echo "Building ROS-paired Micro-XRCE-DDS Agent $agent_branch at ${agent_head:-an unknown commit} against $ros_prefix ..."
     mkdir -p "$PAIRED_DIR"
-    src="$PAIRED_DIR/src"
     if [ -f "$src/CMakeLists.txt" ] \
-        && [ "$(git -C "$src" rev-parse --abbrev-ref HEAD 2>/dev/null)" != "$agent_branch" ]; then
-        # An earlier checkout of another line (or of upstream's tag).
+        && { [ "$(git -C "$src" rev-parse --abbrev-ref HEAD 2>/dev/null)" != "$agent_branch" ] \
+             || { [ -n "$agent_head" ] \
+                  && [ "$(git -C "$src" rev-parse HEAD 2>/dev/null)" != "$agent_head" ]; }; }; then
+        # An earlier checkout of another line (or of upstream's tag), or of
+        # this line before its branch moved.
         rm -rf "$src"
     fi
     if [ ! -f "$src/CMakeLists.txt" ]; then
@@ -126,7 +134,11 @@ if ros_prefix="$(nros_ros_fastdds_prefix)"; then
             "$ros_prefix" "$PAIRED_DIR/build/MicroXRCEAgent" > "$tmp"
         chmod 0755 "$tmp"
         mv -f "$tmp" "$BUILD_DIR/MicroXRCEAgent"
-        printf '%s' "$want" > "$stamp"
+        # The commit actually built, which is the remote head asked above
+        # unless the branch moved in between (then the next run rebuilds).
+        built="$(git -C "$src" rev-parse HEAD 2>/dev/null)" || built=""
+        nros_xrce_paired_want "$agent_branch" "$built" "$agent_url" "$ros_prefix" \
+            "$logger_profile" | tr -d '\n' > "$stamp"
         echo "Published ROS-paired agent: $BUILD_DIR/MicroXRCEAgent ($agent_branch, zero Fast-DDS skew, logger=$logger_profile)"
         exit 0
     fi
