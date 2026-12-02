@@ -138,7 +138,7 @@ if _pinned_make="$(nros_pinned_make)"; then
     # In fifo-jobserver mode the -j value IS the shared token pool: every
     # leaf's ninja joins it, so it bounds TOTAL concurrency across the
     # family, and leaves build into disjoint build-<name> dirs (parallel-safe
-    # by design — see the issue #19 note below; only cross-INVOCATION overlap
+    # by design — see the issue 0019 note below; only cross-INVOCATION overlap
     # needs the lock). It therefore defaults to nproc, not 1: the old
     # `:-1` default handed the whole family a single token — one compiler
     # process at a time across ~56 west builds on any host that didn't set
@@ -271,7 +271,7 @@ if [ "$dry_run" = "1" ]; then
     exit 0
 fi
 
-# issue #19 — serialize concurrent invocations IN ONE CHECKOUT.
+# issue 0019 — serialize concurrent invocations IN ONE CHECKOUT.
 # Within ONE invocation, leaves use disjoint `build-<name>` dirs (safe under
 # `-j`), but two OVERLAPPING `just zephyr build-fixtures` runs (e.g. a manual
 # build alongside a CI/agent build) write the same `<build root>/build-*`

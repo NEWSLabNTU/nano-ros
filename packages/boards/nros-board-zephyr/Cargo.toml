@@ -18,7 +18,7 @@ publish = false
 name = "nros_board_zephyr"
 
 [features]
-# issue #128 (half 2) — `ZephyrBoard::run_sched_tasks` (per-sched-task k_thread entry).
+# issue 0128 (half 2) — `ZephyrBoard::run_sched_tasks` (per-sched-task k_thread entry).
 # Off by default: link-up-gate-only consumers keep the tiny dep graph; the
 # `nros::main!` Zephyr arm's multi-sched-task emit needs an entry crate that
 # enables this on its `nros-board-zephyr` dep.

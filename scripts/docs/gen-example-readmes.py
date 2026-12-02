@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Generate the minimal per-leaf README every canonical example owes its copy-out
-contract (issue #170 / RFC-0026).
+contract (issue 0170 / RFC-0026).
 
 A canonical leaf is `examples/<platform>/<language>/<case>/` carrying a
 `package.xml`. Workspaces, templates and bridges have their own README

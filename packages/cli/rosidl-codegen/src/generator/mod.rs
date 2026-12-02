@@ -1503,7 +1503,7 @@ mod tests {
             "ffi heap nested-seq elem repr:\n{}",
             pkg.ffi.combined()
         );
-        // issue #201 — the heap nested-seq deserializer zero-inits the element
+        // issue 0201 — the heap nested-seq deserializer zero-inits the element
         // buffer and tears elements down on a mid-loop error (both deserialize
         // bodies), so nested heap allocations can't strand.
         assert!(
@@ -1520,7 +1520,7 @@ mod tests {
         );
     }
 
-    /// issue #201 — every generated FFI module carries a recursive heap
+    /// issue 0201 — every generated FFI module carries a recursive heap
     /// teardown fn (the `_fini` analog): heap strings and heap sequences are
     /// freed + nulled, nested-element heap sequences recurse into the
     /// element's teardown, and plain nested fields recurse unconditionally

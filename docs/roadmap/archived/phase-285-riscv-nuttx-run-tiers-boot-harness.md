@@ -1,6 +1,6 @@
 # Phase 285 — riscv-nuttx runtime: boot harness + `run_tiers` seam (resolve #165)
 
-Status: **COMPLETE — 2026-07-15** (W1–W6 all landed; #165 resolved, riscv C lane red tracked as #199) · Resolves issue #165 · Implements RFC-0015
+Status: **COMPLETE — 2026-07-15** (W1–W6 all landed; #165 resolved, riscv C lane red tracked as #199) · Resolves issue 0165 · Implements RFC-0015
 (Model-1 tiers) for the riscv-nuttx board · Sibling of phase-281 (arm-nuttx
 tiers) + phase-130/#130 (nuttx entry eth0).
 
@@ -71,7 +71,7 @@ tiers) + phase-130/#130 (nuttx entry eth0).
   harness boots the image and captures the console.
 - [x] W2.b.1 **BLOCKED — riscv-nuttx image PANICS at boot** (a real runtime defect
   the harness just exposed — riscv-nuttx had never been booted, only link-checked).
-  Filed as **issue #167** and **root-caused with gdb** (`-gdb tcp::1234 -S` +
+  Filed as **issue 0167** and **root-caused with gdb** (`-gdb tcp::1234 -S` +
   `riscv-none-elf-gdb`, 2026-07-09). `EPC=RA=0x4` is a jump through a garbage
   (non-null `~0x4`, slips past `beqz` guards) function pointer. NOT the kernel
   work-queue / netdev / virtio path (those run fine — `metal_io` ops valid, notify

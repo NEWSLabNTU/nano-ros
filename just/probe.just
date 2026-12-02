@@ -3,7 +3,7 @@ set working-directory := '..'
 default:
     @just --list --justfile {{source_file()}}
 
-# Clean-system bootstrap probe (issue #204): run the book's documented setup
+# Clean-system bootstrap probe (issue 0204): run the book's documented setup
 # steps verbatim in pristine containers and assert the documented outcome —
 # BOTH front doors, because they are two different machines:
 #   1. the CHECKOUT track (ros:jazzy: ubuntu:24.04 + ROS 2): clone + bootstrap, then the first-node

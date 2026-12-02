@@ -3,7 +3,7 @@
 Status: **Complete — 2026-07-03** (all waves landed on branch
 `examples-ux-overhaul`; three runtime lanes remote-CI-gated, see Outcome) ·
 Implements RFC-0026 (layout), RFC-0031 (RMW selection surface) · Informs issue
-#102 (example coverage), RFC-0024/0025 (workspaces).
+0102 (example coverage), RFC-0024/0025 (workspaces).
 
 > **Goal.** A newcomer landing on nano-ros can (1) follow one canonical setup story,
 > (2) read any talker/listener/service/action example and see the same behavior and
@@ -215,7 +215,7 @@ What landed, per wave (commit ranges on `examples-ux-overhaul`):
   `zephyr/rust/service-client-async` leftover removed; three README tiers
   (11 platform + 20 ws + bridge + template READMEs) + README lint in
   `check-example-matrix.sh`; 31-row workspaces table; RFC-0026 refresh;
-  issue #136 filed.
+  issue 0136 filed.
 
 **Issues filed during the phase:** #131 (threadx-riscv64 NULL `c_app_main`
 on rebuild), #132 (rust RTOS pubsub fixture resolvers point at unbuilt

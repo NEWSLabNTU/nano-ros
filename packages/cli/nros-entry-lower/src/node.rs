@@ -8,7 +8,7 @@
 //! rust` (`emit_rust`, a template) — and archived issue **0302** is the bill
 //! for their having derived it twice: params (phase-264 W4a), identity
 //! (phase-268 W1), remaps (phase-305 W3 / issue 0255) and QoS overrides
-//! (issue #52) each landed in the proc-macro and left the emitter behind, so a
+//! (issue 0052) each landed in the proc-macro and left the emitter behind, so a
 //! CLI-baked entry ran every node with default parameters, no remaps, its own
 //! hardcoded name and no QoS overrides — **from the same plan**.
 //!

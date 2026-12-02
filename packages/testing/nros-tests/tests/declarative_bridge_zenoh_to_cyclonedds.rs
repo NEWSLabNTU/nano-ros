@@ -103,7 +103,7 @@ fn nano_cyclone_listener() -> PathBuf {
 
 fn spawn_cyclone_listener(binary: &Path, domain: u8) -> ManagedProcess {
     let mut cmd = Command::new(binary);
-    // The ws-bridge demo forwards std_msgs/Int32 on /chatter (issue #183), so the
+    // The ws-bridge demo forwards std_msgs/Int32 on /chatter (issue 0183), so the
     // observability listener must subscribe Int32 — the type is baked into the
     // wire keyexpr, and the Int32-typed cyclone topic won't match a String sub.
     cmd.env("ROS_DOMAIN_ID", domain.to_string())
@@ -119,7 +119,7 @@ fn spawn_cyclone_listener(binary: &Path, domain: u8) -> ManagedProcess {
 
 fn spawn_zenoh_talker(bin: &Path, locator: &str) -> ManagedProcess {
     let mut cmd = Command::new(bin);
-    // Match the Int32 bridge/listener (issue #183): publish std_msgs/Int32.
+    // Match the Int32 bridge/listener (issue 0183): publish std_msgs/Int32.
     // phase-338 W3 — this used the native rust talker with ~~`NROS_PUB_TYPE=int32`~~;
     // that switch moved to `bins/header-chatter-talker`, which publishes Int32 on
     // /chatter natively, so the example can drop its test-only branching.

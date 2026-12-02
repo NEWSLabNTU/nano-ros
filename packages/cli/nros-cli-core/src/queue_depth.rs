@@ -60,7 +60,7 @@
 //! — and then wrote a `node_paths` entry carrying `output` alone. That was
 //! issue 1256's shape one layer upstream of where W3 found it: a declaration
 //! legal to write, legal to resolve, and dropped before any consumer can read
-//! it. rlm v0.1.37 (design issue #52) added both fields and the resolver lowers
+//! it. rlm v0.1.37 (design issue 0052) added both fields and the resolver lowers
 //! them; issue 1339's consumer half reads them here, and
 //! `contract_queue_buffer_reaches_the_model.rs` measures the whole chain
 //! against the real resolver.

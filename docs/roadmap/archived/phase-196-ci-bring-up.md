@@ -355,11 +355,11 @@ board→toolchain typo) in seconds, without compiling every platform.
 **Greened 2026-06-11.** The lane (`dep-chain.yml` → `scripts/ci/dep-chain-check.sh`)
 was red: the `qemu-arm-baremetal` codegen step hit the `nros-core` ABI guard
 (CLI 0.5.0 vs the example's committed `Cargo.lock` pinning 0.1.0 — known-issue
-#12, the 218.J bump that never reached standalone locks). For a resolution-only
+0012, the 218.J bump that never reached standalone locks). For a resolution-only
 lane that's a false positive, so the check now runs `nros generate-rust` with
 `NROS_SKIP_VERSION_CHECK=1`. Validated locally: `qemu-arm-baremetal` codegen
 emits `generated/` and `cargo tree` resolves `nros-core 0.5.0` from the path
-deps. The underlying stale-lockfile cleanup stays tracked in known-issue #12.
+deps. The underlying stale-lockfile cleanup stays tracked in known-issue 0012.
 
 ### 196.7 — [P2] Fix the dep convention for the source-release model
 **Design home:** [RFC-0040](../../design/archived/0040-distribution-and-scaffolding-deps.md)

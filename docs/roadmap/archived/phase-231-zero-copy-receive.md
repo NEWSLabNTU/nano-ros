@@ -32,7 +32,7 @@ blocking the common small-message deployment.
 
 **Implements:** RFC-0038 (zero-copy data transport — design-of-record). Resolves
 `docs/issues/0008-two-copy-receive.md`. Copy #2 elimination for borrowed types is
-**out of scope** (issue #7 / RFC-0033); this phase provides the borrow window it
+**out of scope** (issue 0007 / RFC-0033); this phase provides the borrow window it
 will use.
 
 **Depends on:** RFC-0038 (resolved decisions), RFC-0033 (bounded
@@ -201,7 +201,7 @@ in RFC-0038 follow-ups — worth it only if a deployment has many large subs.
 
 - **Copy #2 elimination** for owned message types — inherent to CDR
   deserialization; borrowed `&'a` types get zero data-plane copy via the Wave-0
-  borrow window once issue #7 / RFC-0033 lands the borrowed-deserialize codegen.
+  borrow window once issue 0007 / RFC-0033 lands the borrowed-deserialize codegen.
 - **Overcommit + reserved reliable sub-pool** — the tight-RAM opt-in (RFC-0038
   Q4); ship the guaranteed-sizing default first, add the reservation knob only if
   a deployment needs it.

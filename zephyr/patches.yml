@@ -169,7 +169,7 @@ patches:
       (Zephyr 3.7): 4 x E0061 before, a 449876-byte .text ELF after.
 
   # 6. Cortex-M ITCM/DTCM output sections: SUBALIGN(4) -> ALIGN(4). Backport
-  #    of upstream de3deb75d44d (DTCM, #107114 / issue #107058) and
+  #    of upstream de3deb75d44d (DTCM, #107114 / issue zephyrproject-rtos/zephyr#107058) and
   #    c456d2b1279b (ITCM); neither is in v4.4.0. In-tree builds get the same
   #    change from `scripts/zephyr/tcm-section-align-patch-4.4.sh`.
   - path: tcm-section-align-4.4.patch

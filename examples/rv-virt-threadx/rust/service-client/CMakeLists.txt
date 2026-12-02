@@ -79,7 +79,7 @@ if(NROS_RMW STREQUAL "cyclonedds")
         "${NROS_REPO_DIR}/scripts/cyclonedds/msg_to_cyclone_idl.py"
         CACHE FILEPATH "nano-ros Cyclone DDS .msg/.srv to IDL converter" FORCE)
 endif()
-# Issue #214 — a two-QEMU pair on one L2 link needs distinct wire identities.
+# Issue 0214 — a two-QEMU pair on one L2 link needs distinct wire identities.
 # This leaf's is its system.toml `[image.*] net` (RFC-0103 D10, phase-497 W2),
 # which the cmake-generated NROS_APP_CONFIG TU now carries.
 add_subdirectory("${NROS_REPO_DIR}" nano_ros)
@@ -93,7 +93,7 @@ nros_generate_interfaces(example_interfaces "srv/AddTwoInts.srv" LANGUAGE C SKIP
 # reference `NROS_APP_CONFIG`, so the generated app_config.h was dead
 # weight + dropped along with the source-of-truth toml.
 
-# Issue #205 step 3 — the corrosion import, generated link-anchor TU,
+# Issue 0205 step 3 — the corrosion import, generated link-anchor TU,
 # executable, and platform/RMW link calls collapse into the board-overlay
 # seam (cmake/board/nano-ros-board-rv-virt-threadx.cmake). The Rust crate's
 # `app_main!(register)` (board macro) provides `app_main`.

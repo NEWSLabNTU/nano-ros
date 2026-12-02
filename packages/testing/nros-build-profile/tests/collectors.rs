@@ -80,7 +80,7 @@ fn ninja_collapses_multi_output_edges() {
 
 #[test]
 fn ninja_classifies_untokenized_cargo_output_as_compile() {
-    // Issue #73: a cargo edge whose output stamp has no cargo[-_]build token —
+    // Issue 0073: a cargo edge whose output stamp has no cargo[-_]build token —
     // nuttx's `cargo-target/<triple>/release/nros-nuttx-ffi`. Must land in
     // compile (the Rust FFI build), not "other".
     let text = "# ninja log v6\n\

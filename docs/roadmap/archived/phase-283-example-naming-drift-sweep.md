@@ -1,6 +1,6 @@
 # Phase 283 — Example naming-drift sweep
 
-Status: **Complete — 2026-07-08** · Implements issue #136 · Informs RFC-0026
+Status: **Complete — 2026-07-08** · Implements issue 0136 · Informs RFC-0026
 (examples layout/naming). All three waves landed and verified: W1 struct
 rename, W2 zephyr C++ namespace, W3 setvbuf uniformity across native + every
 embedded platform (W3a–d) + the workspace component packages (W3e, a category
@@ -18,7 +18,7 @@ see the W3 "Deferred" note.
 ## Why
 
 Phase-277 unified example *content* (chatter parity, dep shape, tree layout) but
-issue #136's audit found three source-level drifts still in the tree. None are
+issue 0136's audit found three source-level drifts still in the tree. None are
 bugs; they cost review time and make same-role cross-platform diffs noisier than
 they should be. #136 collected them for one mechanical sweep instead of ad-hoc
 edits — this phase is that sweep.

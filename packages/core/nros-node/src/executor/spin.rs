@@ -2675,7 +2675,7 @@ pub struct Executor<'s> {
     /// record per window, each in its pass's frame (`exec_lock::Running`).
     /// Read and written only under the lock; null while no window is open.
     pub(crate) running: *mut super::exec_lock::Running,
-    /// Issue #515 — the spin cadence audit runs once, on the first spin
+    /// Issue 0515 — the spin cadence audit runs once, on the first spin
     /// that carries a non-zero timeout (which is where the sched task's
     /// declared spin period becomes visible to the executor).
     pub(crate) spin_quantization_checked: bool,
@@ -2688,7 +2688,7 @@ pub struct Executor<'s> {
     /// Release jitter: worst observed lateness of a `spin_period` wake
     /// against its own nominal schedule, in microseconds.
     ///
-    /// Issue #515 added a STATIC audit for one cause of cadence error --
+    /// Issue 0515 added a STATIC audit for one cause of cadence error --
     /// a period that is not a multiple of the spin period. Nothing measured
     /// the actual release instants, and `audit_spin_quantization` says so in
     /// as many words: "the rate is preserved and no activation is dropped,
@@ -3126,7 +3126,7 @@ pub(crate) struct ReleaseGrid {
 }
 
 /// The two cadences a `period_us` timer alternates between under a `spin_us`
-/// spin period, or `None` when the audit (issue #515) has nothing to say.
+/// spin period, or `None` when the audit (issue 0515) has nothing to say.
 ///
 /// Split out of `audit_spin_quantization` so the decision can be asserted:
 /// the audit only LOGS, so a regression in what it decides is otherwise
@@ -4884,7 +4884,7 @@ impl<'s> Executor<'s> {
         Some(super::monitor::RouteWatch::new(self.monitor_table, clock))
     }
 
-    /// Issue #515 — warn about periods the spin cadence cannot express.
+    /// Issue 0515 — warn about periods the spin cadence cannot express.
     ///
     /// A timer fires on the first spin at or after its period elapses, so
     /// a period that is not an integer multiple of the executor's spin
@@ -6048,7 +6048,7 @@ impl<'s> Executor<'s> {
         }
     }
 
-    /// Issue #515 — report a spin wake a whole period late.
+    /// Issue 0515 — report a spin wake a whole period late.
     ///
     /// Runs on the same tick as `check_timer_overruns` and feeds the same
     /// ring, so the entry glue drains it with the other rules and no caller
@@ -6315,7 +6315,8 @@ impl<'s> Executor<'s> {
         super::node::Node::new(self, id)
     }
 
-    /// Issue #52 — install the baked QoS-override table on one node. Every
+    // issue 0052
+    /// Install the baked QoS-override table on one node. Every
     /// entity created on it AFTERWARDS folds the matching `(topic, role)`
     /// entries into its QoS, before the backend-compat check — so an override
     /// the active RMW cannot honour still errors loudly rather than silently
@@ -6516,7 +6517,7 @@ impl<'s> Executor<'s> {
                 super::node::fit_runtime_qos(qos, supported, "publisher", topic_name)
             }
         };
-        // Issue #52 — fold the node's baked overrides for this topic BEFORE
+        // Issue 0052 — fold the node's baked overrides for this topic BEFORE
         // `validate_against`, so an override the backend cannot honour errors
         // loudly instead of being silently dropped.
         let qos = super::node_record::apply_qos_override_codes(
@@ -9425,7 +9426,7 @@ impl<'s> Executor<'s> {
     where
         F: FnMut(&[u8]) + 'static,
     {
-        // Issue #52 — fold the node's baked overrides for this topic before the
+        // Issue 0052 — fold the node's baked overrides for this topic before the
         // backend-compat check runs inside `create_subscription`.
         //
         // **This is the one registration that does it**, which phase-456 W8
@@ -9613,7 +9614,7 @@ impl<'s> Executor<'s> {
 
     /// Fold node `node_id`'s baked QoS overrides for subscription `topic` into
     /// `qos`: the step the declared subscription paths take before opening
-    /// (issue #52). Shared so the metadata-carrying declared path (issue
+    /// (issue 0052). Shared so the metadata-carrying declared path (issue
     /// 2349) keeps a component's overrides exactly as the plain one does.
     pub(crate) fn fold_node_qos_overrides(
         &self,
@@ -13848,7 +13849,7 @@ impl<'s> Executor<'s> {
             return result;
         }
 
-        // Issue #505 — same ring, same cycle. This runs AFTER dispatch,
+        // Issue 0505 — same ring, same cycle. This runs AFTER dispatch,
         // unlike the windowed rate/age/latency rules at the top of the
         // spin: the activations it reports were dropped by the dispatch
         // that just happened, and a sched task that is stalling should not have

@@ -335,7 +335,7 @@ doctor:
 # lane went the same way in #217: unbuildable since phase-221 dropped its west
 # source arg, its app long gone.)
 #
-# Issue #216 — aggregate FVP build sweep. The FVP lanes are manual-only (no CI
+# Issue 0216 — aggregate FVP build sweep. The FVP lanes are manual-only (no CI
 # consumer; each skips cleanly when west / the Zephyr workspace / the aarch64
 # SDK is missing), which is exactly how the rust lane rotted silently to E0463
 # for weeks. One verb for a periodic local sweep.

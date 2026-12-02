@@ -1,7 +1,7 @@
 #!/usr/bin/env fish
 # nano-ros legacy activation shim (fish).
 #
-# DEPRECATED (issue #208): `activate.fish` is the activation SSoT
+# DEPRECATED (issue 0208): `activate.fish` is the activation SSoT
 # (Phase 218.C) — this file survives only so old instructions keep working.
 # It forwards to activate.fish and additionally exports the legacy NROS_ROOT
 # name.

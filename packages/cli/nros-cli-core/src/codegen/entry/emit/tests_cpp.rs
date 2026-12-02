@@ -290,7 +290,7 @@ fn assert_launch_table_installed_before_the_runner(src: &str, runner: &str) {
     assert!(src.contains("if (lrc != NROS_CPP_RET_OK) return (int)lrc;"));
 }
 
-/// Phase 211.H (issue #52) — a configure-shape node carrying qos_overrides
+/// Phase 211.H (issue 0052) — a configure-shape node carrying qos_overrides
 /// emits the static `nros_cpp_qos_override_t[]` table + a `set_qos_overrides`
 /// call BEFORE `configure`, with the role/policy/value mapped to C-ABI codes.
 #[test]

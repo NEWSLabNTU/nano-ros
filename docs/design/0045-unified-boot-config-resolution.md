@@ -18,7 +18,7 @@ A node's **boot config** — its ROS graph `node_name`, RMW `locator`, and `doma
 (plus `namespace`) — is today assembled in three different places (Rust / C / C++) from
 four different sources (runtime env, baked `Config`, compile-time `option_env!`, or — on
 NuttX — nothing at all). The same `system.toml` / `[deploy.*]` / launch input therefore
-produces *different* runtime identity depending on target and language. Issue #98 (the node
+produces *different* runtime identity depending on target and language. Issue 0098 (the node
 name shows `/node`/`/nros_app` instead of the launch-declared name) is one visible symptom;
 the C path doesn't even thread the user's node name (it sends a PID-based session name), and
 C++ defaults to `"nros_cpp"`.
@@ -252,14 +252,14 @@ patchable static costs nothing extra now and unlocks the follow-on tracks below.
 
 ## Scope and non-goals
 
-**In scope (issue #101):** the resolver + precedence A in `nros-node`; the three call-site
+**In scope (issue 0101):** the resolver + precedence A in `nros-node`; the three call-site
 mappings (fixing the C/C++ node-name defects and #98 across all boards, incl. NuttX
 `run_with_deploy`); the single `.nros_boot_config` bake site; collapsing the two board-key
 maps (`main_macro::board_path_for` + `emit_rust::board_path_for`) into one; a decision on the
 near-dead `setup_transport` seam (keep + document, or remove).
 
 **Explicit non-goals (tracked separately):**
-- Runtime config from storage (NVS / flash sector) — couples to issue #80 (param persistence
+- Runtime config from storage (NVS / flash sector) — couples to issue 0080 (param persistence
   backends, currently disabled). Deferred.
 - Per-node identity for multi-node-on-one-session (the multi-node half of #98) — needs a
   session-per-node or graph-liveliness change; out of scope here.
@@ -298,9 +298,9 @@ two follow-ons are additive rather than rework:
 ## Cross-references
 
 - RFC-0004 (configuration-and-transports) — the config model this extends on the delivery axis.
-- Issue #101 (boot config not unified) — tracked-by this RFC.
-- Issue #98 (component node name ignored) — resolved across all boards by this design.
-- Issue #80 (param persistence backends) — gates the deferred storage-backed override.
+- Issue 0101 (boot config not unified) — tracked-by this RFC.
+- Issue 0098 (component node name ignored) — resolved across all boards by this design.
+- Issue 0080 (param persistence backends) — gates the deferred storage-backed override.
 
 ## Changelog
 
@@ -311,7 +311,7 @@ two follow-ons are additive rather than rework:
   `packages/core/nros-node/src/executor/types.rs:658-687`. Phase-266 is
   archived complete; the follow-on tracks stay unbuilt.
 
-- 2026-07-16 — issue #206: env rung completed across languages. C++'s
+- 2026-07-16 — issue 0206: env rung completed across languages. C++'s
   parallel header implementation removed (both `init()` overloads);
   `nros_cpp_init` and `nros_support_init[_named]` route through the new
   fallible `ExecutorConfig::try_resolve`; `NROS_NODE_NAME` added to the
@@ -336,7 +336,7 @@ two follow-ons are additive rather than rework:
   unchanged: NULL there is the root, because the session is the outermost
   context and inherits from nothing.
 
-- 2026-07-17 — issue #227: `DOMAIN_ID_EXPLICIT_ZERO_C_ABI` (255) +
+- 2026-07-17 — issue 0227: `DOMAIN_ID_EXPLICIT_ZERO_C_ABI` (255) +
   `baked_domain_from_c_abi` give the u8 C/C++ init surface an explicit-zero
   escape (0 remains the unset sentinel per the #206 model-A decision).
   u8→u32 domain type unification deferred to the next ABI window.

@@ -1764,6 +1764,6 @@ mod test_self_export {
     }
 
     // bindgen wraps C function-pointer parameters in `Option`, and the
-    // pointee is `unsafe extern "C"` — issue #545.
+    // pointee is `unsafe extern "C"` — issue 0545.
     unsafe extern "C" fn noop_callback(_: *mut c_void) {}
 }

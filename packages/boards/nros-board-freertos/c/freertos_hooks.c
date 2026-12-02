@@ -86,7 +86,7 @@ void nros_board_freertos_console_write(const char *s) {
  * `nros_rmw_cyclonedds_idlc_compile`), so on FreeRTOS every descriptor stayed
  * unregistered and ~~`nros_publisher_init`~~ returned a bare `-1` naming nothing —
  * issue 0733. `nros-board-threadx-qemu-riscv64` has done exactly this since
- * issue #195; this is the same walk for the FreeRTOS family.
+ * issue 0195; this is the same walk for the FreeRTOS family.
  *
  * The bounds come from the shared `config/nros-freertos-cortex-m.ld`
  * `.init_array` KEEP block. `PROVIDE` gives them values even when no ctor

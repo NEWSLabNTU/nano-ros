@@ -42,7 +42,7 @@ use core::marker::PhantomData;
 pub struct TimerDuration {
     /// Duration in microseconds.
     ///
-    /// Issue #505: this was milliseconds, so `from_micros` silently
+    /// Issue 0505: this was milliseconds, so `from_micros` silently
     /// truncated — `from_micros(500)` produced a ZERO period (which the
     /// dispatcher treats as "every spin") and `from_micros(1_500)` a
     /// 1 ms one, a 50% rate error with no diagnostic. The executor's

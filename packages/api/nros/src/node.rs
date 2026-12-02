@@ -3139,7 +3139,7 @@ impl<'a> TickCtx<'a> {
         // with nano-ros's own raw consumer and undecodable by any `rcl_action` peer
         // or by nano-ros's TYPED path.
         //
-        // The issue-#35 corruption that motivated the old header ("the reader eats
+        // The issue-0035 corruption that motivated the old header ("the reader eats
         // the first data word … `sequence` deserialized to len 0") is now prevented
         // on the READ side instead: the executor splices the envelope's encap onto
         // the body before the callback sees it, so `CallbackCtx::message` still

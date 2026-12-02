@@ -9,7 +9,7 @@
  *
  *   - Clock    — k_uptime_get() returns int64_t milliseconds since
  *                boot; us from the 64-bit cycle counter where the board
- *                provides one, else from the tick clock (issue #531).
+ *                provides one, else from the tick clock (issue 0531).
  *   - Alloc    — k_malloc / k_realloc / k_free against the kernel heap.
  *   - Sleep    — k_msleep / k_usleep / k_sleep.
  *   - Yield    — k_yield().
@@ -45,7 +45,7 @@
 
 /* RFC-0073 — nanoseconds, from whichever source this board actually has.
  *
- * Issue #531: `k_cycle_get_64()` returns 0 unless
+ * Issue 0531: `k_cycle_get_64()` returns 0 unless
  * CONFIG_TIMER_HAS_64BIT_CYCLE_COUNTER is set (its __ASSERT compiles out in
  * release), and the Cortex-M SysTick driver only selects that symbol
  * `default y if (SYS_CLOCK_HW_CYCLES_PER_SEC > 60000000)`. So the cycle
@@ -1030,7 +1030,7 @@ int8_t nros_platform_condvar_wait_until(void* cv, void* m, uint64_t abstime_ms) 
 
 #else
 
-/* Issue #566 — the non-POSIX arm used to stub ~20 functions to -1, on a
+/* Issue 0566 — the non-POSIX arm used to stub ~20 functions to -1, on a
  * kernel that has all of these natively. A -1 nobody checks is worse than
  * no implementation at all: it hands the caller a mutex that does not
  * lock. These are now backed by `k_mutex` / `k_condvar` / `k_thread`.

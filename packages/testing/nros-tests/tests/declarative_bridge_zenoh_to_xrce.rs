@@ -101,7 +101,7 @@ fn declarative_zenoh_to_xrce_bridge_to_nros_listener(zenohd_unique: ZenohRouter)
     std::thread::sleep(Duration::from_secs(2));
 
     // xrce listener — connects to the same agent on the same domain. The
-    // ws-bridge demo forwards std_msgs/Int32 on /chatter (issue #183), so the
+    // ws-bridge demo forwards std_msgs/Int32 on /chatter (issue 0183), so the
     // observability listener must subscribe Int32; the Int32-typed agent topic
     // won't match a String sub.
     //
@@ -135,7 +135,7 @@ fn declarative_zenoh_to_xrce_bridge_to_nros_listener(zenohd_unique: ZenohRouter)
         .require("talker `header` (row `header-chatter-talker`)")
         .to_path_buf();
     let mut talker_cmd = Command::new(&talker_binary);
-    // Match the Int32 bridge/listener (issue #183): publish std_msgs/Int32.
+    // Match the Int32 bridge/listener (issue 0183): publish std_msgs/Int32.
     // phase-338 W3 — this used the native rust talker with ~~`NROS_PUB_TYPE=int32`~~;
     // that switch moved to `bins/header-chatter-talker`, which publishes Int32 on
     // /chatter natively, so the example can drop its test-only branching.

@@ -1271,7 +1271,7 @@ c: c-fmt c-link-smoke
     # must not compile) is retired with the buffer: phase-492 W4 moved C
     # components to the C API, whose `rcl_publisher_t` is a typed object, so
     # there is no caller-sized byte buffer left to under-size.
-    echo "  - rmw ABI layout static-asserts (issue #238/#239)"
+    echo "  - rmw ABI layout static-asserts (issue 0238/0239)"
     # The RMW C headers and their Rust `#[repr(C)]` mirrors are hand-kept
     # in lockstep. `abi_layout_check.c` is a `_Static_assert`-only TU that
     # pins the C-side widths (event-kind int-size, qos size, handle
@@ -3224,14 +3224,14 @@ cpp-headers:
     mkdir -p "$gen/nros-cpp-tests-headers"
     echo "Checking C++ headers (syntax + instantiation + refusals)..."
     for hdr in $(git ls-files 'packages/api/nros-cpp/include/*.hpp'); do
-        # issue #52 — `main.hpp` is the HOSTED entry runtime (LinuxBoard / NuttX):
+        # issue 0052 — `main.hpp` is the HOSTED entry runtime (LinuxBoard / NuttX):
         # its rtos_e2e readiness/sample banners call `::std::printf`, which
         # `-ffreestanding` is not required to expose from `<cstdio>` (only the global
         # `printf`). Probe it hosted so it keeps full syntax coverage; every other
         # header stays freestanding.
         free="-ffreestanding"
         case "$hdr" in *main.hpp) free="" ;; esac
-        # issue #52 — `nros-platform-api/include` carries `<nros/platform.h>`, pulled
+        # issue 0052 — `nros-platform-api/include` carries `<nros/platform.h>`, pulled
         # by `heap_sequence.hpp` (Phase 229.5); without it the probe fails
         # `fatal error: nros/platform.h: No such file or directory`.
         "$_cxx" -fsyntax-only -std=c++14 $free -fno-exceptions -fno-rtti \
@@ -4253,7 +4253,7 @@ cpp-headers:
         echo "--- compiler said ---" >&2; echo "$_nd_out" >&2; \
         exit 1; \
     fi
-    # issue #201 — HeapSequence element-destructor RUNTIME probe: compiled AND
+    # issue 0201 — HeapSequence element-destructor RUNTIME probe: compiled AND
     # executed (counting allocator in the TU; asserts zero live allocations
     # across dtor / move-assign / clear / reserve-relocation of a two-level
     # heap element shape).

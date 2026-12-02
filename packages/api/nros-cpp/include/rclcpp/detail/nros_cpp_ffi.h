@@ -2154,7 +2154,7 @@ int32_t nros_board_native_run_components_named_in(const char *locator,
 int32_t nros_board_native_run_components(int32_t (*setup)(void *executor));
 
 /**
- * Install the per-topic QoS override table on `node` (issue #52). Every entity
+ * Install the per-topic QoS override table on `node`. Every entity
  * created afterwards folds the matching `(topic, role)` entries into its QoS —
  * the C++ mirror of Rust's `NodeHandle::set_qos_overrides`. `overrides` must
  * outlive the node. `len == 0` (or null) clears.

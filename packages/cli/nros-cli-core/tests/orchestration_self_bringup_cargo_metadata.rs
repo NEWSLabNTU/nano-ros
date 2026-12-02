@@ -111,7 +111,7 @@ default_namespace = "/demo"
 /// `executable = component_name` — the symbolic identity a launch
 /// `<node exec="…"/>` references (see `synthesise_summary` in
 /// `orchestration/workspace.rs`; the pre-change crate-name pair went stale
-/// while this suite was unwired — issue #202 triage).
+/// while this suite was unwired — issue 0202 triage).
 fn write_record(root: &Path) -> PathBuf {
     let record = serde_json::json!({
         "node": [{

@@ -4,7 +4,7 @@
 # phase-474 (I16) -- backport of two upstream Zephyr fixes that are NOT in
 # v4.4.0:
 #   de3deb75d44d "fix: DTCM section alignment for DMA TCD pool" (#107114,
-#                issue #107058)
+#                issue zephyrproject-rtos/zephyr#107058)
 #   c456d2b1279b "arch: arm: cortex_m: linker: preserve input section
 #                alignment for ITCM"
 #

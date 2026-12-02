@@ -1,4 +1,4 @@
-//! Phase 241.D / RFC-0042 §D3 (issue #62, #70) — single-runtime link-determinism
+//! Phase 241.D / RFC-0042 §D3 (issue 0062, 0070) — single-runtime link-determinism
 //! validator.
 //!
 //! **History.** The pre-241.D3-rev model linked the C umbrella `libnros_c.a`
@@ -57,7 +57,7 @@ fn link_proof_exe(root: &std::path::Path) -> Option<PathBuf> {
     (fx.join(".compile-ok").is_file() && exe.is_file()).then_some(exe)
 }
 
-/// Phase 241.D3-rev (issue #62 / #70) — the single-runtime link proof.
+/// Phase 241.D3-rev (issue 0062 / 0070) — the single-runtime link proof.
 ///
 /// `--allow-multiple-definition` was needed only because the pre-D3 link pulled a
 /// standalone RMW backend archive in with broad `--whole-archive` (to force its

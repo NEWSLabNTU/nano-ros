@@ -2,7 +2,7 @@
 <!-- ROS 2 launch schema, verbatim. The typed Entry routes each <node> to
      its C++ component object on the real executor (RFC-0043). -->
 <launch>
-  <!-- Phase 211.H (issue #52) — a per-topic QoS override on the talker. The
+  <!-- Phase 211.H (issue 0052) — a per-topic QoS override on the talker. The
        typed C++ entry codegen bakes a `set_qos_overrides` call before
        `configure(node)`, so the talker's /chatter publisher is created with a
        history depth of 5. Exercises the full cmake C++ pipeline: launch param

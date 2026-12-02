@@ -161,7 +161,7 @@ fn classify_edge(outputs: &[String]) -> (Kind, String) {
 /// Zephyr, `_cargo-build_<crate>` on native cmake). But some targets carry no
 /// token (nuttx's `nros-nuttx-ffi`), so we also recognise a cargo **output
 /// path** — a `cargo-target/` dir, or a `<target-triple>/release|debug/` binary
-/// (issue #73). That keeps the dominant Rust FFI build in `compile`, not `other`.
+/// (issue 0073). That keeps the dominant Rust FFI build in `compile`, not `other`.
 fn is_rust_build(output: &str) -> bool {
     let base = Path::new(output)
         .file_name()

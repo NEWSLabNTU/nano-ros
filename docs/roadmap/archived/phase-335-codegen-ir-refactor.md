@@ -1,7 +1,7 @@
 # phase-335 — language-neutral codegen IR (implement RFC-0068)
 
 **Implements:** [RFC-0068](../design/0068-language-neutral-codegen-ir.md)
-**Closes:** issue #402
+**Closes:** issue 0402
 **Touches:** [RFC-0023](../design/0023-codegen-workspace-discovery.md) (codegen pipeline),
 [RFC-0056](../design/0056-ros-edition-axis.md)/phase-304 (RIHS engine relocates into Resolve),
 [RFC-0054](../design/0054-c-header-abi-ssot.md) (repr(C) layout becomes a Lower fact),
@@ -195,7 +195,7 @@ allowed to change bytes is a deliberate, reviewed formatting normalization, call
 ### W6 — close out
 
 - [x] **W6.a** Delete any remaining dead per-language Rust in `rosidl-codegen`.
-- [x] **W6.b** RFC-0068 `Draft → Stable`; resolve issue #402 (move to `archived/`).
+- [x] **W6.b** RFC-0068 `Draft → Stable`; resolve issue 0402 (move to `archived/`).
 - [x] **W6.c** Update RFC-0023 to point at the four-stage pipeline as the current shape.
 - **Acceptance (restated — the literal `rg` form was wrong, learning #4):** the `*_type_for_field`
       functions are NOT dead and cannot be deleted — after the step-2 spelling move they are the

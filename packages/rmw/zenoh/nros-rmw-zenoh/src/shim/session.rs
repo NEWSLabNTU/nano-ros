@@ -1160,7 +1160,7 @@ impl ZenohSession {
     /// Subsequent calls for the same name are no-ops (dedup).  The token is
     /// held in `per_node_liveliness` for the session lifetime; dropping it
     /// would undeclare the node in `ros2 node list`.
-    // Issue #143 — the #129-era Zephyr gate here is LIFTED: the "deadlock"
+    // Issue 0143 — the #129-era Zephyr gate here is LIFTED: the "deadlock"
     // this declare hit was the #139 socket-timeout starvation (5 s recv
     // window serializing every tx), fixed at the root. Per-node tokens are
     // back on every platform, restoring per-component `ros2 node list`

@@ -49,7 +49,7 @@ static NATIVE_CT_LISTENER_BINARY: OnceCell<PathBuf> = OnceCell::new();
 /// the mixed-RMW bridge e2e (`tests/bridge_mixed_rmw.rs`).
 static NATIVE_BRIDGE_ZENOH_XRCE_BINARY: OnceCell<PathBuf> = OnceCell::new();
 
-/// Issue #53 — cached path to the `bridge-zenoh-to-cyclonedds-fwd` fixture
+/// Issue 0053 — cached path to the `bridge-zenoh-to-cyclonedds-fwd` fixture
 /// (the stock-cyclonedds sibling of `bridge-zenoh-to-xrce-fwd`).
 static NATIVE_BRIDGE_ZENOH_CYCLONEDDS_BINARY: OnceCell<PathBuf> = OnceCell::new();
 
@@ -849,7 +849,7 @@ fn gate_promised_fixtures() -> bool {
 // than growing a second parser beside it. The mtime policy stays HERE, where it
 // belongs — see `dep_file_newer_than_for`.
 
-/// Detect-only staleness probe (issue #147 / phase-278). Reads cargo's
+/// Detect-only staleness probe (issue 0147 / phase-278). Reads cargo's
 /// `<binary>.d` dep-info file — the make-style `TARGET: DEP DEP …` list of
 /// every source input (incl. shared crates + generated msg crates) cargo
 /// records for its own incrementality — and returns the first source whose
@@ -1002,7 +1002,7 @@ fn dep_file_newer_than_for(
     (None, walked)
 }
 
-/// Existence contract PLUS a detect-only staleness check (issue #147 /
+/// Existence contract PLUS a detect-only staleness check (issue 0147 /
 /// phase-278): a fixture whose source is newer than its built binary
 /// hard-fails "… is STALE" instead of silently running the old binary. Works
 /// under ANY launcher (incl. a bare `cargo nextest run`), unlike the
@@ -1582,7 +1582,7 @@ pub fn build_cmake_leaf_rmw(rel_dir: &str, binary_name: &str, rmw: Rmw) -> TestR
     require_prebuilt_binary_fresh_cmake(&binary_path)
 }
 
-/// Detect-only staleness probe for a cmake/ninja cell (issue #147 /
+/// Detect-only staleness probe for a cmake/ninja cell (issue 0147 /
 /// phase-278). ninja folds the compiler's `-MD` dep lists into its binary
 /// `.ninja_deps` log (no text `.d` files survive), so we read them back with
 /// `ninja -t deps` — a pure QUERY that dumps the log, never a build. Returns
@@ -2308,7 +2308,7 @@ fn newest_path_after(p: &Path, bin_mtime: std::time::SystemTime) -> Option<PathB
 /// This walk is a SIBLING of `cmake_dep_info_newer_source`'s ninja-deps loop,
 /// and the two carrying DIFFERENT exemption subsets is what made every freertos
 /// / threadx-linux C and C++ zenoh fixture read STALE against a cbindgen header
-/// the other arm was already exempting (issue 0442; issue #222's cross-family
+/// the other arm was already exempting (issue 0442; issue 0222's cross-family
 /// false-stale reached through a new door). A guard narrower than the rule it
 /// enforces — issue 0196 — which is why the rule is no longer per-arm.
 fn newest_source_after(dir: &Path, bin_mtime: std::time::SystemTime) -> Option<PathBuf> {
@@ -2342,7 +2342,7 @@ fn newest_source_after(dir: &Path, bin_mtime: std::time::SystemTime) -> Option<P
 }
 
 /// Existence contract PLUS the cmake/ninja detect-only staleness check
-/// (issue #147 / phase-278). C/C++ analog of [`require_prebuilt_binary_fresh`].
+/// (issue 0147 / phase-278). C/C++ analog of [`require_prebuilt_binary_fresh`].
 pub(crate) fn require_prebuilt_binary_fresh_cmake(binary_path: &Path) -> TestResult<PathBuf> {
     let resolved = require_prebuilt_binary(binary_path)?;
     if std::env::var_os("NROS_SKIP_FIXTURE_CHECK").is_some() {
@@ -2507,7 +2507,7 @@ impl<'a> ZephyrLeafSource<'a> {
 }
 
 /// Existence contract PLUS a detect-only staleness check for a Zephyr
-/// workspace-entry image (issue #147 / phase-278). `zephyr.exe` is LINKED by
+/// workspace-entry image (issue 0147 / phase-278). `zephyr.exe` is LINKED by
 /// west from the cargo staticlib `librustapp.a` + C/kernel objects, so its own
 /// `.ninja_deps` does not track the Rust entry/node source; the Rust-source
 /// staleness (the dominant drift for these entries — see the phase-276
@@ -3248,7 +3248,7 @@ pub fn build_native_workspace_rust_params_entry() -> TestResult<&'static Path> {
         .map(|p| p.as_path())
 }
 
-/// issue #52 / 0303 / 0304 — the QoS workspace Entry pkg on native
+/// issue 0052 / 0303 / 0304 — the QoS workspace Entry pkg on native
 /// (`features`). Its committed model overrides the talker publisher's
 /// reliability to `best_effort`, which the node's code never asks for.
 pub fn build_native_workspace_rust_qos_entry() -> TestResult<&'static Path> {
@@ -4155,7 +4155,7 @@ pub fn build_nuttx_riscv_workspace_c_realtime_entry() -> TestResult<&'static Pat
 /// (`target-fixtures/nuttx/armv7a-nuttx-eabihf/<carve-out profile>/nuttx_entry`) at the
 /// `release` profile — the 177.8.c CGU-miscompile dodge the NuttX cargo lane forces.
 /// Built by `just nuttx build-examples` (→ `workspace-fixtures-build.sh nuttx rust`).
-/// phase-285 W6 (issue #165) — the rv-virt (riscv32) sibling of the arm entry
+/// phase-285 W6 (issue 0165) — the rv-virt (riscv32) sibling of the arm entry
 /// above: `realtime-rust/src/riscv_nuttx_entry`, built by the
 /// `workspace-rust-nuttx-riscv-realtime` fixture row (`just nuttx
 /// build-riscv-rust`).
@@ -4702,7 +4702,7 @@ pub fn build_native_workspace_cpp_levels_budget_entry() -> TestResult<&'static P
         .map(|p| p.as_path())
 }
 
-/// Phase 272 W3 (RFC-0047, issue #124) — the rclcpp-shape 2-sched-task realtime workspace
+/// Phase 272 W3 (RFC-0047, issue 0124) — the rclcpp-shape 2-sched-task realtime workspace
 /// entry (cached). Same sched task config as realtime-cpp (ctrl_node 10 ms high,
 /// telem_node 100 ms low) but components are IS-A-node `nros::Node` subclasses
 /// subclasses (SHAPE rclcpp). Sched task binding via the W2-seeded `node_name →
@@ -6440,7 +6440,7 @@ pub fn build_zephyr_workspace_rust_multihost_robot1_entry() -> TestResult<PathBu
     )
 }
 
-/// phase-276 W2 / issue #128 half 2 — the Zephyr (native_sim) RT-SCHED-TASKS Rust
+/// phase-276 W2 / issue 0128 half 2 — the Zephyr (native_sim) RT-SCHED-TASKS Rust
 /// workspace Entry (`realtime-rust`'s `[image.zephyr]`): `system.toml`
 /// declares two `[tasks.*]` with `[tasks.*.zephyr]` priorities, so the macro
 /// emits `ZephyrBoard::run_sched_tasks` — one k_thread per sched task over ONE shared
@@ -6758,7 +6758,7 @@ pub fn build_bridge_zenoh_to_xrce_fwd() -> TestResult<&'static Path> {
         .map(|p| p.as_path())
 }
 
-/// Issue #53 — resolve the prebuilt `bridge-zenoh-to-cyclonedds-fwd` fixture
+/// Issue 0053 — resolve the prebuilt `bridge-zenoh-to-cyclonedds-fwd` fixture
 /// (`packages/testing/nros-tests/bins/bridge-zenoh-to-cyclonedds-fwd`). Used by
 /// `tests/bridge_zenoh_to_cyclonedds.rs` to forward zenoh `/chatter` samples onto
 /// a Cyclone DDS egress session. The stock-cyclonedds sibling of

@@ -681,7 +681,7 @@ fn test_action_callback_interop_cpp_client_c_server(zenohd_unique: ZenohRouter) 
 ///
 /// Completes the action cross-language matrix. The C action client uses its
 /// feedback/result callbacks; this asserts the C++ server returns the full
-/// Fibonacci result for the C-framed goal (issue #43 — was a stale pre-233.6 C
+/// Fibonacci result for the C-framed goal (issue 0043 — was a stale pre-233.6 C
 /// fixture writing a now-removed GoalUuid sequence prefix; resolved by a fresh
 /// build).
 #[rstest]
@@ -1093,7 +1093,7 @@ fn test_threadx_linux_cyclonedds_talker_to_native_listener() {
     // self-provisions from source (no host install), so the fixture binary's
     // presence is the real precondition.
     // 287-W6 renamed the output binary `threadx_c_talker` -> `c_talker` (ament
-    // shape). Issue #215: this path kept the OLD name and an orphaned museum
+    // shape). Issue 0215: this path kept the OLD name and an orphaned museum
     // binary in the never-wiped build dir satisfied the existence check while
     // silently broken — keep the name in sync with the CMake target.
     let talker_bin = nros_tests::fixtures::threadx_linux::build_threadx_cmake_example_rmw(
@@ -1146,7 +1146,7 @@ fn test_threadx_linux_cyclonedds_talker_to_native_listener() {
     );
 }
 
-/// issue #233 cell 4 — threadx-linux **C++** CycloneDDS pubsub: the embedded
+/// issue 0233 cell 4 — threadx-linux **C++** CycloneDDS pubsub: the embedded
 /// ThreadX C++ talker feeds a native POSIX C++ listener over Cyclone (the C++
 /// sibling of the #215 C pubsub lane; the C++ cyclone image linked BuildOnly).
 #[test]
@@ -1195,7 +1195,7 @@ fn test_threadx_linux_cyclonedds_cpp_talker_to_native_listener() {
     );
 }
 
-/// issue #233 cell 3 — threadx-linux C CycloneDDS **service**: an embedded
+/// issue 0233 cell 3 — threadx-linux C CycloneDDS **service**: an embedded
 /// ThreadX server (NetX Duo over NSOS) answers a native POSIX client over the
 /// same Cyclone backend, mirroring the #215 pubsub interop lane. The
 /// service/action fixtures always built (BuildOnly in the matrix); this is
@@ -1241,7 +1241,7 @@ fn test_threadx_linux_cyclonedds_service() {
     );
 }
 
-/// issue #233 cell 3 — threadx-linux C CycloneDDS **action**: the embedded
+/// issue 0233 cell 3 — threadx-linux C CycloneDDS **action**: the embedded
 /// ThreadX Fibonacci server drives a native POSIX action client to a full
 /// order-10 result over Cyclone (unlike the pure-rust cyclone action path,
 /// C carries the action-type descriptors via `descriptors.cpp`, so creation
@@ -1368,7 +1368,7 @@ fn cyclone_role_binary(lang: Language, case: &str) -> PathBuf {
     .require(&format!("native {} cyclonedds {case}", lang.label()))
 }
 
-/// issue #233 cell 1 — native **Rust** CycloneDDS service pair.
+/// issue 0233 cell 1 — native **Rust** CycloneDDS service pair.
 ///
 /// The Rust cyclone SERVICE path was flagged BuildOnly-unproven by the
 /// phase-295 matrix (the C/Cpp cyclone-service rstest above never covered
@@ -1381,7 +1381,7 @@ fn cyclone_role_binary(lang: Language, case: &str) -> PathBuf {
 /// The Rust cyclone ACTION pair is deliberately NOT wired: it fails at
 /// creation (`ActionCreationFailed`) — the typed-action-descriptor gap the
 /// C/C++ `descriptors.cpp` fills but the pure-rust path does not. Tracked in
-/// issue #233.
+/// issue 0233.
 #[rstest]
 fn test_native_cyclonedds_rust_service() {
     require_cmake();
@@ -1421,7 +1421,7 @@ fn test_native_cyclonedds_rust_service() {
     );
 }
 
-/// issue #234 — native **Rust** CycloneDDS action pair (Fibonacci).
+/// issue 0234 — native **Rust** CycloneDDS action pair (Fibonacci).
 ///
 /// The rust cyclone action pair previously failed at CREATION
 /// (`ActionCreationFailed`), before any goal: `RosAction::register_protocol_types`

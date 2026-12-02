@@ -1,4 +1,4 @@
-// phase-241.A cross gate probe (issues #27/#36 — the two-libc `.c`/`.cpp`-TU
+// phase-241.A cross gate probe (issues 0027/0036 — the two-libc `.c`/`.cpp`-TU
 // class). A C++ TU that pulls libstdc++'s <cstdlib> (which `#include_next`s
 // <stdlib.h>) plus <stdlib.h> + <type_traits> and uses div_t — the same shape
 // the NuttX cpp entry compiled when the clash bit. With the RTOS sysroot

@@ -186,7 +186,7 @@ pub fn {{ deserialize_fn }}(reader: &mut CdrReader, out: &mut {{ repr_c_struct_n
                 return Err(DeserError::CapacityExceeded);
             }
 {%- if not field.is_primitive_element and not field.is_string_element %}
-            // issue #201 — zero the element buffer so a mid-loop error can
+            // issue 0201 — zero the element buffer so a mid-loop error can
             // tear down PARTIALLY deserialized elements: untouched heap
             // pointers inside them read as null, which teardown skips.
             unsafe { core::ptr::write_bytes(p as *mut u8, 0, len * core::mem::size_of::<{{ field.element_repr_type }}>()); }
@@ -220,7 +220,7 @@ pub fn {{ deserialize_fn }}(reader: &mut CdrReader, out: &mut {{ repr_c_struct_n
             }
 {%- else %}
             if let Err(e) = {{ field.nested_deserialize_fn }}(reader, unsafe { &mut *data.add(i) }) {
-                // issue #201 — tear down every already-deserialized element
+                // issue 0201 — tear down every already-deserialized element
                 // (and the zero-inited partial one) before freeing the outer
                 // buffer, else their nested heap allocations strand.
                 for j in 0..=i {
@@ -372,7 +372,7 @@ pub fn {{ deserialize_view_fn }}(reader: &mut CdrReader, out: &mut {{ view_repr_
                 return Err(DeserError::CapacityExceeded);
             }
 {%- if not field.is_primitive_element and not field.is_string_element %}
-            // issue #201 — zero the element buffer so a mid-loop error can
+            // issue 0201 — zero the element buffer so a mid-loop error can
             // tear down PARTIALLY deserialized elements: untouched heap
             // pointers inside them read as null, which teardown skips.
             unsafe { core::ptr::write_bytes(p as *mut u8, 0, len * core::mem::size_of::<{{ field.element_repr_type }}>()); }
@@ -406,7 +406,7 @@ pub fn {{ deserialize_view_fn }}(reader: &mut CdrReader, out: &mut {{ view_repr_
             }
 {%- else %}
             if let Err(e) = {{ field.nested_deserialize_fn }}(reader, unsafe { &mut *data.add(i) }) {
-                // issue #201 — tear down every already-deserialized element
+                // issue 0201 — tear down every already-deserialized element
                 // (and the zero-inited partial one) before freeing the outer
                 // buffer, else their nested heap allocations strand.
                 for j in 0..=i {
@@ -450,7 +450,7 @@ pub fn {{ deserialize_view_fn }}(reader: &mut CdrReader, out: &mut {{ view_repr_
 }
 {%- endif %}
 
-/// Tear down a {{ message_name }}'s heap allocations (issue #201) — the
+/// Tear down a {{ message_name }}'s heap allocations (issue 0201) — the
 /// Rust-glue analog of the C `_fini` recursion. Frees every heap string /
 /// heap sequence this message owns (recursing into nested messages) and
 /// NULLS the freed pointers, so a second teardown — or the C++ destructor —

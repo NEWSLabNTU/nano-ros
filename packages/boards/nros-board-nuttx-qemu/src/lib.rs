@@ -90,7 +90,7 @@ pub type QemuRvVirt = NuttxQemu;
 
 // Issue 2048 — the C `nros-nuttx-ffi` entry reports the kernel's `eth0`
 // address before `app_main()` exactly as the Rust `BoardEntry` path does. It
-// used to push one in (~~`configure_entry_eth0`~~, issue #130); NuttX owns that
+// used to push one in (~~`configure_entry_eth0`~~, issue 0130); NuttX owns that
 // interface (RFC-0109 D2), so nothing here writes it any more.
 pub use node::ETH0_REPORT_PREFIX;
 #[cfg(target_os = "nuttx")]

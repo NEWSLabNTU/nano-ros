@@ -77,7 +77,7 @@ if(NOT DEFINED CACHE{Rust_CARGO_TARGET})
         "Rust cargo target triple (set by NuttX riscv board overlay)")
 endif()
 
-# issue #149 (ported from the arm overlay, #199 follow-up) — in a WORKSPACE
+# issue 0149 (ported from the arm overlay, #199 follow-up) — in a WORKSPACE
 # (host-side) configure the standalone toolchain file is NOT loaded, so a
 # tier-3 build-std cross-build spawned during the configure (the C++ interface
 # FFI glue `nano_ros_cpp_ffi_<msg>`) would run under host STABLE →
@@ -91,7 +91,7 @@ if(NOT Rust_TOOLCHAIN MATCHES "nightly")
         string(REGEX MATCH "channel[ \t]*=[ \t]*\"([^\"]+)\"" _nros_tc_m "${_nros_nuttx_tc_content}")
         if(CMAKE_MATCH_1)
             set(Rust_TOOLCHAIN "${CMAKE_MATCH_1}" CACHE STRING
-                "Rust toolchain (issue #149 — NuttX nightly pinned for workspace configure)" FORCE)
+                "Rust toolchain (issue 0149 — NuttX nightly pinned for workspace configure)" FORCE)
         endif()
     endif()
 endif()

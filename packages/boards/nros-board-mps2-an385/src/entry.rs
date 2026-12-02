@@ -68,7 +68,7 @@ fn base_config() -> Config {
 
 /// Build the board boot [`Config`] from the per-link base default, overlaying
 /// any `[image.*]` fields the leaf's `system.toml` supplied
-/// (issue #48 cause 1). `None` fields keep the board default. The ip/gateway/
+/// (issue 0048 cause 1). `None` fields keep the board default. The ip/gateway/
 /// netmask overlay is ethernet-only (the serial `Config` has no IP fields); the
 /// locator + domain overlay applies to both links.
 fn config_with_overlay(deploy: &DeployOverlay) -> Config {
@@ -92,7 +92,7 @@ fn config_with_overlay(deploy: &DeployOverlay) -> Config {
 /// `exit_failure`.
 ///
 /// `boot_config` — the baked `.nros_boot_config` static from `nros::main!()`,
-/// supplied by `run_with_deploy` (issue #98 / RFC-0045). `None` when called
+/// supplied by `run_with_deploy` (issue 0098 / RFC-0045). `None` when called
 /// from the no-deploy `run` path (keeps historical `"nros_app"` default).
 fn boot<F, E>(cfg: Config, boot_config: Option<&'static BakedBootConfig>, setup: F) -> Result<(), E>
 where
@@ -151,7 +151,7 @@ where
         Mps2An385::exit_failure();
     }
 
-    // Issue #98 / RFC-0045 — node name from the baked `.nros_boot_config` (a
+    // Issue 0098 / RFC-0045 — node name from the baked `.nros_boot_config` (a
     // launch that names the node overrides the board default); locator/domain
     // unchanged from the board config (NOT env vars — bare-metal libc has no
     // host `getenv` trampoline on QEMU).

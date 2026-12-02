@@ -274,7 +274,7 @@ fn fail_boot(sched_task: &str, what: &str) -> ! {
     }
 }
 
-/// issue #144 -- chained level spawn: ONE `k_thread` for `remaining[0]`,
+/// issue 0144 -- chained level spawn: ONE `k_thread` for `remaining[0]`,
 /// carrying `remaining[1..]`, so the setups never overlap. A level that cannot
 /// be spawned fails the boot.
 fn spawn_next_level<F>(
@@ -594,7 +594,7 @@ impl ZephyrBoard {
         };
         ::log::info!("nros: scheduler core=0 levels={}", n_levels);
 
-        // issue #144 — the boot level's setup runs FIRST, then the levels
+        // issue 0144 — the boot level's setup runs FIRST, then the levels
         // chain, so no two setups overlap on the shared session.
         // SAFETY: the runtime reference lives inside the closure only.
         let rc = unsafe {

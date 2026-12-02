@@ -75,7 +75,7 @@ fn prebuilt_posix_archive() -> PathBuf {
             return archive;
         }
     }
-    // Issue #34 — the zenoh-posix fixture archive is built by
+    // Issue 0034 — the zenoh-posix fixture archive is built by
     // `just build-zenoh-posix-fixture` / `build-test-fixtures`. Absent, it FAILS
     // in every run (issue 1758 retired the light tier's opt-out).
     nros_tests::unmet!(

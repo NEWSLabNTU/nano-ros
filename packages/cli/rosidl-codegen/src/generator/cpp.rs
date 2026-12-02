@@ -234,7 +234,7 @@ fn render_ffi_rs(spec: FfiRenderSpec<'_>) -> Result<GeneratedFfiRs, GeneratorErr
         repr_c_struct_name: spec.struct_name.to_string(),
         serialize_fn: spec.serialize_fn.to_string(),
         deserialize_fn: spec.deserialize_fn.to_string(),
-        // issue #201 — same stem as the field-deserializer (`deserialize_…`
+        // issue 0201 — same stem as the field-deserializer (`deserialize_…`
         // → `teardown_…`), so nested references resolve uniformly across
         // messages AND service/action request/response parts.
         teardown_fn: spec.deserialize_fn.replacen("deserialize_", "teardown_", 1),

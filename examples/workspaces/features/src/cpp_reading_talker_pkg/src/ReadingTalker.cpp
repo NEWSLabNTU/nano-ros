@@ -1,5 +1,5 @@
 // ReadingTalker — typed component (RFC-0043) on the GENERATED
-// `custom_msgs::msg::Reading` bindings (phase-293 / issue #212). The
+// `custom_msgs::msg::Reading` bindings (phase-293 / issue 0212). The
 // workspace-local schema is YOURS (src/custom_msgs/msg/Reading.msg); adding a
 // field costs a regeneration, not a byte-offset audit.
 

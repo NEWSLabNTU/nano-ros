@@ -25,7 +25,7 @@ group_tasks = { telem = "low" }
 # which matches `entry` against the PACKAGE name). Issue 1305: `nros configure`
 # reads the same claim to write the entry's selection package (its board crate).
 #
-# Issue #48 cause 1 — slirp addressing threaded into the firmware boot Config
+# Issue 0048 cause 1 — slirp addressing threaded into the firmware boot Config
 # via `Mps2An385::run_sched_tasks` (multi-sched-task path): guest 10.0.2.15 / gateway 10.0.2.2,
 # dialing the host zenohd at the slirp alias 10.0.2.2.
 #
@@ -48,7 +48,7 @@ locator = "tcp/10.0.2.2:7891"
 # Two FreeRTOS priority sched tasks. Raw FreeRTOS priorities (0..configMAX-1, higher =
 # higher) authored directly in the per-RTOS sub-table.
 #
-# Issue #48 — each spawned sched task shares the boot session and runs the
+# Issue 0048 — each spawned sched task shares the boot session and runs the
 # zenoh-pico-backed per-sched-task spin (publish/take). zenoh-pico operations are
 # stack-heavy on the Cortex-M3; the original 8192/4096-byte stacks overflowed
 # (`*** STACK OVERFLOW: nros_sched_task ***`) the moment the firmware actually

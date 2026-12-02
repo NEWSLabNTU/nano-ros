@@ -1,4 +1,4 @@
-//! issue #141 — the PUB direction of the ROS 2 interop matrix: an nros
+//! issue 0141 — the PUB direction of the ROS 2 interop matrix: an nros
 //! (zenoh-pico) publisher's samples must reach a stock `rmw_zenoh_cpp`
 //! subscriber (`ros2 topic echo`).
 //!
@@ -88,7 +88,7 @@ fn nros_zephyr_publisher_reaches_ros2_topic_echo() {
         delivered,
         "`ros2 topic echo` (rmw_zenoh_cpp) never received the Zephyr entry's \
          1 Hz `/qos_ok` republish — the nros-pub → ros2-sub interop direction \
-         regressed (issue #141).\nlast ros2 output:\n{last}"
+         regressed (issue 0141).\nlast ros2 output:\n{last}"
     );
 }
 

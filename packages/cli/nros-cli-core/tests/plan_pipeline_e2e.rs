@@ -1,4 +1,4 @@
-//! issue #202 — e2e for the LIVE plan pipeline (`nros metadata` → `nros plan`
+//! issue 0202 — e2e for the LIVE plan pipeline (`nros metadata` → `nros plan`
 //! → `nros check`) and the metadata-mode component build (`nros metadata
 //! --build`). Salvaged from the retired `orchestration_e2e.rs`, whose other 15
 //! tests exercised the standalone generated-system-package build path

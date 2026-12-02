@@ -18,39 +18,39 @@ Classification: all **new** (no baseline).
   (`talker/src/lib.rs:83`), full CMake wiring (`talker/CMakeLists.txt:41`),
   and `extern crate … as _` link anchors · framework should own all four; the
   #195 `.init_array` walk likely lets the generated ctor TUs replace
-  `cyclonedds_app.c` outright → **issue #205**
+  `cyclonedds_app.c` outright → **issue 0205**
 - C1/I1/I3 · `packages/api/nros-cpp/include/nros/node.hpp:686-760` · P2 ·
   `ROS_DOMAIN_ID`/`NROS_LOCATOR` env-overlay is business logic living only in
   the C++ header (C users get none of it), duplicated verbatim across two
   `init()` overloads, with the 232 domain-max inlined and malformed input
   silently collapsing to domain 0 · lift into the Rust core / one FFI helper;
-  error on bad parse → **issue #206**
+  error on bad parse → **issue 0206**
 - I3 · `packages/rmw/zenoh/nros-zpico-build/src/runner.rs:956-980` · P2 ·
   `size_probe` compile failure warn-and-continues with hardcoded
   `SOCKET_SIZE=16`/`ENDPOINT_SIZE=8` — a guessed pass-by-value ABI for
   `_z_sys_net_socket_t` (the code's own comment calls it a foot-gun) ·
-  hard-fail on cross targets → **issue #207**
+  hard-fail on cross targets → **issue 0207**
 - F3/H1 · `setup.bash` + `justfile:2235,2270` + 3 book pages · P2 · stale
   second activation file diverges from the activate.sh SSoT (`NROS_ROOT` vs
   `NROS_REPO_DIR`); `just setup` still tells users to source it; zephyr /
   contributing / build-commands book pages still reference it · retire +
-  repoint → **issue #208**
+  repoint → **issue 0208**
 - F3/H3 · `book/src/start/install.md:182`,
   `book/src/reference/cli.md:64` · P2 · book advertises board id `esp32`
   which `nros-sdk-index.toml` does not define (only `qemu-esp32-baremetal`) →
   `nros setup esp32` fails; and top-level verb `nros setup presets` has no CLI-reference
-  section · → **issue #209**
+  section · → **issue 0209**
 - H1 · `packages/cli/CLAUDE.md:1` · P2 · entire file is the retired
   "colcon-cargo-ros2" guide — describes a different project · rewrite for the
-  in-tree nros CLI → **issue #210**
+  in-tree nros CLI → **issue 0210**
 - J1 · `examples/zephyr/rust/*/build.rs` + every workspace `zephyr_entry`
   `build.rs` · P2 · per-example Kconfig→rustc-env locator/domain bake
-  (documented "known-issue #17" workaround) copy-pasted across all zephyr rust
-  examples + workspace entries · a shared build-helper crate → **issue #211**
+  (documented "known-issue 0017" workaround) copy-pasted across all zephyr rust
+  examples + workspace entries · a shared build-helper crate → **issue 0211**
 - J1 · `examples/workspaces/ws-custom-msg-c/src/reading_talker_pkg/src/ReadingTalker.c:42`
   (+ mixed/cpp variants) · P2 · hand-rolled CDR (manual encapsulation header,
   fixed byte offsets, hand-typed DDS type-name string) because codegen emits no
-  C typesupport for workspace custom messages · → **issue #212**
+  C typesupport for workspace custom messages · → **issue 0212**
 
 ## P3 (report-only, not filed)
 

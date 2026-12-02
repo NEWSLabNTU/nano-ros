@@ -1,4 +1,4 @@
-// issue #201 — RUNTIME lifetime probe for rclcpp::HeapSequence element
+// issue 0201 — RUNTIME lifetime probe for rclcpp::HeapSequence element
 // destructor semantics (compiled AND executed by `just check cpp`).
 //
 // Verifies, with a counting allocator, that a two-level heap shape — a heap

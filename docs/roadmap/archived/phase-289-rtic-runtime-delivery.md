@@ -2,7 +2,7 @@
 
 **Goal.** The four `test_qemu_rtic_*_e2e` lanes deliver: an RTIC
 mps2-an385 image opens its zenoh session, publishes/receives, and the
-service/action roundtrips complete. Closes issue #178 layers 2–3 (layer 1
+service/action roundtrips complete. Closes issue 0178 layers 2–3 (layer 1
 — deferring `Executor::open` out of `#[init]` — already landed).
 
 **Implements.** RFC-0032 (entry-codegen pipeline, `Framework::Rtic`

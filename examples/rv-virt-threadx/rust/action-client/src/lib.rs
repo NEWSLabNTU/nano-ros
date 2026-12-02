@@ -18,7 +18,7 @@ mod app_main;
 // Keep the board crate (panic handler + allocator + critical-section impl)
 // linked into the `staticlib`. phase-369 — `app_main!` names it on both RMW
 // paths now, so this anchor is belt-and-braces rather than load-bearing
-// (issue #205 — the per-example critical-section anchor moved into the board
+// (issue 0205 — the per-example critical-section anchor moved into the board
 // crate).
 
 use example_interfaces::action::{Fibonacci, FibonacciFeedback, FibonacciGoal, FibonacciResult};

@@ -500,7 +500,7 @@ impl Context {
         mode: &[u8],
         properties: &[zpico_sys::zpico_property_t],
     ) -> Result<Self> {
-        // Issue #64 — stage the locator into a fixed-address static instead of
+        // Issue 0064 — stage the locator into a fixed-address static instead of
         // passing a captured `&[u8]`. On esp32-c3 a failed first `zpico_open()`
         // is retryable; during the ~~`connect_backoff_ms`~~ → `z_sleep_ms` network
         // poll, a wild write on the OpenETH poll/DMA path overwrites the retry
@@ -534,7 +534,7 @@ impl Context {
             let handle = acquire_session_slot()?;
             let connect = (|| {
                 // Read the locator from its constant static address (not a
-                // captured pointer); see the issue #64 note above.
+                // captured pointer); see the issue 0064 note above.
                 let locator_ptr: *const core::ffi::c_char = if unsafe { LOC_VALID } {
                     (&raw const LOC_BUF) as *const core::ffi::c_char
                 } else {

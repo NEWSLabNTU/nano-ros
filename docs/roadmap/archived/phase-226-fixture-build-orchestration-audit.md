@@ -14,7 +14,7 @@ measured + concluded). The follow-up breakages the broad validation
 surfaced were all resolved in their own issues (0012 stale lockfiles,
 0013 talker-embassy `skip_build`, 0014 template prefetch). The only
 residue is the three 226.F timing/CPU measurements, which are blocked on
-a ≥200 GiB-scratch CI runner and are carved out into **issue #200**
+a ≥200 GiB-scratch CI runner and are carved out into **issue 0200**
 (fixture-build timing campaign) — hardware-gated measurement, not
 implementation work.
 

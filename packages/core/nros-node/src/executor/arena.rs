@@ -365,7 +365,7 @@ pub enum TimerOverrunPolicy {
 pub(crate) struct TimerEntry<F> {
     pub(crate) period_us: u64,
     pub(crate) elapsed_us: u64,
-    /// Periods dropped by [`TimerOverrunPolicy::Skip`] (issue #505).
+    /// Periods dropped by [`TimerOverrunPolicy::Skip`] (issue 0505).
     /// Saturating; never cleared by the dispatcher.
     pub(crate) overruns: u32,
     /// `overruns` as of the last `timer-overrun-runtime` monitor check,
@@ -3281,7 +3281,7 @@ where
         } else if entry.period_us == 0 {
             entry.elapsed_us = 0;
         } else {
-            // Issue #505 — a stall leaves `elapsed_us` worth several
+            // Issue 0505 — a stall leaves `elapsed_us` worth several
             // periods. `CatchUp` subtracts one period per pass, so the
             // backlog replays back-to-back; `Skip` drops the whole
             // backlog in one step and counts it, keeping the remainder
@@ -3531,7 +3531,7 @@ pub(crate) unsafe fn action_server_raw_try_process<
 /// It was harmless while only Cyclone took the false branch. 0418 stopped the
 /// producer writing an inner header, so EVERY payload began consulting it, and
 /// a body whose first word happened to look like a header had that word eaten
-/// as framing — issue #35's "sequence deserialized to len 0", reached through a
+/// as framing — issue 0035's "sequence deserialized to len 0", reached through a
 /// payload value instead of a framing bug.
 ///
 /// Kept only for the pre-0418 diagnostic below, never for a decode decision.
@@ -4923,7 +4923,7 @@ mod action_envelope_tests {
     /// producer wrote an inner header only Cyclone took the other branch, so it
     /// never mattered; once 0418 made every payload headerless the sniff was
     /// consulted for all of them, and this body had its first word eaten as
-    /// framing — `first` came back as `rest[0]`. Issue #35 reached through a
+    /// framing — `first` came back as `rest[0]`. Issue 0035 reached through a
     /// payload VALUE rather than a framing bug.
     #[test]
     fn a_leading_word_that_looks_like_an_encap_is_data_not_framing() {
@@ -4947,7 +4947,7 @@ mod action_envelope_tests {
         let got = read_action_field::<Body, 64>(&LE_ENCAP, &buf[..n]).expect("must decode");
         assert_eq!(
             got, body,
-            "the leading word is DATA — reading it as framing is issue #35"
+            "the leading word is DATA — reading it as framing is issue 0035"
         );
     }
 
@@ -4980,7 +4980,7 @@ mod action_envelope_tests {
     }
 }
 
-/// Issue #505 — timer overrun policy. `timer_try_process` takes the
+/// Issue 0505 — timer overrun policy. `timer_try_process` takes the
 /// elapsed delta directly, so a stall is expressible as a single large
 /// delta and every case here is a pure unit test.
 #[cfg(test)]
@@ -5111,7 +5111,7 @@ mod timer_overrun_tests {
 
     #[test]
     fn sub_millisecond_periods_are_expressible() {
-        // Issue #505 — the dispatcher's unit is microseconds, so a
+        // Issue 0505 — the dispatcher's unit is microseconds, so a
         // 500 us period is a real period rather than the "fires every
         // spin" degenerate case a millisecond field forced it into.
         let mut t = periodic(500, TimerOverrunPolicy::Skip);

@@ -873,7 +873,7 @@ carries a fixed floor of about 10.4 KB that one shared backing pays once.
 runner: one executor per core, the least urgent level adopted on the calling
 thread (it owns the session and drives the transport), every other level a
 worker thread over the same executor, spawned in a chain so no two setups
-overlap (issue #144). A level that does not open, whose setup fails, or that
+overlap (issue 0144). A level that does not open, whose setup fails, or that
 cannot be spawned fails the boot. The runners and their two port facts, the
 executor's lock and the thread identity:
 
@@ -1027,7 +1027,7 @@ executor's lock and the thread identity:
     the executor enforces. The C runner sets the boot level's context
     before its setup and hands the budget over once the kernel accepted
     the server after it. The Rust arm keeps the session-owning boot level
-    unbudgeted (issue #246), by the kernel and the executor alike; only its
+    unbudgeted (issue 0246), by the kernel and the executor alike; only its
     deadline lowers. Both runners report a kernel throttle once per level
     (`throttled by the KERNEL`, the thread observed at its floor priority);
     the Rust arm now calls the C seam's report after each pass, as the C

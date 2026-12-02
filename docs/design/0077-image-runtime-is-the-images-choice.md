@@ -166,7 +166,7 @@ from the image and a policy from nobody.
 | `panic-halt` crate | `panic-halt` feature |
 | `nros-board-nuttx` | `target_os = "nuttx"` && `image-runtime` |
 | `nros-board-threadx-qemu-riscv64` | **ungated** |
-| `nros-board-mps2-an385-freertos` | board owns it (issue #45) |
+| `nros-board-mps2-an385-freertos` | board owns it (issue 0045) |
 | libstd | whenever `std` is on |
 
 ### Three independent deciders, which must agree

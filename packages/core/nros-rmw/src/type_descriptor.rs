@@ -8,8 +8,8 @@
 //! Historically the core executor (`nros-node`) reached this need by
 //! depending directly on `nros-rmw-cyclonedds` and calling
 //! `nros_rmw_cyclonedds::register::<M>()` from every typed creator. That
-//! baked a concrete-RMW-named crate into the platform/RMW-agnostic core
-//! (issue #60, Tier 1).
+//! baked a concrete-RMW-named crate into the platform/RMW-agnostic core.
+// issue 0060, Tier 1
 //!
 //! This module replaces that named dependency with a runtime-pluggable
 //! hook, mirroring [`crate::custom_transport`]'s vtable pattern:

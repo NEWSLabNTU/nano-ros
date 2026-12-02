@@ -2,7 +2,7 @@
 
 Status: **COMPLETE — W1–W4 done 2026-07-08; #145 RESOLVED; promotion DECIDED 2026-07-16**: option C scoped to zephyr, expressed as a platform default under the RFC-0049 hierarchical config (platform packages own capability-justified defaults; other platforms stay off until measured). Implementation of the flip = [phase-290](../phase-290-hierarchical-config.md) W5. Successor axis = issue 0148 (resolved) · Continues [phase-279](phase-279-zephyr-tx-throughput-ceiling.md)
 (measure → batch → flush thread, 4× landed) · Implements the residual of issue
-#145 · Related [[issue-0135]] (shared-generated-config ABI rule), [[issue-0139]].
+0145 · Related [[issue-0135]] (shared-generated-config ABI rule), [[issue-0139]].
 
 > **Goal.** Close the remaining gap between the phase-279 mitigation (34 msg/s
 > total at the 100 ms Zephyr default) and line-rate tiers (~110 msg/s), and give
@@ -35,7 +35,7 @@ Status: **COMPLETE — W1–W4 done 2026-07-08; #145 RESOLVED; promotion DECIDED
 3. **One QoS surface, three languages** — a capability exposed to Rust must be
    exposed to C and C++ in the same change (the RFC-0031 QoS model; the
    rx_buffer_hint / qos_overrides precedent). No Rust-only knobs.
-4. **Config-header ABI rule (issue #135)** — any `Z_FEATURE_*` that gates
+4. **Config-header ABI rule (issue 0135)** — any `Z_FEATURE_*` that gates
    struct fields flips ONLY in the shared generated config so every TU agrees;
    fixture rebuilds follow config changes.
 5. **Measure before and after on the same harness** — `w1_zephyr_tx_throughput_

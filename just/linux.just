@@ -319,7 +319,7 @@ build-fixture-rust:
     bash scripts/build/fixtures-build.sh linux rust
     echo "Native rust fixtures built (from examples/fixtures.toml)."
 
-# Issue #29 — like `build-fixture-rust` but `--core-only`: builds just the
+# Issue 0029 — like `build-fixture-rust` but `--core-only`: builds just the
 # default-config per-example fixtures (no isolated-`target_dir` RMW/feature
 # variants). The variant cells (TLS / safety / zero-copy / zenoh / xrce /
 # large-buf) each rebuild the full dep graph into their own target dir, and
@@ -936,7 +936,7 @@ test-ros2-qos-events verbose="":
     @just _test-focused 'binary(=qos_event_interop)' {{verbose}}
 
 # A plan-level QoS override reaches the ADVERTISED profile a stock
-# `ros2 topic info --verbose` peer reads (issue #52 / 0303 / 0306). Nextest
+# `ros2 topic info --verbose` peer reads (issue 0052 / 0303 / 0306). Nextest
 # serializes it with the tree's only other endpoint-profile reader in the
 # `native-qos-discovery` group — concurrent pairs make that peer miss an
 # endpoint inside the settle window (issues 0312 / 0747).
@@ -987,7 +987,7 @@ test-ros2-cyclone-slirp-pair verbose="":
 test-bridge-zenoh-to-cyclonedds verbose="":
     @just _test-focused 'binary(=declarative_bridge_zenoh_to_cyclonedds)' {{verbose}}
 
-# The IMPERATIVE sibling (issue #53): the hand-written
+# The IMPERATIVE sibling (issue 0053): the hand-written
 # `bridge-zenoh-to-cyclonedds-fwd` bin at the SAME coordinate as the
 # declarative one, which is the G4 blind spot `interop::CELLS` closes.
 # `binary(=...)` is exact on purpose — unanchored, this name is a SUBSTRING of

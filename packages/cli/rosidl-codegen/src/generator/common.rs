@@ -1142,7 +1142,7 @@ pub(super) fn build_cpp_ffi_field(
         String::new()
     };
 
-    // issue #201 — recursive heap teardown (the Rust-glue analog of the C
+    // issue 0201 — recursive heap teardown (the Rust-glue analog of the C
     // `_fini` recursion): frees + nulls a message's heap allocations so the
     // deserializers' error paths can tear down locally-allocated element
     // buffers whose nested elements own heap memory.

@@ -26,7 +26,7 @@
 // Rust allocator adapter over the FreeRTOS C heap.
 extern crate nros_platform as _;
 
-// phase-366 W5.b/W5.d — issue #45's arrangement is retired.
+// phase-366 W5.b/W5.d — issue 0045's arrangement is retired.
 //
 // This crate used to `use panic_semihosting as _;`, importing the `panic_impl`
 // lang item on behalf of every Entry bin that linked it. Same defect as the two
@@ -210,7 +210,7 @@ impl nros_platform::BoardEntry for Mps2An385 {
         nros_board_freertos::run_entry::<Mps2An385, F, E>(Config::default(), None, setup)
     }
 
-    /// Issue #48 cause 1 — apply the `nros::main!()` deploy overlay
+    /// Issue 0048 cause 1 — apply the `nros::main!()` deploy overlay
     /// (`[image.*]` in the leaf's `system.toml`: locator / ip / gateway /
     /// netmask / domain_id) onto `Config::default()` before boot, so the
     /// firmware dials the deploy-named endpoint (e.g. the slirp host alias
@@ -218,7 +218,7 @@ impl nros_platform::BoardEntry for Mps2An385 {
     /// omits keep the board default, which since phase-484 W4b-2 is the same
     /// QEMU network (RFC-0103 D10).
     ///
-    /// Issue #98 / RFC-0045 — also threads `deploy.boot_config` to the family
+    /// Issue 0098 / RFC-0045 — also threads `deploy.boot_config` to the family
     /// driver so the node name comes from the baked `.nros_boot_config`.
     fn run_with_deploy<F, E>(deploy: &nros_platform::DeployOverlay, setup: F) -> Result<(), E>
     where
@@ -234,7 +234,7 @@ impl nros_platform::BoardEntry for Mps2An385 {
     }
 }
 
-/// Issue #48 cause 1 — overlay the `nros::main!()` deploy block
+/// Issue 0048 cause 1 — overlay the `nros::main!()` deploy block
 /// (the leaf `system.toml`'s `[image.*]`) onto `Config::default()`. Fields
 /// the deploy block omits keep the board default. Shared by the single-sched-task
 /// [`BoardEntry::run_with_deploy`] and the multi-sched-task [`Mps2An385::run_sched_tasks`]

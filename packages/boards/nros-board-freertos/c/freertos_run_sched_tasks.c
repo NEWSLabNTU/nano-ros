@@ -5,7 +5,7 @@
  * `nros_board_native_run_sched_tasks`: opens ONE RMW session on the calling task (the
  * startup.c `app_task_entry`), runs the boot sched task's setup, then CHAIN-spawns the
  * remaining sched tasks (each with a borrowed executor sharing the session) so their
- * setups serialize (issue #144), and runs the boot sched task on the caller.
+ * setups serialize (issue 0144), and runs the boot sched task on the caller.
  *
  * Called from `FreertosBoard::run_sched_tasks` (main.hpp) via the generated
  * `nros_app_main` (RFC-0015 Model 1 embedded, RFC-0043 typed path).
@@ -245,7 +245,7 @@ typedef struct {
     uint64_t spin_period_us;
     nros_sched_task_setup_fn_t setup;
     void* executor_storage;
-    /* issue #144 — chained spawn tail: the sched tasks still to bring up AFTER this
+    /* issue 0144 — chained spawn tail: the sched tasks still to bring up AFTER this
      * one. This task spawns rest[0] (carrying rest[1..]) only after its own
      * setup returns, so no two setups overlap on the shared session. */
     const nros_sched_task_spec_t* rest;
@@ -421,7 +421,7 @@ static void freertos_sched_task(void* arg) {
                                                  ctx->executor_storage);
     if (rc != 0) {
         /* Cannot open the borrowed executor; idle forever (boot task continues).
-         * NOTE (issue #144): the spawn of the next sched task sits AFTER this sched task's
+         * NOTE (issue 0144): the spawn of the next sched task sits AFTER this sched task's
          * setup, so failing here HALTS the chain — ctx->rest (this sched task's
          * downstream sched tasks) will not start. Intentional (a sched task that can't open
          * its executor means a degraded deploy), but it is a fault-isolation
@@ -463,7 +463,7 @@ static void freertos_sched_task(void* arg) {
         rc = ctx->setup(ctx->executor_storage);
         if (rc != 0) {
             /* Setup failed; close the borrowed executor and idle. As with the
-             * open failure above, this HALTS the chain (issue #144): ctx->rest
+             * open failure above, this HALTS the chain (issue 0144): ctx->rest
              * will not start. Intentional — degraded deploy — but a
              * fault-isolation change from the pre-#144 independent loop-spawn. */
             nros_cpp_fini(ctx->executor_storage);
@@ -473,7 +473,7 @@ static void freertos_sched_task(void* arg) {
         }
     }
 
-    /* issue #144 — this sched task's setup is done, so bringing up the next sched task can
+    /* issue 0144 — this sched task's setup is done, so bringing up the next sched task can
      * no longer race our declares: spawn rest[0] (carrying rest[1..]). A failed
      * DOWNSTREAM spawn must NOT stop this sched task spinning its own work, so ignore
      * the return (freertos_spawn_next_sched_task frees what it allocated on failure). */
@@ -482,7 +482,7 @@ static void freertos_sched_task(void* arg) {
                                    ctx->rest_task_memory);
 
     /* Spin loop. Pass the sched task period as the spin_once timeout — a BLOCKING
-     * read (issue #126 defect B): timeout 0 returns immediately and never drives
+     * read (issue 0126 defect B): timeout 0 returns immediately and never drives
      * the zenoh-pico session's TX/handshake from the spin path, so the shared
      * session never connects. `run_components` (`component_spin_loop`) and the
      * Rust `run_sched_tasks_entry` both spin with a real timeout; mirror that. */
@@ -512,7 +512,7 @@ static void freertos_sched_task(void* arg) {
     }
 }
 
-/* freertos_spawn_next_sched_task — issue #144 chained sched task spawn.
+/* freertos_spawn_next_sched_task — issue 0144 chained sched task spawn.
  *
  * Spawns exactly ONE FreeRTOS task for remaining[0], handing it remaining[1..]
  * as its own `rest` so the chain continues once its setup completes. Empty
@@ -563,7 +563,7 @@ static int freertos_spawn_next_sched_task(void* session_handle, uint8_t domain_i
     ctx->priority = (uint32_t)((t->priority < 0) ? 0 : t->priority);
 
     /* Stack size: use the sched task spec's stack_bytes if set; else 256 KiB
-     * (issue #126 defect A — VERIFIED). A spawned sched task opens a borrowed
+     * (issue 0126 defect A — VERIFIED). A spawned sched task opens a borrowed
      * executor and runs its spin/dispatch; that overflows 64 KiB (HardFault:
      * Prefetch Abort at tskSTACK_FILL_BYTE right after a context switch). At
      * 256 KiB the firmware runs the full run_sched_tasks path with no fault under
@@ -870,7 +870,7 @@ int32_t nros_board_freertos_run_sched_tasks_memory_in(const char* locator, uint8
     void* session_handle = nros_cpp_executor_session_handle(boot_storage);
 
     /* --- Run boot sched task (sched_tasks[0]) setup on THIS task FIRST --- */
-    /* issue #144 — boot setup runs BEFORE any sched task spawn (previously this
+    /* issue 0144 — boot setup runs BEFORE any sched task spawn (previously this
      * spawned ALL of sched_tasks[1..] BEFORE boot setup, so it had the boot↔sched task
      * race too). Entity declares carry an interest handshake; concurrent
      * declares from two threads race it, and the losing publisher's write
@@ -959,7 +959,7 @@ int32_t nros_board_freertos_run_sched_tasks_memory_in(const char* locator, uint8
 
     /* Boot sched task spin loop — runs forever on embedded firmware. Blocking-read
      * spin_once (period as timeout) so the boot session's zenoh handshake is
-     * driven from the spin path (issue #126 defect B); timeout 0 did not
+     * driven from the spin path (issue 0126 defect B); timeout 0 did not
      * connect. Mirrors run_components / the Rust run_sched_tasks_entry. */
     /* Issue 2967 -- the period is the release grid's cadence, declared in
      * microseconds; each park is bounded by the entry budget and ends at the
@@ -1096,7 +1096,7 @@ static int freertos_spawn_next_level(void* scheduler, const nros_sched_task_spec
 
 /* freertos_level_task -- a WORKER over the core's one executor (the boot
  * level's): open the level, run its setup on the owner, spawn the next level
- * (issue #144: setups never overlap), then loop on `nros_cpp_level_spin_once`. */
+ * (issue 0144: setups never overlap), then loop on `nros_cpp_level_spin_once`. */
 static void freertos_level_task(void* arg) {
     nros_freertos_level_ctx_t* ctx = (nros_freertos_level_ctx_t*)arg;
     (void)freertos_apply_sched_task_priority(ctx->name, ctx->priority);

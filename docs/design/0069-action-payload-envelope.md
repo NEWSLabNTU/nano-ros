@@ -55,7 +55,7 @@ paths cannot talk to each other.
 It is not an accident, and the code says so. `nros/src/node.rs::complete_goal`:
 
 > "Without the header the reader eats the first data word (e.g. a sequence
-> length) → empty/garbage payload (issue #35 M-F.23 follow-up: action result
+> length) → empty/garbage payload (issue 0035 M-F.23 follow-up: action result
 > `sequence` deserialized to len 0)."
 
 The raw consumer reads the body with `CdrReader::new_with_header`, so the body
@@ -64,7 +64,7 @@ match the consumer. **The bug is not the header; it is that the consumer was
 written to expect one and nobody checked that against ROS 2.**
 
 That matters for the fix: removing the producer's header alone reproduces
-exactly the corruption issue #35 documents. Producer and consumer change
+exactly the corruption issue 0035 documents. Producer and consumer change
 together or not at all.
 
 ## Options
@@ -134,7 +134,7 @@ was false (a leading `int32` of 256 is `00 01 00 00` and matches), and called it
 It was a correctness mechanism, because it was consulted for every payload and
 its answer chose the decode path. A body whose first word is 256 — an `int32`
 field, or a 256-element sequence's length — was read as pre-0418 framing, the
-leading word eaten, and the rest shifted by one word. That is issue #35's
+leading word eaten, and the rest shifted by one word. That is issue 0035's
 "sequence deserialized to len 0", reached through a payload VALUE instead of a
 framing bug, in the code that had just been changed to fix #35's cousin.
 
@@ -172,7 +172,7 @@ format against a new producer. They now build header-less bodies.
    codegen: `packs/cpp/message_exports.rs.jinja`'s `new_with_header` is ordinary
    per-message CDR and is correct.)
 4. **Regression evidence, not inspection.** The bug that motivated the extra
-   header (issue #35: a result `sequence` decoding to length 0) must have a test
+   header (issue 0035: a result `sequence` decoding to length 0) must have a test
    that fails without the fix. Its absence is why this survived.
 5. **Interop proof:** a `ros2 action send_goal` against a nano-ros raw server,
    asserting feedback and result decode — the case no current cell covers,

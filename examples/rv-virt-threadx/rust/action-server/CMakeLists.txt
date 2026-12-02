@@ -93,7 +93,7 @@ nros_find_interfaces(LANGUAGE C SKIP_INSTALL)
 # reference `NROS_APP_CONFIG`, so the generated app_config.h was dead
 # weight + dropped along with the source-of-truth toml.
 
-# Issue #205 step 3 — the corrosion import, generated link-anchor TU,
+# Issue 0205 step 3 — the corrosion import, generated link-anchor TU,
 # executable, and platform/RMW link calls collapse into the board-overlay
 # seam (cmake/board/nano-ros-board-rv-virt-threadx.cmake). The Rust crate's
 # `app_main!(register)` (board macro) provides `app_main`.

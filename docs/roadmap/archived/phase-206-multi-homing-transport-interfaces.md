@@ -635,7 +635,7 @@ the whole configuration surface, and three things were wrong with it:
    and the env-var arm that fell off the end of the array.
 
 `MAX_SESSION_PROPERTIES` is 16 hosted / 8 embedded (it is a stack array of
-`2 × CONFIG_PROPERTY_SIZE` per slot, and issue #64 is what a 4 KB frame costs on
+`2 × CONFIG_PROPERTY_SIZE` per slot, and issue 0064 is what a 4 KB frame costs on
 an esp32-c3). 23 keys do not fit 16 and do not need to: `mode` and `connect`
 arrive as dedicated `create_session` arguments, and the 13 TLS keys split into a
 listen-side and a connect-side set, so a full mTLS client states about ten.

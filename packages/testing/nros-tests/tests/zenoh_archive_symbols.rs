@@ -73,7 +73,7 @@ fn resolve_archive_path(root: &Path) -> Result<PathBuf, String> {
 fn zenoh_archive_wrapper_impl_parity() {
     let root = nros_tests::project_root();
     let script = root.join(SCRIPT);
-    // Issue #34 — the zenoh-posix fixture archive is built by
+    // Issue 0034 — the zenoh-posix fixture archive is built by
     // `just build-zenoh-posix-fixture` / `build-test-fixtures`. Absent, it FAILS
     // in every run (issue 1758 retired the light tier's opt-out).
     let archive = resolve_archive_path(&root).unwrap_or_else(|e| nros_tests::unmet!("{e}"));

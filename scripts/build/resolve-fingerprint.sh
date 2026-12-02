@@ -7,7 +7,7 @@
 # Why the resolver is in the fixture signature at all: `nros configure` shells out to
 # it (RFC-0060), and the SystemModel that comes back IS a fixture input — it is
 # committed, consumed by `nros::main!(model = …)`, and its contents change what
-# gets built. A signature blind to the resolver repeats issue #182 one layer
+# gets built. A signature blind to the resolver repeats issue 0182 one layer
 # down, where a fixture built by a museum resolver verifies as fresh. Both
 # 2026-07-28 skews were invisible to a nros-only signature:
 #

@@ -374,7 +374,7 @@ fn start_pool_peak_reporter<B: BoardPrint>() {
 // W2 `nros_threadx_create_task` shim (byte-pool stack). Spawns are CHAINED —
 // a sched task spawns the next only after its own `setup` returns — so no two
 // sched tasks' entity declares race the shared zenoh-pico session's interest
-// handshake (issue #144). Each spawned sched task calls `apply_sched_task_sched_policy`
+// handshake (issue 0144). Each spawned sched task calls `apply_sched_task_sched_policy`
 // (the common backend, W1) on its own executor.
 // ============================================================================
 
@@ -486,7 +486,7 @@ fn apply_sched_task_core_exclude<B: BoardPrint>(sched_task: &SchedTaskSpec<'stat
     }
 }
 
-/// issue #144 — chained level spawn. Spawns exactly ONE ThreadX thread for
+/// issue 0144 — chained level spawn. Spawns exactly ONE ThreadX thread for
 /// `remaining[0]`, handing it `remaining[1..]` as its own `rest` so the chain
 /// continues once that level's setup completes. Empty `remaining` → `Ok`.
 /// `Err(())` on ctx-alloc or spawn failure; the caller fails the boot.
@@ -1042,7 +1042,7 @@ where
 /// Wrapper passed through the ThreadX thread `void *` arg.
 struct AppContext<C, F> {
     config: C,
-    /// Issue #98 / RFC-0045 — baked `.nros_boot_config` for node-name resolution.
+    /// Issue 0098 / RFC-0045 — baked `.nros_boot_config` for node-name resolution.
     boot_config: Option<&'static BakedBootConfig>,
     closure: F,
 }
@@ -1136,7 +1136,7 @@ where
     // `run_bare` — the funnel the fixture actually boots through — still
     // silent. Idempotent, so nesting funnels may each call it.
     ::nros_platform_cffi::log::init_default();
-    // Issue #214 — echo the effective identity/domain so a two-node QEMU
+    // Issue 0214 — echo the effective identity/domain so a two-node QEMU
     // pair failure is diagnosable from the console (the `run_entry` path
     // prints an equivalent banner; this path had none).
     {
@@ -1189,7 +1189,7 @@ where
     // makes rather than only what is left standing at the end.
     start_pool_peak_reporter::<B>();
 
-    // Issue #98 / RFC-0045 — node name from the baked `.nros_boot_config`
+    // Issue 0098 / RFC-0045 — node name from the baked `.nros_boot_config`
     // (a launch that names the node overrides the board default); locator +
     // domain_id come from the per-board `ThreadxConfig`, with the process
     // environment on top on a Linux host (`resolve_boot`).
