@@ -18,7 +18,7 @@ use crate::{
 };
 
 #[cfg(feature = "safety-e2e")]
-use super::SAFETY_CRC_SIZE;
+use super::{RMW_GID_SIZE, SAFETY_CRC_SIZE};
 
 // ============================================================================
 // SubscriberBuffer
@@ -1625,11 +1625,20 @@ impl ZenohSubscriber {
 
         // Parse attachment for sequence number and CRC.
         let attachment_len = buffer.ring_att_len[slot];
+        let mut publisher = [0u8; RMW_GID_SIZE];
+        let mut has_publisher = false;
         let (message_seq, crc_valid) = if attachment_len >= RMW_ATTACHMENT_SIZE {
             let att = &buffer.ring_att[slot];
             let seq = i64::from_le_bytes([
                 att[0], att[1], att[2], att[3], att[4], att[5], att[6], att[7],
             ]);
+            // The sender's GID, so a restarted publisher (a new GID whose
+            // sequence starts again) re-baselines instead of reading as a
+            // duplicate forever.
+            if usize::from(att[16]) == RMW_GID_SIZE {
+                publisher.copy_from_slice(&att[17..17 + RMW_GID_SIZE]);
+                has_publisher = true;
+            }
 
             let crc_result = if attachment_len >= RMW_ATTACHMENT_SIZE + SAFETY_CRC_SIZE {
                 let received_crc = u32::from_le_bytes([
@@ -1651,7 +1660,13 @@ impl ZenohSubscriber {
 
         buffer.consume_head();
 
-        let status = self.safety_validator.validate(message_seq, crc_valid);
+        let status = self.safety_validator.validate_from(
+            has_publisher
+                .then(|| nros_rmw::pad_publisher_gid(&publisher))
+                .as_ref(),
+            message_seq,
+            crc_valid,
+        );
         Ok(Some((len, status)))
     }
 

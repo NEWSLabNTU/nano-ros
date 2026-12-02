@@ -54,6 +54,8 @@ pub fn crc32(data: &[u8]) -> u32 {
     crc ^ 0xFFFF_FFFF
 }
 
+use crate::PUBLISHER_GID_SIZE;
+
 /// Result of E2E integrity validation for a received message.
 ///
 /// Returned by `take_validated()` on the subscriber side.
@@ -72,6 +74,13 @@ pub struct IntegrityStatus {
     ///   sender was built without safety-e2e, or the backend has no CRC
     ///   carrier and its `take_validated` default made no check at all.
     pub crc_valid: Option<bool>,
+    /// True if this message came from a different publisher (a different
+    /// GID) than the one the validator was tracking: a publisher restart, or
+    /// another publisher on the topic. The validator re-baselined on this
+    /// message, so `gap` and `duplicate` are judged against the new
+    /// publisher's sequence from here on. Reported rather than folded into
+    /// either, because a restart is an event the consumer may want to see.
+    pub publisher_changed: bool,
 }
 
 impl IntegrityStatus {
@@ -92,16 +101,23 @@ impl IntegrityStatus {
 
 /// Subscription-side sequence tracker for E2E safety validation.
 ///
-/// Tracks the expected sequence number and detects gaps, duplicates,
-/// and CRC mismatches.
+/// Tracks the expected sequence number of ONE publisher, identified by its
+/// GID (zero-extended to [`PUBLISHER_GID_SIZE`], `nros_core::pad_publisher_gid`), and detects gaps, duplicates and CRC mismatches. A message from a
+/// different GID (a restarted publisher starts its sequence again) re-baselines
+/// the tracker and is reported as [`IntegrityStatus::publisher_changed`]; a
+/// sequence that goes backwards from the SAME GID stays a duplicate.
 ///
-/// Size: 16 bytes (i64 expected_seq + bool initialized + padding).
+/// One tracker per subscription: two publishers that are live at once on one
+/// topic alternate the tracked GID, so each switch is reported and the gap and
+/// duplicate checks only hold within a run from one publisher.
 #[derive(Debug)]
 pub struct SafetyValidator {
-    /// Next expected sequence number. -1 means no message received yet.
+    /// Next expected sequence number.
     expected_seq: i64,
     /// Whether we've received at least one message.
     initialized: bool,
+    /// The GID of the publisher being tracked, once a message named one.
+    publisher: Option<[u8; PUBLISHER_GID_SIZE]>,
 }
 
 impl SafetyValidator {
@@ -110,22 +126,44 @@ impl SafetyValidator {
         Self {
             expected_seq: 0,
             initialized: false,
+            publisher: None,
         }
     }
 
-    /// Validate a received message's sequence number and CRC result.
-    ///
-    /// Call this for each received message with the message's sequence
-    /// number (from the RMW attachment) and the CRC validation result.
+    /// Validate a received message's sequence number and CRC result, with
+    /// no publisher identity: every message is judged against one sequence.
+    /// Prefer [`Self::validate_from`] where the attachment carries a GID.
     pub fn validate(&mut self, message_seq: i64, crc_valid: Option<bool>) -> IntegrityStatus {
-        if !self.initialized {
-            // First message — establish baseline
+        self.validate_from(None, message_seq, crc_valid)
+    }
+
+    /// Validate a received message from the publisher `publisher` (the GID
+    /// in its RMW attachment, when it carried one), with its sequence number
+    /// and CRC validation result.
+    ///
+    /// A GID other than the tracked one re-baselines on this message and
+    /// reports `publisher_changed`; the same GID going backwards is a
+    /// duplicate, as before.
+    pub fn validate_from(
+        &mut self,
+        publisher: Option<&[u8; PUBLISHER_GID_SIZE]>,
+        message_seq: i64,
+        crc_valid: Option<bool>,
+    ) -> IntegrityStatus {
+        let changed = self.initialized
+            && matches!((publisher, self.publisher.as_ref()), (Some(new), Some(old)) if new != old);
+        if let Some(gid) = publisher {
+            self.publisher = Some(*gid);
+        }
+        if !self.initialized || changed {
+            // First message, or a new publisher: establish the baseline.
             self.initialized = true;
-            self.expected_seq = message_seq + 1;
+            self.expected_seq = message_seq.saturating_add(1);
             return IntegrityStatus {
                 gap: 0,
                 duplicate: false,
                 crc_valid,
+                publisher_changed: changed,
             };
         }
 
@@ -136,6 +174,7 @@ impl SafetyValidator {
                 gap: 0,
                 duplicate: false,
                 crc_valid,
+                publisher_changed: false,
             }
         } else if message_seq < self.expected_seq {
             // Duplicate or out-of-order
@@ -143,6 +182,7 @@ impl SafetyValidator {
                 gap: 0,
                 duplicate: true,
                 crc_valid,
+                publisher_changed: false,
             }
         } else {
             // Gap: message_seq > expected_seq
@@ -152,6 +192,7 @@ impl SafetyValidator {
                 gap,
                 duplicate: false,
                 crc_valid,
+                publisher_changed: false,
             }
         }
     }
@@ -160,6 +201,7 @@ impl SafetyValidator {
     pub fn reset(&mut self) {
         self.initialized = false;
         self.expected_seq = 0;
+        self.publisher = None;
     }
 }
 
@@ -262,6 +304,7 @@ mod tests {
             gap: 0,
             duplicate: false,
             crc_valid: Some(true),
+            publisher_changed: false,
         };
         assert!(status.is_valid());
     }
@@ -274,6 +317,7 @@ mod tests {
             gap: 0,
             duplicate: false,
             crc_valid: None,
+            publisher_changed: false,
         };
         assert!(!status.is_valid());
     }
@@ -284,6 +328,7 @@ mod tests {
             gap: 0,
             duplicate: false,
             crc_valid: Some(false),
+            publisher_changed: false,
         };
         assert!(!status.is_valid());
     }
@@ -294,6 +339,7 @@ mod tests {
             gap: 3,
             duplicate: false,
             crc_valid: Some(true),
+            publisher_changed: false,
         };
         assert!(!status.is_valid());
     }
@@ -304,6 +350,7 @@ mod tests {
             gap: 0,
             duplicate: true,
             crc_valid: Some(true),
+            publisher_changed: false,
         };
         assert!(!status.is_valid());
     }
@@ -350,6 +397,72 @@ mod tests {
         assert_eq!(status.gap, 3);
         assert!(!status.duplicate);
         assert!(!status.is_valid()); // gap makes it invalid
+    }
+
+    const A: [u8; PUBLISHER_GID_SIZE] = [0xA; PUBLISHER_GID_SIZE];
+    const B: [u8; PUBLISHER_GID_SIZE] = [0xB; PUBLISHER_GID_SIZE];
+
+    /// Issue acceptance: publisher A sends 1..100, a restarted publisher (a new
+    /// GID) sends 1..10, and every frame of the second run validates; a
+    /// replayed frame from A still reads as a duplicate.
+    #[test]
+    fn validator_resyncs_on_a_publisher_restart() {
+        let mut v = SafetyValidator::new();
+        for seq in 1..=100 {
+            let s = v.validate_from(Some(&A), seq, Some(true));
+            assert!(s.is_valid(), "A seq {seq}: {s:?}");
+            assert!(!s.publisher_changed);
+        }
+        for seq in 1..=10 {
+            let s = v.validate_from(Some(&B), seq, Some(true));
+            assert!(s.is_valid(), "restarted seq {seq}: {s:?}");
+            assert_eq!(
+                s.publisher_changed,
+                seq == 1,
+                "reported once, at the switch"
+            );
+        }
+        // A frame from A again: a different GID from the tracked B, so the
+        // tracker switches and reports it; replaying A's history from there is
+        // a duplicate of A's new baseline.
+        let back = v.validate_from(Some(&A), 50, Some(true));
+        assert!(back.publisher_changed && !back.duplicate);
+        let replay = v.validate_from(Some(&A), 50, Some(true));
+        assert!(replay.duplicate, "{replay:?}");
+        assert!(!replay.is_valid());
+    }
+
+    #[test]
+    fn validator_same_gid_going_backwards_is_a_duplicate() {
+        let mut v = SafetyValidator::new();
+        for seq in 1..=100 {
+            v.validate_from(Some(&A), seq, Some(true));
+        }
+        let s = v.validate_from(Some(&A), 7, Some(true));
+        assert!(s.duplicate && !s.publisher_changed, "{s:?}");
+    }
+
+    #[test]
+    fn validator_without_a_gid_keeps_one_sequence() {
+        let mut v = SafetyValidator::new();
+        for seq in 1..=100 {
+            v.validate(seq, Some(true));
+        }
+        // No identity to tell a restart from a replay: still a duplicate.
+        let s = v.validate(1, Some(true));
+        assert!(s.duplicate && !s.publisher_changed, "{s:?}");
+        // A first GID after GID-less frames is recorded, not a change.
+        let s = v.validate_from(Some(&A), 101, Some(true));
+        assert!(s.is_valid() && !s.publisher_changed, "{s:?}");
+    }
+
+    #[test]
+    fn validator_reset_forgets_the_publisher() {
+        let mut v = SafetyValidator::new();
+        v.validate_from(Some(&A), 5, Some(true));
+        v.reset();
+        let s = v.validate_from(Some(&B), 1, Some(true));
+        assert!(s.is_valid() && !s.publisher_changed, "{s:?}");
     }
 
     #[test]
@@ -424,6 +537,7 @@ mod tests {
             gap: 0,
             duplicate: false,
             crc_valid: Some(true),
+            publisher_changed: false,
         };
         let ghost = IntegrityStatusGhost {
             gap: prod.gap,
@@ -441,6 +555,7 @@ mod tests {
             gap: 0,
             duplicate: false,
             crc_valid: Some(false),
+            publisher_changed: false,
         };
         let ghost = IntegrityStatusGhost {
             gap: prod.gap,
@@ -456,6 +571,7 @@ mod tests {
             gap: 0,
             duplicate: false,
             crc_valid: None,
+            publisher_changed: false,
         };
         let ghost = IntegrityStatusGhost {
             gap: prod.gap,
@@ -481,6 +597,7 @@ mod tests {
                 gap,
                 duplicate,
                 crc_valid,
+                publisher_changed: false,
             };
             let ghost = IntegrityStatusGhost {
                 gap: prod.gap,

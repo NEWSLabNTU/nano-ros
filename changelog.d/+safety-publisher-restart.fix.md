@@ -1,0 +1,1 @@
+A subscriber with end-to-end safety checks now recovers when its publisher restarts. A message from a different publisher (a new GID) re-baselines the sequence check and is reported as `publisher_changed` on its `IntegrityStatus`, instead of every frame of the restarted publisher reading as a duplicate. A sequence going backwards from the same publisher is still a duplicate.

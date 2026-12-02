@@ -2264,7 +2264,13 @@ mod ghost_checks {
         attachment: &[u8],
         validator: &mut nros_rmw::SafetyValidator,
     ) -> nros_rmw::IntegrityStatus {
+        let mut publisher = [0u8; RMW_GID_SIZE];
+        let mut has_publisher = false;
         let (message_seq, crc_valid) = if attachment.len() >= RMW_ATTACHMENT_SIZE {
+            if usize::from(attachment[16]) == RMW_GID_SIZE {
+                publisher.copy_from_slice(&attachment[17..17 + RMW_GID_SIZE]);
+                has_publisher = true;
+            }
             let seq = i64::from_le_bytes([
                 attachment[0],
                 attachment[1],
@@ -2294,7 +2300,13 @@ mod ghost_checks {
             (0, None)
         };
 
-        validator.validate(message_seq, crc_valid)
+        validator.validate_from(
+            has_publisher
+                .then(|| nros_rmw::pad_publisher_gid(&publisher))
+                .as_ref(),
+            message_seq,
+            crc_valid,
+        )
     }
 
     #[cfg(feature = "safety-e2e")]
@@ -2390,6 +2402,33 @@ mod ghost_checks {
         assert_eq!(status.crc_valid, Some(true));
     }
 
+    /// A restarted publisher (a new GID, its sequence starting again) is
+    /// re-baselined through the attachment, not read as a duplicate; a replay
+    /// from the first publisher still is.
+    #[cfg(feature = "safety-e2e")]
+    #[test]
+    fn test_safety_validate_publisher_restart_through_the_attachment() {
+        fn from(gid: u8, seq: i64) -> ([u8; 8], [u8; RMW_ATTACHMENT_SIZE_WITH_CRC]) {
+            let payload = seq.to_le_bytes();
+            let mut att = build_safety_attachment(seq, seq * 1000, &payload);
+            att[17..17 + RMW_GID_SIZE].fill(gid);
+            (payload, att)
+        }
+        let mut validator = nros_rmw::SafetyValidator::new();
+        for seq in 1..=100 {
+            let (p, a) = from(0xA, seq);
+            assert!(validate_from_buffers(&p, &a, &mut validator).is_valid());
+        }
+        for seq in 1..=10 {
+            let (p, a) = from(0xB, seq);
+            let status = validate_from_buffers(&p, &a, &mut validator);
+            assert!(status.is_valid(), "restarted run, seq {seq}: {status:?}");
+            assert_eq!(status.publisher_changed, seq == 1, "seq {seq}");
+        }
+        let (p, a) = from(0xB, 5);
+        assert!(validate_from_buffers(&p, &a, &mut validator).duplicate);
+    }
+
     #[cfg(feature = "safety-e2e")]
     #[test]
     fn test_safety_validate_duplicate() {
@@ -2425,8 +2464,13 @@ mod ghost_checks {
         let mut validator = nros_rmw::SafetyValidator::new();
         let status = validate_from_buffers(payload, &attachment, &mut validator);
 
-        assert!(status.is_valid()); // No CRC is acceptable (interop)
+        // No CRC reached this subscriber: NOT CHECKED, so not valid
+        // (`IntegrityStatus::is_valid`); a subscriber that accepts such
+        // senders reads `crc_valid` itself. The sequence still passes.
         assert_eq!(status.crc_valid, None);
+        assert!(!status.is_valid());
+        assert_eq!(status.gap, 0);
+        assert!(!status.duplicate);
     }
 
     #[cfg(feature = "safety-e2e")]
