@@ -1,0 +1,1 @@
+The ROS-paired Micro XRCE-DDS Agent that nano-ros builds no longer stops serving a client when a DDS publisher it relays sends a sample of 65,529 to 65,532 bytes: such a sample is dropped with a log line, as larger ones already were. The largest sample the Agent relays is 65,528 bytes.

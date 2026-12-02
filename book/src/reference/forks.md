@@ -241,23 +241,24 @@ nano-ros builds `third-party/xrce/agent` from the fork [NEWSLabNTU/Micro-XRCE-DD
 | | |
 | --- | --- |
 | Upstream base | `v2.4.3` (merge base [73622810d984](https://github.com/eProsima/Micro-XRCE-DDS-Agent/commit/73622810d984349b80bbac0ef55fc0b694d62222)) |
-| Commits on top | 1 |
+| Commits on top | 2 |
 | Upstream commits the pin lacks | 0 |
-| Files changed | 1, +22/−0 |
+| Files changed | 1, +27/−0 |
 
-**Pinned commit:** `4c92c06c90c1e3a6a32fe2b2a0ac314503c69bbd`
+**Pinned commit:** `d8b4eee43f1c5956a746a16b206809fa7e4ad1fb`
 
 ### Commits on top of upstream
 
 | commit | subject <!-- no-just-ok: quoted commit subjects --> |
 | --- | --- |
 | [4c92c06c90](https://github.com/NEWSLabNTU/Micro-XRCE-DDS-Agent/commit/4c92c06c90c1e3a6a32fe2b2a0ac314503c69bbd) | Drop a sample whose DATA submessage is over 65535 bytes instead of wedging |
+| [d8b4eee43f](https://github.com/NEWSLabNTU/Micro-XRCE-DDS-Agent/commit/d8b4eee43f1c5956a746a16b206809fa7e4ad1fb) | Count the subheader when dropping an oversized DATA submessage |
 
 Reproduce:
 
 ```bash
 base=v2.4.3
-head=NEWSLabNTU:Micro-XRCE-DDS-Agent:4c92c06c90c1e3a6a32fe2b2a0ac314503c69bbd
+head=NEWSLabNTU:Micro-XRCE-DDS-Agent:d8b4eee43f1c5956a746a16b206809fa7e4ad1fb
 gh api "repos/eProsima/Micro-XRCE-DDS-Agent/compare/$base...$head" --jq '.ahead_by'
 ```
 
