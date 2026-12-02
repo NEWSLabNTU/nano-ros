@@ -272,14 +272,12 @@ things the bench showed beside that:
   predates this issue (it read `PublishFailed` before 492cd6450d stopped
   nros-node flattening publish errors) and is fixed on this branch: those
   refusals are `WouldBlock` now.
-- **One 65,000-byte run received nothing** of 5 `Ok` publishes. It did not
-  recur in 15 more runs at that size (5 before the issue 3078 fix, 10 after),
-  and the Agent ran without a verbose log, so the run cannot be classified
-  from what it left: the listener printed `Ready: listening`, the talker
-  published 2 s later, and nothing arrived in 30 s.
 - **A stall at 65,531 bytes**, 2 of 26 runs: three `Ok` publishes never
   delivered and the window stayed full. It did not recur in 10 runs with the
-  Agent at `-v6`; issue 3078 records it.
+  Agent at `-v6`. Open as
+  [issue 3079](3079-xrce-large-sample-stall-ok-publish-not-delivered.md),
+  which also records one 65,000-byte run that received none of 5 `Ok`
+  publishes and did not recur in 15 more.
 
 ## What is still open
 
