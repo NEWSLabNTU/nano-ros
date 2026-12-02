@@ -1070,18 +1070,6 @@ fn missing_output(project: &Path, image: &str, model_dir: Option<&Path>) -> Resu
     {
         return Ok(Some(what));
     }
-    if let Some(pkg) = crate::cmd::leaf_settings::leaf_package(project)
-        && crate::cmd::leaf_settings::depends_on_selection(project, &pkg)
-        && !project
-            .join(leaf_system::LEAF_SELECTION_DIR)
-            .join("Cargo.toml")
-            .is_file()
-    {
-        return Ok(Some(format!(
-            "the selection package `{}`",
-            leaf_system::LEAF_SELECTION_DIR
-        )));
-    }
     Ok(None)
 }
 

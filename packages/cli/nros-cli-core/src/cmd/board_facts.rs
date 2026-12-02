@@ -914,9 +914,9 @@ fn board_of_cargo_leaf(ws: &Path, root: &Path) -> Result<Option<String>> {
         .filter_map(|t| doc.get(*t).and_then(toml::Value::as_table))
         .flat_map(|t| t.keys().cloned())
         .collect();
-    // Issue 1305 — a leaf on its generated selection package names its board
-    // crate THROUGH it (`<pkg>_nros_selection = { path = "build/nros/selection" }`,
-    // written by `nros sync`), so the board crate is one of the selection's
+    // An owned entry still on its adapter's previous spelling
+    // (`<entry>_nros_selection`, RFC-0071 D13) may name its board crate only
+    // THROUGH that crate, so the board crate is one of the adapter's
     // dependencies. An entry whose image a bringup claims has no `system.toml`
     // of its own and is answered here.
     let selections: Vec<PathBuf> = doc

@@ -349,6 +349,7 @@ pub fn run(cmd: cmd::Cmd) -> Result<()> {
         cmd::Cmd::Run(args) => cmd::run_plan::run(args),
         cmd::Cmd::Materialize(args) => cmd::materialize::run(args),
         cmd::Cmd::ImageFacts(args) => cmd::image_facts::run(args),
+        cmd::Cmd::ImageAdapter(args) => cmd::materialize::run_adapter(args),
         cmd::Cmd::New(args) => cmd::new::run(*args),
         cmd::Cmd::Generate(args) => cmd::generate::run(args),
         cmd::Cmd::Interface(args) => cmd::interface::run(args),

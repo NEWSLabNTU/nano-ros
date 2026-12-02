@@ -145,6 +145,10 @@ pub enum Image {
     /// Print the resolved image as data, for a west build that derives its
     /// cargo invocation from `[image.*]`.
     Facts(image_facts::Args),
+    /// Write an owned entry's adapter crate (`generated/nros-derived/<pkg>`)
+    /// from its bringup, without a configure, for a tree compiled with plain
+    /// cargo.
+    Adapter(crate::cmd::materialize::AdapterArgs),
     /// Print the resolved SystemModel path for a bringup, launch file and
     /// arguments.
     #[command(name = "model-path")]
@@ -277,6 +281,7 @@ pub fn lower(args: Args) -> Cmd {
         },
         Noun::Image(v) => match v {
             Image::Facts(a) => Cmd::ImageFacts(a),
+            Image::Adapter(a) => Cmd::ImageAdapter(a),
             Image::ModelPath(a) => Cmd::ModelPath(a),
             Image::LeafSystem(a) => ws(ws::Sub::LeafSystem(a)),
             Image::BoardFacts(a) => ws(ws::Sub::BoardFacts(a)),
@@ -343,6 +348,7 @@ pub const BORN_IN_DEV: &[&str] = &[
     "dev zephyr-toolchain",
     "dev image entity-facts",
     "dev image system-toml",
+    "dev image adapter",
 ];
 
 /// Run a `nros dev` command [`lower`] left as it is.

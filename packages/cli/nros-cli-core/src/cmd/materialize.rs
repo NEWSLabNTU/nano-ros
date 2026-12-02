@@ -195,21 +195,49 @@ pub fn run(args: Args) -> Result<()> {
     Ok(())
 }
 
-/// RFC-0071 D13 — write the owned entry's adapter crate straight away.
+/// RFC-0071 D13 — write the owned entry's adapter crate
+/// (`generated/nros-derived/<pkg>`) from its bringup's `system.toml`.
 ///
-/// Best effort, and only a note when it cannot: `nros build` writes the same
-/// adapter before its cargo step, so a miss here costs an editor's first load,
-/// never a build. The bringup is the package named before the `:` of the
-/// qualified image, found among `src/*` by directory or `package.xml` name.
-fn write_adapter_now(
+/// The ONE call that writes an adapter outside `nros build`: `nros
+/// materialize` uses it after taking ownership of an entry, and `nros dev
+/// image adapter` for a tree that is compiled without a configure. The
+/// bringup is the package named before the `:` of the qualified image, found
+/// among `src/*` by directory or `package.xml` name. It reads no model.
+pub(crate) fn write_adapter(
     root: &std::path::Path,
     qualified: &str,
     pkg: &str,
     dest: &std::path::Path,
     sdk_root: Option<&std::path::Path>,
-) {
+) -> std::result::Result<Option<crate::orchestration::facade::Facade>, String> {
+    let (dir, sys) = bringup_system(root, qualified)?;
+    crate::orchestration::facade::write_facade(
+        pkg,
+        dest,
+        &dest.join("Cargo.toml"),
+        &dir,
+        &sys,
+        &root.join("generated"),
+        sdk_root,
+        qualified.split(':').nth(1),
+    )
+    .map_err(|e| format!("{e:#}"))
+}
+
+/// The bringup a qualified image names (`<bringup>:<image>`), found among
+/// `src/*` by directory or `package.xml` name, and its parsed `system.toml`.
+fn bringup_system(
+    root: &std::path::Path,
+    qualified: &str,
+) -> std::result::Result<
+    (
+        std::path::PathBuf,
+        crate::orchestration::cargo_metadata_schema::SystemToml,
+    ),
+    String,
+> {
     let bringup = qualified.split(':').next().unwrap_or_default();
-    let found = std::fs::read_dir(root.join("src"))
+    let dir = std::fs::read_dir(root.join("src"))
         .into_iter()
         .flatten()
         .flatten()
@@ -219,27 +247,111 @@ fn write_adapter_now(
             d.file_name().is_some_and(|n| n == bringup)
                 || std::fs::read_to_string(d.join("package.xml"))
                     .is_ok_and(|x| x.contains(&format!("<name>{bringup}</name>")))
-        });
-    let result = found
-        .ok_or_else(|| format!("no bringup `{bringup}` under src/"))
-        .and_then(|dir| {
-            let raw = nros_system_include::read_to_string(dir.join("system.toml"))
-                .map_err(|e| e.to_string())?;
-            let sys =
-                toml::from_str::<crate::orchestration::cargo_metadata_schema::SystemToml>(&raw)
-                    .map_err(|e| e.to_string())?;
-            crate::orchestration::facade::write_facade(
-                pkg,
-                dest,
-                &dest.join("Cargo.toml"),
-                &dir,
-                &sys,
-                &root.join("generated"),
-                sdk_root,
-                qualified.split(':').nth(1),
+        })
+        .ok_or_else(|| format!("no bringup `{bringup}` under src/"))?;
+    let raw =
+        nros_system_include::read_to_string(dir.join("system.toml")).map_err(|e| e.to_string())?;
+    let sys = toml::from_str::<crate::orchestration::cargo_metadata_schema::SystemToml>(&raw)
+        .map_err(|e| e.to_string())?;
+    Ok((dir, sys))
+}
+
+/// `nros dev image adapter`.
+#[derive(Debug, clap::Args)]
+pub struct AdapterArgs {
+    /// The image whose owned entry gets its adapter: `<bringup>:<image>`.
+    pub image: String,
+
+    /// Workspace root. Defaults to the current directory.
+    #[arg(long)]
+    pub workspace: Option<PathBuf>,
+
+    /// nano-ros checkout holding `packages/boards`.
+    #[arg(long)]
+    pub nano_ros_path: Option<PathBuf>,
+}
+
+/// Write an owned entry's adapter crate and nothing else: no configure, no
+/// model, no build. For a tree that is compiled with plain cargo and must not
+/// be configured (a macro verdict fixture), whose entry still depends on its
+/// adapter to load at all.
+pub fn run_adapter(args: AdapterArgs) -> Result<()> {
+    let root = match &args.workspace {
+        Some(w) => w.clone(),
+        None => std::env::current_dir().wrap_err("resolving cwd as the workspace root")?,
+    };
+    let Some((_, image_id)) = args.image.split_once(':') else {
+        eyre::bail!(
+            "`{}` names no bringup: write `<bringup>:<image>`",
+            args.image
+        );
+    };
+    let (bringup_dir, sys) = bringup_system(&root, &args.image).map_err(|e| eyre::eyre!(e))?;
+    let image = sys.image.get(image_id).ok_or_else(|| {
+        eyre::eyre!(
+            "the bringup of `{}` declares no `[image.{image_id}]`",
+            args.image
+        )
+    })?;
+    // A leaf inside a workspace is its own bringup: the package whose
+    // `system.toml` declares the image is the entry, with no `entry =`.
+    let owned = if image.entry.is_none() && bringup_dir.join("Cargo.toml").is_file() {
+        Some(bringup_dir.clone())
+    } else {
+        crate::cmd::build::owned_entry_dir(&root, image_id, image)?
+    };
+    let Some(dest) = owned else {
+        eyre::bail!(
+            "`{}` has no owned entry (no `entry =` and no `src/{}`): its entry is generated, \
+             and `nros build` writes it",
+            args.image,
+            crate::builder::entry::package_name(image_id)
+        );
+    };
+    let pkg = std::fs::read_to_string(dest.join("Cargo.toml"))
+        .ok()
+        .and_then(|t| t.parse::<toml::Table>().ok())
+        .and_then(|t| {
+            t.get("package")
+                .and_then(|p| p.get("name"))
+                .and_then(|n| n.as_str())
+                .map(str::to_string)
+        })
+        .ok_or_else(|| {
+            eyre::eyre!(
+                "{} has no `[package] name`: only a cargo entry has an adapter crate",
+                dest.join("Cargo.toml").display()
             )
-            .map_err(|e| format!("{e:#}"))
-        });
+        })?;
+    match write_adapter(
+        &root,
+        &args.image,
+        &pkg,
+        &dest,
+        args.nano_ros_path.as_deref(),
+    ) {
+        Ok(Some(f)) => {
+            println!("wrote {}", f.dir.display());
+            Ok(())
+        }
+        Ok(None) => eyre::bail!("no adapter was written for `{}`", args.image),
+        Err(why) => eyre::bail!("writing the adapter of `{}`: {why}", args.image),
+    }
+}
+
+/// Write the adapter straight away after materialising.
+///
+/// Best effort, and only a note when it cannot: `nros build` writes the same
+/// adapter before its cargo step, so a miss here costs an editor's first load,
+/// never a build.
+fn write_adapter_now(
+    root: &std::path::Path,
+    qualified: &str,
+    pkg: &str,
+    dest: &std::path::Path,
+    sdk_root: Option<&std::path::Path>,
+) {
+    let result = write_adapter(root, qualified, pkg, dest, sdk_root);
     match result {
         Ok(Some(f)) => println!("wrote {}", f.dir.display()),
         Ok(None) => {}

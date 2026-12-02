@@ -292,6 +292,10 @@ pub enum Cmd {
     #[command(name = "image-facts", hide = true)]
     ImageFacts(image_facts::Args),
 
+    /// Write an owned entry's adapter crate alone.
+    #[command(name = "image-adapter", hide = true)]
+    ImageAdapter(materialize::AdapterArgs),
+
     /// Print the resolved SystemModel path for (bringup, launch, args).
     ///
     /// The cmake bridge for `nano_ros_entry(LAUNCH …)`.

@@ -232,9 +232,9 @@ pub struct Args {
     /// `cargo clippy` with `--check=clippy`.
     ///
     /// Everything before the cargo command is the same as a build — the
-    /// generated message crates, the `<pkg>_nros_selection` crate, the
+    /// generated message crates, the `<pkg>_nros_derived` adapter crate, the
     /// image's settings file and its lock — because none of it is optional
-    /// for a check either: a leaf whose manifest names the selection crate
+    /// for a check either: an entry whose manifest names its adapter crate
     /// cannot even be LOADED until sync has written it, so a bare
     /// `cargo check` in a fresh checkout fails at manifest parse with an
     /// error that never says why. Only the final verb changes, so a check

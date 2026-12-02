@@ -144,23 +144,22 @@ kept — they are the Rust spelling of node registration, the counterpart of
 `nros_components_register_node` in a C/C++ package's `CMakeLists.txt`, not a
 deployment (issue 1289).
 
-**A single-package Rust leaf names no board crate.** It is its own entry, so
-something has to give `nros::main!` the board: a generated package. The leaf
-declares one fixed dependency,
-`<pkg>_nros_selection = { path = "build/nros/selection" }` (target-scoped when
-the node must also build for the host probe), and `nros configure` / `nros build`
-write that package for the image's board — the board crate with its features,
-the RMW backend, `nros-platform`'s platform feature and the runtime and panic
-crates (RFC-0098 D6). So a new leaf names none of those, and switching
-`[image.*] board` is the only edit. If `main.rs` says
-`nros::main!(panic = "platform")`, state `panic = "platform"` in the
-`[image.*]` too, or the package also links the board's panic handler. Naming
-a board crate beside the selection package is refused at `nros configure`, and a
-unit test walks every in-tree leaf for it. The leaves
-outside this shape BY SHAPE (board code in the node, harness-templated test
-fixtures, a lib a CMake image links) are listed with their reasons in
-`leaf_settings::NOT_ON_THE_SELECTION`; see
+**A single-package Rust leaf names its board crate and its adapter crate.** It
+is its own entry, so `nros::main!` reaches the board crate the image's board
+maps to, and the leaf names that crate itself. Beside it the leaf declares one
+fixed dependency on its generated adapter crate,
+`<pkg>_nros_derived = { path = "../../generated/nros-derived/<pkg>" }`, which
+`nros configure` / `nros build` write for the image: the RMW backend,
+`nros-platform`'s platform feature and the ROS edition, as cargo features
+(RFC-0071 D13), the same adapter a workspace's owned entry depends on. So
+switching `[image.*] board` is two edits: the line in `system.toml` and the
+board crate in `Cargo.toml`. `nros configure` refuses a board crate that
+disagrees with the image's board, naming both, and a unit test walks every
+in-tree leaf for it. The leaves outside this shape BY SHAPE are listed with
+their reasons in `leaf_settings::NOT_ON_THE_ADAPTER`; see
 [issue 1305](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/issues/archived/1305-single-package-board-crate-dep-not-generated.md).
+Phase-531 W7 step 3 retired the leaf's own generated
+`<pkg>_nros_selection` package, which used to carry the board crate.
 
 ### C / C++ (CMake)
 

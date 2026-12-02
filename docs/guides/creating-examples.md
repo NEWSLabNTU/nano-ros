@@ -18,13 +18,14 @@ that choice implies into `build/<image>/nros-cargo.toml`. No build setting is
 hand-written and nothing generated sits beside the package.
 
 What an example leaf contains today: `system.toml` (board, RMW, domain,
-`[[component]]` rows, network identity), a `Cargo.toml` naming NO board crate
-— only `<pkg>_nros_selection = { path = "build/nros/selection" }`, the package
-`nros configure` / `nros build` generate with the image's board crate, RMW backend
-and runtime crates (RFC-0098 D6) — `package.xml`, `src/`, and **no
-`.cargo/`**. So changing `[image.*] board` is the whole board switch; a board
-crate named beside the selection package is refused at `nros configure`
+`[[component]]` rows, network identity), a `Cargo.toml` naming its board crate
+and `<pkg>_nros_derived = { path = "../../generated/nros-derived/<pkg>" }`,
+the adapter crate `nros configure` / `nros build` generate with the image's RMW
+backend, platform and edition features (RFC-0071 D13), `package.xml`, `src/`,
+and **no `.cargo/`**. A board crate that disagrees with `[image.*] board` is
+refused at `nros configure`, naming both crates
 ([issue 1305](../issues/archived/1305-single-package-board-crate-dep-not-generated.md)).
+Phase-531 W7 step 3 retired the leaf's own `<pkg>_nros_selection` package.
 
 ## See Also
 

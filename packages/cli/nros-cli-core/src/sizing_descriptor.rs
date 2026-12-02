@@ -2273,7 +2273,7 @@ pub fn write_for_leaf(
 /// for the full 32-slot store (283,392 B), which the ThreadX-linux pool refused.
 fn leaf_compiles_param_services(leaf: &std::path::Path, package: &str) -> bool {
     crate::leaf_entity_env::manifest_infra(leaf).0
-        || crate::cmd::leaf_settings::depends_on_selection(leaf, package)
+        || crate::cmd::leaf_settings::depends_on_adapter(leaf, package)
 }
 
 /// The store view of a cargo leaf: its model's families, or -- a leaf with no
@@ -5933,8 +5933,8 @@ execution:
         );
     }
 
-    /// Issue 2777 -- a migrated leaf (it depends on its generated selection
-    /// package) compiles the services whenever the axis is on, so the store
+    /// Issue 2777 -- a migrated leaf (it depends on its generated adapter
+    /// crate) compiles the services whenever the axis is on, so the store
     /// view keeps the axis; an unmigrated leaf still needs the feature named.
     #[test]
     fn a_migrated_leaf_compiles_the_services_its_axes_turn_on() {
@@ -5942,7 +5942,7 @@ execution:
         let write = |body: &str| std::fs::write(dir.path().join("Cargo.toml"), body).unwrap();
         write(
             "[package]\nname = \"lst\"\n[dependencies]\n\
-             lst_nros_selection = { path = \"build/nros/selection\" }\n\
+             lst_nros_derived = { path = \"../generated/nros-derived/lst\" }\n\
              nros = { version = \"*\", features = [\"alloc\"] }\n",
         );
         assert!(leaf_compiles_param_services(dir.path(), "lst"));
