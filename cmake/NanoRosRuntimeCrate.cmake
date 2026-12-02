@@ -138,6 +138,7 @@ function(nros_write_runtime_umbrella_crate)
         # (Phase-258 Track 1 — anchors `_install`, not the retired `_register` seam.)
         string(APPEND _anchor_lines
             "#[used]\n"
+            "#[allow(non_upper_case_globals)]\n"
             "static _KEEP_NODE_${_sym}: ${_sym}::__NrosComponentInstallFn =\n"
             "    ${_sym}::__nros_component_${_sym}_install;\n")
     endforeach()
