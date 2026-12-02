@@ -648,6 +648,84 @@ fn check_measured(qualified: &str, c: &CargoStackFloor) -> Result<()> {
     Ok(())
 }
 
+/// #5285 -- remove the fingerprint of the unit that links `exe`, so the next
+/// cargo run relinks it (and writes its map). The unit is found from cargo's
+/// own messages, never from a path rule: the `compiler-artifact` whose
+/// `executable` is `exe` names the bin target, and any artifact's `deps/`
+/// output names the build dir, whose `.fingerprint/<pkg>-<hash>/` holding
+/// `bin-<target>` is that unit's. Returns the directories removed; none
+/// found is an error, since the relink would not happen.
+pub fn invalidate_link(cargo_messages: &str, exe: &Path) -> Result<Vec<PathBuf>> {
+    let same = |a: &Path| {
+        a == exe
+            || a.canonicalize()
+                .ok()
+                .is_some_and(|x| exe.canonicalize().ok() == Some(x))
+    };
+    let mut target = None;
+    let mut deps_dirs: Vec<PathBuf> = Vec::new();
+    for line in cargo_messages.lines() {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        if v["reason"] != "compiler-artifact" {
+            continue;
+        }
+        if let Some(e) = v["executable"].as_str() {
+            if same(Path::new(e)) {
+                target = v["target"]["name"].as_str().map(str::to_string);
+            }
+        }
+        for f in v["filenames"].as_array().into_iter().flatten() {
+            let Some(f) = f.as_str().map(Path::new) else {
+                continue;
+            };
+            if let Some(d) = f.parent().filter(|d| d.ends_with("deps")) {
+                if !deps_dirs.iter().any(|x| x == d) {
+                    deps_dirs.push(d.to_path_buf());
+                }
+            }
+        }
+    }
+    let Some(target) = target else {
+        eyre::bail!(
+            "cargo's messages name no executable at {}; cannot find the unit to relink",
+            exe.display()
+        );
+    };
+    let marker = format!("bin-{target}");
+    let mut gone = Vec::new();
+    for deps in &deps_dirs {
+        let Some(fp) = deps.parent().map(|p| p.join(".fingerprint")) else {
+            continue;
+        };
+        let Ok(rd) = std::fs::read_dir(&fp) else {
+            continue;
+        };
+        for d in rd.flatten() {
+            let dir = d.path();
+            if dir.join(&marker).exists() {
+                std::fs::remove_dir_all(&dir)
+                    .wrap_err_with(|| format!("removing {}", dir.display()))?;
+                gone.push(dir);
+            }
+        }
+    }
+    if gone.is_empty() {
+        eyre::bail!(
+            "no fingerprint holds `{marker}` under the build dir(s) cargo named ({}); \
+             cannot force {} to relink",
+            deps_dirs
+                .iter()
+                .map(|d| d.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", "),
+            exe.display()
+        );
+    }
+    Ok(gone)
+}
+
 /// After cargo: walk the image and check the stack its board stated.
 pub fn check(qualified: &str, step: &StackFloorStep) -> Result<()> {
     let c = match step {
@@ -658,7 +736,35 @@ pub fn check(qualified: &str, step: &StackFloorStep) -> Result<()> {
         StackFloorStep::Measured(c) => return check_measured(qualified, c),
         StackFloorStep::Check(c) => c,
     };
-    let cargo_json = cargo_messages(c)?;
+    let mut cargo_json = cargo_messages(c)?;
+    if !c.map().exists() {
+        // #5285 -- the map is written only by a LINK. Since issue 2840 the
+        // linked unit lives in the shared class dir, so a leaf recreated over
+        // a fresh unit is only uplifted, and its map is never rewritten.
+        // Invalidate that one unit's fingerprint and ask cargo again, once.
+        let text = std::fs::read_to_string(&cargo_json)
+            .wrap_err_with(|| format!("reading {}", cargo_json.display()))?;
+        let gone = invalidate_link(&text, &c.exe)?;
+        eprintln!(
+            "nros build: `{qualified}`: {} is missing, so the image was not linked by this \
+             build (a fresh unit, only uplifted); relinking it ({} fingerprint(s) removed)",
+            c.map().display(),
+            gone.len()
+        );
+        cargo_json = cargo_messages(c)?;
+        if !c.map().exists() {
+            eyre::bail!(
+                "`{qualified}`: {} is still missing after relinking {} (fingerprint(s): {}); \
+                 the link did not write its map",
+                c.map().display(),
+                c.exe.display(),
+                gone.iter()
+                    .map(|g| g.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
+    }
     let mut walker = std::process::Command::new("python3");
     walker.args(walker_args(c, &cargo_json));
     // The build's jobserver (`share_jobserver`): the walker runs its callee
@@ -684,6 +790,45 @@ pub fn check(qualified: &str, step: &StackFloorStep) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #5285: a fresh unit only uplifted into a recreated leaf. Only the
+    /// fingerprint of the unit linking the executable goes; a library's
+    /// fingerprint beside it stays.
+    #[test]
+    fn a_missing_map_invalidates_only_the_linking_units_fingerprint() {
+        let t = tempfile::tempdir().unwrap();
+        let build = t.path().join("class/build/thumbv7m-none-eabi/rel");
+        let deps = build.join("deps");
+        let fp = build.join(".fingerprint");
+        for (d, f) in [("entry-aaa", "bin-entry"), ("nros-bbb", "lib-nros")] {
+            std::fs::create_dir_all(fp.join(d)).unwrap();
+            std::fs::write(fp.join(d).join(f), "x").unwrap();
+        }
+        std::fs::create_dir_all(&deps).unwrap();
+        let exe = t.path().join("leaf/target/thumbv7m-none-eabi/rel/entry");
+        let msgs = [
+            serde_json::json!({"reason": "compiler-artifact", "target": {"name": "nros"},
+                "filenames": [deps.join("libnros-bbb.rlib")], "executable": null}),
+            serde_json::json!({"reason": "compiler-artifact", "target": {"name": "entry"},
+                "filenames": [exe.clone()], "executable": exe.clone(), "fresh": true}),
+            serde_json::json!({"reason": "build-finished", "success": true}),
+        ]
+        .iter()
+        .map(|v| v.to_string())
+        .collect::<Vec<_>>()
+        .join("\n");
+        let gone = invalidate_link(&msgs, &exe).unwrap();
+        assert_eq!(gone, vec![fp.join("entry-aaa")]);
+        assert!(!fp.join("entry-aaa").exists());
+        assert!(
+            fp.join("nros-bbb").exists(),
+            "a library's fingerprint is kept"
+        );
+        // An executable cargo did not name, or no fingerprint for it: an
+        // error, never a silent no-op that leaves the map missing.
+        assert!(invalidate_link(&msgs, &t.path().join("other")).is_err());
+        assert!(invalidate_link(&msgs, &exe).is_err(), "already removed");
+    }
 
     #[test]
     fn the_key_is_the_stated_one_else_bringup_at_board() {
