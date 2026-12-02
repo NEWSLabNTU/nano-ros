@@ -13,7 +13,16 @@
 #     when no rustc/cc of this user is running; otherwise it pulls without the
 #     restart, which still serves the new entries but leaves the size
 #     accounting stale until the next start.
-#   * PUSH  the same rsync with source and destination swapped, after a build.
+#   * PUSH  after a build, ONLY the entries written since the last sync: the
+#     ones newer than a marker file the last successful pull or push left,
+#     sent with `--files-from`. A push of the whole dir is a 30 GiB first push
+#     that cannot finish inside the wall timeout (241's acceptance run: rc 124
+#     after 901 s), and it re-lists every entry on every later push.
+#   * The synced dir is DEDICATED to nano-ros (`NROS_SHARED_CACHE_DIR`,
+#     default `~/.cache/sccache-nano-ros`), never the host's general sccache
+#     dir, which holds every other project's objects. The pull restarts the
+#     server with `SCCACHE_DIR` pointing at it; `status` warns when the running
+#     server uses another dir.
 #     `--ignore-existing` in both directions: an entry is content-addressed,
 #     so a name that exists already holds the same bytes, and two hosts never
 #     fight over one file.
@@ -30,6 +39,7 @@
 #     NROS_SHARED_CACHE_REMOTE=nas:/volume1/homes/<user>/sccache/nano-ros
 #     SCCACHE_BASEDIRS=<the directory your checkouts live under>
 #     # optional: NROS_SHARED_CACHE_TIMEOUT=900  (seconds for one whole sync)
+#     # optional: NROS_SHARED_CACHE_DIR=<local dir>  (default ~/.cache/sccache-nano-ros)
 # With no file, or no remote in it, every verb prints `off` and exits 0. The
 # NAS module path needs its `/volumeN/<share>/` prefix: a bare `/homes/...`
 # fails with rsync's misleading "module is write only".
@@ -66,10 +76,14 @@ if ! command -v rsync >/dev/null 2>&1; then
     exit 0
 fi
 
-# The cache dir the server uses: SCCACHE_DIR, else sccache's own default.
-local_dir="${SCCACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/sccache}"
+# The dedicated nano-ros cache dir; the pull starts the server on it.
+local_dir="${NROS_SHARED_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/sccache-nano-ros}"
+local_dir="${local_dir%/}"
 mkdir -p "$local_dir"
 remote="${remote%/}/"
+# Entries newer than this were written since the last successful sync. The
+# sync's own files share the prefix and are never sent.
+marker="$local_dir/.nros-shared-cache-synced"
 
 ssh_cmd="ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
 rsync_args=(-a --ignore-existing --timeout=60 -e "$ssh_cmd")
@@ -78,19 +92,26 @@ busy() {  # any compiler of this user running right now?
     pgrep -u "$(id -u)" -x 'rustc|cc1|cc1plus|clang|clang\+\+' >/dev/null 2>&1
 }
 
-sync_dir() {  # <src> <dst> <label>
-    local t0 rc=0 err
+sync_dir() {  # <label> <rsync args...>; returns rsync's status, never exits
+    local label="$1" t0 rc=0 err
+    shift
     err="$(mktemp)"
     t0=$(date +%s)
-    timeout --kill-after=30 "$wall" rsync "${rsync_args[@]}" "$1" "$2" 2>"$err" || rc=$?
+    timeout --kill-after=30 "$wall" rsync "${rsync_args[@]}" "$@" 2>"$err" || rc=$?
     if [ "$rc" -ne 0 ]; then
-        say "$3 FAILED (rc $rc after $(( $(date +%s) - t0 )) s; the local cache is used): $(tail -n 1 "$err")"
+        say "$label FAILED (rc $rc after $(( $(date +%s) - t0 )) s; the local cache is used): $(tail -n 1 "$err")"
     else
-        say "$3 done in $(( $(date +%s) - t0 )) s"
+        say "$label done in $(( $(date +%s) - t0 )) s"
     fi
     rm -f "$err"
-    return 0
+    return "$rc"
 }
+
+# A stamp taken BEFORE a sync starts becomes the marker only if the sync
+# succeeds, so an entry written during a sync, or a failed sync's entries,
+# are still "new" next time.
+new_stamp() { mktemp "$local_dir/.nros-shared-cache-stamp.XXXXXX"; }
+keep_stamp() { mv -f "$1" "$marker" 2>/dev/null || rm -f "$1"; }
 
 case "$verb" in
     pull)
@@ -101,20 +122,48 @@ case "$verb" in
             "$sccache" --stop-server >/dev/null 2>&1 || true
             restart=1
         fi
-        sync_dir "$remote" "$local_dir/" "pull $remote -> $local_dir"
+        stamp="$(new_stamp)" || stamp=""
+        if sync_dir "pull $remote -> $local_dir" "$remote" "$local_dir/"; then
+            [ -n "$stamp" ] && keep_stamp "$stamp"
+        else
+            rm -f "$stamp"
+        fi
         if [ "$restart" = 1 ]; then
             # Started here, so it gets this host's SCCACHE_BASEDIRS from the
-            # config and sizes the cache including what was just pulled.
-            "$sccache" --start-server >/dev/null 2>&1 \
+            # config, the dedicated dir, and sizes the cache including what
+            # was just pulled.
+            SCCACHE_DIR="$local_dir" "$sccache" --start-server >/dev/null 2>&1 \
                 || say "sccache server did not start (the first compile starts it)"
         fi
         ;;
     push)
-        sync_dir "$local_dir/" "$remote" "push $local_dir -> $remote"
+        stamp="$(new_stamp)" || { say "push skipped: cannot write a stamp in $local_dir"; exit 0; }
+        list="$(mktemp)"
+        newer=()
+        [ -e "$marker" ] && newer=(-newer "$marker")
+        if ! find "$local_dir" -type f "${newer[@]}" ! -name '.nros-shared-cache-*' -printf '%P\n' >"$list"; then
+            say "push skipped: could not list $local_dir"
+            rm -f "$stamp" "$list"; exit 0
+        fi
+        n=$(wc -l <"$list")
+        if [ "$n" -eq 0 ]; then
+            say "push: nothing new since the last sync"
+            keep_stamp "$stamp"
+        elif sync_dir "push $n new entries $local_dir -> $remote" --files-from="$list" "$local_dir/" "$remote"; then
+            keep_stamp "$stamp"
+        else
+            rm -f "$stamp"
+        fi
+        rm -f "$list"
         ;;
     status)
         say "on: $local_dir <-> $remote (basedirs: ${SCCACHE_BASEDIRS:-unset})"
-        "$sccache" --show-stats 2>/dev/null | grep -E 'Cache hits|Cache misses|Cache location|Cache size' || true
+        stats="$("$sccache" --show-stats 2>/dev/null)" || stats=""
+        printf '%s\n' "$stats" | grep -E 'Cache hits|Cache misses|Cache location|Cache size|Base directories' || true
+        loc="$(printf '%s\n' "$stats" | sed -n 's/^Cache location *Local disk: *"\{0,1\}\([^"]*\)"\{0,1\}$/\1/p')"
+        if [ -n "$loc" ] && [ "${loc%/}" != "$local_dir" ]; then
+            say "WARNING: the running server caches in $loc, not $local_dir; run \`just cache pull\` with no build running to restart it"
+        fi
         ;;
     *)
         echo "usage: shared-cache.sh pull | push | status" >&2

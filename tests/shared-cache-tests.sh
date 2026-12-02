@@ -4,6 +4,8 @@
 #   * unconfigured is `off` and exits 0;
 #   * push then pull moves entries both ways, and never overwrites an existing
 #     entry (`--ignore-existing`);
+#   * push sends only entries written since the last successful sync, and a
+#     failed push leaves its entries "new" for the next one;
 #   * pull stops and restarts the server when no compiler runs;
 #   * an unreachable remote is ONE warning line and exit 0: never a failed
 #     build.
@@ -13,7 +15,7 @@ t="$(mktemp -d)"; trap 'rm -rf "$t"' EXIT
 mkdir -p "$t/cfg/nano-ros" "$t/a" "$t/b" "$t/remote"
 cat >"$t/sccache" <<STUB
 #!/usr/bin/env bash
-echo "\$*" >>"$t/calls"
+echo "\$*\${SCCACHE_DIR:+ dir=\$SCCACHE_DIR}" >>"$t/calls"
 STUB
 chmod +x "$t/sccache"
 # Every agent session on a host shares one uid, so a real `pgrep` sees their
@@ -27,8 +29,8 @@ fail=0
 has() { [[ $'\n'"$(<"$1")"$'\n' == *"$2"* ]]; }
 check() { if eval "$2"; then echo "  ok   $1"; else echo "  FAIL $1"; fail=1; fi; }
 sc() {  # <cache dir> <verb> [idle|busy]
-    PATH="$t/${3:-idle}:$PATH" XDG_CONFIG_HOME="$t/cfg" SCCACHE_DIR="$1" \
-        NROS_SCCACHE_REAL="$t/sccache" \
+    env -u SCCACHE_DIR PATH="$t/${3:-idle}:$PATH" XDG_CONFIG_HOME="$t/cfg" \
+        NROS_SHARED_CACHE_DIR="$1" NROS_SCCACHE_REAL="$t/sccache" \
         bash "$here/scripts/build/shared-cache.sh" "$2" 2>"$t/err"
 }
 
@@ -46,13 +48,30 @@ check "pull never overwrites an entry the host has" '[ "$(cat "$t/b/0/1/entry")"
 check "pull keeps the host's own entries" '[ -f "$t/b/keep" ]'
 sc "$t/a" pull; echo extra >"$t/remote/extra"; sc "$t/a" pull
 check "pull brings new remote entries" '[ -f "$t/a/extra" ]'
-check "pull stops then restarts the server when idle" 'has "$t/calls" $'"'"'\n--stop-server\n'"'"' && has "$t/calls" $'"'"'\n--start-server\n'"'"''
+check "pull stops then restarts the server when idle" 'has "$t/calls" $'"'"'\n--stop-server\n'"'"' && has "$t/calls" "--start-server dir=$t/a"'
 : >"$t/calls"; sc "$t/a" pull busy
 check "pull leaves the server alone while a compiler runs" '! has "$t/calls" -server'
+
+# Only what is new since the last sync goes up. `a` has pulled, so it has a
+# marker; an entry older than it stays home, a newer one is sent.
+mkdir -p "$t/remote2"
+echo "NROS_SHARED_CACHE_REMOTE=$t/remote2" >"$t/cfg/nano-ros/shared-cache.env"
+mkdir -p "$t/a/2"; echo old >"$t/a/2/old"; touch -d '2000-01-01' "$t/a/2/old"
+echo new >"$t/a/2/new"
+sc "$t/a" push
+check "push sends an entry written since the last sync" '[ -f "$t/remote2/2/new" ]'
+check "push skips an entry older than the last sync" '[ ! -e "$t/remote2/2/old" ]'
+check "push never sends its own marker" '[ ! -e "$t/remote2/.nros-shared-cache-synced" ]'
+sc "$t/a" push
+check "a second push has nothing new" 'has "$t/err" "nothing new"'
+echo later >"$t/a/2/later"
 
 echo "NROS_SHARED_CACHE_REMOTE=nobody@unreachable.invalid:/x" >"$t/cfg/nano-ros/shared-cache.env"
 echo "NROS_SHARED_CACHE_TIMEOUT=30" >>"$t/cfg/nano-ros/shared-cache.env"
 s0=$(date +%s); sc "$t/a" push; rc=$?; dt=$(( $(date +%s) - s0 ))
 check "an unreachable remote warns and exits 0" '[ $rc -eq 0 ] && has "$t/err" FAILED'
 check "and is bounded (${dt}s <= 40s)" '[ $dt -le 40 ]'
+echo "NROS_SHARED_CACHE_REMOTE=$t/remote2" >"$t/cfg/nano-ros/shared-cache.env"
+sc "$t/a" push
+check "a failed push's entries go up with the next push" '[ -f "$t/remote2/2/later" ]'
 [ "$fail" -eq 0 ] && echo "shared-cache tests: OK" || { echo "shared-cache tests: FAILED" >&2; exit 1; }
