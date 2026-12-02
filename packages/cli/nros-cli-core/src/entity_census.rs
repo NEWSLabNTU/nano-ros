@@ -697,6 +697,180 @@ fn param_type_word(ty: ParamType) -> &'static str {
     }
 }
 
+/// Every contract a model folds in, composed into the one the check reads.
+///
+/// A bringup whose launch includes a second node launch file carries one
+/// `*.contract.yaml` per launch, and the model records each in `meta.inputs`.
+/// The check used to read only the first, so every node of the others read as
+/// `missing-in-contract`. Composition is a union of
+/// what the census compares -- nodes, topics, services and actions -- the same
+/// "compose, never pick one" rule the sizing descriptor follows:
+///
+/// - a NODE declared by two contracts must be declared identically;
+/// - a TOPIC, SERVICE or ACTION named by two contracts must agree on its type,
+///   and on every optional fact both state (QoS, rate, conditions, ...); its
+///   publisher/subscriber (server/client) lists are unioned, since each
+///   contract names its own side of the wire.
+///
+/// Anything else is a genuine conflict and is refused, naming both files.
+/// The other contract sections are not read by the census, so they are taken
+/// from the first contract unchanged.
+// GitHub #5308 (NXP 175's multi-node image).
+pub fn compose_contracts(contracts: &[(String, Manifest)]) -> Result<Manifest, String> {
+    let Some(((_, first), rest)) = contracts.split_first() else {
+        return Err("no contract to compose".to_string());
+    };
+    if rest.is_empty() {
+        return Ok(first.clone());
+    }
+    let mut out = first.clone();
+    // Which file stated each name first, for the conflict message.
+    let first_path = &contracts[0].0;
+    let mut node_from: BTreeMap<String, String> = out
+        .nodes
+        .keys()
+        .map(|k| (k.clone(), first_path.clone()))
+        .collect();
+    let mut topic_from: BTreeMap<String, String> = out
+        .topics
+        .keys()
+        .map(|k| (k.clone(), first_path.clone()))
+        .collect();
+    let mut srv_from: BTreeMap<String, String> = out
+        .services
+        .keys()
+        .map(|k| (k.clone(), first_path.clone()))
+        .collect();
+    let mut act_from: BTreeMap<String, String> = out
+        .actions
+        .keys()
+        .map(|k| (k.clone(), first_path.clone()))
+        .collect();
+
+    let conflict = |what: &str, name: &str, field: &str, a: &str, b: &str| {
+        format!(
+            "contracts disagree about {what} `{name}`: `{a}` and `{b}` both declare it, with a \
+             different {field}. A model composes every contract it folds in, so the two must \
+             agree; change one of them."
+        )
+    };
+    // Every fact BOTH declarations state must be the same fact. Compared in
+    // the serialized form, where an absent optional is an absent key, so a
+    // fact only one contract states is never a conflict. `lists` are the
+    // endpoint lists, which are unioned instead.
+    fn facts_agree<T: serde::Serialize>(a: &T, b: &T, lists: &[&str]) -> bool {
+        let (Ok(Value::Object(x)), Ok(Value::Object(y))) =
+            (serde_json::to_value(a), serde_json::to_value(b))
+        else {
+            return false;
+        };
+        x.iter()
+            .filter(|(k, _)| !lists.contains(&k.as_str()))
+            .all(|(k, v)| y.get(k).is_none_or(|w| w == v))
+    }
+    fn union(a: &mut Vec<String>, b: &[String]) {
+        for x in b {
+            if !a.contains(x) {
+                a.push(x.clone());
+            }
+        }
+    }
+
+    for (path, c) in rest {
+        for (name, decl) in &c.nodes {
+            match out.nodes.get(name) {
+                None => {
+                    out.nodes.insert(name.clone(), decl.clone());
+                    node_from.insert(name.clone(), path.clone());
+                }
+                Some(have) => {
+                    if serde_json::to_value(have).ok() != serde_json::to_value(decl).ok() {
+                        return Err(conflict(
+                            "node",
+                            name,
+                            "declaration",
+                            &node_from[name],
+                            path,
+                        ));
+                    }
+                }
+            }
+        }
+        for (name, decl) in &c.topics {
+            let Some(have) = out.topics.get_mut(name) else {
+                out.topics.insert(name.clone(), decl.clone());
+                topic_from.insert(name.clone(), path.clone());
+                continue;
+            };
+            let from = &topic_from[name];
+            if have.msg_type != decl.msg_type {
+                return Err(conflict("topic", name, "message type", from, path));
+            }
+            if !facts_agree(&*have, decl, &["pub", "sub"]) {
+                return Err(conflict(
+                    "topic",
+                    name,
+                    "QoS, rate or condition",
+                    from,
+                    path,
+                ));
+            }
+            // The one optional fact the census reads, kept when only the
+            // second contract states it.
+            if have.qos.is_none() {
+                have.qos.clone_from(&decl.qos);
+            }
+            union(&mut have.publishers, &decl.publishers);
+            union(&mut have.subscribers, &decl.subscribers);
+        }
+        for (name, decl) in &c.services {
+            let Some(have) = out.services.get_mut(name) else {
+                out.services.insert(name.clone(), decl.clone());
+                srv_from.insert(name.clone(), path.clone());
+                continue;
+            };
+            let from = &srv_from[name];
+            if have.srv_type != decl.srv_type {
+                return Err(conflict("service", name, "service type", from, path));
+            }
+            if !facts_agree(&*have, decl, &["server", "client"]) {
+                return Err(conflict(
+                    "service",
+                    name,
+                    "condition or external side",
+                    from,
+                    path,
+                ));
+            }
+            union(&mut have.server, &decl.server);
+            union(&mut have.client, &decl.client);
+        }
+        for (name, decl) in &c.actions {
+            let Some(have) = out.actions.get_mut(name) else {
+                out.actions.insert(name.clone(), decl.clone());
+                act_from.insert(name.clone(), path.clone());
+                continue;
+            };
+            let from = &act_from[name];
+            if have.action_type != decl.action_type {
+                return Err(conflict("action", name, "action type", from, path));
+            }
+            if !facts_agree(&*have, decl, &["server", "client"]) {
+                return Err(conflict(
+                    "action",
+                    name,
+                    "condition, external side or call mode",
+                    from,
+                    path,
+                ));
+            }
+            union(&mut have.server, &decl.server);
+            union(&mut have.client, &decl.client);
+        }
+    }
+    Ok(out)
+}
+
 fn read_contract(contract: &Manifest) -> Vec<Declared> {
     // The wiring, inverted once: `node/alias` to the topic (or service) that
     // names it. Inverting per endpoint would be the same walk once per row.
@@ -1969,6 +2143,143 @@ services:
             waivers,
             strict: false,
         })
+    }
+
+    // GitHub #5308 -- a bringup whose launch includes a second node
+    // launch carries one contract per launch; the model folds in both.
+    const TALKER_CONTRACT: &str = r#"
+version: 1
+nodes:
+  talker:
+    paths:
+      on_timer:
+        trigger: { timer: { rate: 10Hz } }
+        output: [chatter]
+    pub:
+      chatter: { min_rate: 10Hz }
+topics:
+  /chatter:
+    type: std_msgs/msg/String
+    pub: [talker/chatter]
+"#;
+    const LISTENER_CONTRACT: &str = r#"
+version: 1
+nodes:
+  listener:
+    sub:
+      chatter: {}
+topics:
+  /chatter:
+    type: std_msgs/msg/String
+    sub: [listener/chatter]
+"#;
+
+    fn talker_listener_census() -> Value {
+        let mut talker = node("talker", 100);
+        push(
+            &mut talker,
+            "publishers",
+            endpoint("unresolved_topic", "/chatter", "std_msgs/msg/String", 10),
+        );
+        let mut listener = node("listener", 100);
+        listener["timers"] = json!([]);
+        push(
+            &mut listener,
+            "subscribers",
+            endpoint("unresolved_topic", "/chatter", "std_msgs/msg/String", 10),
+        );
+        json!({ "census": { "nodes": [talker, listener], "parameters": [] } })
+    }
+
+    fn two_contracts(second: &str) -> Vec<(String, Manifest)> {
+        vec![
+            (
+                "launch/talker.contract.yaml".to_string(),
+                manifest(TALKER_CONTRACT),
+            ),
+            (
+                "launch/listener.contract.yaml".to_string(),
+                manifest(second),
+            ),
+        ]
+    }
+
+    #[test]
+    fn two_node_launches_each_with_a_contract_are_both_counted() {
+        let census = talker_listener_census();
+
+        // One contract read, as before: the other launch's node is missing.
+        let first_only = manifest(TALKER_CONTRACT);
+        let report = run(&census, &first_only, &no_waivers());
+        assert!(
+            report
+                .of(Verdict::MissingInContract)
+                .any(|r| r.node == "listener"),
+            "{}",
+            report.render()
+        );
+
+        // Both composed: every row confirmed, in either order.
+        for order in [two_contracts(LISTENER_CONTRACT), {
+            let mut v = two_contracts(LISTENER_CONTRACT);
+            v.reverse();
+            v
+        }] {
+            let composed = compose_contracts(&order).expect("the two contracts agree");
+            assert_eq!(composed.nodes.len(), 2);
+            let chatter = &composed.topics["/chatter"];
+            assert_eq!(chatter.publishers, vec!["talker/chatter".to_string()]);
+            assert_eq!(chatter.subscribers, vec!["listener/chatter".to_string()]);
+            let report = run(&census, &composed, &no_waivers());
+            assert_eq!(report.errors(), 0, "{}", report.render());
+            assert_eq!(report.warnings(), 0, "{}", report.render());
+        }
+    }
+
+    #[test]
+    fn two_contracts_that_disagree_about_a_topic_are_refused_naming_both() {
+        let err = compose_contracts(&two_contracts(
+            &LISTENER_CONTRACT.replace("std_msgs/msg/String", "std_msgs/msg/Int32"),
+        ))
+        .unwrap_err();
+        assert!(
+            err.contains("/chatter")
+                && err.contains("message type")
+                && err.contains("talker.contract.yaml")
+                && err.contains("listener.contract.yaml"),
+            "{err}"
+        );
+
+        // So is a QoS both state differently; a QoS only one states is not.
+        let qos = |d: u32| {
+            LISTENER_CONTRACT.replace(
+                "    sub: [listener/chatter]\n",
+                &format!("    sub: [listener/chatter]\n    qos: {{ depth: {d} }}\n"),
+            )
+        };
+        compose_contracts(&two_contracts(&qos(5))).expect("one side states QoS");
+        let err = compose_contracts(&[
+            ("a.contract.yaml".to_string(), manifest(&qos(5))),
+            ("b.contract.yaml".to_string(), manifest(&qos(7))),
+        ])
+        .unwrap_err();
+        assert!(err.contains("topic `/chatter`"), "{err}");
+
+        // A node both contracts declare, differently, is refused too.
+        let twice = TALKER_CONTRACT.replace("rate: 10Hz }", "rate: 20Hz }");
+        let err = compose_contracts(&[
+            ("a.contract.yaml".to_string(), manifest(TALKER_CONTRACT)),
+            ("b.contract.yaml".to_string(), manifest(&twice)),
+        ])
+        .unwrap_err();
+        assert!(err.contains("node `talker`"), "{err}");
+
+        // The same node declared identically by both is not a conflict.
+        compose_contracts(&[
+            ("a.contract.yaml".to_string(), manifest(TALKER_CONTRACT)),
+            ("b.contract.yaml".to_string(), manifest(TALKER_CONTRACT)),
+        ])
+        .expect("identical declarations compose");
     }
 
     #[test]

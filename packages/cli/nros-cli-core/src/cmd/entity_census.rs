@@ -759,7 +759,7 @@ fn take_census(args: TakeArgs) -> Result<()> {
             .map_err(|e| eyre::eyre!("cannot resolve the SystemModel of `{asked_q}`: {e}"))?;
 
     // Same question the configure asks first, answered the same way.
-    if discover_contract(Some(&model_path)).is_none() {
+    if discover_contracts(Some(&model_path)).is_empty() {
         crate::build_notes::detail_out(format!(
             "entity-census take {asked_q}: no contract -- `{}` folds in no `*.contract.yaml`, so \
              its configure has nothing for a census to reconcile",
@@ -1255,7 +1255,7 @@ pub(crate) fn take_model_in_build(
     timeout_secs: u64,
     fail_if_changed: bool,
 ) -> Result<()> {
-    let has_contract = discover_contract(Some(model)).is_some();
+    let has_contract = !discover_contracts(Some(model)).is_empty();
     // The same `[census]` policy the configure's `check` applies, from the
     // same file: the bringup's `system.toml`.
     let system_toml = crate::model_gate::infer_bringup_dir(model).map(|b| b.join("system.toml"));
@@ -2637,11 +2637,11 @@ fn check_census(args: CheckArgs) -> Result<()> {
     // names no `*.contract.yaml`"), i.e. producing the evidence broke the
     // build. A missing contract the model DOES name never gets here: the
     // phase-460 W1 gate above re-hashes every input the model records.
-    let contract_path = match args.contract.clone() {
-        Some(p) => p,
-        None => match discover_contract(args.model.as_deref()) {
-            Some(p) => p,
-            None if args.model.is_some() => {
+    let contract_paths: Vec<PathBuf> = match args.contract.clone() {
+        Some(p) => vec![p],
+        None => match discover_contracts(args.model.as_deref()) {
+            found if !found.is_empty() => found,
+            _ if args.model.is_some() => {
                 crate::build_notes::detail_out(
                     // See issue 1419.
                     "census check: no contract -- the model folds in no `*.contract.yaml`, so no \
@@ -2650,7 +2650,7 @@ fn check_census(args: CheckArgs) -> Result<()> {
                 );
                 return Ok(());
             }
-            None => bail!(
+            _ => bail!(
                 "no --contract, and no --model to find one in. The contract is \
                  `<bringup>/launch/<stem>.contract.yaml`, beside the launch file this entry was \
                  resolved from."
@@ -2694,9 +2694,21 @@ fn check_census(args: CheckArgs) -> Result<()> {
     let census: serde_json::Value = serde_json::from_str(&census_raw)
         .wrap_err_with(|| format!("`{}` is not JSON", census_path.display()))?;
 
-    let contract = ros_launch_manifest_types::parse_manifest(&contract_path)
-        .map_err(|e| eyre::eyre!(crate::rlm_migrate::name_nros_remedy(&e.to_string())))
-        .wrap_err_with(|| format!("cannot read contract `{}`", contract_path.display()))?;
+    // GitHub #5308 -- every contract the model folds in, composed; a
+    // genuine conflict between two of them is refused naming both.
+    let mut parsed = Vec::with_capacity(contract_paths.len());
+    for path in &contract_paths {
+        let m = ros_launch_manifest_types::parse_manifest(path)
+            .map_err(|e| eyre::eyre!(crate::rlm_migrate::name_nros_remedy(&e.to_string())))
+            .wrap_err_with(|| format!("cannot read contract `{}`", path.display()))?;
+        parsed.push((path.display().to_string(), m));
+    }
+    let contract = crate::entity_census::compose_contracts(&parsed).map_err(|e| eyre::eyre!(e))?;
+    let contract_path = contract_paths
+        .iter()
+        .map(|p| p.display().to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
 
     let inventory = match args.inventory.as_deref() {
         Some(path) => {
@@ -2715,7 +2727,7 @@ fn check_census(args: CheckArgs) -> Result<()> {
     let report = crate::entity_census::check(crate::entity_census::Inputs {
         census: &census,
         contract: &contract,
-        contract_path: contract_path.display().to_string(),
+        contract_path,
         inventory: inventory.as_ref(),
         waivers: &waivers,
         strict: args.strict,
@@ -3016,29 +3028,40 @@ fn freshness_verdict(
     Ok(())
 }
 
-/// The contract a model was resolved from, for a caller that knows the model
-/// and not the launch stem.
+/// Every contract a model was resolved from, for a caller that knows the model
+/// and not the launch stem, in the order the model records them.
 ///
 /// Read out of the model's own `meta.inputs` rather than re-derived from a
-/// stem: the resolver recorded every input it folded in, the sidecar is one of
+/// stem: the resolver recorded every input it folded in, each sidecar is one of
 /// them, and a second spelling of `<stem>.contract.yaml` in cmake would be one
-/// more place for the rule to drift.
-fn discover_contract(model: Option<&Path>) -> Option<PathBuf> {
-    let model = model?;
-    let raw = std::fs::read_to_string(model).ok()?;
-    let system = ros_launch_manifest_model::SystemModel::from_yaml_str(&raw).ok()?;
-    let bringup = crate::model_gate::infer_bringup_dir(model)?;
-    system
-        .meta
-        .inputs
-        .iter()
-        .map(|i| bringup.join(&i.path))
-        .find(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.ends_with(".contract.yaml"))
-                && p.is_file()
-        })
+/// more place for the rule to drift. A launch that includes a second node
+/// launch folds in that launch's contract too, so this is a LIST; the check
+/// composes them (`entity_census::compose_contracts`).
+// GitHub #5308 -- this returned the first and dropped the rest.
+fn discover_contracts(model: Option<&Path>) -> Vec<PathBuf> {
+    let Some(model) = model else {
+        return Vec::new();
+    };
+    let Ok(raw) = std::fs::read_to_string(model) else {
+        return Vec::new();
+    };
+    let Ok(system) = ros_launch_manifest_model::SystemModel::from_yaml_str(&raw) else {
+        return Vec::new();
+    };
+    let Some(bringup) = crate::model_gate::infer_bringup_dir(model) else {
+        return Vec::new();
+    };
+    let mut out: Vec<PathBuf> = Vec::new();
+    for p in system.meta.inputs.iter().map(|i| bringup.join(&i.path)) {
+        let is_contract = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.ends_with(".contract.yaml"));
+        if is_contract && p.is_file() && !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    out
 }
 
 /// One recorded input, with the digest that makes the census reproducible.
@@ -5921,6 +5944,48 @@ executable=prog_b=/b/b
         // with the same verdict leaves the digest alone and passes.
         take_model_in_build_with(&model, ws.path(), 5, true, true, &warn).unwrap();
         assert_eq!(std::fs::read_to_string(&digest).unwrap(), first);
+    }
+
+    // GitHub #5308 -- a launch that includes a second node launch folds
+    // in BOTH contracts; discovery returns every one, in the model's order, and
+    // never a recorded input that is not a contract or is not on disk.
+    #[test]
+    fn every_contract_the_model_folds_in_is_discovered() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bringup = tmp.path();
+        std::fs::create_dir_all(bringup.join("launch")).unwrap();
+        std::fs::create_dir_all(bringup.join("config")).unwrap();
+        std::fs::write(bringup.join("system.toml"), "[system]\n").unwrap();
+        for f in [
+            "launch/talker.contract.yaml",
+            "launch/listener.contract.yaml",
+        ] {
+            std::fs::write(bringup.join(f), "version: 1\n").unwrap();
+        }
+        let mut m = ros_launch_manifest_model::SystemModel::default();
+        m.meta.inputs = [
+            "system.toml",
+            "launch/talker.contract.yaml",
+            "launch/system.launch.xml",
+            "launch/listener.contract.yaml",
+            "launch/gone.contract.yaml",
+        ]
+        .into_iter()
+        .map(|path| ros_launch_manifest_model::InputHash {
+            path: path.into(),
+            sha256: String::new(),
+        })
+        .collect();
+        let model = bringup.join("config/system_model.yaml");
+        std::fs::write(&model, serde_yaml_ng::to_string(&m).unwrap()).unwrap();
+        assert_eq!(
+            discover_contracts(Some(&model)),
+            vec![
+                bringup.join("launch/talker.contract.yaml"),
+                bringup.join("launch/listener.contract.yaml"),
+            ]
+        );
+        assert!(discover_contracts(None).is_empty());
     }
 
     /// Issue 2396 -- a model with no contract has nothing to take in a build,
