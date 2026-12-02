@@ -313,6 +313,7 @@ function(nros_board_facts_env _target)
     # gets the image too. Before the early return, because an image may state
     # rows on a board with no facts to carry.
     nros_image_env_attach("${_target}")
+    nros_image_compact_log_link("${_target}")
     nros_resolve_board_facts()
     # #6045 -- and cc-rs's C toolchain, CMake's own, on every cross image:
     # before the early return, because a board with no facts still has a
