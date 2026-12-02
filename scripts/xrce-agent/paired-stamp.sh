@@ -20,7 +20,7 @@
 nros_xrce_paired_head() {
     local url=$1 branch=$2 src=$3 head=""
     head="$(git ls-remote "$url" "refs/heads/$branch" 2>/dev/null | cut -f1 | head -1)" || head=""
-    if [ -z "$head" ] && [ -d "$src/.git" ]; then
+    if [ -z "$head" ] && [ -e "$src/.git" ]; then
         head="$(git -C "$src" rev-parse HEAD 2>/dev/null)" || head=""
     fi
     printf '%s\n' "$head"
