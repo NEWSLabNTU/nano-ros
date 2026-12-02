@@ -9,9 +9,11 @@ filename = "CHANGELOG.md"
 start_string = "<!-- towncrier release notes start -->\n"
 underlines = ["", "", ""]
 title_format = "## {version} — {project_date}"
-# A fragment's number is the docs/issues id, not a GitHub issue number, so a
-# link to `issues/{issue}` leads to an unrelated GitHub item, and a bare `#N`
-# is an id the reader cannot look up. Render no reference at all: towncrier
+# A fragment's number is an issue number in one of two numberings (an old
+# docs/issues id, or a GitHub issue since phase-596), so a link to
+# `issues/{issue}` may lead to an unrelated GitHub item, and a bare `#N` does
+# not say which numbering it is in. Release notes carry no ids, so render no
+# reference at all: towncrier
 # skips the reference when this formats to an empty string
 # (`check-changelog-issue-links` renders a numbered fragment to hold it).
 issue_format = ""
