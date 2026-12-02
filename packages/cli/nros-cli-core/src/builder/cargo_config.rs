@@ -355,8 +355,11 @@ pub fn render(spec: &CargoConfigSpec, config_path: &Path) -> Result<String, Stri
     let compact = env
         .get(COMPACT_LOG_ENV)
         .and_then(|i| {
-            i.as_str()
-                .or_else(|| i.as_inline_table().and_then(|t| t.get("value")).and_then(Value::as_str))
+            i.as_str().or_else(|| {
+                i.as_inline_table()
+                    .and_then(|t| t.get("value"))
+                    .and_then(Value::as_str)
+            })
         })
         .is_some_and(|v| v.trim() == "compact");
     if compact {
@@ -386,9 +389,15 @@ pub fn render(spec: &CargoConfigSpec, config_path: &Path) -> Result<String, Stri
             .or_insert(toml_edit::value(toml_edit::Array::new()))
             .as_array_mut()
             .ok_or_else(|| {
-                format!("board `{}`: `[target.{triple}] rustflags` is not an array", spec.board)
+                format!(
+                    "board `{}`: `[target.{triple}] rustflags` is not an array",
+                    spec.board
+                )
             })?;
-        if !flags.iter().any(|v| v.as_str().is_some_and(|s| s.starts_with("link-arg=--build-id"))) {
+        if !flags.iter().any(|v| {
+            v.as_str()
+                .is_some_and(|s| s.starts_with("link-arg=--build-id"))
+        }) {
             flags.push("-C");
             flags.push(COMPACT_LOG_LINK_ARG);
         }
@@ -868,8 +877,9 @@ build-std = ["core", "alloc"]
     fn only_a_compact_log_image_links_a_build_id() {
         let flags = |format: Option<&str>| {
             let mut s = spec();
-            s.cargo_config =
-                Some("[target.thumbv7m-none-eabi]\nrustflags = [\"-C\", \"link-arg=-Tx.ld\"]\n".into());
+            s.cargo_config = Some(
+                "[target.thumbv7m-none-eabi]\nrustflags = [\"-C\", \"link-arg=-Tx.ld\"]\n".into(),
+            );
             s.target = Some("thumbv7m-none-eabi".into());
             if let Some(f) = format {
                 s.env.insert("NROS_LOG_FORMAT".into(), f.into());
