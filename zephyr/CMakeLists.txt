@@ -790,7 +790,7 @@ if(CONFIG_NROS_C_API)
 
     # Make nros_generate_interfaces() + nros_find_interfaces() available
     # for C examples. nros_find_interfaces() is the package.xml SSoT entry
-    # point (issue #11) — it resolves the transitive interface closure and
+    # point (issue 0011) — it resolves the transitive interface closure and
     # delegates to the Zephyr emit-into-`app` nros_generate_interfaces.
     include(${CMAKE_CURRENT_LIST_DIR}/cmake/nros_generate_interfaces.cmake)
     # nros_find_interfaces() comes from the shared core (Phase 246), pulled in by
