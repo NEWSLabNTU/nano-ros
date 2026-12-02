@@ -180,6 +180,8 @@ Measured before R1 and after R4. Each item says which metric it moves.
 - The active phase docs each become a `C-tracking` issue holding the work-item checklist and
   the linked PRs. Long measurements and rationale move into the RFC or a findings doc first.
 - RFCs stay in `docs/design/`. `implements-tracked-by` names the tracking issue.
+- From W11e on, a phase's tracking issue is its only live status; its doc is the design record
+  (user ruling, 2026-12-02; W11e).
 - The work runs as W11a to W11h below. Nothing is created on GitHub before W11d.
 - **Acceptance:**
   - every open issue and every active phase is reachable on GitHub;
@@ -295,8 +297,15 @@ Measured before R1 and after R4. Each item says which metric it moves.
   every record already created, and a stopped run resumes where it left off.
 - In the same PR, the 112 files move to `docs/issues/archived/` with `status: migrated` and the
   new issue's link, so no open file is left behind.
-- **Acceptance:** `MIGRATED.jsonl` holds one row per open file; each new issue's header links
-  back to its file.
+- **The tracking issue is the only live status** (user ruling, 2026-12-02). In the same PR,
+  every mapped phase doc loses its `- **Status:**` item lines and gains a `**Tracking:** #N`
+  line under its title, written from `MIGRATED.jsonl`'s phase lines. The doc keeps its design
+  text and rationale, so the doc and the issue can never disagree.
+- **Acceptance:**
+  - `MIGRATED.jsonl` holds one row per open file and one per tracking issue, and each new
+    issue's header links back to its file or phase doc;
+  - no mapped phase doc carries a status line, and each one's Tracking line matches
+    `MIGRATED.jsonl`.
 
 ### W11f — Gates that read `docs/issues/` or the phase docs
 
@@ -334,7 +343,13 @@ Measured before R1 and after R4. Each item says which metric it moves.
   - `test/quarantine.py`, whose `issue = "NNNN"` entries name an issue, including those that
     W7's flake triage writes;
   - `check-rfc-phase-tracking.py`, `check-phase-item-status.py`, `check-roadmap-status.sh`,
-    `check-roadmap-boxes.py` and `check-roadmap-claims.py`, for the phase side.
+    `check-roadmap-boxes.py` and `check-roadmap-claims.py`, for the phase side. After W11e:
+    - `check-phase-item-status.py` requires status lines only in an unmapped doc. In a mapped
+      doc it refuses a status line and requires the Tracking line;
+    - `check-roadmap-status.sh` requires a mapped doc's Tracking line to match
+      `MIGRATED.jsonl`, and the issue to be a `C-tracking` issue in the mirror;
+    - archiving a mapped phase needs its tracking issue closed (NOT VERIFIED offline);
+    - `check-roadmap-boxes.py` retires.
 
   About 30 more check scripts name `docs/issues` only to leave it out of a scan. The item
   confirms each of them.
@@ -358,5 +373,7 @@ Measured before R1 and after R4. Each item says which metric it moves.
 - **Status:** OPEN
 - **Owner:** the docs session.
 - GL-0084 and GL-0085, AGENTS.md and `docs/issues/README.md` describe the GitHub flow.
+- A new phase: `just phase-new` still reserves the doc's number, and the author opens its
+  `C-tracking` issue and adds the Tracking line before the first item starts.
   CLAUDE.md changes go to the user as an exact diff.
 - **Acceptance:** no guideline or agent doc tells an agent to write a new `docs/issues/` file.
