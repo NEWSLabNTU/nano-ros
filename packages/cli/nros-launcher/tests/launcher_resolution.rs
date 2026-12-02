@@ -109,6 +109,59 @@ fn an_unpinned_project_takes_the_newest_installed_toolchain() {
     );
 }
 
+/// RFC-0148 D1/D5: a nightly in the store is never the stable channel's
+/// unpinned default, although as text it sorts above every release. With the
+/// channel file saying `nightly`, the newest nightly is; and a pin to a
+/// nightly works on either channel.
+#[test]
+fn a_nightly_is_the_unpinned_default_only_on_the_nightly_channel() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = tmp.path().join("store");
+    let stable = install_toolchain(&store, "0.6.0-nros12");
+    let nightly = install_toolchain(&store, "nightly-2026-12-03");
+    let proj = project(tmp.path(), "my-robot");
+    let resolve = || launch::resolve(&ctx(&proj, &store, Session::interactive())).unwrap();
+
+    // No channel file: stable.
+    assert_eq!(
+        resolve(),
+        Plan::Exec {
+            version: "0.6.0-nros12".to_string(),
+            bin: stable.clone(),
+            source: Source::Default,
+        }
+    );
+    std::fs::write(store.join("channel"), "nightly\n").unwrap();
+    assert_eq!(
+        resolve(),
+        Plan::Exec {
+            version: "nightly-2026-12-03".to_string(),
+            bin: nightly.clone(),
+            source: Source::Default,
+        }
+    );
+    std::fs::write(store.join("channel"), "stable\n").unwrap();
+    pin_at(&proj, "nightly-2026-12-03");
+    let Plan::Exec { version, .. } = resolve() else {
+        panic!("a pin to an installed nightly must exec it");
+    };
+    assert_eq!(version, "nightly-2026-12-03");
+}
+
+/// A channel file the launcher cannot read is refused, never guessed.
+#[test]
+fn an_unreadable_channel_is_refused_not_guessed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = tmp.path().join("store");
+    install_toolchain(&store, "0.6.0-nros12");
+    std::fs::write(store.join("channel"), "beta\n").unwrap();
+    let proj = project(tmp.path(), "my-robot");
+    let err = launch::resolve(&ctx(&proj, &store, Session::interactive()))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("'stable' or 'nightly'"), "{err}");
+}
+
 /// A pin beats the default, from a SUBDIRECTORY, and names an OLDER version
 /// than the store's newest — the case where "did the pin decide?" is actually
 /// answerable.

@@ -109,6 +109,39 @@ pub fn write_install_channel(home: &Path, channel: Channel) -> Result<()> {
     write().wrap_err_with(|| format!("could not write {}", path.display()))
 }
 
+/// The version-name prefix of a nightly toolchain (`nightly-YYYY-MM-DD`,
+/// RFC-0148 D1). Its tag is `nros-nightly-<date>`, so `install.sh --version
+/// nightly-<date>` installs it at `sdk/nros/nightly-<date>`.
+pub const NIGHTLY_PREFIX: &str = "nightly-";
+
+/// The channel an installed toolchain version belongs to.
+#[must_use]
+pub fn channel_of(version: &str) -> Channel {
+    if version.starts_with(NIGHTLY_PREFIX) {
+        Channel::Nightly
+    } else {
+        Channel::Stable
+    }
+}
+
+/// The unpinned default among installed versions (`versions` oldest first, as
+/// the store listings return them), for the recorded `channel`.
+///
+/// A nightly NEVER wins on the stable channel: as text it sorts above every
+/// numeric version, so without this rule the first nightly a user tried would
+/// silently become every unpinned project's toolchain (the `git-<rev>` hazard
+/// of issue 2645, one prefix over). On the nightly channel the newest nightly
+/// wins, and with none installed the newest stable does, so opting in never
+/// leaves a store that used to resolve with nothing to run.
+#[must_use]
+pub fn default_version(versions: &[String], channel: Channel) -> Option<String> {
+    let newest_of = |c: Channel| versions.iter().rev().find(|v| channel_of(v) == c).cloned();
+    match channel {
+        Channel::Stable => newest_of(Channel::Stable),
+        Channel::Nightly => newest_of(Channel::Nightly).or_else(|| newest_of(Channel::Stable)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -159,6 +192,37 @@ mod tests {
             );
             assert!(e.contains("'stable' or 'nightly'"), "{e}");
         }
+    }
+
+    fn v(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn a_nightly_never_wins_on_the_stable_channel() {
+        let installed = v(&["0.6.0-nros11", "0.6.0-nros12", "nightly-2026-12-03"]);
+        assert_eq!(
+            default_version(&installed, Channel::Stable).as_deref(),
+            Some("0.6.0-nros12")
+        );
+        assert_eq!(
+            default_version(&v(&["nightly-2026-12-03"]), Channel::Stable),
+            None
+        );
+    }
+
+    #[test]
+    fn the_nightly_channel_takes_the_newest_nightly_else_stable() {
+        let installed = v(&["0.6.0-nros12", "nightly-2026-12-02", "nightly-2026-12-03"]);
+        assert_eq!(
+            default_version(&installed, Channel::Nightly).as_deref(),
+            Some("nightly-2026-12-03")
+        );
+        assert_eq!(
+            default_version(&v(&["0.6.0-nros12"]), Channel::Nightly).as_deref(),
+            Some("0.6.0-nros12")
+        );
+        assert_eq!(default_version(&[], Channel::Nightly), None);
     }
 
     #[test]

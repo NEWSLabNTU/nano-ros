@@ -161,8 +161,11 @@ pub fn resolve(ctx: &Context) -> eyre::Result<Plan> {
             },
         });
     }
-    // Unpinned from here down.
-    let newest = installed_versions(&ctx.store).pop();
+    // Unpinned from here down. The default is the newest version of the
+    // RECORDED channel (RFC-0148 D1/D5): a nightly, which sorts above every
+    // release as text, is never the stable channel's default.
+    let channel = crate::channel::read_install_channel(&ctx.store)?;
+    let newest = crate::channel::default_version(&installed_versions(&ctx.store), channel);
     // "Nothing is installed" is reported ahead of D11's refusal on purpose:
     // both are true, and only one of them is actionable here. Telling a user
     // with an empty store to commit a pin would name a version that exists

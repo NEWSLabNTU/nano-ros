@@ -262,7 +262,12 @@ pub fn installed_versions(root: &Path, tool: &str) -> Vec<String> {
     };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
-        if !name.starts_with(|c: char| c.is_ascii_digit()) {
+        // A nightly toolchain (`nightly-YYYY-MM-DD`, RFC-0148 D1) is a real
+        // install with a non-numeric name; which channel's version is the
+        // default is decided by `default_version`, never by this sort.
+        if !name.starts_with(|c: char| c.is_ascii_digit())
+            && !name.starts_with(nros_launcher::channel::NIGHTLY_PREFIX)
+        {
             continue;
         }
         if Provenance::read(&entry.path()).is_none() {
@@ -278,9 +283,13 @@ pub fn installed_versions(root: &Path, tool: &str) -> Vec<String> {
     found
 }
 
-/// The newest installed version of `tool`, if any.
+/// The newest installed STABLE version of `tool`, if any. A nightly never
+/// counts here (RFC-0148 D5); [`front_newest_into`] asks the recorded channel.
 pub fn newest_installed(root: &Path, tool: &str) -> Option<String> {
-    installed_versions(root, tool).pop()
+    nros_launcher::channel::default_version(
+        &installed_versions(root, tool),
+        nros_launcher::channel::Channel::Stable,
+    )
 }
 
 /// Is `name` present at the version its `[tool.*]` row pins, in the store at
@@ -440,7 +449,18 @@ pub fn front_newest_into(
     if front.is_empty() {
         return Ok(Vec::new());
     }
-    let Some(version) = newest_installed(root, tool) else {
+    // `nros` itself follows the recorded channel (RFC-0148 D1): on `nightly`
+    // the newest nightly is fronted, otherwise the newest release. `root` is
+    // `<store>/sdk`, so the channel file is beside it. Every other tool has
+    // only releases.
+    let channel = if tool == "nros" {
+        nros_launcher::channel::read_install_channel(root.parent().unwrap_or(root))?
+    } else {
+        nros_launcher::channel::Channel::Stable
+    };
+    let Some(version) =
+        nros_launcher::channel::default_version(&installed_versions(root, tool), channel)
+    else {
         return Ok(Vec::new());
     };
     // issue 1259 — a `front` entry is prefix-relative in the same sense a
@@ -3745,6 +3765,47 @@ mod tests {
         );
         std::fs::remove_dir_all(&root).ok();
         std::fs::remove_dir_all(&bin).ok();
+    }
+
+    /// RFC-0148 D1/D5: `nros` is fronted from the RECORDED channel. A nightly
+    /// in the store (which sorts above every release as text) is never fronted
+    /// on the stable channel, and is on `nightly`. The store is `<dir>/sdk`, so
+    /// the channel file is this test's own.
+    #[test]
+    fn nros_is_fronted_from_the_recorded_channel() {
+        let store = tmp("front_channel");
+        std::fs::remove_dir_all(&store).ok();
+        let root = store.join("sdk");
+        let bin = store.join("bin");
+        let front = vec!["bin/nros".to_string()];
+        install_fake(&root, "nros", "0.6.0-nros12", "bin/nros");
+        install_fake(&root, "nros", "nightly-2026-12-03", "bin/nros");
+        assert_eq!(
+            installed_versions(&root, "nros"),
+            vec!["0.6.0-nros12".to_string(), "nightly-2026-12-03".to_string()]
+        );
+        assert_eq!(
+            newest_installed(&root, "nros").as_deref(),
+            Some("0.6.0-nros12")
+        );
+
+        front_newest_into(&root, &bin, "nros", &front, None).unwrap();
+        assert_eq!(
+            std::fs::read_link(bin.join("nros")).unwrap(),
+            tool_prefix(&root, "nros", "0.6.0-nros12").join("bin/nros")
+        );
+        std::fs::write(store.join("channel"), "nightly\n").unwrap();
+        front_newest_into(&root, &bin, "nros", &front, None).unwrap();
+        assert_eq!(
+            std::fs::read_link(bin.join("nros")).unwrap(),
+            tool_prefix(&root, "nros", "nightly-2026-12-03").join("bin/nros")
+        );
+        std::fs::write(store.join("channel"), "beta\n").unwrap();
+        let err = front_newest_into(&root, &bin, "nros", &front, None)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("'stable' or 'nightly'"), "{err}");
+        std::fs::remove_dir_all(&store).ok();
     }
 
     /// Declaring nothing fronts nothing — every tool but `nros` is this case,
