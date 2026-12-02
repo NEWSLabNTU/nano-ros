@@ -103,10 +103,15 @@ for i in "${!steps[@]}"; do
         took[$i]="-"
         continue
     fi
-    mark "$(printf '==> ci %s [%d/%d] %s — started %s' "$lane" $((i + 1)) "$n" "${steps[$i]}" "$(now_utc)")"
+    # #5258 — `(cells marked)` says this runner exports NROS_LANE_STEP_TAG, so a
+    # cell step's own `cells started` line (scripts/ci/lane-cells-started.sh)
+    # is what counts as cells having run; an older log without the tag keeps
+    # the old reading.
+    mark "$(printf '==> ci %s [%d/%d] %s — started %s (cells marked)' "$lane" $((i + 1)) "$n" "${steps[$i]}" "$(now_utc)")"
     t0=$(date +%s)
     current=$i
-    if nros_guard_lane "ci-$lane" just "${steps[$i]}"; then verdict[$i]="ok"; else verdict[$i]="FAILED"; failed_at=$i; fi
+    if NROS_LANE_STEP_TAG="$(printf 'ci %s [%d/%d] %s' "$lane" $((i + 1)) "$n" "${steps[$i]}")" \
+        nros_guard_lane "ci-$lane" just "${steps[$i]}"; then verdict[$i]="ok"; else verdict[$i]="FAILED"; failed_at=$i; fi
     dt=$(( $(date +%s) - t0 ))
     took[$i]="$(fmt_dur "$dt")"
     mark "$(printf '<== ci %s [%d/%d] %s — %s after %s (at %s)' \

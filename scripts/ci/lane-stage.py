@@ -910,9 +910,16 @@ def _runner_marker_contract(chk):
                 "runner-marker contract arm did NOT run"]
     with tempfile.TemporaryDirectory() as tmp:
         stub = os.path.join(tmp, "just")
+        marker = os.path.join(REPO_ROOT, "scripts", "ci", "lane-cells-started.sh")
         with open(stub, "w", encoding="utf-8") as fh:
-            # The preflight fails; a cell would succeed if it were reached.
-            fh.write('#!/bin/sh\ncase "$1" in check::*) exit 1;; esac\nexit 0\n')
+            # The preflight fails; a cell step prints its `cells started` line
+            # the way the real recipe does (#5258) and succeeds. With
+            # STUB_CELL_PREFLIGHT=fail the cell step fails in its OWN
+            # preconditions instead, before that line.
+            fh.write('#!/bin/sh\ncase "$1" in check::*) exit 1;; esac\n'
+                     'case "$1" in test-all)\n'
+                     '  [ "${STUB_CELL_PREFLIGHT:-}" = fail ] && exit 1\n'
+                     f'  bash "{marker}";;\nesac\nexit 0\n')
         os.chmod(stub, 0o755)
         record = os.path.join(tmp, "record")
         env = dict(os.environ, PATH=tmp + os.pathsep + os.environ.get("PATH", ""),
@@ -931,6 +938,30 @@ def _runner_marker_contract(chk):
                         "test-all"], env=env, capture_output=True)
         got = lane_step_markers.reached_cells(_read_or_empty(record))
         chk("run-lane-steps.sh's RECORD says a cell started", got.cells_ran is True)
+        # #5258: run 46824423191's shape. `test-all` started and failed in its
+        # own `_require-fixtures` precondition, before any cell.
+        os.remove(record)
+        subprocess.run(["bash", runner, "tier2", "rust-rtos-link-check", "test-all"],
+                       env=dict(env, STUB_CELL_PREFLIGHT="fail"), capture_output=True)
+        got = lane_step_markers.reached_cells(_read_or_empty(record))
+        chk("#5258: a cell step that fails in its own preconditions ran NO cell",
+            got.cells_ran is False and got.failed_step == "test-all")
+    return []
+
+
+def _cell_steps_mark_cells(chk):
+    """#5258: every CELL_STEPS recipe prints `cells started`, through the
+    `_lane-cells-started` dependency or the script itself. A cell step that
+    does not would read as `ran no cell` on every run, red or green."""
+    import shutil
+    if not shutil.which("just"):
+        return ["[skip] lane-stage: `just` absent — the cell-step marker arm did NOT run"]
+    for step in sorted(lane_step_markers.CELL_STEPS):
+        out = subprocess.run(["just", "--show", step], cwd=REPO_ROOT,
+                             capture_output=True, text=True)
+        chk(f"#5258: cell step `{step}` prints `cells started` after its preconditions",
+            out.returncode == 0 and ("_lane-cells-started" in out.stdout
+                                     or "lane-cells-started.sh" in out.stdout))
     return []
 
 
@@ -1199,6 +1230,8 @@ def selftest(verbose=False):
     for line in _runner_marker_contract(chk):
         print(line, file=sys.stderr)
     _ci_just_cell_steps(chk)
+    for line in _cell_steps_mark_cells(chk):
+        print(line)
 
     # 9. THE MAP IS AUTHORED, SO IT DRIFTS. `--report` is handed step names by
     #    the workflow, and those names are a copy of the workflow's own `- name:`
