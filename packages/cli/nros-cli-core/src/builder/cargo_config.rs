@@ -59,6 +59,13 @@ use super::paths::relative_or_err;
 /// The settings file's name, inside the image's entry directory.
 pub const FILE_NAME: &str = "nros-cargo.toml";
 
+/// The knob row that selects the compact log format (RFC-0145).
+const COMPACT_LOG_ENV: &str = "NROS_LOG_FORMAT";
+
+/// The link argument a compact-log image needs: a GNU build-id note, which its
+/// records name the ELF by (RFC-0145 D5).
+pub const COMPACT_LOG_LINK_ARG: &str = "link-arg=--build-id=md5";
+
 /// Everything the settings file states, assembled by the caller.
 #[derive(Debug, Clone, Default)]
 pub struct CargoConfigSpec {
@@ -335,6 +342,56 @@ pub fn render(spec: &CargoConfigSpec, config_path: &Path) -> Result<String, Stri
             row.insert("force", true.into());
         }
         env.insert(k, Item::Value(Value::InlineTable(row)));
+    }
+
+    // ---- a compact-log image's build-id note (RFC-0145 D5) ---------------------
+    //
+    // A compact record names its ELF by the first bytes of the image's GNU
+    // build-id, so a compact image links with `--build-id`; a text image does
+    // not, and its loadable bytes stay what they were before the compact format
+    // existed. Keyed on the image's own `log.format` row: an exported
+    // `NROS_LOG_FORMAT=compact` reaches the build without this flag, and the
+    // board's linker script stops that link naming `--build-id`.
+    let compact = env
+        .get(COMPACT_LOG_ENV)
+        .and_then(|i| {
+            i.as_str()
+                .or_else(|| i.as_inline_table().and_then(|t| t.get("value")).and_then(Value::as_str))
+        })
+        .is_some_and(|v| v.trim() == "compact");
+    if compact {
+        let triple = doc
+            .get("build")
+            .and_then(|b| b.get("target"))
+            .and_then(Item::as_str)
+            .map(|t| crate::orchestration::board_descriptor::triple_of_build_target(t).to_string())
+            .ok_or_else(|| {
+                format!(
+                    "image `{}`: `log.format = \"compact\"` links with `--build-id`, which \
+                     goes on the board's `[target.<triple>]`, and board `{}` states no triple",
+                    spec.image_id, spec.board
+                )
+            })?;
+        let targets = table(&mut doc, "target");
+        targets.set_implicit(true);
+        if !targets.contains_key(&triple) {
+            targets.insert(&triple, Item::Table(Table::new()));
+        }
+        let t = targets
+            .get_mut(&triple)
+            .and_then(Item::as_table_mut)
+            .ok_or_else(|| format!("board `{}`: `[target.{triple}]` is not a table", spec.board))?;
+        let flags = t
+            .entry("rustflags")
+            .or_insert(toml_edit::value(toml_edit::Array::new()))
+            .as_array_mut()
+            .ok_or_else(|| {
+                format!("board `{}`: `[target.{triple}] rustflags` is not an array", spec.board)
+            })?;
+        if !flags.iter().any(|v| v.as_str().is_some_and(|s| s.starts_with("link-arg=--build-id"))) {
+            flags.push("-C");
+            flags.push(COMPACT_LOG_LINK_ARG);
+        }
     }
 
     // ---- [profile.<nros preset>] ----------------------------------------------
@@ -803,6 +860,34 @@ build-std = ["core", "alloc"]
         assert_eq!(v["env"]["ESP_LOG"].as_str(), Some("info"));
         assert!(v["unstable"]["build-std"].is_array());
         assert!(v["target"]["riscv32imc-unknown-none-elf"]["rustflags"].is_array());
+    }
+
+    /// RFC-0145 D5 — a compact-log image links with `--build-id`, a text one
+    /// does not, so a text image's loadable bytes are what they were.
+    #[test]
+    fn only_a_compact_log_image_links_a_build_id() {
+        let flags = |format: Option<&str>| {
+            let mut s = spec();
+            s.cargo_config =
+                Some("[target.thumbv7m-none-eabi]\nrustflags = [\"-C\", \"link-arg=-Tx.ld\"]\n".into());
+            s.target = Some("thumbv7m-none-eabi".into());
+            if let Some(f) = format {
+                s.env.insert("NROS_LOG_FORMAT".into(), f.into());
+            }
+            let v = parsed(&render(&s, &cfg_path()).unwrap());
+            v["target"]["thumbv7m-none-eabi"]["rustflags"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|f| f.as_str().unwrap().to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(flags(None), ["-C", "link-arg=-Tx.ld"]);
+        assert_eq!(flags(Some("text")), ["-C", "link-arg=-Tx.ld"]);
+        assert_eq!(
+            flags(Some("compact")),
+            ["-C", "link-arg=-Tx.ld", "-C", COMPACT_LOG_LINK_ARG]
+        );
     }
 
     #[test]

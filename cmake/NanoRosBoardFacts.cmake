@@ -291,6 +291,7 @@ function(nros_board_facts_env _target)
     # gets the image too. Before the early return, because an image may state
     # rows on a board with no facts to carry.
     nros_image_env_attach("${_target}")
+    nros_image_compact_log_link("${_target}")
     nros_resolve_board_facts()
     if(NROS_BOARD_FACTS_ENV STREQUAL "")
         return()

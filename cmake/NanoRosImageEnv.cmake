@@ -121,6 +121,28 @@ function(nros_image_env_attach _target)
     set_property(TARGET ${_target} PROPERTY NROS_IMAGE_ENV_ATTACHED TRUE)
 endfunction()
 
+# nros_image_compact_log_link(<corrosion-target>)
+#
+# RFC-0145 D5 -- a compact-log image's records name their ELF by the first
+# bytes of its GNU build-id, so a compact image links with `--build-id`; a text
+# image does not, and its loadable bytes stay what they were before the compact
+# format existed. The cargo road's twin is `builder::cargo_config::render`.
+# INTERFACE, so it reaches the executable that links the Rust archive.
+function(nros_image_compact_log_link _target)
+    nros_image_env_value(_fmt NROS_LOG_FORMAT)
+    string(STRIP "${_fmt}" _fmt)
+    if(NOT _fmt STREQUAL "compact")
+        return()
+    endif()
+    nros_corrosion_env_target("${_target}" _target)
+    get_target_property(_done ${_target} NROS_COMPACT_LOG_LINKED)
+    if(_done)
+        return()
+    endif()
+    set_property(TARGET ${_target} APPEND PROPERTY INTERFACE_LINK_OPTIONS "-Wl,--build-id=md5")
+    set_property(TARGET ${_target} PROPERTY NROS_COMPACT_LOG_LINKED TRUE)
+endfunction()
+
 # nros_image_env_key_fields(<out_var>)
 #
 # The image env's share of a shared-cargo-directory KEY (issue 0616's rule):
