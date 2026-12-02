@@ -1094,6 +1094,15 @@ bundled-interfaces-provisioned:
 release-rehearsal:
     @python3 scripts/check/check-release-rehearsal.py
 
+# RFC-0148 D1 / phase-595 W1 -- the nightly publishes a commit only when the
+# merge queue's ci gate and the installed probe passed it: the selector's
+# self-test (both checks, read by job name and event), then that the job name,
+# the queue's merge_group trigger and the publisher's refusal are where it
+# reads them, so a rename fails here rather than silently every night. ~0.3 s.
+[private]
+release-nightly:
+    @python3 scripts/release/nightly-select.py --gate
+
 # phase-591 W6 -- `host-tests`' build-tier shards are split by
 # `scripts/build/gate-shard.py` from `.config/build-gate-weights.txt`, which
 # `scripts/ci/build-gate-weights.py` measures from the shard jobs' own logs.
