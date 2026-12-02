@@ -118,10 +118,10 @@ class Graph:
 
 
 # Most precise first: an edge two tiers bound keeps the more precise one.
-_TIER_RANK = {"slot": 0, "c_type": 1, "type": 2, "machine": 3, "any": 4}
+_TIER_RANK = {"slot": 0, "channel": 1, "c_type": 1, "type": 2, "machine": 3, "any": 4}
 # An `[[observed]]` row's `upper_bound` (issue 2783): the edge that makes its
 # `static` an upper bound, so the row's stack is sized from its `peak`.
-_UPPER_BOUND = re.compile(r"^\S+ -> \S+ \((c_type|type|machine|any)\)$")
+_UPPER_BOUND = re.compile(r"^\S+ -> \S+ \((channel|c_type|type|machine|any)\)$")
 
 
 def note_bound(g: "Graph", direct: dict[str, set[str]], caller: str, callees, tier: str) -> None:
@@ -3115,6 +3115,72 @@ def sig_match(a: str | None, b: str | None) -> bool:
 IR_ASM = "\0asm"
 
 
+def apply_channel_bindings(g: Graph, pre: dict[str, set[str]],
+                           sets: dict[str, list[set[str] | None]],
+                           c_direct: list[dict[str, set[str]]],
+                           rust_asm: set[str] = frozenset()) -> dict:
+    """Phase-592 W3 (RFC-0143 D2): rebind a caller whose every indirect site
+    the channel classifier RESOLVED (`site_channels.resolved_sets`: the
+    functions stored into the field, or passed as the parameter, the site
+    calls through) to exactly those functions plus its direct calls.
+
+    A caller is rebound only when nothing else could add a call:
+    - every one of its sites resolved (a vtable slot or an untrusted channel
+      keeps the whole caller's binding);
+    - for a C function, every function it reaches by direct calls in its own
+      translation unit resolved too, and none holds inline assembly: GCC may
+      have inlined any of them, and their sites are then the caller's machine
+      sites (the rule `c_site_closures` keeps for coarse types);
+    - a C name two translation units define (a `static` twice) is skipped;
+    - a Rust function with inline assembly is skipped (its branches are not
+      in its IR).
+    Returns {"callers", "edges_removed"}."""
+    owner: dict[str, int] = {}
+    twice: set[str] = set()
+    for i, d in enumerate(c_direct):
+        for fn in d:
+            if fn in owner:
+                twice.add(fn)
+            owner[fn] = i
+    callers = removed = 0
+    for caller, sites in sets.items():
+        if caller not in g.edges or any(x is None for x in sites):
+            continue
+        if caller in owner:
+            if caller in twice:
+                continue
+            d = c_direct[owner[caller]]
+            seen, todo, ok = {caller}, [caller], True
+            while todo and ok:
+                f = todo.pop()
+                if IR_ASM in d.get(f, ()) or any(x is None for x in sets.get(f, [])):
+                    ok = False
+                    break
+                for c in d.get(f, ()):
+                    if c in d and c not in seen:
+                        seen.add(c)
+                        todo.append(c)
+            if not ok:
+                continue
+            closure = seen
+        else:
+            if caller in rust_asm:
+                continue
+            closure = {caller}
+        targets = {fn for m in closure for x in sets.get(m, []) for fn in (x or ())
+                   if fn in g.frames}
+        new = set(pre.get(caller, set())) | targets
+        old = g.edges[caller]
+        for t in old - new:
+            g.bound_tiers.pop((caller, t), None)
+        removed += len(old - new)
+        for t in targets - set(pre.get(caller, set())):
+            g.bound_tiers[(caller, t)] = "channel"
+        g.edges[caller] = new
+        callers += 1
+    return {"callers": callers, "edges_removed": removed}
+
+
 def ir_direct_calls(text: str) -> dict[str, set[str]]:
     """Each defined function's direct callees, from one module's IR. A body
     with inline assembly also holds `IR_ASM`."""
@@ -4843,7 +4909,20 @@ def run(args: argparse.Namespace) -> int:
             _W7F["pre"] = {k: set(v) for k, v in g.edges.items()}
             _W7F["rust"] = rtexts
             _W7F["c"] = texts if c_mods is not None else []
+        pre_bind = {k: set(v) for k, v in g.edges.items()}
         st = bind_indirect_sites(g, mods, c_mods, rust_defined, c_unc, rust_asm)
+        # Phase-592 W3: narrow callers whose every site travels a channel the
+        # classifier reads. Only with every linked C TU typed: a TU clang
+        # could not compile may write any field.
+        if c_mods is not None and not c_unc:
+            sets = site_channels.resolved_sets(rtexts, texts, level=2)
+            ch = apply_channel_bindings(g, pre_bind, sets, [d for _, d in c_mods], rust_asm)
+            print(f"nros-stack-floor: bind: {ch['callers']} caller(s) rebound through the field "
+                  f"or parameter their calls travel in, {ch['edges_removed']} bound edge(s) "
+                  "removed", file=sys.stderr)
+        else:
+            print("nros-stack-floor: bind: no caller rebound by channel (the image's C is not "
+                  "all typed)", file=sys.stderr)
         print(f"nros-stack-floor: bind: {st['slot']} indirect site(s) bound by vtable slot, "
               f"{st['type']} by type, {st['any']} with no typed target, {st['c_typed']} C "
               f"site(s) by clang type, {st['c_none']} C branch(es) that call nothing, and "
@@ -5731,6 +5810,42 @@ def self_test() -> int:
         LINKED_SYMBOLS.clear()
         LINKED_SYMBOLS.update(saved_dyn[0])
         LINK_MAP_DISCARDS = saved_dyn[1]
+    # Phase-592 W3: a caller whose every site resolved is rebound to its
+    # channels' functions; one whose same-TU callee (GCC may inline it) has an
+    # unresolved site, or holds inline assembly, or is a static two TUs
+    # define, keeps its binding.
+    def chan_graph():
+        fns = ("c_ok", "c_inl", "helper", "c_asm", "dup", "r_ok", "r_asm", "cb1", "cb2", "cb3")
+        gc = Graph(frames={f: 8 for f in fns}, functions=set(fns),
+                   edges={"c_ok": {"cb1", "cb2", "cb3"}, "c_inl": {"cb1", "cb2", "cb3", "helper"},
+                          "c_asm": {"cb1", "cb2"}, "dup": {"cb1", "cb2"},
+                          "r_ok": {"cb1", "cb2", "cb3"}, "r_asm": {"cb1", "cb3"}})
+        for a, bs in gc.edges.items():
+            for b in bs - {"helper"}:
+                gc.bound_tiers[(a, b)] = "c_type"
+        pre = {"c_inl": {"helper"}}
+        sets = {"c_ok": [{"cb1"}], "c_inl": [{"cb1"}], "helper": [None],
+                "c_asm": [{"cb2"}], "dup": [{"cb2"}], "r_ok": [{"cb3"}, set()],
+                "r_asm": [{"cb3"}]}
+        c_direct = [{"c_ok": set(), "c_inl": {"helper"}, "helper": set(),
+                     "c_asm": {IR_ASM}, "dup": set()}, {"dup": set()}]
+        ch = apply_channel_bindings(gc, pre, sets, c_direct, rust_asm={"r_asm"})
+        return gc, ch
+    gc, ch = chan_graph()
+    check("channel: a C caller whose sites all resolved calls only its channel's functions",
+          gc.edges["c_ok"] == {"cb1"} and gc.bound_tiers.get(("c_ok", "cb1")) == "channel"
+          and ("c_ok", "cb2") not in gc.bound_tiers)
+    check("channel: a Rust caller is rebound (a resolved empty channel calls nothing)",
+          gc.edges["r_ok"] == {"cb3"})
+    check("channel: kept when a same-TU callee GCC may inline has an unresolved site",
+          gc.edges["c_inl"] == {"cb1", "cb2", "cb3", "helper"})
+    check("channel: kept for inline assembly (C or Rust) and for a static two TUs define",
+          gc.edges["c_asm"] == {"cb1", "cb2"} and gc.edges["r_asm"] == {"cb1", "cb3"}
+          and gc.edges["dup"] == {"cb1", "cb2"})
+    check("channel: counts what it rebound", ch == {"callers": 2, "edges_removed": 4})
+    check("channel: a bound edge it keeps is an upper bound, named in a row's `upper_bound`",
+          upper_bound_edge(gc, ["c_ok", "cb1"]) == ("c_ok", "cb1", "channel")
+          and _UPPER_BOUND.match("c_ok -> cb1 (channel)") is not None)
     gd = Graph(frames={"x": 8, "y": 8}, functions={"x", "y"}, edges={"x": {"y"}},
                indirect_sites={"x": 1}, c_taken={"y"})
     bind_indirect_sites(gd, [({}, [], set(), set(), set())])
