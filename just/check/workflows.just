@@ -109,6 +109,7 @@ gate-tier:
     @python3 scripts/ci/gate-tier.py --self-test
     @bash tests/gate-tier-diff-tests.sh
 
+# guideline: GL-0058
 # #5199 — `just ci quick`'s scope: which packages a diff touches, and
 # every case that must take the full gate instead (a script, a workspace-wide
 # input, a submodule pin, a path outside every package). Buildless.
@@ -241,6 +242,7 @@ dist-runtime-deps:
 dist-floors:
     @python3 scripts/check-dist-floors.py
 
+# guideline: none -- Zephyr patch sets stay additive in one store; no guideline states it yet
 # Issue 3090 -- Zephyr patch sets stay additive across the releases that share
 # one store workspace: every marker a release checks for stays written, and
 # the ledger of markers only grows.
@@ -980,6 +982,7 @@ release-fixture-intermediates:
 cli-submodule-sync:
     @bash scripts/lib/sync-cli-submodule.sh --selftest
 
+# guideline: none -- a self-hosted job uses `!cancelled()`; no guideline states it yet
 # A job that can run on a self-hosted runner uses `!cancelled()`, never
 # `always()`: `always()` starts the job on a CANCELLED run too, and holds a
 # machine someone cancelled the run to free (run-matrix's pairwise job did, twice,
@@ -1045,6 +1048,7 @@ workflow-matrix-expansion:
 cadence-jobs:
     @python3 scripts/check-cadence-jobs.py
 
+# guideline: none -- RFC-0149 D3's issues mirror; no guideline states it yet
 # #5208 W11c — the issues mirror's writer and reader agree on one schema:
 # the exporter's and the reader's self-tests (header, order, exact keys, empty
 # connections, age, a truncated or unknown-schema file refused). Buildless.
@@ -1138,6 +1142,7 @@ bundled-interfaces-provisioned:
 release-rehearsal:
     @python3 scripts/check/check-release-rehearsal.py
 
+# guideline: none -- RFC-0148 D1's nightly selector; no guideline states it yet
 # RFC-0148 D1 / phase-595 W1 -- the nightly publishes a commit only when the
 # merge queue's ci gate and the installed probe passed it: the selector's
 # self-test (both checks, read by job name and event), then that the job name,
@@ -1147,6 +1152,7 @@ release-rehearsal:
 release-nightly:
     @python3 scripts/release/nightly-select.py --gate
 
+# guideline: none -- RFC-0148 D8's lane triage; no guideline states it yet
 # RFC-0148 D8 / phase-595 W9 -- a red scheduled release lane gets one infra
 # re-run or an issue the same day. The decision's self-test (infra re-run once,
 # a verdict never re-run, one issue per lane job, the shared classifier), then

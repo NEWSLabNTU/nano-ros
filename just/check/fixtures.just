@@ -334,6 +334,7 @@ image-locator-bake:
 prune-keeps-kept-rows:
     @bash scripts/build/prune-cargo-intermediates.sh --self-test
 
+# guideline: GL-0053
 # The rows of examples/fixtures.toml include rows DERIVED from the board
 # packages (phase-577 W7) and derived fields (a generated cmake image's
 # `build_subdir`), so a reader that parses the file itself sees neither. Re-cut
@@ -838,6 +839,7 @@ fixture-filter-fields:
 offline-build-warmed:
     @python3 scripts/check/check-offline-build-warmed.py
 
+# guideline: GL-0053
 # Issue 3075 -- a `[[fixture]]` row's coordinate names the backend its build
 # links. `rmw` defaults to zenoh in `row_coord()`, and the coordinate is what a
 # lane-scoped fixture build selects on, so three rows linking XRCE with no

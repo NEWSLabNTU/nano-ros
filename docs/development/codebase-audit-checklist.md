@@ -112,7 +112,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0070](../guidelines/0070-native-sim-pairs-distinct-seed.md) | — | Give each process of a native_sim pair its own `--seed` | convention | 0 |
 | [GL-0080](../guidelines/0080-fixture-mtime-treadmill.md) | — | Rebase once, rebuild, then test without pulling | convention | 0 |
 | [GL-0082](../guidelines/0082-duration-bounds-on-host-clock.md) | — | A lower bound on a duration is measured on the host clock | convention | 0 |
-| [GL-0111](../guidelines/0111-no-test-retries.md) | — | No test retries: fix the start race | `nextest-no-retries` | 0 |
+| [GL-0111](../guidelines/0111-no-test-retries.md) | — | No test retries: fix the start race | `nextest-no-retries`, `gate-tests-nextest` | 0 |
 | [GL-0112](../guidelines/0112-west-leaf-names-are-modelled.md) | — | A Zephyr west leaf's build-dir name is one the manifest models | `west-leaf-vocabulary` | 0 |
 | [GL-0113](../guidelines/0113-read-stale-verdict-probe-lines.md) | — | Read a STALE verdict's `probe:` and NOT RUN lines before believing it | `staleness-probe-exemptions` | 0 |
 | [GL-0114](../guidelines/0114-check-fixture-age-before-filing.md) | — | Before filing from a failing fixture, check its age and rerun it solo | convention | 0 |
@@ -170,7 +170,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0050](../guidelines/0050-no-duplicated-logic.md) | I1 | Logic is shared, not copied between crates | convention | 0 |
 | [GL-0051](../guidelines/0051-code-follows-the-current-design.md) | I2 | Code follows the current design, not a superseded one | convention | 0 |
 | [GL-0052](../guidelines/0052-no-silent-fallbacks.md) | I3 | No silent fallbacks or swallowed errors | convention | 0 |
-| [GL-0053](../guidelines/0053-one-source-of-truth.md) | I4 | One fact, one source, derived everywhere else | convention | 0 |
+| [GL-0053](../guidelines/0053-one-source-of-truth.md) | I4 | One fact, one source, derived everywhere else | `fixture-row-readers`, `fixture-row-rmw` | 0 |
 | [GL-0054](../guidelines/0054-no-ifdef-thickets.md) | I5 | No platform `#ifdef` thickets | convention | 0 |
 | [GL-0055](../guidelines/0055-class-fixes-sweep-siblings.md) | I6 | A class fix sweeps every site, with one shared helper | convention | 0 |
 
