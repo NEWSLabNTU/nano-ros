@@ -605,9 +605,11 @@ static rmw_ret_t xrce_service_send_response_locked(const rmw_service_t* server, 
          * once and never retries, so keeping it leaks it, and after
          * `XRCE_MAX_PENDING_REPLIES` such failures every `take_request`
          * answers WOULD_BLOCK for the life of the process. Release it, so the
-         * service drops one reply (a client retry recovers) instead of dying. */
+         * service drops one reply (a client retry recovers) instead of dying.
+         * Issue 3078 -- and says which refusal it was, as a publish does. */
         ss->slot->reply_tokens[seq].in_use = false;
-        return NROS_RMW_RET_ERROR;
+        return xrce_output_refusal(st, XRCE_WRITE_DATA_REQUEST_LEN + XRCE_SAMPLE_IDENTITY_LEN +
+                                           body_len);
     }
     /* Release the token whether or not the flush below fully drains — the
      * request has been answered at the XRCE layer. */
@@ -658,7 +660,9 @@ static rmw_ret_t xrce_service_send_request_raw_locked(const rmw_client_t* client
         return NROS_RMW_RET_MESSAGE_TOO_LARGE; /* issue 2978 */
     }
     if (req == UXR_INVALID_REQUEST_ID) {
-        return NROS_RMW_RET_ERROR;
+        /* Issue 3078 -- a full window (WOULD_BLOCK, the request can be sent
+         * again) or one the window can never hold (MESSAGE_TOO_LARGE). */
+        return xrce_output_refusal(st, XRCE_WRITE_DATA_REQUEST_LEN + body_len);
     }
     /* Issue 0778 — XRCE's own request id IS the sequence. It was read here
      * only to test it for validity and then discarded, which is what left a

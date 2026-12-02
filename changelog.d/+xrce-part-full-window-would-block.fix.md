@@ -1,0 +1,1 @@
+An XRCE publish, service request or reply that is refused because the reliable stream's window is still full of unacknowledged data now reports WouldBlock, so it can be retried; MessageTooLarge is kept for a message the window could never hold. A sample spanning several stream slots used to read as MessageTooLarge whenever the window was only part full.
