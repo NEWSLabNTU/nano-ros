@@ -146,6 +146,11 @@ if [ "$#" -gt 0 ] && lib="$(bundled_native_lib "$@")"; then
     exec "$@"
 fi
 if [ -n "$real" ]; then
+    # #5202 — with the shared cache on, this compile talks to nano-ros's own
+    # server (port, dir, basedirs), so a server it starts is the right one.
+    # shellcheck source=scripts/build/shared-cache-env.sh
+    . "$self_dir/../../build/shared-cache-env.sh"
+    nros_shared_cache_env
     # Issue 2284 — the first client to find no server starts one, and that
     # daemon inherits this environment. cargo hands rustc its jobserver
     # (`CARGO_MAKEFLAGS`, and `MAKEFLAGS` under a fixture make), so the server
