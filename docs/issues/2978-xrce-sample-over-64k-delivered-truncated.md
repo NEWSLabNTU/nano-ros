@@ -242,6 +242,55 @@ index 01fca37..d2a25c8 100644
          return true;
 ```
 
+## The bench, before and after (2026-12-02)
+
+The phase-574 `stress-xrce` bench on the native POSIX host, through the SDK's
+Agent 2.4.3-nros1, five samples 200 ms apart per run. "Before" is d58cacb972,
+the commit ahead of this issue's first fix, built with the reproduction's
+sizing below (1 MiB subscriber entry, `stream_history` 512). "After" is this
+issue's branch, built with the sizing that is now the most a build accepts
+(`subscriber_buffer_bytes` 65,531, `stream_history` 32, MTU 4,096).
+
+| serialized sample | before | after |
+| --- | --- | --- |
+| 16,000 | 5 of 5 valid | 5 of 5 valid, 5 runs (a first run started 1 s after the Agent, and its listener failed session open; with 2 s, none did) |
+| 65,000 | 5 of 5 valid | 5 of 5 valid in 15 of 16 runs; 0 in one (below) |
+| 65,527 / 65,528 / 65,531 | 5 of 5 valid | every `Ok` publish delivered valid, except the stall below |
+| 65,532 | 0 received, the Agent at 88.9 % of a core, 3 of 3 runs | refused at publish (`MessageTooLarge`) 3 of 3; nothing received, the Agent idle |
+| 70,000 | 5 received, **all cut to 4,464 bytes**, every publish `Ok` | refused at publish (`MessageTooLarge`); nothing received |
+
+And the "before" sizing is now refused at BUILD:
+`#error "XRCE_SUBSCRIBER_BUFFER_SIZE is above 65531 bytes, the largest sample XRCE carries ..."`.
+
+No run, before or after, took a cut sample after this issue's fixes. Three
+things the bench showed beside that:
+
+- **A fitting sample refused as too large.** At 65,527 to 65,531 bytes, about
+  1 publish in 15 returned `MessageTooLarge` on the after build. The window
+  was only part full, so the refusal was transient: issue
+  [3078](archived/3078-xrce-fragmented-sample-refused-as-too-large.md), which
+  predates this issue (it read `PublishFailed` before 492cd6450d stopped
+  nros-node flattening publish errors) and is fixed on this branch: those
+  refusals are `WouldBlock` now.
+- **One 65,000-byte run received nothing** of 5 `Ok` publishes. It did not
+  recur in 15 more runs at that size (5 before the issue 3078 fix, 10 after),
+  and the Agent ran without a verbose log, so the run cannot be classified
+  from what it left: the listener printed `Ready: listening`, the talker
+  published 2 s later, and nothing arrived in 30 s.
+- **A stall at 65,531 bytes**, 2 of 26 runs: three `Ok` publishes never
+  delivered and the window stayed full. It did not recur in 10 runs with the
+  Agent at `-v6`; issue 3078 records it.
+
+## What is still open
+
+A sample a **DDS** publisher relays through the Agent, of 65,532 to 65,535
+bytes, still wedges it: the fork's drop tests the payload without the 4-byte
+subheader its own fragmenter counts. The fork patch is in "Still open: a
+relayed DDS sample" above. It needs a commit on the fork's patch line, a new
+Agent release in the SDK index, and a push of the fork, which only a
+maintainer makes. nano-ros's own publishers can no longer send such a sample,
+and no nano-ros subscriber takes a cut one.
+
 ## Reproduce
 
 The bench as first measured used a 1 MiB subscriber entry and a 2 MiB stream
