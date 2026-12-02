@@ -252,15 +252,16 @@ _cc_row_resolves_in_macro() {
     esac
 }
 
-# Issue 1305 — a staged package that depends on its generated selection
-# package (`<pkg>_nros_selection = { path = "build/nros/selection" }`) cannot be
-# LOADED by cargo until that package exists. `nros configure` writes it; a row that
-# skips the sync (no SystemModel may exist for it) writes the selection alone,
-# the way `nros build` does: `ws leaf-system --write-settings` resolves no
-# launch file and writes no model. Only for a package with a `system.toml`
-# beside it that names the selection, so a case overlay that keeps a
-# hand-written board crate (`main_macro_misuse_unknown_board`) is left alone.
-_cc_write_selections() {
+# A staged package that depends on its generated adapter crate
+# (`<pkg>_nros_derived = { path = "../../generated/nros-derived/<pkg>" }`,
+# RFC-0071 D13) cannot be LOADED by cargo until that crate exists. `nros
+# configure` writes it; a row that skips the sync (no SystemModel may exist for
+# it) writes the leaf's settings with `dev image leaf-system --write-settings`,
+# which resolves no launch file and writes no model, and the adapter alone with
+# `dev image adapter <pkg>:<image>`. Only for a package with a `system.toml`
+# beside it that names the adapter, so a case overlay that keeps no adapter
+# (`main_macro_misuse_unknown_board`) is left alone.
+_cc_write_adapters() {
     local staged="$1" manifest dir cli
     cli="${NROS_CLI_BIN:-$(nros_cli_bin 2>/dev/null || true)}"
     while IFS= read -r -d '' manifest; do
@@ -270,18 +271,31 @@ _cc_write_selections() {
         dir="$(dirname "$manifest")"
         [ -f "$dir/system.toml" ] || continue
         local rc=0
-        nros_grep_q -E '_nros_selection *=' "$manifest" || rc=$?
+        nros_grep_q -E '_nros_derived *=' "$manifest" || rc=$?
         case "$rc" in
             0) ;;
             1) continue ;;
             *) echo "compile-check: could not read $manifest" >&2; return 2 ;;
         esac
         if [ -z "$cli" ]; then
-            echo "compile-check: nros CLI not found — cannot write the selection package of $dir (just setup-cli)" >&2
+            echo "compile-check: nros CLI not found — cannot write the adapter crate of $dir (just setup-cli)" >&2
             return 2
         fi
         NROS_REPO_DIR="$repo_root" "$cli" dev image leaf-system --write-settings "$dir" >/dev/null || {
-            echo "compile-check: could not write the selection package of $dir" >&2
+            echo "compile-check: could not write the image settings of $dir" >&2
+            return 2
+        }
+        # The leaf is its own bringup; its one image names the adapter's
+        # features. The first `[image.<id>]` table is that image.
+        local image
+        image="$(sed -n 's/^\[image\.\([^].]*\)\]$/\1/p' "$dir/system.toml" | head -n 1)"
+        if [ -z "$image" ]; then
+            echo "compile-check: $dir/system.toml declares no [image.<id>]" >&2
+            return 2
+        fi
+        NROS_REPO_DIR="$repo_root" "$cli" dev image adapter "$(basename "$dir"):$image" \
+            --workspace "$staged" --nano-ros-path "$repo_root" >/dev/null || {
+            echo "compile-check: could not write the adapter crate of $dir" >&2
             return 2
         }
     done < <(find "$staged" -maxdepth 4 -name Cargo.toml -print0)
@@ -354,7 +368,7 @@ stage_tree() {
     # Any staged pkg (package.xml) can be a bringup — system.toml is OPTIONAL
     # to the resolver (o4's bringup is launch/ + package.xml only).
     if _cc_row_skips_sync "$id"; then
-        _cc_write_selections "$staged" || return 2
+        _cc_write_adapters "$staged" || return 2
         # An `if`, not `&&`: as the last command of this branch a false `&&`
         # list would become stage_tree's return status and trip errexit.
         if _cc_row_resolves_in_macro "$id"; then

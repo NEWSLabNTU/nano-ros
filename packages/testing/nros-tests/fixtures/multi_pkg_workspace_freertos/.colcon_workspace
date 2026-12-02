@@ -1,0 +1,7 @@
+# This directory is a workspace ROOT (pkg-index marker #2).
+#
+# `src/demo_bringup` claims `src/firmware` as its FreeRTOS image's entry
+# (`entry = "firmware"`). The firmware crate carries its own `[workspace]`
+# table (its embedded features would break a host workspace), so without this
+# marker the workspace-root walk from the entry stops at the entry and never
+# sees the bringup that claims it.

@@ -735,8 +735,8 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
     };
     // RFC-0111 D3 (phase-562 W3) — the board TYPE follows the framework: a
     // board that boots two frameworks with two types names the type per
-    // framework in its descriptor's `entry_types`. The canonical path, before
-    // any selection-package re-rooting, also keys the RTIC board spec.
+    // framework in its descriptor's `entry_types`. The canonical path also keys
+    // the RTIC board spec.
     let board_type: Option<String> =
         match (deploy_for_framework.as_deref(), framework_name(framework)) {
             (Some(d), Some(fw)) => nros_orchestration_ir::board_type_for(
@@ -758,17 +758,7 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
         })?,
         None => board_path,
     };
-    // Issue 1305 / RFC-0098 D6 — a single-package leaf that names no board
-    // crate but depends on its generated `<pkg>_nros_selection` package
-    // reaches the board THROUGH that package (which re-exports it). Only when
-    // the board crate is not a direct dependency, so a
-    // generated workspace entry — which names both — is unchanged.
-    let selection: Option<Ident> = leaf_selection_crate(&manifest_dir, &board_path);
-    let board_path = match &selection {
-        Some(sel) => reroot_through(&board_path, sel),
-        None => board_path,
-    };
-    // The board crate's root path (::nros_board_x or `::<sel>::nros_board_x`),
+    // The board crate's root path (`::nros_board_x`),
     // for items the entry reaches through the board's own re-exports.
     let board_crate_root: proc_macro2::TokenStream = {
         let mut p = board_path.clone();
@@ -2116,10 +2106,9 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
     let none_entry_ts: proc_macro2::TokenStream =
         if is_baremetal_cortexm_deploy(deploy_for_framework.as_deref()) {
             // Issue 1305 — `entry` and `cortex_m` through the BOARD crate's
-            // re-exports, not as crates of the entry's own: a leaf that reaches
-            // its board through its selection package names neither
-            // `cortex-m-rt` nor `cortex-m`, and an entry that does name them
-            // gets the same crates either way (the board depends on both).
+            // re-exports, not as crates of the entry's own: an entry need not
+            // name `cortex-m-rt` or `cortex-m`, and one that does gets the same
+            // crates either way (the board depends on both).
             quote! {
                 #[cfg(target_os = "none")]
                 #[#board_crate_root::entry]
@@ -2852,11 +2841,7 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
                 })?;
             let rtic_device = rtic_spec.device_path;
             let rtic_dispatchers = rtic_spec.dispatchers;
-            // Issue 1305 — through the selection package when the board is.
-            let rtic_consumer = match &selection {
-                Some(sel) => reroot_through(&rtic_spec.dispatch_consumer_path, sel),
-                None => rtic_spec.dispatch_consumer_path,
-            };
+            let rtic_consumer = rtic_spec.dispatch_consumer_path;
             // phase-562 W10 -- a multi-level image's levels, one RTIC software
             // task each; the hardware tasks (tick, RX, level wake) sit one
             // priority above the most urgent level. A single-level image keeps
@@ -3337,49 +3322,6 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
     Ok(expanded)
 }
 
-/// Issue 1305 / RFC-0098 D6 — the selection package a single-package leaf
-/// reaches its board through, if it does.
-///
-/// `Some(<pkg>_nros_selection)` when the leaf manifest (any dependency table,
-/// target-scoped ones included) names that package and does NOT name the
-/// board crate `board_path` starts with. A generated workspace entry names
-/// both — its facade only carries features — so it stays on the direct path;
-/// so does every leaf that still names its board crate by hand.
-fn leaf_selection_crate(manifest_dir: &Path, board_path: &SynPath) -> Option<Ident> {
-    board_path.leading_colon?;
-    let board_crate = board_path.segments.first()?.ident.to_string();
-    let pkg = entry_env("CARGO_PKG_NAME")?.into_string().ok()?;
-    let raw = std::fs::read_to_string(manifest_dir.join("Cargo.toml")).ok()?;
-    let doc: toml::Table = toml::from_str(&raw).ok()?;
-    let mut keys: Vec<String> = Vec::new();
-    let scopes = std::iter::once(&doc).chain(
-        doc.get("target")
-            .and_then(|t| t.as_table())
-            .into_iter()
-            .flat_map(|t| t.values().filter_map(|v| v.as_table())),
-    );
-    for scope in scopes {
-        if let Some(deps) = scope.get("dependencies").and_then(|d| d.as_table()) {
-            keys.extend(deps.keys().map(|k| k.replace('-', "_")));
-        }
-    }
-    if keys.contains(&board_crate) {
-        return None;
-    }
-    let sel = nros_orchestration_ir::leaf_system::selection_crate_name(&pkg);
-    keys.contains(&sel)
-        .then(|| Ident::new(&sel, Span::call_site()))
-}
-
-/// `::a::b::C` → `::<sel>::a::b::C` — a crate-rooted path re-rooted through
-/// the selection package, which re-exports the crate under its own name.
-fn reroot_through(path: &SynPath, sel: &Ident) -> SynPath {
-    let mut p = path.clone();
-    p.leading_colon = Some(Default::default());
-    p.segments.insert(0, syn::PathSegment::from(sel.clone()));
-    p
-}
-
 /// RFC-0071 D13 — where an entry's registration macros come from, as the
 /// tokens that bring them into scope.
 ///
@@ -3407,8 +3349,6 @@ fn registration_source(manifest_dir: &Path) -> Option<proc_macro2::TokenStream> 
 /// crate in any dependency table: `<entry>_nros_derived`
 /// ([`nros_orchestration_ir::entry_names::adapter_crate_name`]), or the
 /// previous spelling `<entry>_nros_selection` while an owned entry migrates.
-/// The leaf-shaped selection package of the seven fixture entries carries the
-/// macros under that spelling too, until phase-531 W7 step 3.
 fn entry_adapter_crate(manifest_dir: &Path) -> Option<Ident> {
     let pkg = entry_env("CARGO_PKG_NAME")?.into_string().ok()?;
     let raw = std::fs::read_to_string(manifest_dir.join("Cargo.toml")).ok()?;
@@ -7893,34 +7833,6 @@ mod leaf_axis_tests {
         let err = expand("", "threadx-qemu-riscv64", "").unwrap_err();
         assert!(err.contains("write `rv-virt-threadx`"), "{err}");
         assert!(expand("", "rv-virt-threadx", "").is_ok());
-    }
-
-    /// Issue 1305 / RFC-0098 D6 — a leaf that depends on its selection package
-    /// and names no board crate reaches the board, and the bare-metal reset
-    /// vector's `entry` / `cortex_m`, THROUGH the selection package.
-    #[test]
-    fn a_migrated_leaf_reaches_its_board_through_its_selection_package() {
-        let deps = "\n[target.'cfg(target_os = \"none\")'.dependencies]\n\
-                    axis_leaf_nros_selection = { path = \"build/nros/selection\" }\n";
-        let out = expand_in("panic = \"own\"", "mps2-an385-baremetal", "", deps).unwrap();
-        assert!(
-            out.contains("axis_leaf_nros_selection :: nros_board_mps2_an385 :: Mps2An385"),
-            "board not re-rooted:\n{out}"
-        );
-        assert!(
-            out.contains("axis_leaf_nros_selection :: nros_board_mps2_an385 :: entry"),
-            "reset vector not re-rooted:\n{out}"
-        );
-        assert!(
-            !out.contains(":: cortex_m_rt ::") && !out.contains("# [:: cortex_m ::"),
-            "the entry still names a runtime crate of its own:\n{out}"
-        );
-        // Switch the board: same manifest, the other crate, same route.
-        let out = expand_in("panic = \"own\"", "freertos", "", deps).unwrap();
-        assert!(
-            out.contains("axis_leaf_nros_selection :: nros_board_mps2_an385_freertos :: Mps2An385"),
-            "{out}"
-        );
     }
 
     /// Negative control: a leaf that names its board crate directly (every

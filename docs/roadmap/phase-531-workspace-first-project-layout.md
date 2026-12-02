@@ -962,7 +962,7 @@ replacement.
 **Acceptance:** W1's table has every row marked deleted or kept-with-reason;
 `just ci gate` and `just ci matrix` green after the last step.
 
-**Status (2026-11-07): steps 1 and 2 done.**
+**Status (2026-12-02): steps 1, 2 and 3 done.**
 
 - **Step 1 (done).** Re-measured before deleting: `git grep
   'metadata\.nros\.deploy' -- '*Cargo.toml'` finds no tracked manifest, and
@@ -997,6 +997,27 @@ replacement.
   carries the same two dead flags (`--exec`, `--file`, read by nothing since
   the launch-XML path went in phase-296); they are left for step 5's sweep of
   the leaf-only arguments.
+
+- **Step 3 (done).** Preconditions met by the slices before it (every
+  `bins/` program and example leaf a one-package workspace) and by deleting
+  the single-package scaffold `nros new` no longer reached. Re-measured: ten
+  manifests named a `<pkg>_nros_selection` crate (seven fixture entries,
+  `multi_pkg_workspace_freertos/firmware`, two templates). Each now names its
+  board crate and depends on its adapter `<pkg>_nros_derived`. A leaf with its
+  own `system.toml` moved IN PLACE: configure already writes its adapter.
+  Deleted: `write_selection` / `write_entry_selection` /
+  `write_selection_for`, `facade::write_leaf_selection(_in)` and
+  `LeafSelectionSpec`, the macro's `leaf_selection_crate` / `reroot_through`,
+  `leaf_system::selection_crate_name` / `LEAF_SELECTION_DIR`, and the
+  configure stamp's selection-dir check. A "migrated" leaf is now
+  `depends_on_adapter`. Without that the leaf descriptor stated
+  `[params] store = "none"`. The adapter now carries the host board's census
+  and profile producers through the generated entry's rule
+  (`entry::host_producer_features`). `nros dev image adapter` writes an
+  adapter alone for the fixture rows that skip a configure. Kept:
+  `cmd/build.rs::check_leaf_selection`. W1 listed it here, but it validates
+  the `--packages-*` flags, not the crate, so it goes with the leaf shape
+  checks in step 5.
 
 ### W8 — Book rewrite
 

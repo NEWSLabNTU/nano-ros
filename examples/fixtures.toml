@@ -3217,8 +3217,8 @@ target_dir = "target-xrce"
 
 # Per-RMW talker/listener/service/action. The six `examples/linux/rust/*`
 # leaves select their RMW by IMAGE (`image = "linux_<rmw>"`, issue 1305 —
-# RFC-0031: the RMW is declared in `system.toml` and lowered into the leaf's
-# generated selection package), so their zenoh build is the plain row above and
+# RFC-0031: the RMW is declared in `system.toml` and lowered into the entry's
+# generated adapter crate), so their zenoh build is the plain row above and
 # only xrce/cyclonedds need a row here. The image is part of the row's group
 # key, so each image lands in its own artifact dir.
 

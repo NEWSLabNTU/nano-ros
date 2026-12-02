@@ -549,7 +549,7 @@ pub struct SyncArgs {
 
     /// Single-package leaf only: sync for this `[image.<id>]`.
     ///
-    /// Covers its selection package, its `build/<id>/nros-cargo.toml`, and message
+    /// Covers its adapter crate, its `build/<id>/nros-cargo.toml`, and message
     /// codegen for its ROS edition. A leaf may declare one image per RMW and
     /// edition; without this flag the leaf's own rule applies (one image, or
     /// `[system] default_images`).
@@ -3873,6 +3873,16 @@ fn generate_facade_crates(
         if !cargo_toml.is_file() {
             continue;
         }
+        // A leaf (a package with its own `system.toml`) names its adapter by
+        // its CARGO package name, which is what `nros::main!` and the leaf
+        // road ask for (`CARGO_PKG_NAME`, `depends_on_adapter`); its ament name
+        // may differ. An entry a bringup claims keeps the name the claim uses.
+        let leaf_cargo_name = pkg_dir
+            .join(nros_orchestration_ir::leaf_system::SYSTEM_TOML)
+            .is_file()
+            .then(|| crate::cmd::leaf_settings::leaf_package(pkg_dir))
+            .flatten();
+        let pkg_name: &String = leaf_cargo_name.as_ref().unwrap_or(pkg_name);
         let write = |bringup: &WsPkg,
                      sys: &crate::orchestration::cargo_metadata_schema::SystemToml,
                      root: &std::path::Path| {
@@ -4391,61 +4401,22 @@ pub fn run_sync(args: SyncArgs) -> Result<()> {
         if let Err(e) = read {
             bail!("sync: {e}");
         }
-        // Issue 1305 / RFC-0098 D6 — the leaf's generated selection package,
-        // for the image's board. FIRST, before anything below runs cargo on
-        // this manifest: the leaf path-depends on it, and cargo refuses to
-        // load a manifest whose path dependency does not exist yet.
-        if let Some(nrp) = nano_ros_for_probes.as_deref()
-            && let Some(sel) =
-                crate::cmd::leaf_settings::write_selection(&ws_root, nrp, args.image.as_deref())?
-        {
-            println!("sync: selection → {}", sel.dir.display());
+        // Refuse a leaf's misdeclared image before anything below runs cargo
+        // on its manifest. Its adapter crate (`<pkg>_nros_derived`) is the
+        // configure's to write, as an owned workspace entry's is.
+        if let Some(nrp) = nano_ros_for_probes.as_deref() {
+            crate::cmd::leaf_settings::check_leaf_image(&ws_root, nrp, args.image.as_deref())?;
         }
     } else {
         scan_workspace(&ws_root, &src_root, &mut scan)?;
-        // Issue 1305 — a workspace PACKAGE can be a single-package leaf too
-        // (a `[package]` manifest with its own `system.toml`, as the copy-out
-        // templates' Rust packages are), and a migrated one path-depends on its
-        // generated selection package. Write it here for the same reason the
-        // single-package arm does: before anything below runs cargo on the
-        // package's manifest. `write_selection` is `None` for every package
-        // that is not such a leaf or does not depend on its selection.
+        // A workspace PACKAGE can be a single-package leaf too (a `[package]`
+        // manifest with its own `system.toml`, as the copy-out templates' Rust
+        // packages are). Its declaration is checked here for the same reason
+        // the single-package arm checks one; its adapter crate is written by
+        // the configure with every other entry's.
         if let Some(nrp) = nano_ros_for_probes.as_deref() {
             for p in scan.iter().filter(|p| p.is_rust_pkg && !p.is_msg_pkg) {
-                if let Some(sel) = crate::cmd::leaf_settings::write_selection(&p.dir, nrp, None)? {
-                    println!("sync: selection → {}", sel.dir.display());
-                    continue;
-                }
-                // An ENTRY with no `system.toml` of its own takes its image
-                // from the bringup that claims it (`[image.<id>] entry =
-                // "<pkg>"`), as `nros::main!` does: its selection comes from
-                // that image, so the network identity is stated once.
-                let mut claimed: Vec<&Path> = Vec::new();
-                for b in scan.iter().filter(|b| {
-                    b.dir != p.dir
-                        && b.dir
-                            .join(nros_orchestration_ir::leaf_system::SYSTEM_TOML)
-                            .is_file()
-                }) {
-                    if let Some(sel) =
-                        crate::cmd::leaf_settings::write_entry_selection(&p.dir, &b.dir, nrp)?
-                    {
-                        println!("sync: selection → {}", sel.dir.display());
-                        claimed.push(&b.dir);
-                    }
-                }
-                if claimed.len() > 1 {
-                    bail!(
-                        "sync: {} bringups claim the entry {} ({}) — an entry is ONE image's",
-                        claimed.len(),
-                        p.dir.display(),
-                        claimed
-                            .iter()
-                            .map(|d| d.display().to_string())
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    );
-                }
+                crate::cmd::leaf_settings::check_leaf_image(&p.dir, nrp, None)?;
             }
         }
     }
@@ -5214,7 +5185,7 @@ fn resolve_sync_edition(
             .wrap_err_with(|| format!("sync: parse {}", sys_toml.display()))?;
         // A leaf may leave `domain_id` to the runtime (`leaf_system` does);
         // the bringup schema requires it and nothing here reads it — the same
-        // allowance `leaf_settings::write_selection` makes.
+        // allowance the leaf's typed reader in `leaf_settings` makes.
         if leaf_image.is_some()
             && let Some(system) = table.get_mut("system").and_then(|s| s.as_table_mut())
         {

@@ -23,7 +23,7 @@ group_tasks = { telem = "low" }
 # that entry's `[package.metadata.nros.deploy.freertos]` table until phase-445
 # W5 retired it: `nros::main!` reads this image instead (`leaf_system::for_entry`,
 # which matches `entry` against the PACKAGE name). Issue 1305: `nros configure`
-# reads the same claim to write the entry's selection package (its board crate).
+# reads the same claim to write the entry's adapter crate (`demo_entry_nros_derived`).
 #
 # Issue #48 cause 1 — slirp addressing threaded into the firmware boot Config
 # via `Mps2An385::run_sched_tasks` (multi-sched-task path): guest 10.0.2.15 / gateway 10.0.2.2,

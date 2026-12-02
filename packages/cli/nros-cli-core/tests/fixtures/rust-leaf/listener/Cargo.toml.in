@@ -1,6 +1,6 @@
 # The Rust cargo LEAF shape (RFC-0098 D6): one package whose `system.toml`
-# sits beside this manifest, reaching its board and RMW through the generated
-# selection package. Frozen from `examples/linux/rust/listener`, which phase-535
+# sits beside this manifest, naming its board crate and reaching its RMW through
+# its generated adapter crate. Frozen from `examples/linux/rust/listener`, which phase-535
 # W6 made a one-node workspace; named `*.in` so the tree's layout gates do not
 # read it as a live leaf. Tests copy it out, dropping the suffix.
 [package]
@@ -21,7 +21,8 @@ path = "src/lib.rs"
 
 [dependencies]
 nros = { version = "*", default-features = false, features = ["log", "alloc", "env", "rmw-cffi", "macros"] }
-native_rs_listener_nros_selection = { path = "build/nros/selection" }
+nros-board-linux = { version = "*", default-features = false }
+native_rs_listener_nros_derived = { path = "generated/nros-derived/native-rs-listener" }
 std_msgs = { path = "generated/std_msgs", default-features = false }  # nros-managed
 log = "0.4"
 env_logger = "0.11"

@@ -1184,8 +1184,8 @@ impl SystemToml {
     /// it was written in — the typo guard [`SystemHeader::ros_edition`] keeps,
     /// because a wrong edition bakes the wrong type hash and keyexpr silently.
     ///
-    /// ONE resolver: the selection writer (`facade::derive`, through
-    /// `write_facade` and `write_leaf_selection`) and the leaf's message
+    /// ONE resolver: the adapter writer (`facade::derive`, through
+    /// `write_facade`) and the leaf's message
     /// codegen (`nros sync`) both ask here, so the baked type hash and the
     /// runtime keyexpr feature cannot name different editions.
     pub fn image_ros_edition(
