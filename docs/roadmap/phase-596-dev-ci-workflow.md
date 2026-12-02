@@ -237,22 +237,33 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 - **Status:** OPEN
 - **Owner:** nros 118.
-- A scheduled workflow, also run on `issues` and `issue_comment` events, writes every issue to
-  `issues.jsonl` on an `issues-mirror` branch: one object per line with `number`, `title`,
-  `state`, `labels`, `assignees`, `updatedAt`, the open linked PRs (the same relation `/claim`
-  reads) and `body`. The branch holds that one file, and each run is one commit.
-- `just issues` reads the mirror with `git fetch origin issues-mirror`. That is a git fetch,
-  not an API call, so no session spends the shared API quota to read issues. It keeps today's
-  filters (`--area`, `--all`, an id, free text) and matches labels for areas.
-- **Acceptance:** `just issues` answers from the mirror with the network down; the mirror is at
-  most 15 minutes behind GitHub.
+- A workflow on hosted runners, never self-hosted, writes every issue to `issues.jsonl` on an
+  `issues-mirror` branch: one object per line with `number`, `title`, `state`, `labels`,
+  `assignees`, `updatedAt`, the open linked PRs (the same relation `/claim` reads) and `body`.
+  - It runs every 10 minutes and on `issues` and `issue_comment` events. One concurrency group
+    serialises the runs, without cancelling one in progress, so two events cannot race the
+    branch.
+  - The branch is a single orphan commit, force-pushed each run, since nobody needs its
+    history. It stays outside main's ruleset.
+- `just issues` reads the mirror with `git fetch origin issues-mirror`, under a short timeout.
+  That is a git fetch, not an API call, so no session spends the shared API quota to read
+  issues.
+  - If the fetch fails, it reads the last fetched ref and prints one line naming that ref's age.
+  - With no ref ever fetched, it says to fetch. It never falls back to `docs/issues/`.
+  - It keeps today's filters (`--area`, `--all`, an id, free text), with `--area` matching the
+    `A-` labels.
+- **Acceptance:**
+  - `just issues` answers from the mirror with the network down, and names the mirror's age;
+  - an age check shows the mirror at most 15 minutes behind GitHub.
 
 ### W11d — The dry run, reviewed by the user
 
 - **Status:** OPEN
 - **Owner:** the docs session.
-- `migrate-plan.py --summary` and the full JSON plan go to the user, with the label counts, the
-  held and parked list and the tracking issues. **Nothing is created on GitHub until the user
+- `migrate-plan.py --summary` and the full JSON plan go to the user, through the manager, with:
+  - the number of issues to create, and the effect: each one notifies the repository's watchers;
+  - the label counts, and the held and parked list;
+  - the tracking issues, and anything the plan could not classify. **Nothing is created on GitHub until the user
   approves this plan in chat.**
 - **Acceptance:** the user's approval is recorded here with its date.
 
@@ -260,8 +271,11 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 - **Status:** OPEN
 - **Owner:** nros 118 runs it; the docs session checks the result.
-- From the approved plan, one issue per record, in file-id order, throttled under the API quota.
-  Each created number goes into `docs/issues/MIGRATED.md` (old id, new number, title).
+- It starts only when the manager relays the user's W11d approval to nros 118, naming W11e.
+- From the approved plan, one issue per record, in file-id order. It creates at most one issue
+  every 3 seconds and stops at the first 403 or secondary rate limit.
+- Each created number goes into `docs/issues/MIGRATED.md` (old id, new number, title). A rerun
+  skips every record already listed there, so a stopped run resumes where it left off.
 - In the same PR, the 112 files move to `docs/issues/archived/` with `status: migrated` and the
   new issue's link, so no open file is left behind.
 - **Acceptance:** `MIGRATED.md` holds 112 rows; each new issue's header links back to its file.
@@ -269,8 +283,12 @@ Measured before R1 and after R4. Each item says which metric it moves.
 ### W11f — Gates that read `docs/issues/` or the phase docs
 
 - **Status:** OPEN
-- **Owner:** nros 118, with the docs session for the prose gates.
-- Each is ported to the mirror or retired, and this item records which:
+- **Owner:** split between the two sessions:
+  - the docs session takes `check-prose-issue-refs.py`, `check-doc-refs.sh` and
+    `check-markdown-links.py` for issue links, and `check-changelog-issue-links.py`;
+  - nros 118 takes the rest.
+- Each gate is ported to the mirror or retired, and its PR says which. A gate that reads the
+  mirror reports NOT VERIFIED, not a failure, when the mirror is unavailable. The gates:
   - `check-issue-index.sh` and `gen-issue-index.py` (the generated index);
   - `ci/issue-ids-check.sh` (id reservation);
   - `check-archived-issue-status.py`;
@@ -278,7 +296,8 @@ Measured before R1 and after R4. Each item says which metric it moves.
   - `check-prose-issue-refs.py`, which must accept a GitHub `#NNNN` and an archived file;
   - `check-doc-refs.sh` and `check-markdown-links.py`, for issue links;
   - `check/check-changelog-issue-links.py`;
-  - `test/quarantine.py`, whose entries name an issue;
+  - `test/quarantine.py`, whose `issue = "NNNN"` entries name an issue, including those that
+    W7's flake triage writes;
   - `check-rfc-phase-tracking.py`, `check-phase-item-status.py`, `check-roadmap-status.sh`,
     `check-roadmap-boxes.py` and `check-roadmap-claims.py`, for the phase side.
 
