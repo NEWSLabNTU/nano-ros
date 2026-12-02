@@ -4651,8 +4651,12 @@ pub fn run_sync(args: SyncArgs) -> Result<()> {
     // failed to generate (the narrowing guard in `write_patch_block`).
     let mut authority_to_requested: HashMap<PathBuf, HashSet<String>> = HashMap::new();
     let mut authority_to_leaves: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
+    // GitHub #5311 -- workspaces that EXCLUDE a consumer: an earlier
+    // configure wrote that consumer's rows into their config.
+    let mut excluding_roots: HashSet<PathBuf> = HashSet::new();
     for c in &rust_consumers {
-        let authority = find_patch_authority(&c.dir, &ws_root)?;
+        let (authority, excluded_by) = patch_authority_walk(&c.dir, &ws_root)?;
+        excluding_roots.extend(excluded_by);
         // phase-333 W1 — only deps this consumer declares BY REGISTRY NAME can be
         // stranded by a narrower patch block; a path dep resolves without one.
         // `c.deps` comes from package.xml `<depend>` rows, which name every
@@ -4733,6 +4737,14 @@ pub fn run_sync(args: SyncArgs) -> Result<()> {
         warn_if_cargo_predates_config_include(&ws_root);
     }
 
+    // GitHub #5311 -- an excluding workspace that is no consumer's
+    // authority keeps no managed rows: an earlier configure (before exclusion
+    // was honoured) left them there, and they dirty that workspace's lock.
+    for root in excluding_roots {
+        if !authority_to_pkgs.contains_key(&root) {
+            strip_managed_patch_rows(&root)?;
+        }
+    }
     for (authority, pkgs) in authority_to_pkgs {
         let mut unique = pkgs;
         unique.sort();
@@ -6179,13 +6191,32 @@ fn topo_sort_msg_pkgs(pkgs: &[&WsPkg]) -> Result<Vec<String>> {
 // --- Patch authority -----------------------------------------------------------
 
 fn find_patch_authority(start: &Path, ws_root: &Path) -> Result<PathBuf> {
+    Ok(patch_authority_walk(start, ws_root)?.0)
+}
+
+/// The cargo ROOT that resolves the package at `start`, and, when an enclosing
+/// workspace EXCLUDES it, that workspace's manifest.
+///
+/// An enclosing `[workspace]` whose `exclude` names the package does not
+/// resolve it: cargo treats the package as its own root, with its own lock.
+/// Writing the `[patch.crates-io]` rows into the enclosing workspace's
+/// `.cargo/config.toml` then applies them to a graph that never names those
+/// crates, so every cargo command there records them as `[[patch.unused]]` in
+/// that workspace's committed `Cargo.lock`. The excluded package is therefore
+/// its own authority. The excluding manifest is returned too, so a configure
+/// can clear rows an earlier configure left there.
+// GitHub #5311.
+fn patch_authority_walk(start: &Path, ws_root: &Path) -> Result<(PathBuf, Option<PathBuf>)> {
     let mut cur = start.to_path_buf();
     loop {
         let cargo = cur.join("Cargo.toml");
         if cargo.is_file() {
             let body = std::fs::read_to_string(&cargo)?;
             if has_workspace_table(&body) {
-                return Ok(cargo);
+                if cur != start && workspace_excludes(&body, &cur, start) {
+                    return Ok((start.join("Cargo.toml"), Some(cargo)));
+                }
+                return Ok((cargo, None));
             }
         }
         // RFC-0098 D9 (phase-445 W5) — a colcon-layout workspace has NO root
@@ -6200,13 +6231,35 @@ fn find_patch_authority(start: &Path, ws_root: &Path) -> Result<PathBuf> {
         // does not rely on this: each image's `nros-cargo.toml` carries its own
         // rows. W6 retires the writer.
         if cur == *ws_root {
-            return Ok(ws_root.join("Cargo.toml"));
+            return Ok((ws_root.join("Cargo.toml"), None));
         }
         match cur.parent() {
             Some(p) => cur = p.to_path_buf(),
-            None => return Ok(start.join("Cargo.toml")),
+            None => return Ok((start.join("Cargo.toml"), None)),
         }
     }
+}
+
+/// Whether the `[workspace]` in `body` (the manifest in `root`) lists the
+/// package at `pkg` under `exclude`. Cargo matches an exclude entry as a path
+/// prefix relative to the workspace root, so a package inside an excluded
+/// directory is excluded too.
+fn workspace_excludes(body: &str, root: &Path, pkg: &Path) -> bool {
+    let Ok(doc) = body.parse::<toml::Table>() else {
+        return false;
+    };
+    let Some(excludes) = doc
+        .get("workspace")
+        .and_then(|w| w.get("exclude"))
+        .and_then(|e| e.as_array())
+    else {
+        return false;
+    };
+    let pkg = lexically_join(Path::new("/"), pkg);
+    excludes.iter().filter_map(|e| e.as_str()).any(|e| {
+        let ex = lexically_join(Path::new("/"), &root.join(e.trim_end_matches('/')));
+        pkg.starts_with(&ex)
+    })
 }
 
 fn has_workspace_table(body: &str) -> bool {
@@ -6591,6 +6644,50 @@ fn board_declared_patch_rows(
     Ok(out)
 }
 
+/// For a consumer outside the nano-ros checkout: make every row that points
+/// into the checkout `nrp` absolute. Rendered relative to the consumer's
+/// authority `auth`, such a row climbs out of the consumer's own checkout
+/// (`../../../../../<sdk>/...`) and breaks as soon as either tree moves. Rows
+/// that stay inside the consumer (its generated crates) keep their relative
+/// path, which is what survives a move of the consumer.
+fn absolutize_rows_into(entries: &mut [(String, String)], auth: &Path, nrp: &Path) {
+    for (_, path) in entries.iter_mut() {
+        let p = Path::new(path.as_str());
+        if p.is_absolute() {
+            continue;
+        }
+        let abs = lexically_join(auth, p);
+        if abs.starts_with(nrp) {
+            *path = abs.display().to_string();
+        }
+    }
+}
+
+/// Remove every `# nros-managed` `[patch.crates-io]` row (and the central
+/// include) from the `.cargo/config.toml` beside `authority`, keeping user
+/// content. A config with no managed row is left untouched.
+fn strip_managed_patch_rows(authority: &Path) -> Result<()> {
+    let cfg = authority
+        .parent()
+        .unwrap_or(authority)
+        .join(".cargo/config.toml");
+    let Ok(body) = std::fs::read_to_string(&cfg) else {
+        return Ok(());
+    };
+    if !body.contains(NROS_MANAGED_TAG) {
+        return Ok(());
+    }
+    let cleaned = render_patch_config(&body, &[], None)
+        .wrap_err_with(|| format!("edit {}", cfg.display()))?;
+    atomic_write(&cfg, &cleaned).wrap_err_with(|| format!("write {}", cfg.display()))?;
+    println!(
+        "configure: removed nros-managed patch rows from {} (that workspace excludes the \
+         package they were for)",
+        cfg.display()
+    );
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn write_patch_block(
     authority: &Path,
@@ -6651,6 +6748,12 @@ fn write_patch_block(
         if let Some(nrp) = nano_ros_path {
             let nrp_c = nrp.canonicalize().unwrap_or_else(|_| nrp.to_path_buf());
             entries.retain(|(name, _)| !CENTRAL_PATCH_CRATES.contains(&name.as_str()));
+            // GitHub #5311 -- every other row into the nano-ros tree is
+            // absolute too.
+            let auth_c = authority_dir
+                .canonicalize()
+                .unwrap_or_else(|_| authority_dir.to_path_buf());
+            absolutize_rows_into(&mut entries, &auth_c, &nrp_c);
             for name in CENTRAL_PATCH_CRATES {
                 let Some(sub) = nros_crate_subpath(name) else {
                     continue;
@@ -9562,6 +9665,97 @@ libc = { path = \"../../third-party/nuttx/libc\" }\n";
             out.contains("name = \"x\"") && out.contains("nros = \"*\""),
             "manifest body lost:\n{out}"
         );
+    }
+
+    // GitHub #5311 -- a package its enclosing workspace EXCLUDES is its
+    // own cargo root, so its patch rows go beside it, never into that
+    // workspace's config (where every cargo command records them unused).
+    #[test]
+    fn an_excluded_package_is_its_own_patch_authority() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path();
+        let write = |rel: &str, body: &str| {
+            let p = ws.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, body).unwrap();
+        };
+        write(
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"src/member\"]\nexclude = [\"src/placeholder\", \"vendor/\"]\n",
+        );
+        write("src/member/Cargo.toml", "[package]\nname = \"member\"\n");
+        write(
+            "src/placeholder/Cargo.toml",
+            "[package]\nname = \"placeholder\"\n",
+        );
+        write("vendor/deep/x/Cargo.toml", "[package]\nname = \"x\"\n");
+
+        let (a, by) = patch_authority_walk(&ws.join("src/member"), ws).unwrap();
+        assert_eq!((a, by), (ws.join("Cargo.toml"), None));
+        let (a, by) = patch_authority_walk(&ws.join("src/placeholder"), ws).unwrap();
+        assert_eq!(a, ws.join("src/placeholder/Cargo.toml"));
+        assert_eq!(by, Some(ws.join("Cargo.toml")));
+        // An exclude entry is a path prefix: a package below it is excluded.
+        let (a, _) = patch_authority_walk(&ws.join("vendor/deep/x"), ws).unwrap();
+        assert_eq!(a, ws.join("vendor/deep/x/Cargo.toml"));
+        // A sibling whose name merely STARTS like an excluded dir is not.
+        assert!(!workspace_excludes(
+            "[workspace]\nexclude = [\"src/place\"]\n",
+            ws,
+            &ws.join("src/placeholder")
+        ));
+    }
+
+    // GitHub #5311 -- rows an earlier configure left in the excluding
+    // workspace's config are removed; user rows stay.
+    #[test]
+    fn stale_managed_rows_leave_an_excluding_workspace() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws = tmp.path();
+        std::fs::create_dir_all(ws.join(".cargo")).unwrap();
+        std::fs::write(ws.join("Cargo.toml"), "[workspace]\n").unwrap();
+        let cfg = ws.join(".cargo/config.toml");
+        std::fs::write(
+            &cfg,
+            "[patch.crates-io]\nnros = { path = \"/sdk/nros\" }  # nros-managed\nlibc = { path = \"/mine/libc\" }\n",
+        )
+        .unwrap();
+        strip_managed_patch_rows(&ws.join("Cargo.toml")).unwrap();
+        let after = std::fs::read_to_string(&cfg).unwrap();
+        assert!(!after.contains("nros-managed"), "{after}");
+        assert!(after.contains("libc"), "{after}");
+        // Nothing managed: untouched.
+        let before = after.clone();
+        strip_managed_patch_rows(&ws.join("Cargo.toml")).unwrap();
+        assert_eq!(std::fs::read_to_string(&cfg).unwrap(), before);
+    }
+
+    // GitHub #5311 -- an out-of-tree consumer's rows into the nano-ros
+    // tree are absolute; its own generated rows stay relative.
+    #[test]
+    fn an_external_consumers_rows_into_the_sdk_are_absolute() {
+        let mut rows = vec![
+            (
+                "nros-log".to_string(),
+                "../../../../../opt/sdk/share/nano-ros/packages/core/nros-log".to_string(),
+            ),
+            (
+                "std_msgs".to_string(),
+                "build/nros/generated/std_msgs".to_string(),
+            ),
+            (
+                "nros".to_string(),
+                "/opt/sdk/share/nano-ros/packages/api/nros".to_string(),
+            ),
+        ];
+        absolutize_rows_into(
+            &mut rows,
+            Path::new("/w/l4/src/autoware_si/x"),
+            Path::new("/opt/sdk/share/nano-ros"),
+        );
+        assert_eq!(rows[0].1, "/opt/sdk/share/nano-ros/packages/core/nros-log");
+        assert_eq!(rows[1].1, "build/nros/generated/std_msgs");
+        assert_eq!(rows[2].1, "/opt/sdk/share/nano-ros/packages/api/nros");
     }
 
     #[test]
