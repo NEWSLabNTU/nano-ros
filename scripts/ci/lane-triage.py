@@ -23,6 +23,16 @@ naming the new run, so a standing red reads as one thread, not a new issue a
 night. Which workflows are lanes comes from `LANES`, never a second list; the
 gate checks `lane-triage.yml`'s trigger names every one of them.
 
+A scheduled job that is NOT a release lane (#5205: run-matrix's pairwise
+cover, every job of `weekly`) gets the same classifier and the same re-run
+rule under its own title, `Red scheduled lane: <workflow>, job `<job>``, so
+a standing red there is one open issue too. The re-run decision is taken over
+EVERY red job of the run at once, because `gh run rerun --failed` re-runs all
+of them: a release-lane infra red beside a non-release verdict red is not
+re-run. The scheduled workflows that are not triaged are in TRIAGE_EXEMPT,
+each with why; the gate derives the scheduled set from the workflows'
+`schedule:` triggers, so a new one must be watched or exempted.
+
   lane-triage.py --run-id N [--repo O/R] [--dry-run]
   lane-triage.py --self-test
   lane-triage.py --gate     self-test, then the tree (the trigger covers LANES)
@@ -51,6 +61,18 @@ triage = _load("nightly_triage", HERE / "nightly-triage.py")
 lanes_green = _load("release_lanes_green", ROOT / "scripts" / "release" / "release-lanes-green.py")
 LANES = lanes_green.LANES
 TITLE_PREFIX = "Red release lane:"
+SCHEDULED_PREFIX = "Red scheduled lane:"
+
+# Scheduled workflows this does not triage, each with why. Everything else
+# with a `schedule:` trigger is watched by lane-triage.yml (`tree_problems`).
+TRIAGE_EXEMPT = {
+    "runner-watchdog.yml": "polls the self-hosted runners every 15 min and tests no commit; a "
+                           "red there is the runner alert itself, and an issue comment per "
+                           "poll would be noise",
+    "issues-mirror.yml": "repository plumbing every 10 min (#5208 W11c) that tests no commit",
+    "automation.yml": "repository plumbing (phase-559 W8): the PR verdict sweep and the "
+                      "monthly roadmap audit judge no code",
+}
 
 
 def lane_jobs(workflow_file):
@@ -67,10 +89,32 @@ def lane_of(job_name, jobs_of_lane):
     return jobs_of_lane.get(job_name) or jobs_of_lane.get(None)
 
 
+def lane_key(wf_name, job, of_lane):
+    """(lane, is it a release lane) for one red job: a LANES job keeps its
+    release lane; any other job is its own scheduled lane under the workflow."""
+    if in_lane(job, of_lane):
+        return lane_of(job, of_lane), True
+    return wf_name, False
+
+
+def scheduled_workflows(wf_dir=WF):
+    """{file: `name:`} of every workflow with a `schedule:` trigger."""
+    import yaml
+    out = {}
+    for f in sorted(wf_dir.glob("*.yml")):
+        d = yaml.safe_load(f.read_text()) or {}
+        on = d.get("on") or d.get(True) or {}
+        if isinstance(on, dict) and "schedule" in on:
+            out[f.name] = d.get("name") or f.name
+    return out
+
+
 def decide(classified, attempt):
     """('rerun' | 'issues' | 'none', [(job, kind, why)]).
 
-    `classified` is [(job name, kind, why)] for the lane's red jobs only.
+    `classified` is [(job name, kind, why)] for EVERY job of the run: the
+    re-run is `gh run rerun --failed`, which re-runs every red job, so it is
+    decided over all of them.
     """
     red = [c for c in classified if c[1] in ("verdict", "no-verdict")]
     if not red:
@@ -80,11 +124,11 @@ def decide(classified, attempt):
     return "issues", red
 
 
-def issue_title(lane, job):
-    return f"{TITLE_PREFIX} {lane}, job `{job}`"
+def issue_title(lane, job, release=True):
+    return f"{TITLE_PREFIX if release else SCHEDULED_PREFIX} {lane}, job `{job}`"
 
 
-def issue_body(lane, job, kind, why, run, attempt):
+def issue_body(lane, job, kind, why, run, attempt, release=True):
     url = run.get("url") or ""
     sha = (run.get("headSha") or "")[:10]
     if kind == "no-verdict":
@@ -99,7 +143,10 @@ def issue_body(lane, job, kind, why, run, attempt):
                 "quarantine with THIS issue's number, DEFECT gets a fix on main.")
         cls = "verdict"
     return "\n".join([
-        f"Scheduled release lane **{lane}** went red (RFC-0148 D8; filed by `lane-triage.yml`).",
+        (f"Scheduled release lane **{lane}** went red (RFC-0148 D8; filed by `lane-triage.yml`)."
+         if release else
+         f"Scheduled lane **{lane}** went red (#5205; not a release lane; filed by "
+         "`lane-triage.yml`)."),
         "",
         f"- run: {url} (attempt {attempt}), commit `{sha}`",
         f"- job: `{job}`, class: **{cls}**",
@@ -139,16 +186,15 @@ def run_live(repo, run_id, dry):
     run = {"url": meta.get("html_url"), "headSha": meta.get("head_sha"),
            "attempt": meta.get("run_attempt"), "jobs": jobs.get("jobs", [])}
     wf_file = Path((meta.get("path") or "").split("@")[0]).name
-    of_lane = lane_jobs(wf_file)
-    if not of_lane:
-        print(f"lane-triage: {wf_file} is not a release lane; nothing to do")
+    if wf_file in TRIAGE_EXEMPT:
+        print(f"lane-triage: {wf_file} is not triaged: {TRIAGE_EXEMPT[wf_file]}")
         return 0
+    of_lane = lane_jobs(wf_file)
+    wf_name = meta.get("name") or wf_file
     attempt = int(run.get("attempt") or 1)
     triage.REPO = repo
     classified = []
     for j in run.get("jobs", []):
-        if not in_lane(j.get("name"), of_lane):
-            continue
         kind, why = triage.classify(j)
         if kind == "verdict":
             kind, why = triage.reclassify_from_log(kind, why, triage.failed_log(j))
@@ -161,10 +207,10 @@ def run_live(repo, run_id, dry):
         gh(["run", "rerun", str(run_id), "--repo", repo, "--failed"], dry, mutate=True)
     elif action == "issues":
         for job, kind, why in red:
-            lane = lane_of(job, of_lane)
-            title = issue_title(lane, job)
+            lane, release = lane_key(wf_name, job, of_lane)
+            title = issue_title(lane, job, release)
             n = None if dry else open_issue_number(repo, title)
-            body = issue_body(lane, job, kind, why, run, attempt)
+            body = issue_body(lane, job, kind, why, run, attempt, release)
             if n:
                 gh(["issue", "comment", str(n), "--repo", repo, "--body", body], dry, mutate=True)
                 print(f"  commented on #{n}")
@@ -187,6 +233,16 @@ def tree_problems(wf_dir=WF):
         name = (yaml.safe_load((wf_dir / wf).read_text()) or {}).get("name")
         if name not in watched:
             out.append(f"lane-triage.yml does not watch `{name}` ({wf}), a release lane in LANES")
+    sched = scheduled_workflows(wf_dir)
+    for wf, name in sched.items():
+        if wf in TRIAGE_EXEMPT:
+            if name in watched:
+                out.append(f"lane-triage.yml watches `{name}` ({wf}), which TRIAGE_EXEMPT exempts")
+        elif name not in watched:
+            out.append(f"lane-triage.yml does not watch `{name}` ({wf}), a scheduled workflow; "
+                       "watch it or add it to TRIAGE_EXEMPT with why")
+    for wf in sorted(set(TRIAGE_EXEMPT) - set(sched)):
+        out.append(f"TRIAGE_EXEMPT names {wf}, which has no `schedule:` trigger; remove it")
     text = (wf_dir / "lane-triage.yml").read_text()
     for needle in ("lane-triage.py", "schedule"):
         if needle not in text:
@@ -213,6 +269,22 @@ def self_test():
          not in_lane("tier 2 nightly (pairwise cover)", rm)),
         ("nightly owns every job", in_lane("anything", lane_jobs("nightly.yml"))),
         ("the lane name follows the job", lane_of("tier 2 (1-wise matrix)", rm) == "tier 2"),
+        ("a non-release job is its own scheduled lane, under the workflow",
+         lane_key("run-matrix", "tier 2 nightly (pairwise cover)", rm) == ("run-matrix", False)),
+        ("a release job keeps its release lane",
+         lane_key("run-matrix", "tier 1 (cells)", rm) == ("tier 1", True)),
+        ("every job of a workflow with no LANES entry is a scheduled lane",
+         lane_key("weekly", "next-stable", lane_jobs("weekly.yml")) == ("weekly", False)),
+        ("the two kinds of lane never share a title",
+         issue_title("x", "j", True) != issue_title("x", "j", False)
+         and issue_title("x", "j", False).startswith(SCHEDULED_PREFIX)),
+        ("a scheduled-lane issue does not claim to be a release lane",
+         "release lane **" not in issue_body("x", "j", "verdict", "s", {}, 1, release=False)),
+        ("a release infra red beside a non-release verdict red is not re-run",
+         decide([nv("tier 1 (cells)"), vd("tier 2 nightly (pairwise cover)")], 1)[0] == "issues"),
+        ("the plumbing workflows are exempt, each with why",
+         all(TRIAGE_EXEMPT.get(w) for w in ("runner-watchdog.yml", "issues-mirror.yml",
+                                             "automation.yml"))),
         ("titles are stable per (lane, job)",
          issue_title("tier 1", "tier 1 (cells)") == issue_title("tier 1", "tier 1 (cells)")),
         ("an infra issue says re-run already happened on attempt 2",
@@ -247,7 +319,8 @@ def main(argv):
             print(f"check-lane-triage: FAILED -- {b}", file=sys.stderr)
         if bad:
             return 1
-        print("check-lane-triage: OK (selftest; lane-triage.yml watches every LANES workflow)")
+        print("check-lane-triage: OK (selftest; lane-triage.yml watches every LANES workflow and "
+              "every other scheduled workflow, except TRIAGE_EXEMPT)")
         return 0
     p = argparse.ArgumentParser()
     p.add_argument("--run-id", required=True)

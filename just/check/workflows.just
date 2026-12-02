@@ -1136,8 +1136,9 @@ release-nightly:
 # RFC-0148 D8 / phase-595 W9 -- a red scheduled release lane gets one infra
 # re-run or an issue the same day. The decision's self-test (infra re-run once,
 # a verdict never re-run, one issue per lane job, the shared classifier), then
-# that lane-triage.yml's trigger names every workflow in LANES, so a new release
-# lane cannot go untriaged. ~0.2 s.
+# that lane-triage.yml's trigger names every workflow in LANES and every other
+# workflow with a `schedule:` trigger except the plumbing in TRIAGE_EXEMPT
+# (#5205), so a new scheduled lane cannot go untriaged. ~0.2 s.
 [private]
 lane-triage:
     @python3 scripts/ci/lane-triage.py --gate
