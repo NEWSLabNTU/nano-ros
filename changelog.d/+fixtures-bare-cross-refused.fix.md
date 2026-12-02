@@ -1,0 +1,1 @@
+Running `scripts/build/fixtures-build.sh` directly for a cross platform's C++ rows (instead of through `just <platform> build-fixtures`) now stops before configuring and names the recipe to use. It used to configure them as a native build and fail later with an unrelated error.

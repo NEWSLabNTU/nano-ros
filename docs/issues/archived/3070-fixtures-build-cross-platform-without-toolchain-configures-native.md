@@ -1,12 +1,13 @@
 ---
 id: 3070
 title: "fixtures-build.sh run bare for a cross platform configures its cmake rows as a native host build, and the error names Cyclone instead of the missing toolchain"
-status: open
+status: resolved
 type: bug
 severity: low
 area: [build, fixtures]
 related: [1846]
 found: 2026-12-01
+resolved: 2026-12-03
 ---
 
 **Found by** nros 142 while moving the threadx-riscv64 Rust examples. It cost
@@ -68,3 +69,25 @@ refusal should name `just <platform> build-fixtures` as the entry point, and
 should say what it found rather than starting a configure that cannot be
 right. Cargo rows are unaffected: they carry their target in the generated
 settings.
+
+## Resolved (2026-12-03)
+
+`fixtures-build.sh` refuses cmake rows on any platform other than `linux` when
+`NROS_CMAKE_EXTRA_DEFS` is **unset**, before any census or configure, and
+names the recipe that supplies the toolchain (`just freertos build-fixtures`),
+derived from the justfile that calls the script for that platform.
+
+The rule keys on *unset*, not on "no `-DCMAKE_TOOLCHAIN_FILE=`" as the fix
+direction suggested, because one non-linux platform is a host board:
+`freertos-posix` configures natively, with no toolchain file. Its recipe now
+states the defs empty (`NROS_CMAKE_EXTRA_DEFS=`), so set-but-empty means "a
+recipe decided", and unset means "called bare". That needs no list of which
+platforms cross-compile.
+
+As of this fix only three platforms have cmake rows: `linux` (derives its own
+defs, issue 1846), `freertos` (its recipe passes the toolchain) and
+`freertos-posix` (host). The threadx-riscv64 rows this issue measured have
+since moved off the cmake builder.
+
+Regression case: `check-fixture-id-guard.sh` runs the bare `freertos cpp`
+call and requires rc 2 naming the recipe.
