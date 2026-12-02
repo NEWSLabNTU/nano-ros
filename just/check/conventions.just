@@ -125,6 +125,7 @@ set-e-bare-assignment:
 process-substitution-status:
     @python3 scripts/check-process-substitution-status.py
 
+# guideline: none -- a command substitution into `read -a` keeps one line; no guideline states it yet
 # Issue 3092 -- the third sibling: `read -a X <<<"$(producer)"` keeps only the
 # producer's FIRST line, so a producer printing one flag per line hands the
 # array its first flag. `just ci quick` ran `nextest --cargo-profile` with no

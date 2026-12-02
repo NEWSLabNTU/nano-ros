@@ -6,7 +6,9 @@ legacy:
 - I4
 status: active
 source: []
-gate: convention
+gate:
+- fixture-row-readers
+- fixture-row-rmw
 nets: []
 incidents:
 - 42

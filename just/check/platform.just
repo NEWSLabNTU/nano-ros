@@ -178,6 +178,7 @@ knob-env-refusal:
 zephyr-heap-param-floor:
     @bash scripts/check/check-zephyr-heap-param-floor.sh
 
+# guideline: none -- phase-593 W2's heap-placement check; no guideline states it yet
 # phase-593 W2 -- on a rest-of-RAM Zephyr image the heap is the SRAM above the
 # image's highest placement, so a section the link puts there would be handed
 # out and overwritten. `scripts/nros-heap-end-check.py` runs after every such

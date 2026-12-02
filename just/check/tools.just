@@ -19,6 +19,7 @@
 flake-quarantine:
     @python3 scripts/test/quarantine.py --check
 
+# guideline: GL-0111
 # #5204 follow-up (issue 3080) -- a gate's test run goes through
 # `scripts/test/gate-nextest.sh`, so the quarantine above can demote one of its
 # tests. A plain `cargo test` writes no junit and a quarantine entry for its
@@ -346,6 +347,7 @@ release-lanes-green:
 lane-fix-dispatch:
     @python3 scripts/ci/lane-fix-dispatch.py --gate
 
+# guideline: none -- RFC-0149 D3's /claim rules; no guideline states them yet
 # A `/claim` comment on an issue assigns the commenter only when the commenter
 # is a repository owner, member or collaborator, the issue is open, and it has
 # no assignee, none of the hold labels and no open linked pull request;
@@ -369,6 +371,7 @@ issue-claim:
 release-branch-frozen:
     @python3 scripts/release/release-branch-frozen.py --self-test
 
+# guideline: none -- RFC-0149 D6's disk floor; no guideline states it yet
 # #5201 — the disk floor every build/gate entry point starts with refuses
 # below its floor and names what to clean. Negative controls, buildless.
 # (`disk-sweep` runs its own ownership self-test on every invocation.) Plus
@@ -379,6 +382,7 @@ disk-floor:
     @bash tests/disk-floor-tests.sh
     @python3 scripts/build/disk-guard.py --self-test
 
+# guideline: none -- RFC-0149 D5's shared compiler cache; no guideline states it yet
 # #5202 — the shared compiler cache's sync: off unless configured, both
 # directions without overwriting an entry, the server restarted only when no
 # compiler runs, and an unreachable NAS a warning, never a failed build. A
