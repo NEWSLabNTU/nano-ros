@@ -21,6 +21,11 @@ reported as such, and the next run resumes. It also stops when a planned label
 does not exist in the repository: label creation is a separate decision, and
 `gh issue create --label` with an unknown label fails per issue anyway.
 
+The plan's links pin the commit migrate-plan.py ran at (`blob/<sha>/...`).
+`--apply` refuses a plan pinned to a commit that is not on origin/main (a
+local or rebased commit), since every one of those links would 404 forever
+on the created issues; regenerate the plan from a checkout at origin/main.
+
 Dry run is the DEFAULT: it writes nothing anywhere and prints the count, the
 labels it needs, and the first rendered records. `--apply` creates.
 
@@ -49,6 +54,7 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 OUT = ROOT / "docs" / "issues" / "MIGRATED.jsonl"
 REPO = "NEWSLabNTU/nano-ros"
 PAUSE_S = 3.0
+BLOB = re.compile(r"/blob/([0-9a-f]{40})/")
 MARK = re.compile(r"<!-- nros-migrated: (issue (\d{4})|phase (\d+)) -->")
 
 
@@ -134,8 +140,21 @@ def append(path: Path, line: dict) -> None:
         os.fsync(fh.fileno())
 
 
+def pinned_shas(plan: list[dict]) -> set[str]:
+    return {m for r in plan for m in BLOB.findall(r.get("body", ""))}
+
+
+def on_origin_main(sha: str) -> bool:
+    """Is `sha` in origin/main's history? Only a measured yes counts: an
+    absent object or a shallow clone is not a verdict, so it refuses too."""
+    sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+    from git_history import ancestry  # noqa: E402
+    return ancestry(str(ROOT), sha, "origin/main") is True
+
+
 def run(plan: list[dict], apply: bool, limit: int | None, repo: str = REPO, out: Path = OUT,
-        creator=create, labels_fn=repo_labels, markers_fn=markers_on_github, pause=PAUSE_S) -> int:
+        creator=create, labels_fn=repo_labels, markers_fn=markers_on_github, pause=PAUSE_S,
+        published_fn=on_origin_main) -> int:
     keys = [key(r) for r in plan]
     if len(set(keys)) != len(keys):
         print("migrate-create: the plan names one issue twice", file=sys.stderr)
@@ -145,6 +164,15 @@ def run(plan: list[dict], apply: bool, limit: int | None, repo: str = REPO, out:
     todo = [r for r in plan if key(r) not in done]
     print(f"migrate-create: {len(plan)} planned, {len(done)} already in {out.name}, "
           f"{len(todo)} to create; labels needed: {', '.join(need_labels)}")
+    unpublished = sorted(sha for sha in pinned_shas(plan) if not published_fn(sha))
+    if unpublished:
+        print(f"migrate-create: the plan's links pin {', '.join(x[:10] for x in unpublished)}, "
+              "which is not on origin/main, so every link would 404. Regenerate the plan from a "
+              "checkout at origin/main (git fetch, then migrate-plan.py there).",
+              file=sys.stderr)
+        if apply:
+            print("migrate-create: STOP, nothing created.", file=sys.stderr)
+            return 1
     if not apply:
         for r in todo[:3]:
             print(f"\n--- {key(r)}: {r['title']}  [{', '.join(r.get('labels', []))}]")
@@ -236,10 +264,28 @@ def self_test() -> int:
             bad.append("a missing label stops before any creation")
         if rc_rec != 0 or read_done(out2).get("issue 0776", {}).get("number") != 555:
             bad.append("an issue found by its marker is recorded, not created again")
+        pinned = [dict(plan[0], body="see https://x/blob/" + "a" * 40 + "/docs/f.md")]
+        made_before = len(made)
+        quiet2 = open(os.devnull, "w")
+        sys.stdout = sys.stderr = quiet2
+        try:
+            rc_pin = run(pinned, True, None, out=Path(d) / "p.jsonl", creator=fake_create,
+                         labels_fn=labels, markers_fn=none, pause=0,
+                         published_fn=lambda sha: False)
+            rc_pub = run(pinned, False, None, out=Path(d) / "q.jsonl", creator=fake_create,
+                         labels_fn=labels, markers_fn=none, pause=0,
+                         published_fn=lambda sha: True)
+        finally:
+            sys.stdout, sys.stderr = old_out, old_err
+            quiet2.close()
+        if rc_pin != 1 or len(made) != made_before or (Path(d) / "p.jsonl").exists():
+            bad.append("a plan pinned to an unpublished commit stops before any creation")
+        if rc_pub != 0:
+            bad.append("a plan pinned to a published commit passes")
     if bad:
         print("migrate-create self-test: FAILED: " + "; ".join(bad), file=sys.stderr)
         return 1
-    print("migrate-create self-test: OK (6 checks)")
+    print("migrate-create self-test: OK (8 checks)")
     return 0
 
 
