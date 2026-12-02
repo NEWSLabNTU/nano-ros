@@ -184,12 +184,13 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W9 — R4: first-pass review agent and CODEOWNERS (D9)
 
-- **Status:** OPEN
+- **Status:** DONE (#5227, #5265; [#5210](https://github.com/NEWSLabNTU/nano-ros/issues/5210) closed 2026-12-02)
 - **Issue:** [#5210](https://github.com/NEWSLabNTU/nano-ros/issues/5210)
 - **Owner:** nros 118.
 - Pull requests get a first-pass review from an agent, and `CODEOWNERS` routes review by path.
-- **Acceptance:** a new pull request receives the agent review and the owners' review request
-  without anyone asking.
+- **Acceptance:** the review bot's review arrives on every non-draft PR. (User ruling
+  2026-12-02: the bot review is enough. The owners' review request cannot fire, because every
+  PR is opened by the one owner's account and GitHub never asks a PR's author for a review.)
 
 ### W10 — `nros self update` evaluates axoupdater (D10)
 
