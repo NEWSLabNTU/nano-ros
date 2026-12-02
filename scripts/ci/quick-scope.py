@@ -208,11 +208,21 @@ def self_test(quiet: bool = False) -> int:
         if not quiet or not ok:
             print(f"  {'ok  ' if ok else 'FAIL'} {name}: {got} {sc} ({why})",
                   file=sys.stderr if quiet else sys.stdout)
+    # The consumer of this output: just/ci.just turns each line into a nextest
+    # filterset through scripts/ci/quick-filter.sh, and its `*` once globbed
+    # against the repo root (a packages/cli-wide diff could never go green).
+    # Its own self-test runs here so the producer and the consumer are checked
+    # together.
+    qf = Path(__file__).resolve().parent / "quick-filter.sh"
+    r = subprocess.run(["bash", str(qf), "--self-test"], capture_output=True, text=True)
+    if r.returncode != 0:
+        print(r.stdout + r.stderr, file=sys.stderr, end="")
+        fail = True
     if fail:
         print("quick-scope self-test: FAILED", file=sys.stderr)
         return 1
     if not quiet:
-        print(f"quick-scope self-test: OK ({len(cases)} cases)")
+        print(f"quick-scope self-test: OK ({len(cases)} cases, plus quick-filter.sh's)")
     return 0
 
 
