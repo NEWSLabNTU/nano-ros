@@ -591,7 +591,6 @@ pub fn render_list(items: &[ImageItem]) -> String {
 /// The model the last `nros configure` resolved for the image, through the
 /// gate every reader uses: resolved for nothing here, and refused when stale.
 pub(crate) fn planned_model(d: &ImageItem) -> Result<ros_launch_manifest_model::SystemModel> {
-    use nros_orchestration_ir::model_location::launch_to_model_rel;
     if let (Some(entry), None) = (&d.entry, &d.launch) {
         bail!(
             "image `{}` runs its own entry package `{entry}`, which starts its nodes \
@@ -599,8 +598,7 @@ pub(crate) fn planned_model(d: &ImageItem) -> Result<ros_launch_manifest_model::
             d.name
         );
     }
-    let rel = launch_to_model_rel(&d.bringup_dir, d.launch.as_deref(), &d.launch_args)
-        .map_err(|e| eyre::eyre!("image `{}`: {e}", d.name))?;
+    let rel = item_model_rel(d).map_err(|e| eyre::eyre!("image `{}`: {e}", d.name))?;
     let path = match crate::model_gate::open(&d.bringup_dir, &rel) {
         Ok(Some(p)) => p,
         Ok(None) => bail!(
@@ -864,9 +862,7 @@ fn fresh_descriptor(
     // descriptor's own mtime: it is written only when it changes.) An owned
     // entry with no launch has no plan.
     if d.launch.is_some() || d.entry.is_none() {
-        use nros_orchestration_ir::model_location::launch_to_model_rel;
-        let rel = launch_to_model_rel(&d.bringup_dir, d.launch.as_deref(), &d.launch_args)
-            .map_err(|e| eyre::eyre!("image `{}`: {e}", d.name))?;
+        let rel = item_model_rel(d).map_err(|e| eyre::eyre!("image `{}`: {e}", d.name))?;
         match crate::model_gate::open(&d.bringup_dir, &rel) {
             Ok(_) => {}
             Err(r) => bail!("image `{}`: {}", d.name, with_configure(&r.to_string())),
@@ -968,6 +964,18 @@ pub fn render_show(i: &ImageShow) -> String {
     }
     out.push_str(&frame::book_line(BOOK_PAGE));
     out
+}
+
+/// The model `d` reads: the one `nros configure` resolved for its board's
+/// scheduling target (`ws::image_model_rel`).
+fn item_model_rel(d: &ImageItem) -> std::result::Result<String, String> {
+    let image = crate::orchestration::image::ImageBlock {
+        board: d.board.clone(),
+        launch: d.launch.clone(),
+        args: d.launch_args.iter().cloned().collect(),
+        ..Default::default()
+    };
+    crate::cmd::ws::image_model_rel(&d.bringup_dir, &image)
 }
 
 #[cfg(test)]

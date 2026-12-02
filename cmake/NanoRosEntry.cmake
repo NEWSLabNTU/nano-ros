@@ -603,6 +603,12 @@ function(nano_ros_entry)
             foreach(_kv IN LISTS _NRA_LAUNCH_ARGS)
                 list(APPEND _nra_mp_args --arg "${_kv}")
             endforeach()
+            # The board picks the per-target model when one launch serves
+            # images on several scheduling targets (`nros configure` resolves one
+            # model per target then).
+            if(_NRA_BOARD)
+                list(APPEND _nra_mp_args --board "${_NRA_BOARD}")
+            endif()
             nros_resolve_cli(_nra_mp_tool CONTEXT "nano_ros_entry LAUNCH")
             execute_process(
                 COMMAND "${_nra_mp_tool}" dev image model-path ${_nra_mp_args}

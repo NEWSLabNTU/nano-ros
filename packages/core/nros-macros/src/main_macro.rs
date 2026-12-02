@@ -514,6 +514,9 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
     // which bringup that is. Taken from `launch =` here, or from the
     // deprecated `model =` just below.
     let mut entry_bringup: Option<PathBuf> = None;
+    // True when the macro derived `model` from `launch = …` itself, so it may
+    // re-pick the per-target model once the board is known.
+    let mut launch_addressed = false;
 
     // --- phase-330 W7: `launch = "<bringup>[:<file.launch.xml>]"` is the
     // INPUT-ADDRESSED spelling — the user names their launch file, never the
@@ -559,6 +562,7 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
         }
         tracked.push(bringup_dir.join("system.toml"));
         entry_bringup = Some(bringup_dir.to_path_buf());
+        launch_addressed = true;
         let launch_args: Vec<(String, String)> = args.args.clone();
         let model_rel = nros_orchestration_ir::model_location::launch_to_model_rel(
             bringup_dir,
@@ -651,6 +655,23 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
         // authors one (issue 1519: `nros build` refuses it, naming the
         // nano-ros id, `zephyr`).
         let deploy = declared;
+        // A launch-addressed entry reads the model `nros sync` resolved for
+        // its board's scheduling target, when its launch serves images on
+        // several targets (one model per target then).
+        if launch_addressed
+            && let (Some(bringup), Some(model_lit)) = (&entry_bringup, &args.model)
+            && let Some((name, rel)) = model_lit.value().split_once(':')
+        {
+            let target = nros_entry_lower::sched_task_rtos_key_for(&deploy);
+            let picked = nros_orchestration_ir::model_location::select_target_model(
+                bringup,
+                rel,
+                Some(target),
+            );
+            if picked != rel {
+                args.model = Some(LitStr::new(&format!("{name}:{picked}"), model_lit.span()));
+            }
+        }
         // phase-484 W4g — the in-tree table first; then the board crate's
         // own `[package.metadata.nros.board] type`, which the Entry
         // package's build script hands over as `NROS_BOARD_TYPE`

@@ -4,7 +4,7 @@ title: "The SystemModel is a build artifact, not a committed source"
 status: Stable
 area: workspace-system-model
 since: 2026-08
-last-reviewed: 2026-11
+last-reviewed: 2026-12
 implements-tracked-by: [phase-330, phase-383]
 amends: [0047, 0052]
 supersedes: []
@@ -145,6 +145,46 @@ through `model_location::ensure_model` and cannot depend on the CLI crate. It
 re-resolves from the inputs when the artifact is absent -- which is what
 quarantine leaves -- so it never reads a quarantined model, but it does not
 read the marker.
+
+## Amendment (2026-12-02, issue 3084) -- a model is resolved per scheduling target
+
+A model is a function of (launch, args) AND of the scheduling target it is
+resolved for, because the resolver folds in the launch's
+`<stem>.system.<target>.yaml` platform file (issue 2601). Until this amendment
+the model path was keyed on (launch, args) alone, so one (launch, args) whose
+images ran on two targets got ONE model, resolved for `posix`, and the other
+target's platform file was never read. The advice was to declare a `[[model]]`
+variant per target. A variant is keyed on (launch, args), so that meant
+inventing a launch argument to tell the variants apart, and the census of a
+cross image (taken by a HOST image at the same launch and args) could then
+never find its producer. The Safety Island (RTSS) bringup hit exactly that.
+
+The target is now DERIVED, never declared:
+
+* **One target, one model.** When every image of a (launch, args) runs on one
+  scheduling target, `nros configure` resolves `config/<stem>.yaml` for it, as
+  before. No existing workspace's model moves.
+* **Several targets, one model each.** When they span several, `nros configure` resolves
+  the unsuffixed model for the host (`posix`) and `config/<stem>.<target>.yaml`
+  for every other target, each with `--target <target>`. A split the bringup
+  no longer needs is deleted on the next configure.
+* **One locator.** Every reader that has an image in hand asks
+  `ws::image_model_rel` (the CLI) or `model_location::select_target_model` (the
+  `nros::main!` macro, after it resolves its board). Both answer the image's
+  own per-target model when sync wrote one, the shared model otherwise. The
+  cmake road passes the entry's board to `nros dev image model-path --board`.
+  A split is read off the resolved tree, because configure is the one place that
+  sees every image of the bringup and its board.
+* **One census per (launch, args).** A census records what the launch creates,
+  which the target does not change, so a per-target model shares the census of
+  the model it splits (`census_path_for_model`). The census producer is still
+  the host image at the same (launch, args); a bringup with no such host image
+  still refuses, naming the image to add.
+
+There is no `target` key on `[[model]]`: two images on one target at one
+(launch, args) already share a model by design, and no case needs an override
+yet. `nros-build` (the hand-written build-script road) still resolves the
+shared model; it has no board to ask.
 
 ## Open questions
 
