@@ -1,6 +1,8 @@
 # Phase 592 — Stack-floor walk precision
 
-**Status (2026-12-02). OPEN: W1 and W2 are done; W3-W6 are open.** Implements
+**Status (2026-12-02). OPEN: W1, W2 and W3 are done; W3b (per-site C
+narrowing) is next; W4's search rule waits on W3b's measurement (user
+ruling 2026-12-02, below); W5 and W6 are open.** Implements
 [RFC-0143](../design/0143-stack-walk-precision.md). Closes
 [issue 2550](../issues/2550-stack-walk-order-dependent-under-cycles.md) and
 [issue 2658](../issues/2658-stack-floor-walk-over-estimates-graph-and-param-images.md).
@@ -79,13 +81,59 @@ Recorded before W1, so each item's effect is a measured delta:
 
 ### W3 — C sites bind through their field or parameter (RFC-0143 D2)
 
-- **Owner:** unassigned.
-- **Status:** OPEN
+- **Owner:** aeon (session 133).
+- **Status:** DONE (2026-12-02).
+- **As built:**
+  - After the coarse bind, a caller is rebound to the functions its
+    channels hold, plus its direct calls, when every one of its sites
+    resolved (`site_channels.resolved_sets`, level 2).
+  - For a C function, every function it reaches by direct calls in its own
+    TU must resolve too, and none may hold inline assembly. GCC may have
+    inlined any of them, and their sites are then the caller's.
+  - A `static` two TUs define is skipped, and so is a Rust function with
+    inline assembly.
+  - Nothing is rebound unless every linked C TU was typed.
+  - A rebound edge's tier is `channel`, an upper bound like `c_type`.
+- **Measured** (the W2 walker, then this one, on the same builds):
+
+  | image | walk | largest cycle | callers rebound |
+  | --- | --- | --- | ---: |
+  | Nucleo Rust action server | 69,152 -> 66,296 B (-4.1 %) | 1,100 -> 1,010 | 65 |
+  | Nucleo C talker | 73,336 -> 73,052 B (-0.4 %) | 1,772 -> 1,683 | 71 |
+
 - In parallel with W2 (RFC-0143 Q2, ruled 2026-11-27); it does not wait on
   W2's measurement. Nested initialisers, the return-value channel, and the parameter channel; a cast,
   `memcpy` or escape keeps the coarse binding.
 - **Acceptance:** the share of C sites binding through a trusted channel, on
   the baseline images, against W7f's 37-43 %; the walks re-measured.
+
+### W3b — C sites narrowed per site, not per caller (user ruling 2026-12-02)
+
+- **Owner:** aeon (session 133).
+- **Status:** OPEN
+- **Why:** a per-tier ceiling on the Nucleo pair, measured before W3 was
+  built, found the cycle glued by ONE tier. That tier is C machine sites
+  bound by clang's coarse type: about 24,000 edges on the action server
+  and 43,000 on the C talker. Removing them alone (unsound) takes the
+  cycle from 1,100 to 139 functions on the action server and from 1,772 to
+  1,187 on the C talker. Every other tier alone moves it by under 2 %.
+  W3 rebinds a caller only when all of its sites resolve, which reaches
+  little of that tier.
+- **Acceptance:** the cycle size and the exact search's outcome on the
+  Nucleo pair after per-site narrowing, brought back to the user for W4.
+
+### Ruling (2026-12-02, the user, via the manager session)
+
+Measured before W3 was built: with every coarse C-site edge removed, the
+action server's remaining 139-function cycle still exhausts the exact search
+at 100 M expansions (72 s). So W4, with Q3's refusal of a spent budget,
+cannot pass on these images as ruled. The user ruled:
+
+1. Ship W3 now (the sound channel rebinding; 0.4-4 %).
+2. Next, W3b: narrow C indirect sites per site, and measure the cycle and
+   the exact search after it.
+3. W4's search rule (Q3, 2026-11-27) stands until W3b is measured; it is
+   reconsidered then.
 
 ### W4 — The exact search under a budget (RFC-0143 D3)
 
