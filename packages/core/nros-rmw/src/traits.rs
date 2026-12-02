@@ -3950,6 +3950,7 @@ pub trait Subscription {
                         gap: 0,
                         duplicate: false,
                         crc_valid: None,
+                        publisher_changed: false,
                     },
                 )
             })

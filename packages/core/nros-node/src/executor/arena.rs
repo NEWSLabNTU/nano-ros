@@ -2992,6 +2992,7 @@ where
                 gap: 0,
                 duplicate: false,
                 crc_valid: None,
+                publisher_changed: false,
             },
         );
         trace_cb_end(desc_idx);
