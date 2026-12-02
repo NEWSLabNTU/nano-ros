@@ -40,6 +40,7 @@
 //! state a launcher must report rather than crash in, and CI must refuse rather
 //! than choose — RFC-0097 D11).
 
+pub mod channel;
 pub mod checkout;
 pub mod dispatch;
 pub mod git_pin;
