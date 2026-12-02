@@ -124,6 +124,16 @@ set-e-bare-assignment:
 process-substitution-status:
     @python3 scripts/check-process-substitution-status.py
 
+# Issue 3092 -- the third sibling: `read -a X <<<"$(producer)"` keeps only the
+# producer's FIRST line, so a producer printing one flag per line hands the
+# array its first flag. `just ci quick` ran `nextest --cargo-profile` with no
+# value that way. Refuses a command substitution written straight into a
+# `read -a` here-string unless a `read-a-one-line:` comment states the
+# producer's one-line contract. Buildless, ~0.3 s, self-tests first.
+[private]
+read-array-substitution:
+    @python3 scripts/check-read-array-substitution.py
+
 # Issue 1476 — `git merge-base --is-ancestor` answers NO both when it walked
 # the history and found nothing, and when there is no history here to walk. A
 # shallow checkout produces the second, and a SELF-HOSTED runner's persistent

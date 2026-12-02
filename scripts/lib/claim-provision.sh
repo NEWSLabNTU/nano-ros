@@ -191,6 +191,7 @@ lane="${1:?usage: claim-provision.sh <lane> [--ci]}"
 CI_MODE=0
 [ "${2:-}" = "--ci" ] && CI_MODE=1
 decl="$(python3 scripts/lib/lane_provision.py lane "$lane")"
+# read-a-one-line: lane_provision.py prints ONE `tiers:` line, words space-separated.
 read -r -a LANE_TIERS <<<"$(sed -n 's/^tiers: //p' <<<"$decl")"
 ci_flag=()
 [ "$CI_MODE" = 1 ] && ci_flag=(--ci)

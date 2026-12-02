@@ -277,5 +277,5 @@ fi
 
 # Counted in the shell rather than with `grep -c`: same 0/1/>=2 conflation, and
 # a tool failure there would print a plausible number rather than a missing one.
-read -r -a _knob_names <<<"$(printf '%s' "$inventory" | tr '\n' ' ')"
+read -r -a _knob_names <<<"${inventory//$'\n'/ }"
 echo "cargo-dir-knob-key OK — ${#_knob_names[@]} knob(s) in the key, negative control collided as required."
