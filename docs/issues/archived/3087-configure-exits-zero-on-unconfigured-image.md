@@ -63,11 +63,18 @@ exit 0).
 
 ### Callers that relied on exit 0
 
-Searched: every `nros configure` / `nros sync` call in `justfile`, `just/`,
-`scripts/`, `cmake/` and `.github/workflows/`. Every call either names its
-image (and so already failed on a refusal), or is a bare configure of a
-repository workspace whose images either configure or are host-`skipped`.
-CI logs of the latest successful nightly (46825285031), live-peer
-(46825294057), host-tests (46825289748) and post-submit (46873222132) runs
-hold 398+ `skipped` lines and no `not configured` line, so no wrapper here
-depended on a refused image exiting 0, and no opt-out flag was added.
+One, found by the pre-push `check fast` run:
+`tests/cmake-workspace-system-required-tests.sh` (gate
+`check::workspace-system-required`), cases D-H. It ran a bare
+`nros configure` on a synthetic west workspace whose `zephyr` image has no
+launch file, so the image is refused (no model, so no entity counts), and the
+test needed only what C1 writes for the `dev image facts` query that follows.
+It now runs `nros dev bindings` (C1 alone), and D-H pass unchanged.
+
+Searched beyond it: every `nros configure` / `nros sync` call in `justfile`,
+`just/`, `scripts/`, `cmake/` and `.github/workflows/`. Each one either names
+its image (and so already failed on a refusal), or configures a repository
+workspace whose images either configure or are host-`skipped`. The logs of
+the latest successful nightly (46825285031), live-peer (46825294057),
+host-tests (46825289748) and post-submit (46873222132) runs hold 398+
+`skipped` lines and no `not configured` line, so no opt-out flag was added.
