@@ -305,8 +305,9 @@ this item's own negative test, and `just check c` is green.
 
 Owner: nros 139 (2026-11-24).
 
-- **Status:** OPEN. Ruled 2026-11-24 (user): one queryable per managed NODE, not per
-  image; RFC-0128 D7 is amended with the reason. Groundwork in progress:
+- **Status:** DONE (2026-12-02; code in #4811, acceptance measured below). Ruled
+  2026-11-24 (user): one queryable per managed NODE, not per image; RFC-0128 D7
+  is amended with the reason. The steps:
 
 Inside the zenoh backend, with no vtable or ABI change (manager, 2026-11-24):
 nros-node keeps five ordinary servers per managed node, and Cyclone and XRCE
@@ -363,6 +364,31 @@ Acceptance:
 - `ros2 lifecycle nodes/get/set/list` behave as in W9.
 - The image declares one lifecycle queryable per managed node, read from the
   shim's count.
+
+Measured 2026-12-02, host 139, at 18bc9cf47c (main 10c28f9d5a plus this branch): a scratch
+Linux zenoh image of features' `c_lifecycle_talker_pkg` with three
+`<lifecycle_node>`s (`/lc_one`, `/lc_two`, `/lc_three`, built with
+`RCLC_C_COMPONENT_MAX_INSTANCES=3`), beside stock rclcpp `lifecycle_talker`
+(`/lc_talker`, the `lifecycle` demo package, Humble) on one `rmw_zenohd`:
+
+- `ros2 node list` and `ros2 lifecycle nodes` both list exactly the four
+  nodes; `ros2 lifecycle get` answers `active [3]` for each of the three
+  (`[lifecycle] autostart = "active"`) and `unconfigured [1]` for the rclcpp
+  node.
+- `ros2 service list -t`, each node's rows with its name replaced: all three
+  nano-ros nodes are IDENTICAL to `/lc_talker`, 11 services with the same
+  types (the five lifecycle services, including `get_transition_graph` typed
+  `GetAvailableTransitions` as rclcpp types it, and the six parameter
+  services).
+- `ros2 topic list -t`: each node has exactly `/<node>/transition_event
+  [lifecycle_msgs/msg/TransitionEvent]`, as `/lc_talker` does.
+- `ros2 lifecycle set/list` on two managed nodes, and the comparison with
+  `lifecycle_talker` in every primary state, are
+  `tests/lifecycle_pair_interop.rs` (W9); the declared-vs-derived queryable
+  count is `nros-rmw-zenoh`'s `lifecycle_group` test.
+
+The image also logged issue 3041's `/parameter_events ... were not
+published` once at boot (3 events, one per node).
 
 ### W5 — DDS backends and the derived pools (D7)
 
