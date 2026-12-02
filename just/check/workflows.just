@@ -953,6 +953,14 @@ release-fixture-intermediates:
 cli-submodule-sync:
     @bash scripts/lib/sync-cli-submodule.sh --selftest
 
+# A job that can run on a self-hosted runner uses `!cancelled()`, never
+# `always()`: `always()` starts the job on a CANCELLED run too, and holds a
+# machine someone cancelled the run to free (run-matrix's pairwise job did, twice,
+# on 2026-12-02). Hosted aggregators keep `always()`. Static; self-test first.
+[private]
+workflow-self-hosted-cancel:
+    @python3 scripts/check-workflow-self-hosted-cancel.py
+
 # nano-ros is PUBLIC and the self-hosted runners share machines with unrelated
 # research work. A self-hosted job reachable from a fork's `pull_request` runs
 # contributor code on that hardware. The property held by care alone until

@@ -579,13 +579,16 @@ jobs:
   # look like one that passed. `coverage-matrix-nightly` reports the skip.
   matrix-nightly:
     name: tier 2 nightly (pairwise cover)
-    # phase-559 W5a — moved from nightly.yml. `needs: [matrix]` + `always()`:
+    # phase-559 W5a — moved from nightly.yml. `needs: [matrix]` + `!cancelled()`:
     # this and tier 2 both request `nros-heavy` (issue 2663), so they share
     # the one heavy runner and run in sequence there, and a red tier 2 must not
     # skip the pairwise cover. It no longer waits for tier 1, which runs on
-    # another host (see the tier 1 job).
+    # another host (see the tier 1 job). `!cancelled()`, not `always()`: a
+    # cancelled run must not start pairwise on the heavy runner. `always()` did,
+    # twice on 2026-12-02, and held 118 through a disk sweep
+    # (`check-workflow-self-hosted-cancel`).
     needs: [matrix]
-    if: ${{ always() && vars.NROS_SELF_HOSTED_READY == 'true' }}
+    if: ${{ !cancelled() && vars.NROS_SELF_HOSTED_READY == 'true' }}
     # `nros-heavy`: see the tier 2 job above (issue 2663).
     runs-on: [self-hosted, linux, nros-qemu, nros-sdk-zephyr, nros-big, nros-heavy]
     # NO green run in the last 60. The longest completed run was 243.8 min
