@@ -1010,12 +1010,6 @@ workflow-matrix-expansion:
 cadence-jobs:
     @python3 scripts/check-cadence-jobs.py
 
-# phase-489 W6 — the self-hosted fixture lanes build in a persistent tree
-# beside the checkout (`scripts/ci/fixture-tree.sh`). Holds the workflow half
-# (self-hosted only, never a merge-gating job, every step and upload in the
-# tree, every self-hosted `just build` job in it) and runs the script's own
-# self-test (build output kept, tracked edits undone, an unchanged source keeps
-# its mtime across a pull, an over-age tree goes cold).
 # #5208 W11c — the issues mirror's writer and reader agree on one schema:
 # the exporter's and the reader's self-tests (header, order, exact keys, empty
 # connections, age, a truncated or unknown-schema file refused). Buildless.
@@ -1024,6 +1018,12 @@ issues-mirror:
     @python3 scripts/issues/mirror-export.py --self-test
     @python3 scripts/lib/issues_mirror.py
 
+# phase-489 W6 — the self-hosted fixture lanes build in a persistent tree
+# beside the checkout (`scripts/ci/fixture-tree.sh`). Holds the workflow half
+# (self-hosted only, never a merge-gating job, every step and upload in the
+# tree, every self-hosted `just build` job in it) and runs the script's own
+# self-test (build output kept, tracked edits undone, an unchanged source keeps
+# its mtime across a pull, an over-age tree goes cold).
 [group("checks")]
 fixture-tree-persistence:
     @python3 scripts/check-fixture-tree-persistence.py
