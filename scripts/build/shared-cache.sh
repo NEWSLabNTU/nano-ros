@@ -20,9 +20,15 @@
 #     after 901 s), and it re-lists every entry on every later push.
 #   * The synced dir is DEDICATED to nano-ros (`NROS_SHARED_CACHE_DIR`,
 #     default `~/.cache/sccache-nano-ros`), never the host's general sccache
-#     dir, which holds every other project's objects. The pull restarts the
-#     server with `SCCACHE_DIR` pointing at it; `status` warns when the running
-#     server uses another dir.
+#     dir, which holds every other project's objects.
+#   * nano-ros gets its OWN sccache server: its own port, the dedicated dir and
+#     the basedirs, set by scripts/build/shared-cache-env.sh in every compile
+#     entry point, so whichever compile starts the server starts the right one
+#     and no other project's compile can (241's acceptance run: a default-port
+#     server auto-started by another compile during a long pull left the build
+#     on the general dir). A pull that fails still leaves the server on the
+#     dedicated dir: the fallback is the local dedicated cache, never another
+#     dir.
 #     `--ignore-existing` in both directions: an entry is content-addressed,
 #     so a name that exists already holds the same bytes, and two hosts never
 #     fight over one file.
@@ -48,15 +54,16 @@
 # an I/O timeout, and the whole sync has a wall timeout. Any failure prints one
 # line and exits 0, and the build then compiles from the local cache.
 #
-# Usage: shared-cache.sh pull | push | status
+# Usage: shared-cache.sh pull | push | status | zero | stop
 set -uo pipefail
 
 verb="${1:-status}"
 conf="${XDG_CONFIG_HOME:-$HOME/.config}/nano-ros/shared-cache.env"
-if [ -f "$conf" ]; then
-    # shellcheck disable=SC1090
-    set -a; . "$conf"; set +a
-fi
+# The config, and nano-ros's own server: SCCACHE_SERVER_PORT, SCCACHE_DIR and
+# SCCACHE_BASEDIRS, exactly as every compile entry point sets them.
+# shellcheck source=scripts/build/shared-cache-env.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/shared-cache-env.sh"
+nros_shared_cache_env
 remote="${NROS_SHARED_CACHE_REMOTE:-}"
 wall="${NROS_SHARED_CACHE_TIMEOUT:-900}"
 sccache="${NROS_SCCACHE_REAL:-$(command -v sccache 2>/dev/null || true)}"
@@ -76,9 +83,8 @@ if ! command -v rsync >/dev/null 2>&1; then
     exit 0
 fi
 
-# The dedicated nano-ros cache dir; the pull starts the server on it.
-local_dir="${NROS_SHARED_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/sccache-nano-ros}"
-local_dir="${local_dir%/}"
+# The dedicated nano-ros cache dir (nros_shared_cache_env set SCCACHE_DIR).
+local_dir="$SCCACHE_DIR"
 mkdir -p "$local_dir"
 remote="${remote%/}/"
 # Entries newer than this were written since the last successful sync. The
@@ -128,12 +134,20 @@ case "$verb" in
         else
             rm -f "$stamp"
         fi
+        # Whether or not the pull succeeded: the fallback is the local
+        # DEDICATED cache, never another dir. The server is nano-ros's own
+        # (its port, dir and basedirs come from nros_shared_cache_env, as for
+        # every compile), so a start that finds it already running ("Address
+        # in use") means a nano-ros compile started it with the same
+        # environment, which is fine.
         if [ "$restart" = 1 ]; then
-            # Started here, so it gets this host's SCCACHE_BASEDIRS from the
-            # config, the dedicated dir, and sizes the cache including what
-            # was just pulled.
-            SCCACHE_DIR="$local_dir" "$sccache" --start-server >/dev/null 2>&1 \
-                || say "sccache server did not start (the first compile starts it)"
+            "$sccache" --start-server >/dev/null 2>&1 || true
+        fi
+        loc="$("$sccache" --show-stats 2>/dev/null | sed -n 's/^Cache location *Local disk: *"\{0,1\}\([^"]*\)"\{0,1\}$/\1/p')" || loc=""
+        if [ "${loc%/}" = "$local_dir" ]; then
+            say "server on port $SCCACHE_SERVER_PORT caches in $local_dir"
+        else
+            say "WARNING: the server on port $SCCACHE_SERVER_PORT reports '${loc:-nothing}', not $local_dir"
         fi
         ;;
     push)
@@ -157,16 +171,22 @@ case "$verb" in
         rm -f "$list"
         ;;
     status)
-        say "on: $local_dir <-> $remote (basedirs: ${SCCACHE_BASEDIRS:-unset})"
+        say "on: $local_dir <-> $remote (port $SCCACHE_SERVER_PORT, basedirs: ${SCCACHE_BASEDIRS:-unset})"
         stats="$("$sccache" --show-stats 2>/dev/null)" || stats=""
         printf '%s\n' "$stats" | grep -E 'Cache hits|Cache misses|Cache location|Cache size|Base directories' || true
         loc="$(printf '%s\n' "$stats" | sed -n 's/^Cache location *Local disk: *"\{0,1\}\([^"]*\)"\{0,1\}$/\1/p')"
         if [ -n "$loc" ] && [ "${loc%/}" != "$local_dir" ]; then
-            say "WARNING: the running server caches in $loc, not $local_dir; run \`just cache pull\` with no build running to restart it"
+            say "WARNING: the server on port $SCCACHE_SERVER_PORT caches in $loc, not $local_dir; stop it (\`SCCACHE_SERVER_PORT=$SCCACHE_SERVER_PORT sccache --stop-server\`) with no build running"
         fi
         ;;
+    zero|stop)
+        # nano-ros's own server, by its port: a bare `sccache --zero-stats`
+        # or `--stop-server` reaches the DEFAULT port, i.e. another server.
+        if [ "$verb" = zero ]; then "$sccache" --zero-stats >/dev/null 2>&1; else "$sccache" --stop-server >/dev/null 2>&1; fi \
+            || say "$verb: no server on port $SCCACHE_SERVER_PORT"
+        ;;
     *)
-        echo "usage: shared-cache.sh pull | push | status" >&2
+        echo "usage: shared-cache.sh pull | push | status | zero | stop" >&2
         exit 2
         ;;
 esac

@@ -4254,7 +4254,7 @@ setup-disk-sweep:
 # failure is one warning line, never a failed build. `scripts/build/
 # shared-cache.sh` has the design. `pull` runs before `ci gate` and
 # `build-test-fixtures`, and `push` after them.
-# Sync the shared compiler cache with the NAS: pull | push | status
+# Sync the shared compiler cache with the NAS: pull | push | status | zero | stop
 [group("maintenance")]
 cache verb="status":
     @bash scripts/build/shared-cache.sh {{verb}}

@@ -12,4 +12,8 @@
 # `-flto=jobserver`), so the launcher drops it for the whole compile and the
 # server it may start can never join. Used where a build hands sccache to
 # CMake as `CMAKE_<LANG>_COMPILER_LAUNCHER`.
+# #5202 — the same server as the Rust wrapper's when the shared cache is on.
+# shellcheck source=scripts/build/shared-cache-env.sh
+. "$(cd "$(dirname "$0")" && pwd -P)/../build/shared-cache-env.sh"
+nros_shared_cache_env
 exec env -u MAKEFLAGS -u MFLAGS -u CARGO_MAKEFLAGS sccache "$@"

@@ -15,7 +15,7 @@ t="$(mktemp -d)"; trap 'rm -rf "$t"' EXIT
 mkdir -p "$t/cfg/nano-ros" "$t/a" "$t/b" "$t/remote"
 cat >"$t/sccache" <<STUB
 #!/usr/bin/env bash
-echo "\$*\${SCCACHE_DIR:+ dir=\$SCCACHE_DIR}" >>"$t/calls"
+echo "\$*\${SCCACHE_DIR:+ dir=\$SCCACHE_DIR}\${SCCACHE_SERVER_PORT:+ port=\$SCCACHE_SERVER_PORT}" >>"$t/calls"
 STUB
 chmod +x "$t/sccache"
 # Every agent session on a host shares one uid, so a real `pgrep` sees their
@@ -30,7 +30,7 @@ has() { [[ $'\n'"$(<"$1")"$'\n' == *"$2"* ]]; }
 check() { if eval "$2"; then echo "  ok   $1"; else echo "  FAIL $1"; fail=1; fi; }
 sc() {  # <cache dir> <verb> [idle|busy]
     env -u SCCACHE_DIR PATH="$t/${3:-idle}:$PATH" XDG_CONFIG_HOME="$t/cfg" \
-        NROS_SHARED_CACHE_DIR="$1" NROS_SCCACHE_REAL="$t/sccache" \
+        NROS_SHARED_CACHE_DIR="$1" NROS_SHARED_CACHE_PORT=4321 NROS_SCCACHE_REAL="$t/sccache" \
         bash "$here/scripts/build/shared-cache.sh" "$2" 2>"$t/err"
 }
 
@@ -48,7 +48,7 @@ check "pull never overwrites an entry the host has" '[ "$(cat "$t/b/0/1/entry")"
 check "pull keeps the host's own entries" '[ -f "$t/b/keep" ]'
 sc "$t/a" pull; echo extra >"$t/remote/extra"; sc "$t/a" pull
 check "pull brings new remote entries" '[ -f "$t/a/extra" ]'
-check "pull stops then restarts the server when idle" 'has "$t/calls" $'"'"'\n--stop-server\n'"'"' && has "$t/calls" "--start-server dir=$t/a"'
+check "pull stops then restarts nano-ros's own server (its port, the dedicated dir) when idle" 'has "$t/calls" "--stop-server dir=$t/a port=4321" && has "$t/calls" "--start-server dir=$t/a port=4321"'
 : >"$t/calls"; sc "$t/a" pull busy
 check "pull leaves the server alone while a compiler runs" '! has "$t/calls" -server'
 
@@ -71,6 +71,8 @@ echo "NROS_SHARED_CACHE_TIMEOUT=30" >>"$t/cfg/nano-ros/shared-cache.env"
 s0=$(date +%s); sc "$t/a" push; rc=$?; dt=$(( $(date +%s) - s0 ))
 check "an unreachable remote warns and exits 0" '[ $rc -eq 0 ] && has "$t/err" FAILED'
 check "and is bounded (${dt}s <= 40s)" '[ $dt -le 40 ]'
+: >"$t/calls"; sc "$t/a" pull
+check "a FAILED pull still starts the server on the dedicated dir (241's acceptance run)" 'has "$t/err" FAILED && has "$t/calls" "--start-server dir=$t/a port=4321"'
 echo "NROS_SHARED_CACHE_REMOTE=$t/remote2" >"$t/cfg/nano-ros/shared-cache.env"
 sc "$t/a" push
 check "a failed push's entries go up with the next push" '[ -f "$t/remote2/2/later" ]'
