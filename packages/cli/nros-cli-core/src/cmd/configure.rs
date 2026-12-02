@@ -80,6 +80,9 @@ pub struct Outcome {
     /// `(stamp key, error)` of each image the caller did not name whose
     /// stages 2-4 failed for a reason other than a preflight refusal (Ruling
     /// R22). No stamp is recorded, so the next configure tries it again.
+    /// The other images still configure; `nros configure` then exits
+    /// non-zero naming these ([`run`]), while `nros build` / `nros run`
+    /// ([`ensure_current`]) go on to the image they were asked for.
     pub not_configured: Vec<(String, String)>,
     /// How many times C1 (`ws::run_sync`) ran, counted where it starts. One
     /// when anything ran: a configure that must sync twice to converge is a
@@ -96,7 +99,28 @@ struct Target {
 }
 
 pub fn run(args: Args) -> Result<()> {
-    configure(args).map(|_| ())
+    refuse_not_configured(&configure(args)?)
+}
+
+/// The exit a configure ends with: an error naming every image it left
+/// unconfigured (Ruling R22's `not configured` line), so a script running
+/// `nros configure` stops on it instead of passing on a project that cannot
+/// build. Each image was already reported and every other image configured
+/// and stamped, so the error only counts them. An image this host cannot
+/// build (`skipped`, a preflight refusal with a stamp) is not one: a
+/// workspace that declares images for SDKs this host lacks still configures
+/// clean.
+fn refuse_not_configured(out: &Outcome) -> Result<()> {
+    if out.not_configured.is_empty() {
+        return Ok(());
+    }
+    let keys: Vec<&str> = out.not_configured.iter().map(|(k, _)| k.as_str()).collect();
+    Err(eyre::eyre!(
+        "configure: {} image(s) not configured: {} (each reason is printed above; \
+         `nros build <image>` prints the whole error)",
+        keys.len(),
+        keys.join(", ")
+    ))
 }
 
 /// [`run`], returning what it did.
@@ -512,9 +536,10 @@ fn configure_project(
                 }
                 // Ruling R22: an image nobody named that fails stages 2-4 for
                 // any other reason is reported and left unconfigured, with no
-                // stamp, so the next configure tries it again. C1 succeeded,
-                // which is what `nros sync` exited 0 on; `nros build` of that
-                // image then fails on its own error.
+                // stamp, so the next configure tries it again. The other
+                // images still configure, and `nros configure` then exits
+                // non-zero naming it (`refuse_not_configured`); `nros build`
+                // of that image fails on its own error.
                 None => {
                     // A coded refusal keeps its head line (`error[NROS-…]: …`): the
                     // code is the route to the rest, and `nros build` of the
