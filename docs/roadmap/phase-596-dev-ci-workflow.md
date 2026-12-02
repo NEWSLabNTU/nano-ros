@@ -112,13 +112,35 @@ Measured before R1 and after R4. Each item says which metric it moves.
 - Hosted GitHub runners keep the GitHub Actions cache. A cargo target directory is never shared
   across workspace roots (GL-0139).
 - The WebDAV container with per-host tokens is the documented upgrade if the sync delay hurts.
+- **Scope (user ruling, 2026-12-02): the runners first.** sccache 0.17's `SCCACHE_BASEDIRS`
+  rewrites only C/C++ preprocessor output. A Rust key still carries the compile's cwd (the
+  workspace root) and the `-C metadata` of a path dependency outside its workspace root. nros 175
+  measured one commit at two checkout paths: 2/452 hits (0.44 %); at the same path, 99.43 %.
+  So the shared cache serves the self-hosted runners, which build at one fixed path, and the
+  same-path hosts. Agent worktrees keep their per-host cache until W6b lands.
 - **Acceptance:**
-  - a cold build on a second host, after a sync, of a commit another host built shows
-    **over 80%** cache hits, measured and recorded here;
+  - a cold build of a commit another host built, after a sync, at the SAME checkout path
+    (the runners' fixed path) shows **over 80%** cache hits, measured and recorded here;
   - a build completes with the NAS unreachable;
   - a push after a build sends only the new entries and finishes within a minute;
   - the runners' key cannot read or write outside the cache folder;
   - local time-to-push is measured before and after.
+
+### W6b — Rust keys without the checkout path: a carried sccache patch
+
+- **Status:** OPEN
+- **Owner:** nros 118.
+- Teach sccache's Rust hasher the basedirs: strip the configured prefixes from the cwd, the
+  path-valued arguments (`--out-dir`, `-L`, `--extern`, the source path), the path-valued
+  `CARGO_*` environment, and the `-C metadata` of an out-of-root path dependency. It is carried
+  as a patch in our pinned build (`0.17.0-nros1`, `nros-sdk-index.toml`) and offered upstream,
+  like the other vendored forks: a patch branch on our fork, with upstream contribution as a
+  separate line.
+- **Acceptance:**
+  - one commit built at two different checkout paths on one host, with the shared dir and
+    basedirs configured, shows **over 80%** Rust cache hits on the second build;
+  - the same check passes across two hosts after a sync;
+  - agent worktrees then join the shared cache, and AGENTS.md drops the same-path limit.
 
 ### W7 — R4: flakes classified by the solo re-run (D4)
 

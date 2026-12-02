@@ -36,8 +36,19 @@
 #     cargo target dir is shared, even between workspace roots on one host).
 #   * Cache keys must agree across hosts. That needs the same sccache (pinned
 #     in nros-sdk-index.toml), the same compilers, and the same
-#     `SCCACHE_BASEDIRS`, which strips each host's checkout prefix out of the
-#     key. The pull restarts the server with the configured basedirs.
+#     `SCCACHE_BASEDIRS`. The pull restarts the server with the configured
+#     basedirs.
+#
+# SCOPE: RUNNERS AND SAME-PATH BUILDS (user ruling, 2026-12-02). sccache 0.17's
+# basedirs rewrites only C/C++ PREPROCESSOR output. A Rust key still carries
+# the absolute checkout path: the compile's cwd (the workspace root), and the
+# `-C metadata` of a path dependency outside its workspace root. Measured by
+# nros 175 on #5228: one commit at two paths hit 2/452 (0.44 %); at the same
+# path, 346/348. So the cache pays where builds share ONE path, i.e. the
+# self-hosted runners (`/home/runner/_work/<repo>/<repo>` on every host), and
+# gives agent worktrees, each at its own path, their C/C++ objects only.
+# Sharing Rust objects across paths needs sccache's Rust hasher taught the
+# basedirs: a carried patch, filed as a follow-up.
 #
 # CONFIGURATION — one file per host, never in the repo, because it names a
 # host's key and paths:
@@ -174,6 +185,7 @@ case "$verb" in
         say "on: $local_dir <-> $remote (port $SCCACHE_SERVER_PORT, basedirs: ${SCCACHE_BASEDIRS:-unset})"
         stats="$("$sccache" --show-stats 2>/dev/null)" || stats=""
         printf '%s\n' "$stats" | grep -E 'Cache hits|Cache misses|Cache location|Cache size|Base directories' || true
+        say "scope: Rust objects hit only at the same checkout path (here: $(git rev-parse --show-toplevel 2>/dev/null || pwd)); C/C++ objects hit across paths"
         loc="$(printf '%s\n' "$stats" | sed -n 's/^Cache location *Local disk: *"\{0,1\}\([^"]*\)"\{0,1\}$/\1/p')"
         if [ -n "$loc" ] && [ "${loc%/}" != "$local_dir" ]; then
             say "WARNING: the server on port $SCCACHE_SERVER_PORT caches in $loc, not $local_dir; stop it (\`SCCACHE_SERVER_PORT=$SCCACHE_SERVER_PORT sccache --stop-server\`) with no build running"
