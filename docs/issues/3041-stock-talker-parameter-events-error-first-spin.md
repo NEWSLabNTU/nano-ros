@@ -6,7 +6,7 @@ type: bug
 severity: medium
 area: [runtime, params, cli]
 found: 2026-11-30
-related: [2023, phase-578]
+related: [2023, phase-578, phase-554]
 ---
 
 ## What happens
