@@ -333,4 +333,4 @@ runner scripts — live in the [Platform Guides](../../../book/src/guide/platfor
 - [`examples/README.md`](https://github.com/NEWSLabNTU/nano-ros/blob/main/examples/README.md)
   — coverage matrix + intentionally-empty cells
 - [`examples/templates/multi-package-workspace/`](https://github.com/NEWSLabNTU/nano-ros/tree/main/examples/templates/multi-package-workspace)
-  — Pattern A copy-out template
+  — copy-out workspace template (three languages, one bringup each)

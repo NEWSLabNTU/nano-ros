@@ -1,0 +1,19 @@
+# What the Rust consumer deploys to: the board, the RMW and the node it boots.
+# `nros build` generates the entry for each image here. Switching board is
+# editing `[image.*] board` and re-running `nros configure`.
+
+[system]
+name = "rust_consumer"
+rmw = "zenoh"
+domain_id = 0
+default_images = ["linux"]
+
+[[component]]
+pkg = "rust_consumer"
+class = "rust_consumer::Consumer"
+name = "rust_consumer"
+
+# Host build. The locator and domain stay runtime env on Linux
+# (`NROS_LOCATOR` / `ROS_DOMAIN_ID`); the board applies only the node name.
+[image.linux]
+board = "linux"

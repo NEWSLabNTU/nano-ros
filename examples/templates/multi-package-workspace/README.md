@@ -10,76 +10,52 @@ packages sharing one nano-ros source tree.
 ```
 multi-package-workspace/
 ├── README.md
-├── build-all.sh                   # one-shot build driver
+├── build-all.sh                   # `nros configure` + `nros build`
 └── src/
-    ├── pkg_c_talker/              # C package — publishes /chatter
+    ├── pkg_c_talker/              # C node package — publishes /chatter
     │   ├── package.xml
     │   ├── CMakeLists.txt
     │   └── src/Talker.c
-    ├── pkg_cpp_listener/          # C++ package — subscribes /chatter
+    ├── pkg_c_talker_bringup/      # what the C talker runs on
+    │   ├── package.xml
+    │   └── system.toml
+    ├── pkg_cpp_listener/          # C++ node package — subscribes /chatter
     │   ├── package.xml
     │   ├── CMakeLists.txt
     │   └── src/{Listener.cpp,Listener.hpp}
-    └── pkg_rust_publisher/        # Rust package — alt publisher
+    ├── pkg_cpp_listener_bringup/  # what the C++ listener runs on
+    │   ├── package.xml
+    │   └── system.toml
+    ├── pkg_rust_publisher/        # Rust node package — alt publisher
+    │   ├── package.xml
+    │   ├── Cargo.toml
+    │   └── src/lib.rs
+    └── pkg_rust_publisher_bringup/  # what the Rust publisher runs on
         ├── package.xml
-        ├── Cargo.toml
-        ├── system.toml            # the board/RMW/domain it deploys to
-        └── src/{lib.rs,main.rs}
+        └── system.toml
 ```
 
-There is no `.cargo/config.toml` in the Rust package and no workspace-root
-`Cargo.toml`: `nros configure` writes what the board choice implies
-into `build/<image>/`, and the build reads it from there.
+Each node package holds only its node: no `main`, no board, no root build file.
+Each bringup's `system.toml` names the board, the RMW and the node, and
+its one `[image.*]` (`c_talker`, `cpp_listener`, `rust_publisher`) is the
+program `nros build` generates an entry for and builds.
+Three bringups, so three independent programs that talk over `/chatter`.
 
-### …and no `.colcon_workspace`, deliberately
-
-Every other multi-package tree under `examples/` carries a tracked
-`.colcon_workspace` at its root — the marker `detect_workspace_root` answers with
-before it ever looks at a `Cargo.toml`. This one does not, because **it has no
-bringup.** The three packages here are three INDEPENDENT single-package projects
-that share one nano-ros checkout: each carries its own root build file, and
-`pkg_rust_publisher` carries its own `[workspace]` table and its own
-`system.toml` (Form-1 self-bringup). There is no `src/demo_bringup/` whose
-`[image.*]` composes them into one program, which is the thing a workspace root
-exists to be found from.
-
-Measured 2026-09-27, with no marker: `nros list` and `nros configure` resolve this
-directory, `nros build --dry-run` plans all three packages, and a bare
-`cargo check` in `src/pkg_rust_publisher` expands `nros::main!` cleanly — because
-that package's own `[workspace]` is the root, which is the right answer. Adding a
-marker here changed none of those, and
-`scripts/check-template-copy-out.sh multi-package-workspace` builds the tree from
-a copy with no `.git` above it (3 artifacts). So the marker would state something
-untrue about the shape and buy nothing.
-
-`check-bringup-workspace-root` is the gate that keeps this honest in both
-directions: it requires the declaration of every tree that DOES have a bringup,
-and asks nothing of a tree like this one.
-
-In a real Pattern A workspace, `src/nano-ros/` is the nano-ros checkout
-(or symlink) alongside the user packages. This in-repo demo
-references the parent checkout via relative paths
-(`../../../../../packages/api/nros` etc.) so the example tree stays
-self-contained inside the nano-ros source repo.
+There is no `.cargo/config.toml` and no workspace-root `Cargo.toml` or
+`CMakeLists.txt`: `nros configure` writes what each image needs under `build/`,
+and the build reads it from there.
 
 ## What it shows
 
-* **One nano-ros source per workspace.** Both CMake packages
-  `add_subdirectory(<path-to-nano-ros>)` — there is no
-  install prefix to populate up front. The Rust package names nano-ros
-  crates registry-style and `nros configure` resolves them against the same
-  checkout — the resolution is generated, never hand-written.
-* **Three audiences, one entry.** C (rclc-shaped), C++ (rclcpp-shaped),
-  Rust (rclrs-shaped) packages co-exist; their build files differ by
-  ~10 lines of CMake / Cargo each.
-* **Workspace-shared codegen cache.** `NROS_GEN_CACHE_DIR` lets
-  `std_msgs__nano_ros_c` and `std_msgs__nano_ros_cpp` build **once**
-  across the C + C++ packages. Without the cache, each package would
-  regenerate the bindings independently.
-* **`NanoRos::NanoRos` umbrella target.** `add_subdirectory(nano-ros)`
-  exposes `NanoRos::NanoRos` / `NanoRos::NanoRosCpp` INTERFACE
-  targets that transitively wire the RMW staticlib + platform shim
-  + the per-app fixup hook `nros_platform_link_app(target)`.
+* **Three languages, one workflow.** C (rclc-shaped), C++ (rclcpp-shaped) and
+  Rust (rclrs-shaped) node packages co-exist, and one `nros build` builds all
+  three programs.
+* **The node is portable; the bringup decides where it runs.** Switching board
+  is editing `[image.*] board` in a bringup and re-running `nros configure`;
+  the node packages do not change.
+* **Registry-style Rust dependencies.** The Rust package names nano-ros crates
+  by version, and `nros configure` resolves them against the nano-ros it
+  finds, so the template still builds when copied out of this checkout.
 
 ## Prerequisites
 
@@ -92,39 +68,23 @@ source ./activate.sh
 nros setup linux --rmw zenoh           # host toolchains + the zenoh router
 ```
 
-No install step — there is no `install-local` recipe. The
-source tree IS the consumption surface.
+No install step: the source tree IS the consumption surface.
 
-## Build the three packages
-
-Each package is built by its own language's driver; the board, the RMW and the
-domain are never on a command line.
+## Build
 
 ```bash
 cd examples/templates/multi-package-workspace
-
-# C and C++ — their own CMake. No `nros configure`: a C/C++ package's message
-# bindings are a CMake-time output.
-cmake -S src/pkg_c_talker -B src/pkg_c_talker/build \
-      -DNROS_GEN_CACHE_DIR="$PWD/build/nros-gen-cache"
-cmake --build src/pkg_c_talker/build
-cmake -S src/pkg_cpp_listener -B src/pkg_cpp_listener/build \
-      -DNROS_GEN_CACHE_DIR="$PWD/build/nros-gen-cache"
-cmake --build src/pkg_cpp_listener/build
-
-# Rust — its `system.toml` declares `[image.linux]`.
-cd src/pkg_rust_publisher && nros configure && nros build
+nros configure
+nros build                             # all three images; or ./build-all.sh
 ```
 
-`build-all.sh` is the one-shot driver for the same three builds; it also sets
-`NROS_GEN_CACHE_DIR` to a shared scratch dir so the `std_msgs` C/C++
-bindings are generated once across both CMake packages.
+Each bringup declares its image as its default (`default_images`), so a bare
+`nros build` builds every program; `nros build c_talker` builds one.
+`nros build` prints where each artifact landed:
 
-Per-package output:
-
-* `src/pkg_c_talker/build/pkg_c_talker`
-* `src/pkg_cpp_listener/build/pkg_cpp_listener`
-* `src/pkg_rust_publisher/build/linux/target/debug/pkg_rust_publisher`
+* `build/posix-zenoh-linux-pkg_c_talker_bringup-c_talker/cmake/c_talker_entry`
+* `build/posix-zenoh-linux-pkg_cpp_listener_bringup-cpp_listener/cmake/cpp_listener_entry`
+* `build/posix-zenoh/rust_publisher_entry/target/debug/rust_publisher_entry` (the Rust publisher)
 
 ## Run
 
@@ -135,10 +95,10 @@ In separate terminals:
 ZENOH_CONFIG_OVERRIDE='listen/endpoints=["tcp/127.0.0.1:7447"];scouting/multicast/enabled=false' ros2 run rmw_zenoh_cpp rmw_zenohd &
 
 # 2. C talker
-./src/pkg_c_talker/build/pkg_c_talker
+./build/posix-zenoh-linux-pkg_c_talker_bringup-c_talker/cmake/c_talker_entry
 
 # 3. C++ listener (in another terminal)
-./src/pkg_cpp_listener/build/pkg_cpp_listener
+./build/posix-zenoh-linux-pkg_cpp_listener_bringup-cpp_listener/cmake/cpp_listener_entry
 ```
 
 Each listener should print `received: N` once per second.
@@ -146,7 +106,7 @@ Each listener should print `received: N` once per second.
 For a Rust↔C interop demo, swap step 2 with:
 
 ```bash
-./src/pkg_rust_publisher/build/linux/target/debug/pkg_rust_publisher
+./build/posix-zenoh/rust_publisher_entry/target/debug/rust_publisher_entry
 ```
 
 The C++ listener picks up either publisher's stream — both round-trip
@@ -154,20 +114,12 @@ through the same `std_msgs/Int32` wire format.
 
 ## Colcon integration
 
-The packages are declared via `package.xml` so a workspace that uses
-`colcon build` discovers them. The standard
-`colcon build --packages-select pkg_c_talker pkg_cpp_listener
-pkg_rust_publisher` invocation works once a `colcon` environment is
-sourced; the in-repo `build-all.sh` exists for users without a
-ROS 2 distro on hand (or who don't want to install colcon).
+Every package declares itself in `package.xml`, so `colcon build` discovers
+them; with the `colcon_nano_ros` extension installed it builds them through
+`nros` (`build_type` `nros_cmake` / `nros_cargo`).
 
 ## Open follow-ups
 
-* A workspace-level `Cargo.toml` is **not** the plan and will not
-  arrive: a workspace is a directory of packages with
-  no root build file, and the cargo settings a package needs are
-  generated per image under `build/`. The old `.cargo/config.toml`
-  shim this template used to carry is gone for the same reason.
-* Rust codegen is still per-package — the `NROS_GEN_CACHE_DIR`
-  sharing that the C and C++ packages get has no cargo-side
-  equivalent yet.
+* A workspace-level `Cargo.toml` is **not** the plan and will not arrive: a
+  workspace is a directory of packages with no root build file, and the cargo
+  settings an image needs are generated per image under `build/`.

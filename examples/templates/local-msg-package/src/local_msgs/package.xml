@@ -3,7 +3,7 @@
 <package format="3">
   <name>local_msgs</name>
   <version>0.1.0</version>
-  <description>Phase 210.A.4 fixture — a verbatim ROS 2 msg package. Builds under colcon OR a nano-ros cmake build with zero edits.</description>
+  <description>A verbatim ROS 2 msg package. Builds under colcon OR a nano-ros cmake build with zero edits.</description>
   <maintainer email="dev@example.org">dev</maintainer>
   <license>Apache-2.0</license>
 

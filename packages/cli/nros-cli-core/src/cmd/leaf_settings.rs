@@ -2928,9 +2928,11 @@ mod board_crate_tests {
         // `nros-tests` bins (the condvar-contract, logging-smoke and
         // pool-exhaustion images; W7: owned entries whose adapter carries only
         // the board half, issue 2448), 14 -> 12 for the mps2-an385 bare-metal
-        // C and C++ talkers (phase-553 W5: CMake components, no cargo leaf).
+        // C and C++ talkers (phase-553 W5: CMake components, no cargo leaf),
+        // 12 -> 10 for the two template Rust leaves (phase-531 W7: node
+        // packages with bringups).
         assert!(
-            on_selection >= 12,
+            on_selection >= 10,
             "only {on_selection} leaves on the selection package"
         );
     }
@@ -3050,9 +3052,11 @@ mod board_crate_tests {
         // mps2-an385 bare-metal Rust talker (phase-531 W6), 25 -> 18 for the
         // seven board-only `nros-tests` bins (phase-531 W7), 18 -> 16 for the
         // mps2-an385 bare-metal C and C++ talkers (phase-553 W5: CMake
-        // components, no cargo leaf). Each count measured.
+        // components, no cargo leaf), 16 -> 14 for the two template Rust
+        // leaves (phase-531 W7: node packages with bringups). Each count
+        // measured.
         assert!(
-            checked >= 16,
+            checked >= 14,
             "the walk reached only {checked} cargo leaves"
         );
     }
