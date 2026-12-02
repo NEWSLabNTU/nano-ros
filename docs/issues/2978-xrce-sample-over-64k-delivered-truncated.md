@@ -289,6 +289,28 @@ Agent release in the SDK index, and a push of the fork, which only a
 maintainer makes. nano-ros's own publishers can no longer send such a sample,
 and no nano-ros subscriber takes a cut one.
 
+**The fork patch, built and measured (2026-12-02).** Committed locally on
+both patch lines (`nano-ros-2.4.3` 3be0681, `nano-ros-2.4.2` abfac3d, the
+same one-hunk change to `Processor.cpp`), and the 2.4.2 line built against
+Humble's Fast-DDS as `scripts/xrce-agent/build.sh` builds it. A stock rclpy
+publisher (`rmw_cyclonedds_cpp`, RELIABLE) sent one small sample, one of the
+size below, then three small ones, relayed by the Agent to an XRCE
+subscriber. The size is the serialized sample, CDR header included:
+
+| sample | 6d25eb5 (the current drop) | abfac3d (counts the subheader) |
+| --- | --- | --- |
+| 65,528 | | delivered whole, and the 3 after it |
+| 65,529 / 65,530 | | dropped with the log line; the 3 after it arrive |
+| 65,531 / 65,532 | **Agent wedged** at 87 % of a core; nothing after the first sample | dropped with the log line; the 3 after it arrive |
+| 65,533 / 65,535 / 65,536 / 70,000 | dropped; the 3 after it arrive | dropped; the 3 after it arrive |
+
+The relayed limit is 3 bytes below nano-ros's own (65,531): the Agent's
+DATA payload carries the sample's length word and is padded to 4 bytes, so a
+relayed sample of 65,529 to 65,532 bytes is a 65,532-byte payload, 65,536
+with its subheader. Its log line names that size (`its DATA submessage is
+65536 bytes with its subheader`). What remains is the fork push and an Agent
+release in the SDK index.
+
 ## Reproduce
 
 The bench as first measured used a 1 MiB subscriber entry and a 2 MiB stream
