@@ -57,7 +57,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/NanoRosLinkAppDependency.cmake")  # phase-518
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosEntryAgreement.cmake")  # issue 1894
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosDiagnostics.cmake")  # issue 2332
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCensusStep.cmake")  # phase-530 W6, Ruling R42
-# Shared helpers (nros_resolve_cli — issue #219). include_guard'd.
+# Shared helpers (nros_resolve_cli — issue 0219). include_guard'd.
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCodegenCore.cmake")
 # `nros_panic_policy_feature` — the ONE policy->feature mapping, shared with the
 # workspace umbrella (phase-366). include_guard'd.
@@ -1009,7 +1009,7 @@ function(nano_ros_entry)
         endif()
     endif()
 
-    # Phase 249 P4a (issue #57) — wire the strong `nros_app_register_backends()`
+    # Phase 249 P4a (issue 0057) — wire the strong `nros_app_register_backends()`
     # for native (host) C/C++ entries. `nros_cpp_init` / `rclc_support_init`
     # call that symbol unconditionally, and P4a removed its weak default — the only
     # def is the one `nano_ros_link_rmw()` (via `nros_platform_link_app`) generates.
@@ -1465,7 +1465,7 @@ function(_nros_entry_invoke_codegen)
         ${ARGN})
 
     # Resolve the nros CLI binary: NROS_CLI_BIN cache override, else the
-    # shared resolver (issue #219 — env NROS_CLI, the shared codegen-tool
+    # shared resolver (issue 0219 — env NROS_CLI, the shared codegen-tool
     # cache, then PATH before the provisioned-store fallback; FATAL with the
     # setup-cli guidance when absent).
     set(_nros_bin "")

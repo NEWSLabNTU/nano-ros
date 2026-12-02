@@ -424,7 +424,7 @@ nros_stack_floor_cargo_env(nros_ws_runtime-static)
             "nros_ws_runtime (nros-cpp + ${_rust_dirs}).")
     endif()
 
-    # ---- Issue #57 — mixed (C + C++ + Rust) workspaces ALSO link the C umbrella
+    # ---- Issue 0057 — mixed (C + C++ + Rust) workspaces ALSO link the C umbrella
     #      (`NanoRos::NanoRos` == the `NanoRos` INTERFACE target == `nros_c-static`),
     #      because the C Node pkgs link it. The runtime staticlib already bundles
     #      nros-c (via nros-cpp's dep) and re-pulls its full C ABI past DCE (the

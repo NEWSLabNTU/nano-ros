@@ -29,7 +29,7 @@
 # Resolve the `nros` CLI binary. Priority: NROS_CLI env, PATH (incl
 # `packages/cli/target/release/` via `activate.sh`), NROS_HOME/bin,
 # ~/.nros/bin (transitional). Matches scripts/build/cargo.sh::nros_cli_bin.
-# issue #219 — thin shim over the shared resolver in NanoRosCodegenCore
+# issue 0219 — thin shim over the shared resolver in NanoRosCodegenCore
 # (which owns the PATHS-not-HINTS rule this function's comment used to
 # document: a stale provisioned ~/.nros/bin/nros must never shadow the
 # activate.sh-wired in-tree CLI — the museum binary bakes the retired
