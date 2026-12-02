@@ -1102,6 +1102,15 @@ bundled-interfaces-provisioned:
 release-rehearsal:
     @python3 scripts/check/check-release-rehearsal.py
 
+# RFC-0148 D8 / phase-595 W9 -- a red scheduled release lane gets one infra
+# re-run or an issue the same day. The decision's self-test (infra re-run once,
+# a verdict never re-run, one issue per lane job, the shared classifier), then
+# that lane-triage.yml's trigger names every workflow in LANES, so a new release
+# lane cannot go untriaged. ~0.2 s.
+[private]
+lane-triage:
+    @python3 scripts/ci/lane-triage.py --gate
+
 # phase-591 W6 -- `host-tests`' build-tier shards are split by
 # `scripts/build/gate-shard.py` from `.config/build-gate-weights.txt`, which
 # `scripts/ci/build-gate-weights.py` measures from the shard jobs' own logs.
