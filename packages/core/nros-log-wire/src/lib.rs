@@ -157,20 +157,34 @@ impl<'b> FrameWriter<'b> {
         self.bytes(&[b])
     }
 
+    /// Append `b` whole, or mark the writer full. Copies with `zip`, not
+    /// `copy_from_slice`: the latter is `#[track_caller]`, so its length check
+    /// would put a panic location for this file into every image.
     fn bytes(&mut self, b: &[u8]) -> bool {
-        if self.full || self.buf.len() - self.len < b.len() {
+        let dst = match self.len.checked_add(b.len()) {
+            Some(end) if !self.full => self.buf.get_mut(self.len..end).map(|d| (d, end)),
+            _ => None,
+        };
+        let Some((dst, end)) = dst else {
             self.full = true;
             return false;
+        };
+        for (d, s) in dst.iter_mut().zip(b) {
+            *d = *s;
         }
-        self.buf[self.len..self.len + b.len()].copy_from_slice(b);
-        self.len += b.len();
+        self.len = end;
         true
     }
 
     fn leb(&mut self, v: u64) -> bool {
         let mut tmp = [0u8; leb::MAX_LEN];
-        let n = leb::write(v, &mut tmp);
-        self.bytes(&tmp[..n])
+        match leb::write(v, &mut tmp).and_then(|n| tmp.get(..n)) {
+            Some(b) => self.bytes(b),
+            None => {
+                self.full = true;
+                false
+            }
+        }
     }
 
     /// Append an argument as a whole, or not at all: a half-written argument
@@ -182,9 +196,15 @@ impl<'b> FrameWriter<'b> {
         let start = self.len;
         let mut tmp = [0u8; 1 + 16];
         // Fixed-size payloads go through `tmp`; strings are handled by `push_str`.
-        tmp[0] = tag as u8;
-        match payload(&mut tmp[1..]) {
-            Some(n) if self.bytes(&tmp[..1 + n]) => true,
+        let n = match tmp.split_first_mut() {
+            Some((t, rest)) => {
+                *t = tag as u8;
+                payload(rest)
+            }
+            None => None,
+        };
+        match n.and_then(|n| n.checked_add(1)).and_then(|e| tmp.get(..e)) {
+            Some(b) if self.bytes(b) => true,
             _ => {
                 self.len = start;
                 self.full = true;
@@ -195,43 +215,32 @@ impl<'b> FrameWriter<'b> {
 
     /// An unsigned integer.
     pub fn push_u64(&mut self, v: u64) -> bool {
-        self.arg(Tag::U, |out| Some(leb::write(v, out)))
+        self.arg(Tag::U, |out| leb::write(v, out))
     }
 
     /// A signed integer.
     pub fn push_i64(&mut self, v: i64) -> bool {
-        self.arg(Tag::I, |out| Some(leb::write(leb::zigzag(v), out)))
+        self.arg(Tag::I, |out| leb::write(leb::zigzag(v), out))
     }
 
     /// An `f32`.
     pub fn push_f32(&mut self, v: f32) -> bool {
-        self.arg(Tag::F32, |out| {
-            out[..4].copy_from_slice(&v.to_le_bytes());
-            Some(4)
-        })
+        self.arg(Tag::F32, |out| put(out, &v.to_le_bytes()))
     }
 
     /// An `f64`.
     pub fn push_f64(&mut self, v: f64) -> bool {
-        self.arg(Tag::F64, |out| {
-            out[..8].copy_from_slice(&v.to_le_bytes());
-            Some(8)
-        })
+        self.arg(Tag::F64, |out| put(out, &v.to_le_bytes()))
     }
 
     /// A `bool`.
     pub fn push_bool(&mut self, v: bool) -> bool {
-        self.arg(Tag::Bool, |out| {
-            out[0] = u8::from(v);
-            Some(1)
-        })
+        self.arg(Tag::Bool, |out| put(out, &[u8::from(v)]))
     }
 
     /// A `char`.
     pub fn push_char(&mut self, v: char) -> bool {
-        self.arg(Tag::Char, |out| {
-            Some(leb::write(u64::from(u32::from(v)), out))
-        })
+        self.arg(Tag::Char, |out| leb::write(u64::from(u32::from(v)), out))
     }
 
     /// A string. All of it or none of it, like every other argument.
@@ -273,10 +282,23 @@ impl<'b> FrameWriter<'b> {
             full,
         } = self;
         if full {
-            buf[flags_at] |= FLAG_TRUNCATED;
+            if let Some(flags) = buf.get_mut(flags_at) {
+                *flags |= FLAG_TRUNCATED;
+            }
         }
-        &buf[..len]
+        let buf: &'b [u8] = buf;
+        buf.get(..len).unwrap_or(&[])
     }
+}
+
+/// Copy `src` to the front of `out`: its length, or `None` when `out` is too
+/// short. The panic-free spelling of `out[..n].copy_from_slice(src)`.
+fn put(out: &mut [u8], src: &[u8]) -> Option<usize> {
+    let dst = out.get_mut(..src.len())?;
+    for (d, s) in dst.iter_mut().zip(src) {
+        *d = *s;
+    }
+    Some(src.len())
 }
 
 /// Write one record's console text — [`LINE_MARKER`] then the base64 of
@@ -298,11 +320,11 @@ pub fn build_id_prefix(note: &[u8]) -> Option<[u8; BUILD_ID_PREFIX]> {
     let namesz = word(0)? as usize;
     let descsz = word(4)? as usize;
     const NT_GNU_BUILD_ID: u32 = 3;
-    if word(8)? != NT_GNU_BUILD_ID || note.get(12..12 + namesz)? != b"GNU\0" {
+    if word(8)? != NT_GNU_BUILD_ID || note.get(12..12usize.checked_add(namesz)?)? != b"GNU\0" {
         return None;
     }
-    let desc_at = 12 + namesz.next_multiple_of(4);
-    let desc = note.get(desc_at..desc_at + descsz)?;
+    let desc_at = namesz.checked_next_multiple_of(4)?.checked_add(12)?;
+    let desc = note.get(desc_at..desc_at.checked_add(descsz)?)?;
     desc.get(..BUILD_ID_PREFIX)?.try_into().ok()
 }
 
@@ -350,6 +372,72 @@ mod tests {
     fn a_head_that_does_not_fit_is_refused() {
         let mut buf = [0u8; 8];
         assert!(FrameWriter::new(&mut buf, &head()).is_none());
+    }
+
+    /// The head's length, so a buffer can be sized to leave exactly `room`
+    /// bytes after it.
+    fn head_len() -> usize {
+        let mut buf = [0u8; 64];
+        let w = FrameWriter::new(&mut buf, &head()).unwrap();
+        w.finish().len()
+    }
+
+    /// Every argument kind, one byte short of fitting: refused whole, the
+    /// frame keeps its length, and `finish` marks it truncated. One case per
+    /// error path of the writer, so "never panics, always reports" stays true.
+    #[test]
+    fn every_argument_kind_that_does_not_fit_is_refused_without_a_panic() {
+        type Push = fn(&mut FrameWriter<'_>) -> bool;
+        let cases: [(&str, usize, Push); 8] = [
+            ("u64", 1 + 2, |w| w.push_u64(300)),
+            ("i64", 1 + 2, |w| w.push_i64(-300)),
+            ("f32", 1 + 4, |w| w.push_f32(1.5)),
+            ("f64", 1 + 8, |w| w.push_f64(1.5)),
+            ("bool", 1 + 1, |w| w.push_bool(true)),
+            ("char", 1 + 2, |w| w.push_char('\u{e9}')),
+            ("str", 1 + 1 + 3, |w| w.push_str("abc")),
+            ("text", 1 + 1 + 3, |w| w.push_text("abc")),
+        ];
+        let at = head_len();
+        for (what, needs, push) in cases {
+            let mut fits = [0u8; 64];
+            let mut w = FrameWriter::new(&mut fits[..at + needs], &head()).unwrap();
+            assert!(push(&mut w), "{what}: {needs} bytes is enough");
+            assert_eq!(w.finish().len(), at + needs, "{what}: payload length");
+
+            let mut short = [0u8; 64];
+            let mut w = FrameWriter::new(&mut short[..at + needs - 1], &head()).unwrap();
+            assert!(!push(&mut w), "{what}: one byte short is refused");
+            assert_eq!(w.len, at, "{what}: no half-written argument");
+            assert!(!w.push_bool(false), "{what}: nothing after a cut");
+            let f = w.finish();
+            assert_eq!(f.len(), at, "{what}");
+            assert_ne!(f[FLAGS_AT] & FLAG_TRUNCATED, 0, "{what}: reported as cut");
+        }
+    }
+
+    #[test]
+    fn a_head_cut_at_every_byte_is_refused_without_a_panic() {
+        for room in 0..head_len() {
+            let mut buf = [0u8; 64];
+            assert!(
+                FrameWriter::new(&mut buf[..room], &head()).is_none(),
+                "{room}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_note_whose_sizes_overflow_is_refused_without_a_panic() {
+        let mut note = [0u8; 12 + 4 + 4];
+        note[0..4].copy_from_slice(&u32::MAX.to_le_bytes());
+        note[8..12].copy_from_slice(&3u32.to_le_bytes());
+        assert_eq!(build_id_prefix(&note), None, "namesz past the note");
+        note[0..4].copy_from_slice(&4u32.to_le_bytes());
+        note[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
+        note[12..16].copy_from_slice(b"GNU\0");
+        assert_eq!(build_id_prefix(&note), None, "descsz past the note");
+        assert_eq!(build_id_prefix(&[]), None, "empty");
     }
 
     #[test]
