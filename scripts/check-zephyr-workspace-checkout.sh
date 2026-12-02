@@ -152,7 +152,7 @@ On a self-hosted runner this shape means the job is running DIRECTLY ON THE
 HOST, where the layout is whatever that machine happens to carry. The
 sanctioned way to run one is contained — \`just runner-up <labels>\` /
 \`scripts/ci/runner-container.sh\` — and there the problem cannot arise: the
-work tree is the named volume \`nros-runner-work\` at /home/runner/_work with
+work tree is the container's own anonymous volume at /home/runner/_work with
 no host bind mounts, and the Zephyr workspace is provisioned by
 \`runner-provision.sh\` (the \`nros-sdk-zephyr\` label runs \`just setup
 zephyr\`) INTO THAT CHECKOUT. A workspace the checkout owns is the guard's

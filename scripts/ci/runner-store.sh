@@ -52,10 +52,13 @@
 # fail somewhere less obvious than here.
 set -euo pipefail
 
-# `work-queue` is the merge-queue runner's job tree
-# (scripts/lib/runner-work-volume.sh); a host running only one role leaves the
-# other's directory empty.
-STORES=(work work-queue cargo rustup local cmake sccache nros src)
+# `fixtures-queue` is the merge-queue runner's fixture tree
+# (scripts/lib/runner-fixture-volume.sh); a host running only one role leaves
+# the other's directory empty. There is no `work` store any more (#5203): a
+# job's `_work` is an anonymous volume that dies with its container. A host
+# that ran an older runner still has `work` and `work-queue` directories and
+# volumes; removing them is the operator's call, once the new runner runs.
+STORES=(fixtures fixtures-queue cargo rustup local cmake sccache nros src)
 ROOT="${NROS_RUNNER_STORE_ROOT:-$HOME/nros-runner}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 IMAGE="${NROS_RUNNER_IMAGE:-nano-ros-runner:local}"

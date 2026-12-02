@@ -1072,6 +1072,15 @@ issues-mirror:
 fixture-tree-persistence:
     @python3 scripts/check-fixture-tree-persistence.py
 
+# guideline: none -- RFC-0149 D7's ephemeral runners; no guideline states it yet
+# #5203 — every job that may run self-hosted asserts, as its FIRST step, that
+# its workspace is empty (`_work` is the runner container's own volume). The
+# step's one spelling is scripts/lib/fresh_workspace_step.py. Self-test on the
+# normal path.
+[group("checks")]
+runner-fresh-workspace:
+    @python3 scripts/check-runner-fresh-workspace.py
+
 [group("checks")]
 workflow-setup-spelling:
     @python3 scripts/check-workflow-setup-spelling.py
