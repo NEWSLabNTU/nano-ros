@@ -1,8 +1,8 @@
 # Phase 592 — Stack-floor walk precision
 
 **Status (2026-12-02). OPEN: W1-W4 and W3b are done (W4 under the
-reversed Q3: a sound per-cycle bound, RFC-0143 D3b, ruled 2026-12-02); W5 and
-W6 are open.** Implements
+reversed Q3: a sound per-cycle bound, RFC-0143 D3b, ruled 2026-12-02); W5 is
+BLOCKED (deferred on its measurement); W6 is open.** Implements
 [RFC-0143](../design/0143-stack-walk-precision.md). Closes
 [issue 2550](../issues/2550-stack-walk-order-dependent-under-cycles.md) and
 [issue 2658](../issues/2658-stack-floor-walk-over-estimates-graph-and-param-images.md).
@@ -224,7 +224,25 @@ RFC-0143 Q3 (2026-11-27) is REVERSED, and option (b) is adopted:
 ### W5 — Per-task roots (issue 2658)
 
 - **Owner:** unassigned.
-- **Status:** OPEN
+- **Status:** BLOCKED (on the shared cycle shrinking; deferred 2026-12-02)
+- Deferred by the manager session on the measurement below. Its own
+  condition, that W2-W4 make the shared edges narrow enough for it to
+  matter, is not met.
+- **Measured** at the W4 head, realtime-c `[image.freertos]` (mps2-an385):
+  - TASK_HIGH, rooted at `freertos_sched_task`, has a bound of 155,688 B.
+    The cycle it reaches holds 1,045 functions and 149,184 B of frames,
+    96 % of the bound. OPEN is 151,576 B. TASK_LOW runs on the boot thread.
+  - A generous ceiling removed the OTHER task's whole component from the
+    graph (`telem_pkg`'s create and configure). TASK_HIGH went from 155,688
+    to 154,312 B (-0.9 %), and its cycle from 1,045 to 1,043 functions.
+  - A real per-task root narrows only the executor's dispatch into other
+    tasks' callbacks, so it gains less than that. Every task enters the same
+    executor and RMW cycle, and that cycle is the bound.
+- **Reopen when:** removing another task's callbacks moves TASK_HIGH's
+  bound by more than 10 %. That needs the shared cycle to shrink: the C
+  sites W3/W3b's channel rules cannot resolve (casts, `memcpy`, Rust<->C
+  crossings, inline assembly). Narrowing those was not chosen (user ruling
+  2026-12-02).
 - Root each sched task's role at its own `__nros_entry_setup_sched_task_<i>`
   callbacks instead of the shared runner entry, once W2-W4 make the shared
   edges narrow enough for it to matter.
