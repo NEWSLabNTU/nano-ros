@@ -52,3 +52,21 @@ The recipe runs `bash scripts/zephyr/patches/${NROS_ZEPHYR_VERSION}.sh
 - Most patches edit Zephyr *internals* (native_sim/NSOS — not stable APIs); these
   are the churn Phase 199 tracks for upstreaming. As fixes land upstream, drop
   the corresponding line so the carried set shrinks per release.
+
+## Additive across releases (issue 3090)
+
+The SDK store keeps ONE west workspace per Zephyr line
+(`~/.nros/workspaces/zephyr/<line>`), and every nano-ros release on a host
+builds against it. `nros build` applies the running release's patch set to
+that workspace whenever the digest it records
+(`.nros-zephyr-patchset.toml`) differs from the one the release ships, and
+prints what it applied. `nros setup board` records the same digest. So a
+newer release's set also lands under an older pinned release.
+
+That is safe only while patch sets are **additive**: a later set may add
+hunks, but never removes or rewrites one an earlier release checks for. A
+release finds its hunks by marker line (`# nano-ros: <name>`), so every
+marker a release checks for is on `config/zephyr-patch-markers.txt`, an
+append-only ledger, and `just check zephyr-patch-markers` refuses a branch
+that stops writing one or removes a row. A hunk whose meaning changes gets
+a NEW marker.

@@ -1584,17 +1584,23 @@ fn run_board(args: BoardSetupArgs) -> Result<()> {
         zephyr_ws.display()
     );
     if !args.dry_run {
-        let status = Command::new("bash")
-            .arg(&patch_script)
-            .arg(zephyr_ws)
-            .status()
-            .wrap_err_with(|| format!("spawn {}", patch_script.display()))?;
-        if !status.success() {
-            bail!(
-                "nros setup board: patch set {} exited with {status}",
-                patch_script.display()
-            );
-        }
+        // Issue 3090 -- applied through the one helper, which records the
+        // set's digest in the workspace so `nros build` can tell when a newer
+        // release ships a different one.
+        let rec = crate::orchestration::zephyr_patchset::apply(
+            &root,
+            zephyr_ws,
+            zephyr_line,
+            &crate::cmd::version::release_version(),
+        )
+        .map_err(|e| eyre::eyre!("nros setup board: {e:#}"))?;
+        eprintln!(
+            "  (b) recorded patch set {} in {}",
+            rec.digest,
+            zephyr_ws
+                .join(crate::orchestration::zephyr_patchset::RECORD_FILE)
+                .display()
+        );
     }
 
     // (c) rustup target add: the targets the board needs, then the one a Rust

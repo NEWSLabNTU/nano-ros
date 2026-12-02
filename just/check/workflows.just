@@ -238,6 +238,13 @@ dist-runtime-deps:
 dist-floors:
     @python3 scripts/check-dist-floors.py
 
+# Issue 3090 -- Zephyr patch sets stay additive across the releases that share
+# one store workspace: every marker a release checks for stays written, and
+# the ledger of markers only grows.
+[group("checks")]
+zephyr-patch-markers:
+    @python3 scripts/check/check-zephyr-patch-markers.py
+
 [private]
 package-xml-comments:
     @bash packages/testing/nros-tests/tests/package_xml_comment_stripping.sh

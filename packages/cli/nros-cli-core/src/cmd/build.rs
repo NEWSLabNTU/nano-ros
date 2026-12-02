@@ -3379,6 +3379,17 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                     // CMakeLists is the user's, so it rides the west line.
                     resolved_opt.extend(crate::cmd::configure::owned_interface_search_arg(&root));
                 }
+                // Issue 3090 -- the store's own west workspace carries the
+                // patch set THIS release ships, applied (and reported) when it
+                // records another one. A workspace the user named is theirs:
+                // the patch check still refuses it with the remedy.
+                if let Some(nr) = nano_ros_root.as_deref() {
+                    ensure_store_zephyr_patchset(
+                        nr,
+                        zephyr_base(&root, args.zephyr_workspace.as_deref()).as_deref(),
+                    )
+                    .map_err(|e| eyre::eyre!("`{qual}`: {e:#}"))?;
+                }
                 // Issue 1867 -- the image's `nros` module is THIS checkout. The
                 // store workspace's manifest project carries none (issue 1258),
                 // so without this every image built against it aborted at
@@ -11279,6 +11290,51 @@ fn zephyr_line(env: Option<String>) -> String {
 
 /// `<store>/workspaces/zephyr/<line>` — `nros_zephyr_ws_store_dir`'s answer
 /// (RFC-0095 D2/D4: where `just zephyr setup` installs since phase-440 W4).
+/// Issue 3090 -- when the Zephyr tree `zephyr_base` resolved is the store's
+/// own workspace for a line (`<store>/workspaces/zephyr/<line>/zephyr`), make
+/// that workspace carry the patch set `nano_ros_root` ships, once per process.
+/// Any other tree is left alone.
+fn ensure_store_zephyr_patchset(
+    nano_ros_root: &std::path::Path,
+    zephyr_base: Option<&std::path::Path>,
+) -> Result<()> {
+    static DONE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+    let Some(ws) = zephyr_base.and_then(std::path::Path::parent) else {
+        return Ok(());
+    };
+    let Some(line) = store_workspace_line(&crate::orchestration::store::root(), ws) else {
+        return Ok(());
+    };
+    let mut done = DONE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if done.iter().any(|d| d == ws) {
+        return Ok(());
+    }
+    let ensured = crate::orchestration::zephyr_patchset::ensure(
+        nano_ros_root,
+        ws,
+        &line,
+        &crate::cmd::version::release_version(),
+    )?;
+    if let Some(line) = ensured.report(ws) {
+        eprintln!("{line}");
+    }
+    done.push(ws.to_path_buf());
+    Ok(())
+}
+
+/// The line `ws` is the store's workspace for, or `None` for any other tree.
+fn store_workspace_line(store_root: &std::path::Path, ws: &std::path::Path) -> Option<String> {
+    let lines = zephyr_store_workspace(store_root, "_")
+        .parent()?
+        .to_path_buf();
+    let canon = |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let ws = canon(ws);
+    (ws.parent()? == canon(&lines))
+        .then(|| ws.file_name().map(|n| n.to_string_lossy().into_owned()))?
+}
+
 fn zephyr_store_workspace(store_root: &std::path::Path, line: &str) -> PathBuf {
     store_root.join("workspaces").join("zephyr").join(line)
 }
@@ -13112,6 +13168,23 @@ mod zephyr_base_tests {
             "a ZEPHYR_BASE that does not exist is not a Zephyr",
         );
         std::fs::remove_dir_all(&base).ok();
+    }
+
+    /// Issue 3090 -- only the store's own per-line workspace is one `nros build`
+    /// keeps patched; a workspace the user owns, or one nested deeper, is not.
+    #[test]
+    fn only_the_stores_line_workspace_is_kept_patched() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = tmp.path().join("home");
+        let ws44 = zephyr_store_workspace(&store, "4.4");
+        std::fs::create_dir_all(&ws44).unwrap();
+        assert_eq!(store_workspace_line(&store, &ws44).as_deref(), Some("4.4"));
+        let mine = tmp.path().join("my_zephyr_ws");
+        std::fs::create_dir_all(&mine).unwrap();
+        assert_eq!(store_workspace_line(&store, &mine), None);
+        let deeper = ws44.join("modules");
+        std::fs::create_dir_all(&deeper).unwrap();
+        assert_eq!(store_workspace_line(&store, &deeper), None);
     }
 
     /// Issue 1767 item 7 — the rungs below the command's own are

@@ -1,0 +1,1 @@
+`nros build` keeps the SDK store's Zephyr workspace on the patch set its release ships. The workspace records the set applied to it, and a build re-applies it (and says so) when a newer release ships a different one. A store workspace patched by an older release no longer fails the configure for a missing zephyr-lang-rust hunk.

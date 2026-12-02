@@ -102,6 +102,7 @@ pub mod step_log;
 pub mod store;
 pub mod system_obs;
 pub mod workspace;
+pub mod zephyr_patchset;
 
 pub use cargo_nano_ros::{
     capability_resolver,
