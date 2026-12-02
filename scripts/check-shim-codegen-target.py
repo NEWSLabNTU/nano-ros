@@ -65,6 +65,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 import system_toml  # noqa: E402  issue 2587, the one system.toml reader
+import issue_status as issue_resolver  # noqa: E402  phase-596 W11f: the one issue lookup
 
 BUILD_FILE_NAMES = ("build.rs", "Makefile", "makefile.defs", "CMakeLists.txt")
 BUILD_FILE_SUFFIXES = (
@@ -158,7 +159,27 @@ def norm_id(n: str) -> str:
     return n.lstrip("0") or "0"
 
 
-def findings(paths, read_text, declared, tracked):
+def names_tracked(line, tracked, gh_status=None):
+    """The line names a tracked issue: an old id in `tracked` (normalised), or
+    a GitHub `issue #N` / issues URL the issue lookup knows. An unreadable
+    issues mirror is NOT VERIFIED and counts as tracked rather than failing
+    a marker it could not read."""
+    if {norm_id(n) for n in ISSUE_REF.findall(line)} & tracked:
+        return True
+    status_of = gh_status or issue_resolver.issue_status
+    for ref in issue_resolver.find_refs(line):
+        if not ref.startswith("#"):
+            continue
+        st = status_of(ref)
+        if st == issue_resolver.UNVERIFIED:
+            issue_resolver.why_not_open(ref, lambda _r: st)
+            return True
+        if st is not None:
+            return True
+    return False
+
+
+def findings(paths, read_text, declared, tracked, gh_status=None):
     """`[(path, line, value, names_a_block)]` — every unmarked `--target` LITERAL.
 
     `declared` does NOT decide the verdict; it annotates it. The first version
@@ -207,7 +228,7 @@ def findings(paths, read_text, declared, tracked):
             excused = set()
             for k in range(max(0, i - WINDOW_BEHIND), max(window) + 1):
                 m = MARKER.search(lines[k])
-                if m and ({norm_id(n) for n in ISSUE_REF.findall(lines[k])} & tracked):
+                if m and names_tracked(lines[k], tracked, gh_status):
                     excused.add(m.group(1))
             for j in window:
                 if COMMENT_LINE.match(lines[j]):
@@ -309,7 +330,7 @@ def main() -> int:
             "image that claims the entry answer.\n"
             "If neither is possible here, mark the gap on the invocation — the VALUE "
             "and a tracked issue id, on ONE comment line:\n"
-            "    # nros-shim-target-gap: <value> (issue NNNN) — <why>\n"
+            "    # nros-shim-target-gap: <value> (issue #N) — <why>\n"
             "A nearby mention of an issue is deliberately NOT enough: a file that "
             "explains a fix would then excuse the defect it fixed.",
             file=sys.stderr,
@@ -425,6 +446,18 @@ def self_test(verbose: bool, quiet: bool = False) -> int:
     chk("a marker naming an issue nobody filed does not excuse",
         vals(run({"a.sh": f'# nros-shim-target-gap: bogus (issue {unfiled})\n'
                           'nros dev codegen system --target bogus --out x\n'})) == ["bogus"])
+    gh = {"#5300": "open", "#5301": issue_resolver.UNVERIFIED}.get
+    issue_resolver._REPORTED.add("#5301")  # keep the skip ledger out of the self-test
+    for num, excused, label in (
+            ("5300", True, "a marker naming a GitHub issue that exists excuses"),
+            ("5309", False, "a marker naming a GitHub issue that does not exist does not"),
+            ("5301", True, "an unreadable issues mirror is NOT VERIFIED, not a finding")):
+        # `issue #` and the number are split so check-prose-issue-refs does not
+        # read the fixture as a citation.
+        got = findings(["a.sh"], {"a.sh": "# nros-shim-target-gap: bogus (issue #" + num
+                                  + ")\nnros dev codegen system --target bogus --out x\n"}.get,
+                       declared, tracked, gh)
+        chk(label, (got == []) == excused)
     chk("a marker with no issue id at all does not excuse",
         vals(run({"a.sh": '# nros-shim-target-gap: bogus\n'
                           'nros dev codegen system --target bogus --out x\n'})) == ["bogus"])

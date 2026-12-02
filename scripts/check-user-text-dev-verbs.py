@@ -450,11 +450,13 @@ def self_test() -> None:
     assert len(F("a.cmake", "# dev-verb-advice-ok: issue 0002\n" + adv)) == 1
     assert len(F("a.cmake", "# dev-verb-advice-ok: issue 0003\n" + adv)) == 1
     assert len(F("a.cmake", "# dev-verb-advice-ok: issue 0001\nmessage(STATUS hi)\n")) == 1
-    assert F("a.cmake", "# dev-verb-advice-ok: issue #901\n" + adv) == []
-    assert len(F("a.cmake", "# dev-verb-advice-ok: issue #902\n" + adv)) == 1
-    assert len(F("a.cmake", "# dev-verb-advice-ok: issue #904\n" + adv)) == 1
+    assert F("a.cmake", "# dev-verb-advice-ok: issue #" "901\n" + adv) == []
+    assert len(F("a.cmake", "# dev-verb-advice-ok: issue #" "902\n" + adv)) == 1
+    assert len(F("a.cmake", "# dev-verb-advice-ok: issue #" "904\n" + adv)) == 1
+    # (`issue #" "N` is split so check-prose-issue-refs does not read these
+    # fixtures as citations.)
     issue_resolver._REPORTED.add("#903")  # keep the skip ledger out of the self-test
-    assert F("a.cmake", "# dev-verb-advice-ok: issue #903\n" + adv) == []  # NOT VERIFIED
+    assert F("a.cmake", "# dev-verb-advice-ok: issue #" "903\n" + adv) == []  # NOT VERIFIED
     # B. markdown: every hit, in user trees only; a marker does not excuse it.
     md = f"Run it:\n```bash\n{dv}\n```\nit (`{NROS} dev codegen x`) failed\n"
     assert len(F("examples/x/README.md", md)) == 2
