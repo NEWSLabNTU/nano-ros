@@ -169,6 +169,10 @@ if [ -f "$CACHE_KEY_DIR/id_ed25519" ] && [ -f "$CACHE_KEY_DIR/known_hosts" ] \
         -e "NROS_SHARED_CACHE_REMOTE=$(head -n 1 "$CACHE_KEY_DIR/remote")"
         -e NROS_SHARED_CACHE_KEY=/home/runner/.config/nano-ros/runner-cache-key/id_ed25519
         -e NROS_SHARED_CACHE_KNOWN_HOSTS=/home/runner/.config/nano-ros/runner-cache-key/known_hosts
+        # The dedicated nano-ros dir (#5202) lives INSIDE the sccache volume:
+        # its default, ~/.cache/sccache-nano-ros, is the container's writable
+        # layer and dies with it.
+        -e NROS_SHARED_CACHE_DIR=/home/runner/.cache/sccache/nano-ros
         -e "SCCACHE_BASEDIRS=/home/runner/fixture-tree/$(_r="${GH_REPO:-NEWSLabNTU/nano-ros}"; printf %s "${_r##*/}")"
     )
 elif [ -e "$CACHE_KEY_DIR" ]; then
