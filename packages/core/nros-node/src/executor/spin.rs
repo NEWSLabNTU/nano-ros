@@ -3599,6 +3599,27 @@ impl<'s> Executor<'s> {
         unsafe { hook(ctx, arg, self) }
     }
 
+    /// The outcome of opening an executor-level entity the image can RUN
+    /// WITHOUT (the `/diagnostics` reporter), for an [`Self::open_on_primary_node`]
+    /// hook to return: `Ok(Some(entity))`, `Ok(None)` when the backend cannot
+    /// carry the entity's TYPE, or the error itself for anything else.
+    ///
+    /// `Unsupported` is the one answer that does not fail the registration.
+    /// It is a property of the build (a DDS backend with no type descriptor
+    /// linked for the type), so the node would fail on every boot over a
+    /// channel it can live without. Any other failure (a full table, a lost
+    /// session) still fails the primary node's registration, loudly. The
+    /// caller logs the `Ok(None)`, because only it knows what the image loses.
+    pub fn optional_executor_entity<T>(
+        opened: Result<T, NodeError>,
+    ) -> Result<Option<T>, NodeError> {
+        match opened {
+            Ok(entity) => Ok(Some(entity)),
+            Err(NodeError::Transport(TransportError::Unsupported)) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     /// Whether an executor-level open still waits for the primary node.
     pub fn primary_node_open_pending(&self) -> bool {
         self.primary_node_hook.is_some()

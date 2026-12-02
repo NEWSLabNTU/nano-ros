@@ -1,0 +1,1 @@
+A Cyclone DDS image whose contract has a rate or age rule no longer fails to start when it links no `diagnostic_msgs/msg/DiagnosticArray` type: the `/diagnostics` reporter logs that it is unavailable, the node registers, and the monitors keep judging with their violations in the log. Before, the primary node's registration failed and setup stopped.

@@ -1,0 +1,6 @@
+{
+  "key": "rust:Executor::optional_executor_entity",
+  "bucket": "ours-only",
+  "verdict": "extension",
+  "why": "classifies the open of an executor-level entity the image can run without (the contract reporter's /diagnostics publisher): a backend that cannot carry the entity's type answers Ok(None) so the primary node still registers, while every other failure stays the registration's error. No upstream counterpart: rclcpp has no entity the runtime opens on the user's first node."
+}

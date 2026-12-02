@@ -1292,6 +1292,9 @@ pub const NON_CELL_TESTS: &[(&str, NonCell)] = &[
         "contract_monitor_parity",
         NonCell::Probe("the contract monitor"),
     ),
+    // A contracted image whose backend cannot carry /diagnostics' type still
+    // registers its node: a stub cffi backend, built behind `trigger-test`.
+    ("contract_reporter_unsupported_type", NonCell::FeatureLane),
     ("cpp_api_drift", NonCell::Static),
     (
         "cpp_lifecycle_node_wrapper_e2e",

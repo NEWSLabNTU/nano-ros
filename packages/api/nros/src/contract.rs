@@ -305,6 +305,9 @@ pub unsafe fn install_contract_modes(
 ///   before any node exists -- the usual case, since the tables must precede
 ///   every entity -- it opens when the primary node is registered, and a
 ///   failure then fails that registration (the node's `build()` returns it).
+///   The one exception is a backend that cannot carry `DiagnosticArray` at
+///   all (`Unsupported`): that is logged, the node registers, and violations
+///   reach the log only (`Executor::optional_executor_entity`).
 ///   An image that registers no node opens it at its first spin instead, and
 ///   `spin` returns the failure (a temporary path; see
 ///   `Executor::open_pending_on_configured_name`).
@@ -370,7 +373,22 @@ unsafe fn open_reporter(
     if slot.is_some() {
         return Ok(());
     }
-    let sink = slot.insert(DiagSink::create(executor, domain_id)?);
+    // A backend that cannot carry the report's type (a DDS image with no
+    // descriptor linked for it) leaves the monitors running and their
+    // violations in the log: the node registers, as it did before the open
+    // moved to registration. Every other failure still fails it.
+    let Some(sink) = Executor::optional_executor_entity(DiagSink::create(executor, domain_id))?
+    else {
+        nros_log::log_error!(
+            nros_log::get_logger("nros.contract"),
+            "contract monitors installed, but the {} publisher is unavailable: this image's \
+             RMW cannot carry diagnostic_msgs/msg/DiagnosticArray (a DDS backend needs the \
+             diagnostic_msgs type linked); violations stay in the log only",
+            DIAG_TOPIC
+        );
+        return Ok(());
+    };
+    let sink = slot.insert(sink);
     // SAFETY: `slot` does not move and outlives the executor's spins
     // (`arm_reporter`'s contract).
     unsafe { sink.hook(executor) };
