@@ -1,8 +1,8 @@
 # Phase 592 — Stack-floor walk precision
 
-**Status (2026-12-02). OPEN: W1, W2, W3 and W3b are done. W3b's
-measurement is with the user for W4's search rule (user ruling 2026-12-02,
-below). W5 and W6 are open.** Implements
+**Status (2026-12-02). OPEN: W1-W4 and W3b are done (W4 under the
+reversed Q3: a sound per-cycle bound, RFC-0143 D3b, ruled 2026-12-02); W5 and
+W6 are open.** Implements
 [RFC-0143](../design/0143-stack-walk-precision.md). Closes
 [issue 2550](../issues/2550-stack-walk-order-dependent-under-cycles.md) and
 [issue 2658](../issues/2658-stack-floor-walk-over-estimates-graph-and-param-images.md).
@@ -165,10 +165,52 @@ cannot pass on these images as ruled. The user ruled:
 3. W4's search rule (Q3, 2026-11-27) stands until W3b is measured; it is
    reconsidered then.
 
-### W4 — The exact search under a budget (RFC-0143 D3)
+### Ruling (2026-12-02 ~04:45Z, the user, via the manager session)
 
-- **Owner:** unassigned.
-- **Status:** OPEN
+RFC-0143 Q3 (2026-11-27) is REVERSED, and option (b) is adopted:
+- **The rule:** a sound per-cycle bound (RFC-0143 D3b), with the exact
+  search kept only where it finishes within budget. An `[[observed]]` image
+  with a large cycle gets a bounded answer, not a refusal.
+- **Cited:** after W3b the cycles are still 1,009 and 1,682 functions, and
+  even the unsound 139-function ceiling did not finish at 100 M expansions.
+- **Soundness first:** the argument and its assumptions are in RFC-0143 D3b,
+  written before the code. Direct recursion is refused unless an allowance
+  states it; a cycle through bound edges rests on A2, and the report says
+  so.
+
+### W4 — The exact search under a budget (RFC-0143 D3, D3b)
+
+- **Owner:** aeon (session 133).
+- **Status:** DONE (2026-12-02), under the reversed Q3.
+- **As built:**
+  - In bind mode, each walked root's depth is the exact deepest simple path
+    when `exact_walk.deepest_simple` finishes within 10 M node expansions.
+    The budget is a count, never a time, so every host gets the same answer.
+  - Otherwise the depth is the RFC-0143 D3b per-cycle bound.
+  - Direct recursion is refused unless the table or `--recursion-allowance`
+    states it. The table's `recursion_allowance = 0` is that statement
+    today.
+  - A `cycle_bound` answer is always an upper bound. A measured image is
+    sized from its peak, and nothing is raised to the bound.
+  - The report carries `walk_basis`, `exact_expansions` and `assumes`.
+  - W1's cycle report now walks the same graph as the walk, table cuts
+    included. Before this it counted cycles that only a cut closes:
+    1,008 functions where the walk sees 791 on the action server.
+- **Measured** (the W3b walker, then W4, on the same builds):
+
+  | image | heuristic walk | W4 | cycle the walk sees | peak | floor |
+  | --- | ---: | ---: | --- | ---: | --- |
+  | Nucleo Rust action server | 65,916 B | 169,840 B (cycle_bound) | 791 fn / 167,464 B | 30,328 | 33,368 (peak), unchanged |
+  | Nucleo C talker | 69,768 B | 188,516 B (cycle_bound) | 1,134 fn / 186,132 B | 11,876 | 13,064 (peak), unchanged |
+
+  - The exact search ran out at 10 M expansions on both.
+  - Each bound is 2.6-2.7x the heuristic and 5.6x (action server) and
+    15.9x (C talker) the measured peak, and inside the board's 512 KiB of
+    RAM.
+  - Nothing is refused. The drift check reports each rise as an upper
+    bound, a note rather than a failure.
+  - The walk takes 16 s longer per root (12 -> 28 s, 20 -> 35 s), which is
+    the exact search spending its budget.
 - SCC condensation; exact DAG depths outside SCCs; `deepest_simple` inside
   them, under a node budget per root; a spent budget refuses on an image
   with an `[[observed]]` row and warns on an unmeasured one, reporting the

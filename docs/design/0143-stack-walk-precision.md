@@ -12,7 +12,7 @@ superseded-by: null
 
 # RFC-0143 — Stack-floor walk precision: narrower indirect binding and an exact search
 
-**Status:** Draft. Ruled 2026-11-27 (Q1, Q3, Q4 as drafted; Q2 changed: D1 and D2 run together). Work: phase-592.
+**Status:** Draft. Ruled 2026-11-27 (Q1, Q3, Q4 as drafted; Q2 changed: D1 and D2 run together). Q3 reversed 2026-12-02 (D3b: a sound per-cycle bound where the exact search cannot finish). Work: phase-592.
 
 ## Summary
 
@@ -100,10 +100,73 @@ only). The search spends at most a stated budget of visited nodes per root.
 
 - Finished: the floor is the deepest simple path, independent of callee
   order. This replaces the 8-order heuristic and its `WALK_ORDERS`.
-- Budget spent: see Q3.
+- Budget spent: D3b (Q3, reversed 2026-12-02).
 
 True recursion that survives narrowing (a cycle of direct edges) is refused
 naming its functions, never folded into a number.
+
+### D3b — A sound per-cycle bound where the exact search cannot finish (ruled 2026-12-02)
+
+The exact search of D3 is kept, and runs first. Where it finishes within its
+budget, its answer is the floor. Where it does not, the walk states a
+**per-cycle bound** instead of refusing.
+
+**The bound.** Condense the bound call graph reached from the root into its
+strongly connected components (a DAG). For each component C, in reverse
+topological order:
+
+    B(C) = sum of frame(f) over every f in C  +  max over successors C' of B(C')
+
+with `max` over no successors = 0. The root's bound is B(component of the root).
+A component of one function that does not call itself is the ordinary DP step,
+so on an acyclic graph B is the exact deepest path.
+
+**Why it is an upper bound.** Take any stack the thread can hold. Under the two
+assumptions below it is a path in the bound graph from the root, holding each
+function at most once.
+- A path leaves a component only along a condensation edge, and the
+  condensation is acyclic. So the path visits a chain of components, each
+  once, in topological order.
+- Inside one component, the path holds distinct functions. Their frames
+  therefore sum to at most the component's total.
+- Summing over the chain gives a value of at most B(root's component), by
+  induction over the chain.
+
+**What it assumes.**
+- **A1, the binding is sound.** Every call the code can make is an edge of the
+  bound graph. D1 and D2 keep the coarse binding wherever precision is not
+  proven, and the graph already rests on this. A table `[[policy]]` cut is
+  the one stated exception, as it is for every walk: its frame counts, and
+  its callees do not. Each cut is a reviewed row with its reason (a
+  diverging panic path, `core::fmt`'s recursion).
+- **A2, no function is active twice on one stack.** Equivalently, recursion
+  depth is 1 for every function in a cycle.
+
+A2 is the assumption the walk has made since phase-557 W7: the old heuristic
+and the exact search both count simple paths. A bound-graph cycle is mostly
+made by over-approximate edges (D1, D2) and runs nowhere. But a real
+re-entry, such as a callback that re-enters the executor that called it,
+would break A2. No static rule can tell those two cases apart.
+
+**When recursion cannot be bounded: refuse or state, never guess.**
+- **A cycle of DIRECT edges** (the code recurses, whatever the binding) breaks
+  A2 by construction. It is refused, naming the functions, unless the image
+  states a recursion allowance (`--recursion-allowance`, bytes the user
+  measured or derived for that recursion). That stated number is then added
+  once per such cycle and named in the report.
+- **A cycle made only through bound (indirect) edges** is bounded under A2, and
+  the report STATES that it rests on A2: `walk_basis = "cycle_bound"` and an
+  `assumes` entry naming the component's size. Its `[[observed]]` peak is
+  still checked against it.
+
+**What a floor then is.**
+- An exact-search answer is a size the code can reach under A1 and A2.
+- A per-cycle bound is an upper bound under A1 and A2, often far above the
+  peak. Like any walk through an over-approximate edge (issue 2783), a
+  MEASURED image with one is sized from its measured peak plus the margin, and
+  the bound only has to cover that peak.
+- An UNMEASURED image reports the bound and warns, as today; it is never
+  refused for it.
 
 ### D4 — What a floor states
 
@@ -132,6 +195,17 @@ docs and the report drop "heuristic floor, order-dependent" once D3 lands.
   board's RAM. Drafted: (a), with the budget and the SCC size reported, so a
   refusal says what to narrow.
   **Ruled: (a), as drafted.**
+  **Reversed 2026-12-02: (b), as D3b.** Measured on the Nucleo action server
+  and C talker (phase-592 W3, W3b):
+  - D1 and D2, built per site, left the reached cycle at 1,009 and 1,682
+    functions. The exact search ran out of its 10 M-expansion budget on both.
+  - With every clang-type C edge removed (an unsound ceiling), the action
+    server's cycle fell to 139 functions. The search still ran out at
+    100 M expansions (72 s).
+  - So (a) would refuse every measured image with a large cycle, with no
+    narrowing in reach that changes that.
+  - The exact search is kept where it finishes within budget. Elsewhere the
+    walk states the per-cycle bound and the assumptions it rests on.
 - **Q4 — Acceptance.** Issue 2658 asks for a floor "within the lane's margin
   of the measured peak, or a stated reason why the gap is the price of
   soundness". The bind ceiling shows the Nucleo image cannot reach its peak
@@ -155,6 +229,11 @@ docs and the report drop "heuristic floor, order-dependent" once D3 lands.
 
 - 2026-11-27: Draft, from the batch study of the stack-floor issues
   (2550, 2658, 2517, 2784, 2653). Four questions for a ruling.
+- 2026-12-02: Q3 reversed by the user: (b), a sound per-cycle bound (D3b),
+  with the exact search kept where it finishes. Its soundness argument and its
+  assumptions (A1 sound binding, A2 no function active twice on one stack;
+  direct recursion refused unless an allowance states it) are written down
+  before the code.
 - 2026-11-27: Ruled by the user. Q1 live vtables; Q2 changed to D1 and D2
   in parallel; Q3 refuse on a measured image and warn on an unmeasured one,
   reporting budget and cycle size; Q4 as drafted.
