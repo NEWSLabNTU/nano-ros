@@ -45,6 +45,10 @@ OWNERS = {
 
 # file -> why its answer cannot depend on a derived row or field.
 EXEMPT: dict[str, str] = {
+    "scripts/ci/pr-release-scope.py":
+        "compares the AUTHORED rows of two revisions raw (the base is a git blob the loader cannot "
+        "read in place); derived rows are covered by comparing their generator tables, and every "
+        "row it classifies comes through fixtures-manifest.py's loaders",
     "scripts/check-board-registry.py":
         "scans the `NROS_BOARD = \"...\"` env values authored rows write; a derived row writes none",
     "scripts/check-board-tiers.py":
