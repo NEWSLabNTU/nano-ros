@@ -130,8 +130,9 @@ def mirror_main(a):
             return 1
         return 0
     if a.purpose:
-        print("issues: --purpose has no label in the migration mapping (phase-596 W11a); "
-              "use free text, or --ledger", file=sys.stderr)
+        print("issues: --purpose is dropped on the mirror, deliberately: no open issue file "
+              "carried a `purpose:` field when they migrated (#5208). The adoption-probe stops "
+              "that do are archived and stay readable with --ledger --purpose.", file=sys.stderr)
         return 2
     if a.files:
         print("issues: --files lists ledger files; use --ledger --files", file=sys.stderr)
