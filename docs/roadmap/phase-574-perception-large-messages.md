@@ -366,3 +366,4 @@ one is out of reach and records why.
 | --- | --- |
 | [2696](../issues/archived/2696-executor-wake-from-interrupt-not-wired.md) | A device job's completion interrupt cannot wake the executor safely, which the accelerator and camera paths need |
 | [2978](../issues/2978-xrce-sample-over-64k-delivered-truncated.md) | W2 measured it: an XRCE sample over 64 KiB publishes without error and is lost or delivered cut, so XRCE's limit has to be refused, not met |
+| [3079](../issues/3079-xrce-large-sample-stall-ok-publish-not-delivered.md) | The stress-xrce bench before and after issue 2978: at the 65,531-byte limit, 2 of 26 runs published `Ok` and delivered nothing, with the reliable window left full |
