@@ -22,15 +22,23 @@ imported, never a second spelling (the changelog audit uses the same one).
             only when it ran on `main` AT THE COMMIT ITSELF (never a docs-only
             ancestor) and EVERY job of it is green: a dispatch may narrow what
             a lane runs, so a skipped or absent job refuses it. A branch
-            dispatch never counts.
+            dispatch never counts here; on a release branch, see BRANCH.
   QUALIFIES a run whose head IS the commit, or is an ancestor of it with only
             documentation changed since (by `git diff --name-only`). So this
             needs the full history; `release-nros.yml` checks out with
             `fetch-depth: 0` for it.
   WHICH     on a release branch, `release-branch-frozen.py` (W2) names the
-            commits: its first cut and each cherry-pick's source on main. The
-            lanes run on main, never on a release branch, so a fix is measured
-            where it landed; the release head itself has no lane runs.
+            commits: its first cut and each cherry-pick's source on main, each
+            measured where it landed. This is the fallback when BRANCH has no
+            green dispatch on the release head.
+  BRANCH    RFC-0148 D2 / phase-595 W4 (user ruling 2026-12-02, first used by
+            nros12): with `--branch release/<x> --head <sha>`, the release is
+            measured ON ITS BRANCH. Every lane passes when it has a
+            `workflow_dispatch` run on that branch AT THAT EXACT HEAD with the
+            run and every job green. That is the commit being released, so it
+            covers the cut and every cherry-pick at once, and a fix needs no
+            evidence on a main that has moved on. If any lane lacks such a run,
+            the per-commit measurement below decides, as before.
   PASSES    a lane passes when ANY qualifying run of it is green. A refusal
             names the lane, the newest run it read and why that run did not
             count (red, not an ancestor, or code changed since).
@@ -220,6 +228,44 @@ def dispatch_bar(run, sha, jobs_of):
     return None
 
 
+def branch_decide(branch, head, branch_runs_of, jobs_of):
+    """[(lane, ok, message)] for a release measured on its branch (W4).
+
+    A lane passes only on a `workflow_dispatch` run on `branch` whose head IS
+    `head`, with the run and every job green (`run_conclusion` reads a cancel
+    that left every job green as green, as `dispatch_bar` does).
+    """
+    out = []
+    for name, wf, _job in LANES:
+        hit, seen = None, None
+        for run in branch_runs_of(wf, branch):  # newest first
+            if run.get("event") != "workflow_dispatch" or run.get("headBranch") != branch:
+                continue
+            if run.get("headSha") != head:
+                seen = seen or (run, f"ran on {run['headSha'][:10]}, not the head {head[:10]}")
+                continue
+            if run_conclusion(run, jobs_of) != "success":
+                seen = seen or (run, f"concluded `{run.get('conclusion')}`")
+                continue
+            bad = [f"{j.get('name')}={j.get('conclusion')}" for j in jobs_of(run["databaseId"])
+                   if j.get("conclusion") != "success"]
+            if bad:
+                seen = seen or (run, f"not every job is green ({', '.join(bad[:3])})")
+                continue
+            hit = run
+            break
+        if hit:
+            out.append((name, True, f"{name}: green in dispatched run {hit['databaseId']} on "
+                                    f"{branch} at its head {head[:10]}"))
+        elif seen:
+            run, why = seen
+            out.append((name, False, f"{name}: no green dispatch on {branch} at {head[:10]}; "
+                                     f"newest read: run {run['databaseId']}: {why}"))
+        else:
+            out.append((name, False, f"{name}: no dispatched {wf} run on {branch}"))
+    return out
+
+
 def decide(sha, cwd, included, runs_of, jobs_of):
     """[(lane, ok, message)] over LANES."""
     out = []
@@ -271,6 +317,17 @@ def live(repo):
             cache[wf] = sorted(runs, key=lambda r: r.get("createdAt", ""), reverse=True)
         return cache[wf]
 
+    bcache = {}
+
+    def branch_runs_of(wf, branch):
+        if (wf, branch) not in bcache:
+            runs = gh_json(["run", "list", "--repo", repo, "--workflow", wf, "--branch", branch,
+                            "--event", "workflow_dispatch", "--status", "completed",
+                            "--limit", str(LIMIT),
+                            "--json", "databaseId,conclusion,headSha,headBranch,event,createdAt"])
+            bcache[(wf, branch)] = sorted(runs, key=lambda r: r.get("createdAt", ""), reverse=True)
+        return bcache[(wf, branch)]
+
     jobs = {}
 
     def jobs_of(rid):
@@ -278,7 +335,7 @@ def live(repo):
             jobs[rid] = gh_json(["run", "view", str(rid), "--repo", repo, "--json", "jobs"])["jobs"]
         return jobs[rid]
 
-    return runs_of, jobs_of
+    return runs_of, jobs_of, branch_runs_of
 
 
 # ------------------------------------------------------------------ self-test
@@ -411,6 +468,49 @@ def self_test():
             v = verdict(c, [run(1, a)], [run(2, a)], {2: green})
             if "code changed since" not in v["nightly"][1]:
                 fails.append(f"a refusal does not say code changed: {v['nightly'][1]}")
+
+            # W4: the release measured on its branch, at its exact head.
+            br, head, older = "release/nros12", "h" * 40, "o" * 40
+
+            def bdisp(i, sha, concl="success", branch=br, event="workflow_dispatch"):
+                return {"databaseId": i, "headSha": sha, "conclusion": concl, "createdAt": f"{i:04d}",
+                        "event": event, "headBranch": branch}
+
+            ok_jobs = [{"name": "j", "conclusion": "success"}]
+            all_wfs = sorted({wf for _, wf, _ in LANES})
+
+            def bverdict(runs, jobs):
+                # Every run of the workflow, whatever its branch: `branch_decide`'s
+                # own check is what must reject another branch's run.
+                def branch_runs_of(wf, _branch):
+                    return sorted(runs.get(wf, []), key=lambda x: x["createdAt"], reverse=True)
+                return {n for n, ok, _ in branch_decide(br, head, branch_runs_of,
+                                                        lambda rid: jobs.get(rid, ok_jobs)) if not ok}
+
+            every = {wf: [bdisp(10 + i, head)] for i, wf in enumerate(all_wfs)}
+            bcases = [
+                ("W4: every lane dispatched green on the branch at its head", every, {}, set()),
+                ("W4: a lane run at an older branch commit does not count",
+                 {**every, "nightly.yml": [bdisp(10, older)]}, {}, {"nightly"}),
+                ("W4: a red job refuses (tier 1 and tier 2 share the run)",
+                 every, {10 + all_wfs.index("run-matrix.yml"):
+                         [{"name": "tier 1 (cells)", "conclusion": "failure"}]},
+                 {"tier 1", "tier 2"}),
+                ("W4: a cancel that left every job green counts",
+                 {**every, "host-tests.yml": [bdisp(10 + all_wfs.index("host-tests.yml"), head,
+                                                    "cancelled")]}, {}, set()),
+                ("W4: a run on main at the same commit is not the branch's",
+                 {**every, "live-peer.yml": [bdisp(10, head, branch="main")]}, {}, {"live-peer"}),
+                ("W4: a scheduled run is not a dispatch",
+                 {**every, "nightly.yml": [bdisp(10, head, event="schedule")]}, {}, {"nightly"}),
+                ("W4: an older green run counts behind a newer red one",
+                 {**every, "nightly.yml": [bdisp(30, head, "failure"), bdisp(10, head)]},
+                 {30: [{"name": "j", "conclusion": "failure"}]}, set()),
+            ]
+            for name, runs, jobs, want_refused in bcases:
+                got = bverdict(runs, jobs)
+                if got != want_refused:
+                    fails.append(f"{name}: want refused {sorted(want_refused)}, got {sorted(got)}")
         # coverage: synthetic workflow dirs, then the real tree
         with tempfile.TemporaryDirectory() as t:
             d = Path(t)
@@ -445,7 +545,8 @@ def self_test():
     print("release-lanes-green self-test: OK (exact commit, docs-only descendant, red nightly, "
           "side branch, red tier 2, code since, Rust-read page, older green, no runs, red host-tests, "
           "red live-peer; dispatch: at the commit, docs-only ancestor, branch, skipped job, red over "
-          "green; cancelled: all jobs green, a cancelled job, no jobs, scheduled; coverage: covered, unlisted, stale, both, no reason, this tree)")
+          "green; cancelled: all jobs green, a cancelled job, no jobs, scheduled; W4 branch: at the "
+          "head, older head, red job, green cancel, main not branch, schedule, older green; coverage: covered, unlisted, stale, both, no reason, this tree)")
     return 0
 
 
@@ -454,6 +555,9 @@ def main(argv):
     ap.add_argument("--repo")
     ap.add_argument("--sha", action="append", default=[])
     ap.add_argument("--shas-from", help="a file of commits, one per line")
+    ap.add_argument("--branch", help="the ref being released (W4: a release/* branch is measured "
+                                     "on itself at --head)")
+    ap.add_argument("--head", help="the commit being released (with --branch)")
     ap.add_argument("--self-test", action="store_true")
     a = ap.parse_args(argv)
     rc = self_test()
@@ -470,7 +574,24 @@ def main(argv):
     nros_clear_inherited_git_env()
     cwd = os.getcwd()
     included = GATE_TIER.included_markdown()
-    lanes = live(a.repo)
+    runs_of, jobs_of, branch_runs_of = live(a.repo)
+    lanes = (runs_of, jobs_of)
+    if a.branch and a.branch.startswith("release/") and a.head:
+        head = git(["rev-parse", f"{a.head}^{{commit}}"], cwd).stdout.strip() or a.head
+        try:
+            rows = branch_decide(a.branch, head, branch_runs_of, jobs_of)
+        except RuntimeError as e:
+            print(f"::error::release-lanes-green: could not read the lanes ({e}); the release is refused")
+            return 1
+        print(f"== {a.branch} at {head[:10]} (RFC-0148 W4: the release measured on its branch)")
+        for _, ok, msg in rows:
+            print(("OK      " if ok else "note    ") + msg)
+        if all(ok for _, ok, _ in rows):
+            print(f"release-lanes-green: {a.branch} at {head[:10]} passed every slow lane on the "
+                  "branch itself (RFC-0148 W4)")
+            return 0
+        print("release-lanes-green: the branch is not measured at its head on every lane; "
+              "falling back to the commits it was cut and picked from (phase-567 W1)")
     refused = []
     for w in dict.fromkeys(want):
         sha = git(["rev-parse", f"{w}^{{commit}}"], cwd).stdout.strip() or w
