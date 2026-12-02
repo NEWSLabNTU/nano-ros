@@ -69,15 +69,28 @@ def _exe(path: Path, body: str) -> None:
     path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
 
-def route(args, *, with_sccache=True) -> str:
-    """Run the shim on `args` and return which of the fakes ran."""
+def route(args, *, with_sccache=True, cache_config=None) -> str:
+    """Run the shim on `args` and return which of the fakes ran.
+
+    HERMETIC: the shim sources the host's shared-cache config
+    (~/.config/nano-ros/shared-cache.env, #5202), so a host that has one ran a
+    different shim path from a host that has none. On 2026-12-03 every host
+    with a config went red here and every host without one stayed green.
+    XDG_CONFIG_HOME and XDG_CACHE_HOME point into the sandbox, and the cache
+    variables are dropped; `cache_config` writes a config there, so the
+    configured path is a case of its own."""
     with tempfile.TemporaryDirectory() as tmp:
         t = Path(tmp)
         log = t / "ran"
         bindir = t / "bin"
         bindir.mkdir()
         if with_sccache:
-            _exe(bindir / "sccache", f'#!/bin/sh\necho sccache >> "{log}"\n')
+            _exe(bindir / "sccache",
+                 f'#!/bin/sh\necho "sccache${{SCCACHE_SERVER_PORT:+ port}}" >> "{log}"\n')
+        conf = t / "config"
+        (conf / "nano-ros").mkdir(parents=True)
+        if cache_config is not None:
+            (conf / "nano-ros" / "shared-cache.env").write_text(cache_config)
         _exe(t / "rustc", f'#!/bin/sh\necho direct >> "{log}"\n')
         # PATH holds ONLY the fakes plus the tools the shim itself runs. It
         # used to end in `/usr/bin:/bin`, so on a host that installs sccache
@@ -94,7 +107,10 @@ def route(args, *, with_sccache=True) -> str:
                 raise SystemExit(f"check-rustc-wrapper-staticlib: `{tool}` not on PATH; "
                                  "the shim cannot be driven")
             (tools / tool).symlink_to(found)
-        env = {k: v for k, v in os.environ.items() if k != "NROS_SCCACHE_REAL"}
+        env = {k: v for k, v in os.environ.items()
+               if k != "NROS_SCCACHE_REAL" and not k.startswith(("NROS_SHARED_CACHE_", "SCCACHE_"))}
+        env["XDG_CONFIG_HOME"] = str(conf)
+        env["XDG_CACHE_HOME"] = str(t / "cache")
         # The shim's own dir first: it must skip ITSELF and find the fake.
         env["PATH"] = os.pathsep.join([str(SHIM.parent), str(bindir), str(tools)])
         argv = [str(t / "rustc") if a == "RUSTC" else a for a in args]
@@ -129,7 +145,22 @@ def self_test() -> list[str]:
         # No sccache anywhere: uncached, never a failure (issue 0874).
         (["RUSTC", "--crate-type", "lib"], False, "direct"),
     ]
-    bad = []
+    bad_conf = []
+    # #5202 — the same routing on a host WITH a shared-cache config: it must
+    # still reach sccache, with nano-ros's own server port set, under the
+    # shim's minimal PATH (no `id` there: the 2026-12-03 red).
+    conf = "NROS_SHARED_CACHE_REMOTE=nas-sccache:/volume1/sccache/nano-ros\n"
+    for args, want in ((["RUSTC", "--crate-type", "lib"], "sccache port"),
+                       (["RUSTC", "--crate-type", "staticlib"], "direct")):
+        try:
+            got = route(args, cache_config=conf)
+        except subprocess.CalledProcessError as e:
+            got = f"rc={e.returncode}"
+        if got != want:
+            cases_bad = f"with a shared-cache config, shim routed {args!r} to {got or 'nothing'!r}, want {want!r}"
+            print(f"  FAIL {cases_bad}", file=sys.stderr)
+            bad_conf.append(cases_bad)
+    bad = list(bad_conf)
     for args, with_sccache, want in cases:
         try:
             got = route(args, with_sccache=with_sccache)
