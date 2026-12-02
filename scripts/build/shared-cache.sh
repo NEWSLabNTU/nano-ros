@@ -57,6 +57,13 @@
 #     SCCACHE_BASEDIRS=<the directory your checkouts live under>
 #     # optional: NROS_SHARED_CACHE_TIMEOUT=900  (seconds for one whole sync)
 #     # optional: NROS_SHARED_CACHE_DIR=<local dir>  (default ~/.cache/sccache-nano-ros)
+#
+# A self-hosted RUNNER is configured by its container's environment instead
+# (#5203, scripts/ci/runner-container.sh): NROS_SHARED_CACHE_REMOTE, plus
+# NROS_SHARED_CACHE_KEY and NROS_SHARED_CACHE_KNOWN_HOSTS naming a separate
+# cache-only key and its pinned host key, mounted read-only. ssh refuses a key
+# whose ACL reads as group-readable, so the key is copied to a 0600 file in
+# the (tmpfs) temp dir for the run and removed after.
 # With no file, or no remote in it, every verb prints `off` and exits 0. The
 # NAS module path needs its `/volumeN/<share>/` prefix: a bare `/homes/...`
 # fails with rsync's misleading "module is write only".
@@ -103,6 +110,18 @@ remote="${remote%/}/"
 marker="$local_dir/.nros-shared-cache-synced"
 
 ssh_cmd="ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
+if [ -n "${NROS_SHARED_CACHE_KEY:-}" ]; then
+    keydir="$(mktemp -d)" || { say "skipped: no temp dir for the cache key"; exit 0; }
+    trap 'rm -rf "$keydir"' EXIT
+    if ! ( umask 077; cp "$NROS_SHARED_CACHE_KEY" "$keydir/key" ) 2>/dev/null; then
+        say "skipped: cannot read the cache key $NROS_SHARED_CACHE_KEY"
+        exit 0
+    fi
+    ssh_cmd="$ssh_cmd -i $keydir/key -o IdentitiesOnly=yes"
+    if [ -n "${NROS_SHARED_CACHE_KNOWN_HOSTS:-}" ]; then
+        ssh_cmd="$ssh_cmd -o UserKnownHostsFile=$NROS_SHARED_CACHE_KNOWN_HOSTS -o StrictHostKeyChecking=yes"
+    fi
+fi
 rsync_args=(-a --ignore-existing --timeout=60 -e "$ssh_cmd")
 
 busy() {  # any compiler of this user running right now?

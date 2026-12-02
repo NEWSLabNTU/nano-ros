@@ -76,4 +76,11 @@ check "a FAILED pull still starts the server on the dedicated dir (241's accepta
 echo "NROS_SHARED_CACHE_REMOTE=$t/remote2" >"$t/cfg/nano-ros/shared-cache.env"
 sc "$t/a" push
 check "a failed push's entries go up with the next push" '[ -f "$t/remote2/2/later" ]'
+# #5203: a runner's key that cannot be read is a warning and exit 0, never a
+# failed build, and nothing is synced without it.
+mkdir -p "$t/remote3"; echo key-test >"$t/a/2/keyed"
+echo "NROS_SHARED_CACHE_REMOTE=$t/remote3" >"$t/cfg/nano-ros/shared-cache.env"
+NROS_SHARED_CACHE_KEY="$t/no-such-key" sc "$t/a" push; rc=$?
+check "an unreadable runner key warns and exits 0" '[ $rc -eq 0 ] && has "$t/err" "cannot read the cache key"'
+check "and syncs nothing" '[ -z "$(ls -A "$t/remote3")" ]'
 [ "$fail" -eq 0 ] && echo "shared-cache tests: OK" || { echo "shared-cache tests: FAILED" >&2; exit 1; }
