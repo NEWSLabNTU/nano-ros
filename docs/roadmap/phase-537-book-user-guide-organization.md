@@ -94,6 +94,8 @@ moved page keeps a redirect.
 
 ### W0 — Charter tooling: style guide, templates, declarations, report (S)
 
+- **Status:** DONE (2026-11-05, #3152)
+
 - A "Writing the Book" page in nano-ros Internals. It opens with RFC-0124's
   Principles and Topic levels, then the rules above, then one template per
   type: a tutorial chapter, a how-to (D5), an explanation (D4), a reference
@@ -119,6 +121,8 @@ the fast lane; the Internals page builds.
 
 ### W1 — Page map v2: the eight sections, moves and merges (M)
 
+- **Status:** DONE (2026-11-06, #3160)
+
 - New section directories: `start/`, `starters/`, `tutorial/`, `guide/`,
   `background/`, `reference/`, `extending/`, `migrating/`.
 - `book/page-map.toml` rows follow Appendix A. Moves and stub merges only, no
@@ -140,6 +144,8 @@ the fast lane; the Internals page builds.
 
 ### W2 — Language tabs (M)
 
+- **Status:** DONE (2026-11-05, #3163)
+
 - An in-repo mdBook preprocessor for Rust | C | C++ tabs (D9), modelled on
   `scripts/mdbook-board-status.py` and registered in `book/book.toml`. mdBook
   stays pinned at 0.5.4.
@@ -150,6 +156,8 @@ the fast lane; the Internals page builds.
 page's probe track extracts each language.
 
 ### W3 — Section 1, Start here (S)
+
+- **Status:** DONE (2026-11-05, #3164)
 
 | Page | Type · level | From |
 | --- | --- | --- |
@@ -167,6 +175,8 @@ page's probe track extracts each language.
 in its probe track within the education budget.
 
 ### W4 — Section 2, Get started on your board (M–L)
+
+- **Status:** DONE (2026-11-07, #3183)
 
 One starter per admitted board under `starters/` (D12), on the starter
 template: what you need, provision, scaffold, run in the emulator or twin,
@@ -197,6 +207,8 @@ more than one language).
 - each starter's probe track replays, or fails naming its unmet precondition.
 
 ### W5 — Section 3, the Tutorial (L)
+
+- **Status:** OPEN (the ten chapters landed 2026-11-06, #3187; the bench chapter absorbed from phase-523 W1 waits on phase-524 W5)
 
 One project carried through ten chapters (D3). Each chapter runs on a Verified
 row, fits a two-hour lab, is a probe track on the installed track, and
@@ -243,6 +255,8 @@ policy for internal ids in user-tier messages).
 
 ### W6 — Section 4, User guide: RMW and communication (M)
 
+- **Status:** DONE (2026-11-05, #3166)
+
 How-tos, level 2–3:
 - Configure zenoh · Use Cyclone DDS · Use XRCE-DDS · Switch the RMW per image
   (from the task parts of `communicate/*`);
@@ -258,6 +272,8 @@ is a probe fence or carries an `awaits`.
 
 ### W7 — Section 4, User guide: Contracts and sizing (M)
 
+- **Status:** DONE (2026-11-06, #3168)
+
 - Declare QoS in a contract · Size an image from its contract · Contracts for
   a bringup with no launch file · Fix a contract refusal: moved out of
   `build/cpp-workspaces.md` and written for every language, in tabs.
@@ -269,6 +285,8 @@ is a probe fence or carries an `awaits`.
 replays in its probe.
 
 ### W8 — Section 4, User guide: Build and configure, Real-time, Deploy and debug, Port from ROS 2 (M–L)
+
+- **Status:** DONE (2026-11-06, #3173)
 
 Split the mixed pages by type (Principle 7) while moving their task parts here:
 
@@ -288,6 +306,8 @@ the Tutorial (W5).
 in these groups is one how-to.
 
 ### W9 — Section 4, User guide: Platforms by support level (M–L)
+
+- **Status:** DONE (2026-11-06, #3198)
 
 - One platform page per platform on the D8 template, taking over where its
   starter ends: configuration, board notes, deeper tasks. Level 2–3, needing
@@ -309,6 +329,8 @@ follow).
 
 ### W10 — Section 5, Background (M)
 
+- **Status:** DONE (2026-11-06, #3176)
+
 Explanations, level 3, 800–2,500 words, each opening with a concrete example
 before the model (D4):
 
@@ -328,6 +350,8 @@ The differences page states each asymmetry plainly (Principle 13).
 step.
 
 ### W11 — Section 6, Reference: generated where an owner exists (M)
+
+- **Status:** DONE (2026-11-06, #3180)
 
 - **Contract format,** generated from ros-launch-manifest's field table at the
   tag pinned in `packages/cli/nros-cli-core/Cargo.toml` (D6). Either the docs
@@ -352,6 +376,8 @@ step.
 - no hand-written reference duplicates a generated one.
 
 ### W12 — Sections 7 and 8, Extending and Releases (S–M)
+
+- **Status:** DONE (2026-11-06, #3181)
 
 - Extending, level 4: Add a board · Add a platform · Add a transport · Write a
   custom RMW backend · Runner and command packages, each merging the
@@ -381,6 +407,8 @@ selects in-tree RMWs only). The Extending pages should say what these mean for
 a reader until each one is fixed.
 
 ### W13 — Tighten the gates (S)
+
+- **Status:** OPEN (the refusals landed 2026-11-06, #3200, "landed, not done": the charter baseline still lists findings)
 
 W0's report becomes a refusal for every gated principle and the level rule:
 - a missing or mismatched type or level;

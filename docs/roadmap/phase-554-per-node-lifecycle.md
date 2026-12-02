@@ -45,8 +45,8 @@ the node published from boot in `unconfigured`. The user's direction is
 
 ### W0 — Read the three stock behaviours from upstream source
 
-Status: DONE (2026-11-12). The answers are recorded in RFC-0128's
-"Verification before Stable", against the upstream branch tips named there:
+- **Status:** DONE (2026-11-12, 61aadef9d1). The answers are recorded in RFC-0128's
+  "Verification before Stable", against the upstream branch tips named there:
 
 1. rclcpp activates managed entities only through the base
    `LifecycleNode::on_activate`, on both distros.
@@ -72,7 +72,7 @@ with the upstream file and tag it was read from.
 
 ### W1 — One machine per managed node (D1)
 
-Status: DONE (2026-11-13).
+- **Status:** DONE (2026-11-13, 7e8b6315c0).
 
 - **The table.** The executor's lifecycle slot is now a heap table of
   `LifecycleEntry { node, state }`. The `Executor` value holds one `Vec`
@@ -102,7 +102,7 @@ is refused naming the knob.
 
 ### W2 — Which nodes are managed (D2, Q1)
 
-Status: DONE (2026-11-13).
+- **Status:** DONE (2026-11-13, 6024ca30a9).
 
 - **Which nodes are managed.** `nros_orchestration_ir::overlay::managed_nodes`
   returns them in launch declaration order: every node the resolved model
@@ -227,7 +227,7 @@ registers per node, so its cell can land with part 2.
 
 ### W3 — The image announces only its declared nodes (D8)
 
-Status: OPEN. Slices A and B are done; slice C is open.
+- **Status:** OPEN. Slices A and B are done; slice C is open.
 
 Each row of RFC-0128's D8 table, as ruled:
 
@@ -305,8 +305,8 @@ this item's own negative test, and `just check c` is green.
 
 Owner: nros 139 (2026-11-24).
 
-Status: OPEN. Ruled 2026-11-24 (user): one queryable per managed NODE, not per
-image; RFC-0128 D7 is amended with the reason. Groundwork in progress:
+- **Status:** OPEN. Ruled 2026-11-24 (user): one queryable per managed NODE, not per
+  image; RFC-0128 D7 is amended with the reason. Groundwork in progress:
 
 Inside the zenoh backend, with no vtable or ABI change (manager, 2026-11-24):
 nros-node keeps five ordinary servers per managed node, and Cyclone and XRCE
@@ -368,18 +368,18 @@ Acceptance:
 
 Owner: nros 139 (2026-11-24).
 
-Status: OPEN. In progress: the lifecycle servers' buffers are sized for
-their messages, 1,744 B per machine where they were 40,960, and the heap
-floor prices that (issue 2919's progress; the one-machine heap bases that
-still price the old buffers are [issue 2953](../issues/2953-lifecycle-heap-arms-priced-old-buffers.md)).
-The `ZENOH_MAX_QUERYABLES` help is corrected (both families counted, the
-lifecycle one per managed node). Still open below: the double count.
-Ahead of W7 (manager ruling 2026-11-24): two managed nodes
-on Zephyr XRCE do not boot, because each machine boxes 44,200 bytes of service
-servers on a heap whose default does not count them
-([issue 2919](../issues/2919-zephyr-xrce-heap-ignores-managed-node-count.md)).
-Its heap derivation is in PR #4569; sizing those buffers for lifecycle
-messages is this item.
+- **Status:** OPEN. In progress: the lifecycle servers' buffers are sized for
+  their messages, 1,744 B per machine where they were 40,960, and the heap
+  floor prices that (issue 2919's progress; the one-machine heap bases that
+  still price the old buffers are [issue 2953](../issues/2953-lifecycle-heap-arms-priced-old-buffers.md)).
+  The `ZENOH_MAX_QUERYABLES` help is corrected (both families counted, the
+  lifecycle one per managed node). Still open below: the double count.
+  Ahead of W7 (manager ruling 2026-11-24): two managed nodes
+  on Zephyr XRCE do not boot, because each machine boxes 44,200 bytes of service
+  servers on a heap whose default does not count them
+  ([issue 2919](../issues/2919-zephyr-xrce-heap-ignores-managed-node-count.md)).
+  Its heap derivation is in PR #4569; sizing those buffers for lifecycle
+  messages is this item.
 
 - **Cyclone and XRCE:** each managed node gets its own five service reader and
   writer pairs and its `transition_event` writer (cost accepted, ruled
@@ -406,9 +406,9 @@ Acceptance:
 
 ### W6 — Managed publishers follow the node's state (D3, Q2)
 
-Status: LANDED in code (2026-11-23), Rust, C and C++; acceptance waits on
-W9's cell. Gate: W0 item 1 for the book's wording only, not for the
-behaviour.
+- **Status:** OPEN (landed in code 2026-11-23 in Rust, C and C++, d09f1cead9); acceptance waits on
+  W9's cell. Gate: W0 item 1 for the book's wording only, not for the
+  behaviour.
 
 - Every publisher a managed node creates is activated when the node enters
   `active` and deactivated when it leaves, on every distro (Q2).
@@ -457,7 +457,7 @@ while `active`. That is the rest of
 
 ### W7 — Per-node `autostart` on the first spin pass (D6)
 
-Status: OPEN.
+- **Status:** OPEN.
 
 - Each managed node takes its own `lifecycle_autostart`, defaulting to the
   image's `[lifecycle] autostart`.
@@ -478,12 +478,12 @@ Acceptance:
 
 ### W8 — The book's lifecycle chapter
 
-Status: PARTLY DONE (2026-11-20). The page landed as the user-guide page
-`guide/deploy/run-managed-nodes.md`, written only to what is built: one
-machine per managed node (W1), the three ways a node becomes managed (W2,
-W2.b), the image's one `autostart` value and its refusal, and the bound C
-node (W3.b). It states that publishers do not follow the node's state (W6)
-and that there is no per-node `autostart` (W7), with no dates.
+- **Status:** OPEN (partly done 2026-11-20, 0ac2c973b3). The page landed as the user-guide page
+  `guide/deploy/run-managed-nodes.md`, written only to what is built: one
+  machine per managed node (W1), the three ways a node becomes managed (W2,
+  W2.b), the image's one `autostart` value and its refusal, and the bound C
+  node (W3.b). It states that publishers do not follow the node's state (W6)
+  and that there is no per-node `autostart` (W7), with no dates.
 
 It is prose and file blocks only. The book refuses a shell step with no probe
 fence, and no lane runs `nros run` and `ros2 lifecycle` against such an image
@@ -509,15 +509,15 @@ written by hand.
 
 ### W9 — Phase B acceptance cells and the RAM measurement (D9)
 
-Status: IN PROGRESS. Landed 2026-11-23: the two-managed-node and
-silent-until-active cells on zenoh, in C and C++ (`lifecycle_pair_interop`,
-rows `native-lifecycle-pair-{c,cpp}-zenoh`, over
-`examples/linux/{c,cpp}/lifecycle-pair`). Both are green, and each has a
-negative control: with the C++ entities activated after `on_activate`, the
-`activated` publish never arrives (issue 2857); with the C++ callbacks bound
-through the executor-scoped calls, the second node's `on_configure` never runs
-(issue 2858). C got the node-scoped family the second node needs
-(`rclc_node_register_lifecycle_services`, `rclc_node_lifecycle_*`).
+- **Status:** OPEN (in progress). Landed 2026-11-23: the two-managed-node and
+  silent-until-active cells on zenoh, in C and C++ (`lifecycle_pair_interop`,
+  rows `native-lifecycle-pair-{c,cpp}-zenoh`, over
+  `examples/linux/{c,cpp}/lifecycle-pair`). Both are green, and each has a
+  negative control: with the C++ entities activated after `on_activate`, the
+  `activated` publish never arrives (issue 2857); with the C++ callbacks bound
+  through the executor-scoped calls, the second node's `on_configure` never runs
+  (issue 2858). C got the node-scoped family the second node needs
+  (`rclc_node_register_lifecycle_services`, `rclc_node_lifecycle_*`).
 
 Landed 2026-11-24:
 
@@ -589,7 +589,7 @@ Acceptance:
 
 ### W10 — Rust `LifecycleComponent` (D4)
 
-Status: OPEN.
+- **Status:** OPEN.
 
 - A trait beside `Component`, with rclcpp's defaults: Success, and Failure for
   `on_error`.
@@ -608,7 +608,7 @@ both are observable from the host.
 
 ### W11 — C: upstream `rclc_lifecycle` (D4)
 
-Status: OPEN. Gate: W0 item 2.
+- **Status:** OPEN. Gate: W0 item 2.
 
 - The per-node API with upstream's spellings and signatures.
 - A C component calls it from its configure function on its own node.
@@ -619,7 +619,7 @@ written against upstream's header compiles unchanged.
 
 ### W12 — C++: `LifecycleNode` bound per node (D4)
 
-Status: OPEN.
+- **Status:** OPEN.
 
 - `rclcpp_lifecycle::LifecycleNode::start()` registers its own node's machine,
   which adds a table entry.
@@ -630,7 +630,7 @@ the W10 behaviour holds in C++.
 
 ### W13 — State-machine conformance (D5)
 
-Status: OPEN. Gate: W0 item 3.
+- **Status:** OPEN. Gate: W0 item 3.
 
 - **Automatic error processing:** a callback returning ERROR runs `on_error`
   at once. Its SUCCESS goes to `unconfigured` and its FAILURE to `finalized`.
@@ -644,7 +644,7 @@ rclcpp.
 
 ### W14 — Phase C cells per language
 
-Status: OPEN.
+- **Status:** OPEN.
 
 W9's cells in Rust, C and C++, plus callbacks returning SUCCESS, FAILURE and
 ERROR.
@@ -653,7 +653,7 @@ Acceptance: every cell is green in its lane.
 
 ### W15 — RFC-0128 Stable
 
-Status: OPEN. Gate: W0, and W1-W14 done.
+- **Status:** OPEN. Gate: W0, and W1-W14 done.
 
 - RFC-0128 flips to Stable, with W0's answers recorded.
 - ARCHITECTURE.md is updated.

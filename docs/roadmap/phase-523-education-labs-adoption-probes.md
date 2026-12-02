@@ -60,6 +60,8 @@ does — the adoption probes of D9, run twice.
 
 ### W1 — Six labs on QEMU and Renode, lab seven on the bench
 
+- **Status:** DROPPED (moved to phase-537 W5 by the maintainer, 2026-11-06)
+
 **Moved to [phase-537](phase-537-book-user-guide-organization.md) W5
 (maintainer, 2026-11-06).** That phase's Tutorial is this lab series: ten
 chapters, each a two-hour lab with a probe track, accepted by an education
@@ -92,6 +94,8 @@ command can check; a lab that cannot be made deterministic is dropped from
 the graded series and kept as a demonstration.
 
 ### W2 — The instructor image and the semester pin
+
+- **Status:** DROPPED (superseded by phase-551 and RFC-0127, 2026-11-11)
 
 **Superseded (2026-11-11) by [phase-551](phase-551-starter-image.md)** and
 [RFC-0127](../design/0127-starter-image.md): the user widened the instructor

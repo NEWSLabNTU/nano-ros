@@ -263,6 +263,8 @@ links from Internals back to those pages.
 
 ### W4 — Re-lay the user book into its part directories
 
+- **Status:** DONE (2026-11-04, PR #3093)
+
 **Progress (2026-11-03).**
 
 - **Batches done:** `w4-start`, `w4-communicate`, `w4-realtime`, `w4-operate`,

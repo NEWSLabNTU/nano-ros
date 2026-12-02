@@ -38,6 +38,8 @@ crate does not name, and an acceptance test with a gate.
 
 ### W1 — One answer: every site resolves through the scan (D14)
 
+- **Status:** DONE (2026-11-07, #3246)
+
 - Add `InTreeScope::Rmw` (the sibling of `InTreeScope::Runners`), which narrows
   root 0 to `packages/rmw/`.
 - Add a small `RmwIndex` that memoises `resolve_rmw_in` by name over one scan
@@ -70,6 +72,8 @@ crate does not name, and an acceptance test with a gate.
 - an unresolvable name is refused with D5's message, never dropped.
 
 ### W2 — Link a backend the board crate does not name (D15)
+
+- **Status:** DONE (2026-11-07, #3255)
 
 - When the board declares `rmw-<x>`, nothing changes.
 - Otherwise the generated entry, or an owned entry's
