@@ -369,10 +369,13 @@ release-branch-frozen:
 
 # #5201 — the disk floor every build/gate entry point starts with refuses
 # below its floor and names what to clean. Negative controls, buildless.
-# (`disk-sweep` runs its own ownership self-test on every invocation.)
+# (`disk-sweep` runs its own ownership self-test on every invocation.) Plus
+# disk-guard.py, the DURING-run guard `ci gate`, `ci quick` and `build` run
+# under: its decision cases and a real run it stops, descendants included.
 [private]
 disk-floor:
     @bash tests/disk-floor-tests.sh
+    @python3 scripts/build/disk-guard.py --self-test
 
 # #5202 — the shared compiler cache's sync: off unless configured, both
 # directions without overwriting an entry, the server restarted only when no

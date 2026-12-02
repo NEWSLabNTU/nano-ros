@@ -42,6 +42,16 @@ nros_disk_floor() {
     {
         echo "$who: REFUSED — $free_gib GiB free under $dir, below the $min GiB floor (#5201)."
         echo "  Nothing was built. Free space first; the biggest wins, roughly in order:"
+        nros_disk_floor_remedy "$dir" "$knob"
+    } >&2
+    exit 1
+}
+
+# nros_disk_floor_remedy <dir> <knob>: the cleanup list, ONE spelling for the
+# entry floor above and the during-run guard (scripts/build/disk-guard.py).
+nros_disk_floor_remedy() {
+    local dir="$1" knob="$2"
+    {
         local root
         root="$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null || true)"
         if [ -n "$root" ]; then
@@ -57,6 +67,5 @@ nros_disk_floor() {
         echo "    python3 scripts/build/trim-caches.py --apply   # multi-target caches over their budget"
         echo "    just disk-sweep                # cargo-sweep: artifacts unused for 14 days, in your worktrees"
         echo "  $knob=<n> sets this floor."
-    } >&2
-    exit 1
+    }
 }

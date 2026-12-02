@@ -352,7 +352,8 @@ body() { # <recipe>: its body lines
 body gate >"$tmp/gate.body"
 body _gate-inner >"$tmp/inner.body"
 body _gate-housekeeping >"$tmp/hk.body"
-if nros_grep_q -F -- "--housekeeping 'just ci::_gate-housekeeping' just ci::_gate-inner" "$tmp/gate.body" \
+if nros_grep_q -F -- "--housekeeping 'just ci::_gate-housekeeping'" "$tmp/gate.body" \
+    && nros_grep_q -F -- "-- just ci::_gate-inner" "$tmp/gate.body" \
     && nros_grep_q -F "trim-caches.py" "$tmp/hk.body" && nros_grep_q -F "worktree-prune.py" "$tmp/hk.body" \
     && nros_grep_q -F "run-lane-steps.sh" "$tmp/inner.body" \
     && ! nros_grep_q -E "trim-caches|worktree-prune" "$tmp/inner.body"; then

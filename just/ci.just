@@ -76,7 +76,8 @@ default: tier1
 # Compile + lint + unit, no fixtures; one per host (issue 2602).
 [group("main")]
 gate:
-    @bash scripts/ci/gate-host-lock.sh --housekeeping 'just ci::_gate-housekeeping' just ci::_gate-inner
+    @bash scripts/ci/gate-host-lock.sh --housekeeping 'just ci::_gate-housekeeping' \
+        python3 scripts/build/disk-guard.py --who "ci gate" -- just ci::_gate-inner
 
 # The gate's body, run only under the host lock above (issue 2602).
 [private]
@@ -206,7 +207,8 @@ quick base="":
     if [ "$tier" != "quick" ] && [ "$tier" != "docs" ]; then
         exec just ci gate
     fi
-    exec bash scripts/ci/gate-host-lock.sh just ci::_quick-inner "$tier" "$(tail -n +3 <<<"$scope_out")"
+    exec bash scripts/ci/gate-host-lock.sh python3 scripts/build/disk-guard.py --who "ci quick" -- \
+        just ci::_quick-inner "$tier" "$(tail -n +3 <<<"$scope_out")"
 
 # The quick tier's body, run only under the host lock (issue 2602). `scope` is
 # quick-scope.py's per-workspace lines: `<workspace>\t<pkg> <pkg>...`.
