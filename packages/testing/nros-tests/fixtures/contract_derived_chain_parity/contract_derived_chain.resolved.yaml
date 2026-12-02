@@ -1,5 +1,5 @@
 # play_launch's `tests/fixtures/contract_derived_chain`, resolved (design
-# issue #52, R3). The parity fixture both consumers rank and compare against
+# issue 0052, R3). The parity fixture both consumers rank and compare against
 # `../snapshots/contract_derived_chain.ranked_plan.txt`.
 #
 # Provenance: `play_launch resolve launch/bringup.launch.xml --sched

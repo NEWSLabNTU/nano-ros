@@ -30,7 +30,7 @@
 //!
 //! Two of the tests below were TRIPWIRES for that gap, written to go RED the
 //! day the model carries the field. phase-495 W1 moved the pins to rlm
-//! v0.1.37 and play_launch 0.12.0 (design issue #52), and both went red as
+//! v0.1.37 and play_launch 0.12.0 (design issue 0052), and both went red as
 //! designed: `SubContract.buffer` and `PathContract.trigger` now reach the
 //! model. They assert the ARRIVAL now, so the model side of issue 1339 stays
 //! measured.

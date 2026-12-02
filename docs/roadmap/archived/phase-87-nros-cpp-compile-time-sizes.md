@@ -44,7 +44,7 @@ agree or are authoritative:
    `entries_upper = max_cbs * 80`, `action_server_storage_bytes = 256`.
    Works only because the literals are deliberately generous.
 3. **`nros-c/src/opaque_sizes.rs`** — the only place that uses real
-   `u64s_for::<T>()`, but cbindgen drops it (issue #252) so the
+   `u64s_for::<T>()`, but cbindgen drops it (issue 0252) so the
    generated header shows `#define PUBLISHER_OPAQUE_U64S 1` — a
    placeholder that no C code should consume.
 4. **`nros-c/include/nros/types.h`** — hand-maintained magic numbers

@@ -16,7 +16,7 @@
 #
 #   * exit 0                         -> pass;
 #   * an exit other than 100, or no junit -> a build or setup failure, never
-#     tolerated (issue #29: a crate that does not compile writes no case);
+#     tolerated (issue 0029: a crate that does not compile writes no case);
 #   * exit 100                       -> the `[SKIPPED]` rewrite and the
 #     quarantine demotion are applied to the junit; the gate fails on any
 #     failure left, naming it, and passes if every failure was quarantined.

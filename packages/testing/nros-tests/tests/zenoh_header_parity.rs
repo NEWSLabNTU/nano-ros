@@ -94,7 +94,7 @@ fn parse_define(header: &str, key: &str) -> Option<String> {
 
 #[test]
 fn posix_canonical_header_matches_link_policy() {
-    // Issue #34 — the zenoh-posix fixture (`build/zenoh-fixture-posix/`) is
+    // Issue 0034 — the zenoh-posix fixture (`build/zenoh-fixture-posix/`) is
     // built by `just build-zenoh-posix-fixture` / `build-test-fixtures`. Absent,
     // it FAILS in every run (issue 1758 retired the light tier's opt-out).
     let header_path = resolve_header_path().unwrap_or_else(|e| nros_tests::unmet!("{e}"));

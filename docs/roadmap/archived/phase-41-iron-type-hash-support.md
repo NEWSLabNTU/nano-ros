@@ -149,7 +149,7 @@ Starting with Iron, ROS 2 computes actual RIHS01 SHA-256 hashes per REP-2011. Wi
 - [x] Verify bidirectional pub/sub, services, and actions — six cells, both
       directions (`ros_editions_e2e.rs:153-158`).
 - [x] Add interop tests, gated on the edition — NOT in `rmw_interop.rs`: issue
-      #327 collapsed the five `ros_editions_*` files into one matrix rstest
+      0327 collapsed the five `ros_editions_*` files into one matrix rstest
       (`f74ffa5fb`), so the lane is `cargo test --test ros_editions_e2e zenoh`.
       The doc's earlier `ros_editions_zenoh.rs` is that file's predecessor.
 

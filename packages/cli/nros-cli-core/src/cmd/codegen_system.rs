@@ -703,7 +703,7 @@ pub fn run(args: Args) -> Result<()> {
             eprintln!("codegen-system: {why}");
         }
         if declined.is_none() {
-            // phase-495 W2 (rlm design issue #52) - a node path the model
+            // phase-495 W2 (rlm design issue 0052) - a node path the model
             // carries no `trigger` for is Unclassified in the shared
             // derivation: it is never guessed to be a timer, so it ranks
             // nothing and silently leaves the schedule. Say it once, by name,

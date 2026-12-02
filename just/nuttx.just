@@ -148,7 +148,7 @@ build-examples:
     # units, eliminating the cross-CGU miscompile, while keeping optimization
     # (opt-level="s"). Verified: talker boots reliably under `release`.
     CC_armv7a_nuttx_eabi=arm-none-eabi-gcc NROS_CARGO_PROFILE="$(nros_cargo_platform_profile nuttx)" bash scripts/build/fixtures-build.sh nuttx rust
-    # Phase 225.O follow-up (known-issue #18) — workspace Entry fixture
+    # Phase 225.O follow-up (known-issue 0018) — workspace Entry fixture
     # (`examples/workspaces/rust/src/qemu_nuttx_entry`). Same workspace
     # workflow as native/freertos/threadx/esp32: `nros configure`,
     # `nros dev codegen system`, then the cargo cross build (build-std + the
@@ -167,7 +167,7 @@ build-examples:
     CC_armv7a_nuttx_eabi=arm-none-eabi-gcc NROS_CARGO_PROFILE="$(nros_cargo_platform_profile nuttx)" bash scripts/build/workspace-fixtures-build.sh nuttx cpp
     echo "NuttX QEMU examples built!"
 
-# Issue #405 / phase-337 W3.f. `PlatformId::just_module()` maps both `NuttxArm`
+# Issue 0405 / phase-337 W3.f. `PlatformId::just_module()` maps both `NuttxArm`
 # and `NuttxRiscv` to this module, so `lane-coords --modules` schedules `just
 # nuttx build-fixtures` and nothing else for a lane containing `nuttx-riscv,*`
 # — but the riscv fixtures were built only by the separate `build-riscv-*`
@@ -297,7 +297,7 @@ build-fixtures-arm:
     NROS_CARGO_FRONTENDS=1 bash scripts/build/fixtures-build.sh nuttx c zenoh
     NROS_CARGO_FRONTENDS=1 bash scripts/build/fixtures-build.sh nuttx cpp zenoh
     unset NROS_CMAKE_EXTRA_DEFS
-    # issue #149 residual — the workspace nuttx-realtime lanes (ws-realtime-{rust,c,cpp}
+    # issue 0149 residual — the workspace nuttx-realtime lanes (ws-realtime-{rust,c,cpp}
     # nuttx entries) are consumed as PREBUILT fixtures by realtime_sched_tasks_e2e (nuttx_arm_* cells)
     # (`require_prebuilt_workspace_binary`), but were only built by `build-examples`, so a clean
     # `build-test-fixtures` (which calls THIS recipe per-platform) never produced them → the e2e
@@ -316,7 +316,7 @@ build-fixtures-arm:
     # (never `$nuttx_dir`), and an unchanged row is reused (`.inputsig`).
     NROS_FIXTURE_ID=nuttx_env_probe bash scripts/build/compile-check-fixtures.sh
 
-# The riscv (QEMU rv-virt) half of this module's fixture stage — issue #405.
+# The riscv (QEMU rv-virt) half of this module's fixture stage — issue 0405.
 #
 # Runs AFTER `build-fixtures-arm` and only when the run's lane actually names a
 # `nuttx-riscv` coordinate (or names none at all, i.e. `lane=all`, which means
@@ -497,7 +497,7 @@ build-riscv-rust:
 # Build every NuttX tier. `build-all-full` removed.
 #
 # The riscv recipes are NOT listed again: `build-fixtures` now runs them itself
-# (issue #405), and with no lane narrowing `nros_lane_wants_platform` answers
+# (issue 0405), and with no lane narrowing `nros_lane_wants_platform` answers
 # yes, so `build-all` still means both witnesses.
 #
 # Build every NuttX tier — kernel, examples, and both witnesses' fixtures.

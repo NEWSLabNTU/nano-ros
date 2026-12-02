@@ -9,7 +9,7 @@
 # Usage:
 #   nano_ros_workspace_metadata(SYSTEM <bringup-pkg> [WORKSPACE_ROOT <dir>])
 
-# Shared helpers (nros_resolve_cli — issue #219). include_guard'd.
+# Shared helpers (nros_resolve_cli — issue 0219). include_guard'd.
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCodegenCore.cmake")
 
 function(nano_ros_workspace_metadata)
@@ -22,7 +22,7 @@ function(nano_ros_workspace_metadata)
     endif()
 
     # Locate the nros binary: NROS_BIN cache override, else the shared
-    # resolver (issue #219 — this used to be a bespoke find_program whose
+    # resolver (issue 0219 — this used to be a bespoke find_program whose
     # HINTS searched a stale ~/.nros/bin BEFORE the activate.sh-wired PATH).
     if(NOT NROS_BIN)
         nros_resolve_cli(NROS_BIN CONTEXT "nano_ros_workspace_metadata")

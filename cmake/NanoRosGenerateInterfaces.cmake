@@ -753,7 +753,7 @@ function(nros_generate_interfaces target)
       endforeach()
       add_dependencies(${_lib_target} ${_lib_target}_ffi)
 
-      # Import the built staticlib. IMPORTED GLOBAL (issue #149): in a multi-package
+      # Import the built staticlib. IMPORTED GLOBAL (issue 0149): in a multi-package
       # WORKSPACE the interface lib is codegen'd in the NODE package's subdirectory
       # scope, but the entry package's `nros_board_link_app` (which walks LINK_INTERFACES
       # → `$<TARGET_FILE:<lib>_ffi_lib>` for the NuttX kernel link) runs in the ENTRY

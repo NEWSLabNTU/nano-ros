@@ -205,7 +205,7 @@ pub(crate) unsafe fn publisher_create(
         base_qos
     };
 
-    // Phase 211.H (issue #52) — fold any plan qos_overrides for this topic +
+    // Phase 211.H (issue 0052) — fold any plan qos_overrides for this topic +
     // publisher role, mirroring Rust's `create_publisher_with_qos`.
     let qos_settings = unsafe {
         crate::apply_qos_overrides(

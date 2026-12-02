@@ -1,7 +1,7 @@
 # Phase 278 — Resolver-level fixture staleness guard
 
-Status: **Complete — 2026-07-06** · Implements issue #147 · Informs issues
-#146, #140, #129, #132 (the recurring stale-fixture failure class).
+Status: **Complete — 2026-07-06** · Implements issue 0147 · Informs issues
+0146, 0140, 0129, 0132 (the recurring stale-fixture failure class).
 
 > **Goal.** A test that consumes a prebuilt fixture fails LOUD ("… is stale, run
 > `just build-test-fixtures`") the moment the fixture's source is newer than the
@@ -23,7 +23,7 @@ binaries:
 - **#129 / #140** — "stale June prebuilts masked months of lane rot" in both
   root-cause writeups.
 
-The audit (issue #147) mapped ~318 fixtures across three tiers: workspace
+The audit (issue 0147) mapped ~318 fixtures across three tiers: workspace
 fixtures (~70) already guard via a resolver-enforced `.inputsig` content hash;
 plain single-node (243) have only the preflight; zephyr-workspace (9) + all
 non-cargo (west/qemu/idf) have nothing.

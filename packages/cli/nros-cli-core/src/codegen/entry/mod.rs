@@ -66,7 +66,7 @@ mod render;
 /// phase-432 W2.1 — an ALIAS now, not a second declaration. This enum and
 /// `orchestration::ComponentLanguage` were the same three variants with no
 /// relationship between them, so a language added to one was invisible to the
-/// other; issue #1062 is that already shipped. `Lang::parse` moved to
+/// other; issue 1062 is that already shipped. `Lang::parse` moved to
 /// `nros_lang::Language::parse` with it, aliases (`c++`, `cxx`) intact.
 pub type Lang = nros_lang::Language;
 
@@ -135,7 +135,7 @@ pub struct ManagedPlanNode {
 // conditions), so a per-host SystemModel already contains only that host's
 // nodes and the bake needs no partition step.
 
-/// Issue #52 / 0303 — one lowered QoS override on a plan node.
+/// Issue 0052 / 0303 — one lowered QoS override on a plan node.
 ///
 /// The lowering (parameter key/value strings → `(topic, role, policy, value)`
 /// codes) lives in `nros_orchestration_ir::qos_override`, shared with the
@@ -185,7 +185,7 @@ pub struct PlanNode {
     /// `nros::init` (the ctor owns the node); a `"configure"` node keeps the
     /// 240.x static-construct-then-`configure(node)` path.
     pub shape: Option<String>,
-    /// Phase 211.H (issue #52) — per-topic QoS overrides decomposed from this
+    /// Phase 211.H (issue 0052) — per-topic QoS overrides decomposed from this
     /// node's `qos_overrides.<topic>.<role>.<policy>` launch params. Empty when
     /// none. The typed C++ entry emitter bakes them into a
     /// `node.set_qos_overrides(...)` call before `configure(node)`.
@@ -421,7 +421,7 @@ pub fn sanitize_pkg(pkg: &str) -> String {
     nros_entry_lower::sanitize_pkg(pkg)
 }
 
-/// Issue #52 — decompose `qos_overrides.<topic>.<role>.<policy>` parameters
+/// Issue 0052 — decompose `qos_overrides.<topic>.<role>.<policy>` parameters
 /// into the baked override table, sorted for deterministic emission.
 ///
 /// Issue 0303 — this REJECTS an unusable override (unknown role or policy,
@@ -1345,7 +1345,7 @@ contracts: {}
         assert_eq!(node.qos_overrides[0].value, 0);
     }
 
-    /// Phase 211.H (issue #52) — `qos_overrides.<topic>.<role>.<policy>` params
+    /// Phase 211.H (issue 0052) — `qos_overrides.<topic>.<role>.<policy>` params
     /// decompose into sorted `QoSOverrideSpec`s; non-matching params are ignored.
     #[test]
     fn qos_overrides_decompose_from_params() {

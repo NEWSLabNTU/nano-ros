@@ -893,7 +893,7 @@ pub fn load_index_with_fallback(verbose: bool) -> Result<AmentIndex> {
 /// hands it here, so a process configuring two projects never reads the
 /// other's path from the environment. `None` is no workspace layer.
 pub fn load_index_with_search_path(search_path: Option<&str>, verbose: bool) -> Result<AmentIndex> {
-    // Phase 293 / issue #212 — workspace-local interface packages. Mirror the
+    // Phase 293 / issue 0212 — workspace-local interface packages. Mirror the
     // cmake smart-stub layering (`_NrosFindRosMsgPackage.cmake`): entries of
     // `NROS_INTERFACE_SEARCH_PATH` (colon/semicolon-separated colcon-`src/`
     // roots) take precedence over the ament env index, which takes precedence

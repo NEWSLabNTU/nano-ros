@@ -569,7 +569,7 @@ Prereq: the two cross-repo rework items (RFC-0050 §rework) — revert
   e2e (shared fixture) unchanged. Placement dim now fail-loud on ALL FOUR RTOSes.
 - W5.13 (POSIX half — runtime ACCEPT) — **POSIX core-pin consumer; first
   kernel-accept proof of the placement dim** (2026-07-24): the RTOS SMP arms
-  only ever hit the fallback (their fixtures are uniprocessor, issue #260), so
+  only ever hit the fallback (their fixtures are uniprocessor, issue 0260), so
   the ACCEPT path was compile-only. Added `nros-board-linux::apply_tier_affinity`
   (`sched_setaffinity`, boot + spawned; new `libc` host-only dep) — a Linux host
   is genuinely multi-core and the call is unprivileged, so the ws-realtime-rust
@@ -637,12 +637,12 @@ tracked as issues because they are limitations, not just unbuilt features.
 - **Placement / non_preempt derivation from the model** — the realizer hardcodes
   both dims to `NotRequested`; the derived-schedule path can never assign a core
   pin or preemption threshold. Design-open (RFC-0052 contract vocabulary).
-  Tracked: **issue #259**.
+  Tracked: **issue 0259**.
 - **SMP kernel-ACCEPT coverage for the RTOS core-pin arms** — POSIX now proves
   the accept behavior at runtime (W5.13 posix half), but each RTOS's own
   `#ifdef SMP` branch stays compile-only on its uniprocessor fixture. Needs one
   SMP fixture (e.g. a separate zephyr native_sim SMP variant) to flip an RTOS
-  two-mode e2e to accept. Tracked: **issue #260** (narrowed).
+  two-mode e2e to accept. Tracked: **issue 0260** (narrowed).
 
 - **Done when:** a two-boundary chain crossing two platforms bakes distinct
   realizations (e.g. Zephyr EDF vs FreeRTOS executor-EDF) from the SAME
@@ -865,7 +865,7 @@ entry fixtures:
     stays on `launch`** — board≠host orthogonality: a launch-only model
     defaults the machine-only deploy to `target: linux`, which the zephyr
     board slice rejects. Needs a play_launch *unplaced* target so board is
-    entry-determined. Tracked: issue #236 (“Remaining sub-gap”) + the
+    entry-determined. Tracked: issue 0236 (“Remaining sub-gap”) + the
     RFC-0050 reply flagging the field. Also fixed the example's invalid XML
     comment (`--host` → literal `--` inside `<!-- -->`, which spec-strict
     roxmltree rejected; our lenient `nros-launch-parser` had tolerated it).
@@ -873,7 +873,7 @@ entry fixtures:
     `create_subscription_with_safety`, gated behind the safety-e2e build
     flag the plain workspace cmake configure does not set (the fixture
     builder uses a `-safety-*` build_subdir with the flag). Migrate once
-    the build wires it. Tracked: issue #237.
+    the build wires it. Tracked: issue 0237.
   - **`ws-bridge-{rust,xrce}` — DONE (2026-07-21).** Both resolved with
     `--system` (1 bridge each → `execution.bridges`: zenoh→cyclonedds /
     zenoh→xrce), committed `demo_bringup/config/system_model.yaml`, swapped
@@ -1054,7 +1054,7 @@ passing its own tests. Three findings, all now fixed:
    three now call `ParamValue::to_bake_string()`.
 3. **QoS overrides were dropped on the model path.** `qos_overrides.*` params
    decompose into typed `QoSOverrideSpec`s — implemented on the launch path
-   (211.H / issue #52), never inherited by the model path, where every
+   (211.H / issue 0052), never inherited by the model path, where every
    `PlanNode` was built with `qos_overrides: Vec::new()`. A model carrying
    `qos_overrides./chatter.publisher.reliability` therefore baked it as an
    ordinary parameter and applied no QoS at all — and the template model

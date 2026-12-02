@@ -50,4 +50,4 @@ crates.io, which only carries a yanked, unrelated `std_msgs` crate.
   `load_index_with_fallback` in `cargo-nano-ros/src/lib.rs`).
 - History: the original bundled copy lived in the retired
   `packages/codegen` submodule and was silently lost when that submodule
-  was removed — found by the issue #204 clean-system bootstrap probe.
+  was removed — found by the issue 0204 clean-system bootstrap probe.

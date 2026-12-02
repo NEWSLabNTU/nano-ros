@@ -1345,7 +1345,7 @@ test-unit verbose="":
     set -e
     just _rewrite-skipped-junit || true
     [ $rc -eq 0 ] && exit 0
-    # Issue #29 — a build/setup failure (nextest exit != 100, or no junit) must
+    # Issue 0029 — a build/setup failure (nextest exit != 100, or no junit) must
     # NOT be masked by the [SKIPPED] tolerance: a crate that fails to COMPILE
     # emits zero junit cases, which would otherwise tally as "0 real failures"
     # and green a broken build. Exit 100 means "tests ran and some failed".
@@ -1406,7 +1406,7 @@ test-select filter verbose="":
     just _rewrite-skipped-junit "$junit" || true
     [ $rc -eq 0 ] && exit 0
     # Same refusal as `test-all`: a build/setup failure emits no junit cases and
-    # would otherwise tally as "0 real failures" (issue #29).
+    # would otherwise tally as "0 real failures" (issue 0029).
     # Exit 4 is nextest's "no tests to run" — the filter matched nothing. That
     # is a distinct failure from a broken build and deserves its own sentence:
     # a filter selecting nothing is the hazard phase-373 names, because it looks
@@ -1489,7 +1489,7 @@ _test-focused filter verbose="":
         echo "       Check it against \`cargo nextest list -p nros-tests\`."
         exit 1
     fi
-    # Issue #29 — nextest exits 100 only when tests RAN and some failed. Any
+    # Issue 0029 — nextest exits 100 only when tests RAN and some failed. Any
     # other non-zero is a build/setup failure, which emits no junit cases and
     # would otherwise tally as "0 real failures" over a broken build.
     if [ "$rc" -ne 100 ] || [ ! -f "$junit" ]; then
@@ -1518,7 +1518,7 @@ test-integration verbose="":
     set -e
     source scripts/build/cargo.sh
     cargo_nextest_args=($(nros_cargo_nextest_args))
-    # Issue #57: exclude the QEMU/Zephyr e2e binaries by binary() too — nextest
+    # Issue 0057: exclude the QEMU/Zephyr e2e binaries by binary() too — nextest
     # assigns rtos_e2e/zephyr tests to GRANULAR sub-groups (qemu-freertos-pubsub,
     # qemu-zephyr-pubsub-rust, … first-match-wins, .config/nextest.toml), so the
     # umbrella group() exclusions never match them; (the retired phase_118_collapse binary is gone; its cells live in binary(zephyr))
@@ -1541,7 +1541,7 @@ test-integration verbose="":
     set -e
     just _rewrite-skipped-junit || true
     [ $rc -eq 0 ] && exit 0
-    # Issue #29 — distinguish a real BUILD/setup failure from test-level
+    # Issue 0029 — distinguish a real BUILD/setup failure from test-level
     # [SKIPPED] preconditions. `cargo nextest` exits 100 ONLY when tests ran and
     # some failed; any other non-zero (101 = compile/build error, ENOSPC, a
     # missing junit) is a setup failure that the [SKIPPED] tolerance must NOT
@@ -1628,7 +1628,7 @@ _nextest-tolerant +nextest_args:
     just _rewrite-skipped-junit "$junit" || true
     nros_nextest_junit_keep_lane "$junit" "${args[@]}"
     [ $rc -eq 0 ] && exit 0
-    # Issue #29 — a build/setup failure (nextest exit != 100, or no junit) must
+    # Issue 0029 — a build/setup failure (nextest exit != 100, or no junit) must
     # NOT be masked by the [SKIPPED] tolerance: a binary that fails to compile
     # emits zero junit cases, which would otherwise tally as "0 real failures".
     if [ "$rc" -ne 100 ] || [ ! -f "$junit" ]; then
@@ -1920,7 +1920,7 @@ test *scope:
     nextest_fail_fast_args=($(nros_nextest_fail_fast_args))
     set +e
     failed=0
-    # Issue #57: exclude the QEMU/Zephyr e2e binaries by binary() too — nextest
+    # Issue 0057: exclude the QEMU/Zephyr e2e binaries by binary() too — nextest
     # assigns rtos_e2e/zephyr tests to GRANULAR sub-groups (qemu-freertos-pubsub,
     # qemu-zephyr-pubsub-rust, … first-match-wins, .config/nextest.toml), so the
     # umbrella group() exclusions never match them; (the retired phase_118_collapse binary is gone; its cells live in binary(zephyr))
@@ -2856,7 +2856,7 @@ _require-build-sources:
 # self-heal) so a stale cell is rebuilt in place before the test run. Skipped
 # under NROS_SKIP_FIXTURE_CHECK=1.
 #
-# phase-278 (issue #147): this preflight WARN+self-heals, but only under
+# phase-278 (issue 0147): this preflight WARN+self-heals, but only under
 # `just test-all`. The fixture RESOLVER now also guards independently — a bare
 # `cargo nextest run` hard-fails "… is STALE" (naming the newer source) instead
 # of silently running a stale binary, via a detect-only dep-info probe

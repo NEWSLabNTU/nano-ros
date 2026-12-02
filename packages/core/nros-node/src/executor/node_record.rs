@@ -147,7 +147,8 @@ impl RosoutWriter {
     }
 }
 
-/// Issue #52 / 0303 — one baked QoS override, re-exported from `nros-rmw`
+// issue 0052 / 0303
+/// One baked QoS override, re-exported from `nros-rmw`
 /// where the single decoder lives. Kept as a name here because `NodeRecord`
 /// and the entry bake spell it.
 pub use nros_rmw::QoSOverrideCode;
@@ -564,7 +565,7 @@ mod tests {
         QoSDurabilityPolicy, QoSHistoryPolicy, QoSOverrideRole, QoSProfile, QoSReliabilityPolicy,
     };
 
-    /// Issue #52 — the primitive codes decode to the same overrides the C and
+    /// Issue 0052 — the primitive codes decode to the same overrides the C and
     /// C++ ABIs spell, and fold only into the matching `(topic, role)`.
     #[test]
     fn codes_fold_into_the_matching_topic_and_role() {

@@ -402,7 +402,7 @@ pub unsafe extern "C" fn rclc_support_init_rmw(
         return ret;
     }
 
-    // RFC-0045 / issue #206 — route locator + domain through the ONE
+    // RFC-0045 / issue 0206 — route locator + domain through the ONE
     // boot-config resolver (precedence model A: hosted env > baked >
     // default). This gives the C API the same NROS_LOCATOR/ROS_DOMAIN_ID
     // env overlay Rust and C++ have (previously: none), with the same
@@ -429,7 +429,7 @@ pub unsafe extern "C" fn rclc_support_init_rmw(
     let baked = nros_node::BootConfig {
         node_name: None,
         locator: baked_locator,
-        // Issue #227 — NROS_DOMAIN_ID_EXPLICIT_ZERO (255) = explicit domain 0;
+        // Issue 0227 — NROS_DOMAIN_ID_EXPLICIT_ZERO (255) = explicit domain 0;
         // 0 stays the unset sentinel (model A / ROS convention); 233..=254
         // flow to the resolver's range check and fail loudly.
         domain_id: nros_node::baked_domain_from_c_abi(domain_id),

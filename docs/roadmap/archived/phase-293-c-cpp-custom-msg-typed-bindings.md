@@ -1,8 +1,8 @@
-# Phase 293 — typed C/C++ bindings for workspace custom messages (issue #212)
+# Phase 293 — typed C/C++ bindings for workspace custom messages (issue 0212)
 
-Status: **Complete — 2026-07-16** (W1–W4 same-day; residual std_msgs raw-CDR components carved into issue #218) · Resolves issue #212 · Implements the
+Status: **Complete — 2026-07-16** (W1–W4 same-day; residual std_msgs raw-CDR components carved into issue 0218) · Resolves issue 0212 · Implements the
 RFC-0023/0033 codegen-SSoT rule for the last in-tree violation · Related:
-RFC-0048 (find_package(msg) validate-only, verbs drive codegen), issue #203
+RFC-0048 (find_package(msg) validate-only, verbs drive codegen), issue 0203
 (the cpp mixed-generation regression site the raw-CDR examples dodge).
 
 **Goal.** The `ws-custom-msg-{c,cpp,mixed}` workspaces hand-roll CDR for
@@ -77,8 +77,8 @@ standing regression site").
 - [x] Sweep ran — CUSTOM-msg raw CDR is gone. Finding: the same antipattern
       survives in the STD-msgs raw components (workspaces/c, ws-qos-*,
       ws-realtime-* C pkgs, mixed templates) — the phase-257 raw-component
-      convention itself. Out of #212's scope; filed as **issue #218**.
-- [x] Issue #212 resolved + archived. All four custom-msg lanes green
+      convention itself. Out of #212's scope; filed as **issue 0218**.
+- [x] Issue 0212 resolved + archived. All four custom-msg lanes green
       (custom_msg suite + c/cpp/mixed workspace e2e = 10/10).
 
 ## Acceptance

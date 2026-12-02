@@ -787,7 +787,7 @@ The review found example topology issues separate from the API surface.
   default, no RMW backend linked, platform-feature forwarding gap,
   `nros-smoltcp` portable-atomic gate too broad, and the unified-RMW
   register macro being a no-op on NuttX → explicit `nros_rmw_zenoh::register()`
-  in `run_entry`), all fixed. See known-issue #18. The lane builds the
+  in `run_entry`), all fixed. See known-issue 0018. The lane builds the
   NuttX Entry with `--release` (the `nros-fast-release` opt-level miscompiles
   the standalone flat image — separate follow-up).
 - [x] Add the Zephyr Entry package — DONE (Phase 225.P). `src/zephyr_entry`

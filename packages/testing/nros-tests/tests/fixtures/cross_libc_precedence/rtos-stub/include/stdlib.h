@@ -1,4 +1,4 @@
-/* Minimal RTOS-sysroot stub for the phase-241.A cross gate (issues #27/#36).
+/* Minimal RTOS-sysroot stub for the phase-241.A cross gate (issues 0027/0036).
  *
  * An RTOS (NuttX) ships its own <stdlib.h> declaring div_t/ldiv_t as a NAMED
  * struct (`typedef struct div_s div_t;`). The cross toolchain's newlib ships a

@@ -1,6 +1,6 @@
 # Phase 276 — Capability coverage on embedded (lifecycle / params / safety / QoS / multihost)
 
-Status: **Done — 2026-07-04** · Implements issue #102 (H1) · Informs RFC-0026,
+Status: **Done — 2026-07-04** · Implements issue 0102 (H1) · Informs RFC-0026,
 RFC-0006 (feature axes).
 
 > **Progress 2026-07-03.** #128's cheap half landed (the `Framework::Zephyr` arm now emits
@@ -8,14 +8,14 @@ RFC-0006 (feature axes).
 > (`params_zephyr_entry_e2e`), **W3 (lifecycle) ✅** (`lifecycle_zephyr_entry_e2e` — autostart
 > reaches `active`, all five REP-2002 services answer over `ros2 lifecycle`), **W5 (QoS) ✅**
 > (`qos_zephyr_entry_e2e` — on-target reliable+transient_local pair matched + delivered in-image,
-> republish observed by the new `int32-observer` fixture). W3/W5 were blocked by issue #139 →
+> republish observed by the new `int32-observer` fixture). W3/W5 were blocked by issue 0139 →
 > root-caused to the zenoh-pico Zephyr 5 s socket timeout starving all tx under Zephyr's per-fd
 > zsock serialization (fork patch → 100 ms) plus missing `Z_FEATURE_LOCAL_SUBSCRIBER` for
 > intra-image pub→sub (RFC-0015 Model 1: one shared session per image). All six zephyr entry e2es
 > green post-fix. **W4 (safety/CRC) ✅** (`safety_zephyr_entry_e2e` — on-target CRC attach →
 > in-image deliver → validate → `/safe_ok` republish observed cross-process). **W6 (multihost):
 > embedded half landed** (`zephyr_entry_robot1` bakes the robot1 slice via the macro's
-> `host = "robot1"` filter; boots + publishes) but the e2e is `#[ignore]`d on issue #140 — the
+> `host = "robot1"` filter; boots + publishes) but the e2e is `#[ignore]`d on issue 0140 — the
 > NATIVE per-host entry's (robot2) subscription is dead on current main (`multihost_runtime_e2e`
 > fails identically; pre-existing, stale-fixture-masked). **W2 (tiers) ✅ 2026-07-04** — #128's hard half
 > landed: `ZephyrBoard::run_tiers` (one `k_thread` per tier over one shared session, raw
@@ -26,7 +26,7 @@ RFC-0006 (feature axes).
 > un-ignored and green (Zephyr robot1 talker → zenohd → native robot2 listener). **All six waves
 > proven on Zephyr e2e — phase complete.**
 
-> **Blocker found (issue #128).** The `nros::main!` **Zephyr** emit branch wires only
+> **Blocker found (issue 0128).** The `nros::main!` **Zephyr** emit branch wires only
 > register+spin — it emits none of `param_services_call` / `lifecycle_call` / `run_tiers` (those
 > live only in the `OwnedSpin` arms). So **W1 (params), W2 (tiers), W3 (lifecycle) on Zephyr are
 > blocked at the macro level**, not the fixture level — adding a fixture cannot express the
@@ -108,13 +108,13 @@ fixture + test together so the capability is asserted, not merely built.
 ## Constraints
 
 - Fixtures must be build- **and** run-verified on a **known-good machine** — the current dev host
-  has failing RAM (issue #115); embedded QEMU runs there are doubly untrustworthy.
+  has failing RAM (issue 0115); embedded QEMU runs there are doubly untrustworthy.
 - Keep CI cost in mind (Phase 253 CI-lane tiering): embedded capability tests are heavier; tier
   them appropriately rather than loading the fast lane.
 
 ## Cross-links
 
-Issue #102 (H1) · Phase 275 (mechanical gap-fill, #102 H2–H6) · Phase 270 (C++ lifecycle wrapper —
+Issue 0102 (H1) · Phase 275 (mechanical gap-fill, #102 H2–H6) · Phase 270 (C++ lifecycle wrapper —
 prereq for W3) · Phase 263 (workspace-entry e2e — the boot/transport path these ride on) ·
-Phase 253 (CI lane tiering) · Phase 162 (RT scheduling harness — W2) · Issue #80 (param
+Phase 253 (CI lane tiering) · Phase 162 (RT scheduling harness — W2) · Issue 0080 (param
 persistence — orthogonal to W1's runtime param API).

@@ -784,7 +784,7 @@ SCHEMA's rather than nano-ros's: the resolver parsed both, validated `buffer`
 own division to emit a `[queue-drain-rate]` warning — then wrote a
 `sub_endpoints` entry with no discipline and a `node_paths` entry carrying
 `output` alone. So the derivation shipped ARMED and inert. rlm v0.1.37 (design
-issue #52) added `SubContract::buffer` and `PathContract::trigger`, the resolver
+issue 0052) added `SubContract::buffer` and `PathContract::trigger`, the resolver
 lowers both, and issue 1339's consumer half reads them: a contract stating all
 three now derives a depth end to end
 (`contract_queue_buffer_reaches_the_model.rs`).

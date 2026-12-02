@@ -26,7 +26,7 @@
 //!   write filter closed).
 //!
 //! Cell nuances carried over (see each case's `note`): the native
-//! cpp_rclcpp cell is the issue-#124 proof that IS-A-node rclcpp-shape
+//! cpp_rclcpp cell is the issue-0124 proof that IS-A-node rclcpp-shape
 //! components land on their sched task via the phase-272 `node_name →
 //! sched_context` table; the nuttx cells pin `NuttxBoard::run_sched_tasks`
 //! (pthread per sched task, phase-281/285/#199); the zephyr cells pin
@@ -248,7 +248,7 @@ fn exec_for(platform: MP, lang: ML) -> Vec<Exec> {
                 port,
                 boot: Boot::Native,
                 proof: Proof::CountRatio3x,
-                note: "issue #124 / phase-272 W3: IS-A-node rclcpp-shape components bind via the \
+                note: "issue 0124 / phase-272 W3: IS-A-node rclcpp-shape components bind via the \
                        node_name → sched_context table at Executor::node_builder — a miss here \
                        means rclcpp-shape nodes lost their sched task again",
             },

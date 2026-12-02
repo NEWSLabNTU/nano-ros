@@ -1,5 +1,5 @@
 // Listener — typed component (RFC-0043). Typed member callback on the generated
-// `std_msgs::msg::Int32` (issue #218).
+// `std_msgs::msg::Int32` (issue 0218).
 
 #include "listener_pkg/Listener.hpp"
 

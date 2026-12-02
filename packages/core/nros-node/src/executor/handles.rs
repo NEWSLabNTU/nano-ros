@@ -3527,7 +3527,7 @@ impl<A: RosAction, const GOAL_BUF: usize, const RESULT_BUF: usize, const FEEDBAC
 
 /// Parse a goal acceptance response (bool).
 ///
-/// Issue #223 — CDR read failures PROPAGATE: a truncated/corrupt frame used
+/// Issue 0223 — CDR read failures PROPAGATE: a truncated/corrupt frame used
 /// to collapse to `accepted = false` via `unwrap_or(0)`, silently reporting
 /// "goal rejected" for a wire error. Same rule in the two parsers below.
 fn parse_goal_accepted(data: &[u8]) -> Result<bool, NodeError> {
@@ -3540,7 +3540,7 @@ fn parse_goal_accepted(data: &[u8]) -> Result<bool, NodeError> {
     Ok(accepted)
 }
 
-/// Parse a cancel response (issue #223 — read errors propagate; an
+/// Parse a cancel response (issue 0223 — read errors propagate; an
 /// out-of-range enum value is still mapped through `from_i8`'s default,
 /// which is a PROTOCOL value question, not a truncation).
 fn parse_cancel_response(data: &[u8]) -> Result<nros_core::CancelResponseCode, NodeError> {
@@ -3552,7 +3552,7 @@ fn parse_cancel_response(data: &[u8]) -> Result<nros_core::CancelResponseCode, N
     Ok(nros_core::CancelResponseCode::from_i8(return_code).unwrap_or_default())
 }
 
-/// Parse an action result response (status + result; issue #223 — read
+/// Parse an action result response (status + result; issue 0223 — read
 /// errors propagate).
 fn parse_result_response<A: RosAction>(
     data: &[u8],
@@ -3570,7 +3570,7 @@ fn parse_result_response<A: RosAction>(
 
 #[cfg(test)]
 mod parse_response_tests {
-    // Issue #223 — truncated action-response frames must ERROR, not collapse
+    // Issue 0223 — truncated action-response frames must ERROR, not collapse
     // to plausible defaults ("goal rejected" / CancelResponseCode::default()).
     use super::{parse_cancel_response, parse_goal_accepted};
 

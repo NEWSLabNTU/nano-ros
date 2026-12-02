@@ -65,7 +65,7 @@ impl ExecutableNode for Talker {
             // `Publishing:` line (TALKER_READY_MARKER) and counts them
             // (published_count). The Rust publish path is silent (unlike the
             // C nros lib), so emit it here, mirroring the listener's
-            // `I heard:` line (issue #35: the zenoh native_sim rust pubsub
+            // `I heard:` line (issue 0035: the zenoh native_sim rust pubsub
             // failure was this missing marker, not a transport fault).
             *state = state.wrapping_add(1);
             let mut msg = StringMsg::default();

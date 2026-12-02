@@ -102,7 +102,7 @@ are already fenced by banners.
 - **Fixed:** the canonical-path banner gains the RFC-0063 note. The phase-212
   banner's "Shared state → `[[shared_state]]`" now says it was removed by
   issue 0079 (resolved; `shared_state` has no occurrence in any `.rs` file).
-  The "Rust caveat" now says issue #128 is resolved
+  The "Rust caveat" now says issue 0128 is resolved
   (`docs/issues/archived/0128-zephyr-entry-macro-no-params-tiers-lifecycle.md`,
   `status: resolved`).
 

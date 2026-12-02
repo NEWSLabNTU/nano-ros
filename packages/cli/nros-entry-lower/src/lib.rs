@@ -108,7 +108,7 @@ impl BoardFamily {
     /// bake emits?
     ///
     /// Only the hosted boards override `BoardEntry::run_with_deploy_sized`
-    /// (phase-271 / issue #110); every firmware board takes the default trait
+    /// (phase-271 / issue 0110); every firmware board takes the default trait
     /// body, which drops the sizing and opens at the build-time `MAX_CBS`. So
     /// this is a property of the FAMILY, and it lives here because two
     /// namespaces ask it — the entry board keys
@@ -203,7 +203,7 @@ impl BoardFamily {
                 // Issue 1598 — each spawned sched task's stack + TCB are the entry's
                 // statics (`xTaskCreateStatic`), not heap_4 blocks. The
                 // runner boots the LEAST urgent sched task, the last of the table.
-                // 256 KiB is issue #126's verified sched task stack (64 KiB
+                // 256 KiB is issue 0126's verified sched task stack (64 KiB
                 // HardFaults at the first context switch); it moved here
                 // from the runner so the number sits where it is reserved.
                 sched_task_memory: Some(SchedTaskMemory {

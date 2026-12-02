@@ -204,7 +204,7 @@ If tier-2 build time later becomes the binding constraint, re-open it against
 rows rather than cells.
 - [x] Do NOT replace the computed 1-wise/pairwise cover with declared per-test
       platform lists. Zephyr's equivalent (`integration_platforms`) is reported
-      by their own issue #57595 as trial-and-error and untested; this tree's
+      by their own issue zephyrproject-rtos/zephyr#57595 as trial-and-error and untested; this tree's
       cover is gated by `documented_lane_table_is_live` and cannot drift.
 
 **Acceptance:** the per-platform cell count follows a stated rule, and a new

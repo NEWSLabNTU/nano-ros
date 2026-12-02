@@ -301,7 +301,7 @@ pub struct CargoNrosTomlTemplate<'a> {
     pub package_name: &'a str,
     pub package_version: &'a str,
     pub dependencies: &'a [String],
-    /// issue #234 — action packages emit an unconditional `nros-rmw` dep so the
+    /// issue 0234 — action packages emit an unconditional `nros-rmw` dep so the
     /// generated `impl RosAction`'s `register_protocol_types()` can register the
     /// `action_msgs` protocol types through the generic
     /// `nros_rmw::register_type_descriptor` seam (a no-op unless a
@@ -727,7 +727,7 @@ pub struct CppFfiField {
     pub nested_serialize_fn: String,
     /// Nested deserialize function name
     pub nested_deserialize_fn: String,
-    /// Nested teardown function name (issue #201 — recursive heap free for
+    /// Nested teardown function name (issue 0201 — recursive heap free for
     /// the deserializers' error paths; empty for non-nested fields)
     pub nested_teardown_fn: String,
     /// String capacity (for string fields — used in deserialization)
@@ -860,7 +860,7 @@ pub struct MessageCppTypesTemplate<'a> {
     pub repr_c_struct_name: String,
     pub serialize_fn: String,
     pub deserialize_fn: String,
-    /// issue #201 — recursive heap-teardown fn name (the `_fini` analog),
+    /// issue 0201 — recursive heap-teardown fn name (the `_fini` analog),
     /// emitted unconditionally (empty body when the message owns no heap).
     pub teardown_fn: String,
     pub fields: Vec<CppFfiField>,

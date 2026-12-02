@@ -142,7 +142,7 @@ pub fn pair_image(
 static THREADX_TALKER_BINARY: OnceCell<PathBuf> = OnceCell::new();
 static THREADX_LISTENER_CONNECT_FOREVER_BINARY: OnceCell<PathBuf> = OnceCell::new();
 
-// Issue #194 — the role crates are lib-only Component pkgs since 212.L (same
+// Issue 0194 — the role crates are lib-only Component pkgs since 212.L (same
 // as FreeRTOS/NuttX, see freertos.rs `build_rust_example` / nuttx.rs
 // `require_entry_binary`): the runnable image is the sibling `<role>-entry`
 // Entry pkg the fixture rows prebuild. The old path probed a

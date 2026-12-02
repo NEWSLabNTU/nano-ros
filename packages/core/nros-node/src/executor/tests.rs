@@ -3022,7 +3022,7 @@ fn test_arena_overflow() {
 
 #[test]
 fn test_entry_slots_exhausted() {
-    // Issue #545 — `MAX_CBS` is a BUILD-TIME knob (`NROS_EXECUTOR_MAX_CBS`,
+    // Issue 0545 — `MAX_CBS` is a BUILD-TIME knob (`NROS_EXECUTOR_MAX_CBS`,
     // also reachable via `$DOTCONFIG`), and cargo reads `.cargo/config.toml`
     // from the current directory UPWARD — so a workspace that vendors
     // nano-ros and raises the knob for its own image raises it here too.
@@ -3726,7 +3726,7 @@ fn a_wall_timer_still_bounds_the_park_beside_a_paused_ros_timer() {
     assert_eq!(winner, super::spin::WakeSourceId::Timer);
 }
 
-/// Issue 1321, one function over: the spin-quantization audit (issue #515)
+/// Issue 1321, one function over: the spin-quantization audit (issue 0515)
 /// compares a timer's period against the declared spin period, both in wall
 /// microseconds. A ROS-time timer's activations are quantised by the `/clock`
 /// STEP instead, so the sentence the audit would print is about nothing.
@@ -3741,7 +3741,7 @@ fn the_spin_quantization_audit_speaks_only_of_wall_timers() {
         spin_quantization_span(TimerClockSource::Steady, 25_000, 10_000),
         Some((20_000, 30_000)),
         "a wall timer whose period is not a multiple of the spin period still \
-         gets issue #515's warning"
+         gets issue 0515's warning"
     );
     assert_eq!(
         spin_quantization_span(TimerClockSource::System, 25_000, 10_000),
@@ -11279,7 +11279,7 @@ fn deadline_warn_reports_without_skipping() {
 
 private_test_clock!(stalled_timer_clock);
 
-/// Issue #505 — a stalled sched task must SAY it dropped activations.
+/// Issue 0505 — a stalled sched task must SAY it dropped activations.
 ///
 /// The rate rule cannot: `check_rate` samples publish counts over a ~5 s
 /// window, so an isolated stall is a fraction of a percent, and under
@@ -11333,7 +11333,7 @@ fn a_stalled_timer_reports_a_timer_overrun_violation() {
 
 private_test_clock!(violation_logged_clock);
 
-/// Issue #514 — a detected violation must reach a SINK, not just a ring.
+/// Issue 0514 — a detected violation must reach a SINK, not just a ring.
 ///
 /// The ring itself was never the problem: `drain_violations` worked, it
 /// simply had no caller outside tests, so every rule ran each spin and
@@ -11378,7 +11378,7 @@ fn a_violation_is_logged_and_still_drainable() {
 
 private_test_clock!(violation_ring_clock);
 
-/// Issue #514 — faults produced faster than they are reported must be
+/// Issue 0514 — faults produced faster than they are reported must be
 /// COUNTED, not silently lost. The ring holds `MAX_VIOLATIONS`; an
 /// application that never drains would otherwise report a stale prefix
 /// of its faults and no indication that a prefix is all it is.
@@ -11416,7 +11416,7 @@ fn violations_beyond_the_ring_are_counted() {
     );
 }
 
-/// Issue #515 — a period the spin cadence cannot express is announced
+/// Issue 0515 — a period the spin cadence cannot express is announced
 /// once, at the point the executor first learns its spin period.
 ///
 /// The audit is a log-side effect, so what is asserted here is the
@@ -11452,7 +11452,7 @@ fn spin_quantization_audit_runs_once_on_the_first_timed_spin() {
     assert!(executor.spin_quantization_checked);
 }
 
-/// Issue #515 — a period that divides the spin period evenly is not a
+/// Issue 0515 — a period that divides the spin period evenly is not a
 /// finding, and neither is a timer with no period.
 #[test]
 fn spin_quantization_audit_accepts_exact_multiples() {
@@ -12554,7 +12554,7 @@ fn a_subscriptions_arena_cost_scales_with_declared_depth() {
     );
 }
 
-/// Issue #515's audit is STATIC: it warns when a declared period is not a
+/// Issue 0515's audit is STATIC: it warns when a declared period is not a
 /// multiple of the spin period, and says in its own comment that "the jitter
 /// stays invisible until someone measures cadence on target". These cover the
 /// measurement that makes it visible.

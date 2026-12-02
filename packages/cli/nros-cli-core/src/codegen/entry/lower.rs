@@ -160,7 +160,7 @@ pub(crate) fn component_kind(n: &PlanNode) -> ComponentKind {
 /// C-ABI pack reads of it.
 ///
 /// Four bake features arrived over four phases — params (264 W4a), identity
-/// (268 W1), remaps (305 W3 / issue 0255), QoS overrides (issue #52) — and
+/// (268 W1), remaps (305 W3 / issue 0255), QoS overrides (issue 0052) — and
 /// each wired the proc-macro while leaving the CLI emitter behind, so a
 /// CLI-baked entry ran every node with default parameters, no remaps, its own
 /// hardcoded name and no QoS overrides. From the same plan. That is the drift

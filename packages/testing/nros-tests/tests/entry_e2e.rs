@@ -358,7 +358,7 @@ fn exec_for(platform: MP, lang: ML, workload: MW) -> Exec {
             note: "phase-276 W5 (RFC-0041): per-entity reliable+transient_local declared IN NODE \
                    CODE on both in-image endpoints; in-image delivery rides \
                    Z_FEATURE_LOCAL_SUBSCRIBER. The baked qos port is shared with qos_zephyr_ros2_interop_e2e \
-                   (issue #141 — the zephyr-qos-port nextest group serializes them)",
+                   (issue 0141 — the zephyr-qos-port nextest group serializes them)",
         },
         (MP::ZephyrNativeSim, ML::Rust, MW::Lifecycle) => Exec {
             resolver: build_zephyr_workspace_rust_lifecycle_entry,

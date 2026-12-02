@@ -34,7 +34,7 @@ New host crate `packages/testing/nros-build-profile/` (main workspace, lib + thi
 - **Normalizer** — merge to one `BuildProfile { backend, total_s, stages, units,
   captured_deep }`.
 - **Diagnostics** — 4 data-driven rules: cold-C-build, shared-crate-recompiled-N×,
-  isolated-`target/`, job-count-vs-RAM (issue #57 budget).
+  isolated-`target/`, job-count-vs-RAM (issue 0057 budget).
 - **Reporter** — stage table (always), `--deep` drill-down, hints (default-on,
   `--no-hints`), `--json` → `nros-build-profile.json`.
 - **`just profile <dir>` recipe** — analysis-only (does not build); deep cargo data via

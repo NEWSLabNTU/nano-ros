@@ -1339,7 +1339,7 @@ and the docs warn against using the capability list for CI scoping. It also
 tiers by test PURPOSE (`levels:` — smoke, unit, integration, acceptance, system,
 regression), orthogonal to platform.
 
-**But Zephyr's own issue #57595 argues FOR this tree's design**: their scope
+**But Zephyr's own issue zephyrproject-rtos/zephyr#57595 argues FOR this tree's design**: their scope
 rules are trial-and-error and untested, so "there is no warranty that the
 behavior won't suddenly change". nano-ros's computed 1-wise/pairwise cover
 cannot drift and is gated (`documented_lane_table_is_live`). **Keep it.** An

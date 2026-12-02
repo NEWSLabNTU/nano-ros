@@ -1,5 +1,5 @@
 // Listener — the ROS 2 tutorial listener as a typed component (RFC-0043). Typed member
-// callback on the generated `std_msgs::msg::String` (issue #218).
+// callback on the generated `std_msgs::msg::String` (issue 0218).
 
 #include "listener_pkg/Listener.hpp"
 
@@ -25,7 +25,7 @@ void Listener::on_msg(const ::std_msgs::msg::String& msg) {
     NROS_ASSERT_DECLARED_QOS(::std_msgs::msg::String::TYPE_NAME, "/chatter", kChatterQos,
                              "\"/chatter\"");
     // Typed member binding (RFC-0044): keyexpr + deserialize come from the
-    // generated `std_msgs::msg::String` (issue #218 — hand-decode retired).
+    // generated `std_msgs::msg::String` (issue 0218 — hand-decode retired).
     ::rclcpp::Result r =
         ::rclcpp::bind_subscription<::std_msgs::msg::String, Listener, &Listener::on_msg>(
             node, "/chatter", this, kChatterQos);

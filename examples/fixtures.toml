@@ -623,7 +623,7 @@ west_zenoh_locator = "tcp/127.0.0.1:7430"
 # e2e test fails (`unmet!`, issue 1758) at runtime on the absent binary.
 skip_probe = true
 
-# Phase 225.O follow-up (known-issue #18) — NuttX QEMU ARM virt
+# Phase 225.O follow-up (known-issue 0018) — NuttX QEMU ARM virt
 # (Cortex-A7) workspace Entry. Built by the cargo lane
 # (`scripts/build/workspace-fixtures-build.sh nuttx rust`): nightly +
 # `-Z build-std=std,panic_abort` via the per-row `env` (NuttX is a
@@ -663,7 +663,7 @@ env = { RUSTUP_TOOLCHAIN = "nightly-2026-04-11", CARGO_UNSTABLE_BUILD_STD = "cor
 # the per-row `NROS_ENTRY_LOCATOR`. `skip_probe` — the stale probe cannot replicate the
 # nightly + build-std + NUTTX_DIR recipe env. Consumed by
 # tests/realtime_sched_tasks_rust_nuttx_e2e.rs. Closes the LAST matrix cell (rust×nuttx).
-# phase-285 W5 (RFC-0015 Model 1, issue #165) — the rv-virt (riscv32) sibling of the
+# phase-285 W5 (RFC-0015 Model 1, issue 0165) — the rv-virt (riscv32) sibling of the
 # arm row above: `realtime-rust/src/riscv_nuttx_entry`, deploy = "nuttx-riscv" →
 # `<QemuRvVirt>::run_sched_tasks`. Built at `--release` (same 177.8.c-class opt-level dodge
 # as arm until proven otherwise). phase-445 — the target spec, `json-target-spec`,
@@ -1827,7 +1827,7 @@ bringup = "src/demo_bringup"
 image = "linux_budget"
 codegen_out = "build-workspace-codegen/demo_bringup"
 
-# Phase 272 W3 (RFC-0047, issue #124) — rclcpp-shape variant of realtime-cpp.
+# Phase 272 W3 (RFC-0047, issue 0124) — rclcpp-shape variant of realtime-cpp.
 # Same 2-sched-task scheduling (ctrl_node → high 10 ms, telem_node → low 100 ms) but
 # components are IS-A-node ComponentNode subclasses (SHAPE rclcpp). The bind_node_name_sched
 # table (W1+W2) covers the rclcpp ctor path without NodeHandle change.
@@ -2623,7 +2623,7 @@ platform = "linux"
 lang = "rust"
 dir = "packages/testing/nros-tests/bins/ros2-string-interop"
 
-# Issue #53 — mixed-RMW gateway bridge (stock-cyclonedds variant). Links
+# Issue 0053 — mixed-RMW gateway bridge (stock-cyclonedds variant). Links
 # nros-rmw-zenoh + nros-rmw-cyclonedds-sys (the sanctioned multi-RMW binary),
 # forwards zenoh /chatter String onto a Cyclone DDS egress (descriptor staged via
 # register_type_descriptor → raw publish; phase-277 flipped the chatter demos to
@@ -3463,7 +3463,7 @@ env = { NROS_XRCE_BUFFER_BYTES = "8192" }
 
 # phase-531 W6 — the Rust talker witness is a one-package workspace
 # (RFC-0122 D3); its image boots a generated entry. `target` is the locator's
-# `<triple>/` component (issue #181), as on every baremetal workspace row. The
+# `<triple>/` component (issue 0181), as on every baremetal workspace row. The
 # bringup's `docker` image is the compose test's (`tests/qemu-baremetal`),
 # built there, not a fixture.
 [[workspace_fixture]]
@@ -3938,7 +3938,7 @@ target = "thumbv7m-none-eabi"
 
 # phase-531 W6 — the Rust talker witness is a one-package workspace
 # (RFC-0122 D3); its image boots a generated entry. `target` is the locator's
-# `<triple>/` component (issue #181), as on every freertos workspace row.
+# `<triple>/` component (issue 0181), as on every freertos workspace row.
 [[workspace_fixture]]
 id = "freertos-rust-zenoh-talker"
 platform = "freertos"
@@ -7879,7 +7879,7 @@ west_id = "zephyr/native_sim/native/64/workspace-mh-robot1-entry"
 west_zenoh_locator = "tcp/127.0.0.1:7492"
 skip_probe = true
 
-# phase-276 W2 / issue #128 half 2 — the RT-SCHED-TASKS Rust workspace Entry: the
+# phase-276 W2 / issue 0128 half 2 — the RT-SCHED-TASKS Rust workspace Entry: the
 # tiers-on-embedded coverage cell. system.toml declares two [tasks.*] with
 # [tasks.*.zephyr] priorities, so the macro emits ZephyrBoard::run_sched_tasks —
 # one k_thread per sched task over ONE shared session (RFC-0015 Model 1); ctrl (10

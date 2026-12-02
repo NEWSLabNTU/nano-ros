@@ -38,7 +38,7 @@ include!(concat!(env!("OUT_DIR"), "/nros_board_net.rs"));
 
 impl Default for Config {
     fn default() -> Self {
-        // Issue #214 — build-env DOMAIN bake. The CMake path boots via
+        // Issue 0214 — build-env DOMAIN bake. The CMake path boots via
         // `run_app_thread` with NO deploy overlay, so this domain drives the
         // Executor/Cyclone participant. The NetX wire identity (IP/MAC) and the
         // locator on that path come from the image itself (`image_config()` in

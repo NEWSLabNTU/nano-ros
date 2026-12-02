@@ -429,7 +429,7 @@ reachable.
   fixed; the wildcard is gone entirely (rustc now rejects it as unreachable, so a
   new variant fails to compile until someone maps it). `rc=-100` became `rc=-1`.
 * **The cause**: `ros_form_to_dds` appended a trailing `_` to a name that already
-  had one, and the doubled underscore defeated issue #234's idempotence guard,
+  had one, and the doubled underscore defeated issue 0234's idempotence guard,
   producing the very doubled type name that guard prevents. Only C/C++ reached it
   — Rust advertises the DDS form, which returns early. One-line fix.
 

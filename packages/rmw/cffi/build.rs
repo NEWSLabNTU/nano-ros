@@ -383,7 +383,7 @@ fn maybe_build_c_stub() {
         "nros_c_stub_transport",
     );
 
-    // ABI-layout single-source-of-truth (issue #238 / #239): a header
+    // ABI-layout single-source-of-truth (issue 0238 / 0239): a header
     // TU of `_Static_assert`s that pin the C-side widths of the RMW ABI.
     // Its Rust counterpart, the ~~`abi_layout`~~ const-assert block, went
     // when RFC-0054 replaced the hand mirror with bindgen output of the same

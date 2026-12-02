@@ -1,4 +1,4 @@
-/* Phase 225.O follow-up (known-issue #18) — empty NuttX builtins table.
+/* Phase 225.O follow-up (known-issue 0018) — empty NuttX builtins table.
  *
  * The standalone nano-ros image provides its OWN init entry
  * (`nros_nuttx_entry`, named by `CONFIG_INIT_ENTRYPOINT`), so it never dispatches NSH

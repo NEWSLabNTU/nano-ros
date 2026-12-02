@@ -63,7 +63,7 @@ while [ $# -gt 0 ]; do
             shift
             ;;
         --core-only)
-            # Issue #29 — restrict to default-config rows (no isolated
+            # Issue 0029 — restrict to default-config rows (no isolated
             # target_dir); skips the RMW/feature variant rebuilds that
             # duplicate the dep graph + overrun the host-integration disk.
             core_only="1"

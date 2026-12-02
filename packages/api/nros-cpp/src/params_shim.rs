@@ -2619,7 +2619,7 @@ mod tests {
     /// Every wire-facing verdict maps to a DISTINCT C++ code where the C++ side
     /// can act on the difference, and the codes are pinned by value because the
     /// facades compare against `RCLC_RET_ALREADY_EXISTS` and
-    /// `ErrorCode::Unsupported` by number (issue #229's one numbering).
+    /// `ErrorCode::Unsupported` by number (issue 0229's one numbering).
     #[test]
     fn set_verdicts_map_to_actionable_codes() {
         use nros_node::ParameterError as E;

@@ -308,7 +308,7 @@ fi
 # 7. phase-323 W4 — no fixture row may force a capability's cmake knob.
 #
 #    Four safety rows carried `cmake_defs = { NROS_SAFETY_E2E = "ON" }`,
-#    citing issue #118 for the missing wiring. 0118 was RESOLVED (phase-269) and
+#    citing issue 0118 for the missing wiring. 0118 was RESOLVED (phase-269) and
 #    was about the integrity readback API, not cmake lowering — so a temporary
 #    `-D` ended up defended by a closed ticket and outlived the bug it hid. A
 #    fixture that forces the knob tests something the user's declaration does

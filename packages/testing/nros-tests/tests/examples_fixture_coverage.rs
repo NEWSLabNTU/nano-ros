@@ -98,7 +98,7 @@ const TEST_DRIVEN_BUILDERS: &[&str] = &[
 /// 275 W1 `*_entry` coverage is complete: freertos via the run-plan harness
 /// (TEST_DRIVEN_BUILDERS), threadx-linux via `[[fixture]]` rows +
 /// tests/threadx_linux_entry_build.rs, and nuttx via `[[fixture]]` rows +
-/// tests/nuttx_entry_build.rs (issue #127 resolved by the board-centric
+/// tests/nuttx_entry_build.rs (issue 0127 resolved by the board-centric
 /// image link, RFC-0032 "third leg").
 ///
 /// Empty: the px4 xrce examples that once sat here now compile-check via

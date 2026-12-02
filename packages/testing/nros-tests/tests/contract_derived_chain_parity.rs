@@ -1,7 +1,7 @@
 //! phase-495 W3 - nano-ros ranks the shared contract exactly as
 //! ros-launch-manifest's committed snapshot says it does.
 //!
-//! rlm design issue #52 split one derivation between two consumers. The
+//! rlm design issue 0052 split one derivation between two consumers. The
 //! agreement is only worth what a gate proves, so rlm ships the fixture and
 //! the byte-for-byte `RankedPlan` snapshot both consumers compare against:
 //! rlm's own `derive/tests/parity.rs`, play_launch's
@@ -169,7 +169,7 @@ fn the_same_input_facts_reach_the_ranker_here() {
     assert_eq!(control.deadline_us, Some(10_000));
     assert!(input.nodes.iter().all(|n| !n.claims_concurrency));
 
-    // phase-495 W2's one consumer-side correction (rlm design issue #52's
+    // phase-495 W2's one consumer-side correction (rlm design issue 0052's
     // open seam): `MapperNode::scope` is the ROS namespace a `[[assign]]
     // scope =` selector matches, not the model's launch-FILE scope key. It
     // does not reach the ranking - the snapshot above is unaffected - but

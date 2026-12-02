@@ -68,7 +68,7 @@
 #[cfg(test)]
 extern crate nros_platform_cffi as _;
 
-// Phase 248 (C2) — `nros-rmw-cyclonedds[-sys]` deps removed (issue #60,
+// Phase 248 (C2) — `nros-rmw-cyclonedds[-sys]` deps removed (issue 0060,
 // Tier 1). Per-type descriptor registration is now the generic
 // `nros_rmw::register_type_descriptor` seam (see `rmw_type_registry`);
 // the Cyclone backend installs its registrar from its own crate. The

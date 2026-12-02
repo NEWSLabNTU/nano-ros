@@ -267,7 +267,7 @@ fn entity_line(e: &PlanEntity) -> String {
             qos_str(qos),
             cb_suffix(callback)
         ),
-        // Issue #505 — render the period at the resolution it was DECLARED at.
+        // Issue 0505 — render the period at the resolution it was DECLARED at.
         // A whole-millisecond timer still prints `10ms` (the overwhelming case,
         // and what every existing expectation reads); a 33.333 ms or
         // sub-millisecond one prints microseconds instead of the truncated

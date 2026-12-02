@@ -2192,7 +2192,7 @@ does more than that (`packs/entry/cpp/node_body.jinja:29-32`): it reads
 The two `ok()`s answer different questions. `ComponentNode::ok()` is STICKY: it
 is false if the node failed to create **or** if any of ten later `create_*` /
 `declare_parameter` calls failed, through `set_error`'s first-failure-wins flag
-with the issue-#230 acquire/release ordering. This RFC's `ok()` is construction
+with the issue-0230 acquire/release ordering. This RFC's `ok()` is construction
 only. Merging them without saying so narrows the boot halt from "this node did
 not finish registering" to "this node was not created".
 

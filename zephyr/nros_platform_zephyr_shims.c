@@ -388,7 +388,7 @@ void nros_clock_resolve_configured(void) {
 
 /* RFC-0141 D1 — the clock gate: nothing stamps before the wall clock resolves.
  *
- * A sched-task image sets up in a CHAIN (issue #144): boot sets up, spawns the
+ * A sched-task image sets up in a CHAIN (issue 0144): boot sets up, spawns the
  * next level, which sets up, spawns the next, and so on. Without a gate every
  * level began spinning, and so stamping, as soon as its own setup finished,
  * while later levels were still registering and before anything had resolved
@@ -1105,7 +1105,7 @@ void nros_zephyr_log_2int(const char* tag, int64_t a, int64_t b) {
     printk("[nros] %s=%lld,%lld\n", tag, (long long)a, (long long)b);
 }
 
-/* ── RT-sched task spawn (issue #128 / RFC-0015 Model 1) ─────────────
+/* ── RT-sched task spawn (issue 0128 / RFC-0015 Model 1) ─────────────
  *
  * One `k_thread` per priority sched task, RAW Zephyr priority (negatives =
  * cooperative — the `[tasks.<name>.zephyr].priority` value verbatim,

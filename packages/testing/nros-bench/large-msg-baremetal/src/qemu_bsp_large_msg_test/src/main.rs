@@ -12,7 +12,7 @@ use panic_semihosting as _;
 // The board crate, named directly by this owned entry (RFC-0071 D19).
 use nros_board_mps2_an385::{self, Config, println, run_bare};
 
-// phase-271 (issue #110) — this bench is a no-alloc `rmw-cffi` bare-metal target,
+// phase-271 (issue 0110) — this bench is a no-alloc `rmw-cffi` bare-metal target,
 // so it can't use the `alloc`-only `Executor::open` (which leaks a default
 // backing). It registers NO callbacks (manual `spin_once` + `publish_raw`), so it
 // carves a tiny per-entry executor backing from its own `static` — no

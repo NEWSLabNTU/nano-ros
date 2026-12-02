@@ -576,7 +576,7 @@ impl RosAction for Probe {
     const CANCEL_GOAL_SERVICE_HASH: &'static str = "fingerprint";
     const STATUS_MESSAGE_HASH: &'static str = "fingerprint";
 
-    // phase-244 E3 (RFC-0044) / issue #234 — register the fixed `action_msgs`
+    // phase-244 E3 (RFC-0044) / issue 0234 — register the fixed `action_msgs`
     // protocol types the cancel service + status publisher serialize
     // (`CancelGoal_{Request,Response}`, `GoalStatusArray`). The 8 action
     // envelopes auto-register generically in nros-node via `register_type::<M>()`;
@@ -586,7 +586,7 @@ impl RosAction for Probe {
     // `nros_rmw::register_type_descriptor` seam.
     //
     // No `#[cfg(feature = "rmw-cyclonedds")]` gate and no named-backend
-    // dependency (issue #60): the seam is a no-op when no descriptor-needing
+    // dependency (issue 0060): the seam is a no-op when no descriptor-needing
     // backend installed a registrar (zenoh / xrce self-describe types at the
     // wire), and forwards the schema to Cyclone DDS's runtime type registry
     // when it is linked. The pre-#234 body called

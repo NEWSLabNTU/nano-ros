@@ -80,7 +80,7 @@ pub fn require_entry_binary(name: &str) -> TestResult<PathBuf> {
 const FREERTOS_QEMU_TARGET: &str = "thumbv7m-none-eabi";
 
 fn build_rust_example(name: &str, binary_name: &str) -> TestResult<PathBuf> {
-    // Issue #181 — the role crates are lib-only Component pkgs since 212.L
+    // Issue 0181 — the role crates are lib-only Component pkgs since 212.L
     // (same as NuttX, see nuttx.rs `require_entry_binary`): the runnable
     // firmware is the sibling `<role>-entry` image `build-examples` prebuilds
     // at the FreeRTOS-QEMU carve-out. The old path probed a

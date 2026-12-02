@@ -578,7 +578,7 @@ pub trait ExecutorConfigEnvExt {
     /// retired alias (`ZENOH_LOCATOR` / `ZENOH_MODE`), like
     /// [`resolve_hosted`] and the C / C++ entries. A boot identity that cannot
     /// be resolved is a configuration error; the alternative is a node silently
-    /// running on domain 0, which is what issue #206 removed everywhere else.
+    /// running on domain 0, which is what issue 0206 removed everywhere else.
     fn from_env() -> ExecutorConfig<'static>;
 }
 

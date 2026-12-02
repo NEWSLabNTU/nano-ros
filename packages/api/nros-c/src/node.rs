@@ -21,7 +21,7 @@ use nros_node::executor::ffi::ExecutorFfi as _;
 /// sites below read the RAW field and compared it against 0, which got both
 /// ends wrong:
 ///
-/// * `NROS_DOMAIN_ID_EXPLICIT_ZERO` (255, issue #227's "I really do mean domain
+/// * `NROS_DOMAIN_ID_EXPLICIT_ZERO` (255, issue 0227's "I really do mean domain
 ///   0") is `!= 0`, so it was used AS the domain — 255, which is not even a
 ///   legal ROS domain (they cap at 232). A caller asking for the default domain
 ///   got an out-of-range one.
@@ -236,7 +236,7 @@ pub struct rcl_node_t {
     /// (`rclc_node_init_default` / `rclc_node_init_ex`).
     pub executor: *const crate::executor::rclc_executor_t,
 
-    // Phase 211.H (issue #52) — per-topic QoS overrides the deploy plan
+    // Phase 211.H (issue 0052) — per-topic QoS overrides the deploy plan
     // lowered from `qos_overrides.<topic>.<role>.<policy>` launch params.
     // Set by `rclc_node_set_qos_overrides`; folded into each entity's QoS at
     // `create_publisher` / `create_subscription` time. Appended at the END of
@@ -272,8 +272,9 @@ impl Default for rcl_node_t {
     }
 }
 
+// issue 0052
 /// Install the per-topic QoS override table the deploy plan lowered from
-/// `qos_overrides.<topic>.<role>.<policy>` launch params (issue #52). Every
+/// `qos_overrides.<topic>.<role>.<policy>` launch params. Every
 /// entity created on `node` afterwards folds the matching `(topic, role)`
 /// entries into its QoS before the backend-compat check — the C/C++ mirror of
 /// Rust's `NodeHandle::set_qos_overrides`. Call once, after `rclc_node_init_default*`

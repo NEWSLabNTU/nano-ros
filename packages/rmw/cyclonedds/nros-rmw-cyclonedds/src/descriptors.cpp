@@ -278,7 +278,7 @@ bool ros_form_to_dds(const char *type_name, char *out, std::size_t out_cap) {
     // Issue 0557 — ONLY IF IT IS NOT ALREADY THERE. The convention is EXACTLY
     // one trailing `_`, and callers legitimately pass a name that already has
     // it: the action paths advertise the per-channel wrapper type
-    // `<Pkg>/action/<A>_SendGoal_` (issue #234). Appending unconditionally gave
+    // `<Pkg>/action/<A>_SendGoal_` (issue 0234). Appending unconditionally gave
     // `<A>_SendGoal__`, whose tail is ~~`endGoal__`~~ — so the idempotence guard in
     // `action_effective_base`, which tests for a `_SendGoal_` suffix, no longer
     // matched and appended the infix a second time, yielding
@@ -306,7 +306,7 @@ bool action_topic_type(const char *topic_name, const char *type_name,
     bool is_feedback =
         nlen >= flen && strcmp(topic_name + nlen - flen, feedback_suffix) == 0;
     // Normalise to the DDS-mangled registry key first. C/C++ action servers
-    // pass the ROS-form action type (`pkg/action/A`) verbatim (issue #175
+    // pass the ROS-form action type (`pkg/action/A`) verbatim (issue 0175
     // residual #1: the slash form resolved no descriptor → feedback/status
     // create returned UNSUPPORTED → register -100). Rust already passes the
     // DDS form, which `ros_form_to_dds` leaves untouched.
@@ -321,7 +321,7 @@ bool action_topic_type(const char *topic_name, const char *type_name,
     // Action feedback: bare base `<A>_` → `<A>_FeedbackMessage_`. Strip
     // the single trailing `_`, append `_FeedbackMessage_`.
     //
-    // issue #234 — idempotent, same as `action_effective_base`: the raw / C /
+    // issue 0234 — idempotent, same as `action_effective_base`: the raw / C /
     // C++ path passes the BARE action type `<A>_` and relies on us appending
     // `_FeedbackMessage_`; the typed Rust path advertises the ALREADY-per-channel
     // `<A>_FeedbackMessage_` (what a real rcl_action peer's feedback reader

@@ -318,7 +318,7 @@ build-fixture-extras:
         # Cyclone type-support cmake aborts — a fresh configure errors loudly
         # (NrosRmwCycloneddsTypeSupport.cmake), but an incremental build dir with
         # a stale cached idlc path dies as an opaque rc 127 when the missing
-        # binary is invoked as a build-time custom command (known-issues #16).
+        # binary is invoked as a build-time custom command (known-issues 0016).
         # Guard here so the absence is an actionable failure, not a 127. Fold the
         # project-local idlc onto PATH when present so the existing cmake
         # find_program(idlc) resolves it for every Cyclone cell unchanged.

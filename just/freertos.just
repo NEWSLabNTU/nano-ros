@@ -184,7 +184,7 @@ build-workspace-fixtures:
     # rows carry `platform = "freertos-posix"`, a DIFFERENT fixture token from the
     # `freertos` rows above, so nothing here built them: the coordinate was
     # selectable by a lane while no recipe on that lane's path could produce it,
-    # which is issue #405's shape and what `matrix_fixture_coverage`'s recipe-graph
+    # which is issue 0405's shape and what `matrix_fixture_coverage`'s recipe-graph
     # gate names. The board still lives under `just freertos` (PlatformId
     # ::FreertosPosix maps to this module), so the calls belong here rather than in
     # a module of their own. Through `build-fixtures-posix`, which checks the one
@@ -203,7 +203,7 @@ build-workspace-fixtures:
 # and this board does neither — host sockets, host cc, no emulator. Before this
 # the two rows had no producer anywhere in the module, so `just freertos
 # build-fixtures` finished green on fixtures nothing in it could build and the
-# staleness gate then failed on them (issue #405 exactly; caught by
+# staleness gate then failed on them (issue 0405 exactly; caught by
 # `matrix_fixture_coverage::every_fixture_token_is_producible_by_the_module_that_owns_it`).
 [group("examples")]
 build-fixtures-posix:

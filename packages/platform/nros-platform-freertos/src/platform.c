@@ -35,7 +35,7 @@
 #include <nros/platform.h>
 #include <nros/platform_freertos.h>
 
-/* Issue #44 — on esp-idf (riscv), `freertos/config/riscv/include/freertos/
+/* Issue 0044 — on esp-idf (riscv), `freertos/config/riscv/include/freertos/
  * FreeRTOSConfig_arch.h` defines
  *     #define configTOTAL_HEAP_SIZE ( &_heap_end - &_heap_start )
  * using the linker heap-region symbols but does NOT declare them; esp-idf's own
@@ -109,7 +109,7 @@ static void _trace(const char *s) {
 /* ---- Clock ---- */
 
 /* RFC-0073 — nanoseconds, and cheaper than the microseconds they replace.
- * The sub-tick interpolation (issue #502) used to finish with a runtime
+ * The sub-tick interpolation (issue 0502) used to finish with a runtime
  * division; where `configCPU_CLOCK_HZ` divides 1e9 — 25/50/100/125/200/250
  * MHz, i.e. most Cortex-M parts — the conversion is instead a compile-time
  * ns-per-cycle multiply. Measured on mps2-an385 (25 MHz, 40 ns/cycle):

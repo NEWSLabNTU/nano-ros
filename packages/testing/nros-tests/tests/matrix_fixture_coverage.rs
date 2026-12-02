@@ -337,7 +337,7 @@ fn every_just_module_is_declared_by_the_justfile() {
 }
 
 // ============================================================================
-// Issue #405 / phase-337 W3.f — PRODUCIBILITY.
+// Issue 0405 / phase-337 W3.f — PRODUCIBILITY.
 //
 // The issue-0196 rule, applied to the fixture BUILD: what a lane's gate demands
 // must be producible by the recipes that lane actually runs.
@@ -555,7 +555,7 @@ fn every_fixture_token_is_producible_by_the_module_that_owns_it() {
                      `{token}` — the recipe graph rooted there builds {produced:?}. A lane that \
                      selects this coordinate schedules that module and nothing else, so the \
                      build finishes green and the staleness gate then fails on a fixture no \
-                     recipe in the run could create (issue #405)"
+                     recipe in the run could create (issue 0405)"
                 ));
             }
         }

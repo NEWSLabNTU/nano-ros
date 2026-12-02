@@ -228,7 +228,7 @@ already exercises these (feedback + result callbacks); `test_c_action_communicat
 is GREEN and the **result callback delivers the full Fibonacci sequence**
 `[0,1,1,…,55]` — the C result-payload offset (5) is correct. (Feedback callbacks
 fire but with an empty sequence — an offset bug shared with the C++ path,
-captured in issue #40; not specific to the callback model.)
+captured in issue 0040; not specific to the callback model.)
 
 #### 239.13 — C++ service-client callback wrapper + E2E  ✅ (E2E GREEN; **bug fixed**)
 **Done — but the wrapper was broken.** The C++ surface existed (Phase 189.M3.3.f:
@@ -242,7 +242,7 @@ reply arrived but was never dispatched. **Fixed** to mirror the C wrapper exactl
 
 Also added `examples/native/cpp/service-client-callback`. It uses `nros::init()`
 (env-var fallback) rather than `init_with_launch_auto`, which has a latent
-null-locator bug → issue #39.
+null-locator bug → issue 0039.
 - **Files:** `packages/core/nros-cpp/src/service.rs` (the fix),
   `examples/native/cpp/service-client-callback/`, `native_api.rs`.
 

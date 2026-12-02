@@ -1,6 +1,6 @@
 # Phase 275 — Example fixture gap-fill (mechanical coverage holes)
 
-Status: **Complete (2026-07-08)** · Implements issue #102 (H2–H6) · Informs RFC-0026 (examples).
+Status: **Complete (2026-07-08)** · Implements issue 0102 (H2–H6) · Informs RFC-0026 (examples).
 
 **All waves landed + verified:** W1 (`*_entry` coverage) ✓ · W2 (native all-lang variants) ✓ ·
 W3 (zephyr non-role leaves — no real gap, FVP-covered) ✓ · W4 (threadx-riscv64 cyclone svc/action —
@@ -18,7 +18,7 @@ This phase closing removes RFC-0026's interim `_entry` underscore exception → 
 directory rename (#136 item 4) is now unblocked.
 
 > **Goal.** Close the *mechanical* example-coverage holes from the 2026-07-01 re-audit of
-> issue #102: examples that exist in-tree (and are claimed in the RFC-0026 matrix) but are
+> issue 0102: examples that exist in-tree (and are claimed in the RFC-0026 matrix) but are
 > never built or tested by any fixture mechanism. Each hole is resolved by **either** adding a
 > fixture row (+ a behavior/build assertion) **or** honestly de-scoping the matrix cell — never
 > leaving a matrix-listed example that CI never builds ("no silent caps"). This phase is the
@@ -103,9 +103,9 @@ W1 (`_entry` rows) → W2 (native variants) → W6 (gating, last so it ratchets 
 ## Constraints
 
 Adding fixtures requires build-verification on a **known-good machine** — the current dev host has
-failing RAM (issue #115), so builds there are untrustworthy. Verify all fixture additions elsewhere.
+failing RAM (issue 0115), so builds there are untrustworthy. Verify all fixture additions elsewhere.
 
 ## Cross-links
 
-Issue #102 (H2–H6) · Phase 276 (capability-on-embedded, #102 H1) · RFC-0026 (examples matrix) ·
+Issue 0102 (H2–H6) · Phase 276 (capability-on-embedded, #102 H1) · RFC-0026 (examples matrix) ·
 Phase 263 (workspace examples — the workspace axis, distinct from these single-node/entry holes).

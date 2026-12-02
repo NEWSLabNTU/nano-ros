@@ -81,7 +81,7 @@ python3-tomli
 # (AddTwoInts srv, Fibonacci action). `nros sync` reads its .srv/.action defs
 # from /opt/ros/humble/share to codegen `generated/example_interfaces`; without
 # the package it silently skips codegen and cargo then fails `no matching
-# package named example_interfaces`. Issue #59.
+# package named example_interfaces`. Issue 0059.
 ros-humble-example-interfaces
 
 # zsh and fish, for a gate that drives `nros`'s shell-completion glue in both

@@ -217,7 +217,7 @@ per package, not a cascade.)
 What has no edge is the CONFIGURE-time emitters, because `execute_process()`
 cannot have one: their freshness is the question *does a configure happen*.
 Four sites emit at configure time and **one** registered the tool — the
-`nano_ros_entry()` site, inline, from issue #182. The Zephyr interfaces
+`nano_ros_entry()` site, inline, from issue 0182. The Zephyr interfaces
 generator carries the correct `IS_NEWER_THAN` predicate and it is unreachable on
 an incremental build: measured, `build-rust-talker-zenoh`'s `RERUN_CMAKE` edge
 has 3592 inputs and none under `packages/cli`. No `examples/zephyr/**`

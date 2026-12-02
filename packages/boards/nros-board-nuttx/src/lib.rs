@@ -600,7 +600,7 @@ where
     // NuttX Rust image dialled the EMPTY locator: zenoh-pico scouted, found
     // nothing, and `Executor::open` reported `ConnectionFailed` without a
     // packet on the wire.
-    // Issue #98 / RFC-0045 — the node name comes from the baked boot config
+    // Issue 0098 / RFC-0045 — the node name comes from the baked boot config
     // `run_with_deploy` supplies; `"nros_app"` when called from `run`
     // (boot_config = None) or when the bake carries no name. It applies on
     // BOTH locator arms (W4d fix) — before that it was inside the match and a
@@ -799,7 +799,7 @@ fn apply_sched_task_priority(sched_task: &nros_platform::SchedTaskSpec<'_>) {
     }
 }
 
-// Issue #246.
+// Issue 0246.
 /// Default per-sched-task pthread stack for spawned Rust sched tasks:
 /// [`nros_board_common::NUTTX_SCHED_TASK_STACK_DEFAULT_BYTES`], the one value the
 /// board's build also states to the stack-floor check.
@@ -1021,7 +1021,7 @@ where
 
     let mut boot_crt = ::nros::node_runtime::ExecutorNodeRuntime::from_executor(boot_exec);
 
-    // issue #144 — boot-sched-task declares FIRST, before spawning any other sched task.
+    // issue 0144 — boot-sched-task declares FIRST, before spawning any other sched task.
     //
     // issue 0636 — the boot sched task is CHOSEN, not `sched_tasks[0]`. This board runs a
     // uniprocessor guest under SCHED_FIFO, and `resolve_sched_tasks` orders by raw
@@ -1072,7 +1072,7 @@ where
     // lowered context as the executor's *default* SchedContext, which gates
     // EVERY dispatch on this executor — including the spin loop that flushes
     // the one shared zenoh-pico session for all sched tasks. A budget/sporadic policy
-    // there caps the session flush and starves delivery (issue #246: the
+    // there caps the session flush and starves delivery (issue 0246: the
     // high/ctrl publisher delivered exactly ONE sample). Unlike the Rust
     // default-SC model, the C++ path binds the lowered context per HANDLE, so
     // its boot-sched-task flush stays Fifo — which is exactly why the C/C++ siblings
@@ -1085,7 +1085,7 @@ where
     // Issue 2018 -- lowered onto the boot LEVEL's own context below (after
     // the level core seats it, before its setup), not onto the executor's
     // default, which every level on the core shares.
-    // phase-296 W5.9 / issue #246 — likewise DON'T self-apply the kernel
+    // phase-296 W5.9 / issue 0246 — likewise DON'T self-apply the kernel
     // SCHED_SPORADIC server to the boot sched task here (nor below): it would drop
     // this session-owning thread to `sched_ss_low_priority` when its budget is
     // spent, stalling the shared flush. Spawn every sched task at the boot sched task's
@@ -1148,7 +1148,7 @@ where
             sys::exit_process(1);
         }
     };
-    // issue #144 — the boot level's declares FIRST, before any other level
+    // issue 0144 — the boot level's declares FIRST, before any other level
     // starts. SAFETY: the runtime reference lives inside the closure only.
     let rc = unsafe {
         core.with_runtime(|crt| {
@@ -1171,7 +1171,7 @@ where
     }
 
     // The other levels, CHAINED: this task starts the first, and each starts
-    // the next once its own setup has returned (issue #144), so no two setups
+    // the next once its own setup has returned (issue 0144), so no two setups
     // overlap on the shared session (issue 1733 needed a gate for that when
     // every sched task was spawned at once). Spawn order is table order without the
     // boot sched task.
@@ -1200,7 +1200,7 @@ where
         sys::exit_process(1);
     }
     println!("nros: multi-level run — {} level(s) over one executor", n);
-    // phase-296 W5.9 / issue #246 — the boot sched task is the SESSION OWNER: its
+    // phase-296 W5.9 / issue 0246 — the boot sched task is the SESSION OWNER: its
     // passes drive the one shared zenoh-pico session's TX flush for EVERY
     // level. A kernel SCHED_SPORADIC server would drop this thread to
     // `sched_ss_low_priority` the moment its budget is spent, stalling the
@@ -1309,7 +1309,7 @@ where
         "nros: spawning sched task `{}` — groups {:?}, class {:?}, spin {} us",
         sched_task.name, sched_task.groups, sched_task.class, sched_task.spin_period_us
     );
-    // issue #246 — a sched task spawned with no explicit stack requested the std
+    // issue 0246 — a sched task spawned with no explicit stack requested the std
     // default (2 MiB), which `pthread_create` cannot satisfy from NuttX's
     // small kernel heap. Honour `stack_bytes`, else a 64 KiB default
     // (== NuttX's own `CONFIG_PTHREAD_STACK_DEFAULT`).
@@ -1326,7 +1326,7 @@ where
         setup,
         _e: core::marker::PhantomData,
     }));
-    // issue #246 — NuttX `pthread_create` can fail TRANSIENTLY under
+    // issue 0246 — NuttX `pthread_create` can fail TRANSIENTLY under
     // host/QEMU load. Retry a few times with a yield between attempts.
     const SPAWN_ATTEMPTS: u32 = 5;
     for attempt in 1..=SPAWN_ATTEMPTS {

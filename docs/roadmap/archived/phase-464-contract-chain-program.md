@@ -5,7 +5,7 @@ sequenced six phases, and five of them are archived. The sixth,
 [460](phase-460-formal-checks-on-the-contract-chain.md), stands on its own
 doc. What it has left (issue 0259's inputs, and re-checking the W1/W2
 follow-ups) needs no ordering against anything here. The units outside this
-repository (play_launch phase 78, rlm design issue #52, the island's phase 5)
+repository (play_launch phase 78, rlm design issue 0052, the island's phase 5)
 are tracked in their own repositories. The one issue homed here,
 [#0506](../../issues/archived/0506-transport-band-unbounded-preemption.md), is now
 "Home: none", because no phase owns router-side lowering, and the section at

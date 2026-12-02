@@ -1277,7 +1277,7 @@ impl<'a> NodeHandle<'a> {
         register_type::<A::GetResultRequest>()?;
         register_type::<A::GetResultResponse>()?;
         register_type::<A::FeedbackMessage>()?;
-        // issue #234 — also register the fixed `action_msgs` protocol types
+        // issue 0234 — also register the fixed `action_msgs` protocol types
         // (`CancelGoal_{Request,Response}`, `GoalStatusArray`) the cancel service
         // + status publisher created below serialize. They are not `RosAction`
         // associated types (they live in `action_msgs`, which `nros-core` cannot
@@ -1449,7 +1449,7 @@ impl<'a> NodeHandle<'a> {
         register_type::<A::GetResultRequest>()?;
         register_type::<A::GetResultResponse>()?;
         register_type::<A::FeedbackMessage>()?;
-        // issue #234 — register the `action_msgs` protocol types the cancel-goal
+        // issue 0234 — register the `action_msgs` protocol types the cancel-goal
         // service client below serializes (`CancelGoal_{Request,Response}`; the impl
         // also registers `GoalStatusArray`, harmlessly unused client-side) via the
         // generic seam. Without it the cancel_goal client has no Cyclone descriptor

@@ -17,7 +17,7 @@ value-returning parameter facade). The rclcpp shape is **runtime-proven** since
 this doc's acceptance list was written: phase-272 W3's
 `ws-realtime-cpp-rclcpp` runs two real `ComponentNode` subclasses (ctor-created
 publisher + timer) through the generated entry with live pub/sub + tier
-scheduling asserted (`realtime_tiers_cpp_rclcpp_e2e`; issue #124's
+scheduling asserted (`realtime_tiers_cpp_rclcpp_e2e`; issue 0124's
 rclcpp-tier-binding gap dissolved by 272 W1/W2), and the phase-281 native C++
 matrix cell explicitly covers "+rclcpp, +subnode". That closes the native half
 of acceptance item 1.
