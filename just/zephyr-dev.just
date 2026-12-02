@@ -517,6 +517,7 @@ tier3-cell example="c/talker" rmw="zenoh":
         echo "  not claim to cover this line." >&2
         exit 1
     fi
+    bash scripts/ci/lane-cells-started.sh  # #5258: past this cell's own preflight
     echo "=== tier 3: Zephyr 4.4 — building zephyr/{{example}} ({{rmw}}) ==="
     NROS_ZEPHYR_VERSION=4.4 NROS_ZEPHYR_WORKSPACE="$ws_abs" \
         just zephyr build-one "{{example}}" "{{rmw}}"

@@ -1191,7 +1191,7 @@ zenohd locator="tcp/127.0.0.1:7447":
 #   just test-ignored                  # every ignored test
 #   just test-ignored rosidl-codegen   # one crate
 [group("main")]
-test-ignored package="":
+test-ignored package="": _lane-cells-started
     #!/usr/bin/env bash
     set -e
     source scripts/build/cargo.sh
@@ -2949,8 +2949,15 @@ _check-fixtures-stale:
 # to fix: `two_sessions_deliver_cross_session_through_router` and `loan_e2e`
 # skipped on every host in every tier, so phase-328's session pool was never
 # executed by CI. Three tests, ~14 s.
+# #5258 — a cell step's positive "cells started" line, AFTER its
+# preconditions: listed after them in a cell step's dependencies, or run from
+# its body once its own checks pass. Silent outside run-lane-steps.sh.
+[private]
+_lane-cells-started:
+    @bash scripts/ci/lane-cells-started.sh
+
 [group("full-matrix")]
-test-all verbose="": _require-fixtures-ready test-zpico-multisession
+test-all verbose="": _require-fixtures-ready _lane-cells-started test-zpico-multisession
     #!/usr/bin/env bash
     # issue 0659 — reap peer process groups a previous SIGKILLed run left behind,
     # BEFORE nextest starts. Not mid-run: a concurrent test's peers are recorded
