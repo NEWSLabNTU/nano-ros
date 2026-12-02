@@ -200,11 +200,17 @@ pub(crate) fn locate_answer(
 }
 
 fn var_name(name: &str) -> String {
-    format!(
-        "NROS_LOCATE_{}",
-        name.to_ascii_uppercase().replace(['-', '.'], "_")
-    )
+    format!("NROS_LOCATE_{}", row_key(name))
 }
+
+/// A row's key in the cmake output: its name, upper-cased, `-`/`.` to `_`.
+/// `NanoRosLocate.cmake` derives the same key from the name it is asked.
+fn row_key(name: &str) -> String {
+    name.to_ascii_uppercase().replace(['-', '.'], "_")
+}
+
+/// Issue 3029 -- the prefix of a row's watch list in the cmake output.
+pub(crate) const WATCH_PREFIX: &str = "NROS_LOCATE_WATCH_";
 
 pub fn run(args: Args) -> Result<()> {
     // Asks nothing of the SDK index: a stamp under the project.
@@ -261,6 +267,10 @@ pub fn run(args: Args) -> Result<()> {
     // What a build system must watch to know these answers are still the
     // answers (issue 3019), across every row asked about.
     let mut inputs: Vec<PathBuf> = Vec::new();
+    // Issue 3029 -- the same inputs PER ROW, so a configure registers only the
+    // rows it actually asks for (`NanoRosLocate.cmake`). Registering the union
+    // put every submodule root in the index on every configure's rerun edge.
+    let mut row_inputs: Vec<(String, Vec<PathBuf>)> = Vec::new();
     for name in &names {
         let answer: Result<(PathBuf, Vec<locate::Step>), String> = match name.as_str() {
             "store" => Ok((
@@ -310,11 +320,13 @@ pub fn run(args: Args) -> Result<()> {
                     checkout: checkout.clone(),
                     store: store.clone(),
                 };
-                for p in locate::watch_inputs(&row, &ctx, project.as_deref()) {
-                    if !inputs.contains(&p) {
-                        inputs.push(p);
+                let watched = locate::watch_inputs(&row, &ctx, project.as_deref());
+                for p in &watched {
+                    if !inputs.contains(p) {
+                        inputs.push(p.clone());
                     }
                 }
+                row_inputs.push((name.clone(), watched));
                 match locate::resolve(&row, &ctx) {
                     Ok(a) => Ok((nros_build_paths::canonical(&a.path), a.trace)),
                     Err(r) => Err(r.to_string()),
@@ -338,6 +350,9 @@ pub fn run(args: Args) -> Result<()> {
                         // ladder rather than reading `$ENV{}` raw (phase-484 W2c).
                         if let Some(env) = index.source.get(name).and_then(|s| s.env.as_deref()) {
                             println!("set(NROS_LOCATE_ENV_{env} \"{}\")", path.display());
+                            // Issue 3029 -- which row answers that override
+                            // NAME, so its inputs are watched when it is asked.
+                            println!("set(NROS_LOCATE_ENV_ROW_{env} \"{}\")", row_key(name));
                         }
                     }
                 }
@@ -365,6 +380,16 @@ pub fn run(args: Args) -> Result<()> {
         // edits have no file; `nros build` re-asks the ladder for those.
         let list: Vec<String> = inputs.iter().map(|p| p.display().to_string()).collect();
         println!("set(NROS_LOCATE_INPUTS \"{}\")", list.join(";"));
+        // Issue 3029 -- each row's own, which is what a configure registers.
+        for (name, watched) in &row_inputs {
+            let list: Vec<String> = watched.iter().map(|p| p.display().to_string()).collect();
+            println!(
+                "set({}{} \"{}\")",
+                WATCH_PREFIX,
+                row_key(name),
+                list.join(";")
+            );
+        }
         // The project these answers were asked for, so a re-ask (`nros
         // build`'s) names it instead of re-deriving it from a working
         // directory it does not share.

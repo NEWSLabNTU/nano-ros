@@ -70,23 +70,40 @@ function(_nros_locate_load)
 endfunction()
 
 # Issue 3019 -- the answers above hold only while what the ladder read holds.
-# The index is registered above; every other input the CLI states
-# (`NROS_LOCATE_INPUTS`: the project's system.toml, each store row directory,
-# each submodule checkout and its git HEAD) is registered here, once, for every
-# caller of nros_locate_var / nros_locate_source. Without it a store copy
-# appearing or a submodule checkout moving off its pin changed the answer and
-# the build kept compiling the tree it had located first. What no file states
-# (a row's environment variable, a checkout's uncommitted edits) is checked by
-# `nros build`, which re-asks the ladder and compares with the answers stamped
-# here (`nros-locate.stamp`) before it lets a configure be skipped.
-function(_nros_locate_register_inputs _nros _out)
-    get_property(_inputs GLOBAL PROPERTY NROS_LOCATE_INPUTS)
+# The index is registered above. Every other input the CLI states for a row
+# (`NROS_LOCATE_WATCH_<ROW>`: the project's system.toml, the row's store
+# directory, its submodule checkout and that checkout's git HEAD) is registered
+# by `_nros_locate_watch_row` when a caller ASKS for that row, through
+# nros_locate_var or nros_locate_source. Without it a store copy appearing or a
+# submodule checkout moving off its pin changed the answer and the build kept
+# compiling the tree it had located first.
+#
+# Issue 3029 -- per row, not all of them. The CLI answers every `[source.*]`
+# row at once, and registering the union put every submodule root in the index
+# on every configure's rerun edge: a Zephyr image re-configured on a PX4 or
+# ThreadX pin bump, and an uninitialised (empty) submodule directory sat on it
+# too. Only the rows this configure uses are inputs of it.
+#
+# What no file states (a row's environment variable, a checkout's uncommitted
+# edits) is checked by `nros build`, which re-asks the ladder and compares with
+# the answers stamped here (`nros-locate.stamp`) before it lets a configure be
+# skipped.
+function(_nros_locate_watch_row _key)
+    get_property(_done GLOBAL PROPERTY "_NROS_LOCATE_WATCHED_${_key}")
+    if(_done)
+        return()
+    endif()
+    set_property(GLOBAL PROPERTY "_NROS_LOCATE_WATCHED_${_key}" TRUE)
+    get_property(_inputs GLOBAL PROPERTY "NROS_LOCATE_WATCH_${_key}")
     foreach(_p IN LISTS _inputs)
         if(EXISTS "${_p}")
             set_property(DIRECTORY "${CMAKE_SOURCE_DIR}" APPEND PROPERTY
                 CMAKE_CONFIGURE_DEPENDS "${_p}")
         endif()
     endforeach()
+endfunction()
+
+function(_nros_locate_register_inputs _nros _out)
     get_property(_project GLOBAL PROPERTY NROS_LOCATE_PROJECT)
     file(WRITE "${CMAKE_BINARY_DIR}/nros-locate.stamp"
         "nros=${_nros}\nindex=${_NROS_LOCATE_INDEX}\nproject=${_project}\n---\n${_out}")
@@ -99,6 +116,7 @@ function(nros_locate_source _out _name)
     string(REGEX REPLACE "[-.]" "_" _key "${_key}")
     get_property(_hit GLOBAL PROPERTY "NROS_LOCATE_${_key}" SET)
     if(_hit)
+        _nros_locate_watch_row("${_key}")
         get_property(_path GLOBAL PROPERTY "NROS_LOCATE_${_key}")
         set(${_out} "${_path}" PARENT_SCOPE)
     else()
@@ -124,6 +142,10 @@ function(nros_locate_var _var)
     _nros_locate_load()
     get_property(_hit GLOBAL PROPERTY "NROS_LOCATE_ENV_${_var}" SET)
     if(_hit)
+        get_property(_row GLOBAL PROPERTY "NROS_LOCATE_ENV_ROW_${_var}")
+        if(_row)
+            _nros_locate_watch_row("${_row}")
+        endif()
         get_property(_path GLOBAL PROPERTY "NROS_LOCATE_ENV_${_var}")
         set(${_var} "${_path}" PARENT_SCOPE)
     endif()

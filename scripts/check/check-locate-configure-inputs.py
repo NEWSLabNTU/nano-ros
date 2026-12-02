@@ -6,8 +6,11 @@ when what the locate ladder read moves.
 (`nros locate --all --format cmake`). The CLI also states the files the answers
 depend on (`NROS_LOCATE_INPUTS`: a project's system.toml, each store row
 directory, each submodule checkout and its git HEAD), and ONE helper,
-`_nros_locate_register_inputs`, adds them to CMAKE_CONFIGURE_DEPENDS for every
-`nros_locate_var` / `nros_locate_source` caller. This gate holds that shape:
+`_nros_locate_watch_row`, adds a row's own list (`NROS_LOCATE_WATCH_<ROW>`) to
+CMAKE_CONFIGURE_DEPENDS when a `nros_locate_var` / `nros_locate_source` caller
+asks for that row. Issue 3029: only the rows a configure uses; registering
+every row put each submodule root in the index on every configure's edge.
+This gate holds that shape:
 
   1. nothing outside NanoRosLocate.cmake asks the source ladder from cmake
      (`<nros> locate --all` or `<nros> locate <source>`), so no caller can
@@ -15,9 +18,10 @@ directory, each submodule checkout and its git HEAD), and ONE helper,
   2. `_nros_locate_load` hands the CLI's output to the helper;
   3. self-test: a real cmake + ninja configure of a project that includes the
      module, with a stand-in CLI whose answer and inputs the test controls.
-     A no-change build must not re-configure; moving each stated input must;
-     and a stated input that does not exist is not registered, so a missing
-     file cannot make every build re-configure.
+     A no-change build must not re-configure; moving each stated input of
+     the row it asks must; moving an input of a row it never asks must NOT
+     (issue 3029); and a stated input that does not exist is not registered,
+     so a missing file cannot make every build re-configure.
 
 What the CLI states for each rung is the Rust side's test
 (`locate::watch_inputs`); what no file states (an environment variable, a
@@ -68,11 +72,17 @@ def scan(files: dict[str, str]) -> list[str]:
     if "_nros_locate_register_inputs(" not in body:
         errs.append(f"{MODULE}: _nros_locate_load no longer calls "
                     "_nros_locate_register_inputs, so no located answer has its inputs")
+    for fn in ("nros_locate_source", "nros_locate_var"):
+        part = module.split(f"function({fn} ", 1)[-1].split("endfunction()", 1)[0]
+        if f"function({fn} " in module and "_nros_locate_watch_row(" not in part:
+            errs.append(f"{MODULE}: {fn} no longer registers the row it answers "
+                        "(_nros_locate_watch_row), so its answer has no inputs")
     return errs
 
 
 def static_self_test() -> None:
-    good = {MODULE: "function(_nros_locate_load)\n  _nros_locate_register_inputs(a b)\nendfunction()\n"}
+    good = {MODULE: "function(_nros_locate_load)\n  _nros_locate_register_inputs(a b)\nendfunction()\n"
+                    "function(nros_locate_var _v)\n  _nros_locate_watch_row(k)\nendfunction()\n"}
     assert scan(good) == [], scan(good)
     bad = dict(good, **{"cmake/x.cmake": 'execute_process(COMMAND "${_nros}" locate --all)\n'})
     assert len(scan(bad)) == 1, scan(bad)
@@ -82,6 +92,9 @@ def static_self_test() -> None:
     assert scan(other) == [], scan(other)
     lost = {MODULE: "function(_nros_locate_load)\nendfunction()\n"}
     assert len(scan(lost)) == 1, scan(lost)
+    unwatched = {MODULE: "function(_nros_locate_load)\n  _nros_locate_register_inputs(a b)\nendfunction()\n"
+                         "function(nros_locate_var _v)\nendfunction()\n"}
+    assert len(scan(unwatched)) == 1, scan(unwatched)
 
 
 def run(cmd: list[str], cwd: Path, env: dict[str, str]) -> str:
@@ -104,6 +117,8 @@ def cmake_self_test() -> None:
         store = t / "store-row"      # stands for <store>/sources/<name>
         head.write_text("a\n")
         store.mkdir()
+        other = t / "other-head"     # a row this configure never asks (issue 3029)
+        other.write_text("a\n")
         answer = t / "answer"        # which tree the stand-in CLI locates
         answer.write_text(str(tree_a))
         fake = t / "nros"
@@ -111,7 +126,11 @@ def cmake_self_test() -> None:
             "#!/bin/sh\n"
             f'echo "set(NROS_LOCATE_FREERTOS_KERNEL \\"$(cat {answer})\\")"\n'
             f'echo "set(NROS_LOCATE_ENV_FREERTOS_DIR \\"$(cat {answer})\\")"\n'
-            f'echo "set(NROS_LOCATE_INPUTS \\"{head};{store};{t}/absent\\")"\n'
+            'echo "set(NROS_LOCATE_ENV_ROW_FREERTOS_DIR \\"FREERTOS_KERNEL\\")"\n'
+            f'echo "set(NROS_LOCATE_PX4_RS \\"{t}\\")"\n'
+            f'echo "set(NROS_LOCATE_INPUTS \\"{head};{store};{t}/absent;{other}\\")"\n'
+            f'echo "set(NROS_LOCATE_WATCH_FREERTOS_KERNEL \\"{head};{store};{t}/absent\\")"\n'
+            f'echo "set(NROS_LOCATE_WATCH_PX4_RS \\"{other}\\")"\n'
             'echo "set(NROS_LOCATE_PROJECT \\"\\")"\n')
         fake.chmod(0o755)
         src, bld = t / "src", t / "build"
@@ -138,6 +157,10 @@ def cmake_self_test() -> None:
 
         assert not build(), "a no-change build re-configured"
         assert not build(), "a second no-change build re-configured (a missing input registered?)"
+        time.sleep(1.1)  # mtime granularity
+        other.write_text("b\n")
+        assert not build(), ("moving an input of a row this configure never asked "
+                             "re-configured it (issue 3029)")
         for name, move in (("submodule HEAD", lambda: head.write_text("b\n")),
                            ("store row dir", lambda: (store / "11.2.0+c3657012").mkdir())):
             time.sleep(1.1)  # mtime granularity
@@ -155,7 +178,7 @@ def main() -> int:
     except AssertionError as e:
         print(f"check-locate-configure-inputs self-test: FAILED — {e}", file=sys.stderr)
         return 1
-    print("check-locate-configure-inputs self-test: OK (5 scan cases, cmake re-configure on 2 input kinds)")
+    print("check-locate-configure-inputs self-test: OK (6 scan cases, cmake re-configure on 2 input kinds and none on an unasked row)")
     files = {p: (ROOT / p).read_text(errors="replace") for p in tracked_cmake()}
     errs = scan(files)
     if errs:
