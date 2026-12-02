@@ -4109,6 +4109,31 @@ def drift_rise_pct(doc: dict) -> int:
     return v
 
 
+_WALK_BASES = ("exact", "cycle_bound")
+
+
+def row_walk(row: dict, role: dict) -> tuple[int, list[str]]:
+    """The walk a fresh build's report gives to compare with a row's recorded
+    `static`, like for like. A row states the basis its `static` was recorded
+    under (`walk_basis`, "exact" or "cycle_bound"). A row that states none was
+    recorded under the order-dependent heuristic the walk used before, so it
+    is compared with that heuristic's depth (`heuristic_depth`), and a note
+    names the walk's own answer, the number the row moves to when it is
+    re-recorded. Comparing a heuristic `static` with a bound would read every
+    such row as grown."""
+    depth = int(role["depth"])
+    basis = role.get("walk_basis")
+    heur = role.get("heuristic_depth")
+    if basis in _WALK_BASES and not row.get("walk_basis") and isinstance(heur, int):
+        key = f"{row['image']} {row['role']}"
+        how = "the exact deepest path" if basis == "exact" else "a per-cycle bound"
+        return heur, [f"  note: {key}: the row records the walk's former basis (the deepest of "
+                      f"its fixed callee orders), so it is compared with that ({heur} B). The "
+                      f"walk is now {depth} B, {how}; re-record `static` under that basis and "
+                      f"state `walk_basis = \"{basis}\"` in the row"]
+    return depth, []
+
+
 def static_drift(row: dict, walk: int, rise_pct: int) -> tuple[str, list[str]]:
     """Compare a fresh walk with an `[[observed]]` or `[[drift]]` row's
     recorded `static`. Returns ("ok" | "note" | "fail", lines). One rule for
@@ -4294,6 +4319,9 @@ def validate_table(doc: dict, issue_ids: set[str], root: Path | None = None) -> 
             if not str(o.get("walk_floor_reason", "")).strip():
                 problems.append(f"{where}: `walk_floor` needs `walk_floor_reason`, the build "
                                 "that walked it")
+        if "walk_basis" in o and o["walk_basis"] not in _WALK_BASES:
+            problems.append(f"{where}: `walk_basis` is the basis `static` was recorded under: "
+                            + " or ".join(f"`{b}`" for b in _WALK_BASES))
         if "upper_bound" in o and not _UPPER_BOUND.match(str(o["upper_bound"])):
             problems.append(f"{where}: `upper_bound` must read `<caller> -> <callee> (<tier>)`, "
                             "the first edge of the walk bound looser than a vtable slot, as "
@@ -4344,6 +4372,9 @@ def validate_table(doc: dict, issue_ids: set[str], root: Path | None = None) -> 
             if not str(d.get("walk_floor_reason", "")).strip():
                 problems.append(f"{where}: `walk_floor` needs `walk_floor_reason`, the build "
                                 "that walked it")
+        if "walk_basis" in d and d["walk_basis"] not in _WALK_BASES:
+            problems.append(f"{where}: `walk_basis` is the basis `static` was recorded under: "
+                            + " or ".join(f"`{b}`" for b in _WALK_BASES))
         for f in ("method", "issue"):
             if not str(d.get(f, "")).strip():
                 problems.append(f"{where}: needs `{f}`")
@@ -5468,6 +5499,15 @@ def self_test() -> int:
                   "upper_bound_through": ["main", "a call cycle", "cycle_bound"],
                   "unmeasured_reason": None}},
         {"OPEN": 32768}, "CONFIG_MAIN_STACK_SIZE={bytes}", raise_=True)
+    check("table: `walk_basis` must name a basis the walk has",
+          any("walk_basis" in pr for pr in validate_table(
+              {"schema": 2, "observed": [], "drift": [{"image": "a/b/c@d", "role": "OPEN",
+                                                       "static": 1, "method": "m", "issue": "1",
+                                                       "walk_basis": "heuristic"}]},
+              {"1"}))
+          and row_walk({"image": "i", "role": "OPEN", "walk_basis": "cycle_bound"},
+                       {"depth": 9, "walk_basis": "cycle_bound", "heuristic_depth": 5})
+          == (9, []))
     check("cycle bound: never raised, and named as a bound, not a size",
           raises_cb == [] and any("every function of each call cycle" in ln for ln in lines_cb))
 

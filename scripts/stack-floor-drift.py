@@ -249,7 +249,9 @@ def verdict(row: dict, report: Path, drift, table: str = "observed"
     if table == "observed" and not role.get("measured"):
         return "fail", [f"  FAIL: {row['image']} {row['role']}: the build did not take the "
                         f"image as measured, so it is not keyed to this row ({report})"]
-    return drift(row, int(role["depth"]))
+    walk, notes = _walker().row_walk(row, role)
+    kind, lines = drift(row, walk)
+    return kind, notes + lines
 
 
 # ---------------------------------------------------------------- toolchain
@@ -540,6 +542,23 @@ def self_test() -> int:
               verdict(dict(drow, static=900), r2, sd, "drift")[0] == "fail")
         check("verdict: a drift row whose walk fell is a note, never a failure",
               verdict(dict(drow, static=1100), r2, sd, "drift")[0] == "note")
+        # The walk's basis moved (an order-independent answer, a bound): a row
+        # recorded under the former basis is compared with the former walk,
+        # like for like, with a note naming the new answer; a row that states
+        # its basis is compared with the walk itself.
+        r4 = d / "x" / "nros" / "stack-floor" / "report-b.json"
+        r4.write_text(json.dumps({"image": "k2", "roles": {"OPEN": {
+            "depth": 3000, "walk_basis": "cycle_bound", "heuristic_depth": 990,
+            "measured": False}}}))
+        kb, lb = verdict(drow, r4, sd, "drift")
+        check("verdict: a row of the former basis is compared with the former walk",
+              kb == "note" and any("3000 B" in ln and "walk_basis" in ln for ln in lb))
+        check("verdict: a former-basis row still fails when the former walk rose",
+              verdict(dict(drow, static=900), r4, sd, "drift")[0] == "fail")
+        check("verdict: a row stating the new basis is compared with the walk itself",
+              verdict(dict(drow, static=3000, walk_basis="cycle_bound"), r4, sd, "drift")[0]
+              == "ok"
+              and verdict(dict(drow, walk_basis="cycle_bound"), r4, sd, "drift")[0] == "fail")
         check("rows: observed then drift, each tagged, --only across both",
               [(t, r["image"]) for t, r in table_rows(
                   {"observed": [{"image": "a"}], "drift": [{"image": "b"}]}, None)]

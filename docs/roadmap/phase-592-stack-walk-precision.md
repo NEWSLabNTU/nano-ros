@@ -209,6 +209,13 @@ RFC-0143 Q3 (2026-11-27) is REVERSED, and option (b) is adopted:
     RAM.
   - Nothing is refused. The drift check reports each rise as an upper
     bound, a note rather than a failure.
+  - That held for `[[observed]]` rows only. A `[[drift]]` row records a walk
+    and no peak, so the merge queue failed the C FreeRTOS talker's row:
+    52,308 B recorded, against a 147,968 B bound. Until W6 re-records the
+    rows, a row now states the basis its `static` was recorded under
+    (`walk_basis`). A row that states none is compared with the walk's
+    former heuristic (`heuristic_depth`, 47,544 B here, a fall), with a note
+    naming the new answer.
   - The walk takes 16 s longer per root (12 -> 28 s, 20 -> 35 s), which is
     the exact search spending its budget.
 - SCC condensation; exact DAG depths outside SCCs; `deepest_simple` inside
