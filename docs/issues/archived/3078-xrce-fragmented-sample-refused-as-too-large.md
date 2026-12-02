@@ -64,11 +64,10 @@ small sample unacknowledged, a window-sized sample is refused as
 `WOULD_BLOCK`. With the classifier forced back to `MESSAGE_TOO_LARGE`, both
 `WOULD_BLOCK` cases fail (`just check rmw-xrce`, 2 checks).
 
-## Seen alongside, not explained
+## Seen alongside, filed separately
 
-In 2 of 26 runs at 65,531 bytes on the issue 2978 code (0 of 10 at the
-same size and window on d58cacb972, and none at 65,000 or below), samples whose publish returned `Ok` were
-never delivered and the window stayed full for the rest of the run (the later
-publishes were refused). It did not recur in 10 runs with the Agent at `-v6`,
-so there is no trace of it yet. It is not this misclassification: the refusals
-in those runs were correct, the window really was full.
+In 2 of 26 runs at 65,531 bytes, samples whose publish returned `Ok` were
+never delivered and the window stayed full for the rest of the run. The
+refusals in those runs were correct (the window really was full), so it is
+not this misclassification. It is open as
+[issue 3079](../3079-xrce-large-sample-stall-ok-publish-not-delivered.md).
