@@ -1,0 +1,1 @@
+The provisioned `sccache` (`0.17.0-nros2`) shares Rust cache entries across checkout paths: with `SCCACHE_BASEDIRS` set, a crate built in a second worktree hits the entries the first one wrote (0.44 % to about 96 % on this workspace).
