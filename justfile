@@ -328,14 +328,18 @@ _build-scope tok:
     # (`nros_fixtures_stamp_write`), and `linux` is a lane, so the stamped
     # path is the better answer for the one token that is both.
     if nros_scope_is_lane "$tok"; then
-        nros_scope_exec just build-test-fixtures "lane=$tok"
+        # #5201: the entry floor is checked once; disk-guard stops the build
+        # if it then fills the disk (scripts/build/disk-guard.py).
+        nros_scope_exec python3 scripts/build/disk-guard.py --who "build $tok" -- \
+            just build-test-fixtures "lane=$tok"
         exit 0
     fi
     if nros_scope_is_platform "$tok"; then
         nros_scope_require_module_verb "$tok" build-fixtures
         echo "note: a single-platform build writes no fixture stamp; \`just test\` still" >&2
         echo "      wants a lane build (\`just build linux|tier1|tier2|all\`)." >&2
-        nros_scope_exec just "$tok" build-fixtures
+        nros_scope_exec python3 scripts/build/disk-guard.py --who "build $tok" -- \
+            just "$tok" build-fixtures
         exit 0
     fi
     nros_scope_reject "$tok"
