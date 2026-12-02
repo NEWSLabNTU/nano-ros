@@ -1,11 +1,13 @@
 ---
 id: 3029
 title: "The island Zephyr configure's rerun edge names twelve submodule roots, four of them empty, so a pin bump nothing reads demands the island snapshot regen"
-status: open
+status: resolved
 type: tech-debt
 severity: low
 area: [build, zephyr, ci]
 found: 2026-11-29
+resolved: 2026-12-03
+resolved_in: "fix-3029-locate-watch-per-row"
 related: [2957]
 ---
 
@@ -71,3 +73,22 @@ Acceptance: after the fix, the island image's RERUN_CMAKE edge names no
 submodule root that is empty in a fresh `just setup-worktree` worktree, and
 `just check island-shaped-zephyr-regen` then `just check
 island-shaped-zephyr` hold, with `inputs.txt` shrinking by the dropped roots.
+
+## Resolution
+
+The producer was `cmake/NanoRosLocate.cmake`, not any of the three
+suspected sites above: `_nros_locate_register_inputs` registered the UNION of
+every `[source.*]` row's watch inputs (`NROS_LOCATE_INPUTS`) on every
+configure. The CLI now also prints each row's own list
+(`NROS_LOCATE_WATCH_<ROW>`, plus `NROS_LOCATE_ENV_ROW_<VAR>`), and the module
+registers a row's list only when `nros_locate_source` / `nros_locate_var`
+actually asks for that row. `check-locate-configure-inputs` gained a case
+that moves an unasked row's input and requires no re-configure; main's
+module fails it.
+
+Regenerated on 2026-12-03 (`Island-Snapshot: checked 20f6c2afd56f8e8f`):
+`inputs.txt` went from 138 to 127 lines, all removals. Eleven of the twelve
+roots left the edge. The one that stays, `packages/rmw/zenoh/zpico-sys/zenoh-pico`,
+is populated and really read: the island image is a zenoh image, and
+`zephyr/cmake/nros_rmw_zenoh.cmake` locates it.
+
