@@ -222,21 +222,18 @@ _quick-inner tier scope="":
     # shellcheck source=scripts/build/pyo3-python.sh
     source scripts/build/pyo3-python.sh
     nros_pin_pyo3_python
+    # shellcheck source=scripts/ci/quick-filter.sh
+    source scripts/ci/quick-filter.sh
     while IFS=$'\t' read -r ws pkgs; do
         [ -n "$ws" ] || continue
-        filter=""
-        clip=()
-        for p in $pkgs; do
-            if [ "$p" = "*" ]; then
-                filter="all()"
-                continue
-            fi
-            clip+=(-p "$p")
-            [ "$filter" = "all()" ] || filter="${filter:+$filter | }rdeps(=$p)"
-        done
+        # `*` (every package) must never reach the shell unquoted: it globbed
+        # against the repo root and broke the filterset (quick-filter.sh).
+        nros_quick_filter "$pkgs"
+        filter="$QUICK_FILTER"
+        clip=("${QUICK_CLIP[@]}")
         if [ "$ws" = "." ]; then
             manifest=()
-            nx=($(nros_cargo_nextest_args))
+            read -ra nx <<<"$(nros_cargo_nextest_args)"
             # `test-unit`'s own exclusions (see its comment in the justfile):
             # nros-tests needs fixtures, and the xrce-cffi shims need features
             # a workspace run does not turn on. They are still clipped below.
