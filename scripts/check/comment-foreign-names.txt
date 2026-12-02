@@ -524,6 +524,7 @@ data_reader
 data_writer
 fillDataNode
 get_available_free_slots
+length_t
 on_full_input_buffer
 on_full_output_buffer
 optional_history_depth
