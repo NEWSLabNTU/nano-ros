@@ -11,7 +11,7 @@ Demonstrates nano-ros's **ROS-convention codegen**:
   </depend>`; proves topo-sort + cross-workspace deps.
 
 * `src/consumer/` — a **verbatim** ROS 2 C++ consumer node, **pulling msgs
-  from BOTH the workspace AND the AMENT_PREFIX_PATH** (the stock ROS
+  from both the workspace and the AMENT_PREFIX_PATH** (the stock ROS
   install). Includes:
     * `local_msgs::msg::Greeting`  — workspace
     * `extra_msgs::msg::Echo`      — workspace (depends on local_msgs)
@@ -34,7 +34,7 @@ Demonstrates nano-ros's **ROS-convention codegen**:
   `nros build` generates the entry that boots it.
 
 * No root build file. `nros build` builds both images: for the C++ consumer it
-  GENERATES the cmake root a stock ament package needs (nano-ros,
+  generates the cmake root a stock ament package needs (nano-ros,
   `NROS_INTERFACE_SEARCH_PATH` at `./src/`, the rclcpp / ament surface); the
   msg pkgs are not built on their own — their bindings are generated into the
   packages that use them.
@@ -48,13 +48,13 @@ nros build                             # both images
 ```
 
 Each bringup declares `default_images = ["linux"]`, so a bare `nros build`
-builds both programs; `nros build rust_consumer_bringup:linux` builds one.
-`nros build` prints where each artifact landed:
+builds both programs. To build one, name it as `<bringup>:<image>`, for
+example `nros build rust_consumer_bringup:linux`: both bringups name their
+image `linux`, so the bare id is ambiguous here. `nros build` prints where
+each artifact landed:
 
-```sh
-./build/posix-zenoh-linux-consumer_bringup-linux/cmake/pkg/consumer/consumer
-./build/posix-zenoh/linux_entry/target/debug/linux_entry    # the Rust consumer
-```
+* `build/posix-zenoh-linux-consumer_bringup-linux/cmake/pkg/consumer/consumer`
+* `build/posix-zenoh/linux_entry/target/debug/linux_entry` (the Rust consumer)
 
 ### Running it — which RMW, and whether you need a router
 
@@ -94,13 +94,16 @@ exits non-zero if the generated crates are stale.
 
 ## Cross-build parity
 
-The `src/` tree is what you'd drop into a colcon workspace. To prove parity:
+The C++ consumer and the msg packages are stock ROS 2 packages
+(`ament_cmake`), so an upstream ROS 2 build compiles the same source:
 
 ```sh
 cd src
-colcon build               # upstream ROS 2 build of the SAME source.
+colcon build --packages-up-to consumer   # upstream ROS 2 build of the same source
 ```
 
 Both build systems compile the same `consumer.cpp` against the same
 `local_msgs/msg/Greeting.msg`; the difference is just which RCL implementation
-links in.
+links in. The Rust consumer and the two bringups are `nros_cargo` /
+`nros_cmake` packages, which colcon builds only with the `colcon_nano_ros`
+extension installed.

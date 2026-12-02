@@ -1,9 +1,9 @@
 # Multi-Package Workspace Demo
 
-> For the canonical 3-role (Node + Bringup + Entry) workspace pattern, see [`multi-node-workspace/`](../multi-node-workspace/). This template demonstrates a polyglot (Rust/C/C++) app-node workspace.
+> For several nodes in ONE program, see [`multi-node-workspace/`](../multi-node-workspace/): one bringup whose launch file composes two node packages into one image. Here each program is its own image: three node packages in three languages, one bringup each, and `nros build` generates every entry.
 
-A concrete Pattern A workspace with mixed C / C++ / Rust
-packages sharing one nano-ros source tree.
+A workspace with a C, a C++ and a Rust node package, each with its own
+bringup.
 
 ## Layout
 
@@ -88,25 +88,26 @@ Each bringup declares its image as its default (`default_images`), so a bare
 
 ## Run
 
-In separate terminals:
+In one terminal, start the router and the C talker in the background, then the
+C++ listener in the foreground:
 
 ```bash
-# 1. zenoh router (background)
 ZENOH_CONFIG_OVERRIDE='listen/endpoints=["tcp/127.0.0.1:7447"];scouting/multicast/enabled=false' ros2 run rmw_zenoh_cpp rmw_zenohd &
-
-# 2. C talker
-./build/posix-zenoh-linux-pkg_c_talker_bringup-c_talker/cmake/c_talker_entry
-
-# 3. C++ listener (in another terminal)
+./build/posix-zenoh-linux-pkg_c_talker_bringup-c_talker/cmake/c_talker_entry &
 ./build/posix-zenoh-linux-pkg_cpp_listener_bringup-cpp_listener/cmake/cpp_listener_entry
 ```
 
-Each listener should print `received: N` once per second.
+The listener prints one line a second, for example:
 
-For a Rust↔C interop demo, swap step 2 with:
+```text
+[pkg_cpp_listener] received: 1 (total=1)
+[pkg_cpp_listener] received: 2 (total=2)
+```
+
+For a Rust↔C interop demo, start the Rust publisher instead of the C talker:
 
 ```bash
-./build/posix-zenoh/rust_publisher_entry/target/debug/rust_publisher_entry
+./build/posix-zenoh/rust_publisher_entry/target/debug/rust_publisher_entry &
 ```
 
 The C++ listener picks up either publisher's stream — both round-trip
@@ -117,9 +118,3 @@ through the same `std_msgs/Int32` wire format.
 Every package declares itself in `package.xml`, so `colcon build` discovers
 them; with the `colcon_nano_ros` extension installed it builds them through
 `nros` (`build_type` `nros_cmake` / `nros_cargo`).
-
-## Open follow-ups
-
-* A workspace-level `Cargo.toml` is **not** the plan and will not arrive: a
-  workspace is a directory of packages with no root build file, and the cargo
-  settings an image needs are generated per image under `build/`.
