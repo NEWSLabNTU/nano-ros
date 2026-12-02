@@ -1,0 +1,37 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-c"
+kind = "block"
+from = 600
+delta = 1
+reason = "compact log call site: the C va_list walker and its FFI externs, and the nros-log placement section"
+
+[[change]]
+crate = "nros-c"
+kind = "fn"
+from = 107
+delta = 1
+reason = "compact log call site: the C va_list walker and its FFI externs, and the nros-log placement section"
+
+[[change]]
+crate = "nros-c"
+kind = "extern"
+from = 528
+delta = 6
+reason = "compact log call site: the C va_list walker and its FFI externs, and the nros-log placement section"
+
+[[change]]
+crate = "nros-log"
+kind = "block"
+from = 25
+delta = 1
+reason = "compact log call site: the C va_list walker and its FFI externs, and the nros-log placement section"
+
+[[change]]
+crate = "nros-log"
+kind = "extern"
+from = 2
+delta = 1
+reason = "compact log call site: the C va_list walker and its FFI externs, and the nros-log placement section"
