@@ -59,8 +59,15 @@ existing tool, set up for us) or **ours** (written here, with the reason).
 
 ### D1 — No mandatory local full gate (configure)
 
-Before pushing, an agent runs the tier `scripts/ci/gate-tier.py` picks for
-its diff. The merge queue's per-batch run is the full verdict:
+Before pushing, an agent runs the quick tier that #5223 adds (approved by the user
+2026-12-02). The diff picks the tier (`scripts/ci/quick-scope.py`):
+
+- a docs-only diff runs `check fast` alone;
+- a diff whose every change sits inside a package runs `check fast`, then
+  clippy and the nextest `rdeps()` of each changed package;
+- anything else runs the full gate.
+
+The merge queue's per-batch run is the full verdict:
 `check-fast`, `check-cli-tests`, `check-workspace-all`, `check-test-unit` and
 `check-lane-contracts`, which `gate.yml` already runs on `merge_group`. A local
 full gate stays a tool for debugging a queue red.
@@ -69,7 +76,7 @@ This **replaces the team rule "Rust/C/CMake changes need a local full gate"**.
 Today that rule lives in AGENTS.md "Agent Practices" ("Green CI locally BEFORE
 pushing"), in the CLAUDE.md tier block and in GL-0058. The `GL-` ids here are
 the guidelines series (RFC-0147, phase-594), which is in review. They are rewritten in
-phase-596 R1. CLAUDE.md changes only with the user's approval.
+phase-596 R1. The user approved the CLAUDE.md change in #5223.
 
 ### D2 — Test selection: nextest filtersets for Rust, gate-tier for the rest (adopt + ours)
 
@@ -99,9 +106,14 @@ repository, tracking issues and bug reports on GitHub.
   - `P-` priority;
   - `R-` release: `R-blocker`, `R-nrosN`.
 - **The claim is the GitHub assignee**, set by a `/claim` command, run by a bot
-  or an Action. It assigns only an unassigned issue. It refuses one carrying
-  `S-held` or `S-parked`, and one with an open linked PR. This retires
-  `just claim` and `just issue-new`.
+  or an Action (#5229):
+  - it takes a claim only from an OWNER, MEMBER or COLLABORATOR;
+  - it assigns only an open, unassigned issue;
+  - it refuses an issue carrying `S-held` or `S-parked`, and one with an open
+    linked PR. A linked PR is only GitHub's own link: a closing keyword in the
+    PR, or the Development sidebar. A passing mention does not count.
+
+  This retires `just claim` and `just issue-new`.
 - **Agents read from a local mirror, never by polling the API.** A scheduled
   export writes the issues to a git branch or JSON, read through `just issues`.
   Only claims, labels and comments are writes, which keeps every session
@@ -126,53 +138,51 @@ Detection is the existing out-of-band solo re-run. After a red,
 The quarantine and its evidence rule are phase-395 W5's. This decision makes
 the solo re-run the normal path after every red.
 
-### D5 — A compiler cache shared across hosts, through the lab NAS (configure)
+### D5 — A compiler cache shared across hosts, synced through the lab NAS (configure)
 
-Hosting, 2026-12-02 (the user's final pick is pending): two steps, both
-LAN-only, with no public exposure.
+Decided 2026-12-02 (user): rsync over SSH, with no new service.
 
-**(a) First: an rsync-synced cache. No new service.**
+- **Each host keeps its local sccache directory** and syncs it with one
+  nano-ros cache folder on the lab NAS. It uses `rsync --ignore-existing` over
+  SSH with the host's existing key:
+  - before a build, with the sccache server stopped, it pulls;
+  - after the build it pushes only the entries written since its last push,
+    listed against a timestamp file and sent with `rsync --files-from`. A
+    full-tree push is not used: 241's first one timed out.
 
-- Each host keeps its local sccache directory.
-- Before a build, with the sccache server stopped, the host pulls from a NAS
-  shared folder: `rsync --ignore-existing`, over the NAS's existing SFTP access
-  with SSH keys.
-- After the build it pushes its new entries the same way.
-- A scheduled age-cleanup job on the NAS holds the shared folder to its cap.
-- The cost is that a hit is delayed by the sync interval: one host's build
-  helps the others only after its push and their next pull.
-
-**(b) The upgrade, if the sync delay hurts: a LAN-only WebDAV container.**
-
-- sccache's WebDAV backend, with `SCCACHE_WEBDAV_ENDPOINT` set to the NAS's LAN
-  address and a `key_prefix` per project.
-- A bearer token per host, through `SCCACHE_WEBDAV_TOKEN`, so one host's
-  access can be revoked alone. Synology's built-in WebDAV Server offers
-  passwords only, so the server is a container (`nginx-dav` or
-  `rclone serve webdav`).
-- The container runs non-root and unprivileged, with only its own data folder
-  mounted.
-
-**Both steps:**
-
+  The folder's path is host configuration, not written into the repository.
+- **A NAS age-cleanup task** holds the folder to its cap.
+- **A build never depends on the NAS.** If the NAS is unreachable, the sync
+  steps are skipped and the build runs on the local cache.
+- **LAN only.** The NAS is reached on the lab network and is not exposed
+  publicly.
 - `SCCACHE_BASEDIRS` is set in the sccache server's environment, so that two
   checkouts at different paths share entries. The sccache version is pinned
   to one that supports it.
 - **Only trusted writers.** Cache poisoning is the threat. Only trusted lab
-  hosts and the self-hosted runners can write: SFTP keys in (a), write tokens
-  in (b). A read-only client gets read-only access or its own folder.
+  hosts and the self-hosted runners can push. The self-hosted runners use a
+  separate cache-only key that reaches the cache folder and nothing else,
+  never a host's own login. **Hardening, later:** a dedicated cache account
+  for the lab hosts too.
 - The cache folder sits on SSD where there is one, and is excluded from NAS
   backups and snapshots.
-- Hosted GitHub runners keep the GitHub Actions cache. Each host's local
-  sccache stays as the fallback.
-- **The measure:** the hit rate on a cold build from a second host, over 80%.
-  In (a) the second host builds after a sync.
+- Hosted GitHub runners keep the GitHub Actions cache.
+- **The cost:** a hit is delayed by the sync interval. One host's build helps
+  the others only after its push and their next pull.
+- **The documented upgrade, if that delay hurts:** a LAN-only WebDAV container
+  behind sccache's WebDAV backend, with a bearer token per host
+  (`SCCACHE_WEBDAV_TOKEN`) and a per-project `key_prefix`. Synology's built-in
+  WebDAV has passwords only, so it would be a container (`nginx-dav` or
+  `rclone serve webdav`), running non-root and unprivileged.
+- **Acceptance:**
+  - over 80% hits on a cold build from a second host, after a sync;
+  - builds complete with the NAS unreachable.
 - A cargo target directory is **never** shared across workspace roots: two
   roots in one directory build two copies of every shared crate, and they
   collide (issue 0616, GL-0139).
 
-The user sets up the NAS side (the shared folder, SFTP keys and cleanup for
-(a), the container for (b)). nros 118 configures the clients and measures.
+The user sets up the NAS side (the folder and the cleanup task). nros 118
+configures the hosts and measures.
 
 ### D6 — A free-space floor and a weekly sweep (adopt + configure)
 
@@ -246,6 +256,7 @@ D10 goes with RFC-0148's phase-595 W8.
 
 - 2026-12-02: drafted from the user-approved decisions D1–D10. D3 rewritten the
   same day by the user's ruling: issues and phase tracking move to GitHub.
-- 2026-12-02: D5's hosting written as two steps, pending the user's pick: an
-  rsync-synced NAS folder first, and a LAN-only WebDAV container with per-host
-  tokens as the upgrade.
+- 2026-12-02: D1 names the quick tier (#5223, approved by the user with its
+  CLAUDE.md change). D3 states `/claim`'s rules (#5229).
+- 2026-12-02: D5 decided by the user: rsync over SSH to a NAS cache folder,
+  with the WebDAV container as the documented upgrade.
