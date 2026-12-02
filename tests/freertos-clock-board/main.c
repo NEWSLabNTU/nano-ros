@@ -51,10 +51,13 @@ __attribute__((unused)) static uint64_t realtime_ns(void) {
 }
 
 /* The HOST's monotonic clock. The waits are measured on it, not on the port's
- * tick clock: the hook's 200 ms is host time, and the POSIX kernel port's
- * SIGALRM tick runs slow under load, so the tick clock can show less wait than
- * the host saw (the window is counted in ticks, which never run ahead of the
- * host, so a window measured on the host is never short). */
+ * tick clock: the hook's 200 ms is host time. The window, though, is counted
+ * in ticks. The POSIX port's tick now catches up with host time (it no longer
+ * runs slow under load), so N ticks span N tick periods of host time, less up
+ * to one period: a window that starts partway through a tick ends on a tick
+ * boundary. A window measured on the host is therefore at most one tick short,
+ * never more (`TICK_NS`). */
+#define TICK_NS (1000000000ULL / (uint64_t)configTICK_RATE_HZ)
 static uint64_t host_mono_ns(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -129,7 +132,8 @@ static void clock_task(void* arg) {
     /* source = board, window 300 ms, hook never answers, unstamped. */
     check_before_point(NROS_WALL_CLOCK_SOURCE_BOARD);
     uint64_t waited = timed_point();
-    CHECK("the point waited out the 300 ms window", waited >= 300000000ULL);
+    CHECK("the point waited out the 300 ms window (to within one tick)",
+          waited + TICK_NS >= 300000000ULL);
     CHECK("...and then returned (under 5 s)", waited < 5000000000ULL);
 #elif defined(CASE_BOARD_RESYNC) || defined(CASE_BOARD_ONCE)
     /* source = board, a hook that answers the instant once and the instant
@@ -173,8 +177,13 @@ static void clock_task(void* arg) {
     /* 600 ms at a 100 ms interval: re-asked several times, so the stepped
      * answer is installed (a re-answer by the latched source is no step). */
     CHECK("the board was re-asked", hook_calls >= 3);
+    /* The same 2 ms slack as every other "reads the board's instant" check: a
+     * reading is the latest answer plus whole ticks since it, so a read in the
+     * very tick of a re-ask truncates the answer's sub-tick part. With the
+     * tick tracking host time, the 600 ms loop ends on a re-ask's tick. */
     CHECK("the reading followed the board's step (+1 h)",
-          t >= BOARD_NS + 3600000000000ULL && t < BOARD_NS + 3600000000000ULL + 5000000000ULL);
+          t + 2000000ULL >= BOARD_NS + 3600000000000ULL &&
+              t < BOARD_NS + 3600000000000ULL + 5000000000ULL);
     CHECK("state: synced, board", st.synced && st.source == NROS_WALL_CLOCK_SOURCE_BOARD);
 #elif defined(CASE_BOARD_ONCE)
     /* No interval: asked once at the point, so the step never arrives. */
