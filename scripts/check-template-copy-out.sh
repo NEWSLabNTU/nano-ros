@@ -1187,7 +1187,10 @@ self_test() {
     # launch resolver: `nros configure` died on the missing tool before it ever read
     # the broken <depend> (issue 1453).
     local ours_rc=0
-    nros_grep_q -E '^ +nano-ros — declared by' "$work/build.log" || ours_rc=$?
+    # The refusal's line, wherever it is printed: rendered on its own line by
+    # `nros build`, or folded into `nros configure`'s one-line `not configured`
+    # report, which since issue 3087 is where the copy now stops.
+    nros_grep_q -E '(^ +| )nano-ros — declared by' "$work/build.log" || ours_rc=$?
     if [ "$rc" -ne 0 ] && [ "$ours_rc" -ne 0 ]; then
         echo "self-test FAILED: the broken copy of $tmpl failed, but not on the injected <depend>." >&2
         echo "  The control cannot tell this arm's verdict from an unrelated breakage. Log tail:" >&2

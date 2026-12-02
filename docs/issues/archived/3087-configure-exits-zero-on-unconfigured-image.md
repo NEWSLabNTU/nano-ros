@@ -71,10 +71,36 @@ launch file, so the image is refused (no model, so no entity counts), and the
 test needed only what C1 writes for the `dev image facts` query that follows.
 It now runs `nros dev bindings` (C1 alone), and D-H pass unchanged.
 
+The full gate (host 133, at 1f4e6e99fe) found three more, all gates that ran a
+bare `nros configure` and passed on an image it refused:
+
+- `check::workspace-probes` (`scripts/check-workspace-probes.sh`):
+  - The out-of-tree board examples (`out-of-tree-r5f/.../examples/c-talker`
+    and `cpp-talker`) were refused with "matches no board". They reach their
+    board only through `NROS_EXTRA_BOARD_PATH`, as
+    `check-out-of-tree-board-images.sh` and a user do. The gate now sets it for
+    an example under `boards/<pkg>/examples/`, and both images configure, so
+    their probes run for the first time.
+  - `owned-entry-foreign-launch/ws` exists to be refused (the
+    `owned_entry_foreign_launch_refused` row). The gate now lists it as an
+    expected refusal. It passes only when configure stops on an unconfigured
+    image after C1, and it fails if the refusal goes away.
+- `check::template-copy-out` `@self-test`: the broken copy is refused on the
+  injected `<depend>` as before, but now at `nros configure`. Configure folds
+  the refusal onto its one `not configured` line, so the self-test's
+  recognition now also accepts that line.
+- The compile-check rows `main_macro_form1/3/4` and
+  `main_macro_rebuilds_on_model_touch` (`test-lane-contracts`). Their
+  `n9_workspace` declares a `demo_entry:linux` image with no launch file, which
+  is refused under `NROS_PROBE_FAILURE=refuse`. The rows only compile their
+  staged crate with `cargo check` and read what C1 writes, so
+  `compile-check-fixtures.sh` stages with `nros dev bindings` (C1 alone).
+
 Searched beyond it: every `nros configure` / `nros sync` call in `justfile`,
 `just/`, `scripts/`, `cmake/` and `.github/workflows/`. Each one either names
 its image (and so already failed on a refusal), or configures a repository
 workspace whose images either configure or are host-`skipped`. The logs of
 the latest successful nightly (46825285031), live-peer (46825294057),
 host-tests (46825289748) and post-submit (46873222132) runs hold 398+
-`skipped` lines and no `not configured` line, so no opt-out flag was added.
+`skipped` lines and no `not configured` line, so no opt-out flag was added. None of the four callers above needed one either:
+each either configures its images correctly now, or asserts the refusal it expects.

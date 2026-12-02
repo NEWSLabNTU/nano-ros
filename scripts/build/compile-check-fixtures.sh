@@ -366,7 +366,14 @@ stage_tree() {
             echo "compile-check: nros CLI not found — cannot resolve staged models (just setup-cli)" >&2
             return 2
         fi
-        ( cd "$staged" && "$_sync_cli" configure >/dev/null )
+        # The sync (C1) alone, `nros dev bindings`: a row compiles its staged
+        # crate with `cargo check`, and reads the models, bindings and leaf
+        # settings C1 writes and nothing an image's stages 2-4 do. A full
+        # `nros configure` also plans every image and, since issue 3087, exits
+        # non-zero when one is refused, which `n9_workspace`'s `demo_entry`
+        # image is (no launch file, so no model under refuse): the
+        # `main_macro_form*` rows never planned it, they only compiled.
+        ( cd "$staged" && "$_sync_cli" dev bindings >/dev/null )
         # issue 1454 — this sync is where `nros-launch-resolve` ran, so THIS row
         # is a function of the launch-resolution toolchain and its stamp must
         # say so. Set here rather than guessed at the write site: the condition
