@@ -4,7 +4,7 @@ FROM ubuntu:22.04
 # The runner refuses to run as root, and running as root would also defeat the
 # isolation this image exists for.
 ARG RUNNER_UID=1001
-ARG RUNNER_VERSION=2.337.0
+ARG RUNNER_VERSION=2.338.2
 
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \

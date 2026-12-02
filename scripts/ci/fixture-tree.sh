@@ -90,6 +90,31 @@ RUN_MARK=nros-fixture-tree-run-start   # under .git/; its mtime is this run's st
 # The tree for a checkout at $1: a SIBLING of it, never inside it.
 tree_for() { printf '%s/%s' "$(dirname "$1")" "$TREE_NAME"; }
 
+# reinit_git_dir <tree>: replace the superproject's git dir with an empty one,
+# KEEPING `.git/modules`. Each initialised submodule's worktree has a `.git`
+# FILE pointing into `modules/`, so deleting it left every such gitlink
+# dangling, and the next `submodule update` exited 128 ("not a git repository";
+# 241, 7 of 18 submodules, 2026-12-02). Their stores are their own; only the
+# superproject's was unusable. ONE spelling, for both re-init paths below.
+reinit_git_dir() {
+    local tree="$1" kept="" gd mods
+    # Asked of git while it can still answer; a tree whose metadata is
+    # unreadable is still one `git init` made, so its git dir is `.git`.
+    gd="$(git -C "$tree" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || gd="$tree/.git"
+    mods="$gd/modules"
+    if [ -d "$mods" ]; then
+        kept="$(mktemp -d "$tree/.fixture-tree-modules.XXXXXX")"
+        mv "$mods" "$kept/modules"
+    fi
+    rm -rf "$gd"
+    git init -q "$tree"
+    if [ -n "$kept" ]; then
+        gd="$(git -C "$tree" rev-parse --path-format=absolute --git-common-dir)"
+        mv "$kept/modules" "$gd/modules"
+        rmdir "$kept"
+    fi
+}
+
 sync_tree() {
     local src="$1" tree="$2" max_age_days="$3"
     [ -e "$src/.git" ] || die "no checkout at $src"
@@ -121,8 +146,7 @@ sync_tree() {
         # output is not affected: re-create the git dir alone; the checkout
         # below restores tracked content over the worktree.
         say "the tree's git dir is unreadable — re-initialising it (build output kept)"
-        rm -rf "$tree/.git"
-        git init -q "$tree"
+        reinit_git_dir "$tree"
         fresh=1
     fi
     # Paths inside the git dir are ASKED of git, never modelled (issue 1336).
@@ -133,10 +157,23 @@ sync_tree() {
     # Every report written from here on is this run's (`reports`).
     : > "$(git -C "$tree" rev-parse --path-format=absolute --git-path "$RUN_MARK")"
     # A lock at job start is a killed job's: one job per runner, one writer.
+    # EVERY lock, not just index.lock: a killed fetch leaves `shallow.lock`
+    # (241, nros12 tier 1, 2026-12-02: the next `--depth=1` fetch failed on
+    # it), and a killed submodule update leaves locks under `modules/`. Not
+    # `nros-provision/*.lock`: those are provisioning's flock files, kept on
+    # purpose, and deleting one while it is held splits the lock in two.
     if [ -f "$lock" ]; then
         say "removing a stale index.lock (an earlier job was killed mid-checkout)"
         rm -f "$lock"
     fi
+    local gitdir stale stales=()
+    gitdir="$(git -C "$tree" rev-parse --path-format=absolute --git-common-dir)"
+    mapfile -t stales < <(find "$gitdir" -path "$gitdir/nros-provision" -prune -o -name '*.lock' -type f -print)
+    wait $! || die "could not list the locks under $gitdir"
+    for stale in "${stales[@]}"; do
+        say "removing a stale lock: ${stale#"$gitdir"/} (an earlier job was killed)"
+        rm -f "$stale"
+    done
 
     local born now age_days
     born="$(cat "$born_mark" 2>/dev/null || echo 0)"
@@ -181,8 +218,7 @@ sync_tree() {
     if ! fetch_head; then
         # Readable but unusable (a store missing objects its refs name).
         say "the tree's git state is unusable — re-initialising its git dir (build output kept)"
-        rm -rf "$tree/.git"
-        git init -q "$tree"
+        reinit_git_dir "$tree"
         born_mark="$(git -C "$tree" rev-parse --path-format=absolute --git-path "$BORN_MARK")"
         echo "$born" > "$born_mark"
         : > "$(git -C "$tree" rev-parse --path-format=absolute --git-path "$RUN_MARK")"
@@ -394,6 +430,38 @@ self_test() {
         && pass "an over-age tree is reset to tracked content (cold run)" || fail "age reset"
     [ "$(( $(date +%s) - $(cat "$mark") ))" -lt 60 ] \
         && pass "the reset restarts the age" || fail "age not restarted"
+
+    # A killed job's locks are cleared at the next start, all of them (241,
+    # 2026-12-02: a stale shallow.lock failed the fetch), except provisioning's
+    # flock files, which are kept on purpose.
+    local gd
+    gd="$(git -C "$tree" rev-parse --path-format=absolute --git-common-dir)"
+    mkdir -p "$gd/nros-provision"
+    : > "$gd/shallow.lock"; : > "$gd/nros-provision/held.lock"
+    sync_tree "$ws" "$tree" 7 >/dev/null
+    [ ! -e "$gd/shallow.lock" ] && [ -e "$gd/nros-provision/held.lock" ] \
+        && pass "a stale shallow.lock is cleared; provisioning's flock file is kept" \
+        || fail "locks: shallow.lock $( [ -e "$gd/shallow.lock" ] && echo kept || echo gone ), provision lock $( [ -e "$gd/nros-provision/held.lock" ] && echo kept || echo gone )"
+
+    # An unusable store is re-initialised WITHOUT dropping `.git/modules`: an
+    # initialised submodule's `.git` file points there, and losing it left 7 of
+    # 241's 18 gitlinks dangling (2026-12-02). Made unusable by deleting the
+    # superproject's object store, as a killed job can.
+    mkdir -p "$gd/modules/sub" "$tree/sub"
+    git init -q --bare "$gd/modules/sub"
+    printf 'gitdir: %s\n' "$gd/modules/sub" > "$tree/sub/.git"
+    rm -rf "$(git -C "$tree" rev-parse --path-format=absolute --git-path objects)"
+    local said
+    said="$(sync_tree "$ws" "$tree" 7 2>&1)" || true
+    if [[ "$said" == *"re-initialising"* ]]; then
+        git -C "$tree/sub" rev-parse --git-dir >/dev/null 2>&1 \
+            && [ "$(git -C "$tree" rev-parse HEAD)" = "$(git -C "$ws" rev-parse HEAD)" ] \
+            && pass "a re-initialised store keeps .git/modules, so a submodule gitlink still resolves" \
+            || fail "after re-init: submodule gitlink dangling, or HEAD wrong"
+    else
+        fail "the planted unusable store did not take the re-init path: ${said:0:200}"
+    fi
+    rm -rf "$tree/sub"
 
     # Shaped like the job's checkout: shallow where it is, origin/* mirrored.
     local deep="$t/deep" sh="$t/_work/sh/sh" shtree
