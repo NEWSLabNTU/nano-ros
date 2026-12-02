@@ -1,0 +1,47 @@
+# RFC-0148 D8 / phase-595 W9 — a red release lane gets a re-run or an issue,
+# the same day it ran.
+#
+# Runs when a SCHEDULED run of a release lane (`LANES` in
+# scripts/release/release-lanes-green.py) completes red on main. The
+# classification and the actions live in scripts/ci/lane-triage.py:
+#   * every red lane job never reached what it tests (no-verdict), first
+#     attempt: ONE `gh run rerun --failed`;
+#   * anything else: one issue per (lane, job), or a comment on the open one.
+#     A verdict red is never re-run (no retries); its flake/defect call is a
+#     solo re-run of the failing tests (#5224).
+# `just check lane-triage` holds that the trigger below names every LANES
+# workflow, so a new lane cannot go untriaged.
+#
+# Dispatched runs (a release re-cut's evidence) are not triaged here: their
+# reds are the release owner's, read as they land.
+name: lane-triage
+
+on:
+  workflow_run:
+    workflows: [nightly, host-tests, live-peer regression, run-matrix]
+    types: [completed]
+    branches: [main]
+
+concurrency:
+  group: lane-triage-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}
+  cancel-in-progress: false
+
+jobs:
+  triage:
+    name: triage a red scheduled release lane
+    if: >-
+      ${{ github.event.workflow_run.event == 'schedule'
+          && github.event.workflow_run.conclusion == 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: write
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Classify by failed step, then re-run or file
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: python3 scripts/ci/lane-triage.py --run-id "$RUN_ID" --repo "$GITHUB_REPOSITORY"
