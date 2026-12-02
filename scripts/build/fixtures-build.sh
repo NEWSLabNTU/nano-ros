@@ -130,13 +130,6 @@ if [ -n "${NROS_FIXTURE_COORDS:-}" ]; then
     coords_args=(--coords-from "$NROS_FIXTURE_COORDS")
 fi
 
-# Issue 1556 -- every leaf census this platform's cmake rows will read, taken
-# BEFORE the rows fan out (serial, here). A leaf that states `entities =
-# "census"` refuses to configure without a fresh one. A no-op under
-# `build-test-fixtures`, which took them all before any stage started
-# (`NROS_CENSUS_PREPASS=done`).
-bash scripts/build/census-prepass.sh --only leaves --platform "$platform" --lang "$lang" \
-    ${fixture_id:+--id "$fixture_id"}
 
 # The LANE is chosen by each row's BUILDER — the fact the manifest declares
 # (`row_builder()` in fixtures-manifest.py) — and `lang` only NARROWS which rows
@@ -303,6 +296,48 @@ if [ $(( ${#cmake_records[@]} + ${#cargo_records[@]} )) -eq 0 ]; then
     # iterate all four languages and not every platform has rows for each.
     exit 0
 fi
+
+# Issue 3070 -- every OTHER platform's cmake defs (its toolchain file, SDK
+# paths, codegen tool) come only from its `just` recipe, which exports
+# NROS_CMAKE_EXTRA_DEFS before calling this script; a host board's recipe
+# states it EMPTY. Unset therefore means a bare call, and configuring
+# without them is a native build of a cross target: it fails wherever the
+# host first disagrees (it named Cyclone, not the toolchain). Refuse
+# before any configure, naming the recipe that supplies them -- derived
+# from the justfile that calls this script for the platform, since the
+# `just` module is not always named after it.
+if [ "${#cmake_records[@]}" -gt 0 ] && [ "$platform" != "linux" ] \
+        && [ -z "${NROS_CMAKE_EXTRA_DEFS+x}" ]; then
+    recipe_mod=""
+    # shellcheck source=scripts/lib/grep-q.sh
+    source scripts/lib/grep-q.sh
+    recipe_files=""
+    nros_git_grep recipe_files -lE "fixtures-build\.sh ${platform}( |\$)" -- 'just/*.just'
+    recipe_file="${recipe_files%%$'\n'*}"
+    if [ -n "$recipe_file" ]; then
+        recipe_mod="$(sed -nE "s|^mod ([a-z0-9_-]+) '${recipe_file}'.*|\1|p" justfile | head -1)"
+    fi
+    echo "fixtures: ${platform} has ${#cmake_records[@]} cmake row(s), and NROS_CMAKE_EXTRA_DEFS is not set." >&2
+    echo "  Its toolchain file and SDK paths come only from its just recipe; configuring" >&2
+    echo "  without them would build these rows for this host instead of for ${platform}." >&2
+    if [ -n "$recipe_mod" ]; then
+        echo "  Build them through: just ${recipe_mod} build-fixtures" >&2
+    else
+        echo "  Build them through the platform's build-fixtures recipe (just --list)." >&2
+    fi
+    echo "  For a host board, set NROS_CMAKE_EXTRA_DEFS= (empty) to configure natively." >&2
+    exit 2
+fi
+
+# Issue 1556 -- every leaf census this platform's cmake rows will read, taken
+# BEFORE the rows fan out (serial, here). A leaf that states `entities =
+# "census"` refuses to configure without a fresh one. A no-op under
+# `build-test-fixtures`, which took them all before any stage started
+# (`NROS_CENSUS_PREPASS=done`). It runs after the rows are listed (only
+# function definitions sat between the two), so a call with no rows, or one
+# refused above, takes no census.
+bash scripts/build/census-prepass.sh --only leaves --platform "$platform" --lang "$lang" \
+    ${fixture_id:+--id "$fixture_id"}
 
 # This builder narrows with `--id`, NOT with NROS_FIXTURE_ID (which the
 # workspace and compile-check builders read). Say so rather than ignoring it

@@ -235,7 +235,9 @@ build-fixtures-posix:
     # (`ROS2_MAIN`) whose entry includes no board entry header. A LINK check:
     # this host board links without `--gc-sections`, so a runner that reaches
     # an optional hook by a plain `extern` fails here, not on a device.
-    bash scripts/build/fixtures-build.sh freertos-posix cpp
+    # A host board: no toolchain file, so its cmake defs are stated EMPTY
+    # (issue 3070 -- the builder refuses a non-linux cmake row with them unset).
+    NROS_CMAKE_EXTRA_DEFS= bash scripts/build/fixtures-build.sh freertos-posix cpp
 
 # Build all example binaries used as test fixtures (Rust + C + C++).
 [group("full-matrix")]

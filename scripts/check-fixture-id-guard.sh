@@ -170,6 +170,24 @@ echo "check-fixture-id-guard: wired into the builders"
 expect_rc 2 "fixtures-build.sh --id of a workspace row is fatal" \
     bash scripts/build/fixtures-build.sh linux rust --id "$ws_id"
 
+# Issue 3070 -- a cross platform's cmake rows, called bare (no recipe, so no
+# NROS_CMAKE_EXTRA_DEFS), refuse before any configure and name the recipe that
+# supplies the toolchain. Before, they configured as a NATIVE build and failed
+# later on whatever the host disagreed about first.
+bare_out="$(env -u NROS_CMAKE_EXTRA_DEFS bash scripts/build/fixtures-build.sh freertos cpp zenoh 2>&1)"
+bare_rc=$?
+if [ "$bare_rc" -ne 2 ]; then
+    echo "  FAIL  bare cross-platform cmake rows: expected rc=2, got rc=${bare_rc}"
+    echo "        output: ${bare_out}"
+    fails=$((fails + 1))
+elif ! grep -qF "just freertos build-fixtures" <<<"$bare_out"; then
+    echo "  FAIL  bare cross-platform cmake rows: the refusal does not name the recipe"
+    echo "        output: ${bare_out}"
+    fails=$((fails + 1))
+else
+    echo "  ok    bare cross-platform cmake rows refuse, naming just freertos build-fixtures"
+fi
+
 # And the case that must stay silent and green: no id filter, a real platform,
 # a language with no rows. Sweeps hit this constantly.
 empty_out="$(bash scripts/build/fixtures-build.sh threadx-linux mixed 2>&1)"
