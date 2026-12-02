@@ -9,8 +9,12 @@
 #   * anything else: one issue per (lane, job), or a comment on the open one.
 #     A verdict red is never re-run (no retries); its flake/defect call is a
 #     solo re-run of the failing tests (#5224).
+# A scheduled job that is not a release lane (run-matrix's pairwise cover,
+# `weekly`) gets the same classifier and re-run rule under its own
+# `Red scheduled lane:` title (#5205).
 # `just check lane-triage` holds that the trigger below names every LANES
-# workflow, so a new lane cannot go untriaged.
+# workflow and every other scheduled workflow except the plumbing in
+# TRIAGE_EXEMPT, so a new lane cannot go untriaged.
 #
 # Dispatched runs (a release re-cut's evidence) are not triaged here: their
 # reds are the release owner's, read as they land.
@@ -18,7 +22,7 @@ name: lane-triage
 
 on:
   workflow_run:
-    workflows: [nightly, host-tests, live-peer regression, run-matrix]
+    workflows: [nightly, host-tests, live-peer regression, run-matrix, weekly]
     types: [completed]
     branches: [main]
 
@@ -28,7 +32,7 @@ concurrency:
 
 jobs:
   triage:
-    name: triage a red scheduled release lane
+    name: triage a red scheduled lane
     if: >-
       ${{ github.event.workflow_run.event == 'schedule'
           && github.event.workflow_run.conclusion == 'failure' }}
