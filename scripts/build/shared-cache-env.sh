@@ -33,6 +33,19 @@ nros_shared_cache_env() {
     [ -n "${NROS_SHARED_CACHE_REMOTE:-}" ] || return 0
     local dir="${NROS_SHARED_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/sccache-nano-ros}"
     export SCCACHE_DIR="${dir%/}"
-    export SCCACHE_SERVER_PORT="${NROS_SHARED_CACHE_PORT:-$((4400 + $(id -u) % 1000))}"
+    # The uid WITHOUT `id`: the rustc wrapper may run under a PATH that holds
+    # only its own tools (check-rustc-wrapper-staticlib drives it that way),
+    # and a missing `id` made the port `4400 +  % 1000`, a syntax error, on
+    # every host with a config (2026-12-03). bash's UID, else the kernel's own
+    # answer read with builtins only, else `id` if there is one.
+    local uid="${UID:-}" k v
+    if [ -z "$uid" ] && [ -r /proc/self/status ]; then
+        while read -r k v _; do
+            [ "$k" = "Uid:" ] && { uid="$v"; break; }
+        done < /proc/self/status
+    fi
+    if [ -z "$uid" ] && command -v id >/dev/null 2>&1; then uid="$(id -u)"; fi
+    case "$uid" in ''|*[!0-9]*) uid=0 ;; esac
+    export SCCACHE_SERVER_PORT="${NROS_SHARED_CACHE_PORT:-$((4400 + uid % 1000))}"
     export NROS_SHARED_CACHE_ON=1
 }
