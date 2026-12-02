@@ -59,8 +59,9 @@ existing tool, set up for us) or **ours** (written here, with the reason).
 
 ### D1 — No mandatory local full gate (configure)
 
-Before pushing, an agent runs the quick tier that #5223 adds (approved by the user
-2026-12-02). The diff picks the tier (`scripts/ci/quick-scope.py`):
+Before marking a pull request ready, an agent runs `just ci quick [base]` (#5223,
+approved by the user 2026-12-02), and hosted CI must be green at the head. The
+diff picks the tier (`scripts/ci/quick-scope.py`):
 
 - a docs-only diff runs `check fast` alone;
 - a diff whose every change sits inside a package runs `check fast`, then
@@ -260,3 +261,4 @@ D10 goes with RFC-0148's phase-595 W8.
   CLAUDE.md change). D3 states `/claim`'s rules (#5229).
 - 2026-12-02: D5 decided by the user: rsync over SSH to a NAS cache folder,
   with the WebDAV container as the documented upgrade.
+- 2026-12-02: #5223 merged; D1 names its recipe, `just ci quick`.
