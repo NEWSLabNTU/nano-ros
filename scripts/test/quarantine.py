@@ -57,6 +57,10 @@ import re
 import sys
 import xml.etree.ElementTree as ET
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                "lib"))
+import issue_status as issue_resolver  # noqa: E402  phase-596 W11f: the one issue lookup
+
 try:
     import tomllib
 except ModuleNotFoundError:  # python < 3.11
@@ -96,18 +100,13 @@ def matches(entry, classname, name):
 # ------------------------------------------------------------------- --check
 
 def issue_status(num):
-    """(exists, status) for `docs/issues/NNNN-*.md`."""
-    d = os.path.join(ROOT, "docs", "issues")
-    for base in (d, os.path.join(d, "archived")):
-        if not os.path.isdir(base):
-            continue
-        for fn in os.listdir(base):
-            if fn.startswith(f"{num}-") and fn.endswith(".md"):
-                with open(os.path.join(base, fn), encoding="utf8") as fh:
-                    head = fh.read(4000)
-                m = re.search(r"^status:\s*(\S+)", head, re.M)
-                return True, (m.group(1) if m else "?")
-    return False, None
+    """(exists, status) of the issue `num` names: `#N` or an old `NNNN`.
+
+    The answer is `scripts/lib/issue_status.py`'s, the one lookup (phase-596
+    W11f); `issue_resolver.UNVERIFIED` when the issues mirror is unreadable.
+    """
+    st = issue_resolver.issue_status(num)
+    return st is not None, st
 
 
 # The selftest exercises `check()`, and `check()` runs the selftest — so the
@@ -155,13 +154,17 @@ def check():
 
         num = str(e.get("issue", ""))
         if num:
-            if not re.fullmatch(r"\d{4}", num):
-                errs.append(f"{who}: `issue` must be a 4-digit id, got {num!r}")
+            if not re.fullmatch(r"#\d+|\d{4}", num):
+                errs.append(f"{who}: `issue` must be a GitHub issue `#N` (or an old "
+                            f"4-digit id), got {num!r}")
             else:
                 exists, status = issue_status(num)
-                if not exists:
+                if status == issue_resolver.UNVERIFIED:
+                    issue_resolver.why_not_open(num, lambda _n: status)
+                elif not exists:
                     errs.append(
-                        f"{who}: issue {num} does not exist under docs/issues/.\n"
+                        f"{who}: issue {num} names no issue (no docs/issues file, and not "
+                        f"in the issues mirror).\n"
                         f"      A quarantine records that we chose not to fix something YET;\n"
                         f"      without an issue that choice has no owner."
                     )
@@ -318,20 +321,17 @@ def _selftest_body(quiet=False):
             print(f"  FAIL  {desc}{(': ' + detail) if detail else ''}")
             failed += 1
 
-    # The well-formed entry needs an OPEN issue, so take one from the tree
-    # rather than naming one: a named id goes stale the day it is resolved
-    # (0854 was named here, and closing it turned this self-test red).
-    open_issue = next(
-        (f[:4] for f in sorted(os.listdir(os.path.join(ROOT, "docs", "issues")))
-         if f.endswith(".md") and f[:4].isdigit() and issue_status(f[:4]) == (True, "open")),
-        None,
-    )
-    if open_issue is None:
-        print("quarantine self-test: FAILED — no open issue under docs/issues/ "
-              "to build a well-formed entry on", file=sys.stderr)
-        raise SystemExit(1)
+    # Issues are a FAKE table, not the tree: a named real id goes stale the day
+    # it is resolved (0854 was named here, and closing it turned this self-test
+    # red), and after the move to GitHub issues the tree holds no open file.
+    global issue_status
+    real_issue_status = issue_status
+    fake = {"0001": "open", "0002": "resolved", "#901": "open", "#902": "closed",
+            "#903": issue_resolver.UNVERIFIED}
+    issue_status = lambda n: (n in fake, fake.get(n))  # noqa: E731
+    issue_resolver._REPORTED.add("#903")  # keep the skip ledger out of the self-test
     base = {
-        "test": "t", "binary": "b", "issue": open_issue,
+        "test": "t", "binary": "b", "issue": "0001",
         "added": "2026-01-01", "expires": "2099-01-01",
         "evidence": "e", "reason": "r",
     }
@@ -347,6 +347,11 @@ def _selftest_body(quiet=False):
         ("a malformed date fails", {"expires": "next tuesday"}, 1),
         ("a non-4-digit issue fails", {"issue": "12"}, 1),
         ("an issue that does not exist fails", {"issue": "9999"}, 1),
+        ("a closed GitHub issue fails", {"issue": "#902"}, 1),
+        ("a GitHub issue not in the mirror fails", {"issue": "#9999"}, 1),
+        ("a bare GitHub number is not an issue", {"issue": "901"}, 1),
+        ("an open GitHub issue passes", {"issue": "#901"}, 0),
+        ("an unreadable mirror is NOT VERIFIED, not a failure", {"issue": "#903"}, 0),
         ("a well-formed entry passes", {}, 0),
     ]:
         e = dict(base); e.update(mutate)
@@ -358,11 +363,7 @@ def _selftest_body(quiet=False):
         ok(desc, rc == want, f"rc={rc}")
     # An entry whose issue is RESOLVED must fail: if it is fixed, the test
     # should be unquarantined, not left permanently non-blocking.
-    resolved = next(
-        (f[:4] for f in sorted(os.listdir(os.path.join(ROOT, "docs", "issues", "archived")))
-         if f.endswith(".md") and f[:4].isdigit()),
-        None,
-    )
+    resolved = "0002"
     if resolved:
         e = dict(base); e["issue"] = resolved
         load = lambda _e=e: [_e]
@@ -414,6 +415,7 @@ def _selftest_body(quiet=False):
        not matches(e2, "b", "parent_other"))
     ok("a different binary does NOT match", not matches(e2, "other", "parent"))
     load = real_load
+    issue_status = real_issue_status
 
     if not quiet:
         print(f"\n{passed} passed, {failed} failed")

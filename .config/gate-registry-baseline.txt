@@ -165,6 +165,7 @@ interop-cell-runners
 interop-verdict-ledger
 issue-ids
 issue-index
+issue-resolver
 ivc-fsp
 just-recipe-paths
 just-recipe-refs
