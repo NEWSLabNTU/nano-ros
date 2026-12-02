@@ -2710,6 +2710,13 @@ def bind_indirect_sites(g: Graph, modules, c_modules=None,
             stats.setdefault("machine_fns", {})[fn] = extra
         del g.indirect_sites[fn]
     stats["frameless"] = sorted(frameless)
+    # Phase-592 W3b: what a C site of a given coarse type can hold, by the
+    # same rule the machine sites above used, for one site at a time.
+    def c_holdable(ct: str | None) -> set[str]:
+        if ct is None:
+            return set(from_c)
+        return {f for f in from_c if sig(f) is None or sig(f) == ct}
+    stats["_c_holdable"] = c_holdable
     return stats
 
 
@@ -3180,10 +3187,17 @@ def sig_match(a: str | None, b: str | None) -> bool:
 IR_ASM = "\0asm"
 
 
+def site_coarse_type(line: str) -> str | None:
+    """A call's coarse type from its IR text; None when it cannot be read."""
+    c = _IR_ICALL.search(line)
+    return coarse_sig(f"{c.group(1)}({_ir_arg_types(c.group(3))})") if c else None
+
+
 def apply_channel_bindings(g: Graph, pre: dict[str, set[str]],
-                           sets: dict[str, list[set[str] | None]],
+                           sets: dict[str, list],
                            c_direct: list[dict[str, set[str]]],
-                           rust_asm: set[str] = frozenset()) -> dict:
+                           rust_asm: set[str] = frozenset(),
+                           c_holdable=None) -> dict:
     """Phase-592 W3 (RFC-0143 D2): rebind a caller whose every indirect site
     the channel classifier RESOLVED (`site_channels.resolved_sets`: the
     functions stored into the field, or passed as the parameter, the site
@@ -3199,7 +3213,21 @@ def apply_channel_bindings(g: Graph, pre: dict[str, set[str]],
     - a C name two translation units define (a `static` twice) is skipped;
     - a Rust function with inline assembly is skipped (its branches are not
       in its IR).
+    Phase-592 W3b, per site: with `c_holdable` (bind's rule for what a C
+    site of one coarse type can hold) and `sets` entries `(set | None,
+    call text)`, a C caller no longer needs every site resolved. Each site in
+    its same-TU closure adds its channel's functions if resolved, and what a
+    site of ITS OWN coarse type can hold if not, which is the coarse rule
+    applied site by site instead of over the union of the closure's types.
+    Rust callers keep the all-resolved rule (their unresolved sites are bound
+    by slot or type, per site, by the bind itself).
     Returns {"callers", "edges_removed"}."""
+
+    def val(x):
+        return x[0] if isinstance(x, tuple) else x
+
+    def line(x):
+        return x[1] if isinstance(x, tuple) else ""
     owner: dict[str, int] = {}
     twice: set[str] = set()
     for i, d in enumerate(c_direct):
@@ -3209,7 +3237,8 @@ def apply_channel_bindings(g: Graph, pre: dict[str, set[str]],
             owner[fn] = i
     callers = removed = 0
     for caller, sites in sets.items():
-        if caller not in g.edges or any(x is None for x in sites):
+        per_site = c_holdable is not None and caller in owner
+        if caller not in g.edges or (not per_site and any(val(x) is None for x in sites)):
             continue
         if caller in owner:
             if caller in twice:
@@ -3218,7 +3247,8 @@ def apply_channel_bindings(g: Graph, pre: dict[str, set[str]],
             seen, todo, ok = {caller}, [caller], True
             while todo and ok:
                 f = todo.pop()
-                if IR_ASM in d.get(f, ()) or any(x is None for x in sets.get(f, [])):
+                if IR_ASM in d.get(f, ()) or (not per_site
+                                              and any(val(x) is None for x in sets.get(f, []))):
                     ok = False
                     break
                 for c in d.get(f, ()):
@@ -3232,15 +3262,26 @@ def apply_channel_bindings(g: Graph, pre: dict[str, set[str]],
             if caller in rust_asm:
                 continue
             closure = {caller}
-        targets = {fn for m in closure for x in sets.get(m, []) for fn in (x or ())
-                   if fn in g.frames}
-        new = set(pre.get(caller, set())) | targets
+        targets: set[str] = set()
+        coarse: set[str] = set()
+        for m in closure:
+            for x in sets.get(m, []):
+                v = val(x)
+                if v is not None:
+                    targets |= v
+                else:
+                    coarse |= c_holdable(site_coarse_type(line(x)))
         old = g.edges[caller]
+        # Only ever narrows: clang's -O0 IR keeps an indirect call GCC
+        # resolved or removed, and rebinding it must not ADD what the bind,
+        # reading the machine code, found no call for.
+        targets = {fn for fn in targets | coarse if fn in g.frames} & old
+        new = set(pre.get(caller, set())) | targets
         for t in old - new:
             g.bound_tiers.pop((caller, t), None)
         removed += len(old - new)
         for t in targets - set(pre.get(caller, set())):
-            g.bound_tiers[(caller, t)] = "channel"
+            g.bound_tiers[(caller, t)] = "c_type" if t in coarse else "channel"
         g.edges[caller] = new
         callers += 1
     return {"callers": callers, "edges_removed": removed}
@@ -4987,8 +5028,9 @@ def run(args: argparse.Namespace) -> int:
         # classifier reads. Only with every linked C TU typed: a TU clang
         # could not compile may write any field.
         if c_mods is not None and not c_unc:
-            sets = site_channels.resolved_sets(rtexts, texts, level=2)
-            ch = apply_channel_bindings(g, pre_bind, sets, [d for _, d in c_mods], rust_asm)
+            sets = site_channels.resolved_sites(rtexts, texts, level=2)
+            ch = apply_channel_bindings(g, pre_bind, sets, [d for _, d in c_mods], rust_asm,
+                                        c_holdable=st["_c_holdable"])
             print(f"nros-stack-floor: bind: {ch['callers']} caller(s) rebound through the field "
                   f"or parameter their calls travel in, {ch['edges_removed']} bound edge(s) "
                   "removed", file=sys.stderr)
@@ -5915,6 +5957,41 @@ def self_test() -> int:
           gc.edges["c_asm"] == {"cb1", "cb2"} and gc.edges["r_asm"] == {"cb1", "cb3"}
           and gc.edges["dup"] == {"cb1", "cb2"})
     check("channel: counts what it rebound", ch == {"callers": 2, "edges_removed": 4})
+    # Phase-592 W3b: per site. A C caller with one resolved and one
+    # unresolved site keeps the resolved site's channel and only what a site
+    # of the UNRESOLVED one's own coarse type can hold; a same-TU callee's
+    # unresolved site no longer keeps the caller whole.
+    def per_site_graph():
+        fns = ("mix", "outer", "inner", "cb1", "p1", "p2", "i1", "i2")
+        gp = Graph(frames={f: 8 for f in fns}, functions=set(fns),
+                   edges={"mix": {"cb1", "p1", "p2", "i1", "i2"},
+                          "outer": {"inner", "cb1", "p1", "p2", "i1", "i2"}})
+        held = {"ptr": {"p1", "p2"}, "i32": {"i1", "i2"}}
+        line_p = "  call void %3(ptr %4)"
+        line_i = "  %5 = call i32 %4(i32 1)"
+        holdable = lambda ct: set().union(*held.values()) if ct is None else (  # noqa: E731
+            held["ptr"] if ct == coarse_sig("void(ptr)") else held["i32"])
+        sets = {"mix": [({"cb1"}, line_i), (None, line_p)],
+                "outer": [({"cb1"}, line_p)], "inner": [(None, line_i)]}
+        c_direct = [{"mix": set(), "outer": {"inner"}, "inner": set()}]
+        ch = apply_channel_bindings(gp, {"outer": {"inner"}}, sets, c_direct,
+                                    c_holdable=holdable)
+        return gp, ch
+    gp, chp = per_site_graph()
+    check("per site: a resolved site keeps its channel; an unresolved one only its own type",
+          gp.edges["mix"] == {"cb1", "p1", "p2"}
+          and gp.bound_tiers.get(("mix", "cb1")) == "channel"
+          and gp.bound_tiers.get(("mix", "p1")) == "c_type")
+    check("per site: a same-TU callee's unresolved site adds its own type to the caller",
+          gp.edges["outer"] == {"inner", "cb1", "i1", "i2"} and chp["callers"] == 2)
+    gn = Graph(frames={f: 8 for f in ("dv", "cb1", "p1")}, functions={"dv", "cb1", "p1"},
+               edges={"dv": set()})
+    apply_channel_bindings(gn, {}, {"dv": [({"cb1"}, ""), (None, "  call void %3(ptr %4)")]},
+                           [{"dv": set()}], c_holdable=lambda ct: {"p1"})
+    check("per site: rebinding only narrows (a call GCC resolved adds no edge)",
+          gn.edges["dv"] == set())
+    check("per site: an unreadable site type keeps everything C can hold",
+          site_coarse_type("  call void %3 asm") is None)
     check("channel: a bound edge it keeps is an upper bound, named in a row's `upper_bound`",
           upper_bound_edge(gc, ["c_ok", "cb1"]) == ("c_ok", "cb1", "channel")
           and _UPPER_BOUND.match("c_ok -> cb1 (channel)") is not None)

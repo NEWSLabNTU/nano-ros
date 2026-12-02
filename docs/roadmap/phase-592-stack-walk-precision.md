@@ -1,8 +1,8 @@
 # Phase 592 — Stack-floor walk precision
 
-**Status (2026-12-02). OPEN: W1, W2 and W3 are done; W3b (per-site C
-narrowing) is next; W4's search rule waits on W3b's measurement (user
-ruling 2026-12-02, below); W5 and W6 are open.** Implements
+**Status (2026-12-02). OPEN: W1, W2, W3 and W3b are done. W3b's
+measurement is with the user for W4's search rule (user ruling 2026-12-02,
+below). W5 and W6 are open.** Implements
 [RFC-0143](../design/0143-stack-walk-precision.md). Closes
 [issue 2550](../issues/2550-stack-walk-order-dependent-under-cycles.md) and
 [issue 2658](../issues/2658-stack-floor-walk-over-estimates-graph-and-param-images.md).
@@ -110,7 +110,37 @@ Recorded before W1, so each item's effect is a measured delta:
 ### W3b — C sites narrowed per site, not per caller (user ruling 2026-12-02)
 
 - **Owner:** aeon (session 133).
-- **Status:** OPEN
+- **Status:** DONE (2026-12-02). Measured; with the user for W4.
+- **As built:**
+  - A C caller no longer needs every site resolved. Each site in its
+    same-TU closure adds its channel's functions if resolved, and what a C
+    site of ITS OWN coarse type can hold if not.
+  - Rebinding only narrows: the new set is intersected with what the bind
+    found, because clang's -O0 IR keeps indirect calls GCC resolved or
+    removed. Without that, the first measurement GREW the cycle (1,100 to
+    1,172 functions on the action server). W3 shared the flaw, and it is
+    fixed here for both.
+  - Rust callers keep W3's all-resolved rule.
+- **Measured** (the W2, W3 and W3b walkers on one build of each image):
+
+  | image | W2 | W3 | W3b | largest cycle | exact search (10 M) |
+  | --- | ---: | ---: | ---: | --- | --- |
+  | Nucleo Rust action server | 69,152 | 66,296 | 65,420 B | 1,100 / 1,010 / 1,009 | budget out |
+  | Nucleo C talker | 73,336 | 73,052 | 69,768 B | 1,772 / 1,683 / 1,682 | budget out |
+
+- **Where the clang-type edges that remain are** (bound edges; in brackets,
+  those with both ends inside the largest cycle):
+
+  | source | action server | C talker |
+  | --- | ---: | ---: |
+  | a rebound C caller's unresolved site, bound by its own type | 13,265 (3,211) | 23,858 (6,428) |
+  | a C caller not rebound (inline asm, a `static` twice) | 5,322 (2,469) | 8,702 (4,439) |
+  | a Rust site joined by C functions of its type | 2,589 (757) | 8,332 (1,571) |
+  | a GCC clone (`.part`, `.isra`) of a typed C function | 1,127 (64) | 1,934 (92) |
+
+  So per-site narrowing lowers the walk but leaves the cycle: the edges
+  holding it come from sites the channel rules cannot resolve, not from
+  resolved sites bound too widely.
 - **Why:** a per-tier ceiling on the Nucleo pair, measured before W3 was
   built, found the cycle glued by ONE tier. That tier is C machine sites
   bound by clang's coarse type: about 24,000 edges on the action server

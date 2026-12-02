@@ -167,6 +167,7 @@ class Site:
     key: Key | None  # None: a channel the rules do not read
     why: str  # how it was classified
     vtable: bool = False
+    line: str = ""  # the call's IR text, for the site's own type (phase-592 W3b)
 
 
 class Analysis:
@@ -326,7 +327,7 @@ class Analysis:
             if c and " asm " not in body:
                 parts = _call_parts(c.group(1))
                 if parts and parts[0].startswith("%"):
-                    self._site(m, f, parts[0])
+                    self._site(m, f, parts[0], body)
                 if parts and m.lang == "c":
                     # a field's address passed to a call: whoever receives it
                     # can write the field.
@@ -337,20 +338,21 @@ class Analysis:
             if m.lang == "c" and "@llvm.mem" in body:
                 self._memop(m, f, body)
 
-    def _site(self, m: Module, f: Func, callee: str) -> None:
+    def _site(self, m: Module, f: Func, callee: str, line: str = "") -> None:
         d = f.defs.get(callee, "")
         if m.lang == "rust":
             lm = _LOAD_PTR.match(d)
             if lm:
                 # a load at a known offset of a pointer: the walk binds it by
                 # vtable slot (W7), so it is not this item's to bind.
-                self.sites.append(Site("rust", f.name, None, "vtable slot", vtable=True))
+                self.sites.append(Site("rust", f.name, None, "vtable slot", vtable=True,
+                                       line=line))
                 return
         k, why = self.value_key(m, f, callee)
         if k is not None and k[0] == "fn":
             k = None
             why = "a constant function (not indirect)"
-        self.sites.append(Site(m.lang, f.name, k, why))
+        self.sites.append(Site(m.lang, f.name, k, why, line=line))
 
     def _store(self, m: Module, f: Func, ty: str, val: str, addr: str) -> None:
         if m.lang != "c":
@@ -849,6 +851,28 @@ def resolved_sets(rust_texts: list[str], c_texts: list[str], level: int = 2
             if trusted:
                 val = set(fns)
         out.setdefault(st.caller, []).append(val)
+    return out
+
+
+def resolved_sites(rust_texts: list[str], c_texts: list[str], level: int = 2
+                   ) -> dict[str, list[tuple[set[str] | None, str]]]:
+    """`resolved_sets`, with each site's call text beside its set, so a site
+    the rules leave unresolved can still be bound by its OWN type rather than
+    by every type its caller's sites have (phase-592 W3b)."""
+    Analysis._opaque = {}
+    Analysis._seen_params = set()
+    mods = [parse_module(t, "rust") for t in rust_texts] + \
+           [parse_module(t, "c") for t in c_texts]
+    an = Analysis(mods, level=level)
+    sol = an.solve()
+    out: dict[str, list[tuple[set[str] | None, str]]] = {}
+    for st in an.sites:
+        val: set[str] | None = None
+        if not st.vtable and st.key is not None:
+            trusted, fns, _ = sol.get(st.key, (True, set(), []))
+            if trusted:
+                val = set(fns)
+        out.setdefault(st.caller, []).append((val, st.line))
     return out
 
 
