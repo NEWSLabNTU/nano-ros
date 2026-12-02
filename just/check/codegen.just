@@ -956,10 +956,13 @@ launch-model-boundary:
 # Issue 2704 -- every road that generates per-message type support also
 # generates the runtime's own interface types (`nros_runtime_interface_types`,
 # the one helper), and the CLI's refusal table names the same packages per axis.
-# Buildless; self-test first.
+# The DERIVED axes (the contract reporter's types, on when the contract has
+# monitor rows) are exercised in `cmake -P`, including the image that declares
+# no feature at all. Buildless; self-test first.
 [group("check")]
 runtime-interface-types-roads:
     @python3 scripts/check-runtime-interface-types-roads.py
+    @./tests/cmake-runtime-interface-derived-axes-tests.sh
 
 # phase-556 W13 -- every reader of a bringup's or leaf's capability `features`
 # goes through `node_interfaces::effective_features`, the one decision of which

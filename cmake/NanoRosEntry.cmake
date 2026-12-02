@@ -1739,6 +1739,14 @@ function(_nros_entry_invoke_codegen)
     endif()
     nros_promise_check("${_entity_knobs_path}" "${_entity_knobs_before}"
         LABEL "this image's entity inventory")
+    # The runtime-interface axes the inventory DERIVES rather than the image
+    # declares: a contract with monitor rows arms a `/diagnostics` reporter, so
+    # a descriptor-registry backend (Cyclone) needs `DiagnosticArray`'s
+    # descriptor generated into the image. The nano-ros directory ran its call
+    # before this entry existed, so the derived axes are added here, on that
+    # road; the Zephyr module adds its own at the end of the application.
+    include("${_NROS_ENTRY_DIR}/NanoRosRuntimeInterfaceTypes.cmake")
+    nros_runtime_interface_derived_types(INVENTORY "${_entity_knobs_path}")
     # issue 1084 -- the same model, for the COMPILER rather than the pools. Each
     # `nano_ros_node_register()` claimed an include dir and scheduled a deferred
     # render; the render needs a model, and this call is the only point in a

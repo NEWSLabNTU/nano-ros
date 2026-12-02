@@ -691,8 +691,16 @@ endif()
 # with the same `Transport(Unsupported)` at boot. A backend with no
 # per-message hook (zenoh, xrce) pays nothing.
 include("${NROS_REPO_DIR}/cmake/NanoRosRuntimeInterfaceTypes.cmake")
-if(_nros_kconfig_rmw AND NROS_FEATURES)
-    nros_runtime_interface_types("${NROS_FEATURES}"
+# Plus the axes the entity inventory DERIVES (a contract with monitor rows
+# arms a `/diagnostics` reporter, typed `DiagnosticArray`). By this point the
+# application's `nano_ros_entry()` has composed the fragment, or the resolve
+# phase seeded it. An image whose only runtime-owned types are the reporter's
+# declares no feature at all, so the guard asks for either.
+nros_entity_inventory_knobs_file(_nros_rit_inventory)
+nros_runtime_interface_axes(_nros_rit_axes
+    FEATURES ${NROS_FEATURES} INVENTORY "${_nros_rit_inventory}")
+if(_nros_kconfig_rmw AND _nros_rit_axes)
+    nros_runtime_interface_types("${_nros_rit_axes}"
         RMW "${_nros_kconfig_rmw}"
         HOOK _nros_zephyr_runtime_typesupport_hook)
 endif()

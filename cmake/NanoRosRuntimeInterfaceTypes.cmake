@@ -132,6 +132,15 @@ endfunction()
 # per-message type support to a call of this function.
 function(nros_runtime_interface_types features)
     cmake_parse_arguments(_RIT "" "RMW;HOOK" "TARGETS" ${ARGN})
+    # The road this configure generates the runtime's types on, recorded for
+    # `nros_runtime_interface_derived_types()`, which adds the DERIVED axes
+    # once the entity inventory is known, on the same road.
+    if(NOT _RIT_DERIVED_REPLAY)
+        set_property(GLOBAL PROPERTY NROS_RUNTIME_INTERFACE_ROAD "recorded")
+        set_property(GLOBAL PROPERTY NROS_RUNTIME_INTERFACE_RMW "${_RIT_RMW}")
+        set_property(GLOBAL PROPERTY NROS_RUNTIME_INTERFACE_HOOK "${_RIT_HOOK}")
+        set_property(GLOBAL PROPERTY NROS_RUNTIME_INTERFACE_TARGETS "${_RIT_TARGETS}")
+    endif()
     set(_rmw "${NROS_RMW}")
     if(_RIT_RMW)
         set(_rmw "${_RIT_RMW}")
@@ -171,14 +180,26 @@ function(nros_runtime_interface_types features)
         _nros_find_msg_package_root(${_pkg} _root)
         if(_root STREQUAL "NOTFOUND")
             # issue 2304.
+            if("contract_reporter" IN_LIST features)
+                set(_why
+                    "the image's contract has monitor rows, so the runtime "
+                    "publishes its violations on /diagnostics with this "
+                    "package's types")
+                set(_out "or remove the contract's min_rate_hz / max_age_ms rules")
+            else()
+                set(_why
+                    "[system].features `${features}`: the runtime creates the "
+                    "parameter / lifecycle services and their event publishers "
+                    "with its types")
+                set(_out "or drop the feature")
+            endif()
+            string(CONCAT _why ${_why})
             message(FATAL_ERROR
-                "nano-ros: [system].features `${features}` on rmw '${_rmw}' "
-                "needs the `${_pkg}` interface package: the runtime creates the "
-                "parameter / lifecycle services and their event publishers with "
-                "its types, and this backend creates an entity only for a type "
+                "nano-ros: rmw '${_rmw}' needs the `${_pkg}` interface package: "
+                "${_why}, and this backend creates an entity only for a type "
                 "whose descriptor is generated into the image. Make "
                 "${_pkg} discoverable (source ROS 2's setup.bash so "
-                "AMENT_PREFIX_PATH names it), or drop the feature.")
+                "AMENT_PREFIX_PATH names it), ${_out}.")
         endif()
         file(GLOB _files CONFIGURE_DEPENDS
             "${_root}/msg/*.msg" "${_root}/srv/*.srv" "${_root}/action/*.action")
@@ -207,4 +228,82 @@ function(nros_runtime_interface_types features)
         "nano-ros: the runtime creates the parameter / lifecycle services and their "
         "event publishers with these packages' types, which this backend resolves "
         "through generated descriptors (issue 2304)")
+endfunction()
+
+# nros_runtime_interface_derived_axes(<out> INVENTORY <entity_inventory.cmake>)
+#
+# The DERIVED axes of the runtime-interface table (`"derived": true`) this
+# image enables, read from its entity inventory fragment: `contract_reporter`
+# when the contract has monitor rows (`NROS_DERIVED_EXECUTOR_MAX_MONITORS` or
+# `NROS_DERIVED_EXECUTOR_MAX_AGE_MONITORS` above zero), because every executor
+# that installs them arms a `/diagnostics` reporter. Empty when the fragment
+# is absent or states no rows. Read in this function's frame, so it sets
+# nothing in the caller's.
+function(nros_runtime_interface_derived_axes out)
+    cmake_parse_arguments(_RID "" "INVENTORY" "" ${ARGN})
+    set(_axes "")
+    if(_RID_INVENTORY AND EXISTS "${_RID_INVENTORY}")
+        include("${_RID_INVENTORY}")
+        set(_rows 0)
+        foreach(_v NROS_DERIVED_EXECUTOR_MAX_MONITORS NROS_DERIVED_EXECUTOR_MAX_AGE_MONITORS)
+            if(DEFINED ${_v} AND "${${_v}}" MATCHES "^[0-9]+$")
+                math(EXPR _rows "${_rows} + ${${_v}}")
+            endif()
+        endforeach()
+        if(_rows GREATER 0)
+            list(APPEND _axes contract_reporter)
+        endif()
+    endif()
+    set(${out} "${_axes}" PARENT_SCOPE)
+endfunction()
+
+# nros_runtime_interface_axes(<out> FEATURES <axes...> INVENTORY <file>)
+#
+# The axes a road hands `nros_runtime_interface_types()`: the image's declared
+# features, then the derived ones. An image whose contract has monitor rows and
+# that declares no feature at all still gets `contract_reporter`, so a road
+# must ask "are there axes", never "are there declared features".
+function(nros_runtime_interface_axes out)
+    cmake_parse_arguments(_RIA "" "INVENTORY" "FEATURES" ${ARGN})
+    nros_runtime_interface_derived_axes(_derived INVENTORY "${_RIA_INVENTORY}")
+    set(_axes ${_RIA_FEATURES} ${_derived})
+    list(REMOVE_DUPLICATES _axes)
+    set(${out} "${_axes}" PARENT_SCOPE)
+endfunction()
+
+# nros_runtime_interface_derived_types(INVENTORY <entity_inventory.cmake>)
+#
+# The derived axes' types, on the road `nros_runtime_interface_types()` already
+# ran on in this configure (its RMW, HOOK and TARGETS). For a road whose call
+# runs BEFORE the entity inventory is composed (the top-level cmake road: the
+# nano-ros directory is added before the application's `nano_ros_entry()`),
+# called once the inventory is known. A road whose call runs after it (the
+# Zephyr module's, at the end of the application's directory) passes the
+# derived axes itself and records nothing before this, so this does nothing
+# there. A package an earlier call generated is only attached again.
+function(nros_runtime_interface_derived_types)
+    cmake_parse_arguments(_RDT "" "INVENTORY" "" ${ARGN})
+    get_property(_road GLOBAL PROPERTY NROS_RUNTIME_INTERFACE_ROAD)
+    if(NOT _road STREQUAL "recorded")
+        return()
+    endif()
+    nros_runtime_interface_derived_axes(_axes INVENTORY "${_RDT_INVENTORY}")
+    if(_axes STREQUAL "")
+        return()
+    endif()
+    get_property(_rmw GLOBAL PROPERTY NROS_RUNTIME_INTERFACE_RMW)
+    get_property(_hook GLOBAL PROPERTY NROS_RUNTIME_INTERFACE_HOOK)
+    get_property(_targets GLOBAL PROPERTY NROS_RUNTIME_INTERFACE_TARGETS)
+    set(_args "")
+    if(_rmw)
+        list(APPEND _args RMW "${_rmw}")
+    endif()
+    if(_hook)
+        list(APPEND _args HOOK "${_hook}")
+    endif()
+    if(_targets)
+        list(APPEND _args TARGETS ${_targets})
+    endif()
+    set(_RIT_DERIVED_REPLAY TRUE)
+    nros_runtime_interface_types("${_axes}" ${_args})
 endfunction()
