@@ -26,6 +26,7 @@ user generate-px4-msgs
 user generate-rust
 user graph
 user image
+user image-adapter
 user image-facts
 user init
 user interface

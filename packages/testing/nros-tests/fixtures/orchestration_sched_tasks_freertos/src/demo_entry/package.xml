@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <!-- Issue 1305 — the Entry pkg is a ROS package so `nros configure` scans it and
-     writes its generated selection package (the board crate it links). -->
+     writes its generated adapter crate (the image's RMW and edition features). -->
 <package format="3">
   <name>demo_entry</name>
   <version>0.1.0</version>

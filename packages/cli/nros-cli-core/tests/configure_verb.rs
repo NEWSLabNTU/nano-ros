@@ -616,8 +616,8 @@ fn named_image_failure_fails_configure() {
     cleanup(&ws);
 }
 
-/// Issue-1305 shape (Ruling R9): a leaf's images share ONE selection package
-/// and ONE `generated/` tree, so switching to another image and back must
+/// Ruling R9: a leaf's images share ONE `generated/` tree (and one adapter
+/// crate covering them all), so switching to another image and back must
 /// reconfigure -- the first image's stamp is still on disk, and its inputs
 /// have not moved, but the shared output now holds the other image.
 #[test]
@@ -625,17 +625,13 @@ fn switching_leaf_images_reconfigures() {
     setup();
     let leaf = scratch_leaf("switch");
     let leaf_s = leaf.to_str().unwrap();
-    let selection = leaf.join("build/nros/selection/Cargo.toml");
 
     let first = configure_outcome(&[leaf_s, "--image", "linux"]);
     assert_eq!(first.configured, ["linux"], "{first:?}");
-    let zenoh = fs::read_to_string(&selection).unwrap();
 
     // Same edition (humble), another RMW.
     let other = configure_outcome(&[leaf_s, "--image", "linux_xrce"]);
     assert_eq!(other.configured, ["linux_xrce"], "{other:?}");
-    let xrce = fs::read_to_string(&selection).unwrap();
-    assert_ne!(zenoh, xrce, "the two images select different backends");
 
     let back = configure_outcome(&[leaf_s, "--image", "linux"]);
     assert!(
@@ -643,7 +639,6 @@ fn switching_leaf_images_reconfigures() {
         "the shared output holds `linux_xrce`, so `linux` is not current: {back:?}"
     );
     assert_eq!(back.configured, ["linux"], "{back:?}");
-    assert_eq!(fs::read_to_string(&selection).unwrap(), zenoh);
     cleanup(&leaf);
 }
 
@@ -748,29 +743,6 @@ fn build_args(project: &Path, image: &str) -> nros_cli_core::cmd::build::Args {
         allow_overriding: Vec::new(),
         native_args: Vec::new(),
     }
-}
-
-/// Ruling R14: the marker follows the shared output's real WRITER, not the
-/// verb. `nros build <other image>` rewrites a leaf's selection package in
-/// its stage 4 (`leaf_settings::write_selection`) without running configure,
-/// and the configured image must read stale afterwards.
-#[test]
-fn selection_written_outside_configure_moves_the_marker() {
-    setup();
-    let leaf = scratch_leaf("marker-writer");
-    let leaf_s = leaf.to_str().unwrap();
-    configure_outcome(&[leaf_s, "--image", "linux"]);
-
-    nros_cli_core::cmd::leaf_settings::write_selection(&leaf, &repo_root(), Some("linux_xrce"))
-        .expect("the xrce image's selection writes");
-
-    let out = configure_outcome(&[leaf_s, "--image", "linux"]);
-    assert!(
-        !out.up_to_date,
-        "the selection now holds `linux_xrce`, written outside configure: {out:?}"
-    );
-    assert_eq!(out.configured, ["linux"], "{out:?}");
-    cleanup(&leaf);
 }
 
 /// Ruling R15 — a host lacking one image's toolchain must not reconfigure on

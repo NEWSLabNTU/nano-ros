@@ -551,7 +551,7 @@ Options:
       --check[=<TOOL>]
           Type-check the image instead of building it: `cargo check`, or `cargo clippy` with `--check=clippy`.
           
-          Everything before the cargo command is the same as a build — the generated message crates, the `<pkg>_nros_selection` crate, the image's settings file and its lock — because none of it is optional for a check either: a leaf whose manifest names the selection crate cannot even be LOADED until sync has written it, so a bare `cargo check` in a fresh checkout fails at manifest parse with an error that never says why. Only the final verb changes, so a check here and a build here see one dependency graph.
+          Everything before the cargo command is the same as a build — the generated message crates, the `<pkg>_nros_derived` adapter crate, the image's settings file and its lock — because none of it is optional for a check either: an entry whose manifest names its adapter crate cannot even be LOADED until sync has written it, so a bare `cargo check` in a fresh checkout fails at manifest parse with an error that never says why. Only the final verb changes, so a check here and a build here see one dependency graph.
           
           Cargo images only; a cmake or west image is refused, since neither tool has a check that is not a build.
 
@@ -598,7 +598,7 @@ Options:
       --image <ID>
           Single-package leaf only: sync for this `[image.<id>]`.
           
-          Covers its selection package, its `build/<id>/nros-cargo.toml`, and message codegen for its ROS edition. A leaf may declare one image per RMW and edition; without this flag the leaf's own rule applies (one image, or `[system] default_images`).
+          Covers its adapter crate, its `build/<id>/nros-cargo.toml`, and message codegen for its ROS edition. A leaf may declare one image per RMW and edition; without this flag the leaf's own rule applies (one image, or `[system] default_images`).
 
       --dry-run
           Don't write — just print what would happen

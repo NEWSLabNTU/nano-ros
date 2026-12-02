@@ -1140,14 +1140,16 @@ pub fn image_block_layers_over(
     Ok(env)
 }
 
-/// Issue 1305 / RFC-0098 D6 — does the leaf manifest depend on its generated
-/// selection package (`<pkg>_nros_selection`, in any dependency table)?
+/// Does the leaf manifest depend on its generated adapter crate
+/// (`<pkg>_nros_derived`, RFC-0071 D13, in any dependency table)?
 ///
-/// That dependency is what makes a leaf MIGRATED: its image-only dependencies
-/// live in the generated package, not in its own `Cargo.toml`.
+/// That dependency is what makes a leaf MIGRATED: its image-only features live
+/// in the generated adapter, not in its own `Cargo.toml`. (Phase-531 W7 step 3
+/// retired the leaf's own `<pkg>_nros_selection` package; a leaf reaches the
+/// same adapter an owned workspace entry does.)
 #[must_use]
-pub fn depends_on_selection(leaf: &Path, package: &str) -> bool {
-    let want = leaf_system::selection_crate_name(package);
+pub fn depends_on_adapter(leaf: &Path, package: &str) -> bool {
+    let want = nros_orchestration_ir::entry_names::adapter_crate_name(package);
     let Some(doc) = std::fs::read_to_string(leaf.join("Cargo.toml"))
         .ok()
         .and_then(|t| t.parse::<toml::Table>().ok())
@@ -1165,107 +1167,18 @@ pub fn depends_on_selection(leaf: &Path, package: &str) -> bool {
         .any(|deps| deps.contains_key(&want))
 }
 
-/// Issue 1305 / RFC-0098 D6 — write the leaf's generated selection package
-/// (`<leaf>/build/nros/selection`) for its image, when the leaf depends on it.
+/// Check a leaf's image declaration before anything runs cargo on it: the
+/// image resolves, and a migrated leaf (one that depends on its adapter crate)
+/// pins no ROS edition feature by hand.
 ///
-/// Returns `Ok(None)` for a leaf that is not on this road ([`resolve`]) or not
-/// migrated (it still names its board crate by hand, and
-/// [`check_board_crate_dependency`] guards it instead). Both `nros sync`, BEFORE
-/// its first cargo invocation (the metadata probe loads the leaf manifest, and
-/// cargo refuses a manifest whose path dependency is missing), and `nros build`
-/// ([`write`]) call it, so a board switch followed by either one regenerates it.
-pub fn write_selection(
-    leaf: &Path,
-    nano_ros_root: &Path,
-    image: Option<&str>,
-) -> Result<Option<crate::orchestration::facade::Facade>> {
+/// `nros sync` reaches this before its first cargo invocation, so the user
+/// meets the declaration, not rustc. A leaf that is not on this road
+/// ([`resolve`]) passes.
+pub fn check_leaf_image(leaf: &Path, nano_ros_root: &Path, image: Option<&str>) -> Result<()> {
     let Some(img) = resolve_image(leaf, nano_ros_root, image)? else {
-        return Ok(None);
+        return Ok(());
     };
-    // Issue 2045 — refused at `nros sync` too, which reaches this before its
-    // first cargo invocation: the user meets the declaration, not rustc.
-    check_lowered_edition_features(&img)?;
-    if !depends_on_selection(&img.leaf, &img.package) {
-        return Ok(None);
-    }
-    // phase-530 W1 (Ruling R14) -- this is where a leaf's SHARED selection
-    // package (issue 1305) changes hands, for `nros configure` and `nros
-    // build` alike, so the marker the configure stamp reads moves HERE,
-    // before the package is written. Not in `write_selection_for`, which also
-    // serves workspace entries, whose project is the workspace root, not the
-    // entry; and not for an unmigrated leaf, which writes nothing under
-    // `build/`.
-    crate::configure_stamp::record_leaf_selection(&img.leaf, &img.image_id)?;
-    write_selection_for(&img, nano_ros_root).map(Some)
-}
-
-/// [`write_selection`] for a workspace ENTRY whose image a bringup claims
-/// ([`resolve_claimed_entry`]): `nros sync`'s workspace arm asks it of every
-/// package with no `system.toml` of its own, so an entry the bringup names
-/// (`[image.freertos] entry = "firmware"`) gets its board crate from that
-/// image exactly as a single-package leaf gets it from its own — and the
-/// image's network identity stays in the ONE place `nros::main!` reads it.
-pub fn write_entry_selection(
-    entry: &Path,
-    bringup: &Path,
-    nano_ros_root: &Path,
-) -> Result<Option<crate::orchestration::facade::Facade>> {
-    let Some(img) = resolve_claimed_entry(entry, bringup, nano_ros_root)? else {
-        return Ok(None);
-    };
-    if !depends_on_selection(&img.leaf, &img.package) {
-        return Ok(None);
-    }
-    write_selection_for(&img, nano_ros_root).map(Some)
-}
-
-fn write_selection_for(
-    img: &LeafImage,
-    nano_ros_root: &Path,
-) -> Result<crate::orchestration::facade::Facade> {
-    let catalog = BoardCatalog::load(nano_ros_root)
-        .map_err(|e| eyre!("board catalog under {}: {e}", nano_ros_root.display()))?;
-    let Some(d) = crate::cmd::board_facts::resolve_board(&catalog, &img.board) else {
-        bail!(
-            "{}",
-            crate::cmd::board_facts::unresolved_board(&catalog, &img.board)
-        );
-    };
-    let candidates = crate::builder::entry::deploy_candidates(
-        &img.board,
-        &img.image_id,
-        &img.platform,
-        &d.names,
-    );
-    let facts = crate::builder::entry::BoardFacts::from_descriptor_for(d, &candidates);
-    // RFC-0111 D3 (phase-562 W2) — the image's framework, resolved against its
-    // board, picks the entry surface; the candidate order only finds the board.
-    let framework = d
-        .image_framework(&img.board, img.decl.framework.as_deref())
-        .map_err(|e| {
-            // RFC-0129 D7 -- at the image's line, and the board's.
-            crate::fix::framework_refusal(
-                &[img.decl.origin_path().to_path_buf()],
-                &img.image_id,
-                &img.board,
-                d.source_file(Some(nano_ros_root)).as_deref(),
-                &e,
-            )
-            .report()
-        })?;
-    let sys = system_toml(img)?;
-    let spec = crate::orchestration::facade::LeafSelectionSpec {
-        package: &img.package,
-        leaf: &img.leaf,
-        image_id: &img.image_id,
-        rmw: img.decl.rmw.as_deref(),
-        transport: img.decl.network.transport.as_deref(),
-        board: &facts,
-        candidates: &candidates,
-        framework,
-        nano_ros_root,
-    };
-    crate::orchestration::facade::write_leaf_selection(&spec, &sys)
+    check_lowered_edition_features(&img)
 }
 
 /// The leaf's `system.toml` through the typed bringup schema, so every typo
@@ -1405,7 +1318,7 @@ fn dependency_tables(doc: &toml::Table) -> Vec<&toml::Table> {
 /// build one. That leaf ignoring a declared `ros_edition` is its own defect
 /// (issue 2079: `nros new` still emits one).
 fn check_lowered_edition_features(img: &LeafImage) -> Result<()> {
-    if !depends_on_selection(&img.leaf, &img.package) {
+    if !depends_on_adapter(&img.leaf, &img.package) {
         return Ok(());
     }
     let manifest = img.leaf.join("Cargo.toml");
@@ -1452,26 +1365,17 @@ fn check_lowered_edition_features(img: &LeafImage) -> Result<()> {
 /// Issue 1305 — a single-package Rust leaf's image-only dependencies must
 /// agree with its image's board.
 ///
-/// Two shapes, one check, run where `nros sync` and `nros build` both pass:
+/// Run where `nros sync` and `nros build` both pass. A leaf names its board
+/// crate by hand, beside its adapter crate (`<pkg>_nros_derived`, which carries
+/// the image's RMW, edition and capability features). `nros::main!` asks for
+/// the crate the IMAGE's board maps to while `Cargo.toml` names whichever crate
+/// it was written with, so after a board switch sync used to succeed and the
+/// build died in the leaf: "cannot find `nros_board_<new>` in the crate root".
+/// Refused, naming both crates. The crate is the MACRO's
+/// (`entry::macro_board_crate`), because the macro's expansion is what has to
+/// compile.
 ///
-/// * **Migrated** — the leaf depends on its generated `<pkg>_nros_selection`
-///   package ([`write_selection`]), which names the image's board crate, RMW,
-///   platform and runtime, so a board switch is one line in `system.toml`.
-///   Such a leaf must name NO board crate itself: a hand-written one beside
-///   the selection is the old manifest coming back, and it is wrong the moment
-///   the image's board changes (two boards, two `#[global_allocator]`s, or a
-///   backend whose `platform-*` feature clashes). Refused, naming the crate.
-/// * **Not migrated** — the leaf still names its board crate by hand (the
-///   native leaves, whose RMW / edition is a cargo FEATURE axis; the
-///   board-specific test fixtures). `nros::main!` asks for the crate the
-///   IMAGE's board maps to while `Cargo.toml` names whichever crate it was
-///   written with, so after a board switch sync used to succeed and the build
-///   died in the leaf: "cannot find `nros_board_<new>` in the crate root".
-///   Refused, naming both crates. The crate is the MACRO's
-///   (`entry::macro_board_crate`), because the macro's expansion is what has
-///   to compile.
-///
-/// A leaf that names no board crate and no selection (issue 1815) takes its
+/// A leaf that names no board crate (issue 1815) takes its
 /// platform another way and is accepted.
 fn check_board_crate_dependency(img: &LeafImage) -> Result<()> {
     let Some(want) = crate::builder::entry::macro_board_crate(&[
@@ -1504,27 +1408,6 @@ fn check_board_crate_dependency(img: &LeafImage) -> Result<()> {
         .map(String::as_str)
         .filter(|n| n.starts_with("nros-board-"))
         .collect();
-    // A MIGRATED leaf depends on its generated selection package, which
-    // [`write_selection`] writes for the image's board — and names no board
-    // crate of its own.
-    let selection = leaf_system::selection_crate_name(&img.package).replace('_', "-");
-    if named.iter().any(|n| n == &selection) {
-        if boards.is_empty() {
-            return Ok(());
-        }
-        bail!(
-            "{}: depends on its generated selection package `{}` AND names the board \
-             crate `{}`.\n  The selection package carries the image's board crate (and its \
-             RMW, platform and runtime), so a migrated leaf names none of them: delete \
-             the board dependency from {}. A hand-written board crate beside the \
-             selection is wrong as soon as `[image.{}] board` changes.",
-            img.leaf.display(),
-            leaf_system::selection_crate_name(&img.package),
-            boards.join("`, `"),
-            manifest.display(),
-            img.image_id,
-        );
-    }
     if named.iter().any(|n| n == &want) {
         return Ok(());
     }
@@ -1613,10 +1496,6 @@ pub fn write_shared(
     let leaf = img.leaf.as_path();
     check_board_crate_dependency(&img)?;
     check_lowered_edition_features(&img)?;
-    // Issue 1305 — a migrated leaf's selection package, for THIS image's
-    // board. Sync wrote it already (before its probe); `nros build` writes it
-    // here, so a board switch followed by a build alone also lands.
-    write_selection(leaf, nano_ros_root, Some(img.image_id.as_str()))?;
 
     // Layer 2 — derived pools + facts.
     let mut env = crate::leaf_entity_env::leaf_env(leaf, Some(img.image_id.as_str()), who).env;
@@ -2649,9 +2528,9 @@ mod board_crate_tests {
         }
         // A floor, so a walk that silently reaches nothing fails. 10 -> 5 for
         // the threadx-linux and mps2-an385 bare-metal Rust listeners and
-        // `bins/log-arena-probe` (phase-531 W7: one-package workspaces) and
-        // the two template Rust leaves (phase-531 W7: node packages with
-        // bringups), measured.
+        // `bins/log-arena-probe` (phase-531 W7: one-package workspaces) and the
+        // two template Rust leaves (phase-531 W7: node packages with
+        // bringups). The five left are fixture entries, measured.
         assert!(checked >= 5, "the walk reached only {checked} cargo leaves");
     }
 
@@ -2665,7 +2544,7 @@ mod board_crate_tests {
     /// [`check_board_crate_dependency`]). A leaf for a "Not supported"
     /// board is skipped by that DERIVED property, never listed here. A prefix
     /// matches a leaf path relative to the checkout.
-    const NOT_ON_THE_SELECTION: &[(&str, &str)] = &[(
+    const NOT_ON_THE_ADAPTER: &[(&str, &str)] = &[(
         "examples/rv-virt-threadx/rust/",
         "lib-only staticlibs a CMake image links (no `nros::main!`): the CMake \
              road picks the RMW (`-DNROS_RMW`) and links the backend itself, so the \
@@ -2675,20 +2554,20 @@ mod board_crate_tests {
     )];
 
     /// Issue 1305 phase C — the gate the sweep leaves behind: every in-tree
-    /// cargo-road leaf outside [`NOT_ON_THE_SELECTION`] depends on its
+    /// cargo-road leaf outside [`NOT_ON_THE_ADAPTER`] depends on its
     /// selection package, so a NEW leaf in a migrated family that names its
     /// board crate by hand fails here (and its own `nros sync` refuses it if it
     /// names both). An exemption that no longer matches a leaf fails too, so
     /// the list shrinks as families move.
     #[test]
-    fn every_cargo_leaf_outside_the_open_classes_uses_its_selection_package() {
+    fn every_cargo_leaf_outside_the_open_classes_uses_its_adapter_crate() {
         let out = crate::source_stamp::nros_git_command("git")
             .args(["ls-files", "-z", "--", "*system.toml"])
             .current_dir(repo())
             .output()
             .expect("git ls-files");
-        let mut on_selection = 0;
-        let mut used = vec![false; NOT_ON_THE_SELECTION.len()];
+        let mut on_adapter = 0;
+        let mut used = vec![false; NOT_ON_THE_ADAPTER.len()];
         let mut stray = Vec::new();
         // A leaf for an UNSUPPORTED board is out of scope by a DERIVED
         // property, never by naming its path: the board registry's derived
@@ -2711,7 +2590,7 @@ mod board_crate_tests {
                 .unwrap()
                 .to_string_lossy()
                 .to_string();
-            if let Some(i) = NOT_ON_THE_SELECTION
+            if let Some(i) = NOT_ON_THE_ADAPTER
                 .iter()
                 .position(|(p, _)| leaf_rel.starts_with(p))
             {
@@ -2728,13 +2607,13 @@ mod board_crate_tests {
                 unsupported += 1;
                 continue;
             }
-            if depends_on_selection(&img.leaf, &img.package) {
+            if depends_on_adapter(&img.leaf, &img.package) {
                 // ...and names no board crate beside it — the refusal sync
                 // applies, asked of every migrated leaf here too.
                 if let Err(e) = check_board_crate_dependency(&img) {
                     stray.push(format!("{leaf_rel}: {e}"));
                 }
-                on_selection += 1;
+                on_adapter += 1;
             } else {
                 stray.push(leaf_rel);
             }
@@ -2790,7 +2669,7 @@ mod board_crate_tests {
                 .unwrap()
                 .to_string_lossy()
                 .to_string();
-            if let Some(i) = NOT_ON_THE_SELECTION
+            if let Some(i) = NOT_ON_THE_ADAPTER
                 .iter()
                 .position(|(p, _)| leaf_rel.starts_with(p))
             {
@@ -2803,16 +2682,15 @@ mod board_crate_tests {
                 continue;
             }
             // A workspace ENTRY whose image a bringup claims has no
-            // `system.toml` of its own and is on its selection package all the
-            // same (`write_entry_selection`, phase F).
-            if boards.is_empty()
-                && doc
-                    .get("package")
-                    .and_then(|p| p.get("name"))
-                    .and_then(|n| n.as_str())
-                    .is_some_and(|name| depends_on_selection(leaf, name))
+            // `system.toml` of its own and is on its adapter crate all the
+            // same.
+            if doc
+                .get("package")
+                .and_then(|p| p.get("name"))
+                .and_then(|n| n.as_str())
+                .is_some_and(|name| depends_on_adapter(leaf, name))
             {
-                on_selection += 1;
+                on_adapter += 1;
             }
             // RFC-0071 D19 — an OWNED entry an image of its workspace names
             // (`[image.<id>] entry`) names its board crate by design: the
@@ -2833,7 +2711,7 @@ mod board_crate_tests {
             if !boards.is_empty() {
                 stray.push(format!(
                     "{leaf_rel}: names `{}` and has no `system.toml` (no image, so no \
-                     selection package)",
+                     adapter crate)",
                     boards.join("`, `")
                 ));
             }
@@ -2846,11 +2724,11 @@ mod board_crate_tests {
         assert!(
             stray.is_empty(),
             "these cargo leaves name their image dependencies by hand; depend on the \
-             generated `<pkg>_nros_selection = {{ path = \"build/nros/selection\" }}` \
-             instead (issue 1305), or add an exemption with its reason:\n  {}",
+             generated adapter crate `<pkg>_nros_derived` (RFC-0071 D13) beside \
+             the board crate instead, or add an exemption with its reason:\n  {}",
             stray.join("\n  ")
         );
-        let stale: Vec<&str> = NOT_ON_THE_SELECTION
+        let stale: Vec<&str> = NOT_ON_THE_ADAPTER
             .iter()
             .zip(&used)
             .filter(|(_, u)| !**u)
@@ -2929,25 +2807,8 @@ mod board_crate_tests {
         // listeners (phase-531 W7: one-package workspaces) and the two
         // template Rust leaves (phase-531 W7: node packages with bringups).
         assert!(
-            on_selection >= 8,
-            "only {on_selection} leaves on the selection package"
-        );
-    }
-
-    /// A migrated leaf that names a board crate again is refused.
-    #[test]
-    fn a_migrated_leaf_naming_a_board_crate_is_refused() {
-        let tmp = tempfile::tempdir().unwrap();
-        let leaf = migrated_leaf(tmp.path(), "mps2-an385-baremetal", "");
-        let m = read(&leaf.join("Cargo.toml")) + "nros-board-mps2-an385 = { version = \"*\" }\n";
-        std::fs::write(leaf.join("Cargo.toml"), m).unwrap();
-        let img = resolve(&leaf, &repo()).unwrap().unwrap();
-        let e = check_board_crate_dependency(&img)
-            .expect_err("selection + board crate")
-            .to_string();
-        assert!(
-            e.contains("my_talker_nros_selection") && e.contains("`nros-board-mps2-an385`"),
-            "{e}"
+            on_adapter >= 10,
+            "only {on_adapter} leaves on their adapter crate"
         );
     }
 
@@ -2971,7 +2832,7 @@ mod board_crate_tests {
             "{e}"
         );
         // ...and `nros sync` meets it before any cargo invocation.
-        assert!(write_selection(&leaf, &repo(), None).is_err());
+        assert!(check_leaf_image(&leaf, &repo(), None).is_err());
     }
 
     /// Issue 2045 — a leaf's own `[features]` may DEFINE `ros-<edition>` as a
@@ -3084,7 +2945,7 @@ mod board_crate_tests {
         assert!(e.contains("Replace the board dependency"), "{e}");
     }
 
-    /// A migrated leaf: names no board crate, depends on its selection package.
+    /// A migrated leaf: depends on its adapter crate.
     fn migrated_leaf(dir: &Path, board: &str, image_extra: &str) -> PathBuf {
         let leaf = dir.join("talker");
         std::fs::create_dir_all(leaf.join("src")).unwrap();
@@ -3092,7 +2953,7 @@ mod board_crate_tests {
             leaf.join("Cargo.toml"),
             "[package]\nname = \"my-talker\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
              [target.'cfg(target_os = \"none\")'.dependencies]\n\
-             my_talker_nros_selection = { path = \"build/nros/selection\" }\n",
+             my_talker_nros_derived = { path = \"../generated/nros-derived/my_talker\" }\n",
         )
         .unwrap();
         std::fs::write(
@@ -3109,241 +2970,10 @@ mod board_crate_tests {
         std::fs::read_to_string(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
     }
 
-    /// Issue 1305 / RFC-0098 D6 — the selection package carries every
-    /// image-only dependency, from the board descriptor and the system: the
-    /// board crate with its entry surface, its non-RMW defaults and the RMW,
-    /// and the crate-root panic provider; and re-exports the board crate for
-    /// `nros::main!`.
-    #[test]
-    fn a_migrated_leaf_gets_the_image_dependencies_generated() {
-        let tmp = tempfile::tempdir().unwrap();
-        let leaf = migrated_leaf(tmp.path(), "mps2-an385-baremetal", "");
-        let sel = write_selection(&leaf, &repo(), None)
-            .unwrap()
-            .expect("a migrated leaf gets a selection");
-        assert_eq!(sel.crate_name, "my_talker_nros_selection");
-        assert_eq!(
-            sel.dir,
-            leaf.canonicalize().unwrap().join("build/nros/selection")
-        );
-        let m = read(&sel.dir.join("Cargo.toml"));
-        assert!(m.contains("name = \"my_talker_nros_selection\""), "{m}");
-        let board = m
-            .lines()
-            .find(|l| l.starts_with("nros-board-mps2-an385 "))
-            .unwrap_or_else(|| panic!("no board crate:\n{m}"));
-        for f in [
-            "\"board-entry\"",
-            "\"ethernet\"",
-            "\"rmw-zenoh\"",
-            "default-features = false",
-        ] {
-            assert!(board.contains(f), "`{f}` missing: {board}");
-        }
-        assert!(m.contains("panic-semihosting"), "{m}");
-        // Bare metal: the umbrella's marker is never named on nros-platform.
-        assert!(!m.contains("nros-platform ="), "{m}");
-        let lib = read(&sel.dir.join("src/lib.rs"));
-        assert!(lib.contains("pub use nros_board_mps2_an385;"), "{lib}");
-        assert!(lib.contains("use panic_semihosting as _;"), "{lib}");
-        // The leaf is migrated, so the 1305 refusal has nothing to refuse.
-        let img = resolve(&leaf, &repo()).unwrap().unwrap();
-        check_board_crate_dependency(&img).expect("a migrated leaf is accepted");
-    }
-
-    /// Issue 1305 / RFC-0056 — one leaf, two images on two editions: each
-    /// image's selection names its own edition on the umbrella AND on the
-    /// board crate (which forwards it to the backend's keyexpr), and the two
-    /// selections differ. The settings file names the image it builds, which
-    /// is how `nros::main!` reads that image and not the leaf's default.
-    #[test]
-    fn two_images_on_two_editions_get_two_selections() {
-        let tmp = tempfile::tempdir().unwrap();
-        let leaf = tmp.path().join("talker");
-        std::fs::create_dir_all(leaf.join("src")).unwrap();
-        std::fs::write(
-            leaf.join("Cargo.toml"),
-            "[package]\nname = \"my-talker\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
-             [dependencies]\nmy_talker_nros_selection = { path = \"build/nros/selection\" }\n",
-        )
-        .unwrap();
-        std::fs::write(
-            leaf.join("system.toml"),
-            "[system]\nname = \"t\"\nrmw = \"zenoh\"\ndefault_images = [\"linux\"]\n\n\
-             [image_defaults]\nboard = \"linux\"\n\n\
-             [image.linux]\n\n\
-             [image.linux_xrce_jazzy]\nrmw = \"xrce\"\nros_edition = \"jazzy\"\n",
-        )
-        .unwrap();
-        let humble = write_selection(&leaf, &repo(), None).unwrap().unwrap();
-        let humble_m = read(&humble.dir.join("Cargo.toml"));
-        let jazzy = write_selection(&leaf, &repo(), Some("linux_xrce_jazzy"))
-            .unwrap()
-            .unwrap();
-        let jazzy_m = read(&jazzy.dir.join("Cargo.toml"));
-        assert_ne!(humble_m, jazzy_m, "two editions, one selection");
-        let board = |m: &str| {
-            m.lines()
-                .find(|l| l.starts_with("nros-board-linux "))
-                .unwrap_or_else(|| panic!("no board crate:\n{m}"))
-                .to_string()
-        };
-        let umbrella = |m: &str| {
-            m.lines()
-                .find(|l| l.starts_with("nros = "))
-                .unwrap_or_else(|| panic!("no nros:\n{m}"))
-                .to_string()
-        };
-        assert!(umbrella(&humble_m).contains("\"ros-humble\""), "{humble_m}");
-        assert!(board(&humble_m).contains("\"ros-humble\""), "{humble_m}");
-        assert!(board(&humble_m).contains("\"rmw-zenoh\""), "{humble_m}");
-        assert!(umbrella(&jazzy_m).contains("\"ros-jazzy\""), "{jazzy_m}");
-        assert!(board(&jazzy_m).contains("\"ros-jazzy\""), "{jazzy_m}");
-        assert!(board(&jazzy_m).contains("\"rmw-xrce\""), "{jazzy_m}");
-        // What the image SELECTS — the dependency table, not the board's own
-        // features the package passes through for a leaf to name (phase F).
-        let selected = jazzy_m.split("\n[features]\n").next().unwrap();
-        assert!(!selected.contains("ros-humble"), "{jazzy_m}");
-        assert!(!selected.contains("rmw-zenoh"), "{jazzy_m}");
-        // An image the file does not declare is refused, naming the ones it does.
-        let e = write_selection(&leaf, &repo(), Some("linux_iron"))
-            .expect_err("undeclared image")
-            .to_string();
-        assert!(e.contains("linux_xrce_jazzy"), "{e}");
-    }
-
-    /// The point of the package: a board switch in `system.toml` is the ONE
-    /// edit. The same manifest gets the other board's crate, without the
-    /// first board's entry feature (which the other crate does not declare).
-    #[test]
-    fn switching_board_rewrites_the_selection_and_nothing_else() {
-        let tmp = tempfile::tempdir().unwrap();
-        let leaf = migrated_leaf(tmp.path(), "mps2-an385-baremetal", "");
-        let manifest = read(&leaf.join("Cargo.toml"));
-        write_selection(&leaf, &repo(), None).unwrap().unwrap();
-        let again = write_selection(&leaf, &repo(), None).unwrap().unwrap();
-        assert!(!again.changed, "an unchanged image rewrote its selection");
-
-        let sys = read(&leaf.join("system.toml")).replace("mps2-an385-baremetal", "freertos");
-        std::fs::write(leaf.join("system.toml"), sys).unwrap();
-        let sel = write_selection(&leaf, &repo(), None).unwrap().unwrap();
-        assert!(sel.changed);
-        let m = read(&sel.dir.join("Cargo.toml"));
-        assert!(
-            !m.contains("nros-board-mps2-an385 "),
-            "old board left:\n{m}"
-        );
-        let board = m
-            .lines()
-            .find(|l| l.starts_with("nros-board-mps2-an385-freertos "))
-            .unwrap_or_else(|| panic!("no FreeRTOS board crate:\n{m}"));
-        assert!(board.contains("\"rmw-zenoh\""), "{board}");
-        assert!(!board.contains("board-entry"), "{board}");
-        assert!(m.contains("features = [\"platform-freertos\"]"), "{m}");
-        assert!(
-            read(&sel.dir.join("src/lib.rs")).contains("pub use nros_board_mps2_an385_freertos;")
-        );
-        assert_eq!(
-            read(&leaf.join("Cargo.toml")),
-            manifest,
-            "the leaf manifest moved"
-        );
-    }
-
-    /// An image that names a `panic` policy other than `own` gets its handler
-    /// from `nros::main!`, so the board's crate-root provider would be a
-    /// second `#[panic_handler]`.
-    #[test]
-    fn a_platform_panic_image_carries_no_crate_root_provider() {
-        let tmp = tempfile::tempdir().unwrap();
-        let leaf = migrated_leaf(tmp.path(), "freertos", "panic = \"platform\"\n");
-        let sel = write_selection(&leaf, &repo(), None).unwrap().unwrap();
-        assert!(!read(&sel.dir.join("Cargo.toml")).contains("panic-semihosting"));
-        assert!(!read(&sel.dir.join("src/lib.rs")).contains("panic_semihosting"));
-    }
-
-    /// A leaf that still names its board crate is not migrated: no selection,
-    /// and the refusal still guards it.
-    #[test]
-    fn an_unmigrated_leaf_gets_no_selection() {
-        let tmp = tempfile::tempdir().unwrap();
-        let leaf = tmp.path().join("talker");
-        std::fs::create_dir_all(&leaf).unwrap();
-        std::fs::write(
-            leaf.join("Cargo.toml"),
-            "[package]\nname = \"t\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
-             [dependencies]\nnros-board-linux = { version = \"*\" }\n",
-        )
-        .unwrap();
-        std::fs::write(
-            leaf.join("system.toml"),
-            "[system]\nname = \"t\"\nrmw = \"zenoh\"\n\n[image.linux]\nboard = \"linux\"\n",
-        )
-        .unwrap();
-        assert!(write_selection(&leaf, &repo(), None).unwrap().is_none());
-        assert!(!leaf.join("build").exists());
-    }
-
-    /// Issue 1305 phase F — a workspace ENTRY with no `system.toml` of its own
-    /// gets its selection from the bringup image that claims it (`entry =
-    /// "<pkg>"`), the board's own features passed through for a
-    /// board-specific leaf; an entry no image claims gets nothing.
-    #[test]
-    fn a_claimed_entry_gets_its_selection_from_the_bringup_image() {
-        let tmp = tempfile::tempdir().unwrap();
-        let bringup = tmp.path().join("src/demo_bringup");
-        let entry = tmp.path().join("src/firmware");
-        std::fs::create_dir_all(&bringup).unwrap();
-        std::fs::create_dir_all(entry.join("src")).unwrap();
-        std::fs::write(
-            bringup.join("system.toml"),
-            "[system]\nname = \"demo\"\nrmw = \"zenoh\"\n\n\
-             [image.freertos]\nboard = \"freertos\"\nentry = \"firmware\"\n\
-             locator = \"tcp/10.0.2.2:7891\"\n",
-        )
-        .unwrap();
-        std::fs::write(
-            entry.join("Cargo.toml"),
-            "[package]\nname = \"firmware\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
-             [dependencies]\nfirmware_nros_selection = { path = \"build/nros/selection\" }\n",
-        )
-        .unwrap();
-        let sel = write_entry_selection(&entry, &bringup, &repo())
-            .unwrap()
-            .expect("the bringup claims `firmware`");
-        let manifest = read(&sel.dir.join("Cargo.toml"));
-        assert!(
-            manifest.contains("nros-board-mps2-an385-freertos = {"),
-            "{manifest}"
-        );
-        assert!(
-            manifest.contains("\n[features]\n")
-                && manifest.contains("[\"nros-board-mps2-an385-freertos/rmw-zenoh\"]"),
-            "{manifest}"
-        );
-        assert!(
-            read(&sel.dir.join("src/lib.rs")).contains("pub use nros_board_mps2_an385_freertos;")
-        );
-
-        let other = tmp.path().join("src/other");
-        std::fs::create_dir_all(other.join("src")).unwrap();
-        std::fs::write(
-            other.join("Cargo.toml"),
-            "[package]\nname = \"other\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
-             [dependencies]\nother_nros_selection = { path = \"build/nros/selection\" }\n",
-        )
-        .unwrap();
-        assert!(
-            write_entry_selection(&other, &bringup, &repo())
-                .unwrap()
-                .is_none()
-        );
-    }
-
     /// Issue 2700 -- the single-package LEAF road. Each image's own
-    /// `features` and `node_interfaces` reach the selection it builds with
-    /// (`write_leaf_selection_in`, which derived from `[system]` alone), the
-    /// leaf reader's effective list, and the `infra_families` the leaf's
+    /// `features` and `node_interfaces` reach the leaf reader's effective
+    /// list (~~`write_leaf_selection_in`~~ derived from `[system]` alone) and
+    /// the `infra_families` the leaf's
     /// descriptor states (`leaf_infra` over the model read for that image).
     #[test]
     fn a_leaf_builds_and_sizes_each_images_own_features() {
@@ -3354,15 +2984,11 @@ mod board_crate_tests {
         std::fs::write(
             leaf.join("Cargo.toml"),
             "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
-             [dependencies]\nprobe_nros_selection = { path = \"build/nros/selection\" }\n",
+             [dependencies]\nprobe_nros_derived = { path = \"../generated/nros-derived/probe\" }\n",
         )
         .unwrap();
         std::fs::write(leaf.join("system.toml"), fx::SYSTEM).unwrap();
         for case in fx::CASES {
-            let sel = write_selection(&leaf, &repo(), Some(case.image))
-                .unwrap()
-                .unwrap();
-            case.assert_build(&sel.nros_features);
             let decl = nros_orchestration_ir::leaf_system::read_image(&leaf, case.image)
                 .unwrap()
                 .expect("declared");
@@ -3374,55 +3000,6 @@ mod board_crate_tests {
             .expect("a model states the families");
             case.assert_families(infra.families().tag());
         }
-    }
-
-    /// Issue 1340 — the host board's census + profile producers are ON for a
-    /// host image's selection by default, and `[image.<id>] producers = false`
-    /// drops exactly those two features (nothing else in the line moves).
-    #[test]
-    fn producers_false_drops_the_host_census_and_profile_features() {
-        let line = |extra: &str| {
-            let tmp = tempfile::tempdir().unwrap();
-            let leaf = tmp.path().join("probe");
-            std::fs::create_dir_all(leaf.join("src")).unwrap();
-            std::fs::write(
-                leaf.join("Cargo.toml"),
-                "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
-                 [dependencies]\nprobe_nros_selection = { path = \"build/nros/selection\" }\n",
-            )
-            .unwrap();
-            std::fs::write(
-                leaf.join("system.toml"),
-                format!(
-                    "[system]\nname = \"p\"\nrmw = \"zenoh\"\n\n[image.linux]\nboard = \"linux\"\n{extra}"
-                ),
-            )
-            .unwrap();
-            let sel = write_selection(&leaf, &repo(), None).unwrap().unwrap();
-            read(&sel.dir.join("Cargo.toml"))
-                .lines()
-                .find(|l| l.starts_with("nros-board-linux "))
-                .expect("board line")
-                .to_string()
-        };
-        let on = line("");
-        assert!(
-            on.contains("\"census\"") && on.contains("\"profile\""),
-            "{on}"
-        );
-        let off = line("producers = false\n");
-        // Quoted, as features: the line also holds the board crate's PATH, and a
-        // checkout whose directory name contains `census` matched the bare word.
-        assert!(
-            !off.contains("\"census\"") && !off.contains("\"profile\""),
-            "{off}"
-        );
-        assert_eq!(
-            on.replace(", \"census\", \"profile\"", ""),
-            off,
-            "only the two producer features move"
-        );
-        assert_eq!(line("producers = true\n"), on, "`true` is the default");
     }
 
     /// Issue 1815 — no board crate is not a stale board crate.

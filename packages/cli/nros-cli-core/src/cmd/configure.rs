@@ -475,11 +475,9 @@ fn configure_project(
     // ---- C1: what `nros sync` did -------------------------------------
     let nano_ros_path = sync.nano_ros_path.clone();
     let offline = sync.offline;
-    // Ruling R9/R14: which image holds a leaf's shared output. Its writer,
-    // `leaf_settings::write_selection`, records it for a leaf that has a
-    // selection package (so `nros build <other>` moves it too); configure
-    // records it as well, because a leaf without one still shares
-    // `generated/`, and before C1 writes the first byte.
+    // Ruling R9/R14: which image holds a leaf's shared output (`generated/`),
+    // recorded before C1 writes the first byte, so `nros build <other>`
+    // moves it too.
     if is_leaf(project)
         && let [t] = targets.as_slice()
     {

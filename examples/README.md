@@ -43,7 +43,7 @@ manifests, no workspace coupling. Copy it out and build it:
               --config my-talker/build/linux/nros-cargo.toml
   ```
 
-  A single-package **Rust** leaf is its own entry, and on a supported board it names no board crate: it depends on `<pkg>_nros_selection = { path = "build/nros/selection" }`, which `nros configure` / `nros build` generate with the image's board crate, RMW backend and runtime crates, so switching it to another board is the `[image.*] board` line, as it is for a C/C++ leaf and a workspace.
+  A single-package **Rust** leaf is its own entry. It names its board crate and depends on its adapter crate, `<pkg>_nros_derived`, which `nros configure` / `nros build` generate with the image's RMW backend, platform and edition features, as they do for a workspace's own entry. The RMW and the edition are one line each in `system.toml`; `nros configure` refuses a board crate that disagrees with `[image.*] board`, naming both.
 
 - **Workspaces** — `examples/workspaces/<ws>/` is copy-out as a whole, by the same rule: its packages name nano-ros crates by version and `nros configure` writes the patch for every member. A `path` dependency stays inside the copy (a sibling package, a `generated/` message crate); one that leaves `examples/` is refused by `just check example-path-deps`.
 

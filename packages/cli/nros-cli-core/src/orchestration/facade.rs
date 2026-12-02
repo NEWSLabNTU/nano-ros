@@ -126,6 +126,15 @@ struct RuntimeDeps {
 /// RMW exactly as the builder resolves it. `None` means no image names this
 /// entry — a hand-written entry, or an unmigrated workspace — and the caller
 /// falls back to `[system] rmw`, which is what those have always used.
+/// `[image.<id>] producers` over `[image_defaults]`, `true` when unstated.
+fn image_producers(image_id: Option<&str>, sys: &SystemToml) -> bool {
+    let base = sys.image_defaults.clone().unwrap_or_default();
+    image_id
+        .and_then(|id| sys.image.get(id))
+        .map_or(base.producers, |img| img.with_base(&base).producers)
+        .unwrap_or(true)
+}
+
 fn image_rmw(image_id: Option<&str>, sys: &SystemToml) -> Option<String> {
     let base = sys.image_defaults.clone().unwrap_or_default();
     sys.image
@@ -573,6 +582,19 @@ impl AdapterSite<'_> {
         if let Some((_, bd)) = &deps.board {
             apply_image_link(image_id, sys, &declared_rmw, bd, &mut board_features);
         }
+        // Issue 1340 / 1419 -- the host board's census and profile producers,
+        // on unless the image states `producers = false`: the same rule the
+        // generated entry's board line follows (`image_dependency_lines`), so
+        // an owned entry, and a leaf on its adapter, build what they did on the
+        // leaf's selection package (phase-531 W7 step 3).
+        if let Some((krate, _)) = &deps.board {
+            board_features.extend(crate::builder::entry::host_producer_features(
+                krate,
+                image_producers(image_id, sys),
+            ));
+            let mut seen = std::collections::BTreeSet::new();
+            board_features.retain(|f| seen.insert(f.clone()));
+        }
 
         // RFC-0071 D19 — an OPTIONAL backend dependency of another backend
         // than this image's belongs to one of the entry's own features
@@ -896,256 +918,6 @@ pub fn entry_selection_in(
     })
 }
 
-/// What [`write_leaf_selection`] needs about one single-package leaf image.
-#[derive(Debug, Clone)]
-pub struct LeafSelectionSpec<'a> {
-    /// The leaf's `[package] name`.
-    pub package: &'a str,
-    /// The leaf directory.
-    pub leaf: &'a Path,
-    /// `[image.<id>]`.
-    pub image_id: &'a str,
-    /// The image's resolved RMW (`[image] rmw` > `[image_defaults]` >
-    /// `[system]`), as `leaf_system` reads it.
-    pub rmw: Option<&'a str>,
-    /// The image's declared link kind (`[image] transport`), which
-    /// [`crate::builder::entry::image_link_features`] reads.
-    pub transport: Option<&'a str>,
-    /// The board's facts, crate taken from the macro's mapping
-    /// ([`crate::builder::entry::BoardFacts::from_descriptor_for`]).
-    pub board: &'a crate::builder::entry::BoardFacts,
-    /// Board-key spellings, most specific first — what the macro resolves.
-    pub candidates: &'a [&'a str],
-    /// The image's framework, resolved against its board
-    /// ([`crate::orchestration::board_descriptor::BoardDescriptor::image_framework`],
-    /// RFC-0111 D3).
-    pub framework: &'static str,
-    /// The nano-ros checkout the crates are path-depended from.
-    pub nano_ros_root: &'a Path,
-}
-
-/// Issue 1305 / RFC-0098 D6 (amendment 2026-10-11) — write a single-package
-/// leaf's `<pkg>_nros_selection` package at
-/// [`nros_orchestration_ir::leaf_system::LEAF_SELECTION_DIR`].
-///
-/// A workspace entry is GENERATED, so its image-only dependencies are written
-/// into it ([`crate::builder::entry::render_manifest`]) and its features come
-/// from [`write_facade`]. A single-package leaf is its OWN entry and keeps its
-/// own `Cargo.toml` (the documented plain-cargo flow), so before this it named
-/// the board crate, its features, the RMW backend and the runtime crates by
-/// hand, and a board switch in `system.toml` also had to edit the manifest.
-///
-/// Now the leaf names ONE board-agnostic path dependency on this package, and
-/// this package carries what the image implies, from the SAME writers a
-/// workspace entry uses:
-///
-/// * the board crate, `nros-platform`'s platform feature and the crate-root
-///   deps — [`crate::builder::entry::image_dependency_lines`];
-/// * the edition / capability / RMW features — [`derive`], shared with
-///   [`write_facade`];
-/// * the entry surface (`board-entry` / `rtic`) —
-///   [`crate::builder::entry::entry_surface_features`];
-/// * the link the image declares (`serial`, `xrce-transport`) —
-///   [`crate::builder::entry::image_link_features`].
-///
-/// Its `src/lib.rs` re-exports the board crate, which is how `nros::main!`
-/// reaches the board for a leaf that does not depend on it directly, and
-/// carries the board's crate-root items (`use panic_semihosting as _;`) —
-/// unless the image declares a `panic` policy other than `own`, in which case
-/// the macro emits the handler and a second provider would be a duplicate
-/// lang item.
-///
-/// The adapter over [`write_leaf_selection_in`]: the index is the leaf's own
-/// workspace's (a single-package leaf is its own workspace).
-pub fn write_leaf_selection(spec: &LeafSelectionSpec<'_>, sys: &SystemToml) -> Result<Facade> {
-    let rmws = crate::orchestration::rmw_index::for_dir(spec.leaf)?;
-    // phase-556 W13 -- the image's own axes and `node_interfaces` switch, as
-    // the workspace facade reads them (issue 2423), so an image that opts out
-    // of the stock interfaces does not compile their features in.
-    let image_sys = sys.with_image_features(Some(spec.image_id));
-    write_leaf_selection_in(&rmws, spec, &image_sys)
-}
-
-/// [`write_leaf_selection`] with every RMW name resolved through `rmws`.
-pub fn write_leaf_selection_in(
-    rmws: &RmwIndex,
-    spec: &LeafSelectionSpec<'_>,
-    sys: &SystemToml,
-) -> Result<Facade> {
-    let dir = spec
-        .leaf
-        .join(nros_orchestration_ir::leaf_system::LEAF_SELECTION_DIR);
-    let crate_name = nros_orchestration_ir::leaf_system::selection_crate_name(spec.package);
-    let nros_path = spec.nano_ros_root.join("packages/api/nros");
-    let board_dir = spec.board.board_crate.as_ref().map(|k| {
-        spec.nano_ros_root.join(
-            spec.board
-                .crate_path
-                .clone()
-                .unwrap_or_else(|| format!("packages/boards/{k}")),
-        )
-    });
-
-    let declared_rmw = spec
-        .rmw
-        .map_or_else(|| sys.system.rmw.clone(), str::to_string);
-    let mut backends: Vec<String> = std::iter::once(declared_rmw.clone())
-        .chain(sys.domains.iter().map(|d| d.rmw.clone()))
-        .collect();
-    backends.sort();
-    backends.dedup();
-    // Issue 2700 -- the image's own capability axes, as on every road.
-    let image_sys = sys.with_image_features(Some(spec.image_id));
-    let Derived {
-        nros_features,
-        mut board_features,
-        backend_features: _,
-    } = derive(
-        rmws,
-        &crate_name,
-        &image_sys,
-        sys.image_ros_edition(Some(spec.image_id))?,
-        &declared_rmw,
-        &backends,
-        Some(&nros_path),
-        board_dir.as_deref(),
-    )?;
-    if let Some(bd) = &board_dir {
-        board_features.extend(crate::builder::entry::entry_surface_features(
-            spec.framework,
-            |f| crate_declares_feature(bd, f),
-        ));
-        crate::builder::entry::image_link_features(
-            spec.transport,
-            &declared_rmw,
-            &mut board_features,
-            |f| crate_declares_feature(bd, f),
-        );
-    }
-    board_features.sort();
-    board_features.dedup();
-
-    // The image's panic policy, when it states one (RFC-0077). `own` (or
-    // unstated) means the board's crate-root provider is the image's handler.
-    let base = sys.image_defaults.clone().unwrap_or_default();
-    let image = sys.image.get(spec.image_id).map(|i| i.with_base(&base));
-    let panic = image.as_ref().and_then(|i| i.panic.clone());
-    // Issue 1340 — `[image.<id>] producers = false` drops the host board's
-    // census + profile producers from THIS image's selection.
-    let host_producers = image.as_ref().and_then(|i| i.producers).unwrap_or(true);
-    // The board's panic crate travels only with `panic = "own"` (or none);
-    // every other crate-root item stays whatever the policy (phase-535 W0).
-    let board = spec.board.for_image_panic(panic.as_deref());
-
-    let lines = crate::builder::entry::image_dependency_lines(
-        &board,
-        spec.nano_ros_root,
-        &dir,
-        &board_features,
-        host_producers,
-    )
-    .map_err(|e| eyre::eyre!("selection for {}: {e}", spec.leaf.display()))?;
-
-    let feat_list = |f: &[String]| {
-        f.iter()
-            .map(|s| format!("\"{s}\""))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    let nros_rel = crate::builder::paths::relative_or_err(&dir, &nros_path)
-        .map_err(|e| eyre::eyre!("selection for {}: {e}", spec.leaf.display()))?;
-    let mut body = format!(
-        "# GENERATED by `nros configure` / `nros build` — do not edit, do not commit.\n\
-         #\n\
-         # The image-only dependencies of `{pkg}` for image `{image}` (board\n\
-         # crate `{board}`, rmw `{declared_rmw}`), from its `system.toml` and the\n\
-         # board descriptor. `{pkg}` depends on this\n\
-         # package and names no board crate itself, so switching\n\
-         # `[image.{image}] board` is the only edit a board switch needs. Edit\n\
-         # `system.toml`, not this file: the next sync or build rewrites it.\n\n\
-         [package]\n\
-         name = \"{crate_name}\"\n\
-         version = \"0.0.0\"\n\
-         edition = \"2024\"\n\
-         publish = false\n\n\
-         [lib]\n\
-         path = \"src/lib.rs\"\n\n\
-         [dependencies]\n\
-         nros = {{ path = \"{nros_rel}\", default-features = false, features = [{nros_feats}] }}\n",
-        pkg = spec.package,
-        image = spec.image_id,
-        board = spec.board.board_crate.as_deref().unwrap_or("-"),
-        nros_feats = feat_list(&nros_features),
-    );
-    for line in &lines {
-        body.push_str(line);
-        body.push('\n');
-    }
-    if let (Some(k), Some(bd)) = (&board.board_crate, &board_dir) {
-        let dep_keys: Vec<&str> = lines
-            .iter()
-            .filter_map(|l| l.split_once(" = ").map(|(key, _)| key.trim()))
-            .collect();
-        body.push_str(&board_feature_passthrough(k, bd, &dep_keys));
-    }
-
-    // History: issue 1305 (the image-dependency package), RFC-0098 D6.
-    let mut lib = String::from(
-        "//! GENERATED by `nros configure` / `nros build`. Do not edit.\n\
-         //!\n\
-         //! The image's board crate, re-exported so `nros::main!` reaches it\n\
-         //! through this package, plus the board's crate-root items.\n\
-         #![no_std]\n\n",
-    );
-    if !board.crate_root_extra.trim().is_empty() {
-        lib.push_str(board.crate_root_extra.trim_end());
-        lib.push_str("\n\n");
-    }
-    if let Some(k) = &board.board_crate {
-        lib.push_str(&format!(
-            "#[doc(hidden)]\npub use {};\n",
-            k.replace('-', "_")
-        ));
-    }
-    lib.push('\n');
-    // ONE selection directory serves every image of a leaf, so its `lib.rs`
-    // must not depend on which image was built last: a per-image body made
-    // each image's build re-stale the others' binaries (measured on
-    // `int32-sink`, whose xrce and cyclonedds images share it). The macros
-    // cover the backends ANY image of this leaf declares, every call gated on
-    // the entry's own `rmw-<x>` feature, which is what keeps the union safe.
-    let base_img = sys.image_defaults.clone().unwrap_or_default();
-    let mut all_backends: Vec<String> = std::iter::once(sys.system.rmw.clone())
-        .chain(sys.domains.iter().map(|d| d.rmw.clone()))
-        .chain(
-            sys.image
-                .values()
-                .filter_map(|i| i.with_base(&base_img).rmw),
-        )
-        .collect();
-    all_backends.extend(backends.iter().cloned());
-    lib.push_str(&render_backend_macros_gated(
-        rmws,
-        spec.image_id,
-        &all_backends,
-    )?);
-
-    std::fs::create_dir_all(dir.join("src"))
-        .wrap_err_with(|| format!("selection: create {}", dir.display()))?;
-    let changed = write_if_changed(&dir.join("Cargo.toml"), &body)?;
-    let lib_changed = write_if_changed(&dir.join("src/lib.rs"), &lib)?;
-    Ok(Facade {
-        entry: spec.package.to_string(),
-        dir,
-        crate_name,
-        nros_features,
-        board_features,
-        backend_features: Vec::new(),
-        changed: changed || lib_changed,
-        image_feature: None,
-    })
-}
-
 /// The backend registration an image's entry expands, as two `macro_rules!`
 /// the selection package exports (RFC-0071 D11, phase-506 W2).
 ///
@@ -1180,17 +952,6 @@ fn render_backend_macros_local(
     backends: &[String],
 ) -> Result<String> {
     render_backend_macros_inner(rmws, image, backends, false, false)
-}
-
-/// [`render_backend_macros`] with BOTH arms gated on the entry's own
-/// `rmw-<x>` feature — for a selection shared by several images, whose
-/// backend set is the union of theirs.
-fn render_backend_macros_gated(
-    rmws: &RmwIndex,
-    image: &str,
-    backends: &[String],
-) -> Result<String> {
-    render_backend_macros_inner(rmws, image, backends, true, true)
 }
 
 /// `image` names the image (or entry) in a refusal: a backend name the index
@@ -1295,9 +1056,8 @@ struct Derived {
 }
 
 /// Derive the three feature lists for one image (`entry_name` names it in
-/// diagnostics). Issue 1305 — shared by the workspace facade
-/// ([`write_facade`]) and a single-package leaf's selection package
-/// ([`write_leaf_selection`]), so both select the same features from the same
+/// diagnostics). Issue 1305 — shared by the adapter ([`write_facade`]) and
+/// the generated entry, so both select the same features from the same
 /// declaration.
 #[allow(clippy::too_many_arguments)]
 fn derive(
@@ -1565,47 +1325,6 @@ pub(crate) fn crate_declares_feature(dir: &Path, feature: &str) -> bool {
         .ok()
         .and_then(|v| v.get("features").and_then(|f| f.as_table()).cloned())
         .is_some_and(|t| t.contains_key(feature))
-}
-
-/// Issue 1305 — the selection package's `[features]`: one pass-through per
-/// feature the image's board crate declares (`<feat> = ["<board>/<feat>"]`),
-/// `default` excepted.
-///
-/// A leaf on the selection names no board crate, so cargo gives it no way to
-/// turn on a board feature that no image fact implies — the RTIC run-plan
-/// fixture's `e2e-synthetic-callback`. Those are choices
-/// of a board-SPECIFIC program, and the leaf states them on its selection
-/// dependency (`<pkg>_nros_selection = { path = …, features = ["e2e-synthetic-callback"] }`).
-/// After a board switch to a crate without that feature cargo refuses the
-/// manifest naming it, which is the honest answer: the program was written for
-/// that board. A name that is also one of the selection's dependency keys is
-/// skipped (cargo would read it as that dependency).
-fn board_feature_passthrough(board_crate: &str, board_dir: &Path, dep_keys: &[&str]) -> String {
-    let features: Vec<String> =
-        crate::configure_stamp::read_external(&board_dir.join("Cargo.toml"))
-            .ok()
-            .and_then(|raw| toml::from_str::<toml::Value>(&raw).ok())
-            .and_then(|v| v.get("features").and_then(|f| f.as_table()).cloned())
-            .map(|t| {
-                t.keys()
-                    .filter(|f| f.as_str() != "default" && !dep_keys.contains(&f.as_str()))
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default();
-    if features.is_empty() {
-        return String::new();
-    }
-    // issue 1305
-    let mut out = format!(
-        "\n# `{board_crate}`'s own features, for a board-specific leaf to name on\n\
-         # its selection dependency. The image's facts already chose\n\
-         # the ones above.\n[features]\n"
-    );
-    for f in features {
-        out.push_str(&format!("\"{f}\" = [\"{board_crate}/{f}\"]\n"));
-    }
-    out
 }
 
 /// The `path` of the dependency `name` (hyphens folded) in any dependency
@@ -2110,11 +1829,7 @@ mod tests {
     fn the_zephyr_arm_calls_the_c_hook_for_a_backend_with_no_rlib() {
         let idx = in_tree();
         let hook = "unsafe { nros_app_register_backends() };";
-        for render in [
-            render_backend_macros,
-            render_backend_macros_local,
-            render_backend_macros_gated,
-        ] {
+        for render in [render_backend_macros, render_backend_macros_local] {
             let cyclone = render(&idx, "zephyr", &["cyclonedds".to_string()]).unwrap();
             assert_eq!(cyclone.matches(hook).count(), 1, "{cyclone}");
             let gated = cyclone.split("(gated) =>").nth(1).expect("a gated arm");

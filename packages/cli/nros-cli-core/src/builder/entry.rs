@@ -119,6 +119,21 @@ pub struct EntrySpec {
 /// `census` feature (the Rust census producer).
 const HOST_BOARD_CRATE: &str = "nros-board-linux";
 
+/// The host board crate's build-time producers: the entity-census recorder
+/// and (phase-463 W7) the profiler, both registered only when their
+/// `$NROS_CENSUS_OUT` / `$NROS_PROFILE_OUT` asks. Keyed on the CRATE, which is
+/// host-only by construction, so no RTOS entry can reach it; empty when the
+/// image states `producers = false` (issue 1340). The one rule for a
+/// generated entry's board line and an owned entry's adapter alike.
+#[must_use]
+pub fn host_producer_features(board_crate: &str, host_producers: bool) -> Vec<String> {
+    if board_crate == HOST_BOARD_CRATE && host_producers {
+        vec!["census".to_string(), "profile".to_string()]
+    } else {
+        Vec::new()
+    }
+}
+
 /// Board facts the emitter needs, lifted out of [`BoardDescriptor`] so callers
 /// can construct one in a test without a catalog.
 #[derive(Debug, Clone)]
@@ -582,11 +597,10 @@ pub fn image_link_features(
 /// features), the explicit `nros-platform` platform feature, and the crates
 /// the board's crate-root items need.
 ///
-/// Issue 1305 — ONE writer for these lines. A generated workspace entry
-/// ([`render_manifest`]) and a single-package leaf's selection package
-/// (`orchestration::facade::write_leaf_selection`) both emit them through
-/// here; before, the leaf hand-wrote its own copy and a board switch had to
-/// edit it. `extra_board_features` is what the caller derives on top of the
+/// Issue 1305 — ONE writer for these lines: a generated workspace entry
+/// ([`render_manifest`]) emits them through here (the leaf's selection package,
+/// ~~`orchestration::facade::write_leaf_selection`~~, did too until phase-531
+/// W7 step 3). `extra_board_features` is what the caller derives on top of the
 /// descriptor: the RMW, edition and non-RMW defaults (`facade::derive`, for
 /// both roads since RFC-0071 D13), plus the entry-surface and link features
 /// on the leaf's.
@@ -618,13 +632,7 @@ pub fn image_dependency_lines(
         // it; the recorder is registered only when `$NROS_CENSUS_OUT` asks.
         let mut features = board.board_features.clone();
         features.extend(extra_board_features.iter().cloned());
-        if krate == HOST_BOARD_CRATE && host_producers {
-            features.push("census".to_string());
-            // phase-463 W7 — and the PROFILE producer (`$NROS_PROFILE_OUT`),
-            // for the same reason and on the same key: host-only by
-            // construction.
-            features.push("profile".to_string());
-        }
+        features.extend(host_producer_features(krate, host_producers));
         // No repeats, first occurrence kept, so a workspace entry's line is
         // byte-identical to what it was before this was shared.
         let mut seen = std::collections::BTreeSet::new();
