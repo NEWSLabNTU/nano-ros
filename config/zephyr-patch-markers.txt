@@ -1,0 +1,9 @@
+## Zephyr patch-set markers: APPEND-ONLY (issue 3090).
+##
+## Every marker line a nano-ros release checks for in a west workspace. The
+## store keeps one workspace per Zephyr line and every release on a host
+## shares it, so a later patch set must keep writing each marker here, and a
+## row is never removed. `just check zephyr-patch-markers` holds both.
+## A hunk whose meaning changes gets a NEW marker.
+# nano-ros: board facts
+# nano-ros: staticlib only
