@@ -67,6 +67,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROADMAP = os.path.join("docs", "roadmap")
 sys.path.insert(0, os.path.join(ROOT, "scripts", "lib"))
 import roadmap_ledger_claims  # noqa: E402  issue 1489 -- its self-test only
+import issue_status as issue_resolver  # noqa: E402  phase-596 W11f: the one issue lookup
 BASELINE = os.path.join(".config", "roadmap-claims-baseline.txt")
 # Module-level so `check-baseline-shape` can hold the file to it.
 BASELINE_HEADER = (
@@ -96,7 +97,12 @@ TICKED = re.compile(r"^\s*[-*]\s*\[x\]", re.I | re.M)
 # A bold field label opening a line: `**Implements:**`, `**Blocked on:**`.
 NEW_FIELD = re.compile(r"^\s*\*\*[A-Z][^*]{0,40}[:.]\*\*")
 OWNS = re.compile(r"^\*\*Owns[:.]?\*\*(.*?)(?=^\*\*|\Z)", re.M | re.S)
-ISSUE_LINK = re.compile(r"\[([^\]]*?)\]\(([^)]*?/(\d{4})-[a-z0-9-]+\.md)\)")
+# An owned issue: a link to its old file, or to its GitHub issue (phase-596
+# W11f). The third group is the reference the issue lookup takes.
+ISSUE_LINK = re.compile(
+    r"\[([^\]]*?)\]\(([^)]*?/(\d{4})-[a-z0-9-]+\.md"
+    r"|https?://github\.com/[\w.-]+/[\w.-]+/issues/\d+)\)"
+)
 NOT_A_PHASE = re.compile(r"NOT A WORK-ITEM PHASE", re.I)
 
 
@@ -135,20 +141,18 @@ def header_block(text):
     return ""
 
 
-def issue_status(root, path):
-    """`status:` from an issue's frontmatter, or None when unreadable."""
-    full = os.path.join(root, path)
-    if not os.path.exists(full):
-        # An archived issue is a resolved one whose link was not updated; the
-        # missing path is `check-doc-refs`'s finding, not this gate's.
-        return None
-    try:
-        with open(full, encoding="utf-8") as fh:
-            head = fh.read(2000)
-    except OSError:
-        return None
-    m = re.search(r"^status:\s*(\S+)", head, re.M)
-    return m.group(1).strip() if m else None
+def owned_status(root, path, num):
+    """The status of an owned issue, from the one issue lookup.
+
+    A link to an old file whose path does not exist is `check-doc-refs`'s
+    finding, not this gate's, so it reads as None, as before. A GitHub link
+    is answered by the issues mirror (`scripts/lib/issue_status.py`).
+    """
+    if num:
+        if not os.path.exists(os.path.join(root, path.replace("../", "docs/"))):
+            return None
+        return issue_resolver.issue_status(num, root)
+    return issue_resolver.issue_status(path, root)
 
 
 def check(root):
@@ -199,14 +203,17 @@ def check(root):
         # ---- R3: an owned issue is resolved, unannotated --------------------
         for owns in OWNS.findall(text):
             for label, path, num in ISSUE_LINK.findall(owns):
+                num = num or issue_resolver.canonical(path)
                 if "resolved" in label.lower() or "archived" in label.lower():
                     continue
                 # The annotation is often placed after the link rather than in it.
                 tail = owns[owns.find(path) + len(path) : owns.find(path) + len(path) + 40]
                 if re.search(r"resolved|archived|closed", tail, re.I):
                     continue
-                st = issue_status(root, path.replace("../", "docs/"))
-                if st in ("resolved", "wontfix"):
+                st = owned_status(root, path, num if not str(num).startswith("#") else "")
+                if st == issue_resolver.UNVERIFIED:
+                    issue_resolver.why_not_open(num, lambda _n: st)
+                elif st in ("resolved", "wontfix", "closed"):
                     problems.append(
                         (rel, "R3", f"Owns issue {num}, which is `status: {st}`, without saying so")
                     )
@@ -321,6 +328,32 @@ def self_test(quiet=False):
             failures += 1
         elif not quiet:
             print("  ok    r3-annotated-resolved-is-clean")
+
+        # A GitHub issue the mirror says is closed, owned without saying so.
+        mirror = os.path.join(tmp, "mirror.jsonl")
+        with open(mirror, "w", encoding="utf-8") as fh:
+            fh.write('{"number": 77, "state": "CLOSED"}\n{"number": 78, "state": "OPEN"}\n')
+        saved = {k: os.environ.get(k) for k in ("NROS_ISSUES_MIRROR", "NROS_ISSUES_REPO")}
+        os.environ.update(NROS_ISSUES_MIRROR=mirror, NROS_ISSUES_REPO="o/n")
+        issue_resolver._MIRROR.clear()
+        try:
+            for num, want, name in ((77, True, "r3-owns-a-closed-github-issue"),
+                                    (78, False, "r3-owns-an-open-github-issue-is-clean")):
+                with open(os.path.join(rd, "phase-905-x.md"), "w", encoding="utf-8") as fh:
+                    fh.write("# P\n\n**Status.** In progress.\n\n"
+                             f"**Owns:** [issue #{num}](https://github.com/o/n/issues/{num})\n")
+                if bool(check(tmp)) != want:
+                    print(f"  self-test FAIL: {name}")
+                    failures += 1
+                elif not quiet:
+                    print(f"  ok    {name}")
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+            issue_resolver._MIRROR.clear()
 
     # Issue 1489's rule -- an open work item read against the API-parity
     # ledger -- is a REPORT (`just roadmap-audit`), because its verdict moves

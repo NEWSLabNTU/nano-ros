@@ -388,6 +388,17 @@ issue-ids:
 diag-codes:
     @scripts/ci/diag-codes-check.sh --no-remote
 
+# The one issue lookup (`scripts/lib/issue_status.py`, phase-596 W11f): every
+# gate that asks "is issue N open?" calls it, for an old docs/issues id (through
+# docs/issues/MIGRATED.jsonl once it moved) and for a GitHub `issue #N` (through
+# the `issues-mirror` branch). Its self-test runs both spellings, a moved issue
+# whose file still says open while its GitHub issue is closed, a bare `#N`
+# refused as a possible pull request, and an unreadable mirror answering
+# NOT VERIFIED rather than either verdict. Hermetic, offline, ~0.1 s.
+[private]
+issue-resolver:
+    @python3 scripts/lib/issue_status.py --self-test
+
 # The "Open issues" list in docs/issues/README.md must name EXACTLY the files in
 # docs/issues/. The rule is already written in that file's Conventions #3 —
 # nothing enforced it, and it drifted twice in two consecutive pulls (#0465,

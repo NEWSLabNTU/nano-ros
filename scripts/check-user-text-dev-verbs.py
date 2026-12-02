@@ -52,10 +52,10 @@ is followed by `answers` / `prints`, or starts a line of the message as a
 command to type (unquoted, with arguments or text after it).
 
 MARKER. Advice with no user-tier verb to point at yet carries
-`dev-verb-advice-ok: issue NNNN` in a comment from three lines above the
+`dev-verb-advice-ok: issue #N` in a comment from three lines above the
 `message(` call or the string literal that holds it, down to the line of the
-hit. NNNN must be a TRACKED OPEN issue (`docs/issues/
-NNNN-*.md`, `status: open`), like a gap row of the RFC parity map: a marker
+hit. It must name a TRACKED OPEN issue (a GitHub issue, or an old
+`issue NNNN` that still resolves), like a gap row of the RFC parity map: a marker
 naming a missing or closed issue is refused, and so is a marker that excuses
 nothing. Markdown and Kconfig take no marker.
 
@@ -73,6 +73,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 import cli_aliases  # noqa: E402
+import issue_status as issue_resolver  # noqa: E402
 
 USER_TREES = ("examples/", "integrations/", "packages/cli/cargo-nano-ros/templates/")
 ROOT_DOCS = ("README.md",)
@@ -84,7 +85,8 @@ BINARY_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".pdf", ".bi
 C_LIKE = (".c", ".h", ".cc", ".cpp", ".hpp", ".hh", ".cxx", ".rs", ".template",
           ".jinja", ".ld", ".js", ".ts", ".dts", ".dtsi", ".overlay")
 XML_LIKE = (".xml", ".launch", ".html")
-MARKER = re.compile(r"dev-verb-advice-ok:\s*issue\s+(\d{4})")
+# `issue #N` (a GitHub issue) or an old `issue NNNN` (phase-596 W11f).
+MARKER = re.compile(r"dev-verb-advice-ok:\s*issue\s+(#\d+|\d{4})")
 CMAKE_MODES = {"FATAL_ERROR", "SEND_ERROR", "WARNING", "AUTHOR_WARNING", "DEPRECATION",
                "NOTICE", "STATUS", "VERBOSE", "DEBUG", "TRACE", "CHECK_START",
                "CHECK_PASS", "CHECK_FAIL", "CONFIGURE_LOG"}
@@ -146,19 +148,8 @@ def is_advice(text: str, start: int, end: int) -> bool:
 
 # --- markers ------------------------------------------------------------------
 
-_ISSUE_STATUS: dict[str, str | None] = {}
-
-
-def issue_status(nnnn: str) -> str | None:
-    """`open`, another status, or None when no open-tree issue file exists."""
-    if nnnn not in _ISSUE_STATUS:
-        found = sorted((ROOT / "docs" / "issues").glob(f"{nnnn}-*.md"))
-        status = None
-        if found:
-            m = re.search(r"^status:\s*(\S+)", found[0].read_text(errors="replace"), re.M)
-            status = m.group(1) if m else "unknown"
-        _ISSUE_STATUS[nnnn] = status
-    return _ISSUE_STATUS[nnnn]
+# The one issue lookup (`scripts/lib/issue_status.py`, phase-596 W11f).
+issue_status = issue_resolver.issue_status
 
 
 def marker_in(lines: list[str], lo: int, hi: int) -> tuple[int, str] | None:
@@ -175,11 +166,13 @@ def judge(rel: str, line: int, spelled: str, lines: list[str], lo: int,
     mk = marker_in(lines, lo, line)
     if mk is None:
         return [f"{rel}:{line}: tells the user to run `{spelled}`, a dev-tier verb -- name a "
-                "user-tier verb or action, or mark a gap `dev-verb-advice-ok: issue NNNN` "
+                "user-tier verb or action, or mark a gap `dev-verb-advice-ok: issue #N` "
                 "(RFC-0117 D3)"]
     used.add(mk[0])
     st = status(mk[1])
-    if st != "open":
+    if st == issue_resolver.UNVERIFIED:
+        issue_resolver.why_not_open(mk[1], lambda _n: st)
+    elif st != "open":
         why = "names no tracked issue" if st is None else f"names issue {mk[1]}, which is `{st}`"
         return [f"{rel}:{mk[0]}: dev-verb-advice-ok marker {why} -- a marker needs a tracked "
                 "OPEN issue"]
@@ -411,7 +404,8 @@ def findings(rel: str, text: str, pat: re.Pattern[str], status=issue_status) -> 
 def self_test() -> None:
     """Negative controls on the normal path -- a rule that never fires proves nothing."""
     pat = build_pattern(["sdk-root", "metadata", "ws board-facts", "codegen-system"])
-    st = {"0001": "open", "0002": "resolved"}.get
+    st = {"0001": "open", "0002": "resolved", "#901": "open", "#902": "closed",
+          "#903": issue_resolver.UNVERIFIED}.get
     F = lambda rel, text: findings(rel, text, pat, st)  # noqa: E731
     dv = f"{NROS} dev sdk root"
     # A. advice fires, in every mode.
@@ -456,6 +450,11 @@ def self_test() -> None:
     assert len(F("a.cmake", "# dev-verb-advice-ok: issue 0002\n" + adv)) == 1
     assert len(F("a.cmake", "# dev-verb-advice-ok: issue 0003\n" + adv)) == 1
     assert len(F("a.cmake", "# dev-verb-advice-ok: issue 0001\nmessage(STATUS hi)\n")) == 1
+    assert F("a.cmake", "# dev-verb-advice-ok: issue #901\n" + adv) == []
+    assert len(F("a.cmake", "# dev-verb-advice-ok: issue #902\n" + adv)) == 1
+    assert len(F("a.cmake", "# dev-verb-advice-ok: issue #904\n" + adv)) == 1
+    issue_resolver._REPORTED.add("#903")  # keep the skip ledger out of the self-test
+    assert F("a.cmake", "# dev-verb-advice-ok: issue #903\n" + adv) == []  # NOT VERIFIED
     # B. markdown: every hit, in user trees only; a marker does not excuse it.
     md = f"Run it:\n```bash\n{dv}\n```\nit (`{NROS} dev codegen x`) failed\n"
     assert len(F("examples/x/README.md", md)) == 2
