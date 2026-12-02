@@ -11485,6 +11485,10 @@ mod install_argv_remaps_tests {
         );
     }
 
+    // Without the parameter store, `-p` has nowhere to go and is refused by
+    // name. With it, the override is honoured (phase-482 W5); the counterpart
+    // below holds that, so neither build leaves the flag untested (#5327).
+    #[cfg(not(all(feature = "param-store", feature = "alloc")))]
     #[test]
     fn a_parameter_override_is_refused_by_name() {
         let mut why = [0u8; 256];
@@ -11494,6 +11498,18 @@ mod install_argv_remaps_tests {
             text(&why).contains("`-p`"),
             "reason names the flag: {}",
             text(&why)
+        );
+    }
+
+    #[cfg(all(feature = "param-store", feature = "alloc"))]
+    #[test]
+    fn a_parameter_override_is_honoured_with_the_param_store() {
+        let mut why = [0xAAu8; 64];
+        let rc = call(&[c"prog", c"--ros-args", c"-p", c"x:=1"], &mut why);
+        assert_eq!(rc, NROS_CPP_RET_OK);
+        assert_eq!(
+            why[0], 0xAA,
+            "an accepted vector must not touch the reason buffer"
         );
     }
 

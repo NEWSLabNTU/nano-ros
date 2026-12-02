@@ -8,6 +8,16 @@ feature that gates a test target and every lane that turns such a feature on.
     feature-lanes.py check                      the gate
     feature-lanes.py --self-test                negative controls only
 
+LIB TESTS (#5327). A `#[test]` fn or a test module behind
+`#[cfg(feature = "x")]` inside `src/` is invisible the same way, one level
+down: the lib target builds with the feature off and nextest runs the rest.
+`test_safety_validate_no_crc_interop` sat red on main for that reason. Such a
+site is a gated unit `(crate, <lib:x>)`, reached by the `test-unit` run when
+the workspace graph resolves `x` for a crate it does not exclude, or else by a
+lane that runs the crate's lib (`lib = true`, or no `targets`) with `x` on. A
+feature the crate does not define is dead code for `unexpected_cfgs`, not a
+gap, and is not counted.
+
 WHY PER TARGET. The gate this replaces asked whether each gating FEATURE was
 enabled by some recipe. That is true of `component-runtime-test` while
 `executor_arena_advisory`, gated on it, was in no lane's `--test` list, and of
@@ -106,6 +116,77 @@ def file_cfg_features(rust_text: str) -> list[str] | None:
     if re.search(r"\b(any|not)\s*\(", expr) and "feature" in expr:
         raise ValueError(f"cfg too complex for this gate: #![cfg({expr})]")
     return re.findall(r'feature\s*=\s*"([^"]+)"', expr) or None
+
+
+LIB_CFG = re.compile(r"#\[cfg\((.*)\)\]")
+
+
+def lib_test_gates(rust_text: str) -> list[list[str]]:
+    """The feature sets that gate a `#[test]` fn or a test module in one
+    source file: one list per site, the features its `#[cfg(...)]` requires.
+    Only positive conjunctions count; a `not(...)` or `any(...)` over features
+    is skipped (it holds in some build the lane already runs)."""
+    lines = comments.strip_comments(rust_text, "rust").splitlines()
+    out = []
+    for i, line in enumerate(lines):
+        m = LIB_CFG.search(line.strip())
+        if not m:
+            continue
+        expr = m.group(1)
+        feats = re.findall(r'feature\s*=\s*"([^"]+)"', expr)
+        if not feats or re.search(r"\b(any|not)\s*\(", expr):
+            continue
+        j, attrs = i + 1, [line]
+        while j < len(lines) and lines[j].strip().startswith("#["):
+            attrs.append(lines[j])
+            j += 1
+        nxt = lines[j].strip() if j < len(lines) else ""
+        if any("#[test]" in a for a in attrs) or re.match(r"(pub(\(\w+\))?\s+)?mod\s+\w*tests?\b", nxt):
+            out.append(sorted(set(feats)))
+    return out
+
+
+def gated_lib_tests() -> dict[tuple[str, str], tuple[list[str], str]]:
+    """(crate, `<lib:a+b>`) -> (features, first site) for every cfg-gated lib
+    test whose features the crate defines (#5327)."""
+    out: dict[tuple[str, str], tuple[list[str], str]] = {}
+    manifests = {}
+    for rel in _git_ls("*Cargo.toml"):
+        manifests[(ROOT / rel).parent] = ROOT / rel
+    for rel in _git_ls("*/src/*.rs"):
+        if "/third-party/" in rel or "/generated/" in rel:
+            continue
+        path = ROOT / rel
+        d = path.parent
+        while d != ROOT and d not in manifests:
+            d = d.parent
+        if d not in manifests:
+            continue
+        with open(manifests[d], "rb") as f:
+            doc = tomllib.load(f)
+        crate = doc.get("package", {}).get("name")
+        if not crate:
+            continue
+        defined = set(doc.get("features", {}))
+        defined |= {n for n, v in doc.get("dependencies", {}).items()
+                    if isinstance(v, dict) and v.get("optional")}
+        try:
+            sites = lib_test_gates(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            continue
+        for needs in sites:
+            if not set(needs) <= defined:
+                continue
+            out.setdefault((crate, f"<lib:{'+'.join(needs)}>"), (needs, rel))
+    return out
+
+
+def unit_excludes(body_of=None) -> set[str] | None:
+    """The crates `test-unit` leaves out (`--exclude X`), read from the recipe."""
+    body = (body_of or recipe_body)("test-unit")
+    if body is None:
+        return None
+    return set(re.findall(r"--exclude\s+([A-Za-z0-9_-]+)", body))
 
 
 def gated_targets() -> dict[tuple[str, str], tuple[list[str], str]]:
@@ -265,7 +346,7 @@ def run(runner: str, verbose: bool) -> int:
 # ── check ──────────────────────────────────────────────────────────────────
 
 def problems(reg: dict, gated: dict, unified: dict[str, set[str]] | None,
-             body_of=recipe_body) -> list[str]:
+             body_of=recipe_body, unit_excluded: set[str] | None = None) -> list[str]:
     out: list[str] = []
     classified = set(reg.get("feature", {}))
     for name, entry in {**reg.get("feature", {}), **reg.get("knob", {})}.items():
@@ -299,6 +380,19 @@ def problems(reg: dict, gated: dict, unified: dict[str, set[str]] | None,
             if f not in classified:
                 out.append(f"{crate}::{target} is gated on `{f}`, which [feature.*] does "
                            "not classify (RFC-0051 §7a: config or harness?)")
+        if target.startswith("<lib:"):
+            if crate not in (unit_excluded or set()) and (
+                    unified is None or (crate in unified and set(needs) <= unified[crate])):
+                continue  # the `test-unit` run builds the lib with them on
+            lanes = [l for l in reg.get("lane", []) if l["crate"] == crate
+                     and not l.get("unified") and (l.get("lib") or not l.get("targets"))]
+            if not any(set(needs) <= set(l.get("features", [])) for l in lanes):
+                out.append(
+                    f"{crate}'s lib tests gated on {needs} ({where}) run in NO lane: "
+                    "`test-unit` builds the lib with them off, and no lane runs the lib "
+                    "with them on, so they compile out and read as coverage (#5327). Add "
+                    "a `lib = true` lane in .config/feature-lanes.toml.")
+            continue
         lanes = reached.get((crate, target), [])
         ok = []
         for lane in lanes:
@@ -395,6 +489,24 @@ def self_test() -> None:
     p = config_vocabulary_problems(reg, set())
     assert any("`B`" in m for m in p), p
     assert config_vocabulary_problems(reg, {"B"}) == []
+    # #5327: a cfg-gated lib test.
+    assert lib_test_gates('#[cfg(feature = "a")]\n#[test]\nfn t() {}\n') == [["a"]]
+    assert lib_test_gates('#[cfg(all(test, feature = "a"))]\nmod tests {}\n') == [["a"]]
+    assert lib_test_gates('#[cfg(not(feature = "a"))]\n#[test]\nfn t() {}\n') == []
+    assert lib_test_gates('#[cfg(feature = "a")]\nfn helper() {}\n') == []
+    lib = {("c", "<lib:a>"): (["a"], "src/x.rs")}
+    # Off in the workspace run and in no lane: the zenoh `safety-e2e` shape.
+    p = problems({"feature": reg["feature"]}, lib, {"c": set()}, body)
+    assert any("lib tests gated on ['a']" in m for m in p), p
+    # The workspace run resolves it: reached.
+    assert problems({"feature": reg["feature"]}, lib, {"c": {"a"}}, body) == []
+    # ... unless test-unit excludes the crate.
+    p = problems({"feature": reg["feature"]}, lib, {"c": {"a"}}, body, unit_excluded={"c"})
+    assert p, p
+    # A lib lane with the feature reaches it.
+    reg_l = {"feature": reg["feature"],
+             "lane": [{"runner": "r1", "crate": "c", "features": ["a"], "lib": True}]}
+    assert problems(reg_l, lib, {"c": set()}, body) == []
     # An undeclared file in an autotests=false crate.
     p = problems(reg, {("c", "t3"): (["<undeclared>"], "z")}, None, body)
     assert any("autotests" in m for m in p), p
@@ -419,7 +531,8 @@ def check() -> int:
             "feature-lanes",
             f"the test-unit lanes' feature-unification claims: `cargo metadata --offline` "
             f"failed ({type(e).__name__}) — fetch the root workspace's dependencies")
-    found = problems(reg, gated, unified)
+    lib = gated_lib_tests()
+    found = problems(reg, {**gated, **lib}, unified, unit_excluded=unit_excludes())
     variants = matrix_config_variants(MATRIX_RS.read_text(encoding="utf-8"))
     if not variants:
         found.append(f"no `pub enum Config` found in {MATRIX_RS.relative_to(ROOT)}")
@@ -431,7 +544,8 @@ def check() -> int:
             sys.stderr.write(f"  - {m}\n")
         return 1
     n_cfg = sum(1 for e in reg.get("feature", {}).values() if e["class"] == "config")
-    print(f"feature-lanes: OK — {len(gated)} gated target(s), each in a lane with its "
+    print(f"feature-lanes: OK — {len(gated)} gated target(s) and {len(lib)} cfg-gated lib "
+          f"test set(s), each in a lane with its "
           f"features; {len(reg.get('lane', []))} lane(s); "
           f"{len(reg.get('feature', {}))} gating feature(s) classified ({n_cfg} config)")
     return skipped
