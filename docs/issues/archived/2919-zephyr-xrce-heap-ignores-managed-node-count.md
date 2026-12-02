@@ -1,12 +1,13 @@
 ---
 id: 2919
 title: "A second managed node does not fit the Zephyr heap: each one boxes 44,200 bytes of service servers, and the heap default is a constant"
-status: open
+status: resolved
 type: bug
 severity: medium
 area: [lifecycle, sizing, zephyr, xrce]
 related: [phase-554, issue-2904, issue-1551, issue-2070]
 found: 2026-11-24
+resolved: 2026-12-02
 ---
 
 ## What happens
@@ -144,3 +145,12 @@ line is `nros: heap peak 172688 of 280784 bytes`: 251,120 - 2 x 39,216, the
 drop predicted. The old flat 196,608 B arm would also hold that peak, with
 about 24 KB spare; that arm was not run.
 
+
+## Resolved (2026-12-02)
+
+Both parts are on main: the heap derivation (#4569) and the lifecycle
+buffers (#4808, merged 2026-11-28). The one-machine base those buffers
+left about 39 KB too high is lowered in
+[issue 2953](2953-lifecycle-heap-arms-priced-old-buffers.md), where the
+two-machine XRCE image re-boots on its new derived floor (218,832 B, peak
+163,920).

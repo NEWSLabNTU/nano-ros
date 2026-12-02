@@ -1,0 +1,1 @@
+A Zephyr image with one lifecycle state machine gets a 132 KiB heap by default, down from 192 KiB: the old default still priced the machine's services at their former buffer size. A heap stated below what the image's own parameter and lifecycle services allocate is now refused at configure, naming the bytes, instead of building an image that stops at boot.

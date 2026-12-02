@@ -368,18 +368,16 @@ Acceptance:
 
 Owner: nros 139 (2026-11-24).
 
-- **Status:** OPEN. In progress: the lifecycle servers' buffers are sized for
-  their messages, 1,744 B per machine where they were 40,960, and the heap
-  floor prices that (issue 2919's progress; the one-machine heap bases that
-  still price the old buffers are [issue 2953](../issues/2953-lifecycle-heap-arms-priced-old-buffers.md)).
-  The `ZENOH_MAX_QUERYABLES` help is corrected (both families counted, the
-  lifecycle one per managed node). Still open below: the double count.
-  Ahead of W7 (manager ruling 2026-11-24): two managed nodes
-  on Zephyr XRCE do not boot, because each machine boxes 44,200 bytes of service
-  servers on a heap whose default does not count them
-  ([issue 2919](../issues/2919-zephyr-xrce-heap-ignores-managed-node-count.md)).
-  Its heap derivation is in PR #4569; sizing those buffers for lifecycle
-  messages is this item.
+- **Status:** OPEN. Done: the lifecycle servers' buffers are sized for their
+  messages, 1,744 B per machine where they were 40,960, and the heap floor
+  prices that ([issue 2919](../issues/archived/2919-zephyr-xrce-heap-ignores-managed-node-count.md),
+  resolved: two managed nodes on Zephyr XRCE boot on the derived heap). The
+  Zephyr one-machine base is re-measured at 132 KiB, and a stated heap below
+  what the services themselves allocate is refused at configure
+  ([issue 2953](../issues/archived/2953-lifecycle-heap-arms-priced-old-buffers.md),
+  resolved). The `ZENOH_MAX_QUERYABLES` help is corrected (both families
+  counted, the lifecycle one per managed node). Still open below: the double
+  count (owner: nros 175, 2026-11-24).
 
 - **Cyclone and XRCE:** each managed node gets its own five service reader and
   writer pairs and its `transition_event` writer (cost accepted, ruled

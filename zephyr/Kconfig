@@ -1906,8 +1906,8 @@ config NROS_MEMORY_HEAP_BYTES
       (defaults 128 KiB and 32 KiB).
 
       A PARAM_SERVICES image, one whose launch seeds a parameter
-      (NROS_PARAMS_STORE), and a LIFECYCLE one get 192 KiB: those capabilities
-      allocate their services' buffers from this arena, and nothing sized it
+      (NROS_PARAMS_STORE), and a LIFECYCLE one get more than the default (the
+      arms below): those capabilities allocate their services' buffers from this arena, and nothing sized it
       from the declaration, so such an image LINKED and then halted at boot.
 
       The PARAMETER STORE is NOT in this arena any more. Those two symbols are
@@ -1929,7 +1929,24 @@ config NROS_MEMORY_HEAP_BYTES
       five services, each owning a 2 x 4,096-byte buffer pair); the Rust
       params image at 114,144 without it, and the lifecycle and qos images'
       peaks less the store at 113,904 and 120,896.
-      Worst + the 24,576-byte floor is 145,472, hence 192 KiB for LIFECYCLE.
+      Worst + the 24,576-byte floor was 145,472, hence 192 KiB for LIFECYCLE
+      while each lifecycle server owned a 2 x 4,096-byte buffer pair.
+
+      The LIFECYCLE arm is 132 KiB since those servers' buffers were sized for
+      the lifecycle messages (1,744 B a machine, where they were 40,960).
+      MEASURED on one-machine images (each image's last `nros: heap peak`
+      line, Zephyr 3.7): mps2_an385 XRCE, one managed C talker, 108,128 over
+      130 s of publishing; native_sim/native/64 zenoh, features'
+      zephyr_rust_lifecycle 65,072, zephyr_rust_qos 81,296 (two
+      parameter-serving nodes), zephyr_cpp_params 43,072. The XRCE image is
+      the worst: 108,128 + the 24,576-byte floor is 132,704, hence 132 KiB
+      (135,168).
+
+      A stated value below what the image's services themselves allocate is
+      refused at configure: each parameter-serving node's 12 x
+      PARAM_SERVICE_BUFFER_SIZE bytes of buffers, and each lifecycle machine's
+      1,744 B of buffers (plus its five 648-byte server handles on XRCE). That
+      is a lower bound, never a size: an image stated at it does not boot.
 
       An image with param_services (or a seeded store) and no lifecycle gets
       112 KiB, Rust included: the 64 KiB default plus the 46,848-byte
@@ -1947,12 +1964,12 @@ config NROS_MEMORY_HEAP_BYTES
       node's six parameter services owns a 2 x PARAM_SERVICE_BUFFER_SIZE
       buffer pair. So an image serving them on several nodes does not fit
       112 KiB: the four-node derived-sched-tasks image ran it dry at boot.
-      The same holds for the 192 KiB lifecycle arm, which was measured when
-      a lifecycle state machine owned five such pairs; its servers' buffers
-      are now sized for the lifecycle messages, 1,744 B per machine. So on
+      The same holds for the lifecycle arm, which is priced on ONE
+      machine: each further machine adds its servers' 1,744 B of lifecycle
+      buffers plus a measured remainder. So on
       Zephyr the param_services and
       lifecycle arms are the -1 derive sentinel. The configure starts from
-      the arm the image had (112 KiB for param_services, 192 KiB for
+      the arm the image had (112 KiB for param_services, 132 KiB for
       lifecycle) and adds (nodes - 1) x (12 x PARAM_SERVICE_BUFFER_SIZE) and
       (machines - 1) x 1,744 B of lifecycle buffers, each plus a measured
       remainder, from the counts in the image's entity inventory
