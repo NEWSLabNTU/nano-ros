@@ -1,0 +1,1 @@
+Every row of the stack-floor table now records the walk under the order-independent search, and states whether that walk is the exact deepest path or a per-cycle bound. No floor and no stamped template stack changes.

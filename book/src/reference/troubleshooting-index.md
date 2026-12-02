@@ -253,10 +253,13 @@ nros-stack-floor: ERROR: the OPEN stack is 26624 B, below the measured floor 563
 Every build of an embedded image works out a stack floor for the thread that
 opens nano-ros and runs its executor. It walks the compiled code for the
 deepest call path, counts every indirect call as able to reach every function
-it could reach, and adds a margin. That makes it a heuristic floor: it usually
-sits well above the stack the image really uses, because no run takes every
-path the walk allows, and it is not a proof that a larger stack never
-overflows. An exact search that would tighten it is not done yet.
+it could reach, and adds a margin. Where the search finishes, the walk is the
+deepest path exactly. Where it would take too long, which is usual on a full
+image because its calls form one large cycle, the walk is a bound instead:
+every function in the cycle is counted once. Either way it usually sits well
+above the stack the image really uses, because no run takes every path the
+walk allows, and a bound can sit far above it. A stack below an unmeasured
+image's floor is reported and never refused.
 
 An image template whose real peak has been observed on a run is measured.
 For a measured image, a stack below the floor fails the build, and the

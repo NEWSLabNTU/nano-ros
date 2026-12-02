@@ -1,10 +1,10 @@
 # Phase 592 — Stack-floor walk precision
 
-**Status (2026-12-02). OPEN: W1-W4 and W3b are done (W4 under the
+**Status (2026-12-03). OPEN: W1-W4, W3b and W6 are done (W4 under the
 reversed Q3: a sound per-cycle bound, RFC-0143 D3b, ruled 2026-12-02); W5 is
-BLOCKED (deferred on its measurement); W6 is open.** Implements
+BLOCKED (deferred on its measurement), and issue 2658 stays open with it.** Implements
 [RFC-0143](../design/0143-stack-walk-precision.md). Closes
-[issue 2550](../issues/2550-stack-walk-order-dependent-under-cycles.md) and
+[issue 2550](../issues/archived/2550-stack-walk-order-dependent-under-cycles.md) and
 [issue 2658](../issues/2658-stack-floor-walk-over-estimates-graph-and-param-images.md).
 Follows [phase-557](phase-557-stack-floor-measured-frames.md), whose W7f
 (field-sensitive binding) stopped at its checkpoint and reopens here as W3,
@@ -258,11 +258,53 @@ RFC-0143 Q3 (2026-11-27) is REVERSED, and option (b) is adopted:
 
 ### W6 — Wording and rows
 
-- **Owner:** unassigned.
-- **Status:** OPEN
+- **Owner:** host 133 session.
+- **Status:** DONE (2026-12-03; issue 2658 stays open with W5)
 - Docs, warnings and `report.json` drop "heuristic floor, order-dependent";
   `[[observed]]` rows' `walk_floor` re-measured under W4 (a floor never drops
   only because the walk order changed; it may drop because the walk is now
   exact, and that is recorded with the measurement).
+- Every `[[observed]]` and `[[drift]]` row is re-recorded under W4's walk and
+  states the basis it was recorded under (`walk_basis`). The drift check's
+  former-basis comparison (`row_walk`) then has no row left to serve and goes.
+  Each row's drift is recorded in the PR, one row at a time.
+- **The C FreeRTOS template row stays a `[[drift]]` row** (user ruling
+  2026-12-03, keeping issue 2653's 2026-11-16 ruling). Its walk is a 147,968 B
+  cycle bound against the 65,536 B stack the tutorial ships, nowhere near the
+  "within reach of the shipped stack" condition for a measured row. So every
+  build of a stock `nros new` C FreeRTOS talker prints that its stack is below
+  an UNMEASURED floor that is an UPPER BOUND, not a size to set. This is
+  expected noise: the image was seen to peak at 11,584 B under QEMU. It goes
+  when W5's per-task roots shrink the walk, and not by measuring the row.
 - **Acceptance:** `git grep -n 'order-dependent'` over docs and scripts
-  finds only history; issues 2550 and 2658 resolved.
+  finds only history; every row states `walk_basis`; issue 2550 resolved.
+  Issue 2658 does not close here: its test is a floor within the lane's
+  margin of two images' peaks, which the bound does not meet, and its
+  remaining item (per-task roots) is W5.
+- **Measured (2026-12-03, host 133, main 4cf50bd825).** Every walked row
+  re-walked by `scripts/stack-floor-drift.py --only <row>`, one row at a time.
+  Every one is a cycle bound: the exact search spent its 10,000,001 steps.
+
+  | Row | Role | Recorded | Re-recorded | Former heuristic | Cycle (fn) |
+  | --- | --- | ---: | ---: | ---: | ---: |
+  | `talker/c/zenoh@mps2-an385-freertos` (drift) | OPEN | 52,308 | 147,968 | 48,472 | 1,029 |
+  | `action-server/rust/zenoh@nucleo-f767zi-zephyr` | OPEN | 103,240 | 169,840 | 65,916 | 791 |
+  | `talker/rust/zenoh@nucleo-f767zi-zephyr` | OPEN | 66,776 | 165,856 | 63,680 | 784 |
+  | `action-server/rust/zenoh@mps2-an385-zephyr` | OPEN | 108,152 | 176,904 | 75,080 | 1,004 |
+  | `talker/rust/zenoh@mps2-an385-zephyr` | OPEN | 72,084 | 172,808 | 68,888 | 993 |
+  | `qemu_bsp_talker_bringup@mps2-an385-baremetal` | OPEN | 79,728 | 248,284 | 81,632 | 938 |
+  | `pubsub_bringup@zephyr_cortex_m_talker_clock_sntp_resync` | SNTP_RESYNC | 90,728 | 181,196 | 72,008 | 1,240 |
+  | `talker/c/zenoh@nucleo-f767zi-zephyr` | OPEN | 72,000 | 188,516 | 69,768 | 1,134 |
+
+  The qemu bare-metal row also records `walk_floor = 253924`: the merge queue
+  walked that on 2026-12-02 (run 46896059957), 2.3 % above host 133, so the
+  drift check's 2 % band holds both.
+
+  `threadx_linux_rs_talker_bringup@threadx-linux` is `unwalked` (sized from
+  its peak) and has no walk to re-record. No floor and no stamped stack moves:
+  every `[[observed]]` row carries `upper_bound`, so its floor and `nros new`'s
+  stamp are its peak plus the margin, and the drift row sizes nothing. The
+  former-basis comparison is gone: `row_walk` compares a row with the walk and
+  notes a build whose basis differs from the row's. `WALK_ORDERS` stays,
+  narrowed to choosing the path a report prints and the `upper_bound` edge it
+  names; its depth (`heuristic_depth`) is reported and decides nothing.
