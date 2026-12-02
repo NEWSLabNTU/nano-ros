@@ -847,10 +847,10 @@ def third_compile_problems(
             "bare reason."
         )
     for path, why in sorted(KNOWN_UNSHARED_COMPILES.items()):
-        if not re.fullmatch(r"issue \d{4}", why):
+        if not re.fullmatch(r"issue #[1-9]\d*|issue \d{4}", why):
             bad.append(
                 f"KNOWN_UNSHARED_COMPILES[{path}] = {why!r} — an entry must name a tracked "
-                "issue (`issue NNNN`), because an untracked exemption is the silence this "
+                "issue (`issue #N`), because an untracked exemption is the silence this "
                 "check exists to break."
             )
         elif path not in hits:
