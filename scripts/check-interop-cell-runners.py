@@ -513,7 +513,8 @@ def runners() -> dict[str, list[str]]:
 
 # --- the ledger ----------------------------------------------------------
 
-ISSUE_REF = re.compile(r"\bissue\s+(\d{4})\b")
+# A GitHub `issue #N` (phase-596 W11f) or an old `issue NNNN`.
+ISSUE_REF = re.compile(r"\bissue\s+(#[1-9]\d*|#?\d{4})\b")
 
 
 def parse_ledger(text: str) -> tuple[list[str], list[str]]:
@@ -534,7 +535,7 @@ def parse_ledger(text: str) -> tuple[list[str], list[str]]:
         if not sep or not ISSUE_REF.search(reason):
             problems.append(
                 f"  {LEDGER.name}:{lineno}: `{cid}` names no tracked issue.\n"
-                f"      Every entry is debt somebody owns -- write `# issue NNNN`\n"
+                f"      Every entry is debt somebody owns -- write `# issue #N`\n"
                 f"      and the reason, or an exclusion nobody can close becomes\n"
                 f"      permanent."
             )

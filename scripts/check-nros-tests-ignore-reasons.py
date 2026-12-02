@@ -29,7 +29,8 @@ SCOPE = "packages/testing/nros-tests"
 # An attribute line: `#[ignore]` or `#[ignore = "..."]`, possibly continued
 # onto later lines with `\`.
 IGNORE = re.compile(r"^\s*#\[ignore\b")
-ISSUE = re.compile(r"\bissue[s]?\s+#?\d{3,4}\b|#\d{3,4}\b", re.I)
+# An old id (`issue 0883`) or a GitHub issue (`issue #N`, any width).
+ISSUE = re.compile(r"\bissue[s]?\s+#?\d{3,4}\b|#\d{3,}\b", re.I)
 
 
 def attributes(text):

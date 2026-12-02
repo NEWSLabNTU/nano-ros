@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """check-changelog-issue-links: release notes carry no issue reference.
 
-A changelog fragment named `NNNN.<type>.md` carries the docs/issues id NNNN,
-not a GitHub issue number. towncrier renders that number through
+A changelog fragment named `NNNN.<type>.md` carries an issue number: an old
+docs/issues id, or (since phase-596 moved issues to GitHub) a GitHub issue
+number. Release notes cite neither. towncrier renders that number through
 `[tool.towncrier] issue_format`, and the old format turned it into a link to
 `github.com/NEWSLabNTU/nano-ros/issues/NNNN`: an unrelated GitHub item (the
 0.6.0 notes linked `2041` to a PR about something else). A bare `#NNNN` is no
-better, since a reader cannot look the id up. So the format must render
-nothing, and CHANGELOG.md must hold no such link.
+better, since a reader cannot tell which numbering it is in. So the format
+must render nothing, and CHANGELOG.md must hold no such link: release notes
+describe the change in user words and carry no ids.
 
 Three readings:
 
@@ -60,8 +62,8 @@ def config_problems(pyproject: str) -> list[str]:
     rendered = fmt.format(issue=PROBE_ISSUE)
     if rendered:
         return [f"pyproject.toml: `issue_format` renders issue {PROBE_ISSUE} as "
-                f"{rendered!r}; a fragment's number is a docs/issues id, so render "
-                "nothing (\"\")"]
+                f"{rendered!r}; release notes carry no issue number, old id or "
+                "GitHub, so render nothing (\"\")"]
     return []
 
 
@@ -136,7 +138,8 @@ def self_test() -> int:
         ("an unset format", bool(config_problems(unset))),
         ("the repo's format passes", not config_problems(pyproject)),
         ("a CHANGELOG link", bool(changelog_problems(
-            "- x. ([#1](https://github.com/NEWSLabNTU/nano-ros/issues/1))"))),
+            # Split so check-prose-issue-refs does not read the fixture as a citation.
+            "- x. ([#1](https://github.com/NEWSLabNTU/nano-ros/" "issues/1))"))),
         ("a CHANGELOG without one", not changelog_problems("- x.\n")),
     ]
     cmd = towncrier()
