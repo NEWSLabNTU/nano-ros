@@ -1,8 +1,7 @@
 # Phase 582 — Wall-clock source
 
-**Status (2026-11-26). OPEN: W2, W3 and W4 are done; W1 is open (see its
-Status line). Open issues: 2839 (fix on main, its Zephyr cells running), 2897
-(the 64-bit Arm stack walk, in progress), 2846, 2866. Owner: nros 139.** Implements [RFC-0141](../design/0141-wall-clock-source.md): one selected
+**Status (2026-12-02). DONE: W1 to W4 are on main, and the issues found on
+the way (2839, 2897, 2846, 2866) are resolved. Owner: nros 139.** Implements [RFC-0141](../../design/0141-wall-clock-source.md): one selected
 wall-clock source per image, behind the one wall-clock symbol. A board can
 supply its clock, every source that can fail falls under one stated policy,
 and the libc shims answer from the same symbol.
@@ -26,7 +25,7 @@ SNTP never re-acquires. A consumer's board hook papers over that with
 
 ### W1 — The seam: source knob, board hook, one offset store
 
-- **Status:** OPEN
+- **Status:** DONE (2026-12-02, W1a to W1d on main; issue 2846's 64-bit Arm stack row with them)
 - **Owner:** nros 139
 - Landed in four PRs, in order:
   - **W1a:** the one offset store, `nros/clock_epoch.h` (RFC-0141 D3), and
@@ -288,7 +287,7 @@ SNTP never re-acquires. A consumer's board hook papers over that with
 
 - **Status:** DONE (2026-11-26). The table (W4a) and the how-to (W4b, #4635)
   are on main, and the board-package guide
-  ([Add a board](../../book/src/extending/add-a-board.md), step 4) now names
+  ([Add a board](../../../book/src/extending/add-a-board.md), step 4) now names
   the hook, the platforms that accept `board` and how to select it, and
   points at the how-to for the hook's contract and its link rule (the
   guide's word budget leaves room for a pointer only).
@@ -342,7 +341,7 @@ SNTP never re-acquires. A consumer's board hook papers over that with
     It self-tests ten planted tables on each run.
   - Still open: the board-package guidance bullets above.
 - **Notes (W4b, 2026-11-23): the board guidance, in the book.** The how-to
-  [Set the wall clock from the board](../../book/src/guide/deploy/set-the-wall-clock-from-the-board.md)
+  [Set the wall clock from the board](../../../book/src/guide/deploy/set-the-wall-clock-from-the-board.md)
   states the three bullets above: selecting `board` (and a fallback list),
   the hook's contract in Rust, C and C++ tabs with the link rule
   (`LINK_DEPENDS` for an archive under CMake), the settle window and both
@@ -352,44 +351,44 @@ SNTP never re-acquires. A consumer's board hook papers over that with
 
 ## Links
 
-- [Issue 0758](../issues/archived/0758-platform-sntp-epoch-source.md): SNTP, re-acquire, failure
+- [Issue 0758](../../issues/archived/0758-platform-sntp-epoch-source.md): SNTP, re-acquire, failure
   policy, and the board-time section (D4). W1, W3.
-- [Issue 2691](../issues/archived/2691-freertos-tick-count-answers-as-wall-clock.md):
+- [Issue 2691](../../issues/archived/2691-freertos-tick-count-answers-as-wall-clock.md):
   W2.
 - phase-478 gap 5.4 (no board time source over serial).
-- [Issue 2866](../issues/archived/2866-board-clock-resync-interval.md)
+- [Issue 2866](../../issues/archived/2866-board-clock-resync-interval.md)
   (resolved): `board` is re-asked on `clock.board_resync_interval_ms`, on a
   task whose stack is `clock.board_resync_stack_bytes`, through the shared
   helper `nros/clock_resync.h` (RFC-0141 D2).
-- [Issue 2841](../issues/archived/2841-c-configure-builds-component-exes-against-image-runtime.md)
+- [Issue 2841](../../issues/archived/2841-c-configure-builds-component-exes-against-image-runtime.md)
   (resolved): W1d's C stub-board image now builds and runs.
-- [Issue 2875](../issues/archived/2875-sntp-dns-socket-service-stack-64bit.md)
+- [Issue 2875](../../issues/archived/2875-sntp-dns-socket-service-stack-64bit.md)
   (resolved): the SNTP source's `select DNS_RESOLVER` pulls in Zephyr's
   socket service thread; the module now sizes its stack on 64-bit, so an
   image that names `sntp` configures.
-- [Issue 2839](../issues/archived/2839-zephyr-platform-clock-source-always-answers.md)
+- [Issue 2839](../../issues/archived/2839-zephyr-platform-clock-source-always-answers.md)
   (resolved): three W1 gaps from the ASI validation; Zephyr's `platform` no
   longer answers with no clock behind it, so `epoch_failure = halt` can halt.
   The three Zephyr clock cells pass on 3.7 and 4.4.
 
-- [Issue 2883](../issues/archived/2883-zephyr-clock-halt-unreachable-after-platform.md)
+- [Issue 2883](../../issues/archived/2883-zephyr-clock-halt-unreachable-after-platform.md)
   (resolved, superseded): `halt` after a list ending in `platform` was
   unreachable on a port with no wall clock. RFC-0141 D1's 2026-11-22
   amendment (issue 2839) made `platform` stop answering there, so `halt`
   halts, and the ClockHalt cell checks it. Found by the island (phase-478 I43).
-- [Issue 2884](../issues/archived/2884-sntp-resync-paced-on-guest-time.md): the SNTP
+- [Issue 2884](../../issues/archived/2884-sntp-resync-paced-on-guest-time.md): the SNTP
   re-sync interval ran on guest time, so on an FVP racing an idle guest a
   10 s interval re-queried several times a real second. Ruled 2026-11-24: it
   is paced on the server's clock (D5). Resolved 2026-11-28 on the island's
   FVP lane: the interval holds from the third answer on, apart from a server
   step (the acceptance as amended by the user; phase-478 I44).
-- [Issue 2897](../issues/archived/2897-a53-stack-walk-refuses-aarch64-builtins.md):
+- [Issue 2897](../../issues/archived/2897-a53-stack-walk-refuses-aarch64-builtins.md):
   the stack-floor walk refuses every root on a 64-bit Arm Zephyr image (no
   aarch64 libgcc builtins row, no arm64 arch-entry frames), so W3's SNTP
   re-sync thread has no measured 64-bit floor yet; its 8,192 B default rests
   on the consumer's measured peak (in flight on #4632).
 
-- [Issue 2935](../issues/archived/2935-freertos-board-late-tick-lower-bound-flake.md):
+- [Issue 2935](../../issues/archived/2935-freertos-board-late-tick-lower-bound-flake.md):
   `clock-board-freertos`'s `board-late` holds a tick-measured duration to a
   lower bound, which fails under host load. Resolved: the bound moved to the
   host clock.
