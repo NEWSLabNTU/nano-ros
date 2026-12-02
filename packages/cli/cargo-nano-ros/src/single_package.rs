@@ -1,19 +1,11 @@
-//! The single-package front door (RFC-0116 D6, phase-525 W2).
+//! Growing a single package into a workspace.
 //!
-//! `nros new <name> --board <board> --template <role>` writes ONE package: a
-//! `system.toml` with one `[image.<id>]` naming the board, one node from the
-//! role template, the manifest beside it, and the README below. Nothing in it
-//! is a workspace word, and the build settings for the board are rendered under
-//! `build/` by `nros sync` / `nros build` (RFC-0098 D1), never written here.
-//!
-//! The README is the first chapter's text: the book includes this template,
-//! so the package and the chapter cannot describe two different things. Its
-//! build lines are [`crate::scaffold::next_steps`], the lines `nros new`
-//! prints, so the README, the terminal and the chapter are one set of lines.
-//!
-//! [`grow_workspace`] is the other half of D6: when the reader wants a second
-//! node, `nros new <ws> --workspace --from <package>` carries the node into a
-//! workspace unchanged, with the package's `system.toml` as its bringup.
+//! `nros new` writes a workspace (RFC-0116 D6 as amended, RFC-0121 D1/D4); the
+//! single-package front door it used to have is gone (phase-531 W4, its dead
+//! scaffold deleted in W7). A package an earlier `nros new` wrote still grows:
+//! `nros new <ws> --workspace --from <package>` ([`grow_workspace`]) carries
+//! its node into a workspace unchanged, with the package's `system.toml` as
+//! its bringup.
 
 use std::{
     fs,
@@ -21,41 +13,6 @@ use std::{
 };
 
 use eyre::{Result, bail};
-use nros_lang::Language;
-
-use crate::node_role::Role;
-
-/// The README template. `@NAME@`, `@TEMPLATE@`, `@SUMMARY@`, `@IMAGE@`,
-/// `@BOARD@` and `@STEPS@` are replaced; nothing else is a token.
-pub const README_TEMPLATE: &str = include_str!("../templates/single-package/README.md");
-
-/// What [`render_readme`] fills in.
-pub struct ReadmeFacts<'a> {
-    pub name: &'a str,
-    pub role: Role,
-    pub image_id: &'a str,
-    pub board: &'a str,
-    pub lang: Language,
-    pub platform: &'a str,
-}
-
-/// The scaffolded package's README: [`README_TEMPLATE`] with the package's own
-/// facts, and the build lines `nros new` printed (less the `cd`, since the
-/// README is read from inside the package).
-#[must_use]
-pub fn render_readme(f: &ReadmeFacts<'_>) -> String {
-    let steps: Vec<String> = crate::scaffold::next_steps(f.name, f.lang, f.platform)
-        .into_iter()
-        .filter(|l| !l.starts_with("cd "))
-        .collect();
-    README_TEMPLATE
-        .replace("@NAME@", f.name)
-        .replace("@TEMPLATE@", f.role.name())
-        .replace("@SUMMARY@", f.role.summary())
-        .replace("@IMAGE@", f.image_id)
-        .replace("@BOARD@", f.board)
-        .replace("@STEPS@", &steps.join("\n"))
-}
 
 /// The one `[image.<id>]` a scaffolded package's `system.toml` declares, as
 /// `(id, board)`. `None` when the file does not hold exactly one.
@@ -216,11 +173,15 @@ pub fn grow_workspace(ws: &Path, from: &Path, force: bool) -> Result<PathBuf> {
     Ok(bringup)
 }
 
-/// The scaffolded manifest as a node package's: the same file less the
-/// `[[bin]]` table, the generated selection dependency (`<pkg>_nros_selection`,
-/// written by sync only for a package that is its own image) and the
-/// `# nros-managed` message rows, which sync rewrites for the workspace's own
-/// `generated/` on the next `nros sync`. Comments and every other line stay.
+/// The package's manifest as a node package's: the same file less the
+/// `[[bin]]` table, the generated selection dependency (`<pkg>_nros_selection`)
+/// and the `# nros-managed` message rows, which sync rewrites for the
+/// workspace's own `generated/` on the next `nros sync`. Comments and every
+/// other line stay.
+///
+/// Nothing generates a selection dependency any more; the row is still removed
+/// because the package being grown was written by an earlier `nros new`, and a
+/// node package that kept it would name a crate nothing writes.
 fn node_manifest(manifest: &str, pkg: &str) -> String {
     let selection = format!("{}_nros_selection", pkg.replace('-', "_"));
     let mut out = Vec::new();
@@ -343,32 +304,6 @@ fn copy_filtered(from: &Path, to: &Path, rel: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_readme_names_no_internal_id_and_leaves_no_token() {
-        let r = render_readme(&ReadmeFacts {
-            name: "sensor_node",
-            role: Role::Talker,
-            image_id: "mps2-an385-baremetal",
-            board: "mps2-an385-baremetal",
-            lang: Language::Rust,
-            platform: "baremetal",
-        });
-        assert!(!r.contains('@'), "an unreplaced token:\n{r}");
-        assert!(r.contains("board = \"mps2-an385-baremetal\""), "{r}");
-        assert!(r.contains("nros build"), "{r}");
-        assert!(!r.contains("cd sensor_node"), "{r}");
-        for word in [
-            "phase-",
-            "Phase ",
-            "issue ",
-            "RFC-",
-            "bringup",
-            "launch.xml",
-        ] {
-            assert!(!r.contains(word), "`{word}` in the README:\n{r}");
-        }
-    }
 
     #[test]
     fn sole_image_reads_one_and_refuses_two() {

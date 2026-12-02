@@ -1,7 +1,7 @@
 //! `nros new <name>` — Phase 111.A.4.
 //!
-//! Forwards to `cargo_nano_ros::scaffold::scaffold_package` so the CLI
-//! stays in lockstep with the shared scaffolding implementation.
+//! Writes a workspace through `cargo_nano_ros::scaffold::scaffold_component_at`,
+//! the shared scaffolding implementation.
 //!
 //! The node is the `--template` role (phase-517 W12), and the package flags
 //! mirror `ros2 pkg create`: `--node-name`, `--dependencies`, `--license`,

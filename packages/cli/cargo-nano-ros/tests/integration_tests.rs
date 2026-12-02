@@ -724,7 +724,7 @@ mod component_scaffold {
     use cargo_nano_ros::scaffold::{ComponentScaffoldConfig, scaffold_component};
     use std::sync::Mutex;
 
-    // The scaffolder writes cwd-relative (matching `scaffold_package`), so the
+    // The scaffolder writes cwd-relative, so the
     // test chdir's; serialize so it never races a sibling that does the same.
     static CWD_LOCK: Mutex<()> = Mutex::new(());
 
