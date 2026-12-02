@@ -521,30 +521,36 @@ dist.macos-arm64 = { url = "https://ziglang.org/download/0.17.1/zig-aarch64-maco
 # COMPILER_LAUNCHER) when it is on PATH, so provisioning it halves clean / CI
 # rebuilds (measured ~46% host, ~22% embedded — docs/development/build-ux-audit.md).
 #
-# PREBUILT (issue 1273 / RFC-0099 D4): upstream publishes musl-linked release
-# assets — `-unknown-linux-musl` on both Linux arches — so the dist is
-# STATICALLY linked and carries no runtime closure at all (`ldd` on the
-# downloaded x86_64 binary prints `statically linked`; verified 2026-09-11).
-# That is strictly better than the `[tool.mdbook]` musl choice: there is no
-# glibc floor to worry about (RFC-0099 D5) because there is no dynamic libc
-# dependency in the first place. Each archive holds a `<triple>/{sccache,
-# LICENSE,README.md}` directory rather than the `<prefix>/bin` shape the
-# mirror's own dists use, so `install` extracts just the binary by member
-# path (the `-O` stdout-extract form works identically under GNU and BSD
-# tar, unlike a glob that needs `--wildcards` on GNU only).
+# PREBUILT from OUR FORK since 0.17.0-nros2 (phase-596 W6b): NEWSLabNTU/sccache
+# `nano-ros-v0.17.0-patches` = mozilla's v0.17.0 + one commit, e96ffc6f
+# ("feat(rust): apply SCCACHE_BASEDIRS to Rust hash keys"). Upstream 0.17.0
+# applies `SCCACHE_BASEDIRS` to C/C++ preprocessor output only; its Rust hasher
+# hashes the cwd, every argument and the `CARGO_*` env values as given, so the
+# same crate built from two checkout paths never shared an entry (measured on
+# this workspace: 0.44 %). With the patch: 95.73 %. Keys of a build with no
+# basedirs are unchanged. Not in the patch: cargo's `-C metadata` for a path
+# dependency outside its workspace root still names the path.
+#
+# Built by nano-ros-sdk `scripts/build-sccache.sh` the way mozilla releases it:
+# Linux for the host's `*-unknown-linux-musl` triple with vendored OpenSSL, so
+# the dist is STATICALLY linked and carries no runtime closure (the script
+# refuses a binary with a PT_INTERP or a DT_NEEDED; verified on the published
+# x86_64 asset). There is no glibc floor (RFC-0099 D5) because there is no
+# dynamic libc. macOS is built with MACOSX_DEPLOYMENT_TARGET=14.0. The
+# tarballs use the mirror's own `bin/` shape, so no `install` is needed.
 [tool.sccache]
-version = "0.17.0-nros1"
+version = "0.17.0-nros2"
 need = "opt-in"
-upstream = "0.17.0" # = source.ref (mozilla/sccache release tag, without the `v`)
+upstream = "e96ffc6fc7eaa07108e9aabd283b18f6fb6e7242" # = source.ref: the patch commit on NEWSLabNTU/sccache
 smoke = [
     { run = "bin/sccache --version", expect = "sccache 0.17.0" },
 ]
-dist.linux-x86_64 = { url = "https://github.com/mozilla/sccache/releases/download/v0.17.0/sccache-v0.17.0-x86_64-unknown-linux-musl.tar.gz", sha256 = "67c4a96dd237c1f518f6b36083f270f9976d516f1e57fce891755ea782e50006", install = "mkdir -p {prefix}/bin && tar -xOf {archive} sccache-v0.17.0-x86_64-unknown-linux-musl/sccache > {prefix}/bin/sccache && chmod +x {prefix}/bin/sccache", floor = { none = "statically linked (x86_64-unknown-linux-musl): no PT_INTERP, no DT_NEEDED" } }
-dist.linux-arm64 = { url = "https://github.com/mozilla/sccache/releases/download/v0.17.0/sccache-v0.17.0-aarch64-unknown-linux-musl.tar.gz", sha256 = "821a86343191aa1cbab74bd42f9e93c9a63bf85e4742945f40d3ae84193c1c77", install = "mkdir -p {prefix}/bin && tar -xOf {archive} sccache-v0.17.0-aarch64-unknown-linux-musl/sccache > {prefix}/bin/sccache && chmod +x {prefix}/bin/sccache", floor = { none = "statically linked (aarch64-unknown-linux-musl): no PT_INTERP, no DT_NEEDED" } }
-dist.macos-arm64 = { url = "https://github.com/mozilla/sccache/releases/download/v0.17.0/sccache-v0.17.0-aarch64-apple-darwin.tar.gz", sha256 = "0c560bfba31aef5bdfb4fb3d2677f6e61d71c5c00952f2a83344f47aa31f00f1", install = "mkdir -p {prefix}/bin && tar -xOf {archive} sccache-v0.17.0-aarch64-apple-darwin/sccache > {prefix}/bin/sccache && chmod +x {prefix}/bin/sccache", floor = { macos = "11.0" } }
+dist.linux-x86_64 = { url = "https://github.com/NEWSLabNTU/nano-ros-sdk/releases/download/sccache-0.17.0-nros2/sccache-linux-x86_64.tar.zst", sha256 = "23078410d91964ca141a2225391160c59a432ad5f43ffc8305d7adc6ba739795", floor = { none = "statically linked (x86_64-unknown-linux-musl): no PT_INTERP, no DT_NEEDED" } }
+dist.linux-arm64 = { url = "https://github.com/NEWSLabNTU/nano-ros-sdk/releases/download/sccache-0.17.0-nros2/sccache-linux-arm64.tar.zst", sha256 = "43cd95a1662fb1eb8c53cd6e3d2cf7dc926e419b1ab8029a0de324da4263e9be", floor = { none = "statically linked (aarch64-unknown-linux-musl): no PT_INTERP, no DT_NEEDED" } }
+dist.macos-arm64 = { url = "https://github.com/NEWSLabNTU/nano-ros-sdk/releases/download/sccache-0.17.0-nros2/sccache-macos-arm64.tar.zst", sha256 = "5b0fe95989d3a3678156e57def9a31dd30b326828c2ffd40662ae400dba73779", floor = { macos = "14.0" } }
 [tool.sccache.source]
-git = "https://github.com/mozilla/sccache"
-ref = "v0.17.0"
+git = "https://github.com/NEWSLabNTU/sccache"
+ref = "e96ffc6fc7eaa07108e9aabd283b18f6fb6e7242" # branch nano-ros-v0.17.0-patches
 # vendored-openssl: the default features pull openssl-sys, which hard-fails
 # on any host without libssl-dev (observed 2026-08-03; the RFC-0062 class —
 # an undeclared system dep). Vendoring removes the system dep entirely.
