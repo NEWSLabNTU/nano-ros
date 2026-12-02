@@ -5,9 +5,12 @@ A comment on an ISSUE (never a pull request) whose body starts with one of
 two commands:
 
   /claim    assigns the commenter, but only when ALL of these hold:
-              1. the issue has no assignee;
-              2. it carries none of the labels in HOLD_LABELS;
-              3. no OPEN pull request is linked to it.
+              1. the commenter is an OWNER, MEMBER or COLLABORATOR of the
+                 repository (the comment's `author_association`);
+              2. the issue is open;
+              3. it has no assignee;
+              4. it carries none of the labels in HOLD_LABELS;
+              5. no OPEN pull request is linked to it.
             Otherwise it replies naming every reason that failed: which
             assignee, which label, which pull request.
   /release  unassigns the commenter when they are assigned; otherwise it
@@ -33,7 +36,8 @@ state, so every case is tested offline. `--run` is the only mode that touches
 the network: it fetches the state with `gh`, decides, and applies.
 
   issue-claim.py --run --repo OWNER/NAME --issue N --comment-id ID
-                 (reads COMMENT_BODY and COMMENT_AUTHOR from the environment)
+                 (reads COMMENT_BODY, COMMENT_AUTHOR and COMMENT_ASSOCIATION
+                  from the environment)
   issue-claim.py --decide STATE.json   print the action for a state (offline)
   issue-claim.py --gate                (`just check issue-claim`)
   issue-claim.py --self-test           the cases alone; every mode runs them first
@@ -48,6 +52,9 @@ import sys
 from typing import Any
 
 HOLD_LABELS = ("S-held", "S-parked", "S-deferred", "S-needs-ruling")
+# The comment's `author_association` values that may claim. Anything else,
+# including an absent value, refuses: the rule fails closed.
+CLAIM_ASSOCIATIONS = ("OWNER", "MEMBER", "COLLABORATOR")
 COMMANDS = ("/claim", "/release")
 
 
@@ -75,11 +82,16 @@ def _who(logins: list[str]) -> str:
     return ", ".join(f"@{x}" for x in logins)
 
 
-def decide(body: str, actor: str, state: dict[str, Any]) -> dict[str, Any]:
+def decide(body: str, actor: str, state: dict[str, Any],
+           association: str = "") -> dict[str, Any]:
     """The action for one comment. `state` is the issue as fetched:
 
-        {"repo": "o/n", "assignees": [login], "labels": [name],
+        {"repo": "o/n", "state": "OPEN|CLOSED", "assignees": [login],
+         "labels": [name],
          "linked_prs": [{"number": n, "state": "OPEN|CLOSED|MERGED", "repo": "o/n"}]}
+
+    `association` is the comment's `author_association`; only `/claim`
+    reads it.
 
     Returns {"action": "none"|"assign"|"unassign"|"refuse", ...}; a refusal
     carries `reasons` (one line each) and the `comment` to post.
@@ -93,6 +105,11 @@ def decide(body: str, actor: str, state: dict[str, Any]) -> dict[str, Any]:
     reasons: list[str] = []
 
     if cmd == "/claim":
+        if association not in CLAIM_ASSOCIATIONS:
+            reasons.append("only a repository owner, member or collaborator may claim "
+                           f"(your association is {association or 'unknown'})")
+        if state.get("state") != "OPEN":
+            reasons.append(f"the issue is {str(state.get('state') or 'not open').lower()}")
         if assignees:
             if actor in assignees:
                 reasons.append(f"it is already assigned to you ({_who(assignees)})")
@@ -108,7 +125,8 @@ def decide(body: str, actor: str, state: dict[str, Any]) -> dict[str, Any]:
                 reasons.append(f"it has an open linked pull request, {_pr_ref(pr, repo)}")
         if not reasons:
             return {"action": "assign", "login": actor}
-        tail = ("A claim needs no assignee, none of the labels "
+        tail = ("A claim needs a repository owner, member or collaborator, an open "
+                "issue, no assignee, none of the labels "
                 + ", ".join(f"`{x}`" for x in HOLD_LABELS)
                 + ", and no open linked pull request.")
     else:
@@ -146,6 +164,7 @@ QUERY = """
 query($o:String!,$r:String!,$n:Int!){
   repository(owner:$o,name:$r){
     issue(number:$n){
+      state
       assignees(first:50){nodes{login}}
       labels(first:100){nodes{name}}
       closedByPullRequestsReferences(first:50, includeClosedPrs:true){
@@ -175,6 +194,7 @@ def fetch_state(repo: str, issue: int) -> dict[str, Any]:
 def parse_state(repo: str, node: dict[str, Any]) -> dict[str, Any]:
     return {
         "repo": repo,
+        "state": node["state"],
         "assignees": [a["login"] for a in node["assignees"]["nodes"]],
         "labels": [x["name"] for x in node["labels"]["nodes"]],
         "linked_prs": [
@@ -189,10 +209,12 @@ def post_comment(repo: str, issue: int, text: str) -> None:
     gh(["api", "-X", "POST", f"repos/{repo}/issues/{issue}/comments", "-f", f"body={text}"])
 
 
-def run(repo: str, issue: int, comment_id: int, body: str, actor: str) -> int:
+def run(repo: str, issue: int, comment_id: int, body: str, actor: str,
+        association: str) -> int:
     state = fetch_state(repo, issue)
-    act = decide(body, actor, state)
-    print(f"#{issue} by @{actor}: assignees={state['assignees']} labels={state['labels']} "
+    act = decide(body, actor, state, association)
+    print(f"#{issue} ({state['state']}) by @{actor} ({association or 'no association'}): "
+          f"assignees={state['assignees']} labels={state['labels']} "
           f"linked={[(p['number'], p['state']) for p in state['linked_prs']]}")
     print(f"action: {act['action']}")
     kind = act["action"]
@@ -233,9 +255,15 @@ def self_test(quiet: bool = False) -> int:
 
     R = "o/n"
 
-    def st(assignees=(), labels=(), prs=()):
-        return {"repo": R, "assignees": list(assignees), "labels": list(labels),
-                "linked_prs": [dict(p) for p in prs]}
+    def st(assignees=(), labels=(), prs=(), state="OPEN"):
+        return {"repo": R, "state": state, "assignees": list(assignees),
+                "labels": list(labels), "linked_prs": [dict(p) for p in prs]}
+
+    # Every claim below is by a collaborator unless the case is about that.
+    _decide = globals()["decide"]  # the module function; the wrapper below shadows it
+
+    def decide(body, actor, state, association="COLLABORATOR"):  # noqa: F811
+        return _decide(body, actor, state, association)
 
     # Which comments are commands.
     chk("/claim is a command", command_of("/claim") == "/claim")
@@ -254,7 +282,35 @@ def self_test(quiet: bool = False) -> int:
                    {"number": 8, "state": "MERGED", "repo": R}])
     chk("a free issue is claimed", decide("/claim", "a", free) == {"action": "assign", "login": "a"})
 
-    # Refusal 1: an assignee.
+    # Refusal: who may claim. Each allowed association, each refused one,
+    # and an absent one (fails closed). Spelled out, not read from
+    # CLAIM_ASSOCIATIONS, so dropping or adding one fails a case.
+    for assoc in ("OWNER", "MEMBER", "COLLABORATOR"):
+        chk(f"{assoc} may claim", decide("/claim", "a", st(), assoc)["action"] == "assign")
+    for assoc in ("CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", "FIRST_TIMER", "NONE", "MANNEQUIN"):
+        d = decide("/claim", "a", st(), assoc)
+        chk(f"{assoc} is refused, naming the association",
+            d["action"] == "refuse" and d.get("reasons") == [
+                "only a repository owner, member or collaborator may claim "
+                f"(your association is {assoc})"]
+            and d["comment"].startswith("@a `/claim` refused"))
+    d = decide("/claim", "a", st(), "")
+    chk("an absent association refuses",
+        d["action"] == "refuse" and "(your association is unknown)" in d["reasons"][0])
+    chk("release does not read the association",
+        decide("/release", "a", st(assignees=["a"]), "NONE")["action"] == "unassign")
+
+    # Refusal: a closed issue.
+    d = decide("/claim", "a", st(state="CLOSED"))
+    chk("a closed issue refuses",
+        d["action"] == "refuse" and d.get("reasons") == ["the issue is closed"])
+    d = decide("/claim", "a", {k: v for k, v in st().items() if k != "state"})
+    chk("an issue with no state refuses (fails closed)",
+        d["action"] == "refuse" and d.get("reasons") == ["the issue is not open"])
+    chk("release works on a closed issue",
+        decide("/release", "a", st(assignees=["a"], state="CLOSED"))["action"] == "unassign")
+
+    # Refusal: an assignee.
     d = decide("/claim", "a", st(assignees=["b"]))
     chk("assigned to someone else refuses, naming them",
         d["action"] == "refuse" and d.get("reasons") == ["it is already assigned to @b"]
@@ -263,7 +319,7 @@ def self_test(quiet: bool = False) -> int:
     chk("assigned to the commenter refuses as already yours",
         d["action"] == "refuse" and "already assigned to you" in d.get("reasons", [""])[0])
 
-    # Refusal 2: each hold label, alone. The list is spelled out here rather
+    # Refusal: each hold label, alone. The list is spelled out here rather
     # than read from HOLD_LABELS, so dropping one from the rule fails a case.
     for lab in ("S-held", "S-parked", "S-deferred", "S-needs-ruling"):
         d = decide("/claim", "a", st(labels=["bug", lab]))
@@ -275,7 +331,7 @@ def self_test(quiet: bool = False) -> int:
     chk("a longer label does not match", decide("/claim", "a", st(labels=["S-held-x"]))["action"]
         == "assign")
 
-    # Refusal 3: an open linked pull request, named by number.
+    # Refusal: an open linked pull request, named by number.
     d = decide("/claim", "a", st(prs=[{"number": 7, "state": "CLOSED", "repo": R},
                                       {"number": 42, "state": "OPEN", "repo": R}]))
     chk("an open linked PR refuses, naming it",
@@ -286,9 +342,12 @@ def self_test(quiet: bool = False) -> int:
 
     # Every failed condition is named, not only the first.
     d = decide("/claim", "a", st(assignees=["b", "c"], labels=["S-parked", "S-deferred"],
-                                 prs=[{"number": 9, "state": "OPEN", "repo": R}]))
+                                 prs=[{"number": 9, "state": "OPEN", "repo": R}],
+                                 state="CLOSED"), "NONE")
     chk("all reasons are listed",
-        d.get("reasons") == ["it is already assigned to @b, @c", "it carries the label `S-parked`",
+        d.get("reasons") == ["only a repository owner, member or collaborator may claim "
+                             "(your association is NONE)", "the issue is closed",
+                             "it is already assigned to @b, @c", "it carries the label `S-parked`",
                          "it carries the label `S-deferred`",
                          "it has an open linked pull request, #9"])
 
@@ -311,16 +370,17 @@ def self_test(quiet: bool = False) -> int:
     chk("a dropped assignee is reported", "@a" in (assign_outcome("a", []) or ""))
 
     # The GraphQL node shape parse_state reads.
-    node = {"assignees": {"nodes": [{"login": "b"}]},
+    node = {"state": "CLOSED", "assignees": {"nodes": [{"login": "b"}]},
             "labels": {"nodes": [{"name": "S-held"}]},
             "closedByPullRequestsReferences": {"nodes": [
                 {"number": 5, "state": "OPEN", "repository": {"nameWithOwner": R}}]}}
     chk("parse_state reads the query's shape",
-        parse_state(R, node) == {"repo": R, "assignees": ["b"], "labels": ["S-held"],
+        parse_state(R, node) == {"repo": R, "state": "CLOSED", "assignees": ["b"],
+                                 "labels": ["S-held"],
                                  "linked_prs": [{"number": 5, "state": "OPEN", "repo": R}]})
     chk("the query asks for closed PRs and the fields parse_state reads",
         all(s in QUERY for s in ("includeClosedPrs:true", "closedByPullRequestsReferences",
-                                 "nameWithOwner", "assignees", "labels")))
+                                 "nameWithOwner", "assignees", "labels", "state")))
 
     if fails:
         for f in fails:
@@ -358,7 +418,8 @@ def main(argv: list[str]) -> int:
     if a.decide:
         with open(a.decide, encoding="utf-8") as f:
             doc = json.load(f)
-        print(json.dumps(decide(doc["body"], doc["actor"], doc["state"]), indent=2))
+        print(json.dumps(decide(doc["body"], doc["actor"], doc["state"],
+                                doc.get("association", "")), indent=2))
         return 0
     if not (a.repo and a.issue and a.comment_id):
         p.error("--run needs --repo, --issue and --comment-id")
@@ -366,7 +427,8 @@ def main(argv: list[str]) -> int:
     actor = os.environ.get("COMMENT_AUTHOR", "")
     if not actor:
         p.error("COMMENT_AUTHOR is not set")
-    return run(a.repo, a.issue, a.comment_id, body, actor)
+    return run(a.repo, a.issue, a.comment_id, body, actor,
+               os.environ.get("COMMENT_ASSOCIATION", ""))
 
 
 if __name__ == "__main__":
