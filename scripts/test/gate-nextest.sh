@@ -18,7 +18,8 @@
 #     failure left, naming it, and passes if every failure was quarantined.
 #
 # Each gate gets its own nextest profile, `gate-<name>`, and so its own junit
-# (`<target>/nextest/gate-<name>/junit.xml`): gates run in parallel, and one
+# (`<store>/gate-<name>/junit.xml`, the store being `$CARGO_TARGET_DIR/nextest`
+# when that is set, else `<workspace root>/target/nextest`): gates run in parallel, and one
 # shared junit would be overwritten mid-read. The profile lives in a config
 # generated per run. For the ROOT workspace it is the repo's
 # `.config/nextest.toml` (its overrides and test groups apply) plus the profile,
@@ -95,6 +96,8 @@ decide_selftest() {
 name="${1:?usage: gate-nextest.sh <name> [cargo nextest run args...]}"
 shift
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=scripts/lib/grep-q.sh
+source "$root/scripts/lib/grep-q.sh"
 decide_selftest || exit 1
 
 manifest=""
@@ -124,17 +127,29 @@ else
 fi
 printf '\n[profile.%s]\n%s\n[profile.%s.junit]\npath = "junit.xml"\n' "$profile" "$inherit" "$profile" >> "$cfg"
 
-meta_args=(--format-version 1 --no-deps)
-[ -n "$manifest" ] && meta_args+=(--manifest-path "$manifest")
-# nextest's store is `<workspace root>/target/nextest`, whatever
+# nextest's store defaults to `<workspace root>/target/nextest`, whatever
 # CARGO_TARGET_DIR says (measured: a CARGO_TARGET_DIR elsewhere still wrote the
-# junit under the workspace root).
-if ! wsroot="$(cargo metadata "${meta_args[@]}" 2>/dev/null \
-        | python3 -c 'import json,sys; print(json.load(sys.stdin)["workspace_root"])')"; then
-    echo "gate-nextest $name: cannot read the workspace root" >&2
-    exit 1
+# junit under the workspace root). A gate that sets CARGO_TARGET_DIR does so to
+# keep build output out of the source tree (phase-340 P2: a crate outside every
+# workspace otherwise grows its own `target/`), so the store follows it there.
+if [ -n "${CARGO_TARGET_DIR:-}" ]; then
+    store="$CARGO_TARGET_DIR/nextest"
+    if nros_grep_q '^\[store\]' "$cfg"; then
+        echo "gate-nextest $name: the workspace's nextest config sets [store]; cannot move it under CARGO_TARGET_DIR" >&2
+        exit 1
+    fi
+    printf '\n[store]\ndir = "%s"\n' "$store" >> "$cfg"
+else
+    meta_args=(--format-version 1 --no-deps)
+    [ -n "$manifest" ] && meta_args+=(--manifest-path "$manifest")
+    if ! wsroot="$(cargo metadata "${meta_args[@]}" 2>/dev/null \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["workspace_root"])')"; then
+        echo "gate-nextest $name: cannot read the workspace root" >&2
+        exit 1
+    fi
+    store="$wsroot/target/nextest"
 fi
-junit="$wsroot/target/nextest/$profile/junit.xml"
+junit="$store/$profile/junit.xml"
 rm -f "$junit"
 
 rc=0

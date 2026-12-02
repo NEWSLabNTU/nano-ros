@@ -4,7 +4,8 @@
 # the checkout stands in for a gate's workspace:
 #   * a failing test that is NOT quarantined: red, and named;
 #   * the same test quarantined: green, and the demotion is reported;
-#   * a crate that does not compile: red as a build failure, never tolerated.
+#   * a crate that does not compile: red as a build failure, never tolerated;
+#   * the nextest store follows CARGO_TARGET_DIR, so the crate grows no target/.
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 t="$(mktemp -d)"; trap 'rm -rf "$t"' EXIT
@@ -47,6 +48,7 @@ run() { NROS_QUARANTINE_REGISTRY="$1" CARGO_TARGET_DIR="$t/target" \
 run "$t/none.toml"; rc=$?
 out="$(<"$t/out")"
 check "an unquarantined failure is red, and named" '[ $rc -ne 0 ] && [[ $out == *"real failure"* ]] && [[ $out == *planted_failure* ]]'
+check "the junit is under CARGO_TARGET_DIR, and the crate grew no target/" '[ -f "$t/target/nextest/gate-probe/junit.xml" ] && [ ! -e "$t/ws/target" ]'
 run "$t/q.toml"; rc=$?
 out="$(<"$t/out")"
 check "a quarantined failure is demoted, and the gate passes" '[ $rc -eq 0 ] && [[ $out == *"every failure was quarantined"* ]]'
