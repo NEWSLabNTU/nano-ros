@@ -232,7 +232,7 @@ fn test_threadx_riscv64_cyclonedds_two_qemu_pubsub() {
 }
 
 // =============================================================================
-// CycloneDDS two-QEMU peer interop — RUST examples (issue #214)
+// CycloneDDS two-QEMU peer interop — RUST examples (issue 0214)
 // =============================================================================
 
 /// Two ThreadX RISC-V64 QEMU nodes running the RUST CycloneDDS talker and
@@ -358,13 +358,13 @@ fn test_threadx_riscv64_cyclonedds_two_qemu_rust_pubsub() {
 }
 
 // =============================================================================
-// CycloneDDS two-QEMU peer interop — C++ examples (issue #235)
+// CycloneDDS two-QEMU peer interop — C++ examples (issue 0235)
 // =============================================================================
 
 /// Two ThreadX RISC-V64 QEMU nodes running the **C++** CycloneDDS talker and
 /// listener exchange `std_msgs/String` on `/chatter` — the C++ sibling of
 /// `test_threadx_riscv64_cyclonedds_two_qemu_pubsub` (C) and `..._rust_pubsub`
-/// (#214). Closes issue #235: the C++ cyclone riscv64 fixtures already built
+/// (#214). Closes issue 0235: the C++ cyclone riscv64 fixtures already built
 /// (talker .40/0x56, listener .41/0x57, domain 129 — distinct identity per
 /// node) but had no runtime consumer, leaving the matrix cell BuildOnly. The
 /// C++ cyclone code path itself is proven on threadx-linux

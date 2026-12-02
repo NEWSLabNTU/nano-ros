@@ -46,7 +46,7 @@ serde_json = "1.0"
 # rather than replace it. `serde_json` cannot parse that; this can. Already in
 # the workspace lock as a transitive dep, so this adds an edge, not a version.
 json5 = "0.4"
-# issue #52 / 0303 — `qos_override_e2e` reads the ws-qos-rust committed model and
+# issue 0052 / 0303 — `qos_override_e2e` reads the ws-qos-rust committed model and
 # runs its QoS override through the SAME lowering the bake uses, so the fixture
 # cannot drift from what the entry would emit. Host-only, like every dep here.
 serde_yaml_ng = "0.10"

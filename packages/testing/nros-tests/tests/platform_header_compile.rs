@@ -1,6 +1,6 @@
 //! Platform-header compile gate (RFC-0042 D4) — was `tests/platform_header_matrix.rs`.
 //!
-//! The recurring libc/std-header + capability-macro class (issues #27/#36/#38)
+//! The recurring libc/std-header + capability-macro class (issues 0027/0036/0038)
 //! reached `main` because nothing on the PR path compiled the C/C++ platform
 //! headers — they were exercised only days late by the e2e `build-fixtures`
 //! matrix. This gate compiles the canonical `<nros/platform.h>` + the nros-cpp

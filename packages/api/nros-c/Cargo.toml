@@ -317,7 +317,7 @@ test-harness = []
 # bytes routed through the Rust `#[global_allocator]` and exposes them via
 # `rclc_heap_used_bytes()` / `rclc_heap_peak_bytes()`. NOTE: counts only the
 # Rust allocator's footprint — zenoh-pico's direct C-side z_malloc/pvPortMalloc
-# traffic is not included (see issue #6).
+# traffic is not included (see issue 0006).
 # phase-361 W8.c — the counter moved to `nros-platform` with the allocator it
 # instruments; what stays here is the C surface that reads it. The old body
 # pulled `zpico-alloc` (an RMW-layer crate) in for a pair of `AtomicUsize`.

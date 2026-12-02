@@ -10,7 +10,7 @@ name = "bridge-zenoh-to-cyclonedds-fwd"
 path = "src/main.rs"
 
 [dependencies]
-# Issue #53 — minimal zenoh→Cyclone DDS bridge fixture (Int32, no TT), the
+# Issue 0053 — minimal zenoh→Cyclone DDS bridge fixture (Int32, no TT), the
 # stock-cyclonedds sibling of `bridge-zenoh-to-xrce-fwd`. Forwards bytes from a
 # zenoh `/chatter` raw subscription onto a Cyclone DDS raw publisher. Cyclone
 # resolves a raw topic by a registered `dds_topic_descriptor_t`, so the Int32

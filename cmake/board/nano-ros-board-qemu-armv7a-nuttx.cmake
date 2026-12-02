@@ -133,7 +133,7 @@ if(NOT DEFINED CACHE{Rust_CARGO_TARGET})
         "Rust cargo target triple (Phase 156 F3 — set by NuttX board overlay)")
 endif()
 
-# issue #149 — in a WORKSPACE (host-side) configure the standalone NuttX toolchain
+# issue 0149 — in a WORKSPACE (host-side) configure the standalone NuttX toolchain
 # file (`cmake/toolchain/armv7a-nuttx-eabihf.cmake`, which pins Rust_TOOLCHAIN to the
 # NuttX nightly) is NOT loaded — cargo drives the cross via build.rs and CMake stays
 # host-mode. So a tier-3 build-std cross-build spawned during the workspace configure
@@ -149,7 +149,7 @@ if(NOT Rust_TOOLCHAIN MATCHES "nightly")
         string(REGEX MATCH "channel[ \t]*=[ \t]*\"([^\"]+)\"" _nros_tc_m "${_nros_nuttx_tc_content}")
         if(CMAKE_MATCH_1)
             set(Rust_TOOLCHAIN "${CMAKE_MATCH_1}" CACHE STRING
-                "Rust toolchain (issue #149 — NuttX nightly pinned for workspace configure)" FORCE)
+                "Rust toolchain (issue 0149 — NuttX nightly pinned for workspace configure)" FORCE)
         endif()
     endif()
 endif()

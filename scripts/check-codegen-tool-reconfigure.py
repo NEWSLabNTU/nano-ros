@@ -47,7 +47,7 @@ not a `CMAKE_CONFIGURE_DEPENDS` of the directory that emits, the answer after a
 `just setup-cli` is no, and the build dir keeps museum generated code while
 every source-level dependency looks current.
 
-`nano_ros_entry()` learned this as issue #182 and registered the binary inline,
+`nano_ros_entry()` learned this as issue 0182 and registered the binary inline,
 in its own function body. That fixed the site and not the class: three sibling
 configure-time emitters — the Zephyr interfaces generator, `nros_system_
 generate()`, and the ESP-IDF shim's `codegen-system` — registered nothing, so a

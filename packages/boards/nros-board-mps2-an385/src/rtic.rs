@@ -188,7 +188,7 @@ pub struct RticBoot {
 /// [`RticMps2An385::open_executor`]); returns the `(RticBoot, RticRuntime)` pair.
 ///
 /// `deploy` — the leaf `system.toml`'s `[image.*]` overlay; `None` on
-/// the no-deploy code path.  Issue #98 / RFC-0045 — node name comes from
+/// the no-deploy code path.  Issue 0098 / RFC-0045 — node name comes from
 /// `deploy.boot_config` (the baked `.nros_boot_config`), falling back to the
 /// board-historical default `"nros-rtic-mps2"`.
 fn init_with_config(config: Config, deploy: Option<&DeployOverlay>) -> (RticBoot, RticRuntime) {
@@ -220,7 +220,7 @@ fn init_with_config(config: Config, deploy: Option<&DeployOverlay>) -> (RticBoot
         }
     }
 
-    // Issue #98 / RFC-0045 — node name from the baked `.nros_boot_config`
+    // Issue 0098 / RFC-0045 — node name from the baked `.nros_boot_config`
     // when a deploy overlay is present; fall back to `option_env!("NROS_ENTRY_NODE_NAME")`
     // (compile-time override, mirrors `nros-board-embassy-stm32f4::init_hardware`)
     // and finally to the board-historical default so undeployed firmware keeps

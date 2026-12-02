@@ -159,7 +159,7 @@ max-threads = 1
 [test-groups.domain-probe-host-ports]
 max-threads = 1
 
-# issue #141 — RESOURCE: one baked image serves two tests. The qos zephyr entry
+# issue 0141 — RESOURCE: one baked image serves two tests. The qos zephyr entry
 # image + its baked router port (allocator 7460) are shared by the sink-based
 # capability e2e (the `zephyr_rust_qos` cell, now a case inside
 # `entry_e2e::entry_matrix`) and the ros2-echo interop e2e; serialize them so the
@@ -176,7 +176,7 @@ max-threads = 1
 # for the case ("If it flakes that way, move the per-platform partner into this
 # group too").
 
-# phase-296 W5.5 (final-review finding 1) — issue-#141-style RESOURCE: one
+# phase-296 W5.5 (final-review finding 1) — issue-0141-style RESOURCE: one
 # baked image serves two tests. The ws-realtime-rust Zephyr native_sim entry
 # (`build_zephyr_workspace_rust_realtime_entry`) and its baked router port
 # (`port_of(ZephyrNativeSim, Rust, RealtimeSchedTasks)`) are shared by
@@ -493,7 +493,7 @@ slow-timeout = { period = "30s", terminate-after = 3 }
 filter = "binary(rust_multi_node_per_node_graph) and test(rust_multi_node_entry_leaves_the_graph_when_it_ends_xrce)"
 slow-timeout = { period = "60s", terminate-after = 2 }
 
-# issue #139 follow-up — the lifecycle zephyr e2e polls `ros2 lifecycle` CLIs
+# issue 0139 follow-up — the lifecycle zephyr e2e polls `ros2 lifecycle` CLIs
 # (multi-second python startup per poll); solo it finishes in ~10 s but under
 # a parallel suite the CLI contention pushes past the default 60 s ceiling.
 #
@@ -562,7 +562,7 @@ slow-timeout = { period = "120s", terminate-after = 3 }
 filter = "binary(linux_example_pubsub_e2e) or binary(linux_example_reqresp_e2e)"
 slow-timeout = { period = "120s", terminate-after = 3 }
 
-# issue #141 / phase-373 W1 — this override used to be
+# issue 0141 / phase-373 W1 — this override used to be
 #
 #   filter = "(binary(entry_e2e) and test(zephyr_rust_qos)) or binary(qos_zephyr_ros2_interop_e2e)"
 #   test-group = "zephyr-qos-port"
@@ -606,7 +606,7 @@ filter = "binary(zephyr_ctf_markers)"
 test-group = "matrix-consumers-serial"
 slow-timeout = { period = "180s", terminate-after = 3 }
 
-# phase-441 W1 — issue-#141-shaped RESOURCE, on the Cortex-M board: one baked
+# phase-441 W1 — issue-0141-shaped RESOURCE, on the Cortex-M board: one baked
 # image serves two tests. `build-cortex-m-c-talker-zenoh` bakes
 # `CONFIG_NROS_LOCATOR="tcp/10.0.2.2:10700"`, and BOTH
 # `zephyr_cortex_m_qemu::zephyr_cortex_m_c_zenoh_pubsub_e2e` (the baked
@@ -656,7 +656,7 @@ slow-timeout = { period = "90s", terminate-after = 2 }
 # (`freertos-mps2-pubsub-c-zenoh-n2r`). It boots the SAME `workspace-c-freertos`
 # image as `entry_e2e`'s freertos_c cell, so it starts a router on the same baked
 # port (`port_of(FreertosMps2, C, EntryPubsub)`) and the two must not run at
-# once — the issue #141 shape, one kernel over.
+# once — the issue 0141 shape, one kernel over.
 #
 # THIS OVERRIDE MUST STAY HERE, ahead of the `binary(~freertos)` one far below.
 # nextest applies the FIRST matching override per setting, and `~freertos` is a
@@ -692,7 +692,7 @@ filter = "binary(pubsub_freertos_an536_cyclone_ros2_interop_e2e)"
 slow-timeout = { period = "120s", terminate-after = 2 }
 test-group = "cyclone-slirp-an536"
 
-# Issue #34 — host-integration "compile-shape" tests used to shell out to cargo
+# Issue 0034 — host-integration "compile-shape" tests used to shell out to cargo
 # / nros at test time and carried a 120s x 4 headroom override here. The rule
 # shrank to empty as each was converted to consume a build-stage fixture, and the
 # override is GONE: the last two, `native_orchestration_misuse` (deleted — it
@@ -1257,7 +1257,7 @@ slow-timeout = { period = "60s", terminate-after = 10 }
 # (issue 0337 sat red for 60+ runs). Capping concurrency is what makes tier 3's
 # result readable.
 #
-# This is a RESOURCE group in the issue-#141 sense — the resource is the host's
+# This is a RESOURCE group in the issue-0141 sense — the resource is the host's
 # capacity to emulate, shared by every QEMU binary. `qemu-baremetal` above caps
 # its own family at 3; this catches the RTOS emulator lanes that had no cap.
 #

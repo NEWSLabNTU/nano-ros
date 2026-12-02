@@ -11,7 +11,7 @@ namespace cpp_reading_talker_pkg {
 
 /// ReadingTalker — typed component (RFC-0043), the C++ projection of
 /// ws-custom-msg-c's ReadingTalker, publishing the GENERATED
-/// `custom_msgs::msg::Reading` (phase-293 / issue #212: struct, serializer,
+/// `custom_msgs::msg::Reading` (phase-293 / issue 0212: struct, serializer,
 /// and type name all come from the bindings generated from the workspace's
 /// own `msg/Reading.msg`). `configure` creates a typed publisher on
 /// `/reading` and binds `on_tick` as a 1 Hz timer whose `sequence` ramps.

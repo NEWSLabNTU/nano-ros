@@ -177,7 +177,7 @@ another manual sweep.
   implementation; per-cell `realtime_sched_tasks_*_e2e.rs` / `*_entry_e2e.rs` (~40
   files, pre-existing debt phase-295 W3 is still migrating — deliberately not
   filed); each of the ~28 `examples/README.md` matrix cells against a live lane;
-  no clean-system bootstrap run (issue #204, out of scope).
+  no clean-system bootstrap run (issue 0204, out of scope).
 - **Recommended targeted deep run:** `/audit deep C,E` — the C7 rmw.h parity
   surface and the E5/E6 matrix-vs-edition axis both need more than a quick pass,
   and the ros_edition axis is the newest, least-audited dimension.

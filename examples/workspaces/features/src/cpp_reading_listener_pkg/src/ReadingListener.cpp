@@ -1,5 +1,5 @@
 // ReadingListener — typed component (RFC-0043) on the GENERATED
-// `custom_msgs::msg::Reading` bindings (phase-293 / issue #212): the typed
+// `custom_msgs::msg::Reading` bindings (phase-293 / issue 0212): the typed
 // member callback receives the deserialized struct; no hand CDR, no
 // hand-typed DDS name.
 

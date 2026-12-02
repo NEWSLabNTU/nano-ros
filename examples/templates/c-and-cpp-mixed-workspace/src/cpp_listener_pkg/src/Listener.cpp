@@ -1,5 +1,5 @@
 // Listener — typed component (RFC-0043). Typed member callback on the generated
-// `std_msgs::msg::Int32` (issue #218).
+// `std_msgs::msg::Int32` (issue 0218).
 
 #include "cpp_listener_pkg/Listener.hpp"
 
@@ -15,7 +15,7 @@ void Listener::on_msg(const ::std_msgs::msg::Int32& msg) {
 ::rclcpp::Result Listener::configure(::rclcpp::Node& node) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     // Typed member binding (RFC-0044): keyexpr + deserialize come from the
-    // generated `std_msgs::msg::Int32` (issue #218 — hand-decode retired).
+    // generated `std_msgs::msg::Int32` (issue 0218 — hand-decode retired).
     return ::rclcpp::bind_subscription<::std_msgs::msg::Int32, Listener, &Listener::on_msg>(
         node, "/chatter", this);
 }

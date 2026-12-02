@@ -4,7 +4,7 @@ Status: **Done — 2026-07-07 · W1-W4 + W2.c + W3.c(native) landed (batch +
 dedicated flush thread, 4× @100 ms; express escape plumbed; native streaming
 4.3× tx-side). Residual levers continue in
 [phase-282](phase-282-zenoh-tx-path-optimization-unified.md)** ·
-Implements issue #145 · Related [[issue-0139]] (lease-death variant of the same
+Implements issue 0145 · Related [[issue-0139]] (lease-death variant of the same
 zsock serialization).
 
 > **Goal.** Lift the Zephyr tx ceiling of ~1 send per socket-recv window off the

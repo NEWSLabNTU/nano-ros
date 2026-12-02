@@ -159,7 +159,7 @@ rmw-cffi = ["dep:nros-rmw-cffi", "nros-node/rmw-cffi", "dep:nros-diagnostics"]
 # force-link; `nros-c`/`nros-cpp` bundle one backend, D3). Selection lowers to
 # the board feature (RFC-0031, codegen C5b), not an `nros` feature.
 
-# Phase 248-C2 follow-up (issue #67) — the per-type descriptor hook.
+# Phase 248-C2 follow-up (issue 0067) — the per-type descriptor hook.
 # A backend that resolves topic-type descriptors through a RUNTIME registry
 # (Cyclone DDS) needs the typed creators to build `M`'s descriptor before the
 # topic exists; nros-node compiles that hook in only under

@@ -1070,7 +1070,7 @@ sat at 0x200128b8. Zephyr v4.4.0's cortex_m `linker.ld` and `linker.cmake`
 declare the ITCM/DTCM output sections `SUBALIGN(4)`, which FORCES every
 input section to 4-byte alignment; it had worked only while the DTCM
 content before it ended 32-aligned, and I13's relocated network.c bss moved
-that end. Upstream fixed it after 4.4.0 (de3deb75d44d DTCM, issue #107058;
+that end. Upstream fixed it after 4.4.0 (de3deb75d44d DTCM, issue zephyrproject-rtos/zephyr#107058;
 c456d2b1279b ITCM: `ALIGN(4)`). Backported in nano-ros `54e9e518c6` as
 `scripts/zephyr/tcm-section-align-patch-4.4.sh` (run by
 `scripts/zephyr/patches/4.4.sh`, i.e. `just setup zephyr`) and

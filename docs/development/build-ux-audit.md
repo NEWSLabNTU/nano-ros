@@ -131,7 +131,7 @@ Takeaways:
   codegen-output caching / fewer codegen re-runs, not faster compilation.
 - Action: provision sccache via the SDK tier and export the wrapper + `CC`/`CXX` in the
   build env so fresh checkouts / CI / config-switches stop paying the full cold cost.
-  Filed as issue #74.
+  Filed as issue 0074.
 
 ### Embedded (esp32-c3, `cargo` + build-std, cross)
 

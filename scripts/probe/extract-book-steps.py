@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Extract `probe=NN`-tagged fenced code blocks from book chapters into one
-bash script (issue #204 — clean-system bootstrap probe).
+bash script (issue 0204 — clean-system bootstrap probe).
 
 The book is the single source of truth for setup steps: a fenced block whose
 info string carries a `probe=NN` token (e.g. ```` ```sh probe=20 ````) is a

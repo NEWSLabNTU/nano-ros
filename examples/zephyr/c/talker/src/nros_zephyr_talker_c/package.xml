@@ -3,7 +3,7 @@
 <package format="3">
   <name>nros_zephyr_talker_c</name>
   <version>0.1.0</version>
-  <description>nano-ros Zephyr C talker example (package.xml SSoT shape, issue #11)</description>
+  <description>nano-ros Zephyr C talker example (package.xml SSoT shape, issue 0011)</description>
   <maintainer email="example@example.com">Developer</maintainer>
   <license>Apache-2.0</license>
 

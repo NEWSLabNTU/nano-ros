@@ -44,7 +44,7 @@
 //! ```
 //!
 //! because Zephyr has no `BoardEntry` and `.init_array` constructors are
-//! compiled out on `target_os = "none"` (issue #129 / RFC-0031 C5b). An entry
+//! compiled out on `target_os = "none"` (issue 0129 / RFC-0031 C5b). An entry
 //! without that feature and that direct dep compiles cleanly and then fails at
 //! run time with `Transport(ConnectionFailed)` — the registry is empty. The
 //! selection facade cannot supply it: a `#[cfg(feature = …)]` is evaluated on

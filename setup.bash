@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # nano-ros legacy activation shim (bash / zsh).
 #
-# DEPRECATED (issue #208): `activate.sh` is the activation SSoT (Phase 218.C)
+# DEPRECATED (issue 0208): `activate.sh` is the activation SSoT (Phase 218.C)
 # — this file survives only so old instructions keep working. It forwards to
 # activate.sh and additionally exports the legacy NROS_ROOT name.
 #

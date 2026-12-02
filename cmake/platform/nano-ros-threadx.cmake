@@ -353,7 +353,7 @@ function(nros_platform_link_app target)
         nano_ros_link_rmw(${target})
     endif()
 
-    # Issue #20 — threadx-linux C++ + CycloneDDS: resolve the cyclone
+    # Issue 0020 — threadx-linux C++ + CycloneDDS: resolve the cyclone
     # backend's back-reference to `nros_rmw_cffi_register_named`.
     #
     # The root CMakeLists whole-archives `libnros_rmw_cyclonedds.a`

@@ -18,7 +18,7 @@ healthy. So a filter can rot into a no-op and every reading of the file still
 says it works.
 
 That is not hypothetical. `zephyr-qos-port` existed to serialize two tests that
-share one baked image and its baked router port (issue #141):
+share one baked image and its baked router port (issue 0141):
 
     filter = "(binary(entry_e2e) and test(zephyr_rust_qos)) or binary(qos_zephyr_ros2_interop_e2e)"
 

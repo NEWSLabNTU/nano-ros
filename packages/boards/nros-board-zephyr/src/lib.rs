@@ -69,7 +69,7 @@ use nros_platform::{BoardExit, BoardInit, BoardPrint, NetworkError};
 /// `BoardExit` are no-op stubs — see crate-level docs for the rationale.
 pub struct ZephyrBoard;
 
-// issue #128 (half 2) — per-sched-task multi-task entry (`ZephyrBoard::run_sched_tasks`).
+// issue 0128 (half 2) — per-sched-task multi-task entry (`ZephyrBoard::run_sched_tasks`).
 // Gated so NetworkWait-only consumers keep the zero-dep footprint; the
 // `nros::main!` Zephyr arm's multi-sched-task emit requires the entry crate to
 // enable `sched_tasks` on this board dep.

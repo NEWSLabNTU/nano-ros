@@ -467,7 +467,7 @@ while IFS= read -r record; do
         echo "   job modules: ${module_def#-D}"
         args+=("$module_def")
     fi
-    # issues #87 + 0698 — native_sim builds with host gcc (no Zephyr SDK); every
+    # issues 0087 + 0698 — native_sim builds with host gcc (no Zephyr SDK); every
     # other board, the FVP board_import entry (empty board → board.cmake)
     # included, names `zephyr` rather than leaving the variant unset, which is
     # what CMake 4 rejects. Shared rule: scripts/build/zephyr-toolchain.sh.

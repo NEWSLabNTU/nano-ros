@@ -173,7 +173,7 @@ pub unsafe extern "C" fn nros_cpp_subscription_create(
         _ => topic_info,
     };
 
-    // Phase 211.H (issue #52) — fold any plan qos_overrides for this topic +
+    // Phase 211.H (issue 0052) — fold any plan qos_overrides for this topic +
     // subscription role, mirroring Rust's `create_subscription_with_qos`.
     let qos_settings = unsafe {
         crate::apply_qos_overrides(

@@ -2046,7 +2046,7 @@ W2/W3 implementation.**
       Original text: Delete the manifest `target_dir` / `build_subdir` column (absorbed
       from phase-334 W2.b, work-order item 5). Not done here: the column is still
       read as a **predicate**, not only as a path. `fixtures-manifest.py`'s
-      `--core-only` (issue #29) treats "authored `target_dir`" as "is this a
+      `--core-only` (issue 0029) treats "authored `target_dir`" as "is this a
       variant row?", and the obvious replacement is not equivalent — measured
       over the 122 rust rows, 30 author a `target_dir` while 37 have a non-empty
       variant signature, the 7 extra being the whole `qemu-arm-nuttx` rust set

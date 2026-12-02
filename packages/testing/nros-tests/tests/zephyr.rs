@@ -1020,7 +1020,7 @@ fn test_zephyr_to_native_e2e() {
     // the window was the listener's lifetime rather than a bound on the wait.
     // 40 s is still the right cap: on a slow native_sim host the Zephyr
     // talker's zenoh-pico session setup + first publish lands ~20 s after boot
-    // (issue #17).
+    // (issue 0017).
     //
     // Bound stated: FIRST delivery only. This cell cannot see a session that
     // lapses after the first sample — for that, count samples across a lease
@@ -1113,7 +1113,7 @@ fn test_native_to_zephyr_e2e() {
     eprintln!("Waiting for Native → Zephyr communication...");
 
     // Wait for the Zephyr listener's first SAMPLE line. 40 s: its zenoh-pico
-    // subscription setup is slow on a slow native_sim host (issue #17); the
+    // subscription setup is slow on a slow native_sim host (issue 0017); the
     // fast native talker only delivers once the subscriber is declared.
     //
     // issue 1026 — `wait_for_output` here was a terminal drain that killed the

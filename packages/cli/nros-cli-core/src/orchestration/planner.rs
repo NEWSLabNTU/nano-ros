@@ -1673,7 +1673,7 @@ fn schema_entity(
             "qos": schema_qos(entity.get("qos")),
             "trace": trace,
         })),
-        // Issue #505 — carry the period at the executor's own resolution.
+        // Issue 0505 — carry the period at the executor's own resolution.
         // `period_ms` stays for consumers that read it, but it TRUNCATES, so
         // `period_us` is the authoritative one and is derived through the
         // shared precedence helper rather than re-spelled here.
@@ -3150,7 +3150,7 @@ fn collect_schema_timer_array(
             "declaration_slot": item.get("declaration_slot"),
             "role": "timer",
             "period_ms": item.get("period_ms"),
-            // Issue #505 — see the twin above; `period_ms` truncates.
+            // Issue 0505 — see the twin above; `period_ms` truncates.
             "period_us": super::source_metadata::timer_period_us_from_json(item),
             "callback": item.get("callback"),
             "callback_slot": item.get("callback_slot"),

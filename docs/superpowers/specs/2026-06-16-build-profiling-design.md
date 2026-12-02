@@ -91,7 +91,7 @@ zero or one hint string. v1 rules:
 - **isolated-target-dir** — project builds into a per-example `target/` with no pooling →
   hint.
 - **job-count-vs-RAM** — read `NROS_BUILD_JOBS` + `/proc/meminfo`; warn if the job count
-  risks the issue #57 OOM, confirm if within budget.
+  risks the issue 0057 OOM, confirm if within budget.
 
 Rules are independent and individually suppressible (`--no-hints`).
 

@@ -6,7 +6,7 @@
  * opens ONE RMW session on the calling thread (the NuttX `app_main` thread — an
  * already-running post-boot task), runs the boot sched task's setup, then CHAIN-spawns
  * the remaining sched tasks (each with a borrowed executor sharing the one session) so
- * their setups serialize (issue #144), and runs the boot sched task on the caller.
+ * their setups serialize (issue 0144), and runs the boot sched task on the caller.
  *
  * NuttX deltas vs the FreeRTOS / Zephyr mirrors:
  *   - NuttX is POSIX, so non-boot sched tasks spawn via `pthread_create` (NOT
@@ -108,7 +108,7 @@ extern void nros_platform_dealloc(void* ptr);
  * It used to `__has_include` the per-build header and fall back to 81,920
  * bytes — "80 KiB of headroom" over a 79,304-byte executor. The executor grew
  * past it: on NuttX the fallback was ALWAYS what shipped, and it was 6,640 bytes short of the
- * 88,560 the same build measured (issue #245's shape, on a 126 MiB heap that hid it). One number,
+ * 88,560 the same build measured (issue 0245's shape, on a 126 MiB heap that hid it). One number,
  * from the object that is built in the storage, cannot drift. */
 extern size_t nros_cpp_executor_storage_size(void);
 extern int nros_cpp_executor_storage_check(const void* storage, size_t bytes);
@@ -173,7 +173,7 @@ typedef struct {
     uint64_t spin_period_us;
     nros_sched_task_setup_fn_t setup;
     void* executor_storage;
-    /* issue #144 — chained spawn tail: the sched tasks still to bring up AFTER this
+    /* issue 0144 — chained spawn tail: the sched tasks still to bring up AFTER this
      * one. This thread spawns rest[0] (carrying rest[1..]) only after its own
      * setup returns, so no two setups overlap on the shared session. */
     const nros_sched_task_spec_t* rest;
@@ -409,7 +409,7 @@ int nros_nuttx_apply_current_priority(const char* name, uint32_t priority) {
  *
  * Opens a borrowed executor over the shared session, gates it to the sched task's
  * callback groups, calls the sched task's setup function, spawns the next sched task
- * (issue #144), then spins forever at the sched task's declared period. On failure:
+ * (issue 0144), then spins forever at the sched task's declared period. On failure:
  * parks (never returns — the boot thread is the session owner and must outlive
  * all borrowed executors). Signature is `void* (*)(void*)` to match
  * pthread_create's entry type. */
@@ -515,7 +515,7 @@ static void* nuttx_sched_task_thread(void* arg) {
                                                  ctx->executor_storage);
     if (rc != 0) {
         /* Cannot open the borrowed executor; park forever (boot thread
-         * continues). NOTE (issue #144): the spawn of the next sched task sits AFTER
+         * continues). NOTE (issue 0144): the spawn of the next sched task sits AFTER
          * this sched task's setup, so failing here HALTS the chain — ctx->rest will
          * not start. Intentional (a degraded deploy), but a fault-isolation
          * change from the pre-#144 loop-spawn. */
@@ -534,7 +534,7 @@ static void* nuttx_sched_task_thread(void* arg) {
         rc = ctx->setup(ctx->executor_storage);
         if (rc != 0) {
             /* Setup failed; close the borrowed executor and park. As with the
-             * open failure above, this HALTS the chain (issue #144). */
+             * open failure above, this HALTS the chain (issue 0144). */
             nros_cpp_fini(ctx->executor_storage);
             for (;;) {
                 usleep(1000000u);
@@ -542,7 +542,7 @@ static void* nuttx_sched_task_thread(void* arg) {
         }
     }
 
-    /* issue #144 — this sched task's setup is done, so bringing up the next sched task can
+    /* issue 0144 — this sched task's setup is done, so bringing up the next sched task can
      * no longer race our declares: spawn rest[0] (carrying rest[1..]). A failed
      * DOWNSTREAM spawn must NOT stop this sched task spinning its own work, so ignore
      * the return (nuttx_spawn_next_sched_task frees what it allocated on failure). */
@@ -582,7 +582,7 @@ static void* nuttx_sched_task_thread(void* arg) {
     return NULL;
 }
 
-/* nuttx_spawn_next_sched_task — issue #144 chained sched task spawn.
+/* nuttx_spawn_next_sched_task — issue 0144 chained sched task spawn.
  *
  * Spawns exactly ONE pthread for remaining[0], handing it remaining[1..] as its
  * own `rest` so the chain continues once its setup completes. Empty `remaining`
@@ -848,7 +848,7 @@ int32_t nros_board_nuttx_run_sched_tasks_in(const char* locator, uint8_t domain_
     const nros_sched_task_spec_t* rest_first = (boot_idx == 0u) ? &sched_tasks[1] : &sched_tasks[0];
     const size_t n_rest = n_sched_tasks - 1u;
 
-    /* issue #144 — boot setup runs BEFORE any sched task spawn: concurrent entity
+    /* issue 0144 — boot setup runs BEFORE any sched task spawn: concurrent entity
      * declares from two threads race the zenoh-pico interest handshake, and the
      * losing publisher's write filter stays closed (every put silently
      * dropped). Running boot's declares first, then CHAINING the remaining
@@ -1146,7 +1146,7 @@ static uint8_t nuttx_level_sched_policy(void* scheduler, const nros_sched_task_s
 }
 
 /* A WORKER over the core's one executor (the boot level's): open the level,
- * run its setup on the owner, spawn the next level (issue #144: setups never
+ * run its setup on the owner, spawn the next level (issue 0144: setups never
  * overlap), then loop on `nros_cpp_level_spin_once`. */
 static void* nuttx_level_thread(void* arg) {
     nros_nuttx_level_ctx_t* ctx = (nros_nuttx_level_ctx_t*)arg;

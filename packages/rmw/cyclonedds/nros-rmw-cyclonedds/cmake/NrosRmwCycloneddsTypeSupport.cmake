@@ -590,7 +590,7 @@ function(nros_rmw_cyclonedds_idlc_compile output_var)
         string(REPLACE "::" "_" _desc_sym "${_tn}_desc")
         # Sanitise the constructor's symbol name — descriptor symbol
         # has only A-Za-z0-9_ already so it's safe to reuse.
-        # Issue #177 — namespace the ctor by package when the caller says
+        # Issue 0177 — namespace the ctor by package when the caller says
         # which one: ROS ships the SAME type stem in several packages
         # (std_msgs/Int32 vs example_interfaces/Int32, String, the whole
         # *MultiArray family), so bare `register_<stem>_<idx>` symbols
@@ -1162,7 +1162,7 @@ function(_nros_rmw_cyclonedds_attach_ts target lib_target)
         endif()
       endforeach()
       list(APPEND _cyc_force_load_libs ${target}__cyclonedds_ts)
-      # issue #193 — CMake < 3.24 has no $<LINK_LIBRARY:WHOLE_ARCHIVE>.
+      # issue 0193 — CMake < 3.24 has no $<LINK_LIBRARY:WHOLE_ARCHIVE>.
       # Emitting the group via target_link_LIBRARIES lets CMake de-dupe the
       # ts lib out of the `--whole-archive` group (it keeps a bare, GC-able
       # copy), so the descriptor static-init ctors get GC'd →

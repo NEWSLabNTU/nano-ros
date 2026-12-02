@@ -208,7 +208,7 @@ pub fn render_cbindgen_header(manifest_dir: &Path, config_name: &str) -> Result<
 ///   `[workspace.dependencies]` closes the version half; this closes the
 ///   "a build writes tracked source at all" half.
 /// * **N concurrent build trees raced on one path**, which is why a
-///   cross-process advisory lock exists below (known-issues #15). Only the
+///   cross-process advisory lock exists below (known-issues 0015). Only the
 ///   regenerator writes now, and it is one process.
 ///
 /// Drift is reported as a `cargo::warning` rather than a hard error on purpose:
@@ -307,7 +307,7 @@ pub fn write_committed_header(output_path: &Path, content: &str) -> bool {
 // the SAME output path. An atomic rename makes one writer's replacement safe,
 // but nothing serialized N writers racing on write/compare/rename, so a
 // concurrent reader (a C++ compile `#include`-ing the header) could observe an
-// intermediate state — known-issues #15, transient "multiple definition /
+// intermediate state — known-issues 0015, transient "multiple definition /
 // conflicting declaration of `nros_cpp_qos_t`".
 //
 // Builds no longer write these files at all: they compare and warn. The only
@@ -961,7 +961,7 @@ mod tests {
     }
 
     // Proves the cross-process advisory lock guarding cbindgen header
-    // regeneration (known-issues #15) actually serializes the critical
+    // regeneration (known-issues 0015) actually serializes the critical
     // section: many concurrent holders of `HeaderLock` keyed on the same
     // output path must never overlap. flock locks are associated with the
     // open file description, so independent `open()`s — even within one

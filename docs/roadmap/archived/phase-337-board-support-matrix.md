@@ -4,7 +4,7 @@
 ("The supported matrix", "Three layers, not two", "Target state").
 **Absorbs:** [phase-322](phase-322-board-crate-consolidation.md) W1.a / W1.d / W1.e /
 W1.g / W1.h (the board-crate merges; 322 stays the record of the *measurements*).
-**Closes:** issue #405 (in W3).
+**Closes:** issue 0405 (in W3).
 **Touches:** RFC-0049 (the config ladder — W1.a extends it to the build block),
 RFC-0051 / phase-329 (the cell tables every wave edits), RFC-0012 (BSP integration).
 
@@ -350,7 +350,7 @@ of). 27 board crates → 26.
 - [x] **W3.e** Fixtures: the 30 `nuttx` + 4 `nuttx-riscv` rows keep their
       coordinates; the build recipes point at the merged crate. Cells unchanged
       in both directions.
-- [x] **W3.f — Closed issue #405 here.** `lane-coords` maps `nuttx-riscv,c,zenoh`
+- [x] **W3.f — Closed issue 0405 here.** `lane-coords` maps `nuttx-riscv,c,zenoh`
       to the `nuttx` module, but `just nuttx build-fixtures` built only the arm
       side — the riscv workspaces were separate `full-matrix` recipes, so tier 2
       demanded a fixture its own builder could not produce. `just nuttx

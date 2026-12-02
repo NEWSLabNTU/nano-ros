@@ -1,5 +1,5 @@
 /*
- * ABI layout single-source-of-truth — C half (issue #238 / #239).
+ * ABI layout single-source-of-truth — C half (issue 0238 / 0239).
  *
  * The `nros_rmw_*` types were a HAND-MIRRORED C ABI: the C definitions
  * in the `include/nros` headers and Rust `#[repr(C)]` mirrors in
@@ -36,7 +36,7 @@
  * host half; the in-header assert is the one that covers a target, and
  * `just check abi-enum-width` holds every ABI enum to having one. */
 _Static_assert(sizeof(rmw_event_type_t) == 4,
-               "rmw_event_type_t must be C-int-sized (issues #238, 2758)");
+               "rmw_event_type_t must be C-int-sized (issues 0238, 2758)");
 
 /* QoS mirror — the by-value struct crossing the create_* slots. Must
  * match the Rust side's `size_of::<NrosRmwQos>() == 24`.

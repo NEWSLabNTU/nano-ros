@@ -690,21 +690,21 @@ nros_require_sync() {
     if [ -z "$bin" ]; then
         # No arg: resolve fresh. `nros_cli_bin` now runs the STALE guard itself
         # (see `_nros_cli_assert_fresh`) and fails loud + non-zero on a stale
-        # in-tree CLI — do NOT suppress it here (issue #197). A pre-resolved `$1`
+        # in-tree CLI — do NOT suppress it here (issue 0197). A pre-resolved `$1`
         # was already fresh-checked by the caller's own `nros_cli_bin`.
         bin="$(nros_cli_bin)" || exit 3
     fi
     if nros_cli_ws_sync_available "$bin"; then
         return 0
     fi
-    # issue #181 — a fixture build REQUIRES `nros configure` to generate the
+    # issue 0181 — a fixture build REQUIRES `nros configure` to generate the
     # per-example `generated/` msg crates; without it the rust lane produces
     # NOTHING. Exiting 0 here silently skipped the whole rust half of the sweep
     # (freertos/threadx-linux/native), which then surfaced downstream as
     # `test-all` reds ("fixture not prebuilt") that look like runtime bugs. Fail
     # LOUD instead: a stale/wrong CLI is an actionable setup error, not a
     # skippable lane.
-    echo "[ERROR] nros configure verb unavailable (CLI at '$bin' lacks Phase 210.D.1 / 210.E.3.d.native; rebuild via 'just setup-cli', or set \$NROS_CLI to a binary that carries the verb). Cannot build rust fixtures without it — failing loud (issue #181) rather than skipping the lane and failing downstream tests." >&2
+    echo "[ERROR] nros configure verb unavailable (CLI at '$bin' lacks Phase 210.D.1 / 210.E.3.d.native; rebuild via 'just setup-cli', or set \$NROS_CLI to a binary that carries the verb). Cannot build rust fixtures without it — failing loud (issue 0181) rather than skipping the lane and failing downstream tests." >&2
     exit 1
 }
 
@@ -721,7 +721,7 @@ nros_cargo_fetch_standalone_manifests() {
     # `[patch.crates-io]` path-dep on `generated/<msg-crate>` that only
     # `nros configure` materialises, so `cargo fetch` here would hard-fail on a
     # missing manifest. Skip them — same rationale as the `examples/zephyr/**`
-    # exclusion (known-issues #14).
+    # exclusion (known-issues 0014).
     rg --files \
         examples \
         packages/testing/nros-tests/bins \

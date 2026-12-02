@@ -2562,7 +2562,7 @@ mod boot_config_tests {
         );
     }
 
-    /// Issue #227 — the C-ABI mapping: 0 = unset, 255 = explicit zero,
+    /// Issue 0227 — the C-ABI mapping: 0 = unset, 255 = explicit zero,
     /// everything else passes through (233..=254 reach the resolver's range
     /// check and fail there, not here).
     #[test]

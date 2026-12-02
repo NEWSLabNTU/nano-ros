@@ -241,7 +241,7 @@ int nros_board_init_eth(void)
         return -1;
     }
 
-    /* Issue #195 — run the static constructors. This flat bare-metal image has
+    /* Issue 0195 — run the static constructors. This flat bare-metal image has
      * no crt0/__libc_init_array, so nothing walks .init_array; the Cyclone
      * message-descriptor registration TUs (register_std_msgs_*,
      * `__attribute__((constructor))`) never ran and every reader/writer create

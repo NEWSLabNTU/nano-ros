@@ -60,7 +60,7 @@ includes `version`, `description`, `url`, `license`,
 nano-ros maintainer with publish rights to the namespace. Rotation:
 per IDF Component Manager docs.
 
-> **Decision (2026-07-15, issue #198 — wontfix): the registry publish is NOT
+> **Decision (2026-07-15, issue 0198 — wontfix): the registry publish is NOT
 > performed.** Documented source consumption is the ESP-IDF contract: clone
 > nano-ros at a pinned tag, run `scripts/bootstrap.sh`, and point the consumer
 > `main/idf_component.yml` at

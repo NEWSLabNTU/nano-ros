@@ -8,7 +8,7 @@ find_package(nano_ros REQUIRED)
 find_package(custom_msgs REQUIRED)
 
 # Typed component (RFC-0043) publishing the GENERATED
-# `custom_msgs::msg::Reading` (phase-293 / issue #212 — the raw hand-encoded
+# `custom_msgs::msg::Reading` (phase-293 / issue 0212 — the raw hand-encoded
 # CDR shape is retired; the historical "double-builtin_interfaces glue" edge
 # this pkg used to dodge died with the #203 idempotency/header-mirror repairs).
 nano_ros_auto_add_library(cpp_reading_talker_lib STATIC src/ReadingTalker.cpp)

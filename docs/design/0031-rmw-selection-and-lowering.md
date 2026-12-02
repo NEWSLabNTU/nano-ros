@@ -69,7 +69,7 @@ way you pick a backend*.
 
 **Phase 248 C5b amendment — board crate is the Rust lowering target.** Earlier
 the Rust lowering target was the `nros` umbrella's `rmw-<x>` feature. Under the
-RMW/platform-agnosticism convergence (issue #60 / phase-248), the `nros` umbrella
+RMW/platform-agnosticism convergence (issue 0060 / phase-248), the `nros` umbrella
 is **agnostic** — it carries no concrete `rmw-*` features or backend deps. The
 **board crate becomes the RMW selection point**: it brings the concrete backend
 into the link graph and self-registers it via `RMW_INIT_ENTRIES` (proven in C5a;
@@ -212,7 +212,7 @@ regression.
 
 ### Amendment (Phase 248 C5) — the board crate is the lowering target
 
-Phase 248 (issue #60) moves the **lowering target off the `nros` umbrella and
+Phase 248 (issue 0060) moves the **lowering target off the `nros` umbrella and
 onto the board crate**, for both the RMW and the platform axis, so the umbrella
 stays fully agnostic (it carries only the `rmw-cffi` + `platform-cffi` vtable
 shims, never a concrete `rmw-*` / `platform-*` feature or backend/platform dep).

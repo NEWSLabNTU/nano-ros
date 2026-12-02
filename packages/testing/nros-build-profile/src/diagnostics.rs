@@ -122,7 +122,7 @@ fn shared_crate_recompiled(p: &BuildProfile) -> Option<String> {
     ))
 }
 
-/// Warn when the configured parallelism risks RAM exhaustion (issue #57), or
+/// Warn when the configured parallelism risks RAM exhaustion (issue 0057), or
 /// confirm it is within budget. Heuristic: ~1.5 GiB headroom per concurrent job.
 fn job_count_vs_ram(ctx: &Context) -> Option<String> {
     let jobs = ctx.jobs?;
@@ -134,7 +134,7 @@ fn job_count_vs_ram(ctx: &Context) -> Option<String> {
     let per_job = gib / jobs as f64;
     if per_job < 1.5 {
         Some(format!(
-            "jobs={jobs} on {gib:.1} GiB = {per_job:.1} GiB/job \u{2014} OOM risk (issue #57); lower NROS_BUILD_JOBS"
+            "jobs={jobs} on {gib:.1} GiB = {per_job:.1} GiB/job \u{2014} OOM risk (issue 0057); lower NROS_BUILD_JOBS"
         ))
     } else {
         Some(format!(

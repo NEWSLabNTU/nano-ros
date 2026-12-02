@@ -63,7 +63,7 @@ and independently testable.
 
 The reusable, RMW-agnostic core — benefits any bridge pair, not just cyclone.
 
-- **Planner transform** (`4b5f6d8ff`, issue #99 step 0). `planner.rs` now emits,
+- **Planner transform** (`4b5f6d8ff`, issue 0099 step 0). `planner.rs` now emits,
   for a `[[bridge]]` system: `build.transports` (one `PlanTransport{rmw,domain,
   locator}` per distinct endpoint → `is_bridge()` true, `SESSION_SPECS` /
   `open_multi` light up) + `plan.bridges` (one `PlanBridge{name,connect,topics}`,
@@ -524,13 +524,13 @@ path), is now codified:
   fixture entry → nano cyclone C listener; gated/skips without zenohd/cyclone
   fixtures. Mirrors the imperative `bridge_zenoh_to_cyclonedds.rs` Path A.
 
-**Endpoint overrides (issue #113, DONE).** The entry bakes its locator + cyclone
+**Endpoint overrides (issue 0113, DONE).** The entry bakes its locator + cyclone
 domain, but `run_from_config` now applies `NROS_BRIDGE_<NODE>_{LOCATOR,DOMAIN}`
 over the baked config (`apply_node_env_overrides`), so a deployed/tested bridge
 re-points at a different router / domain without a rebuild. The test uses an
 ephemeral router + `unique_ros_domain_id()` via those overrides (no fixed-port /
 fixed-domain caveat). The `ws-bridge-rust` README + phase-263 B3 are DONE; issue
-#99 resolved upstream. (Original plan below.)
+0099 resolved upstream. (Original plan below.)
 
 **Work:** boot zenohd + the baked `ws-bridge-rust` entry (talker + bridge) + a
 stock `rmw_cyclonedds_cpp` subscriber; assert `ros2 topic echo /chatter` receives
@@ -556,7 +556,7 @@ became W-B. Only the gated automated test (W5 residual) remains.
   flow (plain `nros::main!` + `run_from_config_str`), linking both backends.
 - [x] zenoh→cyclonedds forwarding to a stock ROS 2 peer — **proven manually** (7/7
   `std_msgs/Int32`); a *gated automated* test is the one remaining follow-up.
-- [x] Issue #99 resolved (upstream); phase-263 B3 + `ws-bridge-rust` README flipped
+- [x] Issue 0099 resolved (upstream); phase-263 B3 + `ws-bridge-rust` README flipped
   to DONE.
 - [x] Non-flat forwarded types — DONE (typed `register::<M>`; W4 update), verified
   end-to-end (nested `std_msgs/Header` crosses with `stamp` intact).

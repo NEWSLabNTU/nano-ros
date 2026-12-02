@@ -129,7 +129,7 @@ pub mod policy;
 #[cfg(feature = "build-helpers")]
 pub mod stack_stated;
 
-// Issues #246 (the default) and 2784 (stated to the stack-floor check).
+// Issues 0246 (the default) and 2784 (stated to the stack-floor check).
 /// Default pthread stack of a spawned Rust sched task on NuttX, sized at
 /// NuttX's own `CONFIG_PTHREAD_STACK_DEFAULT` (64 KiB): the executor arena
 /// lives on the heap, so this only carries the zenoh-pico/executor call

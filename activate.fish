@@ -47,7 +47,7 @@ end
 
 # Rustup-managed toolchain (mirror of activate.sh): bootstrap.sh installs
 # rustup, but only future shells pick up ~/.cargo/bin — the shell that just
-# ran bootstrap needs it wired here (issue #204 probe finding).
+# ran bootstrap needs it wired here (issue 0204 probe finding).
 if test -d $HOME/.cargo/bin; and not contains $HOME/.cargo/bin $PATH
     set -gx PATH $HOME/.cargo/bin $PATH
 end
@@ -112,7 +112,7 @@ end
 # `linker=` and NuttX/Zephyr `make` to find it (e.g. riscv-none-elf-gcc, Phase
 # 194.3c). Scoped to a store-bin whitelist so qemu stays off
 # PATH (resolved via build/<tool>); zenohd is whitelisted for the book's
-# first-node flow (issue #204). Mirror of the activate.sh block.
+# first-node flow (issue 0204). Mirror of the activate.sh block.
 set -l _nros_sdk (_nros_sdk_store)
 if test -d $_nros_sdk
     # issue 1563 — one candidate per TOOL, constructed from its pin (or the

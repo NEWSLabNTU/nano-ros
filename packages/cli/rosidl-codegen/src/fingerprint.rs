@@ -12,7 +12,7 @@
 //! compiled into the binary and hash the output.
 //!
 //! **Why the binary answers for itself.** Computing this from the source tree
-//! would track the sources rather than the tool in use, and issue #182's original
+//! would track the sources rather than the tool in use, and issue 0182's original
 //! bug was precisely a STALE BINARY emitting museum output while its sources
 //! looked current. The fingerprint has to come from the artifact that will do the
 //! generating.

@@ -30,7 +30,7 @@ a 14 s test to 125 s on a saturated host racing against QEMU +
 zenohd; the prereq-then-assert shape keeps build and run phases
 cooperatively sequenced.
 
-**Staleness (phase-278, issue #147).** Existence alone let a bare
+**Staleness (phase-278, issue 0147).** Existence alone let a bare
 `cargo nextest run` (which skips the `just test-all`
 `_check-fixtures-stale` preflight) silently run a fixture whose source
 had changed since it was built — the recurring hazard behind #146

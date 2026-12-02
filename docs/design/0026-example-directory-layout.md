@@ -288,7 +288,7 @@ under `packages/testing/{nros-tests/bins,nros-bench,nros-smoke}/`, not `examples
   copy-out contract (W6) recorded; `examples/**/Cargo.lock` gitignore policy;
   README tier policy + lint; rust `cyclonedds/talker-aemv8r` carve-out added;
   `qemu-riscv-nuttx` partial platform noted; `_entry` naming exception blessed
-  pending phase-275 (issue #132) — **resolved 2026-07-08**: phase-275 closed and
+  pending phase-275 (issue 0132) — **resolved 2026-07-08**: phase-275 closed and
   the `_entry` → `-entry` rename landed (#136 item 4); fixture-bin extraction
   convention (test-only variants → `nros-tests/bins/`).
 - 2026-06 — Revised to the collapsed `<plat>/<lang>/<example>/` shape (RMW is a

@@ -91,7 +91,7 @@ superseded-by: null
 > C/C++ convergence is phase-274 W3. **Rust caveat:** the Rust `nros::main!`
 > **Zephyr** emit branch is the one framework arm NOT on Model 1 — it wires only
 > register+spin (no `run_sched_tasks` / param-services / lifecycle); that gap is the
-> Rust-Zephyr sibling of phase-274 W3, tracked by **issue #128**, since
+> Rust-Zephyr sibling of phase-274 W3, tracked by **issue 0128**, since
 > resolved: `docs/issues/archived/0128-zephyr-entry-macro-no-params-tiers-lifecycle.md`.)
 >
 > **Entry-emit pipeline superseded by RFC-0032.** §3's "cargo nano-ros

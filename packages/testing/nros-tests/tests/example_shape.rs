@@ -399,7 +399,7 @@ fn expected_deploy_target_for(rel: &Path) -> Option<&'static str> {
 // Test 1 — every example leaf has a package.xml
 // ---------------------------------------------------------------------------
 
-/// Issue #170 — every canonical leaf (`examples/<platform>/<language>/<case>`
+/// Issue 0170 — every canonical leaf (`examples/<platform>/<language>/<case>`
 /// carrying a `package.xml`) must ship a `README.md`.
 ///
 /// The RFC-0026 copy-out contract hands a user a directory with *nothing above
@@ -1042,7 +1042,7 @@ fn standalone_leaves_use_ament_shape() {
 ///   the XRCE-block drift it caused) creeps back with the next copy-paste.
 /// - EVERY zephyr rust leaf build.rs (under `examples/zephyr/rust/` or a
 ///   `zephyr_entry*` pkg) must call the shared `bake_nros_config()` — a leaf
-///   that drops the call silently regresses to the known-issue #17 empty
+///   that drops the call silently regresses to the known-issue 0017 empty
 ///   locator (multicast scouting, no `connect()` on native_sim NSOS).
 #[test]
 fn zephyr_leaf_buildrs_uses_shared_bake() {

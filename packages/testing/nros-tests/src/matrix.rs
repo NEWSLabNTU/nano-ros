@@ -900,7 +900,7 @@ use Workload::*;
 
 /// W6 (2026-07-18) decided each cyclone/xrce-on-RTOS gap cell. Implement-
 /// worthy cells (native rust cyclone service/action; threadx C cyclone
-/// service/action; threadx C++ cyclone pubsub) are tracked in issue #233
+/// service/action; threadx C++ cyclone pubsub) are tracked in issue 0233
 /// and stay BuildOnly until wired; the rest are firm CarveOuts.
 const CYCLONE_RUST_RTOS_CARVE: &str =
     "cyclone-on-RTOS is C/C++ only; pure-rust image has no cyclone backend symbol (#163 class)";

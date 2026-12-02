@@ -18,7 +18,7 @@
 // `alloc` through the ThreadX C platform byte pool.
 extern crate nros_platform as _;
 
-// Issue #205 step 4 — the board carries the global `critical_section::Impl`
+// Issue 0205 step 4 — the board carries the global `critical_section::Impl`
 // (backed by the ThreadX `tx_interrupt_control` C port) so every consumer app
 // gets it by depending on the board alone. Examples used to each carry their
 // own `extern crate nros_platform_critical_section as _;` staticlib-DCE anchor.
@@ -188,13 +188,13 @@ impl nros_platform::BoardEntry for ThreadxQemuRiscv64 {
         nros_board_threadx::run_entry::<ThreadxQemuRiscv64, Config, F, E>(cfg, None, setup)
     }
 
-    /// Phase 245 B0 / issue #48 — apply the `nros::main!()` deploy overlay
+    /// Phase 245 B0 / issue 0048 — apply the `nros::main!()` deploy overlay
     /// (`[image.*]` in the leaf's `system.toml`: locator / ip /
     /// gateway / netmask / domain_id) onto `Config::default()` before boot, so the
     /// Entry pkg's deploy metadata stops being inert. Fields the deploy block omits
     /// keep the board default.
     ///
-    /// Issue #98 / RFC-0045 — also threads `deploy.boot_config` so the node name
+    /// Issue 0098 / RFC-0045 — also threads `deploy.boot_config` so the node name
     /// comes from the baked `.nros_boot_config`.
     fn run_with_deploy<F, E>(deploy: &nros_platform::DeployOverlay, setup: F) -> Result<(), E>
     where
@@ -329,7 +329,7 @@ fn image_config() -> Config {
     config
 }
 
-/// Issue #205 step 2 — emit the C-ABI `app_main` entry for the CMake firmware
+/// Issue 0205 step 2 — emit the C-ABI `app_main` entry for the CMake firmware
 /// path, so app crates don't hand-write the `#[no_mangle]` FFI trampoline. The
 /// C `startup.c::main` boots the ThreadX kernel and dispatches to `app_main`
 /// inside the app thread; the expansion forwards to [`run_app_thread`] with the

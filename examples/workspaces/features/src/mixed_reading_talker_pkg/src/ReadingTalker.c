@@ -5,7 +5,7 @@
 /// `custom_msgs` is a real ROS 2 interface package (`package.xml` +
 /// `msg/Reading.msg`) that lives inside this workspace; its schema is YOURS,
 /// declared in-tree. The publisher uses the GENERATED C typesupport
-/// (phase-293 / issue #212): struct, `_serialize`, and type name all come
+/// (phase-293 / issue 0212): struct, `_serialize`, and type name all come
 /// from the `custom_msgs` bindings the build generates from `Reading.msg` —
 /// exactly how every committed C example consumes `std_msgs`. Add a field to
 /// `Reading.msg` and only the code that USES the new field changes.

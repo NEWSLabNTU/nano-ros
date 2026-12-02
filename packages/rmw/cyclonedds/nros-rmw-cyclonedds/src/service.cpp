@@ -441,7 +441,7 @@ struct DdsSequenceInt32 {
     bool _release;
 };
 
-// (Issue #68) ~~`insert_goal_id_len_at`~~ was removed: it re-inserted a pre-233.6
+// (Issue 0068) ~~`insert_goal_id_len_at`~~ was removed: it re-inserted a pre-233.6
 // `uint32(16)` goal_id length prefix on the service-request receive path, which a
 // real `rcl_action` peer never sends and the post-233.6 action core no longer
 // reads. See `take_service_wire`.
@@ -592,7 +592,7 @@ int32_t take_service_wire(dds_entity_t reader, RequestId* out_id, uint8_t* user_
     ddsi_serdata_to_ser(d, kEncapLen, kHeaderBytes, header);
     ddsi_serdata_to_ser(d, kEncapLen + kHeaderBytes, user_len - kEncapLen, user_out + kEncapLen);
     ddsi_serdata_unref(d);
-    // Phase 233.6 completion (issue #68): the payload passes through unchanged.
+    // Phase 233.6 completion (issue 0068): the payload passes through unchanged.
     // `rcl_action` serialises a SendGoal/GetResult `goal_id` as a bare
     // `uint8[16]`, so no length prefix is re-inserted here.
     if (out_id != nullptr) {
@@ -626,7 +626,7 @@ bool action_effective_base(const char* service_name, const char* type_name, char
     } else if (ends_with("/_action/get_result")) {
         infix = "_GetResult_";
     }
-    // issue #234 — idempotent infix injection. Two callers pass different
+    // issue 0234 — idempotent infix injection. Two callers pass different
     // `type_name` forms for the same action send_goal / get_result service: the
     // raw / C / C++ path passes the BARE action type `<pkg>::action::dds_::<A>_`
     // and relies on us appending the wrapper infix (`_SendGoal_` / `_GetResult_`)

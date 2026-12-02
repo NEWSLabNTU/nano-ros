@@ -2505,7 +2505,7 @@ pub unsafe extern "C" fn nros_cpp_action_client_poll(handle: *mut c_void) -> nro
         // Issue 2014 — offset and splice from `action_frame`, exactly as the
         // arena dispatch (`action_client_raw_try_process`) does, so a payload
         // reaches the callback in ONE framing whichever path took it off the
-        // wire (issues #179, 2011).
+        // wire (issues 0179, 2011).
         let mut spliced = [0u8; DEFAULT_RX_BUF_SIZE];
         if let Some(n) =
             action_frame::splice_feedback(&core.feedback_buffer_ref()[..total_len], &mut spliced)

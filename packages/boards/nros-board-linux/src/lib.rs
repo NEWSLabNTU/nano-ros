@@ -387,9 +387,9 @@ impl BoardEntry for LinuxBoard {
         Self::run_with_deploy(&nros_platform::DeployOverlay::default(), setup)
     }
 
-    /// Issue #98 — name the primary session (the ROS graph node name) from the
+    /// Issue 0098 — name the primary session (the ROS graph node name) from the
     /// launch file's single `<node>` when `deploy.node_name` is set. Locator/IP
-    /// stay env-driven (issue #48); this override exists only to thread the node
+    /// stay env-driven (issue 0048); this override exists only to thread the node
     /// name onto the boot `ExecutorConfig`. `run` forwards here with a default
     /// (empty) overlay, so this is the single hosted boot body.
     fn run_with_deploy<F, E>(deploy: &nros_platform::DeployOverlay, setup: F) -> Result<(), E>
@@ -401,7 +401,7 @@ impl BoardEntry for LinuxBoard {
         Self::boot_hosted(deploy, None, setup)
     }
 
-    /// phase-271 (issue #110) — hosted boot sized to the entry's own declared
+    /// phase-271 (issue 0110) — hosted boot sized to the entry's own declared
     /// topology (`[package.metadata.nros.entry] max_callbacks` /
     /// `max_sched_contexts`), so a fat native entry (>default `MAX_CBS`
     /// callbacks) fits WITHOUT a workspace-global `NROS_EXECUTOR_MAX_CBS`.
@@ -472,7 +472,7 @@ fn hand_off_can_device(deploy: &nros_platform::DeployOverlay) {
 /// What is here and what is NOT is the whole content:
 ///
 /// * `node_name` — from `DeployOverlay::node_name`, whose own doc says it "IS
-///   honored on hosted boards" (issue #98). NOT from the blob: on hosted, the
+///   honored on hosted boards" (issue 0098). NOT from the blob: on hosted, the
 ///   macro writes the launch-declared name into the overlay field, and reading
 ///   both would be two answers to one question.
 /// * `namespace` — from the `.nros_boot_config` BLOB, because the blob is what
@@ -491,7 +491,7 @@ fn hand_off_can_device(deploy: &nros_platform::DeployOverlay) {
 ///   uses (`BaseConfig::apply_overlay`), so one `system.toml` means one
 ///   domain on every board. Issue 2714 reversed what was here: these were
 ///   left out "to keep `$NROS_LOCATOR` / `$ROS_DOMAIN_ID` authoritative"
-///   (issue #48), which dropped the stated values on this board alone, so a
+///   (issue 0048), which dropped the stated values on this board alone, so a
 ///   node joined domain 0 whatever `system.toml` said. Leaving them out was
 ///   never what kept the environment authoritative: the resolver is.
 ///   `try_resolve_with` takes each field env > baked > default, so a baked
@@ -544,7 +544,7 @@ fn close_session<B: BoardPrint>(crt: Option<::nros::node_runtime::ExecutorNodeRu
 }
 
 impl LinuxBoard {
-    /// phase-271 (issue #98 + #110) — the single hosted boot body shared by
+    /// phase-271 (issue 0098 + #110) — the single hosted boot body shared by
     /// [`BoardEntry::run_with_deploy`] (default sizing, `sizing = None`) and
     /// [`BoardEntry::run_with_deploy_sized`] (`sizing = Some((max_cbs,
     /// max_sched_contexts))` — a `0` sched-context count means "use the build
@@ -593,10 +593,10 @@ impl LinuxBoard {
         // [`nros_platform::NullNodeRuntime`] so the setup closure still runs. The
         // fall-back's `spin_once` returns `Err(())`, so a caller that needs a
         // live runtime fails loud.
-        // Issue #98 — route the single-node launch overlay through the W1
+        // Issue 0098 — route the single-node launch overlay through the W1
         // resolver (RFC-0045 precedence model A): env > baked > compiled default.
         // `locator` and `domain` stay `None` so env keeps authority over them
-        // (issue #48 preserved).
+        // (issue 0048 preserved).
         // issue 0687 — the ONE ~~`hosted_env = true`~~ in the tree, now spelled as
         // what it is: this board runs on a host, so it resolves through the
         // edge that reads the environment. Every other board passed `false`.
@@ -743,7 +743,7 @@ impl LinuxBoard {
         F: Fn(&mut RuntimeCtx<'_>) -> Result<(), E> + Sync,
         E: core::fmt::Debug,
     {
-        // Issue #48 — hosted boards take their locator from the environment, so
+        // Issue 0048 — hosted boards take their locator from the environment, so
         // the overlay's CONNECT fields are ignored here (the firmware boards'
         // `run_sched_tasks` consumes them). Its IDENTITY fields are not connect
         // facts and are no longer ignored: issue 1434 read the baked namespace
@@ -846,7 +846,7 @@ impl LinuxBoard {
         //
         // Issue 1442, the OLDER half — `node_name` travels too, and it is a
         // separate defect from the namespace above with its own history.
-        // `run_sched_tasks` has ignored `deploy` since issue #48 ("kept for
+        // `run_sched_tasks` has ignored `deploy` since issue 0048 ("kept for
         // signature parity"), so this was the one boot funnel on which
         // `DeployOverlay::node_name` did nothing — while the field's own
         // doc-comment on `nros_platform::DeployOverlay` says it is "applied to
@@ -858,7 +858,7 @@ impl LinuxBoard {
         // It DOES change what `ros2 node list` prints for a sched-task native
         // image whose launch names one node — from `/node` to that name — and
         // that is the point rather than a side effect: the single-executor
-        // hosted path has printed the launch-declared name since issue #98,
+        // hosted path has printed the launch-declared name since issue 0098,
         // and two boot funnels of one board disagreeing about a node's name is
         // not a contract anyone chose. `$NROS_NODE_NAME` still outranks it
         // (`env.node_name.or(baked.node_name)`), so nothing that overrode the
@@ -914,7 +914,7 @@ impl LinuxBoard {
         // thread and owns the session (issue 0636: an owner that outranks its
         // peers and then spins starves them); every other level is a worker
         // thread over the same executor, started once the level before it has
-        // set up (issue #144), so no two setups overlap on the session. The
+        // set up (issue 0144), so no two setups overlap on the session. The
         // sched tasks' executor backing is still checked against the table (issue
         // 1571), but one executor serves every level: the slots go unused.
         let _ = sched_task_backing;
@@ -996,13 +996,13 @@ impl LinuxBoard {
             }
         };
 
-        // issue #144 -- the boot level's setup FIRST.
+        // issue 0144 -- the boot level's setup FIRST.
         // SAFETY: the runtime reference lives inside the closure only.
         let rc = unsafe {
             core.with_runtime(|crt| {
                 // Issue 2018 -- the boot level owns the session and drives the
                 // transport, so it gets no kernel reservation (a throttled
-                // owner stalls every level's I/O, issue #246's shape); its
+                // owner stalls every level's I/O, issue 0246's shape); its
                 // budget, if any, is the executor's, gating its callbacks only.
                 apply_level_sched::<Self>(crt, boot_sched_task, false);
                 let mut ctx = RuntimeCtx::with_runtime(crt);
@@ -1311,7 +1311,7 @@ fn apply_sched_task_deadline(_sched_task: &SchedTaskSpec<'_>) -> bool {
 /// sched task declares no core). Unlike the RTOS SMP arms (zephyr/nuttx/freertos/
 /// threadx), a Linux host is genuinely multi-core and the call needs no
 /// privilege, so this is the FIRST RUNTIME ACCEPT-arm proof of the core-pin
-/// consumer (issue #260). Never silently drops: a rejected pin (bad cpu id)
+/// consumer (issue 0260). Never silently drops: a rejected pin (bad cpu id)
 /// falls back LOUDLY and the sched task runs unpinned.
 ///
 /// **Linux, not POSIX** — this doc said "POSIX" and the distinction is the
@@ -1783,7 +1783,7 @@ mod tests {
     }
 
     /// Issue 1442, the `node_name` half — a SEPARATE defect with its own
-    /// history (issue #48, "kept for signature parity"). The name comes from
+    /// history (issue 0048, "kept for signature parity"). The name comes from
     /// `DeployOverlay::node_name`, the rung whose own doc-comment says it "IS
     /// honored on hosted boards"; `run_sched_tasks` was the one funnel where that
     /// was false.

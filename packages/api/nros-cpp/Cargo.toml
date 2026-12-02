@@ -228,7 +228,7 @@ panic-platform = ["nros-c/panic-platform"]
 # bytes routed through the Rust `#[global_allocator]` and exposes them via
 # `rclc_heap_used_bytes()` / `rclc_heap_peak_bytes()`. NOTE: counts only the
 # Rust allocator's footprint — zenoh-pico's direct C-side z_malloc/pvPortMalloc
-# traffic is not included (see issue #6).
+# traffic is not included (see issue 0006).
 # phase-361 W8.c — FORWARDS to nros-c rather than defining a second copy. Both
 # crates exported the same four `#[no_mangle]` names off their own `HeapStats`
 # static, so enabling this on both was a duplicate-symbol link error waiting to

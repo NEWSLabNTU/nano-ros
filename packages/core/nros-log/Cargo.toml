@@ -33,7 +33,7 @@ default = []
 # (ARCHITECTURE §2); `alloc` is the one heap axis.
 alloc = []
 
-# Issue #503 — populate `Record::timestamp_ns` from the platform's monotonic
+# Issue 0503 — populate `Record::timestamp_ns` from the platform's monotonic
 # clock (`nros_platform_clock_ns`) and have `PlatformSink` prefix rendered lines
 # with `[sssss.uuuuuu]`.
 #

@@ -2175,7 +2175,7 @@ canonical-shape regression test can run green tree-wide:
       `GenClientDispatch` (M-F.4.a) covers only the orchestration / Entry
       codegen path — the **single-node** `zephyr_component_main!` macro path
       stays on `UnsupportedClients`/`UnsupportedActions` and is tracked
-      separately as **M-F.23** (blocks issue #35).
+      separately as **M-F.23** (blocks issue 0035).
 - [x] **M-F.5 Async-Component trait** (nros). `examples/zephyr/
       rust/service-client-async/` used Embassy; no async-Component
       shape exists today. Decision 2026-06-02: **drop the
@@ -2884,7 +2884,7 @@ canonical-shape regression test can run green tree-wide:
       **Blocks:** §212.O.1 (`freertos_board_run_executes_run_
       plan`).
 - [x] **M-F.23 single-node `ExecutorNodeRuntime` service/action dispatch**
-      (nros) — DONE 2026-06-13. The OTHER client path; was blocking issue #35.
+      (nros) — DONE 2026-06-13. The OTHER client path; was blocking issue 0035.
       M-F.4.a's
       `GenClientDispatch` is emitted by nros-cli **only for the orchestration /
       Entry path** (multi-component, `has_shared_instance`). The single-node
@@ -2897,7 +2897,7 @@ canonical-shape regression test can run green tree-wide:
       then registration succeeds and the callbacks simply never fire"). So for
       every single-node Zephyr/FreeRTOS/NuttX rust example the entire service +
       action seam (client AND server) is unbuilt — only pub/sub/timer (M.5.a.2)
-      work. This is what fails issue #35's `test_zephyr_rust_service_e2e`,
+      work. This is what fails issue 0035's `test_zephyr_rust_service_e2e`,
       `test_zephyr_action_e2e`, and `test_zephyr_dds_rs_action_e2e` (now
       `#[ignore]`-gated; the XRCE-clock + zenoh-marker parts of #35 are
       unrelated and resolved).
@@ -2940,7 +2940,7 @@ canonical-shape regression test can run green tree-wide:
       passes after a separate fix: `__register_linked_rmw()` (lib.rs) had no
       `rmw-cyclonedds` branch, so the Cyclone backend was never registered on
       `linkme`-blind targets and `Executor::open` returned `ConnectionFailed` (the
-      "cyclone native_sim hang" was an early Err return — issue #35 §(c)).
+      "cyclone native_sim hang" was an early Err return — issue 0035 §(c)).
 
       Follow-up wave 1 (DONE 2026-06-13): the action feedback/result `sequence`
       deserialized to len 0 — `TickCtx::publish_feedback`/`complete_goal` serialized
@@ -2968,7 +2968,7 @@ canonical-shape regression test can run green tree-wide:
       harness's 2 MiB per-thread stack; the imperative `params` suite dodges this
       via a separate process). M-F.23 follow-ups complete.
 
-      **Was blocking:** issue #35 (`docs/issues/0035-*`).
+      **Was blocking:** issue 0035 (`docs/issues/0035-*`).
 
 ### §212.O — Acceptance test fill-ins (parallel-dispatchable)
 

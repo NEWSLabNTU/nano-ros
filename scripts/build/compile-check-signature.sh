@@ -37,7 +37,7 @@ IFS=$'\x1f' read -r id builder dir _pkg _mdir _target _profiles _output <<< "$re
     # The staged tree is emitted by the nros CLI for rows whose build runs
     # codegen (cmake-configure drives `nros dev codegen system`; the cargo rows
     # expand `nros::main!`, which reads models the CLI produced). A signature
-    # blind to the tool repeats issue #182 — a museum emitter verifying as fresh.
+    # blind to the tool repeats issue 0182 — a museum emitter verifying as fresh.
     # Same fingerprint ladder phase-318 W1 established for the workspace lane:
     # prefer what the tool EMITS (stable across unrelated rebuilds), fall back to
     # the binary hash, never to "assume fresh".

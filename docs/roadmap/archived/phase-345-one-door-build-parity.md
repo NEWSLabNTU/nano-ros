@@ -459,7 +459,7 @@ knocking a single leaf off the pin.
 
 **Consequence worth noting:** the cross-process advisory lock in `shared.rs`
 exists because N parallel build trees regenerated one source-tree path
-(known-issues #15). Builds no longer write, so that race cannot occur; the lock
+(known-issues 0015). Builds no longer write, so that race cannot occur; the lock
 is kept only because the regenerator is still a writer, and it is no longer
 load-bearing for #15.
 

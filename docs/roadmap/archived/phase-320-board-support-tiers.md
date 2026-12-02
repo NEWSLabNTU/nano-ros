@@ -66,7 +66,7 @@ No moves, no deletions. Each item is a lie the tree currently tells.
       a lane that exists. No action.
 - [x] **W1.f** `book/src/reference/supported-boards.md` marks ARM FVP
       "Tested (build)" under a legend where **Tested = boots in CI**, and
-      advertises `build-fvp-aemv8r` / `run-fvp-aemv8r`, retired in issue #217.
+      advertises `build-fvp-aemv8r` / `run-fvp-aemv8r`, retired in issue 0217.
       Also `supported-boards.md` and `arm-fvp.md:84` claim the FVP run recipes
       "skip with a clear hint" when the model is absent — they **fail**
       (`scripts/west_commands/fvp.py:70-72` calls `self.die`, and the recipes run

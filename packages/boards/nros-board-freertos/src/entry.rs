@@ -174,7 +174,7 @@ fn install_uart_logger<B: BoardPrint>() {
 
 struct AppContext<F> {
     config: Config,
-    /// Issue #98 / RFC-0045 — baked `.nros_boot_config` for node-name resolution.
+    /// Issue 0098 / RFC-0045 — baked `.nros_boot_config` for node-name resolution.
     boot_config: Option<&'static BakedBootConfig>,
     closure: F,
 }
@@ -364,7 +364,7 @@ where
     // closure returns Ok, the app task drops into a spin loop; the
     // scheduler never lets `main` return so the loop runs for the
     // firmware lifetime.
-    // Issue #98 / RFC-0045 — node name from the baked `.nros_boot_config`; locator
+    // Issue 0098 / RFC-0045 — node name from the baked `.nros_boot_config`; locator
     // + domain unchanged from the board Config. A QEMU image has no environment;
     // a `freertos-posix` one reads it on top (`resolve_boot`, RFC-0140 Decision 11).
     let baked = ctx
@@ -626,7 +626,7 @@ unsafe extern "C" {
 /// Heap context for the boot (per-sched-task) app task.
 struct AppContextSchedTasks<F> {
     config: Config,
-    /// Issue #98 / RFC-0045 — baked `.nros_boot_config` for node-name resolution.
+    /// Issue 0098 / RFC-0045 — baked `.nros_boot_config` for node-name resolution.
     boot_config: Option<&'static BakedBootConfig>,
     sched_tasks: &'static [SchedTaskSpec<'static>],
     /// issue 1571 — the spawned sched tasks' executor backing, the entry's `.bss`
@@ -648,7 +648,7 @@ struct SchedTaskCtx<F> {
     /// This level's urgency order among `all` (0 the most urgent).
     level: u8,
     /// Sched tasks still to spawn AFTER this one — the chained-spawn tail
-    /// (issue #144). This level spawns `rest[0]` (carrying `rest[1..]`) only
+    /// (issue 0144). This level spawns `rest[0]` (carrying `rest[1..]`) only
     /// after its own setup returns, so no two setups overlap.
     rest: &'static [SchedTaskSpec<'static>],
     /// issue 1598 — the task memory `rest` will take, one row each.
@@ -674,7 +674,7 @@ unsafe extern "C" {
     fn nros_board_freertos_report_task_census();
 }
 
-/// issue #144 — chained level spawn for FreeRTOS. `remaining.split_first()`
+/// issue 0144 — chained level spawn for FreeRTOS. `remaining.split_first()`
 /// is the next sched task to bring up and the tail it carries; empty → `Ok`.
 /// Spawns exactly ONE FreeRTOS task for `remaining[0]`, handing it
 /// `remaining[1..]` as its own `rest` so the chain continues once its setup
@@ -855,7 +855,7 @@ fn install_park(crt: &mut ::nros::node_runtime::ExecutorNodeRuntime) {
 /// Spawned level task: a worker over the core's one executor. It opens its
 /// level, runs the image's setup on the shared runtime with its groups active
 /// (what registers is this level's), spawns the NEXT level once its own setup
-/// returns (issue #144 chained spawn — a downstream spawn failure is logged,
+/// returns (issue 0144 chained spawn — a downstream spawn failure is logged,
 /// not fatal), then loops on its band's passes at the sched task's period.
 ///
 /// # Safety
@@ -904,7 +904,7 @@ where
         })
     };
     if let Err(e) = rc {
-        // The chain is serialized (issue #144): this level spawns the next
+        // The chain is serialized (issue 0144): this level spawns the next
         // only after its own setup returns Ok, so a failure here HALTS the
         // chain, and the boot fails, loudly.
         B::println(format_args!(
@@ -918,7 +918,7 @@ where
     // The stack this task was CREATED with (issue 1598: the entry's declared
     // size when it supplied the memory).
     report_stack_peak::<B>(sched_task.name, stack_bytes);
-    // issue #144 — this level's setup is done, so bringing up the next one
+    // issue 0144 — this level's setup is done, so bringing up the next one
     // can no longer race our declares. A failed DOWNSTREAM spawn must NOT
     // stop this level spinning its own work, so warn + continue.
     if spawn_next_sched_task::<B, F, E>(
@@ -958,7 +958,7 @@ where
 /// session, make its executor the core's level runtime (issue 2016,
 /// `nros::levels::LevelCore`), run the boot level's setup, then CHAIN-spawn
 /// the remaining levels as worker tasks over the same executor — each spawns
-/// the next only after its own setup returns (issue #144) — and finally run
+/// the next only after its own setup returns (issue 0144) — and finally run
 /// the boot level (the LEAST urgent sched task, issue 0636) on this task. Chaining
 /// keeps setup order total so no two levels' entity declares race the shared
 /// session's interest handshake; the boot level's declares run before any
@@ -1037,7 +1037,7 @@ where
     // location (`crt`) BEFORE handing out `SessionHandle`s — the handle aliases
     // `crt`'s owned session, and `crt` never moves again (the boot spin loop
     // below never returns), so the spawned tasks' pointers stay valid.
-    // Issue #98 / RFC-0045 — node name from the baked `.nros_boot_config`.
+    // Issue 0098 / RFC-0045 — node name from the baked `.nros_boot_config`.
     let baked = ctx
         .boot_config
         .map(::nros::BootConfig::from_baked)
@@ -1066,7 +1066,7 @@ where
     };
     let mut crt = ::nros::node_runtime::ExecutorNodeRuntime::from_executor(boot_exec);
 
-    // issue #144 — boot-level setup FIRST, level spawn after. Entity declares
+    // issue 0144 — boot-level setup FIRST, level spawn after. Entity declares
     // carry an interest handshake, and concurrent declares from two threads
     // race it — the losing publisher's write filter stays closed and every
     // put is silently dropped. Running boot's declares before ANY spawn, then

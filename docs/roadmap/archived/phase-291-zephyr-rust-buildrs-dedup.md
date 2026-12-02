@@ -1,10 +1,10 @@
 # Phase 291 — `nros-zephyr-build`: dedupe the zephyr rust leaf `build.rs` (resolve #211)
 
-Status: **COMPLETE — 2026-07-16** (W1–W4 landed; #211 resolved) · Resolves issue #211 · Touches RFC-0048 (sync
+Status: **COMPLETE — 2026-07-16** (W1–W4 landed; #211 resolved) · Resolves issue 0211 · Touches RFC-0048 (sync
 patch table) · Sibling of the phase-287 W9 leaf-config work.
 
 > **Goal.** One canonical implementation of the zephyr leaf Kconfig→`rustc-env`
-> bake (known-issue #17 locator/domain + issue-0163 XRCE synthesis) in a new
+> bake (known-issue 0017 locator/domain + issue-0163 XRCE synthesis) in a new
 > zero-dependency build-helper crate, with every zephyr rust example and
 > workspace `zephyr_entry` collapsed to a 4-line `build.rs`. Kills the 13-copy
 > duplication AND the drift it already caused (the 7 workspace entries lack the
@@ -89,7 +89,7 @@ patch table) · Sibling of the phase-287 W9 leaf-config work.
 - [x] W4.a Grep-gate: no `bake_kconfig_str(` / `bake_kconfig_int(` copies left
   under `examples/` (add to `check-example-shape` FORBIDDEN list or the
   string-conventions gate, whichever fits).
-- [x] W4.b Resolve + archive issue #211; one-line pointer in AGENTS.md
+- [x] W4.b Resolve + archive issue 0211; one-line pointer in AGENTS.md
   practices if a durable lesson emerged.
 
 ## Non-goals

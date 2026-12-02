@@ -334,7 +334,7 @@ pub fn render_harness_cargo_toml(o: &MetadataBuildOptions) -> Result<String> {
     // without its own (empty) workspace table cargo walks up and captures it
     // into whatever workspace encloses that dir ("current package believes
     // it's in a workspace when it's not") — e.g. a user running `nros
-    // metadata --build` anywhere under a cargo workspace (issue #202 triage).
+    // metadata --build` anywhere under a cargo workspace (issue 0202 triage).
     // History: `panic = "abort"` is issue 0288; the metadata executor is
     // phase-483 W3; the posix C port is issue 0288 layer 5.
     Ok(format!(

@@ -7079,7 +7079,7 @@ fn extract_consumer_registry_nros_deps(body: &str) -> Vec<String> {
 
     // Phase 265 (W2) — toml_edit DOM walk. The inline `name = { version = … }`
     // and explicit `[dependencies.<name>]` (dotted) forms collapse to the SAME
-    // DOM shape (a table-like dep item), so issue #94 case B disappears. A
+    // DOM shape (a table-like dep item), so issue 0094 case B disappears. A
     // malformed manifest (won't parse) yields no extras — same as the old loose
     // scanner finding nothing.
     let doc: DocumentMut = match body.parse() {
@@ -7913,7 +7913,7 @@ fn render_patch_config_with(
 /// Remove EVERY contiguous BEGIN..END region from `body` (including both
 /// marker lines). Returns `body` unchanged if no markers found.
 ///
-/// Issue #94 case C — a prior crash or concurrent writer can leave more
+/// Issue 0094 case C — a prior crash or concurrent writer can leave more
 /// than one managed block; strip them all so the next sync self-heals
 /// instead of indefinitely carrying a stale duplicate.
 fn strip_managed_block(body: &str) -> String {
@@ -7951,7 +7951,7 @@ fn strip_first_managed_block(body: &str) -> Option<String> {
 
 /// True iff `line` is a `[patch.crates-io]` table header, tolerating the
 /// TOML-equivalent quoted form `[patch."crates-io"]` (or single-quoted) and
-/// any trailing inline comment. Issue #94 case A — cargo/toml_edit and hand
+/// any trailing inline comment. Issue 0094 case A — cargo/toml_edit and hand
 /// edits both occur, and the bare-`starts_with` match missed the quoted form,
 /// causing a duplicate header to be emitted (which cargo rejects).
 fn is_patch_crates_io_header(line: &str) -> bool {
@@ -9264,7 +9264,7 @@ nros-rmw-zenoh = { path = "../../../packages/rmw/zenoh/nros-rmw-zenoh" }
         }
     }
 
-    /// Issue #94 case B — explicit dependency-table form
+    /// Issue 0094 case B — explicit dependency-table form
     /// `[dependencies.<name>]` (and target-scoped variants) must be scanned:
     /// a `version`-carrying entry needs a `[patch.crates-io]` path, a
     /// path-only entry does not.
@@ -9290,7 +9290,7 @@ version = "*"
         assert_eq!(got, vec!["nros".to_string(), "nros-core".to_string()]);
     }
 
-    /// Issue #94 case C — `strip_managed_block` removes EVERY managed
+    /// Issue 0094 case C — `strip_managed_block` removes EVERY managed
     /// region, not just the first, so a doubled block (from a prior crash
     /// or concurrent writer) is self-healed on the next sync.
     #[test]

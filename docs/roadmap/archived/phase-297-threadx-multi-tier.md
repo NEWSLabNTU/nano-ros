@@ -164,7 +164,7 @@ optimization for constrained MCUs (RFC-0053 §Revision).
 - `run_tiers_entry<B,C,F,E>` on `nros-board-threadx` (mirrors freertos
   `run_tiers_entry`): the boot tier (`tiers[0]`, highest priority) runs on the
   `tx_application_define` app thread; it opens the ONE session, runs the boot
-  tier's `setup` FIRST (issue #144), then CHAIN-spawns `tiers[1..]` — each tier
+  tier's `setup` FIRST (issue 0144), then CHAIN-spawns `tiers[1..]` — each tier
   spawns the next only after its own `setup` returns, so no two tiers' entity
   declares race the shared session's interest handshake. Each spawned tier
   (`tier_task_entry`, a ThreadX-native `void(*)(ULONG)` whose `ULONG` input is

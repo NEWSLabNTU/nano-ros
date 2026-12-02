@@ -85,7 +85,7 @@ pub fn mapper_input_and_report(
     // `MapperNode::scope` is the NAMESPACE a `manual` mapper's
     // `[[assign]] scope = "/perception"` selector matches against. It used to
     // be the model's FILE-scope key and this function patched it back on the
-    // way out; rlm v0.1.40 (design issue #52 R5) derives it in the crate, so
+    // way out; rlm v0.1.40 (design issue 0052 R5) derives it in the crate, so
     // the derivation is read through unchanged and both consumers agree by
     // construction rather than by two copies of the same rule.
     ros_launch_manifest_derive::mapper_input_from_model(model, &derive_facts(wcet))
@@ -396,7 +396,7 @@ mod tests {
     /// namespace, while `NodeInstance::scope` names the launch FILE a node
     /// was declared in. W2 patched the difference on this side and
     /// play_launch patched it on its own (phase 78 W2); rlm v0.1.40 closes
-    /// it in the crate (design issue #52 R5) and both patches are gone.
+    /// it in the crate (design issue 0052 R5) and both patches are gone.
     ///
     /// The test stays, and is worth more now than when it guarded our own
     /// loop: it asserts the OUTCOME rather than the mechanism, so it is what

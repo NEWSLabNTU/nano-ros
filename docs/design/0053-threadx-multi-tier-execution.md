@@ -37,7 +37,7 @@ primitive rather than emulated.
 - The other embedded boards are **multi-thread**: `run_sched_tasks(sched_tasks)` runs one
   `Executor` per sched task over one shared session, spawning threads via an OS
   create-shim (FreeRTOS `nros_freertos_create_task`, Zephyr `k_thread` FFI,
-  NuttX `pthread`). The boot sched task declares first (issue #144 discovery race),
+  NuttX `pthread`). The boot sched task declares first (issue 0144 discovery race),
   then the rest spawn.
 - **ThreadX has no default heap.** `tx_thread_create` requires a
   caller-provided stack buffer — unlike FreeRTOS's `xTaskCreate` (heap) or
@@ -104,7 +104,7 @@ QEMU RAM). The rest of this doc reads "static stack" as "byte-pool stack".
 codegen (host)                          runtime (ThreadX, no_std + C shim)
 ──────────────                          ─────────────────────────────────
 SchedTaskSpec per sched task i:                    run_sched_tasks(sched tasks):
-  priority, preempt_threshold,            boot sched task declares FIRST (issue #144)
+  priority, preempt_threshold,            boot sched task declares FIRST (issue 0144)
   stack_bytes (0 = overlay default)       for sched task in rest:
                                             nros_threadx_create_task(
                                               name, entry, arg, stack_bytes,

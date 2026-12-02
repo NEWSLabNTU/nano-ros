@@ -719,7 +719,7 @@ pub unsafe extern "C" fn rclc_polling_subscription_init_with_qos(
             .with_node_name(node_name_str)
             .with_namespace(namespace_str);
 
-        // Phase 211.H (issue #52) — fold any plan qos_overrides for this
+        // Phase 211.H (issue 0052) — fold any plan qos_overrides for this
         // topic + subscription role into the profile before create, mirroring
         // Rust's `NodeHandle::create_subscription_with_qos`.
         let qos_settings = crate::qos::apply_qos_overrides(

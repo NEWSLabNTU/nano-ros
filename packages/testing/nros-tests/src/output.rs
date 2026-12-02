@@ -1608,7 +1608,7 @@ pub const THREADX_TIME_SLICE_MARKER: &str = "nros: time slice set sched_task=";
 /// `apply_sched_task_affinity`, boot + spawned) when `sched_setaffinity` pinned a
 /// sched task thread to its declared `core` (phase-296 W5.13, the placement dim). A
 /// Linux host is genuinely multi-core and the call needs no privilege, so this
-/// is the FIRST RUNTIME accept-arm proof of the core-pin consumer (issue #260).
+/// is the FIRST RUNTIME accept-arm proof of the core-pin consumer (issue 0260).
 /// MIRRORS the `B::println` literal there — keep in lockstep.
 pub const LINUX_CORE_PIN_MARKER: &str = "nros: core pin sched_task=";
 

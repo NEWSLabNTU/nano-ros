@@ -1,6 +1,6 @@
 # Phase 280 — NuttX Entry eth0 config: C path fix + runtime proof
 
-Status: **Complete — 2026-07-08** · Closes issue #130 · Follows the partial
+Status: **Complete — 2026-07-08** · Closes issue 0130 · Follows the partial
 fix in commit `703e840dd` (Rust path only).
 
 > **2026-07-08 completion note — BOTH e2e GREEN in nextest.**
@@ -125,7 +125,7 @@ un-overridden C entry connects.
   `examples/workspaces/c/src/nuttx_entry/CMakeLists.txt` (tracked; regenerated
   by `nros ws sync` during the C fixture build, byte-identical to the committed
   form) now reads "The `nros-nuttx-ffi` Rust entry pushes the guest IP into eth0
-  via SIOCSIFADDR before `app_main()` (issue #130 — mirrors the Rust BoardEntry
+  via SIOCSIFADDR before `app_main()` (issue 0130 — mirrors the Rust BoardEntry
   path; the defconfig-baked IP does NOT reach slirp's 10.0.2.2 on its own)" —
   the misleading "NuttX brings up eth0 at kernel boot" wording is gone. Landed
   with the C-path fix in `1f8b82d3b`.

@@ -42,7 +42,7 @@ as three unrelated quirks rather than one bug:
 | `lifecycle` | same | implicit |
 | `safety` | `cmake_defs = { NANO_ROS_SAFETY_E2E = "ON" }`, per fixture | explicit |
 
-The safety workaround cites issue #118 for the missing wiring. **0118 is
+The safety workaround cites issue 0118 for the missing wiring. **0118 is
 `status: resolved`** (phase-269) and was about the executor-component integrity
 READBACK API, not cmake lowering — so a temporary `-D` is now defended by a
 closed ticket.

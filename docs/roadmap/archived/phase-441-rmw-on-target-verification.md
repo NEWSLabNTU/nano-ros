@@ -83,7 +83,7 @@ stack in the path**. Its sockets are the host's, its pointers are the host's,
 its libc is the host's. It proves that our zenoh-pico code talks to
 `rmw_zenoh_cpp`; it does not prove that it does so from a device.
 
-That is not an argument that the cell is worthless — it caught issue #141, where
+That is not an argument that the cell is worthless — it caught issue 0141, where
 `ros2 topic echo` looked dead against a healthy publisher. It is an argument
 that the phrase "on-target" is currently doing work the artifact does not
 support, and that the five-defect precedent above is the best available estimate

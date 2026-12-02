@@ -121,7 +121,7 @@ pub(crate) const LOCATOR_BUFFER_SIZE: usize = 128;
 /// no_std / bare-metal builds (e.g. esp32-c3, 18 KB stack) carry only small
 /// property values (scouting/listen/zid) and have no TLS; the full 256 ×
 /// `MAX_SESSION_PROPERTIES` × 2 (key+val) = 4 KB stack frame in
-/// `ZenohSession::new` (~~`SmoltcpSession::new`~~ when issue #64 measured it)
+/// `ZenohSession::new` (~~`SmoltcpSession::new`~~ when issue 0064 measured it)
 /// overflows the small stack into `.bss`, so
 /// shrink it there. 64 covers every embedded property value.
 #[cfg(feature = "std")]
@@ -142,7 +142,7 @@ pub(crate) const CONFIG_PROPERTY_SIZE: usize = 64;
 /// The embedded cap stays 8: this array is `MAX_SESSION_PROPERTIES` × 2 ×
 /// `CONFIG_PROPERTY_SIZE` bytes of stack in `ZenohSession::new`, no `no_std`
 /// build has TLS at all (`Z_FEATURE_LINK_TLS` is a hosted/mbedtls build), and
-/// issue #64 is what a 4 KB frame costs on an esp32-c3. Overflow is now an
+/// issue 0064 is what a 4 KB frame costs on an esp32-c3. Overflow is now an
 /// error on both, so a target that cannot carry a configuration says so
 /// instead of carrying part of it.
 #[cfg(feature = "std")]

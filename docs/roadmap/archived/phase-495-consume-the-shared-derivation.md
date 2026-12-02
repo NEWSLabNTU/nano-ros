@@ -17,7 +17,7 @@ promise. Nothing in the realizer ranks from it.
 **Original status (2026-09-21). Planned; nothing landed.** Numbered 457 rather than 456
 on purpose: 455 was the highest phase on `main` when this was written and a
 concurrent branch may take 456; a clash in numbers is worse than a gap.
-Consumer side of ros-launch-manifest design issue #52
+Consumer side of ros-launch-manifest design issue 0052
 (`docs/design-issues.md`) and play_launch phase 78
 (`docs/roadmap/phase-78-one-derivation-two-consumers.md`). Successor to
 [phase-434](phase-434-contract-seams-closed.md), which closed the `miss`,

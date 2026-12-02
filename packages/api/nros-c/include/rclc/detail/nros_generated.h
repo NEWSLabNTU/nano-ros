@@ -8054,7 +8054,7 @@ rcl_ret_t rclc_node_lifecycle_register_on_error(const struct rcl_node_t *node,
 
 /**
  * Install the per-topic QoS override table the deploy plan lowered from
- * `qos_overrides.<topic>.<role>.<policy>` launch params (issue #52). Every
+ * `qos_overrides.<topic>.<role>.<policy>` launch params. Every
  * entity created on `node` afterwards folds the matching `(topic, role)`
  * entries into its QoS before the backend-compat check — the C/C++ mirror of
  * Rust's `NodeHandle::set_qos_overrides`. Call once, after `rclc_node_init_default*`

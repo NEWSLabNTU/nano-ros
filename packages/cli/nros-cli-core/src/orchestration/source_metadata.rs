@@ -170,7 +170,7 @@ pub struct SourceTimer {
     /// Truncating. Kept because every committed plan fixture and the planner's
     /// JSON path read it, and #505 deliberately kept emitting it.
     pub period_ms: u64,
-    /// Issue #505 — the same period at the executor's own resolution.
+    /// Issue 0505 — the same period at the executor's own resolution.
     ///
     /// ADDITIVE: `write_timer_json` emits both, so this is `Option` and
     /// defaulted rather than replacing `period_ms`. It is optional for one more
@@ -227,7 +227,7 @@ impl SourceTimer {
     /// The declared period in MICROSECONDS — `period_us` when the harness
     /// supplied it, else the truncated `period_ms` widened.
     ///
-    /// Issue #505 exists because `period_ms` truncates: a declared 33.333 ms
+    /// Issue 0505 exists because `period_ms` truncates: a declared 33.333 ms
     /// timer reached the runtime as 33 ms (a permanent 1 % rate error) and a
     /// sub-millisecond period reached it as ZERO. Read the period through this
     /// method rather than the field, so the preference is stated once instead
