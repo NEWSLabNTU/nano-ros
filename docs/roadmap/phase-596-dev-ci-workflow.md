@@ -174,18 +174,108 @@ Measured before R1 and after R4. Each item says which metric it moves.
 - **Issue:** [#5208](https://github.com/NEWSLabNTU/nano-ros/issues/5208)
 - **Owner:** the docs session, with nros 118 on the automation (the export mirror and
   `/claim`, W3).
-- The 111 open `docs/issues/` files become GitHub issues, numbered above the highest existing id
-  (3073 today). The 2,874 archived files stay in-repo, read-only.
-- The 52 active phase docs each become a `C-tracking` issue holding the work-item checklist and
+- The open `docs/issues/` files (112 at `origin/main` on 2026-12-02, highest id 3075) become
+  GitHub issues. The 2,875 archived files stay in-repo, read-only. GitHub's own numbering is
+  already above 5000, so a new number never meets an old file id.
+- The active phase docs each become a `C-tracking` issue holding the work-item checklist and
   the linked PRs. Long measurements and rationale move into the RFC or a findings doc first.
 - RFCs stay in `docs/design/`. `implements-tracked-by` names the tracking issue.
-- `just claim` and `just issue-new` retire.
-- **Gates that read `docs/issues/` or the phase docs, each ported to the mirror or retired:**
+- The work runs as W11a to W11h below. Nothing is created on GitHub before W11d.
+- **Acceptance:**
+  - every open issue and every active phase is reachable on GitHub;
+  - `just issues` works offline from the mirror;
+  - every gate in W11f's list is ported or retired, and W11f records which;
+  - guidelines GL-0084 (numbers reserved only with the `*-new` recipes) and GL-0085 are updated
+    to the GitHub flow.
+
+### W11a — The label mapping from frontmatter
+
+- **Status:** OPEN
+- **Owner:** the docs session.
+- `scripts/issues/migrate-plan.py` holds the mapping and reports any value it does not map. A
+  value is never guessed: the plan is not complete while that report is non-empty.
+
+  | Frontmatter | Label |
+  | --- | --- |
+  | `area`: build, cmake, toolchain, setup, sdk, submodules, templates | `A-build` |
+  | `area`: ci, gates, census, runners | `A-ci` |
+  | `area`: disk | `A-infra` |
+  | `area`: testing, test, fixtures, qemu | `A-testing` |
+  | `area`: release | `A-release` |
+  | `area`: cli, tooling, orchestration, configure, run | `A-cli` |
+  | `area`: executor, runtime, memory, params, lifecycle, the API and language areas, rmw, codegen and the rest of the core | `A-runtime` |
+  | `area`: rmw-zenoh or zenoh; rmw-xrce or xrce; rmw-cyclonedds | `A-rmw-zenoh`; `A-rmw-xrce`; `A-rmw-cyclonedds` |
+  | `area`: platform, boards, hardware, baremetal, smoltcp, can, px4, integrations | `A-platform` |
+  | `area`: zephyr, freertos, nuttx, threadx | `A-zephyr`, `A-freertos`, `A-nuttx`, `A-threadx` |
+  | `area`: book, docs, education, examples | `A-docs` |
+  | `type`: bug; limitation; tech-debt, chore or perf; test-gap | `C-bug`; `C-limitation`; `C-tech-debt`; `C-test-gap` |
+  | `type`: enhancement or feature | `C-feature` |
+  | `type`: design-question | `C-feature` and `S-needs-ruling` |
+  | `severity`: high, medium, low | `P-high`, `P-medium`, `P-low` |
+  | a `**Held` or `**Parked` line in the body's first 40 lines | `S-held`, `S-parked` |
+  | `status` | none: only `open` files move |
+
+- Every file keeps its `related:` list as a line at the top of the new issue, and its relative
+  links are rewritten to absolute links at the migration commit.
+- **Acceptance:** the dry run at `origin/main` maps every value. On 2026-12-02 it gives 112
+  issues and one held or parked marker.
+
+### W11b — Phase docs readable as checklists
+
+- **Status:** OPEN
+- **Owner:** the docs session, with each phase's owner.
+- Each active phase's tracking issue is built from its `### Wn` items and their
+  `- **Status:**` lines, the grammar `check-phase-item-status.py` already holds. On
+  2026-12-02, 16 active phase docs have items with no status line, and four (phase-466,
+  phase-478, phase-512 and phase-566) have no `### Wn` items at all.
+- The unmarked items get their status lines first, which also lowers that gate's baseline. The
+  four docs without items are mapped by hand: a findings doc moves to `docs/reference/` or stays
+  as the tracking issue's linked doc.
+- **Acceptance:** the dry run reports no unmarked item and no unmapped phase.
+
+### W11c — The local mirror (nros 118)
+
+- **Status:** OPEN
+- **Owner:** nros 118.
+- A scheduled workflow, also run on `issues` and `issue_comment` events, writes every issue to
+  `issues.jsonl` on an `issues-mirror` branch: one object per line with `number`, `title`,
+  `state`, `labels`, `assignees`, `updatedAt`, the open linked PRs (the same relation `/claim`
+  reads) and `body`. The branch holds that one file, and each run is one commit.
+- `just issues` reads the mirror with `git fetch origin issues-mirror`. That is a git fetch,
+  not an API call, so no session spends the shared API quota to read issues. It keeps today's
+  filters (`--area`, `--all`, an id, free text) and matches labels for areas.
+- **Acceptance:** `just issues` answers from the mirror with the network down; the mirror is at
+  most 15 minutes behind GitHub.
+
+### W11d — The dry run, reviewed by the user
+
+- **Status:** OPEN
+- **Owner:** the docs session.
+- `migrate-plan.py --summary` and the full JSON plan go to the user, with the label counts, the
+  held and parked list and the tracking issues. **Nothing is created on GitHub until the user
+  approves this plan in chat.**
+- **Acceptance:** the user's approval is recorded here with its date.
+
+### W11e — Create the issues
+
+- **Status:** OPEN
+- **Owner:** nros 118 runs it; the docs session checks the result.
+- From the approved plan, one issue per record, in file-id order, throttled under the API quota.
+  Each created number goes into `docs/issues/MIGRATED.md` (old id, new number, title).
+- In the same PR, the 112 files move to `docs/issues/archived/` with `status: migrated` and the
+  new issue's link, so no open file is left behind.
+- **Acceptance:** `MIGRATED.md` holds 112 rows; each new issue's header links back to its file.
+
+### W11f — Gates that read `docs/issues/` or the phase docs
+
+- **Status:** OPEN
+- **Owner:** nros 118, with the docs session for the prose gates.
+- Each is ported to the mirror or retired, and this item records which:
   - `check-issue-index.sh` and `gen-issue-index.py` (the generated index);
   - `ci/issue-ids-check.sh` (id reservation);
   - `check-archived-issue-status.py`;
   - `check-issue-phase-links.py`;
-  - `check-prose-issue-refs.py`;
+  - `check-prose-issue-refs.py`, which must accept a GitHub `#NNNN` and an archived file;
   - `check-doc-refs.sh` and `check-markdown-links.py`, for issue links;
   - `check/check-changelog-issue-links.py`;
   - `test/quarantine.py`, whose entries name an issue;
@@ -194,9 +284,25 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
   About 30 more check scripts name `docs/issues` only to leave it out of a scan. The item
   confirms each of them.
-- **Acceptance:**
-  - every open issue and every active phase is reachable on GitHub;
-  - `just issues` works offline from the mirror;
-  - every gate in the list above is ported or retired, and the item records which;
-  - guidelines GL-0084 (numbers reserved only with the `*-new` recipes) and GL-0085 are updated
-    to the GitHub flow.
+- **Acceptance:** no gate reads a retired path.
+
+### W11g — Retire `just claim` and `just issue-new` (with nros wtf)
+
+- **Status:** OPEN
+- **Owner:** the docs session, with nros wtf (`/claim`, #5229).
+- `just issue-new` retires: GitHub numbers the issue. `just claim` and its family (`renew`,
+  `supervise`, `release`, `steal`, `list`) also claim phase items, such as `phase-392-W3a`. Under
+  GitHub, a phase item someone works on gets its own issue, linked from the tracking issue's
+  checklist, and `/claim` takes that issue.
+- The recipes go only after `/claim` is live (#5229 merged and dispatched once) and W11e is done.
+  Until then both systems run, and an agent checks the GitHub assignee as well, as the `claim`
+  recipe's comment already says.
+- **Acceptance:** neither recipe exists; AGENTS.md and the guidelines name `/claim`.
+
+### W11h — Guidelines and agent docs
+
+- **Status:** OPEN
+- **Owner:** the docs session.
+- GL-0084 and GL-0085, AGENTS.md and `docs/issues/README.md` describe the GitHub flow.
+  CLAUDE.md changes go to the user as an exact diff.
+- **Acceptance:** no guideline or agent doc tells an agent to write a new `docs/issues/` file.
