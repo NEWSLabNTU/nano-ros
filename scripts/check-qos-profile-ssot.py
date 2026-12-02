@@ -205,7 +205,8 @@ KEYVAL = re.compile(r"([a-z_]+)=(\"[^\"]*\"|\S+)")
 # A tracking reference must be well-formed. Filesystem RESOLUTION of an issue
 # id is phase-428 W11's work item and covers every authored table at once, not
 # just this one; do not fork a second, weaker resolver here.
-REF_OK = re.compile(r"^(issue \d{4}|phase-\d+ W\d+)$")
+# `issue #N` is a GitHub issue (phase-596 W11f); `issue NNNN` an old id.
+REF_OK = re.compile(r"^(issue #[1-9]\d*|issue \d{4}|phase-\d+ W\d+)$")
 
 # A preset defined outside the fence. `pub const NAME: Self` / `: QoSProfile`
 # is the only shape a preset has ever taken in this crate.
@@ -335,7 +336,7 @@ def parse_deviations(text):
             )
         if not REF_OK.match(kv["ref"]):
             raise Fail(
-                f"nros-qos-deviation ref={kv['ref']!r} is not `issue NNNN` or `phase-NNN WN`"
+                f"nros-qos-deviation ref={kv['ref']!r} is not `issue #N`, `issue NNNN` or `phase-NNN WN`"
             )
         if kv["field"] not in UPSTREAM_FIELDS + NROS_ONLY_FIELDS:
             raise Fail(f"nros-qos-deviation names unknown field {kv['field']!r}")
@@ -350,7 +351,7 @@ def parse_absences(text):
         if "upstream" not in kv or "ref" not in kv:
             raise Fail(f"nros-qos-absent needs upstream= and ref=: {m.group(1)!r}")
         if not REF_OK.match(kv["ref"]):
-            raise Fail(f"nros-qos-absent ref={kv['ref']!r} is not `issue NNNN` or `phase-NNN WN`")
+            raise Fail(f"nros-qos-absent ref={kv['ref']!r} is not `issue #N`, `issue NNNN` or `phase-NNN WN`")
         out.append(kv)
     return out
 
