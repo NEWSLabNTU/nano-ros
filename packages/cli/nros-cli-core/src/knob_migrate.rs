@@ -135,9 +135,18 @@ fn table_at_mut<'a>(root: &'a mut Table, path: &[String]) -> Option<&'a mut Tabl
         .try_fold(root, |t, seg| t.get_mut(seg).and_then(Item::as_table_mut))
 }
 
-fn collect(src: &str, t: &Table, knobs: &[String], group: &mut Vec<String>, out: &mut Vec<Found>) {
+/// Every retired spelling under `t`. An inline table (`zephyr = { .. }`) is
+/// walked too, so its retired keys are found; [`move_key`] then leaves them
+/// for a hand edit, since it rewrites plain tables only.
+fn collect(
+    src: &str,
+    t: &dyn toml_edit::TableLike,
+    knobs: &[String],
+    group: &mut Vec<String>,
+    out: &mut Vec<Found>,
+) {
     for (k, item) in t.iter() {
-        if let Some(sub) = item.as_table() {
+        if let Some(sub) = item.as_table_like() {
             group.push(k.to_string());
             collect(src, sub, knobs, group, out);
             group.pop();
@@ -358,6 +367,16 @@ graph_discovery = false
             // The retired key, then the one that replaced it.
             "image.zephyr.knobs.zephyr.heap_size -> image.zephyr.knobs.memory.heap_bytes" // retired
         );
+    }
+
+    #[test]
+    fn an_inline_table_is_reported_for_a_hand_edit() {
+        let src = "[image.z.knobs]\nzenoh = { graph_cache_size = 1 }\n";
+        let (out, edits, skipped) = migrate_knob_spellings(src).unwrap();
+        assert!(edits.is_empty(), "{edits:?}");
+        assert_eq!(out, src);
+        assert_eq!(skipped.len(), 1, "{skipped:?}");
+        assert!(skipped[0].contains("not a plain table"), "{skipped:?}");
     }
 
     #[test]
