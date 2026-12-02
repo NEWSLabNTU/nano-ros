@@ -102,17 +102,33 @@ def main(argv: list[str]) -> int:
     for path, verdict, dirs in plan(repo, wp.caller_id()):
         print(f"{path}: {verdict}")
         for d in dirs:
-            cmd = ["cargo", "sweep", "--time", days, str(d)]
-            if not apply:
-                cmd.insert(2, "--dry-run")
-            print(f"  {' '.join(cmd)}")
-            r = subprocess.run(cmd, capture_output=True, text=True)
-            tail = (r.stdout.strip().splitlines() or [""])[-1]
+            cmd, env = sweep_cmd(path, d, days, apply)
+            print(f"  CARGO_TARGET_DIR={d} {' '.join(cmd)}")
+            r = subprocess.run(cmd, capture_output=True, text=True, env={**os.environ, **env})
+            # cargo-sweep logs to stderr; its last line is the verdict, or
+            # the error when it failed.
+            out = (r.stdout + r.stderr).strip().splitlines()
+            tail = next((ln for ln in reversed(out) if ln.strip()), "")
             print(f"    {tail}" if tail else "    (no output)")
-            rc |= r.returncode != 0
+            if r.returncode != 0:
+                print(f"    FAILED (rc {r.returncode})")
+                rc = 1
     if not apply:
         print("disk-sweep: dry run. `--apply` deletes what is listed.")
     return 1 if rc else 0
+
+
+def sweep_cmd(worktree, target, days, apply):
+    """(argv, env) for one target dir.
+
+    cargo-sweep's PATH is a cargo PROJECT, never a target dir: it runs
+    `cargo metadata` there to find the target dir, which a target dir has no
+    manifest for ("manifest path .../target/Cargo.toml does not exist", found
+    by the first dry run on a real host). A `target-*` sibling is reached the
+    way cargo reaches it, through CARGO_TARGET_DIR.
+    """
+    cmd = ["cargo", "sweep"] + ([] if apply else ["--dry-run"]) + ["--time", str(days), str(worktree)]
+    return cmd, {"CARGO_TARGET_DIR": str(target)}
 
 
 def self_test(quiet: bool = False) -> int:
@@ -161,6 +177,11 @@ def self_test(quiet: bool = False) -> int:
             ("the main checkout is never listed", "main" not in rows),
             ("no caller id sweeps nothing",
              all(v.startswith("skip") for _, v, _ in plan(str(root), ""))),
+            ("cargo-sweep gets the PROJECT, and the target dir through CARGO_TARGET_DIR",
+             sweep_cmd("/w", "/w/target-x", 14, False)
+             == (["cargo", "sweep", "--dry-run", "--time", "14", "/w"], {"CARGO_TARGET_DIR": "/w/target-x"})),
+            ("--apply drops --dry-run",
+             "--dry-run" not in sweep_cmd("/w", "/w/target", 14, True)[0]),
         ]
         for name, ok in checks:
             if not quiet or not ok:
