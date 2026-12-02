@@ -26,7 +26,10 @@ gate checks `lane-triage.yml`'s trigger names every one of them.
 A scheduled job that is NOT a release lane (#5205: run-matrix's pairwise
 cover, every job of `weekly`) gets the same classifier and the same re-run
 rule under its own title, `Red scheduled lane: <workflow>, job `<job>``, so
-a standing red there is one open issue too. The re-run decision is taken over
+a standing red there is one open issue too. The legs of one MATRIX job share
+that issue: `<job>` is the job's name template up to its first `${{` (the
+eight `book probe — <platform>` legs of `weekly` are `book probe`), and the
+issue lists each red leg with its own class and failed step. The re-run decision is taken over
 EVERY red job of the run at once, because `gh run rerun --failed` re-runs all
 of them: a release-lane infra red beside a non-release verdict red is not
 re-run. The scheduled workflows that are not triaged are in TRIAGE_EXEMPT,
@@ -97,6 +100,32 @@ def lane_key(wf_name, job, of_lane):
     return wf_name, False
 
 
+def matrix_prefixes(workflow_file, wf_dir=WF):
+    """The fixed part of every matrix job's name in one workflow: its name
+    template up to the first `${{`, or for an unnamed matrix job the job key
+    (GitHub names its legs `<key> (<values>)`). Empty prefixes are dropped,
+    so a job named only by a matrix value is never grouped."""
+    import yaml
+    path = wf_dir / workflow_file
+    if not path.is_file():
+        return []
+    out = []
+    for key, spec in ((yaml.safe_load(path.read_text()) or {}).get("jobs") or {}).items():
+        if not isinstance(spec, dict) or "matrix" not in (spec.get("strategy") or {}):
+            continue
+        name = str(spec.get("name") or "")
+        pre = (name.split("${{", 1)[0] if "${{" in name else (name or key)).rstrip(" —–-/([:")
+        if pre:
+            out.append(pre)
+    return out
+
+
+def job_group(job, prefixes):
+    """The issue a red job files under: its matrix job's prefix, else itself."""
+    hits = [p for p in prefixes if job == p or job.startswith(p + " ")]
+    return max(hits, key=len) if hits else job
+
+
 def scheduled_workflows(wf_dir=WF):
     """{file: `name:`} of every workflow with a `schedule:` trigger."""
     import yaml
@@ -106,6 +135,28 @@ def scheduled_workflows(wf_dir=WF):
         on = d.get("on") or d.get(True) or {}
         if isinstance(on, dict) and "schedule" in on:
             out[f.name] = d.get("name") or f.name
+    return out
+
+
+def issue_groups(red, wf_name, of_lane, prefixes):
+    """[(lane, job, kind, why, release, legs)], one per issue to file.
+
+    A release-lane job is its own issue, as before. Non-release red jobs are
+    grouped by their matrix job (`job_group`): one issue per group, a verdict
+    if any leg is one, and `legs` lists every red leg when there is more than
+    one job in it, or the leg's name differs from the group's."""
+    out, groups = [], {}
+    for job, kind, why in red:
+        lane, release = lane_key(wf_name, job, of_lane)
+        if release:
+            out.append((lane, job, kind, why, True, None))
+        else:
+            groups.setdefault((lane, job_group(job, prefixes)), []).append((job, kind, why))
+    for (lane, group), members in groups.items():
+        kind = "verdict" if any(k == "verdict" for _, k, _ in members) else "no-verdict"
+        why = next(w for _, k, w in members if k == kind)
+        legs = members if (len(members) > 1 or members[0][0] != group) else None
+        out.append((lane, group, kind, why, False, legs))
     return out
 
 
@@ -128,7 +179,7 @@ def issue_title(lane, job, release=True):
     return f"{TITLE_PREFIX if release else SCHEDULED_PREFIX} {lane}, job `{job}`"
 
 
-def issue_body(lane, job, kind, why, run, attempt, release=True):
+def issue_body(lane, job, kind, why, run, attempt, release=True, legs=None):
     url = run.get("url") or ""
     sha = (run.get("headSha") or "")[:10]
     if kind == "no-verdict":
@@ -152,6 +203,8 @@ def issue_body(lane, job, kind, why, run, attempt, release=True):
         f"- job: `{job}`, class: **{cls}**",
         "",
         what,
+        *([] if not legs else ["", "Red legs of this matrix job:",
+                              *[f"- `{n}`: {k}, `{w}`" for n, k, w in legs]]),
         "",
         "A later red of the same job is added here as a comment, not as a new issue.",
     ])
@@ -206,11 +259,11 @@ def run_live(repo, run_id, dry):
     if action == "rerun":
         gh(["run", "rerun", str(run_id), "--repo", repo, "--failed"], dry, mutate=True)
     elif action == "issues":
-        for job, kind, why in red:
-            lane, release = lane_key(wf_name, job, of_lane)
+        for lane, job, kind, why, release, legs in issue_groups(
+                red, wf_name, of_lane, matrix_prefixes(wf_file)):
             title = issue_title(lane, job, release)
             n = None if dry else open_issue_number(repo, title)
-            body = issue_body(lane, job, kind, why, run, attempt, release)
+            body = issue_body(lane, job, kind, why, run, attempt, release, legs)
             if n:
                 gh(["issue", "comment", str(n), "--repo", repo, "--body", body], dry, mutate=True)
                 print(f"  commented on #{n}")
@@ -282,6 +335,27 @@ def self_test():
          "release lane **" not in issue_body("x", "j", "verdict", "s", {}, 1, release=False)),
         ("a release infra red beside a non-release verdict red is not re-run",
          decide([nv("tier 1 (cells)"), vd("tier 2 nightly (pairwise cover)")], 1)[0] == "issues"),
+        ("a matrix job's legs share its name prefix",
+         job_group("book probe — zephyr", ["book probe", "ros-editions"]) == "book probe"),
+        ("a job outside every matrix is its own group",
+         job_group("next-stable (advisory — gates nothing)", ["book probe"])
+         == "next-stable (advisory — gates nothing)"),
+        ("a prefix matches only at a word boundary",
+         job_group("book probes-extra", ["book probe"]) == "book probes-extra"),
+        ("weekly's matrix prefixes come from its name templates",
+         {"book probe", "ros-editions"} <= set(matrix_prefixes("weekly.yml"))),
+        ("a matrix job named only by a value is never grouped",
+         "" not in matrix_prefixes("nightly.yml")),
+        ("weekly's 8 probe legs + next-stable are 2 issues, each leg listed",
+         [(g[1], len(g[5] or [])) for g in issue_groups(
+             [vd(f"book probe — p{i}") for i in range(8)] + [vd("next-stable")],
+             "weekly", {}, ["book probe"])] == [("book probe", 8), ("next-stable", 0)]),
+        ("a group is a verdict if any leg is, and its legs keep their own class",
+         issue_groups([nv("book probe — a"), vd("book probe — b")], "weekly", {},
+                      ["book probe"])[0][2:4] == ("verdict", "just ci tier1 run")),
+        ("release-lane jobs are never grouped",
+         [g[1] for g in issue_groups([vd("tier 1 (cells)")], "run-matrix", rm, ["tier 1"])]
+         == ["tier 1 (cells)"]),
         ("the plumbing workflows are exempt, each with why",
          all(TRIAGE_EXEMPT.get(w) for w in ("runner-watchdog.yml", "issues-mirror.yml",
                                              "automation.yml"))),
