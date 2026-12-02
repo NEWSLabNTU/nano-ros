@@ -1,0 +1,19 @@
+# What pkg_c_talker deploys to: the board, the RMW and the node it boots.
+# `nros build` generates the entry for the image here. Switching board is
+# editing `[image.*] board` and re-running `nros configure`.
+
+[system]
+name = "pkg_c_talker"
+rmw = "zenoh"
+domain_id = 0
+default_images = ["c_talker"]
+
+[[component]]
+pkg = "pkg_c_talker"
+class = "pkg_c_talker::Talker"
+name = "pkg_c_talker"
+
+# Host build. The locator and domain stay runtime env on Linux
+# (`NROS_LOCATOR` / `ROS_DOMAIN_ID`).
+[image.c_talker]
+board = "linux"

@@ -24,67 +24,60 @@ Demonstrates nano-ros's **ROS-convention codegen**:
   (`NROS_INTERFACE_SEARCH_PATH > AMENT_PREFIX_PATH > bundled`) and routes
   each pkg's codegen identically regardless of which layer it lived in.
 
-* `src/rust_consumer/` — Rust sibling of the C++
-  consumer. Same four-msg-family coverage. Builds via `nros configure` +
-  plain `cargo build`. See the "Build — Rust" section below.
+* `src/rust_consumer/` — Rust sibling of the C++ consumer, as a node package
+  (`src/lib.rs`, no `main`). Same four-msg-family coverage.
 
-* No root build file. The umbrella
-  `CMakeLists.txt` that used to be the only nano-ros-specific file is gone:
-  this workspace has no bringup, so `nros build` builds it the way colcon
-  does — every package, in dependency order, each with its own driver and its
-  own `build/<pkg>/`. For the C++ consumer it GENERATES the root the umbrella
-  used to spell out (nano-ros, `NROS_INTERFACE_SEARCH_PATH` at `./src/`, the
-  rclcpp / ament surface); the msg pkgs are not built on their own — their
-  bindings are generated into the packages that use them.
+* `src/consumer_bringup/` and `src/rust_consumer_bringup/` — what each program
+  runs on: the board, the RMW and the image, in `system.toml`.
+  `consumer_bringup` names the stock `consumer` package as its image's entry,
+  so its own `main` boots; `rust_consumer_bringup` names the Rust node, and
+  `nros build` generates the entry that boots it.
 
-## Build — everything (`nros build`)
+* No root build file. `nros build` builds both images: for the C++ consumer it
+  GENERATES the cmake root a stock ament package needs (nano-ros,
+  `NROS_INTERFACE_SEARCH_PATH` at `./src/`, the rclcpp / ament surface); the
+  msg pkgs are not built on their own — their bindings are generated into the
+  packages that use them.
+
+## Build
 
 ```sh
 source /path/to/nano-ros/activate.sh   # puts that checkout's nros on PATH
 nros configure
-nros build
-./build/consumer/cmake/pkg/consumer/consumer   # publishes on /greetings via zenoh
+nros build                             # both images
 ```
 
-## Build — Rust (`nros configure` + plain cargo)
+Each bringup declares `default_images = ["linux"]`, so a bare `nros build`
+builds both programs; `nros build rust_consumer_bringup:linux` builds one.
+`nros build` prints where each artifact landed:
 
 ```sh
-# 1) Pre-cargo step: codegen workspace msg pkgs + write
-#    [patch.crates-io] block into src/rust_consumer/Cargo.toml.
-nros configure
-
-# 2) Plain cargo build — no wrapper, no build.rs hack.
-cd src/rust_consumer
-cargo build
-./target/debug/rust_consumer          # publishes on /greetings, /echoes, /points, /imu
+./build/posix-zenoh-linux-consumer_bringup-linux/cmake/pkg/consumer/consumer
+./build/posix-zenoh/linux_entry/target/debug/linux_entry    # the Rust consumer
 ```
 
 ### Running it — which RMW, and whether you need a router
 
-**This template declares `rmw = "zenoh"`** in
-`src/rust_consumer/system.toml`. That one line, not anything in the node source,
-is what decides the transport — so read it before following the commands below,
-and re-read it if you change it.
+**This template declares `rmw = "zenoh"`** in both bringups'
+`system.toml`. That line, not anything in the node source, is what decides the
+transport — so read it before following the commands below, and re-read it if
+you change it.
 
 zenoh needs a router to be up first:
 
 ```sh
 ZENOH_CONFIG_OVERRIDE='listen/endpoints=["tcp/127.0.0.1:7447"];scouting/multicast/enabled=false' \
   ros2 run rmw_zenoh_cpp rmw_zenohd &
-./target/debug/rust_consumer
+./build/posix-zenoh/linux_entry/target/debug/linux_entry   # publishes on /greetings, /echoes, /points, /imu
 ```
 
-Change `rmw` in `system.toml` and the run step changes with it — **`cyclonedds`
-needs no router at all**, just `./target/debug/rust_consumer`. Note that
-`nros new --workspace` defaults to `--rmw cyclonedds`, so a workspace you
-scaffold yourself will *not* need the router line above; this template is the
-zenoh case.
+Change `rmw` in a bringup's `system.toml` and the run step changes with it —
+**`cyclonedds` needs no router at all**. Note that `nros new --workspace`
+defaults to `--rmw cyclonedds`, so a workspace you scaffold yourself will *not*
+need the router line above; this template is the zenoh case.
 
-`nros configure` writes a delimited `[patch.crates-io]` block into the
-patch authority Cargo.toml (this fixture has `[workspace]` empty marker
-in `src/rust_consumer/Cargo.toml`, making it its own authority). Re-run
-sync after editing any `.msg` file; `nros configure --check` exits
-non-zero if the generated crates are stale.
+Re-run `nros configure` after editing any `.msg` file; `nros configure --check`
+exits non-zero if the generated crates are stale.
 
 ## What's exercised
 

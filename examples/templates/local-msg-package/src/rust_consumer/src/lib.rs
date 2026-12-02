@@ -1,8 +1,7 @@
 //! Rust mixed-workspace consumer — Node pkg (agnostic application logic).
 //!
-//! Imports msgs from BOTH worlds via the auto-managed
-//! `[patch.crates-io]` block in this pkg's Cargo.toml (written by
-//! `nros configure` / `nros dev codegen rust`):
+//! Imports msgs from BOTH worlds, as path dependencies into the workspace's
+//! generated message crates (written by `nros configure`):
 //!
 //!   * `local_msgs::msg::Greeting`      — workspace pkg
 //!   * `extra_msgs::msg::Echo`          — workspace pkg, depends on local_msgs
@@ -12,10 +11,9 @@
 //!
 //! Node pkg shape: `register()` declares the node + 4 publishers + a 1 Hz
 //! timer; `ExecutableNode::on_callback("on_tick")` publishes one of each
-//! message per tick. The native board's `BoardEntry` runtime — emitted by
-//! the sibling `main.rs` `nros::main!()` — owns `Executor::open`, RMW
-//! registration and the spin loop, so this source carries only the
-//! msg-coverage publishing logic.
+//! message per tick. The entry `nros build` generates from the bringup owns
+//! `Executor::open`, RMW registration and the spin loop, so this source
+//! carries only the msg-coverage publishing logic.
 
 use nros::{
     Callback, CallbackCtx, Component, DeclarativeNode, ExecutableNode, NodeContext, NodeOptions,
@@ -33,7 +31,7 @@ pub struct Consumer;
 impl Component for Consumer {
     const NAME: &'static str = "rust_consumer";
 
-    // issue 0857 — the cell registries this class fills, exactly: (publishers,
+    // The cell registries this class fills, exactly: (publishers,
     // service servers, service clients, action clients, action servers). Undeclared
     // means `NROS_RUNTIME_MAX_CELL_ENTITIES` per kind, in `.bss`, twice over.
     const ENTITY_BOUNDS: nros::EntityBounds = nros::EntityBounds::exact(4, 0, 0, 0, 0);
@@ -58,7 +56,7 @@ impl Component for Consumer {
 impl ExecutableNode for Consumer {
     /// Monotonic counter — the next sequence number to publish.
     type State = i32;
-    // phase-521 W6 — no `tick`, so the entry may park past 10 ms.
+    // No `tick`, so the entry may park past 10 ms.
     const HAS_TICK: bool = false;
 
     fn init() -> Self::State {

@@ -1,0 +1,19 @@
+# What pkg_cpp_listener deploys to: the board, the RMW and the node it boots.
+# `nros build` generates the entry for the image here. Switching board is
+# editing `[image.*] board` and re-running `nros configure`.
+
+[system]
+name = "pkg_cpp_listener"
+rmw = "zenoh"
+domain_id = 0
+default_images = ["cpp_listener"]
+
+[[component]]
+pkg = "pkg_cpp_listener"
+class = "pkg_cpp_listener::Listener"
+name = "pkg_cpp_listener"
+
+# Host build. The locator and domain stay runtime env on Linux
+# (`NROS_LOCATOR` / `ROS_DOMAIN_ID`).
+[image.cpp_listener]
+board = "linux"

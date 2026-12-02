@@ -2,7 +2,7 @@
 <package format="3">
   <name>extra_msgs</name>
   <version>0.1.0</version>
-  <description>Phase 210.B fixture — second workspace msg pkg depending on local_msgs (proves topo-sort + workspace dep).</description>
+  <description>A second workspace msg pkg depending on local_msgs (proves topo-sort + workspace dep).</description>
   <maintainer email="dev@example.org">dev</maintainer>
   <license>Apache-2.0</license>
 

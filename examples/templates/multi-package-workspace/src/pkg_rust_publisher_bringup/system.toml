@@ -1,0 +1,19 @@
+# What pkg_rust_publisher deploys to: the board, the RMW and the node it boots.
+# `nros build` generates the entry for the image here. Switching board is
+# editing `[image.*] board` and re-running `nros configure`.
+
+[system]
+name = "pkg_rust_publisher"
+rmw = "zenoh"
+domain_id = 0
+default_images = ["rust_publisher"]
+
+[[component]]
+pkg = "pkg_rust_publisher"
+class = "pkg_rust_publisher::Talker"
+name = "talker"
+
+# Host build. The locator and domain stay runtime env on Linux
+# (`NROS_LOCATOR` / `ROS_DOMAIN_ID`).
+[image.rust_publisher]
+board = "linux"
