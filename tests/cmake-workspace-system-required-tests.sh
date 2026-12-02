@@ -156,8 +156,11 @@ printf '%s\n' '[system]' 'name = "t1261"' 'rmw = "zenoh"' 'domain_id = 0' \
     'features = ["param_services", "lifecycle"]' '' \
     '[image.zephyr]' 'board = "zephyr"' > "$W/src/demo_bringup/system.toml"
 mkdir -p "$W/src/zephyr_entry" "$TEST_TMPDIR/standalone/app"
-if ! (cd "$W" && "$NROS_BIN" configure) >"$TEST_TMPDIR/w-sync.log" 2>&1; then
-    fail "D-G: \`nros configure\` of the synthetic west workspace failed:"
+# C1 alone (`nros dev bindings`): the query below reads what the sync wrote.
+# A full `nros configure` refuses this image (no launch file, so no model to
+# derive its entity counts from) and, since issue 3087, exits non-zero on it.
+if ! (cd "$W" && "$NROS_BIN" dev bindings) >"$TEST_TMPDIR/w-sync.log" 2>&1; then
+    fail "D-G: \`nros dev bindings\` of the synthetic west workspace failed:"
     tail -15 "$TEST_TMPDIR/w-sync.log" >&2
 fi
 printf '%s\n' \
