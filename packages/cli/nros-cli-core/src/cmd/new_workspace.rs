@@ -302,9 +302,9 @@ fn floor_formula(depth: i64, margin: i64) -> Option<u64> {
 ///   an upper bound and not a size;
 /// * an `[[observed]]` row with `unwalked` (a host image, issue 2834): its
 ///   `peak`, then `margin_pct` percent -- there is no walk;
-/// * any other `[[observed]]` row (issue 2402: under `bind` the walk is the floor, a
-///   heuristic one that is order-dependent pending an exact search, issue
-///   2550): the recorded max, max(`static`, `walk_floor`), raised by the
+/// * any other `[[observed]]` row (issue 2402: under `bind` the walk is the
+///   floor, the exact deepest path or a per-cycle bound, RFC-0143 D3b): the
+///   recorded max, max(`static`, `walk_floor`), raised by the
 ///   table's `drift_rise_pct`, then `margin_pct` percent. The drift check
 ///   (`static_drift` in `scripts/nros-stack-floor.py`) passes any walk up to
 ///   that same percent over the recorded max, and every build checks its stack

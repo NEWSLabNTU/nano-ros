@@ -70,7 +70,7 @@ twin measures them in under two minutes each.
 ## Two narrowings, measured before building either (2026-11-20)
 
 Two narrowings were proposed that do not need the parked binding work of
-[issue 2550](2550-stack-walk-order-dependent-under-cycles.md):
+[issue 2550](archived/2550-stack-walk-order-dependent-under-cycles.md):
 
 - **(a) thread entries.** A function whose address is handed to a thread
   spawn runs on its own stack, so drop it as an indirect callee and walk it

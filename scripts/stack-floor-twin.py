@@ -393,8 +393,8 @@ def verdict_observed(row: dict, role: dict, peak: int, size: int, drift) -> Verd
                      "binds every indirect call and is meant to bound it: the walk missed a "
                      "path (issue 2402)")
     if "static" in row:
-        # Like for like: a row recorded under the walk's former basis is held
-        # to the former walk (the walker's `row_walk`), never to a bound.
+        # The walker's `row_walk`: the walk itself, with a note when the
+        # build's basis is not the one the row was recorded under.
         rwalk, rnotes = _walker().row_walk(row, role)
         kind, dlines = drift(row, rwalk)
         lines += rnotes + dlines

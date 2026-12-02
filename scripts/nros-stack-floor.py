@@ -4114,23 +4114,19 @@ _WALK_BASES = ("exact", "cycle_bound")
 
 def row_walk(row: dict, role: dict) -> tuple[int, list[str]]:
     """The walk a fresh build's report gives to compare with a row's recorded
-    `static`, like for like. A row states the basis its `static` was recorded
-    under (`walk_basis`, "exact" or "cycle_bound"). A row that states none was
-    recorded under the order-dependent heuristic the walk used before, so it
-    is compared with that heuristic's depth (`heuristic_depth`), and a note
-    names the walk's own answer, the number the row moves to when it is
-    re-recorded. Comparing a heuristic `static` with a bound would read every
-    such row as grown."""
+    `static`: the walk itself. Every walked row states the basis its `static`
+    was recorded under (`walk_basis`, "exact" or "cycle_bound";
+    `--validate-table` refuses a row without one). When the build's basis
+    differs (the exact search finished on a graph where the row recorded a
+    bound, or ran out where it had finished), a note says so: the two are not
+    the same kind of number, so the row is re-recorded rather than read as a
+    rise or a fall."""
     depth = int(role["depth"])
     basis = role.get("walk_basis")
-    heur = role.get("heuristic_depth")
-    if basis in _WALK_BASES and not row.get("walk_basis") and isinstance(heur, int):
+    if basis in _WALK_BASES and row.get("walk_basis") and basis != row["walk_basis"]:
         key = f"{row['image']} {row['role']}"
-        how = "the exact deepest path" if basis == "exact" else "a per-cycle bound"
-        return heur, [f"  note: {key}: the row records the walk's former basis (the deepest of "
-                      f"its fixed callee orders), so it is compared with that ({heur} B). The "
-                      f"walk is now {depth} B, {how}; re-record `static` under that basis and "
-                      f"state `walk_basis = \"{basis}\"` in the row"]
+        return depth, [f"  note: {key}: the row records a {row['walk_basis']} walk and this build's "
+                       f"is {basis} ({depth} B): re-record `static` and `walk_basis` together"]
     return depth, []
 
 
@@ -4319,6 +4315,9 @@ def validate_table(doc: dict, issue_ids: set[str], root: Path | None = None) -> 
             if not str(o.get("walk_floor_reason", "")).strip():
                 problems.append(f"{where}: `walk_floor` needs `walk_floor_reason`, the build "
                                 "that walked it")
+        if isinstance(o.get("static"), int) and "walk_basis" not in o:
+            problems.append(f"{where}: needs `walk_basis`, the basis `static` was recorded under: "
+                            + " or ".join(f"`{b}`" for b in _WALK_BASES))
         if "walk_basis" in o and o["walk_basis"] not in _WALK_BASES:
             problems.append(f"{where}: `walk_basis` is the basis `static` was recorded under: "
                             + " or ".join(f"`{b}`" for b in _WALK_BASES))
@@ -4372,6 +4371,9 @@ def validate_table(doc: dict, issue_ids: set[str], root: Path | None = None) -> 
             if not str(d.get("walk_floor_reason", "")).strip():
                 problems.append(f"{where}: `walk_floor` needs `walk_floor_reason`, the build "
                                 "that walked it")
+        if "walk_basis" not in d:
+            problems.append(f"{where}: needs `walk_basis`, the basis `static` was recorded under: "
+                            + " or ".join(f"`{b}`" for b in _WALK_BASES))
         if "walk_basis" in d and d["walk_basis"] not in _WALK_BASES:
             problems.append(f"{where}: `walk_basis` is the basis `static` was recorded under: "
                             + " or ".join(f"`{b}`" for b in _WALK_BASES))
@@ -5393,7 +5395,7 @@ def run(args: argparse.Namespace) -> int:
                 # "cycle_bound" (RFC-0143 D3b); None outside bind mode
                 "walk_basis": wb["basis"] if wb else None,
                 "exact_expansions": wb["expansions"] if wb else None,
-                # issue 2550: the order-dependent heuristic's depth, for comparison only
+                # issue 2550: the fixed-order path search's depth, for comparison only
                 "heuristic_depth": wb.get("heuristic") if wb else None,
                 "assumes": ["no function is active twice on one stack"] if wb else [],
             }
@@ -5507,7 +5509,11 @@ def self_test() -> int:
               {"1"}))
           and row_walk({"image": "i", "role": "OPEN", "walk_basis": "cycle_bound"},
                        {"depth": 9, "walk_basis": "cycle_bound", "heuristic_depth": 5})
-          == (9, []))
+          == (9, [])
+          and row_walk({"image": "i", "role": "OPEN", "walk_basis": "cycle_bound"},
+                       {"depth": 7, "walk_basis": "exact"})[0] == 7
+          and "re-record" in row_walk({"image": "i", "role": "OPEN", "walk_basis": "cycle_bound"},
+                                      {"depth": 7, "walk_basis": "exact"})[1][0])
     check("cycle bound: never raised, and named as a bound, not a size",
           raises_cb == [] and any("every function of each call cycle" in ln for ln in lines_cb))
 
@@ -6328,8 +6334,9 @@ def self_test() -> int:
           gcb.edges.get("withasm") == {"cb_p", "cb_i"})
     check("bind: a function Rust only declares keeps its machine sites",
           gcb.edges.get("decl") == {"cb_p", "cb_i"})
-    # issue 2550: the walk is order-dependent under cycles; the reported depth
-    # is the deepest over fixed orders, and an order never depends on a hash
+    # issue 2550: the fixed-order path search (which still picks the path a
+    # report prints) depends on callee order under cycles; its depth is the
+    # deepest over fixed orders, and an order never depends on a hash
     gc2 = Graph(frames={"R": 1, "M": 100, "N": 10, "Q": 10, "S": 1},
                 edges={"R": {"M", "Q"}, "M": {"N"}, "N": {"M", "S"}, "Q": {"N"}},
                 functions={"R", "M", "N", "Q", "S"})
@@ -6471,9 +6478,12 @@ def self_test() -> int:
           any("[[observed]]" in p for p in validate_table(vt, set())))
     vo = {"schema": 2, "margin_pct": 10, "drift_rise_pct": 2, "fallback_rust_main_stack": 32768, "max_frame": 4096, "indirect": {"zenoh": {"mode": "bind"}},
           "observed": [{"image": "a@b", "rmw": "zenoh", "target": "t", "role": "OPEN",
-                        "peak": 100, "static": 150, "method": "m", "issue": "2402",
-                        "shape": {"NROS_ENTITY_MAX_PUBLISHERS": 1}}]}
+                        "peak": 100, "static": 150, "walk_basis": "exact", "method": "m",
+                        "issue": "2402", "shape": {"NROS_ENTITY_MAX_PUBLISHERS": 1}}]}
     check("bind: a complete observed row validates", validate_table(vo, set()) == [])
+    _nb = {k: v for k, v in vo["observed"][0].items() if k != "walk_basis"}
+    check("table: a walked row without `walk_basis` is refused",
+          any("needs `walk_basis`" in pr for pr in validate_table(dict(vo, observed=[_nb]), set())))
     vo["observed"][0]["static"] = 90
     check("bind: an observed row whose static is below its peak is refused",
           any("does not cover" in p for p in validate_table(vo, set())))
@@ -6507,7 +6517,7 @@ def self_test() -> int:
     # A [[drift]] row: the walk alone, held by the drift check, enforced nowhere.
     vd = {"schema": 2, "margin_pct": 10, "drift_rise_pct": 2, "fallback_rust_main_stack": 32768, "max_frame": 4096,
           "drift": [{"image": "c@d", "rmw": "zenoh", "target": "t", "role": "OPEN",
-                     "static": 130, "method": "m", "issue": "2653"}]}
+                     "static": 130, "walk_basis": "cycle_bound", "method": "m", "issue": "2653"}]}
     check("drift: a complete row validates", validate_table(vd, set()) == [])
     check("drift: no build-side lookup finds a drift row",
           find_observed(vd, "c@d", "t", "OPEN") is None

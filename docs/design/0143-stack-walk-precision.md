@@ -173,7 +173,9 @@ would break A2. No static rule can tell those two cases apart.
 A finished walk's floor is "the deepest path through the edges bound",
 which is an upper bound on the thread's stack exactly when the binding is
 sound (D1/D2 keep a coarse binding wherever precision is not proven). The
-docs and the report drop "heuristic floor, order-dependent" once D3 lands.
+docs and the report dropped "heuristic floor, order-dependent" when D3
+landed (phase-592 W6), and every table row states the basis its walk was
+recorded under (`walk_basis`).
 
 ## Questions, ruled 2026-11-27
 

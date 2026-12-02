@@ -1,12 +1,13 @@
 ---
 id: 2550
 title: "The stack walk's depth depends on edge order once the call graph has a large cycle, so the floor is a heuristic, not an upper bound"
-status: open
+status: resolved
 type: bug
 severity: medium
 area: [memory, tooling]
 related: [issue-2402, issue-2516, issue-2517, issue-2521, issue-2400, phase-557, phase-592]
 found: 2026-11-14
+resolved_in: "phase-592 W4 (PR #5289) and W6: the walk is the exact deepest path or a per-cycle bound, neither order-dependent; every table row states its basis"
 ---
 
 ## What
@@ -208,3 +209,23 @@ The two reports agree on every field except `heuristic_depth` and `upper_bound_t
 - re-recording the `[[observed]]` rows under the new basis.
 
 This issue is resolved with W6.
+
+## Resolved (2026-12-03, phase-592 W6)
+
+The acceptance holds: the walk's depth is the exact deepest simple path, or,
+where that search does not finish, the per-cycle bound (RFC-0143 D3b). Neither
+depends on callee order (the order-set measurement above). W4 reports one or
+the other instead of refusing, by the user's reversal of RFC-0143 Q3.
+
+W6 re-recorded every walked row of `config/stack-floors.toml` under that walk
+and made each state its basis (`walk_basis`); `--validate-table` refuses a row
+without one. All eight rows are `cycle_bound`: on each image the exact search
+spends its 10,000,001 steps on a call cycle of 784 to 1,240 functions. The
+order-dependent search still picks the path a report prints, and its depth is
+kept as `heuristic_depth` for comparison; nothing sizes, refuses or compares
+a row from it any more.
+
+What the bound costs is issue 2658's, which stays open: on these images the
+bound is 2.4 to 3.1 times the former heuristic, and shrinking the cycle (per-task
+roots, phase-592 W5) is deferred.
+
