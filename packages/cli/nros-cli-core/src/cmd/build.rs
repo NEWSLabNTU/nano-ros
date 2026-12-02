@@ -2514,9 +2514,19 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                 // Issue 2433 -- the census that sizes an owned entry on a
                 // cross board (the first owned image that has one).
                 let mut owned_census = None;
+                // Issue 3077 -- every owned entry these images build.
+                let mut owned_entries: Vec<String> = Vec::new();
                 for (_, bd, id, img) in coordinate_members(&bringup, &coord) {
-                    if !matches!(owned_entry_dir(&root, &id, &img), Ok(Some(_))) {
+                    let Ok(Some(owned_pkg)) = owned_entry_dir(&root, &id, &img) else {
                         continue;
+                    };
+                    let rel = owned_pkg
+                        .strip_prefix(&root)
+                        .unwrap_or(&owned_pkg)
+                        .to_string_lossy()
+                        .into_owned();
+                    if !owned_entries.contains(&rel) {
+                        owned_entries.push(rel);
                     }
                     let net = nros_orchestration_ir::leaf_system::read_image(&bd, &id)
                         .map_err(|e| eyre::eyre!("{e}"))?
@@ -2628,6 +2638,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                     entries: cmake_entries,
                     owned_identity,
                     owned_census,
+                    owned_entries,
                     image_env,
                     // Issue 2841 -- the `-cfg<hash>` half of the coordinate.
                     images_only: image_config_digest(&image, &bringup_dir).is_some(),
@@ -5913,6 +5924,7 @@ fn plan_packages(
                 images_only: false,
                 owned_identity: None,
                 owned_census: None,
+                owned_entries: Vec::new(),
                 workspace: root.to_path_buf(),
                 system: String::new(),
                 plan: true,

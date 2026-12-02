@@ -240,6 +240,13 @@ pub struct CmakeRootSpec {
     /// Issue 2433 -- on a CROSS board, the image sized by the census of its
     /// owned entry: nothing else on this road sizes a program with no model.
     pub owned_census: Option<OwnedCensus>,
+    /// Issue 3077 -- every owned entry's package directory (relative to the
+    /// workspace root) that this configure's images build. An owned entry no
+    /// sizing arm above covers gets its stale descriptor retired: its
+    /// producers are the only writers, so with none reached the file from an
+    /// earlier shape would outlive the configure (RFC-0100: a stale descriptor
+    /// is deleted whichever shape wrote it).
+    pub owned_entries: Vec<String>,
     /// The Rust node packages this root registers by derivation, from the
     /// bringup's `[[component]]` rows (`nano_ros_workspace(CARGO_NODES …)`):
     /// cargo crates with no `CMakeLists.txt`, so not subdirs
@@ -762,6 +769,32 @@ pub fn render(
         ));
     }
 
+    // Issue 3077 -- an owned entry no arm above sizes writes no descriptor in
+    // this configure, so one an earlier configure wrote (with the opt-in on)
+    // is retired here, by the entry name the producers key it on.
+    let sized = spec.owned_census.as_ref().map(|c| c.package.as_str());
+    let retire: Vec<&str> = spec
+        .owned_entries
+        .iter()
+        .map(String::as_str)
+        .filter(|p| Some(*p) != sized)
+        .collect();
+    if !retire.is_empty() {
+        out.push_str(
+            "# An owned entry this configure does not size writes no sizing\n\
+             # descriptor, so one left by an earlier configure is retired.\n\
+             include(\"${NROS_REPO_DIR}/cmake/NanoRosSizingRetire.cmake\")\n",
+        );
+        for p in retire {
+            let name = std::path::Path::new(p)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| p.to_string());
+            out.push_str(&format!("nros_sizing_descriptor_retire(ENTRY {name})\n"));
+        }
+        out.push('\n');
+    }
+
     // Relative like every other path here, so the file stays byte-identical
     // across machines (W3.c).
     let ws_rel = super::paths::relative_or_err(manifest_dir, &spec.workspace)?;
@@ -986,6 +1019,7 @@ mod tests {
             plan: true,
             owned_identity: None,
             owned_census: None,
+            owned_entries: Vec::new(),
             platform: "posix".to_string(),
             board: None,
             rmw: "zenoh".to_string(),
@@ -1099,6 +1133,37 @@ mod tests {
 
         let none = render(&d, &root.join("build/tx"), &spec(root)).unwrap();
         assert!(!none.contains("nros_record_owned_entity_facts"), "{none}");
+    }
+
+    /// Issue 3077: an owned entry with no sizing arm retires its descriptor;
+    /// the one a census arm sizes does not.
+    #[test]
+    fn an_owned_entry_no_arm_sizes_retires_its_stale_descriptor() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let d = discovered(vec![pkg(root, "c_talker", true)]);
+        let mut sp = spec(root);
+        sp.owned_entries = vec!["src/c_talker".to_string()];
+        let out = render(&d, &root.join("build/x"), &sp).unwrap();
+        let retire = out
+            .find("nros_sizing_descriptor_retire(ENTRY c_talker)")
+            .expect(&out);
+        assert!(retire < out.find("nano_ros_workspace(").unwrap(), "{out}");
+
+        sp.owned_census = Some(OwnedCensus {
+            bringup: "src/b".to_string(),
+            name: "b".to_string(),
+            image: "linux".to_string(),
+            package: "src/c_talker".to_string(),
+            declared_only: false,
+        });
+        let sized = render(&d, &root.join("build/x"), &sp).unwrap();
+        assert!(!sized.contains("nros_sizing_descriptor_retire"), "{sized}");
+        assert!(
+            !render(&d, &root.join("build/x"), &spec(root))
+                .unwrap()
+                .contains("nros_sizing_descriptor_retire")
+        );
     }
 
     /// When every cmake package was left out as another board's entry, the
