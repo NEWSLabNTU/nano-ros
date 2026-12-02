@@ -63,6 +63,11 @@ reason = "a member of the language-surface choice: which API (nros-c) the module
 
 [[exempt]]
 list = "kconfig"
+name = "CONFIG_NROS_MEMORY_HEAP_REST_OF_RAM"
+reason = "a prompt-less bool the module derives, not a value a user sets: on for a target with no MMU, no USERSPACE and not native_sim, and off once the image states `[knobs.memory] heap_bytes` (that registry row, memory.heap_bytes, is the setting; this only records which arena layout follows from it)"
+
+[[exempt]]
+list = "kconfig"
 name = "CONFIG_NROS_RMW_BACKEND"
 reason = "the RMW choice itself (structure); its members are rendered from each backend's descriptor between the `rmw choice members` markers (scripts/gen-rmw-choice.py, phase-581 W8)"
 
