@@ -66,7 +66,9 @@ except ModuleNotFoundError:  # python < 3.11
 # wrong loads no registry and the gate reports OK over an empty list — a gate
 # that cannot fail, which is worse than no gate. Asserted below.
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-REGISTRY = os.path.join(ROOT, ".config", "flake-quarantine.toml")
+# NROS_QUARANTINE_REGISTRY points a TEST at its own registry
+# (tests/gate-nextest-tests.sh); nothing else sets it.
+REGISTRY = os.environ.get("NROS_QUARANTINE_REGISTRY") or os.path.join(ROOT, ".config", "flake-quarantine.toml")
 DEFAULT_JUNIT = os.path.join("target", "nextest", "default", "junit.xml")
 
 REQUIRED = ("test", "binary", "issue", "added", "expires", "evidence", "reason")
