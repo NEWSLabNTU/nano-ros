@@ -100,7 +100,7 @@ BASELINE = REPO / ".config" / "unsafe-census-baseline.txt"
 FRAGMENTS = REPO / ".config" / "unsafe-census.d"
 sys.path.insert(0, str(REPO / "scripts" / "lib"))
 from ratchet import Move, fell_instructions, judge  # noqa: E402  phase-472 W9
-from git_history import HistoryUnknown, history_git, tree_present  # noqa: E402  issue 2442
+from git_history import HistoryUnknown, history_git, main_ref, tree_present  # noqa: E402  issue 2442
 import check_skip  # noqa: E402  phase-472 F2
 
 KINDS = ("block", "fn", "impl", "extern", "trait")
@@ -232,16 +232,19 @@ _MERGE_BASE = []
 
 
 def merge_base():
-    """The merge base with `origin/main` whose TREE is here, or None (cached).
+    """The merge base with main whose TREE is here, or None (cached).
 
-    None when there is no `origin/main`, no merge base (a shallow clone), or
-    the base's tree is absent (CI's treeless history, issue 2442).
+    Main is `git_history.main_ref()`: $NROS_MAIN_BASELINE when the
+    pristine-checkout gate set it, else `origin/main` (#5220: that clone's own
+    `origin/main` is the host's local main). None when there is no such ref,
+    no merge base (a shallow clone), or the base's tree is absent (CI's
+    treeless history, issue 2442).
     """
     if _MERGE_BASE:
         return _MERGE_BASE[0]
     sha = None
     base = subprocess.run(
-        ["git", "merge-base", "origin/main", "HEAD"],
+        ["git", "merge-base", main_ref(), "HEAD"],
         cwd=REPO, capture_output=True, text=True,
     )
     if base.returncode == 0 and base.stdout.strip():

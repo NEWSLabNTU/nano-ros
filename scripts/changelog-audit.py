@@ -686,7 +686,7 @@ def main(argv):
     return 0
 
 
-BASELINE_ENV = "NROS_MAIN_BASELINE"
+BASELINE_ENV = git_history.MAIN_BASELINE_ENV
 EVENT_ENV = "NROS_CHANGELOG_EVENT"
 # The events with no pull request of their own to judge, and why.
 NO_PR_EVENTS = {
@@ -712,7 +712,7 @@ def branch_base(cwd, main=None):
     repository's LOCAL main. In a nested worktree that main can be a release
     or more old, and the branch then spans hundreds of other commits."""
     if main is None:
-        main = os.environ.get(BASELINE_ENV) or "origin/main"
+        main = git_history.main_ref()
     p = subprocess.run(["git", "merge-base", "HEAD", main], cwd=cwd, capture_output=True, text=True)
     if p.returncode == 0 and p.stdout.strip():
         return p.stdout.strip(), None
