@@ -631,7 +631,7 @@ endfunction()
 # only the ENV (`load_index_with_fallback`). Empty when the env already carries
 # one (an exported value wins, the smart-stub's layering) or there is none.
 #
-# It was injected into `resolve-deps` alone (phase 293 / issue #212), so the
+# It was injected into `resolve-deps` alone (phase 293 / issue 0212), so the
 # generation and the ament witness/record (RFC-0104 D5) ran without it: a
 # dependency reachable only through the variable was missing from a
 # dependent's ament fingerprint (issue 1780's search-path gap) and from the
@@ -1281,7 +1281,7 @@ function(_nros_resolve_codegen_tool _cv)
         unset(${_cv})
     endif()
     if(NOT ${_cv})
-        # issue #219 — delegate the search to the shared resolver (OPTIONAL:
+        # issue 0219 — delegate the search to the shared resolver (OPTIONAL:
         # this function owns the richer FATAL text with the -D/Kconfig hints).
         nros_resolve_cli(_found OPTIONAL)
         if(_found)
@@ -1413,7 +1413,7 @@ function(nros_find_interfaces)
 
     # 1. Resolve the transitive interface closure (configure time). Emits a cmake
     #    script setting `_NROS_RESOLVED_PACKAGES` + per-pkg `_NROS_RESOLVED_<pkg>_FILES`.
-    #    Phase 293 / issue #212 — thread the workspace interface search path
+    #    Phase 293 / issue 0212 — thread the workspace interface search path
     #    (a cmake VAR at the workspace root; the CLI reads the ENV) into the
     #    child so `resolve-deps` sees workspace-local msg packages exactly like
     #    the cmake smart-stub does. A caller-exported ENV wins (matches the
