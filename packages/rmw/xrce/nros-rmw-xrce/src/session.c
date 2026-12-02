@@ -1228,22 +1228,41 @@ bool xrce_liveness_tick(xrce_session_state_t* st, uint64_t now_ms) {
     return false;
 }
 
-rmw_ret_t xrce_output_refusal(const xrce_session_state_t* st) {
+size_t xrce_reliable_window_bytes(const uxrOutputReliableStream* s) {
+    /* The client's own arithmetic (output_reliable_stream.c): each history
+     * slot is `size / history` bytes less a 4-byte length word
+     * (INTERNAL_RELIABLE_BUFFER_OFFSET, a `length_t`), and every fragment in
+     * it carries the message header (`offset`) and a 4-byte subheader. */
+    if (s->base.history == 0 || s->base.size / s->base.history <= sizeof(uint32_t)) {
+        return 0; /* no stream (a session not opened yet): nothing fits */
+    }
+    const size_t slot = s->base.size / s->base.history - sizeof(uint32_t);
+    const size_t overhead = (size_t)s->offset + XRCE_SUBMESSAGE_HEADER_LEN;
+    if (slot <= overhead) {
+        return 0;
+    }
+    return (slot - overhead) * s->base.history;
+}
+
+rmw_ret_t xrce_output_refusal(const xrce_session_state_t* st, size_t payload_len) {
     if (st->session_lost) {
         return NROS_RMW_RET_SESSION_LOST;
     }
-    /* The stream is full when the next sequence number is past the window the
-     * last acknowledgement opened: the same test the client applies before it
-     * refuses a write. Anything else that refuses is a sample bigger than one
-     * slot (there is no fragmented path yet). */
+    /* Issue 3078 -- the client refuses a write that does not fit the slots
+     * still FREE (`length <= block_size * free_slots`), and a sample larger
+     * than one slot is written as fragments across several. So a refusal is
+     * permanent only when the submessage would not fit even the whole window
+     * empty; anything smaller was refused for the unacknowledged slots ahead
+     * of it, which acknowledgements free. Testing for one free slot instead
+     * reported a ~65 KB sample on a part-full window as too large. */
     const uxrOutputReliableStream* s =
         &st->session.streams.output_reliable[st->output_reliable.index];
-    uxrSeqNum next = uxr_seq_num_add(s->last_written, 1);
-    uxrSeqNum window_end = uxr_seq_num_add(s->last_acknown, s->base.history);
-    if (uxr_seq_num_cmp(next, window_end) > 0) {
-        return NROS_RMW_RET_WOULD_BLOCK;
+    size_t submessage = XRCE_SUBMESSAGE_HEADER_LEN + payload_len;
+    submessage += (4u - (payload_len % 4u)) % 4u; /* uxr_submessage_padding */
+    if (submessage > xrce_reliable_window_bytes(s)) {
+        return NROS_RMW_RET_MESSAGE_TOO_LARGE;
     }
-    return NROS_RMW_RET_MESSAGE_TOO_LARGE;
+    return NROS_RMW_RET_WOULD_BLOCK;
 }
 
 bool xrce_write_data_fits(size_t body_len, size_t prefix_len) {

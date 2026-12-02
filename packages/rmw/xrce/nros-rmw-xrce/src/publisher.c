@@ -215,7 +215,7 @@ static rmw_ret_t xrce_publisher_publish_raw_locked(const rmw_publisher_t *publis
      * `uxr_prepare_output_stream_fragmented` for messages larger than
      * a single stream slot. The Rust impl has it; skipped here until
      * a smoke test demonstrates the need. */
-    return xrce_output_refusal(st);
+    return xrce_output_refusal(st, body_len + XRCE_WRITE_DATA_REQUEST_LEN);
 }
 
 /* Phase 124.E.3 — streamed publish.
@@ -333,7 +333,7 @@ static rmw_ret_t xrce_publisher_publish_streamed_locked(
         /* A full window or a `body_len` past one stream slot (no fragmented
          * path in the K.2 backend yet — same gap as `publish_raw`); issue
          * 2576 tells them apart. */
-        return xrce_output_refusal(st);
+        return xrce_output_refusal(st, body_len + XRCE_WRITE_DATA_REQUEST_LEN);
     }
     if ((size_t)(ub.final - ub.iterator) < body_len) {
         return NROS_RMW_RET_MESSAGE_TOO_LARGE;
