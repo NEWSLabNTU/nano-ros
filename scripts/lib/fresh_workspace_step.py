@@ -1,7 +1,9 @@
-"""#5203 -- the step every self-hosted job runs FIRST: its workspace is empty.
+"""#5203 -- the step every self-hosted job runs FIRST: its checkout and the
+checkout's parent are empty.
 
-A self-hosted runner's `_work` is the runner container's own anonymous volume
-(scripts/ci/runner-container.sh), so a job starts with nothing an earlier job
+A self-hosted runner's `_work` is the runner container's own volume, recreated
+empty before every start (scripts/ci/runner-container.sh, runner-store.sh
+`--fresh-job`), so a job starts with nothing an earlier job
 left: issue 1476's class, where a persistent `_work` kept an earlier job's
 objects and a gate read them. This step asserts it, on the job itself, before
 `actions/checkout` puts anything there.

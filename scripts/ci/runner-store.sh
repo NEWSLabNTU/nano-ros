@@ -55,9 +55,18 @@ set -euo pipefail
 # `fixtures-queue` is the merge-queue runner's fixture tree
 # (scripts/lib/runner-fixture-volume.sh); a host running only one role leaves
 # the other's directory empty. There is no `work` store any more (#5203): a
-# job's `_work` is an anonymous volume that dies with its container. A host
+# job's `_work` is per container (`jobs/<name>`, below). A host
 # that ran an older runner still has `work` and `work-queue` directories and
 # volumes; removing them is the operator's call, once the new runner runs.
+#
+# A job's `_work` is NOT an anonymous volume, though it was in #5203's first
+# version: an anonymous volume lives under the ENGINE's data root
+# (/var/lib/docker, on `/`), while this store root is the disk an operator
+# chose for runner data (241: /mnt/toshiba, 3.1 TB, against a `/` that fell
+# to 40 GB the same day). So each runner container gets its own `_work`
+# under `$ROOT/jobs/<container name>`, as the bind volume
+# `nros-runner-job-<name>`: `--fresh-job` empties and recreates it before a
+# start, and `--drop-job` removes it after the container exits.
 STORES=(fixtures fixtures-queue cargo rustup local cmake sccache nros src)
 ROOT="${NROS_RUNNER_STORE_ROOT:-$HOME/nros-runner}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -78,6 +87,7 @@ report() {
         docker volume inspect "nros-runner-$s" >/dev/null 2>&1 && vol="nros-runner-$s"
         printf '  %-10s %-8s %-46s %s\n' "$s" "$size" "$p" "$vol"
     done
+    [ -d "$ROOT/jobs" ] && printf '  %-10s %-8s %-46s %s\n' jobs "$(du -sh "$ROOT/jobs" 2>/dev/null | cut -f1)" "$ROOT/jobs" "nros-runner-job-<name> (one per container)"
     echo
     df -h "$ROOT" 2>/dev/null | tail -1 | sed 's/^/  backing disk: /'
 }
@@ -119,6 +129,67 @@ ensure_volume() {
     fi
 }
 
+# grant <dir>: the container uid and the operator reach it, and everything
+# created under it, by ACL (the same three entries `ensure` sets on a store).
+grant() {
+    local p="$1" uid="$2"
+    setfacl -m "u:$uid:rwx" "$p"
+    setfacl -d -m "u:$uid:rwx" "$p"
+    setfacl -d -m "u:$(id -u):rwx" "$p"
+}
+
+job_vol() { printf 'nros-runner-job-%s\n' "$1"; }
+
+# --drop-job <name>: remove a container's `_work` volume and its directory.
+# Idempotent; refuses while a container of that name is running, since that is
+# a live job's checkout.
+drop_job() {
+    local name="$1" p="$ROOT/jobs/$1"
+    case "$name" in ''|*/*|.*) die "bad container name '$name'" ;; esac
+    local live
+    live="$(docker ps --filter "name=^${name}\$" --format '{{.Names}}' 2>/dev/null || true)"
+    case $'\n'"$live"$'\n' in
+        *$'\n'"$name"$'\n'*) die "container $name is running; its _work is a live job's checkout" ;;
+    esac
+    docker volume rm -f "$(job_vol "$name")" >/dev/null 2>&1 || true
+    rm -rf "$p"
+}
+
+# --fresh-job <name>: an EMPTY `_work` for the container about to start, on the
+# store root, as a bind volume.
+fresh_job() {
+    local name="$1" uid
+    drop_job "$name"
+    command -v setfacl >/dev/null 2>&1 || die "setfacl not found (install acl)"
+    uid="$(container_uid)"
+    mkdir -p "$ROOT/jobs/$name"
+    grant "$ROOT/jobs/$name" "$uid"
+    docker volume create --driver local \
+        --opt type=none --opt o=bind --opt device="$ROOT/jobs/$name" \
+        "$(job_vol "$name")" >/dev/null
+    echo "runner-store: fresh _work for $name at $ROOT/jobs/$name"
+}
+
+# A host that ran the runner before #5203 kept its fixture tree inside
+# `work/<repo>/nros-fixture-tree` (and `work-queue/...`). Its new home is the
+# `fixtures` (`fixtures-queue`) store. Both are under this root, so moving it
+# is a rename and copies nothing. This OFFERS the command; it never moves
+# data on its own.
+offer_fixture_migration() {
+    local old new tree
+    for pair in "work:fixtures" "work-queue:fixtures-queue"; do
+        old="${pair%%:*}"; new="${pair##*:}"
+        for tree in "$ROOT/$old"/*/nros-fixture-tree; do
+            [ -d "$tree" ] || continue
+            local repo; repo="$(basename "$(dirname "$tree")")"
+            [ -e "$ROOT/$new/$repo" ] && continue
+            echo "  NOTE: a pre-#5203 fixture tree is at $tree, and $ROOT/$new/$repo is absent."
+            echo "        The first run-matrix after this rollout is cold unless it moves (a rename, no copy):"
+            echo "          mv '$tree' '$ROOT/$new/$repo'"
+        done
+    done
+}
+
 ensure() {
     local uid; uid="$(container_uid)"
     command -v setfacl >/dev/null 2>&1 || die "setfacl not found — install acl, or the container's UID cannot be granted access without chmod 0777"
@@ -154,20 +225,22 @@ ensure() {
         mkdir -p "$p"
         # Access entry for the running container, plus DEFAULT entries so what
         # it creates stays reachable to both it and the operator.
-        setfacl -m "u:$uid:rwx" "$p"
-        setfacl -d -m "u:$uid:rwx" "$p"
-        setfacl -d -m "u:$(id -u):rwx" "$p"
+        grant "$p" "$uid"
         ensure_volume "$s" "$p"
         printf '  %-10s %s\n' "$s" "$p"
     done
+    mkdir -p "$ROOT/jobs"
+    offer_fixture_migration
     echo "runner-store: ready"
 }
 
 case "${1:-}" in
     ""|--report) report ;;
     --ensure)    ensure ;;
+    --fresh-job) fresh_job "${2:?--fresh-job needs the container name}" ;;
+    --drop-job)  drop_job "${2:?--drop-job needs the container name}" ;;
     --reset)     reset_one "${2:?--reset needs a store name (${STORES[*]})}" ;;
     --reset-all) running && die "a runner container ($IMAGE) is running — stop it first"
                  for s in "${STORES[@]}"; do reset_one "$s"; done ;;
-    *)           die "unknown argument '$1' (--report | --ensure | --reset <name> | --reset-all)" ;;
+    *)           die "unknown argument '$1' (--report | --ensure | --fresh-job <name> | --drop-job <name> | --reset <name> | --reset-all)" ;;
 esac

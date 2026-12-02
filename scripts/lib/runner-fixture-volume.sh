@@ -7,8 +7,8 @@
 # Prints `nros-runner-fixtures-queue` when <labels> (comma or space separated)
 # carries `nros-queue`, else `nros-runner-fixtures`.
 #
-# #5203: a runner's `_work` is per CONTAINER (an anonymous volume, removed with
-# the container), so every job starts in an empty workspace and no job reads
+# #5203: a runner's `_work` is per CONTAINER (runner-store.sh `--fresh-job`,
+# recreated empty before every start), so every job starts in an empty workspace and no job reads
 # an earlier job's checkout (issue 1476's class). The one thing worth keeping
 # between jobs is the run-matrix fixture tree (phase-489 W6,
 # scripts/ci/fixture-tree.sh), so it lives in this named volume, mounted at

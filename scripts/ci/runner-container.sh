@@ -114,12 +114,14 @@ if [ "$DO_BUILD" -eq 0 ] && [ "$DO_RUN" -eq 0 ] && [ "$DO_SWEEP" -eq 0 ]; then D
 # The runner's volumes, ONE list for the job container and the sweep container:
 # a sweep that mounted a different set would measure a different disk.
 #
-# #5203: `_work` is an ANONYMOUS volume, so every job starts in an empty
+# #5203: `_work` is the container's OWN volume, `nros-runner-job-<name>`, bound
+# to `$NROS_RUNNER_STORE_ROOT/jobs/<name>`. runner-store.sh `--fresh-job`
+# empties and recreates it before every start, so every job starts in an empty
 # workspace and nothing a job leaves there reaches the next one (issue 1476's
-# class: a persistent `_work` kept an earlier job's objects). Docker copies the
-# image's empty, runner-owned `_work` into it, and removes it with the
-# container (`--rm`, or `rm -v` in the loop's pre-start cleanup). It lives
-# under the engine's data root, so its size is one checkout per running job.
+# class: a persistent `_work` kept an earlier job's objects). The loop's
+# `--drop-job` removes it after the container exits. It sits on the store root,
+# the disk the operator chose for runner data, NOT under the engine's data
+# root on `/`, where an anonymous volume would (241's review of #5242).
 # The fixture tree, the one thing worth keeping, is the role-keyed named volume
 # below (scripts/lib/runner-fixture-volume.sh), mounted `nocopy` like any bind
 # store: without it Docker copies the image's directory into an EMPTY volume
@@ -128,7 +130,7 @@ if [ "$DO_BUILD" -eq 0 ] && [ "$DO_RUN" -eq 0 ] && [ "$DO_SWEEP" -eq 0 ]; then D
 # keep the copy: on a fresh host it is what puts the image's cargo and rustup
 # into them.
 VOLUME_ARGS=(
-    -v "/home/runner/_work"
+    -v "nros-runner-job-$NAME:/home/runner/_work:nocopy"
     -v "$(nros_runner_fixture_volume "$LABELS"):/home/runner/fixture-tree:nocopy"
     -v "nros-runner-cargo:/home/runner/.cargo"
     -v "nros-runner-sccache:/home/runner/.cache/sccache"
@@ -241,6 +243,7 @@ if [ "$DO_RUN" -eq 1 ]; then
         echo "  would run: runner-store.sh --ensure  (dirs + ACLs + volumes)"
     else
         "$(dirname "${BASH_SOURCE[0]}")/runner-store.sh" --ensure
+        "$(dirname "${BASH_SOURCE[0]}")/runner-store.sh" --fresh-job "$NAME" || exit 1
     fi
 
     echo "runner-container: starting $NAME"
@@ -436,9 +439,19 @@ df -h "$work" | tail -1
     done < <(compgen -e | grep '^NROS_SWEEP_' || true)
     echo "runner-container: sweeping the runner volumes in a throwaway container"
     [ "${#SWEEP_ENV[@]}" -gt 0 ] && echo "  forwarding: $(compgen -e | grep '^NROS_SWEEP_' | tr '\n' ' ')"
+    # The sweep measures the last job's `_work` if it still exists. With none,
+    # it mounts a throwaway one: naming a missing volume would make Docker
+    # create a default one under the engine's data root, on `/`.
+    SWEEP_VOLUME_ARGS=("${VOLUME_ARGS[@]}")
+    if ! "$ENGINE" volume inspect "nros-runner-job-$NAME" >/dev/null 2>&1; then
+        for i in "${!SWEEP_VOLUME_ARGS[@]}"; do
+            [ "${SWEEP_VOLUME_ARGS[$i]}" = "nros-runner-job-$NAME:/home/runner/_work:nocopy" ] \
+                && SWEEP_VOLUME_ARGS[$i]="/home/runner/_work"
+        done
+    fi
     run_or_echo "$ENGINE" run --rm --name "$NAME-sweep" \
         "${CONFINE_ARGS[@]}" \
-        "${VOLUME_ARGS[@]}" \
+        "${SWEEP_VOLUME_ARGS[@]}" \
         "${SWEEP_ENV[@]}" \
         -e GH_REPO="${GH_REPO:-NEWSLabNTU/nano-ros}" \
         --entrypoint bash \
