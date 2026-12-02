@@ -1,12 +1,14 @@
 ---
 id: 3077
 title: "Dropping a host image's census opt-in leaves the old sizing descriptor in place"
-status: open
+status: resolved
 type: bug
 severity: low
 area: [sizing, build, cli]
 related: [issue-2433, issue-2904]
 found: 2026-12-02
+resolved: 2026-12-03
+resolved_in: \"fix/3077-retire-stale-sizing-descriptor\"
 ---
 
 ## What happens
@@ -68,3 +70,20 @@ Make retirement a property of the configure, not of a writer. A configure
 that plans no descriptor for an entry deletes `<build>/nros/sizing/<entry>.toml`
 (the cmake root knows the entry name in both arms). A regression test should
 toggle the opt-in off on a built tree and assert the file is gone.
+
+## Resolution
+
+Retirement is now the configure's, by entry name. The generated cmake root
+(`builder/cmake_root.rs`) records every owned entry its images build
+(`owned_entries`). For each one that no sizing arm covers (neither the census
+arm nor the declared-only arm), it calls the new
+`nros_sizing_descriptor_retire(ENTRY <pkg>)` (cmake/NanoRosSizingRetire.cmake),
+which deletes `<build>/nros/sizing/<pkg>.toml` and says so. It names exactly
+the entries this configure owns, so it never touches a descriptor another road
+wrote into a shared build dir.
+
+Measured on `examples/linux/c/lifecycle-pair` (owned entry on the host,
+declared-only arm). `nros build linux` with `[lifecycle] managed_nodes = 2`
+wrote `nros/sizing/c_lifecycle_pair.toml`. With the line removed, the same
+build printed `removed the sizing descriptor of c_lifecycle_pair` and the file
+was gone. The census opt-in's shape goes through the same arm decision.

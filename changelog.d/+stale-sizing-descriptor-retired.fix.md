@@ -1,0 +1,1 @@
+Removing a host image's census opt-in or its `[lifecycle] managed_nodes` declaration no longer leaves a stale sizing descriptor behind: the configure deletes it, so `nros dev image sizing-descriptor` and other readers stop reporting pools the image does not have.
