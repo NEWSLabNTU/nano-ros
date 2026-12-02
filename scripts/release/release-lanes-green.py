@@ -165,10 +165,32 @@ def coverage(wf_dir, lanes=None, not_lanes=None):
     return bad
 
 
+def run_conclusion(run, jobs_of):
+    """The run's conclusion, except that a CANCELLED run whose every job
+    finished `success` is `success`.
+
+    A cancel that lands after the last job finished (or on a job that went on
+    to pass) leaves GitHub's run conclusion `cancelled` with nothing failed or
+    skipped, and GitHub refuses to re-run such a run because no job failed. The
+    jobs are the verdict here; the run conclusion only records the request.
+    Measured: run-matrix 46785626571 (nros12 re-cut 9), cancelled to stop a
+    fixture build filling a runner's disk, ended with all 7 jobs `success`.
+    A cancelled run with ANY job not `success`, or with no jobs, stays
+    `cancelled`.
+    """
+    concl = run.get("conclusion") or "none"
+    if concl != "cancelled":
+        return concl
+    jobs = jobs_of(run["databaseId"])
+    if jobs and all(j.get("conclusion") == "success" for j in jobs):
+        return "success"
+    return concl
+
+
 def lane_verdict(run, job, jobs_of):
     """`success`, `failure`, … for this lane in this run."""
     if job is None:
-        return run.get("conclusion") or "none"
+        return run_conclusion(run, jobs_of)
     for j in jobs_of(run["databaseId"]):
         if j.get("name") == job:
             return j.get("conclusion") or "none"
@@ -191,7 +213,7 @@ def dispatch_bar(run, sha, jobs_of):
     if run["headSha"] != sha:
         return (f"a dispatch counts only at the commit itself, and this one ran on "
                 f"{run['headSha'][:10]}")
-    if run.get("conclusion") != "success":
+    if run_conclusion(run, jobs_of) != "success":
         return f"the dispatch concluded `{run.get('conclusion')}`"
     bad = [f"{j.get('name')}={j.get('conclusion')}" for j in jobs_of(run["databaseId"])
            if j.get("conclusion") != "success"]
@@ -362,6 +384,19 @@ def self_test():
                  [run(1, a)], [disp(2, a)], {2: skip1}, {}, {"tier 1", "tier 2"}),
                 ("a red dispatch does not hide an older green scheduled run", a,
                  [disp(3, a, "failure"), run(1, a)], [run(2, a)], {3: [], 2: green}, {}, set()),
+                ("a cancelled dispatch whose every job passed counts", a,
+                 [disp(1, a, "cancelled")], [disp(2, a, "cancelled")],
+                 {1: [{"name": "j", "conclusion": "success"}], 2: green, 5: [], 6: []}, {}, set(),
+                 {"host-tests.yml": [disp(5, a)], "live-peer.yml": [disp(6, a)]}),
+                ("a cancelled dispatch with a cancelled job does not count", a,
+                 [run(1, a)], [disp(2, a, "cancelled")],
+                 {2: green + [{"name": "board results", "conclusion": "cancelled"}]}, {},
+                 {"tier 1", "tier 2"}),
+                ("a cancelled dispatch with no jobs does not count", a,
+                 [disp(1, a, "cancelled")], [run(2, a)], {1: [], 2: green}, {}, {"nightly"}),
+                ("a cancelled SCHEDULED whole-run lane with every job green counts", a,
+                 [run(1, a, "cancelled")], [run(2, a)],
+                 {1: [{"name": "j", "conclusion": "success"}], 2: green}, {}, set()),
             ]
             for name, sha, nightly, matrix, jobs, inc, want_refused, *daily in cases:
                 v = verdict(sha, nightly, matrix, jobs, inc, daily[0] if daily else None)
@@ -412,7 +447,7 @@ def self_test():
     print("release-lanes-green self-test: OK (exact commit, docs-only descendant, red nightly, "
           "side branch, red tier 2, code since, Rust-read page, older green, no runs, red host-tests, "
           "red live-peer; dispatch: at the commit, docs-only ancestor, branch, skipped job, red over "
-          "green; coverage: covered, unlisted, stale, both, no reason, this tree)")
+          "green; cancelled: all jobs green, a cancelled job, no jobs, scheduled; coverage: covered, unlisted, stale, both, no reason, this tree)")
     return 0
 
 
