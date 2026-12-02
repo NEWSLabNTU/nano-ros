@@ -116,8 +116,11 @@ say "repo=$REPO labels=$LABELS  (Ctrl-C to stop; each iteration is one job)"
 while :; do
     # A container of this name left behind by a previous run — a `-d` start, or
     # a kill that outran `--rm` — makes `docker run` fail on the NAME, which
-    # reads like a runner problem and is not one.
-    "$ENGINE" rm -f "$NAME" >/dev/null 2>&1 || true
+    # reads like a runner problem and is not one. `-v` removes ITS anonymous
+    # volumes too (#5203: `_work` is one), which `--rm` would have removed had
+    # it run; never a global `volume prune`, which on a shared host reaches
+    # other users' volumes.
+    "$ENGINE" rm -fv "$NAME" >/dev/null 2>&1 || true
 
     if ! TOKEN="$(nros_mint_runner_token runner-loop-container "$REPO")"; then
         MINT_FAILS=$((MINT_FAILS + 1))
@@ -140,8 +143,8 @@ while :; do
         0)
             N=$((N + 1)); FAILS=0; HEALED=0
             say "job $N finished; sweeping"
-            # Issue 2191 — IN a container. The job's tree lives in the
-            # `nros-runner-work` volume, which the host cannot see, so the host
+            # Issue 2191 — IN a container. The fixture tree lives in the
+            # `nros-runner-fixtures` volume (#5203), which the host cannot see, so the host
             # sweep this replaced swept $REPO_ROOT (the operator's own checkout)
             # and never reached the disk the jobs fill.
             GH_REPO="$REPO" "$REPO_ROOT/scripts/ci/runner-container.sh" "$LABELS" --sweep \

@@ -139,7 +139,12 @@ def wiring_problems(workflow_text: str) -> list:
     else:
         if "if" in steps[check_at]:
             bad.append("the `--check` step is conditional, so a dry run can skip it")
-        before = [s.get("name", s.get("uses", "?")) for s in steps[:check_at] if "run" in s]
+        # #5203: the empty-workspace assertion is every self-hosted job's first
+        # step by design (check-runner-fresh-workspace) and builds nothing.
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from fresh_workspace_step import NAME as FRESH_STEP
+        before = [s.get("name", s.get("uses", "?")) for s in steps[:check_at]
+                  if "run" in s and s.get("name") != FRESH_STEP]
         if before:
             bad.append(f"the `--check` step runs after {before}; it must come before anything builds")
     pub = [s for s in every_step if "gh release create" in str(s.get("run", ""))]

@@ -254,11 +254,18 @@ FATAL_EXIT = re.compile(r"\bexit\s+(?:[1-9][0-9]*|\"?\$)")
 def fatal_paragraphs(text):
     """Every `exit 1` and the contiguous non-blank block it ends.
 
+    The #5203 empty-workspace step (scripts/lib/fresh_workspace_step.py, ONE
+    spelling, held first by check-runner-fresh-workspace) is removed first: its
+    `exit 1` refuses a dirty runner workspace, which is about the runner and
+    blocks no release on a version.
+
     A paragraph is the run of non-blank lines up to and including the `exit 1`.
     Comments count: the reason a guard exists is written above it, and a guard
     whose paragraph never says `codegen` is a guard about something else.
     """
-    lines = text.splitlines()
+    sys.path.insert(0, os.path.join(ROOT, "scripts", "lib"))
+    from fresh_workspace_step import STEP_YAML
+    lines = text.replace(STEP_YAML, "").splitlines()
     out = []
     for i, line in enumerate(lines):
         # issue 1615 (W6): ANY non-zero exit is fatal, not only `exit 1` —

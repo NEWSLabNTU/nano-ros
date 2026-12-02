@@ -3522,7 +3522,7 @@ runner-provision labels *ARGS:
 # standing on a machine whose layout nobody declared, with a shared Zephyr
 # workspace inside a SECOND nano-ros checkout, so every `nros` invocation was
 # refused by the phase-431 W1 ownership guard 15 minutes into a fixture build.
-# The container has no such freedom — `nros-runner-work` is a named volume, and
+# The container has no such freedom — `_work` is the container's own volume, and
 # `runner-provision.sh` puts the workspace inside the checkout it belongs to.
 [private]
 runner-register labels *ARGS:
