@@ -147,11 +147,17 @@ fn guard_trigger_wakes_an_xrce_executor_parked_on_its_socket() {
         );
         // Lower bound: the spin really waited for the trigger rather than
         // returning at once, which would pass every upper bound vacuously.
+        // Measured against the trigger INSTANT, not against `start` plus
+        // `TRIGGER_DELAY`: the trigger thread's sleep starts at `spawn`, before
+        // `start`, so under load a spin that correctly returned just after the
+        // trigger read as `24.26 ms < 25 ms` (nros12 release run-matrix
+        // 46869754668, with the guard having fired in that very spin).
         assert!(
-            done - start >= TRIGGER_DELAY,
-            "trial {trial}: spin_once returned after {:?}, before the trigger at \
-             {TRIGGER_DELAY:?}",
-            done - start
+            done >= triggered_at,
+            "trial {trial}: spin_once returned {:?} after it started but {:?} BEFORE the \
+             trigger fired -- it did not wait for the trigger",
+            done - start,
+            triggered_at.saturating_duration_since(done)
         );
         let latency = done.saturating_duration_since(triggered_at);
         assert!(
