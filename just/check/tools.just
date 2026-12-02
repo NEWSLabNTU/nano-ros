@@ -378,9 +378,8 @@ disk-floor:
 # directions without overwriting an entry, the server restarted only when no
 # compiler runs, and an unreachable NAS a warning, never a failed build. A
 # local directory stands in for the NAS, so this needs no network. It needs
-# rsync: the hosted `fast` lane does not claim it until the CI image carries it
-# (ci/docker/apt-packages.txt, from the next publish), so there it is listed as
-# not run rather than red.
+# rsync, which the CI images carry from ci/docker/apt-packages.txt, so the
+# hosted `fast` and `build` lanes claim it (issue 3082).
 [private]
 [group('needs:rsync')]
 shared-cache:

@@ -1,12 +1,14 @@
 ---
 id: 3082
 title: "The hosted `fast` lane must claim `rsync` once the CI image carries it, or `check shared-cache` stays NOT RUN there"
-status: open
+status: resolved
 type: test-gap
 severity: medium
 area: [ci, testing]
 related: [issue-1758]
 found: 2026-12-02
+resolved: 2026-12-03
+resolved_in: "docs/rsync-fast-lane-claim"
 ---
 
 **Owner:** nros 118 (#5202 / #5228).
@@ -38,3 +40,11 @@ same for any other lane whose image now carries it.
 - `just check gate-visibility` and `lane-contracts` still pass.
 - The comment above the `shared-cache` recipe in `just/check/tools.just` no longer says the fast lane does not
   claim it.
+
+## Resolution
+
+The `publish` run at 9a4fbf5b7d (2026-12-02 13:50 UTC) built and pushed `ghcr.io/newslabntu/nano-ros-ci:humble`
+from a tree whose `ci/docker/apt-packages.txt` carries rsync, and its build log installs
+`rsync_3.2.8-0ubuntu0.22.04.1_amd64.deb`. So `[lane.fast]` and `[lane.build]`, which both run on that image, now
+claim `rsync`, and the comment above the `shared-cache` recipe says so. The `merge` and `runner` lanes run other
+images and keep not claiming it.

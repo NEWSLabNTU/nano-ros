@@ -57,8 +57,9 @@ scratch-tree = { scratch-gib = 5, cpus = 8 }
 [lane.fast]
 # `check / fast` on the hosted runner: the ci-base image provides these.
 tiers = ["fast"]
-# phase-569 W4b: zsh and fish come from the shared apt list.
-claims = ["cli", "cmake", "cc", "arm-gcc-any", "bindgen", "ros2", "colcon", "sources", "submodules", "git-history", "zephyr-tree", "zsh", "fish", "sccache"]
+# phase-569 W4b: zsh and fish come from the shared apt list; so does rsync
+# (issue 3082), in every ci-base image published since 2026-12-02.
+claims = ["cli", "cmake", "cc", "arm-gcc-any", "bindgen", "ros2", "colcon", "sources", "submodules", "git-history", "zephyr-tree", "zsh", "fish", "sccache", "rsync"]
 
 [lane.build]
 # The hosted runner's other jobs: `check / build tier` shards (gate.yml), which
@@ -70,7 +71,7 @@ tiers = ["fast", "build"]
 # `dev`/`ci` do not, since a worktree's setup does not install it (opt-in).
 # Issue 2413: `arm-gcc` is provisioned by `scripts/ci/provision-gate-lane.sh
 # build` for the FreeRTOS C++ copy-out units, which refuse the distro 10.3.
-claims = ["cli", "cmake", "cc", "bindgen", "ros2", "colcon", "sources", "submodules", "git-history", "arm-gcc", "arm-gcc-any", "sccache"]
+claims = ["cli", "cmake", "cc", "bindgen", "ros2", "colcon", "sources", "submodules", "git-history", "arm-gcc", "arm-gcc-any", "sccache", "rsync"]
 
 [lane.dev]
 # A developer worktree after `just setup-worktree` with ROS 2 sourced: what
@@ -160,7 +161,7 @@ build-tree = { remedy = "just build-test-fixtures" }
 zsh = { remedy = "install zsh (apt install zsh; the CI images carry it)" }
 fish = { remedy = "install fish (apt install fish; the CI images carry it)" }
 sccache = { remedy = "nros setup --tool sccache" }
-rsync = { remedy = "install rsync (apt install rsync; ci/docker/apt-packages.txt carries it from the next image publish)" }
+rsync = { remedy = "install rsync (apt install rsync; the CI images get it from ci/docker/apt-packages.txt)" }
 
 # What the `submodules` claim provisions: the submodules the gate tiers read,
 # and WHICH gates read each (phase-565 W1; until then the separate list
