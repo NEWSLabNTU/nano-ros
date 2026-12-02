@@ -153,8 +153,13 @@ CONFINE_ARGS=(
 # #5203 / #5202 -- the shared compiler cache, OPTIONAL. A runner reaches the
 # NAS only through a SEPARATE cache-only key (user ruling 2026-12-01), never
 # the host's own NAS key: a host directory holding `id_ed25519`,
-# `known_hosts` and `remote` (one line, e.g. `aeon@<nas-ip>:nano-ros/` under an
-# rrsync forced command). It is mounted READ-ONLY; shared-cache.sh copies the
+# `known_hosts` and `remote` (one line, e.g.
+# `nros-cache@<nas-ip>:/volume1/nros-sccache/nano-ros`). The key belongs to a
+# DEDICATED NAS user whose only share permission is the cache folder: DSM runs
+# an authorized_keys `command=` through its non-admin login shell, which
+# refuses it, so a forced command cannot confine a non-admin key (measured
+# 2026-12-02). Confinement is the NAS's share permissions instead. The
+# directory is mounted READ-ONLY; shared-cache.sh copies the
 # key into the tmpfs at 0600 before use. No directory: no mount, no remote,
 # and jobs use this host's own sccache volume only. Runner jobs are
 # merge_group / schedule / dispatch only (check-workflow-runner-isolation),
