@@ -1031,9 +1031,10 @@ jobs:
 # claim (`/claim` and `/release` on an issue)
 # ============================================================================
 #
-# `/claim` on an issue assigns the commenter when the issue has no assignee,
-# none of the labels S-held, S-parked, S-deferred, S-needs-ruling, and no open
-# linked pull request; otherwise it replies naming each reason. `/release`
+# `/claim` on an issue assigns the commenter when the commenter is a
+# repository owner, member or collaborator, the issue is open, it has no
+# assignee, none of the labels S-held, S-parked, S-deferred, S-needs-ruling, and
+# no open linked pull request; otherwise it replies naming each reason. `/release`
 # unassigns the commenter, or replies why not. Success is a +1 reaction on the
 # command comment. The rules are `scripts/ci/issue-claim.py`'s `decide()`,
 # tested offline by `just check issue-claim`; this job only runs it.
@@ -1041,7 +1042,7 @@ jobs:
 # `issue_comment` fires for pull-request comments too, so the `if:` refuses
 # those. It runs the DEFAULT branch's script (an `issue_comment` run's checkout
 # is the default branch), never pull-request code, so H6 holds. The comment
-# body and author reach the script through `env`, never through `${{ }}` in
+# body, author and author association reach the script through `env`, never through `${{ }}` in
 # the script text, since both are written by whoever commented.
 #
 # Concurrency per issue, never cancelled: two `/claim`s racing on one issue
@@ -1075,6 +1076,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           COMMENT_BODY: ${{ github.event.comment.body }}
           COMMENT_AUTHOR: ${{ github.event.comment.user.login }}
+          COMMENT_ASSOCIATION: ${{ github.event.comment.author_association }}
           ISSUE: ${{ github.event.issue.number }}
           COMMENT_ID: ${{ github.event.comment.id }}
         run: >-
