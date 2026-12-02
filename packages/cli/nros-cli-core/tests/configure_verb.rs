@@ -562,10 +562,11 @@ fn workspace_with_a_broken_image(tag: &str) -> PathBuf {
 }
 
 /// Ruling R22: an image the caller did NOT name that fails stages 2-4 for
-/// any reason is reported, left without a stamp, and configure still
-/// succeeds -- `nros sync`'s contract (C1 succeeded, exit 0).
+/// any reason is reported and left without a stamp, while every other image
+/// still configures. The verb then exits non-zero naming it, so a script
+/// running `nros configure` does not pass on a project that cannot build.
 #[test]
-fn unnamed_image_failure_does_not_fail_configure() {
+fn unnamed_image_failure_configures_the_rest_and_fails_the_verb() {
     setup();
     let ws = workspace_with_a_broken_image("r22-unnamed");
     let out = configure_outcome(&[ws.to_str().unwrap()]);
@@ -584,9 +585,18 @@ fn unnamed_image_failure_does_not_fail_configure() {
         !stamp_file(&ws, "demo_bringup:broken").exists(),
         "a failed image records no stamp"
     );
-    // The same through the dispatch: exit 0.
-    nros(&["configure", ws.to_str().unwrap(), "--force"])
-        .expect("an unnamed image's failure does not fail configure");
+    assert!(
+        stamp_file(&ws, "demo_bringup:linux").is_file(),
+        "the image that configured is stamped"
+    );
+    // The same through the dispatch: a non-zero exit naming the image.
+    let err = nros(&["configure", ws.to_str().unwrap(), "--force"])
+        .expect_err("an image left unconfigured fails the verb");
+    let msg = format!("{err:#}");
+    assert!(
+        msg.contains("1 image(s) not configured: demo_bringup:broken"),
+        "{msg}"
+    );
     cleanup(&ws);
 }
 
