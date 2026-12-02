@@ -5224,6 +5224,9 @@ def run(args: argparse.Namespace) -> int:
                         bases[root] = walk_basis(g, root,
                                                  recursion_allowance=args.recursion_allowance,
                                                  cuts=cuts)
+                        # the old answer (deepest of WALK_ORDERS), kept beside
+                        # the order-independent one so the difference shows
+                        bases[root]["heuristic"] = p.depth
                     # The order-independent answer replaces the heuristic's
                     # depth; its chain stays, as the deepest path it found.
                     p = dataclasses.replace(p, depth=bases[root]["depth"])
@@ -5359,6 +5362,8 @@ def run(args: argparse.Namespace) -> int:
                 # "cycle_bound" (RFC-0143 D3b); None outside bind mode
                 "walk_basis": wb["basis"] if wb else None,
                 "exact_expansions": wb["expansions"] if wb else None,
+                # issue 2550: the order-dependent heuristic's depth, for comparison only
+                "heuristic_depth": wb.get("heuristic") if wb else None,
                 "assumes": ["no function is active twice on one stack"] if wb else [],
             }
     stacks = parse_check_stacks(args)

@@ -184,3 +184,27 @@ issue needs.
 
 The walk reports the deepest simple path from its root, or it refuses.
 That answer does not depend on callee order.
+
+## Order-independent under phase-592 W4 (2026-12-02)
+
+Phase-592 W4 (RFC-0143 D3, D3b) replaced the walk's depth in bind mode, which every image uses (`[indirect.*] mode = "bind"`):
+- **Exact:** the deepest simple path, when the exact search finishes within 10M node expansions.
+- **Otherwise, the per-cycle bound:** every function of each call cycle counted once, plus the cycle's deepest exit.
+
+Neither depends on the order callees are tried in. The report keeps the old heuristic's depth as `heuristic_depth`, for comparison.
+
+**Measured.** One build of each image was walked twice, with the same arguments: once with the order set {0} (`NROS_STACK_WALK_ORDERS=1`) and once with {0..7} (`=8`).
+
+| image | heuristic, 1 order | heuristic, 8 orders | W4, 1 order | W4, 8 orders |
+| --- | ---: | ---: | ---: | ---: |
+| `action-server/rust/zenoh@nucleo-f767zi-zephyr` | 65,916 | 65,916 | 169,840 | 169,840 |
+| `talker/c/zenoh@nucleo-f767zi-zephyr` | 67,224 | 69,768 (+3.8 %) | 188,516 | 188,516 |
+
+The two reports agree on every field except `heuristic_depth` and `upper_bound_through`. Both of those are still read off the heuristic's printed path. The floors, the basis (`cycle_bound`) and the cycle sizes are identical.
+
+**Still open, per phase-592's acceptance (W6):**
+- retiring `WALK_ORDERS`, so the printed path no longer comes from the heuristic;
+- dropping "heuristic floor, order-dependent" from the docs and warnings;
+- re-recording the `[[observed]]` rows under the new basis.
+
+This issue is resolved with W6.
