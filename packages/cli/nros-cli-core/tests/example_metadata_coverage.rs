@@ -201,9 +201,11 @@ fn every_node_declaring_example_is_a_metadata_candidate() {
     // `nros_components_register_node`), 42 -> 125. phase-531 W7 made the
     // threadx-linux and mps2-an385 bare-metal Rust listeners, the Zephyr Rust
     // action server and the six rv-virt-threadx Rust examples one-package
-    // workspaces, 125 -> 119 (measured).
+    // workspaces, 125 -> 119 (measured). phase-531 W7 made the two template
+    // Rust leaves node packages whose bringups declare the node, 119 -> 117
+    // (measured).
     assert!(
-        counted >= 119,
+        counted >= 117,
         "only {counted} node-declaring example packages found; the tree has far \
          more, so the classifier stopped recognising a shape"
     );

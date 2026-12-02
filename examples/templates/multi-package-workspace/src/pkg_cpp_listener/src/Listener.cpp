@@ -1,6 +1,6 @@
 /// @file Listener.cpp
 /// @brief multi-package-workspace demo — C++ listener, typed component
-/// (RFC-0043 / phase-244.C4).
+/// (built into an image by the bringup beside it).
 
 #include "Listener.hpp"
 
@@ -16,8 +16,8 @@ void Listener::on_msg(const ::std_msgs::msg::Int32& msg) {
 }
 
 ::rclcpp::Result Listener::configure(::rclcpp::Node& node) {
-    // Typed member binding (RFC-0044): keyexpr + deserialize come from the
-    // generated `std_msgs::msg::Int32` (issue #218 — hand-decode retired).
+    // Typed member binding: keyexpr + deserialize come from the
+    // generated `std_msgs::msg::Int32`.
     ::rclcpp::Result r =
         ::rclcpp::bind_subscription<::std_msgs::msg::Int32, Listener, &Listener::on_msg>(
             node, "/chatter", this);

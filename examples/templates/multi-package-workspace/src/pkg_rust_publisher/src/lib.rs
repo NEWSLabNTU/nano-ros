@@ -22,7 +22,7 @@ pub struct Talker;
 impl Component for Talker {
     const NAME: &'static str = "talker";
 
-    // issue 0857 — the cell registries this class fills, exactly: (publishers,
+    // The cell registries this class fills, exactly: (publishers,
     // service servers, service clients, action clients, action servers). Undeclared
     // means `NROS_RUNTIME_MAX_CELL_ENTITIES` per kind, in `.bss`, twice over.
     const ENTITY_BOUNDS: nros::EntityBounds = nros::EntityBounds::exact(1, 0, 0, 0, 0);
@@ -41,7 +41,7 @@ impl Component for Talker {
 impl ExecutableNode for Talker {
     /// Monotonic counter — the next int32 to publish.
     type State = i32;
-    // phase-521 W6 — no `tick`, so the entry may park past 10 ms.
+    // No `tick`, so the entry may park past 10 ms.
     const HAS_TICK: bool = false;
 
     fn init() -> Self::State {

@@ -2647,11 +2647,12 @@ mod board_crate_tests {
             check_board_crate_dependency(&img).unwrap_or_else(|e| panic!("{e}"));
             checked += 1;
         }
-        // A floor, so a walk that silently reaches nothing fails. 10 -> 7 for
+        // A floor, so a walk that silently reaches nothing fails. 10 -> 5 for
         // the threadx-linux and mps2-an385 bare-metal Rust listeners and
-        // `bins/log-arena-probe` (phase-531 W7: one-package workspaces),
-        // measured.
-        assert!(checked >= 7, "the walk reached only {checked} cargo leaves");
+        // `bins/log-arena-probe` (phase-531 W7: one-package workspaces) and
+        // the two template Rust leaves (phase-531 W7: node packages with
+        // bringups), measured.
+        assert!(checked >= 5, "the walk reached only {checked} cargo leaves");
     }
 
     /// Issue 1305 — the leaves NOT on the selection package, each with the
@@ -2924,10 +2925,11 @@ mod board_crate_tests {
         // pool-exhaustion images; W7: owned entries whose adapter carries only
         // the board half, issue 2448), 14 -> 12 for the mps2-an385 bare-metal
         // C and C++ talkers (phase-553 W5: CMake components, no cargo leaf),
-        // 12 -> 10 for the threadx-linux and mps2-an385 bare-metal Rust
-        // listeners (phase-531 W7: one-package workspaces).
+        // 12 -> 8 for the threadx-linux and mps2-an385 bare-metal Rust
+        // listeners (phase-531 W7: one-package workspaces) and the two
+        // template Rust leaves (phase-531 W7: node packages with bringups).
         assert!(
-            on_selection >= 10,
+            on_selection >= 8,
             "only {on_selection} leaves on the selection package"
         );
     }
@@ -3047,11 +3049,12 @@ mod board_crate_tests {
         // mps2-an385 bare-metal Rust talker (phase-531 W6), 25 -> 18 for the
         // seven board-only `nros-tests` bins (phase-531 W7), 18 -> 16 for the
         // mps2-an385 bare-metal C and C++ talkers (phase-553 W5: CMake
-        // components, no cargo leaf), 16 -> 7 for the six rv-virt-threadx
+        // components, no cargo leaf), 16 -> 5 for the six rv-virt-threadx
         // Rust examples, the threadx-linux and mps2-an385 bare-metal Rust
         // listeners and `bins/log-arena-probe` (phase-531 W7: one-package
-        // workspaces). Each count measured.
-        assert!(checked >= 7, "the walk reached only {checked} cargo leaves");
+        // workspaces) and the two template Rust leaves (phase-531 W7: node
+        // packages with bringups). Each count measured.
+        assert!(checked >= 5, "the walk reached only {checked} cargo leaves");
     }
 
     #[test]

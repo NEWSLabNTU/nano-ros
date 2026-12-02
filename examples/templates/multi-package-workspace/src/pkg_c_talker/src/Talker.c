@@ -1,13 +1,13 @@
 /// @file Talker.c
 /// @brief multi-package-workspace demo — C talker, typed component
-/// (RFC-0043 / phase-244.C4).
+/// (built into an image by the bringup beside it).
 ///
 /// `talker_configure` creates a publisher on `/chatter` + a 1 Hz timer that
 /// publishes an Int32 counter, with the C API. `RCLC_C_COMPONENT` emits the C-ABI
 /// factory/configure the native typed Entry carrier (the shared entry pack)
 /// calls; the carrier runs it on the real executor (NativeBoard::run_components) —
 /// no hand-written `main`, no `rclc_support_init`/`node_init`/
-/// `executor_init`/spin-loop boilerplate (issue-0049 P1/P7).
+/// `executor_init`/spin-loop boilerplate.
 
 #include <stddef.h>
 #include <stdint.h>
