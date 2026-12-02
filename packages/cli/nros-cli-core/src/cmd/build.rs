@@ -6378,26 +6378,14 @@ fn generate_entry(
     // Issue 2350 -- the front door's answer for a stale model.
     stale: StaleModel,
 ) -> Result<GeneratedEntry> {
-    use crate::{
-        builder::entry::{BoardFacts, EntrySpec},
-        orchestration::model_location,
-    };
+    use crate::builder::entry::{BoardFacts, EntrySpec};
 
     let Some(nros_root) = nano_ros_root else {
         return Ok(GeneratedEntry::default());
     };
 
     // (launch, args) → model → plan → the node packages the launch names.
-    let args_vec: Vec<(String, String)> = image
-        .args
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-    let model_rel = match model_location::launch_to_model_rel(
-        bringup_dir,
-        image.launch.as_deref(),
-        &args_vec,
-    ) {
+    let model_rel = match crate::cmd::ws::image_model_rel(bringup_dir, image) {
         Ok(r) => r,
         Err(e) => {
             eprintln!("nros build: warning: cannot resolve launch for `{image_id}`: {e}");
@@ -8390,7 +8378,6 @@ fn resolve_image(
 ) -> Result<Option<ResolvedImage>> {
     use crate::{
         entity_inventory::EntityInventory,
-        orchestration::model_location,
         resolve::{ImageIdent, write as write_resolved},
     };
 
@@ -8406,11 +8393,6 @@ fn resolve_image(
     // (launch, args) → the resolved model, exactly as `generate_entry` reaches
     // it. `ensure_model` resolves from `system.toml` + the launch file when no
     // build has produced one, so this needs no build system to have run.
-    let args_vec: Vec<(String, String)> = image
-        .args
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
     // The model rides beside the inventory for issue 1594's observation join.
     type Composed = (EntityInventory, nros_orchestration_ir::overlay::LoadedModel);
     let mut store_infra = None;
@@ -8495,9 +8477,8 @@ fn resolve_image(
                     .to_string(),
             ));
         }
-        let model_rel =
-            model_location::launch_to_model_rel(bringup_dir, image.launch.as_deref(), &args_vec)
-                .map_err(|e| format!("cannot resolve the launch for this image: {e}"))?;
+        let model_rel = crate::cmd::ws::image_model_rel(bringup_dir, image)
+            .map_err(|e| format!("cannot resolve the launch for this image: {e}"))?;
         // phase-460 W1 follow-up -- the gated door. This phase cannot fail a
         // build, so a refused or stale model is its refusal reason: no number
         // is read from it.
@@ -8932,17 +8913,8 @@ fn image_launch_node_dirs(
     image: &crate::orchestration::image::ImageBlock,
     stale: StaleModel,
 ) -> Result<Vec<PathBuf>, String> {
-    let args: Vec<(String, String)> = image
-        .args
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-    let rel = crate::orchestration::model_location::launch_to_model_rel(
-        bringup_dir,
-        image.launch.as_deref(),
-        &args,
-    )
-    .map_err(|e| format!("cannot resolve the launch: {e}"))?;
+    let rel = crate::cmd::ws::image_model_rel(bringup_dir, image)
+        .map_err(|e| format!("cannot resolve the launch: {e}"))?;
     let model = open_model(bringup_dir, &rel, stale).map_err(|e| match e {
         ModelDoor::Refused(r) => r.to_string(),
         ModelDoor::Unresolved(e) => format!("cannot resolve the SystemModel: {e}"),
@@ -9595,15 +9567,8 @@ fn coordinate_member_model(
     image: &crate::orchestration::image::ImageBlock,
     stale: StaleModel,
 ) -> Result<(PathBuf, nros_orchestration_ir::overlay::LoadedModel), String> {
-    use crate::orchestration::model_location;
-    let args: Vec<(String, String)> = image
-        .args
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-    let model_rel =
-        model_location::launch_to_model_rel(bringup_dir, image.launch.as_deref(), &args)
-            .map_err(|e| format!("cannot resolve the launch: {e}"))?;
+    let model_rel = crate::cmd::ws::image_model_rel(bringup_dir, image)
+        .map_err(|e| format!("cannot resolve the launch: {e}"))?;
     let path = open_model(bringup_dir, &model_rel, stale).map_err(|e| match e {
         ModelDoor::Refused(r) => r.to_string(),
         ModelDoor::Unresolved(e) => format!("cannot resolve the SystemModel: {e}"),
@@ -10443,13 +10408,7 @@ pub(crate) fn launched_nodes(
     image: &crate::orchestration::image::ImageBlock,
 ) -> Option<Vec<(Option<String>, Option<String>)>> {
     use crate::orchestration::model_location;
-    let args: Vec<(String, String)> = image
-        .args
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-    let rel =
-        model_location::launch_to_model_rel(bringup_dir, image.launch.as_deref(), &args).ok()?;
+    let rel = crate::cmd::ws::image_model_rel(bringup_dir, image).ok()?;
     let raw =
         std::fs::read_to_string(model_location::resolve_model_path(bringup_dir, &rel)).ok()?;
     let model = ros_launch_manifest_model::SystemModel::from_yaml_str(&raw).ok()?;

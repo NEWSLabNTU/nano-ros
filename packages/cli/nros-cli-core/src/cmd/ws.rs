@@ -2880,6 +2880,58 @@ enum Targets {
     Several(std::collections::BTreeMap<String, Vec<String>>),
 }
 
+/// The scheduling target of `board` -- the key a `[tasks.<name>.<rtos>]` table
+/// and a `<stem>.system.<target>.yaml` platform file use: the catalog's board
+/// platform when a catalog is loaded, the static board table otherwise.
+pub(crate) fn board_sched_target(
+    board: &str,
+    catalog: Option<&crate::orchestration::board_descriptor::BoardCatalog>,
+) -> &'static str {
+    catalog
+        .and_then(|c| crate::orchestration::image::resolve_board_id(c, "", board).ok())
+        .map(|d| d.platform.sched_task_rtos_key())
+        .unwrap_or_else(|| nros_entry_lower::sched_task_rtos_key_for(board))
+}
+
+/// The model `image` of the bringup at `bringup_dir` is resolved into,
+/// bringup-relative: the per-target model when `nros sync` split its (launch,
+/// args) by target, the shared one otherwise
+/// (`model_location::launch_to_model_rel_for_target`). Every locator that has
+/// an IMAGE in hand asks this, so it reads the model sync resolved for that
+/// image's target.
+pub(crate) fn image_model_rel(
+    bringup_dir: &Path,
+    image: &crate::orchestration::image::ImageBlock,
+) -> std::result::Result<String, String> {
+    let args: Vec<(String, String)> = image
+        .args
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let target = image.board.as_deref().map(|board| {
+        let known = nros_entry_lower::sched_task_rtos_key_for(board);
+        if !known.is_empty() {
+            return known;
+        }
+        // A board only a package declares: the catalog, as sync reads it.
+        let catalog =
+            crate::orchestration::nano_ros_root::resolve(None, bringup_dir).and_then(|root| {
+                crate::orchestration::board_descriptor::BoardCatalog::load_with_packages(
+                    &root,
+                    &[bringup_dir.to_path_buf()],
+                )
+                .ok()
+            });
+        board_sched_target(board, catalog.as_ref())
+    });
+    nros_orchestration_ir::model_location::launch_to_model_rel_for_target(
+        bringup_dir,
+        image.launch.as_deref(),
+        &args,
+        target,
+    )
+}
+
 // Issue 2601.
 /// The scheduling targets of the images in `bringup_dir`'s `system.toml` whose
 /// (launch, args) resolve to the model named `model_name`, by the rule a
@@ -2918,10 +2970,7 @@ fn model_sched_targets(
         let Some(board) = img.board.as_deref() else {
             continue;
         };
-        let key = catalog
-            .and_then(|c| crate::orchestration::image::resolve_board_id(c, "", board).ok())
-            .map(|d| d.platform.sched_task_rtos_key())
-            .unwrap_or_else(|| nros_entry_lower::sched_task_rtos_key_for(board));
+        let key = board_sched_target(board, catalog);
         if !key.is_empty() {
             by_target.entry(key.to_string()).or_default().push(id);
         }
@@ -2931,6 +2980,46 @@ fn model_sched_targets(
         1 => Targets::One(by_target.into_keys().next().unwrap_or_default()),
         _ => Targets::Several(by_target),
     }
+}
+
+/// Delete the per-target splits of `model` (`<stem>.<target>.yaml` beside it)
+/// that are not in `wanted`. A split the bringup no longer needs would
+/// otherwise keep answering the model locators, which read the split off the
+/// tree (`model_location::launch_to_model_rel_for_target`).
+fn retire_target_splits(model: &Path, wanted: &[String]) -> Result<()> {
+    let (Some(dir), Some(name)) = (model.parent(), model.file_name().and_then(|n| n.to_str()))
+    else {
+        return Ok(());
+    };
+    let Some(stem) = name.strip_suffix(".yaml") else {
+        return Ok(());
+    };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return Ok(());
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        let Some(n) = p.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let Some(target) = n
+            .strip_prefix(stem)
+            .and_then(|r| r.strip_prefix('.'))
+            .and_then(|r| r.strip_suffix(".yaml"))
+        else {
+            continue;
+        };
+        if target.is_empty()
+            || !target
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_')
+            || wanted.iter().any(|w| w == target)
+        {
+            continue;
+        }
+        std::fs::remove_file(&p).wrap_err_with(|| format!("sync: retire {}", p.display()))?;
+    }
+    Ok(())
 }
 
 fn resolve_system_models(scan: &[WsPkg], verbose: bool, model_dir: Option<&Path>) -> Result<()> {
@@ -3267,7 +3356,52 @@ fn resolve_system_models(scan: &[WsPkg], verbose: bool, model_dir: Option<&Path>
                 })
                 .collect(),
         };
+        // Issue 2601 / RFC-0063 amendment 2026-12-02 -- a model is resolved
+        // for the scheduling target of the images it serves. One (launch,
+        // args) whose images span several targets gets one model PER target:
+        // the unsplit name for the host (`posix`), `<stem>.<target>.yaml`
+        // for every other, each resolved with its own `--target` so its
+        // platform file is read. A split this run does not make is deleted,
+        // because the model locators read "is there a split?" off the tree.
+        let mut resolved: Vec<(std::path::PathBuf, std::path::PathBuf, Option<String>)> =
+            Vec::new();
         for (launch, model) in targets {
+            let model_name = model.file_name().and_then(|s| s.to_str()).unwrap_or("");
+            let wanted: Vec<String> =
+                match model_sched_targets(&pkg.dir, model_name, catalog.as_ref()) {
+                    Targets::None => {
+                        resolved.push((launch, model.clone(), None));
+                        Vec::new()
+                    }
+                    Targets::One(t) => {
+                        resolved.push((launch, model.clone(), Some(t)));
+                        Vec::new()
+                    }
+                    Targets::Several(by_target) => {
+                        let host = nros_orchestration_ir::model_location::HOST_SCHED_TARGET;
+                        resolved.push((
+                            launch.clone(),
+                            model.clone(),
+                            by_target.contains_key(host).then(|| host.to_string()),
+                        ));
+                        let split: Vec<String> =
+                            by_target.into_keys().filter(|t| t != host).collect();
+                        for t in &split {
+                            let name = nros_orchestration_ir::model_location::target_model_rel(
+                                model_name, t,
+                            );
+                            resolved.push((
+                                launch.clone(),
+                                model.with_file_name(name),
+                                Some(t.clone()),
+                            ));
+                        }
+                        split
+                    }
+                };
+            retire_target_splits(&model, &wanted)?;
+        }
+        for (launch, model, sched_target) in resolved {
             // Issue 0320 — staleness is BOTH mtime AND content-addressed. The
             // mtime gate watches only `launch/*.xml` + `system.toml`, but a
             // committed model's `meta.inputs` hashes more (sibling includes, the
@@ -3328,9 +3462,18 @@ fn resolve_system_models(scan: &[WsPkg], verbose: bool, model_dir: Option<&Path>
             // tree with no declarations still refreshes its variants exactly as
             // before. Once W4.a deletes the committed copies, only the
             // declaration remains — which is the point.
-            let declared_args: Vec<(String, String)> = model
-                .file_name()
-                .and_then(|s| s.to_str())
+            // A per-target model has the declared args of the model it splits.
+            let shared_name = model.file_name().and_then(|s| s.to_str()).map(|n| {
+                match (
+                    &sched_target,
+                    nros_orchestration_ir::model_location::split_target_model_rel(n),
+                ) {
+                    (Some(t), (base, Some(split))) if *t == split => base,
+                    _ => n.to_string(),
+                }
+            });
+            let declared_args: Vec<(String, String)> = shared_name
+                .as_deref()
                 .and_then(|name| {
                     launch_cfg
                         .models
@@ -3369,24 +3512,8 @@ fn resolve_system_models(scan: &[WsPkg], verbose: bool, model_dir: Option<&Path>
             // Issue 2601 -- resolve for the target the model's images run on,
             // so its `<stem>.system.<target>.yaml` platform file is read. The
             // resolver's default is `posix`, which a Zephyr image is not.
-            let model_name = model.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            match model_sched_targets(&pkg.dir, model_name, catalog.as_ref()) {
-                Targets::One(target) => {
-                    cmd.arg("--target").arg(target);
-                }
-                Targets::None => {}
-                Targets::Several(by_target) => eprintln!(
-                    "sync: warning: `{}` {} serves images on different targets ({}); it is \
-                     resolved for the default target, so no image's platform file is read. \
-                     Give each target its own `[[model]]` variant.",
-                    pkg.name,
-                    model_name,
-                    by_target
-                        .iter()
-                        .map(|(t, ids)| format!("{t}: {}", ids.join(", ")))
-                        .collect::<Vec<_>>()
-                        .join("; ")
-                ),
+            if let Some(target) = &sched_target {
+                cmd.arg("--target").arg(target);
             }
             if resolve_system.is_file() {
                 cmd.arg("--system").arg(&resolve_system);
@@ -11095,5 +11222,35 @@ mod list_json_tests {
                 "items": [{"name": "talker", "path": "src/talker", "build_type": "ros.ament_cmake"}],
             })
         );
+    }
+}
+
+#[cfg(test)]
+mod target_split_tests {
+    /// Issue 3084 -- sync deletes the per-target models it did not write this
+    /// run and leaves everything else beside the model alone: the model, its
+    /// census, a quarantined copy, and the splits it still wants.
+    #[test]
+    fn retiring_splits_removes_only_the_unwanted_targets() {
+        let dir = tempfile::tempdir().unwrap();
+        let model = dir.path().join("system_model.yaml");
+        for name in [
+            "system_model.yaml",
+            "system_model.zephyr.yaml",
+            "system_model.nuttx.yaml",
+            "system_model.census.json",
+            "system_model.refused-20261202T000000Z.yaml",
+            "other_model.zephyr.yaml",
+        ] {
+            std::fs::write(dir.path().join(name), "").unwrap();
+        }
+        super::retire_target_splits(&model, &["zephyr".to_string()]).unwrap();
+        let left = |n: &str| dir.path().join(n).is_file();
+        assert!(left("system_model.yaml"));
+        assert!(left("system_model.zephyr.yaml"));
+        assert!(!left("system_model.nuttx.yaml"));
+        assert!(left("system_model.census.json"));
+        assert!(left("system_model.refused-20261202T000000Z.yaml"));
+        assert!(left("other_model.zephyr.yaml"));
     }
 }

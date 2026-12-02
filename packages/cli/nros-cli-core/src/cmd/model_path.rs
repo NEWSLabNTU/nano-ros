@@ -41,6 +41,12 @@ pub struct Args {
     // phase-330 W4.0 derive-plus-declare.
     #[arg(long = "arg", value_name = "K=V")]
     pub args: Vec<String>,
+
+    /// The board the image runs on. When `nros sync` resolved this launch
+    /// and its args once per scheduling target (its images run on several),
+    /// the board picks the model resolved for its own target.
+    #[arg(long = "board", value_name = "KEY")]
+    pub board: Option<String>,
 }
 
 pub fn run(args: Args) -> Result<()> {
@@ -55,12 +61,14 @@ pub fn run(args: Args) -> Result<()> {
         };
         launch_args.push((k.to_string(), v.to_string()));
     }
-    let model_rel = nros_orchestration_ir::model_location::launch_to_model_rel(
-        &bringup_dir,
-        args.launch.as_deref(),
-        &launch_args,
-    )
-    .map_err(|e| eyre::eyre!(e))?;
+    let image = crate::orchestration::image::ImageBlock {
+        board: args.board.clone(),
+        launch: args.launch.clone(),
+        args: launch_args.iter().cloned().collect(),
+        ..Default::default()
+    };
+    let model_rel =
+        crate::cmd::ws::image_model_rel(&bringup_dir, &image).map_err(|e| eyre::eyre!(e))?;
     // phase-460 W1 (issue 1420) -- verify at this door. A missing model with
     // no marker still prints the committed location: that is not a model whose
     // producer said no, and the consumer's own resolve-from-inputs stands (W1

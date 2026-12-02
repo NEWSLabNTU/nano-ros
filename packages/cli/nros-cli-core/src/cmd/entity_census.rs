@@ -74,12 +74,33 @@ pub(crate) const CENSUS_DIR: &str = "nros/census";
 ///
 /// One spelling: `run` writes here, `check` reads here, and cmake asks this
 /// function through `nros ws entity-census path` rather than re-deriving it.
+///
+/// A per-target model (`<stem>.<target>.yaml`, written when one launch and its
+/// args serve images on several targets) shares the census of the model it
+/// splits: a census records what the launch creates, which the target does
+/// not change, and it is taken by the HOST image, whose model is the unsplit
+/// one (RFC-0063 amendment 2026-12-02). The split is recognised only when that
+/// unsplit model sits beside it, so a declared `out` with a dot in its name
+/// keeps its own census.
 pub(crate) fn census_path_for_model(model: &Path) -> PathBuf {
+    let model = shared_model_of(model);
     let stem = model
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "model".to_string());
     model.with_file_name(format!("{stem}.census.json"))
+}
+
+/// The unsplit model a per-target model splits, when it sits beside it;
+/// `model` itself otherwise.
+fn shared_model_of(model: &Path) -> PathBuf {
+    let Some(name) = model.file_name().and_then(|n| n.to_str()) else {
+        return model.to_path_buf();
+    };
+    match nros_orchestration_ir::model_location::split_target_model_rel(name) {
+        (base, Some(_)) if model.with_file_name(&base).is_file() => model.with_file_name(base),
+        _ => model.to_path_buf(),
+    }
 }
 
 /// phase-463 W6 -- the callback slots the CODE consumes, read from a model's
@@ -5259,6 +5280,120 @@ executable=prog_b=/b/b
             .map(|(_, _, id, _)| id.as_str()),
             None,
             "a sibling is in the SAME bringup"
+        );
+    }
+
+    /// Issue 3084 -- a cross image whose (launch, args) also serves a host
+    /// image reads its OWN per-target model, and that model shares the
+    /// census the host image takes: the producer is found from the cross
+    /// image's (launch, args), and its census path is the host model's.
+    #[test]
+    fn a_cross_image_on_a_target_split_reuses_the_host_census() {
+        use crate::orchestration::image::ImageBlock;
+
+        let dir = tempfile::tempdir().unwrap();
+        let bringup = dir.path().join("island_bringup");
+        std::fs::create_dir_all(bringup.join("config")).unwrap();
+        std::fs::write(bringup.join("system.toml"), "").unwrap();
+        // What `nros sync` leaves for a launch served on posix and zephyr.
+        let host_model = bringup.join("config/system_model.yaml");
+        let zephyr_model = bringup.join("config/system_model.zephyr.yaml");
+        std::fs::write(&host_model, "").unwrap();
+        std::fs::write(&zephyr_model, "").unwrap();
+
+        let block = |board: &str| ImageBlock {
+            board: Some(board.to_string()),
+            ..ImageBlock::default()
+        };
+        let row = |id: &str, b: ImageBlock| {
+            (
+                "island_bringup".to_string(),
+                bringup.clone(),
+                id.to_string(),
+                b,
+            )
+        };
+        let images = vec![
+            row("native", block("linux")),
+            row("zephyr", block("zephyr")),
+        ];
+        let is_host = |b: &ImageBlock| b.board.as_deref() == Some("linux");
+
+        // The zephyr image reads its own model...
+        assert_eq!(
+            crate::cmd::ws::image_model_rel(&bringup, &images[1].3).unwrap(),
+            "config/system_model.zephyr.yaml"
+        );
+        assert_eq!(
+            crate::cmd::ws::image_model_rel(&bringup, &images[0].3).unwrap(),
+            "config/system_model.yaml"
+        );
+        // ...its census is taken by the host image at the same launch and args...
+        let rel = super::image_model_rel(&bringup, &images[1].3).unwrap();
+        assert_eq!(
+            super::census_producer_for(&images, "island_bringup", &rel, &is_host)
+                .map(|(_, _, id, _)| id.as_str()),
+            Some("native")
+        );
+        // ...and both models name one census file.
+        assert_eq!(
+            census_path_for_model(&zephyr_model),
+            census_path_for_model(&host_model)
+        );
+        assert_eq!(
+            census_path_for_model(&zephyr_model),
+            bringup.join("config/system_model.census.json")
+        );
+    }
+
+    /// Issue 3084 -- the census is shared across TARGETS only. A cross image
+    /// at different launch arguments is a different system, and with no host
+    /// image at its arguments there is still no producer; a dotted model name
+    /// with no unsplit model beside it keeps its own census.
+    #[test]
+    fn a_cross_image_at_other_args_still_has_no_producer() {
+        use crate::orchestration::image::ImageBlock;
+
+        let dir = tempfile::tempdir().unwrap();
+        let bringup = dir.path().join("island_bringup");
+        std::fs::create_dir_all(bringup.join("config")).unwrap();
+        std::fs::write(
+            bringup.join("system.toml"),
+            "[[model]]\nlaunch = \"system.launch.xml\"\nout = \"rtss_model.yaml\"\nargs = { core = \"rtss\" }\n",
+        )
+        .unwrap();
+        let images = vec![
+            (
+                "island_bringup".to_string(),
+                bringup.clone(),
+                "native".to_string(),
+                ImageBlock {
+                    board: Some("linux".to_string()),
+                    ..ImageBlock::default()
+                },
+            ),
+            (
+                "island_bringup".to_string(),
+                bringup.clone(),
+                "zephyr".to_string(),
+                ImageBlock {
+                    board: Some("zephyr".to_string()),
+                    args: [("core".to_string(), "rtss".to_string())]
+                        .into_iter()
+                        .collect(),
+                    ..ImageBlock::default()
+                },
+            ),
+        ];
+        let is_host = |b: &ImageBlock| b.board.as_deref() == Some("linux");
+        let rel = super::image_model_rel(&bringup, &images[1].3).unwrap();
+        assert_eq!(rel, "config/rtss_model.yaml");
+        assert!(super::census_producer_for(&images, "island_bringup", &rel, &is_host).is_none());
+
+        let dotted = bringup.join("config/a.b.yaml");
+        assert_eq!(
+            census_path_for_model(&dotted),
+            bringup.join("config/a.b.census.json")
         );
     }
 

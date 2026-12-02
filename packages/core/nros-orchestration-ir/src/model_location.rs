@@ -430,12 +430,24 @@ pub fn model_rel_to_inputs(
     bringup_dir: &Path,
     model_rel: &str,
 ) -> Result<Option<LaunchInputs>, String> {
+    let cfg = crate::system_launch::SystemLaunch::read(&bringup_dir.join("system.toml"))?;
+    if let Some(found) = model_name_to_inputs(&cfg, model_rel) {
+        return Ok(Some(found));
+    }
+    // A per-target model (`config/<stem>.<target>.yaml`) has the inputs of
+    // the model it splits.
+    let (base, target) = split_target_model_rel(model_rel);
+    Ok(target.and_then(|_| model_name_to_inputs(&cfg, &base)))
+}
+
+fn model_name_to_inputs(
+    cfg: &crate::system_launch::SystemLaunch,
+    model_rel: &str,
+) -> Option<LaunchInputs> {
     let name = Path::new(model_rel)
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or(model_rel);
-
-    let cfg = crate::system_launch::SystemLaunch::read(&bringup_dir.join("system.toml"))?;
 
     // 1. A `[[model]]` declaration whose `out` is this file.
     for d in &cfg.models {
@@ -448,17 +460,108 @@ pub fn model_rel_to_inputs(
         }
         let args: Vec<(String, String)> =
             d.args.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-        return Ok(Some((d.launch.clone(), args)));
+        return Some((d.launch.clone(), args));
     }
 
     // 2. Reverse the derive rule.
     if name == "system_model.yaml" {
-        return Ok(Some((cfg.default_launch().to_string(), Vec::new())));
+        return Some((cfg.default_launch().to_string(), Vec::new()));
     }
-    Ok(name
-        .strip_suffix("_model.yaml")
-        .map(|stem| (format!("{stem}.launch.xml"), Vec::new())))
+    name.strip_suffix("_model.yaml")
+        .map(|stem| (format!("{stem}.launch.xml"), Vec::new()))
 }
+
+/// The model of `base_rel` resolved for one scheduling target:
+/// `config/<stem>.<target>.yaml` beside `config/<stem>.yaml`.
+// Issue 2601, RFC-0063 amendment 2026-12-02 (issue 3084).
+/// A model is a function of (launch, args) AND of the target it is resolved
+/// for, because the resolver folds in `<launch stem>.system.<target>.yaml`.
+/// When the images of one (launch, args) all run on one target,
+/// `nros sync` resolves `base_rel` for it and nothing is suffixed. When they
+/// span several, it resolves one model per target: `base_rel` for the host
+/// (`posix`), and this path for every other target. The census of the
+/// (launch, args) sits beside `base_rel` either way, because what a census
+/// records does not depend on the target.
+pub fn target_model_rel(base_rel: &str, target: &str) -> String {
+    match base_rel.strip_suffix(".yaml") {
+        Some(stem) => format!("{stem}.{target}.yaml"),
+        None => format!("{base_rel}.{target}"),
+    }
+}
+
+/// The inverse of [`target_model_rel`], read syntactically: `(base, Some(t))`
+/// for `config/<stem>.<t>.yaml`, `(rel, None)` otherwise. A file stem with no
+/// dot is never a target split, so a declared `out` keeps its name.
+pub fn split_target_model_rel(rel: &str) -> (String, Option<String>) {
+    let Some(stem) = rel.strip_suffix(".yaml") else {
+        return (rel.to_string(), None);
+    };
+    let (dir, file) = match stem.rsplit_once('/') {
+        Some((d, f)) => (Some(d), f),
+        None => (None, stem),
+    };
+    match file.rsplit_once('.') {
+        Some((base, target))
+            if !base.is_empty()
+                && !target.is_empty()
+                && target
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_') =>
+        {
+            let base = match dir {
+                Some(d) => format!("{d}/{base}.yaml"),
+                None => format!("{base}.yaml"),
+            };
+            (base, Some(target.to_string()))
+        }
+        _ => (rel.to_string(), None),
+    }
+}
+
+/// [`launch_to_model_rel`] for an image on scheduling target `target`: the
+/// per-target model when `nros sync` split this (launch, args) by target, the
+/// shared one otherwise.
+///
+/// "Split" is read off the resolved tree, because `nros sync` is the one place
+/// that sees every image of the bringup and their boards: it writes
+/// `config/<stem>.<t>.yaml` only when the (launch, args) serves several
+/// targets, and deletes it when that stops being true. Before any sync, no
+/// split model exists and this answers the shared model, as before.
+pub fn launch_to_model_rel_for_target(
+    bringup_dir: &Path,
+    launch_file: Option<&str>,
+    args: &[(String, String)],
+    target: Option<&str>,
+) -> Result<String, String> {
+    let base = launch_to_model_rel(bringup_dir, launch_file, args)?;
+    Ok(select_target_model(bringup_dir, &base, target))
+}
+
+/// `base_rel`'s per-target model for `target` when `nros sync` wrote one,
+/// `base_rel` otherwise. The second half of
+/// [`launch_to_model_rel_for_target`], for a caller that already holds the
+/// shared model's path and learns the target later (`nros::main!` resolves
+/// its board after its launch).
+pub fn select_target_model(bringup_dir: &Path, base_rel: &str, target: Option<&str>) -> String {
+    match target {
+        Some(t) if !t.is_empty() && t != HOST_SCHED_TARGET => {
+            let split = target_model_rel(base_rel, t);
+            if model_search_paths(bringup_dir, &split)
+                .iter()
+                .any(|p| p.is_file())
+            {
+                split
+            } else {
+                base_rel.to_string()
+            }
+        }
+        _ => base_rel.to_string(),
+    }
+}
+
+/// The scheduling target a shared (unsplit) model is resolved for when its
+/// images span several: the host's. Its model keeps the unsuffixed name.
+pub const HOST_SCHED_TARGET: &str = "posix";
 
 /// The `nros-launch-resolve` helper's file name — in a checkout, in the store's
 /// `bin/`, and beside an installed `nros`.
@@ -942,6 +1045,11 @@ pub fn ensure_model(
     cmd.arg(&launch_path);
     for (k, v) in &args {
         cmd.arg(format!("{k}:={v}"));
+    }
+    // A per-target model resolves for its target, so the resolver folds in
+    // that target's platform file (issue 2601).
+    if let (_, Some(target)) = split_target_model_rel(model_rel) {
+        cmd.arg("--target").arg(target);
     }
     // phase-531 W3 — a generated launch tree resolves from its mirror root.
     cmd.arg("--bringup-root")
@@ -1534,6 +1642,78 @@ mod tests {
                 let p = resolve_model_path(Path::new("/ws/b"), "config/system_model.yaml");
                 assert_eq!(p, PathBuf::from("/ws/b/config/system_model.yaml"));
             },
+        );
+    }
+
+    /// Issue 3084 -- the per-target model name round-trips, and a name with
+    /// no dot in its stem is never read as a split.
+    #[test]
+    fn a_target_split_name_round_trips() {
+        let split = target_model_rel("config/system_model.yaml", "zephyr");
+        assert_eq!(split, "config/system_model.zephyr.yaml");
+        assert_eq!(
+            split_target_model_rel(&split),
+            (
+                "config/system_model.yaml".to_string(),
+                Some("zephyr".to_string())
+            )
+        );
+        assert_eq!(
+            split_target_model_rel("config/system_model.yaml"),
+            ("config/system_model.yaml".to_string(), None)
+        );
+        // A quarantined model is not a split (`-` is no target character).
+        assert_eq!(
+            split_target_model_rel("config/x_model.refused-20261202T000000Z.yaml").1,
+            None
+        );
+    }
+
+    /// Issue 3084 -- a split model has the inputs of the model it splits, so
+    /// a consumer addressed by its path can still resolve it.
+    #[test]
+    fn a_split_model_has_the_inputs_of_the_one_it_splits() {
+        let dir = scratch_dir("split-inputs");
+        let b = dir.as_path();
+        std::fs::write(
+            b.join("system.toml"),
+            "[[model]]\nlaunch = \"multi.launch.xml\"\nout = \"robot1_model.yaml\"\nargs = { host = \"robot1\" }\n",
+        )
+        .unwrap();
+        assert_eq!(
+            model_rel_to_inputs(b, "config/robot1_model.zephyr.yaml").unwrap(),
+            Some((
+                "multi.launch.xml".to_string(),
+                vec![("host".to_string(), "robot1".to_string())]
+            ))
+        );
+        assert_eq!(
+            model_rel_to_inputs(b, "config/system_model.nuttx.yaml").unwrap(),
+            Some(("system.launch.xml".to_string(), Vec::new()))
+        );
+    }
+
+    /// Issue 3084 -- a non-host image reads its target's model only when sync
+    /// wrote one; the host target, and no target, always read the shared one.
+    #[test]
+    fn the_target_model_is_picked_only_when_sync_split_it() {
+        let dir = scratch_dir("split-pick");
+        let b = dir.as_path();
+        std::fs::create_dir_all(b.join("config")).unwrap();
+        std::fs::write(b.join("system.toml"), "").unwrap();
+        let base = "config/system_model.yaml";
+        assert_eq!(select_target_model(b, base, Some("zephyr")), base);
+        std::fs::write(b.join("config/system_model.zephyr.yaml"), "").unwrap();
+        assert_eq!(
+            select_target_model(b, base, Some("zephyr")),
+            "config/system_model.zephyr.yaml"
+        );
+        assert_eq!(select_target_model(b, base, Some("freertos")), base);
+        assert_eq!(select_target_model(b, base, Some(HOST_SCHED_TARGET)), base);
+        assert_eq!(select_target_model(b, base, None), base);
+        assert_eq!(
+            launch_to_model_rel_for_target(b, None, &[], Some("zephyr")).unwrap(),
+            "config/system_model.zephyr.yaml"
         );
     }
 }
