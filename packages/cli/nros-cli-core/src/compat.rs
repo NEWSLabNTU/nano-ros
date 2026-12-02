@@ -249,17 +249,11 @@ pub fn memory(
     if need <= ram {
         return None;
     }
-    let parts = floor
-        .parts
-        .iter()
-        .map(|(what, b)| format!("{what} {b}"))
-        .collect::<Vec<_>>()
-        .join(" + ");
+    let floor = floor.describe();
     Some(
         Diag::ImageOverMemoryBudget
             .refusal(format_args!(
-                "the image needs at least {need} bytes of RAM ({parts}); board `{board}` has \
-                 {ram}"
+                "the image needs at least {floor}; board `{board}` has {ram} bytes of RAM"
             ))
             .help(
                 "lower what the image states (task stacks, heap, transient-local depth), or \

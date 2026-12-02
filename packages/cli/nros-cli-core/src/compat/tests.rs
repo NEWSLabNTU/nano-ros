@@ -173,14 +173,15 @@ fn only_missing_tools_stay_the_preflight_refusal() {
 fn a_stated_floor_over_the_boards_ram_is_a_reason() {
     let floor = nros_sizing_descriptor::RamFloor {
         parts: vec![("sched task stacks", 65536), ("heap", 131072)],
+        unstated: Vec::new(),
     };
     let r = memory("acme", &floor, Some(131072)).expect("refused");
     assert_eq!(r.diag(), Diag::ImageOverMemoryBudget);
     let text = r.to_string();
     assert!(
         text.contains(
-            "needs at least 196608 bytes of RAM (sched task stacks 65536 + heap 131072); \
-             board `acme` has 131072"
+            "needs at least 196608 bytes (sched task stacks 65536 + heap 131072); board \
+             `acme` has 131072 bytes of RAM"
         ),
         "{text}"
     );
