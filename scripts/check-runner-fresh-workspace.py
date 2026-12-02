@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gate (#5203): every self-hosted job asserts, FIRST, that its workspace is empty.
+"""Gate (#5203): every self-hosted job asserts, FIRST, that its checkout and the checkout's parent are empty.
 
 A self-hosted runner's `_work` is the runner container's own volume
 (scripts/ci/runner-container.sh), so a job starts with nothing an earlier job

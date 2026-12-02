@@ -109,9 +109,11 @@ a `nros-queue` set that breaks either rule, and `just check queue-runner-label`
 holds the workflow side.
 
 To run both kinds on one host, run two loops with different `NROS_RUNNER_NAME`s.
-Each job's `_work` is its container's own anonymous volume, so every job
-starts in an empty workspace and the two containers never share one (#5203;
-each self-hosted job's first step asserts it, gate
+Each runner container's `_work` is its own volume, `nros-runner-job-<name>`,
+bound to `<store root>/jobs/<name>` on the disk chosen for runner data and
+recreated empty before every job. So every job starts in an empty checkout and
+the two containers never share one (#5203; each self-hosted job's first step
+asserts that the checkout and its parent are empty, gate
 `check-runner-fresh-workspace`). The run-matrix fixture tree, the one thing
 kept between jobs, is a named volume keyed by role (`nros-runner-fixtures` for
 a scheduled runner, `nros-runner-fixtures-queue` for a queue runner), linked

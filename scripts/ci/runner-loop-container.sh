@@ -117,10 +117,12 @@ while :; do
     # A container of this name left behind by a previous run — a `-d` start, or
     # a kill that outran `--rm` — makes `docker run` fail on the NAME, which
     # reads like a runner problem and is not one. `-v` removes ITS anonymous
-    # volumes too (#5203: `_work` is one), which `--rm` would have removed had
-    # it run; never a global `volume prune`, which on a shared host reaches
-    # other users' volumes.
+    # volumes too, which `--rm` would have removed had it run; never a global
+    # `volume prune`, which on a shared host reaches other users' volumes.
     "$ENGINE" rm -fv "$NAME" >/dev/null 2>&1 || true
+    # And its `_work` (runner-store.sh: a bind volume on the store root, which
+    # `-v` does not remove). runner-container.sh recreates it empty on start.
+    "$REPO_ROOT/scripts/ci/runner-store.sh" --drop-job "$NAME" || true
 
     if ! TOKEN="$(nros_mint_runner_token runner-loop-container "$REPO")"; then
         MINT_FAILS=$((MINT_FAILS + 1))
