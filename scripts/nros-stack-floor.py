@@ -54,6 +54,7 @@ import shutil
 import subprocess
 import tempfile
 import sys
+import dataclasses
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -568,6 +569,102 @@ def worst_path(g: Graph, root: str, *, indirect_charge: int | None,
     if problems:
         raise WalkRefused(f"root `{root}`:\n  - " + "\n  - ".join(problems), path=p)
     return p
+
+
+def reached_edges(g: Graph, root: str, cuts: tuple[str, ...] = ()) -> dict[str, set[str]]:
+    """The call edges reached from `root`; a `cuts` match calls nothing."""
+    edges: dict[str, set[str]] = {}
+    seen, todo = {root}, [root]
+    while todo:
+        fn = todo.pop()
+        outs = set() if any(c in fn for c in cuts) else set(g.edges.get(fn, ()))
+        edges[fn] = outs
+        for c in outs:
+            if c not in seen:
+                seen.add(c)
+                todo.append(c)
+    return edges
+
+
+# Phase-592 W4: the exact search's budget, in node expansions per root. A
+# count, never a time, so the answer is the same on every host.
+EXACT_BUDGET = int(os.environ.get("NROS_STACK_EXACT_BUDGET") or 10**7)
+
+
+def walk_basis(g: Graph, root: str, *, recursion_allowance: int | None,
+               cuts: tuple[str, ...] = (), budget: int | None = None) -> dict:
+    """Phase-592 W4 (RFC-0143 D3, D3b): the walk's answer from `root`.
+
+    The exact deepest simple path when the search finishes within `budget`
+    expansions (`basis` "exact"); the sound per-cycle bound otherwise
+    (`basis` "cycle_bound"). Both count each function once (A2); the bound
+    always runs first, because it is what refuses direct recursion that no
+    allowance states (WalkRefused).
+
+    Returns {"depth", "basis", "expansions", "largest_cycle", "bound",
+    "direct_cycles"}."""
+    cb = cycle_bound(g, root, recursion_allowance=recursion_allowance, cuts=cuts)
+    extra = (recursion_allowance or 0) * len(cb["direct_cycles"])
+    ex = exact_walk.deepest_simple(reached_edges(g, root, cuts), g.frames, root,
+                                   EXACT_BUDGET if budget is None else budget, float("inf"))
+    if ex["finished"] and ex["depth"] is not None:
+        depth, basis = ex["depth"] + extra, "exact"
+    else:
+        depth, basis = cb["depth"], "cycle_bound"
+    return {"depth": depth, "basis": basis, "expansions": ex["expansions"],
+            "largest_cycle": cb["largest"], "bound": cb["depth"],
+            "direct_cycles": cb["direct_cycles"]}
+
+
+def cycle_bound(g: Graph, root: str, *, recursion_allowance: int | None,
+                cuts: tuple[str, ...] = ()) -> dict:
+    """Phase-592 W4 (RFC-0143 D3b): the sound per-cycle bound from `root`.
+
+    Over the call graph reached from `root` (a `cuts` match keeps its own
+    frame and calls nothing; a missing frame counts 0, which `worst_path`
+    refuses before this is reached), condense into strongly connected
+    components and take, in reverse topological order,
+
+        B(C) = sum of the frames in C + max over successor components of B
+
+    It is an upper bound on any stack that follows the graph's edges (A1) and
+    holds no function twice (A2). A component held together by DIRECT edges
+    alone (the code recurses, whatever the binding) breaks A2 by
+    construction: it is refused unless `recursion_allowance` states the bytes
+    to add for it, which are then added once per such component.
+
+    Returns {"depth", "components", "largest", "direct_cycles": [[fn, ...]]},
+    or raises WalkRefused naming a direct cycle no allowance covers."""
+    edges = reached_edges(g, root, cuts)
+    comps = exact_walk.sccs(edges, root)  # reverse topological: callees first
+    comp_of = {fn: i for i, c in enumerate(comps) for fn in c}
+    best: dict[int, int] = {}
+    direct_cycles: list[list[str]] = []
+    largest = 0
+    for i, members in enumerate(comps):
+        mset = set(members)
+        cyclic = len(members) > 1 or members[0] in edges.get(members[0], ())
+        own = sum(g.frames.get(f, 0) for f in members)
+        if cyclic:
+            largest = max(largest, len(members))
+            direct = {f: {c for c in edges.get(f, ()) if c in mset
+                          and (f, c) not in g.bound_tiers} for f in members}
+            direct["\0all"] = mset  # a virtual root reaching every member, once
+            dcyc = sorted(tuple(sorted(c)) for c in exact_walk.sccs(direct, "\0all")
+                          if "\0all" not in c
+                          and (len(c) > 1 or c[0] in direct.get(c[0], ())))
+            if dcyc:
+                direct_cycles.extend(list(c) for c in dcyc)
+                if recursion_allowance is None:
+                    shown = "; ".join(" -> ".join(c) for c in dcyc[:5])
+                    raise WalkRefused(
+                        f"root `{root}`: recursion through direct calls has no static bound "
+                        f"({shown}); state one with --recursion-allowance <bytes>")
+                own += recursion_allowance * len(dcyc)
+        succ = {comp_of[c] for f in members for c in edges.get(f, ()) if comp_of[c] != i}
+        best[i] = own + max((best[j] for j in succ), default=0)
+    return {"depth": best[comp_of[root]], "components": len(comps), "largest": largest,
+            "direct_cycles": direct_cycles}
 
 
 _JOBSERVER_FIFO = re.compile(r"--jobserver-auth=fifo:(\S+)")
@@ -1534,14 +1631,16 @@ def big_frames(g: "Graph", cap: int) -> list[tuple[str, int]]:
                   key=lambda x: (-x[1], x[0]))
 
 
-def largest_scc_reached(g: "Graph", root: str) -> dict:
+def largest_scc_reached(g: "Graph", root: str, cuts: tuple[str, ...] = ()) -> dict:
     """The largest cycle of calls `root` reaches: the `functions` in it and the
     sum of their `frame_bytes`. A component of one function counts only when
     it calls itself; both are 0 when the root reaches no cycle. A cycle is
     what makes the walk's answer depend on the order it tries callees in, so
     a change meant to narrow the bound shows here first."""
     best = (0, 0)
-    for fns in exact_walk.sccs(g.edges, root):
+    # The graph the walk itself walks: a table `cut` calls nothing, so a cycle
+    # only a cut closes is not one the walk can be moved by.
+    for fns in exact_walk.sccs(reached_edges(g, root, cuts), root):
         if len(fns) == 1 and fns[0] not in g.edges.get(fns[0], ()):
             continue
         best = max(best, (len(fns), sum(g.frames.get(f, 0) for f in fns)))
@@ -4343,8 +4442,11 @@ def check_stacks(results: dict, stacks: dict[str, int], knob: str,
         # Issue 2784 -- a floor whose path crosses an over-approximate bound
         # call is an UPPER BOUND of unknown looseness: it says nothing about a
         # size to set, so it never yields a raise hint or a raise.
-        ub_text = (f"an UPPER BOUND through `{ub[0]} -> {ub[1]}` (an indirect call bound "
-                   f"by {ub[2]}, not by a vtable slot), not a size to set" if ub else "")
+        ub_text = ("" if not ub else
+                   "an UPPER BOUND counting every function of each call cycle once (the exact "
+                   "search ran out of budget), not a size to set" if ub[2] == "cycle_bound" else
+                   f"an UPPER BOUND through `{ub[0]} -> {ub[1]}` (an indirect call bound "
+                   f"by {ub[2]}, not by a vtable slot), not a size to set")
         if r["floor"] <= stack:
             lines.append(f"nros-stack-floor: {role} stack {stack} B holds the floor "
                          f"{r['floor']} B ({'measured' if r['measured'] else (r.get('unmeasured_reason') or 'unmeasured')})")
@@ -5093,6 +5195,7 @@ def run(args: argparse.Namespace) -> int:
     # Issue 2784 -- every sched task shares the board's trampoline: walk each
     # root once, whatever number of roles name it.
     walked: dict[str, "Path_ | WalkRefused"] = {}
+    bases: dict[str, dict] = {}  # phase-592 W4: root -> walk_basis (bind mode)
     for spec in args.role:
         role, _, roots = spec.partition("=")
         if not roots:
@@ -5116,6 +5219,14 @@ def run(args: argparse.Namespace) -> int:
                 if isinstance(walked[root], WalkRefused):
                     raise walked[root]
                 p = walked[root]
+                if mode == "bind":
+                    if root not in bases:
+                        bases[root] = walk_basis(g, root,
+                                                 recursion_allowance=args.recursion_allowance,
+                                                 cuts=cuts)
+                    # The order-independent answer replaces the heuristic's
+                    # depth; its chain stays, as the deepest path it found.
+                    p = dataclasses.replace(p, depth=bases[root]["depth"])
             except WalkRefused as e:
                 refusals.append(f"{role}: {e}")
                 lp = e.path
@@ -5196,11 +5307,23 @@ def run(args: argparse.Namespace) -> int:
                           f"{Path(args.table).with_suffix('.toml')}, then regenerate its "
                           "json twin with --sync-json.",
                           file=sys.stderr)
-            scc = largest_scc_reached(g, best_root)
+            scc = largest_scc_reached(g, best_root, cuts)
+            wb = bases.get(best_root)
+            if wb is not None:
+                how = ("the exact deepest path" if wb["basis"] == "exact" else
+                       "a bound: every function of each call cycle counted once, then the "
+                       "cycle's deepest exit (the exact search ran out of its "
+                       f"{EXACT_BUDGET:,} steps)")
+                print(f"nros-stack-floor: {role.upper()}: the walk is {wb['depth']} B, {how}; "
+                      "it assumes no function is active twice on one stack", file=sys.stderr)
             print(f"nros-stack-floor: {role.upper()}: the largest call cycle reached from "
                   f"`{best_root}` holds {scc['functions']} function(s), "
                   f"{scc['frame_bytes']} B of frames", file=sys.stderr)
             ub = upper_bound_edge(g, best.chain)
+            if ub is None and wb is not None and wb["basis"] == "cycle_bound":
+                # A per-cycle bound is an upper bound whatever path the
+                # heuristic printed: it sizes nothing and raises nothing.
+                ub = (best_root, "a call cycle", "cycle_bound")
             floor = floor_formula(best.depth, allowance, args.margin)
             floor_basis = "walk"
             # Issue 2783 (user ruling, amending ruling A): a MEASURED image whose
@@ -5210,8 +5333,10 @@ def run(args: argparse.Namespace) -> int:
             if ub is not None and measured_by is not None and "peak" in measured_by:
                 floor = floor_formula(int(measured_by["peak"]), 0, args.margin)
                 floor_basis = "peak"
+                through = ("over its call cycles" if ub[2] == "cycle_bound"
+                           else f"through `{ub[0]} -> {ub[1]}` (bound by {ub[2]})")
                 print(f"nros-stack-floor: note: {role.upper()}: the walk ({best.depth} B) is an "
-                      f"upper bound through `{ub[0]} -> {ub[1]}` (bound by {ub[2]}), so the "
+                      f"upper bound {through}, so the "
                       f"floor is the measured peak {measured_by['peak']} B + "
                       f"{args.margin}%: {floor} B", file=sys.stderr)
             results[role.upper()] = {
@@ -5230,6 +5355,11 @@ def run(args: argparse.Namespace) -> int:
                 "upper_bound_through": list(ub) if ub else None,
                 # the largest call cycle the root reaches: {functions, frame_bytes}
                 "scc": scc,
+                # phase-592 W4: "exact" (the deepest simple path) or
+                # "cycle_bound" (RFC-0143 D3b); None outside bind mode
+                "walk_basis": wb["basis"] if wb else None,
+                "exact_expansions": wb["expansions"] if wb else None,
+                "assumes": ["no function is active twice on one stack"] if wb else [],
             }
     stacks = parse_check_stacks(args)
     rc, lines, raises = 0, [], []
@@ -5298,6 +5428,65 @@ def self_test() -> int:
     p = worst_path(g, "root", indirect_charge=None, recursion_allowance=None)
     check("deepest of two branches", p.depth == 500 and p.chain == ["root", "b"])
 
+    # Phase-592 W4 (RFC-0143 D3b): the per-cycle bound. r -> {a, b, c} form a
+    # cycle through BOUND edges (a -> b, b -> c, c -> a are bind's), plus an
+    # exit c -> x. B = r + (a + b + c) + x. On an acyclic graph it is the
+    # exact deepest path. A cycle of DIRECT edges is refused unless an
+    # allowance states it, which is then added once.
+    gcb = Graph(frames={"r": 8, "a": 100, "b": 20, "c": 30, "x": 5, "y": 1000},
+                edges={"r": {"a"}, "a": {"b"}, "b": {"c"}, "c": {"a", "x"}},
+                functions={"r", "a", "b", "c", "x", "y"})
+    for e in (("a", "b"), ("b", "c"), ("c", "a")):
+        gcb.bound_tiers[e] = "type"
+    cb = cycle_bound(gcb, "r", recursion_allowance=None)
+    check("cycle bound: a cycle's frames summed, then its deepest exit",
+          cb["depth"] == 8 + 150 + 5 and cb["largest"] == 3 and cb["direct_cycles"] == [])
+    check("cycle bound: an acyclic graph gets the exact deepest path",
+          cycle_bound(g, "root", recursion_allowance=None)["depth"] == 500)
+    gdr = Graph(frames={"r": 8, "a": 100, "b": 20}, edges={"r": {"a"}, "a": {"b"}, "b": {"a"}},
+                functions={"r", "a", "b"})
+    try:
+        cycle_bound(gdr, "r", recursion_allowance=None)
+        check("cycle bound: direct recursion with no allowance is refused", False)
+    except WalkRefused as e:
+        check("cycle bound: direct recursion with no allowance is refused, naming it",
+              "a -> b" in str(e))
+    check("cycle bound: a stated allowance is added once per direct cycle",
+          cycle_bound(gdr, "r", recursion_allowance=64)["depth"] == 8 + 120 + 64)
+    check("cycle bound: a cut keeps its frame and calls nothing",
+          cycle_bound(gcb, "r", recursion_allowance=None, cuts=("c",))["depth"] == 8 + 150)
+
+    # Phase-592 W4: a cycle-bound floor on a measured image with no peak is
+    # an upper bound: it is not raised and does not fail as a size.
+    rc_cb, lines_cb, raises_cb = check_stacks(
+        {"OPEN": {"floor": 200000, "measured": True, "floor_basis": "walk",
+                  "upper_bound_through": ["main", "a call cycle", "cycle_bound"],
+                  "unmeasured_reason": None}},
+        {"OPEN": 32768}, "CONFIG_MAIN_STACK_SIZE={bytes}", raise_=True)
+    check("cycle bound: never raised, and named as a bound, not a size",
+          raises_cb == [] and any("every function of each call cycle" in ln for ln in lines_cb))
+
+    # Phase-592 W4: the exact search where it finishes, the bound where not.
+    # a calls b and c, each calls a back (bound edges): the deepest simple
+    # path is r, a, c (138 B); the bound counts the whole cycle (158 B).
+    gwb = Graph(frames={"r": 8, "a": 100, "b": 20, "c": 30},
+                edges={"r": {"a"}, "a": {"b", "c"}, "b": {"a"}, "c": {"a"}},
+                functions={"r", "a", "b", "c"})
+    for e in (("a", "b"), ("a", "c"), ("b", "a"), ("c", "a")):
+        gwb.bound_tiers[e] = "type"
+    w_ex = walk_basis(gwb, "r", recursion_allowance=None)
+    w_cb = walk_basis(gwb, "r", recursion_allowance=None, budget=1)
+    check("walk basis: the exact search's answer when it finishes",
+          w_ex["basis"] == "exact" and w_ex["depth"] == 138 and w_ex["bound"] == 158)
+    check("walk basis: the per-cycle bound when the budget runs out, never below the exact",
+          w_cb["basis"] == "cycle_bound" and w_cb["depth"] == 158 >= w_ex["depth"])
+    # the same graph with b and c's frames swapped, so the deeper callee now
+    # sorts first: one answer either way
+    gwb2 = Graph(frames={"r": 8, "a": 100, "b": 30, "c": 20}, edges=gwb.edges,
+                 functions=gwb.functions, bound_tiers=dict(gwb.bound_tiers))
+    check("walk basis: independent of the order callees are tried in",
+          walk_basis(gwb2, "r", recursion_allowance=None)["depth"] == 138)
+
     # phase-592 W1: the largest call cycle a root reaches, reported per role.
     gs = Graph(frames={"r": 8, "a": 100, "b": 20, "c": 30, "x": 5, "y": 7, "s": 40},
                edges={"r": {"a", "x", "s"}, "a": {"b"}, "b": {"c"}, "c": {"a"},
@@ -5307,6 +5496,8 @@ def self_test() -> int:
           largest_scc_reached(gs, "r") == {"functions": 3, "frame_bytes": 150})
     check("scc report: a self-call is a cycle of one",
           largest_scc_reached(gs, "s") == {"functions": 1, "frame_bytes": 40})
+    check("scc report: a cycle only a cut closes is not reported",
+          largest_scc_reached(gs, "r", cuts=("c",)) == {"functions": 2, "frame_bytes": 12})
     check("scc report: a root that reaches no cycle reports none",
           largest_scc_reached(g, "root") == {"functions": 0, "frame_bytes": 0})
 
