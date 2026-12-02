@@ -885,6 +885,14 @@ probe_args() {
         # (issue 2955): 82 s and 78 s a shape alone against the 120 s budget,
         # killed in both shapes at load ~116; the self-test alone is 1.4 s.
         scripts/changelog-audit.py) echo "--self-test" ;;
+        # #5201's weekly sweep. Its normal path (a dry run) lists the REAL
+        # checkout's worktrees and reads a marker plus `git check-ignore` in
+        # each: about 65 worktrees on host 139, 3:34 wall for 0.68 s of CPU
+        # on a busy disk, killed at the 120 s budget in both shapes. That walk
+        # is also outside the throwaway repositories this probe compares. Its
+        # only `git init` is the self-test's, which `--self-test` runs alone
+        # (and which asserts it lists no path outside the repo it was given).
+        scripts/maint/disk-sweep.py) echo "--self-test" ;;
         *) echo "" ;;
     esac
 }

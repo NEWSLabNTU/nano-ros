@@ -165,8 +165,13 @@ def self_test(quiet: bool = False) -> int:
                                      check=True, capture_output=True, text=True,
                                      env=env).stdout.strip()
             Path(git_dir, wp.MARKER).write_text(who)
-        rows = {p.name: (v, sorted(d.name for d in ds)) for p, v, ds in plan(str(root), "me")}
+        planned = plan(str(root), "me")
+        rows = {p.name: (v, sorted(d.name for d in ds)) for p, v, ds in planned}
+        scope = Path(t).resolve()
+        reached = [p for p, _, ds in planned for p in [p, *ds]]
         checks = [
+            ("it lists no path outside the repository it was given (#5226 regression)",
+             all(Path(p).resolve().is_relative_to(scope) for p in reached) and len(rows) == 3),
             ("my worktree's ignored target dirs are swept",
              rows.get("mine") == ("sweep", ["target", "target-x"])),
             ("an unignored target-* dir is never swept",
