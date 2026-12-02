@@ -732,16 +732,19 @@ dist.macos-arm64 = { url = "https://files.pythonhosted.org/packages/5b/0a/d112ae
 # counterpart to zenohd for the rmw-xrce path). Source build is a CMake
 # superbuild (pulls Fast-DDS/Fast-CDR), so prefer the prebuilt once seeded.
 [tool.xrce-agent]
-version = "2.4.3-nros1"
+version = "2.4.3-nros2"
 need = "opt-in"
 system = ["libssl3"]
-upstream = "v2.4.3" # = source.ref (eProsima release tag)
-dist.linux-x86_64 = { url = "https://github.com/NEWSLabNTU/nano-ros-sdk/releases/download/xrce-agent-2.4.3-nros1/xrce-agent-linux-x86_64.tar.zst", sha256 = "61c2e7786ffdbc3ea7f19882f12fb9dd3c28756c6dafd6ec459c9fa86de9438f", floor = { glibc = "2.34", glibcxx = "3.4.30" } }
-dist.linux-arm64 = { url = "https://github.com/NEWSLabNTU/nano-ros-sdk/releases/download/xrce-agent-2.4.3-nros1/xrce-agent-linux-arm64.tar.zst", sha256 = "29c6d7db3147bd9b0fac7d76ece23d90fa22907a7a556b88c3c2f9d6b8ba0344", floor = { glibc = "2.34", glibcxx = "3.4.30" } }
-dist.macos-arm64 = { url = "https://github.com/NEWSLabNTU/nano-ros-sdk/releases/download/xrce-agent-2.4.3-nros1/xrce-agent-macos-arm64.tar.zst", sha256 = "08133ec56db8fb5c0d80cfb5c99b5dea52e8b1af5932a5057fd153c1cb896e96", floor = { macos = "14.0" } }
+# Our fork's nano-ros-2.4.3 patch line (= source.ref and the
+# third-party/xrce/agent pin): v2.4.3 plus the drop of a relayed DATA
+# submessage the reliable stream cannot count, subheader included (issue 2978).
+upstream = "d8b4eee43f1c5956a746a16b206809fa7e4ad1fb"
+dist.linux-x86_64 = { url = "https://github.com/NEWSLabNTU/nano-ros-sdk/releases/download/xrce-agent-2.4.3-nros2/xrce-agent-linux-x86_64.tar.zst", sha256 = "b7c95ea8d002c725dd5a1c075a73bd62dc00c7b447dc0c3bd6e96d523c54fe70", floor = { glibc = "2.34", glibcxx = "3.4.30" } }
+dist.linux-arm64 = { url = "https://github.com/NEWSLabNTU/nano-ros-sdk/releases/download/xrce-agent-2.4.3-nros2/xrce-agent-linux-arm64.tar.zst", sha256 = "b80b7aacbb628f6eb7c99ef87f423223ed036d3e9c8610639c69984bfa16cc0a", floor = { glibc = "2.34", glibcxx = "3.4.30" } }
+dist.macos-arm64 = { url = "https://github.com/NEWSLabNTU/nano-ros-sdk/releases/download/xrce-agent-2.4.3-nros2/xrce-agent-macos-arm64.tar.zst", sha256 = "a033c5e1d9fb245af4a158c620594eed9eb2c66d593cfaa21ad969b35b4270fc", floor = { macos = "14.0" } }
 [tool.xrce-agent.source]
-git = "https://github.com/eProsima/Micro-XRCE-DDS-Agent"
-ref = "v2.4.3"
+git = "https://github.com/NEWSLabNTU/Micro-XRCE-DDS-Agent"
+ref = "d8b4eee43f1c5956a746a16b206809fa7e4ad1fb"
 configure = "cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DUAGENT_BUILD_EXECUTABLE=ON -DUAGENT_P2P_PROFILE=OFF -DUAGENT_LOGGER_PROFILE=OFF -DUAGENT_SOCKETCAN_PROFILE=OFF"
 # Superbuild: no top-level `install` target + the binary's RUNPATH is absolute,
 # so build then assemble a relocatable prefix (real binary + bundled libs + a

@@ -48,11 +48,7 @@ BUILD_INPUTS = ("scripts", "just", "justfile", "cmake", ".github/workflows",
 
 # A use of a fork's upstream URL that is not a build fetching it, each with
 # its reason. Keyed by (file, upstream).
-UPSTREAM_URL_EXEMPT = {
-    ("nros-sdk-index.toml", "eProsima/Micro-XRCE-DDS-Agent"):
-        "the SDK's 2.4.3-nros1 agent was built from upstream v2.4.3; this row moves to "
-        "the fork with the 2.4.3-nros2 release (issue 2978), with its new dist rows",
-}
+UPSTREAM_URL_EXEMPT: "dict[tuple[str, str], str]" = {}
 
 
 def upstream_url(upstream: str) -> "re.Pattern[str]":
