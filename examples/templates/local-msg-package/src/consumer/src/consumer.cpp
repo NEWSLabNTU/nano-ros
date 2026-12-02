@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// Phase 210 mixed-workspace consumer — verbatim ROS 2 C++ source pulling msgs
+// Mixed-workspace consumer — verbatim ROS 2 C++ source pulling msgs
 // from BOTH the workspace AND the ament-installed prefix. Same source compiles
 // under colcon (against upstream rclcpp) AND under a nano-ros cmake build
 // (rclcpp → rclcpp_compat).
@@ -81,7 +81,7 @@ class MixedConsumer : public rclcpp::Node {
     // there; this line is the only spelling that compiles BOTH ways, which is
     // the whole property this template exists to hold. Do not "modernise" it.
     rclcpp::TimerBase::SharedPtr timer_;
-    // phase-456 W5 — `Publisher<M>::SharedPtr` is the ONLY spelling that
+    // `Publisher<M>::SharedPtr` is the ONLY spelling that
     // compiles both ways now, and for a sharper reason than the timer above.
     // Upstream's alias is `std::shared_ptr<Publisher<M>>`; nano-ros's is
     // `rclcpp::Owned<Publisher<M>>`, the publisher by value, because a

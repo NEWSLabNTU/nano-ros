@@ -7,5 +7,3 @@
 # that no longer violates fails until it is deleted. Phase-531 W6 and phase-535
 # empty it. Regenerate (shrink only):
 #   python3 scripts/check-node-package-selection-free.py --write-baseline
-examples/templates/local-msg-package/src/rust_consumer/Cargo.toml  rust_consumer_nros_selection
-examples/templates/multi-package-workspace/src/pkg_rust_publisher/Cargo.toml  pkg_rust_publisher_nros_selection

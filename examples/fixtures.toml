@@ -5976,8 +5976,8 @@ output = "build/posix-zenoh-linux-demo_bringup-linux/cmake/linux_entry"
 # compiled (`native.just`'s example sweep excludes both by name). Same staged
 # `nros configure` + `nros build` road as the C/C++ templates above.
 # `multi-node-workspace` builds its one `[image.linux]` through the generated
-# entry; `multi-package-workspace` is a Form-1 self-bringup (the image lives in
-# `pkg_rust_publisher`) whose build also compiles its C and C++ packages.
+# entry; `multi-package-workspace` has one bringup per program (C talker, C++
+# listener, Rust publisher), and its build compiles all three images.
 [[compile_check_fixture]]
 id = "multi_node_workspace_rust"
 builder = "cmake-configure"
@@ -5988,7 +5988,7 @@ output = "build/posix-zenoh/linux_entry/target/debug/linux_entry"
 id = "multi_package_workspace"
 builder = "cmake-configure"
 dir = "examples/templates/multi-package-workspace"
-output = "build/pkg_rust_publisher/target/debug/pkg_rust_publisher"
+output = "build/posix-zenoh/rust_publisher_entry/target/debug/rust_publisher_entry"
 
 [[compile_check_fixture]]
 id = "shadowing"
@@ -6000,7 +6000,9 @@ output = "build/consumer/cmake/pkg/consumer/consumer"
 id = "local_msg_pkg"
 builder = "cmake-configure"
 dir = "examples/templates/local-msg-package"
-output = "build/consumer/cmake/pkg/consumer/consumer"
+# One `nros build` builds both images (the C++ consumer and the Rust consumer);
+# the row names the cargo one, so it needs no single cmake image to resolve.
+output = "build/posix-zenoh/linux_entry/target/debug/linux_entry"
 
 [[compile_check_fixture]]
 id = "cmake_add_subdir"

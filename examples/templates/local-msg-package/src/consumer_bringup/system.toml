@@ -1,0 +1,15 @@
+# What the C++ consumer deploys to. `consumer` is a stock ament package with
+# its own `main`, so the image boots it as its entry rather than generating one.
+# Switching board is editing `[image.*] board` and re-running `nros configure`.
+
+[system]
+name = "consumer"
+rmw = "zenoh"
+domain_id = 0
+default_images = ["linux"]
+
+# Host build. The locator and domain stay runtime env on Linux
+# (`NROS_LOCATOR` / `ROS_DOMAIN_ID`).
+[image.linux]
+board = "linux"
+entry = "consumer"
