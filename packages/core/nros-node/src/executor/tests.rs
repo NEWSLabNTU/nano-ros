@@ -20679,6 +20679,71 @@ fn a_reporter_that_cannot_open_fails_the_primary_nodes_registration() {
     assert!(executor.nodes.is_empty());
 }
 
+/// The reporter's open on a backend with no descriptor for its type: the
+/// shape `nros::contract`'s hook has, through the same classifier.
+unsafe fn unsupported_diag_open(
+    _ctx: *mut core::ffi::c_void,
+    _domain: u32,
+    _executor: &mut Executor<'_>,
+) -> Result<(), NodeError> {
+    let opened: Result<(), NodeError> = Err(NodeError::Transport(TransportError::Unsupported));
+    Executor::optional_executor_entity(opened).map(|_| ())
+}
+
+/// A full table, through the same classifier: still the registration's error.
+unsafe fn full_diag_open_through_classifier(
+    _ctx: *mut core::ffi::c_void,
+    _domain: u32,
+    _executor: &mut Executor<'_>,
+) -> Result<(), NodeError> {
+    let opened: Result<(), NodeError> = Err(NodeError::NodeTableFull);
+    Executor::optional_executor_entity(opened).map(|_| ())
+}
+
+#[test]
+fn a_reporter_whose_type_the_backend_cannot_carry_does_not_fail_the_primary_node() {
+    let mut executor = executor_with_clock(MockSession::new());
+    unsafe { executor.open_on_primary_node(unsupported_diag_open, core::ptr::null_mut(), 0) }
+        .expect("deferred");
+    executor
+        .node_builder("talker")
+        .build()
+        .expect("an optional channel the backend cannot carry never fails the node");
+    assert_eq!(executor.nodes.len(), 1);
+    assert!(!executor.primary_node_open_pending(), "it ran, once");
+    assert_eq!(diag_opens(&executor), 0, "nothing opened");
+}
+
+#[test]
+fn only_an_unsupported_type_is_optional() {
+    assert_eq!(Executor::optional_executor_entity(Ok(7)), Ok(Some(7)));
+    assert_eq!(
+        Executor::optional_executor_entity::<u8>(Err(NodeError::Transport(
+            TransportError::Unsupported
+        ))),
+        Ok(None)
+    );
+    for e in [
+        NodeError::NodeTableFull,
+        NodeError::Transport(TransportError::ConnectionFailed),
+        NodeError::Transport(TransportError::PublisherCreationFailed),
+    ] {
+        assert_eq!(
+            Executor::optional_executor_entity::<u8>(Err(e.clone())),
+            Err(e),
+            "every other failure stays the registration's"
+        );
+    }
+
+    let mut executor = executor_with_clock(MockSession::new());
+    unsafe {
+        executor.open_on_primary_node(full_diag_open_through_classifier, core::ptr::null_mut(), 0)
+    }
+    .expect("deferred");
+    assert!(executor.node_builder("talker").build().is_err());
+    assert!(executor.nodes.is_empty());
+}
+
 #[test]
 fn a_zero_node_image_opens_its_reporter_under_the_configured_name_at_first_spin() {
     // TEMPORARY path (phase-554 W3 slice C deletes it): no node is ever

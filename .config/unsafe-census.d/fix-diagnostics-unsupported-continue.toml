@@ -1,0 +1,16 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-node"
+kind = "block"
+from = 952
+delta = 2
+reason = "two executor test hooks for the optional reporter open (primary-node hook signature is unsafe fn)"
+
+[[change]]
+crate = "nros-node"
+kind = "fn"
+from = 290
+delta = 2
+reason = "two executor test hooks for the optional reporter open (primary-node hook signature is unsafe fn)"
