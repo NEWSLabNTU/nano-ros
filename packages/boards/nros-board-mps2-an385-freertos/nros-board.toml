@@ -28,9 +28,8 @@ rustflags = [
     "-C", "link-arg=--nmagic",
     # phase-341 W1 — hoisted from the leaves (see nros-board-mps2-an385).
     "-C", "link-arg=--gc-sections",
-    # RFC-0145 D5 — the build-id note a compact log record names its ELF by.
-    # 32 bytes of FLASH in every image; `compact_log_section` below promises it.
-    "-C", "link-arg=--build-id=md5",
+    # RFC-0145 D5 — a compact-log image links with `--build-id` too; `nros`
+    # adds it for that format only, so a text image carries no note.
 ]
 
 # The cc-crate cross compiler for this triple — a board toolchain fact

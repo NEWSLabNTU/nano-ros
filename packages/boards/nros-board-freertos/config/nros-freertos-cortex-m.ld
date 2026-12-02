@@ -147,8 +147,8 @@ SECTIONS
      * bytes of the image's build-id, so the host can refuse to format a record
      * against the wrong ELF. The board reads its own id at run time through
      * these two symbols, so the note must be in FLASH, not only in the file.
-     * The linker writes the note only under `--build-id`; a board that states
-     * `compact_log_section = true` passes it on every road. */
+     * The linker writes the note only under `--build-id`, which both roads
+     * pass for a compact image alone: a text image has no note here. */
     .note.gnu.build-id :
     {
         PROVIDE(__nros_build_id_start = .);
