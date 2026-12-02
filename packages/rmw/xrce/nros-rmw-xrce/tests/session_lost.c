@@ -148,7 +148,7 @@ int main(void) {
     CHECK(xrce_session_ping(&rs, 100) == NROS_RMW_RET_SESSION_LOST,
           "the latch holds: a later ping still says SESSION_LOST");
     CHECK(xrce_session_drive_io(&rs, 0) == NROS_RMW_RET_SESSION_LOST, "and so does every drive");
-    CHECK(xrce_output_refusal(st) == NROS_RMW_RET_SESSION_LOST, "and every refused write");
+    CHECK(xrce_output_refusal(st, 12) == NROS_RMW_RET_SESSION_LOST, "and every refused write");
     nros_xrce_free(st);
 
     /* 2. The passive probe: `drive_io` alone finds the loss on a quiet link. */
@@ -189,7 +189,7 @@ int main(void) {
     }
     printf("        %d sample(s) buffered before the window filled\n", buffered);
     CHECK(buffered > 0 && buffered < 100000, "the unacknowledged window fills");
-    CHECK(xrce_output_refusal(st) == NROS_RMW_RET_WOULD_BLOCK,
+    CHECK(xrce_output_refusal(st, 4 + sizeof(sample)) == NROS_RMW_RET_WOULD_BLOCK,
           "a write refused for a full window is WOULD_BLOCK");
     nros_xrce_free(st);
 
@@ -199,8 +199,53 @@ int main(void) {
     CHECK(uxr_buffer_topic(&st->session, st->output_reliable, oid, huge, sizeof(huge)) ==
               UXR_INVALID_REQUEST_ID,
           "a sample bigger than a slot is refused");
-    CHECK(xrce_output_refusal(st) == NROS_RMW_RET_MESSAGE_TOO_LARGE,
+    CHECK(xrce_output_refusal(st, 4 + sizeof(huge)) == NROS_RMW_RET_MESSAGE_TOO_LARGE,
           "on an empty window that refusal is MESSAGE_TOO_LARGE");
+    nros_xrce_free(st);
+
+    /* 7. Issue 3078 -- the boundary is the WHOLE window, which a sample bigger
+     * than one slot spans as fragments. `xrce_reliable_window_bytes` must be
+     * the client's own capacity: on an empty window a submessage of exactly
+     * that size is written, and one 4 bytes longer is refused and is
+     * MESSAGE_TOO_LARGE. A WRITE_DATA payload `p` (multiple of 4) makes a
+     * submessage of 4 + p bytes; the payload is the 4-byte object request plus
+     * the body. */
+    static uint8_t big[sizeof(((xrce_session_state_t*)0)->output_reliable_buf)];
+    st = open_fake(&rs);
+    const uxrOutputReliableStream* ors =
+        &st->session.streams.output_reliable[st->output_reliable.index];
+    size_t window = xrce_reliable_window_bytes(ors);
+    printf("        reliable window: %zu bytes over %u slots\n", window,
+           (unsigned)ors->base.history);
+    CHECK(window > 0 && window % 4 == 0 && window - 8 <= sizeof(big),
+          "the window is a positive multiple of 4 the test buffer can fill");
+    size_t fit_body = window - 4 - 4; /* subheader, object request */
+    CHECK(uxr_buffer_topic(&st->session, st->output_reliable, oid, big, fit_body) !=
+              UXR_INVALID_REQUEST_ID,
+          "a submessage of exactly the window is written on an empty window");
+    nros_xrce_free(st);
+
+    st = open_fake(&rs);
+    CHECK(uxr_buffer_topic(&st->session, st->output_reliable, oid, big, fit_body + 4) ==
+              UXR_INVALID_REQUEST_ID,
+          "one 4 bytes longer is refused on an empty window");
+    CHECK(xrce_output_refusal(st, 4 + fit_body + 4) == NROS_RMW_RET_MESSAGE_TOO_LARGE,
+          "and that refusal is MESSAGE_TOO_LARGE: no acknowledgement makes room");
+    nros_xrce_free(st);
+
+    /* 8. A PART-full window: one small sample sits unacknowledged (the Agent
+     * is down), so a sample that fits the whole window but not the slots left
+     * is refused by the client, and that refusal is WOULD_BLOCK. This is the
+     * case that read MESSAGE_TOO_LARGE while there was still one slot free. */
+    st = open_fake(&rs);
+    CHECK(uxr_buffer_topic(&st->session, st->output_reliable, oid, sample, sizeof(sample)) !=
+              UXR_INVALID_REQUEST_ID,
+          "a small sample takes the first slot");
+    CHECK(uxr_buffer_topic(&st->session, st->output_reliable, oid, big, fit_body) ==
+              UXR_INVALID_REQUEST_ID,
+          "a window-sized sample no longer fits the slots left");
+    CHECK(xrce_output_refusal(st, 4 + fit_body) == NROS_RMW_RET_WOULD_BLOCK,
+          "a part-full window refuses it as WOULD_BLOCK, not MESSAGE_TOO_LARGE");
     nros_xrce_free(st);
 
     if (failures != 0) {

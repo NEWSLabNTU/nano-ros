@@ -946,12 +946,16 @@ bool xrce_session_is_closed(const xrce_session_state_t* st);
  * GET_INFO when nothing has arrived for XRCE_SESSION_PROBE_MS. It never waits
  * for the answer; a later run delivers it. Returns true once lost.
  *
- * `xrce_output_refusal` names why the reliable output stream refused a write:
- * SESSION_LOST once latched, WOULD_BLOCK while the stream's window is full of
- * unacknowledged messages, else MESSAGE_TOO_LARGE. */
+ * `xrce_output_refusal` names why the reliable output stream refused a write
+ * of a WRITE_DATA payload of `payload_len` bytes (object request, prefix and
+ * body): SESSION_LOST once latched, MESSAGE_TOO_LARGE when its submessage
+ * would not fit the whole window even empty
+ * (`xrce_reliable_window_bytes`), else WOULD_BLOCK, since the unacknowledged
+ * slots ahead of it are what refused it (issue 3078). */
 void xrce_liveness_tap(xrce_session_state_t* st, uint64_t now_ms);
 bool xrce_liveness_tick(xrce_session_state_t* st, uint64_t now_ms);
-rmw_ret_t xrce_output_refusal(const xrce_session_state_t* st);
+size_t xrce_reliable_window_bytes(const uxrOutputReliableStream* s);
+rmw_ret_t xrce_output_refusal(const xrce_session_state_t* st, size_t payload_len);
 
 /* Issue 2978 -- every sample, request and reply leaves as ONE WRITE_DATA
  * submessage, and a submessage's length is a 16-bit wire field. It counts the
