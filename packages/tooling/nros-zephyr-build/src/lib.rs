@@ -889,16 +889,48 @@ pub fn retired_toml_refusal(table: &str, key: &str) -> Option<String> {
     if let Some(refusal) = carrier_toml_refusal(table, key) {
         return Some(refusal);
     }
-    let (row, entry) = retired_knob_spelling(RetiredRoad::Toml, key)?;
     let (og, on) = key.rsplit_once('.').unwrap_or(("", key));
-    if let Some(reason) = row.retired.or(entry.instead) {
-        return Some(format!("`[{table}.{og}] {on}` is retired: {reason}"));
+    match toml_retirement(key)? {
+        TomlRetirement::Manual { reason } => {
+            Some(format!("`[{table}.{og}] {on}` is retired: {reason}"))
+        }
+        TomlRetirement::Renamed { row, entry } => {
+            let (ng, nn) = row.image_group_name();
+            Some(format!(
+                "`[{table}.{og}] {on}` is retired: write `[{table}.{ng}] {nn}` instead{}",
+                scale_text(entry)
+            ))
+        }
     }
-    let (ng, nn) = row.image_group_name();
-    Some(format!(
-        "`[{table}.{og}] {on}` is retired: write `[{table}.{ng}] {nn}` instead{}",
-        scale_text(entry)
-    ))
+}
+
+/// What a RETIRED `toml:` knob spelling became (RFC-0140 D4), over the
+/// compiled table. The ONE answer both the configure's refusal
+/// ([`retired_toml_refusal`]) and `nros configure --migrate`'s rewrite read,
+/// so the key a refusal names is the key the migration writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TomlRetirement {
+    /// Renamed: the value, times `entry.factor`, goes under `row.image_key`.
+    Renamed {
+        row: &'static KnobRow,
+        entry: &'static RetiredSpelling,
+    },
+    /// No key replaces it (a retired knob, or a manual retirement): `reason`
+    /// says what to do instead, which only a person can do.
+    Manual { reason: &'static str },
+}
+
+/// The retirement of `key` (`zephyr.heap_size`: a `<group>[.<sub>].<name>`
+/// under a `[knobs]`-shaped table), or `None` when `key` is no retired
+/// `toml:` spelling. A pool carrier's key is no retirement (RFC-0140 N7) and
+/// answers `None`; [`retired_toml_refusal`] refuses it on its own.
+#[must_use]
+pub fn toml_retirement(key: &str) -> Option<TomlRetirement> {
+    let (row, entry) = retired_knob_spelling(RetiredRoad::Toml, key)?;
+    Some(match row.retired.or(entry.instead) {
+        Some(reason) => TomlRetirement::Manual { reason },
+        None => TomlRetirement::Renamed { row, entry },
+    })
 }
 
 /// Every retired `toml:` spelling present in a `[knobs]`-shaped table (its

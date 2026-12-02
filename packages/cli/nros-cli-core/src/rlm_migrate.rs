@@ -10,6 +10,11 @@
 //! file's passes until nothing changes (one rewrite can expose the next, as
 //! in play_launch's verb), and writes the result.
 //!
+//! One rewrite is nano-ros's own: a `system.toml`'s RETIRED knob spellings
+//! (`[image.<id>.knobs.zephyr] heap_size`), which rlm does not know. They go
+//! through [`crate::knob_migrate`], over the registry table the configure's
+//! refusal reads.
+//!
 //! The checker's refusal of an old spelling names `play_launch migrate`,
 //! which a nano-ros user does not have. [`name_nros_remedy`] rewrites that
 //! remedy into the command nano-ros ships.
@@ -40,7 +45,8 @@ const SKIP_DIRS: &[&str] = &[
 ];
 
 /// One rewrite applied to a file: the line it is on (in the text that pass
-/// read), the rlm rewrite id, and the path of the key it changed.
+/// read), the rewrite id (rlm's, or [`crate::knob_migrate::REWRITE`]), and the
+/// path of the key it changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppliedEdit {
     pub line: usize,
@@ -114,6 +120,12 @@ pub fn migrate_text(name: &str, src: &str) -> Result<(String, Vec<AppliedEdit>, 
     }
     // One rewrite can edit a key and its value: report the key once.
     edits.dedup();
+    if is_system_toml(name) {
+        let (out, knob_edits, knob_skipped) = crate::knob_migrate::migrate_knob_spellings(&text)?;
+        text = out;
+        edits.extend(knob_edits);
+        skipped.extend(knob_skipped);
+    }
     Ok((text, edits, skipped))
 }
 
@@ -345,6 +357,30 @@ topics:
             "a build copy is regenerated, never migrated"
         );
         // A second run finds nothing left.
+        assert!(migrate_tree(dir.path()).unwrap().is_empty());
+    }
+
+    /// The walk rewrites a `system.toml`'s retired knob spellings, which rlm
+    /// does not know, and a second run finds nothing left.
+    #[test]
+    fn the_walk_rewrites_a_system_tomls_retired_knob_spellings() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("src/app_bringup/system.toml");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(
+            &file,
+            "[system]\nrmw = \"zenoh\"\n\n[image.z.knobs.zenoh]\ngraph_cache_size = 4096\n",
+        )
+        .unwrap();
+        assert_eq!(pending_files(dir.path()), vec![file.clone()]);
+        let done = migrate_tree(dir.path()).unwrap();
+        assert_eq!(done.len(), 1, "{done:?}");
+        assert_eq!(done[0].edits[0].rewrite, crate::knob_migrate::REWRITE);
+        assert_eq!(done[0].edits[0].line, 5);
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "[system]\nrmw = \"zenoh\"\n\n[image.z.knobs.zenoh]\ngraph_cache_bytes = 4096\n"
+        );
         assert!(migrate_tree(dir.path()).unwrap().is_empty());
     }
 

@@ -75,6 +75,9 @@ pub mod source_file;
 // Shaped like `rosidl_codegen::bounds` — one data model, three transports —
 // rather than as a second inventory mechanism.
 pub mod entity_inventory;
+/// `nros configure --migrate`'s rewrite of a `system.toml`'s RETIRED knob
+/// spellings, over the registry table the configure's refusal reads.
+pub mod knob_migrate;
 /// RFC-0120 D4 (phase-530 W2) — where a standalone leaf's entity counts come
 /// from: declared, its census (by default for a C/C++ cross leaf), or the
 /// written-down defaults. One rule for every reader.

@@ -53,7 +53,11 @@ pub struct Args {
     /// moves into a bringup package, and the project's contracts
     /// (`*.contract.yaml`) and `system.toml` files are rewritten from
     /// spellings the contract checker no longer reads to the current ones.
-    /// A rewrite changes only the renamed keys; comments and layout stay.
+    /// A `system.toml`'s retired knob names
+    /// (`[image.<id>.knobs.zephyr] heap_size`) are rewritten to the names a
+    /// configure's refusal of them gives, the value scaled where the unit
+    /// changed. A rewrite changes only the renamed keys; comments and layout
+    /// stay.
     /// With an installed SDK, the project's `nros-sdk.lock` also accepts this
     /// release's pin for each vendored source and host tool it pinned
     /// differently, as `nros update --source` / `--tool` would.
