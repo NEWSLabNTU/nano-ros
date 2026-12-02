@@ -225,12 +225,16 @@ Measured before R1 and after R4. Each item says which metric it moves.
 - **Status:** OPEN
 - **Owner:** the docs session, with each phase's owner.
 - Each active phase's tracking issue is built from its `### Wn` items and their
-  `- **Status:**` lines, the grammar `check-phase-item-status.py` already holds. On
-  2026-12-02, 16 active phase docs have items with no status line, and four (phase-466,
-  phase-478, phase-512 and phase-566) have no `### Wn` items at all.
-- The unmarked items get their status lines first, which also lowers that gate's baseline. The
-  four docs without items are mapped by hand: a findings doc moves to `docs/reference/` or stays
-  as the tracking issue's linked doc.
+  `- **Status:**` lines, the grammar `check-phase-item-status.py` already holds. A doc with no
+  `### Wn` items is read from its own `- [x] I3:` checklist (phase-478, phase-566), or from items
+  under another letter with status lines (phase-512's `### Hn`).
+- On 2026-12-02, 15 active phase docs had items with no status line. They get their status
+  lines first, in a sibling PR, which also lowers that gate's baseline. Phase-512's `### Hn`
+  items get status lines in the same PR.
+- Two docs are decided by hand:
+  - phase-566 has every item done, so it gets no tracking issue and is archived;
+  - phase-466 is a lane triage with no work items. Its tracking issue links the doc, and its
+    checklist is the measurement table's lanes.
 - **Acceptance:** the dry run reports no unmarked item and no unmapped phase.
 
 ### W11c — The local mirror (nros 118)

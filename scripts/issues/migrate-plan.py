@@ -154,11 +154,10 @@ def plan_issue(path: str, text: str, rev_sha: str, unmapped: list[str]) -> dict 
             "labels": labels, "body": header + absolute_links(body.lstrip("\n"), path, rev_sha)}
 
 
-def plan_phase(path: str, text: str, rev_sha: str) -> dict | None:
-    title_m = re.search(r"^# (.+)$", text, re.M)
+def heading_items(text: str, prefix: str) -> list[dict]:
+    """`### <prefix><n>` items with the status grammar of check-phase-item-status.py."""
     items = []
-    # The item and status grammar of scripts/check-phase-item-status.py.
-    for m in re.finditer(r"^### (W\d+[a-z]?)\b[\s:.—–-]*(.*)$", text, re.M):
+    for m in re.finditer(rf"^### ({prefix}\d+[a-z]?)\b[\s:.—–-]*(.*)$", text, re.M):
         rest = text[m.end():]
         nxt = re.search(r"^#{2,3} ", rest, re.M)
         section = rest[: nxt.start()] if nxt else rest
@@ -167,6 +166,22 @@ def plan_phase(path: str, text: str, rev_sha: str) -> dict | None:
         iss = re.search(r"\*\*Issue:\*\*\s+\[#(\d+)\]", section)
         items.append({"id": m.group(1), "title": m.group(2).strip(), "status": status,
                       "issue": int(iss.group(1)) if iss else None})
+    return items
+
+
+def checkbox_items(text: str) -> list[dict]:
+    """A checklist of `- [x] I3: text` lines, as phase-478 and phase-566 keep."""
+    return [{"id": m.group(2), "title": m.group(3).strip(),
+             "status": "DONE" if m.group(1) == "x" else "OPEN", "issue": None}
+            for m in re.finditer(r"^- \[([ x])\] ([A-Z]\d+[a-z]?): *(.*)$", text, re.M)]
+
+
+def plan_phase(path: str, text: str, rev_sha: str) -> dict | None:
+    title_m = re.search(r"^# (.+)$", text, re.M)
+    # `### Wn` items first; else the doc's own checklist; else items under
+    # another letter (phase-512's `### Hn`).
+    items = (heading_items(text, "W") or checkbox_items(text)
+             or heading_items(text, "[A-VX-Z]"))
     if not items:
         return {"kind": "no-items", "source": path}
     if all(i["status"] in ITEM_DONE for i in items):
@@ -239,6 +254,14 @@ def self_test() -> None:
     t = plan_phase("docs/roadmap/phase-9-thing.md", "# P\n\n### W3a: c\n\nprose\n", sha)
     assert t is not None
     assert t["items"] == [{"id": "W3a", "title": "c", "status": "UNMARKED", "issue": None}], t
+    t = plan_phase("docs/roadmap/phase-9-thing.md",
+                   "# P\n\n### I1 -- a\n\n- [x] I1: a\n- [ ] T4: b\n", sha)
+    assert t is not None and [(i["id"], i["status"]) for i in t["items"]] == \
+        [("I1", "DONE"), ("T4", "OPEN")], t
+    t = plan_phase("docs/roadmap/phase-9-thing.md",
+                   "# P\n\n### H1 — a\n\n- **Status:** BLOCKED (x)\n", sha)
+    assert t is not None and t["items"][0]["id"] == "H1", t
+    assert plan_phase("docs/roadmap/phase-9-thing.md", "# P\n\n- [x] W1: a\n", sha) is None
     print("self-test ok")
 
 
