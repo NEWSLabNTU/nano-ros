@@ -7,10 +7,12 @@
 # while ready. It advises only. It is not a required check, it never approves
 # or requests changes, and it never pushes.
 #
-# THE SECRET. The action authenticates with the repository secret
-# `ANTHROPIC_API_KEY`, which the user adds. Until it exists the job SKIPS and
-# says why in the run summary: an absent key is not a failure, and the job
-# must not turn every pull request red.
+# THE SECRET. The action authenticates with the user's subscription token,
+# the repository secret `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`),
+# and falls back to an API key, `ANTHROPIC_API_KEY`. The user adds one. Until
+# one exists the job SKIPS and says why in the run summary: an absent
+# credential is not a failure, and the job must not turn every pull request
+# red.
 #
 # WHY A FILE OF ITS OWN (phase-559's rule: a file boundary only where a named
 # constraint forces it). Two constraints force it:
@@ -49,19 +51,24 @@ jobs:
       contents: read
       pull-requests: write
       issues: write
+    # Credentials, in order: the user's subscription token
+    # (`CLAUDE_CODE_OAUTH_TOKEN`, from `claude setup-token`), else the API key
+    # (`ANTHROPIC_API_KEY`). Exactly one is handed to the action. With neither,
+    # the job skips with a notice and is never red.
     env:
-      HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+      HAS_KEY: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' || secrets.ANTHROPIC_API_KEY != '' }}
     steps:
-      - name: skip without the API key
+      - name: skip without a credential
         if: ${{ env.HAS_KEY != 'true' }}
         run: |
           {
             echo "### First-pass review: SKIPPED"
             echo
-            echo "The repository secret \`ANTHROPIC_API_KEY\` is not set (or this pull request"
-            echo "comes from a fork, which gets no secrets). Nothing was reviewed. #5210."
+            echo "Neither repository secret \`CLAUDE_CODE_OAUTH_TOKEN\` nor \`ANTHROPIC_API_KEY\` is set"
+            echo "(or this pull request comes from a fork, which gets no secrets). Nothing was"
+            echo "reviewed. #5210."
           } >> "$GITHUB_STEP_SUMMARY"
-          echo "::notice title=review skipped::ANTHROPIC_API_KEY is not set; no first-pass review ran (#5210)."
+          echo "::notice title=review skipped::no CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY; no first-pass review ran (#5210)."
       - uses: actions/checkout@v4
         if: ${{ env.HAS_KEY == 'true' }}
         with:
@@ -72,7 +79,8 @@ jobs:
         # v1.0.291, pinned by commit like every third-party action here.
         uses: anthropics/claude-code-action@b316733c35db57a22f891345e735bf74e2ed4ac8
         with:
-          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          anthropic_api_key: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN == '' && secrets.ANTHROPIC_API_KEY || '' }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
           use_sticky_comment: "true"
           prompt: |
