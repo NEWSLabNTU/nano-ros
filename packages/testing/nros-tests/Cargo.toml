@@ -168,6 +168,9 @@ trigger-test = [
     # umbrella `rmw-cffi` enables the walker that discovers whichever
     # backend the manifest pulled in via `dep:nros-rmw-<name>`.
     "nros-node/rmw-cffi",
+    # `contract_reporter_unsupported_type` arms the contract reporter through
+    # the umbrella's vtable runtime (`nros::contract`).
+    "nros/rmw-cffi",
     # phase-521 W3 — `readiness_park` registers a stub backend of its own
     # through the cffi registry, by name, beside the zenoh one.
     "dep:nros-rmw-cffi",
@@ -349,6 +352,14 @@ path = "tests/readiness_park.rs"
 required-features = ["trigger-test"]
 
 # Issue 2727 -- a guard condition handle kept past `Executor::drop`, over a
+# A contracted image whose backend cannot carry `/diagnostics`' type still
+# registers its primary node; a stub backend answers the publisher as Cyclone
+# does with no descriptor linked.
+[[test]]
+name = "contract_reporter_unsupported_type"
+path = "tests/contract_reporter_unsupported_type.rs"
+required-features = ["trigger-test"]
+
 # stub backend that takes the wake callback.
 [[test]]
 name = "guard_condition_outlives_executor"
