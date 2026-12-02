@@ -169,12 +169,32 @@ l1: gate
 #          pin, a submodule, or anything the scope cannot see.
 # No knob picks the tier. `just ci gate` stays, for debugging a queue red.
 # One per host, under the same lock as the gate (issue 2602).
+#
+# `just ci quick <base>` diffs against <base> instead of origin/main, for a
+# branch stacked on work that is not on main yet: without it, every commit
+# on top of a branch that touched a just/ file reads `full`, because the
+# parent's own files are in the diff. <base> must be an ancestor of HEAD
+# (else `full`), and it is the caller's claim that <base> itself already
+# passed its gate: the diff below it is not looked at.
 # Diff-chosen pre-push tier: docs, quick (rdeps) or the full gate.
 [group("main")]
-quick:
+quick base="":
     #!/usr/bin/env bash
     set -uo pipefail
-    scope_out="$(python3 scripts/ci/quick-scope.py)" || scope_out="full"
+    base="{{ base }}"
+    if [ -z "$base" ]; then
+        scope_out="$(python3 scripts/ci/quick-scope.py)" || scope_out="full"
+    else
+        # Ancestry through the truncation rule (issue 1476): a shallow clone
+        # answers "unknown", never "no", and either one means `full`.
+        . scripts/lib/git-history.sh
+        anc="$(nros_git_ancestry "$base" HEAD)"
+        if [ "$anc" = yes ]; then
+            scope_out="$(python3 scripts/ci/quick-scope.py --base "$base")" || scope_out="full"
+        else
+            scope_out="$(printf 'full\nthe base %s is not a known ancestor of HEAD (%s)' "$base" "$anc")"
+        fi
+    fi
     tier="$(head -n 1 <<<"$scope_out")"
     echo "ci quick: $tier ($(sed -n 2p <<<"$scope_out"))."
     if [ "$tier" != "quick" ] && [ "$tier" != "docs" ]; then
