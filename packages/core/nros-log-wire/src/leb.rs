@@ -3,20 +3,21 @@
 /// The longest a `u64` encodes to.
 pub const MAX_LEN: usize = 10;
 
-/// Encode `v` into `out` (at least [`MAX_LEN`] bytes, or the value's length),
-/// returning the byte count.
-pub fn write(mut v: u64, out: &mut [u8]) -> usize {
-    let mut n = 0;
-    loop {
+/// Encode `v` into `out`, returning the byte count, or `None` when `out` is
+/// shorter than the value's encoding ([`MAX_LEN`] always holds one). Never
+/// panics: an embedded encoder has no business carrying a panic path.
+#[must_use]
+pub fn write(mut v: u64, out: &mut [u8]) -> Option<usize> {
+    for (n, slot) in out.iter_mut().enumerate() {
         let b = (v & 0x7f) as u8;
         v >>= 7;
         if v == 0 {
-            out[n] = b;
-            return n + 1;
+            *slot = b;
+            return Some(n + 1);
         }
-        out[n] = b | 0x80;
-        n += 1;
+        *slot = b | 0x80;
     }
+    None
 }
 
 /// Decode one value from the front of `inp`: `(value, bytes read)`, or `None`
@@ -58,12 +59,20 @@ mod tests {
     fn round_trips_across_the_range() {
         for v in [0u64, 1, 127, 128, 300, u32::MAX as u64, u64::MAX] {
             let mut b = [0u8; MAX_LEN];
-            let n = write(v, &mut b);
+            let n = write(v, &mut b).unwrap();
             assert_eq!(read(&b[..n]), Some((v, n)), "{v}");
         }
         for v in [0i64, -1, 1, -64, 64, i64::MIN, i64::MAX] {
             assert_eq!(unzigzag(zigzag(v)), v, "{v}");
         }
+    }
+
+    #[test]
+    fn a_buffer_shorter_than_the_value_is_refused() {
+        assert_eq!(write(300, &mut [0u8; 1]), None, "300 takes two bytes");
+        assert_eq!(write(0, &mut []), None, "even zero takes one");
+        assert_eq!(write(u64::MAX, &mut [0u8; MAX_LEN - 1]), None);
+        assert_eq!(write(u64::MAX, &mut [0u8; MAX_LEN]), Some(MAX_LEN));
     }
 
     #[test]
