@@ -77,6 +77,13 @@ pub fn retired_in_env() -> Option<String> {
     nros_launcher::store_root::retired_in_env()
 }
 
+/// The installed release channel, `<root>/channel` (RFC-0148 D1). One reader
+/// and writer, in the launcher crate, re-exported here so `nros setup
+/// --channel` and `nros self update` never parse the file twice.
+pub use nros_launcher::channel::{
+    CHANNEL_FILE, Channel, channel_file, read_install_channel, write_install_channel,
+};
+
 /// A top-level directory of the store, and how deep its entries sit.
 ///
 /// The depths are the layout D2 fixes. `Toolchains` and `Workspaces` do not
