@@ -239,7 +239,14 @@ _quick-inner tier scope="":
         clip=("${QUICK_CLIP[@]}")
         if [ "$ws" = "." ]; then
             manifest=()
-            read -ra nx <<<"$(nros_cargo_nextest_args)"
+            # One flag per LINE: `read -a` would keep only the first, and
+            # nextest got a bare `--cargo-profile` (issue 3092).
+            if ! nx_out="$(nros_cargo_nextest_args)"; then
+                echo "ci quick: could not read the nextest flags (nros_cargo_nextest_args)" >&2
+                rc=1
+                continue
+            fi
+            mapfile -t nx <<<"$nx_out"
             # `test-unit`'s own exclusions (see its comment in the justfile):
             # nros-tests needs fixtures, and the xrce-cffi shims need features
             # a workspace run does not turn on. They are still clipped below.

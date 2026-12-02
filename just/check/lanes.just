@@ -1706,6 +1706,7 @@ cpp-heap-free-image-link:
         exit 1
     fi
     export PATH="$(dirname "$gcc"):$PATH"
+    # read-a-one-line: `nros dev profile args` prints the flags on ONE line.
     read -r -a profile <<<"$(nros_cargo_profile_arg_string)"
     if ! (cd packages/testing/nros-tests/bins/heap-free-cpp-poc-mps2 \
             && env -u CARGO_TARGET_DIR cargo build "${profile[@]}" --quiet); then
