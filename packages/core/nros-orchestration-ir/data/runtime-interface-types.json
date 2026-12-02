@@ -4,12 +4,15 @@
     "  cmake (cmake/NanoRosRuntimeInterfaceTypes.cmake, string(JSON)) generates each enabled axis's `packages` WHOLE through the backend's per-message hook, so its descriptor table records every type of those packages;",
     "  cargo (nros_orchestration_ir::runtime_interface_types, include_str!) registers at create time only the types the executor creates, `registers`, and sizes the Cyclone tables from that count (type_descriptor_sizing::infra_types); the CLI's configure-time refusal (backend_link::runtime_interface_types_refusal) reads `packages`.",
     "`packages` lists every package in dependency order with its dependencies; an axis's `packages` names which of them the axis needs.",
+    "An axis marked `derived` is not declared in `[system].features`: it is on when the image's entity inventory derives it (`contract_reporter`: the contract has monitor rows, so every executor that installs them arms a /diagnostics reporter). Each road asks for it from the derived counts, never from the declared features.",
     "`registers` is in ROS form (pkg/msg/Name, pkg/srv/Name); a srv registers _Request + _Response. check-runtime-interface-types-roads holds it to the types nros-node's creation sites name."
   ],
   "packages": [
     { "name": "builtin_interfaces", "deps": [] },
     { "name": "rcl_interfaces", "deps": ["builtin_interfaces"] },
-    { "name": "lifecycle_msgs", "deps": [] }
+    { "name": "lifecycle_msgs", "deps": [] },
+    { "name": "std_msgs", "deps": ["builtin_interfaces"] },
+    { "name": "diagnostic_msgs", "deps": ["builtin_interfaces", "std_msgs"] }
   ],
   "axes": [
     {
@@ -40,6 +43,12 @@
         "lifecycle_msgs/srv/GetAvailableTransitions",
         "lifecycle_msgs/msg/TransitionEvent"
       ]
+    },
+    {
+      "axis": "contract_reporter",
+      "derived": true,
+      "packages": ["builtin_interfaces", "std_msgs", "diagnostic_msgs"],
+      "registers": ["diagnostic_msgs/msg/DiagnosticArray"]
     }
   ]
 }

@@ -66,6 +66,9 @@ HELPER = "cmake/NanoRosRuntimeInterfaceTypes.cmake"
 RUST_REFUSAL = "packages/cli/nros-cli-core/src/orchestration/backend_link.rs"
 TABLE = "packages/core/nros-orchestration-ir/data/runtime-interface-types.json"
 SPIN = "packages/core/nros-node/src/executor/spin.rs"
+# The contract reporter opens its `/diagnostics` publisher in the umbrella,
+# not in nros-node: a DERIVED axis (on when the contract has monitor rows).
+CONTRACT = "packages/api/nros/src/contract.rs"
 
 # generator file -> the road root that must call the helper.
 ROADS: dict[str, str] = {
@@ -85,17 +88,26 @@ COMMENT = re.compile(r"#.*$", re.M)
 
 # A runtime package list spelled outside the table: a literal package name in
 # the helper's code, or a Rust `(axis, &[pkgs])` row in the refusal's file.
-RUNTIME_PKGS = ("builtin_interfaces", "rcl_interfaces", "lifecycle_msgs")
-RUST_ROW = re.compile(r'\(\s*"(?:param_services|rosout|lifecycle)"\s*,\s*&\[')
+RUNTIME_PKGS = (
+    "builtin_interfaces",
+    "rcl_interfaces",
+    "lifecycle_msgs",
+    "std_msgs",
+    "diagnostic_msgs",
+)
+RUST_ROW = re.compile(
+    r'\(\s*"(?:param_services|rosout|lifecycle|contract_reporter)"\s*,\s*&\['
+)
 
-# The executor's own creation sites in nros-node, per axis: (axis, ROS package,
-# kind, regex whose group 1 is the type name).
+# The runtime's own creation sites, per axis: (axis, ROS package, kind, regex
+# whose group 1 is the type name, the file it is in).
 CREATION_SITES = (
     (
         "param_services",
         "rcl_interfaces",
         "srv",
         re.compile(r"create_param_srv::<(\w+)>\("),
+        SPIN,
     ),
     (
         "param_services",
@@ -104,6 +116,7 @@ CREATION_SITES = (
         re.compile(
             r"fn create_param_event_pub\b[^{]*\{\s*type Event = nros_rcl_interfaces::msg::(\w+);"
         ),
+        SPIN,
     ),
     (
         "rosout",
@@ -112,13 +125,22 @@ CREATION_SITES = (
         re.compile(
             r"fn create_rosout_pub\b[^{]*\{\s*type Log = nros_rcl_interfaces::msg::(\w+);"
         ),
+        SPIN,
     ),
-    ("lifecycle", "lifecycle_msgs", "srv", re.compile(r"create_lc_srv::<(\w+)>\(")),
+    ("lifecycle", "lifecycle_msgs", "srv", re.compile(r"create_lc_srv::<(\w+)>\("), SPIN),
     (
         "lifecycle",
         "lifecycle_msgs",
         "msg",
         re.compile(r"create_lc_pub::<nros_lifecycle_msgs::msg::(\w+)>\("),
+        SPIN,
+    ),
+    (
+        "contract_reporter",
+        "diagnostic_msgs",
+        "msg",
+        re.compile(r"register_type::<(\w+)>\(\)"),
+        CONTRACT,
     ),
 )
 
@@ -182,24 +204,24 @@ def check_single_source(helper: str, rust: str) -> list[str]:
     return errs
 
 
-def created_types(spin: str) -> dict[str, set[str]]:
+def created_types(sources: dict[str, str]) -> dict[str, set[str]]:
     out: dict[str, set[str]] = {}
-    for axis, pkg, kind, rx in CREATION_SITES:
-        for name in rx.findall(spin):
+    for axis, pkg, kind, rx, path in CREATION_SITES:
+        for name in rx.findall(sources.get(path, "")):
             out.setdefault(axis, set()).add(f"{pkg}/{kind}/{name}")
     return out
 
 
-def check_registers(table: dict, spin: str) -> list[str]:
-    created = created_types(spin)
+def check_registers(table: dict, sources: dict[str, str]) -> list[str]:
+    created = created_types(sources)
     errs = []
     axes = {a["axis"]: set(a["registers"]) for a in table["axes"]}
     for axis in sorted(set(axes) | set(created)):
         want, got = axes.get(axis, set()), created.get(axis, set())
         if not got:
             errs.append(
-                f"{SPIN}: found no creation site for axis `{axis}`; update CREATION_SITES "
-                "in this gate to the executor's code"
+                f"found no creation site for axis `{axis}`; update CREATION_SITES "
+                "in this gate to the runtime's code"
             )
         elif want != got:
             errs.append(
@@ -236,10 +258,21 @@ def self_test() -> bool:
         "    type Log = nros_rcl_interfaces::msg::Log;\n}\n"
         "let h = create_lc_srv::<GetState>(\n"
     )
-    if check_registers(table, spin):
+    if check_registers(table, {SPIN: spin}):
         return False
     # A fourth runtime-owned type created but not in the table.
-    if not check_registers(table, spin + "let h = create_lc_srv::<ChangeState>(\n"):
+    if not check_registers(table, {SPIN: spin + "let h = create_lc_srv::<ChangeState>(\n"}):
+        return False
+    # A derived axis's type is created in the umbrella, and held the same way.
+    derived = {
+        "axes": table["axes"]
+        + [{"axis": "contract_reporter", "registers": ["diagnostic_msgs/msg/DiagnosticArray"]}]
+    }
+    reporter = "rmw_type_registry::register_type::<DiagnosticArray>()?;\n"
+    if check_registers(derived, {SPIN: spin, CONTRACT: reporter}):
+        return False
+    # The reporter's registration gone: the table names a type nothing makes.
+    if not check_registers(derived, {SPIN: spin, CONTRACT: ""}):
         return False
     base = {
         "cmake/NanoRosGenerateInterfaces.cmake": "cmake_language(CALL ${NROS_RMW_PER_MESSAGE_HOOK} X)\n",
@@ -306,7 +339,10 @@ def main() -> int:
         + check_single_source(
             files[HELPER], (REPO / RUST_REFUSAL).read_text(encoding="utf-8")
         )
-        + check_registers(table, (REPO / SPIN).read_text(encoding="utf-8"))
+        + check_registers(
+            table,
+            {f: (REPO / f).read_text(encoding="utf-8") for f in (SPIN, CONTRACT)},
+        )
     )
     if errs:
         print("check-runtime-interface-types-roads: FAIL\n")

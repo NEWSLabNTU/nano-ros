@@ -93,13 +93,24 @@ const ACTION_MSGS_SHARED: usize = 3;
 ///   `GetAvailableTransitions`), plus `~/transition_event`'s
 ///   `TransitionEvent`.
 /// * `rosout` -- 1: the per-node writer's `Log`.
+/// * `contract_reporter` -- 1: the `/diagnostics` reporter's
+///   `DiagnosticArray`, when the contract has monitor rows (a derived axis).
 // Issues 1268 + 2023 (parameter services and events), 1293 (lifecycle),
 // phase-556 W13 + 2704 (`/rosout`), 2704 (the one table).
-pub fn infra_types(param_services: bool, lifecycle: bool, rosout: bool) -> usize {
+pub fn infra_types(
+    param_services: bool,
+    lifecycle: bool,
+    rosout: bool,
+    contract_reporter: bool,
+) -> usize {
     let enabled = [
         ("param_services", param_services),
         ("lifecycle", lifecycle),
         ("rosout", rosout),
+        (
+            crate::runtime_interface_types::CONTRACT_REPORTER,
+            contract_reporter,
+        ),
     ];
     let mut names = BTreeSet::new();
     for (axis, on) in enabled {
@@ -435,12 +446,12 @@ mod tests {
     #[test]
     fn infra_types_counts_the_parameter_services_only_when_declared() {
         assert_eq!(
-            infra_types(false, false, false),
+            infra_types(false, false, false, false),
             0,
             "an image without them pays nothing"
         );
         assert_eq!(
-            infra_types(true, false, false),
+            infra_types(true, false, false, false),
             13,
             "six services x (_Request + _Response), plus /parameter_events' ParameterEvent"
         );
@@ -451,15 +462,25 @@ mod tests {
     /// `TransitionEvent`.
     #[test]
     fn infra_types_counts_the_lifecycle_family_only_when_declared() {
-        assert_eq!(infra_types(false, true, false), 9);
-        assert_eq!(infra_types(true, true, false), 22);
+        assert_eq!(infra_types(false, true, false, false), 9);
+        assert_eq!(infra_types(true, true, false, false), 22);
     }
 
     /// Issue 2704 -- `/rosout`'s writer registers `Log` once per executor, and
     /// the count includes it only when the family is on.
     #[test]
+    fn infra_types_counts_the_contract_reporter_only_when_derived() {
+        assert_eq!(infra_types(false, false, false, true), 1);
+        assert_eq!(
+            infra_types(true, true, true, true),
+            infra_types(true, true, true, false) + 1,
+            "DiagnosticArray is one more type, shared with no other axis"
+        );
+    }
+
+    #[test]
     fn infra_types_counts_rosout_only_when_enabled() {
-        assert_eq!(infra_types(false, false, true), 1);
-        assert_eq!(infra_types(true, true, true), 23);
+        assert_eq!(infra_types(false, false, true, false), 1);
+        assert_eq!(infra_types(true, true, true, false), 23);
     }
 }

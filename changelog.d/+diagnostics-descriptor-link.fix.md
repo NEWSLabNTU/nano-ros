@@ -1,0 +1,1 @@
+A Cyclone DDS image whose contract has a rate or age rule now publishes its contract violations on `/diagnostics` on every build road: the image carries the `diagnostic_msgs` type its reporter publishes, and configure refuses, naming the package, when it cannot be found.

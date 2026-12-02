@@ -33,11 +33,19 @@ pub struct Package {
     pub deps: Vec<String>,
 }
 
-/// One node interface axis (`param_services`, `rosout`, `lifecycle`).
+/// One node interface axis (`param_services`, `rosout`, `lifecycle`), or a
+/// DERIVED one (`contract_reporter`).
 #[derive(Debug, Deserialize)]
 pub struct Axis {
-    /// The `[system].features` / `node_interfaces` key.
+    /// The `[system].features` / `node_interfaces` key, or a derived axis's
+    /// name.
     pub axis: String,
+    /// Not declared in `[system].features`: on when the image's entity
+    /// inventory derives it. `contract_reporter` is on when the contract has
+    /// monitor rows, because every executor that installs them arms a
+    /// `/diagnostics` reporter typed `diagnostic_msgs/msg/DiagnosticArray`.
+    #[serde(default)]
+    pub derived: bool,
     /// The packages the cmake roads generate for it, whole.
     pub packages: Vec<String>,
     /// The types the executor creates entities with for it, ROS form
@@ -62,6 +70,9 @@ pub fn table() -> &'static Table {
     })
 }
 
+/// The derived axis an image whose contract has monitor rows enables.
+pub const CONTRACT_REPORTER: &str = "contract_reporter";
+
 /// The axis named `axis`, if the runtime owns types for it.
 pub fn axis(axis: &str) -> Option<&'static Axis> {
     table().axes.iter().find(|a| a.axis == axis)
@@ -84,6 +95,25 @@ mod tests {
                     at.is_some_and(|j| j < i),
                     "{}'s dependency {d} must be listed before it",
                     p.name
+                );
+            }
+        }
+        let reporter = axis(CONTRACT_REPORTER).expect("the contract reporter's axis");
+        assert!(
+            reporter.derived,
+            "the contract reporter is derived, never declared"
+        );
+        assert_eq!(
+            reporter.registers,
+            ["diagnostic_msgs/msg/DiagnosticArray"],
+            "the reporter publishes one type"
+        );
+        for a in &t.axes {
+            if a.axis != CONTRACT_REPORTER {
+                assert!(
+                    !a.derived,
+                    "{}: only the reporter's axis is derived",
+                    a.axis
                 );
             }
         }

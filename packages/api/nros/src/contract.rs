@@ -66,6 +66,12 @@ impl DiagSink {
     /// (`Executor::create_executor_publisher`), as a stock ROS 2 node publishes its own diagnostics. It used to be a
     /// session publisher with no node, filed under the session's own name.
     pub fn create(executor: &mut Executor<'_>, domain_id: u32) -> Result<Self, NodeError> {
+        // A backend that builds a type's descriptor at run time (Cyclone, on
+        // the cargo road) builds it only for a type someone registers, and the
+        // typed creators do that; this open is by NAME, so register the type
+        // first. A no-op for a backend that needs no descriptor, and for a road
+        // whose descriptors are generated into the image instead.
+        nros_node::rmw_type_registry::register_type::<DiagnosticArray>()?;
         let publisher = executor.create_executor_publisher(
             DIAG_TOPIC,
             <DiagnosticArray as RosMessage>::TYPE_NAME,
