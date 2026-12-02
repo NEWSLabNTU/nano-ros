@@ -278,19 +278,39 @@ Measured before R1 and after R4. Each item says which metric it moves.
 - It starts only when the manager relays the user's W11d approval to nros 118, naming W11e.
 - From the approved plan, one issue per record, in file-id order. It creates at most one issue
   every 3 seconds and stops at the first 403 or secondary rate limit.
-- Each created number goes into `docs/issues/MIGRATED.md` (old id, new number, title). A rerun
-  skips every record already listed there, so a stopped run resumes where it left off.
+- Each created number goes into `docs/issues/MIGRATED.jsonl`, one object per line:
+  `{"old": "0883", "new": 5301, "title": "..."}`. `old` is the zero-padded id as a string, and
+  `new` is the GitHub number. `MIGRATED.md` is generated from it, so the two cannot drift. A rerun
+  skips every record already listed, so a stopped run resumes where it left off.
 - In the same PR, the 112 files move to `docs/issues/archived/` with `status: migrated` and the
   new issue's link, so no open file is left behind.
-- **Acceptance:** `MIGRATED.md` holds 112 rows; each new issue's header links back to its file.
+- **Acceptance:** `MIGRATED.jsonl` holds one row per open file; each new issue's header links
+  back to its file.
 
 ### W11f — Gates that read `docs/issues/` or the phase docs
 
 - **Status:** OPEN
-- **Owner:** split between the two sessions:
-  - the docs session takes `check-prose-issue-refs.py`, `check-doc-refs.sh` and
-    `check-markdown-links.py` for issue links, and `check-changelog-issue-links.py`;
+- **Owner:** split between three sessions:
+  - nros wtf ports `scripts/lib/issue_status.py` once, so every id resolver follows. It accepts
+    an old id (through `MIGRATED.jsonl`) and a GitHub `#N` (through the mirror). It also takes
+    `check-prose-issue-refs.py`, `check/check-changelog-issue-links.py`, the API-parity ledger's
+    `ledger_files.py`, `check-interop-verdicts` and the make stall watchdog. The helper's four
+    callers (the rmw API-parity, ABI-shape, agnostic and slot-producer gates) follow it.
+    `check-roadmap-claims` and `check-user-text-dev-verbs`, which each repeat the lookup, move
+    onto it;
+  - the docs session takes `check-doc-refs.sh`, `check-markdown-links.py` and `book-move.py`, for
+    links into `docs/issues/`;
   - nros 118 takes the rest.
+- **How text names an issue after W11e:**
+  - `issue #N` or the issue's full GitHub URL is the new spelling;
+  - `issue NNNN`, an old four-digit id, still resolves through `MIGRATED.jsonl` until a later
+    sweep rewrites it. A leading-zero `#0NNN` is always an old id, since GitHub never writes one;
+  - before W11e, a mechanical sweep (nros wtf, its own PR) rewrites the 864 legacy `issue #N`
+    references, which mean old ids, to `issue 0NNN` wherever that file exists, and lists the
+    rest for review by hand. After it, `issue #N` means only a GitHub issue, and the gates refuse
+    a new legacy-style one;
+  - a bare `#N` is refused where a deferral or a `gap` row must name an issue, since it reads
+    the same as a pull request number.
 - Each gate is ported to the mirror or retired, and its PR says which. A gate that reads the
   mirror reports NOT VERIFIED, not a failure, when the mirror is unavailable. The gates:
   - `check-issue-index.sh` and `gen-issue-index.py` (the generated index);
