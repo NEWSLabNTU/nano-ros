@@ -1,0 +1,134 @@
+# RFC-0148 D1 / phase-595 W1 — the nightly prerelease of the `nros` CLI.
+#
+# Every night that `main`'s compile-and-unit lane and the installed-CLI probe
+# BOTH passed at one commit, that commit is published as a GitHub prerelease
+# tagged `nros-nightly-YYYY-MM-DD`, and the same assets replace those of the
+# rolling prerelease `nros-nightly`. A night that fails either check publishes
+# nothing; the previous nightly stays the newest.
+#
+# WHICH commit, and how each check is read:
+#   * the installed probe is `host-tests.yml`'s `book probe — installed track`
+#     job, which runs on its daily cron at main's tip. This workflow runs when
+#     that run COMPLETES (`workflow_run`), so the commit is the run's own
+#     `head_sha`, never whatever main points at by the time we look.
+#   * `ci gate` on main is the merge queue's verdict: `queue.yml` runs the
+#     `merge_group` batch, and its head IS the commit main is fast-forwarded to
+#     (measured on 7b81934ce6, #5213). A tip with no green `merge_group` run
+#     is refused, naming the run it read.
+#
+# HOW it is built: `release-nros.yml`, called as a REHEARSAL at that commit,
+# with no starter images. The stable workflow therefore never publishes a
+# nightly: a rehearsal is locked out of `Publish the release` by `releasable`,
+# and the only publishing step here is this file's, which gates on the two
+# checks above. The release lanes (W1) still run and print whether the commit
+# passed them; a nightly does not need to, and its body says it was not
+# measured by them (RFC-0148 D5).
+#
+# Pruning nightlies older than ~30 days is phase-595 W3, a separate job.
+name: release-nightly
+
+on:
+  workflow_run:
+    workflows: [host-tests]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "main commit to publish (default: the tip). Both checks are still required at it."
+        required: false
+        default: ""
+        type: string
+
+concurrency:
+  group: release-nightly
+  cancel-in-progress: false
+
+jobs:
+  select:
+    name: the queue's ci gate and the installed probe passed one commit
+    # A host-tests run that did not succeed may still have a green probe job,
+    # so this does not filter on the run's conclusion; the job's own verdict is
+    # what is read below.
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.head_branch == 'main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      go: ${{ steps.verdict.outputs.go }}
+      sha: ${{ steps.verdict.outputs.sha }}
+      version: ${{ steps.verdict.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read both checks at one commit
+        id: verdict
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_AT: ${{ github.event.workflow_run.created_at }}
+          WANT_SHA: ${{ inputs.sha }}
+        run: |
+          python3 scripts/release/nightly-select.py \
+            --repo "$GITHUB_REPOSITORY" --event "$EVENT" \
+            --run-id "$RUN_ID" --run-sha "$RUN_SHA" --run-at "$RUN_AT" \
+            --want-sha "$WANT_SHA" --github-output "$GITHUB_OUTPUT"
+
+  build:
+    name: build + verify (release-nros.yml, rehearsal)
+    needs: select
+    if: ${{ needs.select.outputs.go == 'true' }}
+    permissions:
+      contents: write
+      actions: read
+      packages: write
+      pull-requests: read
+    uses: ./.github/workflows/release-nros.yml
+    with:
+      version: ${{ needs.select.outputs.version }}
+      publish: false
+      rehearse: true
+      ref: ${{ needs.select.outputs.sha }}
+      images: false
+
+  publish:
+    name: publish the nightly prerelease
+    needs: [select, build]
+    if: ${{ needs.select.outputs.go == 'true' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.select.outputs.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: nros-linux-*
+          path: ${{ runner.temp }}/assets
+          merge-multiple: true
+      - name: List the assets every build row verified
+        run: ls -l "$RUNNER_TEMP/assets"
+      - name: Publish the dated prerelease and move the rolling one
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.select.outputs.version }}
+          SHA: ${{ needs.select.outputs.sha }}
+        run: |
+          set -euo pipefail
+          # The codegen version from the TREE at the commit: the build job
+          # (release-nros.yml) already refused an asset whose manifest disagrees
+          # with it, so this is the number the shipped binary reports, read
+          # without unpacking a released binary into a CI job.
+          codegen="$(sed -n 's/^pub const NROS_CODEGEN_VERSION: u32 = \([0-9]\+\);.*/\1/p' \
+              packages/core/nros-core/src/codegen_version.rs)"
+          [ -n "$codegen" ] || { echo "::error::could not read NROS_CODEGEN_VERSION" >&2; exit 1; }
+          python3 scripts/lib/release_notes.py --body "$VERSION" "$RUNNER_TEMP/notes.md" \
+              --codegen "$codegen" --repo "$GITHUB_REPOSITORY"
+          bash scripts/release/publish-nightly.sh \
+              --version "$VERSION" --sha "$SHA" --notes "$RUNNER_TEMP/notes.md" \
+              "$RUNNER_TEMP"/assets/nros-linux-*

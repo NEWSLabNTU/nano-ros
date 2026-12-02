@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# publish-nightly.sh — publish one nightly's verified assets (RFC-0148 D1,
+# phase-595 W1). Called by release-nightly.yml after both checks passed.
+#
+#   publish-nightly.sh --version nightly-YYYY-MM-DD --sha <commit> --notes <file> <asset>...
+#
+# 1. The dated prerelease `nros-<version>` at <sha>, with every asset. A re-run
+#    of the same night replaces its assets rather than failing on the tag.
+# 2. The rolling prerelease `nros-nightly`: its tag is moved to <sha>, its notes
+#    rewritten, and its assets replaced, so the newest nightly is always
+#    `releases/download/nros-nightly/<asset>` with no API call. It is created
+#    the first time.
+#
+# Both are prereleases and never `latest`: `releases/latest/download/` stays the
+# stable channel's (RFC-0148 D5).
+#
+# DRY RUN: NROS_NIGHTLY_DRY_RUN=1 prints the gh commands instead of running them.
+set -euo pipefail
+
+ROLLING=nros-nightly
+version="" sha="" notes=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --version) version="$2"; shift 2 ;;
+        --sha) sha="$2"; shift 2 ;;
+        --notes) notes="$2"; shift 2 ;;
+        --) shift; break ;;
+        -*) echo "publish-nightly: unknown option $1" >&2; exit 2 ;;
+        *) break ;;
+    esac
+done
+[[ "$version" =~ ^nightly-[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] \
+    || { echo "publish-nightly: --version '$version' is not nightly-YYYY-MM-DD" >&2; exit 2; }
+[[ "$sha" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "publish-nightly: --sha '$sha' is not a full commit id" >&2; exit 2; }
+[ -s "$notes" ] || { echo "publish-nightly: --notes '$notes' is missing or empty" >&2; exit 2; }
+[ $# -gt 0 ] || { echo "publish-nightly: no assets" >&2; exit 2; }
+for a in "$@"; do
+    [ -s "$a" ] || { echo "publish-nightly: asset '$a' is missing or empty" >&2; exit 2; }
+done
+repo="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is unset}"
+
+run() {
+    if [ "${NROS_NIGHTLY_DRY_RUN:-}" = 1 ]; then
+        printf 'DRY:'; printf ' %q' "$@"; printf '\n'
+    else
+        "$@"
+    fi
+}
+exists() {
+    [ "${NROS_NIGHTLY_DRY_RUN:-}" = 1 ] && return 1
+    gh release view "$1" --repo "$repo" >/dev/null 2>&1
+}
+
+tag="nros-$version"
+if exists "$tag"; then
+    echo "publish-nightly: $tag exists (a re-run of this night); replacing its assets"
+    run gh release upload "$tag" --repo "$repo" --clobber "$@"
+else
+    run gh release create "$tag" --repo "$repo" --target "$sha" --prerelease --latest=false \
+        --title "nros $version" --notes-file "$notes" "$@"
+fi
+
+rolling_notes="$(mktemp)"
+trap 'rm -f "$rolling_notes"' EXIT
+{
+    echo "The newest nightly: **$version** (\`$sha\`). This release's assets are replaced every night;"
+    echo "pin \`$version\` to keep this exact build."
+    echo
+    cat "$notes"
+} >"$rolling_notes"
+
+if exists "$ROLLING"; then
+    # The tag names the commit the assets were built from, so it moves with them.
+    run gh api -X PATCH "repos/$repo/git/refs/tags/$ROLLING" -f sha="$sha" -F force=true
+    run gh release edit "$ROLLING" --repo "$repo" --prerelease --latest=false \
+        --title "nros nightly ($version)" --notes-file "$rolling_notes"
+    run gh release upload "$ROLLING" --repo "$repo" --clobber "$@"
+else
+    run gh release create "$ROLLING" --repo "$repo" --target "$sha" --prerelease --latest=false \
+        --title "nros nightly ($version)" --notes-file "$rolling_notes" "$@"
+fi
+echo "publish-nightly: $tag and $ROLLING now carry $sha"
