@@ -1,0 +1,63 @@
+name: issues-mirror
+
+# #5208 / phase-596 W11c — every GitHub issue of this repository, written to
+# `issues.jsonl` on the `issues-mirror` branch, so `just issues` and the gates
+# read issues with a git fetch instead of an API call (no session spends the
+# shared API quota to read them, and the last fetched copy works offline).
+#
+# - Schema: scripts/issues/mirror-export.py. Reader: scripts/lib/issues_mirror.py.
+# - The branch is ONE orphan commit, force-pushed each run: nobody needs its
+#   history, and a commit per comment would only grow the repository. It is
+#   outside main's ruleset (that targets refs/heads/main only).
+# - Hosted runner only: this job runs no repository code but the exporter,
+#   carries no secret but GITHUB_TOKEN, and must never queue behind a lane.
+# - The schedule bounds the mirror's age (acceptance: at most 15 minutes);
+#   the issue events make an edit show up within about a minute.
+# - One concurrency group, never cancelled: two events must not race the
+#   branch, and a cancelled run would leave the older copy in place silently.
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  issues:
+  issue_comment:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: read
+  pull-requests: read
+
+concurrency:
+  group: issues-mirror
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    # A comment on a pull request is also an `issue_comment`; it changes no
+    # issue, so it does not rewrite the mirror.
+    if: ${{ github.event_name != 'issue_comment' || !github.event.issue.pull_request }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/issues
+          persist-credentials: true
+      - name: Export every issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/issues/mirror-export.py --repo "${{ github.repository }}" --out "$RUNNER_TEMP/issues.jsonl"
+      - name: Force-push the mirror as one orphan commit
+        env:
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: |
+          set -euo pipefail
+          blob="$(git hash-object -w "$RUNNER_TEMP/issues.jsonl")"
+          tree="$(printf '100644 blob %s\tissues.jsonl\n' "$blob" | git mktree)"
+          commit="$(git commit-tree "$tree" -m "issues mirror: $(head -n 1 "$RUNNER_TEMP/issues.jsonl")")"
+          git push --force origin "$commit:refs/heads/issues-mirror"
+          echo "issues-mirror: $(head -n 1 "$RUNNER_TEMP/issues.jsonl")" >> "$GITHUB_STEP_SUMMARY"

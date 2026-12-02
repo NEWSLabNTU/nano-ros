@@ -1,5 +1,24 @@
 #!/usr/bin/env python3
-"""Query the issue ledger — the files ARE the database.
+"""Query the issues: the GitHub issues mirror, or (transitional) the old ledger.
+
+#5208 W11c. By default this reads the MIRROR, `issues.jsonl` on the
+`issues-mirror` branch (scripts/lib/issues_mirror.py), with a git fetch: no
+API call, so it costs no API quota and works offline from the last fetched
+copy, naming its age. It never falls back to docs/issues/ by itself.
+
+    scripts/issues.py                  # open issues
+    scripts/issues.py --all            # open + closed
+    scripts/issues.py --area ci        # an `A-` label containing "ci"
+    scripts/issues.py zenoh router     # free text over title AND body
+    scripts/issues.py --id 5211        # one issue: a GitHub number, `#N`, or a
+                                       # migrated old id (MIGRATED.jsonl)
+    scripts/issues.py --max-age-min 15 # exit 1 if the mirror is older
+    scripts/issues.py --ledger ...     # the OLD reader over docs/issues/,
+                                       # until W11g retires it
+
+The rest of this docstring describes the old ledger reader (`--ledger`).
+
+Query the issue ledger — the files ARE the database.
 
 issue 0884 / RFC-free by design. There is no service to ask and no index to
 trust: every issue file carries `id`, `title`, `status`, `type` and `area` in
@@ -74,8 +93,81 @@ def load(include_archived):
     return out
 
 
+def migrated_number(old_id):
+    """The GitHub number a migrated old id moved to, or None (W11e's record)."""
+    path = os.path.join(ROOT, "docs", "issues", "MIGRATED.jsonl")
+    if not os.path.isfile(path):
+        return None
+    import json
+    want = str(old_id).zfill(4)
+    with open(path, encoding="utf8") as fh:
+        for line in fh:
+            if not line.strip():
+                continue
+            rec = json.loads(line)
+            if str(rec.get("old", rec.get("id", ""))).zfill(4) == want:
+                n = rec.get("number", rec.get("new"))
+                return int(n) if n is not None else None
+    return None
+
+
+def mirror_main(a):
+    import issues_mirror
+    m = issues_mirror.load(fetch=not a.no_fetch)
+    if not m.ok:
+        print(f"issues: the mirror is unavailable: {m.why}", file=sys.stderr)
+        print("  (the old ledger is still readable with --ledger until W11g)", file=sys.stderr)
+        return 1
+    age = "unknown age" if m.age_s is None else f"{m.age_s / 60:.0f} min old"
+    if m.stale_fetch:
+        print(f"issues: fetch failed ({m.fetch_error}); this is the last fetched mirror, {age}",
+              file=sys.stderr)
+    else:
+        print(f"issues: mirror generated {m.generated_at}, {age}", file=sys.stderr)
+    if a.max_age_min is not None:
+        if m.age_s is None or m.age_s > a.max_age_min * 60:
+            print(f"issues: the mirror is older than {a.max_age_min} min", file=sys.stderr)
+            return 1
+        return 0
+    if a.purpose:
+        print("issues: --purpose has no label in the migration mapping (phase-596 W11a); "
+              "use free text, or --ledger", file=sys.stderr)
+        return 2
+    if a.files:
+        print("issues: --files lists ledger files; use --ledger --files", file=sys.stderr)
+        return 2
+    rows = list(m.issues.values())
+    if a.id:
+        # `#N` is a GitHub number. Bare digits are an old ledger id when
+        # MIGRATED.jsonl records one, else a GitHub number.
+        ref = a.id.lstrip("#")
+        n = None
+        if not a.id.startswith("#") and ref.isdigit():
+            n = migrated_number(ref)
+        if n is None and ref.isdigit():
+            n = int(ref)
+        rows = [r for r in rows if r["number"] == n]
+    st = (a.status or "").upper()
+    if st:
+        rows = [r for r in rows if r["state"] == st]
+    elif not a.all and not a.id:
+        rows = [r for r in rows if r["state"] == "OPEN"]
+    if a.area:
+        rows = [r for r in rows if any(lb.startswith("A-") and a.area.lower() in lb.lower()
+                                       for lb in r["labels"])]
+    for term in a.terms:
+        rows = [r for r in rows if term.lower() in r["title"].lower()
+                or term.lower() in (r.get("body") or "").lower()]
+    for r in sorted(rows, key=lambda r: r["number"]):
+        areas = ",".join(lb for lb in r["labels"] if lb.startswith("A-"))
+        mark = "OPEN" if r["state"] == "OPEN" else "done"
+        print(f"#{r['number']:<5} {mark:<4}  {areas[:22]:<22}  {r['title'][:96]}")
+    print(f"\n{len(rows)} issue(s).", file=sys.stderr)
+    return 0
+
+
 def main():
-    ap = argparse.ArgumentParser(description="Query the issue ledger.")
+    ap = argparse.ArgumentParser(description="Query the issues (the GitHub mirror; --ledger for the old files).")
     ap.add_argument("terms", nargs="*", help="free text over title and body")
     ap.add_argument("--all", action="store_true", help="include archived")
     ap.add_argument("--status", help="open | resolved | wontfix")
@@ -83,8 +175,15 @@ def main():
     ap.add_argument("--purpose", choices=PURPOSES,
                     help="adoption-probe stops of one purpose (RFC-0116 D9)")
     ap.add_argument("--id", help="a single issue number")
-    ap.add_argument("--files", action="store_true", help="print paths only")
+    ap.add_argument("--files", action="store_true", help="print paths only (--ledger)")
+    ap.add_argument("--ledger", action="store_true",
+                    help="read the OLD docs/issues/ files (transitional, until W11g)")
+    ap.add_argument("--no-fetch", action="store_true", help="read the last fetched mirror")
+    ap.add_argument("--max-age-min", type=float,
+                    help="only check the mirror's age: exit 1 if older than this")
     a = ap.parse_args()
+    if not a.ledger:
+        return mirror_main(a)
 
     rows = load(a.all or bool(a.id) or (a.status and a.status != "open"))
     if a.id:
