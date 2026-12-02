@@ -1,0 +1,99 @@
+name: pr-release-checks
+
+# #5205 W10 / RFC-0148 D9 — release checks that judge BUILD OUTPUT, run on a
+# pull request over the fixture rows it touches. They ran first at the cut,
+# so nros12's B62 was five stack frames examples had added days earlier.
+#
+# - Scope: scripts/ci/pr-release-scope.py (the diff against the merge ref's
+#   first parent, i.e. exactly the pull request's change). A touched FreeRTOS
+#   or bare-metal workspace row is built by id; every other touched row is
+#   reported NOT RUN, naming the lane that measures it (Zephyr: no SDK on a
+#   hosted runner; NuttX: needs a kernel build; host-only platforms: max-frame
+#   reads 32-bit ARM images only). Never silent.
+# - More than 6 rows to build defers to the lanes, and says so. A pull
+#   request touching no row is a green "nothing to check".
+# - ADVISORY: not in the required `CI` context. It stays advisory until it
+#   has been green for a week (agreed with 243, 2026-12-02).
+# - No `paths:` filter, deliberately: the scope decides inside the job, so
+#   the check always reports.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: pr-release-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  release-checks:
+    name: release checks on touched rows (advisory)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    container:
+      image: ghcr.io/newslabntu/nano-ros-ci:humble
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout nano-ros
+        uses: actions/checkout@v4
+        with:
+          # The merge ref and its first parent: the diff is the pull request's.
+          fetch-depth: 2
+      - name: Which touched rows can this job judge?
+        id: scope
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          python3 scripts/ci/pr-release-scope.py --base HEAD^1 --json > "$RUNNER_TEMP/scope.json"
+          python3 - "$RUNNER_TEMP/scope.json" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json, sys
+          s = json.load(open(sys.argv[1]))
+          print("### Release checks on touched rows (advisory, RFC-0148 D9)\n")
+          for b in s["build"]:
+              print(f"- BUILD `{b['id']}` ({b['platform']}, {b['lang']})")
+          for n in s["not_run"]:
+              print(f"- NOT RUN `{n['id']}`: {n['why']}")
+          for b in s["boards"]:
+              print(f"- NOT RUN board `{b}`: no row names its board package; the lanes measure it")
+          if s["reason"]:
+              print(f"\n{s['reason']}")
+          PY
+          n=$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["build"]))' "$RUNNER_TEMP/scope.json")
+          echo "rows=$n" >> "$GITHUB_OUTPUT"
+      - name: Build the in-tree nros CLI
+        if: ${{ steps.scope.outputs.rows != '0' }}
+        uses: ./.github/actions/setup-nros-cli
+        with:
+          launch-resolve: 'false'
+      - name: Provision and build each touched row
+        if: ${{ steps.scope.outputs.rows != '0' }}
+        run: |
+          set -euo pipefail
+          source ./activate.sh
+          # Read into variables first (issue 1466): a `$(...)` in argument
+          # position would drop the reader's failure and build nothing, green.
+          if ! platforms="$(python3 -c 'import json,sys; print(" ".join(sorted({b["platform"] for b in json.load(open(sys.argv[1]))["build"]})))' "$RUNNER_TEMP/scope.json")"; then
+            echo "::error::could not read the scope's platforms"; exit 1
+          fi
+          if ! rows="$(python3 -c 'import json,sys; [print(b["platform"], b["lang"], b["id"]) for b in json.load(open(sys.argv[1]))["build"]]' "$RUNNER_TEMP/scope.json")"; then
+            echo "::error::could not read the scope's rows"; exit 1
+          fi
+          for p in $platforms; do
+            just setup "$p"
+          done
+          while read -r platform lang id; do
+            echo "--- $id ($platform, $lang)"
+            scripts/build/workspace-fixtures-build.sh "$platform" "$lang" --id "$id"
+          done <<< "$rows"
+      - name: check max-frame over those rows
+        if: ${{ steps.scope.outputs.rows != '0' }}
+        run: |
+          source ./activate.sh
+          python3 scripts/check-max-frame.py
