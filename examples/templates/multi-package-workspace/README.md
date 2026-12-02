@@ -1,6 +1,6 @@
 # Multi-Package Workspace Demo
 
-> For several nodes in ONE program, see [`multi-node-workspace/`](../multi-node-workspace/): one bringup whose launch file composes two node packages into one image. Here each program is its own image: three node packages in three languages, one bringup each, and `nros build` generates every entry.
+> For several nodes in one program, see [`multi-node-workspace/`](../multi-node-workspace/): one bringup whose launch file composes two node packages into one image. Here each program is its own image: three node packages in three languages, one bringup each, and `nros build` generates every entry.
 
 A workspace with a C, a C++ and a Rust node package, each with its own
 bringup.
