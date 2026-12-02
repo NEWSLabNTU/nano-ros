@@ -30,6 +30,8 @@ cd "$repo_root"
 
 # shellcheck source=scripts/build/cargo.sh
 source scripts/build/cargo.sh
+# shellcheck source=scripts/lib/grep-q.sh
+source scripts/lib/grep-q.sh
 # This checkout's CLI, never one from PATH (issue 1850).
 if ! cli="$(nros_cli_bin --checkout-only)"; then
     # shellcheck source=scripts/build/check-skip.sh
@@ -115,10 +117,54 @@ elif ! jobs="$(python3 scripts/check/check-gate-lists.py --weight workspace-prob
 fi
 start=$SECONDS
 
+# Issue 3087 -- `nros configure` exits non-zero when it leaves an image
+# unconfigured, so a root is configured the way its users reach it, and a root
+# that exists to be refused says so here.
+#
+# An out-of-tree board's example (`<dir>/boards/<pkg>/examples/<ex>`, the
+# package holding `nros-board.toml`) finds its board only through
+# NROS_EXTRA_BOARD_PATH, as `check-out-of-tree-board-images.sh` and a user do.
+# Without it every image is refused ("matches no board"), and before issue 3087
+# that refusal exited 0, so these roots' images were never planned at all.
+# An in-tree board (`packages/boards/`) is in the catalog already; naming its
+# directory again makes every one of its boards ambiguous.
+extra_board_path() { # <root> -> the boards/ directory, or nothing
+    local root="$1" pkg
+    case "$root" in
+        packages/boards/*) return 0 ;;
+        */boards/*/examples/*) ;;
+        *) return 0 ;;
+    esac
+    pkg="${root%/examples/*}"
+    if [ -f "$repo_root/$pkg/nros-board.toml" ]; then
+        printf '%s\n' "$repo_root/${pkg%/*}"
+    fi
+    return 0
+}
+# A root whose bringup is REFUSED by design, and the row that records that
+# refusal. Its probes still run (C1, before any image is planned), so the root
+# passes when the configure stops on an unconfigured image, and fails when it
+# configures (this entry is then stale) or stops anywhere else.
+declare -A EXPECTED_REFUSAL=(
+    [packages/testing/nros-tests/fixtures/owned-entry-foreign-launch/ws]="the owned_entry_foreign_launch_refused row: an owned-entry bringup whose launch starts a node from another package"
+)
 probe_root() {
-    local root="$1" log t0=$SECONDS
+    local root="$1" log t0=$SECONDS boards rc=0 refused=0
+    local -a env_=(NROS_PROBE_FAILURE=refuse)
     log="$logs/$(printf '%s' "$root" | tr '/' '_').log"
-    if (cd "$root" && NROS_PROBE_FAILURE=refuse "$cli" configure) > "$log" 2>&1; then
+    boards="$(extra_board_path "$root")"
+    [ -z "$boards" ] || env_+=(NROS_EXTRA_BOARD_PATH="$boards")
+    (cd "$root" && env "${env_[@]}" "$cli" configure) > "$log" 2>&1 || rc=$?
+    if [ -n "${EXPECTED_REFUSAL[$root]+set}" ]; then
+        nros_grep_q -F 'image(s) not configured' "$log" || refused=$?
+        if [ "$rc" -ne 0 ] && [ "$refused" -eq 0 ]; then
+            echo "ok $(( SECONDS - t0 )) $root" > "$log.verdict"
+            return
+        fi
+        echo "expected a refused image (${EXPECTED_REFUSAL[$root]}), got rc=$rc" >> "$log"
+        rc=1
+    fi
+    if [ "$rc" -eq 0 ]; then
         echo "ok $(( SECONDS - t0 )) $root" > "$log.verdict"
     else
         echo "FAILED $(( SECONDS - t0 )) $root" > "$log.verdict"
