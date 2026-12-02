@@ -246,6 +246,7 @@ PROBES = {
     "zsh": lambda: on_path("zsh"),
     "fish": lambda: on_path("fish"),
     "sccache": probe_sccache,
+    "rsync": lambda: on_path("rsync"),
 }
 
 

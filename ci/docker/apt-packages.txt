@@ -89,3 +89,8 @@ ros-humble-example-interfaces
 # them, so the images carry them first.
 zsh
 fish
+# #5202 — the shared compiler cache syncs with rsync, and its gate
+# (`check shared-cache`, needs:rsync) runs the real thing against a local
+# stand-in for the NAS. The `fast` lane claims rsync once an image with it is
+# published.
+rsync

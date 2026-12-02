@@ -33,6 +33,7 @@ tiarmclang = "a TI Arm Clang install named by TI_ARM_CLANG_ROOT ([gated.ti-arm-c
 zsh = "zsh on PATH (ci/docker/apt-packages.txt), for the completion glue gate"
 fish = "fish on PATH (ci/docker/apt-packages.txt), for the completion glue gate"
 sccache = "the pinned sccache ([tool.sccache]): the store's copy, else a PATH copy that passes the pin's smoke probe (the ci-base image bakes it); found without activate.sh"
+rsync = "rsync on PATH (ci/docker/apt-packages.txt), for the shared compiler cache's sync gate (#5202)"
 
 # Shared resources a gate USES, with how many gates may hold one at once
 # (`[group('uses:<res>')]` on the recipe; phase-543 W4). Each becomes a nextest
@@ -79,7 +80,7 @@ claims = ["cli", "cmake", "cc", "bindgen", "ros2", "colcon", "sources", "submodu
 # setup, so `px4-uorb-nuttx-compile` runs in `fast` and `build`, and by name
 # (`just check px4-uorb-nuttx-compile`) where one is installed.
 tiers = ["fast", "build"]
-claims = ["cli", "cmake", "cc", "bindgen", "ros2", "colcon", "sources", "submodules", "git-history"]
+claims = ["cli", "cmake", "cc", "bindgen", "ros2", "colcon", "sources", "submodules", "git-history", "rsync"]
 # phase-565 W4: no CI job runs this lane; a contributor's worktree does
 # (`just check lane dev`, and the pre-push hook's `check fast`).
 local = "a developer worktree: `just check lane dev` and the pre-push `check fast`; provisioned by `just setup-worktree`"
@@ -92,7 +93,7 @@ local = "a developer worktree: `just check lane dev` and the pre-push `check fas
 # they check. Each is also listed as `precondition::check::<name>`, which
 # reports the wrapper's verdict.
 tiers = ["fast", "build", "gate"]
-claims = ["cli", "cmake", "cc", "bindgen", "ros2", "colcon", "sources", "submodules", "git-history"]
+claims = ["cli", "cmake", "cc", "bindgen", "ros2", "colcon", "sources", "submodules", "git-history", "rsync"]
 preconditions = ["cli-fresh", "cli-noop-build", "launch-resolve-fresh"]
 local = "`just ci gate`"
 
@@ -159,6 +160,7 @@ build-tree = { remedy = "just build-test-fixtures" }
 zsh = { remedy = "install zsh (apt install zsh; the CI images carry it)" }
 fish = { remedy = "install fish (apt install fish; the CI images carry it)" }
 sccache = { remedy = "nros setup --tool sccache" }
+rsync = { remedy = "install rsync (apt install rsync; ci/docker/apt-packages.txt carries it from the next image publish)" }
 
 # What the `submodules` claim provisions: the submodules the gate tiers read,
 # and WHICH gates read each (phase-565 W1; until then the separate list
