@@ -33,6 +33,8 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.." # repo root
 # last spelling only names the path the precondition below reports missing.
 # shellcheck source=scripts/build/cargo.sh
 . scripts/build/cargo.sh
+# shellcheck source=scripts/lib/grep-q.sh
+. scripts/lib/grep-q.sh
 if [ -n "${NROS:-}" ]; then
     : # already set; respect the override
 elif ! NROS="$(nros_cli_bin 2>/dev/null)"; then
@@ -89,6 +91,8 @@ for cell in "${CELLS[@]}"; do
     # one the bringup builds for this board on this RMW with no extra node
     # features (`linux` / `linux_xrce`, not `linux_tls`).
     ws_image=""
+    ws_entry=""
+    ws_triple=""
     if [ ! -f "$ex/Cargo.toml" ] && [ -f "$ex/.colcon_workspace" ]; then
         if ! ws_image="$(python3 - "$ex" "$board" "$rmw" "$NROS" <<'PY'
 import glob, json, subprocess, sys
@@ -102,14 +106,33 @@ ex, board, rmw, nros = sys.argv[1:]
 # for mps2-an385-freertos, `nuttx` for qemu-armv7a-nuttx), so the cell's
 # board and an image's are the same board when they resolve to the same
 # board package. The CLI is the one resolver; never compare spellings.
-_dirs = {}
-def board_dir(name):
-    if name not in _dirs:
+_info = {}
+def board_info(name):
+    if name not in _info:
         out = subprocess.run([nros, "board", "info", name],
                              capture_output=True, text=True)
-        _dirs[name] = (json.loads(out.stdout)["board_dir"]
-                       if out.returncode == 0 else None)
-    return _dirs[name]
+        _info[name] = json.loads(out.stdout) if out.returncode == 0 else None
+    return _info[name]
+
+def board_dir(name):
+    info = board_info(name)
+    return info["board_dir"] if info else None
+
+def board_triple(name):
+    """The cargo `[build] target` the board's descriptor states, or ""."""
+    info = board_info(name)
+    if not info or not info.get("descriptor"):
+        return ""
+    boards = tomllib.load(open(info["descriptor"], "rb")).get("board", [])
+    if isinstance(boards, dict):
+        boards = [boards]
+    # A descriptor may hold several `[[board]]` rows; take the one the
+    # catalog resolved `name` to.
+    row = next((b for b in boards if info.get("name") in [b.get("name"), *b.get("names", [])]), None)
+    if row is None and len(boards) == 1:
+        row = boards[0]
+    cfg = tomllib.loads((row or {}).get("cargo_config") or "")
+    return cfg.get("build", {}).get("target", "")
 
 want = board_dir(board)
 if want is None:
@@ -128,21 +151,25 @@ for path in sorted(glob.glob(f"{ex}/src/*/system.toml")):
         if img_board is None or board_dir(img_board) != want:
             continue
         if row.get("rmw", dflt.get("rmw", sys_rmw)) == rmw:
-            hits.append(img)
+            # An image that boots an OWNED entry names its package; a
+            # generated entry is `<image>_entry`.
+            hits.append((img, row.get("entry", dflt.get("entry", "")), img_board))
 # Two images can share a board and an RMW and differ only in deployment (the
 # bare-metal talker's `docker` image is its compose test's network). The one
 # a plain build takes is the bringup's `default_images` entry, so that breaks
 # the tie; a tie it cannot break still fails.
-if len(hits) > 1 and len([h for h in hits if h in defaults]) == 1:
-    hits = [h for h in hits if h in defaults]
+if len(hits) > 1 and len([h for h in hits if h[0] in defaults]) == 1:
+    hits = [h for h in hits if h[0] in defaults]
 if len(hits) != 1:
-    sys.exit(f"want exactly one {board}/{rmw} image without node_features in {ex}, found {hits}")
-print(hits[0])
+    sys.exit(f"want exactly one {board}/{rmw} image without node_features in {ex}, found {[h[0] for h in hits]}")
+img, entry, img_board = hits[0]
+print(f"{img}\t{entry}\t{board_triple(img_board) if entry else ''}")
 PY
 )"; then
             echo "  [FAIL] cannot pick the ${board}/${rmw} image of the workspace witness $ex"
             cell_ok=0
         fi
+        IFS=$'\t' read -r ws_image ws_entry ws_triple <<<"$ws_image"
     fi
 
     if [ "$cell_ok" -eq 0 ]; then
@@ -201,10 +228,39 @@ PY
         if [ -n "$ws_image" ]; then
             ws_out=""
             if ws_out="$( cd "$ex" && NROS_SKIP_VERSION_CHECK=1 "$NROS" configure 2>&1 )"; then
-                # The entry is a cargo package, so the image id's `-` is `_`
-                # in its name (`threadx-linux` -> `threadx_linux_entry`).
+                # An OWNED entry is the workspace's own cargo package. Its
+                # patches are the `.cargo/config.toml` configure wrote beside
+                # it, its env the image's `nros-image-env.toml`, and the board
+                # names the target, which the cmake road passes on the command
+                # line rather than in a config.
+                owned_dirs=()
+                if [ -n "$ws_entry" ]; then
+                    mapfile -t manifests < <(git ls-files -- "$ex/src/*/Cargo.toml")
+                    wait $! || { echo "  [FAIL] git ls-files failed under $ex" >&2; exit 1; }
+                    for m in "${manifests[@]}"; do
+                        nros_grep_q -E "^name *= *\"${ws_entry}\"" "$m"
+                        case $? in
+                            0) owned_dirs+=("$(dirname "$m")") ;;
+                            1) ;;
+                            *) echo "  [FAIL] cannot read $m" >&2; exit 1 ;;
+                        esac
+                    done
+                fi
+                # A generated entry is a cargo package, so the image id's `-`
+                # is `_` in its name (`threadx-linux` -> `threadx_linux_entry`).
                 entry_dirs=("$ex"/build/*/"${ws_image//-/_}_entry")
-                if [ "${#entry_dirs[@]}" -eq 1 ] && [ -f "${entry_dirs[0]}/nros-cargo.toml" ]; then
+                if [ -n "$ws_entry" ]; then
+                    env_files=("$ex"/build/*-"$ws_image"/nros-image-env.toml)
+                    if [ "${#owned_dirs[@]}" -eq 1 ] && [ -f "${owned_dirs[0]}/.cargo/config.toml" ] \
+                        && [ -n "$ws_triple" ] && [ "${#env_files[@]}" -eq 1 ] && [ -f "${env_files[0]}" ]; then
+                        tree_dir="${owned_dirs[0]}"
+                        tree_cfg=(--config "$(cd "$(dirname "${env_files[0]}")" && pwd)/nros-image-env.toml" --target "$ws_triple")
+                        echo "  [ok] nros configure (workspace; owned entry ${tree_dir#"$ex"/}, target $ws_triple)"
+                    else
+                        echo "  [FAIL] nros configure left the owned entry '$ws_entry' of $ws_image unresolvable: package dir(s) [${owned_dirs[*]:-none}], image env [${env_files[*]}], target '${ws_triple}'"
+                        cell_ok=0
+                    fi
+                elif [ "${#entry_dirs[@]}" -eq 1 ] && [ -f "${entry_dirs[0]}/nros-cargo.toml" ]; then
                     tree_dir="${entry_dirs[0]}"
                     tree_cfg=(--config nros-cargo.toml)
                     echo "  [ok] nros configure (workspace; entry ${tree_dir#"$ex"/})"
