@@ -1,12 +1,13 @@
 ---
 id: 3040
 title: "`nros new --board <b>` writes a Rust node for a board `nros::main!` does not know, so its first build fails"
-status: open
+status: resolved
 type: bug
 severity: medium
 area: [cli]
 related: [2376, phase-577]
 found: 2026-11-29
+resolved: 2026-11-29
 ---
 
 **Found while** phase-577 W7 built each board package's talker example from
@@ -27,7 +28,7 @@ descriptor states no `[board.entry] type`, and the compiled-in table
 `nros_orchestration_ir::board_path_for` has no arm for it. Their road is
 C/C++ (both in-tree rows are `lang = "cpp"`).
 
-This is the mirror of [issue 2376](archived/2376-tutorial-c-cpp-tabs-board-refuses-c-entry.md),
+This is the mirror of [issue 2376](2376-tutorial-c-cpp-tabs-board-refuses-c-entry.md),
 which made the scaffold refuse a C or C++ node on a board with no C/C++
 entry. Nothing asked the opposite question.
 
@@ -64,3 +65,7 @@ check, and the two measured boards are among the refused.
 (`scaffold_deploy.rs`): a Rust component is refused on `mps3-an536-freertos`
 naming the component and `--lang cpp`, a C++ component is accepted there, and
 a Rust component is accepted on `linux`.
+
+## Resolved
+
+Fixed by 998079a83f (2026-11-29), as described under **Fix** and **Test** above. The issue was left open by that commit; this closes it.
