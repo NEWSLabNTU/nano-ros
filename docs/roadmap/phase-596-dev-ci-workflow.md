@@ -35,9 +35,10 @@ Measured before R1 and after R4. Each item says which metric it moves.
 - **Status:** OPEN
 - **Issue:** [#5199](https://github.com/NEWSLabNTU/nano-ros/issues/5199)
 - **Owner:** nros 118.
-- The quick tier that #5223 adds is the pre-push step: the diff picks `check fast` alone, `check fast`
-  plus clippy and the nextest `rdeps()` of the changed packages, or the full gate.
-- AGENTS.md "Agent Practices" and GL-0058 say an agent runs the quick tier before pushing, and
+- `just ci quick [base]` (#5223, merged) is the step before a pull request goes ready: the diff
+  picks `check fast` alone, `check fast` plus clippy and the nextest `rdeps()` of the changed
+  packages, or the full gate. Hosted CI must also be green at the head.
+- AGENTS.md "Agent Practices" and GL-0058 say an agent runs `just ci quick` before a pull request goes ready, and
   that the merge queue's run is the full verdict. A local full gate is described as a debugging
   tool. The user approved #5223's CLAUDE.md change on 2026-12-02.
 - **Acceptance:** the rule "Rust/C/CMake changes need a local full gate" no longer appears in
