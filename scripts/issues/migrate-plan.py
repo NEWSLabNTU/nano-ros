@@ -176,11 +176,36 @@ def checkbox_items(text: str) -> list[dict]:
             for m in re.finditer(r"^- \[([ x])\] ([A-Z]\d+[a-z]?): *(.*)$", text, re.M)]
 
 
+def lane_items(text: str) -> list[dict]:
+    """Phase-466, a lane triage with no work items: one item per lane of its
+    measurement table, done when the latest status table calls it green."""
+    meas = re.search(r"^## The measurement\n(.*?)^## ", text, re.M | re.S)
+    if not meas:
+        return []
+    lanes = re.findall(r"^\| `([^`]+)`[^|]*\|", meas.group(1), re.M)
+    head = text[: meas.start()]
+    green = set()
+    for row in re.findall(r"^\|(.*)\|\s*$", head, re.M):
+        cells = [c.strip() for c in row.split("|")]
+        if cells and cells[-1] == "green":
+            green.update(re.findall(r"`([^`]+)`", cells[0]))
+    return [{"id": f"L{n}", "title": f"`{lane}` reports a verdict", "issue": None,
+             "status": "DONE" if lane in green else "OPEN"}
+            for n, lane in enumerate(lanes, 1)]
+
+
+# Docs whose items are read another way, decided by hand (phase-596 W11b).
+HAND = {"466": lane_items}
+
+
 def plan_phase(path: str, text: str, rev_sha: str) -> dict | None:
     title_m = re.search(r"^# (.+)$", text, re.M)
+    num_hand = re.search(r"phase-(\d+)", path)
+    hand = HAND.get(num_hand.group(1)) if num_hand else None
     # `### Wn` items first; else the doc's own checklist; else items under
     # another letter (phase-512's `### Hn`).
-    items = (heading_items(text, "W") or checkbox_items(text)
+    items = (hand(text) if hand else
+             heading_items(text, "W") or checkbox_items(text)
              or heading_items(text, "[A-VX-Z]"))
     if not items:
         return {"kind": "no-items", "source": path}
@@ -262,7 +287,13 @@ def self_test() -> None:
                    "# P\n\n### H1 — a\n\n- **Status:** BLOCKED (x)\n", sha)
     assert t is not None and t["items"][0]["id"] == "H1", t
     assert plan_phase("docs/roadmap/phase-9-thing.md", "# P\n\n- [x] W1: a\n", sha) is None
-    print("self-test ok")
+    lanes = ("# P\n\n| lane | cause |\n| --- | --- |\n| `gate`, `x` | green |\n\n"
+             "## The measurement\n\n| lane | runs |\n| --- | --- |\n| `gate` | 1 |\n"
+             "| `nightly` | 2 |\n\n## Next\n")
+    t = plan_phase("t/roadmap/phase-466-x.md", lanes, sha)
+    assert t is not None and [(i["title"], i["status"]) for i in t["items"]] == \
+        [("`gate` reports a verdict", "DONE"), ("`nightly` reports a verdict", "OPEN")], t
+    print("self-test ok", file=sys.stderr)
 
 
 def main() -> int:

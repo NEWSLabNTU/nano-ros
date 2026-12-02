@@ -190,7 +190,7 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W11a — The label mapping from frontmatter
 
-- **Status:** OPEN
+- **Status:** DONE (2026-12-02, #5234: every frontmatter value maps)
 - **Owner:** the docs session.
 - `scripts/issues/migrate-plan.py` holds the mapping and reports any value it does not map. A
   value is never guessed: the plan is not complete while that report is non-empty.
@@ -222,7 +222,7 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W11b — Phase docs readable as checklists
 
-- **Status:** OPEN
+- **Status:** DONE (2026-12-02, #5236 marked every active item; `migrate-plan.py` exits 0 at main)
 - **Owner:** the docs session, with each phase's owner.
 - Each active phase's tracking issue is built from its `### Wn` items and their
   `- **Status:**` lines, the grammar `check-phase-item-status.py` already holds. A doc with no
@@ -233,9 +233,11 @@ Measured before R1 and after R4. Each item says which metric it moves.
   items get status lines in the same PR.
 - Two docs are decided by hand:
   - phase-566 has every item done, so it gets no tracking issue and is archived;
-  - phase-466 is a lane triage with no work items. Its tracking issue links the doc, and its
-    checklist is the measurement table's lanes.
-- **Acceptance:** the dry run reports no unmarked item and no unmapped phase.
+  - phase-466 is a lane triage with no work items. `migrate-plan.py` maps it by hand: its
+    tracking issue links the doc, with one box per lane of the measurement table, ticked when
+    the latest status table calls that lane green.
+- **Acceptance:** `migrate-plan.py` exits 0 at main: every value mapped, no unmarked item and
+  no unmapped phase.
 
 ### W11c — The local mirror (nros 118)
 
@@ -255,14 +257,16 @@ Measured before R1 and after R4. Each item says which metric it moves.
   - If the fetch fails, it reads the last fetched ref and prints one line naming that ref's age.
   - With no ref ever fetched, it says to fetch. It never falls back to `docs/issues/`.
   - It keeps today's filters (`--area`, `--all`, an id, free text), with `--area` matching the
-    `A-` labels.
+    `A-` labels. `--purpose` is dropped on the mirror and refuses with the reason: no open issue
+    carries a `purpose:` field, and the archived adoption-probe stops that do stay readable in
+    the repository (`just issues --ledger`, until W11g).
 - **Acceptance:**
   - `just issues` answers from the mirror with the network down, and names the mirror's age;
   - an age check shows the mirror at most 15 minutes behind GitHub.
 
 ### W11d — The dry run, reviewed by the user
 
-- **Status:** OPEN
+- **Status:** DONE (2026-12-02, approved by the user)
 - **Owner:** the docs session.
 - `migrate-plan.py --summary` and the full JSON plan go to the user, through the manager, with:
   - the number of issues to create, and the effect: each one notifies the repository's watchers;
@@ -270,6 +274,8 @@ Measured before R1 and after R4. Each item says which metric it moves.
   - the tracking issues, and anything the plan could not classify. **Nothing is created on GitHub until the user
   approves this plan in chat.**
 - **Acceptance:** the user's approval is recorded here with its date.
+- **Approved by the user on 2026-12-02**, as planned: 112 issues and 47 tracking issues (159
+  in all), relayed by the manager to nros 118 for W11e.
 
 ### W11e — Create the issues
 
@@ -278,10 +284,15 @@ Measured before R1 and after R4. Each item says which metric it moves.
 - It starts only when the manager relays the user's W11d approval to nros 118, naming W11e.
 - From the approved plan, one issue per record, in file-id order. It creates at most one issue
   every 3 seconds and stops at the first 403 or secondary rate limit.
-- Each created number goes into `docs/issues/MIGRATED.jsonl`, one object per line:
-  `{"old": "0883", "new": 5301, "title": "..."}`. `old` is the zero-padded id as a string, and
-  `new` is the GitHub number. `MIGRATED.md` is generated from it, so the two cannot drift. A rerun
-  skips every record already listed, so a stopped run resumes where it left off.
+- Each created number goes into `docs/issues/MIGRATED.jsonl`, one object per line, sorted by
+  old id:
+  - an issue: `{"old": "0883", "number": 5301, "title": "..."}`, where `old` is the zero-padded
+    id as a string;
+  - a tracking issue: `{"phase": 466, "number": 5302, "title": "..."}`.
+
+  `MIGRATED.md` is generated from it, so the two cannot drift. Each created body ends with
+  `<!-- nros-migrated: issue NNNN -->` or `<!-- nros-migrated: phase NNN -->`, so a rerun skips
+  every record already created, and a stopped run resumes where it left off.
 - In the same PR, the 112 files move to `docs/issues/archived/` with `status: migrated` and the
   new issue's link, so no open file is left behind.
 - **Acceptance:** `MIGRATED.jsonl` holds one row per open file; each new issue's header links
