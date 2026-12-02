@@ -72,6 +72,25 @@ def _git(cwd, *args) -> subprocess.CompletedProcess:
     )
 
 
+MAIN_BASELINE_ENV = "NROS_MAIN_BASELINE"
+
+
+def main_ref() -> str:
+    """The ref that stands for upstream main: $NROS_MAIN_BASELINE, else `origin/main`.
+
+    ONE spelling for every gate that takes a merge base with main. The
+    pristine-checkout gate runs the fast lane in a `git clone --local
+    --shared`, whose `origin` is the source repository, so the clone's
+    `origin/main` is that repository's LOCAL `main`: on a host nobody pulls,
+    hundreds of commits old. That gate hands the clone the source checkout's
+    real `origin/main` in this variable. A gate that spelled `origin/main`
+    itself compared the branch with that old main and read every row main
+    moved since as this branch's own edit (the unsafe census, #5220).
+    """
+    import os
+    return os.environ.get(MAIN_BASELINE_ENV) or "origin/main"
+
+
 def is_truncated(cwd) -> bool:
     """True when this checkout's COMMIT HISTORY is cut, i.e. a shallow clone.
 
@@ -272,6 +291,22 @@ def self_test() -> int:
                 file=sys.stderr,
             )
             bad += 1
+    if bad:
+        return 1
+    import os
+    saved = os.environ.pop(MAIN_BASELINE_ENV, None)
+    try:
+        if main_ref() != "origin/main":
+            print("git_history self-test: main_ref() unset is not origin/main", file=sys.stderr)
+            bad += 1
+        os.environ[MAIN_BASELINE_ENV] = "0123abc"
+        if main_ref() != "0123abc":
+            print(f"git_history self-test: main_ref() ignored ${MAIN_BASELINE_ENV}", file=sys.stderr)
+            bad += 1
+    finally:
+        os.environ.pop(MAIN_BASELINE_ENV, None)
+        if saved is not None:
+            os.environ[MAIN_BASELINE_ENV] = saved
     if bad:
         return 1
     bad = _object_reads_self_test()
