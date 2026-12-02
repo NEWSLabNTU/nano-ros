@@ -135,9 +135,10 @@ host compares the build-id with the ELF it loaded; the line and format
 length are a second check per record. Reasons: a per-frame check needs no
 state across lines, so a monitor attached mid-run decodes from its first
 line; and the build-id is a property every linker already writes, where a
-table hash needed a post-link step on every road. A road with a compact
-image links with `--build-id`, and the linker script refuses an image
-without one.
+table hash needed a post-link step on every road. A compact image links
+with `--build-id` (both roads add it for that format only, so a text image
+carries no note and its loadable bytes are what they were), and the linker
+script refuses a compact image without one.
 
 The logger name and severity are not in the frame either: the board's text
 prefix (`[LEVEL] name: `, and the timestamp the platform sink adds) stays as
@@ -249,4 +250,5 @@ Two cases still meet D7's refusal, by design:
 - 2026-11-29 — Stable: the user ruled (1) base64 lines, (2) `rosout` refused with the way back named, (3) C/C++ in v1. Open questions resolved into Rulings and Not in scope.
 - 2026-11-29 — D5 amended: the GNU build-id prefix in every frame replaces the boot table hash; the frame carries no logger name or severity.
 - 2026-12-01 — Implementation notes: a C/C++ call site keeps its format string in flash too, because the board walks it to read its va_list (D4); C++'s `RCLCPP_*` and `NROS_*` macros share the C call site. Measured in phase-578 W10.
+- 2026-12-02 — D5: `--build-id` is linked for a compact image only (release-owner ruling: a default text image stays byte-identical in its loadable bytes).
 - 2026-12-01 — D8 added (user ruling 4): a compact image drops the STOCK `/rosout` with a build note and keeps the other stock node interfaces; a `rosout` named in `features` is still refused (D7 amended).
