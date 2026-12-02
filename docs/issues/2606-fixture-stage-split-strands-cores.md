@@ -113,3 +113,7 @@ record.
 Acceptance: the pooled run's linux tail uses more than one core, and its wall
 time beats 15,803 s. This issue's last section (test-all on a small host)
 stays open separately.
+
+## Scheduling (2026-12-03, manager ruling)
+
+The re-measure above is hours of tier-1 fixture building. Every gate host is booked through the nros12 release window, so the nros 241 manager places it on a gate host after nros12 publishes. It is not run on newslab-118, which carries a runner and runs no full builds.
