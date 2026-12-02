@@ -1,0 +1,1 @@
+The entity census now counts every contract a model folds in. A bringup whose launch includes a second node launch, with its own `*.contract.yaml`, used to fail the census with `missing-in-contract` for that launch's nodes. Two contracts that genuinely disagree (a topic's type, a node declared twice differently) are refused, naming both files.
