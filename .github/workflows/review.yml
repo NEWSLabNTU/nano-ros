@@ -69,20 +69,39 @@ jobs:
             echo "reviewed. #5210."
           } >> "$GITHUB_STEP_SUMMARY"
           echo "::notice title=review skipped::no CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY; no first-pass review ran (#5210)."
+      # claude-code-action refuses a non-human actor unless `allowed_bots` names
+      # it, and refuses by FAILING the step. The actor of `synchronize` is the
+      # pusher, so a push by an App or bot would turn this advisory job red
+      # (found by this review's own first run, on #5227). Skip it, and say so.
+      - name: skip a bot pusher
+        if: ${{ env.HAS_KEY == 'true' && github.event.sender.type == 'Bot' }}
+        env:
+          SENDER: ${{ github.event.sender.login }}
+        run: |
+          {
+            echo "### First-pass review: SKIPPED"
+            echo
+            echo "This event was sent by \`$SENDER\`, a bot, and the review action refuses"
+            echo "non-human actors. The next push by a person reviews the pull request. #5210."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=review skipped::sender $SENDER is a bot; no first-pass review ran (#5210)."
       - uses: actions/checkout@v4
-        if: ${{ env.HAS_KEY == 'true' }}
+        if: ${{ env.HAS_KEY == 'true' && github.event.sender.type != 'Bot' }}
         with:
           fetch-depth: 1
           submodules: false
       - name: claude-code-action review
-        if: ${{ env.HAS_KEY == 'true' }}
+        id: review
+        if: ${{ env.HAS_KEY == 'true' && github.event.sender.type != 'Bot' }}
         # v1.0.291, pinned by commit like every third-party action here.
         uses: anthropics/claude-code-action@b316733c35db57a22f891345e735bf74e2ed4ac8
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           anthropic_api_key: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN == '' && secrets.ANTHROPIC_API_KEY || '' }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          use_sticky_comment: "true"
+          # No `use_sticky_comment`: it applies to tag mode only, and with a
+          # `prompt` the action runs in agent mode, where it posted nothing. The
+          # verdict goes to the job summary instead (the next step).
           prompt: |
             Review pull request #${{ github.event.pull_request.number }} in ${{ github.repository }}
             for CORRECTNESS: bugs this change introduces, broken invariants, and
@@ -96,3 +115,25 @@ jobs:
           claude_args: >-
             --allowedTools
             "Read,Glob,Grep,mcp__github_inline_comment__create_inline_comment,Bash(gh pr diff:*),Bash(gh pr view:*)"
+      # A review that finds nothing posts no comment at all, so without this a
+      # clean run and a run that never looked read the same on the pull request.
+      # The model's closing message (one sentence when it found nothing) goes to
+      # the job summary.
+      - name: the review's verdict, in the job summary
+        if: ${{ always() && steps.review.outcome == 'success' }}
+        env:
+          EXECUTION_FILE: ${{ steps.review.outputs.execution_file }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json, os
+          print("### First-pass review (advisory)\n")
+          path = os.environ.get("EXECUTION_FILE", "")
+          try:
+              log = json.load(open(path))
+          except (OSError, ValueError):
+              print(f"The review ran, but its execution log could not be read ({path or 'no path'}).")
+          else:
+              results = [m for m in log if isinstance(m, dict) and m.get("type") == "result"]
+              text = (results[-1].get("result") if results else "") or "(no closing message)"
+              print(text.strip())
+          PY
