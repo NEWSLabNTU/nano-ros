@@ -121,7 +121,17 @@ Measured before R1 and after R4. Each item says which metric it moves.
   same-path hosts. Agent worktrees keep their per-host cache until W6b lands.
 - **Acceptance:**
   - a cold build of a commit another host built, after a sync, at the SAME checkout path
-    (the runners' fixed path) shows **over 80%** cache hits, measured and recorded here;
+    (the runners' fixed path) shows **over 80%** cache hits, measured and recorded here.
+    **Open.**
+    - Measured 2026-12-02 by nros 175, at c54b36e32b with an identical sccache, rustc and path
+      (`/mnt/mx500/aeon/nros-worktrees/nros-cache-accept`), seeded by 241: **330/454 =
+      72.7 %**. The same host at the same path gives 99.4 %, so about 27 % of keys still carry
+      something host-specific.
+    - User ruling, 2026-12-02: merge for the runners now, and re-measure runner to runner once
+      the NAS runner account exists.
+    - Only if that is still under 80 %, trace the host inputs: a build script's
+      `rustc-env`/`cfg` output, per-host environment the hasher reads, and host-local input
+      files.
   - a build completes with the NAS unreachable;
   - a push after a build sends only the new entries and finishes within a minute;
   - the runners' key cannot read or write outside the cache folder;
