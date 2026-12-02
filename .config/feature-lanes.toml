@@ -145,6 +145,40 @@ reason = "gives nros-log the platform clock, without which `ToLogParams::throttl
 class = "harness"
 reason = "the cffi RMW the crate's tests drive"
 
+# #5327 — features that gate LIB tests (`#[cfg(feature)]` on a `#[test]` or a
+# test module in `src/`), which `scripts/feature-lanes.py check` reaches too.
+[feature.build-helpers]
+class = "harness"
+reason = "nros-board-common's build-script helpers, whose unit tests are behind them"
+
+[feature.lifecycle-services]
+class = "harness"
+reason = "the lifecycle service servers; their lib unit tests compile only with them"
+
+[feature.macros]
+class = "harness"
+reason = "nros's proc-macro re-exports; the macro tests in its lib compile only with them"
+
+[feature.param-services]
+class = "harness"
+reason = "the parameter service servers; their lib unit tests compile only with them"
+
+[feature.param-store]
+class = "harness"
+reason = "the parameter store and `-p` override path; its lib unit tests compile only with it"
+
+[feature.safety-e2e]
+class = "harness"
+reason = "the E2E safety header (CRC + sequence) a publisher writes and a subscriber validates; its unit tests compile only with it"
+
+[feature.sim-time]
+class = "harness"
+reason = "the executor's simulated clock; its lib unit tests compile only with it"
+
+[feature.trace-callbacks]
+class = "harness"
+reason = "the executor's per-callback trace hooks; their lib unit tests compile only with them"
+
 [feature.rtic]
 class = "config"
 config = "Rtic"
@@ -555,3 +589,56 @@ generated = false
 crate = "nros-board-freertos-posix"
 features = ["can-probe"]
 targets = ["can_socketcan_probe"]
+
+# #5327 — cfg-gated LIB tests. `test-unit` builds each lib with only what the
+# workspace graph unifies, so a `#[cfg(feature = "x")]` test compiles out there
+# and nothing said so: `nros-rmw-zenoh`'s `test_safety_validate_no_crc_interop`
+# sat red on main that way (#5325 fixes the test). The node-std-tests lanes
+# below already ran; they are registered so the gate can see them.
+[[lane]]
+runner = "node-std-tests"
+generated = false
+crate = "nros-node"
+features = ["alloc", "log", "sim-time", "param-services", "lifecycle-services"]
+lib = true
+
+[[lane]]
+runner = "node-std-tests"
+generated = false
+crate = "nros-node"
+features = ["alloc", "log", "sim-time", "param-store"]
+lib = true
+
+[[lane]]
+runner = "node-std-tests"
+generated = false
+crate = "zpico-alloc"
+features = ["stats"]
+lib = true
+
+[[lane]]
+runner = "required-features-tests"
+crate = "nros-node"
+features = ["alloc", "log", "trace-callbacks"]
+lib = true
+
+[[lane]]
+runner = "required-features-tests"
+crate = "nros-rmw-zenoh"
+features = ["safety-e2e"]
+lib = true
+
+[[lane]]
+runner = "required-features-tests"
+crate = "nros"
+features = ["alloc", "param-store"]
+lib = true
+
+# nros-cpp's lib with the parameter store and the lifecycle servers: with the
+# store, `-p` overrides are honoured (phase-482 W5), which no lane built.
+[[lane]]
+runner = "required-features-tests"
+crate = "nros-cpp"
+no_default = true
+features = ["alloc", "env", "log", "rmw-cffi", "lifecycle-services", "param-store"]
+lib = true
