@@ -691,13 +691,14 @@ rfc-new slug="":
 bump-manifest tag="" flag="":
     @bash scripts/bump-manifest.sh {{tag}} {{flag}}
 
-# Query the issue ledger — area, id, status or free text over title and body.
-# Offline and ~20 ms, so it is the fast way to ask "has this been seen before?"
-# before filing. CLAUDE.md has named this verb since the ledger existed; the
-# recipe did not exist, so every reader who tried it got
-# `Justfile does not contain recipe `issues``. Issue 0936.
+# Query the issues — area, id, status or free text over title and body.
+# #5208 W11c: it reads the GitHub issues MIRROR (`issues.jsonl` on the
+# `issues-mirror` branch) with a git fetch, no API call; offline it reads the
+# last fetched copy and names its age. `--ledger` reads the old docs/issues/
+# files until W11g retires them. CLAUDE.md has named this verb since the
+# ledger existed (issue 0936).
 #
-#   just issues --area rmw          just issues 0934        just issues zenoh router
+#   just issues --area ci           just issues '#5211'     just issues zenoh router
 [group("docs")]
 issues *ARGS:
     @python3 scripts/issues.py {{ARGS}}

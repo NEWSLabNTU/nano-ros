@@ -76,6 +76,8 @@ NOT_LANES = {
                            "tests no commit",
     "automation.yml": "repository plumbing (phase-559 W8): the pull-request verdict sweep and "
                       "the monthly roadmap audit judge no code",
+    "issues-mirror.yml": "repository plumbing (#5208 W11c): copies the GitHub issues to the "
+                         "issues-mirror branch every 10 min and tests no commit",
     "weekly.yml": "a WEEKLY advisory cadence (Sunday, user ruling 2026-11-13) that gates "
                   "nothing; the release rule is about the nightly cadence",
 }
