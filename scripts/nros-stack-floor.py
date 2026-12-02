@@ -1534,6 +1534,20 @@ def big_frames(g: "Graph", cap: int) -> list[tuple[str, int]]:
                   key=lambda x: (-x[1], x[0]))
 
 
+def largest_scc_reached(g: "Graph", root: str) -> dict:
+    """The largest cycle of calls `root` reaches: the `functions` in it and the
+    sum of their `frame_bytes`. A component of one function counts only when
+    it calls itself; both are 0 when the root reaches no cycle. A cycle is
+    what makes the walk's answer depend on the order it tries callees in, so
+    a change meant to narrow the bound shows here first."""
+    best = (0, 0)
+    for fns in exact_walk.sccs(g.edges, root):
+        if len(fns) == 1 and fns[0] not in g.edges.get(fns[0], ()):
+            continue
+        best = max(best, (len(fns), sum(g.frames.get(f, 0) for f in fns)))
+    return {"functions": best[0], "frame_bytes": best[1]}
+
+
 def load_cfi_frames(g: Graph, elf: str, readobj: str, objdump: str) -> int:
     """Frames, from the linked image's `.debug_frame`, for the functions no
     input states one for (a prebuilt toolchain library such as newlib, whose
@@ -2285,6 +2299,15 @@ def parse_ir_sites(text: str, drop_unlinked: bool = False):
       rather than dereferenced or called. A function at a leaked offset in a
       table can then be called through any pointer of its type, so the
       binder treats it as escaped (issue 2402).
+    - `dyn`: phase-592 W2 (RFC-0143 D1), what a Rust `dyn` call can reach:
+      `sites`, the indexes in `sites` of the calls through a pointer rustc
+      loaded from a vtable (it marks exactly those loads `!invariant.load`);
+      `vtables`, each constant table global as `(slots, functions that
+      reference it, referenced by another global or not private)`, for the
+      binder to tell a table live code holds from one only dropped code did.
+      Not by name: rustc spells a vtable `@vtable.N` or `@anon.<hash>.N` by
+      version, and a `dyn` site binding to another table's slot of the same
+      type only over-approximates.
 
     `drop_unlinked` (issue 2658, the Rust IR): a constant or global the linked
     image does not hold (`linked_away`) adds no table slot and no escape. The
@@ -2314,13 +2337,18 @@ def parse_ir_sites(text: str, drop_unlinked: bool = False):
     fptr: dict[str, int] = {}
     unknown: set[str] = set()
     leaked: set[int] = set()
+    vt_loads: set[str] = set()
+    dyn_sites: set[int] = set()
+    vt_slots: dict[str, set[tuple[int, str]]] = {}
+    vt_fns: dict[str, set[str]] = {}
+    vt_globals: set[str] = set()
     for line in lines:
         m = _IR_DEFINE.match(line)
         if m:
             name = m.group(3).strip('"')
             types[name] = f"{m.group(2)}({_ir_arg_types(m.group(4))})"
             cur = name if m.group(1) == "define" else None
-            off, fptr, unknown = {}, {}, set()
+            off, fptr, unknown, vt_loads = {}, {}, set(), set()
             continue
         if cur is None:
             g = _IR_GLOBAL.match(line)
@@ -2340,12 +2368,18 @@ def parse_ir_sites(text: str, drop_unlinked: bool = False):
                     _table_slots(lay, t, v, 0, slots)
                     tables |= set(slots)
                     in_table = {f for _, f in slots}
+                    if slots:
+                        vt_slots[gname] = set(slots)
+                        if not _IR_PRIVATE.match(line):
+                            vt_globals.add(gname)
                 except (ValueError, IndexError):
                     in_table = set()
                 for r in _IR_REF.findall(rest):
                     r = r.strip('"')
                     if r not in in_table:
                         escaped.add(r)
+                    if r != gname:
+                        vt_globals.add(r)
             continue
         if line.startswith("}"):
             cur = None
@@ -2380,9 +2414,13 @@ def parse_ir_sites(text: str, drop_unlinked: bool = False):
         lm = _IR_LOAD_PTR.match(line)
         if lm and lm.group(2) not in unknown:
             fptr[lm.group(1)] = off.get(lm.group(2), 0)
+        if lm and "!invariant.load" in line:
+            vt_loads.add(lm.group(1))
         if " asm " not in line:
             c = _IR_ICALL.search(line)
             if c:
+                if c.group(2) in vt_loads:
+                    dyn_sites.add(len(sites))
                 sites.append((cur, f"{c.group(1)}({_ir_arg_types(c.group(3))})",
                               fptr.get(c.group(2))))
         refs = _IR_REF.findall(line)
@@ -2392,7 +2430,10 @@ def parse_ir_sites(text: str, drop_unlinked: bool = False):
                 r = r.strip('"')
                 if r not in direct:
                     escaped.add(r)
-    return types, sites, tables, escaped, leaked
+                vt_fns.setdefault(r, set()).add(cur)
+    vtables = {name: (sl, vt_fns.get(name, set()), name in vt_globals)
+               for name, sl in vt_slots.items()}
+    return types, sites, tables, escaped, leaked, {"sites": dyn_sites, "vtables": vtables}
 
 
 _IR_ANY_GEP = re.compile(r'^\s*(%[\w.$-]+)\s*=\s*getelementptr\b')
@@ -2438,7 +2479,7 @@ def bind_indirect_sites(g: Graph, modules, c_modules=None,
     tables: set[tuple[int, str]] = set()
     escaped: set[str] = set()
     leaked: set[int] = set()
-    for t, _, tb, esc, lk in modules:
+    for t, _, tb, esc, lk, *_ in modules:
         types.update(t)
         tables |= tb
         escaped |= esc
@@ -2463,6 +2504,30 @@ def bind_indirect_sites(g: Graph, modules, c_modules=None,
     for o, fn in tables:
         if real(fn):
             at_slot.setdefault((o, types[fn]), set()).add(fn)
+    # Phase-592 W2 (RFC-0143 D1): a `dyn` site's pointer came out of a vtable,
+    # so it reaches slot S of a vtable the image's live code holds, and only
+    # that. Safe Rust reaches a `dyn T` slot through a `T` vtable alone, so an
+    # escaped function of the slot's LLVM type (a callback handed over) is not
+    # a target, and neither is a C function. A vtable is dead only when every
+    # function referencing it is out of the image and a GNU link map names its
+    # section discarded: under LTO a referrer can be inlined away and read as
+    # absent while its code is live, so absence alone is not evidence.
+    def referrer_dead(fn: str) -> bool:
+        return (fn not in g.frames and LINK_MAP_DISCARDS is not None
+                and LINK_MAP_DISCARDS.kind == "gnu" and linked_away([fn])
+                and LINK_MAP_DISCARDS.confirms_global(_symbol_base(fn)))
+    dyn_at_slot: dict[tuple[int, str], set[str]] = {}
+    vt_dead = 0
+    for m in modules:
+        if len(m) < 6:
+            continue
+        for slots, fns, by_global in m[5]["vtables"].values():
+            if not by_global and fns and all(referrer_dead(f) for f in fns):
+                vt_dead += 1
+                continue
+            for o, fn in slots:
+                if real(fn):
+                    dyn_at_slot.setdefault((o, types[fn]), set()).add(fn)
     # A bound target must have a frame. The address-taken set also holds
     # entry points nothing CALLS: an exception vector (`z_arm_hard_fault`,
     # `z_arm_pendsv`: the vector table takes their address, the core enters
@@ -2500,13 +2565,28 @@ def bind_indirect_sites(g: Graph, modules, c_modules=None,
     # issue 2516: a C function the clang IR types joins a typed Rust site
     # whose coarse type it matches, instead of every one.
     c_typed = {fn for fn in anyset if fn not in types and fn in ctypes}
-    stats = {"slot": 0, "type": 0, "any": 0, "machine": 0, "c_typed": 0, "c_none": 0}
+    stats = {"slot": 0, "type": 0, "any": 0, "machine": 0, "c_typed": 0, "c_none": 0,
+             "dyn": 0, "dyn_vtables_dead": vt_dead}
     direct = {c: set(ts) for c, ts in g.edges.items()}
     ir_sites: dict[str, int] = {}
-    for _, sites, _, _, _ in modules:
-        for caller, t, slot in sites:
+    for m in modules:
+        sites = m[1]
+        dyn = m[5]["sites"] if len(m) > 5 else set()
+        for i, (caller, t, slot) in enumerate(sites):
             ir_sites[caller] = ir_sites.get(caller, 0) + 1
             cands = set()
+            if i in dyn and slot is not None and (slot, t) in dyn_at_slot:
+                own = dyn_at_slot[(slot, t)]
+                # An address-taken function no IR types (assembly, a prebuilt
+                # library) keeps joining: nothing says it is not in a vtable
+                # whose crate shipped no bitcode.
+                cands = own | untyped
+                note_bound(g, direct, caller, own, "slot")
+                note_bound(g, direct, caller, cands - own, "type")
+                g.edges.setdefault(caller, set()).update(cands)
+                stats["slot"] += 1
+                stats["dyn"] += 1
+                continue
             if slot is not None and (slot, t) in at_slot:
                 cands = at_slot[(slot, t)] | escaped_by_type.get(t, set()) | untyped
                 tier = "slot"
@@ -3069,7 +3149,7 @@ def c_site_closures(modules: list[tuple], uncovered: set[str] = frozenset()
     sigs: dict[str, set[str | None]] = {}
     ctypes: dict[str, str] = {}
     conflict: set[str] = set()
-    for (types, sites, _, _, _), direct in modules:
+    for (types, sites, *_), direct in modules:
         for fn, t in types.items():
             if fn in ctypes and ctypes[fn] != t:
                 conflict.add(fn)
@@ -4768,6 +4848,10 @@ def run(args: argparse.Namespace) -> int:
               f"{st['type']} by type, {st['any']} with no typed target, {st['c_typed']} C "
               f"site(s) by clang type, {st['c_none']} C branch(es) that call nothing, and "
               f"{st['machine']} with no IR to every function C can hold", file=sys.stderr)
+        print(f"nros-stack-floor: bind: {st['dyn']} of the slot-bound site(s) are Rust `dyn` "
+              "calls, bound to the vtables live code holds"
+              + (f" ({st['dyn_vtables_dead']} vtable(s) only dropped code referred to)"
+                 if st["dyn_vtables_dead"] else ""), file=sys.stderr)
         UNTYPED_SITES[:] = untyped_by_object(st.get("machine_fns", {}), g.site_objects,
                                              LINKED_FUNCTIONS, lambda f: g.locals.get(f, f))
         held = sum(e["sites"] for e in UNTYPED_SITES)
@@ -4919,6 +5003,10 @@ def run(args: argparse.Namespace) -> int:
                           f"{Path(args.table).with_suffix('.toml')}, then regenerate its "
                           "json twin with --sync-json.",
                           file=sys.stderr)
+            scc = largest_scc_reached(g, best_root)
+            print(f"nros-stack-floor: {role.upper()}: the largest call cycle reached from "
+                  f"`{best_root}` holds {scc['functions']} function(s), "
+                  f"{scc['frame_bytes']} B of frames", file=sys.stderr)
             ub = upper_bound_edge(g, best.chain)
             floor = floor_formula(best.depth, allowance, args.margin)
             floor_basis = "walk"
@@ -4947,6 +5035,8 @@ def run(args: argparse.Namespace) -> int:
                 # issue 2784 -- the first over-approximate bound edge the
                 # deepest path crosses: the floor is an upper bound through it.
                 "upper_bound_through": list(ub) if ub else None,
+                # the largest call cycle the root reaches: {functions, frame_bytes}
+                "scc": scc,
             }
     stacks = parse_check_stacks(args)
     rc, lines, raises = 0, [], []
@@ -5014,6 +5104,18 @@ def self_test() -> int:
               functions={"root", "a", "b", "c"})
     p = worst_path(g, "root", indirect_charge=None, recursion_allowance=None)
     check("deepest of two branches", p.depth == 500 and p.chain == ["root", "b"])
+
+    # phase-592 W1: the largest call cycle a root reaches, reported per role.
+    gs = Graph(frames={"r": 8, "a": 100, "b": 20, "c": 30, "x": 5, "y": 7, "s": 40},
+               edges={"r": {"a", "x", "s"}, "a": {"b"}, "b": {"c"}, "c": {"a"},
+                      "x": {"y"}, "y": {"x"}, "s": {"s"}},
+               functions={"r", "a", "b", "c", "x", "y", "s"})
+    check("scc report: the largest cycle reached, with its frame sum",
+          largest_scc_reached(gs, "r") == {"functions": 3, "frame_bytes": 150})
+    check("scc report: a self-call is a cycle of one",
+          largest_scc_reached(gs, "s") == {"functions": 1, "frame_bytes": 40})
+    check("scc report: a root that reaches no cycle reports none",
+          largest_scc_reached(g, "root") == {"functions": 0, "frame_bytes": 0})
 
     # A call graph deeper than CPython's recursion limit (the S32Z Zephyr
     # image's walk raised RecursionError): a 5000-deep chain, each link also
@@ -5254,7 +5356,7 @@ def self_test() -> int:
         '  store ptr @esc, ptr %s, align 4\n'
         '  ret void\n}\n'
     )
-    types, sites, tables, escaped, leaked = parse_ir_sites(ir)
+    types, sites, tables, escaped, leaked, _ = parse_ir_sites(ir)
     # Issue 2998: a target flag clang rejects is dropped only when it is a
     # no-op for GCC. The compilers are stubbed: `rejects` is what clang
     # refuses, `abi` maps a GCC flag set to its ABI macros.
@@ -5337,12 +5439,12 @@ def self_test() -> int:
     try:
         LINK_MAP_DISCARDS = MapDiscards(gnu_map)
         LINKED_SYMBOLS.clear()
-        _, _, tb_all, esc_all, _ = parse_ir_sites(ir_d, drop_unlinked=True)
+        _, _, tb_all, esc_all, _, _ = parse_ir_sites(ir_d, drop_unlinked=True)
         check("discarded: with no image read, every IR table and escape is kept",
               {f for _, f in tb_all} | esc_all
               >= {"x_api", "y_api", "z_api", "p_api", "q_api", "w_api"})
         LINKED_SYMBOLS.update({"_RNvC4keep4LIVE", "_RNvC4keep5PROMO", "x_api", "z_api"})
-        _, _, tb_d, esc_d, _ = parse_ir_sites(ir_d, drop_unlinked=True)
+        _, _, tb_d, esc_d, _, _ = parse_ir_sites(ir_d, drop_unlinked=True)
         in_tb = {f for _, f in tb_d}
         check("discarded: a table the image does not hold adds no slot (a force-link anchor)",
               "x_api" not in in_tb and "y_api" not in in_tb)
@@ -5354,19 +5456,19 @@ def self_test() -> int:
         LINKED_SYMBOLS.discard("_RNvC4keep5PROMO")
         LINKED_SYMBOLS.add("_RNvC4keep5PROMO.llvm.1234")
         LINKED_SYMBOLS.update({_symbol_base(n) for n in list(LINKED_SYMBOLS)})
-        _, _, tb_p, _, _ = parse_ir_sites(ir_d, drop_unlinked=True)
+        _, _, tb_p, _, _, _ = parse_ir_sites(ir_d, drop_unlinked=True)
         check("discarded: a name LLVM promoted with `.llvm.<n>` still reads as kept",
               "p_api" in {f for _, f in tb_p})
-        _, _, tb_c, _, _ = parse_ir_sites(ir_d)
+        _, _, tb_c, _, _, _ = parse_ir_sites(ir_d)
         check("discarded: the C IR (no drop_unlinked) keeps every table",
               {"x_api", "y_api"} <= {f for _, f in tb_c})
         LINK_MAP_DISCARDS = MapDiscards("")
-        _, _, tb_nm, _, _ = parse_ir_sites(ir_d, drop_unlinked=True)
+        _, _, tb_nm, _, _, _ = parse_ir_sites(ir_d, drop_unlinked=True)
         check("discarded: a global absent from the image but NOT discarded by the map "
               "keeps its slots (a renamed or stripped name alone drops nothing)",
               {"x_api", "y_api"} <= {f for _, f in tb_nm})
         LINK_MAP_DISCARDS = None
-        _, _, tb_none, _, _ = parse_ir_sites(ir_d, drop_unlinked=True)
+        _, _, tb_none, _, _, _ = parse_ir_sites(ir_d, drop_unlinked=True)
         check("discarded: no map, no drop",
               {"x_api", "y_api"} <= {f for _, f in tb_none}
               and not discarded_holder(["gone_fn"], "obj/a.o", ".text.gone_fn"))
@@ -5556,6 +5658,79 @@ def self_test() -> int:
     check("bind: a slot-bound path states a size; one bound by type is an upper bound",
           upper_bound_edge(gb, ["caller", "m"]) is None
           and upper_bound_edge(gb, ["caller", "esc"]) == ("caller", "esc", "type"))
+    # Phase-592 W2 (RFC-0143 D1): a `dyn` site (rustc loads its pointer with
+    # `!invariant.load`) binds to its slot in the vtables live code holds and
+    # to nothing else. `B` implements the trait and is never made a trait
+    # object, so it has no vtable; `cb` escapes with the slot's LLVM type; `D`
+    # is in a vtable only code the link dropped refers to. A plain field load
+    # at the same offset still joins every escaped function of its type.
+    ir_dyn = (
+        'target datalayout = "e-m:e-p:32:32-i64:64-v128:64:128-a:0:32-n32-S64"\n'
+        '@vtable.0 = private unnamed_addr constant <{ [12 x i8], ptr }> <{ [12 x i8] '
+        'c"\\00\\00\\00\\00\\04\\00\\00\\00\\04\\00\\00\\00", ptr @A_log }>, align 4\n'
+        '@anon.4f2c9e.1 = private unnamed_addr constant <{ [12 x i8], ptr }> <{ [12 x i8] '
+        'c"\\00\\00\\00\\00\\04\\00\\00\\00\\04\\00\\00\\00", ptr @D_log }>, align 4\n'
+        'define internal void @A_log(ptr %self, i32 %x) {\n  ret void\n}\n'
+        'define internal void @B_log(ptr %self, i32 %x) {\n  ret void\n}\n'
+        'define internal void @D_log(ptr %self, i32 %x) {\n  ret void\n}\n'
+        'define void @cb(ptr %a, i32 %x) {\n  ret void\n}\n'
+        'define void @dispatch(ptr %s.0, ptr %s.1, i32 %x) {\n'
+        '  %0 = getelementptr inbounds i8, ptr %s.1, i32 12\n'
+        '  %1 = load ptr, ptr %0, align 4, !invariant.load !6, !nonnull !6\n'
+        '  call void %1(ptr %s.0, i32 %x)\n  ret void\n}\n'
+        'define void @field(ptr %h, ptr %a, i32 %x) {\n'
+        '  %0 = getelementptr inbounds i8, ptr %h, i32 12\n'
+        '  %1 = load ptr, ptr %0, align 4, !nonnull !6\n'
+        '  call void %1(ptr %a, i32 %x)\n  ret void\n}\n'
+        'define { ptr, ptr } @mk(ptr %a) {\n'
+        '  %1 = insertvalue { ptr, ptr } poison, ptr @vtable.0, 1\n'
+        '  ret { ptr, ptr } %1\n}\n'
+        'define { ptr, ptr } @mk_gone(ptr %a) {\n'
+        '  %1 = insertvalue { ptr, ptr } poison, ptr @anon.4f2c9e.1, 1\n'
+        '  ret { ptr, ptr } %1\n}\n'
+        'define void @hand(ptr %h) {\n  store ptr @cb, ptr %h, align 4\n  ret void\n}\n'
+    )
+    md = parse_ir_sites(ir_dyn)
+    check("dyn: a call through an `!invariant.load` pointer is a dyn site; a field load is not",
+          [md[1][i][0] for i in sorted(md[5]["sites"])] == ["dispatch"])
+    check("dyn: each vtable with its slots and the functions that refer to it",
+          md[5]["vtables"]["vtable.0"] == ({(12, "A_log")}, {"mk"}, False)
+          and md[5]["vtables"]["anon.4f2c9e.1"][1] == {"mk_gone"})
+    dyn_fns = ("A_log", "B_log", "D_log", "cb", "dispatch", "field", "mk", "hand")
+    gnu_gone = ("Archive member included\n\nDiscarded input sections\n\n"
+                " .text.mk_gone  0x00000000       0x10 obj/a.o\n"
+                "\nMemory Configuration\n")
+    saved_dyn = (set(LINKED_SYMBOLS), LINK_MAP_DISCARDS)
+
+    def bind_dyn(map_text):
+        global LINK_MAP_DISCARDS
+        LINK_MAP_DISCARDS = MapDiscards(map_text) if map_text is not None else None
+        LINKED_SYMBOLS.clear()
+        LINKED_SYMBOLS.update(dyn_fns)
+        gy = Graph(frames={f: 8 for f in dyn_fns}, functions=set(dyn_fns))
+        sty = bind_indirect_sites(gy, [md])
+        return gy, sty
+    try:
+        gy, sty = bind_dyn(gnu_gone)
+        check("dyn: binds to the live vtable's slot only (not the never-coerced impl, "
+              "not an escaped function of the slot's type, not a dropped vtable's)",
+              gy.edges.get("dispatch") == {"A_log"} and sty["dyn"] == 1
+              and sty["dyn_vtables_dead"] == 1)
+        check("dyn: a plain field load at the same offset still joins the escaped function",
+              "cb" in gy.edges.get("field", set()))
+        gy, sty = bind_dyn("")
+        check("dyn: no discard evidence (an LTO-inlined referrer reads as absent): "
+              "the vtable stays live",
+              gy.edges.get("dispatch") == {"A_log", "D_log"} and sty["dyn_vtables_dead"] == 0)
+        gy, sty = bind_dyn("             VMA              LMA     Size Align Out     In      Symbol\n"
+                           "         8000000          8000000       20     2         "
+                           "obj/a.o:(.text.mk)\n")
+        check("dyn: an LLD map's silence about a referrer is not evidence it was dropped",
+              gy.edges.get("dispatch") == {"A_log", "D_log"} and sty["dyn_vtables_dead"] == 0)
+    finally:
+        LINKED_SYMBOLS.clear()
+        LINKED_SYMBOLS.update(saved_dyn[0])
+        LINK_MAP_DISCARDS = saved_dyn[1]
     gd = Graph(frames={"x": 8, "y": 8}, functions={"x", "y"}, edges={"x": {"y"}},
                indirect_sites={"x": 1}, c_taken={"y"})
     bind_indirect_sites(gd, [({}, [], set(), set(), set())])
@@ -5592,7 +5767,7 @@ def self_test() -> int:
         '  %3 = call i32 %2(ptr %t)\n'
         '  ret i32 %3\n}\n'
     )
-    t2, s2, tb2, esc2, lk2 = parse_ir_sites(ir2)
+    t2, s2, tb2, esc2, lk2, _ = parse_ir_sites(ir2)
     check("bind: a nested table's slots are also recorded relative to it",
           {(4, "r1"), (8, "r2"), (0, "r1"), (4, "r2")} <= tb2)
     check("bind: a table slot copied by value leaks its offset", 4 in lk2)

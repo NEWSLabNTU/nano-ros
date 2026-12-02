@@ -341,3 +341,21 @@ landed and is resolved. Its one remaining item is this issue's:
   its task's callbacks, so a per-task root is feasible, but it narrows
   nothing until the type-bound internal calls every task shares are
   narrowed, which is what this issue is about.
+
+## `dyn` sites bound to live vtables, measured (2026-12-02)
+
+Phase-592 W1 and W2 (RFC-0143 D1).
+- **What changed:** a call through a pointer rustc loaded from a vtable (`!invariant.load`) now binds to that slot of the tables the image's live code holds, and to nothing else. It no longer binds to every escaped function of the slot's LLVM type, or to C functions of a matching coarse type.
+- **What still joins:** address-taken functions that no IR types, since a crate without bitcode could hold a vtable.
+- **When a private table counts as dead:** only when every function that refers to it is out of the image AND a GNU link map names that function's section discarded. Under LTO, a referrer inlined away reads as absent while its code is live, so absence alone is not evidence. An LLD map's silence is not evidence either.
+
+Both images were built once by `stack-floor-drift` at main 7b81934ce6 plus this change. Each was then walked by the origin/main walker and by this one, with the same build and the same arguments (the build's own `check.cmake`), so the difference is this change's alone.
+
+| image | `dyn` sites | walk before | walk after | largest cycle reached (functions / frame bytes) |
+| --- | ---: | ---: | ---: | --- |
+| `action-server/rust/zenoh@nucleo-f767zi-zephyr` | 263 | 71,372 B | 69,152 B (-3.1 %) | 1,100 / 192,776 B, unchanged |
+| `talker/c/zenoh@nucleo-f767zi-zephyr` | 203 | 72,876 B | 73,336 B (+0.6 %) | 1,772 / 245,404 B, unchanged |
+
+- **The C talker rose although the bind removed edges.** That is issue 2550: the walk is the deepest of 8 callee orders on a cyclic graph, so a smaller graph can cut its cycle in a different place. The largest cycle is the same size, so this change does not shrink it. The cycle is held together by the type-bound and C sites (W3) as well as by the `dyn` ones.
+- **No longer recorded drift:** both rows' recorded `static` values (103,240 B and 72,000 B) predate main's own drift. The action server's walk had already fallen to 71,372 B under the old walker.
+- **Not re-measured:** realtime-c `[image.freertos]` is not an `[[observed]]` or `[[drift]]` row, so `stack-floor-drift` cannot re-walk it.
