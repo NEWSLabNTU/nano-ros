@@ -156,8 +156,9 @@ CONFINE_ARGS=(
 # NAS only through a SEPARATE cache-only key (user ruling 2026-12-01), never
 # the host's own NAS key: a host directory holding `id_ed25519`,
 # `known_hosts` and `remote` (one line, e.g.
-# `nros-cache@<nas-ip>:/volume1/nros-sccache/nano-ros`). The key belongs to a
-# DEDICATED NAS user whose only share permission is the cache folder: DSM runs
+# `sccache@newslabn.csie.ntu.edu.tw:/volume1/sccache/nano-ros`, the same dir
+# the hosts use). The key belongs to the DEDICATED NAS user `sccache`, whose
+# only share permission is the cache folder (created 2026-12-03): DSM runs
 # an authorized_keys `command=` through its non-admin login shell, which
 # refuses it, so a forced command cannot confine a non-admin key (measured
 # 2026-12-02). Confinement is the NAS's share permissions instead. The

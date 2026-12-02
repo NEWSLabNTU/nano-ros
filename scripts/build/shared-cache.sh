@@ -53,7 +53,13 @@
 # CONFIGURATION — one file per host, never in the repo, because it names a
 # host's key and paths:
 #   ${XDG_CONFIG_HOME:-~/.config}/nano-ros/shared-cache.env
-#     NROS_SHARED_CACHE_REMOTE=nas:/volume1/homes/<user>/sccache/nano-ros
+#     NROS_SHARED_CACHE_REMOTE=nas-sccache:/volume1/sccache/nano-ros
+#   `nas-sccache` is an ~/.ssh/config alias for the dedicated cache account
+#   (User sccache, the host's own IdentityFile, BatchMode yes). Hosts and
+#   runners share the ONE dir `nano-ros`: entries are content-addressed and
+#   synced with --ignore-existing, so writers never collide. Spell the path
+#   from /volume1: `nas-sccache:/sccache/` fails with rsync's "module is write
+#   only", though sftp shows the share as /sccache.
 #     SCCACHE_BASEDIRS=<the directory your checkouts live under>
 #     # optional: NROS_SHARED_CACHE_TIMEOUT=900  (seconds for one whole sync)
 #     # optional: NROS_SHARED_CACHE_DIR=<local dir>  (default ~/.cache/sccache-nano-ros)
