@@ -269,7 +269,9 @@ fn answers(out: &str) -> Vec<&str> {
     out.lines()
         .filter(|l| l.starts_with("set(NROS_LOCATE_"))
         .filter(|l| {
-            !l.starts_with("set(NROS_LOCATE_INPUTS ") && !l.starts_with("set(NROS_LOCATE_PROJECT ")
+            !l.starts_with("set(NROS_LOCATE_INPUTS ")
+                && !l.starts_with("set(NROS_LOCATE_PROJECT ")
+                && !l.starts_with(&format!("set({}", crate::cmd::locate::WATCH_PREFIX))
         })
         .collect()
 }
