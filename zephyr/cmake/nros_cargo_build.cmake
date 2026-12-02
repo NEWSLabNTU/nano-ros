@@ -1583,6 +1583,24 @@ function(nros_resolve_knobs)
             "${_nros_heap_reason}")
     endif()
 
+    # Issue 2953 -- a heap below what the image's own parameter and lifecycle
+    # services allocate can never boot: their servers are boxed on this arena
+    # before anything else runs. Refused, never warned. The bound is the
+    # services' bytes alone, so it never refuses an image that would boot; a
+    # value between it and the derived floor still only warns (above).
+    _nros_zephyr_heap_least("${_nros_heap_buf}" "${CONFIG_NROS_RMW_XRCE}"
+        _nros_heap_least _nros_heap_least_comp)
+    if(NOT "${_nros_heap_least}" STREQUAL ""
+       AND "${NROS_RESOLVED_NROS_MEMORY_HEAP_BYTES}" MATCHES "^[0-9]+$"
+       AND NROS_RESOLVED_NROS_MEMORY_HEAP_BYTES LESS _nros_heap_least)
+        message(FATAL_ERROR
+            "nros: NROS_MEMORY_HEAP_BYTES=${NROS_RESOLVED_NROS_MEMORY_HEAP_BYTES} cannot hold "
+            "this image's own parameter and lifecycle services: their servers alone "
+            "allocate ${_nros_heap_least} bytes from this heap (${_nros_heap_least_comp}), "
+            "before anything else the image needs. Built as configured, it would stop at "
+            "boot. Delete the stated heap_bytes to take the derived size, or raise it.")
+    endif()
+
     # phase-8 — the two arenas are coupled, and nothing used to check it.
     #
     # On this path the EXECUTOR arena is a single heap allocation out of the

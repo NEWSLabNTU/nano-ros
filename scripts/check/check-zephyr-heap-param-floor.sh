@@ -92,13 +92,36 @@ selftest() {
     case_ "C: a non-number count"                "" "" y abc 0 "" ""
     case_ "Rust: one node keeps 112 KiB too"     "" y y 1 0 "" 114688
     case_ "Rust: two nodes"                      "" y y 2 0 "" $((114688 + p))
-    case_ "lifecycle: one node, one machine"     y y y 1 1 "" 196608
-    case_ "lifecycle: three nodes, two machines" y "" y 3 2 "" $((196608 + 2 * p + l))
+    case_ "lifecycle: one node, one machine"     y y y 1 1 "" 135168
+    case_ "lifecycle: three nodes, two machines" y "" y 3 2 "" $((135168 + 2 * p + l))
     # Issue 2780 -- on XRCE a machine also costs its servers' handles and their
     # session-state slots; one machine still derives exactly the arm.
-    case_ "XRCE lifecycle: one machine"          y "" y 1 1 "" 196608 y
-    case_ "XRCE lifecycle: two machines"         y "" y 2 2 "" $((196608 + p + l + 32768)) y
+    case_ "XRCE lifecycle: one machine"          y "" y 1 1 "" 135168 y
+    case_ "XRCE lifecycle: two machines"         y "" y 2 2 "" $((135168 + p + l + 32768)) y
     case_ "no family: no base, no floor"         "" "" "" 2 0 "" ""
+    # Issue 2953 -- the least a stated heap may be: the services' own
+    # allocations, which a stated value below is refused against.
+    printf '%s\n' \
+        "include(\"$repo/zephyr/cmake/nros_heap_floor.cmake\")" \
+        '_nros_zephyr_heap_least("${BUF}" "${XRCE}" _l _c)' \
+        'message("LEAST=[${_l}]")' > "$work/least.cmake"
+    least_() { # <name> <nodes|-> <machines|-> <buffer> <xrce> <want>
+        local name=$1 nodes=$2 machines=$3 buf=$4 xrce=$5 want=$6 defs=() r=0
+        [ "$nodes" = - ] || defs+=("-DNROS_ENTITY_PARAM_SERVICE_NODES=$nodes")
+        [ "$machines" = - ] || defs+=("-DNROS_ENTITY_LIFECYCLE_MACHINES=$machines")
+        out="$(cmake "${defs[@]}" "-DBUF=$buf" "-DXRCE=$xrce" -P "$work/least.cmake" 2>&1)" || r=$?
+        if [ "$r" -ne 0 ]; then bad "least, $name: the probe failed: $out"; return; fi
+        case "$out" in
+            *"LEAST=[$want]"*) ;;
+            *) bad "least, $name: expected [$want], got: $out" ;;
+        esac
+    }
+    least_ "no count"                      - - "" "" ""
+    least_ "one node, one machine"         1 1 "" "" $((p + l))
+    least_ "XRCE: two nodes, two machines" 2 2 "" y $((2 * p + 2 * (l + 5 * 648)))
+    least_ "a stated 2048-byte buffer"     3 0 2048 "" $((3 * 12 * 2048))
+    need "the resolver no longer refuses a heap below the services' own bytes" \
+        zephyr/cmake/nros_cargo_build.cmake '_nros_zephyr_heap_least("${_nros_heap_buf}" "${CONFIG_NROS_RMW_XRCE}"'
     # A first include from inside a function frame must not lose the
     # constants: the file is include_guard(GLOBAL), so a later include is a
     # no-op and the arithmetic would run on empty values.
