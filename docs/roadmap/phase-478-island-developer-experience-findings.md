@@ -103,7 +103,7 @@ item of this phase; anything else is where it is already tracked.
 | 5.1, 5.2, 5.7 | violations invisible; ring keeps the first 8; start-up entries | phase-474 D1, D2, I1, I2, T4 |
 | 5.3 | the runtime monitor checks a callback, the budget is a route | phase-474 D3 |
 | 1.4 | a budget is also a deadline and a monitor | phase-474 D4 |
-| 5.4 | no board time source over serial | here D4 (Zephyr landed); issue 0758; the generic board clock seam is [phase-582](phase-582-wall-clock-source.md) |
+| 5.4 | no board time source over serial | here D4 (Zephyr landed); issue 0758; the generic board clock seam is [phase-582](archived/phase-582-wall-clock-source.md) |
 | 5.6 | instruments that read zero or are absent | phase-474 I3, T2 |
 | 7.2 | `find .` walks into worktrees | issue 1565 (resolved) |
 | 7.5 | issue status drift | here T1 (refreshed 2026-10-24); issue 1489 (resolved) |
@@ -787,7 +787,7 @@ AN536) stay green.
 
 | island tracker | nano-ros | state on main (2026-11-23) | what the island still does |
 | --- | --- | --- | --- |
-| #4005 | 0758, 0772, 2165, 2865 | 0758, 0772 open, their asks built by [phase-582](phase-582-wall-clock-source.md) (W1 sources, W1d `board`, W2 libc shims, W3 SNTP re-sync); 2165 resolved; 2865 resolved (PR #4639, archived) | P5 done on `nano-ros-next` over phase-582; I49 closes the issue files |
+| #4005 | 0758, 0772, 2165, 2865 | 0758, 0772 open, their asks built by [phase-582](archived/phase-582-wall-clock-source.md) (W1 sources, W1d `board`, W2 libc shims, W3 SNTP re-sync); 2165 resolved; 2865 resolved (PR #4639, archived) | P5 done on `nano-ros-next` over phase-582; I49 closes the issue files |
 | #4006 | 2645 (I26), 2770 (I34), 2771 (I35) | resolved | waits on a release the prebuilt launcher can read (I42), then I26's switch |
 | #4007 | 2629 | resolved | controller images take FVP params from rows; the test programs are images since 2861-2864; `build.sh`'s `test/zephyr_app` builds (tap UDP tunnel, trace, stats) are the island's to turn into images (T4) |
 | #4008 | 2766 (I33) | resolved (PR #4462) | 0001 and 0002 removed; 0003 is issue 2878 (I38) |
@@ -824,11 +824,11 @@ AN536) stay green.
 | S32Z Zephyr module pins (`actuation_module/west.yml`: `cmsis`, `hal_nxp`, `zephyr-lang-rust` by hand) | done: fixed in nano-ros (2880 resolved); the island imports the fragment | issue 2880, I40 |
 | compile-time log floor (`common/logger/logger.hpp`, `CONFIG_LOG_LEVEL`, P4) | done: fixed in nano-ros (2881 resolved); the island dropped its gating | issue 2881, I41 |
 | a release past nros11 (branch `nano-ros` on `0.6.0-nros11`; everything else on `nano-ros-next` with a source CLI) | filed | issue 2882, I42; planned by [phase-590](phase-590-nros12-release-plan.md) |
-| `halt` after `platform` on a "none" port is unreachable (island writes `sntp` alone, P5) | 2883 resolved | issue 2883, tracked by [phase-582](phase-582-wall-clock-source.md) |
-| SNTP re-sync paced on guest time (`sntp_resync_interval_ms = 0` on every image, P5) | filed | issue 2884, tracked by [phase-582](phase-582-wall-clock-source.md) |
-| SNTP re-sync thread stack fixed at 2048 B (7024 B measured on the FVP) | filed with its fix, in review (PR #4632; the issue file lands with it) | [phase-582](phase-582-wall-clock-source.md) W3; I44 needs it |
-| `board` clock re-asked on an interval | open follow-up; the island does not need it today | issue 2866 ([phase-582](phase-582-wall-clock-source.md)) |
-| FreeRTOS wall clock resolves after the network (`fallback_settle_ms = 6000` on an536, s32z2) | fixed, PR #4639; resolved and archived | issue 2865 ([phase-582](phase-582-wall-clock-source.md)); I49 |
+| `halt` after `platform` on a "none" port is unreachable (island writes `sntp` alone, P5) | 2883 resolved | issue 2883, tracked by [phase-582](archived/phase-582-wall-clock-source.md) |
+| SNTP re-sync paced on guest time (`sntp_resync_interval_ms = 0` on every image, P5) | filed | issue 2884, tracked by [phase-582](archived/phase-582-wall-clock-source.md) |
+| SNTP re-sync thread stack fixed at 2048 B (7024 B measured on the FVP) | filed with its fix, in review (PR #4632; the issue file lands with it) | [phase-582](archived/phase-582-wall-clock-source.md) W3; I44 needs it |
+| `board` clock re-asked on an interval | open follow-up; the island does not need it today | issue 2866 ([phase-582](archived/phase-582-wall-clock-source.md)) |
+| FreeRTOS wall clock resolves after the network (`fallback_settle_ms = 6000` on an536, s32z2) | fixed, PR #4639; resolved and archived | issue 2865 ([phase-582](archived/phase-582-wall-clock-source.md)); I49 |
 | board-owned CAN frame driver (P7) | done for the island's boards; open for the S32Z2 RTD backend | issue 2633 ([phase-560](phase-560-contract-revision-follow.md) W9), I47 |
 | s32z270-freertos RTD variant: NETC netif, the NXP `port.c` Thumb-resume patch (`s32z2_board_glue/vendor_patched/port.c.patch`), a full link | open | issue 2632, I46; hardware and twin halves in [phase-512](phase-512-on-hardware-measurements.md) and [phase-524](phase-524-emulator-twins.md) W3 |
 | zenoh-pico CAN link over the frame driver | open; not an island need (it runs Cyclone DDS) | issue 2769, I48 |
@@ -940,14 +940,14 @@ AN536) stay green.
 ### I43 -- an unreachable `halt` is refused or warned
 
 - **Issue:** [2883](../issues/archived/2883-zephyr-clock-halt-unreachable-after-platform.md) (resolved 2026-11-24, superseded by RFC-0141 D1's amendment).
-- **Tracked by:** [phase-582](phase-582-wall-clock-source.md), which owns
+- **Tracked by:** [phase-582](archived/phase-582-wall-clock-source.md), which owns
   RFC-0141 and took the issue (2026-11-23). Linked here, not worked here.
 
 ### I44 -- SNTP re-sync usable on a simulator
 
 - **Issue:** [2884](../issues/archived/2884-sntp-resync-paced-on-guest-time.md); needs
   PR #4632 (the SNTP re-sync stack as a knob, with its issue file) first.
-- **Tracked by:** [phase-582](phase-582-wall-clock-source.md), which took
+- **Tracked by:** [phase-582](archived/phase-582-wall-clock-source.md), which took
   the issue (2026-11-23). The island's part stays in T4: a non-zero
   `sntp_resync_interval_ms` on its FVP images once 582 rules.
 - **Resolved (2026-11-28):** the island's FVP images run a non-zero interval

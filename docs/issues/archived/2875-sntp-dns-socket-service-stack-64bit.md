@@ -11,7 +11,7 @@ resolved: 2026-11-24
 resolved_in: "zephyr: the module defaults the socket service stack to 4096 B on 64-bit, and the stack guard reads ZVFS_POLL_MAX first on Zephyr 4.x"
 ---
 
-**Home: [phase-582](../../roadmap/phase-582-wall-clock-source.md)**, whose
+**Home: [phase-582](../../roadmap/archived/phase-582-wall-clock-source.md)**, whose
 SNTP source ([RFC-0141](../../design/0141-wall-clock-source.md)) adds the select
 that pulls the thread in.
 

@@ -329,7 +329,7 @@ symbol.
 
 The shared clock seam this issue's requirement calls for is
 [RFC-0141](../../design/0141-wall-clock-source.md), tracked by
-[phase-582](../../roadmap/phase-582-wall-clock-source.md):
+[phase-582](../../roadmap/archived/phase-582-wall-clock-source.md):
 - one selected source, never a cascade (D1);
 - a board hook that says whether it is synced (D2);
 - one stated epoch-failure policy (D4);
