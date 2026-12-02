@@ -35,9 +35,11 @@ Measured before R1 and after R4. Each item says which metric it moves.
 - **Status:** OPEN
 - **Issue:** [#5199](https://github.com/NEWSLabNTU/nano-ros/issues/5199)
 - **Owner:** nros 118.
-- AGENTS.md "Agent Practices" and GL-0058 say an agent runs the tier `gate-tier.py` picks
-  before pushing, and that the merge queue's run is the full verdict. A local full gate is
-  described as a debugging tool. The CLAUDE.md tier block goes to the user as an exact diff.
+- The quick tier that #5223 adds is the pre-push step: the diff picks `check fast` alone, `check fast`
+  plus clippy and the nextest `rdeps()` of the changed packages, or the full gate.
+- AGENTS.md "Agent Practices" and GL-0058 say an agent runs the quick tier before pushing, and
+  that the merge queue's run is the full verdict. A local full gate is described as a debugging
+  tool. The user approved #5223's CLAUDE.md change on 2026-12-02.
 - **Acceptance:** the rule "Rust/C/CMake changes need a local full gate" no longer appears in
   AGENTS.md, CLAUDE.md or the guidelines. Local time-to-push is measured before and after.
 
@@ -59,12 +61,16 @@ Measured before R1 and after R4. Each item says which metric it moves.
 - Create the label families: `A-` area; `C-bug`, `C-limitation`, `C-tech-debt` and `C-tracking`;
   `S-held`, `S-parked`, `S-blocked` and `S-needs-ruling`; `P-` priority; and `R-blocker` with
   `R-nrosN`.
-- A `/claim` command, run by a bot or an Action, assigns an issue only if it is unassigned. It
-  refuses an issue carrying `S-held` or `S-parked`, and one with an open linked PR.
+- A `/claim` command, run by a bot or an Action (#5229), takes claims only from an OWNER,
+  MEMBER or COLLABORATOR, and assigns only an open, unassigned issue. It refuses an issue
+  carrying `S-held` or `S-parked`, and one with an open linked PR: a closing keyword in the PR,
+  or a link in the Development sidebar. A passing mention is not a link.
 - A scheduled export mirrors the issues to a git branch or JSON. Agents read it through
   `just issues`. Only claims, labels and comments write to the API.
 - **Acceptance:**
-  - `/claim` refuses each of the three cases and names the reason;
+  - `/claim` refuses each case (an outside commenter, a closed issue, an assignee, a held or
+    parked label, an open linked PR) and names the reason;
+  - a PR that only mentions the issue does not block a claim;
   - `just issues` answers offline from the mirror;
   - no agent recipe polls the issues API.
 
@@ -87,30 +93,31 @@ Measured before R1 and after R4. Each item says which metric it moves.
 - Self-hosted runners register with `--ephemeral`.
 - **Acceptance:** two consecutive jobs on one runner see no file from each other.
 
-### W6 — R3: shared compiler cache through the lab NAS (D5)
+### W6 — R3: shared compiler cache synced through the lab NAS (D5)
 
 - **Status:** OPEN
 - **Issue:** [#5202](https://github.com/NEWSLabNTU/nano-ros/issues/5202)
-- **Owners:** the user sets up the NAS side. nros 118 configures the clients and measures.
-- **Step (a), first:** each host keeps its local sccache directory and syncs it with a NAS
-  shared folder over the existing SFTP access with SSH keys. Before a build, with sccache
-  stopped, it pulls with `rsync --ignore-existing`; after the build it pushes. A NAS age-cleanup
-  job holds the folder to its cap. No new service.
-- **Step (b), the upgrade if the sync delay hurts:** a LAN-only WebDAV container (`nginx-dav` or
-  `rclone serve webdav`; Synology's built-in WebDAV has passwords only). sccache's WebDAV backend
-  uses a bearer token per host (`SCCACHE_WEBDAV_TOKEN`) and a per-project `key_prefix`.
-- **Both:**
-  - `SCCACHE_BASEDIRS` in the sccache server's environment, with the version pinned;
-  - write access only for trusted lab hosts and the self-hosted runners;
-  - the cache folder on SSD if there is one, and excluded from NAS backups and snapshots.
-
-  Hosted GitHub runners keep the GitHub Actions cache. Local sccache stays the fallback. A
-  cargo target directory is never shared across workspace roots (GL-0139).
-- **Acceptance, for each step taken:**
-  - a cold build on a second host, of a commit another host built, shows **over 80%** cache
-    hits, measured and recorded here (in step (a), after a sync);
-  - an unauthorized client cannot read or write;
-  - a read-only client cannot write;
+- **Owners:** the user sets up the NAS folder and its age-cleanup task. nros 118 configures the
+  hosts and measures.
+- Each host keeps its local sccache directory and syncs it with the nano-ros cache folder on the
+  NAS, using `rsync --ignore-existing` over SSH with the host's existing key. It pulls before a
+  build with the sccache server stopped. After the build it pushes only the entries written
+  since its last push (a timestamp file and `rsync --files-from`), never the full tree: 241's
+  first full push timed out. The folder path is host configuration.
+- If the NAS is unreachable, the sync is skipped and the build uses the local cache.
+- `SCCACHE_BASEDIRS` is set in the sccache server's environment, with the version pinned. Only
+  trusted lab hosts and the self-hosted runners push. The runners use a separate cache-only key
+  that reaches the cache folder alone. A dedicated cache account replaces each lab host's own
+  login later.
+- Hosted GitHub runners keep the GitHub Actions cache. A cargo target directory is never shared
+  across workspace roots (GL-0139).
+- The WebDAV container with per-host tokens is the documented upgrade if the sync delay hurts.
+- **Acceptance:**
+  - a cold build on a second host, after a sync, of a commit another host built shows
+    **over 80%** cache hits, measured and recorded here;
+  - a build completes with the NAS unreachable;
+  - a push after a build sends only the new entries and finishes within a minute;
+  - the runners' key cannot read or write outside the cache folder;
   - local time-to-push is measured before and after.
 
 ### W7 — R4: flakes classified by the solo re-run (D4)
@@ -165,7 +172,8 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 - **Status:** OPEN
 - **Issue:** [#5208](https://github.com/NEWSLabNTU/nano-ros/issues/5208)
-- **Owner:** nros 175, with nros 118 for the gates.
+- **Owner:** the docs session, with nros 118 on the automation (the export mirror and
+  `/claim`, W3).
 - The 111 open `docs/issues/` files become GitHub issues, numbered above the highest existing id
   (3073 today). The 2,874 archived files stay in-repo, read-only.
 - The 52 active phase docs each become a `C-tracking` issue holding the work-item checklist and
