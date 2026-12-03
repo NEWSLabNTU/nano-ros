@@ -1,0 +1,1 @@
+A board can name a Zephyr module by path: `[board.zephyr] modules = [{ path = "../hal_rpi_pico" }]`, relative to its `nros-board.toml`. An out-of-tree board can therefore bring a module its west workspace does not hold, such as its own HAL, without `-DZEPHYR_EXTRA_MODULES`.

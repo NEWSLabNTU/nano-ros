@@ -910,15 +910,40 @@ pub struct BoardZephyr {
     #[serde(default)]
     pub lines: Vec<String>,
     /// Zephyr modules every image on this board needs beyond nano-ros's own,
-    /// each a directory RELATIVE TO THE WEST WORKSPACE (`modules/hal/nxp`),
-    /// holding a `zephyr/module.yml` (issue 3051). `nros build` appends them
-    /// to the `ZEPHYR_EXTRA_MODULES` it passes, so a board whose HAL the
+    /// each holding a `zephyr/module.yml` (issue 3051). `nros build` appends
+    /// them to the `ZEPHYR_EXTRA_MODULES` it passes, so a board whose HAL the
     /// workspace manifest does not list (nano-ros's left `hal_nxp`) states it
     /// once instead of every image restating the nano-ros module by hand in
-    /// `cmake_args`. A directory the workspace does not hold is refused
-    /// naming it, never dropped.
+    /// `cmake_args`. A module that is not there is refused, naming it, never
+    /// dropped. See [`BoardZephyrModule`] for the two ways to name one.
     #[serde(default)]
-    pub modules: Vec<String>,
+    pub modules: Vec<BoardZephyrModule>,
+}
+
+/// One `[board.zephyr] modules` entry.
+//
+// Issue 3089 (user ruling 2026-12-02, D1): an out-of-tree board names a module
+// the west workspace does not hold by path, so the ONE carrier stays
+// `ZEPHYR_EXTRA_MODULES` and a raw `-DZEPHYR_EXTRA_MODULES` in `cmake_args`
+// stays refused.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum BoardZephyrModule {
+    /// A directory relative to the west workspace (`"modules/hal/nxp"`): a
+    /// project the workspace's manifest fetches.
+    Workspace(String),
+    /// `{ path = "…" }`: a directory relative to the board descriptor's own
+    /// directory (or absolute), for a module the workspace does not hold, such
+    /// as a HAL an out-of-tree board carries. Resolved to an absolute path
+    /// when the descriptor loads.
+    Path(BoardZephyrModulePath),
+}
+
+/// The `{ path = "…" }` form of a [`BoardZephyrModule`].
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct BoardZephyrModulePath {
+    pub path: String,
 }
 
 impl BoardZephyr {
@@ -1497,6 +1522,17 @@ fn resolve_board_dir(
     {
         let abs = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
         *text = text.replace("${board_dir}", &path_for_template(&abs));
+    }
+    // A `{ path }` module is the descriptor's own: anchor it to the
+    // descriptor's directory now, so no later step resolves it against a cwd.
+    if let Some(z) = b.zephyr.as_mut() {
+        for m in &mut z.modules {
+            if let BoardZephyrModule::Path(p) = m {
+                p.path = normalize_lexically(&dir.join(&p.path))
+                    .display()
+                    .to_string();
+            }
+        }
     }
     if b.board_crate.is_some() {
         let joined = normalize_lexically(&dir.join(b.crate_path.as_deref().unwrap_or(".")));
@@ -4666,6 +4702,59 @@ X = "${workspace}/y"
             "{text}"
         );
         assert!(text.contains("${workspace}/y"), "{text}");
+    }
+
+    /// Issue 3089 -- `[board.zephyr] modules` takes a workspace-relative
+    /// string as before, or `{ path = ... }`, which is anchored to the
+    /// descriptor's own directory when the catalog reads it (an absolute path
+    /// stays as written). An unknown key in the table form is refused.
+    #[test]
+    fn a_board_names_a_zephyr_module_by_path_relative_to_its_descriptor() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("nros-board-outside-zephyr");
+        std::fs::create_dir_all(&dir).unwrap();
+        let toml = r#"[[board]]
+names = ["outside-zephyr"]
+platform = "zephyr"
+toolchain = "stable"
+entry_kind = "zephyr-staticlib"
+supported_netstacks = []
+[board.zephyr]
+west_board = "xiao_rp2350/rp2350a/m33"
+lines = ["4.4"]
+modules = ["modules/hal/nxp", { path = "../hal_rpi_pico" }, { path = "/opt/mods/x" }]
+"#;
+        std::fs::write(dir.join("nros-board.toml"), toml).unwrap();
+        std::fs::write(
+            dir.join("package.xml"),
+            r#"<package format="3"><name>nros_board_outside_zephyr</name><export><nano_ros_provides kind="board" name="outside-zephyr"/></export></package>"#,
+        )
+        .unwrap();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let cat = BoardCatalog::load_with_extra(&root, &[t.path().to_path_buf()]).unwrap();
+        let d = cat
+            .descriptors()
+            .iter()
+            .find(|d| d.answers_to("outside-zephyr"))
+            .expect("the outside board");
+        let modules = &d.zephyr.as_ref().unwrap().modules;
+        assert_eq!(
+            modules,
+            &vec![
+                BoardZephyrModule::Workspace("modules/hal/nxp".to_string()),
+                BoardZephyrModule::Path(BoardZephyrModulePath {
+                    path: normalize_lexically(&t.path().join("hal_rpi_pico"))
+                        .display()
+                        .to_string()
+                }),
+                BoardZephyrModule::Path(BoardZephyrModulePath {
+                    path: "/opt/mods/x".to_string()
+                }),
+            ]
+        );
+        let bad = toml.replace("{ path = \"/opt/mods/x\" }", "{ dir = \"/opt/mods/x\" }");
+        std::fs::write(dir.join("nros-board.toml"), bad).unwrap();
+        assert!(BoardCatalog::load_with_extra(&root, &[t.path().to_path_buf()]).is_err());
     }
 
     /// RFC-0135 D2 -- `crate_path` is relative to the definition's own
