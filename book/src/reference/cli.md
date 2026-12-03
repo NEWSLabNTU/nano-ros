@@ -1271,6 +1271,9 @@ Options:
       --objects <PATH>
           With `--tier unified`: the objects, archives or build directories to read. Default: the image's build directory
 
+      --package <NAME>
+          With `--tier unified`: read only this package's objects, so a finding names code you wrote rather than the platform. May be given more than once
+
       --allow <SYMBOL=REASON>
           Permit one symbol, with the reason: `--allow 'malloc=<why>'`
 

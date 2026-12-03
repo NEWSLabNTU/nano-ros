@@ -283,14 +283,40 @@ reads only the `[image_defaults.build]` one.
 
 ## What hosted C++ costs
 
-> **Warning:** hosted C++ can bring libstdc++'s heap and exception machinery
-> into the image. A `std::vector`, a dynamic-size Eigen matrix or a
-> `std::string` allocates through `operator new`, from the package's own
-> code rather than through the platform's allocator. An image with a package
-> that calls `nano_ros_hosted_cxx()` cannot claim to be free of allocation:
-> `nros image check <image> --no-alloc` reads the built image and reports
-> `operator new` in its `cxx-operator-new` family. Fixed-size Eigen types, as
-> in the talker above, keep their storage inline.
+> **Warning:** hosted C++ lets a package allocate behind the platform's
+> back. A `std::vector` or a `std::string` allocates through `operator new`,
+> and a dynamic-size Eigen matrix such as `Eigen::VectorXf` calls the C
+> library's `malloc` itself. Neither goes through the platform's allocator,
+> whose pool the image was sized for. Fixed-size Eigen types, as in the
+> talker above, keep their storage inline.
+
+Check what your package's own code allocates with:
+
+```bash probe=160 probe-run=120 probe-exit=0 track=installed variant=own-library
+nros image check --no-alloc --tier unified --package eigen_node
+```
+
+```text probe-expect=160
+OK: every allocator reference comes from the platform backend.
+```
+
+`--tier unified` allows allocation through the platform and reports every
+other allocator call, with the object that makes it. `--package` reads only
+that package's objects, so a finding is in code you wrote. With an
+`Eigen::VectorXf` in `on_tick`, the same command fails and names it:
+
+```text
+FAIL: 4 allocator reference(s) bypass `nros_platform_alloc`:
+
+  …/pkg/eigen_node/CMakeFiles/eigen_node_eigen_node_component.dir/src/Talker.cpp.obj
+    c-heap              free
+    c-heap              malloc
+```
+
+The check exits 1 on a finding, so a CI job can hold the package to it.
+Without `--tier unified` it holds the whole image to no allocation at all,
+which a FreeRTOS image never meets: its platform allocates from the
+FreeRTOS heap by design.
 
 The FreeRTOS toolchain still compiles with `-fno-exceptions` and `-fno-rtti`,
 so a library that throws must be built with its no-exceptions option.

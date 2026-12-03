@@ -443,8 +443,7 @@ and sees it listed, with no CLI edit.
 
 ### W7 — images, and what an image will create
 
-- **Status:** DONE (2026-11-24). Issue 2667's probed Book step on the
-  Eigen talker stays with that issue.
+- **Status:** DONE (2026-11-24; the probed Book step 2026-12-03).
 - **W7a, `nros image list` / `show`:**
   - `list` reads each bringup's `[image.*]` declarations (discover,
     `collect_images`, `all_images`) and never plans, so it works before
@@ -480,8 +479,12 @@ and sees it listed, with no CLI edit.
     lane's new spelling, and refuses an image argument by naming the verb.
   - Parity, against the old script on the same files: the heap-free Rust
     and C++ images clean, and the `nros` binary's 16 findings the same 16.
-  - Left for issue 2667: its acceptance's probed Book step on the Eigen
-    talker. The own-library page names the verb in prose for now.
+  - Issue 2667's probed Book step, 2026-12-03: the own-library page runs
+    `nros image check --no-alloc --tier unified --package eigen_node`.
+    `--package <name>` reads only that package's objects (CMake images,
+    `pkg/<name>`); the heap-free tier fails every FreeRTOS image, whose
+    platform allocates by design. The whole-build-dir `unified` default reads
+    host-triple and duplicate objects: issue 3098.
 - **W7c, done 2026-11-24:**
   - `nros image show <image> --nodes` prints the nodes the plan starts
     (PLANNED NODE, PACKAGE, RUNS), and `--topics` the topics, services and
@@ -534,9 +537,10 @@ Acceptance: the Tutorial's workspace lists its images; its talker image's
 planned nodes and topics match what `ros2 node list` and `ros2 topic list`
 show when it runs (a probe step).
 
-Also here: [issue 2667](../issues/2667-no-user-verb-for-no-alloc-check.md),
-a user verb on the image noun that runs the allocation check
-(`check-no-alloc-image`) on a built image, which today only a checkout can run.
+Also here: [issue 2667](../issues/archived/2667-no-user-verb-for-no-alloc-check.md)
+(resolved), a user verb on the image noun that runs the allocation check on a
+built image, and [issue 3098](../issues/3098-image-check-unified-reads-host-objects.md),
+what the `unified` tier's default reads.
 
 ### W8 — migration out of `nros dev`
 
