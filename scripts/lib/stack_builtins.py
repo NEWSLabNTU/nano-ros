@@ -84,19 +84,50 @@ def is_toolchain_c_runtime(member: str) -> bool:
     return bool(_TOOLCHAIN_C_RUNTIME.match(Path(member).name))
 
 
+# compiler-rt's aarch64 outline atomics (`__aarch64_cas1_acq`, ...), as
+# compiler_builtins bundles them (issue 3100). Where outline atomics are on,
+# which is the default on aarch64 Linux, Rust lowers an atomic to a call to
+# one of these. compiler_builtins' build script, with its `c` feature (the dist
+# std's), assembles each from `lse.S` into its own C object. cc names it
+# `<16 hex>-lse_<op><size>_<order>.o`, and a staticlib keeps that name. Such a
+# member has no `.su` and no stack-size section, so its frame is what its
+# instructions push: none, as each is a leaf. Named by exactly that family, so
+# an ordinary cc-built C object (the same `<hash>-<name>.o` shape) still
+# refuses.
+_OUTLINE_ATOMICS = re.compile(
+    r"^(?:[0-9a-f]{16}-)?lse_(?:cas(?:1|2|4|8|16)|(?:swp|ldadd|ldclr|ldeor|ldset)(?:1|2|4|8))"
+    r"_(?:relax|acq|rel|acq_rel)\.o$")
+
+
+def is_outline_atomics(member: str) -> bool:
+    return bool(_OUTLINE_ATOMICS.match(Path(member).name))
+
+
 def runtime_member_checks() -> list[tuple[str, bool]]:
     """The toolchain-runtime member names (issue 2514), held to examples."""
     yes = ["libc_a-memchr.o", "libm_a-s_frexp.o", "_bswapsi2.o", "trunctfdf2.o", "addtf3.o",
            "fixunsdfsi.o", "floatsidf.o", "extendsfdf2.o"]
     no = ["pdf.o", "main.o", "zpico.o", "nros_platform.o", "elf.o", "libfoo.o"]
+    # issue 3100: the member names of 1.99.0's aarch64-unknown-linux-gnu
+    # compiler_builtins rlib, and the cc-built names they must not swallow
+    atomics_yes = ["f3303dbae3554673-lse_cas1_acq.o", "f3303dbae3554673-lse_cas16_acq_rel.o",
+                   "f3303dbae3554673-lse_ldadd8_rel.o", "f3303dbae3554673-lse_swp4_relax.o",
+                   "lse_ldset1_acq_rel.o"]
+    atomics_no = ["f3303dbae3554673-zpico.o", "f3303dbae3554673-lse_cas3_acq.o",
+                  "f3303dbae3554673-lse_ldadd16_rel.o", "f3303dbae3554673-lse_cas1_seq.o",
+                  "lse.o", "f3303dbae3554673-aarch64.o"]
     return [(f"toolchain runtime member `{m}`", is_toolchain_c_runtime(m)) for m in yes] + \
-        [(f"not a toolchain runtime member `{m}`", not is_toolchain_c_runtime(m)) for m in no]
+        [(f"not a toolchain runtime member `{m}`", not is_toolchain_c_runtime(m)) for m in no] + \
+        [(f"outline-atomics member `{m}`", is_linked_runtime(m)) for m in atomics_yes] + \
+        [(f"not an outline-atomics member `{m}`", not is_outline_atomics(m)) for m in atomics_no]
 
 
 def is_linked_runtime(member: str) -> bool:
     """What the linked-objects road measures: compiler_builtins, and the
-    toolchain's C runtime."""
-    return is_compiler_builtins(member) or is_toolchain_c_runtime(member)
+    toolchain's C runtime, including compiler-rt's outline atomics that
+    compiler_builtins bundles (issue 3100)."""
+    return (is_compiler_builtins(member) or is_toolchain_c_runtime(member)
+            or is_outline_atomics(member))
 
 
 # CMake (and so Zephyr's build) names an object after its source, extension
