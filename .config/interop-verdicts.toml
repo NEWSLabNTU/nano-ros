@@ -251,12 +251,12 @@ issue = "1268"
 
 [[verdict]]
 cell = "native-params-per-node-rust-zenoh"
-date = "2026-09-12"
+date = "2026-12-03"
 verdict = "pass"
-tests = ["ros2_param_cli_addresses_each_node_by_its_own_fqn", "ros2_param_set_refuses_undeclared_and_off_step"]
+tests = ["ros2_param_cli_addresses_each_node_by_its_own_fqn", "ros2_param_list_and_dump_answer_every_name_past_64", "ros2_param_set_refuses_undeclared_and_off_step", "ros2_topic_echo_sees_each_nodes_parameter_events"]
 run = "cargo nextest run -p nros-tests --test params_per_node_interop"
-where = "ros2 distrobox (Ubuntu 22.04, Humble) on the maintainer host, box tree at d4025ceba + this branch"
-evidence = "2 case(s) produced a result in params_per_node_interop; the cell's first live run since phase-426 W6 declared it"
+where = "host 241 (Ubuntu 22.04, ROS 2 Humble, rmw_zenohd), tree at main acbc4ae7a4"
+evidence = "all four zenoh cases passed in one run (19.8 s, 7.9 s, 16.0 s, 10.6 s), including ros2_param_list_and_dump_answer_every_name_past_64 against /bulk and ros2_topic_echo_sees_each_nodes_parameter_events, neither of which any lane had run before"
 
 [[verdict]]
 cell = "native-params-rust-zenoh"
@@ -285,6 +285,8 @@ run = "cargo nextest run -p nros-tests --test xrce_ros2_interop"
 where = "ros2 distrobox, Humble, MicroXRCEAgent 2.4.3-nros1, tree with issue 2110 (graph-probe-xrce)"
 evidence = "3 case(s) produced a result in junit-pubsub.xml"
 issue = "2110"
+[verdict.excluded]
+"an_oversized_relayed_sample_is_dropped_and_the_stream_goes_on" = "added after this verdict was recorded, so no lane has run it; record it live (#5371)"
 
 [[verdict]]
 cell = "native-pubsub-rust-zenoh-n2r"
@@ -295,6 +297,8 @@ run = "cargo nextest run -p nros-tests --test interop_e2e"
 where = "ros2 distrobox, Humble; cases 01-03 on a tree with #684 + #692 (2026-09-07), case 13 on a tree with issue 2163's constrained-link-probe (2026-10-31)"
 evidence = "4 case(s) produced a result in junit.xml"
 issue = "2163"
+[verdict.excluded]
+"interop::case_10_zenoh_pubsub_router_downsampling" = "added after this verdict was recorded, so no lane has run it; record it live (#5371)"
 
 [[verdict]]
 cell = "native-qos-event-c-zenoh-bidir"
@@ -323,6 +327,9 @@ tests = ["a_ros2_peer_sees_the_overridden_publisher_profile", "the_bringup_decla
 run = "cargo nextest run -p nros-tests --test qos_override_e2e"
 where = "ros2 distrobox, Humble, tree with #684 + #692"
 evidence = "2 case(s) produced a result in qos_override_e2e.xml"
+[verdict.excluded]
+"a_late_joiner_receives_the_declared_history" = "added after this verdict was recorded, so no lane has run it; record it live (#5371)"
+"every_parameter_service_is_visible_to_a_ros2_peer" = "added after this verdict was recorded, so no lane has run it; record it live (#5371)"
 
 [[verdict]]
 cell = "native-ros2-cli-parity-action-rust-zenoh"
@@ -332,6 +339,9 @@ tests = ["action_list_and_info_answer_as_stock_does", "hidden_action_services_an
 run = "just linux test-ros2-cli-parity"
 where = "ros2 distrobox (Ubuntu 22.04, Humble, rmw_zenoh_cpp), phase-556-w1 branch on top of phase-556-w0"
 evidence = "3 of 3 consecutive runs passed against examples_rclcpp_minimal_action_server"
+[verdict.excluded]
+"node_info_of_an_action_client_answers_as_stock_does" = "added after this verdict was recorded, so no lane has run it; record it live (#5371)"
+"node_info_of_an_action_server_answers_as_stock_does" = "added after this verdict was recorded, so no lane has run it; record it live (#5371)"
 
 [[verdict]]
 cell = "native-ros2-cli-parity-params-c-zenoh"
@@ -359,6 +369,11 @@ tests = ["declared_parameters_answer_ros2_param_as_stock_does", "first_node_serv
 run = "just linux test-ros2-cli-parity"
 where = "host ROS 2 Humble (rmw_zenoh_cpp), fix-runtime-bug-batch branch on origin/main"
 evidence = "3 of 3 consecutive runs of the whole file passed every listed case against an rclpy node (fixtures/ros2-param-peer). The second node as a /parameter_events publisher is a plain check now that every node has its own writer (issue 2493); on main the same assertion fails, listing /alpha only"
+[verdict.excluded]
+"param_load_answers_as_stock_does" = "added after this verdict was recorded, so no lane has run it; record it live (#5371)"
+"parameter_event_for_a_set_reads_as_stock_does" = "added after this verdict was recorded, so no lane has run it; record it live (#5371)"
+"set_of_an_undeclared_name_is_refused_as_stock_does" = "added after this verdict was recorded, so no lane has run it; record it live (#5371)"
+"set_of_the_wrong_type_is_refused_as_stock_does" = "added after this verdict was recorded, so no lane has run it; record it live (#5371)"
 
 [[verdict]]
 cell = "native-ros2-cli-parity-pubsub-rust-zenoh"
@@ -368,6 +383,12 @@ tests = ["default_qos_of_a_published_topic_reads_as_stock_does"]
 run = "just linux test-ros2-cli-parity"
 where = "ros2 distrobox (Ubuntu 22.04, Humble, rmw_zenoh_cpp), phase-556-w1 branch on top of phase-556-w0"
 evidence = "3 of 3 consecutive runs passed against demo_nodes_cpp talker"
+[verdict.excluded]
+"default_node_interfaces_compared_with_stock" = "added after this verdict was recorded, so no lane has run it; record it live (#5371)"
+"default_qos_of_a_subscription_reads_as_stock_does" = "added after this verdict was recorded, so no lane has run it; record it live (#5371)"
+"node_info_of_a_publisher_answers_as_stock_does" = "added after this verdict was recorded, so no lane has run it; record it live (#5371)"
+"node_info_of_a_subscriber_answers_as_stock_does" = "added after this verdict was recorded, so no lane has run it; record it live (#5371)"
+"topic_list_with_types_answers_as_stock_does" = "added after this verdict was recorded, so no lane has run it; record it live (#5371)"
 
 [[verdict]]
 cell = "native-ros2-cli-parity-qos-rust-zenoh"
@@ -386,6 +407,9 @@ tests = ["service_list_with_types_answers_as_stock_does"]
 run = "just linux test-ros2-cli-parity"
 where = "ros2 distrobox (Ubuntu 22.04, Humble, rmw_zenoh_cpp), phase-556-w1 branch on top of phase-556-w0"
 evidence = "3 of 3 consecutive runs passed against demo_nodes_cpp add_two_ints_server"
+[verdict.excluded]
+"node_info_of_a_service_client_answers_as_stock_does" = "added after this verdict was recorded, so no lane has run it; record it live (#5371)"
+"node_info_of_a_service_server_answers_as_stock_does" = "added after this verdict was recorded, so no lane has run it; record it live (#5371)"
 
 [[verdict]]
 cell = "native-service-c-cyclone-r2n"
@@ -415,6 +439,9 @@ run = "cargo nextest run -p nros-tests --test xrce_ros2_interop"
 where = "ros2 distrobox, Humble, MicroXRCEAgent 2.4.3, tree with issue 2088's service-info-server"
 evidence = "3 case(s) produced a result in junit.xml"
 issue = "2088"
+[verdict.excluded]
+"test_xrce_service_endpoints_hold_the_requested_qos::case_1_services_default" = "added after this verdict was recorded, so no lane has run it; record it live (#5371)"
+"test_xrce_service_endpoints_hold_the_requested_qos::case_2_best_effort" = "added after this verdict was recorded, so no lane has run it; record it live (#5371)"
 
 [[verdict]]
 cell = "native-service-rust-zenoh-r2n"
