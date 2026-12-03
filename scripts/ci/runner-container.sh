@@ -306,10 +306,14 @@ fi
 if [ "$DO_SWEEP" -eq 1 ]; then
     # What runs inside: the persistent fixture tree is the checkout to sweep
     # (its host target dirs are cargo-sweep's subject), and `_work` is the
-    # runner work dir (`_temp`, `_actions`). The script is the TREE's own copy
-    # when there is one — the tree is at a recent job's commit, while the
-    # bootstrap checkout in `src` is refreshed only by a re-bootstrap and may
-    # predate `--provision`, which an older script refuses as an unknown flag.
+    # runner work dir (`_temp`, `_actions`). The RULES are origin/main's
+    # (#5346, scripts/lib/current-sweep.sh): the tree is at the last job's
+    # commit, which after a release-branch job predates main's sweep. The lib
+    # itself is read from origin/main too, so this works whatever commit the
+    # tree is at. Without origin/main the script is the TREE's own copy when
+    # there is one, else the bootstrap checkout's in `src`, which is refreshed
+    # only by a re-bootstrap and may predate `--provision`, which an older
+    # script refuses as an unknown flag.
     # Never fails the loop: a sweep that cannot run is reported, and the next
     # job's own sweep (`fixture-tree.sh sync`) gets another chance.
     # shellcheck disable=SC2016  # expanded inside the container, not here
@@ -321,6 +325,26 @@ tree="$work/${GH_REPO##*/}/nros-fixture-tree"
 root="$src"
 [ -e "$tree/.git" ] && root="$tree"
 sweep="$root/scripts/ci/runner-sweep.sh"
+# #5346 -- origin/main'"'"'s rules, bootstrapped from origin/main itself: the
+# tree may predate scripts/lib/current-sweep.sh. Reads are bounded
+# (git-history.sh), so a partial clone falls back instead of lazy-fetching.
+cur="$(mktemp -d)"
+trap "rm -rf \"$cur\"" EXIT
+if [ -e "$root/.git" ] && [ -r "$root/scripts/lib/git-history.sh" ]; then
+    . "$root/scripts/lib/git-history.sh"
+    if nros_git_history_run 120 -C "$root" fetch --quiet --no-tags origin main 2>/dev/null \
+       && (set -o pipefail; nros_git_history_run 120 -C "$root" archive FETCH_HEAD scripts/lib \
+           | tar -x -C "$cur") 2>/dev/null \
+       && [ -r "$cur/scripts/lib/current-sweep.sh" ]; then
+        . "$cur/scripts/lib/current-sweep.sh"
+        if s="$(nros_current_sweep "$root" "$cur/main")"; then
+            sweep="$s"
+            export NROS_SWEEP_RULES_FROM=origin/main
+        fi
+    fi
+fi
+[ -n "${NROS_SWEEP_RULES_FROM:-}" ] \
+    || echo "runner sweep: origin/main unreadable -- sweeping with $root'"'"'s own rules"
 if [ ! -x "$sweep" ]; then
     echo "runner sweep: no runner-sweep.sh under $root (bootstrap first) -- nothing swept"
     exit 0

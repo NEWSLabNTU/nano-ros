@@ -104,6 +104,11 @@
 #   NROS_SWEEP_UNBUDGETED_WARN_GIB  default 40 — warn when this much of the
 #                                   checkout sits in no area (issue 1353)
 #   NROS_SWEEP_UNBUDGETED_SHOW_MIB  default 1024 — name entries at least this big
+#   NROS_SWEEP_RULES             `current` runs origin/main's copy of this
+#                                script over the checkout (#5346); `local`
+#                                runs this copy. Default `current` under CI
+#                                (GITHUB_ACTIONS=true), `local` otherwise, so
+#                                an edit here is what a developer's run tests.
 set -euo pipefail
 
 repo_root="${NROS_RUNNER_REPO_ROOT:-}"
@@ -111,6 +116,30 @@ if [ -z "$repo_root" ]; then
     repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 fi
 repo_root="${repo_root%/}"
+
+# #5346 — on a runner, the CURRENT rules (scripts/lib/current-sweep.sh). A job
+# on a release branch carries that branch's copy of this script, and its sweep
+# would otherwise apply the release's older budgets to a volume every later
+# job shares. NROS_SWEEP_RULES_FROM marks the copy that was handed the job, so
+# it does not fetch again.
+_rules="${NROS_SWEEP_RULES:-}"
+if [ -z "$_rules" ]; then
+    if [ "${GITHUB_ACTIONS:-}" = true ]; then _rules=current; else _rules=local; fi
+fi
+if [ "$_rules" = current ] && [ -z "${NROS_SWEEP_RULES_FROM:-}" ] && [ -e "$repo_root/.git" ]; then
+    # shellcheck source=scripts/lib/current-sweep.sh
+    . "$(dirname "${BASH_SOURCE[0]}")/../lib/current-sweep.sh"
+    _cur="$(mktemp -d)"
+    if _main_sweep="$(nros_current_sweep "$repo_root" "$_cur")"; then
+        _rc=0
+        NROS_SWEEP_RULES_FROM=origin/main NROS_RUNNER_REPO_ROOT="$repo_root" \
+            "$_main_sweep" "$@" || _rc=$?
+        rm -rf "$_cur"
+        exit "$_rc"
+    fi
+    rm -rf "$_cur"
+    echo "runner-sweep: origin/main unreadable — sweeping with this copy's rules" >&2
+fi
 
 # The store root and a tool's pinned version, read the way every store consumer
 # reads them (issue 1546) — used to find `cargo-sweep` off PATH (issue 2191).
@@ -138,7 +167,7 @@ while [ "$#" -gt 0 ]; do
         --quiet)           QUIET=1 ;;
         --older-than)      OLDER_THAN="${2:?--older-than needs seconds}"; shift ;;
         -h|--help)
-            sed -n '2,105p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+            sed -n '2,106p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
             exit 0
             ;;
         *)
