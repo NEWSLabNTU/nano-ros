@@ -43,7 +43,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0012](../guidelines/0012-cpp-headers-freestanding.md) | B5 | C and C++ headers stay freestanding-compatible | `cpp-freestanding-includes` | 0 |
 | [GL-0013](../guidelines/0013-no-magic-numbers.md) | B6 | No magic numbers | convention | 1 |
 | [GL-0014](../guidelines/0014-debug-output-is-level-gated.md) | B7 | Debug output is behind a log level | convention | 1 |
-| [GL-0059](../guidelines/0059-rustfmt-is-nightly.md) | — | Format Rust with nightly `rustfmt` | convention | 0 |
+| [GL-0059](../guidelines/0059-rustfmt-is-nightly.md) | — | Format Rust with nightly `rustfmt` | `excluded-fmt` | 0 |
 | [GL-0066](../guidelines/0066-rtos-backend-registration-explicit.md) | — | On an RTOS, register backends by an explicit call | convention | 0 |
 | [GL-0068](../guidelines/0068-zephyr-socket-timeout-100ms.md) | — | Keep the Zephyr zenoh socket timeout at 100 ms | convention | 0 |
 | [GL-0069](../guidelines/0069-embedded-cyclone-ddsrt-allocators.md) | — | Embedded Cyclone allocates through `ddsrt_*` | convention | 0 |
