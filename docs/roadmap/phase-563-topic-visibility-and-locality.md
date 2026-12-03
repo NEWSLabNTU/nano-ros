@@ -74,9 +74,11 @@ Done on zenoh (2026-12-04):
   deliver to same-image subscribers in the backend. `REMOTE` turns off
   zenoh-pico's own session-local loopback for that publisher, so the
   backend's local delivery must reach every same-image subscriber.
-- **Cyclone DDS:** skip the wire send while
-  `dds_get_publication_matched_status` reports no remote reader;
-  same-participant delivery is already local.
+- **Cyclone DDS:** already matched-only by construction (RFC-0125 D2, as
+  amended 2026-12-04): a writer with no matched remote reader sends
+  nothing, and same-participant delivery is local. No code change; the
+  pair test proves it by counting the writer's DATA submessages in
+  Cyclone's own trace, with a negative control.
 - **XRCE:** not available (the agent owns matching); the image says so when
   the key is set, rather than ignoring it.
 - **uORB:** board-local by construction; nothing to do.

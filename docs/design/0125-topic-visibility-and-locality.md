@@ -92,8 +92,17 @@ and publishes on the wire only while a remote subscriber is matched:
   included. Caveat for W2: `REMOTE` turns off zenoh-pico's own session-local
   loopback for that publisher, so the backend's local delivery must cover
   every same-image subscriber. (W0 findings: #3372, issuecomment-6746458575.)
-- **Cyclone DDS:** same-participant delivery is already local; the wire send
-  is skipped when no remote reader is matched (`dds_get_publication_matched_status`).
+- **Cyclone DDS:** already Tier 1, unconditionally, with no change on our
+  side. Same-participant readers are delivered locally inside `dds_write`,
+  and a writer whose address set is empty sends nothing on the wire: it
+  records the sample as transmitted and stops (vendored Cyclone 0.10.5,
+  `src/core/ddsi/src/q_transmit.c`, the `addrset_empty (wr->as)` branch:
+  "no network destination is very nearly the same as no matching proxy
+  readers"). So the knob changes nothing on Cyclone. Amended 2026-12-04
+  (phase-563 W2): this bullet first said the backend would skip the send
+  while `dds_get_publication_matched_status` reports no remote reader.
+  Skipping `dds_write` would also skip the local delivery, and that status
+  counts local readers too.
 - **XRCE:** the agent owns matching; Tier 1 is not available, and the
   locality report says so.
 - **uORB:** already board-local by construction.
