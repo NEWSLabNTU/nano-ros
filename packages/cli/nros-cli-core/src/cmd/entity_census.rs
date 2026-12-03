@@ -2724,6 +2724,24 @@ fn check_census(args: CheckArgs) -> Result<()> {
 
     let waivers = policy.waivers();
 
+    // Issue 3094 -- a `$(param …)` timer rate exists only in the resolved
+    // model, and only the contract TEXT still says its path is a timer.
+    let mut timers = crate::entity_census::DeclaredTimers::default();
+    for path in &contract_paths {
+        let text = std::fs::read_to_string(path)
+            .wrap_err_with(|| format!("cannot read contract `{}`", path.display()))?;
+        timers
+            .add_contract_text(&text)
+            .map_err(|e| eyre::eyre!("`{}`: {e}", path.display()))?;
+    }
+    if let Some(model) = args.model.as_deref() {
+        let raw = std::fs::read_to_string(model)
+            .wrap_err_with(|| format!("cannot read model `{}`", model.display()))?;
+        let model = ros_launch_manifest_model::SystemModel::from_yaml_str(&raw)
+            .map_err(|e| eyre::eyre!("model `{}` does not parse: {e}", model.display()))?;
+        timers.add_model(&model);
+    }
+
     let report = crate::entity_census::check(crate::entity_census::Inputs {
         census: &census,
         contract: &contract,
@@ -2731,6 +2749,7 @@ fn check_census(args: CheckArgs) -> Result<()> {
         inventory: inventory.as_ref(),
         waivers: &waivers,
         strict: args.strict,
+        timers: &timers,
     });
     // Issue 2332 -- a clean check is detail inside `nros build`; a finding prints.
     if report.errors() == 0 && report.warnings() == 0 {
