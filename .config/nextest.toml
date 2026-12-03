@@ -1114,6 +1114,14 @@ filter = "binary(=ros2_cli_parity_interop)"
 test-group = "ros2-interop"
 slow-timeout = { period = "120s", terminate-after = 2 }
 
+# phase-556 W16 / W17 — the same parity queries on Cyclone DDS and XRCE-DDS.
+# DDS discovery and the Agent's entity creation are slower than a router's, and
+# the readiness waits are 40 s, so the budget is wider than the zenoh row's.
+[[profile.default.overrides]]
+filter = "binary(=ros2_cli_parity_dds_interop)"
+test-group = "ros2-interop"
+slow-timeout = { period = "180s", terminate-after = 2 }
+
 # phase-491 W6 — the C parameter-server cell: one image, seven `ros2 param`
 # calls plus the discovery wait (measured 75 s on a loaded host).
 [[profile.default.overrides]]

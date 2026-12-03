@@ -5119,6 +5119,24 @@ pub fn build_native_param_two_node_talker_cyclonedds() -> TestResult<&'static Pa
         .map(|p| p.as_path())
 }
 
+/// phase-556 W17 — the two-node parameter image on XRCE-DDS
+/// (`[image.linux_xrce]`, row `param-two-node-talker-xrce`), for the `ros2
+/// param` parity queries against an Agent's graph.
+pub fn build_native_param_two_node_talker_xrce() -> TestResult<&'static Path> {
+    static NATIVE_PARAM_TWO_NODE_XRCE_BINARY: OnceCell<PathBuf> = OnceCell::new();
+    NATIVE_PARAM_TWO_NODE_XRCE_BINARY
+        .get_or_try_init(|| {
+            let dir = "packages/testing/nros-tests/bins/param-two-node-talker";
+            migrated_leaf_binary(
+                dir,
+                crate::fixtures::Rmw::Xrce,
+                crate::fixtures::migrated_leaf::LeafVariant::Plain,
+            )
+            .unwrap_or_else(|| Err(not_migrated(dir)))
+        })
+        .map(|p| p.as_path())
+}
+
 /// Issue 2492 — the two-node image with a liveliness pool of 4
 /// (`[image.linux_short_liveliness]`, row
 /// `param-two-node-talker-short-liveliness`), too small for its ~18 tokens, so

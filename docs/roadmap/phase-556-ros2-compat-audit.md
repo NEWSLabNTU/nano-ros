@@ -1,7 +1,7 @@
 # Phase 556 — ROS 2 interface compatibility audit
 
-**Status (2026-12-04). IN PROGRESS: W0 to W7, W10, W11, W12, W14 and W15
-are done; W8, W9 and W13 are open.** A first by-hand measurement of W2 to W6
+**Status (2026-12-04). IN PROGRESS: W0 to W7, W9 to W12 and W14 to W17
+are done; W8, W13 and W18 are open.** A first by-hand measurement of W2 to W6
 found three gaps (W10 to W12), each held by an expected-failure test; W10,
 W11 and W12 are fixed and their tests are the plain check now. A second
 measurement (W4 to W6, 2026-11-18) found one more gap, the unstated deadline,
@@ -9,6 +9,10 @@ lifespan and liveliness of the zenoh graph token, fixed in W6. W13's question
 was ruled by the user on 2026-11-13 (option (c)); what it still owes is the
 step 5 RAM measurement. W4 closed on 2026-12-04 under W11's ruling: its last
 difference is by design.
+**Update (2026-12-04): W16 and W17 are done.** The W2 to W6 queries run on
+Cyclone DDS and XRCE-DDS (`ros2_cli_parity_dds_interop`). XRCE answers as
+stock does. Cyclone does too, except that its workspace images have none of
+the default node interfaces (W18, held by expected-failure tests).
 **Update (2026-11-19): W2 and W7 are done.** W2's last queries (a set of an
 undeclared name and of the wrong type, `/parameter_events` content,
 `ros2 param load`, C and C++ nodes) are tests. By user ruling the same day,
@@ -397,7 +401,7 @@ any DDS graph).
 
 ### W16 — The W2 to W6 queries on Cyclone DDS
 
-- **Status:** OPEN
+- **Status:** DONE (2026-12-04, this PR). One gap found, held as W18.
 
 The `ros2_cli_parity_interop` cases on a Cyclone DDS pair: a DDS
 `GraphSide`, the Rust nano-ros fixtures built for Cyclone, the stock peers
@@ -406,13 +410,71 @@ gap item, as W10 to W12 did.
 
 Acceptance: as W2, per query, on the new cell.
 
+Result: `ros2_compat::GraphSide::on(Backend::CycloneDds, …)` gives each side
+its own ROS domain, with the CLI and the stock peer on `rmw_cyclonedds_cpp`
+and both halves pinned to loopback. The queries are
+`tests/ros2_cli_parity_dds_interop.rs`; each test runs once per backend as an
+rstest case. The cell is `native-ros2-cli-parity-graph-rust-cyclonedds`, run
+by `just linux test-ros2-cli-parity-dds`.
+
+What it covers, against the same stock peers as zenoh:
+- W2: `param list`, `list --param-type`, `get`, `describe`, `dump`, an
+  accepted `set` and its read-back; the six parameter services, for each node
+  of the two-node image; `/parameter_events` per node; `use_sim_time` and its
+  `/clock` subscription; the replies for an undeclared name; the four rclcpp
+  refusal reasons; `param load`.
+- W3: `service list -t`; `action list -t`, `action info -t`; the hidden
+  action services and topics.
+- W4: `node info` of a publisher, a subscriber, a service server and client,
+  an action server and client, and the default node interfaces.
+- W5: `topic list -t`.
+- W6: the default QoS of a publisher and a subscription.
+
+Two things the zenoh cells cover are not repeated here. The C and C++
+parameter examples and the read-only refusal (the C example) have no Cyclone
+pairing in this cell. The endpoint with every QoS policy off its default uses
+`qos-override-pubsub`, which is built for zenoh only.
+
+First live run (host 241, Humble, 2026-12-04): all 19 queries answer as
+stock does, except the default node interfaces of the workspace images (W18).
+The two-node parameter image, which opens its own executor, has all of them.
+
 ### W17 — The W2 to W6 queries on XRCE-DDS
 
-- **Status:** OPEN
+- **Status:** DONE (2026-12-04, this PR). No gap.
 
 As W16, with the nano-ros side an XRCE image and its own Agent.
 
 Acceptance: as W2, per query, on the new cell.
+
+Result: `GraphSide::on(Backend::Xrce, …)`, cell
+`native-ros2-cli-parity-graph-rust-xrce`, the same 19 queries. The stock peer
+and the CLI run `rmw_fastrtps_cpp`, not `rmw_cyclonedds_cpp` as W9 proposed.
+The Agent is a Fast-DDS application, and the loopback pin (issue 1009) was
+measured with Fast-DDS on both halves. So the graph the CLI reads is written
+by the same vendor that writes the stock side's.
+
+The Agent is the one built against the sourced ROS (`just setup xrce`). The
+SDK store's Agent lacks the drop-oversized patch (issue 2978).
+
+The two-node parameter image gained an XRCE build (`[image.linux_xrce]`, row
+`param-two-node-talker-xrce`). It states `max_service_servers = 18`: an image
+with its own `main` declares no component table, so the derived pool counted
+15 slots for three nodes' 18 parameter services.
+
+First live run: all 19 queries answer as stock does. In the default node
+interfaces, the one difference is the stock node's `/parameter_events`
+subscription, which a nano-ros node does not make by design (W11), as on
+zenoh. That line is allowed by name.
+
+Found on the way, outside this audit's questions:
+- [#5414](https://github.com/NEWSLabNTU/nano-ros/issues/5414): once, with the
+  undersized pool above, the Agent died with SIGSEGV while the client retried
+  a failed endpoint create.
+- `ros2 param set` on a DDS side sometimes answered `Node not found`: a CLI
+  without a daemon had not finished discovering the node yet. Nothing was
+  sent to the node, so `GraphSide::query` now asks again
+  (`ros2_compat::is_node_not_found`).
 
 ## Gap items
 
@@ -738,6 +800,26 @@ Done:
   now backs W13's per-node `/rosout` writers, which closes its "a plain
   publisher per node until W14" note.
 - DDS and XRCE: an ordinary writer per node.
+
+### W18 — A Cyclone workspace image has none of the default node interfaces
+
+- **Status:** OPEN
+  ([#5410](https://github.com/NEWSLabNTU/nano-ros/issues/5410))
+
+Found by W16. The Cyclone builds of the rust workspace images (listener,
+service server) create no parameter services, no `/rosout` publisher and no
+`/parameter_events` publisher. Each image logs at boot that
+`register_type_descriptor` failed for the `rcl_interfaces` types, with
+`PublisherCreationFailed`. `ros2 node info /listener` lists `/chatter` alone,
+and `ros2 service list -t` lists `/add_two_ints` alone. The same images on
+zenoh and XRCE have all of them, and so does the two-node parameter image on
+Cyclone (its own `main`; issue 1268 fixed that road).
+
+Expected-failure tests, in `ros2_cli_parity_dds_interop`:
+- `default_node_interfaces_match_stock::case_1_cyclonedds`
+- `service_list_with_types_answers_as_stock_does::case_1_cyclonedds`
+
+Acceptance: both tests are flipped to the plain check and pass.
 
 ### W15 — A refused graph token leaves no trace in a hosted image's output
 

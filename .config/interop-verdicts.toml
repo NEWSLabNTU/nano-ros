@@ -332,6 +332,25 @@ where = "host 241 (x86_64, Ubuntu 22.04, ROS 2 Humble), tree at beca73ff20, fixt
 evidence = "4 case(s) passed in one live run of the 44 cases these 8 cells own; the ones added after the previous verdict ran live for the first time"
 
 [[verdict]]
+cell = "native-ros2-cli-parity-graph-rust-cyclonedds"
+date = "2026-12-04"
+verdict = "pass"
+tests = ["action_names_and_types_answer_as_stock_does::case_1_cyclonedds", "declared_parameters_answer_ros2_param_as_stock_does::case_1_cyclonedds", "default_node_interfaces_match_stock::case_1_cyclonedds", "default_qos_reads_as_stock_does::case_1_cyclonedds", "each_node_of_a_two_node_image_publishes_parameter_events_as_stock_does::case_1_cyclonedds", "each_node_of_a_two_node_image_serves_the_parameter_services_as_stock_does::case_1_cyclonedds", "first_node_serves_the_six_parameter_services_as_stock_does::case_1_cyclonedds", "node_info_of_a_publisher_answers_as_stock_does::case_1_cyclonedds", "node_info_of_a_service_client_answers_as_stock_does::case_1_cyclonedds", "node_info_of_a_service_server_answers_as_stock_does::case_1_cyclonedds", "node_info_of_a_subscriber_answers_as_stock_does::case_1_cyclonedds", "node_info_of_an_action_client_answers_as_stock_does::case_1_cyclonedds", "node_info_of_an_action_server_answers_as_stock_does::case_1_cyclonedds", "param_load_answers_as_stock_does::case_1_cyclonedds", "refusals_answer_as_stock_does::case_1_cyclonedds", "replies_for_an_undeclared_name_answer_as_stock_does::case_1_cyclonedds", "service_list_with_types_answers_as_stock_does::case_1_cyclonedds", "topic_list_with_types_answers_as_stock_does::case_1_cyclonedds", "use_sim_time_answers_ros2_param_as_stock_does::case_1_cyclonedds"]
+run = "just linux test-ros2-cli-parity-dds"
+where = "host 241 (x86_64, Ubuntu 22.04, ROS 2 Humble, rmw_cyclonedds_cpp), tree at origin/main 24c2b3060f plus this change"
+evidence = "first run of this cell: all 19 W2 to W6 queries pass against Humble peers. Two of them hold a measured gap in expected-failure form: the workspace images create no parameter services, /rosout or /parameter_events on Cyclone"
+issue = "#5410"
+
+[[verdict]]
+cell = "native-ros2-cli-parity-graph-rust-xrce"
+date = "2026-12-04"
+verdict = "pass"
+tests = ["action_names_and_types_answer_as_stock_does::case_2_xrce", "declared_parameters_answer_ros2_param_as_stock_does::case_2_xrce", "default_node_interfaces_match_stock::case_2_xrce", "default_qos_reads_as_stock_does::case_2_xrce", "each_node_of_a_two_node_image_publishes_parameter_events_as_stock_does::case_2_xrce", "each_node_of_a_two_node_image_serves_the_parameter_services_as_stock_does::case_2_xrce", "first_node_serves_the_six_parameter_services_as_stock_does::case_2_xrce", "node_info_of_a_publisher_answers_as_stock_does::case_2_xrce", "node_info_of_a_service_client_answers_as_stock_does::case_2_xrce", "node_info_of_a_service_server_answers_as_stock_does::case_2_xrce", "node_info_of_a_subscriber_answers_as_stock_does::case_2_xrce", "node_info_of_an_action_client_answers_as_stock_does::case_2_xrce", "node_info_of_an_action_server_answers_as_stock_does::case_2_xrce", "param_load_answers_as_stock_does::case_2_xrce", "refusals_answer_as_stock_does::case_2_xrce", "replies_for_an_undeclared_name_answer_as_stock_does::case_2_xrce", "service_list_with_types_answers_as_stock_does::case_2_xrce", "topic_list_with_types_answers_as_stock_does::case_2_xrce", "use_sim_time_answers_ros2_param_as_stock_does::case_2_xrce"]
+run = "just linux test-ros2-cli-parity-dds"
+where = "host 241 (x86_64, Ubuntu 22.04, ROS 2 Humble, rmw_fastrtps_cpp), tree at origin/main 24c2b3060f plus this change, XRCE Agent built against the sourced ROS (just setup xrce)"
+evidence = "first run of this cell: all 19 W2 to W6 queries passed against Humble peers in one run. The default node interfaces differ from stock only in the /parameter_events subscription, by design"
+
+[[verdict]]
 cell = "native-ros2-cli-parity-params-c-zenoh"
 date = "2026-11-19"
 verdict = "pass"

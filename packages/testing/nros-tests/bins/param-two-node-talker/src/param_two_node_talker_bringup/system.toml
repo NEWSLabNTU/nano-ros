@@ -35,6 +35,18 @@ entry = "param-two-node-talker"
 [image.linux_cyclonedds]
 entry = "param-two-node-talker"
 rmw = "cyclonedds"
+# phase-556 W17 -- the same image on XRCE-DDS, so the `ros2 param` parity
+# queries reach the parameter services the Agent creates for it.
+[image.linux_xrce]
+entry = "param-two-node-talker"
+rmw = "xrce"
+
+# The image opens its own executor and declares no component table, so the
+# derived pool counts fewer nodes than it registers (measured: 15 slots, and
+# `/bulk`'s `list_parameters` found none). Three nodes, six parameter
+# services each.
+[image.linux_xrce.knobs.xrce]
+max_service_servers = 18
 
 # Issue 2492 — the SAME image with a liveliness pool too small for it. Two
 # nodes, two publishers and two sets of six parameter services want ~18

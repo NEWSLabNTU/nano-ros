@@ -2758,6 +2758,19 @@ bringup = "src/param_two_node_talker_bringup"
 image = "linux_cyclonedds"
 target_dir = "target-linux-cyclonedds"
 
+# phase-556 W17 — the SAME two-node image on XRCE-DDS, for the `ros2 param`
+# parity queries (`ros2_cli_parity_dds_interop`): the six parameter services
+# reach a stock CLI only as the request/reply entities the Agent creates.
+[[workspace_fixture]]
+id = "param-two-node-talker-xrce"
+platform = "linux"
+lang = "rust"
+rmw = "xrce"
+dir = "packages/testing/nros-tests/bins/param-two-node-talker"
+bringup = "src/param_two_node_talker_bringup"
+image = "linux_xrce"
+target_dir = "target-linux-xrce"
+
 # phase-381 acceptance — the graph probe. Enumerates the ROS graph and prints
 # what it can SEE, so `graph_interop.rs` can compare it against `ros2 node
 # list`. The one fixture in the phase whose subject is DISCOVERY: every other
