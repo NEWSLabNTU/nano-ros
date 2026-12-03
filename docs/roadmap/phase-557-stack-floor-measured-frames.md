@@ -1574,6 +1574,14 @@ answer, and they are already in the table.
   fvp-aemv8r-smp while how FVP boards fit the board-support model awaits a
   user decision.
 
+**Not behind the off switch (#5348, decided 2026-12-03).**
+`NROS_STACK_FLOOR=OFF` skips the walk and the post-link check, and NOT this
+configure refusal. The switch turns off the measurement, while this floor
+measures nothing and guards a halt with no message. Its way past is the
+image's own row ("replaces the override", above) or a larger main stack.
+The header, the switch's help and the refusal say so, and
+`check-zephyr-rust-main-stack` refuses a function that reads the switch.
+
 Acceptance: an unmeasured Rust image on nucleo is refused below 33,288 B,
 naming the board's rows. On pico-w it is refused below 32,768 B, naming the
 fallback, with a warning. A measured talker is not refused by the board

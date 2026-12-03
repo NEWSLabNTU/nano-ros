@@ -26,7 +26,13 @@
 # template it came from), else `<bringup or entry name>@<board>` (issue 2400,
 # key (c)). It is decided in ONE place, `_nros_stack_floor_image_key`.
 #
-# `NROS_STACK_FLOOR=OFF` skips the whole thing (no save-temps, no .su, no walk).
+# `NROS_STACK_FLOOR=OFF` skips the MEASUREMENT: no save-temps, no .su, no walk,
+# no post-link check. It does NOT skip `nros_stack_floor_zephyr_rust_main`, the
+# configure-time main-stack floor of an unmeasured Rust Zephyr image (below).
+# That check measures nothing (it reads the table's board floor and compares one
+# Kconfig value), and what it guards is a halt with no message, so a switch set
+# for the walk's cost or an unsupported toolchain must not reopen it. Its escape
+# is the image's own measured row, or a larger main stack.
 
 include_guard(GLOBAL)
 
@@ -49,7 +55,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/NanoRosKnobEnv.cmake")
 # later change (or unset) of the variable is seen, and a `-D` value never is
 # overwritten.
 set(NROS_STACK_FLOOR "CHECK" CACHE STRING
-    "Stack-floor check on the image's stated stack: ON/CHECK (default) or OFF; also read from the environment")
+    "Stack-floor check on the image's stated stack: ON/CHECK (default) or OFF; also read from the environment. OFF skips the walk, not a Rust Zephyr image's configure-time main-stack floor")
 set_property(CACHE NROS_STACK_FLOOR PROPERTY STRINGS ON CHECK OFF)
 if("${NROS_STACK_FLOOR}" STREQUAL "${_NROS_STACK_FLOOR_FROM_ENV}"
    OR ("${NROS_STACK_FLOOR}" STREQUAL "CHECK" AND "${_NROS_STACK_FLOOR_FROM_ENV}" STREQUAL ""))
@@ -694,6 +700,12 @@ endfunction()
 # `check-zephyr-rust-main-stack` reads too. Not on native_sim
 # (CONFIG_ARCH_POSIX): a thread there runs on a host pthread's stack.
 #
+# NOT behind `NROS_STACK_FLOOR` (#5348, decided 2026-12-03). The switch
+# turns off the measurement, and this measures nothing. It began as issue
+# 2359's unconditional refusal, and W10's ruling made an image's own measured
+# row the way past it ("replaces the override"), never the switch. An image
+# that passes OFF for the walk's cost would otherwise boot to nothing.
+#
 #   nros_stack_floor_zephyr_rust_main(BOARD <nros board> [BRINGUP <dir>])
 function(nros_stack_floor_zephyr_rust_main)
     cmake_parse_arguments(_R "" "BOARD;BRINGUP" "" ${ARGN})
@@ -756,7 +768,9 @@ function(nros_stack_floor_zephyr_rust_main)
             "thread's stack and halts the image with no message. Set "
             "CONFIG_MAIN_STACK_SIZE=${_floor} or more in the board's or the image's conf. "
             "An image whose own peak was measured has a row in config/stack-floors.toml, "
-            "and its own measured floor holds it instead.")
+            "and its own measured floor holds it instead. NROS_STACK_FLOOR=OFF does not "
+            "skip this check: it turns off the stack-floor walk, and this floor guards a "
+            "halt with no message.")
     endif()
 endfunction()
 
