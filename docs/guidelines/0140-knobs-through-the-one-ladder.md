@@ -7,6 +7,7 @@ source:
 - rfc-0103
 - rfc-0140
 gate:
+- config-reads-through-registry
 - hand-kept-config-lists
 - knob-registry
 - knob-single-reader

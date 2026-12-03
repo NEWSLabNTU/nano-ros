@@ -778,6 +778,7 @@ hand-kept-config-lists:
 # `.config/config-reads-baseline.toml` (`--regenerate` after a fix). Buildless;
 # the self-test plants a bypassing `getenv`, an unknown watch and a core
 # `NROS_ZENOH_*` read and requires each named.
+# guideline: GL-0140
 [private]
 config-reads-through-registry:
     @python3 scripts/check/check-config-reads-through-registry.py
