@@ -566,6 +566,11 @@ KNOB_CLASS = {
         "issue 1549 — a 0/1, not a size: on when the entity inventory holds a "
         "service client AND a service server; nros-node's build.rs reads it "
         "only for the boot record"),
+    # RFC-0125 D2 (phase-563 W2) -- an image's choice, stated or off; no
+    # derivation and no platform default, so neither a rung nor a size.
+    "NROS_RMW_MATCHED_ONLY_WIRE": (
+        "infra",
+        "a 0/1 flag, not a size: matched-only wire publish, opt-in per image"),
     "NROS_EXTRA_BOARD_PATH": ("infra", "extra board search roots"),
     "NROS_HOME": ("infra", "path"),
     "NROS_MODEL_DIR": ("infra", "path"),

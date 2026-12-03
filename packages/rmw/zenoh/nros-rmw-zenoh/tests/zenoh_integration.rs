@@ -2365,7 +2365,7 @@ impl UplinkMeter {
 /// asks for before the default changes.
 ///
 /// Needs a shim built with the knob AND a two-session pool (the remote
-/// subscriber is a second session in this process): the `matched_only` lane
+/// subscriber is a second session in this process): the matched-only lane
 /// of `just test-zpico-multisession`. Ignored in any other build, so a knob
 /// that failed to reach the shim selects no test there (nextest exits 4).
 #[test]

@@ -34,8 +34,8 @@ same-image subscribers itself.
 
 ### W2 -- Tier 1: matched-only wire publish, opt-in per image
 
-- **Status:** IN PROGRESS (2026-12-04). zenoh, XRCE and `from_intra_process`
-  DONE; Cyclone DDS OPEN.
+- **Status:** OPEN (2026-12-04: zenoh, XRCE and `from_intra_process` done;
+  Cyclone DDS open)
 
 `[image.<id>.knobs.rmw] matched_only_wire = true` turns it on for one image
 (the registry knob `rmw.matched_only_wire`, env `NROS_RMW_MATCHED_ONLY_WIRE`,

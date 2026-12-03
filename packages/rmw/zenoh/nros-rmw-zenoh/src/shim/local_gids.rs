@@ -1,6 +1,6 @@
+// RFC-0125 D2 (phase-563 W2).
 //! The gids of this image's own publishers, so a received sample can say
-//! whether it came from one (`rmw_message_info_t::from_intra_process`,
-//! RFC-0125 D2).
+//! whether it came from one (`rmw_message_info_t::from_intra_process`).
 //!
 //! zenoh-pico knows whether it pushed a sample locally (its subscription
 //! trigger sees a NULL peer) and drops that before the sample callback, and a
