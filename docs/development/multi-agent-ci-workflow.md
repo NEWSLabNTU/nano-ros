@@ -587,7 +587,28 @@ names the gate as nextest does, with `binary = "nros-gates::gates"` and
 before that, #5243's `router-alive-probe` flake could not be quarantined at
 all, because that runner exited with nextest's raw status. A run with
 `--fail-fast` is never demoted, because a quarantined first failure would
-cancel the gates after it.
+cancel the gates after it. The weekly ros-editions interop lane (`just
+ros_editions ci <distro>`) runs its four `nros-tests` runs through
+`gate-nextest.sh` too, under the profiles `gate-ros-editions-<distro>-<part>`.
+
+**Where an entry cannot take effect.** Plain `cargo test` writes no junit, so an
+entry there is inert. The sites left are ones nextest cannot run, or ones
+whose check is not a test result:
+
+- doctests (`test-doc`, `cli-tests`' and the codegen recipe's `--doc` runs):
+  nextest runs no doctests;
+- `cargo test --no-run`: a build, with no test result to demote;
+- `declared-qos-registration`: it asserts how many tests a cfg compiles in
+  (`2 passed`, `5 passed`, `0 passed`), so a count is the check, not a verdict
+  per test;
+- `address-sanitizer`: the pinned nightly with `-Zsanitizer`, daily in
+  host-tests.yml, and also count-asserting;
+- `scripts/test/can-frame-socketcan.sh`: a probe of the host's SocketCAN, which
+  reads its own result.
+
+A flake in one of these cannot be quarantined; fix it, or move the test.
+`check-gate-tests-nextest` holds the list: a new plain `cargo test` that runs
+tests is refused unless it joins the gate's `KEPT` table with its reason.
 
 **Walk-through: #5243, a gate flake** (2026-12-03). This was written up after
 the fact. The bug was fixed before the path could take it, so it proves the
