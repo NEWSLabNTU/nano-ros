@@ -19,11 +19,17 @@
 # against a pinned upstream is a fork whose pin is wrong, and is filed as such.
 
 
-# Issue 2327 (maintainer ruling 2026-11-09): the forks live on the nano-ros
-# maintainer's own GitHub account, not under the organisation. Rendered on the
-# index page so a reviewer reading a `.gitmodules` URL on a personal account
-# learns whose it is without asking.
+# Issue 2327 (maintainer ruling 2026-11-09): some forks live on the nano-ros
+# maintainer's own GitHub account. Rendered on the index page so a reviewer
+# reading a `.gitmodules` URL on a personal account learns whose it is without
+# asking.
 maintainer_account = "jerry73204"
+
+# Maintainer policy 2026-12-03: the other forks belong to the organisation, and
+# a new fork is created there. Contributors, agents included, may create a fork
+# under it and push their own commits without asking each time, fast-forward
+# and linear only (GL-0062). Rendered on the index page beside the line above.
+organisation = "NEWSLabNTU"
 
 [[fork]]
 name = "zenoh-pico"

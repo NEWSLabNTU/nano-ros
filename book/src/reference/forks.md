@@ -18,6 +18,8 @@ Every submodule that tracks a patch branch, and what it adds to a pinned upstrea
 
 The forks whose URL names `jerry73204` are on the nano-ros maintainer's own GitHub account. Each one's shipped line is the branch its section names, and every patch on it is listed there against the pinned upstream ref.
 
+The forks whose URL names `NEWSLabNTU` belong to the nano-ros organisation, and a new fork is created there. Changes land on a fork's patch branch as fast-forward pushes with linear history, never force-pushed, before the submodule pin moves to them.
+
 Authored by nano-ros (no section): `third-party/px4/px4-rs`, `packages/cli/third-party/play_launch`.
 
 <!-- fork: zenoh-pico -->
