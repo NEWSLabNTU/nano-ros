@@ -1152,10 +1152,13 @@ release-rehearsal:
 # merge queue's ci gate and the installed probe passed it: the selector's
 # self-test (both checks, read by job name and event), then that the job name,
 # the queue's merge_group trigger and the publisher's refusal are where it
-# reads them, so a rename fails here rather than silently every night. ~0.3 s.
+# reads them, so a rename fails here rather than silently every night. Then
+# phase-595 W3's pruning rule (the window, never the newest dated nightly,
+# never the rolling or a stable tag). ~0.3 s.
 [private]
 release-nightly:
     @python3 scripts/release/nightly-select.py --gate
+    @python3 scripts/release/prune-nightlies.py --self-test
 
 # guideline: none -- RFC-0148 D8's lane triage; no guideline states it yet
 # RFC-0148 D8 / phase-595 W9 -- a red scheduled release lane gets one infra

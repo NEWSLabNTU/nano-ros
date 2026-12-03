@@ -80,6 +80,8 @@ LANES = (
 # scheduled workflow must land in LANES or here: `coverage()` refuses one that
 # is in neither, so a new nightly cannot silently fall outside the release rule.
 NOT_LANES = {
+    "nightly-prune.yml": "RFC-0148 D1 housekeeping (phase-595 W3): deletes nightlies past the "
+                         "30-day window and tests no commit",
     "runner-watchdog.yml": "infrastructure: polls the self-hosted runners every 15 min and "
                            "tests no commit",
     "automation.yml": "repository plumbing (phase-559 W8): the pull-request verdict sweep and "

@@ -1,0 +1,1 @@
+Nightly prereleases are kept about 30 days, then deleted. A project pinned to a nightly that is gone is told so when `nros` fetches it, with the newest nightly and the newest stable release to move the pin to.

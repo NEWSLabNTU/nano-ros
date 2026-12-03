@@ -46,7 +46,14 @@ writes down the policy.
 
 ### W3 — Pruning nightlies (D1)
 
-- **Status:** OPEN
+- **Status:** DONE (2026-12-04, phase-595 W3 PR). `scripts/release/prune-nightlies.py`, run daily by
+  `.github/workflows/nightly-prune.yml`, which deletes nothing until the repository variable
+  `NROS_NIGHTLY_PRUNE_ENABLED=true` is set after a dry run's list is read; until then every
+  run, scheduled or dispatched by default, is a dry run. It never deletes
+  the rolling `nros-nightly`, a stable release, or the newest dated nightly. `install.sh`
+  answers a 404 on `--version nightly-<date>` by naming the newest nightly and the newest
+  stable, read from each release's SBOM. Evidence: the prune self-test (`just check
+  release-nightly`), installer test arm 9c, and its mutation (a broken SBOM reader fails 9c).
 - Nightlies older than about 30 days are deleted, release and tag.
 - A project pinned to a pruned nightly gets a message naming the newest nightly and the newest
   stable release.
