@@ -4,8 +4,8 @@ title: "E2E Safety Protocol Integration Analysis"
 status: Stable
 area: rmw-wire
 since: 2026-02
-last-reviewed: 2026-11-13
-implements-tracked-by: [phase-35]
+last-reviewed: 2026-12-03
+implements-tracked-by: [phase-35, phase-597]
 supersedes: []
 superseded-by: null
 ---
@@ -258,6 +258,53 @@ through `nros-rmw`. Neither held. Amended 2026-11-13 (issue 2487).
   safety reads `crc_valid` itself and decides. `is_valid()` does not make
   that choice for it.
 
+### Per-frame freshness
+
+Amended 2026-12-03 (phase-597).
+
+- **The age is a fact on every validated sample.** `IntegrityStatus::age_ms`
+  is the receiver's wall clock minus the source timestamp in the attachment
+  (bytes 8..16, ns since the Unix epoch), in ms. A stamp from the future,
+  which clock skew produces, is age 0.
+- **It assumes synced clocks.** The publisher stamps its wall clock and the
+  receiver ages it against its own, so the age is only as accurate as the
+  sync between the two hosts. Nothing in the protocol measures or corrects
+  that skew.
+- **An age that cannot be judged is `None`.** That covers a receiver with no
+  wall clock, and a publisher with none. A publisher with no wall clock stamps
+  a counter (1 ms a message, from 0), so a stamp before
+  `FRESHNESS_STAMP_FLOOR_NS` (2020-01-01T00:00:00Z) is read as "no wall
+  clock". No wire field says so.
+- **The verdict is per frame, and only against a stated bound.** A
+  subscription that states a maximum age (`SafetyValidator::set_max_age`)
+  gets `stale = true` for a frame older than it, or of unknown age.
+  `is_valid()` requires `!stale`. With no bound stated, nothing is stale and
+  `is_valid()` means what it did before.
+- **Arrival timeouts are not this.** "Nothing arrived for N ms" is the
+  deadline QoS event's job. A per-frame verdict judges a frame that did
+  arrive.
+- C and C++ carry the same two facts: `age_ms` (`-1` when unknown) and
+  `stale`.
+
+### Rulings (2026-12-03)
+
+Ruled on the gaps a safety consumer reported (GitHub #5310):
+
+- **(a)** Freshness is a per-frame age verdict only, with the synced-clock
+  assumption stated. Arrival timeouts stay with the deadline event.
+- **(b)** Counter-fallback stamps are detected by a fixed time floor, with
+  no wire change.
+- **(c)** The Data ID is an implicit CRC seed: no wire field. A frame from a
+  source with a different Data ID fails its CRC, as in AUTOSAR P01/P02.
+- **(d)** A mismatch in what the CRC covers (its input version) is refused.
+  A receiver does not accept the old input during a migration.
+- Registering an expected publisher GID is not adopted: the GID is random
+  per boot, so it cannot be configured ahead of time, and the Data ID covers
+  masquerade.
+
+(c) and (d) land with the CRC-input revision (Data ID and header coverage),
+a later amendment to this section.
+
 ### Feature wiring
 
 `nros/safety-e2e` enables `nros-node/safety-e2e`, `nros-rmw/safety-e2e` and
@@ -302,7 +349,7 @@ AUTOSAR E2E defines 7 profiles (P01-P07) with varying protection:
 | Counter       | 4-bit (0-14)                    | 4-bit (0-14)    | 64-bit (i64, no rollover in practice) |
 | Data ID       | 16-bit                          | 16-bit          | 128-bit GID (stronger)                |
 | Alive counter | Yes                             | Yes             | Yes (via sequence)                    |
-| Timeout       | Configurable                    | Configurable    | Deferred (needs clock abstraction)    |
+| Timeout       | Configurable                    | Configurable    | Per-frame age against a stated bound (§7); arrival timeout is the deadline event |
 | State machine | E2E_SM (init → valid → invalid) | Same            | Simpler (valid/invalid per message)   |
 
 nano-ros E2E is stronger than AUTOSAR P01/P02 in CRC and counter width, but currently lacks the state machine and timeout features.
@@ -310,10 +357,10 @@ nano-ros E2E is stronger than AUTOSAR P01/P02 in CRC and counter width, but curr
 ## 10. Future Extensions
 
 ### Freshness validation
-Requires a `MonotonicClock` trait and platform implementations. Would add `age_ms` to `IntegrityStatus`. The existing `timestamp` field in the RMW attachment already carries the publication time.
+Adopted: §7 "Per-frame freshness" (2026-12-03). It uses the platform wall clock, not a separate monotonic clock trait, because the attachment's stamp is on the wall clock.
 
 ### Source authentication
-The `rmw_gid` (16-byte random publisher ID) can be used for masquerade detection if the subscriber registers expected sources. This is a policy decision, not a protocol change.
+Ruled 2026-12-03 (§7 "Rulings"): a Data ID as an implicit CRC seed, not registration of expected GIDs.
 
 ### Watchdog supervision (AUTOSAR WdgM)
 Separate from E2E protocol. Monitors execution flow:

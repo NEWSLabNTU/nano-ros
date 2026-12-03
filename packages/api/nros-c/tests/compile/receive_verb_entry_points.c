@@ -32,6 +32,12 @@
 _Static_assert(offsetof(struct rclc_integrity_status_t, publisher_changed) >
                    offsetof(struct rclc_integrity_status_t, crc_valid),
                "publisher_changed is appended after crc_valid");
+_Static_assert(offsetof(struct rclc_integrity_status_t, age_ms) >
+                   offsetof(struct rclc_integrity_status_t, publisher_changed),
+               "age_ms is appended after publisher_changed");
+_Static_assert(offsetof(struct rclc_integrity_status_t, stale) >
+                   offsetof(struct rclc_integrity_status_t, age_ms),
+               "stale is appended after age_ms");
 
 /* The live entry points, with the documented signatures. The subscription
  * drains and the `_raw` service/client drains take the POLLED types: since

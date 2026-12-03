@@ -264,6 +264,8 @@ impl Subscription for MockSubscriber {
             duplicate: false,
             crc_valid: None,
             publisher_changed: false,
+            age_ms: None,
+            stale: false,
         });
         self.take_serialized(buf)
             .map(|opt| opt.map(|len| (len, status)))

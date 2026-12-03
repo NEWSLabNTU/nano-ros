@@ -972,6 +972,14 @@ pub struct rclc_integrity_status_t {
     /// validator was tracking (a restart): the sequence tracking started again
     /// from this sample, so `gap` is 0 and `duplicate` is `false`.
     pub publisher_changed: bool,
+    /// The sample's age in ms when it was received (the receiver's wall
+    /// clock minus the publisher's source timestamp), or `-1` when it cannot
+    /// be judged: one side has no wall clock. Only as accurate as the sync
+    /// between the two clocks.
+    pub age_ms: i64,
+    /// `true` if the subscription states a maximum age and this sample is
+    /// older, or of unknown age. Always `false` when none is stated.
+    pub stale: bool,
 }
 
 /// Non-blocking poll that ALSO returns the E2E
@@ -1029,6 +1037,8 @@ pub unsafe extern "C" fn rclc_polling_subscription_take_validated(
                             None => -1,
                         },
                         publisher_changed: status.publisher_changed,
+                        age_ms: status.age_ms.map_or(-1, i64::from),
+                        stale: status.stale,
                     };
                 }
                 to_copy as i32

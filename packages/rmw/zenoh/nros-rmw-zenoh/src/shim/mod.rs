@@ -2254,59 +2254,14 @@ mod ghost_checks {
         att
     }
 
-    /// Helper: parse attachment bytes and validate CRC against payload.
-    ///
-    /// This mirrors the logic in `take_validated()` but is testable
-    /// without creating a full `ZenohSubscriber` (which requires a zenoh session).
+    /// Helper: the shared attachment parser, with no receiver wall clock.
     #[cfg(feature = "safety-e2e")]
     fn validate_from_buffers(
         payload: &[u8],
         attachment: &[u8],
         validator: &mut nros_rmw::SafetyValidator,
     ) -> nros_rmw::IntegrityStatus {
-        let mut publisher = [0u8; RMW_GID_SIZE];
-        let mut has_publisher = false;
-        let (message_seq, crc_valid) = if attachment.len() >= RMW_ATTACHMENT_SIZE {
-            if usize::from(attachment[16]) == RMW_GID_SIZE {
-                publisher.copy_from_slice(&attachment[17..17 + RMW_GID_SIZE]);
-                has_publisher = true;
-            }
-            let seq = i64::from_le_bytes([
-                attachment[0],
-                attachment[1],
-                attachment[2],
-                attachment[3],
-                attachment[4],
-                attachment[5],
-                attachment[6],
-                attachment[7],
-            ]);
-
-            let crc_result = if attachment.len() >= RMW_ATTACHMENT_SIZE + SAFETY_CRC_SIZE {
-                let received_crc = u32::from_le_bytes([
-                    attachment[RMW_ATTACHMENT_SIZE],
-                    attachment[RMW_ATTACHMENT_SIZE + 1],
-                    attachment[RMW_ATTACHMENT_SIZE + 2],
-                    attachment[RMW_ATTACHMENT_SIZE + 3],
-                ]);
-                let computed_crc = nros_rmw::crc32(payload);
-                Some(received_crc == computed_crc)
-            } else {
-                None
-            };
-
-            (seq, crc_result)
-        } else {
-            (0, None)
-        };
-
-        validator.validate_from(
-            has_publisher
-                .then(|| nros_rmw::pad_publisher_gid(&publisher))
-                .as_ref(),
-            message_seq,
-            crc_valid,
-        )
+        super::subscriber::validate_attachment(payload, attachment, validator, 0)
     }
 
     #[cfg(feature = "safety-e2e")]
@@ -2427,6 +2382,50 @@ mod ghost_checks {
         }
         let (p, a) = from(0xB, 5);
         assert!(validate_from_buffers(&p, &a, &mut validator).duplicate);
+    }
+
+    /// The age comes from the attachment's source timestamp against the
+    /// receiver's wall clock, and a stated maximum age turns an old sample,
+    /// or one from a publisher with no wall clock, into a stale one.
+    #[cfg(feature = "safety-e2e")]
+    #[test]
+    fn test_safety_validate_frame_age_through_the_attachment() {
+        let now: i64 = nros_rmw::FRESHNESS_STAMP_FLOOR_NS + 3_600_000_000_000;
+        let mut validator = nros_rmw::SafetyValidator::new();
+        validator.set_max_age(Some(100));
+        let mut judge = |seq: i64, stamp: i64| {
+            let payload = seq.to_le_bytes();
+            let att = build_safety_attachment(seq, stamp, &payload);
+            super::subscriber::validate_attachment(&payload, &att, &mut validator, now)
+        };
+
+        let fresh = judge(1, now - 40_000_000);
+        assert_eq!(fresh.age_ms, Some(40));
+        assert!(!fresh.stale && fresh.is_valid(), "{fresh:?}");
+
+        let old = judge(2, now - 250_000_000);
+        assert_eq!(old.age_ms, Some(250));
+        assert!(old.stale && !old.is_valid(), "{old:?}");
+
+        // A publisher with no wall clock stamps its counter: no judgeable age.
+        let counter = judge(3, 3 * 1_000_000);
+        assert_eq!(counter.age_ms, None);
+        assert!(counter.stale, "{counter:?}");
+    }
+
+    /// With no stated maximum, an old sample is reported with its age and is
+    /// still valid: freshness changes nothing for a subscription that does
+    /// not ask for it.
+    #[cfg(feature = "safety-e2e")]
+    #[test]
+    fn test_safety_validate_frame_age_without_a_maximum() {
+        let now: i64 = nros_rmw::FRESHNESS_STAMP_FLOOR_NS + 1_000_000_000_000;
+        let mut validator = nros_rmw::SafetyValidator::new();
+        let payload = 1i64.to_le_bytes();
+        let att = build_safety_attachment(1, now - 9_000_000_000, &payload);
+        let status = super::subscriber::validate_attachment(&payload, &att, &mut validator, now);
+        assert_eq!(status.age_ms, Some(9_000));
+        assert!(!status.stale && status.is_valid(), "{status:?}");
     }
 
     #[cfg(feature = "safety-e2e")]

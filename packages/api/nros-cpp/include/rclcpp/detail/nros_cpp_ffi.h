@@ -1340,6 +1340,18 @@ typedef struct nros_cpp_integrity_status_t {
    * from this sample, so `gap` is 0 and `duplicate` is `false`.
    */
   bool publisher_changed;
+  /**
+   * The sample's age in ms when it was received (the receiver's wall
+   * clock minus the publisher's source timestamp), or `-1` when it cannot
+   * be judged: one side has no wall clock. Only as accurate as the sync
+   * between the two clocks.
+   */
+  int64_t age_ms;
+  /**
+   * `true` if the subscription states a maximum age and this sample is
+   * older, or of unknown age. Always `false` when none is stated.
+   */
+  bool stale;
 } nros_cpp_integrity_status_t;
 
 /**
