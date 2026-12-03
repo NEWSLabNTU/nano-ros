@@ -782,14 +782,16 @@ pub fn launch_resolver_missing_help(l: &LaunchResolverLadder<'_>) -> String {
         };
         out.push_str(&format!("  {rung:<30} {seen}\n"));
     }
-    out.push_str(
-        "Provide it:\n  \
-         a nano-ros checkout:  ./scripts/bootstrap.sh  (contributors: just setup-launch-resolve); it builds \
-         from the play_launch submodule:\n                        \
-         git submodule update --init packages/cli/third-party/play_launch\n  \
-         an installed nros:    the release asset ships it beside `nros`; re-run scripts/install.sh\n  \
-         built anywhere else:  export NROS_LAUNCH_RESOLVE=<path to nros-launch-resolve>",
-    );
+    out.push_str(concat!(
+        "Provide it:\n",
+        "  a nano-ros checkout:  ./scripts/bootstrap.sh, or by hand, in this order:\n",
+        "                          1. git submodule update --init packages/cli/third-party/play_launch\n",
+        "                          2. just setup-launch-resolve\n",
+        "                          3. just setup-cli  (the play_launch pin is a build input of `nros`,\n",
+        "                             so step 1 leaves the current `nros` STALE until it is rebuilt)\n",
+        "  an installed nros:    the release asset ships it beside `nros`; re-run scripts/install.sh\n",
+        "  built anywhere else:  export NROS_LAUNCH_RESOLVE=<path to nros-launch-resolve>",
+    ));
     out
 }
 
@@ -1101,6 +1103,23 @@ fn is_fresh(path: &Path, inputs: &[PathBuf]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A missing resolver in a checkout names the three steps in the order
+    /// that works: init the play_launch submodule, build the resolver, then
+    /// rebuild `nros`, whose source stamp the submodule pin is part of.
+    #[test]
+    fn the_missing_resolver_help_states_the_setup_order() {
+        let help = launch_resolver_missing_help(&LaunchResolverLadder::default());
+        let at = |needle: &str| {
+            help.find(needle)
+                .unwrap_or_else(|| panic!("`{needle}` not in:\n{help}"))
+        };
+        let init = at("git submodule update --init packages/cli/third-party/play_launch");
+        let resolve = at("setup-launch-resolve\n");
+        let cli = at("setup-cli  (");
+        assert!(init < resolve && resolve < cli, "{help}");
+        assert!(help.contains("STALE"), "{help}");
+    }
 
     /// Issue 2862 -- the workspace a bringup belongs to, every rung. On main
     /// the rule was "the grandparent", so the nested bringup answered

@@ -331,11 +331,52 @@ function(nano_ros_workspace)
             file(STRINGS "${_nrw_system_read}"
                 _nrw_image_rows REGEX "^[ \t]*\\[image\\.[^]]+\\.(knobs|env)[].]")
             if(_nrw_image_rows)
-                message(FATAL_ERROR
-                    "nano_ros_workspace: src/${_NRW_SYSTEM}/system.toml states per-image "
-                    "knob or env rows, but this configure names no image, so they would "
-                    "not reach the build. Configure with -DNROS_IMAGE=<id> to build one "
-                    "image, or build it with `nros build <id>`.")
+                # GitHub #5405. The rows can only be lost if this native
+                # configure could be building one of the bringup's images, which
+                # needs a HOST image. A board-only bringup (every image on a
+                # cross board) is built here as a host build of its components,
+                # which is no declared image, so its per-image rows are not this
+                # build's to apply: say so, and go on.
+                nros_resolve_cli(_nrw_nros CONTEXT
+                    "nano_ros_workspace (src/${_NRW_SYSTEM}/system.toml)")
+                execute_process(
+                    COMMAND "${_nrw_nros}" dev image leaf-system
+                            "${_NRW_WORKSPACE_ROOT}/src/${_NRW_SYSTEM}"
+                            --nano-ros-path "${_NROS_CONFIGURE_HOOK_ROOT}" --host-images
+                    OUTPUT_VARIABLE _nrw_hi_out ERROR_VARIABLE _nrw_hi_err
+                    RESULT_VARIABLE _nrw_hi_rc OUTPUT_STRIP_TRAILING_WHITESPACE)
+                if(COMMAND nros_codegen_tool_reconfigure)
+                    nros_codegen_tool_reconfigure("${_nrw_nros}")
+                endif()
+                if(NOT _nrw_hi_rc EQUAL 0)
+                    message(FATAL_ERROR "nano_ros_workspace: src/${_NRW_SYSTEM}/system.toml: "
+                        "${_nrw_hi_err}")
+                endif()
+                set(_nrw_all_images "")
+                set(_nrw_host_images "")
+                if(_nrw_hi_out MATCHES "(^|\n)NROS_LEAF_IMAGES=([^\n]*)")
+                    set(_nrw_all_images "${CMAKE_MATCH_2}")
+                endif()
+                if(_nrw_hi_out MATCHES "(^|\n)NROS_LEAF_HOST_IMAGES=([^\n]*)")
+                    set(_nrw_host_images "${CMAKE_MATCH_2}")
+                endif()
+                if("${_nrw_host_images}" STREQUAL "")
+                    string(REPLACE ";" ", " _nrw_all_text "${_nrw_all_images}")
+                    message(STATUS
+                        "nano_ros_workspace: src/${_NRW_SYSTEM} declares only board images "
+                        "(${_nrw_all_text}), so this native configure builds none of them: "
+                        "it is a host build of the bringup's components, and the images' "
+                        "per-image knob and env rows do not apply to it. Build an image with "
+                        "`nros build <id>` or its board's own build (west, -DNROS_IMAGE=<id>).")
+                else()
+                    string(REPLACE ";" ", " _nrw_host_text "${_nrw_host_images}")
+                    message(FATAL_ERROR
+                        "nano_ros_workspace: src/${_NRW_SYSTEM}/system.toml states per-image "
+                        "knob or env rows, but this configure names no image, so they would "
+                        "not reach the build. Configure with -DNROS_IMAGE=<id> to build one "
+                        "of its host images (${_nrw_host_text}), or build it with "
+                        "`nros build <id>`.")
+                endif()
             endif()
         endif()
     endif()

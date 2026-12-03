@@ -504,6 +504,24 @@ fn census_producer_for<'a>(
     })
 }
 
+/// Whether `bringup` declares any HOST image at all. False is a board-only
+/// bringup: no census producer can exist, whatever launch its images resolve
+/// (GitHub #5405).
+fn bringup_has_host_image(
+    images: &[(
+        String,
+        PathBuf,
+        String,
+        crate::orchestration::image::ImageBlock,
+    )],
+    bringup: &str,
+    is_host: &dyn Fn(&crate::orchestration::image::ImageBlock) -> bool,
+) -> bool {
+    images
+        .iter()
+        .any(|(b, _, _, img)| b == bringup && is_host(img))
+}
+
 /// The model an image is resolved into, relative to its bringup -- the same
 /// call `nros build` makes for the same image.
 /// RFC-0071 D19 — the image boots an OWNED entry from a bringup that declares
@@ -787,6 +805,16 @@ fn take_census(args: TakeArgs) -> Result<()> {
     let all = plan::all_images(&bringups);
     let Some((_, _, native_id, _)) = census_producer_for(&all, &bringup, &model_rel, &is_host)
     else {
+        // GitHub #5405 -- a board-only bringup (no host image at all) is a
+        // supported shape: nothing in it can build the census binary, so the
+        // census does not apply, and `nros build` says so as a note rather
+        // than as a failed take.
+        if !bringup_has_host_image(&all, &bringup, &is_host) {
+            return Err(eyre::Report::new(NoHostImage {
+                image: asked_q.clone(),
+                bringup: bringup.clone(),
+            }));
+        }
         bail!(
             // See phase-463 W2.
             "`{asked_q}` is resolved from `{model_rel}`, whose contract its configure checks \
@@ -929,6 +957,31 @@ fn take_census(args: TakeArgs) -> Result<()> {
     taken
 }
 
+/// A census asked of an image whose bringup declares no HOST image at all:
+/// the census binary is a host build of the bringup's components, and a
+/// board-only bringup has nothing to build it with. Not a failed take.
+#[derive(Debug)]
+pub(crate) struct NoHostImage {
+    image: String,
+    bringup: String,
+}
+
+impl std::fmt::Display for NoHostImage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "`{}`: no census taken -- bringup `{}` declares no host image, and the census binary \
+             is a host build of the same components, so its contracts are not checked against a \
+             census. To check them, declare a host image beside its board images \
+             (`[image.linux] board = \"linux\"`, with the same `launch`/`args`); otherwise its \
+             `[census]` policy decides what a missing census means",
+            self.image, self.bringup
+        )
+    }
+}
+
+impl std::error::Error for NoHostImage {}
+
 /// Issue 2137 -- `nros build`'s own `take`, for a CROSS image, before its
 /// plan generates anything.
 ///
@@ -953,6 +1006,10 @@ pub(crate) fn take_for_build(root: &Path, qualified: &str, offline: bool) {
         fail_if_changed: false,
     };
     if let Err(e) = take_census(args) {
+        if let Some(n) = e.downcast_ref::<NoHostImage>() {
+            eprintln!("nros build:   {n}");
+            return;
+        }
         eprintln!(
             "nros build:   `{qualified}`: could not take its census ({e:#}); the census \
              check decides under the bringup's `[census]` policy"
@@ -3747,6 +3804,29 @@ fn summarise(recorded: &serde_json::Value) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// GitHub #5405 -- a board-only bringup's take is a note naming what to
+    /// declare, and `nros build` still recognises it after the error gains
+    /// context on its way up.
+    #[test]
+    fn a_board_only_bringup_reports_its_census_as_not_taken() {
+        use eyre::WrapErr;
+        let e: eyre::Result<()> = Err(eyre::Report::new(super::NoHostImage {
+            image: "island_bringup:zephyr".to_string(),
+            bringup: "island_bringup".to_string(),
+        }));
+        let e = e.wrap_err("taking a census").unwrap_err();
+        let n = e
+            .downcast_ref::<super::NoHostImage>()
+            .expect("still a NoHostImage under context");
+        let msg = n.to_string();
+        assert!(
+            msg.contains("`island_bringup:zephyr`: no census taken"),
+            "{msg}"
+        );
+        assert!(msg.contains("declares no host image"), "{msg}");
+        assert!(msg.contains("[image.linux] board = \"linux\""), "{msg}");
+        assert!(!msg.contains("could not take"), "{msg}");
+    }
     /// Issue 2433 -- an owned entry is census-sized only when its package
     /// builds a program a host build can run: `nano_ros_add_executable`
     /// outside a comment. A typed carrier (`nros_components_register_node`)
@@ -5431,6 +5511,18 @@ executable=prog_b=/b/b
         let rel = super::image_model_rel(&bringup, &images[1].3).unwrap();
         assert_eq!(rel, "config/rtss_model.yaml");
         assert!(super::census_producer_for(&images, "island_bringup", &rel, &is_host).is_none());
+        // It has a host image, so that is a mismatch to report, not a
+        // board-only bringup; without the `native` image it is one.
+        assert!(super::bringup_has_host_image(
+            &images,
+            "island_bringup",
+            &is_host
+        ));
+        assert!(!super::bringup_has_host_image(
+            &images[1..],
+            "island_bringup",
+            &is_host
+        ));
 
         let dotted = bringup.join("config/a.b.yaml");
         assert_eq!(

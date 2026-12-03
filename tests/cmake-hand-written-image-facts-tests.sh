@@ -203,6 +203,19 @@ else
     fail "case F: a hand-written road no longer asks the reader"
 fi
 
+# GitHub #5405: the refusal is for a bringup with a HOST image, the only kind a
+# native configure that names no image could be building. A board-only bringup
+# is built as a host build of its components, with a note instead.
+log_header "G. REACH: the refusal asks which images are host images"
+check
+if nros_grep_q 'dev image leaf-system' "$WS" \
+    && nros_grep_q -- '--host-images' "$WS" \
+    && nros_grep_q 'declares only board images' "$WS"; then
+    log_success "nano_ros_workspace() refuses only when a host image could lose its rows"
+else
+    fail "case G: the per-image-row refusal no longer asks for the bringup's host images"
+fi
+
 echo
 if [ "$FAILURES" -eq 0 ]; then
     log_success "all $CHECKS checks passed"

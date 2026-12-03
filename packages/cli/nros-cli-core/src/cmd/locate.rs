@@ -1232,6 +1232,7 @@ fn run_nuttx_image_env(args: &Args, sdk_root: &std::path::Path) -> Result<()> {
         kconfig_packages_out: None,
         overrides: Vec::new(),
         language: None,
+        host_images: false,
     })?;
     if descriptor.is_none() {
         eprintln!(
