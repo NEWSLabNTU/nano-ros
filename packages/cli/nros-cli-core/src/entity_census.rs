@@ -148,6 +148,10 @@ pub enum Verdict {
     TypeMismatch,
     /// A timer's launched period disagrees with the declared trigger rate.
     PeriodMismatch,
+    /// The contract writes a timer trigger whose rate is still unresolved
+    /// after the launch tree is resolved, so there is no period to compare
+    /// against.
+    UnresolvedRate,
     /// The code declares a parameter the node's `params:` does not.
     ParamMissingInContract,
     /// `params:` names a parameter the code never declares.
@@ -169,6 +173,7 @@ impl Verdict {
             Verdict::QosMismatch => "qos-mismatch",
             Verdict::TypeMismatch => "type-mismatch",
             Verdict::PeriodMismatch => "period-mismatch",
+            Verdict::UnresolvedRate => "unresolved-rate",
             Verdict::ParamMissingInContract => "param-missing-in-contract",
             Verdict::ParamPhantom => "param-phantom",
             Verdict::ParamTypeMismatch => "param-type-mismatch",
@@ -230,6 +235,10 @@ impl Verdict {
             }
             Verdict::Unobserved => {
                 "evidence absent is not evidence of absence, applied to structure"
+            }
+            Verdict::UnresolvedRate => {
+                "a timer with no rate gives the rate hierarchy and every drain check nothing to \
+                 read, and a dropped row would say the contract declares no timer at all"
             }
         }
     }
@@ -388,6 +397,67 @@ pub struct Inputs<'a> {
     pub waivers: &'a BTreeMap<String, String>,
     /// Turn warnings into errors (the merge queue's setting).
     pub strict: bool,
+    /// Timer rates the parsed contract cannot state on its own.
+    pub timers: &'a DeclaredTimers,
+}
+
+// Issue 3094.
+/// What a check needs about timer triggers beyond the parsed contract.
+///
+/// The parser drops a `trigger.timer.rate` written as
+/// `$(param …)`, because the value is known only once the launch tree is
+/// resolved. So the parsed [`Manifest`] has no trigger for that path at all, and
+/// the census's timer read as `missing-in-contract`. The resolved model has the
+/// rate (`contracts.node_paths`), and the contract TEXT still says the path
+/// is a timer, which is what lets a rate nothing resolved become a named
+/// error instead of a dropped row.
+#[derive(Debug, Clone, Default)]
+pub struct DeclaredTimers {
+    /// Resolved timer rates in Hz, keyed `<node fqn>/<path>` as the model's
+    /// `contracts.node_paths` keys them.
+    pub resolved_hz: BTreeMap<String, f64>,
+    /// `(node, path)` pairs whose contract text writes `trigger.timer`.
+    pub written: BTreeSet<(String, String)>,
+}
+
+impl DeclaredTimers {
+    /// Add the resolved model's timer rates.
+    pub fn add_model(&mut self, model: &ros_launch_manifest_model::SystemModel) {
+        for (key, path) in &model.contracts.node_paths {
+            if let Some(ros_launch_manifest_sched::EffectiveTrigger::Timer { rate_hz }) =
+                path.trigger.as_ref()
+            {
+                self.resolved_hz.insert(key.clone(), *rate_hz);
+            }
+        }
+    }
+
+    /// Add the paths a contract's text writes as timers, whatever their rate.
+    pub fn add_contract_text(&mut self, yaml: &str) -> Result<(), String> {
+        let doc: serde_yaml_ng::Value =
+            serde_yaml_ng::from_str(yaml).map_err(|e| format!("contract is not YAML: {e}"))?;
+        let Some(nodes) = doc.get("nodes").and_then(serde_yaml_ng::Value::as_mapping) else {
+            return Ok(());
+        };
+        for (node, decl) in nodes {
+            let (Some(node), Some(paths)) = (
+                node.as_str(),
+                decl.get("paths").and_then(serde_yaml_ng::Value::as_mapping),
+            ) else {
+                continue;
+            };
+            for (path, path_decl) in paths {
+                let is_timer = path_decl
+                    .get("trigger")
+                    .and_then(|t| t.get("timer"))
+                    .is_some();
+                if let (true, Some(path)) = (is_timer, path.as_str()) {
+                    self.written.insert((node.to_string(), path.to_string()));
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -413,6 +483,8 @@ struct ObservedNode {
     /// The name the contract would use: the node's own name, without the
     /// namespace.
     key: String,
+    /// The fully qualified name, which keys the model's `node_paths`.
+    fqn: String,
     endpoints: Vec<Observed>,
     /// Periods in ms, one per timer row that is not a guard condition.
     timer_periods_ms: Vec<u64>,
@@ -561,6 +633,7 @@ fn read_census(census: &Value) -> Vec<ObservedNode> {
 
         out.push(ObservedNode {
             key,
+            fqn: node_fqn,
             endpoints: fold_action_constituents(endpoints),
             timer_periods_ms,
             guard_conditions,
@@ -970,26 +1043,90 @@ fn read_contract(contract: &Manifest) -> Vec<Declared> {
     out
 }
 
-/// The periods, in ms, the node's timer-triggered paths declare.
-fn declared_timer_periods(contract: &Manifest, node: &str) -> Vec<(String, f64, u64)> {
-    let Some(decl) = contract.nodes.get(node) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for (path, path_decl) in &decl.paths {
-        if let Some(ros_launch_manifest_types::Trigger::Timer { rate_hz, .. }) = &path_decl.trigger
-            && *rate_hz > 0.0
+/// The node's timer-triggered paths: `(path, rate_hz, period_ms)` for each
+/// one with a rate, and the paths whose rate nothing resolved.
+///
+/// A path is a timer if the parsed contract, the resolved model or the contract
+/// text says so. The rate comes from the model when it has one, because that is
+/// where a `$(param …)` rate has been evaluated against the launch tree
+/// (issue 3094), and from the authored literal otherwise.
+fn declared_timer_periods(
+    contract: &Manifest,
+    timers: &DeclaredTimers,
+    node: &str,
+    node_fqn: &str,
+) -> (Vec<(String, f64, u64)>, Vec<String>) {
+    let mut paths: BTreeMap<String, Option<f64>> = BTreeMap::new();
+    if let Some(decl) = contract.nodes.get(node) {
+        for (path, path_decl) in &decl.paths {
+            if let Some(ros_launch_manifest_types::Trigger::Timer { rate_hz, .. }) =
+                &path_decl.trigger
+            {
+                paths.insert(path.clone(), Some(*rate_hz).filter(|r| *r > 0.0));
+            }
+        }
+    }
+    for (written_node, path) in &timers.written {
+        if written_node == node {
+            paths.entry(path.clone()).or_insert(None);
+        }
+    }
+    let prefix = format!("{node_fqn}/");
+    for key in timers.resolved_hz.keys() {
+        if let Some(path) = key.strip_prefix(&prefix)
+            && !path.contains('/')
         {
-            out.push((path.clone(), *rate_hz, (1000.0 / rate_hz).round() as u64));
+            paths.entry(path.to_string()).or_insert(None);
+        }
+    }
+
+    let mut out = Vec::new();
+    let mut unresolved = Vec::new();
+    for (path, authored) in paths {
+        let resolved = timers
+            .resolved_hz
+            .get(&format!("{prefix}{path}"))
+            .copied()
+            .filter(|r| *r > 0.0);
+        match resolved.or(authored) {
+            Some(rate_hz) => {
+                let ms = (1000.0 / rate_hz).round() as u64;
+                out.push((path, rate_hz, ms));
+            }
+            None => unresolved.push(path),
         }
     }
     out.sort_by_key(|(_, _, ms)| *ms);
-    out
+    (out, unresolved)
 }
 
 // ---------------------------------------------------------------------------
 // The join
 // ---------------------------------------------------------------------------
+
+/// The row for a timer path whose rate nothing resolved (issue 3094).
+fn unresolved_rate(node: &str, path: &str, observed_ms: Option<u64>, contract_path: &str) -> Row {
+    let code = match observed_ms {
+        Some(ms) => format!("the code launches a timer at {ms} ms"),
+        None => "the code launches no timer left to pair with it".to_string(),
+    };
+    Row {
+        node: node.to_string(),
+        kind: Kind::Timer,
+        name: path.to_string(),
+        verdict: Verdict::UnresolvedRate,
+        detail: format!(
+            "`paths.{path}.trigger.timer` has no rate after the launch tree is resolved, so \
+             there is no period to compare; {code}"
+        ),
+        remedy: format!(
+            "check the census against the resolved model (`--model`), which evaluates a \
+             `$(param …)` rate, and give that parameter a value in the launch file; or write \
+             a literal rate in {contract_path}, under `nodes.{node}.paths.{path}.trigger`"
+        ),
+        waiver: None,
+    }
+}
 
 /// Compare the three documents and emit one verdict per `(node, kind, name)`.
 pub fn check(inputs: Inputs<'_>) -> Report {
@@ -1023,9 +1160,36 @@ pub fn check(inputs: Inputs<'_>) -> Report {
         // The timers, matched by period. A node's timer has no name on either
         // side: the contract names a PATH and the census names a period, so
         // the pairing is by sorted period and the leftovers are the verdicts.
-        let declared_periods = declared_timer_periods(inputs.contract, &node.key);
-        let mut left = node.timer_periods_ms.iter().copied().peekable();
-        let mut right = declared_periods.iter().peekable();
+        let (declared_periods, unresolved) =
+            declared_timer_periods(inputs.contract, inputs.timers, &node.key, &node.fqn);
+        // An observed period equal to a declared one pairs with it first, so
+        // that a timer whose rate is unresolved cannot shift the sorted pairing
+        // of the others onto the wrong periods.
+        let mut observed_rest: Vec<u64> = Vec::new();
+        let mut declared_rest: Vec<&(String, f64, u64)> = declared_periods.iter().collect();
+        for observed_ms in node.timer_periods_ms.iter().copied() {
+            if let Some(at) = declared_rest
+                .iter()
+                .position(|(_, _, ms)| *ms == observed_ms)
+            {
+                let (path, _, _) = declared_rest.remove(at);
+                rows.push(Row {
+                    node: node.key.clone(),
+                    kind: Kind::Timer,
+                    name: path.clone(),
+                    verdict: Verdict::Confirmed,
+                    detail: format!("{observed_ms} ms, as declared"),
+                    remedy: String::new(),
+                    waiver: None,
+                });
+            } else {
+                observed_rest.push(observed_ms);
+            }
+        }
+        observed_rest.sort_unstable();
+        let mut unresolved = unresolved.into_iter();
+        let mut left = observed_rest.into_iter().peekable();
+        let mut right = declared_rest.into_iter().peekable();
         while left.peek().is_some() || right.peek().is_some() {
             match (left.peek().copied(), right.peek().copied()) {
                 (Some(observed_ms), Some((path, rate_hz, declared_ms))) => {
@@ -1065,6 +1229,15 @@ pub fn check(inputs: Inputs<'_>) -> Report {
                 }
                 (Some(observed_ms), None) => {
                     left.next();
+                    if let Some(path) = unresolved.next() {
+                        rows.push(unresolved_rate(
+                            &node.key,
+                            &path,
+                            Some(observed_ms),
+                            &contract_path,
+                        ));
+                        continue;
+                    }
                     rows.push(Row {
                         node: node.key.clone(),
                         kind: Kind::Timer,
@@ -1105,6 +1278,9 @@ pub fn check(inputs: Inputs<'_>) -> Report {
                 }
                 (None, None) => break,
             }
+        }
+        for path in unresolved {
+            rows.push(unresolved_rate(&node.key, &path, None, &contract_path));
         }
 
         if node.guard_conditions > 0 {
@@ -2142,6 +2318,7 @@ services:
             inventory: None,
             waivers,
             strict: false,
+            timers: &DeclaredTimers::default(),
         })
     }
 
@@ -2280,6 +2457,134 @@ topics:
             ("b.contract.yaml".to_string(), manifest(TALKER_CONTRACT)),
         ])
         .expect("identical declarations compose");
+    }
+
+    /// Issue 3094 -- the island's contract as the island wrote it: the
+    /// `mrm_handler` rate comes from a launch parameter, which the parser
+    /// cannot evaluate, so the parsed contract has no trigger for that path.
+    fn island_contract_with_param_rate() -> String {
+        let literal = "      on_timer:\n        trigger: { timer: { rate: 10Hz } }\n        output:\n          - mrm_state";
+        assert_eq!(
+            ISLAND_CONTRACT.matches(literal).count(),
+            1,
+            "the fixture moved"
+        );
+        ISLAND_CONTRACT.replace(
+            literal,
+            "      on_timer:\n        trigger: { timer: { rate: $(param update_rate) Hz } }\n        output:\n          - mrm_state",
+        )
+    }
+
+    fn run_with_timers(census: &Value, contract: &Manifest, timers: &DeclaredTimers) -> Report {
+        check(Inputs {
+            census,
+            contract,
+            contract_path: CONTRACT_PATH.to_string(),
+            inventory: None,
+            waivers: &no_waivers(),
+            strict: false,
+            timers,
+        })
+    }
+
+    #[test]
+    fn a_param_timer_rate_is_read_from_the_resolved_model() {
+        let yaml = island_contract_with_param_rate();
+        let contract = manifest(&yaml);
+        let mut timers = DeclaredTimers::default();
+        timers
+            .add_contract_text(&yaml)
+            .expect("the fixture is YAML");
+        timers
+            .resolved_hz
+            .insert("/mrm_handler/on_timer".to_string(), 10.0);
+
+        let report = run_with_timers(&island_census(), &contract, &timers);
+
+        assert_eq!(report.errors(), 0, "{}", report.render());
+        assert_eq!(report.confirmed(), 54, "{}", report.render());
+        assert!(
+            report.rows.iter().any(|r| r.node == "mrm_handler"
+                && r.name == "on_timer"
+                && r.verdict == Verdict::Confirmed),
+            "{}",
+            report.render()
+        );
+    }
+
+    #[test]
+    fn a_param_timer_rate_nothing_resolved_is_a_named_error_not_a_missing_timer() {
+        let yaml = island_contract_with_param_rate();
+        let contract = manifest(&yaml);
+        let mut timers = DeclaredTimers::default();
+        timers
+            .add_contract_text(&yaml)
+            .expect("the fixture is YAML");
+
+        let report = run_with_timers(&island_census(), &contract, &timers);
+
+        let unresolved: Vec<&Row> = report.of(Verdict::UnresolvedRate).collect();
+        assert_eq!(unresolved.len(), 1, "{}", report.render());
+        assert_eq!(unresolved[0].node, "mrm_handler");
+        assert_eq!(unresolved[0].name, "on_timer");
+        assert!(
+            unresolved[0].detail.contains("100 ms"),
+            "{}",
+            unresolved[0].detail
+        );
+        assert_eq!(
+            report.of(Verdict::MissingInContract).count(),
+            0,
+            "{}",
+            report.render()
+        );
+        assert_eq!(report.errors(), 1, "{}", report.render());
+        assert!(!Verdict::UnresolvedRate.waivable());
+    }
+
+    #[test]
+    fn an_unresolved_rate_does_not_shift_the_other_timers_pairing() {
+        // Two timers on one node, one of them unresolved: the resolved one must
+        // still pair with its own period whichever sorts first.
+        let yaml = r#"
+version: 1
+nodes:
+  n:
+    paths:
+      fast:
+        trigger: { timer: { rate: $(param fast_rate) Hz } }
+      slow:
+        trigger: { timer: { rate: 1Hz } }
+"#;
+        let contract = manifest(yaml);
+        let mut timers = DeclaredTimers::default();
+        timers.add_contract_text(yaml).expect("the fixture is YAML");
+        let mut n = node("n", 10);
+        n["timers"]
+            .as_array_mut()
+            .expect("timers")
+            .push(json!({ "id": "t2", "kind": "wall", "period_ms": 1000 }));
+        let census = json!({ "census": { "version": 2, "nodes": [n], "parameters": [] } });
+
+        let report = run_with_timers(&census, &contract, &timers);
+
+        let timer_rows: Vec<(&str, Verdict)> = report
+            .rows
+            .iter()
+            .filter(|r| r.kind == Kind::Timer)
+            .map(|r| (r.name.as_str(), r.verdict))
+            .collect();
+        assert!(
+            timer_rows.contains(&("slow", Verdict::Confirmed)),
+            "{}",
+            report.render()
+        );
+        assert!(
+            timer_rows.contains(&("fast", Verdict::UnresolvedRate)),
+            "{}",
+            report.render()
+        );
+        assert_eq!(timer_rows.len(), 2, "{}", report.render());
     }
 
     #[test]
@@ -2626,6 +2931,7 @@ topics:
             inventory: None,
             waivers: &no_waivers(),
             strict: true,
+            timers: &DeclaredTimers::default(),
         });
         assert_eq!(strict.errors(), 10, "{}", strict.render());
         assert!(strict.refuses());
@@ -2710,6 +3016,7 @@ topics:
             inventory: Some(&inventory),
             waivers: &no_waivers(),
             strict: false,
+            timers: &DeclaredTimers::default(),
         });
         assert!(
             report.notes.iter().any(|n| n.contains("max_cbs = 18")),
