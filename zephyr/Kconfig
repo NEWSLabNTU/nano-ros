@@ -1158,22 +1158,6 @@ config NROS_MONITOR_ARM_ON_CALL
       never calls is still monitored.
 
 
-# prompt: VLAN tag of the board network file's interface
-config NROS_NET_VLAN_TAG
-    int
-    default 0
-    range 0 4094
-    help
-      0: untagged, nothing is done. 1-4094: at boot (APPLICATION level) the
-      first Ethernet interface is tagged with this id, the VLAN interface takes
-      the NET_CONFIG_MY_IPV4_* address (or a DHCPv4 lease) and becomes the
-      default interface, and the boot waits for its IPv4 address up to
-      NET_CONFIG_INIT_TIMEOUT. `nros build` renders it from the board network
-      file's `vlan = <tag>` beside NET_VLAN, NET_CONFIG_SETTINGS and
-      NET_CONFIG_AUTO_INIT=n; the Zephyr platform's net_vlan.c applies it. Not a
-      setting: state the tag in the board network file.
-
-
 # prompt: /parameter_events publisher history depth
 config NROS_PARAMS_EVENTS_DEPTH
     int
@@ -3885,6 +3869,24 @@ configdefault NET_SOCKETS_SERVICE_STACK_SIZE
 # image, and a conf assignment (the XRCE snippet's) wins over both.
 configdefault HEAP_MEM_POOL_SIZE
     default 8192
+
+# The VLAN tag a board network file states on its interface (`vlan = <tag>`).
+# `nros build` renders it with the interface's address in Zephyr's own
+# NET_CONFIG_MY_IPV4_* rows and NET_CONFIG_AUTO_INIT=n; the module then tags
+# the first Ethernet interface and configures the VLAN interface Zephyr
+# attaches to it (packages/platform/nros-platform-zephyr/src/net_vlan.c).
+config NROS_NET_VLAN_TAG
+    int "VLAN tag of the board network file's interface"
+    default 0
+    range 0 4094
+    help
+      0: untagged, nothing is done. 1-4094: at boot (APPLICATION level) the
+      first Ethernet interface is tagged with this id, the VLAN interface
+      takes the NET_CONFIG_MY_IPV4_* address (or a DHCPv4 lease) and becomes
+      the default interface, and the boot waits for its IPv4 address up to
+      NET_CONFIG_INIT_TIMEOUT. Needs NET_VLAN and NET_CONFIG_SETTINGS with
+      NET_CONFIG_AUTO_INIT off, as the rendered fragment states. Set by the
+      rendered fragment, not by hand.
 
 endif # NROS
 
