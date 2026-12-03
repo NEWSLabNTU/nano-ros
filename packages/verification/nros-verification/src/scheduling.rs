@@ -1,52 +1,52 @@
-/// Real-time scheduling proofs (Phase 31.2, updated Phase 56.1)
-///
-/// Proves bounded, predictable behavior of the executor's timer and trigger
-/// subsystems. These are the prerequisite for WCET analysis and schedulability proofs.
-///
-/// ## Trust levels
-///
-/// **Ghost model** (shared from `nros-ghost-types`, validated by production tests):
-/// - `TimerGhost` / `TimerModeGhost` — mirrors `TimerState` / `TimerMode`.
-///   Registered via `external_type_specification`.
-///
-/// **Pure math** (no link to production code):
-/// - Trigger spec functions (`trigger_any`, `trigger_all`, `trigger_one`,
-///   `trigger_all_of`, `trigger_any_of`) model the 6 deterministic variants
-///   of `nros_node::Trigger`.  The `Trigger` enum itself is **not** registered
-///   with Verus because it contains fn-pointer variants (`Predicate`,
-///   `RawPredicate`) that Verus cannot reason about.
-/// - `spin_once_result_consistency` — proves arithmetic identity about the
-///   `any_work() ⟺ total() > 0` relationship.
-///
-/// ## Audit contract
-///
-/// A human auditor should confirm that the spec functions below match the
-/// production `spin_once()` trigger evaluation at `spin.rs:1050-1072`:
-///
-/// ```text
-/// Trigger::Any           => bits & (non_timer_mask | guard_mask) != 0 || non_timer_mask == 0
-/// Trigger::All           => bits & non_timer_mask == non_timer_mask
-/// Trigger::One(id)       => snapshot.is_ready(id)
-/// Trigger::AllOf(set)    => snapshot.all_ready(set)
-/// Trigger::AnyOf(set)    => snapshot.any_ready(set)
-/// Trigger::Always        => true
-/// Trigger::Predicate(f)  => f(&snapshot)        // opaque — not modeled
-/// Trigger::RawPredicate  => callback(...)        // opaque — not modeled
-/// ```
-///
-/// The `Seq<bool>` model used here is equivalent to the `u64` bitmask
-/// representation: `ready[i] ⟺ bits & (1 << i) != 0`.  The bitmask
-/// invariants are separately verified by Kani harnesses in
-/// `nros-node/src/executor/types.rs` (`snapshot_all_ready_correct`,
-/// `snapshot_any_ready_correct`, `snapshot_is_ready_consistent`).
-///
-/// ## Remaining limitations
-///
-/// - `Predicate` and `RawPredicate` are opaque (fn pointer / unsafe extern).
-/// - `SpinOnceResult` requires `zenoh` feature → C FFI deps → can't import.
-/// - `TimerState` fields are `pub(crate)` → can't access from external crate.
-use vstd::prelude::*;
+//! Real-time scheduling proofs
+//!
+//! Proves bounded, predictable behavior of the executor's timer and trigger
+//! subsystems. These are the prerequisite for WCET analysis and schedulability proofs.
+//!
+//! ## Trust levels
+//!
+//! **Ghost model** (shared from `nros-ghost-types`, validated by production tests):
+//! - `TimerGhost` / `TimerModeGhost` — mirrors `TimerState` / `TimerMode`.
+//!   Registered via `external_type_specification`.
+//!
+//! **Pure math** (no link to production code):
+//! - Trigger spec functions (`trigger_any`, `trigger_all`, `trigger_one`,
+//!   `trigger_all_of`, `trigger_any_of`) model the 6 deterministic variants
+//!   of `nros_node::Trigger`.  The `Trigger` enum itself is **not** registered
+//!   with Verus because it contains fn-pointer variants (`Predicate`,
+//!   `RawPredicate`) that Verus cannot reason about.
+//! - `spin_once_result_consistency` — proves arithmetic identity about the
+//!   `any_work() ⟺ total() > 0` relationship.
+//!
+//! ## Audit contract
+//!
+//! A human auditor should confirm that the spec functions below match the
+//! production `spin_once()` trigger evaluation at `spin.rs:1050-1072`:
+//!
+//! ```text
+//! Trigger::Any           => bits & (non_timer_mask | guard_mask) != 0 || non_timer_mask == 0
+//! Trigger::All           => bits & non_timer_mask == non_timer_mask
+//! Trigger::One(id)       => snapshot.is_ready(id)
+//! Trigger::AllOf(set)    => snapshot.all_ready(set)
+//! Trigger::AnyOf(set)    => snapshot.any_ready(set)
+//! Trigger::Always        => true
+//! Trigger::Predicate(f)  => f(&snapshot)        // opaque — not modeled
+//! Trigger::RawPredicate  => callback(...)        // opaque — not modeled
+//! ```
+//!
+//! The `Seq<bool>` model used here is equivalent to the `u64` bitmask
+//! representation: `ready[i] ⟺ bits & (1 << i) != 0`.  The bitmask
+//! invariants are separately verified by Kani harnesses in
+//! `nros-node/src/executor/types.rs` (`snapshot_all_ready_correct`,
+//! `snapshot_any_ready_correct`, `snapshot_is_ready_consistent`).
+//!
+//! ## Remaining limitations
+//!
+//! - `Predicate` and `RawPredicate` are opaque (fn pointer / unsafe extern).
+//! - `SpinOnceResult` requires `zenoh` feature → C FFI deps → can't import.
+//! - `TimerState` fields are `pub(crate)` → can't access from external crate.
 use nros_ghost_types::{TimerGhost, TimerModeGhost};
+use vstd::prelude::*;
 
 verus! {
 

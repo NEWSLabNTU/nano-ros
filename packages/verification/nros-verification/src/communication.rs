@@ -1,19 +1,19 @@
-/// Communication reliability proofs (Phase 31.3)
-///
-/// Proves CDR alignment correctness, serialization safety invariants, and
-/// parameter server resource capacity — properties that applications depend on
-/// for correct communication.
-///
-/// ## Trust levels
-///
-/// **Ghost model** (shared from `nano-ros-ghost-types`, validated by production tests):
-/// - `CdrGhost` — used here for position monotonicity and serialization safety proofs.
-/// - `ParamServerGhost` — mirrors `ParameterServer` private fields (`count`, capacity).
-///
-/// **Pure math** (no link to production code):
-/// - CDR alignment padding spec function and its correctness proofs.
-use vstd::prelude::*;
+//! Communication reliability proofs
+//!
+//! Proves CDR alignment correctness, serialization safety invariants, and
+//! parameter server resource capacity — properties that applications depend on
+//! for correct communication.
+//!
+//! ## Trust levels
+//!
+//! **Ghost model** (shared from `nano-ros-ghost-types`, validated by production tests):
+//! - `CdrGhost` — used here for position monotonicity and serialization safety proofs.
+//! - `ParamServerGhost` — mirrors `ParameterServer` private fields (`count`, capacity).
+//!
+//! **Pure math** (no link to production code):
+//! - CDR alignment padding spec function and its correctness proofs.
 use nros_ghost_types::{CdrGhost, ParamServerGhost};
+use vstd::prelude::*;
 
 verus! {
 

@@ -1,25 +1,25 @@
-/// CDR serialization correctness proofs (Phase 31.3)
-///
-/// Proves round-trip integrity for CDR-encoded primitives and structural properties
-/// of the writer/reader state machine.
-///
-/// ## Trust levels
-///
-/// **Transparent types** (via `external_type_specification` without `external_body`):
-/// - `SerError` — simple pub enum with 3 variants. Verus can match on `BufferTooSmall`,
-///   `StringTooLong`, `SequenceTooLong`.
-/// - `DeserError` — simple pub enum with 5 variants. Verus can match on `UnexpectedEof`,
-///   `InvalidData`, `InvalidUtf8`, `CapacityExceeded`, `InvalidHeader`.
-///
-/// **Ghost model** (shared from `nano-ros-ghost-types`, validated by production tests):
-/// - `CdrGhost` — mirrors `CdrWriter`/`CdrReader` private fields (`buf` as `buf_len`,
-///   `pos`, `origin`). Registered via `external_type_specification`.
-///
-/// **Pure math** (no link to production code):
-/// - Little-endian encoding spec functions and round-trip proofs — prove that the
-///   byte-level encoding is invertible for all values of each type.
-use vstd::prelude::*;
+//! CDR serialization correctness proofs
+//!
+//! Proves round-trip integrity for CDR-encoded primitives and structural properties
+//! of the writer/reader state machine.
+//!
+//! ## Trust levels
+//!
+//! **Transparent types** (via `external_type_specification` without `external_body`):
+//! - `SerError` — simple pub enum with 3 variants. Verus can match on `BufferTooSmall`,
+//!   `StringTooLong`, `SequenceTooLong`.
+//! - `DeserError` — simple pub enum with 5 variants. Verus can match on `UnexpectedEof`,
+//!   `InvalidData`, `InvalidUtf8`, `CapacityExceeded`, `InvalidHeader`.
+//!
+//! **Ghost model** (shared from `nano-ros-ghost-types`, validated by production tests):
+//! - `CdrGhost` — mirrors `CdrWriter`/`CdrReader` private fields (`buf` as `buf_len`,
+//!   `pos`, `origin`). Registered via `external_type_specification`.
+//!
+//! **Pure math** (no link to production code):
+//! - Little-endian encoding spec functions and round-trip proofs — prove that the
+//!   byte-level encoding is invertible for all values of each type.
 use nros_ghost_types::CdrGhost;
+use vstd::prelude::*;
 
 verus! {
 

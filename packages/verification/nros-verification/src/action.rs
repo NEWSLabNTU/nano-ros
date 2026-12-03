@@ -1,21 +1,21 @@
-/// GoalStatusCode state machine proofs (Phase 31.4)
-///
-/// Proves correctness of the ROS 2 action GoalStatusCode lifecycle: terminal/active
-/// disjointness, status code round-trip, and transition DAG structure.
-///
-/// ## Trust levels
-///
-/// **Formally linked** (via `assume_specification` + `external_type_specification`):
-/// - `GoalStatusCode` — transparent enum registered via `external_type_specification`
-///   (without `external_body`). Verus can match on all 7 variants directly.
-/// - `GoalStatusCode::is_terminal()` — linked to `is_terminal_spec` via `assume_specification`.
-/// - `GoalStatusCode::is_active()` — linked to `is_active_spec` via `assume_specification`.
-/// - `GoalStatusCode::from_i8()` — linked to `from_i8_spec` via `assume_specification`.
-///
-/// **Pure math** (no link to production code):
-/// - `transition_validity` — transition DAG property proved via ranking function.
-use vstd::prelude::*;
+//! GoalStatusCode state machine proofs
+//!
+//! Proves correctness of the ROS 2 action GoalStatusCode lifecycle: terminal/active
+//! disjointness, status code round-trip, and transition DAG structure.
+//!
+//! ## Trust levels
+//!
+//! **Formally linked** (via `assume_specification` + `external_type_specification`):
+//! - `GoalStatusCode` — transparent enum registered via `external_type_specification`
+//!   (without `external_body`). Verus can match on all 7 variants directly.
+//! - `GoalStatusCode::is_terminal()` — linked to `is_terminal_spec` via `assume_specification`.
+//! - `GoalStatusCode::is_active()` — linked to `is_active_spec` via `assume_specification`.
+//! - `GoalStatusCode::from_i8()` — linked to `from_i8_spec` via `assume_specification`.
+//!
+//! **Pure math** (no link to production code):
+//! - `transition_validity` — transition DAG property proved via ranking function.
 use nros_core::GoalStatusCode;
+use vstd::prelude::*;
 
 verus! {
 

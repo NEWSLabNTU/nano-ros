@@ -1,35 +1,35 @@
-/// Executor progress guarantee proofs (Phase 37.3)
-///
-/// Proves that the executor never silently drops available work. When a
-/// subscription message, service request, or timer is ready, `spin_once()`
-/// must either process it or return an explicit error — no silent stalls.
-///
-/// ## Module structure
-///
-/// - **Spec functions**: Model the per-kind steps of the executor these
-///   proofs were written against (~~`process_subscriptions`~~,
-///   `process_services`, ~~`process_timers`~~) and its full `spin_once`
-///   control flow. Today's `Executor::spin_once` dispatches the whole ready
-///   set in one pass; the models were not re-derived from it.
-///
-/// - **Delivery guarantee proofs**: Every ready subscription/service is
-///   consumed or reported as an error. Timers fire unconditionally.
-///
-/// - **Trigger proofs**: `Always` and `Any` triggers guarantee progress.
-///
-/// ## Trust levels
-///
-/// **Pure math** (from scheduling.rs):
-/// - `trigger_any` — spec for `Trigger::Any` variant.
-///
-/// **Ghost model** (validated by production tests in executor.rs):
-/// - `SpinOnceResultGhost` — mirrors `SpinOnceResult` with error counters.
-///
-/// **Pure math** (no link to production code):
-/// - `count_true`, `process_subscriptions_spec`, `process_services_spec`,
-///   `process_timers_spec` — recursive counting functions over sequences.
-use vstd::prelude::*;
+//! Executor progress guarantee proofs
+//!
+//! Proves that the executor never silently drops available work. When a
+//! subscription message, service request, or timer is ready, `spin_once()`
+//! must either process it or return an explicit error — no silent stalls.
+//!
+//! ## Module structure
+//!
+//! - **Spec functions**: Model the per-kind steps of the executor these
+//!   proofs were written against (~~`process_subscriptions`~~,
+//!   `process_services`, ~~`process_timers`~~) and its full `spin_once`
+//!   control flow. Today's `Executor::spin_once` dispatches the whole ready
+//!   set in one pass; the models were not re-derived from it.
+//!
+//! - **Delivery guarantee proofs**: Every ready subscription/service is
+//!   consumed or reported as an error. Timers fire unconditionally.
+//!
+//! - **Trigger proofs**: `Always` and `Any` triggers guarantee progress.
+//!
+//! ## Trust levels
+//!
+//! **Pure math** (from scheduling.rs):
+//! - `trigger_any` — spec for `Trigger::Any` variant.
+//!
+//! **Ghost model** (validated by production tests in executor.rs):
+//! - `SpinOnceResultGhost` — mirrors `SpinOnceResult` with error counters.
+//!
+//! **Pure math** (no link to production code):
+//! - `count_true`, `process_subscriptions_spec`, `process_services_spec`,
+//!   `process_timers_spec` — recursive counting functions over sequences.
 use super::scheduling::trigger_any;
+use vstd::prelude::*;
 
 verus! {
 

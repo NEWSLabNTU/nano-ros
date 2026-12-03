@@ -1,26 +1,26 @@
-/// E2E Safety Protocol proofs (Phase 35.8)
-///
-/// Proves properties of the CRC-32/ISO-HDLC integrity check and sequence
-/// tracking in `nros-rmw/src/safety.rs`.
-///
-/// ## Proofs
-///
-/// 1. **`crc32_determinism`** — same input always produces same CRC
-/// 2. **`crc32_single_bit_detection`** — flipping any single bit in 1-byte data changes CRC
-/// 3. **`validator_sequence_monotonicity`** — normal message increments expected_seq
-/// 4. **`gap_detection_completeness`** — gap equals msg_seq - expected_seq when msg_seq > expected_seq
-/// 5. **`is_valid_correctness`** — is_valid iff gap==0, not duplicate, CRC checked and good
-///
-/// ## Trust levels
-///
-/// **Ghost model** (shared from `nros-ghost-types`, validated by production tests):
-/// - `IntegrityStatusGhost` — mirrors `IntegrityStatus` with decomposed Option<bool>
-/// - `SafetyValidatorGhost` — mirrors `SafetyValidator` private fields
-///
-/// **Pure math** (no link to production code):
-/// - CRC-32 spec functions model the table-based algorithm using unrolled polynomial division
-use vstd::prelude::*;
+//! E2E Safety Protocol proofs
+//!
+//! Proves properties of the CRC-32/ISO-HDLC integrity check and sequence
+//! tracking in `nros-rmw/src/safety.rs`.
+//!
+//! ## Proofs
+//!
+//! 1. **`crc32_determinism`** — same input always produces same CRC
+//! 2. **`crc32_single_bit_detection`** — flipping any single bit in 1-byte data changes CRC
+//! 3. **`validator_sequence_monotonicity`** — normal message increments expected_seq
+//! 4. **`gap_detection_completeness`** — gap equals msg_seq - expected_seq when msg_seq > expected_seq
+//! 5. **`is_valid_correctness`** — is_valid iff gap==0, not duplicate, CRC checked and good
+//!
+//! ## Trust levels
+//!
+//! **Ghost model** (shared from `nros-ghost-types`, validated by production tests):
+//! - `IntegrityStatusGhost` — mirrors `IntegrityStatus` with decomposed Option<bool>
+//! - `SafetyValidatorGhost` — mirrors `SafetyValidator` private fields
+//!
+//! **Pure math** (no link to production code):
+//! - CRC-32 spec functions model the table-based algorithm using unrolled polynomial division
 use nros_ghost_types::{IntegrityStatusGhost, SafetyValidatorGhost};
+use vstd::prelude::*;
 
 verus! {
 

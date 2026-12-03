@@ -10,9 +10,7 @@ use nros::prelude::*;
 // The board's panic provider, linked by the crate root.
 use panic_semihosting as _;
 // The board crate, named directly by this owned entry (RFC-0071 D19).
-use nros_board_mps2_an385::{
-    self, Config, println, run_bare,
-};
+use nros_board_mps2_an385::{self, Config, println, run_bare};
 
 // phase-271 (issue #110) — this bench is a no-alloc `rmw-cffi` bare-metal target,
 // so it can't use the `alloc`-only `Executor::open` (which leaks a default
