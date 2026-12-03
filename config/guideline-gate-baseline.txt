@@ -293,7 +293,6 @@ host-send-nosignal
 host-tool-path-literals
 host-triple-literals
 hosted-cxx-opt-in
-image-crate-bundling-agreement
 image-knob-readers
 image-launch-files
 image-locator-bake

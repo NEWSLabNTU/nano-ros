@@ -398,13 +398,6 @@ pub struct RmwDispatchArgs {
     /// dispatching one. This is what feeds `NROS_RMW_KNOWN`.
     #[arg(long)]
     pub known: bool,
-
-    /// With `--known`: print `name<TAB>ON|OFF` per backend, whether a
-    /// generated image crate bundles it into the image's own staticlib (a
-    /// Rust backend with a register crate). The Rust side of the gate that
-    /// holds `cmake/NanoRosImageCrate.cmake`'s own decision to it.
-    #[arg(long, requires = "known", conflicts_with = "lines")]
-    pub image_bundles: bool,
 }
 
 #[derive(Debug, ClapArgs)]
@@ -1040,14 +1033,6 @@ fn run_rmw_dispatch(args: RmwDispatchArgs) -> Result<()> {
 
     if args.known {
         let names = known_rmw_in(&scan);
-        if args.image_bundles {
-            for n in &names {
-                let r = resolve_rmw_in(&scan, n).map_err(|e| eyre!("{n}: {e}"))?;
-                let on = r.descriptor.image_crate_bundles();
-                println!("{n}\t{}", if on { "ON" } else { "OFF" });
-            }
-            return Ok(());
-        }
         if args.lines {
             println!("NROS_RMW_KNOWN\t{}", names.join(";"));
         } else {
@@ -1164,6 +1149,14 @@ pub fn dispatch_rows(
         // depend on the backend crate directly and anchor its registration,
         // instead of selecting it through an `nros-c` / `nros-cpp` feature.
         ("NROS_RMW_REGISTER_CRATE", d.register_crate.clone()),
+        // Issue 2726 -- whether a generated image crate bundles this backend,
+        // decided once, here (`RmwDescriptor::image_crate_bundles`, which the
+        // NuttX make road's refusal also asks). `nros_image_backend()` reads
+        // the row instead of deciding it again from the two above.
+        (
+            "NROS_RMW_IMAGE_BUNDLED",
+            bool_cmake(d.image_crate_bundles()).to_string(),
+        ),
         ("NROS_RMW_REGISTER_FN", d.register_fn.clone()),
         (
             "NROS_RMW_REGISTER_DIR",
