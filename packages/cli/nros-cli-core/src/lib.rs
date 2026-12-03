@@ -7,6 +7,8 @@
 pub mod abi_guard;
 /// issue 2667 — does a built image link an allocator (`nros image check --no-alloc`).
 pub mod alloc_scan;
+/// issue 3098 — the objects a CMake link command named, which `--tier unified` reads.
+pub mod link_inputs;
 pub mod process_env;
 
 /// phase-527 W3 (RFC-0119 D5) — the runner and command contract, re-exported

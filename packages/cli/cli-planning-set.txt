@@ -75,6 +75,7 @@
 - packages/cli/nros-cli-core/src/codegen/entry/parity.rs
 - packages/cli/nros-cli-core/src/compat/tests.rs
 - packages/cli/nros-cli-core/src/launcher_protocol.rs
+- packages/cli/nros-cli-core/src/link_inputs.rs
 - packages/cli/nros-cli-core/src/process_env.rs
 - packages/cli/nros-cli-core/src/test_support.rs
 - packages/cli/nros-cli-core/testdata

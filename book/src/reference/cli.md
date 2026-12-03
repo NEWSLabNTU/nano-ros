@@ -1269,7 +1269,7 @@ Options:
           Read this linked image instead of the one `nros build` made. May be given more than once
 
       --objects <PATH>
-          With `--tier unified`: the objects, archives or build directories to read. Default: the image's build directory
+          With `--tier unified`: the objects, archives or build directories to read. Default: for a CMake or west build, the objects and archives its link command gave the linker; for a cargo build, its target directory
 
       --package <NAME>
           With `--tier unified`: read only this package's objects, so a finding names code you wrote rather than the platform. May be given more than once
