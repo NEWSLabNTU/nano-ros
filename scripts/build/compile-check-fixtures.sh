@@ -384,9 +384,11 @@ stage_tree() {
         # crate with `cargo check`, and reads the models, bindings and leaf
         # settings C1 writes and nothing an image's stages 2-4 do. A full
         # `nros configure` also plans every image and, since issue 3087, exits
-        # non-zero when one is refused, which `n9_workspace`'s `demo_entry`
-        # image is (no launch file, so no model under refuse): the
+        # non-zero when one is refused. `n9_workspace`'s `demo_entry` image is,
+        # by design (#5322): its authored root `[workspace]` is refused by
+        # RFC-0098 D9, and it has no launch file of its own. The
         # `main_macro_form*` rows never planned it, they only compiled.
+        # `nros-cli-core`'s `n9_fixture_image_refused` test pins that shape.
         ( cd "$staged" && "$_sync_cli" dev bindings >/dev/null )
         # issue 1454 — this sync is where `nros-launch-resolve` ran, so THIS row
         # is a function of the launch-resolution toolchain and its stamp must

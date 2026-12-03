@@ -9,6 +9,13 @@
 # with the `board` line below replaced (`cases/main_macro_misuse_unknown_board/`,
 # issue 1656) to prove an unknown board is refused at expansion time;
 # `linux_main_macro_misuse.rs` checks the copy differs in exactly that line.
+#
+# `nros configure` REFUSES this image, and that is intended (#5322): the
+# fixture's root `Cargo.toml` is an authored cargo `[workspace]`, which
+# RFC-0098 D9 refuses for an image, and the image has no launch file. No row
+# builds it: they run the sync (`nros dev bindings`) and `cargo check`. The
+# image is here only because form 1 reads its board from it.
+# `nros-cli-core`'s `n9_fixture_image_refused` test pins that shape.
 
 [system]
 name = "demo_entry"

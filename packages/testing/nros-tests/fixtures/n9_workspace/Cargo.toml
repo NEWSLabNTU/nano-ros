@@ -13,6 +13,10 @@
 # pkg's `main.rs` (one per `nros::main!()` form). All four must
 # compile.
 
+# The `[workspace]` below is why `nros configure` refuses `demo_entry`'s image
+# (RFC-0098 D9, #5322). That is intended: the rows only expand and check
+# the macro, and one workspace lets them share one build of `nros`.
+
 [workspace]
 members = [
     "src/talker_pkg",
