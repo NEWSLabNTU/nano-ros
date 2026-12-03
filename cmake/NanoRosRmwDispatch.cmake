@@ -83,6 +83,9 @@ set(_NROS_RMW_DISPATCH_DIR "${CMAKE_CURRENT_LIST_DIR}"
 #   NROS_RMW_CAPABILITIES           ;-list of capabilities this backend declares
 #   NROS_RMW_FACTS                  ;-list of `[rmw.facts]` as name=ON|OFF (absent = unknown)
 #   NROS_RMW_PER_MESSAGE_HOOK       cmake command run per message type, or ""
+#   NROS_RMW_IMAGE_BUNDLED          ON/OFF — a generated image crate bundles
+#                                   this backend (decided by the CLI; read by
+#                                   `nros_image_backend()`, never re-derived)
 #
 # `NROS_RMW_EXTRA_LINK_LIBS` is GONE (issue 1216). It was read by nothing, and
 # its cyclonedds value — `nros_rmw_cyclonedds;ddsc;stdc++` — was a
@@ -108,6 +111,7 @@ set(_NROS_RMW_DISPATCH_VARS
     NROS_RMW_FACTS
     NROS_RMW_PER_MESSAGE_HOOK
     NROS_RMW_REGISTER_CRATE
+    NROS_RMW_IMAGE_BUNDLED
     NROS_RMW_REGISTER_FN
     NROS_RMW_REGISTER_DIR
     NROS_RMW_PLATFORM_FEATURES
@@ -279,8 +283,13 @@ function(nros_rmw_dispatch rmw)
     # `NROS_RMW_CPP_DEFINE` compiles and means nothing.
     foreach(_v IN LISTS _NROS_RMW_DISPATCH_VARS)
         if(NOT _v IN_LIST _seen)
+            # The rows grow with the tree, so a missing one is almost always
+            # an `nros` older than this cmake tree: say that, not just which.
             message(FATAL_ERROR
-                "nros_rmw_dispatch: the CLI emitted no ${_v} for '${rmw}'.")
+                "nros_rmw_dispatch: the CLI emitted no ${_v} for '${rmw}'. "
+                "The `nros` this configure runs (${_tool}) is older than this "
+                "cmake tree. Rebuild it: `./scripts/bootstrap.sh` "
+                "(contributors: `just setup-cli`).")
         endif()
     endforeach()
     set_property(GLOBAL PROPERTY _NROS_RMW_DISPATCH_${_key}_SET TRUE)

@@ -111,7 +111,9 @@ function(nros_image_backend prefix)
         return()
     endif()
     nros_rmw_dispatch("${_IB_RMW}")
-    if(NOT NROS_RMW_LINK_STRATEGY STREQUAL "umbrella" OR NOT NROS_RMW_REGISTER_CRATE)
+    # Decided once, by the CLI (`RmwDescriptor::image_crate_bundles`): an
+    # umbrella backend with a Rust register crate (issue 2726).
+    if(NOT NROS_RMW_IMAGE_BUNDLED)
         set(${prefix}_BUNDLED FALSE PARENT_SCOPE)
         return()
     endif()

@@ -509,8 +509,8 @@ impl RmwDescriptor {
     /// road whole-archives a [`LINK_CMAKE`] target), so a road that links the
     /// image staticlib ALONE, such as the NuttX make road, cannot build it.
     ///
-    /// The same two facts `nros_image_backend()` reads off the dispatch query
-    /// (`NROS_RMW_LINK_STRATEGY`, `NROS_RMW_REGISTER_CRATE`).
+    /// The one decision: `nros dev rmw dispatch` emits it as
+    /// `NROS_RMW_IMAGE_BUNDLED`, which `nros_image_backend()` reads.
     #[must_use]
     pub fn image_crate_bundles(&self) -> bool {
         self.link_strategy == LINK_UMBRELLA && !self.register_crate.is_empty()
