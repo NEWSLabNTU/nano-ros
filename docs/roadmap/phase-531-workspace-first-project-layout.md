@@ -563,7 +563,29 @@ it. A cross image's owned entry was already census-sized (issue 2433).
 matrix` (tier 2) are green on the migrated tree, with fixture counts unchanged
 from before W6.
 
-- **Status:** OPEN (in progress (2026-11-06))
+> **Acceptance amended 2026-12-03.** The maintainer ruling of 2026-11-12 keeps
+> the templates single-package ("unchanged", RFC-0122 D2), so their sites stay
+> in the W2 allowlist for good, and "empty" cannot hold. The acceptance is: the
+> allowlist (`.config/system-toml-in-bringup-baseline.txt`) holds only template
+> sites, and tier 1 and tier 2 are green with fixture counts unchanged.
+
+- **Status:** OPEN (W6's own leaves are migrated; the allowlist residue belongs to W7 step-3 prep, and issue 2362 blocks acceptance (2026-12-03))
+- Where the allowlist stands (origin/main, 2026-12-03): 17 sites, none of
+  them W6's.
+  - 9 template sites under `examples/templates/` (`ament-workspace-port`,
+    `cpp-port-minimal-publisher`, `rclcpp-compat-smoke`,
+    `topic-state-monitor-port`, each for mps2-an385-freertos and zephyr, and
+    `zephyr-byo/app`). They stay, under the amended acceptance.
+  - 8 nros-tests sites, which are W7 step-3 prep: `bins/ament-census-port`
+    (PR #5337), `fixtures/n9_workspace` (PR #5333), and
+    `fixtures/n_board_agnostic_run_plan` (two entries),
+    `fixtures/o4_pkg_index_workspace`, `fixtures/o5_nav2_compat_smoke` and
+    `fixtures/zephyr_self_pkg` (two entries), which have no PR yet.
+- **Open blocker: issue 2362** (the Zephyr boot-report cell, whose short
+  arena the compile-time arena oracle refuses on the workspace road). The
+  row builds with a derived arena and its test skips naming the issue. It
+  needs a decision, which the manager is taking to the maintainer: keep the
+  cell under some other spelling of a short arena, or retire it.
 
 - Issue 2298 fixed (PR #3208, merged 2026-11-06): a workspace image derives its payload classes and take
   buffer over its own message closure, with the leaf road's functions
