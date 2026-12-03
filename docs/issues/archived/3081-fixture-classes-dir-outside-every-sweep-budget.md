@@ -1,12 +1,14 @@
 ---
 id: 3081
 title: "`build/fixture-classes` is outside every runner-sweep budget, so the fixture volume drains past the floor"
-status: open
+status: resolved
 type: bug
 severity: high
 area: [ci, build, testing]
 related: [issue-2840, issue-1353]
 found: 2026-12-02
+resolved: 2026-12-03
+resolved_in: "fix/3081-fixture-classes-sweep-area"
 ---
 
 ## What happens
@@ -69,3 +71,41 @@ which is why this dir needs an area of its own.
 - The "unbudgeted" warning on the runner falls below its 40 GiB threshold.
 - A regression test, following tests/runner-sweep-eviction-order-tests.sh: a sandboxed class root over budget
   has its oldest class removed whole, and nothing outside the sandbox is proposed.
+
+## Resolution (2026-12-03)
+
+Most of this was already fixed on main when the issue was filed: 302b64d362 (issue 2840)
+made `fixture-classes/<class-root>/<key>` a fixtures eviction unit on 2026-12-02 06:33Z.
+The release run above swept with an older copy. The sweep runs the fixture TREE's own
+`runner-sweep.sh`, and that tree was last synced to a release/nros12 commit, which
+predates 302b64d362. On 2026-12-03 the 118 runner hit the same state. The fixtures area
+sat at 276.8 of its 280 GiB budget, 121 GiB was unbudgeted (`fixture-classes` 69.4 GiB,
+`metadata-probe` 17 GiB), and the volume was down to 910 MiB free after job 85. The
+next run-matrix job then failed writing its own event file.
+
+Fixed here:
+
+- `build/metadata-probe/<component>` is a fixtures eviction unit.
+- The fixtures area is also evicted until its volume has
+  `NROS_SWEEP_FIXTURES_FREE_RESERVE_GIB` free. The default is 120: the build's 60 GiB
+  floor plus one run's growth. A budget says how big the area may grow; it does not
+  say the volume has room. On 118 the build root shares `/` with the rest of the host,
+  and the existing 40%-of-volume cap reads 1.4 TB there, so it never applied.
+- `tests/runner-sweep-eviction-order-tests.sh` gained four cases:
+  - a metadata-probe component is evicted coldest first and never reported unbudgeted;
+  - with less free than the reserve, the area is evicted though it is under its budget;
+  - with the clamp off, nothing is evicted (the control);
+  - a reserve the volume already has changes nothing.
+
+  Removing the clamp, or the metadata-probe entry, turns the test red.
+- A `--check` run of the new sweep against 118's live tree reported:
+  `fixtures: 122.2 GiB free on its volume; keeping 120.0 GiB free caps it at 279.0 GiB`.
+  Unbudgeted was 35.3 GiB, below the 40 GiB warning. (By then the two dirs had been
+  deleted by hand to free the runner.)
+
+Not fixed here:
+
+- `packages/testing` (10 GiB) is still unbudgeted.
+- The sweep's version still follows the last job's commit. A run of a release branch
+  leaves the tree on that branch, so the next between-job sweep runs the release's
+  older rules.

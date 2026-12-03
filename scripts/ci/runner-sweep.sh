@@ -92,6 +92,11 @@
 #   NROS_SWEEP_BUDGET_ZEPHYR_GIB    default 14
 #   NROS_SWEEP_BUDGET_FIXTURES_GIB  default 280, capped at 40% of the volume
 #                                   holding the build root (issue 2191)
+#   NROS_SWEEP_FIXTURES_FREE_RESERVE_GIB  default 120 — the fixtures area is
+#                                   also evicted until this much is FREE on its
+#                                   volume (issue 3081): a budget alone assumes
+#                                   the volume has room for it, and a shared one
+#                                   need not. 0 turns the clamp off.
 #   NROS_SWEEP_BUDGET_WORK_GIB      default 40
 #   NROS_SWEEP_CARGO_DAYS           default 21 — host target dirs: prune artifacts older
 #   NROS_SWEEP_BUDGET_CARGO_TARGET_GIB  default 8 — then cap EACH host target dir
@@ -155,6 +160,7 @@ _did()   { _say "  [did]   $*"; }
 
 dirty=0   # 0 = nothing found to sweep; 1 = there was (or would be) work
 attributed_paths=()  # every dir an area measured; _report_unbudgeted reports the rest
+evict_free_reserve=0 # bytes `_evict` keeps free on the area's volume; 0 = no clamp (issue 3081)
 
 # --- where the runner's work dir is ------------------------------------------
 #
@@ -650,6 +656,26 @@ _evict() {
 
     _say "  $area: $(_human "$total") used / $(_human "$budget") budget (high-water $(_human "$hwm"))"
 
+    # issue 3081 — the free-space clamp, for an area that sets one: what the
+    # area may hold is also what it holds now plus what is free, less the
+    # reserve. Measured on the volume of the area's first member (`_scan_area`
+    # counts one filesystem, as `du -x` does).
+    if [ "${evict_free_reserve:-0}" -gt 0 ] && [ "${#members[@]}" -gt 0 ]; then
+        local avail room
+        avail="$(df -P -B1 "${members[0]}" 2>/dev/null | awk 'NR==2 {print $4}' || true)"
+        case "${avail:-}" in
+            ''|*[!0-9]*) _say "  $area: free space unreadable — budget alone applies" ;;
+            *)
+                room=$(( total + avail - evict_free_reserve ))
+                [ "$room" -lt 0 ] && room=0
+                if [ "$room" -lt "$budget" ]; then
+                    _say "  $area: $(_human "$avail") free on its volume; keeping $(_human "$evict_free_reserve") free caps it at $(_human "$room")"
+                    budget="$room"
+                fi
+                ;;
+        esac
+    fi
+
     if [ "$total" -le "$budget" ]; then
         return 0
     fi
@@ -890,7 +916,7 @@ _sweep_disk() {
         return 0
     fi
 
-    local gib=$((1024 * 1024 * 1024))
+    local gib=$((1024 * 1024 * 1024)) d
 
     # --- nros-sdk-zephyr ------------------------------------------------------
     #
@@ -935,6 +961,14 @@ _sweep_disk() {
                 corrosion-cargo example-build example-lint \
                 zephyr-fixture-build compile-check-fixtures; do
         [ -d "$build_root/$kind" ] && cache_dirs+=("$build_root/$kind")
+    done
+    # issue 3081 — the metadata probe's harness builds,
+    # `metadata-probe/<component>` (`nros dev metadata`): 17 GiB on newslab-118,
+    # in no area. A component's dir is the unit; the next probe rebuilds it.
+    for d in "$build_root/metadata-probe" "$repo_root/build/metadata-probe"; do
+        [ -d "$d" ] || continue
+        case " ${cache_dirs[*]} " in *" $d "*) continue ;; esac
+        cache_dirs+=("$d")
     done
     # issue 1353 — two caches one level deeper, outside this list until
     # 2026-10-23, when they were the two largest consumers on newslab-133's
@@ -1004,6 +1038,15 @@ _sweep_disk() {
                 ;;
         esac
     fi
+    # issue 3081 — a budget says how big the area may grow, not that the volume
+    # has room for it. On newslab-118 the build root shares `/` with the rest
+    # of the host: the area sat at 276.8 of 280 GiB, so nothing was evicted,
+    # while the volume was down to 910 MiB free and the next job failed writing
+    # its own event file. The 40% cap above cannot see that (40% of a 3.6 TB
+    # volume is 1.4 TB). So the area is also evicted until the volume has
+    # NROS_SWEEP_FIXTURES_FREE_RESERVE_GIB free: the build's own 60 GiB floor
+    # (#5201) plus one run's growth.
+    evict_free_reserve=$(( ${NROS_SWEEP_FIXTURES_FREE_RESERVE_GIB:-120} * gib ))
     if [ "${#cache_dirs[@]}" -gt 0 ] || [ "${#example_units[@]}" -gt 0 ]; then
         _evict fixtures \
             $(( fixtures_gib * gib )) \
@@ -1013,6 +1056,7 @@ _sweep_disk() {
     else
         _say "  fixtures: no build caches under $build_root"
     fi
+    evict_free_reserve=0
 
     # --- the runner's own work dir -------------------------------------------
     #
