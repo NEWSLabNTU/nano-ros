@@ -122,7 +122,7 @@ _sib = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_sib)  # type: ignore[union-attr]
 
 REQUIRED = ("cell", "date", "verdict", "tests", "run", "where", "evidence")
-OPTIONAL = ("issue", "note")
+OPTIONAL = ("issue", "note", "excluded")
 VERDICTS = ("pass", "fail")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 FN_RE = re.compile(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(")
@@ -1438,6 +1438,7 @@ def evaluate(
             )
         else:
             verified[cid] = e
+        problems.extend(unrecorded_case_problems(who, cid, cell, e, src, declared))
 
     return problems, {
         "runtime": len(cells),
@@ -1447,6 +1448,68 @@ def evaluate(
         "never": len(cells) - len(verified),
     }
 
+
+
+def owed_cases(cid: str, cell: dict, src: str, declared: dict) -> list[str]:
+    """The cases a cell's verdict answers for: on a shared binary, the ones
+    interop::CASE_CELLS gives the cell; otherwise every runnable case of the
+    binary (it has one Runtime cell). Raises on a shape `source_cases` cannot
+    name."""
+    if cell["test"] in declared:
+        return [c for c, owner in declared[cell["test"]].items() if owner == cid]
+    return runnable_cases(src, cell["test"])
+
+
+def unrecorded_case_problems(
+    who: str, cid: str, cell: dict, e: dict, src: str, declared: dict
+) -> list[str]:
+    """A passing verdict names every case its cell owns, or EXCLUDES it with a
+    reason (a `[verdict.excluded]` table of `"<case>" = "<why>"`).
+
+    The live-peer lane runs only the cases a passing verdict recorded
+    (`--list-passing --filters`, issue 1758), so a case assigned to the cell
+    after its verdict was written is run by NO lane, while CASE_CELLS reads as
+    if it were covered. Found 2026-12-03: native-params-per-node-rust-zenoh's
+    verdict (2026-09-12) named two cases, and the `/parameter_events` and
+    past-64 cases assigned to it since had never run anywhere (#4091's
+    follow-up). A failing verdict is exempt: its cases are not run either way.
+    """
+    out: list[str] = []
+    excluded = e.get("excluded", {})
+    if not isinstance(excluded, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in excluded.items()
+    ):
+        return [f"  {who}: `excluded` is not a table of `\"<case>\" = \"<why>\"`."]
+    try:
+        owed = owed_cases(cid, cell, src, declared)
+    except _sib.ParseError:
+        return out  # map_problems already reports the shape
+    for case, why in sorted(excluded.items()):
+        if not why.strip():
+            out.append(f"  {who}: excludes `{case}` with an empty reason.")
+        if case not in owed:
+            out.append(
+                f"  {who}: excludes `{case}`, which is not one of its cases.\n"
+                f"      An exclusion that names nothing hides nothing, and reads as\n"
+                f"      if it did."
+            )
+        if case in e["tests"]:
+            out.append(f"  {who}: both records and excludes `{case}`.")
+    if e.get("verdict") != "pass":
+        return out
+    recorded = {base_case(t) for t in e["tests"]} | set(e["tests"])
+    missing = [c for c in owed if c not in recorded and c not in excluded]
+    if missing:
+        out.append(
+            f"  {who}: passing, and its verdict names {len(missing)} of its cases\n"
+            f"      nowhere: {', '.join(missing)}.\n"
+            f"      The live-peer lane runs only recorded cases, so NO lane runs\n"
+            f"      these. Re-run the cell and record it (`--record {cid} --junit\n"
+            f"      ...`), or exclude it with a reason, after the entry's keys:\n"
+            f"          [verdict.excluded]\n"
+            f"          \"<case>\" = \"<why, naming the issue that records it>\""
+        )
+    return out
 
 # --- the report ----------------------------------------------------------
 
@@ -1672,14 +1735,22 @@ def render(entries: list[dict], header: str) -> str:
     out = [header.rstrip("\n"), ""]
     for e in sorted(entries, key=lambda e: str(e.get("cell", ""))):
         out.append("[[verdict]]")
+        tables = []
         for k in REQUIRED + OPTIONAL:
             if k not in e:
                 continue
             v = e[k]
-            if isinstance(v, list):
+            if isinstance(v, dict):
+                # A sub-table (`excluded`) goes after every key of the entry:
+                # TOML ends the entry's own keys at its first `[header]`.
+                tables.append((k, v))
+            elif isinstance(v, list):
                 out.append(f"{k} = [{', '.join(_toml_str(x) for x in v)}]")
             else:
                 out.append(f"{k} = {_toml_str(v)}")
+        for k, v in tables:
+            out.append(f"[verdict.{k}]")
+            out.extend(f"{_toml_str(a)} = {_toml_str(b)}" for a, b in sorted(v.items()))
         out.append("")
     return "\n".join(out).rstrip("\n") + "\n"
 
@@ -1936,6 +2007,8 @@ def self_test(verbose: bool = False, tmp: Path | None = None) -> None:
 
     problems, stats = evaluate(cells, _OK_LEDGER, src, look, today, owners)
     assert problems == [], f"selftest: rejected a well-formed ledger: {problems}"
+
+    _self_test_unrecorded_cases(cells, src, look, today, owners)
     assert stats == {"runtime": 4, "verified": 1, "passed": 1, "failed": 0,
                      "never": 3}, stats
 
@@ -2030,6 +2103,43 @@ def self_test(verbose: bool = False, tmp: Path | None = None) -> None:
         _self_test_runner_split(Path(td), cells, src, owners)
     if verbose:
         print("check-interop-verdicts: self-test OK")
+
+
+def _self_test_unrecorded_cases(cells, src, look, today, owners) -> None:
+    """A passing cell owes every case it owns: one added after the verdict
+    and neither recorded nor excluded is refused, and an exclusion must name
+    a real case with a reason."""
+    grown = dict(src, alpha_e2e=_ALPHA_RS + """
+#[test]
+fn meets_a_second_peer() {
+    assert!(talks_to(&other));
+}
+""")
+    problems, _ = evaluate(cells, _OK_LEDGER, grown, look, today, owners)
+    assert any("meets_a_second_peer" in p and "NO lane runs" in p for p in problems), (
+        f"selftest: a case added after a passing verdict went unreported: {problems}"
+    )
+    excluded = _OK_LEDGER + 'excluded = { "meets_a_second_peer" = "needs a second peer" }\n'
+    problems, _ = evaluate(cells, excluded, grown, look, today, owners)
+    assert problems == [], f"selftest: an excluded case with a reason was refused: {problems}"
+    # `--record` rewrites the whole ledger through `render`: an exclusion must
+    # survive that as a table, not as the str() of a dict.
+    rendered = render(load_ledger(excluded), "# header\n")
+    assert "[verdict.excluded]" in rendered, f"selftest: render lost the table:\n{rendered}"
+    problems, _ = evaluate(cells, rendered, grown, look, today, owners)
+    assert problems == [], f"selftest: a rendered exclusion was refused: {problems}"
+    recorded = _OK_LEDGER.replace('tests = ["meets_a_peer"]',
+                                  'tests = ["meets_a_peer", "meets_a_second_peer"]')
+    problems, _ = evaluate(cells, recorded, grown, look, today, owners)
+    assert problems == [], f"selftest: a fully recorded verdict was refused: {problems}"
+    for bad, why in (
+        ('excluded = { "meets_a_second_peer" = " " }\n', "an empty reason"),
+        ('excluded = { "no_such_case" = "x" }\n', "a case the cell does not own"),
+        ('excluded = { "meets_a_peer" = "x" }\n', "a case it also records"),
+        ('excluded = ["meets_a_second_peer"]\n', "a list, not a table"),
+    ):
+        problems, _ = evaluate(cells, _OK_LEDGER + bad, grown, look, today, owners)
+        assert problems, f"selftest: an exclusion with {why} was accepted"
 
 
 def _self_test_runner_split(
