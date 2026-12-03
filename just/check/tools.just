@@ -367,6 +367,7 @@ issue-claim:
 # draft, `no-auto-merge`, a merge-queue removal since the last push or
 # ready-for-review), the enqueue condition (CLEAN only, pinned to the judged
 # commit) and the GraphQL parsing. Buildless, offline, ~0.1 s.
+# guideline: none -- the merge automation's arming rules; no guideline states them yet
 [private]
 arm-auto-merge:
     @python3 scripts/ci/arm-auto-merge.py --gate
