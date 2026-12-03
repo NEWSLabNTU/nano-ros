@@ -763,6 +763,7 @@ rmw-choice:
 # Its `[[pending]]` entries (classified rows not yet folded) only shrink.
 # Buildless; the self-test plants a hand `config NROS_X` and a typed field and
 # requires both named.
+# guideline: GL-0140
 [private]
 hand-kept-config-lists:
     @python3 scripts/check/check-hand-kept-config-lists.py
