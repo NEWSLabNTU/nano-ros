@@ -12,6 +12,11 @@ name: pr-release-checks
 #   reads 32-bit ARM images only). Never silent.
 # - More than 6 rows to build defers to the lanes, and says so. A pull
 #   request touching no row is a green "nothing to check".
+# - The identity budget (`just check artifact-identity-budget`) measures ONE
+#   host row, the native mixed workspace. It runs when the pull request
+#   touches that row or the cmake/corrosion wiring its identity axes come
+#   from (pr-release-scope.py IDENTITY_WIRING), and is otherwise a "not
+#   touched" line in the summary.
 # - ADVISORY: not in the required `CI` context. It stays advisory until it
 #   has been green for a week (agreed with 243, 2026-12-02).
 # - No `paths:` filter, deliberately: the scope decides inside the job, so
@@ -64,11 +69,15 @@ jobs:
               print(f"- NOT RUN board `{b}`: no row names its board package; the lanes measure it")
           if s["reason"]:
               print(f"\n{s['reason']}")
+          i = s["identity"]
+          print(f"\n- identity budget: {'RUN' if i['run'] else 'NOT RUN'} ({i['why']})")
           PY
           n=$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["build"]))' "$RUNNER_TEMP/scope.json")
           echo "rows=$n" >> "$GITHUB_OUTPUT"
+          id=$(python3 -c 'import json,sys; print("true" if json.load(open(sys.argv[1]))["identity"]["run"] else "false")' "$RUNNER_TEMP/scope.json")
+          echo "identity=$id" >> "$GITHUB_OUTPUT"
       - name: Build the in-tree nros CLI
-        if: ${{ steps.scope.outputs.rows != '0' }}
+        if: ${{ steps.scope.outputs.rows != '0' || steps.scope.outputs.identity == 'true' }}
         uses: ./.github/actions/setup-nros-cli
         with:
           launch-resolve: 'false'
@@ -97,3 +106,18 @@ jobs:
         run: |
           source ./activate.sh
           python3 scripts/check-max-frame.py
+      - name: Build the identity budget's row (native mixed workspace)
+        if: ${{ steps.scope.outputs.identity == 'true' }}
+        run: |
+          set -euo pipefail
+          source ./activate.sh
+          if ! row="$(sed -n 's/^IDENTITY_BUDGET_ROW="\(.*\)"$/\1/p' scripts/check-artifact-identity-budget.sh)" || [ -z "$row" ]; then
+            echo "::error::could not read IDENTITY_BUDGET_ROW"; exit 1
+          fi
+          just setup linux
+          scripts/build/workspace-fixtures-build.sh linux mixed --id "$row"
+      - name: check artifact-identity-budget over that row
+        if: ${{ steps.scope.outputs.identity == 'true' }}
+        run: |
+          source ./activate.sh
+          just check artifact-identity-budget

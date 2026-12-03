@@ -27,7 +27,14 @@ None at all is a green "nothing to check". Never silent.
     pr-release-scope.py --self-test
 
 Output (--json): {"build": [ids], "not_run": [{"id", "why"}], "boards": [pkgs],
-"deferred": bool, "reason": str}.
+"deferred": bool, "reason": str, "identity": {"run": bool, "why": str}}.
+
+THE IDENTITY BUDGET (`just check artifact-identity-budget`) measures ONE row,
+the native mixed workspace (its id is read from the budget script, never
+spelled here), so it runs on a pull request that touches that row or the
+cmake/corrosion wiring its three identity axes come from (IDENTITY_WIRING),
+and is otherwise reported "not touched". Max-frame's 32-bit ARM scope does not
+apply to it: the row is a host build.
 """
 from __future__ import annotations
 
@@ -46,6 +53,41 @@ CAP = 6
 ARM_HOSTED = {"freertos", "baremetal"}
 ARM_LANES_ONLY = {"nuttx": "a NuttX row: it needs a NuttX kernel build, which the PR job does not provision"}
 LANES = "tier 2 (run-matrix) and the tier-2 nightly"
+IDENTITY_SCRIPT = "scripts/check-artifact-identity-budget.sh"
+# The files that decide how many times the mixed workspace compiles a crate:
+# the corrosion roots (R2), the explicit host --target (R3, in the codegen
+# core's _nros_resolve_rust_target), the cargo profile (its third axis), and
+# the per-package FFI crate template (R1's copies). The self-test refuses a
+# name that left the tree, so a rename cannot silently narrow the scope.
+IDENTITY_WIRING = (
+    IDENTITY_SCRIPT,
+    "cmake/NanoRosCargoProfile.cmake",
+    "cmake/NanoRosRootProfiles.cmake",
+    "cmake/NanoRosCorrosion.cmake",
+    "cmake/NanoRosCorrosionEnv.cmake",
+    "cmake/NanoRosRuntimeCrate.cmake",
+    "cmake/NanoRosImageCrate.cmake",
+    "cmake/NanoRosCodegenCore.cmake",
+    "cmake/cpp_ffi_Cargo.toml.in",
+)
+
+
+def identity_row(root: Path = ROOT) -> str:
+    """The row the identity budget measures, as its script names it."""
+    for line in (root / IDENTITY_SCRIPT).read_text(encoding="utf-8").splitlines():
+        if line.startswith("IDENTITY_BUDGET_ROW="):
+            return line.split("=", 1)[1].strip().strip('"\'')
+    raise SystemExit(f"pr-release-scope: {IDENTITY_SCRIPT} names no IDENTITY_BUDGET_ROW")
+
+
+def identity_scope(changed: list[str], touched: set[str], row: str) -> dict:
+    """Whether this pull request runs the identity budget, and why."""
+    wiring = sorted(c for c in changed if c in IDENTITY_WIRING)
+    if row in touched:
+        return {"run": True, "why": f"the pull request touches row `{row}`"}
+    if wiring:
+        return {"run": True, "why": "the pull request changes its wiring: " + ", ".join(wiring)}
+    return {"run": False, "why": f"not touched: neither row `{row}` nor its cmake/corrosion wiring changed"}
 
 
 def _fm():
@@ -95,7 +137,8 @@ def raw_rows(text: str) -> tuple[dict[str, dict], dict]:
 
 
 def scope(changed: list[str], head: dict[str, dict], base: dict[str, dict], fm,
-          cap: int = CAP, head_raw=None, base_raw=None, workspace_keys=None) -> dict:
+          cap: int = CAP, head_raw=None, base_raw=None, workspace_keys=None,
+          id_row: str = "workspace-mixed-native") -> dict:
     """`head`: every loaded row by key. `head_raw`/`base_raw`: `raw_rows` of the
     two manifests; without them `head` and `base` are compared directly."""
     if head_raw is None:
@@ -118,7 +161,8 @@ def scope(changed: list[str], head: dict[str, dict], base: dict[str, dict], fm,
             not_run.append({"id": i, "why": why})
         else:
             build.append({"id": i, "platform": head[i]["platform"], "lang": head[i]["lang"]})
-    out = {"build": build, "not_run": not_run, "boards": boards, "deferred": False, "reason": ""}
+    out = {"build": build, "not_run": not_run, "boards": boards, "deferred": False, "reason": "",
+           "identity": identity_scope(changed, touched, id_row)}
     if len(build) > cap:
         out["deferred"] = True
         out["reason"] = (f"{len(build)} rows to build, over the cap of {cap}: "
@@ -182,10 +226,35 @@ def self_test() -> int:
     r = scope(["examples/u/a", "examples/s/a"], nut, nut, fm, workspace_keys={"u"})
     if r["build"] or sorted(x["id"] for x in r["not_run"]) != ["s", "u"]:
         bad.append("a NuttX row and a single-node row are NOT RUN, with why")
+    # The identity budget, both ways: its row or its wiring runs it; a
+    # FreeRTOS-only change and a docs change do not, and say "not touched".
+    mixed = dict(base)
+    mixed["m"] = {"id": "m", "platform": "linux", "lang": "mixed", "dir": "examples/workspaces/mixed"}
+    r = scope(["examples/workspaces/mixed/src/x.rs"], mixed, mixed, fm, id_row="m")
+    if not r["identity"]["run"] or "row `m`" not in r["identity"]["why"]:
+        bad.append(f"a change under the identity row runs the identity budget ({r['identity']})")
+    r = scope(["cmake/NanoRosCargoProfile.cmake"], mixed, mixed, fm, id_row="m")
+    if not r["identity"]["run"] or "NanoRosCargoProfile" not in r["identity"]["why"]:
+        bad.append("a change to the budget's cmake wiring runs it")
+    r = scope(["examples/fr/rust/talker/src/main.rs"], mixed, mixed, fm, id_row="m")
+    if r["identity"]["run"] or "not touched" not in r["identity"]["why"]:
+        bad.append("a FreeRTOS-only change does not run the identity budget, and says so")
+    r = scope(["docs/x.md"], mixed, mixed, fm, id_row="m")
+    if r["identity"]["run"]:
+        bad.append("a docs change does not run the identity budget")
+    gone = [f for f in IDENTITY_WIRING if not (ROOT / f).exists()]
+    if gone:
+        bad.append(f"IDENTITY_WIRING names files that are gone: {gone}")
+    try:
+        row = identity_row()
+        if row not in rows(_fm(), str(ROOT / MANIFEST)):
+            bad.append(f"the identity budget's row `{row}` is not in {MANIFEST}")
+    except SystemExit as e:
+        bad.append(str(e))
     if bad:
         print("pr-release-scope self-test: FAILED: " + "; ".join(bad), file=sys.stderr)
         return 1
-    print("pr-release-scope self-test: OK (8 checks)", file=sys.stderr)
+    print("pr-release-scope self-test: OK (14 checks)", file=sys.stderr)
     return 0
 
 
@@ -205,7 +274,7 @@ def main(argv: list[str]) -> int:
     except Exception:  # noqa: BLE001 -- HistoryUnknown, or no manifest at the base
         base_text = ""  # no manifest at the base: every authored row is new
     ws = {row_key(e) for e in fm.load_workspace_fixtures(str(ROOT / MANIFEST))}
-    out = scope(sorted(set(changed)), head, {}, fm, workspace_keys=ws,
+    out = scope(sorted(set(changed)), head, {}, fm, workspace_keys=ws, id_row=identity_row(),
                 head_raw=raw_rows((ROOT / MANIFEST).read_text(encoding="utf-8")),
                 base_raw=raw_rows(base_text))
     if "--json" in argv:
@@ -218,6 +287,7 @@ def main(argv: list[str]) -> int:
             print(f"NOT RUN board {b}: no row names its board package; measured by {LANES}")
         if out["reason"]:
             print(out["reason"])
+        print(f"identity budget: {'RUN' if out['identity']['run'] else 'NOT RUN'} -- {out['identity']['why']}")
     return 0
 
 
