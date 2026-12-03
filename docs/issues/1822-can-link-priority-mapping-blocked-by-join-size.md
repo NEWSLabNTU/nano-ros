@@ -98,8 +98,8 @@ other's every `Join` and never meet. The SN masking already uses the configured
 resolution; only the advertisement is wrong.
 
 **Fixed on a local fork commit, not pushed** (fork policy: the maintainer
-pushes). `docs/issues/1822-multicast-join-advertises-resolution.patch` is
-`git format-patch` of it, on top of `jerry73204/zenoh` `feat/can-link-ros`
+pushes). [`docs/patches/1822-multicast-join-advertises-resolution.patch`](../patches/1822-multicast-join-advertises-resolution.patch)
+is `git format-patch` of it, on top of `jerry73204/zenoh` `feat/can-link-ros`
 `7645252b`: the Join advertises `manager.config.resolution`, carried in
 `TransportLinkMulticastConfigUniversal`. Tests in the patch, run against
 `zenoh-transport` with `test,transport_udp,transport_can`:
@@ -114,6 +114,10 @@ pushes). `docs/issues/1822-multicast-join-advertises-resolution.patch` is
 
 The `vcan0` tests stay ignored here: this host has no `vcan` interface and
 loading the module needs root.
+
+The patch's real home is the fork's patch branch. `docs/patches/` holds it only
+until the maintainer pushes the commit to `jerry73204/zenoh`; from then on,
+link that commit and delete the file.
 
 **zenoh-pico must agree.** A pico peer on the same bus rejects a `Join` whose
 resolution is not its compile-time `Z_SN_RESOLUTION`
