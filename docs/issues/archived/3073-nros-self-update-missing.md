@@ -1,7 +1,9 @@
 ---
 id: 3073
 title: "`nros self update` does not exist, yet every pin file `nros build` writes tells the user it moves the launcher"
-status: open
+status: resolved
+resolved: 2026-12-04
+resolved_in: "`nros self update` (cmd/self_update.rs), answered by the fronted binary before the pin redispatch; the launcher handshake (launcher_protocol.rs) gives a too-old launcher a message naming it"
 type: feature
 severity: medium
 area: [cli, setup, release]
@@ -9,7 +11,7 @@ related: [rfc-0095, issue-2531]
 found: 2026-12-02
 ---
 
-**Found by** the audit that resolved [issue 2531](archived/2531-store-resolved-nano-ros-install-not-built.md).
+**Found by** the audit that resolved [issue 2531](2531-store-resolved-nano-ros-install-not-built.md).
 **Ruling (2026-12-02, user): build it.** It is homed in phase-595 (release
 channels, RFC-0148), which is pending in docs PR #5194. It is a draft, landing
 after the release cut.
@@ -30,7 +32,7 @@ But the comment `nros build` writes into every new `nros-toolchain.toml`
 # silently rebuilds your image with a different codegen.
 ```
 
-[RFC-0095](../design/0095-nros-store-is-the-root.md) D7 names the same
+[RFC-0095](../../design/0095-nros-store-is-the-root.md) D7 names the same
 command: "`nros self update` moves the shim and **nothing else**". Phase-440
 W7's acceptance named it ("`nros self update` leaves both outputs
 byte-identical"), but nothing built it. Today a user updates by re-running the
@@ -93,3 +95,30 @@ describes the intended path.
 - No network, or no newer release: it says so and exits non-zero, or zero with
   "already current". It never leaves a half-replaced binary: write the new
   launcher beside the old one, then rename.
+
+## Resolved
+
+Built in two changes, both on main:
+
+- `nros self update [--channel stable|nightly] [--version <v>] [--dry-run]`.
+  The fronted binary answers `self` before the pin redispatch
+  (`nros-cli/src/main.rs`), so a project pinned to a release that predates
+  the command never sees it. It runs the `share/nros/install.sh` its own
+  release shipped, which verifies the asset's `.sha256` and fronts
+  `$NROS_HOME/bin/nros`; it touches no pin and no project toolchain. The
+  channel is `--channel`, else `$NROS_HOME/channel`, else stable. The
+  installer says "up to date" when the channel's newest is already installed.
+- The launcher handshake (RFC-0095 D8). A launcher states
+  `NROS_LAUNCHER_PROTOCOL` and `NROS_LAUNCHER_VERSION` on the toolchain it
+  starts. A toolchain whose `MIN_LAUNCHER_PROTOCOL` that launcher does not
+  meet refuses it in one message naming both versions and `nros self
+  update`, which moves no pin. A toolchain run directly is never judged.
+  `nros self update --check` reports whether the channel has a newer release
+  and changes nothing.
+
+cargo-dist's `axoupdater` was evaluated and not adopted: it needs
+cargo-dist's install receipt and asset names, has no recorded channel, and
+does not cover the handshake.
+
+The pin-file comment `nros build` writes ("`nros self update` moves the
+launcher and no pin") is now true as written.

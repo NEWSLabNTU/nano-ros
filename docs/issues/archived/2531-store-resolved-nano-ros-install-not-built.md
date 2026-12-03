@@ -57,7 +57,7 @@ Two things the audit found that this issue does not cover:
   `nros-toolchain.toml` says "`nros self update` moves the launcher and no
   pin", and RFC-0095 D7 names it. The documented update path is to re-run the
   installer with `--version <newer>`, then `nros pin <newer>`. This is the one
-  remaining gap: [issue 3073](../3073-nros-self-update-missing.md), which the
+  remaining gap: [issue 3073](3073-nros-self-update-missing.md), which the
   user ruled (2026-12-02) is to be built.
 - **A residual naming divergence, deliberately deferred:** D2's
   `toolchains/<version>/` is a rename of today's `sdk/nros/<version>/`
