@@ -5,7 +5,7 @@ status: Stable
 area: rmw-wire
 since: 2026-02
 last-reviewed: 2026-12-03
-implements-tracked-by: [phase-35, phase-597]
+implements-tracked-by: [phase-35, phase-597, phase-598]
 supersedes: []
 superseded-by: null
 ---
@@ -313,8 +313,127 @@ Ruled on the gaps a safety consumer reported (GitHub #5310):
   per boot, so it cannot be configured ahead of time, and the Data ID covers
   masquerade.
 
-(c) and (d) land with the CRC-input revision (Data ID and header coverage),
-a later amendment to this section.
+(c) and (d) land with the CRC-input revision, "Data ID and header coverage"
+below (proposed; phase-598).
+
+### Data ID and header coverage (proposed 2026-12-03)
+
+Implements rulings (c) and (d). It changes what the CRC covers, so it is one wire
+revision, the CRC input's version 2. Version 1 is the input before it: the CRC over
+the payload alone, with no version on the wire.
+
+**On the wire.** The safety tail after the 33-byte RMW header grows by one byte:
+
+```
+version 1 (today):  [header:33][crc32:4]               37 bytes
+version 2:          [header:33][crc32:4][version:1=2]  38 bytes
+```
+
+The CRC offset does not move. The version byte sits after the CRC so a reader of
+either version finds the CRC where it always was.
+
+**What the CRC covers.**
+
+```
+crc32( data_id:2 (LE) ‖ header:33 ‖ version:1 ‖ payload )
+```
+
+- **The Data ID is an implicit seed** (ruling c), as in AUTOSAR P01/P02. It is
+  part of the CRC input and never sent. A frame from a source whose Data ID
+  differs fails its CRC, which detects masquerade and insertion across
+  endpoints. A mismatch reads `crc_valid = Some(false)`, the same as
+  corruption: the receiver cannot tell the two apart, and AUTOSAR does not
+  try to.
+- **The header is covered**: the sequence number, the source timestamp and
+  the publisher GID. Today a corrupt header goes undetected, and a corrupt
+  sequence number can push the tracker ahead so that later good frames read
+  as duplicates.
+- **The version byte is covered**, so a flipped version cannot steer a
+  receiver to a different input.
+
+**The Data ID.** It is 16 bits and stated per endpoint, on both ends. A
+consumer with an 8-bit interface uses a 16-bit ID with a zero high byte. A
+publisher and a subscription meant for each other state the same ID.
+Unstated, it is `0`. How it is stated:
+
+- Rust: the typed builders, `.safety().data_id(id)` on a subscription and the
+  same on a publisher.
+- C: `rcl_subscription_options_t` and `rcl_publisher_options_t` each have two
+  reserved bytes at an aligned offset, so `data_id` (`uint16_t`) takes them
+  and neither struct changes size.
+- C++: `nros_cpp_subscription_options_t` takes `data_id` after `max_age_ms`.
+  On a 64-bit target it fits the tail padding, so the size does not change.
+  `nros_cpp_publisher_create` has no options struct, so it gains one, on the
+  subscription's precedent (a NULLable pointer, NULL meaning all defaults).
+- The contract: an endpoint row may state `data_id`. It is the default for an
+  endpoint that states none, as the contract `max_age` is for freshness.
+- The backend gets it in `TopicInfo::data_id`. The cffi seam does not carry it
+  yet: no backend behind the seam has a CRC carrier (piece 3).
+
+**What a receiver of version 2 does.**
+
+| Frame                                            | `crc_valid`   | Tracker      |
+|--------------------------------------------------|---------------|--------------|
+| No header (under 33 bytes)                       | `None`        | as today     |
+| Header, no tail (33 to 36 bytes; not safety)     | `None`        | advanced     |
+| Version 1 tail (37 bytes)                        | `None`        | advanced     |
+| Version 2 tail, CRC matches                      | `Some(true)`  | advanced     |
+| Version 2 tail, CRC fails (corrupt or Data ID)   | `Some(false)` | not advanced |
+| Tail with an unknown version                     | `None`        | advanced     |
+
+- **A version mismatch is refused** (ruling d). A receiver of version 2 does
+  not check a version 1 CRC, even during a migration, and reports it as not
+  checked (`crc_valid = None`, so `is_valid()` is false). A frame of a later
+  version is refused the same way.
+- **A frame whose CRC fails does not advance the tracker.** With the header
+  covered, a failing CRC means the sequence number and the GID cannot be
+  trusted either. The frame reports no gap and no duplicate, its age is
+  unknown (so it is `stale` under a bound), and the next good frame is judged
+  against the last good one.
+
+**What an older receiver does with a version 2 frame.** The zenoh-pico
+subscriber ring copies an attachment into a fixed slot (37 bytes with safety,
+33 without), and one longer than its slot reads as no attachment at all
+(`zpico_ring_push`, `zpico.c`). So a safety receiver built before this
+revision sees a 38-byte frame as carrying no header: `crc_valid = None`, no
+sequence tracking, age unknown. The frame is refused as unchecked, which is
+what ruling (d) asks for. A version 2 receiver's slot grows to 38 bytes.
+
+The same rule already applies today, and §8 says otherwise: a nano-ros
+receiver built without safety has a 33-byte slot, so a 37-byte safety frame
+reaches it with no attachment, not with "extra attachment bytes ignored". It
+loses the sequence number and the source timestamp (its message info and the
+age monitor see none). This amendment corrects §8. Whether the ring should
+keep the first slot's worth of a longer attachment instead of dropping it is
+question (h). ROS 2's `rmw_zenoh` parses the attachment itself, and W1's
+acceptance checks it still receives a version 2 frame.
+
+**Open questions for review.**
+
+- (e) A version 1 frame reads as `crc_valid = None`, the same as a publisher
+  built without safety. The alternative is a distinct verdict (a new
+  `IntegrityStatus` field, mirrored in C and C++) so a mixed-version system can
+  tell "not upgraded" from "no safety". I recommend `None`: either way the
+  frame is refused, and the operator's fix is the same.
+- (f) An unstated Data ID is `0`, and two unstated ends match. The
+  alternative is to refuse a safety endpoint that states none, which breaks
+  every existing safety user. I recommend `0`, with the book saying that `0`
+  gives no masquerade protection between endpoints that both leave it unset.
+- (h) The ring drops an attachment longer than its slot. It could instead
+  keep the slot's prefix, so a receiver without safety keeps the header of a
+  safety frame. That would also make an older safety receiver read a version
+  2 frame's bytes 33..37 as a payload CRC that never matches, so it would
+  report corruption instead of "unchecked". I recommend keeping the drop for
+  a safety receiver and taking the prefix only for one without safety, as its
+  own fix outside this revision.
+- (g) A failing CRC does not advance the tracker (above). This changes what a
+  corrupt frame reports today (it can report a gap or a duplicate). I
+  recommend the change.
+
+**Work split** (phase doc): W1 is the wire revision with the Data ID fixed at
+`0`. W2 lets a subscription and a publisher state a Data ID. W3 makes the
+contract's Data ID the default. W4 is docs and a two-process check. W1 alone
+changes the wire, so the wire changes once.
 
 ### Feature wiring
 
@@ -340,10 +459,16 @@ Negligible for any embedded target (even Cortex-M0 has 16+ KB SRAM).
 | Sender               | Receiver             | CRC                              | Sequence    | Result               |
 |----------------------|----------------------|----------------------------------|-------------|----------------------|
 | nano-ros (safety)    | nano-ros (safety)    | Validated                        | Tracked     | Full E2E protection  |
-| nano-ros (safety)    | nano-ros (no safety) | Ignored (extra attachment bytes) | Not tracked | Works, no protection |
+| nano-ros (safety)    | nano-ros (no safety) | Attachment dropped (see below)   | Not tracked | Delivered, no sequence or source timestamp |
 | nano-ros (safety)    | ROS 2 (rmw_zenoh)    | Ignored (extra attachment bytes) | Not tracked | Works, no protection |
 | nano-ros (no safety) | nano-ros (safety)    | `crc_valid: None`                | Tracked     | Delivered, `is_valid()` false |
 | ROS 2 (rmw_zenoh)    | nano-ros (safety)    | `crc_valid: None`                | Tracked     | Delivered, `is_valid()` false |
+
+Corrected 2026-12-03: a receiver without safety does not ignore the CRC
+bytes. Its subscriber ring has a 33-byte attachment slot, and an attachment
+longer than its slot reads as none, so a safety frame reaches it with no
+header at all (§7 "Data ID and header coverage", question (h)). The table
+said "ignored (extra attachment bytes)" until then.
 
 No interoperability is broken: every sample is delivered. A sample with no CRC
 is reported as unchecked, never as valid (§7 "What a subscriber is told"). On
@@ -358,7 +483,7 @@ AUTOSAR E2E defines 7 profiles (P01-P07) with varying protection:
 |---------------|---------------------------------|-----------------|---------------------------------------|
 | CRC           | CRC-8 (8-bit)                   | CRC-8 (8-bit)   | CRC-32 (32-bit, stronger)             |
 | Counter       | 4-bit (0-14)                    | 4-bit (0-14)    | 64-bit (i64, no rollover in practice) |
-| Data ID       | 16-bit                          | 16-bit          | 128-bit GID (stronger)                |
+| Data ID       | 16-bit                          | 16-bit          | 16-bit implicit CRC seed (proposed, §7) |
 | Alive counter | Yes                             | Yes             | Yes (via sequence)                    |
 | Timeout       | Configurable                    | Configurable    | Per-frame age against a stated bound (§7); arrival timeout is the deadline event |
 | State machine | E2E_SM (init → valid → invalid) | Same            | Simpler (valid/invalid per message)   |
@@ -371,7 +496,7 @@ nano-ros E2E is stronger than AUTOSAR P01/P02 in CRC and counter width, but curr
 Adopted: §7 "Per-frame freshness" (2026-12-03). It uses the platform wall clock, not a separate monotonic clock trait, because the attachment's stamp is on the wall clock.
 
 ### Source authentication
-Ruled 2026-12-03 (§7 "Rulings"): a Data ID as an implicit CRC seed, not registration of expected GIDs.
+Ruled 2026-12-03 (§7 "Rulings"): a Data ID as an implicit CRC seed, not registration of expected GIDs. Proposed in §7 "Data ID and header coverage" (phase-598).
 
 ### Watchdog supervision (AUTOSAR WdgM)
 Separate from E2E protocol. Monitors execution flow:
