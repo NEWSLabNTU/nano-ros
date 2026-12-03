@@ -31,7 +31,10 @@ const WRITING: u8 = 1;
 const LIVE: u8 = 2;
 
 const WORDS: usize = RMW_GID_SIZE / 4;
-const _: () = assert!(RMW_GID_SIZE % 4 == 0, "a gid is stored as whole u32 words");
+const _: () = assert!(
+    RMW_GID_SIZE.is_multiple_of(4),
+    "a gid is stored as whole u32 words"
+);
 
 struct Slot {
     state: AtomicU8,
