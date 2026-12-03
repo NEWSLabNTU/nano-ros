@@ -26,6 +26,12 @@ The plan's links pin the commit migrate-plan.py ran at (`blob/<sha>/...`).
 local or rebased commit), since every one of those links would 404 forever
 on the created issues; regenerate the plan from a checkout at origin/main.
 
+It also refuses while a tracked file other than an issue `.md` sits under
+docs/issues (`MIGRATED.jsonl` excepted): the migration carries an issue's
+text and nothing beside it, so a `.patch` an issue names would be left at a
+path that goes stale when the `.md` retires. Move it somewhere stable first
+(docs/patches/) and point the issue at it.
+
 Dry run is the DEFAULT: it writes nothing anywhere and prints the count, the
 labels it needs, and the first rendered records. `--apply` creates.
 
@@ -140,6 +146,28 @@ def append(path: Path, line: dict) -> None:
         os.fsync(fh.fileno())
 
 
+# Tracked under docs/issues and not an issue: what the migration leaves behind.
+ALLOWED_NON_MD = {"MIGRATED.jsonl"}
+
+
+def _git_env() -> dict:
+    """The environment for a git call that must ask `root`, not whatever
+    repository an inherited GIT_DIR names (issues 0986/0988)."""
+    sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+    from git_hook_env import nros_clear_inherited_git_env
+    return nros_clear_inherited_git_env(dict(os.environ))
+
+
+def stray_files(root: Path = ROOT) -> list[str]:
+    """Tracked files under docs/issues that are neither an issue `.md` nor
+    allowed. `git ls-files`, so a gitignored build product (open.md) or an
+    untracked scratch file never counts (issue 1565)."""
+    out = subprocess.run(["git", "-C", str(root), "ls-files", "--", "docs/issues"],
+                         capture_output=True, text=True, check=True, env=_git_env()).stdout
+    return sorted(p for p in out.splitlines()
+                  if not p.endswith(".md") and Path(p).name not in ALLOWED_NON_MD)
+
+
 def pinned_shas(plan: list[dict]) -> set[str]:
     return {m for r in plan for m in BLOB.findall(r.get("body", ""))}
 
@@ -154,7 +182,7 @@ def on_origin_main(sha: str) -> bool:
 
 def run(plan: list[dict], apply: bool, limit: int | None, repo: str = REPO, out: Path = OUT,
         creator=create, labels_fn=repo_labels, markers_fn=markers_on_github, pause=PAUSE_S,
-        published_fn=on_origin_main) -> int:
+        published_fn=on_origin_main, strays_fn=stray_files) -> int:
     keys = [key(r) for r in plan]
     if len(set(keys)) != len(keys):
         print("migrate-create: the plan names one issue twice", file=sys.stderr)
@@ -169,6 +197,15 @@ def run(plan: list[dict], apply: bool, limit: int | None, repo: str = REPO, out:
         print(f"migrate-create: the plan's links pin {', '.join(x[:10] for x in unpublished)}, "
               "which is not on origin/main, so every link would 404. Regenerate the plan from a "
               "checkout at origin/main (git fetch, then migrate-plan.py there).",
+              file=sys.stderr)
+        if apply:
+            print("migrate-create: STOP, nothing created.", file=sys.stderr)
+            return 1
+    strays = strays_fn()
+    if strays:
+        print("migrate-create: docs/issues holds files the migration does not carry: "
+              f"{', '.join(strays)}. Move each to a stable path (docs/patches/) and update "
+              "the issue that names it, or its link goes stale when the .md retires.",
               file=sys.stderr)
         if apply:
             print("migrate-create: STOP, nothing created.", file=sys.stderr)
@@ -219,6 +256,7 @@ def self_test() -> int:
         {"kind": "issue", "old_id": 12, "title": "b", "labels": [], "body": "z"},
     ]
     bad = []
+    nostray = lambda: []  # noqa: E731
     with tempfile.TemporaryDirectory() as d:
         out = Path(d) / "MIGRATED.jsonl"
         made = []
@@ -235,19 +273,19 @@ def self_test() -> int:
         old_out, old_err = sys.stdout, sys.stderr
         sys.stdout = sys.stderr = quiet
         try:
-            rc_dry = run(plan, False, None, out=out, creator=fake_create, labels_fn=labels, markers_fn=none, pause=0)
+            rc_dry = run(plan, False, None, out=out, creator=fake_create, labels_fn=labels, markers_fn=none, pause=0, strays_fn=nostray)
             if out.exists() or made:
                 bad.append("a dry run writes nothing")
-            rc1 = run(plan, True, None, out=out, creator=fake_create, labels_fn=labels, markers_fn=none, pause=0)
+            rc1 = run(plan, True, None, out=out, creator=fake_create, labels_fn=labels, markers_fn=none, pause=0, strays_fn=nostray)
             made_ok[0] = True
-            rc2 = run(plan, True, None, out=out, creator=fake_create, labels_fn=labels, markers_fn=none, pause=0)
-            rc3 = run(plan, True, None, out=out, creator=fake_create, labels_fn=labels, markers_fn=none, pause=0)
+            rc2 = run(plan, True, None, out=out, creator=fake_create, labels_fn=labels, markers_fn=none, pause=0, strays_fn=nostray)
+            rc3 = run(plan, True, None, out=out, creator=fake_create, labels_fn=labels, markers_fn=none, pause=0, strays_fn=nostray)
             rc_lab = run(plan, True, None, out=Path(d) / "x.jsonl", creator=fake_create,
-                         labels_fn=lambda r: set(), markers_fn=none, pause=0)
+                         labels_fn=lambda r: set(), markers_fn=none, pause=0, strays_fn=nostray)
             # A creation whose MIGRATED line was lost is reconciled from its marker.
             out2 = Path(d) / "y.jsonl"
             rc_rec = run(plan[:1], True, None, out=out2, creator=lambda r, x: 1 / 0,
-                         labels_fn=labels, markers_fn=lambda r: {"issue 0776": (555, "a")}, pause=0)
+                         labels_fn=labels, markers_fn=lambda r: {"issue 0776": (555, "a")}, pause=0, strays_fn=nostray)
         finally:
             sys.stdout, sys.stderr = old_out, old_err
             quiet.close()
@@ -271,10 +309,10 @@ def self_test() -> int:
         try:
             rc_pin = run(pinned, True, None, out=Path(d) / "p.jsonl", creator=fake_create,
                          labels_fn=labels, markers_fn=none, pause=0,
-                         published_fn=lambda sha: False)
+                         published_fn=lambda sha: False, strays_fn=nostray)
             rc_pub = run(pinned, False, None, out=Path(d) / "q.jsonl", creator=fake_create,
                          labels_fn=labels, markers_fn=none, pause=0,
-                         published_fn=lambda sha: True)
+                         published_fn=lambda sha: True, strays_fn=nostray)
         finally:
             sys.stdout, sys.stderr = old_out, old_err
             quiet2.close()
@@ -282,11 +320,56 @@ def self_test() -> int:
             bad.append("a plan pinned to an unpublished commit stops before any creation")
         if rc_pub != 0:
             bad.append("a plan pinned to a published commit passes")
+        # A stray file under docs/issues stops --apply and is named on a dry run.
+        made_before = len(made)
+        err = []
+        sys.stdout = open(os.devnull, "w")
+        sys.stderr = _Capture(err)
+        try:
+            stray = lambda: ["docs/issues/1822-x.patch"]  # noqa: E731
+            rc_stray = run(plan[:1], True, None, out=Path(d) / "s.jsonl", creator=fake_create,
+                           labels_fn=labels, markers_fn=none, pause=0, strays_fn=stray)
+            rc_stray_dry = run(plan[:1], False, None, out=Path(d) / "t.jsonl", creator=fake_create,
+                               labels_fn=labels, markers_fn=none, pause=0, strays_fn=stray)
+        finally:
+            sys.stdout.close()
+            sys.stdout, sys.stderr = old_out, old_err
+        if rc_stray != 1 or len(made) != made_before or (Path(d) / "s.jsonl").exists():
+            bad.append("a non-.md file under docs/issues stops --apply before any creation")
+        if rc_stray_dry != 0 or not any("1822-x.patch" in x for x in err):
+            bad.append("a dry run names the non-.md file and still exits 0")
+    # stray_files itself, on a scratch repository: a tracked .patch counts, an
+    # issue .md, MIGRATED.jsonl and an untracked file do not.
+    with tempfile.TemporaryDirectory() as d:
+        r = Path(d)
+        (r / "docs" / "issues" / "archived").mkdir(parents=True)
+        for f in ("docs/issues/sample-issue.md", "docs/issues/MIGRATED.jsonl",
+                  "docs/issues/archived/sample.patch"):
+            (r / f).write_text("x\n")
+        (r / "docs" / "issues" / "scratch.txt").write_text("x\n")
+        env = _git_env()
+        subprocess.run(["git", "init", "-q", str(r)], check=True, env=env)
+        subprocess.run(["git", "-C", str(r), "add", "docs/issues/sample-issue.md", "docs/issues/MIGRATED.jsonl",
+                        "docs/issues/archived/sample.patch"], check=True, env=env)
+        if stray_files(r) != ["docs/issues/archived/sample.patch"]:
+            bad.append("stray_files counts only tracked non-issue files")
     if bad:
         print("migrate-create self-test: FAILED: " + "; ".join(bad), file=sys.stderr)
         return 1
-    print("migrate-create self-test: OK (8 checks)")
+    print("migrate-create self-test: OK (11 checks)")
     return 0
+
+
+class _Capture:
+    def __init__(self, sink: list[str]):
+        self.sink = sink
+
+    def write(self, text: str) -> int:
+        self.sink.append(text)
+        return len(text)
+
+    def flush(self) -> None:
+        pass
 
 
 def main(argv: list[str]) -> int:
