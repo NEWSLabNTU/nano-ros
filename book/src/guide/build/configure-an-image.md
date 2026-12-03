@@ -238,8 +238,8 @@ sizes are in [Build outputs](../../reference/build-outputs.md#measured-footprint
 
 ### Size the heap on Zephyr
 
-On every Zephyr board with no MMU and no `USERSPACE`, an image that states
-no heap size gets the RAM its link leaves free as the nano-ros heap, up to
+On every Zephyr board with no MMU and no `USERSPACE`, an image that leaves its
+heap size unstated gets the RAM its link leaves free as the nano-ros heap, up to
 4 MiB. The boot console says how much it got. The C talker on the
 [Nucleo-F767ZI](../platforms/nucleo-f767zi.md)'s Renode twin, for example, prints:
 
