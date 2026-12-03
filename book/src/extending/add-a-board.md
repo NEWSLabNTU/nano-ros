@@ -235,33 +235,28 @@ pub struct Config {
 ```
 
 The cost of this board is the network driver. On an RTOS board, the RTOS
-brings up the NIC and nano-ros asks it for a socket. Here nothing else does,
-so the MAC driver is part of your board. Budget for it first.
+brings up the NIC and nano-ros asks it for a socket. Here nothing does,
+so the MAC driver is part of your board: budget for it first.
 
 ## Get your board into this book
 
-A board kept out of tree needs nothing more: it runs from its descriptor. It
-has no support status on the generated pages, because nano-ros holds no
-evidence for it.
+A board kept out of tree needs nothing more: it runs from its descriptor,
+with no support status, since nano-ros holds no evidence for it.
 
 For nano-ros to carry a status for your board, contribute the board package
 and the commands that build, flash and run it, by an issue or a pull request
-on GitHub. The maintainers add the board's row to the board-support registry.
-The row records where the board's image runs in evidence nano-ros holds
-(nowhere, on the host, in an emulator or on hardware) and how often that run
-happens. The status word on [Supported boards](../reference/supported-boards.md)
+on GitHub. The maintainers add the board's row to the board-support registry:
+where its image runs (nowhere, the host, an emulator or hardware)
+and how often. The status word on [Supported boards](../reference/supported-boards.md)
 is derived from those facts and never typed. A board gets a page in this book
-only when it has an emulator twin or a probe track that replays its chapter;
+only with an emulator twin or a probe track that replays its chapter;
 [Board support levels](../reference/board-support-levels.md) explains each
 word.
 
 ## Declaring knobs in your own package
 
-To give your board's users settings of its own, write them in
-`nros-knobs.toml` beside `nros-board.toml`. The owner word is one of the
-board's keys with `-` read as `_` (`my_stm32f4`), and an image states a knob
-as `[image.<id>.knobs.my_stm32f4] <name>`. The format:
-[Declaring knobs in your own package](package-knobs.md).
+A board's own settings go in `nros-knobs.toml` beside `nros-board.toml`,
+owner word `my_stm32f4`: [the format](package-knobs.md).
 
 ## If it doesn't work
 
