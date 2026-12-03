@@ -637,7 +637,8 @@ board and RMW packages are self-contained.
   environment" (the descriptor's `process_env`, else the platform; the
   generator's self-test holds its platform set to `has_process_env`'s). The
   page is gitignored and written by `just book`, `book-links` and the docs
-  workflow, like the configuration-surface page; `just check
+  workflow (the configuration-surface page, which needs the CLI, is
+  committed since phase-569 W2c); `just check
   config-reference` (fast line, buildless) runs the generator's check that
   every one of the catalog's 241 rows (193 knobs, 6 statements, 42 env
   rows) is on the page, and the self-test plants a dropped knob and a

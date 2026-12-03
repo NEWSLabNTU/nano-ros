@@ -24,9 +24,11 @@ tables. **Every row of the catalog appears on the page**, and the generator
 checks it on every run (`missing()`): a row the renderer drops is a failure,
 not a shorter page.
 
-The page is GITIGNORED and written by `just book` and the docs workflow,
-like `reference/configuration-surface.md`: it changes with every row a pull
-request adds, so a tracked copy would conflict in the merge queue.
+The page is GITIGNORED and written by `just book` and the docs workflow: it
+changes with every row a pull request adds, so a tracked copy would conflict
+in the merge queue. It reads the TOML and needs no CLI, which is what lets
+it be generated before mdbook (`reference/configuration-surface.md` needs
+the CLI, so phase-569 W2c commits it).
 
 Run:  python3 scripts/gen-config-reference.py [--check | --stdout | --self-test]
 Gate: just check config-reference (the `--check` arm: renders in memory and

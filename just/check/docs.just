@@ -310,8 +310,9 @@ config-surface-cli:
 # in-tree package's nros-knobs.toml), never kept by hand. The page is
 # gitignored (every row a pull request adds would regenerate it), so this
 # renders it in memory and runs the generator's every-row check: each knob,
-# statement and env row of the catalog is on the page, and the board table's platform rule is the CLI's. Writes
-# nothing (`book-links` writes the page it reads). Buildless.
+# statement and env row of the catalog is on the page, and the board table's
+# platform rule is the CLI's. Writes nothing (`book-links` writes the page it
+# reads). Buildless.
 # guideline: GL-0049
 [private]
 config-reference:
