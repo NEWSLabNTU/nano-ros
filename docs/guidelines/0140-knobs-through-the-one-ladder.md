@@ -5,7 +5,9 @@ category: C
 status: active
 source:
 - rfc-0103
+- rfc-0140
 gate:
+- hand-kept-config-lists
 - knob-registry
 - knob-single-reader
 nets: []

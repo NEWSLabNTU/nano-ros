@@ -80,7 +80,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0108](../guidelines/0108-user-generated-and-leaf-locks-uncommitted.md) | — | User-side `generated/` trees and leaf locks are never committed | `cargo-registry-pins` | 0 |
 | [GL-0116](../guidelines/0116-config-header-from-out-dir.md) | — | A per-build config header is read from cargo's `$OUT_DIR` | `config-fallback-macros` | 0 |
 | [GL-0134](../guidelines/0134-one-authored-vs-derived-predicate.md) | — | Authored-versus-derived placement is decided by one predicate, per fact | convention | 0 |
-| [GL-0140](../guidelines/0140-knobs-through-the-one-ladder.md) | — | A knob is read through the one ladder, and its spellings are one registry row | `knob-registry`, `knob-single-reader` | 0 |
+| [GL-0140](../guidelines/0140-knobs-through-the-one-ladder.md) | — | A knob is read through the one ladder, and its spellings are one registry row | `hand-kept-config-lists`, `knob-registry`, `knob-single-reader` | 0 |
 | [GL-0141](../guidelines/0141-pool-floor-at-the-consumer.md) | — | A pool's floor belongs to the consumer that names the knob | `c-array-pool-floors`, `c-array-guard-probe` | 0 |
 | [GL-0144](../guidelines/0144-abi-headers-are-the-source.md) | — | The C ABI headers are the source; Rust bindings are regenerated | `abi-bindings` | 0 |
 | [GL-0147](../guidelines/0147-ament-inputs-compared-by-content.md) | — | The ament install is a codegen input, compared by content | convention | 0 |
