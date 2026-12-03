@@ -7,8 +7,18 @@
 #   * Every host keeps its OWN local sccache disk cache, capped by
 #     `SCCACHE_CACHE_SIZE` (the justfile's 30G). sccache's backend stays its
 #     local disk cache; the NAS is a second copy that rsync fills.
-#   * PULL  `rsync -a --ignore-existing <remote>/ <SCCACHE_DIR>/`, before a gate
-#     or a fixture build. sccache sizes its cache when its server STARTS, so
+#   * PULL  only the entries this host is missing, before a gate or a fixture
+#     build. Every push also uploads its file list as a MANIFEST,
+#     `<remote>/.nros-manifests/<host>-<time>.list`; a pull fetches that small
+#     directory, diffs the union of its lists against a local listing, and
+#     sends the missing names with `--files-from` (#5202: a whole-tree
+#     `rsync --ignore-existing` makes both sides list every entry, and on 241 it
+#     hit the wall timeout four times in a day, 15 minutes before each gate).
+#     With no manifest on the remote yet it falls back to that whole-tree pull;
+#     `shared-cache.sh seed` uploads one host's full listing once to start
+#     them. A pull's wall time is NROS_SHARED_CACHE_PULL_TIMEOUT (300 s): what
+#     it does not finish is fetched by the next one, since nothing it already
+#     has is sent again. sccache sizes its cache when its server STARTS, so
 #     the pull stops the server first and restarts it after. It does that only
 #     when no rustc/cc of this user is running; otherwise it pulls without the
 #     restart, which still serves the new entries but leaves the size
@@ -55,7 +65,8 @@
 #   ${XDG_CONFIG_HOME:-~/.config}/nano-ros/shared-cache.env
 #     NROS_SHARED_CACHE_REMOTE=nas:/volume1/homes/<user>/sccache/nano-ros
 #     SCCACHE_BASEDIRS=<the directory your checkouts live under>
-#     # optional: NROS_SHARED_CACHE_TIMEOUT=900  (seconds for one whole sync)
+#     # optional: NROS_SHARED_CACHE_TIMEOUT=900  (seconds for one push)
+#     # optional: NROS_SHARED_CACHE_PULL_TIMEOUT=300  (seconds for one pull)
 #     # optional: NROS_SHARED_CACHE_DIR=<local dir>  (default ~/.cache/sccache-nano-ros)
 # With no file, or no remote in it, every verb prints `off` and exits 0. The
 # NAS module path needs its `/volumeN/<share>/` prefix: a bare `/homes/...`
@@ -65,7 +76,7 @@
 # an I/O timeout, and the whole sync has a wall timeout. Any failure prints one
 # line and exits 0, and the build then compiles from the local cache.
 #
-# Usage: shared-cache.sh pull | push | status | zero | stop
+# Usage: shared-cache.sh pull | push | seed | status | zero | stop
 set -uo pipefail
 
 verb="${1:-status}"
@@ -77,6 +88,7 @@ conf="${XDG_CONFIG_HOME:-$HOME/.config}/nano-ros/shared-cache.env"
 nros_shared_cache_env
 remote="${NROS_SHARED_CACHE_REMOTE:-}"
 wall="${NROS_SHARED_CACHE_TIMEOUT:-900}"
+pull_wall="${NROS_SHARED_CACHE_PULL_TIMEOUT:-300}"
 sccache="${NROS_SCCACHE_REAL:-$(command -v sccache 2>/dev/null || true)}"
 
 say() { echo "shared-cache: $*" >&2; }
@@ -101,6 +113,10 @@ remote="${remote%/}/"
 # Entries newer than this were written since the last successful sync. The
 # sync's own files share the prefix and are never sent.
 marker="$local_dir/.nros-shared-cache-synced"
+# The manifests: under the remote, and their local copies. The local copy
+# shares the sync's file prefix, so no push or listing ever sends it.
+manifests_remote="${remote}.nros-manifests/"
+manifests_local="$local_dir/.nros-shared-cache-manifests"
 
 ssh_cmd="ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
 rsync_args=(-a --ignore-existing --timeout=60 -e "$ssh_cmd")
@@ -114,7 +130,7 @@ sync_dir() {  # <label> <rsync args...>; returns rsync's status, never exits
     shift
     err="$(mktemp)"
     t0=$(date +%s)
-    timeout --kill-after=30 "$wall" rsync "${rsync_args[@]}" "$@" 2>"$err" || rc=$?
+    timeout --kill-after=30 "${sync_wall:-$wall}" rsync "${rsync_args[@]}" "$@" 2>"$err" || rc=$?
     if [ "$rc" -ne 0 ]; then
         say "$label FAILED (rc $rc after $(( $(date +%s) - t0 )) s; the local cache is used): $(tail -n 1 "$err")"
     else
@@ -130,6 +146,27 @@ sync_dir() {  # <label> <rsync args...>; returns rsync's status, never exits
 new_stamp() { mktemp "$local_dir/.nros-shared-cache-stamp.XXXXXX"; }
 keep_stamp() { mv -f "$1" "$marker" 2>/dev/null || rm -f "$1"; }
 
+# Every entry here, one relative path a line, sorted; the sync's own files
+# excluded.
+list_local() {
+    find "$local_dir" -type f ! -path "$manifests_local/*" ! -name '.nros-shared-cache-*' \
+        -printf '%P\n' | LC_ALL=C sort -u
+}
+
+# upload_manifest <list> <kind>: the list as one new file in the remote's
+# manifest dir. `-R` from a staging dir creates the dir on the remote, which a
+# bare `rsync <file> <remote>/dir/` does not.
+upload_manifest() {
+    local list="$1" kind="$2" stage name rc=0
+    stage="$(mktemp -d)"
+    name="${kind}$(hostname -s 2>/dev/null || echo host)-$(date -u +%Y%m%dT%H%M%SZ)-$$.list"
+    mkdir -p "$stage/.nros-manifests"
+    cp "$list" "$stage/.nros-manifests/$name"
+    sync_dir "manifest $name -> $remote" -R "$stage/./.nros-manifests/$name" "$remote" || rc=$?
+    rm -rf "$stage"
+    return "$rc"
+}
+
 case "$verb" in
     pull)
         restart=0
@@ -140,7 +177,34 @@ case "$verb" in
             restart=1
         fi
         stamp="$(new_stamp)" || stamp=""
-        if sync_dir "pull $remote -> $local_dir" "$remote" "$local_dir/"; then
+        ok=0
+        sync_wall="$pull_wall"
+        mkdir -p "$manifests_local"
+        # The manifests first: small, and only the ones this host lacks.
+        mrc=0
+        sync_dir "pull manifests $manifests_remote -> $manifests_local" \
+            "$manifests_remote" "$manifests_local/" || mrc=$?
+        if [ "$mrc" -eq 0 ] && compgen -G "$manifests_local/*.list" >/dev/null; then
+            want="$(mktemp)"; have="$(mktemp)"; missing="$(mktemp)"
+            cat "$manifests_local"/*.list | LC_ALL=C sort -u >"$want"
+            list_local >"$have"
+            LC_ALL=C comm -13 "$have" "$want" >"$missing"
+            n=$(wc -l <"$missing")
+            if [ "$n" -eq 0 ]; then
+                say "pull: nothing missing ($(wc -l <"$want") entries in $(ls "$manifests_local"/*.list | wc -l) manifest(s))"
+                ok=1
+            elif sync_dir "pull $n missing entries $remote -> $local_dir" \
+                    --ignore-missing-args --files-from="$missing" "$remote" "$local_dir/"; then
+                ok=1
+            fi
+            rm -f "$want" "$have" "$missing"
+        elif [ "$mrc" -eq 0 ] || [ "$mrc" -eq 23 ]; then
+            # No manifest on the remote yet (rsync's 23: the dir is absent).
+            say "pull: no manifests on $remote yet; pulling the whole tree (seed them once: shared-cache.sh seed)"
+            sync_dir "pull $remote -> $local_dir" --exclude=/.nros-manifests/ "$remote" "$local_dir/" && ok=1
+        fi
+        unset sync_wall
+        if [ "$ok" = 1 ]; then
             [ -n "$stamp" ] && keep_stamp "$stamp"
         else
             rm -f "$stamp"
@@ -154,7 +218,13 @@ case "$verb" in
         if [ "$restart" = 1 ]; then
             "$sccache" --start-server >/dev/null 2>&1 || true
         fi
-        loc="$("$sccache" --show-stats 2>/dev/null | sed -n 's/^Cache location *Local disk: *"\{0,1\}\([^"]*\)"\{0,1\}$/\1/p')" || loc=""
+        # A server just started may not answer yet: that read "nothing" on 241.
+        loc=""
+        for _ in 1 2 3 4 5; do
+            loc="$("$sccache" --show-stats 2>/dev/null | sed -n 's/^Cache location *Local disk: *"\{0,1\}\([^"]*\)"\{0,1\}$/\1/p')" || loc=""
+            [ -n "$loc" ] && break
+            sleep 1
+        done
         if [ "${loc%/}" = "$local_dir" ]; then
             say "server on port $SCCACHE_SERVER_PORT caches in $local_dir"
         else
@@ -166,7 +236,8 @@ case "$verb" in
         list="$(mktemp)"
         newer=()
         [ -e "$marker" ] && newer=(-newer "$marker")
-        if ! find "$local_dir" -type f "${newer[@]}" ! -name '.nros-shared-cache-*' -printf '%P\n' >"$list"; then
+        if ! find "$local_dir" -type f "${newer[@]}" ! -path "$manifests_local/*" \
+                ! -name '.nros-shared-cache-*' -printf '%P\n' >"$list"; then
             say "push skipped: could not list $local_dir"
             rm -f "$stamp" "$list"; exit 0
         fi
@@ -174,10 +245,24 @@ case "$verb" in
         if [ "$n" -eq 0 ]; then
             say "push: nothing new since the last sync"
             keep_stamp "$stamp"
-        elif sync_dir "push $n new entries $local_dir -> $remote" --files-from="$list" "$local_dir/" "$remote"; then
+        elif sync_dir "push $n new entries $local_dir -> $remote" --files-from="$list" "$local_dir/" "$remote" \
+                && upload_manifest "$list" ""; then
             keep_stamp "$stamp"
         else
             rm -f "$stamp"
+        fi
+        rm -f "$list"
+        ;;
+    seed)
+        # Once per remote: a manifest naming every entry this host has. Run it
+        # on a host that pushed (or pulled) the remote's existing entries, so
+        # pulls stop listing the whole tree. A name the remote lacks is skipped
+        # by every pull (`--ignore-missing-args`), so a wider list is harmless.
+        list="$(mktemp)"
+        list_local >"$list"
+        n=$(wc -l <"$list")
+        if upload_manifest "$list" "seed-"; then
+            say "seed: a manifest of $n entries is on $remote"
         fi
         rm -f "$list"
         ;;
@@ -198,7 +283,7 @@ case "$verb" in
             || say "$verb: no server on port $SCCACHE_SERVER_PORT"
         ;;
     *)
-        echo "usage: shared-cache.sh pull | push | status | zero | stop" >&2
+        echo "usage: shared-cache.sh pull | push | seed | status | zero | stop" >&2
         exit 2
         ;;
 esac

@@ -6,13 +6,15 @@
 #     entry (`--ignore-existing`);
 #   * push sends only entries written since the last successful sync, and a
 #     failed push leaves its entries "new" for the next one;
+#   * pull fetches only what a manifest names and the host lacks, falls back
+#     to the whole tree when the remote has no manifest, and `seed` starts one;
 #   * pull stops and restarts the server when no compiler runs;
 #   * an unreachable remote is ONE warning line and exit 0: never a failed
 #     build.
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 t="$(mktemp -d)"; trap 'rm -rf "$t"' EXIT
-mkdir -p "$t/cfg/nano-ros" "$t/a" "$t/b" "$t/remote"
+mkdir -p "$t/cfg/nano-ros" "$t/a" "$t/b" "$t/c" "$t/d" "$t/remote"
 cat >"$t/sccache" <<STUB
 #!/usr/bin/env bash
 echo "\$*\${SCCACHE_DIR:+ dir=\$SCCACHE_DIR}\${SCCACHE_SERVER_PORT:+ port=\$SCCACHE_SERVER_PORT}" >>"$t/calls"
@@ -46,8 +48,28 @@ echo different >"$t/b/keep.new"; mkdir -p "$t/b/0/1"; echo host-b >"$t/b/0/1/ent
 sc "$t/b" pull
 check "pull never overwrites an entry the host has" '[ "$(cat "$t/b/0/1/entry")" = host-b ]'
 check "pull keeps the host's own entries" '[ -f "$t/b/keep" ]'
-sc "$t/a" pull; echo extra >"$t/remote/extra"; sc "$t/a" pull
-check "pull brings new remote entries" '[ -f "$t/a/extra" ]'
+sc "$t/a" pull
+check "a push uploads a manifest of what it sent" 'compgen -G "$t/remote/.nros-manifests/*.list" >/dev/null && has "$(ls "$t"/remote/.nros-manifests/*.list | head -1)" "0/1/entry"'
+# Another host's push: an entry plus its manifest.
+echo extra >"$t/remote/extra"; printf 'extra\n' >"$t/remote/.nros-manifests/other-host.list"
+echo stray >"$t/remote/stray"
+sc "$t/a" pull
+check "pull brings an entry another host's manifest names" '[ -f "$t/a/extra" ]'
+check "pull fetches only manifest-listed entries, not the whole tree (#5202)" '[ ! -e "$t/a/stray" ]'
+check "the manifests are never mixed into the cache's entries" '[ ! -e "$t/a/.nros-manifests" ]'
+printf 'gone\n' >"$t/remote/.nros-manifests/gone.list"
+sc "$t/a" pull; rc=$?
+check "a listed name the remote lacks is skipped, not a failed pull" '[ $rc -eq 0 ] && ! has "$t/err" FAILED'
+# A remote with no manifests yet: the whole-tree pull, then `seed` starts them.
+mkdir -p "$t/legacy/9"; echo old >"$t/legacy/9/e"
+echo "NROS_SHARED_CACHE_REMOTE=$t/legacy" >"$t/cfg/nano-ros/shared-cache.env"
+sc "$t/c" pull
+check "with no manifests, pull falls back to the whole tree" '[ -f "$t/c/9/e" ] && has "$t/err" "no manifests"'
+sc "$t/c" seed
+check "seed uploads a manifest of every local entry" 'has "$(ls "$t"/legacy/.nros-manifests/seed-*.list | head -1)" "9/e"'
+sc "$t/d" pull
+check "after seed, a new host pulls through the manifest" '[ -f "$t/d/9/e" ] && ! has "$t/err" "no manifests"'
+echo "NROS_SHARED_CACHE_REMOTE=$t/remote" >"$t/cfg/nano-ros/shared-cache.env"
 check "pull stops then restarts nano-ros's own server (its port, the dedicated dir) when idle" 'has "$t/calls" "--stop-server dir=$t/a port=4321" && has "$t/calls" "--start-server dir=$t/a port=4321"'
 : >"$t/calls"; sc "$t/a" pull busy
 check "pull leaves the server alone while a compiler runs" '! has "$t/calls" -server'
