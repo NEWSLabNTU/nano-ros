@@ -462,7 +462,15 @@ fn a_cargo_image_names_its_manifest_and_its_settings_file_and_writes_no_root() {
     );
     assert!(!shown.contains("--target "), "{shown}");
     assert!(!shown.contains(" -p "), "{shown}");
-    assert!(hand.env.is_empty(), "facts ride the settings file: {shown}");
+    // The one env a handoff may carry is the toolchain pin, and whether it
+    // does is the CALLER's environment's call (`preflight::default_pin_for`:
+    // a set RUSTUP_TOOLCHAIN is kept, an unset one in a dir rustup answers
+    // `(default)` for gets the pin). So this asserts no OTHER env, under
+    // either (#5388: a runner that left RUSTUP_TOOLCHAIN unset made it red).
+    assert!(
+        hand.env.iter().all(|(k, _)| k == "RUSTUP_TOOLCHAIN"),
+        "facts ride the settings file: {shown}"
+    );
 
     assert!(
         !tmp.path().join("Cargo.toml").exists(),
@@ -812,8 +820,18 @@ fn a_cmake_workspace_gets_a_root_under_build_unlike_cargo() {
     fixture(tmp2.path());
     let cargo_plans = plan_builds(&args(tmp2.path(), &["linux"])).expect("plans");
     if let Some(pre) = &cargo_plans[0].configure {
+        // A toolchain pin may lead the line, by the caller's environment (see
+        // the cargo handoff test above); nothing else may.
         assert!(
-            pre.display().starts_with("cargo update --workspace"),
+            pre.env.iter().all(|(k, _)| k == "RUSTUP_TOOLCHAIN"),
+            "{}",
+            pre.display()
+        );
+        let shown = pre.display();
+        // `display` prints each env pair as one `K=V ` word before the program.
+        let line = shown.splitn(pre.env.len() + 1, ' ').last().unwrap_or("");
+        assert!(
+            line.starts_with("cargo update --workspace"),
             "cargo's pre-step resolves the generated entry's lock: {}",
             pre.display()
         );

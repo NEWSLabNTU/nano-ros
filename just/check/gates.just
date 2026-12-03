@@ -393,6 +393,9 @@ nextest-gates *args:
     rc=0
     # Never a previous run's: the verdict below reads this file.
     rm -f "$tgt/nextest/default/junit.xml"
+    # The proxy's toolchain, as `cargo nextest` would have had it (#5388).
+    source scripts/lib/nextest-toolchain.sh
+    nros_nextest_toolchain
     "$nx" nextest run --manifest-path "$manifest" \
         --tool-config-file "nros-gates:$cfg_dir/nextest-gates.toml" \
         --test-threads "${NROS_GATE_JOBS:-$(nproc)}" "$@" || rc=$?
