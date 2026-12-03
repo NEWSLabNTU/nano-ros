@@ -326,6 +326,14 @@ board and RMW packages are self-contained.
   `# CONFIG_X is not set` line in a `system.toml` image, because the knob
   section is prompt-less and Kconfig writes that line only for a visible
   symbol, so byte identity is not reachable.
+- **Gap found after landing (2026-12-03):** the acceptance compared `.config`
+  values and never ran the pre-build board check over every image a moved
+  row reaches. W9 moved the serial link into
+  `zephyr_talker_node_bringup:mps2_serial`'s `serial/uart@40005000` locator,
+  and the board check refused it (NROS-0018) because `mps2-an385-zephyr`
+  listed only `tcp` and `udp`; the tier-2 matrix caught it. Fixed by #5381
+  (the board lists `serial`). A later fold's acceptance runs the board check
+  over each image whose link or transport a moved row changes.
 
 ### W10 - The shared run-time reader, `nros-env`
 
