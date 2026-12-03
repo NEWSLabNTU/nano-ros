@@ -439,6 +439,61 @@ pub const KERNEL_TIME_SLICING_ON: &str = "nros: kernel time slicing ON";
 /// default is sized from these lines.
 pub const ZEPHYR_HEAP_PEAK: &str = "nros: heap peak ";
 
+/// Phase-593 W3 -- a Zephyr image whose heap is the rest of RAM prints the
+/// arena it got and the floor the link checked, once at boot:
+/// `nros: heap arena <len> bytes at 0x<base> (the rest of RAM; floor <floor>)`.
+pub const ZEPHYR_HEAP_ARENA: &str = "nros: heap arena ";
+
+/// Phase-593 W5 -- a rest-of-RAM image's boot check, read off its console:
+/// the arena line is present, the arena is at least its floor, and the last
+/// heap peak line is below the arena. Returns `(arena, floor, peak)`.
+///
+/// Panics, with the console, when either line is missing or a bound fails.
+/// A missing arena line is a failure, not a skip: the board this is called
+/// for states no heap size, so the line is the evidence it took the rest of
+/// RAM at all.
+pub fn assert_rest_of_ram_heap(console: &str) -> (usize, usize, usize) {
+    let arena_line = console
+        .lines()
+        .find_map(|l| l.split_once(ZEPHYR_HEAP_ARENA).map(|(_, rest)| rest))
+        .unwrap_or_else(|| {
+            panic!("no `{ZEPHYR_HEAP_ARENA}` line: the image did not report a rest-of-RAM heap.\nConsole:\n{console}")
+        });
+    let arena =
+        leading_usize(arena_line).unwrap_or_else(|| panic!("unreadable arena line `{arena_line}`"));
+    let floor = arena_line
+        .split_once("floor ")
+        .and_then(|(_, f)| leading_usize(f))
+        .unwrap_or_else(|| panic!("arena line `{arena_line}` names no floor"));
+    let peak = console
+        .lines()
+        .filter_map(|l| l.split_once(ZEPHYR_HEAP_PEAK).map(|(_, rest)| rest))
+        .filter_map(leading_usize)
+        .last()
+        .unwrap_or_else(|| {
+            panic!("no `{ZEPHYR_HEAP_PEAK}` line: the heap peak was never reported.\nConsole:\n{console}")
+        });
+    assert!(
+        arena >= floor,
+        "the rest-of-RAM arena ({arena} B) is below its floor ({floor} B), which the link \
+         should have refused.\nConsole:\n{console}"
+    );
+    assert!(
+        peak < arena,
+        "the heap peak ({peak} B) reached the arena ({arena} B).\nConsole:\n{console}"
+    );
+    (arena, floor, peak)
+}
+
+fn leading_usize(s: &str) -> Option<usize> {
+    let digits: String = s
+        .trim_start()
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits.parse().ok()
+}
+
 /// Issue 2780 -- the platform heap's refusal line, printed by the shared
 /// allocator funnel (`nros_baremetal_common::heap`, `HEAP EXHAUSTED
 /// (<verdict>): request N bytes, ...`) when an allocation does not fit. Its
@@ -1953,6 +2008,48 @@ fn extract_after<'a>(line: &'a str, marker: &str) -> Option<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const ARENA_LINE: &str =
+        "nros: heap arena 237000 bytes at 0x20026000 (the rest of RAM; floor 114688)\r\n";
+
+    #[test]
+    fn rest_of_ram_heap_reads_arena_floor_and_last_peak() {
+        let console = format!(
+            "{ARENA_LINE}nros: heap peak 15000 of 237000 bytes (222000 free at the peak) - x\r\n\
+             nros: heap peak 16000 of 237000 bytes (221000 free at the peak) - x\r\n"
+        );
+        assert_eq!(assert_rest_of_ram_heap(&console), (237000, 114688, 16000));
+    }
+
+    #[test]
+    #[should_panic(expected = "no `nros: heap arena ` line")]
+    fn rest_of_ram_heap_refuses_a_console_with_no_arena_line() {
+        assert_rest_of_ram_heap("nros: heap peak 1 of 2 bytes (1 free at the peak) - x\n");
+    }
+
+    #[test]
+    #[should_panic(expected = "no `nros: heap peak ` line")]
+    fn rest_of_ram_heap_refuses_a_console_with_no_peak_line() {
+        assert_rest_of_ram_heap(ARENA_LINE);
+    }
+
+    #[test]
+    #[should_panic(expected = "below its floor")]
+    fn rest_of_ram_heap_refuses_an_arena_below_its_floor() {
+        assert_rest_of_ram_heap(
+            "nros: heap arena 1000 bytes at 0x0 (the rest of RAM; floor 2000)\n\
+             nros: heap peak 10 of 1000 bytes (990 free at the peak) - x\n",
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "reached the arena")]
+    fn rest_of_ram_heap_refuses_a_peak_at_the_arena() {
+        let console = format!(
+            "{ARENA_LINE}nros: heap peak 237000 of 237000 bytes (0 free at the peak) - x\n"
+        );
+        assert_rest_of_ram_heap(&console);
+    }
 
     #[test]
     fn parse_arrival_latency_reads_the_witness_line() {

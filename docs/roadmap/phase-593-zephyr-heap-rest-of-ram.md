@@ -273,8 +273,8 @@ What the numbers decide for W4:
 
 ### W5 — Board heap knobs go
 
-- **Owner:** unassigned.
-- **Status:** OPEN
+- **Owner:** nros 241.
+- **Status:** OPEN (in progress (2026-12-03); Nucleo-F767ZI and S32Z270 RTU0 in this branch, RPi Pico W waits on a decision)
 - Drop `[knobs.memory] heap_bytes` from rpi-pico-w-zephyr and
   s32z270-rtu0-zephyr, and the hand-set heap notes in nucleo-f767zi-zephyr.
   Each board gets a boot check: its default talker's boot record prints an
@@ -283,6 +283,27 @@ What the numbers decide for W4:
   `heap_bytes` stated (issue 3055's regression case) and boots to its session
   open (run by NXP 175 on the board). Each dropped knob has its boot check in
   a lane.
+- Measured on 2026-12-03 (Zephyr 3.7, the default C talker, zenoh over
+  serial):
+  - **Nucleo-F767ZI** stated no heap already, so it was on the rest of RAM.
+    Booted in Renode: 155,832 bytes of statics, an arena of 271,616 bytes
+    against a floor of 114,688, and a heap peak of 27,992. Its board notes no
+    longer describe a hand-set heap. Its Renode cell
+    (`zephyr_nucleo_renode_c_zenoh_serial_pubsub_e2e`) now checks the arena
+    against the floor and the peak against the arena, through
+    `nros_tests::output::assert_rest_of_ram_heap`.
+  - **S32Z270 RTU0** drops its stated 2 MiB. The free span of the 7 MiB SRAM
+    region is clamped to the allocator's 4 MiB pool limit on a 32-bit target,
+    so the arena is 4 MiB. Its link is the `west_s32z270_rtu0_zephyr`
+    compile-check row (this host has no `hal_nxp`); its boot runs on the
+    board.
+  - **RPi Pico W** cannot build its default talker either way. With the stated
+    32 KiB, configure refuses it: the image's parameter services alone
+    allocate 49,152 bytes. With the knob dropped, the link refuses it: the RAM
+    left free is about 2 KiB below the 114,688-byte floor. A stated 65,536
+    links (221,429 bytes of RAM of 264 KiB). No lane builds this board and no
+    bench boots it, so the choice between a larger stated heap and a smaller
+    kernel heap (`CONFIG_HEAP_MEM_POOL_SIZE`, 16 KiB, unmeasured) is open.
 
 ### W6 — Docs
 

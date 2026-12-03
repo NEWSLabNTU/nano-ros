@@ -70,9 +70,9 @@ links = ["tcp", "udp"]
 # interface. No default `network`: the image's file names it.
 interfaces = { eth0 = { kind = "ethernet", dhcp = true, vlan = true } }
 
-# The nros allocator funnel's arena (CONFIG_NROS_MEMORY_HEAP_BYTES). The R52 is
-# 32-bit, so the rlsf heap holds at most 4 MiB, and the image must fit the
-# 7 MiB SRAM region the overlay chooses. 2 MiB is 3.4x the peak ASI's
-# controller reaches on the emulated R52 (mps3-an536: 618,880 B with Cyclone).
-[knobs.memory]
-heap_bytes = 2097152
+# No `[knobs.memory] heap_bytes`: the nros heap is the RAM the link leaves
+# free in the 7 MiB SRAM region the overlay chooses, and its floor is checked
+# at link. The R52 is 32-bit, so the rlsf heap holds at most 4 MiB, and the
+# arena takes at most that much of the free span. That is about 6.8x the peak
+# ASI's controller reaches on the emulated R52 (mps3-an536: 618,880 B with
+# Cyclone), where the fixed 2 MiB this board stated before was 3.4x.

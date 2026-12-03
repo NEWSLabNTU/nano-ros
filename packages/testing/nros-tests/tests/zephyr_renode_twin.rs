@@ -33,7 +33,7 @@ use nros_tests::{
         build_zephyr_nucleo_c_serial_talker, is_zenohd_available,
     },
     matrix::{Lang, PlatformId, Workload},
-    output::{LISTENER_LOG_PREFIX, LISTENER_READY_MARKER, TALKER_LOG_PREFIX},
+    output::{LISTENER_LOG_PREFIX, LISTENER_READY_MARKER, TALKER_LOG_PREFIX, ZEPHYR_HEAP_PEAK},
     renode::{RenodeTwin, require_renode},
 };
 use std::{process::Command, time::Duration};
@@ -47,6 +47,11 @@ const TWIN_TRACK: &str = "renode-nucleo";
 /// fraction of real time and the serial link opens its session at 115200
 /// baud; the probe track allows 120 s for the same run.
 const HEAR_BUDGET: Duration = Duration::from_secs(120);
+
+/// From the first sample to the console's first heap peak line. The image
+/// prints it once the peak has held for five 100 ms looks; at Renode's
+/// emulation speed that is seconds, not milliseconds.
+const HEAP_PEAK_BUDGET: Duration = Duration::from_secs(30);
 
 #[test]
 fn zephyr_nucleo_renode_c_zenoh_serial_pubsub_e2e() {
@@ -98,7 +103,10 @@ fn zephyr_nucleo_renode_c_zenoh_serial_pubsub_e2e() {
         .unwrap_or_else(|e| panic!("Renode did not start the simulation: {e}"));
 
     let heard = obs.wait_for_output_count(LISTENER_LOG_PREFIX, 1, HEAR_BUDGET);
-    let console = twin.wait_console(TALKER_LOG_PREFIX, 1, Duration::from_secs(5));
+    let _ = twin.wait_console(TALKER_LOG_PREFIX, 1, Duration::from_secs(5));
+    // The heap peak line follows the peak's settling (five 100 ms looks), so
+    // wait for it before the twin goes down.
+    let console = twin.wait_console(ZEPHYR_HEAP_PEAK, 1, HEAP_PEAK_BUDGET);
     obs.kill();
     twin.down();
     eprintln!("Nucleo-F767ZI (Renode) console:\n{console}");
@@ -117,6 +125,10 @@ fn zephyr_nucleo_renode_c_zenoh_serial_pubsub_e2e() {
         nros_tests::count_pattern(&heard, LISTENER_LOG_PREFIX) >= 1,
         "listener output holds no sample:\n{heard}"
     );
+    // The board states no heap size, so its heap is the rest of RAM: the
+    // arena holds its floor, and the peak stays below the arena.
+    let (arena, floor, peak) = nros_tests::output::assert_rest_of_ram_heap(&console);
+    eprintln!("heap: arena {arena} B, floor {floor} B, peak {peak} B");
 }
 
 /// RFC-0051 section 7c -- the cases this file runs are exactly the Runtime cells
