@@ -2325,6 +2325,9 @@ Options:
       --dry-run
           Print what would be installed, and change nothing
 
+      --check
+          Say whether the channel's newest release differs from the installed one, and change nothing
+
   -h, --help
           Print help (see a summary with '-h')
 ```

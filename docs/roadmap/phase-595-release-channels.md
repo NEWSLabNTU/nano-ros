@@ -104,7 +104,7 @@ writes down the policy.
 
 ### W8 — `nros self update` (RFC-0148 D7)
 
-- **Status:** OPEN
+- **Status:** DONE (2026-12-03: #5274, the update; the GitHub #5207 PR, the handshake and `--check`)
 - **Owner:** nros 175, with the interface agreed with nros 243.
 - Ruled 2026-12-02 (user): build it. It is launcher-scoped: it moves the launcher and never a
   project pin (RFC-0095 D7/D8). It honours the channel in `$NROS_HOME/channel` (W2): stable
@@ -113,6 +113,30 @@ writes down the policy.
   - an older launcher self-updates within its installed channel;
   - no project pin moves;
   - a launcher too old for a toolchain gets a clear message from that toolchain.
+- **Done:**
+  - `nros self update [--channel] [--version] [--dry-run | --check]` runs the release's own
+    `share/nros/install.sh`, which moves the front and no pin. Without `--channel`, the
+    installer reads `$NROS_HOME/channel` and does not write it back.
+  - The launcher handshake. A launcher sets `NROS_LAUNCHER_PROTOCOL` (the launcher crate's
+    `LAUNCHER_PROTOCOL`, now 1) and `NROS_LAUNCHER_VERSION` on the toolchain it `exec`s, beside
+    `NROS_TOOLCHAIN_DISPATCH`. A toolchain that a launcher started (and only that one; a
+    direct run is never judged) refuses a protocol below its `MIN_LAUNCHER_PROTOCOL`. The
+    refusal names both protocols, both versions and `nros self update`. A launcher from before
+    the handshake sets only the marker, which reads as protocol 0. This release ships
+    `MIN_LAUNCHER_PROTOCOL = 0`; unit tests force 1 to show the refusal. `install.sh` starts its
+    release's binary with the same handshake, so a raised minimum never refuses its own
+    installer.
+  - `--check` compares the channel's newest `.sha256` with the checksum the front's install
+    recorded, and changes nothing. A token in `GH_TOKEN` or `GITHUB_TOKEN` is sent as a header
+    to github.com only, never to a mirror or an explicit URL, and is never printed.
+- **The axoupdater evaluation** (phase-596 W10, posted on GitHub #5207). Not adopted.
+  - axoupdater needs a cargo-dist install receipt and the `<app>-installer.sh` asset shape.
+    Our assets are prefix-rooted store tarballs with a `.sha256` and `share/nros/VERSION`,
+    fronted by `nros sdk-front`.
+  - Its update requests are latest, latest-maybe-prerelease, a version or a tag. It has no
+    recorded channel, so the nightly channel would be a second implementation.
+  - It does nothing for the third acceptance item: a too-old launcher is a toolchain-side
+    check, whatever fetches the launcher.
 
 ### W9 — The release lanes stay green (RFC-0148 D8)
 

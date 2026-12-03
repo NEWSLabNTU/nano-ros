@@ -332,7 +332,10 @@ fi
 # The channel is sticky: a plain re-run of the installer (no --channel) stays
 # on the recorded nightly; only an explicit `--channel stable` leaves it.
 home="$tmp/c4"
+# And it is not written back: the file keeps the mtime it had.
+touch -d '2001-01-01 00:00:00' "$home/channel"
 if channel_install "$home"; then
+    [ "$(date -r "$home/channel" +%Y)" = 2001 ] || fail "9: a plain re-run rewrote the recorded channel"
     nros_grep_q "the newest nightly" "$home.log" || fail "9: a plain re-run did not install from the recorded nightly
 $(cat "$home.log")"
     [ "$(cat "$home/channel")" = nightly ] || fail "9: a plain re-run switched the recorded nightly back to stable"
@@ -435,8 +438,10 @@ if channel_install "$home"; then
     printf '[toolchain]\nversion = "9.9.9-nros7"\n' >"$proj/nros-toolchain.toml"
     cp "$proj/nros-toolchain.toml" "$tmp/pin-before"
     publish latest/download self8.tar.zst
+    touch -d '2001-01-01 00:00:00' "$home/channel"
     if ( cd "$proj" && NROS_HOME="$home" NROS_INSTALL_RELEASES_URL="$releases" \
             "$home/bin/nros" self update >"$tmp/self.log" 2>&1 ); then
+        [ "$(date -r "$home/channel" +%Y)" = 2001 ] || fail "10: self update rewrote the recorded channel"
         [ "$(readlink "$home/bin/nros")" = "$home/sdk/nros/9.9.9-nros8/bin/nros" ] \
             || fail "10: the front did not move to the newer release ($(readlink "$home/bin/nros"))"
         [ -x "$home/sdk/nros/9.9.9-nros7/bin/nros" ] || fail "10: the pinned release left the store"
@@ -472,6 +477,54 @@ else
 $(cat "$tmp/self-checkout.log")"
 fi
 arm_ok "self update: the front moves to the channel's newest, the pinned release stays, the pin is byte-identical, --channel is recorded, a checkout build refuses"
+
+# --- 11: `nros self update --check` compares, and changes nothing ----------
+# By the checksum each install records: the channel's newest `.sha256` against
+# the front's `.nros-provenance`. A token in the environment is never printed,
+# and is not sent to this mirror (only to github.com).
+arm_start
+publish latest/download self7.tar.zst
+home="$tmp/k1"
+if channel_install "$home"; then
+    front_before="$(readlink "$home/bin/nros")"
+    check() { NROS_HOME="$home" NROS_INSTALL_RELEASES_URL="$releases" GH_TOKEN=tok-must-not-show \
+        "$home/bin/nros" self update --check >"$tmp/check.log" 2>&1; }
+    if check; then
+        nros_grep_q "up to date: the newest release is the installed 9.9.9-nros7" "$tmp/check.log" \
+            || fail "11: an installed newest release is not reported up to date
+$(cat "$tmp/check.log")"
+    else
+        fail "11: --check failed
+$(cat "$tmp/check.log")"
+    fi
+    publish latest/download self8.tar.zst
+    if check; then
+        nros_grep_q "differs from the installed 9.9.9-nros7" "$tmp/check.log" \
+            || fail "11: a newer release is not reported
+$(cat "$tmp/check.log")"
+        nros_grep_q "nros self update" "$tmp/check.log" || fail "11: the report names no remedy"
+        ! nros_grep_q "tok-must-not-show" "$tmp/check.log" || fail "11: the token was printed"
+    else
+        fail "11: --check failed against a newer release
+$(cat "$tmp/check.log")"
+    fi
+    [ "$(readlink "$home/bin/nros")" = "$front_before" ] || fail "11: --check moved the front"
+    [ ! -e "$home/sdk/nros/9.9.9-nros8" ] || fail "11: --check installed the newer release"
+else
+    fail "11: could not install the release to check against
+$(cat "$home.log")"
+fi
+home="$tmp/k2"
+if env -u NROS_INSTALL_URL NROS_HOME="$home" NROS_INSTALL_RELEASES_URL="$releases" \
+    sh "$installer" --check >"$home.log" 2>&1; then
+    nros_grep_q "nothing is installed at $home/bin/nros" "$home.log" || fail "11: an empty home is not reported
+$(cat "$home.log")"
+    [ ! -e "$home/sdk" ] || fail "11: --check on an empty home installed something"
+else
+    fail "11: --check on an empty home failed
+$(cat "$home.log")"
+fi
+arm_ok "self update --check: up to date, then a newer release reported with its remedy, the token never printed, nothing installed or moved"
 
 if [ "$FAILURES" -ne 0 ]; then
     echo "nros-installer-tests: $FAILURES failure(s)" >&2

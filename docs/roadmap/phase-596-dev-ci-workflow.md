@@ -194,7 +194,7 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W10 — `nros self update` evaluates axoupdater (D10)
 
-- **Status:** OPEN
+- **Status:** DONE (2026-12-03: not adopted; the evaluation is in phase-595 W8)
 - **Issue:** [#5207](https://github.com/NEWSLabNTU/nano-ros/issues/5207)
 - **Owner:** nros 175, with phase-595 W8.
 - Evaluate cargo-dist's `axoupdater` against RFC-0148's channels and RFC-0095 D7/D8 (never move

@@ -55,6 +55,8 @@ fn install_stub(store: &Path, version: &str) -> PathBuf {
         "#!/bin/sh\n\
          echo \"STUB-TOOLCHAIN\"\n\
          echo \"DISPATCH=${NROS_TOOLCHAIN_DISPATCH:-unset}\"\n\
+         echo \"PROTOCOL=${NROS_LAUNCHER_PROTOCOL:-unset}\"\n\
+         echo \"LAUNCHER=${NROS_LAUNCHER_VERSION:-unset}\"\n\
          for a in \"$@\"; do echo \"ARG=$a\"; done\n",
     );
     exe
@@ -78,6 +80,8 @@ fn run(launcher: &Path, cwd: &Path, store: &Path, args: &[&str]) -> (bool, Strin
         .env("NROS_HOME", store)
         .env_remove("NROS_TOOLCHAIN_DISPATCH")
         .env_remove("NROS_SKIP_TOOLCHAIN_DISPATCH")
+        .env_remove("NROS_LAUNCHER_PROTOCOL")
+        .env_remove("NROS_LAUNCHER_VERSION")
         .output()
         .expect("failed to exec the launcher");
     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -116,6 +120,15 @@ fn an_older_launcher_execs_the_newer_pinned_toolchain() {
     assert!(
         text.contains("DISPATCH=0.6.0-nros1"),
         "the child was not marked as dispatched, so it could exec again:\n{text}"
+    );
+    // GitHub #5207: the handshake the toolchain judges a launcher by.
+    assert!(
+        text.contains(&format!("PROTOCOL={}", nros_launcher::LAUNCHER_PROTOCOL)),
+        "the launcher did not state its protocol to the child:\n{text}"
+    );
+    assert!(
+        text.contains(&format!("LAUNCHER={}", nros_launcher::LAUNCHER_VERSION)),
+        "the launcher did not state its version to the child:\n{text}"
     );
     assert!(
         text.contains("ARG=--a-flag-this-binary-does-not-have"),

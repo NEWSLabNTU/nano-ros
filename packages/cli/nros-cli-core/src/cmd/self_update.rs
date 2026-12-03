@@ -19,8 +19,15 @@
 //!
 //! The channel is `--channel`, else the one recorded in
 //! `$NROS_HOME/channel` by the last channel install, else `stable`. The
-//! installer records a channel only when the channel chose the asset, so
-//! `--version` leaves the recorded one alone.
+//! installer records a channel only when someone chose it (`--channel`) or on
+//! a first install, so an update without `--channel`, or with `--version`,
+//! leaves the recorded one as it was.
+//!
+//! `--check` asks the same installer whether the channel's newest release
+//! differs from the one installed, by the checksum each install records, and
+//! changes nothing. A GitHub token in `GH_TOKEN` or `GITHUB_TOKEN` reaches the
+//! installer through the environment, which sends it to github.com only and
+//! never prints it.
 
 // Issue 3073. RFC-0095 D7 (an update moves no pin) and D8 (the launcher
 // works older or newer than what it launches); RFC-0148's release channels.
@@ -63,8 +70,12 @@ pub struct UpdateArgs {
     #[arg(long)]
     pub version: Option<String>,
     /// Print what would be installed, and change nothing.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "check")]
     pub dry_run: bool,
+    /// Say whether the channel's newest release differs from the installed
+    /// one, and change nothing.
+    #[arg(long)]
+    pub check: bool,
 }
 
 pub fn run(args: Args) -> Result<()> {
@@ -108,25 +119,10 @@ fn update(a: UpdateArgs) -> Result<()> {
         );
     };
     let home = crate::orchestration::store::root();
-    let channel = channel_for(a.channel, &home)?;
-    let mut cmd = std::process::Command::new("sh");
-    cmd.arg(&installer).env("NROS_HOME", &home);
-    match &a.version {
-        Some(v) => {
-            cmd.env("NROS_INSTALL_VERSION", v);
-            cmd.env_remove("NROS_INSTALL_CHANNEL");
-        }
-        None => {
-            cmd.env("NROS_INSTALL_CHANNEL", channel.as_str());
-            cmd.env_remove("NROS_INSTALL_VERSION");
-        }
-    }
-    // An inherited explicit URL would outrank the channel inside the
-    // installer, and this command is about the channel.
-    cmd.env_remove("NROS_INSTALL_URL");
-    if a.dry_run {
-        cmd.arg("--dry-run");
-    }
+    // Read here first so a bad file is refused with this reader's message,
+    // before anything runs.
+    channel_for(a.channel, &home)?;
+    let mut cmd = installer_command(&installer, &home, &a);
     let status = cmd
         .status()
         .map_err(|e| eyre::eyre!("running {}: {e}", installer.display()))?;
@@ -136,12 +132,44 @@ fn update(a: UpdateArgs) -> Result<()> {
             installer.display()
         );
     }
-    if !a.dry_run {
+    if !a.dry_run && !a.check {
         println!(
             "nros self update: done. Pinned projects keep their release; move one with `nros pin`."
         );
     }
     Ok(())
+}
+
+/// The installer run for `a`. Only an explicit `--channel` is passed on: the
+/// installer reads the recorded one itself, and does not write back a channel
+/// it read.
+fn installer_command(installer: &Path, home: &Path, a: &UpdateArgs) -> std::process::Command {
+    let mut cmd = std::process::Command::new("sh");
+    cmd.arg(installer).env("NROS_HOME", home);
+    match (&a.version, a.channel) {
+        (Some(v), _) => {
+            cmd.env("NROS_INSTALL_VERSION", v);
+            cmd.env_remove("NROS_INSTALL_CHANNEL");
+        }
+        (None, Some(c)) => {
+            cmd.env("NROS_INSTALL_CHANNEL", c.as_str());
+            cmd.env_remove("NROS_INSTALL_VERSION");
+        }
+        (None, None) => {
+            cmd.env_remove("NROS_INSTALL_CHANNEL");
+            cmd.env_remove("NROS_INSTALL_VERSION");
+        }
+    }
+    // An inherited explicit URL would outrank the channel inside the
+    // installer, and this command is about the channel.
+    cmd.env_remove("NROS_INSTALL_URL");
+    if a.dry_run {
+        cmd.arg("--dry-run");
+    }
+    if a.check {
+        cmd.arg("--check");
+    }
+    cmd
 }
 
 #[cfg(test)]
@@ -166,6 +194,49 @@ mod tests {
         .unwrap();
         let err = format!("{:#}", channel_for(None, d.path()).unwrap_err());
         assert!(err.contains("'beta'"), "{err}");
+    }
+
+    fn env_of(cmd: &std::process::Command, key: &str) -> Option<Option<String>> {
+        cmd.get_envs()
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))
+    }
+
+    fn args(channel: Option<Channel>, version: Option<&str>, check: bool) -> UpdateArgs {
+        UpdateArgs {
+            channel,
+            version: version.map(str::to_string),
+            dry_run: false,
+            check,
+        }
+    }
+
+    /// Without `--channel` the installer is told no channel, so the one it
+    /// reads from the file is the one it keeps; `--check` reaches it as a flag.
+    #[test]
+    fn only_a_chosen_channel_reaches_the_installer() {
+        use crate::orchestration::store::Channel;
+        let i = Path::new("/opt/nros/share/nros/install.sh");
+        let h = Path::new("/opt/nros-home");
+        let c = installer_command(i, h, &args(None, None, true));
+        assert_eq!(env_of(&c, "NROS_INSTALL_CHANNEL"), Some(None));
+        assert!(c.get_args().any(|a| a == "--check"));
+        let c = installer_command(i, h, &args(Some(Channel::Nightly), None, false));
+        assert_eq!(
+            env_of(&c, "NROS_INSTALL_CHANNEL"),
+            Some(Some("nightly".to_string()))
+        );
+        assert!(!c.get_args().any(|a| a == "--check"));
+        let c = installer_command(
+            i,
+            h,
+            &args(Some(Channel::Nightly), Some("1.0.0-nros1"), false),
+        );
+        assert_eq!(env_of(&c, "NROS_INSTALL_CHANNEL"), Some(None));
+        assert_eq!(
+            env_of(&c, "NROS_INSTALL_VERSION"),
+            Some(Some("1.0.0-nros1".to_string()))
+        );
     }
 
     #[test]

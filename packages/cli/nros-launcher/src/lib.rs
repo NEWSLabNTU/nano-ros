@@ -60,3 +60,18 @@ pub mod test_support;
 /// prints. Without that line the split buys nothing observable: a user looking
 /// at one version string cannot tell which artifact answered.
 pub const LAUNCHER_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The handshake this launcher speaks to the toolchain it `exec`s.
+///
+/// Set on the child as [`dispatch::PROTOCOL_ENV`], beside
+/// [`dispatch::LAUNCHER_VERSION_ENV`]. A toolchain that needs a newer launcher
+/// than the one that started it compares this with its own minimum and says
+/// so, naming `nros self update`, instead of failing somewhere later for a
+/// reason that reads like its own bug. Launchers released before the
+/// handshake set only `NROS_TOOLCHAIN_DISPATCH`; the toolchain reads that as
+/// protocol 0.
+///
+/// Raise it when a toolchain starts to rely on something the launcher does
+/// before the `exec`, and raise the toolchain's minimum in the same release
+/// that relies on it.
+pub const LAUNCHER_PROTOCOL: u32 = 1;

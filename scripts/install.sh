@@ -65,13 +65,16 @@ usage() {
     cat <<'EOF'
 Install the `nros` CLI.
 
-  install.sh [--channel stable|nightly] [--version <v>] [--dry-run]
+  install.sh [--channel stable|nightly] [--version <v>] [--dry-run | --check]
 
   --channel <c>   `stable` (default): the newest release.
                   `nightly`: the newest nightly build. Recorded in
                   $NROS_HOME/channel for `nros self update`.
   --version <v>   install this release (overrides the channel)
   --dry-run       print what would happen, change nothing
+  --check         say whether the release this would install differs from
+                  the one $NROS_HOME/bin/nros runs (by checksum), and change
+                  nothing
   -h, --help      this message
 
 Environment:
@@ -81,6 +84,9 @@ Environment:
   NROS_INSTALL_RELEASES_URL  a mirror of the GitHub `releases/` tree to build
                         the channel and version URLs under (default
                         https://github.com/<repo>/releases)
+  GH_TOKEN, GITHUB_TOKEN  a GitHub token, sent (as a header, never on the
+                        command line) only to github.com, for its rate limits;
+                        never to a mirror or an explicit URL
   NROS_INSTALL_REPO     the GitHub repo to fetch from
   NROS_INSTALL_URL      fetch this exact asset instead (a mirror, an air-gapped
                         copy, a test server). Its `.sha256` must sit beside it
@@ -93,6 +99,7 @@ EOF
 }
 
 DRY=0
+CHECK=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --version) VERSION="${2:?--version needs a value}"; shift 2 ;;
@@ -100,6 +107,7 @@ while [ $# -gt 0 ]; do
         --channel) CHANNEL="${2:?--channel needs a value}"; shift 2 ;;
         --channel=*) CHANNEL="${1#--channel=}"; shift ;;
         --dry-run) DRY=1; shift ;;
+        --check) CHECK=1; shift ;;
         -h|--help) usage; exit 0 ;;
         *) die "unknown argument: $1 (try --help)" ;;
     esac
@@ -109,11 +117,14 @@ done
 # one-line installer keeps a nightly user on nightly. `--channel stable` is how
 # one leaves it. The file is read as strictly as `nros` reads it (one word, an
 # optional trailing newline); anything else is refused, never guessed at.
+# A channel read from the file is not written back: only a channel someone
+# chose (`--channel`, `NROS_INSTALL_CHANNEL`) or a first install records one.
+channel_from_file=0
 if [ -z "$CHANNEL" ] && [ -e "$NROS_HOME/channel" ]; then
     recorded="$(cat "$NROS_HOME/channel")" \
         || die "could not read $NROS_HOME/channel"
     case "$recorded" in
-        stable|nightly) CHANNEL="$recorded" ;;
+        stable|nightly) CHANNEL="$recorded"; channel_from_file=1 ;;
         *) die "$NROS_HOME/channel holds '$recorded', which is not a channel: expected 'stable' or 'nightly'.
 Choose one:  --channel stable" ;;
     esac
@@ -194,10 +205,59 @@ else
 fi
 sha_url="$url.sha256"
 
+# A GitHub token, for GitHub's rate limits. Sent only to the URL this script
+# chose on github.com (`proto_args` is set exactly then): a mirror or an
+# explicit URL is somebody else's server. It travels on curl's stdin as a
+# header (`-H @-`), so it is never in argv for `ps` to show, and nothing here
+# prints it. curl drops it on a redirect to another host.
+gh_token="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
+send_token=0
+[ -n "$gh_token" ] && [ -n "$proto_args" ] && send_token=1
+get() { # curl arguments…
+    if [ "$send_token" = 1 ]; then
+        printf 'Authorization: Bearer %s\n' "$gh_token" | curl -H @- "$@"
+    else
+        curl "$@"
+    fi
+}
+
+# `--check`: compare the release this would install with the one the front
+# runs, by the checksum each install records in its prefix's
+# `.nros-provenance`. One download of the `.sha256`; nothing changes.
+if [ "$CHECK" = 1 ]; then
+    # shellcheck disable=SC2086  # proto_args is a deliberate word-split
+    # A pipe's status is its last command's, so an empty answer is how a
+    # failed fetch shows here.
+    newest="$(get -fsSL $proto_args "$sha_url" | cut -d' ' -f1)"
+    [ -n "$newest" ] || die "could not read a checksum from $sha_url, so there is nothing to compare."
+    front="$(readlink "$BIN/nros" 2>/dev/null || true)"
+    if [ -z "$front" ]; then
+        echo "nros-install: nothing is installed at $BIN/nros; $label would be."
+        exit 0
+    fi
+    installed_prefix="$(dirname "$(dirname "$front")")"
+    installed_ver="$(basename "$installed_prefix")"
+    installed_sha="$(sed -n 's/^sha256 = "\(.*\)"$/\1/p' "$installed_prefix/.nros-provenance" 2>/dev/null || true)"
+    if [ -z "$installed_sha" ]; then
+        echo "nros-install: $installed_ver ($installed_prefix) records no checksum, so it cannot be compared with $label."
+    elif [ "$installed_sha" = "$newest" ]; then
+        echo "nros-install: up to date: $label is the installed $installed_ver."
+    else
+        echo "nros-install: $label differs from the installed $installed_ver; \`nros self update\` installs it."
+    fi
+    exit 0
+fi
+
 echo "nros-install: $label for $HOST"
 echo "nros-install:   from $url"
 echo "nros-install:   into $STORE/nros/<version>, fronted at $BIN/nros"
-[ -z "$record_channel" ] || echo "nros-install:   channel: $record_channel (recorded in $NROS_HOME/channel)"
+if [ -n "$record_channel" ]; then
+    if [ "$channel_from_file" = 1 ]; then
+        echo "nros-install:   channel: $record_channel (from $NROS_HOME/channel)"
+    else
+        echo "nros-install:   channel: $record_channel (recorded in $NROS_HOME/channel)"
+    fi
+fi
 if [ "$DRY" = 1 ]; then
     echo "nros-install: (--dry-run: nothing changed)"
     exit 0
@@ -208,7 +268,7 @@ tmp="$(mktemp -d "${TMPDIR:-/tmp}/nros-install.XXXXXX")"
 trap "rm -rf '$tmp'" EXIT INT TERM
 
 # shellcheck disable=SC2086  # proto_args is a deliberate word-split
-if ! http_code="$(curl -fsSL $proto_args -w '%{http_code}' -o "$tmp/nros.tar.zst" "$url")"; then
+if ! http_code="$(get -fsSL $proto_args -w '%{http_code}' -o "$tmp/nros.tar.zst" "$url")"; then
     # The rolling nightly exists only once the nightly build has published one;
     # until then its URL is a 404, which deserves a sentence, not curl's code.
     # Only a 404 means that: a dropped network is still "could not download".
@@ -228,7 +288,7 @@ fi
 # CDN and an asset that arrived intact look identical to `tar`, and this script
 # is run from a curl pipe by someone who cannot inspect what it fetched.
 # shellcheck disable=SC2086
-curl -fsSL $proto_args -o "$tmp/nros.sha256" "$sha_url" \
+get -fsSL $proto_args -o "$tmp/nros.sha256" "$sha_url" \
     || die "release asset has no .sha256 beside it — refusing to install unverified.
 This is a release-side defect; report it against $REPO."
 want="$(cut -d' ' -f1 <"$tmp/nros.sha256")"
@@ -315,7 +375,7 @@ fi
 # nightly` install fronting stable (or nothing) until the next one. If the
 # fronting below then fails, the record stays: the release is installed, and
 # the user did choose this channel.
-if [ -n "$record_channel" ]; then
+if [ -n "$record_channel" ] && [ "$channel_from_file" = 0 ]; then
     printf '%s\n' "$record_channel" >"$NROS_HOME/channel.tmp" \
         && mv "$NROS_HOME/channel.tmp" "$NROS_HOME/channel" \
         || die "installed $ver, but could not record the channel in $NROS_HOME/channel."
@@ -351,13 +411,21 @@ fi
 if [ -x "$prefix/bin/nros-build-profile" ]; then
     front_args="$front_args --front bin/nros-build-profile"
 fi
+# This script ships with the release it installs, so it starts that release's
+# binary as a launcher of the same release would: with the marker, and with
+# the launcher handshake (`NROS_LAUNCHER_PROTOCOL`, the launcher crate's
+# `LAUNCHER_PROTOCOL`). Without the handshake a release whose toolchain needs
+# a newer launcher would refuse its own installer. A test in nros-cli-core
+# holds this number equal to the crate's.
+launcher_protocol=1
 # shellcheck disable=SC2086
 # Word-splitting is intended: $front_args is a flag list built above.
 # NROS_TOOLCHAIN_DISPATCH names this release as the one meant to answer:
 # without it, an install run from inside a project pinned to another release
 # had the new binary hand `sdk-front` to THAT release, an older one fronting
 # (or failing to front) a newer one. `nros self update` runs from exactly there.
-NROS_TOOLCHAIN_DISPATCH="$ver" "$prefix/bin/nros" sdk-front nros $front_args >/dev/null \
+NROS_TOOLCHAIN_DISPATCH="$ver" NROS_LAUNCHER_PROTOCOL="$launcher_protocol" \
+    NROS_LAUNCHER_VERSION="install.sh $ver" "$prefix/bin/nros" sdk-front nros $front_args >/dev/null \
     || die "installed $ver at $prefix, but could not front it at $BIN/nros (see above)."
 
 echo "nros-install: installed $ver"
@@ -378,7 +446,8 @@ echo "nros-install:         nros new <name>       scaffold a project"
 
 # phase-569 W4 — the line that turns on `<Tab>` completion, for the user's
 # shell (`$SHELL`). Nothing is printed for a shell `nros` does not complete in.
-if completion=$(NROS_TOOLCHAIN_DISPATCH="$ver" "$prefix/bin/nros" completions 2>/dev/null); then
+if completion=$(NROS_TOOLCHAIN_DISPATCH="$ver" NROS_LAUNCHER_PROTOCOL="$launcher_protocol" \
+    NROS_LAUNCHER_VERSION="install.sh $ver" "$prefix/bin/nros" completions 2>/dev/null); then
     echo ""
     printf '%s\n' "$completion" | while IFS= read -r l; do
         echo "nros-install: $l"

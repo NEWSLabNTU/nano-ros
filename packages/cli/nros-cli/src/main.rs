@@ -108,6 +108,10 @@ fn run() -> Result<()> {
     // `self`.
     if std::env::args_os().nth(1).as_deref() != Some(std::ffi::OsStr::new("self")) {
         nros_cli_core::orchestration::dispatch::redispatch()?;
+        // GitHub #5207 -- this process carries on as the toolchain. When a
+        // launcher started it, refuse a launcher too old for this release,
+        // naming `nros self update` (answered above, so the remedy runs).
+        nros_cli_core::launcher_protocol::check()?;
     }
     // phase-569 W4 (RFC-0133 D7) — a `<Tab>`: the shell runs
     // `COMPLETE=<shell> nros …`, and this answers it and exits. After the
