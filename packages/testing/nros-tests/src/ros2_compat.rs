@@ -10,7 +10,9 @@
 //!
 //! # Shape
 //!
-//! Each side runs on its OWN `rmw_zenohd` router ([`GraphSide`]). A side's
+//! Each side runs on a graph of its OWN ([`GraphSide`]): its own `rmw_zenohd`
+//! router on zenoh, its own ROS domain on Cyclone DDS and XRCE-DDS
+//! ([`Backend`]; an XRCE nano-ros side also owns its Agent). A side's
 //! graph therefore holds exactly one implementation, so a graph-wide query
 //! (`service list -t`, `action info`, `topic info -v`) answers about that
 //! side alone, and the two sides may use the same service, action and topic
@@ -47,9 +49,12 @@
 
 use crate::{
     TestError, TestResult,
-    fixtures::{ZenohRouter, or_unmet},
+    fixtures::{XrceAgent, ZenohRouter, or_unmet},
     process::ManagedProcess,
-    ros2::{DEFAULT_ROS_DISTRO, ros2_env_setup_zenoh, ros2_query_cmd},
+    ros2::{
+        DEFAULT_ROS_DISTRO, ros2_env_setup_cyclonedds_with_domain, ros2_env_setup_dds_with_domain,
+        ros2_env_setup_zenoh, ros2_query_cmd,
+    },
 };
 use std::{
     fmt,
@@ -114,6 +119,80 @@ impl fmt::Display for Implementation {
     }
 }
 
+/// The middleware a side's graph runs on (phase-556 W9: the W2 to W6
+/// queries are asked on every backend, because each answers them from code of
+/// its own).
+///
+/// * [`Backend::Zenoh`] — the side owns an `rmw_zenohd`; nano-ros through
+///   zenoh-pico, stock through `rmw_zenoh_cpp`.
+/// * [`Backend::CycloneDds`] — the side owns a ROS domain; nano-ros through its
+///   Cyclone backend, stock and the CLI through `rmw_cyclonedds_cpp`.
+/// * [`Backend::Xrce`] — the side owns a ROS domain, and its nano-ros image an
+///   XRCE Agent of its own; the Agent is a Fast-DDS application, so the stock
+///   peer and the CLI run `rmw_fastrtps_cpp`, the vendor the Agent speaks.
+///
+/// Both DDS backends pin their bus to loopback on BOTH halves
+/// (`crate::dds_isolation`, issue 1009: pin both sides or neither): the CLI
+/// and the stock peer through the env string, a nano-ros Cyclone image through
+/// `dds_isolation::apply_to_command`, and the XRCE Agent through the profile
+/// [`XrceAgent`] applies to itself.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Backend {
+    Zenoh,
+    CycloneDds,
+    Xrce,
+}
+
+impl fmt::Display for Backend {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Backend::Zenoh => "zenoh",
+            Backend::CycloneDds => "Cyclone DDS",
+            Backend::Xrce => "XRCE-DDS",
+        })
+    }
+}
+
+impl Backend {
+    /// The ROS 2 middleware a stock peer and the `ros2` CLI run on a side of
+    /// this backend.
+    pub fn stock_rmw(self) -> &'static str {
+        match self {
+            Backend::Zenoh => "rmw_zenoh_cpp",
+            Backend::CycloneDds => "rmw_cyclonedds_cpp",
+            Backend::Xrce => "rmw_fastrtps_cpp",
+        }
+    }
+
+    /// Stop with an unmet precondition when the host cannot run a side of
+    /// this backend: the router, the stock middleware, or the Agent.
+    pub fn require(self) {
+        crate::ros2::require_ros2();
+        match self {
+            Backend::Zenoh => crate::process::require_zenohd(),
+            Backend::CycloneDds => crate::ros2::require_ros2_cyclonedds(),
+            Backend::Xrce => {
+                crate::ros2::require_ros2_dds();
+                crate::fixtures::require_xrce_agent();
+            }
+        }
+    }
+}
+
+/// What a side owns to have a graph of its own.
+enum Bus {
+    Zenoh {
+        router: ZenohRouter,
+        _config: tempfile::TempDir,
+    },
+    /// A ROS domain no other side uses, and for an XRCE nano-ros side the
+    /// Agent its image dials.
+    Domain {
+        domain: u8,
+        agent: Option<XrceAgent>,
+    },
+}
+
 /// One `ros2` command's answer: what it printed (stdout and stderr together,
 /// in the order the CLI wrote them) and its exit status.
 #[derive(Clone, Debug)]
@@ -164,16 +243,16 @@ fn route_for(args: &str) -> Route {
     }
 }
 
-/// One side of a pair: its own router, the `ros2` environment that reaches
-/// it, the processes that make up the side, and the node a `{node}` in a
-/// query stands for.
+/// One side of a pair: its own graph (a router, or a domain), the `ros2`
+/// environment that reaches it, the processes that make up the side, and the
+/// node a `{node}` in a query stands for.
 pub struct GraphSide {
     pub implementation: Implementation,
+    pub backend: Backend,
     /// The node `{node}` expands to, fully qualified (`/alpha`).
     pub node: String,
     env_setup: String,
-    _router: ZenohRouter,
-    _config: tempfile::TempDir,
+    bus: Bus,
     procs: Vec<ManagedProcess>,
     logs: Vec<PathBuf>,
     /// Holds the stock peers' log files.
@@ -181,25 +260,62 @@ pub struct GraphSide {
 }
 
 impl GraphSide {
-    /// A side with its own router and nothing running on it yet.
+    /// A zenoh side with its own router and nothing running on it yet.
     pub fn new(implementation: Implementation, node: &str) -> Self {
-        let router = or_unmet(ZenohRouter::start_unique());
-        let (env_setup, config) = ros2_env_setup_zenoh(DEFAULT_ROS_DISTRO, &router.locator(), 0);
+        Self::on(Backend::Zenoh, implementation, node)
+    }
+
+    /// A side of `backend` with a graph of its own and nothing running on it
+    /// yet. An XRCE nano-ros side starts its Agent here.
+    pub fn on(backend: Backend, implementation: Implementation, node: &str) -> Self {
+        let (env_setup, bus) = match backend {
+            Backend::Zenoh => {
+                let router = or_unmet(ZenohRouter::start_unique());
+                let (env_setup, config) =
+                    ros2_env_setup_zenoh(DEFAULT_ROS_DISTRO, &router.locator(), 0);
+                (
+                    env_setup,
+                    Bus::Zenoh {
+                        router,
+                        _config: config,
+                    },
+                )
+            }
+            Backend::CycloneDds | Backend::Xrce => {
+                let domain = crate::unique_ros_domain_id();
+                let env_setup = if backend == Backend::CycloneDds {
+                    ros2_env_setup_cyclonedds_with_domain(DEFAULT_ROS_DISTRO, domain)
+                } else {
+                    ros2_env_setup_dds_with_domain(DEFAULT_ROS_DISTRO, domain)
+                };
+                // Present-or-unmet is `Backend::require`'s answer; an Agent
+                // that is present and will not start is a real fault.
+                let agent = (backend == Backend::Xrce && implementation == Implementation::NanoRos)
+                    .then(|| {
+                        XrceAgent::start_unique()
+                            .unwrap_or_else(|e| panic!("the XRCE Agent failed to start: {e}"))
+                    });
+                (env_setup, Bus::Domain { domain, agent })
+            }
+        };
         GraphSide {
             implementation,
+            backend,
             node: node.to_string(),
             env_setup,
-            _router: router,
-            _config: config,
+            bus,
             procs: Vec::new(),
             logs: Vec::new(),
             log_dir: tempfile::tempdir().expect("create a log dir for the stock peers"),
         }
     }
 
-    /// The router locator a nano-ros image on this side dials.
+    /// The router locator a nano-ros image on a zenoh side dials.
     pub fn locator(&self) -> String {
-        self._router.locator()
+        match &self.bus {
+            Bus::Zenoh { router, .. } => router.locator(),
+            Bus::Domain { .. } => panic!("a {} side has no zenoh router", self.backend),
+        }
     }
 
     /// Start a built nano-ros image on this side's router.
@@ -216,9 +332,29 @@ impl GraphSide {
         env: &[(&str, &str)],
     ) {
         let mut cmd = Command::new(binary);
-        cmd.env("RUST_LOG", "info")
-            .env("NROS_LOCATOR", self.locator())
-            .env("NROS_SESSION_MODE", "client");
+        cmd.env("RUST_LOG", "info");
+        match &self.bus {
+            Bus::Zenoh { router, .. } => {
+                cmd.env("NROS_LOCATOR", router.locator())
+                    .env("NROS_SESSION_MODE", "client");
+            }
+            Bus::Domain { domain, agent } => {
+                cmd.env("ROS_DOMAIN_ID", domain.to_string());
+                match agent {
+                    Some(agent) => {
+                        cmd.env("NROS_LOCATOR", agent.addr())
+                            .env("XRCE_AGENT_ADDR", agent.addr());
+                    }
+                    None => {
+                        // The registered backend NAME, never an ambient lane
+                        // token (AGENTS.md "`NROS_RMW` footgun"); and our half
+                        // of the loopback pin.
+                        cmd.env("NROS_RMW", "cyclonedds");
+                        crate::dds_isolation::apply_to_command(&mut cmd);
+                    }
+                }
+            }
+        }
         cmd.envs(env.iter().copied());
         let proc = ManagedProcess::spawn_image(cmd, name)
             .unwrap_or_else(|e| panic!("could not start the nano-ros image {name}: {e}"));
@@ -287,6 +423,15 @@ impl GraphSide {
                 output: String::from_utf8_lossy(&out.stdout).into_owned(),
                 exit_code: out.status.code(),
             };
+            // A CLI that has not yet discovered the node answers `Node not
+            // found` and acts on nothing, so even a command that changes the
+            // node may be asked again. Without a daemon each `ros2` process
+            // discovers the graph from scratch, and on a DDS side that can
+            // take longer than the verb waits.
+            if attempt < 3 && is_node_not_found(&answer.output) {
+                std::thread::sleep(Duration::from_secs(2));
+                continue;
+            }
             if !repeatable || attempt >= 3 || !is_cli_teardown_failure(&answer.output) {
                 return Ok(answer);
             }
@@ -337,7 +482,10 @@ impl GraphSide {
     /// The processes on this side, and the tail of each stock peer's log, for
     /// a failure message.
     pub fn describe(&mut self) -> String {
-        let mut s = format!("{} side, node {}:\n", self.implementation, self.node);
+        let mut s = format!(
+            "{} side on {}, node {}:\n",
+            self.implementation, self.backend, self.node
+        );
         for p in &mut self.procs {
             let state = if p.is_running() { "running" } else { "exited" };
             s.push_str(&format!("  [{state}] {}\n", p.command_line()));
@@ -596,6 +744,13 @@ pub fn is_cli_teardown_failure(output: &str) -> bool {
     output.contains("Failed to close the session") || output.contains("Error closing session")
 }
 
+/// The whole answer of a `ros2 param` / `node info` verb whose CLI never found
+/// the node it was asked about. Nothing was sent to the node, so the question
+/// can be asked again.
+pub fn is_node_not_found(output: &str) -> bool {
+    output.trim() == "Node not found"
+}
+
 /// A log line the `ros2` CLI's OWN middleware session wrote to stderr: a
 /// zenoh tracing line (`2026-11-12T20:01:47.655822Z  WARN rx-1 ...`) or an
 /// rcutils line from the RMW (`[WARN] [1794512829.94] [rmw_zenoh_cpp]: ...`).
@@ -823,6 +978,15 @@ mod tests {
         ] {
             assert!(!changes_the_node(read), "{read}");
         }
+    }
+
+    #[test]
+    fn only_an_answer_that_is_node_not_found_is_asked_again() {
+        assert!(is_node_not_found("Node not found\n"));
+        assert!(!is_node_not_found("Set parameter successful\n"));
+        assert!(!is_node_not_found(
+            "Node not found\nSet parameter successful\n"
+        ));
     }
 
     /// Issue 2961 -- the measured red: the stock CLI applied the transition,

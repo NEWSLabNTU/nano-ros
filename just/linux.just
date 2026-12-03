@@ -709,6 +709,27 @@ test-ros2-cli-parity verbose="":
     fi
     cargo nextest run "${cargo_nextest_args[@]}" "${args[@]}"
 
+# Run the ROS 2 CLI parity queries on Cyclone DDS and XRCE-DDS (phase-556 W16,
+# W17): the same questions as `test-ros2-cli-parity`, each side alone on a ROS
+# domain of its own.
+# Fixtures: the `-cyclone`/`-cyclonedds` and `-xrce` rows of
+# `param-two-node-talker`, the talker example and the rust workspace listener,
+# service and action images; stock peers as `test-ros2-cli-parity`, plus
+# `turtlesim`.
+# Runs `ros2_cli_parity_dds_interop`; needs ROS 2 + `rmw_cyclonedds_cpp` +
+# `rmw_fastrtps_cpp`, and the XRCE Agent from `just setup xrce`.
+[group("debug")]
+test-ros2-cli-parity-dds verbose="":
+    #!/usr/bin/env bash
+    set -e
+    source scripts/build/cargo.sh
+    cargo_nextest_args=($(nros_cargo_nextest_args))
+    args=(-p nros-tests --test ros2_cli_parity_dds_interop --no-fail-fast)
+    if [ -z "{{verbose}}" ]; then
+        args+=(--failure-output never)
+    fi
+    cargo nextest run "${cargo_nextest_args[@]}" "${args[@]}"
+
 # Run the C parameter-server interop cell (phase-491 W6, RFC-0105): the
 # `c-parameters` image, built only on rclc's `rclc_parameter_server_t` API,
 # driven by stock `ros2 param` -- the callback's veto, the remotely enforced
