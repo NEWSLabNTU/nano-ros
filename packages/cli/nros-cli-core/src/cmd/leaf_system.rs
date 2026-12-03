@@ -166,6 +166,17 @@ pub struct LeafSystemArgs {
     /// Zephyr carrier, C++.
     #[arg(long, value_name = "LANG")]
     pub language: Option<String>,
+
+    /// Print only which images the bringup at PATH declares and which of
+    /// them build for a host board, as `NROS_LEAF_IMAGES=<id;...>` and
+    /// `NROS_LEAF_HOST_IMAGES=<id;...>`, then stop.
+    ///
+    /// A host image is one whose board descriptor's platform is POSIX, the
+    /// question a native workspace configure asks of a bringup it builds
+    /// without naming an image. Answers for every image, so it needs no
+    /// `--image`, and a bringup that declares none prints both rows empty.
+    #[arg(long, conflicts_with_all = ["image", "board", "kconfig_out", "write_settings"])]
+    pub host_images: bool,
 }
 
 /// The cargo config the cmake road hands every cargo command it spawns for
@@ -515,6 +526,44 @@ pub fn board_not_applied(
 /// customer's own `src/<board>/nros-board.toml` resolves for `nros build` and
 /// not here, so the module hook would build its image without the board's
 /// snippets or conf files.
+/// Every image `dir/system.toml` declares, and those whose board resolves to
+/// a POSIX platform, each sorted by id. An image whose board the catalog
+/// cannot resolve is not a host image: the question is whether a native
+/// configure could be building it, and it could not.
+pub(crate) fn host_images(
+    dir: &std::path::Path,
+    catalog: Option<&BoardCatalog>,
+) -> Result<(Vec<String>, Vec<String>)> {
+    let system_toml = dir.join(leaf_system::SYSTEM_TOML);
+    if !system_toml.is_file() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let text = nros_system_include::read_to_string(&system_toml)
+        .map_err(|e| eyre!("reading {}: {e}", system_toml.display()))?;
+    let sys: crate::orchestration::cargo_metadata_schema::SystemToml =
+        toml::from_str(&text).map_err(|e| eyre!("parsing {}: {e}", system_toml.display()))?;
+    let mut all = Vec::new();
+    let mut host = Vec::new();
+    for (id, img) in crate::cmd::build::effective_images(&sys) {
+        let img = match &sys.image_defaults {
+            Some(base) => img.with_base(base),
+            None => img,
+        };
+        let is_host = img
+            .board
+            .as_deref()
+            .and_then(|b| catalog.and_then(|c| c.resolve(b, "")))
+            .is_some_and(|d| {
+                d.platform == crate::orchestration::board_descriptor::PlatformKind::Posix
+            });
+        if is_host {
+            host.push(id.clone());
+        }
+        all.push(id);
+    }
+    Ok((all, host))
+}
+
 pub(crate) fn load_catalog(root: &std::path::Path, dir: &std::path::Path) -> Option<BoardCatalog> {
     // Issue 2637 -- the one shared lookup, not a copy of it.
     crate::cmd::board::catalog_for_dir(root, dir).ok()
@@ -596,6 +645,14 @@ pub fn run(args: LeafSystemArgs) -> Result<()> {
         .path
         .canonicalize()
         .map_err(|e| eyre!("{}: {e}", args.path.display()))?;
+    if args.host_images {
+        let root = crate::orchestration::nano_ros_root::resolve(args.nano_ros_path, &dir);
+        let catalog = root.as_deref().and_then(|r| load_catalog(r, &dir));
+        let (all, host) = host_images(&dir, catalog.as_ref())?;
+        println!("NROS_LEAF_IMAGES={}", all.join(";"));
+        println!("NROS_LEAF_HOST_IMAGES={}", host.join(";"));
+        return Ok(());
+    }
     let read = match &args.image {
         Some(id) => leaf_system::read_image(&dir, id),
         None => leaf_system::read(&dir),
@@ -1001,6 +1058,39 @@ pub fn run(args: LeafSystemArgs) -> Result<()> {
 mod tests {
     use super::*;
 
+    /// GitHub #5405 -- which images a native workspace configure could be
+    /// building: a board-only bringup has none, so its per-image rows are not
+    /// that configure's to lose; a bringup with a `linux` image has it.
+    #[test]
+    fn host_images_are_the_images_on_a_posix_board() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let catalog = BoardCatalog::load(&root).expect("board catalog");
+        let dir = crate::test_support::scratch_dir("leaf-system-host-images");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let toml = dir.join("system.toml");
+
+        std::fs::write(
+            &toml,
+            "[system]\nname = \"island\"\nrmw = \"zenoh\"\ndomain_id = 0\n\n[image.zephyr]\nboard = \"zephyr\"\n\n[image.zephyr.knobs.memory]\nheap_bytes = 4096\n\n\
+             [image.qemu]\nboard = \"mps2-an385-freertos\"\n",
+        )
+        .unwrap();
+        let (all, host) = host_images(&dir, Some(&catalog)).unwrap();
+        assert_eq!(all, ["qemu", "zephyr"]);
+        assert!(host.is_empty(), "{host:?}");
+
+        std::fs::write(
+            &toml,
+            "[system]\nname = \"island\"\nrmw = \"zenoh\"\ndomain_id = 0\n\n[image.zephyr]\nboard = \"zephyr\"\n\n[image.linux]\nboard = \"linux\"\n",
+        )
+        .unwrap();
+        let (all, host) = host_images(&dir, Some(&catalog)).unwrap();
+        assert_eq!(all, ["linux", "zephyr"]);
+        assert_eq!(host, ["linux"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Issue 2179 -- the generic `zephyr` board package (native_sim) gives an
     /// mps2/an385 build none of its Zephyr facts, and still gives them to a
     /// native_sim one -- including the NSOS snippet.
@@ -1042,6 +1132,7 @@ mod tests {
             kconfig_packages_out: None,
             overrides: Vec::new(),
             language: Some("c".to_string()),
+            host_images: false,
         }
     }
 
