@@ -1,0 +1,52 @@
+name: lane-fix-name
+
+# phase-591 W2 — refuse an unknown `Fixes-Lane:` name on a pull request,
+# before it merges. Its sibling `lane-fix` (in `automation.yml`) dispatches the
+# named lanes once the commit is on main; the trailer and the name table are
+# described there and in `scripts/ci/lane-fix-dispatch.py`.
+#
+# WHY ITS OWN FILE, ON `pull_request`
+#
+# It ran on `pull_request_target` inside `automation.yml` until GitHub began
+# restricting that trigger on public repositories by default (2026-12-02);
+# every run then failed at startup. The maintainer ruled to move off the
+# trigger (2026-12-03). On `pull_request` the checkout is the pull request's
+# merge commit, so this runs the pull request's own copy of the script with a
+# READ-ONLY token, which is exactly what `pull_request` is for. That is pull
+# request code, so it cannot share `automation.yml` with privileged plumbing
+# (phase-559 H6), and this file is the boundary H6 forces.
+#
+# A pull request that edits the lane table is checked against its own table,
+# which is the right answer: the commit lands with that table.
+#
+# NOT A REQUIRED CHECK. No `paths:` filter: a trailer is in a commit message,
+# which no path filter sees.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: lane-fix-name-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lane-fix-name:
+    name: refuse an unknown Fixes-Lane name
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Refuse an unknown Fixes-Lane name
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: >-
+          python3 scripts/ci/lane-fix-dispatch.py
+          --check-pr "$NUMBER"
+          --repo "$GITHUB_REPOSITORY"

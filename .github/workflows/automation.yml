@@ -4,22 +4,23 @@
 # workflows of their own; the rest were written here):
 #
 #   job            from                 runs on
-#   arm            arm-auto-merge.yml   pull_request_target
-#   enqueue        arm-auto-merge.yml   workflow_run of `gate`; dispatch job=enqueue
+#   arm            arm-auto-merge.yml   workflow_run of `gate`; schedule every 10 min; dispatch job=enqueue
 #   notify         queue-notify.yml     workflow_run of `gate` and `queue`
 #   sweep          pr-verdicts.yml      schedule 09:00 + 21:00; dispatch job=pr-verdicts
 #   audit          roadmap-audit.yml    schedule 07:00 on the 1st; dispatch job=roadmap-audit
 #   triage         nightly-report.yml   workflow_run of `nightly`; dispatch job=nightly-report
 #   lane-fix       (phase-591 W2)       push to main; schedule 07:15; dispatch job=lane-fix
-#   lane-fix-name  (phase-591 W2)       pull_request_target
 #   claim          (written here)       issue_comment on an issue
 #
 # They share a file because nothing forces them apart (phase-559's rule: a file
 # boundary exists only where a named constraint forces it). The constraint that
 # keeps them OUT of every other file is H6: privileged plumbing
-# (`pull_request_target`, `workflow_run` with a write token) never shares a file
-# with a job that runs pull-request code. Nothing here checks out a pull
-# request; `arm` and `enqueue` check out nothing at all.
+# (`workflow_run` or `schedule` with a write token) never shares a file with a
+# job that runs pull-request code. Nothing here checks out a pull request: a
+# `workflow_run`, `schedule`, `push` or `issue_comment` run checks out the
+# default branch. No job here runs on `pull_request_target` (see `arm` below),
+# and none may: `lane-fix-name`, which needs the pull request event, moved to
+# `lane-fix-name.yml`.
 #
 # What a shared file costs, and how each cost is paid:
 #   - The trigger list is the UNION, so every job states the event it serves in
@@ -32,14 +33,15 @@
 #   - `workflow_dispatch` has one input form (S3), the `job` to run.
 #
 # `runner-watchdog.yml` stays its own file (S4): it is the alarm for a dead
-# runner, so a YAML error in an unrelated job here must not silence it, and its
-# 15-minute cron would start this workflow 96 times a day.
+# runner, so a YAML error in an unrelated job here must not silence it. (`arm`'s
+# own 10-minute sweep starts this workflow 144 times a day; every run but that
+# job's is skipped by its `if:`, at no runner cost.)
 #
 # None of these jobs is a required check, and none runs on `pull_request`, so
 # none can become a context a PR must satisfy (the #0975 deadlock).
 
 # ============================================================================
-# arm, enqueue (was arm-auto-merge.yml)
+# arm (was arm-auto-merge.yml's `arm` and `enqueue`)
 # ============================================================================
 #
 # Arm auto-merge on every pull request that is ready for one.
@@ -58,18 +60,38 @@
 # and the PR goes straight back to rotting. Nine PRs were rebased by hand that
 # morning and every one came out unarmed. Work in, no throughput out.
 #
-# `synchronize` in the trigger list is what closes it: a rebase re-arms.
+# Re-arming after every green `gate` run is what closes it: a rebase re-arms.
 #
-# WHY `pull_request_target`
+# WHY NOT `pull_request_target`
 #
-# `pull_request` from a fork gets a READ-ONLY token, so it cannot arm
-# anything -- which is the case that most needs arming. `pull_request_target`
-# runs with the base repository's token.
+# The arming used to run on `pull_request_target` (opened, reopened,
+# ready_for_review, synchronize), because `pull_request` from a fork gets a
+# READ-ONLY token. Since about 22:45Z on 2026-12-02 GitHub restricts
+# `pull_request_target` on public repositories by default, and every run of
+# that job failed at startup: no log, no arm. The maintainer ruled to move off
+# the trigger rather than change the policy (2026-12-03).
 #
-# That trigger is dangerous when a workflow CHECKS OUT the pull request's code,
-# because untrusted code then runs with a writable token. This one checks out
-# NOTHING and runs no code from the PR: it makes a single API call, by number.
-# Do not add `actions/checkout` here.
+# So `arm` runs where the base repository's token is the norm and no pull
+# request code is ever checked out:
+#
+#   - `workflow_run` of `gate`, green, for a pull request: the open pull
+#     request(s) at the commit `gate` judged. A push re-runs `gate`, so this
+#     is what re-arms after a rebase (a force-push CANCELS auto-merge; see
+#     above), and it replaces `synchronize`.
+#   - `schedule`, every 10 minutes: every open pull request. Readying a draft
+#     starts no `gate` run (`ready_for_review` is not one of `gate`'s
+#     `pull_request` types), so without the sweep a pull request readied after
+#     its checks went green would wait for its next push.
+#   - `workflow_dispatch` with job=enqueue: the same sweep, by hand.
+#
+# The decision is `scripts/ci/arm-auto-merge.py` (`just check arm-auto-merge`
+# tests it offline), main's copy, run from a checkout of the default branch.
+#
+# One thing is new: a pull request the merge queue REMOVED (for any reason but
+# `merged`) since its last push or ready-for-review is not re-armed. The old
+# trigger never re-armed one either, because nothing fired until the next push;
+# a sweep would otherwise put an ejected pull request back in the queue at the
+# same head every 10 minutes. A push, or marking it ready again, re-arms it.
 #
 # NO `branches:` OR `paths:` FILTER, deliberately
 #
@@ -88,6 +110,8 @@
 # the button checks.
 #
 # Opt out per-PR with the `no-auto-merge` label, or by leaving the PR a draft.
+# Disarming with `gh pr merge --disable-auto` does not stick: the next sweep
+# re-arms a trusted, ready pull request.
 #
 # WHOSE PULL REQUESTS GET ARMED
 #
@@ -154,13 +178,14 @@
 #
 # WHOSE TOKEN: THE QUEUE APP'S
 #
-# So `arm` and `enqueue` act with a token the `QUEUE_APP_ID` / `QUEUE_APP_KEY`
+# So `arm` acts with a token the `QUEUE_APP_ID` / `QUEUE_APP_KEY`
 # GitHub App mints per run (Contents, Pull requests and Merge queues: write;
 # installed on this repository only). An App's events are not GITHUB_TOKEN
 # events: GitHub acts on an auto-merge request the App made, and a merge group
-# the App enqueued starts its workflows. `enqueue` stays as the backstop for
-# the moment arming alone misses: `gate` finishing green for a pull request
-# that is armed, CLEAN and not queued, pinned to the commit `gate` judged.
+# the App enqueued starts its workflows. `arm` also ENQUEUES, as the backstop
+# for the moment arming alone misses: a pull request that is armed, CLEAN and
+# not queued, pinned to the head it read (and, after a `gate` run, to the
+# commit `gate` judged).
 #
 # A missing secret FAILS the job. Nothing here falls back to GITHUB_TOKEN:
 # that fallback is the five-hour stall above, silently.
@@ -290,8 +315,6 @@ on:
   # lane on main. Every other job names its own event in its `if:`.
   push:
     branches: [main]
-  pull_request_target:
-    types: [opened, reopened, ready_for_review, synchronize]
   # `workflows:` names a workflow by its `name:`. A rename of any of these
   # breaks the consumer SILENTLY: it simply stops firing. Only a workflow on
   # the default branch is ever triggered by this event, and it runs with the
@@ -303,6 +326,7 @@ on:
   issue_comment:
     types: [created]
   schedule:
+    - cron: "*/10 * * * *"  # arm: a pull request readied after its checks went green
     - cron: "0 9 * * *"   # sweep
     - cron: "0 21 * * *"  # sweep
     - cron: "0 7 1 * *"   # audit
@@ -319,83 +343,44 @@ permissions: {}
 
 jobs:
   arm:
-    name: arm auto-merge
+    name: arm auto-merge and enqueue
     permissions:
-      # The queue App's token does the writing (issue 1338's contents:write +
-      # pull-requests:write are now the App's permissions). GITHUB_TOKEN
-      # writes nothing here, so it is granted nothing.
+      # The checkout of the default branch. The queue App's token does the
+      # writing (issue 1338's contents:write + pull-requests:write are now the
+      # App's permissions), so GITHUB_TOKEN is granted nothing else.
       contents: read
     concurrency:
-      # One arm per PR; a burst of pushes does not need a queue of identical
-      # calls.
-      group: arm-auto-merge-${{ github.event.pull_request.number }}
-      cancel-in-progress: true
-    # A draft is a statement that the author is not done. `no-auto-merge` is
-    # the same statement for a PR that must not land on its own -- a spike, a
-    # discussion, anything wanting a human at the end.
+      # A `workflow_run` has no pull request number in its payload; its head
+      # commit stands in. The sweeps share one group and queue behind each
+      # other rather than cancel: a run cut short arms nothing.
+      group: arm-auto-merge-${{ github.event.workflow_run.head_sha || 'sweep' }}
+      cancel-in-progress: false
+    # A green `gate` run for a pull request (a merge_group or push run of
+    # `gate` judges no pull request), the 10-minute sweep, or a dispatch.
     if: >-
-      ${{ github.event_name == 'pull_request_target'
-          && github.event.pull_request.draft == false
-          && !contains(github.event.pull_request.labels.*.name, 'no-auto-merge') }}
+      ${{ (github.event_name == 'workflow_dispatch' && inputs.job == 'enqueue')
+          || (github.event_name == 'schedule' && github.event.schedule == '*/10 * * * *')
+          || (github.event_name == 'workflow_run'
+              && github.event.workflow_run.name == 'gate'
+              && github.event.workflow_run.event == 'pull_request'
+              && github.event.workflow_run.conclusion == 'success') }}
     runs-on: ubuntu-latest
-    # Longest green run 0.1 min (n=40); floor 10.
-    timeout-minutes: 10
+    # A sweep reads every open pull request (measured 62 s over 78 on
+    # 2026-12-03), plus up to a minute per candidate waiting for GitHub to
+    # compute its merge state; floor 10.
+    timeout-minutes: 15
     steps:
-      # The trust decision is a STEP, not another `if:` on the job, so that
-      # "why was my pull request not armed?" has an answer in a log somewhere.
-      # A job skipped by an expression leaves no record of which clause was
-      # false, and this one has four.
-      - name: Decide whether this author's pull requests arm themselves
-        id: trust
-        env:
-          IS_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
-          ASSOCIATION: ${{ github.event.pull_request.author_association }}
-          AUTHOR: ${{ github.event.pull_request.user.login }}
-          ALLOWLIST: ${{ vars.AUTO_MERGE_AUTHORS }}
-        run: |
-          # `fork=` is REPORTED and not tested: a member working from their own
-          # fork has the same access as one pushing a branch here, and it is
-          # the first thing anyone asks when reading this log.
-          echo "author=$AUTHOR association=$ASSOCIATION fork=$IS_FORK"
-
-          arm=yes
-          case "$ASSOCIATION" in
-            # The three values that mean access to THIS repository. CONTRIBUTOR
-            # is deliberately absent: GitHub gives it to anyone who has had a
-            # commit merged, so it is a history rather than a permission.
-            OWNER|MEMBER|COLLABORATOR) ;;
-            *)
-              echo "not arming — author_association is '$ASSOCIATION', not OWNER/MEMBER/COLLABORATOR"
-              arm=no
-              ;;
-          esac
-          if [ -n "$ALLOWLIST" ]; then
-            # An explicit list, when the repository sets one: name the agent
-            # accounts rather than trusting every member.
-            case ",$ALLOWLIST," in
-              *",$AUTHOR,"*) ;;
-              *)
-                echo "not arming — '$AUTHOR' is not in AUTO_MERGE_AUTHORS"
-                arm=no
-                ;;
-            esac
-          fi
-
-          if [ "$arm" = yes ]; then
-            echo "arming — the author already has write access to this repository"
-          else
-            echo "This is not a rejection. CI still runs and the pull request is"
-            echo "still mergeable; a maintainer arms it by hand after reading it."
-          fi
-          echo "arm=$arm" >> "$GITHUB_OUTPUT"
-
+      # The default branch: a `workflow_run`, `schedule` or `workflow_dispatch`
+      # run never checks out pull request code, so this is main's script.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       # The queue App's token, never GITHUB_TOKEN: GitHub starts no workflow
       # for a merge group a GITHUB_TOKEN enqueued, and never acts later on an
       # auto-merge request a GITHUB_TOKEN made (see "WHOSE TOKEN" above). So a
       # missing secret FAILS this job. Falling back to GITHUB_TOKEN would put
       # the queue back in the state that stalled it for five hours.
       - name: Require the queue App's secrets
-        if: steps.trust.outputs.arm == 'yes'
         env:
           APP_ID: ${{ secrets.QUEUE_APP_ID }}
           APP_KEY: ${{ secrets.QUEUE_APP_KEY }}
@@ -405,7 +390,6 @@ jobs:
             exit 1
           fi
       - name: Mint the queue App's token
-        if: steps.trust.outputs.arm == 'yes'
         id: app
         # v3.3.0, pinned by commit.
         uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510
@@ -415,183 +399,17 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
           permission-merge-queues: write
-
-      - name: Enable auto-merge
-        if: steps.trust.outputs.arm == 'yes'
-        env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
-          NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          # `--rebase` names the method for repositories without a queue; where
-          # a queue IS configured GitHub owns the method and `gh` says so on
-          # stderr ("The merge strategy for main is set by the merge queue")
-          # while arming correctly. That notice is not an error.
-          #
-          # Already-armed is also not an error, and `synchronize` will re-run
-          # this on every push, so the common case is a no-op.
-          # issue 1338 — TWO faults lived in the single line this replaces, and
-          # they compounded in the worst direction: one made it always fail,
-          # the other made it always report success.
-          #
-          #   * No `--repo`. This job checks out NOTHING, on purpose (see the
-          #     `pull_request_target` note above — do not add a checkout to fix
-          #     this). `gh pr merge` resolves the repository from the local git
-          #     remote, so with no local git it died on EVERY run with
-          #     `failed to run git: fatal: not a git repository`.
-          #   * `if cmd | tee ...` tests the PIPELINE's status, which is
-          #     `tee`'s and is 0 either way. The `else` below was unreachable,
-          #     so the `::warning::` had never once been emitted and the run
-          #     printed `armed #N` three lines under the git error.
-          #
-          # So the workflow written to fix "16 of 23 PRs are not armed" had
-          # never armed one, and the only visible evidence was a green check
-          # saying it had. Issue 1226's shape with the sign flipped.
-          #
-          # `rc=0; cmd || rc=$?` is this repo's ONE spelling for a status you
-          # mean to INSPECT under `set -e` (issue 1249) — and a pipe destroys
-          # it, which is why the redirect replaces the `tee`.
-          rc=0
-          gh pr merge "$NUMBER" --repo "$GITHUB_REPOSITORY" --auto --rebase \
-            > /tmp/arm.log 2>&1 || rc=$?
-          sed 's/^/  /' /tmp/arm.log
-          if [ "$rc" -eq 0 ]; then
-            echo "armed #$NUMBER"
-          elif grep -q 'Resource not accessible by integration' /tmp/arm.log; then
-            # Issue 1338 -- a PERMISSION refusal is not a PR state; it is this
-            # workflow being unable to do its job for every PR, which a
-            # warning hid for a month. Fail loudly instead.
-            echo "::error::the queue App lacks the permission to arm #$NUMBER (it needs Contents and Pull requests: write; issue 1338)"
-            exit 1
-          else
-            # Never fail the workflow for this. A PR that cannot be armed yet
-            # (queued, closed, conflicting) is a state to report, not a red X
-            # on someone's pull request -- and a red check here would be a
-            # second, confusing signal beside the real `CI` one.
-            echo "::warning::could not arm auto-merge on #$NUMBER"
-          fi
-
-  enqueue:
-    name: enqueue an armed, clean pull request
-    permissions:
-      # The queue App's token does the writing (issue 1338's contents:write +
-      # pull-requests:write are now the App's permissions). GITHUB_TOKEN
-      # writes nothing here, so it is granted nothing.
-      contents: read
-    concurrency:
-      # A `workflow_run` has no pull request number in its payload; its head
-      # commit stands in. A dispatch sweep never cancels anything else.
-      group: arm-auto-merge-enqueue-${{ github.event.workflow_run.head_sha || github.run_id }}
-      cancel-in-progress: true
-    # Only a green `gate` run for a pull request (a merge_group or push run of
-    # `gate` judges no pull request), or a dispatched sweep.
-    if: >-
-      ${{ (github.event_name == 'workflow_dispatch' && inputs.job == 'enqueue')
-          || (github.event_name == 'workflow_run'
-              && github.event.workflow_run.name == 'gate'
-              && github.event.workflow_run.event == 'pull_request'
-              && github.event.workflow_run.conclusion == 'success') }}
-    runs-on: ubuntu-latest
-    # A query and a mutation per pull request, plus at most a minute of
-    # waiting for GitHub to finish computing the merge state; floor 10.
-    timeout-minutes: 10
-    steps:
-      - name: Require the queue App's secrets
-        env:
-          APP_ID: ${{ secrets.QUEUE_APP_ID }}
-          APP_KEY: ${{ secrets.QUEUE_APP_KEY }}
-        run: |
-          if [ -z "$APP_ID" ] || [ -z "$APP_KEY" ]; then
-            echo "::error::QUEUE_APP_ID / QUEUE_APP_KEY are not set. This job enqueues only with the queue App's token, never GITHUB_TOKEN."
-            exit 1
-          fi
-      - name: Mint the queue App's token
-        id: app
-        # v3.3.0, pinned by commit.
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510
-        with:
-          app-id: ${{ secrets.QUEUE_APP_ID }}
-          private-key: ${{ secrets.QUEUE_APP_KEY }}
-          permission-contents: write
-          permission-pull-requests: write
-          permission-merge-queues: write
-      - name: Enqueue each armed, clean pull request that is not queued
+      # Every decision is printed with its reason, so "why was my pull request
+      # not armed?" has an answer in this log. The trust rule, the opt-outs and
+      # the enqueue condition are the script's `plan()` (header above).
+      - name: Arm and enqueue the pull requests that are ready
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-        run: |
-          set -euo pipefail
-          # Which pull requests to look at: the one(s) whose head `gate` just
-          # judged, or every open one for a dispatched sweep.
-          if [ -n "$HEAD_SHA" ]; then
-            if ! numbers="$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/pulls" \
-                --jq '.[] | select(.state == "open") | .number')"; then
-              echo "::warning::could not list the pull requests for $HEAD_SHA"
-              exit 0
-            fi
-          else
-            if ! numbers="$(gh pr list --repo "$GITHUB_REPOSITORY" --state open \
-                --limit 200 --json number --jq '.[].number')"; then
-              echo "::error::could not list open pull requests"
-              exit 1
-            fi
-          fi
-          [ -n "$numbers" ] || { echo "no open pull request to look at"; exit 0; }
-
-          owner="${GITHUB_REPOSITORY%/*}"
-          name="${GITHUB_REPOSITORY#*/}"
-          query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){id isDraft headRefOid isInMergeQueue mergeStateStatus autoMergeRequest{enabledAt}}}}'
-          for n in $numbers; do
-            # `mergeStateStatus` is computed lazily and reads UNKNOWN for a
-            # while after a check completes, so ask again a few times.
-            state=""
-            for _ in 1 2 3 4 5 6; do
-              if ! pr="$(gh api graphql -f query="$query" -f o="$owner" -f r="$name" -F n="$n" \
-                  --jq '.data.repository.pullRequest')"; then
-                echo "::warning::#$n: could not read its state"
-                continue 2
-              fi
-              state="$(jq -r '.mergeStateStatus' <<<"$pr")"
-              [ "$state" = UNKNOWN ] || break
-              sleep 10
-            done
-            id="$(jq -r '.id' <<<"$pr")"
-            head="$(jq -r '.headRefOid' <<<"$pr")"
-            armed="$(jq -r '.autoMergeRequest != null' <<<"$pr")"
-            queued="$(jq -r '.isInMergeQueue' <<<"$pr")"
-            draft="$(jq -r '.isDraft' <<<"$pr")"
-            echo "#$n: state=$state armed=$armed queued=$queued draft=$draft head=$head"
-
-            if [ "$armed" != true ] || [ "$queued" = true ] || [ "$draft" = true ]; then
-              echo "  nothing to do"
-              continue
-            fi
-            if [ -n "$HEAD_SHA" ] && [ "$head" != "$HEAD_SHA" ]; then
-              echo "  its head moved past the commit gate judged; that commit's own run decides"
-              continue
-            fi
-            if [ "$state" != CLEAN ]; then
-              echo "  not CLEAN, so not enqueued"
-              continue
-            fi
-
-            rc=0
-            gh api graphql \
-              -f query='mutation($id:ID!,$sha:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$sha}){mergeQueueEntry{position}}}' \
-              -f id="$id" -f sha="$head" > /tmp/enqueue.log 2>&1 || rc=$?
-            sed 's/^/  /' /tmp/enqueue.log
-            if [ "$rc" -eq 0 ]; then
-              echo "  enqueued #$n"
-            elif grep -q 'Resource not accessible by integration' /tmp/enqueue.log; then
-              # As for arming (issue 1338): a permission refusal is this job
-              # unable to do its work for every pull request. Say so loudly.
-              echo "::error::the queue App lacks the permission to enqueue #$n (it needs Merge queues: write)"
-              exit 1
-            else
-              # A race with a push, a conflict, or a human who enqueued it a
-              # moment earlier: a state to report, not a red mark on the PR.
-              echo "::warning::could not enqueue #$n"
-            fi
-          done
+          AUTO_MERGE_AUTHORS: ${{ vars.AUTO_MERGE_AUTHORS }}
+        run: >-
+          python3 scripts/ci/arm-auto-merge.py --run
+          --repo "$GITHUB_REPOSITORY" --head-sha "$HEAD_SHA"
 
 
   notify:
@@ -953,7 +771,7 @@ jobs:
           fi
 
 # ============================================================================
-# lane-fix, lane-fix-name (phase-591 W2)
+# lane-fix (phase-591 W2; its sibling lane-fix-name is lane-fix-name.yml)
 # ============================================================================
 #
 # A merged fix for a red scheduled lane is proven by dispatching that lane on
@@ -966,9 +784,9 @@ jobs:
 # messages, so the trailer reaches main with the commit.
 #
 #   lane-fix-name  refuses an unknown lane name on the pull request, before it
-#                  merges. Not a required check. It reads the commits through
-#                  the API and runs the BASE branch's script: no pull request
-#                  code is checked out (the H6 rule above).
+#                  merges. Not a required check. It needs the pull request
+#                  event, so it lives in `lane-fix-name.yml` on
+#                  `pull_request` (read-only token), out of this file (H6).
 #   lane-fix       on a push to main, dispatches each named lane once. The
 #                  lanes' own crons own the self-hosted runners from the
 #                  earliest lane cron to an hour after the latest (03:00-07:00
@@ -979,24 +797,6 @@ jobs:
 #
 # GITHUB_TOKEN can start a `workflow_dispatch` run (the one event it may
 # trigger), so no App token is needed; the run's actor is github-actions.
-
-  lane-fix-name:
-    permissions:
-      contents: read
-      pull-requests: read
-    if: ${{ github.event_name == 'pull_request_target' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      # The base branch (pull_request_target's default), never the PR head.
-      - uses: actions/checkout@v4
-      - name: Refuse an unknown Fixes-Lane name
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: >-
-          python3 scripts/ci/lane-fix-dispatch.py
-          --check-pr "${{ github.event.pull_request.number }}"
-          --repo "${{ github.repository }}"
 
   lane-fix:
     permissions:
