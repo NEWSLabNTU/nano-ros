@@ -37,7 +37,7 @@ fn main() {
     // shim was built with matched-only wire publish, read from zpico-sys's own
     // resolution like the session pool above. Its acceptance tests are
     // `#[cfg_attr(not(zpico_matched_only_wire), ignore)]` and run in the
-    // `matched_only` lane of `test-zpico-multisession`.
+    // matched-only lane of `test-zpico-multisession`.
     println!("cargo::rustc-check-cfg=cfg(zpico_matched_only_wire)");
     if std::env::var("DEP_ZPICO_MATCHED_ONLY_WIRE").is_ok_and(|v| v.trim() == "1") {
         println!("cargo:rustc-cfg=zpico_matched_only_wire");
