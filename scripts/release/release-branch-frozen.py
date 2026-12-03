@@ -52,8 +52,86 @@ def tag_commit(cwd, version):
     return p.stdout.strip() if p.returncode == 0 else None
 
 
+CUT_TAG = "cut/{version}"
+
+
+def cut_commit(cwd, version):
+    """The commit `cut/<version>` records, or None. Written by
+    `scripts/release/cut-branch.py` when the branch is cut (RFC-0148 D2)."""
+    p = git(["rev-parse", "-q", "--verify",
+             f"refs/tags/{CUT_TAG.format(version=version)}^{{commit}}"], cwd)
+    return p.stdout.strip() if p.returncode == 0 else None
+
+
+def picks_since(cwd, cut, head, main):
+    """(shas, bad lines, measure) for every commit in cut..head: each must be a
+    `git cherry-pick -x` of a commit on `main`."""
+    shas = git(["rev-list", "--reverse", f"{cut}..{head}"], cwd).stdout.split()
+    bad, measure = [], [cut]
+    for sha in shas:
+        msg = git(["show", "-s", "--format=%B", sha], cwd).stdout
+        subj = msg.splitlines()[0] if msg else ""
+        srcs = PICK.findall(msg)
+        if not srcs:
+            bad.append(f"  {sha[:10]} {subj}  (no `(cherry picked from commit …)` line)")
+            continue
+        measure += [git(["rev-parse", s], cwd).stdout.strip() or s for s in srcs]
+        # UNKNOWN (truncated history) refuses too: a release is never cut on
+        # a "cannot tell".
+        off = [s for s in srcs if ancestry(cwd, s, main) is not True]
+        if off:
+            bad.append(f"  {sha[:10]} {subj}  (picked from {', '.join(x[:10] for x in off)}, not on {main})")
+    return shas, bad, measure
+
+
+def check_recorded(cwd, head, main, version, cut):
+    """RFC-0148 D2 (phase-595 W4), from nros13 on: the branch was cut by
+    cut-branch.py, which recorded `cut/<version>`. It is never re-cut, before
+    or after publishing, and everything after the cut is a cherry-pick."""
+    ctag = CUT_TAG.format(version=version)
+    shallow = "(truncated history: check out with fetch-depth 0)"
+    on_main = ancestry(cwd, cut, main)
+    if on_main is UNKNOWN:
+        return False, [f"cannot tell whether {ctag} ({cut[:10]}) is on {main} {shallow}"], []
+    if not on_main:
+        return False, [f"{ctag} ({cut[:10]}) is not a commit on {main}: a cut is a main commit, so "
+                       "this tag names the wrong one (a mistyped sha?). Delete the tag and the "
+                       "branch and cut again with scripts/release/cut-branch.py"], []
+    under = ancestry(cwd, cut, head)
+    if under is UNKNOWN:
+        return False, [f"cannot tell whether {ctag} ({cut[:10]}) is an ancestor of {head[:10]} {shallow}"], []
+    if not under:
+        return False, [f"{ctag} ({cut[:10]}) is not an ancestor of {head[:10]}: the branch was "
+                       f"rewound or re-cut from elsewhere. release/<ver> is never re-cut "
+                       "(RFC-0148 D2): cherry-pick onto the recorded cut, or release under a new "
+                       "version"], []
+    mb = git(["merge-base", head, main], cwd).stdout.strip()
+    if mb != cut:
+        return False, [f"the branch was re-cut: its merge-base with {main} is {mb[:10]}, newer than "
+                       f"the recorded cut {ctag} ({cut[:10]}). release/<ver> is never re-cut "
+                       "(RFC-0148 D2): a fix reaches it only as `git cherry-pick -x <main-sha>` "
+                       "onto the recorded cut"], []
+    tag = f"nros-{version}"
+    published = tag_commit(cwd, version)
+    if published is not None and ancestry(cwd, published, head) is not True:
+        return False, [f"{tag} ({published[:10]}) is not an ancestor of {head[:10]}: the branch "
+                       f"was rewound after {version} was published"], []
+    shas, bad, measure = picks_since(cwd, cut, head, main)
+    origin = f"{ctag}, recorded" + (f"; {tag} published" if published else "")
+    if bad:
+        return False, [f"{len(bad)} of {len(shas)} commit(s) since the cut {cut[:10]} ({origin}) "
+                       f"are not cherry-picks of a {main} commit:", *bad,
+                       f"Everything after the cut is a `git cherry-pick -x <main-sha>` (RFC-0148 D2)."], []
+    return True, [f"frozen: cut {cut[:10]} ({origin}), then {len(shas)} cherry-pick(s) from {main}"], measure
+
+
 def check(cwd, head, main, version):
     """(ok, [lines], [main commits W1 must measure])."""
+    recorded = cut_commit(cwd, version)
+    if recorded is not None:
+        return check_recorded(cwd, head, main, version, recorded)
+    # No recorded cut: a branch cut before RFC-0148 (nros12 and older), on
+    # phase-567 W2's rule.
     tag = f"nros-{version}"
     cut = tag_commit(cwd, version)
     published = cut is not None
@@ -74,21 +152,7 @@ def check(cwd, head, main, version):
                            f"re-cut or rewound after {version} was published. The name is burned "
                            "once its tag exists: cherry-pick onto the tagged commit, or release "
                            "under a new version"], []
-    shas = git(["rev-list", "--reverse", f"{cut}..{head}"], cwd).stdout.split()
-    bad, measure = [], [cut]
-    for sha in shas:
-        msg = git(["show", "-s", "--format=%B", sha], cwd).stdout
-        subj = msg.splitlines()[0] if msg else ""
-        srcs = PICK.findall(msg)
-        if not srcs:
-            bad.append(f"  {sha[:10]} {subj}  (no `(cherry picked from commit …)` line)")
-            continue
-        measure += [git(["rev-parse", s], cwd).stdout.strip() or s for s in srcs]
-        # UNKNOWN (truncated history) refuses too: a release is never cut on
-        # a "cannot tell".
-        off = [s for s in srcs if ancestry(cwd, s, main) is not True]
-        if off:
-            bad.append(f"  {sha[:10]} {subj}  (picked from {', '.join(x[:10] for x in off)}, not on {main})")
+    shas, bad, measure = picks_since(cwd, cut, head, main)
     if bad:
         rule = (f"{version} is published, so its branch is frozen at {tag}: `git cherry-pick -x "
                 "<main-sha>` onto it, or release under a new version (phase-567 W2)."
@@ -179,6 +243,27 @@ def self_test():
             cases.append(("published: rewound behind the tag (refused)", ok, False, out))
             if not ok and "burned" not in out[0]:
                 fails.append(f"published rewind: the refusal does not say the name is burned: {out}")
+            # --- RFC-0148 D2: a recorded cut (cut/<ver>), never re-cut
+            g("tag", "cut/3.0", cut)
+            ok, out, meas = run(picked, "3.0")
+            cases.append(("recorded cut + a cherry-pick -x", ok, True, out))
+            if ok and meas != [cut, fix]:
+                fails.append(f"recorded cut: the commits W1 measures: want [cut, fix], got {meas}")
+            ok, out, meas = run(m4, "3.0")
+            cases.append(("recorded cut, re-cut forward from main, UNPUBLISHED (refused)", ok, False, out))
+            if not ok and not ("re-cut" in out[0] and m4[:10] in out[0] and cut[:10] in out[0]):
+                fails.append(f"recorded re-cut: the refusal does not name both commits: {out}")
+            ok, out, meas = run(plain, "3.0")
+            cases.append(("recorded cut + a plain commit (refused)", ok, False, out))
+            ok, out, meas = run(off, "3.0")
+            cases.append(("recorded cut + a pick from off main (refused)", ok, False, out))
+            g("tag", "cut/4.0", stray)
+            ok, out, meas = run(off, "4.0")
+            cases.append(("a cut tag naming a commit not on main (refused)", ok, False, out))
+            if not ok and "not a commit on main" not in out[0]:
+                fails.append(f"off-main cut tag: the refusal does not say so: {out}")
+            ok, out, meas = run(picked, "1.0")
+            cases.append(("no cut tag: phase-567's rule still applies (nros12)", ok, True, out))
             for name, got, want, out in cases:
                 if got != want:
                     fails.append(f"{name}: want {'frozen' if want else 'refused'}, got "
@@ -192,7 +277,8 @@ def self_test():
         return 1
     print("release-branch-frozen self-test: OK (cut, cherry-pick -x, unpublished re-cut allowed, "
           "plain commit, off-main pick, published pick, published re-cut refused, published rewind, "
-          "the commits W1 measures)")
+          "the commits W1 measures; recorded cut: pick, re-cut refused unpublished, plain commit, "
+          "off-main pick, off-main cut tag; no cut tag keeps the old rule)")
     return 0
 
 

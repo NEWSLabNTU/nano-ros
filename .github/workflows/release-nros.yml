@@ -226,12 +226,14 @@ jobs:
               sys.exit(f"::error::{tag} does not resolve as an ancestor of origin/main here")
           print(f"ancestry answers here: not shallow, {tag} is an ancestor of origin/main")
           PY
-      # phase-567 W2 (user ruling 2026-11-16): `release/<ver>` may be re-cut
-      # from main while `nros-<ver>` does not exist; once the tag exists the
-      # name is burned and the branch is frozen at it. Either way, anything on
-      # top of the cut is a `git cherry-pick -x` of a main commit. The refusal
-      # names the tag and the commits that are not cherry-picks. A non-release
-      # ref passes.
+      # RFC-0148 D2 (phase-595 W4), from nros13 on: a branch cut by
+      # `scripts/release/cut-branch.py` carries the tag `cut/<ver>`, and is
+      # never re-cut, before or after publishing; a `cut/` tag not on main is
+      # refused. A branch with no `cut/` tag (nros12 and older) keeps phase-567
+      # W2's rule: it may be re-cut while `nros-<ver>` does not exist, and once
+      # the tag exists the name is burned. Either way, anything on top of the
+      # cut is a `git cherry-pick -x` of a main commit. The refusal names the
+      # tag and the commits. A non-release ref passes.
       #
       # On a rehearsal (and only then) W2 and W1 do not stop the job: each
       # still prints its REFUSED lines, and `Verdict` below turns any refusal
