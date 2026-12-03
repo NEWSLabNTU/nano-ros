@@ -174,6 +174,17 @@ fi
 junit="$store/$profile/junit.xml"
 rm -f "$junit"
 
+# `cargo nextest` reached through rustup's `cargo` proxy inherits the
+# RUSTUP_TOOLCHAIN the proxy resolved for this directory; the pinned binary run
+# directly does not, and code under test that reads it (nros-cli's
+# `preflight::default_pin_for`) then decides differently: two
+# build_verb_pipeline tests went red on #5388. Hand it the toolchain the proxy
+# would, so running the pin keeps the old spelling's environment.
+if [ -z "${RUSTUP_TOOLCHAIN:-}" ] && command -v rustup >/dev/null 2>&1; then
+    tc="$(rustup show active-toolchain 2>/dev/null)" && tc="${tc%% *}" \
+        && [ -n "$tc" ] && export RUSTUP_TOOLCHAIN="$tc"
+fi
+
 rc=0
 "$nx" nextest run --config-file "$cfg" --profile "$profile" --no-fail-fast "$@" || rc=$?
 decide "$name" "$rc" "$junit"
