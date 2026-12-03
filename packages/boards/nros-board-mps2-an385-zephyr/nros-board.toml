@@ -79,8 +79,11 @@ threads = true
 # RFC-0109 D2 — the RTOS's own configuration owns the network devices.
 [board.net]
 stack = "os"
-# RFC-0109 D3 — the link kinds this board carries.
-links = ["tcp", "udp"]
+# RFC-0109 D3 — the link kinds this board carries. TCP and UDP over the
+# LAN9118 first; serial is UART1 (0x40005000), which an image reaches with a
+# `serial/uart@40005000#...` locator plus `cmake/zephyr/mps2-an385-serial.conf`
+# in its `os_config` (examples/zephyr/rust/talker's `mps2_serial` image).
+links = ["tcp", "udp", "serial"]
 # Issue 2679 -- the one interface Zephyr's NET_CONFIG configures (the first
 # auto-started). Declaring it lets an image name a board network file in
 # `os_config`; `nros build` renders it into NET_CONFIG_* / NET_DHCPV4, appended
