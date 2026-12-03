@@ -3,6 +3,10 @@
 # quarantine reaches them.
 #
 #   scripts/test/gate-nextest.sh <name> [cargo nextest run args...]
+#   scripts/test/gate-nextest.sh --verdict <name> <nextest exit> <junit>
+#       the verdict alone, for a runner that ran nextest itself (the gate
+#       lanes' `nextest-gates`, #5204: a quarantined GATE flake, #5243's, still
+#       blocked `check fast` because that runner exited with nextest's status)
 #
 # The quarantine (`scripts/test/quarantine.py --demote`) rewrites a nextest
 # junit. A gate that ran plain `cargo test` wrote none, so a quarantine entry
@@ -93,9 +97,15 @@ decide_selftest() {
     fi
 }
 
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+if [ "${1:-}" = --verdict ]; then
+    [ "$#" -eq 4 ] || { echo "usage: gate-nextest.sh --verdict <name> <nextest exit> <junit>" >&2; exit 2; }
+    decide_selftest || exit 1
+    decide "$2" "$3" "$4"
+    exit $?
+fi
 name="${1:?usage: gate-nextest.sh <name> [cargo nextest run args...]}"
 shift
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=scripts/lib/grep-q.sh
 source "$root/scripts/lib/grep-q.sh"
 decide_selftest || exit 1

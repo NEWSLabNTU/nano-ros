@@ -391,6 +391,8 @@ nextest-gates *args:
     fi
     mv "$cfg_dir/nextest-gates.toml.new" "$cfg_dir/nextest-gates.toml"
     rc=0
+    # Never a previous run's: the verdict below reads this file.
+    rm -f "$tgt/nextest/default/junit.xml"
     "$nx" nextest run --manifest-path "$manifest" \
         --tool-config-file "nros-gates:$cfg_dir/nextest-gates.toml" \
         --test-threads "${NROS_GATE_JOBS:-$(nproc)}" "$@" || rc=$?
@@ -401,7 +403,15 @@ nextest-gates *args:
         python3 scripts/check/check-gate-lists.py --junit-tsv "$tgt/nextest/default/junit.xml" \
             > "$NROS_GATE_TIMINGS_FILE" || echo "nextest-gates: could not write $NROS_GATE_TIMINGS_FILE" >&2
     fi
-    exit "$rc"
+    # #5204 — the flake quarantine reaches the gates. A gate whose every
+    # failure is in `.config/flake-quarantine.toml` stops blocking, still runs
+    # and still reports; anything else keeps nextest's verdict. One decider,
+    # `gate-nextest.sh`'s, the one every gate's own test run uses. Not under
+    # `--fail-fast`: a quarantined first failure would cancel the gates after
+    # it, and a junit missing them would read green.
+    [ "$rc" -eq 0 ] && exit 0
+    case " $* " in *" --fail-fast "*) exit "$rc" ;; esac
+    scripts/test/gate-nextest.sh --verdict nextest-gates "$rc" "$tgt/nextest/default/junit.xml"
 
 # phase-543 W5 — run one gate LANE (`.config/gate-lanes.toml`) through the
 # nextest harness: claims preflight, the old runner's pre-steps, and a refusal
