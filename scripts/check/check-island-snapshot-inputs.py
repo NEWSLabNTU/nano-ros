@@ -18,15 +18,26 @@ origin/main to HEAD) and REFUSES it when:
   - the branch changes a listed file, and
   - the branch leaves the snapshot untouched, and
   - no commit on the branch carries `Island-Snapshot: checked <digest>` with
-    the digest of the listed files at HEAD.
+    the digest of the branch's own change to the listed files (a stable patch
+    id of `git diff <base> HEAD -- <inputs>`, #5382) or, as before, of the
+    listed files' whole content at HEAD.
 
 `just check island-shaped-zephyr` prints that trailer after it configured the
 image live and found the snapshot equal. An author with no west workspace
 dispatches .github/workflows/island-snapshot-check.yml on the branch, which
 runs the same check on a self-hosted runner and puts the trailer in its job
 summary (user ruling 2026-11-25: on demand only, never on every PR). The digest covers the inputs it
-configured, so an input edited after the check moves the digest and the
-trailer no longer counts.
+configured. Keyed on the branch's own change (maintainer ruling on #5382,
+option b), it survives a rebase over main's edits to the inputs, which used to
+void every open trailer each time an island-input pull request merged; it stops
+counting when the branch's own change moves. Two branches each checked against
+an older base can still break the configure together, and the daily Zephyr lane
+is what catches that.
+
+In `pre-push` (NROS_PRE_PUSH=1, set by .githooks/pre-push) a refusal is a
+WARNING and exits 0 (#5382 ruling 2): pull-request CI and the merge queue run
+the same judge and refuse, and refusing the push left an author with no west
+workspace no way to reach the dispatch route, which needs the branch pushed.
 
 The census half of the snapshot (the NROS_DERIVED_* counts, issue 2886's
 class) needs no listing: `island-shaped-workspace` diffs it against the
@@ -62,6 +73,8 @@ from selftest_capture import planted  # noqa: E402
 import git_history  # noqa: E402
 
 NAME = "island-snapshot-inputs"
+# Set by .githooks/pre-push around its `just check fast` (#5382).
+PRE_PUSH_ENV = "NROS_PRE_PUSH"
 
 
 def _load(name, rel):
@@ -107,18 +120,25 @@ def judge(cwd, base, head="HEAD"):
     if any(p.startswith(fixture + "/") for p in changed):
         return True, "%s: OK (the branch regenerates the snapshot)" % NAME
     want = FIX.digest(str(cwd), inputs, head)
+    # #5382: the branch's own change, which a rebase over main's input edits
+    # leaves alone. The whole-content digest is still accepted (a trailer
+    # from a run with no merge base, or one written before this rule).
+    mine = FIX.branch_digest(str(cwd), inputs, base, head)
     trailers = _git(cwd, "log", "--format=%(trailers:key=" + FIX.TRAILER + ",valueonly)",
                     "%s..%s" % (base, head)).split()
     stated = [trailers[i + 1] for i, t in enumerate(trailers[:-1]) if t == "checked"]
+    if mine is not None and mine in stated:
+        return True, "%s: OK (checked live for this branch's change, digest %s)" % (NAME, mine)
     if want in stated:
         return True, "%s: OK (checked live at input digest %s)" % (NAME, want)
     lines = ["%s: this branch edits what the island-shaped Zephyr image's configure reads," % NAME,
              "and leaves the snapshot the merge queue checks (%s) as it was:" % fixture]
     lines += ["    %s" % p for p in hit]
     if stated:
-        lines.append("A `%s: checked` trailer is present for digest %s, but the inputs at %s "
-                     "hash to %s: an input moved after that check." % (
-                         FIX.TRAILER, ", ".join(stated), head, want))
+        lines.append("A `%s: checked` trailer is present for digest %s, but this branch's "
+                     "change to the inputs hashes to %s (and their content at %s to %s): "
+                     "the branch's change moved after that check." % (
+                         FIX.TRAILER, ", ".join(stated), mine, head, want))
     lines += [
         "",
         "Check the snapshot live. Either:",
@@ -187,6 +207,14 @@ def require(argv, cwd=ROOT):
                "Its pull-request run passed, so it was last checked before this rule or before\n"
                "its inputs moved. Check it live as below, push the trailer, and queue it again.\n\n"
                % (NAME, base[:10], head[:10])) + msg
+    if not ok and os.environ.get(PRE_PUSH_ENV) == "1":
+        # #5382 ruling 2: advisory in pre-push. Pull-request CI and the merge
+        # queue run this same judge and refuse; refusing the PUSH as well left
+        # an author with no west workspace no way to reach the dispatch route,
+        # which needs the branch on the remote.
+        print("%s: WARNING (pre-push is advisory; pull-request CI and the merge queue "
+              "refuse this):\n%s" % (NAME, msg), file=sys.stderr)
+        return 0
     print(msg, file=sys.stdout if ok else sys.stderr)
     return 0 if ok else 1
 
@@ -250,6 +278,66 @@ def self_test():
             write("zephyr/Kconfig", "k3\n")
             commit("edit it again")
             case("a trailer whose digest an later edit moved", False)
+
+            # #5382: a trailer keyed on the branch's own change survives a
+            # rebase over main's edit to ANOTHER input, and an edit to the
+            # branch's own change voids it. Two inputs, so main and the
+            # branch touch different lines.
+            git("checkout", "-q", "-b", "two", base)
+            write(FIX.FIXTURE + "/" + FIX.INPUTS, "# header\nzephyr/Kconfig\nzephyr/other.cmake\n")
+            write("zephyr/other.cmake", "o1\n")
+            base2 = commit("two inputs")
+            git("checkout", "-q", "-b", "mine", base2)
+            write("zephyr/Kconfig", "k-mine\n")
+            commit("this branch's change")
+            mine = FIX.branch_digest(str(repo), ["zephyr/Kconfig", "zephyr/other.cmake"],
+                                     base2, "HEAD")
+            git("commit", "-q", "--allow-empty", "-m",
+                "y\n\n%s: checked %s" % (FIX.TRAILER, mine))
+            mine_head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], check=True,
+                                       capture_output=True, text=True, env=env).stdout.strip()
+            ok, msg = judge(repo, base2, mine_head)
+            if not ok:
+                print("self-test: a branch-digest trailer before any rebase: REFUSED\n" + msg)
+                failures += 1
+            # main moves the OTHER input; the branch rebases onto it.
+            git("checkout", "-q", "-b", "main2", base2)
+            write("zephyr/other.cmake", "o2\n")
+            moved = commit("main edits another input")
+            git("checkout", "-q", "mine")
+            git("rebase", "-q", moved)
+            rebased = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], check=True,
+                                     capture_output=True, text=True, env=env).stdout.strip()
+            ok, msg = judge(repo, moved, rebased)
+            if not ok:
+                print("self-test: a branch-digest trailer after main moved another input: "
+                      "REFUSED, want OK\n" + msg)
+                failures += 1
+            # The branch then changes its own edit: the trailer no longer counts.
+            write("zephyr/Kconfig", "k-mine-2\n")
+            commit("change this branch's change")
+            ok, msg = judge(repo, moved, "HEAD")
+            if ok:
+                print("self-test: a branch-digest trailer after the branch's own change moved: "
+                      "OK, want REFUSED")
+                failures += 1
+            # Pre-push is advisory (#5382 ruling 2): the same refusal exits 0.
+            import contextlib
+            import io
+            os.environ[PRE_PUSH_ENV] = "1"
+            err = io.StringIO()
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                rc = require(["--base", moved], cwd=repo)
+            os.environ.pop(PRE_PUSH_ENV, None)
+            if rc != 0 or "WARNING" not in err.getvalue():
+                print("self-test: pre-push with a stale trailer: exit %d, want 0 with a WARNING" % rc)
+                failures += 1
+            with contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                rc = require(["--base", moved], cwd=repo)
+            if rc != 1:
+                print("self-test: the same branch outside pre-push: exit %d, want 1" % rc)
+                failures += 1
 
             git("checkout", "-q", "-b", "regen", edited)
             write(FIX.FIXTURE + "/CMakeCache.txt", "NROS_RESOLVED_X:STRING=2\n")

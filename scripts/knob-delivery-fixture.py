@@ -219,6 +219,29 @@ def digest(root, paths, rev=None):
     return h.hexdigest()[:16]
 
 
+def branch_digest(root, paths, base, head="HEAD"):
+    """The digest of a BRANCH's own change to the listed paths (#5382): the
+    stable patch id of `git diff <base> <head> -- <paths>`, or None when the
+    branch changes none of them.
+
+    `digest` hashes the inputs' whole content, so any merge to main that
+    touches one voids every open trailer, though no pull request's own change
+    moved. A patch id is the change itself, line numbers and whitespace
+    aside, so a rebase that leaves this branch's edit alone keeps it. Two
+    branches each checked against an older base can still break the
+    configure together; the daily Zephyr lane, which configures it live, is
+    what catches that (maintainer ruling on #5382, option b)."""
+    d = subprocess.run(["git", "-C", root, "diff", "--no-ext-diff", "--no-color",
+                        "--no-renames", base, head, "--"] + list(paths),
+                       capture_output=True, check=True)
+    if not d.stdout.strip():
+        return None
+    p = subprocess.run(["git", "-C", root, "patch-id", "--stable"], input=d.stdout,
+                       capture_output=True, check=True)
+    ids = p.stdout.decode().split()
+    return ids[0][:16] if ids else None
+
+
 def read_fixture(fixture_dir):
     out = {}
     for base, _, names in os.walk(fixture_dir):  # walk-ok: a 4-file fixture dir, or a temp dir
@@ -425,6 +448,14 @@ def main(argv):
     if len(argv) == 4 and argv[1] in ("extract", "diff", "diff-derived"):
         return {"extract": extract, "diff": diff, "diff-derived": diff_derived}[argv[1]](
             argv[2], argv[3])
+    if argv[1:3] == ["digest", "--branch"] and len(argv) == 4:
+        with open(os.path.join(ROOT, FIXTURE, INPUTS), encoding="utf8") as fh:
+            paths = fixture_inputs(fh.read())
+        got = branch_digest(ROOT, paths, argv[3])
+        if got is None:
+            return 1
+        print(got)
+        return 0
     if argv[1:2] == ["digest"] and len(argv) <= 3:
         with open(os.path.join(ROOT, FIXTURE, INPUTS), encoding="utf8") as fh:
             paths = fixture_inputs(fh.read())
