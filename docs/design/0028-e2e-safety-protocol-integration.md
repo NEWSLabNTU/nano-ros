@@ -314,9 +314,9 @@ Ruled on the gaps a safety consumer reported (GitHub #5310):
   masquerade.
 
 (c) and (d) land with the CRC-input revision, "Data ID and header coverage"
-below (proposed; phase-598).
+below (phase-598).
 
-### Data ID and header coverage (proposed 2026-12-03)
+### Data ID and header coverage (2026-12-03)
 
 Implements rulings (c) and (d). It changes what the CRC covers, so it is one wire
 revision, the CRC input's version 2. Version 1 is the input before it: the CRC over
@@ -404,31 +404,25 @@ receiver built without safety has a 33-byte slot, so a 37-byte safety frame
 reaches it with no attachment, not with "extra attachment bytes ignored". It
 loses the sequence number and the source timestamp (its message info and the
 age monitor see none). This amendment corrects §8. Whether the ring should
-keep the first slot's worth of a longer attachment instead of dropping it is
-question (h). ROS 2's `rmw_zenoh` parses the attachment itself, and W1's
+keep the first slot's worth of a longer attachment instead of dropping it was
+ruling (h) below. ROS 2's `rmw_zenoh` parses the attachment itself, and W1's
 acceptance checks it still receives a version 2 frame.
 
-**Open questions for review.**
+**Rulings on the review (2026-12-03).** Recorded on GitHub #5358.
 
-- (e) A version 1 frame reads as `crc_valid = None`, the same as a publisher
-  built without safety. The alternative is a distinct verdict (a new
-  `IntegrityStatus` field, mirrored in C and C++) so a mixed-version system can
-  tell "not upgraded" from "no safety". I recommend `None`: either way the
-  frame is refused, and the operator's fix is the same.
-- (f) An unstated Data ID is `0`, and two unstated ends match. The
-  alternative is to refuse a safety endpoint that states none, which breaks
-  every existing safety user. I recommend `0`, with the book saying that `0`
-  gives no masquerade protection between endpoints that both leave it unset.
-- (h) The ring drops an attachment longer than its slot. It could instead
-  keep the slot's prefix, so a receiver without safety keeps the header of a
-  safety frame. That would also make an older safety receiver read a version
-  2 frame's bytes 33..37 as a payload CRC that never matches, so it would
-  report corruption instead of "unchecked". I recommend keeping the drop for
-  a safety receiver and taking the prefix only for one without safety, as its
-  own fix outside this revision.
-- (g) A failing CRC does not advance the tracker (above). This changes what a
-  corrupt frame reports today (it can report a gap or a duplicate). I
-  recommend the change.
+- **(e)** A version 1 frame reads `crc_valid = None`, the same as a frame from
+  a publisher built without safety. There is no distinct verdict: either way
+  the frame is refused, and the operator's fix is the same.
+- **(f)** An unstated Data ID is `0`, and two ends that both leave it unset
+  match. The book says this gives no masquerade protection between them. A
+  safety endpoint that states none is not refused.
+- **(g)** A failing CRC does not advance the tracker. This changes what a
+  corrupt frame reports: today it can report a gap or a duplicate.
+- **(h)** The ring keeps the first slot's worth of a longer attachment in a
+  receiver without safety, so it reads a safety frame's header. A safety
+  receiver keeps the drop, so a tail of a version it does not know reads as
+  unchecked rather than as a CRC that never matches. This is its own fix,
+  outside this revision (issue 3097).
 
 **Work split** (phase doc): W1 is the wire revision with the Data ID fixed at
 `0`. W2 lets a subscription and a publisher state a Data ID. W3 makes the
@@ -467,7 +461,7 @@ Negligible for any embedded target (even Cortex-M0 has 16+ KB SRAM).
 Corrected 2026-12-03: a receiver without safety does not ignore the CRC
 bytes. Its subscriber ring has a 33-byte attachment slot, and an attachment
 longer than its slot reads as none, so a safety frame reaches it with no
-header at all (§7 "Data ID and header coverage", question (h)). The table
+header at all (§7 "Data ID and header coverage", ruling (h); issue 3097). The table
 said "ignored (extra attachment bytes)" until then.
 
 No interoperability is broken: every sample is delivered. A sample with no CRC
@@ -483,7 +477,7 @@ AUTOSAR E2E defines 7 profiles (P01-P07) with varying protection:
 |---------------|---------------------------------|-----------------|---------------------------------------|
 | CRC           | CRC-8 (8-bit)                   | CRC-8 (8-bit)   | CRC-32 (32-bit, stronger)             |
 | Counter       | 4-bit (0-14)                    | 4-bit (0-14)    | 64-bit (i64, no rollover in practice) |
-| Data ID       | 16-bit                          | 16-bit          | 16-bit implicit CRC seed (proposed, §7) |
+| Data ID       | 16-bit                          | 16-bit          | 16-bit implicit CRC seed (§7, phase-598) |
 | Alive counter | Yes                             | Yes             | Yes (via sequence)                    |
 | Timeout       | Configurable                    | Configurable    | Per-frame age against a stated bound (§7); arrival timeout is the deadline event |
 | State machine | E2E_SM (init → valid → invalid) | Same            | Simpler (valid/invalid per message)   |
@@ -496,7 +490,7 @@ nano-ros E2E is stronger than AUTOSAR P01/P02 in CRC and counter width, but curr
 Adopted: §7 "Per-frame freshness" (2026-12-03). It uses the platform wall clock, not a separate monotonic clock trait, because the attachment's stamp is on the wall clock.
 
 ### Source authentication
-Ruled 2026-12-03 (§7 "Rulings"): a Data ID as an implicit CRC seed, not registration of expected GIDs. Proposed in §7 "Data ID and header coverage" (phase-598).
+Ruled 2026-12-03 (§7 "Rulings"): a Data ID as an implicit CRC seed, not registration of expected GIDs. Specified in §7 "Data ID and header coverage" (phase-598).
 
 ### Watchdog supervision (AUTOSAR WdgM)
 Separate from E2E protocol. Monitors execution flow:
