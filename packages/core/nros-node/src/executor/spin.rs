@@ -4258,6 +4258,18 @@ impl<'s> Executor<'s> {
             .map(|a| (a.cell, self.epoch_us_fn))
     }
 
+    /// The maximum age `topic`'s contract states for its subscriber, if its
+    /// age row states one. A validated subscription that states no bound of
+    /// its own judges each sample by this one, so a contracted endpoint
+    /// refuses per frame what its monitor reports per window.
+    #[cfg(feature = "safety-e2e")]
+    pub(crate) fn contract_max_age(&self, topic: &str) -> Option<u32> {
+        self.age_table
+            .iter()
+            .find(|a| a.topic == topic && a.max_age_ms != 0)
+            .map(|a| a.max_age_ms)
+    }
+
     /// Bind a C/C++ callback subscription to its topic's
     /// contracted age row, so its stamped takes feed the silence rule (and,
     /// with an epoch source, the age rule) as the Rust typed paths' do.
@@ -9791,6 +9803,7 @@ impl<'s> Executor<'s> {
             sub_buffered_raw_safety_try_process,
         };
         type Entry<F> = SubBufferedRawSafetyEntry<F>;
+        let max_age_ms = self.contract_max_age(topic_name);
 
         let SubscriptionOpen {
             slot,
@@ -9827,6 +9840,7 @@ impl<'s> Executor<'s> {
                     handle,
                     buffer,
                     callback,
+                    max_age_ms,
                 },
             );
         }
@@ -10048,12 +10062,15 @@ impl<'s> Executor<'s> {
         callback: F,
         // Issue 1860 -- as `register_subscription_with_info_sized_inner`.
         rx_bytes: Option<usize>,
+        // The bound the caller states; `None` falls back to the contract's.
+        max_age_ms: Option<u32>,
     ) -> Result<HandleId, NodeError>
     where
         M: crate::rmw_type_registry::MessageForRmw + 'static,
         F: FnMut(&M, &nros_rmw::IntegrityStatus) + 'static,
     {
         type Entry<M, F> = SubSafetyEntry<M, F>;
+        let max_age_ms = max_age_ms.or_else(|| self.contract_max_age(topic_name));
 
         // Phase 212.K.7.6.b — see `create_publisher_on`.
         crate::rmw_type_registry::register_type::<M>()?;
@@ -10089,6 +10106,7 @@ impl<'s> Executor<'s> {
                     buffer,
                     sampled_len: 0,
                     callback,
+                    max_age_ms,
                     _phantom: PhantomData,
                 },
             );
@@ -11439,6 +11457,7 @@ impl<'s> Executor<'s> {
             sub_buffered_raw_safety_c_try_process,
         };
         type Entry = SubBufferedRawSafetyCEntry;
+        let max_age_ms = self.contract_max_age(topic_name);
 
         let SubscriptionOpen {
             slot,
@@ -11476,6 +11495,7 @@ impl<'s> Executor<'s> {
                     buffer: buf,
                     callback,
                     context,
+                    max_age_ms,
                 },
             );
         }

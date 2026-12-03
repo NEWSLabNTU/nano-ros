@@ -1,6 +1,6 @@
 # Phase 597 — E2E per-frame freshness
 
-**Status (2026-12-03). OPEN: W1 in review; W2 and W3 not started.** Implements the
+**Status (2026-12-03). OPEN: W1 and W2 in review; W2b and W3 not started.** Implements the
 "Per-frame freshness" amendment of
 [RFC-0028](../design/0028-e2e-safety-protocol-integration.md) §7 (2026-12-03). The first
 of three pieces split from GitHub #5310 (E2E protection gaps for safety consumers);
@@ -52,17 +52,33 @@ bytes in `nros-rmw-zenoh`; the executor dispatch test checks the C++ callback se
 
 ### W2 — Stating the bound
 
+- **Status:** OPEN (in review)
+
+The executor holds the bound and judges each sample's `age_ms` against it
+(`IntegrityStatus::judged_against`, the one rule `SafetyValidator` uses too). The backend
+needs no new method, because W1 already reports the age, and every validated callback
+path judges the same way: Rust typed, Rust raw (the declarative `nros` API), and the
+C/C++ callback.
+
+- Rust: the typed safety builder takes `.max_age(ms)`.
+- The endpoint's contract `max_age` (its age-monitor row), when it has one, is the
+  default on every validated callback path, so a contracted endpoint refuses per frame
+  what its monitor reports per window. A bound the subscription states wins.
+
+Acceptance: executor tests for a stated bound, for no bound and no contract (nothing
+stale), and for the contract default on the C callback path and a stated bound
+overriding it; the contract test fails when the C entry skips the judgement.
+
+### W2b — An explicit bound from C and C++
+
 - **Status:** OPEN
 
-A subscription states its maximum age:
-
-- Rust: the validated subscription builder takes `.max_age(ms)`.
-- C and C++: a field on the subscription options.
-- The endpoint's contract `max_age`, when it has one, is the default, so a contracted
-  endpoint judges each frame by the same bound its monitor reports on.
-
-The backend receives it through the `Subscription` trait (a new method whose default
-reports unsupported; zenoh sets it on its validator).
+C and C++ get the contract default from W2, but cannot state a bound of their own.
+`rcl_subscription_options_t` has two reserved bytes, which is too few for a `u32`, and
+`nros_cpp_subscription_options_t` has none left. Either change is an options-struct
+layout change with its mirrors. The polling takes (`rclc_polling_subscription_take_validated`,
+`PollSubscription::take_validated`) have no executor and so no contract row; they report
+`age_ms`, and the caller compares it.
 
 ### W3 — Docs and a live check
 

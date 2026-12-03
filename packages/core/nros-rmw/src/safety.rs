@@ -115,6 +115,20 @@ impl IntegrityStatus {
     pub fn is_valid(&self) -> bool {
         self.gap == 0 && !self.duplicate && self.crc_valid == Some(true) && !self.stale
     }
+
+    /// This status judged against the maximum age `max_age_ms`, if one is
+    /// stated: `stale` becomes true when `age_ms` is over it or unknown. A
+    /// status that is already stale stays stale, and `None` changes nothing.
+    ///
+    /// The one rule for the verdict, used by [`SafetyValidator`] and by
+    /// whoever holds the bound above the backend (the executor).
+    #[must_use]
+    pub fn judged_against(mut self, max_age_ms: Option<u32>) -> Self {
+        if let Some(max) = max_age_ms {
+            self.stale |= self.age_ms.is_none_or(|age| age > max);
+        }
+        self
+    }
 }
 
 /// The earliest source timestamp, in ns since the Unix epoch, that counts as
@@ -226,16 +240,11 @@ impl SafetyValidator {
         crc_valid: Option<bool>,
         age_ms: Option<u32>,
     ) -> IntegrityStatus {
-        let stale = match (self.max_age_ms, age_ms) {
-            (None, _) => false,
-            (Some(_), None) => true,
-            (Some(max), Some(age)) => age > max,
-        };
         IntegrityStatus {
             age_ms,
-            stale,
             ..self.track(publisher, message_seq, crc_valid)
         }
+        .judged_against(self.max_age_ms)
     }
 
     /// The sequence half of a validation: gap, duplicate and publisher change.
@@ -546,6 +555,32 @@ mod tests {
     }
 
     // --- Freshness ---
+
+    #[test]
+    fn judged_against_keeps_an_earlier_verdict_and_ignores_none() {
+        let fresh = IntegrityStatus {
+            gap: 0,
+            duplicate: false,
+            crc_valid: Some(true),
+            publisher_changed: false,
+            age_ms: Some(10),
+            stale: false,
+        };
+        assert!(!fresh.judged_against(None).stale);
+        assert!(!fresh.judged_against(Some(10)).stale);
+        assert!(fresh.judged_against(Some(9)).stale);
+        let stale = IntegrityStatus {
+            stale: true,
+            ..fresh
+        };
+        assert!(stale.judged_against(None).stale);
+        assert!(stale.judged_against(Some(1000)).stale);
+        let unknown = IntegrityStatus {
+            age_ms: None,
+            ..fresh
+        };
+        assert!(unknown.judged_against(Some(1000)).stale);
+    }
 
     const NOW: i64 = FRESHNESS_STAMP_FLOOR_NS + 86_400_000_000_000;
 

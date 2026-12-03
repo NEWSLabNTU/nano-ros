@@ -1424,6 +1424,165 @@ fn a_validated_c_callback_sees_the_publisher_change() {
     }
 }
 
+/// The integrity status a validated sample of age `age_ms` arrives with,
+/// as the backend reports it (no bound applied).
+#[cfg(feature = "safety-e2e")]
+fn aged(age_ms: u32) -> nros_rmw::IntegrityStatus {
+    nros_rmw::IntegrityStatus {
+        gap: 0,
+        duplicate: false,
+        crc_valid: Some(true),
+        publisher_changed: false,
+        age_ms: Some(age_ms),
+        stale: false,
+    }
+}
+
+/// A subscription that states `.max_age(ms)` gets each sample judged by it:
+/// an older one reaches the callback `stale`, a younger one does not.
+#[cfg(feature = "safety-e2e")]
+#[test]
+fn a_stated_max_age_marks_an_older_sample_stale() {
+    let mut executor: Executor = executor_with_clock(MockSession::new());
+    let nid = executor.node_builder("max_age").build().unwrap();
+    let seen = alloc::sync::Arc::new(std::sync::Mutex::new(alloc::vec::Vec::new()));
+    let seen2 = seen.clone();
+    executor
+        .node_mut(nid)
+        .subscription("/aged")
+        .typed::<TestMsg>()
+        .safety()
+        .max_age(100)
+        .build(move |_: &TestMsg, s: &nros_rmw::IntegrityStatus| {
+            seen2
+                .lock()
+                .unwrap()
+                .push((s.age_ms, s.stale, s.is_valid()));
+        })
+        .unwrap();
+
+    let meta = executor.entries[0].as_ref().unwrap();
+    let arena_ptr = executor.arena.as_ptr() as *const u8;
+    let sub = unsafe { &*(arena_ptr.add(meta.offset) as *const MockSubscriber) };
+    for age in [40, 250] {
+        sub.set_integrity(aged(age));
+        let (data, len) = encode_test_msg(1);
+        sub.load(data, len);
+        executor.spin_once(core::time::Duration::from_millis(0));
+    }
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [(Some(40), false, true), (Some(250), true, false)]
+    );
+}
+
+/// With no stated bound and no contract, nothing is stale: the age is
+/// reported and the verdict is what it was before freshness existed.
+#[cfg(feature = "safety-e2e")]
+#[test]
+fn no_bound_and_no_contract_marks_nothing_stale() {
+    let mut executor: Executor = executor_with_clock(MockSession::new());
+    let nid = executor.node_builder("no_bound").build().unwrap();
+    let seen = alloc::sync::Arc::new(std::sync::Mutex::new(None));
+    let seen2 = seen.clone();
+    executor
+        .node_mut(nid)
+        .subscription("/unbounded")
+        .typed::<TestMsg>()
+        .safety()
+        .build(move |_: &TestMsg, s: &nros_rmw::IntegrityStatus| {
+            *seen2.lock().unwrap() = Some((s.age_ms, s.stale));
+        })
+        .unwrap();
+    let meta = executor.entries[0].as_ref().unwrap();
+    let arena_ptr = executor.arena.as_ptr() as *const u8;
+    let sub = unsafe { &*(arena_ptr.add(meta.offset) as *const MockSubscriber) };
+    sub.set_integrity(aged(u32::MAX));
+    let (data, len) = encode_test_msg(1);
+    sub.load(data, len);
+    executor.spin_once(core::time::Duration::from_millis(0));
+    assert_eq!(*seen.lock().unwrap(), Some((Some(u32::MAX), false)));
+}
+
+/// A subscription that states no bound takes its topic's contract
+/// `max_age`, on the C callback path too, so a contracted endpoint refuses
+/// per frame what its monitor reports per window. A bound the subscription
+/// states wins over the contract's.
+#[cfg(feature = "safety-e2e")]
+#[test]
+fn the_contract_max_age_is_the_default_bound() {
+    use super::monitor::{AgeMonitorSpec, SubMonitorCell};
+    let _g = arming_lock();
+    static CELL: SubMonitorCell = SubMonitorCell::new();
+    static AGES: [AgeMonitorSpec; 1] = [AgeMonitorSpec {
+        topic: "/contracted",
+        fqn: "/n/contracted",
+        max_age_ms: 100,
+        deadline_ms: 0,
+        cell: &CELL,
+    }];
+
+    // The C path: contract only.
+    let mut executor: Executor = executor_with_clock(MockSession::new());
+    executor.set_age_table(&AGES);
+    executor
+        .add_arena_subscription_c_validated_callback::<{ crate::config::DEFAULT_RX_BUF_SIZE }>(
+            None,
+            "/contracted",
+            "test/msg/TestMsg",
+            "test_hash",
+            QoSProfile::default().keep_last(1),
+            crate::executor::SafetyCallbackC::Full(publisher_changed_cb),
+            core::ptr::null_mut(),
+            0,
+        )
+        .unwrap();
+    let meta = executor.entries[0].as_ref().unwrap();
+    let arena_ptr = executor.arena.as_ptr() as *const u8;
+    let sub = unsafe { &*(arena_ptr.add(meta.offset) as *const MockSubscriber) };
+    for (age, stale) in [(100, false), (101, true)] {
+        STALE_SEEN.store(!stale, portable_atomic::Ordering::SeqCst);
+        sub.set_integrity(aged(age));
+        let (data, len) = encode_test_msg(1);
+        sub.load(data, len);
+        executor.spin_once(core::time::Duration::from_millis(0));
+        assert_eq!(
+            STALE_SEEN.load(portable_atomic::Ordering::SeqCst),
+            stale,
+            "age {age} against the contract's 100 ms"
+        );
+    }
+
+    // The typed path: a stated bound wins over the contract's.
+    let mut executor: Executor = executor_with_clock(MockSession::new());
+    executor.set_age_table(&AGES);
+    let nid = executor.node_builder("override").build().unwrap();
+    let seen = alloc::sync::Arc::new(std::sync::Mutex::new(None));
+    let seen2 = seen.clone();
+    executor
+        .node_mut(nid)
+        .subscription("/contracted")
+        .typed::<TestMsg>()
+        .safety()
+        .max_age(1_000)
+        .build(move |_: &TestMsg, s: &nros_rmw::IntegrityStatus| {
+            *seen2.lock().unwrap() = Some(s.stale);
+        })
+        .unwrap();
+    let meta = executor.entries[0].as_ref().unwrap();
+    let arena_ptr = executor.arena.as_ptr() as *const u8;
+    let sub = unsafe { &*(arena_ptr.add(meta.offset) as *const MockSubscriber) };
+    sub.set_integrity(aged(500));
+    let (data, len) = encode_test_msg(1);
+    sub.load(data, len);
+    executor.spin_once(core::time::Duration::from_millis(0));
+    assert_eq!(
+        *seen.lock().unwrap(),
+        Some(false),
+        "500 ms is inside the stated 1000"
+    );
+}
+
 // ====================================================================
 // Arena callback tests
 // ====================================================================
