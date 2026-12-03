@@ -354,12 +354,59 @@ in this item.
 
 ### W9 — Decide the DDS and XRCE passes
 
-- **Status:** OPEN
+- **Status:** DONE (2026-12-04). Both need the same queries: W16 (Cyclone DDS)
+  and W17 (XRCE-DDS) below.
 
 From W2 to W6's results, decide whether the Cyclone and XRCE pairs need the
 same queries, and add their items here if so.
 
 Acceptance: a decision with its reason, in this item.
+
+Decision: yes, for both backends, the W2 to W6 queries against the same stock
+peers. The reason is where each answer comes from. On every backend it is
+produced by code of that backend's own, which no zenoh cell exercises:
+
+| Answer | zenoh (measured) | Cyclone DDS | XRCE-DDS |
+| --- | --- | --- | --- |
+| `node list`, `node info` (W4) | liveliness tokens | `ros_discovery_info` from `graph.cpp` | `ros_discovery_info` from `graph.c`, through the Agent |
+| `topic list -t`, `service list -t`, `action list -t` (W3, W5) | token key expressions | DDS topic names from `topic_prefix.hpp` (`rt/`, `rq/`, `rr/`) and the type names | the Agent's DDS entities, from the client's names |
+| QoS in `topic info -v` (W6) | `QosKeyExpr::to_qos_string` | the writer's and reader's own DDS QoS, through SEDP | the QoS the Agent gives the entities it creates |
+| parameter services (W2) | queryables | Cyclone request/reply topics | the Agent's request/reply entities |
+
+The one gap the second zenoh measurement found (W6: the deadline, lifespan
+and liveliness missing from the zenoh graph token) lived in exactly such a
+backend-local producer. It could not have been seen from another backend,
+and the reverse holds too: a zenoh pass says nothing about `graph.cpp` or
+`graph.c`. Both DDS backends already have stock-peer interop
+(`xrce_ros2_interop`, the Cyclone pairs), but those echo content; none asks
+the graph questions W2 to W6 ask.
+
+What the harness needs: `ros2_compat::GraphSide` is zenoh-only today (a
+router per side, `ros2_env_setup_zenoh`). A DDS side is alone on its own
+domain with both halves loopback-pinned (`dds_isolation`, issue 1009's
+rule: pin both sides or neither); an XRCE side also owns its Agent. The
+stock side runs the same peers under `rmw_cyclonedds_cpp` (for both DDS
+backends: the XRCE Agent is a Fast-DDS application, and the stock CLI reads
+any DDS graph).
+
+### W16 — The W2 to W6 queries on Cyclone DDS
+
+- **Status:** OPEN
+
+The `ros2_cli_parity_interop` cases on a Cyclone DDS pair: a DDS
+`GraphSide`, the Rust nano-ros fixtures built for Cyclone, the stock peers
+under `rmw_cyclonedds_cpp`. A difference that is not by design becomes a
+gap item, as W10 to W12 did.
+
+Acceptance: as W2, per query, on the new cell.
+
+### W17 — The W2 to W6 queries on XRCE-DDS
+
+- **Status:** OPEN
+
+As W16, with the nano-ros side an XRCE image and its own Agent.
+
+Acceptance: as W2, per query, on the new cell.
 
 ## Gap items
 
