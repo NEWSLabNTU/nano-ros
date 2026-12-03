@@ -1472,6 +1472,38 @@ pub type RawSubscriptionSafetyCallback = unsafe extern "C" fn(
     context: *mut core::ffi::c_void,
 );
 
+/// [`RawSubscriptionSafetyCallback`] plus a fourth integrity scalar,
+/// `publisher_changed`: `true` when this sample came from a publisher other
+/// than the one the validator was tracking (a restart), so the validator
+/// re-baselined on it instead of reporting a gap or a duplicate.
+///
+/// The C++ typed handler registers through this one; the C
+/// `rclc_subscription_validated_callback_t` keeps the six-argument shape so
+/// existing callbacks still compile.
+///
+/// # Safety
+/// `data` is valid for `len` bytes during the call only.
+#[cfg(feature = "safety-e2e")]
+pub type RawSubscriptionSafetyPublisherCallback = unsafe extern "C" fn(
+    data: *const u8,
+    len: usize,
+    gap: i64,
+    duplicate: bool,
+    crc_valid: i8,
+    publisher_changed: bool,
+    context: *mut core::ffi::c_void,
+);
+
+/// Which C callback shape a validated raw subscription calls.
+#[cfg(feature = "safety-e2e")]
+#[derive(Clone, Copy)]
+pub enum SafetyCallbackC {
+    /// Gap, duplicate and CRC verdict only.
+    Scalars(RawSubscriptionSafetyCallback),
+    /// The same, plus whether the publisher changed.
+    WithPublisher(RawSubscriptionSafetyPublisherCallback),
+}
+
 /// Raw service callback that receives and produces CDR bytes.
 ///
 /// # Safety

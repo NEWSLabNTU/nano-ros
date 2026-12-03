@@ -32,6 +32,10 @@ pub type rclc_subscription_raw_callback_t =
 /// previous sample, whether it is a `duplicate`, and `crc_valid` (`1` valid,
 /// `0` invalid, `-1` no CRC carried). Scalars rather than a struct pointer so
 /// the executor hands them over without a wrapper holding state.
+///
+/// This callback does not say whether the publisher changed (a restart that
+/// re-baselined the sequence tracking); that fact reaches a C caller through
+/// `rclc_integrity_status_t::publisher_changed` on the polling path.
 pub type rclc_subscription_validated_callback_t = Option<
     unsafe extern "C" fn(
         data: *const u8,
@@ -964,6 +968,10 @@ pub struct rclc_integrity_status_t {
     /// CRC verdict: `1` = valid, `0` = mismatch (corruption), `-1` = no CRC on the
     /// wire (the publisher was built without `safety-e2e`).
     pub crc_valid: i8,
+    /// `true` if this sample came from a different publisher than the one the
+    /// validator was tracking (a restart): the sequence tracking started again
+    /// from this sample, so `gap` is 0 and `duplicate` is `false`.
+    pub publisher_changed: bool,
 }
 
 /// Non-blocking poll that ALSO returns the E2E
@@ -1020,6 +1028,7 @@ pub unsafe extern "C" fn rclc_polling_subscription_take_validated(
                             Some(false) => 0,
                             None => -1,
                         },
+                        publisher_changed: status.publisher_changed,
                     };
                 }
                 to_copy as i32

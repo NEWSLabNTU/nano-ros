@@ -107,8 +107,8 @@ nros_cpp_ret_t nros_cpp_subscription_register_with_info(
     size_t* out_handle_id, const nros_cpp_subscription_options_t* options);
 // Callback-style subscription that delivers the sample's E2E
 // integrity status alongside the CDR bytes. Same cbindgen-exclusion reason as
-// above (takes `RawSubscriptionSafetyCallback`, an external nros-node alias
-// gated on the `safety-e2e` feature). The 6-arg trampoline unpacks the three
+// above (takes `RawSubscriptionSafetyPublisherCallback`, an external nros-node alias
+// gated on the `safety-e2e` feature). The 7-arg trampoline unpacks the four
 // integrity scalars; `subscription.hpp` repacks them into
 // `nros_cpp_integrity_status_t` for the typed user handler. Gated on the
 // `NROS_SAFETY_E2E` build feature (lowered from `[system].features =
@@ -116,7 +116,8 @@ nros_cpp_ret_t nros_cpp_subscription_register_with_info(
 #if defined(NROS_SAFETY_E2E)
 typedef void (*nros_cpp_subscription_validated_callback_t)(const uint8_t* data, size_t len,
                                                            int64_t gap, bool duplicate,
-                                                           int8_t crc_valid, void* ctx);
+                                                           int8_t crc_valid, bool publisher_changed,
+                                                           void* ctx);
 
 nros_cpp_ret_t nros_cpp_subscription_register_validated(
     const nros_cpp_node_t* node, const char* topic, const char* type_name, const char* type_hash,
@@ -128,8 +129,10 @@ nros_cpp_ret_t nros_cpp_subscription_register_validated(
 namespace rclcpp {
 
 /// E2E message-integrity status of one received sample: the
-/// sequence `gap` since the previous in-order sample, `duplicate`, and
-/// `crc_valid` (`1` ok, `0` mismatch, `-1` no CRC on the wire). The C++
+/// sequence `gap` since the previous in-order sample, `duplicate`,
+/// `crc_valid` (`1` ok, `0` mismatch, `-1` no CRC on the wire), and
+/// `publisher_changed` (a different publisher than the tracked one, so the
+/// sequence tracking started again from this sample). The C++
 /// spelling of the FFI struct (since 2026-10-13 ours-only names take
 /// `rclcpp::`), a typedef rather than a mirror so the two can never drift.
 using IntegrityStatus = ::nros_cpp_integrity_status_t;
@@ -400,13 +403,14 @@ template <typename M> class Subscription {
     }
 
 #if defined(NROS_SAFETY_E2E)
-    /// Trampoline matching `RawSubscriptionSafetyCallback`
-    /// (`void(data, len, gap, duplicate, crc_valid, ctx)`). Deserializes the CDR
-    /// sample into `M`, packs the three integrity scalars into an
+    /// Trampoline matching `RawSubscriptionSafetyPublisherCallback`
+    /// (`void(data, len, gap, duplicate, crc_valid, publisher_changed, ctx)`).
+    /// Deserializes the CDR sample into `M`, packs the four integrity scalars into an
     /// `rclcpp::IntegrityStatus`, and runs the user's
     /// `(const M&, const ::rclcpp::IntegrityStatus&)` handler.
     static void message_safety_trampoline(const uint8_t* data, size_t len, int64_t gap,
-                                          bool duplicate, int8_t crc_valid, void* ctx) {
+                                          bool duplicate, int8_t crc_valid, bool publisher_changed,
+                                          void* ctx) {
         auto* self = static_cast<Subscription*>(ctx);
         if (self == nullptr) return;
         M msg;
@@ -416,6 +420,7 @@ template <typename M> class Subscription {
             status.gap = gap;
             status.duplicate = duplicate;
             status.crc_valid = crc_valid;
+            status.publisher_changed = publisher_changed;
             self->user_fn_safety_(msg, status);
         }
     }

@@ -60,6 +60,7 @@ inline ::rclcpp::Result instantiate_new(::rclcpp::PollSubscription<Int32>& sub,
     (void)sub.take_serialized_with_attachment(buf, sizeof(buf), len, att, sizeof(att), att_len);
     (void)sub.take_sequence(buf, 16, 4, lens, count);
     (void)sub.take_validated(msg, status);
+    (void)status.publisher_changed;
     (void)srv.take_request(msg, seq);
     return r;
 }

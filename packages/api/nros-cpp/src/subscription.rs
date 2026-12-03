@@ -1001,10 +1001,10 @@ impl Drop for CppCapturedInfoSink {
 /// `register_subscription_buffered_raw_safety_on` / `CallbackCtx::integrity()`.
 ///
 /// The executor validates each sample via `take_validated` and unpacks the
-/// [`nros_rmw::IntegrityStatus`] into three plain scalars (gap, duplicate,
-/// crc_valid) before invoking the callback:
+/// [`nros_rmw::IntegrityStatus`] into four plain scalars (gap, duplicate,
+/// crc_valid, publisher_changed) before invoking the callback:
 /// ```c
-/// void callback(data, len, gap, duplicate, crc_valid, ctx)
+/// void callback(data, len, gap, duplicate, crc_valid, publisher_changed, ctx)
 /// ```
 /// Arena-registered like `nros_cpp_subscription_register`; `sched_context != 0`
 /// binds the handle to the requested scheduling sched task. The C++ `subscription.hpp`
@@ -1028,7 +1028,7 @@ pub unsafe extern "C" fn nros_cpp_subscription_register_validated(
     type_name: *const c_char,
     type_hash: *const c_char,
     qos: nros_cpp_qos_t,
-    callback: nros_node::executor::RawSubscriptionSafetyCallback,
+    callback: nros_node::executor::RawSubscriptionSafetyPublisherCallback,
     context: *mut c_void,
     out_handle_id: *mut usize,
     options: *const nros_cpp_subscription_options_t,
@@ -1092,7 +1092,7 @@ pub unsafe extern "C" fn nros_cpp_subscription_register_validated(
             type_str,
             hash_str,
             qos.to_qos_settings(),
-            callback,
+            nros_node::executor::SafetyCallbackC::WithPublisher(callback),
             context,
             // phase-408 W5a — the hint reaches the backend's payload
             // classing instead of being destructured and dropped.
@@ -1184,6 +1184,10 @@ pub struct nros_cpp_integrity_status_t {
     pub duplicate: bool,
     /// CRC verdict: `1` = valid, `0` = mismatch, `-1` = no CRC on the wire.
     pub crc_valid: i8,
+    /// `true` if this sample came from a different publisher than the one the
+    /// validator was tracking (a restart): the sequence tracking started again
+    /// from this sample, so `gap` is 0 and `duplicate` is `false`.
+    pub publisher_changed: bool,
 }
 
 /// Non-blocking poll that ALSO returns the E2E integrity
@@ -1225,6 +1229,7 @@ pub unsafe extern "C" fn nros_cpp_subscription_take_validated(
                             Some(false) => 0,
                             None => -1,
                         },
+                        publisher_changed: status.publisher_changed,
                     };
                 }
             }

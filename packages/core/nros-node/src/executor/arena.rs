@@ -2368,7 +2368,7 @@ pub(crate) unsafe fn sub_buffered_raw_safety_has_data<F>(ptr: *const u8) -> bool
 pub(crate) struct SubBufferedRawSafetyCEntry {
     pub(crate) handle: session::RmwSubscriber,
     pub(crate) buffer: TrailingBuf,
-    pub(crate) callback: super::types::RawSubscriptionSafetyCallback,
+    pub(crate) callback: super::types::SafetyCallbackC,
     pub(crate) context: *mut core::ffi::c_void,
 }
 
@@ -2401,15 +2401,28 @@ pub(crate) unsafe fn sub_buffered_raw_safety_c_try_process(
                 None,
             );
             trace_cb_start(desc_idx);
+            // SAFETY: the registrant supplied a valid C callback of the shape
+            // it named; `entry.buffer` holds `len` initialised bytes.
             unsafe {
-                (entry.callback)(
-                    entry.buffer.as_ptr(),
-                    len,
-                    status.gap,
-                    status.duplicate,
-                    crc_valid,
-                    entry.context,
-                )
+                match entry.callback {
+                    super::types::SafetyCallbackC::Scalars(callback) => callback(
+                        entry.buffer.as_ptr(),
+                        len,
+                        status.gap,
+                        status.duplicate,
+                        crc_valid,
+                        entry.context,
+                    ),
+                    super::types::SafetyCallbackC::WithPublisher(callback) => callback(
+                        entry.buffer.as_ptr(),
+                        len,
+                        status.gap,
+                        status.duplicate,
+                        crc_valid,
+                        status.publisher_changed,
+                        entry.context,
+                    ),
+                }
             };
             trace_cb_end(desc_idx);
             Ok(true)

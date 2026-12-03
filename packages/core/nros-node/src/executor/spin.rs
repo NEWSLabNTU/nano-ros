@@ -11408,8 +11408,10 @@ impl<'s> Executor<'s> {
     /// `register_subscription_buffered_raw_safety_on` (`FnMut(&[u8], &IntegrityStatus)`).
     ///
     /// The executor validates the sample via `take_validated` and unpacks the
-    /// [`nros_rmw::IntegrityStatus`] into three plain scalars (gap, duplicate,
-    /// crc_valid) before calling `callback`. This avoids introducing a
+    /// [`nros_rmw::IntegrityStatus`] into plain scalars (gap, duplicate,
+    /// crc_valid, and `publisher_changed` for the
+    /// [`SafetyCallbackC::WithPublisher`](super::types::SafetyCallbackC) shape)
+    /// before calling `callback`. This avoids introducing a
     /// cbindgen-visible struct at the executor layer; the C/C++ headers pack them
     /// back into their local integrity-status typedef.
     ///
@@ -11423,7 +11425,7 @@ impl<'s> Executor<'s> {
         type_name: &str,
         type_hash: &str,
         qos: QoSProfile,
-        callback: super::types::RawSubscriptionSafetyCallback,
+        callback: super::types::SafetyCallbackC,
         context: *mut core::ffi::c_void,
         // phase-408 W5a/W5b — bytes the caller expects to receive; 0 = no
         // opinion. It now buys BOTH halves: the BACKEND's payload size-class
