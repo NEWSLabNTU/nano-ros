@@ -131,9 +131,6 @@ config NROS_MONITOR_ARM_GRACE_MS
 config NROS_MONITOR_ARM_ON_CALL
     bool "Arm contract monitors only when the application calls rclc_monitors_arm()"
 
-config NROS_NET_VLAN_TAG
-    int "VLAN tag of the board network file's interface"
-
 config NROS_PARAMS_EVENTS_DEPTH
     int "/parameter_events publisher history depth"
 

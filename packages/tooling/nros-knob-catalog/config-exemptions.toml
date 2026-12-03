@@ -38,6 +38,11 @@ reason = "Zephyr's own symbol; the module only adds a conditional default beside
 
 [[exempt]]
 list = "kconfig"
+name = "CONFIG_NROS_NET_VLAN_TAG"
+reason = "not a setting: a board network file fact that `nros build` renders into the image's network fragment, so it keeps a prompt that fragment can assign; a promptless registry symbol cannot be set from a conf file"
+
+[[exempt]]
+list = "kconfig"
 name = "CONFIG_NROS"
 reason = "the module's own menu (zephyr/Kconfig) and the NuttX app's enable switch (integrations/nuttx/Kconfig): every other symbol sits under it, structure not a setting"
 

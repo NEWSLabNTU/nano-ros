@@ -1848,28 +1848,6 @@ retired = [
 ladder = true
 
 [[knob]]
-key = "net.vlan_tag"
-scope = "board"
-class = "carrier"
-carries = "the `vlan` tag a board network file states on its interface"
-type = "int"
-prompt = "VLAN tag of the board network file's interface"
-kconfig_attrs = [
-    "default 0",
-    "range 0 4094",
-]
-help = '''
-0: untagged, nothing is done. 1-4094: at boot (APPLICATION level) the
-first Ethernet interface is tagged with this id, the VLAN interface takes
-the NET_CONFIG_MY_IPV4_* address (or a DHCPv4 lease) and becomes the
-default interface, and the boot waits for its IPv4 address up to
-NET_CONFIG_INIT_TIMEOUT. `nros build` renders it from the board network
-file's `vlan = <tag>` beside NET_VLAN, NET_CONFIG_SETTINGS and
-NET_CONFIG_AUTO_INIT=n; the Zephyr platform's net_vlan.c applies it. Not a
-setting: state the tag in the board network file.
-'''
-
-[[knob]]
 key = "params.events_depth"
 scope = "image"
 class = "public"
