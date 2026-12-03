@@ -53,6 +53,45 @@ curl -fsSL "$url" | sh -s -- --dry-run
 prints the CLI, codegen and library versions, and `nros doctor`, run outside a
 workspace, checks the install itself.
 
+## Stable or nightly
+
+There are two release channels. **Stable is the default**: the plain install
+above, `nros self update` and the newest release on the
+[releases page](https://github.com/NEWSLabNTU/nano-ros/releases) are all
+stable. A **nightly** is opt-in. It is built from `main` on a night when two
+checks passed at one commit: the merge queue's `ci gate` (compile and unit
+tests) and the installed-CLI probe (this book's install and first project, run
+on a clean host). A nightly is NOT measured by the release lanes, the board
+and interop sweeps a stable release must pass, so a regression they would catch
+can be in it. Take one to try a fix the morning after it lands on `main`.
+
+Install the newest nightly:
+
+```sh
+url=https://raw.githubusercontent.com/NEWSLabNTU/nano-ros/main/scripts/install.sh
+curl -fsSL "$url" | sh -s -- --channel nightly
+```
+
+The installer names the nightly by its date and records the channel:
+
+```text
+nros-install: installed nightly-2026-12-03
+nros-install:   /home/you/.nros/sdk/nros/nightly-2026-12-03
+nros-install:   /home/you/.nros/bin/nros -> /home/you/.nros/sdk/nros/nightly-2026-12-03/bin/nros
+```
+
+The channel is kept in `~/.nros/channel`, so `nros self update`, and a plain
+re-run of the installer, stay on nightly. Go back to stable with:
+
+```sh
+nros self update --channel stable
+```
+
+A nightly is a release like any other to a project: `nros pin
+nightly-2026-12-03` pins it. Nightlies are kept about 30 days and then
+deleted; a project pinned to one that is gone is told so when `nros` fetches
+it, with the newest nightly and the newest stable release to move the pin to.
+
 ### One install for several users, or a read-only one
 
 A build never writes into the install, so one install can serve every account

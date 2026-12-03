@@ -87,7 +87,11 @@ writes down the policy.
 
 ### W6 — The book documents the channels (D5)
 
-- **Status:** OPEN
+- **Status:** DONE. `guide/build/install-options.md` "Stable or nightly", linked from
+  `start/install.md` step 2: stable is the default, nightly is opt-in, what a nightly
+  promises and what it does not, going back to stable, pinning a nightly and the 30-day
+  window. Its commands and their output are separate blocks; the output is a real
+  `--channel nightly` install of `nightly-2026-12-03`.
 - The install pages say that stable is the default. They show nightly as opt-in, and state what
   a nightly promises (`ci gate` plus the installed probe) and what it does not (the release
   lanes).

@@ -161,6 +161,10 @@ nros-install: next →  nros setup <board>    (e.g. `nros setup linux`)
 Add the `export PATH=…` line to your shell's startup file, such as
 `~/.bashrc`, so that `nros` is on your `PATH` in every new terminal.
 
+This installs the newest **stable** release, the default channel. A nightly
+build of `main` is opt-in:
+[Stable or nightly](../guide/build/install-options.md#stable-or-nightly).
+
 ### 3. Check the install
 
 ```sh probe=22 track=installed
