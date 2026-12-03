@@ -18,6 +18,9 @@
 #   C  a fragment with only Zephyr-native symbols configures unchanged
 #   D  a registry knob is still refused with its `[image.<id>.knobs...]`
 #      spelling (the gate it joins is untouched)
+#   F  the network fragment `nros build` renders for the image
+#      (`nros/net/<image>.conf`) may carry the board's VLAN tag registry row;
+#      another image's fragment, or an authored one, may not
 #   E  the module's symbol list matches
 #      `nros_orchestration_ir::node_interfaces::STOCK`
 #
@@ -88,6 +91,26 @@ if out="$(configure 'CONFIG_NROS_ACTION_INBOX_DEPTH=4')"; then
     fail "D: a registry knob in a fragment configured"
 elif [[ "$(printf '%s' "$out" | tr -s ' \n' ' ')" != *'in system.toml, or -DNROS_OVERRIDE_ACTION_INBOX_DEPTH=4'* ]]; then
     fail "D: the registry-knob refusal lost its spelling: $out"
+fi
+
+# F: the network fragment `nros build` renders for the image carries the
+# board's VLAN tag (a registry row whose carrier it is) and configures; the
+# same line in a fragment of another name, or for another image, is refused.
+mkdir -p "$WORK/nros/net"
+printf '%s\n' 'CONFIG_NET_VLAN=y' 'CONFIG_NROS_NET_VLAN_TAG=20' > "$WORK/nros/net/fvp.conf"
+rm -rf "$WORK/b"
+if ! out="$(cmake -S "$WORK/src" -B "$WORK/b" "-DMODULE=$MODULE" "-DWORK=$WORK" \
+    "-DFRAG=$WORK/nros/net/fvp.conf" 2>&1)"; then
+    fail "F: the rendered network fragment of image fvp was refused: $out"
+fi
+cp "$WORK/nros/net/fvp.conf" "$WORK/nros/net/other.conf"
+rm -rf "$WORK/b"
+if cmake -S "$WORK/src" -B "$WORK/b" "-DMODULE=$MODULE" "-DWORK=$WORK" \
+    "-DFRAG=$WORK/nros/net/other.conf" >/dev/null 2>&1; then
+    fail "F: another image's network fragment setting the VLAN tag configured"
+fi
+if configure 'CONFIG_NROS_NET_VLAN_TAG=20' >/dev/null; then
+    fail "F: an authored fragment setting the VLAN tag configured"
 fi
 
 stock="$(sed -n 's/^pub const STOCK: &\[&str\] = &\[\(.*\)\];$/\1/p' "$STOCK_SRC" |
