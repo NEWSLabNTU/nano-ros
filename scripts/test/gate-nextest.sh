@@ -110,6 +110,18 @@ shift
 source "$root/scripts/lib/grep-q.sh"
 decide_selftest || exit 1
 
+# The PINNED cargo-nextest, from the index's store path (else a PATH copy that
+# passes the pin's smoke probe), the way `nextest-gates` resolves it: never
+# whatever `cargo nextest` PATH happens to reach. A hosted runner has none on
+# PATH, so the weekly ros-editions lane installs the pin first.
+nx_rc=0
+nx="$(python3 "$root/scripts/lib/index_tool.py" resolve cargo-nextest cargo-nextest)" || nx_rc=$?
+if [ "$nx_rc" -ne 0 ]; then
+    echo "gate-nextest $name: the pinned cargo-nextest is not installed at $nx" >&2
+    echo "  Remedy: python3 scripts/lib/index_tool.py install cargo-nextest --prefix \"$(dirname "$(dirname "$nx")")\"" >&2
+    exit 1
+fi
+
 manifest=""
 prev=""
 for a in "$@"; do
@@ -163,6 +175,6 @@ junit="$store/$profile/junit.xml"
 rm -f "$junit"
 
 rc=0
-cargo nextest run --config-file "$cfg" --profile "$profile" --no-fail-fast "$@" || rc=$?
+"$nx" nextest run --config-file "$cfg" --profile "$profile" --no-fail-fast "$@" || rc=$?
 decide "$name" "$rc" "$junit"
 exit $?

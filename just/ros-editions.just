@@ -176,29 +176,31 @@ ci distro="jazzy":
     just ros_editions build-e2e-fixtures {{distro}} zenoh
     export NROS_ROS_EDITION={{distro}}
     echo "== ros-editions harness lanes ({{distro}}) — codegen/bridge =="
-    NROS_RMW=cyclone cargo test -p nros-tests \
+    # #5204 -- every run below goes through scripts/test/gate-nextest.sh, so a
+    # quarantined interop flake (.config/flake-quarantine.toml) is demoted here
+    # as in the gate lanes; plain `cargo test` wrote no junit to demote.
+    # `--no-capture` runs tests serially, as `--nocapture` printed them.
+    NROS_RMW=cyclone bash scripts/test/gate-nextest.sh "ros-editions-{{distro}}-codegen" \
+        -p nros-tests \
         --test ros_editions_smoke \
         --test ros_editions_codegen \
         --test ros_editions_bridge \
         --test ros_editions_nano_interop \
-        -- --nocapture
+        --no-capture
     # Issue 0327 — the pub/sub/service/action × direction interop cells for all
     # three RMWs live in ONE parametrized binary (`ros_editions_e2e`); the RMW
     # prefix on each case name selects the lane + its threading.
     echo "== ros-editions harness lanes ({{distro}}) — cyclone interop (rmw_cyclonedds_cpp) =="
-    NROS_RMW=cyclone cargo test -p nros-tests \
-        --test ros_editions_e2e cyclone \
-        -- --nocapture
+    NROS_RMW=cyclone bash scripts/test/gate-nextest.sh "ros-editions-{{distro}}-cyclone" \
+        -p nros-tests --test ros_editions_e2e --no-capture cyclone
     echo "== ros-editions harness lanes ({{distro}}) — XRCE (Agent + fastrtps) =="
-    NROS_RMW=xrce cargo test -p nros-tests \
-        --test ros_editions_e2e xrce \
-        -- --nocapture --test-threads=1
+    NROS_RMW=xrce bash scripts/test/gate-nextest.sh "ros-editions-{{distro}}-xrce" \
+        -p nros-tests --test ros_editions_e2e --no-capture xrce
     echo "== ros-editions harness lanes ({{distro}}) — Zenoh (rmw_zenohd + rmw_zenoh_cpp) =="
     # Serial: one host rmw_zenohd on tcp/7447 at a time. Skips loudly on editions
     # without rmw_zenoh_cpp (iron/humble); jazzy runs 6/6 (measured 2026-10-15,
     # issue 1913 — every action endpoint on its own hash). Interop key is the
     # RIHS01 keyexpr, NOT a zenoh bump (#0291).
-    NROS_RMW=zenoh cargo test -p nros-tests \
-        --test ros_editions_e2e zenoh \
-        -- --nocapture --test-threads=1
+    NROS_RMW=zenoh bash scripts/test/gate-nextest.sh "ros-editions-{{distro}}-zenoh" \
+        -p nros-tests --test ros_editions_e2e --no-capture zenoh
     echo "ros_editions ci {{distro}}: PASS (cyclone + xrce + zenoh)"

@@ -31,9 +31,6 @@ KEPT = {
         "a daily nightly-toolchain `-Zsanitizer` run, not merge-gating; moving it "
         "needs an instrumented nextest run this change could not exercise "
         "(follow-up on #5204)",
-    "just/ros-editions.just:ci":
-        "the docker ROS edition interop lane, run by hand or weekly; it needs a ROS "
-        "container this change could not exercise (follow-up on #5204)",
     "scripts/test/can-frame-socketcan.sh":
         "a hand-run hardware probe (`just linux test-can-frames IFACE`) "
         "against a real CAN FD interface; no gate or CI lane runs it, and its "
