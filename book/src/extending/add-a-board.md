@@ -49,9 +49,6 @@ your RTOS yet, [add the platform](add-a-platform.md) first.
    empty `prj.conf`. Outside a nano-ros source tree, `--workspace` is required
    even with `--out-of-tree`.
 
-   The scaffold's last line names a check for nano-ros's own tree. It does not
-   apply to an out-of-tree board.
-
 2. Make the board reachable, and check that nano-ros finds it:
 
    ```sh
@@ -109,6 +106,9 @@ your RTOS yet, [add the platform](add-a-platform.md) first.
    - `[board.console]` gives the console `kind` (`stdio`, `serial`, `rtt` or
      `semihosting`), and for serial its `baud`, plus the `usb` id
      `nros bench scan` matches when the USB bridge is on the board.
+
+   A Zephyr board with no MMU leaves `[knobs.memory] heap_bytes` out; see
+   [Size the heap on Zephyr](../guide/build/configure-an-image.md#size-the-heap-on-zephyr).
 
    Rerun `nros board info my-board` after each edit. An unknown key fails the
    load and names the key, the file and every key that is allowed.
