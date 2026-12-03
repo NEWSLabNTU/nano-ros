@@ -772,9 +772,14 @@ sysdep-remedies:
 # first. The gate is network-free and fails in CI on a baseline that does not
 # resolve; three fixture lanes went red on the night issue 1912 made the
 # baseline the tested commit's own, because they had no step.
+# The second half: `provide` leaves the commit under test and `origin/main`
+# with a merge base, deepening when main moved past the test's commit (main's
+# run-matrix 47049902579 lost pairwise to a depth-1 `origin/main` grafted as a
+# root). ~1 s, tmpdir repos, with a negative control.
 [private]
 workflow-pin-baseline:
     @python3 scripts/check-workflow-pin-baseline.py
+    @bash tests/pin-baseline-connect-tests.sh
 
 # guideline: GL-0035
 # Every tier RFC-0061 declares must be RUN by some workflow. Two of four were

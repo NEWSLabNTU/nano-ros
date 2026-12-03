@@ -141,6 +141,53 @@ _nros_pin_require_env_baseline() {
     fi
 }
 
+# $1 = the base branch (main). After `provide` fetches `origin/<base>` at
+# depth 1, give it and the commit under test a merge base, which the gates
+# that judge "what this branch changed" ask for (`check-unsafe-census`,
+# `changelog-required`).
+#
+# A depth-1 fetch grafts the tip it gets as a root. When the base has moved
+# past the commit under test, which a scheduled run of main does as soon as
+# anything merges after it started, `origin/<base>` is a root unrelated to
+# HEAD and `git merge-base` has no path. That is NOT VERIFIED, and under
+# NROS_CHECK_SKIP_STRICT a red: main's run-matrix 47049902579 lost its
+# pairwise lane that way, where the 1-wise lane 45 minutes earlier had not.
+#
+# So deepen both the base and the commit under test, in bounded steps, until
+# a merge base appears. A scheduled run sits a few commits behind, so the
+# first step is the whole cost. Past the last step it stays unconnected and
+# the gates report NOT VERIFIED, honestly (issue 1476): this widens what is
+# fetched, it never decides an answer. Fetching HEAD by sha may fail for an
+# unpublished commit; the base is deepened either way.
+#
+# `provide` keeps moving `origin/<base>` to the live tip rather than leaving
+# it where actions/checkout put it: a pull_request checkout sets no
+# `origin/<base>` at all, and a persistent workspace keeps whatever an
+# earlier job left (the release branch's jobs left one a day old). The doc
+# and issue-index gates read the tip's tree.
+nros_pin_connect_base() {
+    local base="${1:-main}" head step
+    head="$(git rev-parse -q --verify 'HEAD^{commit}')" || return 0
+    git rev-parse -q --verify "refs/remotes/origin/$base^{commit}" >/dev/null || return 0
+    for step in 0 32 256 2048; do
+        if [ "$step" -gt 0 ]; then
+            git fetch --no-tags --quiet --deepen="$step" origin \
+                "+refs/heads/$base:refs/remotes/origin/$base" "$head" 2>/dev/null \
+                || git fetch --no-tags --quiet --deepen="$step" origin \
+                    "+refs/heads/$base:refs/remotes/origin/$base" 2>/dev/null \
+                || true
+        fi
+        if git merge-base "origin/$base" "$head" >/dev/null 2>&1; then
+            [ "$step" -eq 0 ] \
+                || echo "pin-baseline: origin/$base connected to HEAD after deepening $step"
+            return 0
+        fi
+    done
+    echo "pin-baseline: origin/$base and HEAD share no merge base within 2048 commits;" \
+        "gates that need one report NOT VERIFIED" >&2
+    return 0
+}
+
 cmd_provide() {
     local base sha
     if ! sha="$(nros_pin_baseline_resolve)"; then
@@ -153,6 +200,7 @@ cmd_provide() {
     base="${GITHUB_BASE_REF:-main}"
     git fetch --no-tags --quiet --depth=1 origin \
         "+refs/heads/$base:refs/remotes/origin/$base" || true
+    nros_pin_connect_base "$base"
     if ! git cat-file -e "${sha}^{commit}" 2>/dev/null; then
         # GitHub serves a reachable commit by sha. depth=1 is enough: the gate
         # reads the superproject's TREE at the baseline, never its history.
