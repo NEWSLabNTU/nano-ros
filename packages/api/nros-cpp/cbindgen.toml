@@ -126,7 +126,7 @@ exclude = [
     # in subscription.hpp with a matching 5-arg plain fn-ptr typedef.
     "nros_cpp_subscription_register_with_info",
     # Phase 269 W3 — callback-style subscription with E2E integrity; takes
-    # `RawSubscriptionSafetyPublisherCallback` (external nros-node alias, safety-e2e
+    # `RawSubscriptionSafetyFullCallback` (external nros-node alias, safety-e2e
     # gated). Declared locally in subscription.hpp with a matching 7-arg
     # plain fn-ptr typedef and in nros_cpp_ffi.h manually.
     "nros_cpp_subscription_register_validated",

@@ -1033,6 +1033,8 @@ impl MessageInfoSlot {
                 duplicate: false,
                 crc_valid: None,
                 publisher_changed: false,
+                age_ms: None,
+                stale: false,
             }),
         }
     }
@@ -5433,6 +5435,8 @@ impl nros_rmw::Subscription for CffiSubscription {
                         duplicate: false,
                         crc_valid: None,
                         publisher_changed: false,
+                        age_ms: None,
+                        stale: false,
                     }),
                 )
             })

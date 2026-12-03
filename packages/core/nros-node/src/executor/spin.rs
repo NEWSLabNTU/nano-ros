@@ -11409,8 +11409,8 @@ impl<'s> Executor<'s> {
     ///
     /// The executor validates the sample via `take_validated` and unpacks the
     /// [`nros_rmw::IntegrityStatus`] into plain scalars (gap, duplicate,
-    /// crc_valid, and `publisher_changed` for the
-    /// [`SafetyCallbackC::WithPublisher`](super::types::SafetyCallbackC) shape)
+    /// crc_valid, and `publisher_changed`, `age_ms` and `stale` for the
+    /// [`SafetyCallbackC::Full`](super::types::SafetyCallbackC) shape)
     /// before calling `callback`. This avoids introducing a
     /// cbindgen-visible struct at the executor layer; the C/C++ headers pack them
     /// back into their local integrity-status typedef.

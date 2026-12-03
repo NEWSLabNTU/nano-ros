@@ -17,9 +17,6 @@ use crate::{
     zpico::{Context, ZPICO_MAX_SUBSCRIBERS, zpico_ring_desc_t},
 };
 
-#[cfg(feature = "safety-e2e")]
-use super::{RMW_GID_SIZE, SAFETY_CRC_SIZE};
-
 // ============================================================================
 // SubscriberBuffer
 // ============================================================================
@@ -1623,50 +1620,16 @@ impl ZenohSubscriber {
         // never touches this slot while head points at it.
         buf[..len].copy_from_slice(buffer.payload_slot(slot, len));
 
-        // Parse attachment for sequence number and CRC.
         let attachment_len = buffer.ring_att_len[slot];
-        let mut publisher = [0u8; RMW_GID_SIZE];
-        let mut has_publisher = false;
-        let (message_seq, crc_valid) = if attachment_len >= RMW_ATTACHMENT_SIZE {
-            let att = &buffer.ring_att[slot];
-            let seq = i64::from_le_bytes([
-                att[0], att[1], att[2], att[3], att[4], att[5], att[6], att[7],
-            ]);
-            // The sender's GID, so a restarted publisher (a new GID whose
-            // sequence starts again) re-baselines instead of reading as a
-            // duplicate forever.
-            if usize::from(att[16]) == RMW_GID_SIZE {
-                publisher.copy_from_slice(&att[17..17 + RMW_GID_SIZE]);
-                has_publisher = true;
-            }
-
-            let crc_result = if attachment_len >= RMW_ATTACHMENT_SIZE + SAFETY_CRC_SIZE {
-                let received_crc = u32::from_le_bytes([
-                    att[RMW_ATTACHMENT_SIZE],
-                    att[RMW_ATTACHMENT_SIZE + 1],
-                    att[RMW_ATTACHMENT_SIZE + 2],
-                    att[RMW_ATTACHMENT_SIZE + 3],
-                ]);
-                let computed_crc = nros_rmw::crc32(&buf[..len]);
-                Some(received_crc == computed_crc)
-            } else {
-                None
-            };
-
-            (seq, crc_result)
-        } else {
-            (0, None)
-        };
-
+        let att = &buffer.ring_att[slot];
+        let status = validate_attachment(
+            &buf[..len],
+            &att[..attachment_len.min(att.len())],
+            &mut self.safety_validator,
+            super::wall_clock_ns(),
+        );
         buffer.consume_head();
 
-        let status = self.safety_validator.validate_from(
-            has_publisher
-                .then(|| nros_rmw::pad_publisher_gid(&publisher))
-                .as_ref(),
-            message_seq,
-            crc_valid,
-        );
         Ok(Some((len, status)))
     }
 
@@ -2078,6 +2041,48 @@ mod borrowing {
 
 #[cfg(feature = "lending")]
 pub use borrowing::ZenohView;
+
+/// Judge one received sample from its RMW attachment: the sequence number
+/// and source timestamp (bytes 0..16), the publisher GID (17..33, when byte
+/// 16 says 16), and the CRC-32 that follows the 33 RMW bytes when the
+/// sender has `safety-e2e`. `now_ns` is the receiver's wall clock (0 when it
+/// has none), which the source timestamp is aged against.
+///
+/// The one parser for both `take_validated` and the unit tests, so the tests
+/// exercise the code that runs.
+#[cfg(feature = "safety-e2e")]
+pub(super) fn validate_attachment(
+    payload: &[u8],
+    attachment: &[u8],
+    validator: &mut nros_rmw::SafetyValidator,
+    now_ns: i64,
+) -> nros_rmw::IntegrityStatus {
+    use super::{RMW_ATTACHMENT_SIZE, RMW_GID_SIZE, SAFETY_CRC_SIZE};
+
+    if attachment.len() < RMW_ATTACHMENT_SIZE {
+        return validator.validate_frame(None, 0, None, None);
+    }
+    let le8 = |at: usize| {
+        let mut b = [0u8; 8];
+        b.copy_from_slice(&attachment[at..at + 8]);
+        i64::from_le_bytes(b)
+    };
+    let message_seq = le8(0);
+    let age_ms = nros_rmw::frame_age_ms(le8(8), now_ns);
+    // The sender's GID, so a restarted publisher (a new GID whose sequence
+    // starts again) re-baselines instead of reading as a duplicate forever.
+    let publisher = (usize::from(attachment[16]) == RMW_GID_SIZE).then(|| {
+        let mut gid = [0u8; RMW_GID_SIZE];
+        gid.copy_from_slice(&attachment[17..17 + RMW_GID_SIZE]);
+        nros_rmw::pad_publisher_gid(&gid)
+    });
+    let crc_valid = (attachment.len() >= RMW_ATTACHMENT_SIZE + SAFETY_CRC_SIZE).then(|| {
+        let mut b = [0u8; 4];
+        b.copy_from_slice(&attachment[RMW_ATTACHMENT_SIZE..RMW_ATTACHMENT_SIZE + 4]);
+        u32::from_le_bytes(b) == nros_rmw::crc32(payload)
+    });
+    validator.validate_frame(publisher.as_ref(), message_seq, crc_valid, age_ms)
+}
 
 // ============================================================================
 // Tests

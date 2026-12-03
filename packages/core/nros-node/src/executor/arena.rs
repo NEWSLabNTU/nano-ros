@@ -2413,13 +2413,15 @@ pub(crate) unsafe fn sub_buffered_raw_safety_c_try_process(
                         crc_valid,
                         entry.context,
                     ),
-                    super::types::SafetyCallbackC::WithPublisher(callback) => callback(
+                    super::types::SafetyCallbackC::Full(callback) => callback(
                         entry.buffer.as_ptr(),
                         len,
                         status.gap,
                         status.duplicate,
                         crc_valid,
                         status.publisher_changed,
+                        status.age_ms.map_or(-1, i64::from),
+                        status.stale,
                         entry.context,
                     ),
                 }
@@ -3006,6 +3008,8 @@ where
                 duplicate: false,
                 crc_valid: None,
                 publisher_changed: false,
+                age_ms: None,
+                stale: false,
             },
         );
         trace_cb_end(desc_idx);

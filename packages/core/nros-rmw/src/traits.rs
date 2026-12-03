@@ -3951,6 +3951,8 @@ pub trait Subscription {
                         duplicate: false,
                         crc_valid: None,
                         publisher_changed: false,
+                        age_ms: None,
+                        stale: false,
                     },
                 )
             })

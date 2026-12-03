@@ -1486,10 +1486,13 @@ pub type RawSubscriptionSafetyCallback = unsafe extern "C" fn(
     context: *mut core::ffi::c_void,
 );
 
-/// [`RawSubscriptionSafetyCallback`] plus a fourth integrity scalar,
-/// `publisher_changed`: `true` when this sample came from a publisher other
-/// than the one the validator was tracking (a restart), so the validator
-/// re-baselined on it instead of reporting a gap or a duplicate.
+/// [`RawSubscriptionSafetyCallback`] plus the rest of the integrity status:
+/// * `publisher_changed` — `true` when this sample came from a publisher
+///   other than the one the validator was tracking (a restart), so the
+///   validator re-baselined on it instead of reporting a gap or a duplicate
+/// * `age_ms`  — the sample's age in ms, or `-1` when it cannot be judged
+/// * `stale`   — older than the subscription's stated maximum age, or of
+///   unknown age while one is stated
 ///
 /// The C++ typed handler registers through this one; the C
 /// `rclc_subscription_validated_callback_t` keeps the six-argument shape so
@@ -1498,13 +1501,15 @@ pub type RawSubscriptionSafetyCallback = unsafe extern "C" fn(
 /// # Safety
 /// `data` is valid for `len` bytes during the call only.
 #[cfg(feature = "safety-e2e")]
-pub type RawSubscriptionSafetyPublisherCallback = unsafe extern "C" fn(
+pub type RawSubscriptionSafetyFullCallback = unsafe extern "C" fn(
     data: *const u8,
     len: usize,
     gap: i64,
     duplicate: bool,
     crc_valid: i8,
     publisher_changed: bool,
+    age_ms: i64,
+    stale: bool,
     context: *mut core::ffi::c_void,
 );
 
@@ -1514,8 +1519,8 @@ pub type RawSubscriptionSafetyPublisherCallback = unsafe extern "C" fn(
 pub enum SafetyCallbackC {
     /// Gap, duplicate and CRC verdict only.
     Scalars(RawSubscriptionSafetyCallback),
-    /// The same, plus whether the publisher changed.
-    WithPublisher(RawSubscriptionSafetyPublisherCallback),
+    /// The same, plus the publisher change, the age and the stale verdict.
+    Full(RawSubscriptionSafetyFullCallback),
 }
 
 /// Raw service callback that receives and produces CDR bytes.

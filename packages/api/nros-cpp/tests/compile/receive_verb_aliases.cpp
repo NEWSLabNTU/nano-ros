@@ -61,6 +61,8 @@ inline ::rclcpp::Result instantiate_new(::rclcpp::PollSubscription<Int32>& sub,
     (void)sub.take_sequence(buf, 16, 4, lens, count);
     (void)sub.take_validated(msg, status);
     (void)status.publisher_changed;
+    (void)status.age_ms;
+    (void)status.stale;
     (void)srv.take_request(msg, seq);
     return r;
 }

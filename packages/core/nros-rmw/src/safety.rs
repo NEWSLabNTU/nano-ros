@@ -12,7 +12,8 @@
 //! # Memory budget
 //!
 //! - CRC-32 lookup table: 1024 bytes (.rodata)
-//! - `SafetyValidator`: 16 bytes per subscriber instance
+//! - `SafetyValidator`: a few tens of bytes per subscriber instance (sequence,
+//!   tracked publisher GID, stated maximum age)
 
 /// CRC-32/ISO-HDLC lookup table (polynomial 0xEDB88320, reflected).
 ///
@@ -81,6 +82,19 @@ pub struct IntegrityStatus {
     /// publisher's sequence from here on. Reported rather than folded into
     /// either, because a restart is an event the consumer may want to see.
     pub publisher_changed: bool,
+    /// How old this message was when it was received, in ms: the receiver's
+    /// wall clock minus the source timestamp the publisher stamped (see
+    /// [`frame_age_ms`]). `None` when the age cannot be judged: the receiver
+    /// has no wall clock, the publisher had none (its stamp is before
+    /// [`FRESHNESS_STAMP_FLOOR_NS`]), or the backend carries no stamp.
+    ///
+    /// The age is only as accurate as the sync between the publisher's and
+    /// the receiver's clocks.
+    pub age_ms: Option<u32>,
+    /// True if the subscription states a maximum age
+    /// ([`SafetyValidator::set_max_age`]) and this message is older than it,
+    /// or its age cannot be judged. Always false when no maximum is stated.
+    pub stale: bool,
 }
 
 impl IntegrityStatus {
@@ -94,9 +108,38 @@ impl IntegrityStatus {
     /// valid made E2E integrity fail open there. A subscriber that wants to
     /// accept samples from publishers built without safety reads
     /// `crc_valid` itself and decides.
+    ///
+    /// A `stale` message is not valid. That only arises when the
+    /// subscription states a maximum age, so a subscription that states none
+    /// is judged exactly as before.
     pub fn is_valid(&self) -> bool {
-        self.gap == 0 && !self.duplicate && self.crc_valid == Some(true)
+        self.gap == 0 && !self.duplicate && self.crc_valid == Some(true) && !self.stale
     }
+}
+
+/// The earliest source timestamp, in ns since the Unix epoch, that counts as
+/// a wall-clock stamp: 2020-01-01T00:00:00Z.
+///
+/// A publisher whose platform has no wall clock stamps a counter instead, so
+/// its stamps still increase (1 ms a message, from 0). Those stamps sit
+/// decades before this floor, so a stamp below it is read as "no wall clock"
+/// and has no judgeable age, rather than an age of fifty-odd years.
+pub const FRESHNESS_STAMP_FLOOR_NS: i64 = 1_577_836_800_000_000_000;
+
+/// The age in ms of a message stamped at `stamp_ns` and received at
+/// `now_ns`, both in ns since the Unix epoch.
+///
+/// `None` when either side has no wall clock: `now_ns` is 0 or below the
+/// floor (the receiver has none), or `stamp_ns` is below
+/// [`FRESHNESS_STAMP_FLOOR_NS`] (the publisher had none). A stamp from the
+/// future, which clock skew between the two hosts produces, is age 0. An
+/// age past `u32::MAX` ms saturates.
+pub fn frame_age_ms(stamp_ns: i64, now_ns: i64) -> Option<u32> {
+    if stamp_ns < FRESHNESS_STAMP_FLOOR_NS || now_ns < FRESHNESS_STAMP_FLOOR_NS {
+        return None;
+    }
+    let age_ns = now_ns.saturating_sub(stamp_ns).max(0) as u64;
+    Some((age_ns / 1_000_000).min(u32::MAX as u64) as u32)
 }
 
 /// Subscription-side sequence tracker for E2E safety validation.
@@ -118,6 +161,8 @@ pub struct SafetyValidator {
     initialized: bool,
     /// The GID of the publisher being tracked, once a message named one.
     publisher: Option<[u8; PUBLISHER_GID_SIZE]>,
+    /// The maximum age a message may have, when the subscription states one.
+    max_age_ms: Option<u32>,
 }
 
 impl SafetyValidator {
@@ -127,7 +172,21 @@ impl SafetyValidator {
             expected_seq: 0,
             initialized: false,
             publisher: None,
+            max_age_ms: None,
         }
+    }
+
+    /// State the maximum age, in ms, a message may have when received.
+    /// From then on a message older than this, or one whose age cannot be
+    /// judged, is reported `stale`. `None` (the default) states nothing and
+    /// marks nothing stale.
+    pub fn set_max_age(&mut self, max_age_ms: Option<u32>) {
+        self.max_age_ms = max_age_ms;
+    }
+
+    /// The maximum age this validator judges against, if one is stated.
+    pub fn max_age(&self) -> Option<u32> {
+        self.max_age_ms
     }
 
     /// Validate a received message's sequence number and CRC result, with
@@ -144,7 +203,43 @@ impl SafetyValidator {
     /// A GID other than the tracked one re-baselines on this message and
     /// reports `publisher_changed`; the same GID going backwards is a
     /// duplicate, as before.
+    ///
+    /// No age is known here, so a validator with a stated maximum age reports
+    /// every message `stale`. Use [`Self::validate_frame`] where the message
+    /// carries a source timestamp.
     pub fn validate_from(
+        &mut self,
+        publisher: Option<&[u8; PUBLISHER_GID_SIZE]>,
+        message_seq: i64,
+        crc_valid: Option<bool>,
+    ) -> IntegrityStatus {
+        self.validate_frame(publisher, message_seq, crc_valid, None)
+    }
+
+    /// [`Self::validate_from`], with the message's age (see
+    /// [`frame_age_ms`]). The age is judged against the stated maximum
+    /// ([`Self::set_max_age`]), if any, and reported as `age_ms` and `stale`.
+    pub fn validate_frame(
+        &mut self,
+        publisher: Option<&[u8; PUBLISHER_GID_SIZE]>,
+        message_seq: i64,
+        crc_valid: Option<bool>,
+        age_ms: Option<u32>,
+    ) -> IntegrityStatus {
+        let stale = match (self.max_age_ms, age_ms) {
+            (None, _) => false,
+            (Some(_), None) => true,
+            (Some(max), Some(age)) => age > max,
+        };
+        IntegrityStatus {
+            age_ms,
+            stale,
+            ..self.track(publisher, message_seq, crc_valid)
+        }
+    }
+
+    /// The sequence half of a validation: gap, duplicate and publisher change.
+    fn track(
         &mut self,
         publisher: Option<&[u8; PUBLISHER_GID_SIZE]>,
         message_seq: i64,
@@ -164,6 +259,8 @@ impl SafetyValidator {
                 duplicate: false,
                 crc_valid,
                 publisher_changed: changed,
+                age_ms: None,
+                stale: false,
             };
         }
 
@@ -175,6 +272,8 @@ impl SafetyValidator {
                 duplicate: false,
                 crc_valid,
                 publisher_changed: false,
+                age_ms: None,
+                stale: false,
             }
         } else if message_seq < self.expected_seq {
             // Duplicate or out-of-order
@@ -183,6 +282,8 @@ impl SafetyValidator {
                 duplicate: true,
                 crc_valid,
                 publisher_changed: false,
+                age_ms: None,
+                stale: false,
             }
         } else {
             // Gap: message_seq > expected_seq
@@ -193,6 +294,8 @@ impl SafetyValidator {
                 duplicate: false,
                 crc_valid,
                 publisher_changed: false,
+                age_ms: None,
+                stale: false,
             }
         }
     }
@@ -305,6 +408,8 @@ mod tests {
             duplicate: false,
             crc_valid: Some(true),
             publisher_changed: false,
+            age_ms: None,
+            stale: false,
         };
         assert!(status.is_valid());
     }
@@ -318,6 +423,8 @@ mod tests {
             duplicate: false,
             crc_valid: None,
             publisher_changed: false,
+            age_ms: None,
+            stale: false,
         };
         assert!(!status.is_valid());
     }
@@ -329,6 +436,8 @@ mod tests {
             duplicate: false,
             crc_valid: Some(false),
             publisher_changed: false,
+            age_ms: None,
+            stale: false,
         };
         assert!(!status.is_valid());
     }
@@ -340,6 +449,8 @@ mod tests {
             duplicate: false,
             crc_valid: Some(true),
             publisher_changed: false,
+            age_ms: None,
+            stale: false,
         };
         assert!(!status.is_valid());
     }
@@ -351,6 +462,8 @@ mod tests {
             duplicate: true,
             crc_valid: Some(true),
             publisher_changed: false,
+            age_ms: None,
+            stale: false,
         };
         assert!(!status.is_valid());
     }
@@ -430,6 +543,84 @@ mod tests {
         let replay = v.validate_from(Some(&A), 50, Some(true));
         assert!(replay.duplicate, "{replay:?}");
         assert!(!replay.is_valid());
+    }
+
+    // --- Freshness ---
+
+    const NOW: i64 = FRESHNESS_STAMP_FLOOR_NS + 86_400_000_000_000;
+
+    #[test]
+    fn frame_age_is_the_receive_clock_minus_the_stamp() {
+        assert_eq!(frame_age_ms(NOW - 1_500_000, NOW), Some(1));
+        assert_eq!(frame_age_ms(NOW - 2_000_000_000, NOW), Some(2_000));
+    }
+
+    #[test]
+    fn a_stamp_from_the_future_is_age_zero() {
+        assert_eq!(frame_age_ms(NOW + 5_000_000_000, NOW), Some(0));
+    }
+
+    #[test]
+    fn a_stamp_or_clock_below_the_floor_has_no_age() {
+        // The publisher's counter fallback (1 ms a message from 0).
+        assert_eq!(frame_age_ms(42 * 1_000_000, NOW), None);
+        assert_eq!(frame_age_ms(FRESHNESS_STAMP_FLOOR_NS - 1, NOW), None);
+        // The receiver has no wall clock.
+        assert_eq!(frame_age_ms(NOW, 0), None);
+        // Exactly at the floor counts.
+        assert_eq!(
+            frame_age_ms(FRESHNESS_STAMP_FLOOR_NS, FRESHNESS_STAMP_FLOOR_NS),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn a_huge_age_saturates() {
+        assert_eq!(
+            frame_age_ms(FRESHNESS_STAMP_FLOOR_NS, i64::MAX),
+            Some(u32::MAX)
+        );
+    }
+
+    #[test]
+    fn no_stated_maximum_marks_nothing_stale() {
+        let mut v = SafetyValidator::new();
+        let old = v.validate_frame(None, 1, Some(true), Some(u32::MAX));
+        assert!(!old.stale && old.is_valid(), "{old:?}");
+        let unknown = v.validate_frame(None, 2, Some(true), None);
+        assert!(!unknown.stale && unknown.is_valid(), "{unknown:?}");
+    }
+
+    #[test]
+    fn a_stated_maximum_judges_each_frame() {
+        let mut v = SafetyValidator::new();
+        v.set_max_age(Some(100));
+        assert_eq!(v.max_age(), Some(100));
+        let at = v.validate_frame(None, 1, Some(true), Some(100));
+        assert!(
+            !at.stale && at.is_valid(),
+            "the maximum itself is fresh: {at:?}"
+        );
+        let over = v.validate_frame(None, 2, Some(true), Some(101));
+        assert!(over.stale && !over.is_valid(), "{over:?}");
+        // Stale is per frame: the sequence still advanced, so the next
+        // fresh frame is valid again.
+        let next = v.validate_frame(None, 3, Some(true), Some(5));
+        assert!(!next.stale && next.is_valid(), "{next:?}");
+        assert_eq!(next.gap, 0);
+    }
+
+    #[test]
+    fn a_stated_maximum_with_no_judgeable_age_is_stale() {
+        let mut v = SafetyValidator::new();
+        v.set_max_age(Some(100));
+        let unknown = v.validate_frame(None, 1, Some(true), None);
+        assert!(unknown.stale && !unknown.is_valid(), "{unknown:?}");
+        // `validate_from` carries no age at all.
+        let ageless = v.validate_from(None, 2, Some(true));
+        assert!(ageless.stale, "{ageless:?}");
+        v.set_max_age(None);
+        assert!(!v.validate_from(None, 3, Some(true)).stale);
     }
 
     #[test]
@@ -538,12 +729,15 @@ mod tests {
             duplicate: false,
             crc_valid: Some(true),
             publisher_changed: false,
+            age_ms: None,
+            stale: false,
         };
         let ghost = IntegrityStatusGhost {
             gap: prod.gap,
             duplicate: prod.duplicate,
             crc_known: prod.crc_valid.is_some(),
             crc_ok: prod.crc_valid == Some(true),
+            stale: prod.stale,
         };
         assert_eq!(ghost.gap, 0);
         assert!(!ghost.duplicate);
@@ -556,12 +750,15 @@ mod tests {
             duplicate: false,
             crc_valid: Some(false),
             publisher_changed: false,
+            age_ms: None,
+            stale: false,
         };
         let ghost = IntegrityStatusGhost {
             gap: prod.gap,
             duplicate: prod.duplicate,
             crc_known: prod.crc_valid.is_some(),
             crc_ok: prod.crc_valid == Some(true),
+            stale: prod.stale,
         };
         assert!(ghost.crc_known);
         assert!(!ghost.crc_ok);
@@ -572,45 +769,56 @@ mod tests {
             duplicate: false,
             crc_valid: None,
             publisher_changed: false,
+            age_ms: None,
+            stale: false,
         };
         let ghost = IntegrityStatusGhost {
             gap: prod.gap,
             duplicate: prod.duplicate,
             crc_known: prod.crc_valid.is_some(),
             crc_ok: prod.crc_valid == Some(true),
+            stale: prod.stale,
         };
         assert!(!ghost.crc_known);
         assert!(!ghost.crc_ok);
 
         // Verify is_valid correspondence for all cases
-        // is_valid: gap == 0 && !duplicate && crc_valid == Some(true)
-        // ghost:    gap == 0 && !duplicate && crc_known && crc_ok
-        let cases: &[(i64, bool, Option<bool>)] = &[
-            (0, false, Some(true)),  // valid
-            (0, false, Some(false)), // invalid: CRC bad
-            (0, false, None),        // invalid: no CRC, not checked
-            (3, false, Some(true)),  // invalid: gap
-            (0, true, Some(true)),   // invalid: duplicate
+        // is_valid: gap == 0 && !duplicate && crc_valid == Some(true) && !stale
+        // ghost:    gap == 0 && !duplicate && crc_known && crc_ok && !stale
+        let cases: &[(i64, bool, Option<bool>, bool)] = &[
+            (0, false, Some(true), false),  // valid
+            (0, false, Some(false), false), // invalid: CRC bad
+            (0, false, None, false),        // invalid: no CRC, not checked
+            (3, false, Some(true), false),  // invalid: gap
+            (0, true, Some(true), false),   // invalid: duplicate
+            (0, false, Some(true), true),   // invalid: stale
         ];
-        for &(gap, duplicate, crc_valid) in cases {
+        for &(gap, duplicate, crc_valid, stale) in cases {
             let prod = IntegrityStatus {
                 gap,
                 duplicate,
                 crc_valid,
                 publisher_changed: false,
+                age_ms: None,
+                stale,
             };
             let ghost = IntegrityStatusGhost {
                 gap: prod.gap,
                 duplicate: prod.duplicate,
                 crc_known: prod.crc_valid.is_some(),
                 crc_ok: prod.crc_valid == Some(true),
+                stale: prod.stale,
             };
             let prod_valid = prod.is_valid();
-            let ghost_valid = ghost.gap == 0 && !ghost.duplicate && ghost.crc_known && ghost.crc_ok;
+            let ghost_valid = ghost.gap == 0
+                && !ghost.duplicate
+                && ghost.crc_known
+                && ghost.crc_ok
+                && !ghost.stale;
             assert_eq!(
                 prod_valid, ghost_valid,
-                "Mismatch for gap={}, dup={}, crc={:?}: prod={}, ghost={}",
-                gap, duplicate, crc_valid, prod_valid, ghost_valid
+                "Mismatch for gap={}, dup={}, crc={:?}, stale={}: prod={}, ghost={}",
+                gap, duplicate, crc_valid, stale, prod_valid, ghost_valid
             );
         }
     }

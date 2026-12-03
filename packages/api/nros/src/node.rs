@@ -3915,6 +3915,8 @@ mod tests {
             duplicate: false,
             crc_valid: Some(true),
             publisher_changed: false,
+            age_ms: None,
+            stale: false,
         };
         let ctx = CallbackCtx::new_with_integrity(&[], &resolver, &status);
         let got = ctx.integrity().expect("safety ctx carries status");

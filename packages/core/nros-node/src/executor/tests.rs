@@ -1332,6 +1332,16 @@ fn a_validated_subscription_sizes_its_arena_slot_from_the_hint() {
     );
 }
 
+/// The age the dispatch test reports; the C callback must see it unchanged.
+#[cfg(feature = "safety-e2e")]
+const AGE_SEEN_MS: i64 = 42;
+
+#[cfg(feature = "safety-e2e")]
+static AGE_SEEN: portable_atomic::AtomicI64 = portable_atomic::AtomicI64::new(0);
+
+#[cfg(feature = "safety-e2e")]
+static STALE_SEEN: portable_atomic::AtomicBool = portable_atomic::AtomicBool::new(false);
+
 #[cfg(feature = "safety-e2e")]
 static PUBLISHER_CHANGED_SEEN: portable_atomic::AtomicU8 = portable_atomic::AtomicU8::new(0);
 
@@ -1343,8 +1353,12 @@ unsafe extern "C" fn publisher_changed_cb(
     duplicate: bool,
     crc_valid: i8,
     publisher_changed: bool,
+    age_ms: i64,
+    stale: bool,
     _ctx: *mut core::ffi::c_void,
 ) {
+    AGE_SEEN.store(age_ms, portable_atomic::Ordering::SeqCst);
+    STALE_SEEN.store(stale, portable_atomic::Ordering::SeqCst);
     assert_eq!((gap, duplicate, crc_valid), (0, false, 1));
     PUBLISHER_CHANGED_SEEN.store(
         1 + publisher_changed as u8,
@@ -1353,8 +1367,9 @@ unsafe extern "C" fn publisher_changed_cb(
 }
 
 /// The C++ typed handler's callback shape carries the validator's
-/// `publisher_changed` verdict through the executor, so a restarted
-/// publisher is visible to a C++ consumer and not only to Rust.
+/// `publisher_changed`, `age_ms` and `stale` through the executor, so a
+/// restarted publisher and a stale sample are visible to a C++ consumer and
+/// not only to Rust.
 #[cfg(feature = "safety-e2e")]
 #[test]
 fn a_validated_c_callback_sees_the_publisher_change() {
@@ -1366,7 +1381,7 @@ fn a_validated_c_callback_sees_the_publisher_change() {
             "test/msg/TestMsg",
             "test_hash",
             QoSProfile::default().keep_last(1),
-            crate::executor::SafetyCallbackC::WithPublisher(publisher_changed_cb),
+            crate::executor::SafetyCallbackC::Full(publisher_changed_cb),
             core::ptr::null_mut(),
             0,
         )
@@ -1382,6 +1397,9 @@ fn a_validated_c_callback_sees_the_publisher_change() {
             duplicate: false,
             crc_valid: Some(true),
             publisher_changed,
+            age_ms: Some(AGE_SEEN_MS as u32),
+            // Varied with `publisher_changed` so a swapped argument shows.
+            stale: publisher_changed,
         });
         let (data, len) = encode_test_msg(7);
         sub.load(data, len);
@@ -1392,6 +1410,16 @@ fn a_validated_c_callback_sees_the_publisher_change() {
             PUBLISHER_CHANGED_SEEN.load(portable_atomic::Ordering::SeqCst),
             1 + publisher_changed as u8,
             "the callback must see publisher_changed = {publisher_changed}"
+        );
+        assert_eq!(
+            AGE_SEEN.load(portable_atomic::Ordering::SeqCst),
+            AGE_SEEN_MS,
+            "the callback must see the age"
+        );
+        assert_eq!(
+            STALE_SEEN.load(portable_atomic::Ordering::SeqCst),
+            publisher_changed,
+            "the callback must see stale = {publisher_changed}"
         );
     }
 }
