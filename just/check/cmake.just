@@ -49,6 +49,20 @@ c-fmt:
 cli-fmt:
     NIGHTLY="{{NIGHTLY}}" bash scripts/build/rustfmt-tracked.sh cli --check
 
+# guideline: GL-0059
+# #5390 -- the crates the root workspace EXCLUDES (cross-only boards,
+# bench and smoke bins, bare-metal ports, the Verus crate, ...). Root
+# `cargo fmt --check` (`workspace-fmt`) reaches members only, and the two
+# gates above own `examples/` and `packages/cli`, so before this one the only
+# rustfmt pass over these crates was `check-feature-sweep.py`'s per-leaf step,
+# which runs on `host-tests` (schedule and dispatch). A one-line diff in
+# `nros-board-mps2-an385-freertos/build.rs` rode the queue and turned that
+# lane red. The set is read from the root manifest's `exclude` list, so a
+# crate added there is covered without an edit here.
+[private]
+excluded-fmt:
+    NIGHTLY="{{NIGHTLY}}" bash scripts/build/rustfmt-tracked.sh excluded --check
+
 # Issue 2200 — a configure reads the `nros` CLI's stdout line by line, never as
 # a cmake list. `string(REPLACE "\n" ";")` split a `;`-joined row value
 # (`NROS_LEAF_CONF=<board>/prj.conf;<leaf>/x.conf`) and dropped the tail, so a

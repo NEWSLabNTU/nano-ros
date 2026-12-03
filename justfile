@@ -4393,6 +4393,9 @@ format-cli:
     # which fetches a git-tag dep (issue 0337).
     cd "{{justfile_directory()}}"
     NIGHTLY="{{NIGHTLY}}" bash scripts/build/rustfmt-tracked.sh cli
+    # #5390 -- the crates the root workspace excludes, which neither
+    # plain `cargo fmt` nor the cli set reaches; `check excluded-fmt` checks them.
+    NIGHTLY="{{NIGHTLY}}" bash scripts/build/rustfmt-tracked.sh excluded
     # Issue 0363 — reformatting in place makes the built CLI STALE, and
     # CLAUDE.md tells people to run `just format` before broad changes. So the
     # documented workflow creates the condition the guard then trips on, deep

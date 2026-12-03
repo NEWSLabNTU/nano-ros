@@ -4,7 +4,8 @@ title: Format Rust with nightly `rustfmt`
 category: B
 status: active
 source: []
-gate: convention
+gate:
+- excluded-fmt
 nets: []
 incidents: []
 since: 2026-12
