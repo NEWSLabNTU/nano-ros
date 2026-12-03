@@ -3,9 +3,13 @@
 
 A nightly publishes a commit only when BOTH of these passed at that commit:
 
-  ci gate          the merge queue's `queue.yml` run on `merge_group` whose head
-                   is the commit (the queue fast-forwards main to the batch it
-                   tested, so main's commits carry that run).
+  ci gate          `gate.yml`'s run on `merge_group` whose head is the commit:
+                   the workflow whose `CI` aggregator is the required check the
+                   queue merges on (the queue fast-forwards main to the batch it
+                   tested, so main's commits carry that run). Not `queue.yml`:
+                   that lane is not the required check and is routinely
+                   cancelled on a batch that merged, so reading it published
+                   nothing on a night whose gate was green.
   installed probe  `host-tests.yml`'s job `book probe — installed track`.
 
 From `workflow_run` (host-tests completed on main) the commit is that run's
@@ -35,7 +39,7 @@ ROOT = Path(__file__).resolve().parents[2]
 WF = ROOT / ".github" / "workflows"
 
 PROBE_JOB = "book probe — installed track"
-GATE_WORKFLOW = "queue.yml"
+GATE_WORKFLOW = "gate.yml"
 PROBE_WORKFLOW = "host-tests.yml"
 
 
