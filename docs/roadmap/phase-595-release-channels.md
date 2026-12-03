@@ -35,12 +35,19 @@ writes down the policy.
 
 ### W2 — Opting in: `--channel nightly` and `nightly-<date>` pins (D1, D5)
 
-- **Status:** OPEN
-- `nros setup --channel nightly` installs the newest nightly.
+- **Status:** DONE (2026-12-04, the phase-595 W6 PR). Amended 2026-12-04 (user ruling): the channel verbs are
+  `install.sh --channel` and `nros self update --channel`; there is no `nros setup --channel`,
+  since `nros setup` provisions boards, not the CLI. Evidence: `tests/nros-installer-tests.sh`
+  arm 9 (stable by default and recorded, nightly refused until published then recorded,
+  `NROS_INSTALL_CHANNEL`, sticky, a version or URL records nothing), the `self update` arm
+  (`--channel` recorded, the pin untouched), and a live `install.sh --channel nightly` of
+  `nightly-2026-12-03` on 2026-12-04.
+- `install.sh --channel nightly` installs the newest nightly, and `nros self update --channel
+  nightly` moves an install to it.
 - `nros pin nightly-<date>` pins a project to one nightly.
-- `nros setup` with no channel installs the latest stable release.
-- The installed channel is recorded in `$NROS_HOME/channel`. `install.sh` sets it from
-  `NROS_INSTALL_CHANNEL`, and `nros setup --channel` and `nros self update` (W8) read it.
+- `install.sh` and `nros self update` with no channel install the latest stable release.
+- The installed channel is recorded in `$NROS_HOME/channel`. `install.sh` writes it from
+  `--channel` / `NROS_INSTALL_CHANNEL`; `nros self update` (W8) and a plain re-run read it.
 - **Acceptance:** a CLI test for each of the three, run against the release list, plus one
   that `NROS_INSTALL_CHANNEL=nightly` writes the channel file.
 
@@ -87,7 +94,7 @@ writes down the policy.
 
 ### W6 — The book documents the channels (D5)
 
-- **Status:** DONE. `guide/build/install-options.md` "Stable or nightly", linked from
+- **Status:** DONE (2026-12-04, the phase-595 W6 PR). `guide/build/install-options.md` "Stable or nightly", linked from
   `start/install.md` step 2: stable is the default, nightly is opt-in, what a nightly
   promises and what it does not, going back to stable, pinning a nightly and the 30-day
   window. Its commands and their output are separate blocks; the output is a real
