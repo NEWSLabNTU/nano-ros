@@ -57,6 +57,10 @@ export NROS_SWEEP_WORK="$work/no-work"
 # so its default would make every case below depend on this host's free disk.
 # Off here; the cases that test it set it.
 export NROS_SWEEP_FIXTURES_FREE_RESERVE_GIB=0
+# #5346 — under CI the sweep runs origin/main's copy of itself; these cases test
+# THIS copy, so they pin the local rules. The cases that test the switch set it.
+export NROS_SWEEP_RULES=local
+unset GITHUB_ACTIONS
 
 # Two eviction units, both with an OLD directory mtime, differing only in when
 # their contents were last written. `cargo-fixtures` is one of the kinds the
@@ -463,6 +467,96 @@ else
     fail "no-tree sweep wrong (swept: $(cat "$w4/swept" 2>/dev/null)):
 $out9"
 fi
+# #5346 — both sweeps run origin/main's rules, not the copy at the tree's
+# commit: after a release-branch job that copy is the release's, and on
+# 2026-12-03 it left 69 GiB unbudgeted that main had budgeted a day earlier.
+# A real repository: `origin`'s main carries one sweep, the tree's checked-out
+# commit another, and each records which ran.
+w6="$work/w6"
+mkdir -p "$w6"
+_stub_rules() { # <path> <name>
+    mkdir -p "$(dirname "$1")"
+    {
+        printf '#!/usr/bin/env bash\n'
+        printf 'echo "rules=%s root=$NROS_RUNNER_REPO_ROOT" >> "$W6/swept"\n' "$2"
+        printf 'case x in --provision) ;; esac\n'
+        printf 'exit 0\n'
+    } > "$1"
+    chmod +x "$1"
+}
+# Every step is `&&`-chained, not `set -e`: a `set -e` here is read
+# file-wide by check-set-e-bare-assignment (issue 1249), which then holds the
+# bare assignments further down to it.
+if ! (
+    nros_clear_inherited_git_env
+    g() { git -c user.name=t -c user.email=t@t -c init.defaultBranch=main "$@"; }
+    g init -q "$w6/origin" &&
+    mkdir -p "$w6/origin/scripts/lib" &&
+    cp "$repo_root/scripts/lib/current-sweep.sh" "$repo_root/scripts/lib/grep-q.sh" \
+       "$repo_root/scripts/lib/git-history.sh" "$repo_root/scripts/lib/deadline.sh" \
+       "$w6/origin/scripts/lib/" &&
+    _stub_rules "$w6/origin/scripts/ci/runner-sweep.sh" main &&
+    g -C "$w6/origin" add -A && g -C "$w6/origin" commit -qm main &&
+    # The tree: a clone left on an older "release" commit with its own rules.
+    mkdir -p "$w6/work/nano-ros" &&
+    g clone -q "$w6/origin" "$w6/work/nano-ros/nros-fixture-tree" &&
+    t="$w6/work/nano-ros/nros-fixture-tree" &&
+    g -C "$t" checkout -q -b release &&
+    _stub_rules "$t/scripts/ci/runner-sweep.sh" release &&
+    g -C "$t" commit -qam release
+) >/dev/null 2>&1; then
+    fail "could not build the #5346 sandbox repositories under $w6"
+fi
+tree6="$w6/work/nano-ros/nros-fixture-tree"
+_sweep_w6() {
+    W4="$w6" W6="$w6" NROS_CONTAINER_ENGINE="$w4/engine" NROS_RUNNER_NAME=t-runner \
+        GH_REPO=NEWSLabNTU/nano-ros NROS_RUNNER_WORK_DIR="$w6/work" NROS_SRC="$w6/src" \
+        bash "$repo_root/scripts/ci/runner-container.sh" nros-big --sweep 2>&1 || true
+}
+rm -f "$w6/swept"
+out14="$(_sweep_w6)"
+if [ "$(cat "$w6/swept" 2>/dev/null)" = "rules=main root=$tree6" ]; then
+    ok "the between-job sweep runs origin/main's rules over a tree left on another commit"
+else
+    fail "between-job sweep did not run main's rules (swept: $(cat "$w6/swept" 2>/dev/null)):
+$out14"
+fi
+# The in-job sweep (`fixture-tree.sh sweep`), from a job checkout beside the tree.
+mkdir -p "$w6/work/nano-ros/nano-ros"
+rm -f "$w6/swept"
+# Under CI (GITHUB_ACTIONS=true) this checkout's runner-sweep.sh hands over to
+# main's, which is also what the workflows' end-of-job sweep steps get.
+out15="$(W6="$w6" GITHUB_ACTIONS=true NROS_SWEEP_RULES= GITHUB_WORKSPACE="$w6/work/nano-ros/nano-ros" \
+         bash "$repo_root/scripts/ci/fixture-tree.sh" sweep 2>&1 || true)"
+if [ "$(cat "$w6/swept" 2>/dev/null)" = "rules=main root=$tree6" ]; then
+    ok "under CI, the in-job sweep runs origin/main's rules too"
+else
+    fail "in-job sweep did not run main's rules (swept: $(cat "$w6/swept" 2>/dev/null)):
+$out15"
+fi
+# Outside CI the default is this copy's rules, so a developer's edit is what
+# their run tests: main's stub must not run.
+rm -f "$w6/swept"
+out17="$(W6="$w6" NROS_SWEEP_RULES= NROS_RUNNER_REPO_ROOT="$tree6" NROS_BUILD_ROOT="$tree6/build" \
+         "$sweep" --check --disk 2>&1 || true)"
+if [ ! -s "$w6/swept" ] && ! nros_grep_q 'current-sweep:' <<<"$out17"; then
+    ok "outside CI the sweep runs its own rules by default"
+else
+    fail "outside CI the sweep handed over to origin/main (swept: $(cat "$w6/swept" 2>/dev/null)):
+$out17"
+fi
+# Without origin/main, the tree's own rules, and the log says so.
+git -C "$tree6" remote set-url origin "$w6/no-such-origin" >/dev/null 2>&1
+rm -f "$w6/swept"
+out16="$(_sweep_w6)"
+if [ "$(cat "$w6/swept" 2>/dev/null)" = "rules=release root=$tree6" ] \
+   && nros_grep_q "origin/main unreadable" <<<"$out16"; then
+    ok "control: origin/main unreadable, the tree's own rules run and the log says so"
+else
+    fail "fallback wrong (swept: $(cat "$w6/swept" 2>/dev/null)):
+$out16"
+fi
+
 # Same disk, same confinement as the job container: compare the line that
 # creates it (`create`, so the token's env file can go before it starts).
 run_line="$(_sweep_w4 --run --check | grep 'would run: .* create ' || true)"
