@@ -63,6 +63,13 @@
 #         none). Issue 2377 cites it so the two cannot drift. REMOVE THIS ROW
 #         when the PR carrying `docs/issues/2376-*.md` merges.
 #
+#   3100  IN FLIGHT — the aarch64 Linux outline-atomics stack-walk refusal,
+#         filed by the nros 243 session; its file goes up with that session's
+#         docs PR (branch phase-595-w6-book-channels). The stack-floor fix
+#         cites it in `stack_builtins.py`. REMOVE THIS ROW when the PR
+#         carrying `docs/issues/3100-*.md` merges.
+#
 docs/roadmap/archived/phase-431-ship-the-nros-binary.md:1110
 just/check/docs.just:1110
 scripts/build/rustdoc-set.sh:1110
+scripts/lib/stack_builtins.py:3100
