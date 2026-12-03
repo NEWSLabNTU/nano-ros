@@ -1,0 +1,1 @@
+The S32Z270 RTU0 Zephyr board no longer states a 2 MiB heap: its heap is the RAM the link leaves free, up to the allocator's 4 MiB limit on a 32-bit target. The Nucleo-F767ZI board notes no longer describe a hand-set heap, and its Renode smoke test now checks the boot console's heap arena against its floor and the heap peak against the arena.

@@ -24,22 +24,26 @@
 #   serial    ZENOH_MAX_LARGE_SUBSCRIBERS = 0           (89.5 % RAM used)
 #   ethernet  ZENOH_MAX_LARGE_SUBSCRIBERS = 0,
 #             ZENOH_MAX_SUBSCRIBERS = 1,
-#             ZENOH_SERVICE_BUFFER_BYTES = 1024,
-#             ZEPHYR_HEAP_SIZE = 32768                  (98.2 % RAM used)
+#             ZENOH_SERVICE_BUFFER_BYTES = 1024         (with a fixed 32 KiB
+#                                                        heap: 98.2 % RAM used)
 #
 # Only the first is a board fact, so only it is in `[knobs]`: every image on
-# this RAM drops the large-payload pool. The other three are the ETHERNET
+# this RAM drops the large-payload pool. The other two are the ETHERNET
 # image's: they pay for Zephyr's IP stack, which the serial image does not
 # build (this package's prj.conf is serial-shaped), and they cap what an image
 # can subscribe to. An ethernet image states them itself, in
-# `[image.<id>.knobs.zenoh]` / `[image.<id>.knobs.zephyr]`, beside the
-# `os_config` that turns the IP stack back on.
+# `[image.<id>.knobs.zenoh]`, beside the `os_config` that turns the IP stack
+# back on.
 #
-# The ethernet heap is BELOW what the C talker needs: its measured boot peak
-# is 15,152 bytes and the headroom floor is 24,576 (39,728 in all), so 32 KiB
-# boots the talker in Renode with less margin than the floor asks. Before an
-# ethernet image is documented (phase-524 W4), measure its boot report, or
-# move stacks or pools to the 128 KiB DTCM (CONFIG_NROS_ZEPHYR_STACKS_IN_DTCM).
+# No heap size is stated, here or by an image: the nros heap is the RAM the
+# link leaves free, and the link refuses an image whose free RAM is below the
+# heap floor. Measured on the C talker's serial image (Zephyr 3.7, booted in
+# Renode): 155,832 bytes of statics, an arena of 271,616 bytes against a
+# floor of 114,688, and a heap peak of 27,992. The boot log prints all three,
+# and the Renode cell checks the arena is at least the floor and the peak
+# below the arena. The arena ends at 0x20080000, so the RAM region the link
+# fills is larger than sram0 alone. An ethernet image whose free RAM falls
+# below the floor lowers its pools, or states a fixed heap that fits.
 #
 # A board states a knob in a top-level `[knobs.<group>]` (RFC-0103 D6), keyed
 # as an image's `[image.<id>.knobs.<group>]` is; an image that states the same
