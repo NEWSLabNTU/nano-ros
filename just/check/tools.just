@@ -360,6 +360,17 @@ lane-fix-dispatch:
 issue-claim:
     @python3 scripts/ci/issue-claim.py --gate
 
+# `automation.yml` `arm` arms auto-merge on, and enqueues, a ready pull request
+# after a green `gate` run and on a 10-minute sweep (no `pull_request_target`).
+# The self-test runs the trust rule (each trusted and each refused
+# association, AUTO_MERGE_AUTHORS both ways, a member's fork), the opt-outs (a
+# draft, `no-auto-merge`, a merge-queue removal since the last push or
+# ready-for-review), the enqueue condition (CLEAN only, pinned to the judged
+# commit) and the GraphQL parsing. Buildless, offline, ~0.1 s.
+[private]
+arm-auto-merge:
+    @python3 scripts/ci/arm-auto-merge.py --gate
+
 # phase-567 W2 — a release branch may be re-cut while `nros-<ver>` does not
 # exist; once it does the branch is frozen at the tag, and anything on top of
 # a cut is a `git cherry-pick -x` of a main commit. `release-nros.yml`'s
