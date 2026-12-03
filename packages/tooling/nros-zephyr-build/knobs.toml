@@ -1616,6 +1616,22 @@ own knob, threadx.byte_pool_bytes. On bare metal (mps2-an385, stm32f4)
 it is the platform crate's static free-list heap, read at compile time
 (defaults 128 KiB and 32 KiB).
 
+ON A ZEPHYR TARGET WITH NO MMU, NO USERSPACE AND A NON-POSIX ARCH, an
+image that states no size gets the RAM its link leaves free as the
+arena (NROS_MEMORY_HEAP_REST_OF_RAM), up to 4 MiB. There this value is
+the arena's FLOOR, not its size: the defaults below become the least
+the image needs, and the link fails with "the RAM this image leaves
+free is below its heap floor" when the board has less. The boot console
+prints `nros: heap arena N bytes at 0x... (the rest of RAM; floor F)`.
+native_sim, MMU and USERSPACE builds keep a fixed arena of this size.
+
+State a size (`[image.<id>.knobs.memory] heap_bytes`, or the board's
+`[knobs.memory] heap_bytes`) only when the floor refusal fires and the
+image's measured peak fits in the free RAM, or when the RAM above the
+image is spoken for. A stated size is a fixed arena again, and a stated
+size below what the image's own parameter and lifecycle services
+allocate is refused at configure.
+
 A PARAM_SERVICES image, one whose launch seeds a parameter
 (NROS_PARAMS_STORE), and a LIFECYCLE one get more than the default (the
 arms below): those capabilities allocate their services' buffers from this arena, and nothing sized it

@@ -236,6 +236,49 @@ Both tables are checked when `system.toml` is read, and `nros flash` and
 Moving from ethernet to a serial link is the largest saving. The measured
 sizes are in [Build outputs](../../reference/build-outputs.md#measured-footprint).
 
+### Size the heap on Zephyr
+
+On every Zephyr board with no MMU and no `USERSPACE`, an image that states
+no heap size gets the RAM its link leaves free as the nano-ros heap, up to
+4 MiB. The boot console says how much it got. The C talker on the
+[Nucleo-F767ZI](../platforms/nucleo-f767zi.md)'s Renode twin, for example, prints:
+
+```text
+nros: heap arena 271616 bytes at 0x2003db00 (the rest of RAM; floor 114688)
+```
+
+The floor is the least the image needs, from what it declares. The build
+checks it twice:
+
+- **At link:** `the RAM this image leaves free is below its heap floor of N
+  bytes`. The board has less free RAM than the image needs. Lower the
+  image's statics, or state a heap that fits (below).
+- **After link:** `the heap is the RAM above this image ... which the heap
+  would overwrite`. Something was placed in the RAM above the image, such
+  as a `noinit` block. Move it below `_end`, or state a heap.
+
+Once the talker runs, the console prints the peak:
+
+```text
+nros: heap peak 27992 of 272128 bytes (244136 free at the peak) - the arena is the rest of RAM; free statics to grow it
+```
+
+Its total is the arena plus zenoh's 512-byte slab.
+
+State a size only when you need a fixed arena: when the link refuses the
+floor and the peak you measured fits in what the board has, or when the RAM
+above the image is spoken for:
+
+```toml
+[image.zephyr.knobs.memory]
+heap_bytes = 65536
+```
+
+A stated size gets exactly that arena. One below what the image's own
+parameter and lifecycle services allocate is refused when you configure,
+with the number they need. native_sim always has a fixed arena; see
+[Zephyr native_sim](../platforms/zephyr-native-sim.md).
+
 ## Example
 
 A bare-metal image on a lab network, with its own router and a log ceiling:
@@ -306,6 +349,10 @@ fn main() -> ! {
 - **A board network file is refused.** The board's network belongs to the
   host OS (`linux`, `freertos-posix`, `threadx-linux`), or the board declares
   no interfaces. Zephyr boards take their address from Kconfig.
+- **`the RAM this image leaves free is below its heap floor`.** A Zephyr
+  board has less RAM after the image's statics than the image's heap needs.
+  Lower the statics, or state a `heap_bytes` that fits; see
+  [Size the heap on Zephyr](#size-the-heap-on-zephyr).
 - **An image with a zenoh file is refused.** It also states a `locator`. With
   a file, the file is the wiring; remove one of the two.
 

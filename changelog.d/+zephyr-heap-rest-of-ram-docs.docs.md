@@ -1,0 +1,1 @@
+The book now explains how big a Zephyr image's heap is on a board with no MMU: the image takes the RAM its link leaves free, the build refuses one that does not fit, the boot console prints the arena and its peak, and the page says when to state a fixed `heap_bytes` instead. The `CONFIG_NROS_MEMORY_HEAP_BYTES` help says the same.
