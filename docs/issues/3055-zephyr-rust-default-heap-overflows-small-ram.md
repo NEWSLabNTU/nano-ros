@@ -94,3 +94,33 @@ nros: the RAM this image leaves free is below its heap floor of 114688 bytes, so
 
 and the image (or its board descriptor) states a size, as the workaround
 above does: `heap_bytes = 98304` links at 96.20 % RAM.
+
+## Measured on the board host, 2026-12-03 (Zephyr 4.4)
+
+Link-only builds for `mr_canhubk3/s32k344` with an out-of-tree board
+descriptor. Nothing was flashed: the board in reach is a live demonstration
+unit.
+
+| Image | Board conf | Heap | Statics | Free | Result |
+| --- | --- | --- | --- | --- | --- |
+| Rust talker | plain | unstated | 228,168 B | 99,512 B | refused by the floor, about 15.2 KB short |
+| Rust talker | the demonstration unit's tuned conf | 98,304 B (stated) | | | RAM overflows by 36,176 B (main stack raised to 32,768 first; the conf's 16,384 is refused at configure) |
+| C++ talker | the tuned conf | unstated | 248,888 B | 78,792 B | refused by the floor, 35,928 B short |
+
+So on Zephyr 4.4 the survey above no longer holds. The workaround, a stated
+98,304, links with the plain conf only if its statics are no larger than on
+3.7, and the C++ talker no longer fits with an unstated heap. With the tuned
+conf neither image links.
+
+The largest RAM users with the tuned conf: zenoh's session table, 83,440 B, of
+which the graph cache is 65,536; the conf's CTF tracing buffer, 53,248; the
+shim's stacks, 20,480; the main stack; the rclcpp storage, 17,384; the
+executor, 14,688. Without tracing both shortfalls would close (not measured).
+The 128 KiB DTCM and the ITCM hold nothing.
+
+The plain conf also had no entropy source (`z_impl_sys_rand_get` undefined),
+unrelated to the heap. `-DNROS_STACK_FLOOR=OFF` did not skip the main-stack
+floor at configure; that is GitHub #5348.
+
+**Ruling (2026-12-03, user).** This board leaves phase-593 W5's acceptance and
+stays here as a documented limitation. No graph-cache or DTCM work now.

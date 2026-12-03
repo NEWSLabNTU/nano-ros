@@ -1,8 +1,8 @@
 # Phase 593 — An unstated Zephyr heap is the rest of RAM
 
-**Status (2026-12-01). OPEN: RFC-0034 D9 ruled 2026-11-30 (user); W0 done for every board that builds
-(end-of-RAM survey and libc peaks); W1 and W2 done and W3's mem-report half done, on
-mps2_an385 under QEMU; W3's sizing-descriptor half, W4's boot runs, W5 and W6 open.** Implements
+**Status (2026-12-03). OPEN: RFC-0034 D9 ruled 2026-11-30 (user); W0, W1, W2 and W3 done;
+W5 done (PR #5342 merged; the RPi Pico W's stated 64 KiB is PR #5344, its bench
+measurement GitHub #5343); W6 in review (PR #5359); W4's boot runs open.** Implements
 [RFC-0034 D9](../design/0034-platform-layer-split.md). Closes
 [issue 3055](../issues/3055-zephyr-rust-default-heap-overflows-small-ram.md).
 
@@ -34,7 +34,11 @@ derived arm as a link-time floor.
 ### W0 — Measure before choosing
 
 - **Owner:** nros 241.
-- **Status:** OPEN
+- **Status:** DONE (2026-12-03). The three tables are below: the end-of-RAM
+  survey (which also records each board's statics and the heap it had, the
+  baseline), the libc peaks, and W4's arena-against-floor table derived from
+  them. native_sim's libc peak was not measured; it keeps its fixed heap
+  under D9, so nothing here depends on it.
 - **libc arena peak.** Peak libc `malloc` use (C++ `new`, picolibc's own),
   read with `CONFIG_SYS_HEAP_RUNTIME_STATS` on `z_malloc_heap` after 20 s
   against a live peer. Images: zenoh C, C++ and Rust talker, listener,
@@ -274,7 +278,9 @@ What the numbers decide for W4:
 ### W5 — Board heap knobs go
 
 - **Owner:** nros 241.
-- **Status:** OPEN (in progress (2026-12-03); Nucleo-F767ZI and S32Z270 RTU0 in this branch, RPi Pico W waits on a decision)
+- **Status:** DONE (2026-12-03), against the amended acceptance below.
+  Nucleo-F767ZI and S32Z270 RTU0 landed in PR #5342; the RPi Pico W states
+  65,536 by ruling (PR #5344), with its bench run in GitHub #5343.
 - Drop `[knobs.memory] heap_bytes` from rpi-pico-w-zephyr and
   s32z270-rtu0-zephyr, and the hand-set heap notes in nucleo-f767zi-zephyr.
   Each board gets a boot check: its default talker's boot record prints an
@@ -283,6 +289,16 @@ What the numbers decide for W4:
   `heap_bytes` stated (issue 3055's regression case) and boots to its session
   open (run by NXP 175 on the board). Each dropped knob has its boot check in
   a lane.
+
+> **Acceptance amended 2026-12-03 (user ruling).** The MR-CANHUBK344 leaves
+> W5's acceptance. On a link-only check on Zephyr 4.4 (below), neither a stated
+> nor an unstated heap links the default Rust talker there, and the C++ talker
+> does not fit with an unstated heap either; the board stays a documented
+> limitation under issue 3055, which holds the measurements. No graph-cache or
+> DTCM work is planned. The acceptance is: each board W5 drops a stated heap
+> from links its default talker with the rest of RAM, and has its boot check
+> in a lane or a recorded bench run.
+
 - Measured on 2026-12-03 (Zephyr 3.7, the default C talker, zenoh over
   serial):
   - **Nucleo-F767ZI** stated no heap already, so it was on the rest of RAM.
@@ -304,11 +320,43 @@ What the numbers decide for W4:
     links (221,429 bytes of RAM of 264 KiB). No lane builds this board and no
     bench boots it, so the choice between a larger stated heap and a smaller
     kernel heap (`CONFIG_HEAP_MEM_POOL_SIZE`, 16 KiB, unmeasured) is open.
+    Ruled 2026-12-03: the board states 65,536 (PR #5344), and the bench
+    measurement is GitHub #5343.
+- **MR-CANHUBK344, link-only builds on 2026-12-03 on a board host** (Zephyr
+  4.4, `mr_canhubk3/s32k344`, 320 KiB RAM, out-of-tree board descriptor;
+  nothing was flashed).
+  - **A plain board conf, Rust talker, no `heap_bytes`:** refused by the
+    floor check, as the ruling predicts. The statics take 228,168 bytes, so
+    99,512 are free against a floor of 114,688, about 15.2 KB short. That conf
+    also has no entropy source (`z_impl_sys_rand_get` undefined), which is
+    unrelated to the heap.
+  - **The board's tuned demonstration conf, Rust talker, `heap_bytes` =
+    98,304:** refused at configure by the main-stack floor (that conf sets
+    `MAIN_STACK_SIZE` 16,384 against the 32,768 needed). With 32,768, RAM
+    overflows by 36,176 bytes, and the build warns that 98,304 is below the
+    derived 114,688.
+  - **The tuned conf, C++ talker, no `heap_bytes`:** refused by the floor.
+    The statics take 248,888 bytes, so 78,792 are free, 35,928 short. The W0
+    survey had this image fitting with about 7.3 KB to spare; that was a plain
+    conf and Zephyr 3.7.
+  - The largest RAM users in the tuned conf are zenoh's session table
+    (83,440 bytes, of which the graph cache is 65,536), the conf's CTF
+    tracing buffer (53,248), the shim's stacks (20,480), the main stack, then
+    the rclcpp storage (17,384) and the executor (14,688). Without tracing,
+    both shortfalls would close; that is not measured.
+  - The 128 KiB DTCM and the ITCM hold nothing. Placing statics there would
+    also close the gap, but it changes how the image links; the user ruled
+    it out for now.
+  - `-DNROS_STACK_FLOOR=OFF` did not skip the main-stack floor: GitHub issue
+    #5348.
 
 ### W6 — Docs
 
-- **Owner:** unassigned.
-- **Status:** OPEN
+- **Owner:** nros 241.
+- **Status:** OPEN (in review, PR #5359). The heap section is "Size the heap on
+  Zephyr" in the book's *Configure an image* page; the Zephyr platform page
+  and *Add a board* point to it, and the Kconfig help carries the same
+  paragraph.
 - The `NROS_MEMORY_HEAP_BYTES` Kconfig help, the Zephyr platform guide and
   the add-a-board page say what an unstated heap is, what the floor refusal
   means and when to state a size.
