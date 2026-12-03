@@ -55,14 +55,6 @@ are the same keys as on every Zephyr board; see
   you can hold, with a twin that boots the same image, is the
   [Nucleo-F767ZI](nucleo-f767zi.md).
 
-## How big the heap is
-
-On mps2-an385, and on every Zephyr board with no MMU and no `USERSPACE`, an
-image that leaves its heap size unstated gets the RAM its link leaves free as its
-heap, and the link refuses an image whose free RAM is below what it needs.
-[Size the heap on Zephyr](../build/configure-an-image.md#size-the-heap-on-zephyr)
-covers the boot lines, the refusals and when to state a size.
-
 ## Name a Zephyr board nano-ros does not ship
 
 An image's `board` names a board in nano-ros's catalog, and the board's
@@ -305,8 +297,9 @@ no guard. `CONFIG_NROS_INIT_DELAY_MS` is the module's start-up delay; your
 
 ## Reference
 
+- [Heap size](../build/configure-an-image.md#size-the-heap-on-zephyr).
 - [The `mps2-an385-zephyr` board's support evidence](../../reference/board-support-levels.md#mps2-an385-zephyr).
-- The Zephyr module, its manifest and its Kconfig:
+- The Zephyr module, manifest and Kconfig:
   [`zephyr/`](https://github.com/NEWSLabNTU/nano-ros/tree/main/zephyr).
 - Copy-out talkers:
   [`examples/zephyr/`](https://github.com/NEWSLabNTU/nano-ros/tree/main/examples/zephyr).
