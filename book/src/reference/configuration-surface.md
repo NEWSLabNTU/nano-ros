@@ -17,7 +17,7 @@ A knob has other spellings inside the build, such as an environment
 variable or a Kconfig symbol. Those carry the value between build
 layers. They are not places to set it, so this page does not list them.
 
-181 knobs in 29 groups.
+178 knobs in 29 groups.
 
 ## `action`
 
@@ -2075,7 +2075,6 @@ Knobs for the RMW layer, backend-independent.
 | Knob | Scope | Default | What it is |
 | --- | --- | --- | --- |
 | [`rmw.local_queryable`](#rmwlocal_queryable) | image | `-1` | Same-session query delivery (-1 = derive, 0 = off, 1 = on) |
-| [`rmw.matched_only_wire`](#rmwmatched_only_wire) | image | `false` | Publish on the wire only while a remote subscriber is matched |
 | [`rmw.max_backends`](#rmwmax_backends) | image | per platform | (no description yet) |
 | [`rmw.max_nodes`](#rmwmax_nodes) | image | per platform | (no description yet) |
 | [`rmw.message_info_slots`](#rmwmessage_info_slots) | image | per platform | (no description yet) |
@@ -2114,29 +2113,6 @@ configure says so.
 The name is the RMW's, not zenoh's, because the boot record in
 nros-node carries the resolved value and its rung, and a core crate
 names no backend. Only the zenoh backend consumes it.
-
-### `rmw.matched_only_wire`
-
-Publish on the wire only while a remote subscriber is matched
-
-- **Set it in:** `system.toml`, `[image.<id>.knobs.rmw] matched_only_wire`
-- **Scope:** image
-- **Values:** true or false
-- **Default:** `false`
-
-Matched-only wire publish. Every publisher of the image still delivers
-to subscribers in the same image, and sends on the wire only while a
-subscriber outside the image is matched. A topic that nothing off the
-image listens to then costs no wire traffic.
-
-zenoh: each publisher is declared for remote destinations only, so
-zenoh-pico's write filter skips the send while no remote subscriber
-matches, and the shim delivers to same-image subscribers itself.
-XRCE refuses it: the agent owns matching, so the client cannot tell.
-
-The cost is a behaviour change for a topic a host tool reads: the
-first sample a newly matched remote subscriber receives is the first
-one published after discovery matched it. Off by default.
 
 ### `rmw.max_backends`
 
@@ -3973,14 +3949,12 @@ session. DEFAULT ON for Zephyr; mirrors config/zephyr/nros-platform.toml
 | [`zephyr.edma_warm_reset_quiesce`](#zephyredma_warm_reset_quiesce) | board | `true` | Quiesce eDMA v3 channels a warm reset left running |
 | [`zephyr.level_worker_frame_bytes`](#zephyrlevel_worker_frame_bytes) | image | `13312` | nano-ros level worker frame (bytes) |
 | [`zephyr.log_sink_buffers`](#zephyrlog_sink_buffers) | image | `2` (varies) | Log sink buffers (records formatted at once) |
-| [`zephyr.max_sched_tasks`](#zephyrmax_sched_tasks) | image | `4` (varies) | nano-ros Zephyr sched task thread slots |
-| [`zephyr.max_tiers`](#zephyrmax_tiers) | image | `0` | DEPRECATED: renamed `zephyr.max_sched_tasks` (0 = unset) |
+| [`zephyr.max_sched_tasks`](#zephyrmax_sched_tasks) | image | `4` | nano-ros Zephyr sched task thread slots |
 | [`zephyr.sched_task_stack_bytes`](#zephyrsched_task_stack_bytes) | image | `16384` | nano-ros Zephyr level thread stack size when no member states one (bytes) |
-| [`zephyr.sched_task_stacks_in_dtcm`](#zephyrsched_task_stacks_in_dtcm) | board | `CONFIG_NROS_ZEPHYR_TIER_STACKS_IN_DTCM` | Place nano-ros sched task (level) stacks in DTCM |
+| [`zephyr.sched_task_stacks_in_dtcm`](#zephyrsched_task_stacks_in_dtcm) | board | `CONFIG_NROS_ZEPHYR_STACKS_IN_DTCM` | Place nano-ros sched task (level) stacks in DTCM |
 | [`zephyr.stacks_in_dtcm`](#zephyrstacks_in_dtcm) | board | `false` | Place nano-ros task stacks in DTCM |
 | [`zephyr.task_slots`](#zephyrtask_slots) | image | `4` (varies) | nano-ros Zephyr task stack slots |
 | [`zephyr.task_stack_bytes`](#zephyrtask_stack_bytes) | image | `16384` | nano-ros Zephyr task stack size (bytes) |
-| [`zephyr.tier_stacks_in_dtcm`](#zephyrtier_stacks_in_dtcm) | board | `CONFIG_NROS_ZEPHYR_STACKS_IN_DTCM` | DEPRECATED: renamed `zephyr.sched_task_stacks_in_dtcm` |
 
 ### `zephyr.edma_warm_reset_quiesce`
 
@@ -4076,9 +4050,7 @@ nano-ros Zephyr sched task thread slots
 - **Scope:** image
 - **Package:** `nros_platform_zephyr`
 - **Values:** an integer from 1 to 64
-- **Default:** the first that applies:
-  - `CONFIG_NROS_ZEPHYR_MAX_TIERS` if the deprecated zephyr.max_tiers is set
-  - `4` otherwise
+- **Default:** `4`
 
 `zephyr.max_sched_tasks` in zephyr/nros_platform_zephyr_shims.c — how many
 `[tasks.*]` threads `nros_zephyr_sched_task_create` can spawn from its
@@ -4091,21 +4063,6 @@ tierless image (87 of 91 images measured carried none).
 The floor of 1 is the pool's own: zero would make the FIRST
 sched_task's spawn fail. Before this symbol existed the C define had no
 producer at all, so the diagnostic named a knob nobody could set.
-
-### `zephyr.max_tiers`
-
-DEPRECATED: renamed `zephyr.max_sched_tasks` (0 = unset)
-
-- **Set it in:** `system.toml`, `[image.<id>.knobs.zephyr] max_tiers`
-- **Scope:** image
-- **Package:** `nros_platform_zephyr`
-- **Values:** an integer from 0 to 64
-- **Default:** `0`
-
-Deprecated: the old name of `zephyr.max_sched_tasks`,
-kept for one release. A non-zero value is the new symbol's default,
-and the configure warns when a .conf file sets it. State
-`zephyr.max_sched_tasks` instead.
 
 ### `zephyr.sched_task_stack_bytes`
 
@@ -4135,7 +4092,7 @@ Place nano-ros sched task (level) stacks in DTCM
 - **Scope:** board
 - **Package:** `nros_platform_zephyr`
 - **Values:** true or false
-- **Default:** `CONFIG_NROS_ZEPHYR_TIER_STACKS_IN_DTCM`
+- **Default:** `CONFIG_NROS_ZEPHYR_STACKS_IN_DTCM`
 
 Put the sched_task/level thread stacks in DTCM, beside the task stacks: the
 shim's pool (`nros_sched_task_stacks`, `zephyr.max_sched_tasks` slots of
@@ -4271,18 +4228,3 @@ CONFIG_MAIN_STACK_SIZE: a stack's depth is a property of the deepest
 call chain, not of what the image declares. Measure instead:
 CONFIG_THREAD_ANALYZER prints each thread's peak use, and a guard
 region (CONFIG_HW_STACK_PROTECTION) names the thread that overflows.
-
-### `zephyr.tier_stacks_in_dtcm`
-
-DEPRECATED: renamed `zephyr.sched_task_stacks_in_dtcm`
-
-- **Set it in:** `system.toml`, `[image.<id>.knobs.zephyr] tier_stacks_in_dtcm`
-- **Scope:** board
-- **Package:** `nros_platform_zephyr`
-- **Values:** true or false
-- **Default:** `CONFIG_NROS_ZEPHYR_STACKS_IN_DTCM`
-
-Deprecated: the old name of
-`zephyr.sched_task_stacks_in_dtcm`, kept for one release. Its value
-is the new symbol's default, and the configure warns when a .conf file
-sets it. State `zephyr.sched_task_stacks_in_dtcm` instead.

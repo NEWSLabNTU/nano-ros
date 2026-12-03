@@ -9,8 +9,9 @@ nano-ros's own backends are listed in the
 When your middleware is none of them (MQTT, a proprietary bus, a vendor's
 DDS), you write a backend: the code that turns publish, take, request and
 reply into your protocol. The backend is a package in your own workspace,
-found by its `package.xml` announcement, so nothing in nano-ros changes. By the end of this page an image selects
-your backend by name and publishes through it.
+found by its `package.xml` announcement, so nothing in nano-ros changes. By
+the end of this page an image selects your backend by name and publishes
+through it.
 
 If the protocol is zenoh or XRCE-DDS and only the wire is new,
 [add a transport](add-a-transport.md) instead: four functions, not a backend.
