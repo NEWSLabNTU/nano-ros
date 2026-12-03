@@ -439,7 +439,7 @@ notes = "S32Z270 RTU0 Cortex-R52 (board revision D) on Zephyr, with Zephyr's NXP
 
 # phase-522 W1 (RFC-0114 migration table) — the S32K344 safety island. A board
 # nano-ros has measured booting on silicon, declared nowhere until now: the
-# Autoware safety island (simple-autoware-safety-island) runs a Zephyr image on
+# Autoware safety island (2026-rtss-safety-island) runs a Zephyr image on
 # an NXP MR-CANHUBK344, and phase-474's "The board halves, 2026-10-26" quotes
 # nine board acts, every one PASS, on nano-ros 8b95e90dd6 and 5feeb32a7b.
 #
@@ -453,7 +453,7 @@ notes = "S32Z270 RTU0 Cortex-R52 (board revision D) on Zephyr, with Zephyr's NXP
 # other kernel), so its family is Zephyr's.
 [[board]]
 crate = "s32k344-safety-island"
-external = "simple-autoware-safety-island"
+external = "2026-rtss-safety-island"
 real_hardware = true
 # No `book_flash`: a hand-booted hardware row with no emulator twin is not
 # admitted to the user book (RFC-0115 D4, RFC-0124 D8). Its board package and

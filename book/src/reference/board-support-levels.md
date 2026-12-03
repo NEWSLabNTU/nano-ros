@@ -330,7 +330,7 @@ HONEST LABEL: C runtime-proven; Rust and C++ Pubsub are explicit CarveOuts and e
 | Book | — |
 | Book probe tracks | — |
 
-Runtime is run by a maintainer, hence `cadence = "manual"`. The model is user-provided: install the AEMv8-R FVP from Arm, then set `ARMFVP_BIN_PATH` (or `ARM_FVP_DIR`); it needs `libatomic1` at runtime. CI does not run it because of cost and x86_64-only hosting. It is the target of `2026-rtss-safety-island`, a reference consumer outside this tree.
+Runtime is run by a maintainer, hence `cadence = "manual"`. The model is user-provided: install the AEMv8-R FVP from Arm, then set `ARMFVP_BIN_PATH` (or `ARM_FVP_DIR`); it needs `libatomic1` at runtime. CI does not run it because of cost and x86_64-only hosting. It is the target of `simple-autoware-safety-island`, a reference consumer outside this tree.
 
 [Back to the board list](#boards)
 

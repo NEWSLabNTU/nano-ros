@@ -638,7 +638,7 @@
         ],
         "build_only": []
       },
-      "external": "simple-autoware-safety-island",
+      "external": "2026-rtss-safety-island",
       "board_keys": [],
       "book_run": null,
       "book_flash": null,
