@@ -111,7 +111,10 @@ modules = ["modules/hal/nxp", { path = "../hal_rpi_pico" }]
 ```
 
 The directory must hold a `zephyr/module.yml`. Modules are passed in the
-order you list them. Don't pass `-DZEPHYR_EXTRA_MODULES` in an image's
+order you list them, except a `zephyr-lang-rust` copy (a directory named
+`zephyr-lang-rust`, or at `modules/lang/rust`), which goes last so it is the one
+Zephyr uses. Such a copy is yours to patch: if it lacks the hunks nano-ros
+needs, the configure stops and names the scripts that add them. Don't pass `-DZEPHYR_EXTRA_MODULES` in an image's
 `cmake_args`; `nros build` refuses it, because that variable already carries
 nano-ros's own module.
 

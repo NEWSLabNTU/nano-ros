@@ -447,6 +447,28 @@ function(nros_check_zephyr_rust_cargo_patch)
         endif()
     endforeach()
     get_filename_component(_ws "${ZEPHYR_BASE}" DIRECTORY)
+    # Issue 3090 (D3) -- a zephyr-lang-rust OUTSIDE the west workspace is a
+    # project's own copy (a board's `{ path = ... }` module, passed last). The
+    # workspace's patch set cannot reach it, so the remedy names the copy and
+    # the scripts that write these hunks, never the workspace.
+    file(REAL_PATH "${ZEPHYR_LANG_RUST_MODULE_DIR}" _lang)
+    file(REAL_PATH "${_ws}/modules/lang/rust" _ws_lang)
+    if(NOT _lang STREQUAL _ws_lang)
+        set(_s "${_NROS_BOARD_FACTS_REPO}/scripts/zephyr")
+        message(FATAL_ERROR
+            "nano-ros: this is a Rust image, and the zephyr-lang-rust it uses, "
+            "${ZEPHYR_LANG_RUST_MODULE_DIR}, is missing nano-ros patch hunks. "
+            "${_f} lacks:${_missing}\n"
+            "That copy is outside the west workspace (a board's `{ path = ... }` "
+            "module), so it is the project's to patch. The hunks come from "
+            "these scripts, each run with a directory whose `modules/lang/rust` "
+            "is the copy:\n"
+            "    ${_s}/cargo-features-patch.sh\n"
+            "    ${_s}/zephyr-lang-rust-gpio-patch.sh\n"
+            "    ${_s}/zephyr-lang-rust-bindgen-include-patch.sh\n"
+            "Or drop the copy and build with the workspace's, which "
+            "`nros setup board ${_board} --zephyr-workspace ${_ws}` patches.")
+    endif()
     message(FATAL_ERROR
         "nano-ros: this is a Rust image, and zephyr-lang-rust in this west "
         "workspace is missing nano-ros patch hunks. ${_f} lacks:${_missing}\n"
