@@ -1247,7 +1247,8 @@ reopened Q1 with a wider scope; this revision answers Q1.
   knob by owner, the carriers and retired rows, the statements, every `env`
   row, and D10's per-board "has an environment" column, read from each
   descriptor's `process_env` or its platform); it is gitignored and written by
-  `just book` like the configuration-surface page, and `just check
+  `just book` (it reads the TOML, so no CLI is needed; the
+  configuration-surface page needs the CLI and is committed), and `just check
   config-reference` runs the generator's check that every catalog row is on
   the page. The `nros-knobs.toml` format has a book page of its own, linked
   from the board and RMW chapters. D7's lists are ONE file: the naming rule's
