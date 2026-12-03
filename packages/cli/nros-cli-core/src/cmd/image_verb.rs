@@ -69,7 +69,9 @@ pub struct CheckArgs {
     #[arg(long, value_name = "PATH", conflicts_with = "image")]
     pub elf: Vec<PathBuf>,
     /// With `--tier unified`: the objects, archives or build directories to
-    /// read. Default: the image's build directory.
+    /// read. Default: for a CMake or west build, the objects and archives its
+    /// link command gave the linker; for a cargo build, its target
+    /// directory.
     #[arg(long, value_name = "PATH", conflicts_with = "image")]
     pub objects: Vec<PathBuf>,
     /// With `--tier unified`: read only this package's objects, so a finding
@@ -408,13 +410,17 @@ fn allows(specs: &[String]) -> Result<Vec<String>> {
 }
 
 /// What `built_image` found: the image's name, its linked program, the
-/// directory its objects are in, and the CMake build dir when the road is
-/// CMake (where each workspace package has its own binary dir).
+/// directory its objects are in, the CMake build dir when the road is
+/// CMake (where each workspace package has its own binary dir), and, for a
+/// CMake or west build, the file its link command writes (west's
+/// `zephyr.elf`, which a native_sim build then copies to the `zephyr.exe` it
+/// runs).
 struct BuiltImage {
     name: String,
     elf: PathBuf,
     objects: PathBuf,
     cmake_build_dir: Option<PathBuf>,
+    linked: Option<PathBuf>,
 }
 
 /// The linked image `nros build` made for the image `name` (or the
@@ -470,11 +476,19 @@ fn built_image(root: &Path, name: Option<&str>) -> Result<BuiltImage> {
             .clone()
             .unwrap_or_else(|| elf.parent().unwrap_or(root).to_path_buf()),
     };
+    // Issue 3098: a CMake build (west's included) records its link command;
+    // cargo's target dir has none.
+    let linked = match output {
+        BuildOutput::CMake { .. } => Some(elf.clone()),
+        BuildOutput::West { build_dir: Some(d) } => Some(d.join("zephyr").join("zephyr.elf")),
+        _ => None,
+    };
     Ok(BuiltImage {
         name: declared_name,
         elf,
         objects,
         cmake_build_dir,
+        linked,
     })
 }
 
@@ -584,18 +598,39 @@ fn check(args: CheckArgs) -> Result<()> {
                      instead of `--elf`",
                 );
             }
-            let paths = match &built {
-                Some(b) if !args.package.is_empty() => {
+            // Issue 3098: the build dir also holds host-built objects and
+            // second copies; the link command names only what the image got.
+            let (paths, linked) = match &built {
+                Some(b) if !args.package.is_empty() => (
                     package_object_dirs(&b.name, b.cmake_build_dir.as_deref(), &args.package)
-                        .unwrap_or_else(|e| cannot_check(&e))
+                        .unwrap_or_else(|e| cannot_check(&e)),
+                    None,
+                ),
+                Some(BuiltImage {
+                    objects: dir,
+                    linked: Some(linked_file),
+                    ..
+                }) => {
+                    if !linked_file.exists() {
+                        cannot_check(&hint(linked_file));
+                    }
+                    let l = crate::link_inputs::of(dir, linked_file)
+                        .unwrap_or_else(|e| cannot_check(&e));
+                    let linked = alloc_scan::Linked {
+                        image: linked_file.clone(),
+                        command: l.command,
+                        toolchain_libs: l.toolchain_libs,
+                    };
+                    (l.files, Some(linked))
                 }
-                Some(b) => vec![b.objects.clone()],
-                None => args.objects.clone(),
+                Some(b) => (vec![b.objects.clone()], None),
+                None => (args.objects.clone(), None),
             };
-            let r = match alloc_scan::check_objects(&paths, &allows) {
+            let mut r = match alloc_scan::check_objects(&paths, &allows) {
                 Ok(r) => r,
                 Err(v) => cannot_check(&v.0),
             };
+            r.linked = linked;
             let failed = !r.findings.is_empty();
             if args.json {
                 frame::print_json(CHECK_SCHEMA, "items", &[&r], &[("tier", "unified".into())])?;

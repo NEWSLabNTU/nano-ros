@@ -539,8 +539,8 @@ show when it runs (a probe step).
 
 Also here: [issue 2667](../issues/archived/2667-no-user-verb-for-no-alloc-check.md)
 (resolved), a user verb on the image noun that runs the allocation check on a
-built image, and [issue 3098](../issues/3098-image-check-unified-reads-host-objects.md),
-what the `unified` tier's default reads.
+built image, and [issue 3098](../issues/archived/3098-image-check-unified-reads-host-objects.md),
+(resolved), what the `unified` tier's default reads.
 
 ### W8 — migration out of `nros dev`
 

@@ -1,7 +1,9 @@
 ---
 id: 3098
 title: "`nros image check --no-alloc --tier unified` over a CMake image reads every object in the build dir, host-built ones included"
-status: open
+status: resolved
+resolved: 2026-12-04
+resolved_in: "with no `--objects` or `--package`, `--tier unified` reads the objects and archives the image's link command names (`link_inputs.rs`: `build.ninja`'s link edge, or a Makefile build's `link.txt`; west reads `zephyr/zephyr.elf`'s edge)"
 type: bug
 area: [cli]
 severity: low
@@ -56,3 +58,27 @@ board, in the tier's definition.
 Acceptance: the default `--tier unified` on the Eigen talker reads no
 host-triple object, reports each object once, and its findings are only
 ones the tier's definition calls bypasses.
+
+## Resolved
+
+The default now reads the link command, not the directory. Measured on the
+same Eigen talker: `21 of 21 object file(s) read`, `FAIL: 14` (was 351 of 370
+and 126).
+
+- Group 1 is gone: the host-triple Corrosion archives are not on the link
+  line.
+- Group 2 is gone: each object is read once, from the archive the link names.
+- Group 3 is gone: no Rust allocator shim is reported, because the objects
+  the image links reach it only through `nros-platform`'s allocator.
+- Group 4 remains, and is the whole of the 14: the FreeRTOS kernel
+  (`event_groups`, `queue`, `stream_buffer`, `tasks`, `timers`) and lwIP's
+  `sys_arch` call `pvPortMalloc`/`vPortFree`, and `libnros_cpp.a`'s
+  `tcp_lwip.o` calls `calloc`/`free`. Under the tier's current definition
+  these are bypasses, and the report says so; whether a board's kernel heap
+  counts as the platform backend is a question for the tier, not a reading
+  error.
+
+Libraries the link names with `-l` that resolve to no file in the build
+(the toolchain's own `libc`, `libgcc`) are listed as not read, never
+silently dropped. A build with no link command for the image is refused with
+a hint to build it first or name `--objects`.

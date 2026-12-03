@@ -542,10 +542,25 @@ pub struct ObjectFinding {
     pub allowed_because: Option<&'static str>,
 }
 
+/// The image whose link command named the objects read, and where that
+/// command was read from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Linked {
+    pub image: PathBuf,
+    pub command: PathBuf,
+    /// `-l` libraries the command's `-L` directories do not hold: the
+    /// toolchain's own, not read.
+    pub toolchain_libs: Vec<String>,
+}
+
 /// The verdict on a set of objects at tier `unified`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ObjectsReport {
     pub paths: Vec<PathBuf>,
+    /// Set when `paths` are what an image's link command named, rather than
+    /// what the caller passed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linked: Option<Linked>,
     pub tier: &'static str,
     pub objects_found: usize,
     pub objects_scanned: usize,
@@ -642,6 +657,7 @@ pub fn check_objects(paths: &[PathBuf], allows: &[String]) -> Result<ObjectsRepo
     }
     Ok(ObjectsReport {
         paths: paths.to_vec(),
+        linked: None,
         tier: "unified",
         objects_found: files.len(),
         objects_scanned: scanned,
@@ -688,15 +704,35 @@ pub fn render_image(r: &ImageReport) -> String {
 /// The text report of a set of objects.
 #[must_use]
 pub fn render_objects(r: &ObjectsReport) -> String {
-    let mut out = format!(
-        "{}\n  tier unified, {} of {} object file(s) read\n",
-        r.paths
+    let head = match &r.linked {
+        Some(l) => {
+            let mut h = format!(
+                "{}\n  the objects its link command names ({})",
+                l.image.display(),
+                l.command.display()
+            );
+            if !l.toolchain_libs.is_empty() {
+                h.push_str(&format!(
+                    "\n  toolchain libraries not read: {}",
+                    l.toolchain_libs
+                        .iter()
+                        .map(|n| format!("-l{n}"))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                ));
+            }
+            h
+        }
+        None => r
+            .paths
             .iter()
             .map(|p| p.display().to_string())
             .collect::<Vec<_>>()
             .join(", "),
-        r.objects_scanned,
-        r.objects_found
+    };
+    let mut out = format!(
+        "{head}\n  tier unified, {} of {} object file(s) read\n",
+        r.objects_scanned, r.objects_found
     );
     if !r.allowed.is_empty() {
         out.push_str("\n  allowed (the platform backend):\n");
