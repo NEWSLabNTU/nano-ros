@@ -1260,6 +1260,13 @@ function(_nros_image_kconfig_refuse_conf_knobs files system image)
         if(NOT EXISTS "${_f}" OR IS_DIRECTORY "${_f}")
             continue()
         endif()
+        # The network fragment `nros build` renders for this image from its
+        # board network file (`<build>/nros/net/<image>.conf`, appended last
+        # to EXTRA_CONF_FILE) is the carrier of the `net.vlan_tag` row, not a
+        # conf a user wrote: nothing in it is a setting to move to system.toml.
+        if(_f MATCHES "/nros/net/${image}\\.conf$")
+            continue()
+        endif()
         file(STRINGS "${_f}" _lines REGEX "^[ \t]*CONFIG_[A-Za-z0-9_]+[ \t]*=")
         foreach(_l IN LISTS _lines)
             if(_l MATCHES "^[ \t]*CONFIG_([A-Za-z0-9_]+)[ \t]*=[ \t]*(.*)$")
