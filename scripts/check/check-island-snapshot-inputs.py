@@ -58,6 +58,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 from git_hook_env import nros_clear_inherited_git_env  # noqa: E402
 import check_skip  # noqa: E402  the NOT VERIFIED ledger
+from selftest_capture import planted  # noqa: E402
 import git_history  # noqa: E402
 
 NAME = "island-snapshot-inputs"
@@ -279,20 +280,19 @@ def self_test():
                 os.environ.update(GITHUB_EVENT_NAME="merge_group",
                                   GITHUB_EVENT_PATH=str(event))
                 os.environ.pop(AUDIT.EVENT_ENV, None)
-                import contextlib
-                import io
-                with contextlib.redirect_stdout(io.StringIO()), \
-                        contextlib.redirect_stderr(io.StringIO()):
+                with planted() as cap:
                     rc = require([], cwd=repo)
                 if rc != want_rc:
                     print("self-test: %s: exit %d, want %d" % (label, rc, want_rc))
+                    cap.replay()
                     failures += 1
             # No payload (the pristine clone): pass, naming why.
             os.environ.pop("GITHUB_EVENT_PATH", None)
-            with contextlib.redirect_stdout(io.StringIO()):
+            with planted() as cap:
                 rc = require([], cwd=repo)
             if rc != 0:
                 print("self-test: a merge-group run with no payload: exit %d, want 0" % rc)
+                cap.replay()
                 failures += 1
         finally:
             os.environ.clear()
@@ -302,10 +302,12 @@ def self_test():
     start, end = lfd.quiet_window()
     day = dt.datetime(2026, 11, 25, tzinfo=dt.timezone.utc)
     for hour, quiet, want in ((start, "", 1), (end, "", 0), (end, "true", 1), (end, "false", 0)):
-        got = dispatch_window(day.replace(hour=hour % 24), quiet)
+        with planted() as cap:
+            got = dispatch_window(day.replace(hour=hour % 24), quiet)
         if got != want:
             print("self-test: dispatch window at %02d:00Z, NROS_RUNNER_QUIET=%r: got %d, want %d"
                   % (hour % 24, quiet, got, want))
+            cap.replay()
             failures += 1
     if FIX.main(["knob-delivery-fixture.py", "--self-test"]) != 0:
         failures += 1
