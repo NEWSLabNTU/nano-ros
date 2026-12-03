@@ -104,8 +104,27 @@ def self_test():
     return 0
 
 
+# #5204 / #5388: a DIRECT run of the pinned nextest binary skips rustup's cargo
+# proxy, so it must take the proxy's toolchain from the one helper first.
+DIRECT_NEXTEST = re.compile(r'"\$\{?[A-Za-z_]+\}?"\s+nextest\s+run\b')
+TOOLCHAIN_HELPER = "nros_nextest_toolchain"
+
+
+def direct_runs_without_helper(path, text):
+    """A file that runs `"$<bin>" nextest run` must call nros_nextest_toolchain."""
+    if DIRECT_NEXTEST.search(text) and TOOLCHAIN_HELPER not in text:
+        return [f"{path}: runs the pinned nextest directly without `{TOOLCHAIN_HELPER}` "
+                "(scripts/lib/nextest-toolchain.sh); its tests then see no RUSTUP_TOOLCHAIN"]
+    return []
+
+
 def main():
     if self_test():
+        return 1
+    if not direct_runs_without_helper("t", '"$nx" nextest run -p a') or \
+            direct_runs_without_helper("t", 'nros_nextest_toolchain\n"$nx" nextest run'):
+        print("check-gate-tests-nextest self-test: FAILED on the direct-run helper rule",
+              file=sys.stderr)
         return 1
     files = subprocess.run(["git", "ls-files", "justfile", "just/", "scripts/", "tests/"], cwd=ROOT,
                            capture_output=True, text=True, check=True).stdout.split()
@@ -118,6 +137,11 @@ def main():
                 live.add(key)
             else:
                 bad.append(msg)
+    unpinned = [m for f in recipes + scripts
+                for m in direct_runs_without_helper(f, (ROOT / f).read_text())]
+    if unpinned:
+        print("check-gate-tests-nextest: FAIL --", *unpinned, sep="\n  ", file=sys.stderr)
+        return 1
     stale = sorted(set(KEPT) - live)
     if stale:
         print("check-gate-tests-nextest: KEPT entries with no plain `cargo test` left, remove them: "
