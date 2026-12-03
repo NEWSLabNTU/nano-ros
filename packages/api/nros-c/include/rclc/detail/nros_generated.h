@@ -2314,10 +2314,19 @@ typedef struct rcl_subscription_options_t {
    */
   uint8_t message_info;
   /**
-   * Reserved for future use; must be zero. Pads the struct for ABI
-   * stability so later axes can be added without a layout break.
+   * Reserved for future use; must be zero.
    */
   uint8_t _reserved[2];
+  /**
+   * The oldest sample a validated subscription
+   * (`rclc_executor_add_subscription_raw_validated`) accepts, in
+   * milliseconds; an older sample, or one of unknown age, reports
+   * `stale`. `0` = no bound of its own: the topic's contract `max_age`
+   * applies when it has one, and otherwise nothing is stale. Appended,
+   * so the fields before it keep their offsets; a plain subscription
+   * ignores it.
+   */
+  uint32_t max_age_ms;
 } rcl_subscription_options_t;
 
 /**
@@ -10006,7 +10015,8 @@ NROS_PUBLIC struct rcl_subscription_t rcl_get_zero_initialized_subscription(void
  *
  * ADOPT-BOUNDED: nano-ros's options carry the scheduling context and the message-info flag, not rcl's `qos`,
  * `allocator` or rmw-specific options, so a ported `->qos` does not compile;
- * the handle's QoS is the one it was created with.
+ * the handle's QoS is the one it was created with. They also carry the
+ * validated path's maximum sample age (`max_age_ms`).
  *
  * # Safety
  * `subscription` must be NULL or point to a valid `rcl_subscription_t`.

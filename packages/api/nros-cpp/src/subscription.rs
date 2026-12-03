@@ -264,6 +264,14 @@ pub struct nros_cpp_subscription_options_t {
     /// Callback group name; NULL = default. Available on ALL THREE register
     /// variants now, which it was not before.
     pub callback_group: *const c_char,
+    /// The oldest sample a validated subscription
+    /// (`nros_cpp_subscription_register_validated`) accepts, in
+    /// milliseconds; an older sample, or one of unknown age, reports
+    /// `stale`. `0` = no bound of its own: the topic's contract `max_age`
+    /// applies when it has one, and otherwise nothing is stale. Appended,
+    /// so the fields before it keep their offsets; the other register
+    /// variants ignore it.
+    pub max_age_ms: u32,
 }
 
 // Not derived: that needs `Default` for a raw pointer, which is Rust 1.88, and
@@ -278,6 +286,7 @@ impl Default for nros_cpp_subscription_options_t {
             _reserved: 0,
             stamp_offset: 0,
             callback_group: core::ptr::null(),
+            max_age_ms: 0,
         }
     }
 }
@@ -1038,6 +1047,14 @@ pub unsafe extern "C" fn nros_cpp_subscription_register_validated(
     let (sched_context, callback_group, rx_buffer_hint) =
         unsafe { read_subscription_options(options) };
     let _ = callback_group;
+    // The validated path's own bound; `0` (or NULL options) = none, so the
+    // topic's contract `max_age` applies.
+    let max_age_ms = if options.is_null() {
+        0
+    } else {
+        unsafe { (*options).max_age_ms }
+    };
+    let max_age_ms = (max_age_ms != 0).then_some(max_age_ms);
     if node.is_null()
         || topic.is_null()
         || type_name.is_null()
@@ -1098,6 +1115,7 @@ pub unsafe extern "C" fn nros_cpp_subscription_register_validated(
             // phase-408 W5a — the hint reaches the backend's payload
             // classing instead of being destructured and dropped.
             rx_buffer_hint as usize,
+            max_age_ms,
         );
 
     match result {

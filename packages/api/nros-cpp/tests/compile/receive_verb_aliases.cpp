@@ -18,6 +18,13 @@
 #include <rclcpp/rclcpp.hpp>
 
 #include <type_traits>
+#include <cstddef>
+
+// The validated subscription's own bound is appended to the FFI options, so
+// the fields before it keep their offsets.
+static_assert(offsetof(nros_cpp_subscription_options_t, max_age_ms) >
+                  offsetof(nros_cpp_subscription_options_t, callback_group),
+              "max_age_ms is appended after callback_group");
 
 namespace nros_cpp_receive_verb_alias_test {
 
@@ -63,6 +70,9 @@ inline ::rclcpp::Result instantiate_new(::rclcpp::PollSubscription<Int32>& sub,
     (void)status.publisher_changed;
     (void)status.age_ms;
     (void)status.stale;
+    rclcpp::SubscriptionOptions bounded;
+    bounded.max_age_ms = 100u;
+    (void)bounded;
     (void)srv.take_request(msg, seq);
     return r;
 }

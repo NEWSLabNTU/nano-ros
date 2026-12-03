@@ -1308,6 +1308,7 @@ fn a_validated_subscription_sizes_its_arena_slot_from_the_hint() {
                 crate::executor::SafetyCallbackC::Scalars(sizing_validated_cb),
                 core::ptr::null_mut(),
                 hint,
+                None,
             )
             .unwrap();
         executor.arena_used() - before
@@ -1384,6 +1385,7 @@ fn a_validated_c_callback_sees_the_publisher_change() {
             crate::executor::SafetyCallbackC::Full(publisher_changed_cb),
             core::ptr::null_mut(),
             0,
+            None,
         )
         .unwrap();
 
@@ -1535,6 +1537,7 @@ fn the_contract_max_age_is_the_default_bound() {
             crate::executor::SafetyCallbackC::Full(publisher_changed_cb),
             core::ptr::null_mut(),
             0,
+            None,
         )
         .unwrap();
     let meta = executor.entries[0].as_ref().unwrap();
@@ -1550,6 +1553,38 @@ fn the_contract_max_age_is_the_default_bound() {
             STALE_SEEN.load(portable_atomic::Ordering::SeqCst),
             stale,
             "age {age} against the contract's 100 ms"
+        );
+    }
+
+    // The C path: a bound the subscription states wins over the contract's.
+    let mut executor: Executor = executor_with_clock(MockSession::new());
+    executor.set_age_table(&AGES);
+    executor
+        .add_arena_subscription_c_validated_callback::<{ crate::config::DEFAULT_RX_BUF_SIZE }>(
+            None,
+            "/contracted",
+            "test/msg/TestMsg",
+            "test_hash",
+            QoSProfile::default().keep_last(1),
+            crate::executor::SafetyCallbackC::Full(publisher_changed_cb),
+            core::ptr::null_mut(),
+            0,
+            Some(1_000),
+        )
+        .unwrap();
+    let meta = executor.entries[0].as_ref().unwrap();
+    let arena_ptr = executor.arena.as_ptr() as *const u8;
+    let sub = unsafe { &*(arena_ptr.add(meta.offset) as *const MockSubscriber) };
+    for (age, stale) in [(500, false), (1_001, true)] {
+        STALE_SEEN.store(!stale, portable_atomic::Ordering::SeqCst);
+        sub.set_integrity(aged(age));
+        let (data, len) = encode_test_msg(1);
+        sub.load(data, len);
+        executor.spin_once(core::time::Duration::from_millis(0));
+        assert_eq!(
+            STALE_SEEN.load(portable_atomic::Ordering::SeqCst),
+            stale,
+            "age {age} against the stated 1000 ms, over the contract's 100"
         );
     }
 

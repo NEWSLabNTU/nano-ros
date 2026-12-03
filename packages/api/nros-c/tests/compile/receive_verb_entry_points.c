@@ -38,6 +38,11 @@ _Static_assert(offsetof(struct rclc_integrity_status_t, age_ms) >
 _Static_assert(offsetof(struct rclc_integrity_status_t, stale) >
                    offsetof(struct rclc_integrity_status_t, age_ms),
                "stale is appended after age_ms");
+/* The validated subscription's own bound is appended to the options, so the
+ * fields before it keep their offsets. */
+_Static_assert(offsetof(struct rcl_subscription_options_t, max_age_ms) >
+                   offsetof(struct rcl_subscription_options_t, _reserved),
+               "max_age_ms is appended after _reserved");
 
 /* The live entry points, with the documented signatures. The subscription
  * drains and the `_raw` service/client drains take the POLLED types: since

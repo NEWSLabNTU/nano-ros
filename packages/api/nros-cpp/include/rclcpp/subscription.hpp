@@ -675,6 +675,7 @@ Result Node::create_subscription_with_safety(Subscription<M>& out, const char* t
     // status is computed from them, not received alongside them.
     ffi_options.rx_buffer_hint = static_cast<uint32_t>(::rclcpp::rx_buffer_capacity<M>::value);
     ffi_options.stamp_offset = ::rclcpp::stamp_offset<M>::value;
+    ffi_options.max_age_ms = options.max_age_ms;
     nros_cpp_ret_t ret = nros_cpp_subscription_register_validated(
         &handle_, topic, M::TYPE_NAME, M::TYPE_HASH, ffi_qos,
         &Subscription<M>::message_safety_trampoline, &out, &handle, &ffi_options);

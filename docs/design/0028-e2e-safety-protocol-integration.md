@@ -286,8 +286,11 @@ Amended 2026-12-03 (phase-597).
   executor holds the bound and judges the age the backend reports, on every
   validated callback path (Rust typed, Rust raw, C/C++ callback). A
   `SafetyValidator` used directly takes it with `set_max_age`. C and C++
-  cannot yet state their own bound; the polling takes report `age_ms` and
-  leave the comparison to the caller.
+  state it in the subscription options (`rcl_subscription_options_t::max_age_ms`,
+  `rclcpp::SubscriptionOptions::max_age_ms`; `0` = none of its own), a
+  field appended so every earlier field keeps its offset. The polling takes
+  have no executor and so no contract row; they report `age_ms` and leave
+  the comparison to the caller.
 - **Arrival timeouts are not this.** "Nothing arrived for N ms" is the
   deadline QoS event's job. A per-frame verdict judges a frame that did
   arrive.
