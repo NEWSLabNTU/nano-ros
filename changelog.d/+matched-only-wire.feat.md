@@ -1,0 +1,1 @@
+An image can publish on the wire only while a subscriber outside it is matched: `[image.<id>.knobs.rmw] matched_only_wire = true` (env `NROS_RMW_MATCHED_ONLY_WIRE`, Kconfig `CONFIG_NROS_RMW_MATCHED_ONLY_WIRE`). Subscribers in the same image still receive every sample. Available on zenoh; an XRCE-DDS image that sets it is refused at build. Off by default.

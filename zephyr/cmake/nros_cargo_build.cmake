@@ -1264,6 +1264,13 @@ function(nros_resolve_knobs)
         else()
             _nros_resolve_knob(NROS_ZENOH_TX_SPLIT_LOCK "0")
         endif()
+        # RFC-0125 D2 — matched-only wire publish, always (0|1) so the
+        # cargo-built shim and the zephyr cmake TUs agree.
+        if(CONFIG_NROS_RMW_MATCHED_ONLY_WIRE)
+            _nros_resolve_knob(NROS_RMW_MATCHED_ONLY_WIRE "1")
+        else()
+            _nros_resolve_knob(NROS_RMW_MATCHED_ONLY_WIRE "0")
+        endif()
         if(CONFIG_NROS_ZENOH_TX_BATCH_FLUSH_MS)
             _nros_resolve_knob(NROS_ZENOH_TX_BATCH_FLUSH_MS
                 "${CONFIG_NROS_ZENOH_TX_BATCH_FLUSH_MS}")

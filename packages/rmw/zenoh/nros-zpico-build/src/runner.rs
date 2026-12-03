@@ -1405,6 +1405,7 @@ fn shim_config_from_env() -> ShimConfig {
         graph_discovery: true,
         // The BUILTIN, overwritten from the link set like `graph_discovery`.
         point_to_point_peer: false,
+        matched_only_wire: false,
         max_pending_gets: env_usize("NROS_ZENOH_MAX_PENDING_GETS", 4),
         max_sessions: env_usize("NROS_ZENOH_MAX_SESSIONS", 1),
         // phase-400 W6 — BUILTINS, like the tx pair below: these five are
@@ -2335,6 +2336,18 @@ pub fn run() {
     let link_features = link_features.apply(&link_policy);
     shim_config.graph_discovery = resolve_graph_discovery(&link_features);
     shim_config.point_to_point_peer = crate::point_to_point_peer_derived(&link_features);
+    // RFC-0125 D2 — the knob's one reader on the cargo road. Stated or off;
+    // there is no derivation (phase-563 W2 keeps it opt-in per image).
+    shim_config.matched_only_wire = nros_zephyr_build::knob("NROS_RMW_MATCHED_ONLY_WIRE")
+        .stated()
+        .is_some_and(|v| v != 0);
+    // On the `links = "zpico"` channel (`DEP_ZPICO_MATCHED_ONLY_WIRE`), as
+    // `max_sessions` is: `nros-rmw-zenoh` turns it into the
+    // `zpico_matched_only_wire` cfg its acceptance tests are gated on.
+    println!(
+        "cargo:matched_only_wire={}",
+        u8::from(shim_config.matched_only_wire)
+    );
     // Written once the link policy is applied, so every link-derived constant
     // in it (`ZPICO_POINT_TO_POINT_PEER_SUPPORTED`) is this build's.
     std::fs::write(out_dir.join("shim_constants.rs"), shim_config.rust_consts()).unwrap();

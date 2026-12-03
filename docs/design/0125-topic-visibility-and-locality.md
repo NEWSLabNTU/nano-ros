@@ -171,7 +171,9 @@ and needs no rlm grammar. W1, W3 and W4 wait for the rlm release.
 
 ## Decisions (2026-11-10)
 
-1. **Tier 1 is opt-in per image** (`[image.<id>] matched_only_wire = true`)
+1. **Tier 1 is opt-in per image** (`[image.<id>] matched_only_wire = true`;
+   spelled `[image.<id>.knobs.rmw] matched_only_wire = true` since it landed
+   as the registry knob `rmw.matched_only_wire`, 2026-12-04)
    until it is measured on every backend. Its cost, the discovery delay
    before the first remote sample, is a behaviour change for an image that
    is public today; it becomes the default once a pair test on each backend
