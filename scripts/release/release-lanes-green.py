@@ -88,6 +88,8 @@ NOT_LANES = {
                          "issues-mirror branch every 10 min and tests no commit",
     "weekly.yml": "a WEEKLY advisory cadence (Sunday, user ruling 2026-11-13) that gates "
                   "nothing; the release rule is about the nightly cadence",
+    "release-nightly.yml": "its schedule runs only the stale-nightly watch (RFC-0148 D1): it "
+                           "builds and tests no commit, and files its own `Missed nightly` issue",
 }
 WORKFLOWS = HERE.parent.parent / ".github" / "workflows"
 LIMIT = 30
