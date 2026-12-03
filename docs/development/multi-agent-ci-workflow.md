@@ -589,6 +589,45 @@ all, because that runner exited with nextest's raw status. A run with
 `--fail-fast` is never demoted, because a quarantined first failure would
 cancel the gates after it.
 
+**Walk-through: #5243, a gate flake** (2026-12-03). This was written up after
+the fact. The bug was fixed before the path could take it, so it proves the
+steps line up, not that the live path works. #5204 stays open until a live
+flake goes through end to end.
+
+1. *Red.* nros12's tier-1 preflight, run-matrix run 47015632961 attempt 1, job
+   143944294986, at release/nros12 af5d49be0f, ran `check fast`:
+
+   ```text
+   FAIL + LEAK [  15.452s] (660/667) nros-gates::gates fast::check::router-alive-probe
+         [FAIL] a process that aborts when signalled is NOT running: rc=0, want 1
+   ```
+
+   The case gave no reason: the test sent the probe's own verdict line to
+   `/dev/null` (fixed in #5338).
+2. *Solo.* The same gate passed alone: 3/3 on the tree where #5243 was first
+   seen, and tier 1's re-run at af5d49be0f passed `check fast`. That makes it
+   FLAKE, not DEFECT.
+3. *Entry.* This is what it would have got, landed within the hour, under the
+   issue already open for it:
+
+   ```toml
+   [[quarantined]]
+   test = "fast::check::router-alive-probe"
+   binary = "nros-gates::gates"
+   issue = "#5243"
+   added = "2026-12-03"
+   expires = "2026-12-17"
+   evidence = "red in run 47015632961 job 143944294986 (rc=0, want 1); passed solo 3/3 and in tier 1's re-run at af5d49be0f"
+   reason = "the crash stand-in's SIGTERM trap is not installed by the 1 s deadline under load, so SIGTERM kills it the default way (143) and reads as running"
+   ```
+
+   Before #5353 this entry would have done nothing: `nextest-gates` exited
+   with nextest's raw status, so the gate lane stayed red.
+4. *Fix.* #5338 starts the stand-in with SIGTERM blocked, so it cannot be
+   killed before its handler is in. Once that lands, the entry is deleted with
+   the fix. With the handler 2 s late the fixed test answers rc=1; the old one
+   answered rc=0.
+
 `_nextest-tolerant` and the skip budget are most of the mechanism already. What
 is missing is a registry and the does-not-block half.
 
