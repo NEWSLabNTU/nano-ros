@@ -7968,6 +7968,7 @@ fn board_zephyr_modules(
     board: &str,
     zephyr_base: Option<&std::path::Path>,
 ) -> Result<Vec<PathBuf>, String> {
+    use crate::orchestration::board_descriptor::BoardZephyrModule;
     let Some(z) = descriptor.zephyr.as_ref() else {
         return Ok(Vec::new());
     };
@@ -7976,18 +7977,36 @@ fn board_zephyr_modules(
     };
     z.modules
         .iter()
-        .map(|rel| {
-            let dir = topdir.join(rel);
-            if dir.join("zephyr/module.yml").is_file() {
-                Ok(dir)
-            } else {
-                Err(format!(
-                    "board `{board}` needs the Zephyr module `{rel}` (`[board.zephyr] \
-                     modules`), and the west workspace at {} has no `{rel}/zephyr/module.yml`. \
-                     Add its project to the workspace's west manifest and run `west update`, \
-                     or build against a workspace that has it (`--zephyr-workspace`).",
-                    topdir.display()
-                ))
+        .map(|m| match m {
+            BoardZephyrModule::Workspace(rel) => {
+                let dir = topdir.join(rel);
+                if dir.join("zephyr/module.yml").is_file() {
+                    Ok(dir)
+                } else {
+                    Err(format!(
+                        "board `{board}` needs the Zephyr module `{rel}` (`[board.zephyr] \
+                         modules`), and the west workspace at {} has no `{rel}/zephyr/module.yml`. \
+                         Add its project to the workspace's west manifest and run `west update`, \
+                         build against a workspace that has it (`--zephyr-workspace`), or name \
+                         a copy outside the workspace with `{{ path = \"...\" }}`.",
+                        topdir.display()
+                    ))
+                }
+            }
+            // Issue 3089 -- a module named by path, already absolute (the
+            // descriptor anchored it to its own directory when it loaded).
+            BoardZephyrModule::Path(p) => {
+                let dir = PathBuf::from(&p.path);
+                if dir.join("zephyr/module.yml").is_file() {
+                    Ok(dir)
+                } else {
+                    Err(format!(
+                        "board `{board}` names the Zephyr module {} (`[board.zephyr] modules`, \
+                         `{{ path = ... }}`), and it has no `zephyr/module.yml`. A path is \
+                         relative to the board's `nros-board.toml`.",
+                        dir.display()
+                    ))
+                }
             }
         })
         .collect()
@@ -13306,7 +13325,11 @@ mod zephyr_base_tests {
             panic!("the `zephyr` board resolves");
         };
         let mut d = d.clone();
-        d.zephyr.as_mut().unwrap().modules = vec!["modules/hal/nxp".to_string()];
+        d.zephyr.as_mut().unwrap().modules = vec![
+            crate::orchestration::board_descriptor::BoardZephyrModule::Workspace(
+                "modules/hal/nxp".to_string(),
+            ),
+        ];
         let tmp = tempfile::tempdir().unwrap();
         let base = tmp.path().join("zephyr");
         std::fs::create_dir_all(&base).unwrap();
@@ -13322,6 +13345,25 @@ mod zephyr_base_tests {
         assert_eq!(
             board_zephyr_modules(&d, "x", Some(&base)).unwrap(),
             vec![tmp.path().join("modules/hal/nxp")]
+        );
+        // Issue 3089 -- a module by path, outside the workspace: refused while
+        // it has no `zephyr/module.yml`, then passed as the absolute path, after
+        // the workspace's modules, in the order the board states them.
+        let outside = tmp.path().join("elsewhere/hal_rpi_pico");
+        d.zephyr.as_mut().unwrap().modules.push(
+            crate::orchestration::board_descriptor::BoardZephyrModule::Path(
+                crate::orchestration::board_descriptor::BoardZephyrModulePath {
+                    path: outside.display().to_string(),
+                },
+            ),
+        );
+        let err = board_zephyr_modules(&d, "x", Some(&base)).unwrap_err();
+        assert!(err.contains("elsewhere/hal_rpi_pico"), "{err}");
+        std::fs::create_dir_all(outside.join("zephyr")).unwrap();
+        std::fs::write(outside.join("zephyr/module.yml"), "name: hal_rpi_pico\n").unwrap();
+        assert_eq!(
+            board_zephyr_modules(&d, "x", Some(&base)).unwrap(),
+            vec![tmp.path().join("modules/hal/nxp"), outside]
         );
     }
 

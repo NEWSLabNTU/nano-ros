@@ -99,9 +99,21 @@ modules = ["modules/hal/nxp"]
 
 `nros build` adds each one to the modules it passes. If the workspace has no
 such directory, the build stops and names it: add the project to the west
-manifest and run `west update`. Don't pass `-DZEPHYR_EXTRA_MODULES` in an
-image's `cmake_args`; `nros build` refuses it, because that variable already
-carries nano-ros's own module.
+manifest and run `west update`.
+
+A module the workspace does not hold, such as a HAL your out-of-tree board
+carries, is named by path instead. The path is relative to the board's
+`nros-board.toml`, or absolute:
+
+```toml
+[board.zephyr]
+modules = ["modules/hal/nxp", { path = "../hal_rpi_pico" }]
+```
+
+The directory must hold a `zephyr/module.yml`. Modules are passed in the
+order you list them. Don't pass `-DZEPHYR_EXTRA_MODULES` in an image's
+`cmake_args`; `nros build` refuses it, because that variable already carries
+nano-ros's own module.
 
 ## Extend the build the Zephyr way
 
