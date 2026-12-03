@@ -25,12 +25,23 @@ REPO = Path(__file__).resolve().parents[2]
 LIB = REPO / "scripts" / "build" / "check-skip.sh"
 
 
-def unverified(name: str, reason: str) -> int:
+def unverified(name: str, reason: str, _capture: bool = False) -> int:
+    """Record NOT VERIFIED for `name` and return the gate's exit code.
+
+    `_capture` is for this module's self-test only: the shell function prints
+    its verdict line from a CHILD process, which no Python redirect reaches,
+    so a planted call would print a live-looking `[FAIL] ... NOT VERIFIED` on
+    every passing run (#5360). Captured, the self-test prints it only
+    when the case fails."""
     r = subprocess.run(
         ["bash", "-c", f'. "{LIB}" && nros_check_unverified "$0" "$1"', name, reason],
-        cwd=REPO,
+        cwd=REPO, capture_output=_capture, text=_capture,
     )
+    unverified.last_output = (r.stdout or "") + (r.stderr or "") if _capture else ""
     return 0 if r.returncode == 0 else 1
+
+
+unverified.last_output = ""
 
 
 # phase-584 W2 -- the self-test is hermetic. A gate the nextest harness runs
@@ -58,8 +69,9 @@ def self_test() -> None:
     os.environ.pop("NROS_GATE_SKIP_ROOT", None)
     os.environ["NROS_CHECK_SKIP_STRICT"] = "1"
     try:
-        if unverified("check-skip-selftest", "probe") != 1:
-            raise SystemExit("check_skip self-test FAILED: unverified() passed under strict mode")
+        if unverified("check-skip-selftest", "probe", _capture=True) != 1:
+            raise SystemExit("check_skip self-test FAILED: unverified() passed under strict "
+                             "mode; it printed:\n" + unverified.last_output)
     finally:
         for k, v in saved.items():
             if v is None:

@@ -35,6 +35,10 @@ import math
 import re
 import subprocess
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from selftest_capture import planted  # noqa: E402
 
 WORKFLOW = "merge-runtime.yml"
 # phase-559 W5b: the job name carries the dispatched lane (`merge-runtime
@@ -130,6 +134,14 @@ def report(stats, budget):
     return ok
 
 
+def _report_planted(stats, budget):
+    """`report` on planted stats, its table captured: on a passing selftest
+    a synthetic `OVER 20 min` row reads like a live one (#5360)."""
+    with planted() as cap:
+        ok = report(stats, budget)
+    return ok, cap.text
+
+
 def selftest():
     assert percentile([1, 2, 3, 4], 50) == 2
     assert percentile([1, 2, 3, 4], 95) == 4
@@ -150,15 +162,19 @@ def selftest():
     assert s["zephyr"] == {"minutes": [], "failed": 1, "timed_out": 0, "no_verdict": 0}, s
     assert "coverage report" not in s
     # A shard whose only job failed has no samples, so the report is not OK.
-    assert report(s, 20) is False
+    ok, out = _report_planted(s, 20)
+    assert ok is False, out
     # Negative control: a 30-minute SUCCESS is over a 20-minute budget.
     slow = summarise([{"name": "merge-runtime (zephyr)", "conclusion": "success",
                        "started_at": "2026-11-12T00:00:00Z",
                        "completed_at": "2026-11-12T00:30:00Z"}])
     assert slow["zephyr"]["minutes"] == [30.0], slow
-    assert report(slow, 20) is False
-    assert report({"linux": s["linux"]}, 20) is True
-    assert report({}, 20) is False
+    ok, out = _report_planted(slow, 20)
+    assert ok is False, out
+    ok, out = _report_planted({"linux": s["linux"]}, 20)
+    assert ok is True, out
+    ok, out = _report_planted({}, 20)
+    assert ok is False, out
     # A timed-out job is counted apart, never no-verdict, and fails the
     # budget even beside fast successes.
     to = summarise([
@@ -169,7 +185,8 @@ def selftest():
     ])
     assert to["linux"] == {"minutes": [5.0], "failed": 0, "timed_out": 1,
                            "no_verdict": 0}, to
-    assert report(to, 20) is False
+    ok, out = _report_planted(to, 20)
+    assert ok is False, out
     lanes = summarise([
         {"name": "merge-runtime merge (linux)", "conclusion": "success",
          "started_at": "2026-11-12T00:00:00Z", "completed_at": "2026-11-12T00:10:00Z"},

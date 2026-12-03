@@ -51,6 +51,9 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "scripts", "lib"))
+import selftest_capture  # noqa: E402
+from selftest_capture import planted  # noqa: E402
 REGEN = ("just check island-shaped-zephyr-regen   # needs a Zephyr 3.7 west "
          "workspace (just setup zephyr)")
 FIXTURE = "tests/fixtures/knob-delivery/island-shaped-zephyr"
@@ -309,8 +312,11 @@ def self_test():
         if snap["build.ninja"].count("-DZPICO_MAX_PUBLISHERS=6") != 1:
             print("self-test: a define value is not kept exactly once")
             failures += 1
-        if diff(build, fix) != 0:
+        with planted() as cap:
+            rc = diff(build, fix)
+        if rc != 0:
             print("self-test: a fresh snapshot does not match its build dir")
+            cap.replay()
             failures += 1
         kd = _knob_delivery()
         if kd.read_cache(fix) != kd.read_cache(build) or \
@@ -322,20 +328,32 @@ def self_test():
         os.makedirs(os.path.join(census, "nros"))
         with open(os.path.join(census, "nros", "entity_inventory.cmake"), "w") as fh:
             fh.write("set(NROS_DERIVED_MAX_PUBLISHERS 3)\n")
-        if diff_derived(census, fix) != 0:
+        with planted() as cap:
+            rc = diff_derived(census, fix)
+        if rc != 0:
             print("self-test: a census with the snapshot's counts was reported stale")
+            cap.replay()
             failures += 1
         with open(os.path.join(census, "nros", "entity_inventory.cmake"), "w") as fh:
             fh.write("set(NROS_DERIVED_MAX_PUBLISHERS 4)\n")
-        if diff_derived(census, fix) == 0:
+        with planted() as cap:
+            rc = diff_derived(census, fix)
+        if rc == 0:
             print("self-test: a moved derived count was not reported")
+            cap.replay()
             failures += 1
         with open(os.path.join(build, "CMakeCache.txt"), "a") as fh:
             fh.write("NROS_RESOLVED_NROS_ENTITY_MAX_SUBSCRIBERS:STRING=6\n")
-        if diff(build, fix) == 0:
+        with planted() as cap:
+            rc = diff(build, fix)
+        if rc == 0:
             print("self-test: a stale snapshot was not reported")
+            cap.replay()
             failures += 1
         failures += _self_test_inputs(tmp)
+    # The capture helper's own negative control rides here, the first gate
+    # that used it (a pass prints nothing, a fail replays).
+    failures += selftest_capture.self_test()
     print("knob-delivery-fixture self-test: %s" % ("FAILED (%d)" % failures if failures else "ok"))
     return 1 if failures else 0
 
