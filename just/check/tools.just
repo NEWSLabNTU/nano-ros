@@ -347,6 +347,16 @@ release-lanes-green:
 lane-fix-dispatch:
     @python3 scripts/ci/lane-fix-dispatch.py --gate
 
+# guideline: none -- RFC-0148 D9's PR release checks; no guideline states them yet
+# #5205 / RFC-0148 D9 — which touched rows a pull request's release checks
+# judge (pr-release-checks.yml): max-frame's 32-bit ARM rows, and whether the
+# identity budget runs (its row or its cmake/corrosion wiring touched, both
+# ways). Also holds IDENTITY_WIRING to files that exist and the budget's row
+# to one the manifest has, so a rename cannot narrow the scope. Buildless.
+[private]
+pr-release-scope:
+    @python3 scripts/ci/pr-release-scope.py --self-test
+
 # guideline: none -- RFC-0149 D3's /claim rules; no guideline states them yet
 # A `/claim` comment on an issue assigns the commenter only when the commenter
 # is a repository owner, member or collaborator, the issue is open, and it has
