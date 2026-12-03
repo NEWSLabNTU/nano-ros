@@ -3504,7 +3504,7 @@ pub(crate) mod board_rung_tests {
         // The heap is a typed tenant (`[knobs.memory] heap_bytes`) since
         // phase-581 W5: the cargo and cmake roads reach it through
         // NROS_BOARD_TOML, so only the Zephyr road carries it as a row.
-        let heap = (carries == BoardRungCarries::Every).then_some("32768");
+        let heap = (carries == BoardRungCarries::Every).then_some("65536");
         assert_eq!(
             rows.get("NROS_MEMORY_HEAP_BYTES").map(String::as_str),
             heap,
