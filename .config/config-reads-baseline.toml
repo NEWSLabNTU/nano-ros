@@ -449,7 +449,7 @@ name = "NROS_FIB_STEP_TICKS"
 reason = "an example's run control, not a registry row; W15 registers it as a `listed` env row or the example stops reading it"
 files = [
     "examples/linux/rust/action-server/src/native_action_server/src/lib.rs",
-    "examples/rv-virt-threadx/rust/action-server/src/lib.rs",
+    "examples/rv-virt-threadx/rust/action-server/src/rv_virt_threadx_action_server/src/lib.rs",
     "examples/workspaces/rust/src/action_server_pkg/src/lib.rs",
 ]
 
