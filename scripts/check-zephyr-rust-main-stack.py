@@ -34,6 +34,11 @@ package that says it builds Rust, without building anything:
     and both blocks must have one. Each must be at least the table's fallback,
     which a board with no measured row and no `prj.conf` value gets.
 
+It also holds the configure refusal OUTSIDE the `NROS_STACK_FLOOR` switch
+(#5348, decided 2026-12-03). The switch turns off the walk; this floor
+measures nothing and guards a halt with no message, so the function must not
+read the switch, and its refusal must say that `OFF` does not skip it.
+
 Usage::
 
     check-zephyr-rust-main-stack.py [--selftest]
@@ -56,6 +61,12 @@ except ModuleNotFoundError:  # 3.10 backport, same spelling as the sibling gates
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WALKER = os.path.join(ROOT, "scripts", "nros-stack-floor.py")
 TABLE = os.path.join(ROOT, "config", "stack-floors.json")
+STACK_FLOOR_CMAKE = "cmake/NanoRosStackFloor.cmake"
+MAIN_FN = "nros_stack_floor_zephyr_rust_main"
+# What reading the off switch looks like in cmake: its predicate, or the variable
+# in an expression (a mention inside a quoted message is not a read).
+SWITCH_READ_RE = re.compile(r"_nros_stack_floor_enabled\s*\(|\$\{NROS_STACK_FLOOR\}|"
+                            r"\bif\s*\([^)\"]*\bNROS_STACK_FLOOR\b")
 STACK_RE = re.compile(r"^\s*CONFIG_MAIN_STACK_SIZE\s*=\s*(\d+)\s*$", re.M)
 KCONFIG = "zephyr/Kconfig"
 RMW_BLOCKS = ("NROS_RMW_ZENOH", "NROS_RMW_XRCE")
@@ -180,6 +191,29 @@ def read(rel: str) -> str | None:
         return None
 
 
+def function_body(cmake_text: str, name: str) -> str | None:
+    """The text of `function(<name> ...)` up to its `endfunction()`."""
+    m = re.search(rf"^function\({re.escape(name)}\b.*?^endfunction\(\)", cmake_text,
+                  re.M | re.S)
+    return m.group(0) if m else None
+
+
+def switch_offence(cmake_text: str | None) -> str | None:
+    """Why the main-stack refusal is not held outside the off switch, or None."""
+    body = function_body(cmake_text or "", MAIN_FN)
+    if body is None:
+        return f"{STACK_FLOOR_CMAKE}: no `function({MAIN_FN} ...)`; the configure refusal is gone"
+    hit = SWITCH_READ_RE.search(body)
+    if hit:
+        return (f"{STACK_FLOOR_CMAKE}: `{MAIN_FN}` reads the off switch ({hit.group(0)!r}). "
+                "NROS_STACK_FLOOR=OFF turns off the walk; this floor guards a halt with "
+                "no message and is not behind it")
+    if "NROS_STACK_FLOOR=OFF does not" not in body:
+        return (f"{STACK_FLOOR_CMAKE}: `{MAIN_FN}`'s refusal does not say that "
+                "NROS_STACK_FLOOR=OFF does not skip it")
+    return None
+
+
 def selftest() -> int:
     bad = []
     if board_name('[[board]]\nnames = ["x-zephyr", "x"]\n') != "x-zephyr":
@@ -225,6 +259,22 @@ def selftest() -> int:
             '[board.zephyr]\nwest_board = "fvp_baser_aemv8r/fvp_aemv8r_aarch64/smp"\n'
     ) != "BOARD_FVP_BASER_AEMV8R":
         bad.append("board symbol: the west_board up to its first /, upper-cased")
+    fn = (f"function({MAIN_FN})\n    message(FATAL_ERROR \"... NROS_STACK_FLOOR=OFF does not "
+          "\"\n        \"skip this check\")\nendfunction()\n")
+    if switch_offence(fn) is not None:
+        bad.append(f"switch: the held function was refused: {switch_offence(fn)}")
+    for read_it in ("    _nros_stack_floor_enabled(_on)\n",
+                    "    if(NOT NROS_STACK_FLOOR STREQUAL \"OFF\")\n",
+                    "    string(TOUPPER \"${NROS_STACK_FLOOR}\" _m)\n"):
+        if switch_offence(fn.replace("    message", read_it + "    message", 1)) is None:
+            bad.append(f"switch: a function that reads the switch passed: {read_it.strip()}")
+    if switch_offence(fn.replace("NROS_STACK_FLOOR=OFF does not", "it does not")) is None:
+        bad.append("switch: a refusal that does not name OFF passed")
+    if switch_offence("function(other)\nendfunction()\n") is None:
+        bad.append("switch: a file without the function passed")
+    if switch_offence(fn + f"function(_nros_x)\n    _nros_stack_floor_enabled(_on)\n"
+                      "endfunction()\n") is not None:
+        bad.append("switch: a sibling function's read was charged to the main-stack one")
     for b in bad:
         print(f"check-zephyr-rust-main-stack selftest: {b}")
     if bad:
@@ -247,6 +297,9 @@ def main() -> int:
               "`fallback_rust_main_stack`")
         return 1
     errors, checked, floors = [], 0, []
+    sw = switch_offence(read(STACK_FLOOR_CMAKE))
+    if sw:
+        errors.append(sw)
     defaults = rust_defaults(read(KCONFIG) or "")
     for rmw in RMW_BLOCKS:
         if rmw not in defaults:
