@@ -55,6 +55,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+import commit_trailers  # noqa: E402  machine-read trailers, files-only
+
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
 AUTOMATION = WORKFLOWS / "automation.yml"
@@ -174,8 +177,22 @@ def gh_json(args: list[str]) -> Any:
 
 
 def pr_messages(repo: str, pr: int) -> list[str]:
+    return [c.message for c in pr_commits(repo, pr)]
+
+
+def pr_commits(repo: str, pr: int) -> list[commit_trailers.Commit]:
+    """PR N's commits. A commit whose message carries a machine-read trailer
+    also has its file count read, the rest read as changing files (what
+    `commit_trailers.scan` does over a local range)."""
     pages = gh_json(["api", "--paginate", "--slurp", f"repos/{repo}/pulls/{pr}/commits"])
-    return [c["commit"]["message"] for page in pages for c in page]
+    rows = []
+    for c in (c for page in pages for c in page):
+        msg = c["commit"]["message"]
+        files = True
+        if any(commit_trailers.lines(msg, k) for k in commit_trailers.MACHINE_READ):
+            files = bool(gh_json(["api", f"repos/{repo}/commits/{c['sha']}"]).get("files"))
+        rows.append(commit_trailers.Commit(c["sha"], msg, files))
+    return rows
 
 
 def push_messages(repo: str, before: str, after: str) -> list[str]:
@@ -231,6 +248,16 @@ def report(lines: list[str]) -> None:
 
 
 # --- modes ------------------------------------------------------------------
+
+
+def run_check_commits(rows, lanes=None) -> tuple[int, list[str]]:
+    """`run_check` over commits: a `Fixes-Lane:` line on a commit that
+    changes no files is refused first, because the merge queue drops empty
+    commits and the lane would never be dispatched (#5378, #5397)."""
+    empty = commit_trailers.empty_carriers(rows, TRAILER)
+    if empty:
+        return 1, [commit_trailers.refusal("lane-fix-dispatch", TRAILER, empty)]
+    return run_check([c.message for c in rows if c.changes_files], lanes)
 
 
 def run_check(messages: list[str], lanes=None) -> tuple[int, list[str]]:
@@ -292,6 +319,13 @@ def self_test(quiet: bool = False) -> int:
 
     lanes = _load_release_lanes()
     chk("trailer read", trailer_values(["fix: x\n\nFixes-Lane: nightly\n"]) == ["nightly"])
+    # A `Fixes-Lane:` line on a commit that changes no files is refused: the
+    # merge queue drops empty commits, so nothing would be dispatched.
+    C = commit_trailers.Commit
+    rc, out = run_check_commits([C("e" * 40, "x\n\nFixes-Lane: nightly\n", False)], lanes)
+    chk("a trailer on an empty commit is refused", rc == 1 and "changes no files" in out[0])
+    rc, out = run_check_commits([C("f" * 40, "x\n\nFixes-Lane: nightly\n", True)], lanes)
+    chk("the same trailer on a commit with changes is not", rc == 0)
     chk("trailer key is case-free, values split on commas",
         trailer_values(["x\n\nfixes-lane:  tier 2, live-peer\n"]) == ["tier 2", "live-peer"])
     chk("a line that only mentions the key is not a trailer",
@@ -419,7 +453,7 @@ def main(argv: list[str]) -> int:
     if not a.repo:
         p.error("--repo is required")
     if a.check_pr is not None:
-        rc, lines = run_check(pr_messages(a.repo, a.check_pr))
+        rc, lines = run_check_commits(pr_commits(a.repo, a.check_pr))
         report(lines)
         return rc
     now = dt.datetime.now(dt.timezone.utc)

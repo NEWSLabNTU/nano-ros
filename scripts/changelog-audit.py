@@ -88,6 +88,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 from git_hook_env import nros_clear_inherited_git_env  # noqa: E402
 import check_skip  # noqa: E402  the NOT VERIFIED ledger
 import git_history  # noqa: E402  what this clone's history can answer
+import commit_trailers  # noqa: E402  machine-read trailers, files-only
 
 ROOT = Path(__file__).resolve().parents[1]
 SHIPPED = ("packages/", "cmake/", "book/")
@@ -332,13 +333,23 @@ def require(cwd, base, head, included=None, types=None):
     bad = untyped_fragments([p for st, p in rows if st != "D"], types)
     if bad:
         raise UntypedFragments(bad, types)
-    msgs = git(["log", "--no-merges", "--format=%B%x00", f"{base}..{head}"], cwd)
+    # The trailer counts only on a commit that changes files: the merge queue
+    # drops empty commits, so one there never reaches main (#5378, #5397).
+    rows = commit_trailers.scan(cwd, base, head, fetch=lazy)
+    empty = [(sha, "none") for sha, v in commit_trailers.empty_carriers(rows, "Changelog")
+             if v.strip().lower() == "none"]
+    if empty:
+        raise EmptyTrailerCommit(commit_trailers.refusal("changelog-required", "Changelog", empty))
     covered = (any(p.startswith(FRAGMENTS) for p in paths)
-               or any(TRAILER.search(m) for m in msgs.split("\0")))
+               or any(TRAILER.search(c.message) for c in rows if c.changes_files))
     ship = [p for p in paths if shipped(p)]
     if not ship or covered or docs_only(paths, included):
         return []
     return ship
+
+
+class EmptyTrailerCommit(Exception):
+    """A `Changelog: none` line on a commit that changes no files."""
 
 
 class UntypedFragments(Exception):
@@ -360,7 +371,8 @@ def require_message(ship, types=None):
         "  * if no user sees the change (tests, gates, internal tooling), this line on its own\n"
         "    at the end of any commit message on the branch:\n"
         "      Changelog: none\n"
-        "    (`git commit --amend` adds it to the last commit; a new commit works too)."
+        "    (`git commit --fixup=reword:<sha>` and an autosquash add it to a commit that\n"
+        "    changes files; never an empty commit, which the merge queue drops)."
     )
 
 
@@ -546,6 +558,23 @@ def self_test():
                     fails.append("--require: a configured fragment plus the README was refused")
             except UntypedFragments as e:
                 fails.append(f"--require: the README or a configured type was called untyped: {e}")
+            # A `Changelog: none` line on a commit that changes no files is
+            # refused, naming why: the merge queue drops empty commits, so the
+            # line would never reach main (#5378, #5397). The same line on a
+            # commit with changes covers the branch.
+            git(["checkout", "-q", "-B", "req", base], r)
+            commit(["packages/core/t3.rs"])
+            git(["commit", "-q", "--allow-empty", "-m", "t3\n\nChangelog: none\n"], r)
+            try:
+                require(str(r), base, "HEAD", included=set(), types=("fix",))
+                fails.append("--require: a `Changelog: none` on an empty commit was accepted")
+            except EmptyTrailerCommit as e:
+                if "changes no files" not in str(e):
+                    fails.append(f"--require: the empty-commit refusal does not say why: {e}")
+            git(["checkout", "-q", "-B", "req", base], r)
+            commit(["packages/core/t4.rs"], "t4\n\nChangelog: none\n")
+            if require(str(r), base, "HEAD", included=set(), types=("fix",)):
+                fails.append("--require: a `Changelog: none` on a commit with changes was refused")
             # Deleting an old fragment of an unconfigured type is not adding
             # one: a release removed `1341.feature.md`, and a stale base made
             # that deletion read as this branch's untyped fragment.
@@ -738,7 +767,7 @@ def require_main(cwd, argv):
             return check_skip.unverified(name, why)
     try:
         ship = require(cwd, base, "HEAD")
-    except UntypedFragments as e:
+    except (UntypedFragments, EmptyTrailerCommit) as e:
         print(e, file=sys.stderr)
         return 1
     except (git_history.HistoryUnknown, RuntimeError, OSError) as e:

@@ -43,6 +43,12 @@ The census half of the snapshot (the NROS_DERIVED_* counts, issue 2886's
 class) needs no listing: `island-shaped-workspace` diffs it against the
 census on every pull request.
 
+A trailer counts only on a commit that changes files. The merge queue
+rebases a pull request and drops its empty commits, so a trailer on one
+never reaches the queue's run (#5378 and #5397 ejected for that on
+2026-12-03); this check refuses the pull request instead, naming the fix. The rule is
+scripts/lib/commit_trailers.py's, shared with every machine-read trailer.
+
 A merge-queue run judges the queue entry (issue 3039): the event payload
 names the queue's base (`merge_group.base_sha`) and the entry's head
 (`merge_group.head_sha`), and the entry's own commits are judged as a
@@ -71,6 +77,7 @@ from git_hook_env import nros_clear_inherited_git_env  # noqa: E402
 import check_skip  # noqa: E402  the NOT VERIFIED ledger
 from selftest_capture import planted  # noqa: E402
 import git_history  # noqa: E402
+import commit_trailers  # noqa: E402  the machine-read trailers, files-only
 
 NAME = "island-snapshot-inputs"
 # Set by .githooks/pre-push around its `just check fast` (#5382).
@@ -114,6 +121,10 @@ def judge(cwd, base, head="HEAD"):
     inputs = FIX.fixture_inputs(text)
     changed = [p for p in git_history.history_git(
         str(cwd), "diff", "--name-only", "--no-renames", base, head, fetch=lazy).stdout.splitlines() if p]
+    rows = commit_trailers.scan(cwd, base, head, fetch=lazy)
+    empty = commit_trailers.empty_carriers(rows, FIX.TRAILER)
+    if empty:
+        return False, commit_trailers.refusal(NAME, FIX.TRAILER, empty)
     hit = sorted(set(changed) & set(inputs))
     if not hit:
         return True, "%s: OK (the branch edits none of the %d configure inputs)" % (NAME, len(inputs))
@@ -124,9 +135,8 @@ def judge(cwd, base, head="HEAD"):
     # leaves alone. The whole-content digest is still accepted (a trailer
     # from a run with no merge base, or one written before this rule).
     mine = FIX.branch_digest(str(cwd), inputs, base, head)
-    trailers = _git(cwd, "log", "--format=%(trailers:key=" + FIX.TRAILER + ",valueonly)",
-                    "%s..%s" % (base, head)).split()
-    stated = [trailers[i + 1] for i, t in enumerate(trailers[:-1]) if t == "checked"]
+    found, _ = commit_trailers.values(rows, FIX.TRAILER)
+    stated = [v.split()[1] for v in found if len(v.split()) == 2 and v.split()[0] == "checked"]
     if mine is not None and mine in stated:
         return True, "%s: OK (checked live for this branch's change, digest %s)" % (NAME, mine)
     if want in stated:
@@ -272,7 +282,17 @@ def self_test():
             case("an edited input, no snapshot, no trailer", False)
 
             want = FIX.digest(str(repo), ["zephyr/Kconfig"], "HEAD")
+            # A trailer on a commit that changes no files counts for nothing:
+            # the merge queue drops empty commits (#5378, #5397).
             git("commit", "-q", "--allow-empty", "-m", "x\n\n%s: checked %s" % (FIX.TRAILER, want))
+            case("a matching trailer on an EMPTY commit", False)
+            ok, msg = judge(repo, base, "HEAD")
+            if "changes no files" not in msg:
+                print("self-test: an empty-commit trailer is refused without naming why:\n" + msg)
+                failures += 1
+            git("reset", "-q", "--hard", "HEAD~1")  # drop it, as the refusal says
+            write("README", "r-x\n")
+            git("commit", "-q", "-m", "x\n\n%s: checked %s" % (FIX.TRAILER, want))
             case("an edited input with a matching trailer", True)
 
             write("zephyr/Kconfig", "k3\n")
@@ -292,7 +312,8 @@ def self_test():
             commit("this branch's change")
             mine = FIX.branch_digest(str(repo), ["zephyr/Kconfig", "zephyr/other.cmake"],
                                      base2, "HEAD")
-            git("commit", "-q", "--allow-empty", "-m",
+            write("README", "r-y\n")
+            git("commit", "-q", "-m",
                 "y\n\n%s: checked %s" % (FIX.TRAILER, mine))
             mine_head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], check=True,
                                        capture_output=True, text=True, env=env).stdout.strip()
@@ -398,6 +419,9 @@ def self_test():
             cap.replay()
             failures += 1
     if FIX.main(["knob-delivery-fixture.py", "--self-test"]) != 0:
+        failures += 1
+    # The shared rule for every machine-read trailer, run on the fast line here.
+    if commit_trailers.self_test() != 0:
         failures += 1
     print("%s self-test: %s" % (NAME, "FAILED (%d)" % failures if failures else "ok"))
     return 1 if failures else 0
