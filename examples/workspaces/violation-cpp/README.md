@@ -6,7 +6,7 @@ bounds that path at `max_latency: 50ms`, which the generated Zephyr entry
 installs as a `max-latency-runtime` monitor row.
 
 The handler is an INIT/RUN state machine shaped like the one in
-`simple-autoware-safety-island`:
+`2026-rtss-safety-island`:
 
 | tick | what it does | what the monitors do |
 | --- | --- | --- |

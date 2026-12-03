@@ -1664,7 +1664,7 @@ def selftest_attribution():
 def selftest_level_image():
     """issue 2040 -- a level image's statics report under nano-ros roles, priced.
 
-    The symbols and sizes are the simple-autoware-safety-island board image's
+    The symbols and sizes are the 2026-rtss-safety-island board image's
     (Zephyr, S32K344, three levels on one executor): a C++ entry, so its file
     statics are `_ZL`-mangled and used to land in `C++ (global namespace)`,
     and the shim's task-stack pool in `(C / asm / no path)`.
