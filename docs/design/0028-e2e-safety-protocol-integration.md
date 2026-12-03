@@ -275,11 +275,19 @@ Amended 2026-12-03 (phase-597).
   a counter (1 ms a message, from 0), so a stamp before
   `FRESHNESS_STAMP_FLOOR_NS` (2020-01-01T00:00:00Z) is read as "no wall
   clock". No wire field says so.
-- **The verdict is per frame, and only against a stated bound.** A
-  subscription that states a maximum age (`SafetyValidator::set_max_age`)
-  gets `stale = true` for a frame older than it, or of unknown age.
-  `is_valid()` requires `!stale`. With no bound stated, nothing is stale and
-  `is_valid()` means what it did before.
+- **The verdict is per frame, and only against a stated bound.** A frame
+  older than the bound, or of unknown age, is `stale`, and `is_valid()`
+  requires `!stale`. With no bound, nothing is stale and `is_valid()` means
+  what it did before. One rule decides it, `IntegrityStatus::judged_against`.
+- **Where the bound comes from.** A subscription states it
+  (`.safety().max_age(ms)` on the typed builder). One that states none takes
+  its topic's contract `max_age` (the age-monitor row), so a contracted
+  endpoint refuses per frame what its monitor reports per window. The
+  executor holds the bound and judges the age the backend reports, on every
+  validated callback path (Rust typed, Rust raw, C/C++ callback). A
+  `SafetyValidator` used directly takes it with `set_max_age`. C and C++
+  cannot yet state their own bound; the polling takes report `age_ms` and
+  leave the comparison to the caller.
 - **Arrival timeouts are not this.** "Nothing arrived for N ms" is the
   deadline QoS event's job. A per-frame verdict judges a frame that did
   arrive.

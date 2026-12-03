@@ -1,0 +1,9 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-node"
+kind = "block"
+from = 952
+delta = 4
+reason = "Three executor tests reach the mock subscriber inside the arena slot (four reads: one test registers twice) to load samples and their integrity status, the arena pointer read every executor test uses."

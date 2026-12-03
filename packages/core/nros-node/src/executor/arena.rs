@@ -318,6 +318,10 @@ pub(crate) struct SubSafetyEntry<M, F> {
     /// Length of pre-sampled LET data (0 = not sampled).
     pub(crate) sampled_len: usize,
     pub(crate) callback: F,
+    /// The maximum age a sample may have, stated by the subscription or by
+    /// its topic's contract; `None` states none. See
+    /// `IntegrityStatus::judged_against`.
+    pub(crate) max_age_ms: Option<u32>,
     pub(crate) _phantom: PhantomData<M>,
 }
 
@@ -2309,6 +2313,10 @@ pub(crate) struct SubBufferedRawSafetyEntry<F> {
     /// shape reserved the image's closure maximum whatever its own type was.
     pub(crate) buffer: TrailingBuf,
     pub(crate) callback: F,
+    /// The maximum age a sample may have, stated by the subscription or by
+    /// its topic's contract; `None` states none. See
+    /// `IntegrityStatus::judged_against`.
+    pub(crate) max_age_ms: Option<u32>,
 }
 
 /// Dispatch for the generic raw safety subscription: validate-receive into the
@@ -2331,6 +2339,7 @@ where
         // still delivers the sample WITH its status, so this arm is the only
         // callback path; `Ok(None)` / `Err(_)` fire nothing.
         Ok(Some((len, status))) => {
+            let status = status.judged_against(entry.max_age_ms);
             trace_take(desc_idx, &entry.buffer.as_slice()[..len], None);
             trace_cb_start(desc_idx);
             (entry.callback)(&entry.buffer.as_slice()[..len], &status);
@@ -2370,6 +2379,10 @@ pub(crate) struct SubBufferedRawSafetyCEntry {
     pub(crate) buffer: TrailingBuf,
     pub(crate) callback: super::types::SafetyCallbackC,
     pub(crate) context: *mut core::ffi::c_void,
+    /// The maximum age a sample may have, stated by the subscription or by
+    /// its topic's contract; `None` states none. See
+    /// `IntegrityStatus::judged_against`.
+    pub(crate) max_age_ms: Option<u32>,
 }
 
 /// Dispatch for the C-style raw validated subscription: validate-receive into the
@@ -2390,6 +2403,7 @@ pub(crate) unsafe fn sub_buffered_raw_safety_c_try_process(
         // is executor bookkeeping, not user code, so it stays OUTSIDE the
         // span; the pair brackets only the FFI call.
         Ok(Some((len, status))) => {
+            let status = status.judged_against(entry.max_age_ms);
             let crc_valid: i8 = match status.crc_valid {
                 Some(true) => 1,
                 Some(false) => 0,
@@ -3010,7 +3024,8 @@ where
                 publisher_changed: false,
                 age_ms: None,
                 stale: false,
-            },
+            }
+            .judged_against(entry.max_age_ms),
         );
         trace_cb_end(desc_idx);
         return Ok(true);
@@ -3024,6 +3039,7 @@ where
                 .map_err(|_| TransportError::DeserializationError)?;
             let msg =
                 M::deserialize(&mut reader).map_err(|_| TransportError::DeserializationError)?;
+            let status = status.judged_against(entry.max_age_ms);
             trace_take(
                 desc_idx,
                 &entry.buffer.as_slice()[..len],
