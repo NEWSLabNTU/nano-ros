@@ -1259,6 +1259,14 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
             compat_memory(&mut compat, &board, descriptor, sizing.as_deref());
         }
 
+        // The Zephyr line comes from the board: an exported
+        // NROS_ZEPHYR_VERSION naming a line the board does not build on is
+        // refused here, before any workspace is resolved against it.
+        if platform == "zephyr" {
+            board_zephyr_line(std::env::var("NROS_ZEPHYR_VERSION").ok(), descriptor)
+                .map_err(|e| eyre::eyre!("`{qual}` cannot be built: {e}"))?;
+        }
+
         // ---- stage 3 ----------------------------------------------------
         // Before anything is generated or compiled: a missing prerequisite
         // fails HERE, naming the command that fixes it (RFC-0065 D2). Not for
@@ -1291,7 +1299,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
             ));
             // Issue 2358 — the module a Rust image compiles through, refused
             // here by name rather than as a Kconfig warning inside west.
-            let zbase = zephyr_base(&root, args.zephyr_workspace.as_deref());
+            let zbase = zephyr_base(&root, args.zephyr_workspace.as_deref(), descriptor);
             missing.extend(crate::builder::preflight::check_zephyr_lang_rust(
                 descriptor,
                 zbase.as_deref(),
@@ -1311,7 +1319,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                 nano_ros_root.as_deref(),
                 &zephyr_runtime_remedy(
                     descriptor,
-                    zephyr_base(&root, args.zephyr_workspace.as_deref()).as_deref(),
+                    zephyr_base(&root, args.zephyr_workspace.as_deref(), descriptor).as_deref(),
                 ),
             ));
         }
@@ -1330,7 +1338,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
         // the stamp on every run.
         if planning == Planning::Preflight
             && driver == Driver::West
-            && zephyr_base(&root, args.zephyr_workspace.as_deref()).is_none()
+            && zephyr_base(&root, args.zephyr_workspace.as_deref(), descriptor).is_none()
         {
             return Err(crate::builder::preflight::ZephyrAbsent(format!(
                 "no Zephyr found, so `west build` cannot be run for `{image_id}`"
@@ -3397,7 +3405,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                 if let Some(nr) = nano_ros_root.as_deref() {
                     ensure_store_zephyr_patchset(
                         nr,
-                        zephyr_base(&root, args.zephyr_workspace.as_deref()).as_deref(),
+                        zephyr_base(&root, args.zephyr_workspace.as_deref(), descriptor).as_deref(),
                     )
                     .map_err(|e| eyre::eyre!("`{qual}`: {e:#}"))?;
                 }
@@ -3422,7 +3430,8 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                         board_zephyr_modules(
                             descriptor,
                             &board,
-                            zephyr_base(&root, args.zephyr_workspace.as_deref()).as_deref(),
+                            zephyr_base(&root, args.zephyr_workspace.as_deref(), descriptor)
+                                .as_deref(),
                         )
                         .map_err(|e| eyre::eyre!("`{qual}`: {e}"))?,
                     );
@@ -3483,7 +3492,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                 // there withholds the very command the message tells the user
                 // to run. `plan_builds` is also how the pipeline tests assert
                 // driver selection, which needs no workspace either.
-                let zbase = zephyr_base(&root, args.zephyr_workspace.as_deref());
+                let zbase = zephyr_base(&root, args.zephyr_workspace.as_deref(), descriptor);
                 if zbase.is_none() && !args.dry_run {
                     let opts = crate::builder::zephyr::west_args(&overlays);
                     let line = format!(
@@ -3512,8 +3521,13 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                          $NROS_ZEPHYR_WORKSPACE, \
                          $NROS_HOME/workspaces/zephyr/<line>, \
                          <workspace>/zephyr-workspace, \
-                         ../nano-ros-workspace[-4.4]; <line> is \
-                         $NROS_ZEPHYR_VERSION, default 3.7)"
+                         ../nano-ros-workspace[-4.4]; <line> is {zline}, \
+                         the board's)",
+                        zline = board_zephyr_line(
+                            std::env::var("NROS_ZEPHYR_VERSION").ok(),
+                            descriptor
+                        )
+                        .unwrap_or_else(|_| zephyr_line(None))
                     ))
                     .into());
                 }
@@ -4698,7 +4712,7 @@ fn print_next_steps(args: &Args, plans: &[ResolvedBuild]) {
         // Issue 2809 — the Zephyr tree this build used, which a printed west
         // line needs outside the west workspace. Only a Zephyr board asks.
         let zbase = (d.platform == crate::orchestration::board_descriptor::PlatformKind::Zephyr)
-            .then(|| zephyr_base(&root, args.zephyr_workspace.as_deref()))
+            .then(|| zephyr_base(&root, args.zephyr_workspace.as_deref(), d))
             .flatten();
         let steps = crate::cmd::build_next::next_steps(p, d, &qemu, zbase.as_deref());
         let budget = d.memory.map(|m| crate::cmd::build_size::Budget {
@@ -11195,8 +11209,16 @@ fn west_toolchain(
     )
 }
 
-fn zephyr_base(root: &std::path::Path, flag: Option<&std::path::Path>) -> Option<PathBuf> {
-    let line = zephyr_line(std::env::var("NROS_ZEPHYR_VERSION").ok());
+fn zephyr_base(
+    root: &std::path::Path,
+    flag: Option<&std::path::Path>,
+    descriptor: &crate::orchestration::board_descriptor::BoardDescriptor,
+) -> Option<PathBuf> {
+    // A line the board does not list was refused at planning
+    // ([`board_zephyr_line`]); falling back to the env's here only keeps a
+    // caller that skipped that check answering as before.
+    let env = std::env::var("NROS_ZEPHYR_VERSION").ok();
+    let line = board_zephyr_line(env.clone(), descriptor).unwrap_or_else(|_| zephyr_line(env));
     let store = zephyr_store_workspace(&crate::orchestration::store::root(), &line);
     let (base, rung) = zephyr_base_rung_with(
         flag,
@@ -11320,10 +11342,20 @@ fn zephyr_runtime_remedy(
     board: &crate::orchestration::board_descriptor::BoardDescriptor,
     zephyr_base: Option<&std::path::Path>,
 ) -> String {
-    let ws = zephyr_base.and_then(std::path::Path::parent).map_or_else(
-        || "<west workspace>".to_string(),
-        |p| p.display().to_string(),
-    );
+    // With no tree found, name the store's workspace for the board's own
+    // line: that is where `nros setup board` installs it.
+    let ws = zephyr_base
+        .and_then(std::path::Path::parent)
+        .map(std::path::Path::to_path_buf)
+        .or_else(|| {
+            board_zephyr_line(std::env::var("NROS_ZEPHYR_VERSION").ok(), board)
+                .ok()
+                .map(|line| zephyr_store_workspace(&crate::orchestration::store::root(), &line))
+        })
+        .map_or_else(
+            || "<west workspace>".to_string(),
+            |p| p.display().to_string(),
+        );
     format!(
         "nros setup board {} --zephyr-workspace {ws}",
         board.canonical_name()
@@ -11335,6 +11367,53 @@ fn zephyr_runtime_remedy(
 fn zephyr_line(env: Option<String>) -> String {
     env.filter(|v| !v.is_empty())
         .unwrap_or_else(|| "3.7".to_string())
+}
+
+/// The Zephyr line a build for `descriptor` resolves its workspace on.
+///
+/// The board's `[board.zephyr] lines` decide: `$NROS_ZEPHYR_VERSION` picks
+/// among them, and with it unset the default line (`3.7`) is taken when the
+/// board lists it, else the first line the board lists. A board that builds
+/// only on 4.4 therefore finds the 4.4 workspace with nothing exported, where
+/// the env-only rule sent it to 3.7's. An env naming a line the board does
+/// not list is refused, naming both: building on would configure the board
+/// against a tree it does not build on. A board that lists no lines keeps the
+/// env-only rule.
+fn board_zephyr_line(
+    env: Option<String>,
+    descriptor: &crate::orchestration::board_descriptor::BoardDescriptor,
+) -> Result<String, String> {
+    let lines: &[String] = descriptor.zephyr.as_ref().map_or(&[], |z| &z.lines);
+    board_zephyr_line_with(env, descriptor.canonical_name(), lines)
+}
+
+/// [`board_zephyr_line`] over the board's name and lines, for tests.
+fn board_zephyr_line_with(
+    env: Option<String>,
+    board: &str,
+    lines: &[String],
+) -> Result<String, String> {
+    let env = env.filter(|v| !v.is_empty());
+    if lines.is_empty() {
+        return Ok(zephyr_line(env));
+    }
+    match env {
+        Some(v) if lines.contains(&v) => Ok(v),
+        Some(v) => Err(format!(
+            "NROS_ZEPHYR_VERSION={v} asks for Zephyr {v}, but board `{board}` builds only \
+             on {} (its `[board.zephyr] lines`). Unset NROS_ZEPHYR_VERSION to take the \
+             board's line, or set it to one the board lists.",
+            lines.join(", ")
+        )),
+        None => {
+            let default = zephyr_line(None);
+            Ok(if lines.contains(&default) {
+                default
+            } else {
+                lines[0].clone()
+            })
+        }
+    }
 }
 
 /// `<store>/workspaces/zephyr/<line>` — `nros_zephyr_ws_store_dir`'s answer
@@ -13291,6 +13370,107 @@ mod zephyr_base_tests {
         assert_eq!(zephyr_line(None), "3.7");
         assert_eq!(zephyr_line(Some(String::new())), "3.7");
         assert_eq!(zephyr_line(Some("4.4".into())), "4.4");
+    }
+
+    /// The board's `[board.zephyr] lines` pick the Zephyr line: the env
+    /// chooses among them, the default line wins when listed, else the first
+    /// listed; an env line the board does not list is refused; a board that
+    /// lists none keeps the env-only rule.
+    #[test]
+    fn the_board_lines_decide_the_zephyr_line() {
+        let only_44 = ["4.4".to_string()];
+        let both = ["3.7".to_string(), "4.4".to_string()];
+        assert_eq!(board_zephyr_line_with(None, "b", &only_44).unwrap(), "4.4");
+        assert_eq!(
+            board_zephyr_line_with(Some(String::new()), "b", &only_44).unwrap(),
+            "4.4"
+        );
+        assert_eq!(
+            board_zephyr_line_with(Some("4.4".into()), "b", &only_44).unwrap(),
+            "4.4"
+        );
+        let err = board_zephyr_line_with(Some("3.7".into()), "b", &only_44).unwrap_err();
+        assert!(
+            err.contains("NROS_ZEPHYR_VERSION=3.7") && err.contains("`b`") && err.contains("4.4"),
+            "{err}"
+        );
+        assert_eq!(board_zephyr_line_with(None, "b", &both).unwrap(), "3.7");
+        assert_eq!(
+            board_zephyr_line_with(Some("4.4".into()), "b", &both).unwrap(),
+            "4.4"
+        );
+        assert_eq!(board_zephyr_line_with(None, "b", &[]).unwrap(), "3.7");
+        assert_eq!(
+            board_zephyr_line_with(Some("4.4".into()), "b", &[]).unwrap(),
+            "4.4"
+        );
+    }
+
+    /// An out-of-tree board that declares only Zephyr 4.4 resolves the
+    /// store's 4.4 workspace with nothing exported, though the 3.7 one is
+    /// installed too, and its runtime remedy names that workspace.
+    #[test]
+    fn an_out_of_tree_4_4_board_resolves_the_4_4_workspace() {
+        let t = tempfile::tempdir().unwrap();
+        let boards = t.path().join("boards");
+        let dir = boards.join("nros-board-xiao-zephyr");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("nros-board.toml"),
+            r#"[[board]]
+names = ["xiao-zephyr"]
+platform = "zephyr"
+toolchain = "stable"
+entry_kind = "zephyr-staticlib"
+supported_netstacks = []
+[board.zephyr]
+west_board = "xiao_rp2350/rp2350a/m33"
+lines = ["4.4"]
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("package.xml"),
+            r#"<package format="3"><name>nros_board_xiao_zephyr</name><export><nano_ros_provides kind="board" name="xiao-zephyr"/></export></package>"#,
+        )
+        .unwrap();
+        let nros = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let cat =
+            crate::orchestration::board_descriptor::BoardCatalog::load_with_extra(&nros, &[boards])
+                .unwrap();
+        let d = cat
+            .descriptors()
+            .iter()
+            .find(|d| d.answers_to("xiao-zephyr"))
+            .expect("the out-of-tree board");
+
+        let line = board_zephyr_line(None, d).unwrap();
+        assert_eq!(line, "4.4");
+        assert!(board_zephyr_line(Some("3.7".into()), d).is_err());
+
+        let store = t.path().join("store");
+        for l in ["3.7", "4.4"] {
+            let ws = zephyr_store_workspace(&store, l);
+            std::fs::create_dir_all(ws.join("zephyr")).unwrap();
+            std::fs::create_dir_all(ws.join(".west")).unwrap();
+        }
+        let project = t.path().join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let ws44 = zephyr_store_workspace(&store, "4.4");
+        let base = zephyr_base_with(
+            None,
+            None,
+            None,
+            Some(zephyr_store_workspace(&store, &line)),
+            &line,
+            &project,
+        );
+        assert_eq!(base, Some(ws44.join("zephyr")));
+        let remedy = zephyr_runtime_remedy(d, base.as_deref());
+        assert!(
+            remedy.ends_with(&format!("--zephyr-workspace {}", ws44.display())),
+            "{remedy}"
+        );
     }
 
     /// Issue 2916 -- a build dir configured against another Zephyr tree is
