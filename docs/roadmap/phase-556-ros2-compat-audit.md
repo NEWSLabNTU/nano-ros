@@ -1,12 +1,14 @@
 # Phase 556 — ROS 2 interface compatibility audit
 
-**Status (2026-11-18). IN PROGRESS: W0, W1, W3, W5, W6, W10, W11 and W12 are
-done. A first by-hand measurement of W2 to W6 found three gaps (W10 to W12),
-each held by an expected-failure test; W10, W11 and W12 are fixed and their
-tests are the plain check now. One question for the user (W13). A second
+**Status (2026-12-04). IN PROGRESS: W0 to W7, W10, W11, W12, W14 and W15
+are done; W8, W9 and W13 are open.** A first by-hand measurement of W2 to W6
+found three gaps (W10 to W12), each held by an expected-failure test; W10,
+W11 and W12 are fixed and their tests are the plain check now. A second
 measurement (W4 to W6, 2026-11-18) found one more gap, the unstated deadline,
-lifespan and liveliness of the zenoh graph token, fixed in W6; W4 stays open
-on W13's default interfaces.**
+lifespan and liveliness of the zenoh graph token, fixed in W6. W13's question
+was ruled by the user on 2026-11-13 (option (c)); what it still owes is the
+step 5 RAM measurement. W4 closed on 2026-12-04 under W11's ruling: its last
+difference is by design.
 **Update (2026-11-19): W2 and W7 are done.** W2's last queries (a set of an
 undeclared name and of the wrong type, `/parameter_events` content,
 `ros2 param load`, C and C++ nodes) are tests. By user ruling the same day,
@@ -266,19 +268,23 @@ Acceptance: as W2.
 
 ### W4 — `ros2 node info`
 
-- **Status:** OPEN (2026-11-18), on W13 only. Plain, in
+- **Status:** DONE (2026-12-04, closed under W11's ruling). Plain, in
   `ros2_cli_parity_interop`: `node_info_of_a_publisher_answers_as_stock_does`,
   `node_info_of_a_subscriber_answers_as_stock_does`,
   `node_info_of_a_service_server_answers_as_stock_does`,
   `node_info_of_a_service_client_answers_as_stock_does`,
   `node_info_of_an_action_server_answers_as_stock_does`,
   `node_info_of_an_action_client_answers_as_stock_does` (each with the
-  default node interfaces set aside), and W10's two-node test.
-  Expected-failure: `default_node_interfaces_compared_with_stock` (`/rosout`,
+  default node interfaces set aside), W10's two-node test, and
+  `default_node_interfaces_compared_with_stock` (`/rosout`,
   `/parameter_events` and the six parameter services, which a stock node has
-  and a nano-ros node did not by default), held for W13. W13 step 3 flipped
-  it: the publishers and services now match, and the one held line is the
-  `/parameter_events` subscription, a divergence W11 decided (RFC-0036).
+  and a nano-ros node did not by default). That one was held in
+  expected-failure form for W13; W13 step 3 made the publishers and services
+  match, and the one line left, the stock side's `/parameter_events`
+  subscription, is a divergence W11 decided (RFC-0036). On 2026-12-04 it
+  became the plain check with that line allowed by name: any other
+  difference fails. No expected-failure test is left in the file, so its
+  `hold_gap` helper went with it.
 
 Publishers, subscribers, service servers and clients, action servers and
 clients, as `ros2 node info` lists them for each node.
@@ -587,8 +593,8 @@ Progress (2026-11-14, step 3 of 5; the default is flipped):
 - No board knob was raised: the Nucleo-F767ZI states no queryable or
   publisher cap, and its serial talker's six parameter services fit the
   8-slot Zephyr queryable default, so it keeps the stock interfaces. Its RAM
-  (89.5 % before the flip) is not measured yet: if the image no longer
-  links, the step 5 run decides between a board knob and an opt-out.
+  (89.5 % before the flip) was measured after it: see issue 2772 below,
+  which made every Nucleo template fit with the stock interfaces on.
 - Tests: the service-list parity case compares the parameter services;
   W4-W6's `default_node_interfaces_compared_with_stock` is flipped to the
   one remaining difference (publishers and services match; the
@@ -624,8 +630,10 @@ Progress (2026-11-18, the refusal the default needs):
   image, whose entry cannot serve the parameter services, was refused at
   build (tier 2's `baremetal_levels_rtic_entry`); the default is now derived
   from the entry framework (`FRAMEWORKS_WITHOUT_NODE_SERVICES`). A
-  Nucleo-F767ZI Rust image no longer fits its 384 KiB SRAM, which is still
-  open there.
+  Nucleo-F767ZI Rust image no longer fit its 384 KiB SRAM; resolved there
+  on 2026-11-27, with every Nucleo and Pico W template row fitting with the
+  stock interfaces on (largest: the Rust action server, 251,264 B, 63.9 %
+  of the Nucleo's SRAM; 208,968 B, 77.3 % of the Pico W's).
 - Refinement, the parameter store's size (issue 2777, applying the user's
   2026-11-16 ruling: "sized from the DECLARED parameter count
   (contract/census/launch) with a small floor for the stock services"):

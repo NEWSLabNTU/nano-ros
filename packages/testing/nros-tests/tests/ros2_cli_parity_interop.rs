@@ -7,15 +7,16 @@
 //! after each side's own node name is replaced by `<node>`; nothing else is
 //! normalised unless a call site says so.
 //!
-//! Two kinds of test live here:
+//! Every test here is a plain check: the axis matches stock, and the test
+//! asserts the two answers are equal. Where a decided divergence makes one
+//! line differ by design (RFC-0036), the call site sets exactly that line
+//! aside, by name, and any other difference still fails. Nothing here is a
+//! skip.
 //!
-//! * **Plain** — the axis matches stock, and the test asserts the two
-//!   answers are equal.
-//! * **Expected-failure** — a measured gap, tracked by an issue named in the
-//!   test's source comment. The test asserts the recorded difference is still
-//!   there, so it stays green while the gap is real, and it FAILS the day the
-//!   answers agree, telling whoever fixed it to turn it into the plain check
-//!   ([`hold_gap`]). It is never a skip.
+//! A newly measured gap that is not by design goes in as an expected-failure
+//! test, tracked by an issue named in its source comment: it asserts the
+//! recorded difference is still there and FAILS the day the answers agree,
+//! telling whoever fixed it to turn it into the plain check. None is open now.
 //!
 //! The pairs (nano-ros fixture : stock peer):
 //!
@@ -80,38 +81,6 @@ fn require_stock_package(pkg: &str) {
              `ros-{DEFAULT_ROS_DISTRO}-{}`); the compatibility tests compare a nano-ros \
              node against it",
             pkg.replace('_', "-")
-        );
-    }
-}
-
-/// Holds a measured difference between nano-ros and stock in expected-failure
-/// form. `gap_present` recognises the recorded difference.
-///
-/// * the answers agree: the gap is fixed, and the test must be flipped to the
-///   plain check, so this FAILS saying so;
-/// * the recorded difference is there: passes;
-/// * they differ some other way: FAILS, because the test no longer measures
-///   what it records.
-fn hold_gap(c: &Compared, what: &str, gap_present: impl Fn(&Compared) -> bool) {
-    let Some(diff) = c.diff() else {
-        panic!(
-            "{what}: nano-ros now answers `ros2 {}` exactly as stock ROS 2 does. This test \
-             held that difference as a known gap so that a fix would be noticed. Change it to \
-             the plain compatibility check, asserting the two answers are equal \
-             (`Compared::assert_same`), and close the gap it tracked.\n\n{}",
-            c.query,
-            c.report()
-        );
-    };
-    if !gap_present(c) {
-        panic!(
-            "{what}: nano-ros and stock ROS 2 still answer `ros2 {}` differently, but not in \
-             the way this test records (- nano-ros only, + stock only):\n{diff}\n\nIf nano-ros \
-             changed this answer on purpose to match stock, change this test to the plain \
-             compatibility check (`Compared::assert_same`). Otherwise the answer moved and \
-             the recorded difference needs measuring again.\n\n{}",
-            c.query,
-            c.report()
         );
     }
 }
@@ -671,13 +640,18 @@ fn node_info_of_an_action_client_answers_as_stock_does() {
         .assert_same("the interfaces of a node calling the /fibonacci action");
 }
 
-/// A stock node publishes `/rosout` and `/parameter_events`, serves the six
-/// parameter services and (rclcpp) subscribes to `/parameter_events`. A
-/// nano-ros node has the same by default (phase-556 W13), all but the
-/// subscription, which phase-556 W11 decided it does not need (a set of
-/// `use_sim_time` is acted on where the parameter service applies it). That
-/// one line is held in expected-failure form so that any other change shows.
-// RFC-0036 "Graph interfaces a node has by default".
+/// Matches stock, but for one line: `ros2 node info` of the interfaces every
+/// node has by default. A stock node publishes `/rosout` and
+/// `/parameter_events`, serves the six parameter services and (rclcpp)
+/// subscribes to `/parameter_events`; a nano-ros node has all of them by
+/// default but the subscription.
+///
+/// By design, not a gap: a nano-ros node does not subscribe to
+/// `/parameter_events`, because a set of `use_sim_time` is acted on where the
+/// parameter service applies it. So the stock side's subscription line is the
+/// one difference allowed, and any other difference fails.
+// RFC-0036 "Graph interfaces a node has by default"; phase-556 W4 (closed
+// under the W11 ruling), W13.
 #[test]
 fn default_node_interfaces_compared_with_stock() {
     let pair = listener_pair();
@@ -703,12 +677,17 @@ fn default_node_interfaces_compared_with_stock() {
     let c = pair
         .ask_each("node info {node}", SETTLE, nano_ready, stock_ready)
         .filtered(node_info_lines);
-    hold_gap(&c, "the interfaces a node has by default", |c| {
-        let Some(d) = c.diff() else { return false };
-        // Only the stock side's `/parameter_events` subscription: the
-        // publishers and the parameter services match.
-        changed_lines(&d) == ["+     /parameter_events: rcl_interfaces/msg/ParameterEvent"]
-    });
+    // The publishers and the parameter services match; the stock side's
+    // `/parameter_events` subscription is the one line only it has.
+    let changed = c.diff().map(|d| changed_lines(&d)).unwrap_or_default();
+    assert_eq!(
+        changed,
+        ["+     /parameter_events: rcl_interfaces/msg/ParameterEvent"],
+        "the interfaces a node has by default: a nano-ros node must answer `ros2 node info` \
+         as a stock node does, but for the stock node's subscription to /parameter_events, \
+         which a nano-ros node does not make (- nano-ros only, + stock only).\n\n{}",
+        c.report()
+    );
 }
 
 /// Matches stock: `ros2 topic list -t` on a graph holding a node publishing
