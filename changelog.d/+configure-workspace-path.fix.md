@@ -1,0 +1,1 @@
+`nros configure <bringup>:<image>` no longer fails with a bare "No such file or directory": the positional argument is the workspace, so a missing workspace is refused naming the absolute path tried, and one shaped like an image selector points at `--census <bringup>:<image>` and `--image <image>`.
