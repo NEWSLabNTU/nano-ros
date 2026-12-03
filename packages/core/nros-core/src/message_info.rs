@@ -79,6 +79,8 @@ pub struct MessageInfo {
     reception_sequence_number: i64,
     /// Global identifier of the publisher
     publisher_gid: [u8; PUBLISHER_GID_SIZE],
+    /// Whether the publisher sits in this image (RFC-0125 D2)
+    from_intra_process: bool,
 }
 
 impl MessageInfo {
@@ -90,6 +92,7 @@ impl MessageInfo {
             publication_sequence_number: 0,
             reception_sequence_number: 0,
             publisher_gid: [0u8; PUBLISHER_GID_SIZE],
+            from_intra_process: false,
         }
     }
 
@@ -101,6 +104,7 @@ impl MessageInfo {
             publication_sequence_number: 0,
             reception_sequence_number: 0,
             publisher_gid: [0u8; PUBLISHER_GID_SIZE],
+            from_intra_process: false,
         }
     }
 
@@ -153,6 +157,21 @@ impl MessageInfo {
     /// publisher's id is zero".
     pub const fn publisher_gid(&self) -> &[u8; PUBLISHER_GID_SIZE] {
         &self.publisher_gid
+    }
+
+    /// Whether the sample came from a publisher in this image.
+    ///
+    /// `rmw_message_info_t::from_intra_process`. A backend that can tell
+    /// (zenoh: the attachment's gid is one of this image's publishers; Cyclone:
+    /// the writer's GUID prefix is this participant's) sets it; every other
+    /// backend leaves it `false`, so `false` means "remote, or not known".
+    pub const fn from_intra_process(&self) -> bool {
+        self.from_intra_process
+    }
+
+    /// Set whether the sample came from a publisher in this image.
+    pub fn set_from_intra_process(&mut self, local: bool) {
+        self.from_intra_process = local;
     }
 
     /// Set the source timestamp

@@ -496,6 +496,10 @@ pub struct ZenohPublisher {
     /// keyexpr it declares (`ZenohSession::entity_identity`). All-zero until
     /// then, which is the ABI's spelling for "unknown", never an identity.
     rmw_gid: [u8; RMW_GID_SIZE],
+    /// `rmw_gid`'s entry in the image's table of its own publishers, so a
+    /// same-image subscriber reads `from_intra_process` (RFC-0125 D2). Freed
+    /// with the publisher.
+    local_gid: Option<super::local_gids::LocalGid>,
     /// Sequence number counter (atomic for interior mutability)
     sequence_counter: AtomicSeqCounter,
     /// Liveliness token for ROS 2 graph discovery (kept alive for publisher lifetime)
@@ -731,6 +735,7 @@ impl ZenohPublisher {
         Ok(Self {
             publisher,
             rmw_gid: [0u8; RMW_GID_SIZE],
+            local_gid: None,
             sequence_counter: AtomicSeqCounter::new(0),
             _liveliness: liveliness,
             #[cfg(feature = "lending")]
@@ -920,6 +925,7 @@ impl ZenohPublisher {
     /// See the `rmw_gid` field.
     pub(super) fn set_gid(&mut self, gid: [u8; RMW_GID_SIZE]) {
         self.rmw_gid = gid;
+        self.local_gid = super::local_gids::register(&gid);
     }
 
     /// The attachment's source timestamp: the platform's WALL clock in ns

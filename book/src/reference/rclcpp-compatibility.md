@@ -222,7 +222,9 @@ auto sub = node->create_subscription<std_msgs::msg::Int32>(
 `get_rmw_message_info()` carries `source_timestamp`, `received_timestamp`,
 `publication_sequence_number`, `reception_sequence_number` and the 24-byte
 `publisher_gid`, as the backend reported them. A backend that reports none
-(XRCE, uORB) leaves every field zero. `from_intra_process` is always `false`.
+(XRCE, uORB) leaves every field zero. `from_intra_process` is `true` for a
+sample from a publisher in the same image on zenoh and Cyclone DDS, and always
+`false` on XRCE and uORB.
 `SubscriptionOptions::message_info = true` with a
 callback that takes no `MessageInfo` aborts the create, because it would
 otherwise configure nothing.

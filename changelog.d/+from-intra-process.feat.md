@@ -1,0 +1,1 @@
+A subscription callback's message info now says whether the sample came from a publisher in the same image (`from_intra_process`, in Rust `MessageInfo::from_intra_process()`, the C `rmw_message_info_t` and the C++ `rclcpp::MessageInfo`) on zenoh and Cyclone DDS. It was always `false` before.

@@ -46,8 +46,8 @@ struct RmwMessageInfo {
     uint64_t reception_sequence_number = 0;
     /// Which publisher sent it.
     RmwGid publisher_gid;
-    /// The sample never left the process. Not reported by any in-tree
-    /// backend: always `false`.
+    /// The sample came from a publisher in this image. zenoh and Cyclone DDS
+    /// report it; on XRCE and uORB it is always `false`.
     bool from_intra_process = false;
 };
 

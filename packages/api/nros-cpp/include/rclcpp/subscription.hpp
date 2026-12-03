@@ -873,6 +873,7 @@ inline ::rclcpp::MessageInfo message_info_from_ffi(const nros_cpp_message_info_t
     r.reception_sequence_number = c.reception_sequence_number;
     for (int i = 0; i < 24; ++i)
         r.publisher_gid.data[i] = c.publisher_gid[i];
+    r.from_intra_process = c.from_intra_process;
     // Carry "the backend reported nothing" through.
     return ::rclcpp::MessageInfo(r, c.has_info);
 }
