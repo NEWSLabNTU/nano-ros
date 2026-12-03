@@ -58,7 +58,7 @@ are the same keys as on every Zephyr board; see
 ## How big the heap is
 
 On mps2-an385, and on every Zephyr board with no MMU and no `USERSPACE`, an
-image that states no heap size gets the RAM its link leaves free as its
+image that leaves its heap size unstated gets the RAM its link leaves free as its
 heap, and the link refuses an image whose free RAM is below what it needs.
 [Size the heap on Zephyr](../build/configure-an-image.md#size-the-heap-on-zephyr)
 covers the boot lines, the refusals and when to state a size.
