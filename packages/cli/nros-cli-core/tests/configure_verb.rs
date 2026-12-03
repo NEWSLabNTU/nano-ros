@@ -813,3 +813,29 @@ fn census_and_migrate_flags_parse_and_refuse_a_writeless_configure() {
         );
     }
 }
+
+/// The positional argument is the WORKSPACE. One shaped like an image
+/// selector that names no directory is refused naming the path it tried and
+/// pointing at the flags that take a selector, not with a bare "No such file
+/// or directory".
+#[test]
+fn an_image_selector_given_as_the_workspace_names_the_path_and_the_flags() {
+    let selector = "no_such_bringup_5361:zephyr";
+    assert!(!std::path::Path::new(selector).exists());
+    let err = nros(&["configure", selector]).expect_err("no such workspace");
+    let tried = std::env::current_dir().unwrap().join(selector);
+    assert!(
+        err.contains(&format!("configure: workspace {}", tried.display())),
+        "{err}"
+    );
+    assert!(
+        err.contains("--census no_such_bringup_5361:zephyr") && err.contains("--image zephyr"),
+        "{err}"
+    );
+
+    // A path that is not selector-shaped is named, with no hint.
+    let missing = "no/such/workspace_5361";
+    let err = nros(&["configure", missing]).expect_err("no such workspace");
+    assert!(err.contains(missing), "{err}");
+    assert!(!err.contains("--census"), "{err}");
+}

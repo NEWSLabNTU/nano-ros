@@ -906,12 +906,42 @@ fn resolve_dir_of(project: &Path, build: &build::ResolvedBuild) -> Option<PathBu
 }
 
 /// The project: `dir`, else the working directory, canonical.
+///
+/// A workspace that does not resolve is refused naming the absolute path
+/// tried, and a positional shaped like an image selector gets a hint: the
+/// positional is the WORKSPACE, so `nros configure demo_bringup:zephyr` used
+/// to fail with an error that named no path at all.
 fn project_root(dir: Option<&Path>) -> Result<PathBuf> {
+    let cwd = std::env::current_dir().wrap_err("configure: resolving cwd")?;
     let dir = match dir {
         Some(d) => d.to_path_buf(),
-        None => std::env::current_dir().wrap_err("configure: resolving cwd")?,
+        None => cwd.clone(),
     };
-    std::fs::canonicalize(&dir).wrap_err_with(|| format!("configure: {}", dir.display()))
+    std::fs::canonicalize(&dir).map_err(|e| workspace_error(&cwd, &dir, e))
+}
+
+/// The refusal for a workspace argument `dir` that did not canonicalize.
+fn workspace_error(cwd: &Path, dir: &Path, err: std::io::Error) -> eyre::Report {
+    let tried = cwd.join(dir);
+    let mut msg = format!("configure: workspace {}: {err}", tried.display());
+    if let Some((bringup, image)) = image_selector_shape(dir) {
+        msg.push_str(&format!(
+            "\n  the positional argument is the workspace directory; to name an image, \
+             use `nros configure --census {bringup}:{image}` or `nros configure --image {image}`"
+        ));
+    }
+    eyre::eyre!(msg)
+}
+
+/// `Some((bringup, image))` when `dir` reads as a `<bringup>:<image>` selector
+/// rather than a path: one component, one `:`, both halves non-empty.
+fn image_selector_shape(dir: &Path) -> Option<(&str, &str)> {
+    let s = dir.to_str()?;
+    if s.contains(['/', '\\']) {
+        return None;
+    }
+    let (bringup, image) = s.split_once(':')?;
+    (!bringup.is_empty() && !image.is_empty() && !image.contains(':')).then_some((bringup, image))
 }
 
 /// The ONE place configure writes the process environment: `Some` sets
