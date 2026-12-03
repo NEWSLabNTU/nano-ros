@@ -1,8 +1,8 @@
 # Phase 593 — An unstated Zephyr heap is the rest of RAM
 
-**Status (2026-12-03). OPEN: RFC-0034 D9 ruled 2026-11-30 (user); W0, W1, W2 and W3 done;
-W5 done (PR #5342 merged; the RPi Pico W's stated 64 KiB is PR #5344, its bench
-measurement GitHub #5343); W6 in review (PR #5359); W4's boot runs open.** Implements
+**Status (2026-12-04). DONE: RFC-0034 D9 ruled 2026-11-30 (user); every work item done.
+W5's last two boards merged in PRs #5342 and #5344 (the RPi Pico W's stated 64 KiB, its bench
+measurement GitHub #5343), W6 in PR #5359, and W4's boot runs are recorded below.** Implements
 [RFC-0034 D9](../design/0034-platform-layer-split.md). Closes
 [issue 3055](../issues/3055-zephyr-rust-default-heap-overflows-small-ram.md).
 
@@ -235,11 +235,12 @@ What the numbers decide for W4:
 
 ### W4 — libc gets a fixed arena
 
-- **Owner:** unassigned.
-- **Status:** OPEN. The size is chosen (2026-12-02): 4 KiB, about 46 times W0's
+- **Owner:** nros 241.
+- **Status:** DONE (2026-12-04). The size is chosen (2026-12-02): 4 KiB, about 46 times W0's
   88 B zenoh peak. Zephyr's 16 KiB measures nothing here, and on mr_canhubk3
   the 12 KiB difference decides whether the C++ talker's arena reaches its
-  floor (table below). The boot runs against a live peer remain.
+  floor (table below). The boot runs are below: every W0 image boots, none
+  exhausts libc, and the worst zenoh libc peak is 92 B, 44 times under 4 KiB.
 - **Arena against floor, per W0 survey row** (2026-12-02, arithmetic from the
   survey: free RAM, plus the fixed heap the image no longer carries, minus
   the 4 KiB libc arena and up to 16 B of alignment; the floor check allows
@@ -274,6 +275,43 @@ What the numbers decide for W4:
 - **Acceptance:** each W0 image boots and runs its 20 s against a live peer
   with no libc exhaustion. The libc peak reported is below the chosen size
   by at least the stated headroom.
+
+#### Boot runs (2026-12-04, host 241, mps2-an385 under QEMU, main 727d87bc97)
+
+W0's method and images, unchanged: each default template is built with an
+`os_config` fragment setting `CONFIG_SYS_HEAP_RUNTIME_STATS=y` and
+`CONFIG_QEMU_EXTRA_FLAGS="-s"`, run with `nros run` against an auto-started
+zenoh router, and read with gdb from `z_malloc_heap`'s `max_allocated_bytes`
+15 s after its expect line (talkers) or 40 s after boot. "Exhaustion" is a
+case-insensitive search of the console for `exhaust`, `malloc failed` and
+`ENOMEM`. As in W0 the peer is the router only, so the listener, server and
+client rows exchange no data and are a lower bound.
+
+| Image (default template) | RMW | Published | libc peak (of 4 KiB) | Exhaustion | nano-ros arena | nano-ros heap peak |
+| --- | --- | --- | --- | --- | --- | --- |
+| talker, C | zenoh | 26 lines | 92 B | none | 3,841,616 B | 31,528 B |
+| talker, C++ | zenoh | 25 lines | 92 B | none | 3,844,304 B | 31,544 B |
+| talker, Rust | zenoh | 25 lines | 92 B | none | 3,845,440 B | 33,592 B |
+| listener, C | zenoh | n/a | 92 B | none | 3,839,376 B | 30,488 B |
+| listener, C++ | zenoh | n/a | 92 B | none | 3,845,200 B | 30,504 B |
+| service server, C++ | zenoh | n/a | 92 B | none | 3,842,192 B | 30,856 B |
+| service client, C++ | zenoh | n/a | 92 B | none | 3,842,704 B | 31,984 B |
+| action server, C++ | zenoh | n/a | 92 B | none | 3,817,936 B | 44,464 B |
+| action client, C++ | zenoh | n/a | 92 B | none | 3,667,920 B | 39,288 B |
+| talker, C | Cyclone | none in the window | 41,393 B (of 256 KiB) | none | not printed | not printed |
+| talker, C++ | Cyclone | none in the window | 41,653 B (of 256 KiB) | none | not printed | not printed |
+
+What the rows show:
+- **The 4 KiB arena holds.** Every zenoh image peaks at 92 B of libc, 4 B
+  above W0's 88 B and about 44 times under 4 KiB. The headroom is for user
+  code that allocates through `new` or the standard containers, which the
+  Kconfig help states.
+- **The nano-ros heap is the rest of RAM in every zenoh image** (about
+  3.67 to 3.85 MB on mps2-an385), and each peak is at or below its W0
+  number at the old fixed sizes.
+- **Cyclone is untouched**, as W4 intends: both talkers reproduce W0's libc
+  peaks exactly, inside Cyclone's own 256 KiB, and as in W0 print no console
+  lines within the window under QEMU.
 
 ### W5 — Board heap knobs go
 
@@ -353,7 +391,7 @@ What the numbers decide for W4:
 ### W6 — Docs
 
 - **Owner:** nros 241.
-- **Status:** OPEN (in review, PR #5359). The heap section is "Size the heap on
+- **Status:** DONE (2026-12-03, PR #5359). The heap section is "Size the heap on
   Zephyr" in the book's *Configure an image* page; the Zephyr platform page
   and *Add a board* point to it, and the Kconfig help carries the same
   paragraph.
