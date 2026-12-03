@@ -2,7 +2,10 @@
 # publish-nightly.sh — publish one nightly's verified assets (RFC-0148 D1,
 # phase-595 W1). Called by release-nightly.yml after both checks passed.
 #
-#   publish-nightly.sh --version nightly-YYYY-MM-DD --sha <commit> --notes <file> <asset>...
+#   publish-nightly.sh --version nightly-YYYY-MM-DD --sha <commit> --notes <file>
+#                      [--arches "x86_64 arm64"] <asset>...
+#
+# `--arches` names every host the nightly must carry; one missing refuses (exit 2).
 #
 # 1. The dated prerelease `nros-<version>` at <sha>, with every asset. A re-run
 #    of the same night replaces its assets rather than failing on the tag.
@@ -18,12 +21,13 @@
 set -euo pipefail
 
 ROLLING=nros-nightly
-version="" sha="" notes=""
+version="" sha="" notes="" arches=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --version) version="$2"; shift 2 ;;
         --sha) sha="$2"; shift 2 ;;
         --notes) notes="$2"; shift 2 ;;
+        --arches) arches="$2"; shift 2 ;;
         --) shift; break ;;
         -*) echo "publish-nightly: unknown option $1" >&2; exit 2 ;;
         *) break ;;
@@ -37,6 +41,17 @@ done
 [ $# -gt 0 ] || { echo "publish-nightly: no assets" >&2; exit 2; }
 for a in "$@"; do
     [ -s "$a" ] || { echo "publish-nightly: asset '$a' is missing or empty" >&2; exit 2; }
+done
+# `--arches "x86_64 arm64"`: every named arch's tarball must be among the
+# assets, or nothing is published. A build row that went missing (an arch
+# dropped from the matrix, an artifact never uploaded) would otherwise ship a
+# nightly for fewer hosts than promised, silently.
+for arch in $arches; do
+    found=0
+    for a in "$@"; do
+        [ "$(basename "$a")" = "nros-linux-$arch.tar.zst" ] && found=1
+    done
+    [ "$found" = 1 ] || { echo "publish-nightly: no nros-linux-$arch.tar.zst among the assets; refusing to publish a nightly without it" >&2; exit 2; }
 done
 repo="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is unset}"
 

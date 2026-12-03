@@ -130,6 +130,11 @@ on:
         required: false
         default: true
         type: boolean
+      arm64_hosted:
+        description: "also build nros-linux-arm64 on GitHub's hosted ubuntu-22.04-arm runner (the nightly's row; user ruling 2026-12-04)"
+        required: false
+        default: false
+        type: boolean
   # RFC-0148 D1 / phase-595 W1: `release-nightly.yml` calls this workflow as a
   # rehearsal of the commit it chose (`ref`), with no images, and publishes the
   # verified assets as a prerelease itself. A rehearsal never publishes here, so
@@ -159,6 +164,14 @@ on:
       images:
         required: false
         default: true
+        type: boolean
+      # User ruling 2026-12-04: the nightly builds its arm64 asset on GitHub's
+      # hosted `ubuntu-22.04-arm` runner (the island host on rtss orin is
+      # aarch64). Without it, the arm64 row is the self-hosted one behind
+      # `vars.NROS_ARM64_RUNNER_READY` (phase-551 W8), unchanged.
+      arm64_hosted:
+        required: false
+        default: false
         type: boolean
 
 concurrency:
@@ -354,21 +367,24 @@ jobs:
   build:
     name: build + verify nros-linux-${{ matrix.arch }}
     needs: [lanes, island-shaped-workspace]
-    # phase-551 W8: one row per asset. `x86_64` always; `arm64` only when its
-    # self-hosted runner is registered (`vars.NROS_ARM64_RUNNER_READY`), so the
-    # row is absent, never queued, before then. The asset name is
+    # phase-551 W8: one row per asset. `x86_64` always; `arm64` when asked for
+    # on GitHub's hosted arm runner (`arm64_hosted`, the nightly's row, user
+    # ruling 2026-12-04), else only when its self-hosted runner is registered
+    # (`vars.NROS_ARM64_RUNNER_READY`), so the row is absent, never queued,
+    # before then. `host` says which: `hosted` or `self`. The asset name is
     # `nros-linux-<arch>`, the key `scripts/install.sh` maps `uname -m` to.
     strategy:
       fail-fast: false
       matrix:
         arch: [x86_64]
-        include: ${{ fromJSON(vars.NROS_ARM64_RUNNER_READY == 'true' && '[{"arch":"arm64"}]' || '[]') }}
+        include: ${{ fromJSON(inputs.arm64_hosted && '[{"arch":"arm64","host":"hosted"}]' || (vars.NROS_ARM64_RUNNER_READY == 'true' && '[{"arch":"arm64","host":"self"}]' || '[]')) }}
     # 22.04, not `latest`: the binary links the runner's glibc, and a newer one
     # will not run on the LTS the book's install instructions target. The floor
     # is a property of the release, so it is pinned rather than inherited. The
-    # arm64 runner is the same LTS (its registration requirement), and the
-    # installed-track probe reads the one pinned base this names for x86_64.
-    runs-on: ${{ matrix.arch == 'arm64' && fromJSON('["self-hosted","linux","ARM64","nros-arm64"]') || 'ubuntu-22.04' }}
+    # arm64 runners are the same LTS (`ubuntu-22.04-arm`, or the self-hosted
+    # one's registration requirement), and the installed-track probe reads the
+    # one pinned base this names for x86_64.
+    runs-on: ${{ matrix.host == 'self' && fromJSON('["self-hosted","linux","ARM64","nros-arm64"]') || (matrix.arch == 'arm64' && 'ubuntu-22.04-arm' || 'ubuntu-22.04') }}
     # x86_64: longest green run 8.7 min (n=13). arm64 has no run yet, so the
     # bound is 60 for both rows until its first green run is measured; then
     # twice the longer of the two.
@@ -416,8 +432,9 @@ jobs:
       # RESOLVE FIRST, and capture the status: a `$(…)` in argument position
       # discards it and `apt-get install` with no packages exits 0, so a failed
       # resolve installs nothing and the step goes green (issue 1466).
+      # Every GitHub-hosted row has `sudo`, the arm one included.
       - name: Install zstd
-        if: ${{ matrix.arch == 'x86_64' }}
+        if: ${{ matrix.arch == 'x86_64' || matrix.host == 'hosted' }}
         run: |
           if ! pkgs="$(python3 scripts/sdk/prereq-packages.py --manager apt zstd)"; then
             echo "::error::prereq-packages.py could not resolve zstd from nros-sdk-index.toml"
@@ -437,7 +454,9 @@ jobs:
       # phase-551 W8 — the self-hosted arm64 runner gets no `sudo`: a missing
       # tool is the runner's provisioning, so this names it rather than
       # installing it. The list is the hosted step's above, plus what the
-      # hosted image already carries.
+      # hosted image already carries. It runs on the hosted arm row too, after
+      # the install above: that image's toolchain is GitHub's, and a tool it
+      # stops carrying should be named here, not met 20 minutes into a build.
       - name: Check the arm64 runner's prerequisites
         if: ${{ matrix.arch == 'arm64' }}
         run: |
@@ -448,7 +467,7 @@ jobs:
           python3 -c 'import tomllib' 2>/dev/null || python3 -c 'import tomli' 2>/dev/null \
               || missing="$missing python3-tomli"
           if [ -n "$missing" ]; then
-              echo "::error::the arm64 runner lacks:$missing (phase-551 W8 runner requirements; it is provisioned without sudo)" >&2
+              echo "::error::the arm64 runner (${{ matrix.host }}) lacks:$missing (phase-551 W8 runner requirements)" >&2
               exit 1
           fi
           test "$(uname -m)" = aarch64 || { echo "::error::an nros-arm64 runner reports $(uname -m)" >&2; exit 1; }
