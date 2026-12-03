@@ -2212,3 +2212,270 @@ fn a_service_request_reports_its_clients_identity() {
     drop(server);
     session.close().expect("Failed to close session");
 }
+
+// ---------------------------------------------------------------------------
+// RFC-0125 D2 (phase-563 W2) — `from_intra_process` and matched-only wire
+// publish.
+// ---------------------------------------------------------------------------
+
+fn client_config(locator: &str) -> TransportConfig<'_> {
+    TransportConfig {
+        locator: Some(locator),
+        mode: SessionMode::Client,
+        properties: &[],
+        node_name: "",
+        namespace: "",
+        domain_id: 0,
+    }
+}
+
+/// A CDR-encapsulated payload of `len` bytes (header + a counter).
+fn cdr_payload(len: usize, n: u32) -> Vec<u8> {
+    let mut v = vec![0u8; len];
+    v[..4].copy_from_slice(&[0x00, 0x01, 0x00, 0x00]);
+    v[4..8].copy_from_slice(&n.to_le_bytes());
+    v
+}
+
+/// Spin `session` until `sub` has data or `within` passes.
+fn wait_for_data(
+    session: &mut <ZenohTransport as Transport>::Session,
+    sub: &<<ZenohTransport as Transport>::Session as Session>::SubscriptionHandle,
+    within: Duration,
+) -> bool {
+    let deadline = std::time::Instant::now() + within;
+    while !sub.has_data() {
+        let _ = session.spin_once(10);
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+    }
+    true
+}
+
+/// A sample from a publisher in this image says so (`from_intra_process`),
+/// on the default build: same-session delivery is zenoh-pico's own loopback.
+#[test]
+fn a_sample_from_this_image_reports_from_intra_process() {
+    let router = router();
+    let locator = router.locator();
+    let mut session = ZenohTransport::open(&client_config(&locator))
+        .unwrap_or_else(|e| panic!("could not open a client session on {locator}: {e:?}"));
+    let topic = TopicInfo::new("test/from_intra_process", "Int32", "hash563");
+    let mut subscriber = session
+        .create_subscription(&topic, QoSProfile::default())
+        .expect("create_subscription");
+    let publisher = session
+        .create_publisher(&topic, QoSProfile::default())
+        .expect("create_publisher");
+    thread::sleep(Duration::from_millis(500));
+
+    publisher
+        .publish_raw(&cdr_payload(8, 7))
+        .expect("publish_raw");
+    assert!(
+        wait_for_data(&mut session, &subscriber, Duration::from_secs(5)),
+        "the same-image sample never arrived"
+    );
+    let mut buf = [0u8; 64];
+    let (_, info) = subscriber
+        .take_serialized_with_info(&mut buf)
+        .expect("take_serialized_with_info")
+        .expect("the sample is takeable");
+    let info = info.expect("a sample from a nano-ros publisher carries its attachment");
+    assert!(
+        info.from_intra_process(),
+        "a sample published in this image must report from_intra_process"
+    );
+    drop(publisher);
+    drop(subscriber);
+    session.close().expect("close");
+}
+
+/// A TCP relay between a session and its router that counts the bytes the
+/// session SENDS — what this image puts on the wire.
+struct UplinkMeter {
+    locator: String,
+    up: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl UplinkMeter {
+    fn start(router_locator: &str) -> Self {
+        use std::{
+            io::{Read, Write},
+            net::{TcpListener, TcpStream},
+            sync::atomic::Ordering,
+        };
+        let target = router_locator
+            .strip_prefix("tcp/")
+            .unwrap_or_else(|| panic!("the meter relays a tcp locator, not {router_locator}"))
+            .to_string();
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind the relay");
+        let port = listener.local_addr().expect("relay address").port();
+        let up = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = up.clone();
+        thread::spawn(move || {
+            for client in listener.incoming() {
+                let Ok(client) = client else { return };
+                let Ok(server) = TcpStream::connect(&target) else {
+                    return;
+                };
+                let (mut c_rx, mut s_tx) =
+                    (client.try_clone().unwrap(), server.try_clone().unwrap());
+                let (mut s_rx, mut c_tx) = (server, client);
+                let counter = counter.clone();
+                thread::spawn(move || {
+                    let mut buf = [0u8; 16 * 1024];
+                    while let Ok(n) = c_rx.read(&mut buf) {
+                        if n == 0 || s_tx.write_all(&buf[..n]).is_err() {
+                            break;
+                        }
+                        counter.fetch_add(n, Ordering::Relaxed);
+                    }
+                });
+                thread::spawn(move || {
+                    let mut buf = [0u8; 16 * 1024];
+                    while let Ok(n) = s_rx.read(&mut buf) {
+                        if n == 0 || c_tx.write_all(&buf[..n]).is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+        Self {
+            locator: format!("tcp/127.0.0.1:{port}"),
+            up,
+        }
+    }
+
+    fn sent(&self) -> usize {
+        self.up.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+/// Matched-only wire publish (`NROS_RMW_MATCHED_ONLY_WIRE=1`): a same-image
+/// subscriber receives every sample with no remote peer, the wire carries
+/// none of them, and once a remote subscriber matches it receives too.
+///
+/// The wire is measured, not inferred: the publishing session reaches its
+/// router through [`UplinkMeter`], so "nothing on the wire" is a byte count.
+/// The test prints the delay before the first remote sample and the bytes the
+/// unmatched phase did not send, which is the evidence RFC-0125 Decision 1
+/// asks for before the default changes.
+///
+/// Needs a shim built with the knob AND a two-session pool (the remote
+/// subscriber is a second session in this process): the `matched_only` lane
+/// of `just test-zpico-multisession`. Ignored in any other build, so a knob
+/// that failed to reach the shim selects no test there (nextest exits 4).
+#[test]
+#[cfg_attr(
+    not(all(zpico_matched_only_wire, zpico_multi_session)),
+    ignore = "needs a shim built with NROS_RMW_MATCHED_ONLY_WIRE=1 and NROS_ZENOH_MAX_SESSIONS>=2 — `just test-zpico-multisession`"
+)]
+fn matched_only_wire_publishes_locally_until_a_remote_subscriber_matches() {
+    const SAMPLES: u32 = 200;
+    const LEN: usize = 256;
+
+    let router = router();
+    let router_locator = router.locator();
+    let meter = UplinkMeter::start(&router_locator);
+
+    let mut image = ZenohTransport::open(&client_config(&meter.locator))
+        .unwrap_or_else(|e| panic!("could not open the image session via the meter: {e:?}"));
+    let topic = TopicInfo::new("test/matched_only_wire", "Int32", "hash563w2");
+    let mut local_sub = image
+        .create_subscription(&topic, QoSProfile::default())
+        .expect("create the same-image subscription");
+    let publisher = image
+        .create_publisher(&topic, QoSProfile::default())
+        .expect("create_publisher");
+    thread::sleep(Duration::from_secs(1));
+
+    // Phase 1 — no remote subscriber: every sample reaches the same-image
+    // subscriber, and none reaches the wire.
+    let before = meter.sent();
+    let mut buf = [0u8; 1024];
+    for n in 0..SAMPLES {
+        publisher
+            .publish_raw(&cdr_payload(LEN, n))
+            .expect("publish_raw");
+        assert!(
+            wait_for_data(&mut image, &local_sub, Duration::from_secs(2)),
+            "sample {n} never reached the same-image subscriber"
+        );
+        let (len, info) = local_sub
+            .take_serialized_with_info(&mut buf)
+            .expect("take")
+            .expect("takeable");
+        assert_eq!(len, LEN, "sample {n} arrived whole");
+        assert_eq!(&buf[4..8], &n.to_le_bytes(), "sample {n} arrived in order");
+        assert!(
+            info.expect("the attachment travels with the local sample")
+                .from_intra_process(),
+            "a locally delivered sample reports from_intra_process"
+        );
+    }
+    let unmatched = meter.sent() - before;
+    let payload_bytes = SAMPLES as usize * LEN;
+    eprintln!(
+        "[matched-only] {SAMPLES} samples x {LEN} B with no remote subscriber: \
+         {unmatched} B sent, {payload_bytes} B of payload kept off the wire"
+    );
+    assert!(
+        unmatched < LEN * 4,
+        "with no remote subscriber the image sent {unmatched} B for {payload_bytes} B \
+         of payload — the samples went on the wire"
+    );
+
+    // Phase 2 — a remote subscriber matches: it receives, and the wire turns on.
+    let mut remote = ZenohTransport::open(&client_config(&router_locator))
+        .unwrap_or_else(|e| panic!("second session refused ({e:?}) in a two-session build"));
+    let mut remote_sub = remote
+        .create_subscription(&topic, QoSProfile::default())
+        .expect("create the remote subscription");
+    let matched_from = std::time::Instant::now();
+    let before = meter.sent();
+    let mut first_remote: Option<Duration> = None;
+    let mut n = SAMPLES;
+    while first_remote.is_none() && matched_from.elapsed() < Duration::from_secs(15) {
+        publisher
+            .publish_raw(&cdr_payload(LEN, n))
+            .expect("publish_raw");
+        n += 1;
+        // Keep the local ring drained; every sample still arrives there.
+        if wait_for_data(&mut image, &local_sub, Duration::from_secs(2)) {
+            let _ = local_sub.take_serialized_with_info(&mut buf);
+        }
+        if wait_for_data(&mut remote, &remote_sub, Duration::from_millis(50)) {
+            first_remote = Some(matched_from.elapsed());
+        }
+    }
+    let delay = first_remote.expect(
+        "the remote subscriber received nothing within 15 s of declaring — \
+         the wire never turned on for a matched remote subscriber",
+    );
+    let (len, info) = remote_sub
+        .take_serialized_with_info(&mut buf)
+        .expect("remote take")
+        .expect("remote takeable");
+    assert_eq!(len, LEN, "the remote sample arrived whole");
+    let sent = meter.sent() - before;
+    eprintln!(
+        "[matched-only] first remote sample {} ms after the remote subscriber \
+         declared; {sent} B sent meanwhile",
+        delay.as_millis()
+    );
+    assert!(
+        sent >= LEN,
+        "the remote subscriber received a sample, so the image must have sent one \
+         ({sent} B through the meter)"
+    );
+    assert!(info.is_some(), "the remote sample carries its attachment");
+
+    drop(publisher);
+    drop(local_sub);
+    drop(remote_sub);
+    image.close().expect("close the image session");
+    remote.close().expect("close the remote session");
+}

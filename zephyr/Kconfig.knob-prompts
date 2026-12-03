@@ -302,6 +302,9 @@ config NROS_PARAMS_SERVICE_INBOX_DEPTH
 config NROS_RMW_LOCAL_QUERYABLE
     int "Same-session query delivery (-1 = derive, 0 = off, 1 = on)"
 
+config NROS_RMW_MATCHED_ONLY_WIRE
+    bool "Publish on the wire only while a remote subscriber is matched"
+
 config NROS_SERVICE_INBOX_BYTES
     int "Service inbox slot size (bytes, -1 = derive)"
 

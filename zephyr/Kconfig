@@ -2235,6 +2235,26 @@ config NROS_RMW_LOCAL_QUERYABLE
       names no backend. Only the zenoh backend consumes it.
 
 
+# prompt: Publish on the wire only while a remote subscriber is matched
+config NROS_RMW_MATCHED_ONLY_WIRE
+    bool
+    default n
+    help
+      Matched-only wire publish. Every publisher of the image still delivers
+      to subscribers in the same image, and sends on the wire only while a
+      subscriber outside the image is matched. A topic that nothing off the
+      image listens to then costs no wire traffic.
+
+      zenoh: each publisher is declared for remote destinations only, so
+      zenoh-pico's write filter skips the send while no remote subscriber
+      matches, and the shim delivers to same-image subscribers itself.
+      XRCE refuses it: the agent owns matching, so the client cannot tell.
+
+      The cost is a behaviour change for a topic a host tool reads: the
+      first sample a newly matched remote subscriber receives is the first
+      one published after discovery matched it. Off by default.
+
+
 # prompt: Service inbox slot size (bytes, -1 = derive)
 config NROS_SERVICE_INBOX_BYTES
     int

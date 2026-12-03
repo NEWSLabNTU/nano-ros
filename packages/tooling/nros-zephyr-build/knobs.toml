@@ -2283,6 +2283,32 @@ names no backend. Only the zenoh backend consumes it.
 '''
 
 [[knob]]
+key = "rmw.matched_only_wire"
+scope = "image"
+class = "public"
+type = "bool"
+prompt = "Publish on the wire only while a remote subscriber is matched"
+kconfig_if = "NROS_RMW_ZENOH"
+kconfig_attrs = [
+    "default n",
+]
+help = '''
+Matched-only wire publish. Every publisher of the image still delivers
+to subscribers in the same image, and sends on the wire only while a
+subscriber outside the image is matched. A topic that nothing off the
+image listens to then costs no wire traffic.
+
+zenoh: each publisher is declared for remote destinations only, so
+zenoh-pico's write filter skips the send while no remote subscriber
+matches, and the shim delivers to same-image subscribers itself.
+XRCE refuses it: the agent owns matching, so the client cannot tell.
+
+The cost is a behaviour change for a topic a host tool reads: the
+first sample a newly matched remote subscriber receives is the first
+one published after discovery matched it. Off by default.
+'''
+
+[[knob]]
 key = "rmw.max_backends"
 scope = "image"
 class = "public"

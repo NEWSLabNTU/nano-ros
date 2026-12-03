@@ -67,6 +67,13 @@ pub struct ShimConfig {
     /// same value writes `Z_FEATURE_UNICAST_PEER`, so the shim and the library
     /// cannot disagree.
     pub point_to_point_peer: bool,
+    // RFC-0125 D2 (phase-563 W2).
+    /// Matched-only wire publish (`ZPICO_MATCHED_ONLY_WIRE`, the
+    /// `rmw.matched_only_wire` knob): every publisher is declared for remote
+    /// destinations only, so zenoh-pico's write filter skips the wire while
+    /// no remote subscriber matches, and the shim delivers to same-image
+    /// subscribers itself.
+    pub matched_only_wire: bool,
     pub max_pending_gets: usize,
     /// Size of the C shim's session pool
     /// (`ZPICO_MAX_SESSIONS`, default 1). A single-session target keeps the
@@ -247,6 +254,12 @@ impl ShimConfig {
             (
                 "ZPICO_GRAPH_DISCOVERY",
                 u8::from(self.graph_discovery).to_string(),
+            ),
+            // Unconditional, like ZPICO_GRAPH_DISCOVERY: the shim's own
+            // fallback is 0, and stating it keeps both lanes explicit.
+            (
+                "ZPICO_MATCHED_ONLY_WIRE",
+                u8::from(self.matched_only_wire).to_string(),
             ),
             ("ZPICO_MAX_PENDING_GETS", self.max_pending_gets.to_string()),
             ("ZPICO_MAX_SESSIONS", self.max_sessions.to_string()),
@@ -1392,6 +1405,7 @@ int32_t zpico_init(void);\n";
             graph_cache_size: 4096,
             graph_discovery: true,
             point_to_point_peer: false,
+            matched_only_wire: false,
             max_pending_gets: 5,
             max_sessions: 9,
             get_reply_buf_size: 6,
@@ -1425,6 +1439,7 @@ int32_t zpico_init(void);\n";
             graph_cache_size: 4096,
             graph_discovery: true,
             point_to_point_peer: false,
+            matched_only_wire: false,
             max_pending_gets: 5,
             max_sessions: 1,
             get_reply_buf_size: 6,
@@ -1493,6 +1508,7 @@ int32_t zpico_init(void);\n";
                 graph_cache_size: 4096,
                 graph_discovery: true,
                 point_to_point_peer: false,
+                matched_only_wire: false,
                 max_pending_gets: 5,
                 max_sessions: 1,
                 get_reply_buf_size: 6,

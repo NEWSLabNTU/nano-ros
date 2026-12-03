@@ -485,6 +485,21 @@ targets = ["loan_e2e"]
 env = { NROS_ZENOH_MAX_SESSIONS = "2" }
 scoped_target_dir = "zpico-multisession"
 
+# Matched-only wire publish (RFC-0125 D2): a shim built with the knob on, and
+# two sessions, since the evidence is a second, remote session matching. Its
+# own target dir: the knob is a build input like the session pool. The tests
+# are `#[ignore]`d in a build without it, so a knob that failed to reach the
+# shim selects no test and nextest exits 4 (an ERROR, as above).
+[[lane]]
+runner = "test-zpico-multisession"
+crate = "nros-rmw-zenoh"
+features = ["platform-posix"]
+tolerant = true
+targets = ["zenoh_integration"]
+filter = "matched_only"
+env = { NROS_ZENOH_MAX_SESSIONS = "2", NROS_RMW_MATCHED_ONLY_WIRE = "1" }
+scoped_target_dir = "zpico-matched-only"
+
 # test-all — `justfile`: the feature runs that need FIXTURES (`test-all`
 # depends on `_require-fixtures`; `required-features-tests` does not). Through
 # `_nextest-platform` (`via = "platform"`) where the targets are nros-tests

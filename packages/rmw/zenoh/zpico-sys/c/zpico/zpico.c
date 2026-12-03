@@ -2776,6 +2776,59 @@ int32_t zpico_is_open(zpico_session_t* session) {
     return s->session_open ? 1 : 0;
 }
 
+/*
+ * RFC-0125 D2 (phase-563 W2) -- matched-only wire publish.
+ *
+ * With ZPICO_MATCHED_ONLY_WIRE every publisher is declared with
+ * Z_LOCALITY_REMOTE, so zenoh-pico's write filter skips the wire while no
+ * REMOTE subscriber matches (a same-image subscriber no longer counts as a
+ * match). REMOTE also turns off zenoh-pico's own session-local loopback for
+ * that publisher, so this puts the sample to the same-image subscribers
+ * itself: a z_put limited to Z_LOCALITY_SESSION_LOCAL on the publisher's key,
+ * carrying the same attachment, which zenoh-pico delivers synchronously and
+ * never sends. The payload is a clone (a shared slice, no copy).
+ *
+ * A put with no declared publisher (zpico_put, the on-demand writers) has no
+ * write filter to ask, so it is unchanged: ANY, local and wire.
+ */
+#ifndef ZPICO_MATCHED_ONLY_WIRE
+#define ZPICO_MATCHED_ONLY_WIRE 0
+#endif
+#if ZPICO_MATCHED_ONLY_WIRE == 1 && Z_FEATURE_LOCAL_SUBSCRIBER != 1
+#error "ZPICO_MATCHED_ONLY_WIRE needs Z_FEATURE_LOCAL_SUBSCRIBER=1 for its same-image delivery"
+#endif
+
+static void zpico_deliver_locally(struct zpico_session* s, int32_t handle,
+                                  const z_loaned_bytes_t* payload, const uint8_t* attachment,
+                                  size_t attachment_len) {
+#if ZPICO_MATCHED_ONLY_WIRE == 1
+    z_owned_bytes_t local_payload;
+    if (z_bytes_clone(&local_payload, payload) < 0) {
+        return;
+    }
+    z_put_options_t opts;
+    z_put_options_default(&opts);
+    opts.allowed_destination = Z_LOCALITY_SESSION_LOCAL;
+    z_owned_bytes_t local_attachment;
+    if (attachment != NULL && attachment_len > 0) {
+        if (z_bytes_copy_from_buf(&local_attachment, attachment, attachment_len) < 0) {
+            z_bytes_drop(z_bytes_move(&local_payload));
+            return;
+        }
+        opts.attachment = z_bytes_move(&local_attachment);
+    }
+    const z_loaned_keyexpr_t* ke =
+        z_publisher_keyexpr(z_publisher_loan(&s->publishers[handle].publisher));
+    (void)z_put(z_session_loan(&s->session), ke, z_bytes_move(&local_payload), &opts);
+#else
+    (void)s;
+    (void)handle;
+    (void)payload;
+    (void)attachment;
+    (void)attachment_len;
+#endif
+}
+
 /**
  * Phase 124.E.3 — streamed publish.
  *
@@ -2859,6 +2912,7 @@ int32_t zpico_publish_streamed(zpico_session_t* session, int32_t handle, size_t 
         opts.attachment = z_bytes_move(&attachment_bytes);
     }
 
+    zpico_deliver_locally(s, handle, z_bytes_loan(&payload), attachment, attachment_len);
     if (z_publisher_put(z_publisher_loan(&s->publishers[handle].publisher), z_bytes_move(&payload),
                         &opts) < 0) {
         _zpico_report_link_tx_failures(s);
@@ -3159,6 +3213,9 @@ int32_t zpico_declare_publisher_ex(zpico_session_t* session, const char* keyexpr
      * (sent immediately, wire EXPRESS flag). Surfaced from TopicInfo::tx_express
      * through NrosRmwQos; harmless without batching. */
     pub_opts.is_express = (is_express != 0);
+#if ZPICO_MATCHED_ONLY_WIRE == 1
+    pub_opts.allowed_destination = Z_LOCALITY_REMOTE;
+#endif
     /* Issue 2001 — what a put does when ANOTHER thread holds the transport TX
      * mutex. Data sends serialise on the session's transport lock first
      * (`_z_send_n_msg`, issue 0899), so that other thread is the lease task
@@ -3208,6 +3265,7 @@ int32_t zpico_publish(zpico_session_t* session, int32_t handle, const uint8_t* d
         return ZPICO_ERR_PUBLISH;
     }
 
+    zpico_deliver_locally(s, handle, z_bytes_loan(&payload), NULL, 0);
     int put_ret = z_publisher_put(z_publisher_loan(&s->publishers[handle].publisher),
                                   z_bytes_move(&payload), NULL);
     if (put_ret < 0) {
@@ -4265,6 +4323,7 @@ int32_t zpico_publish_with_attachment(zpico_session_t* session, int32_t handle, 
         options.attachment = z_bytes_move(&attachment_bytes);
     }
 
+    zpico_deliver_locally(s, handle, z_bytes_loan(&payload), attachment, attachment_len);
     if (z_publisher_put(z_publisher_loan(&s->publishers[handle].publisher), z_bytes_move(&payload),
                         &options) < 0) {
         _zpico_report_link_tx_failures(s);
@@ -4362,6 +4421,7 @@ int32_t zpico_publish_with_attachment_aliased(zpico_session_t* session, int32_t 
         options.attachment = z_bytes_move(&attachment_bytes);
     }
 
+    zpico_deliver_locally(s, handle, z_bytes_loan(&payload), attachment, attachment_len);
     if (z_publisher_put(z_publisher_loan(&s->publishers[handle].publisher), z_bytes_move(&payload),
                         &options) < 0) {
         _zpico_report_link_tx_failures(s);

@@ -451,6 +451,13 @@ if(NOT DEFINED NROS_RESOLVED_NROS_ZENOH_GRAPH_DISCOVERY OR
 endif()
 zephyr_compile_definitions(
     ZPICO_GRAPH_DISCOVERY=${NROS_RESOLVED_NROS_ZENOH_GRAPH_DISCOVERY})
+# RFC-0125 D2 -- matched-only wire publish, RESOLVED like graph discovery so
+# the environment rung outranks Kconfig here as on the cargo lane.
+if("${NROS_RESOLVED_NROS_RMW_MATCHED_ONLY_WIRE}" STREQUAL "1")
+    zephyr_compile_definitions(ZPICO_MATCHED_ONLY_WIRE=1)
+else()
+    zephyr_compile_definitions(ZPICO_MATCHED_ONLY_WIRE=0)
+endif()
 zephyr_compile_definitions(
     ZPICO_GRAPH_CACHE_SIZE=${CONFIG_NROS_ZENOH_GRAPH_CACHE_BYTES}
     ZPICO_GET_REPLY_BUF_SIZE=${NROS_RESOLVED_NROS_ZENOH_GET_REPLY_BUFFER_BYTES}

@@ -72,6 +72,22 @@ const VENDOR_BUILD_POINTER: &str = "nros-xrce-vendor-build.txt";
 // file over (issue 1068): the values were restated in both lanes, and the
 // lanes had already stopped agreeing.
 
+/// RFC-0125 D2 (phase-563 W2) — matched-only wire publish is not available
+/// on XRCE: the agent owns matching, so the client cannot tell whether a
+/// remote subscriber is matched. An image that asks for it is refused here,
+/// on every road, rather than built with the knob silently ignored.
+fn refuse_matched_only_wire() {
+    let stated = nros_zephyr_build::knob("NROS_RMW_MATCHED_ONLY_WIRE").stated();
+    if stated.is_some_and(|v| v != 0) {
+        panic!(
+            "NROS_RMW_MATCHED_ONLY_WIRE=1 (`[image.<id>.knobs.rmw] matched_only_wire`) is not \
+             available on XRCE-DDS: the agent decides which subscribers are matched, so this \
+             image cannot tell when the wire is needed. Remove the setting, or build the image \
+             on zenoh."
+        );
+    }
+}
+
 fn main() {
     // RFC-0071 D9 — announce this backend to dependents (see `links`).
     println!("cargo:nros_rmw_backend=xrce");
@@ -83,6 +99,7 @@ fn main() {
     // literal still builds, boots and passes every knob gate.
     xrce_demand_selftest();
     println!("cargo:rerun-if-changed=build_symbol_prefix.rs");
+    refuse_matched_only_wire();
 
     // issue 1558 — this counted FOUR parents because phase-321 W2.d moved the
     // crate one level deeper (`packages/xrce/` -> `packages/rmw/xrce/`), and

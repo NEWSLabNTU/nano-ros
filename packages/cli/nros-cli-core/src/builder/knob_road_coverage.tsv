@@ -94,6 +94,7 @@ PARAMS_SERVICE_INBOX_DEPTH	yes	yes	yes
 PARAMS_STORE	yes	yes	yes	
 PUBSUB_QOS_DEPTH	yes	yes	yes	
 RMW_LOCAL_QUERYABLE	yes	yes	yes	
+RMW_MATCHED_ONLY_WIRE	yes	yes	yes	
 RMW_MAX_BACKENDS	yes	yes	yes	
 RMW_MAX_NODES	yes	yes	yes	
 RMW_MESSAGE_INFO_SLOTS	yes	yes	yes	
