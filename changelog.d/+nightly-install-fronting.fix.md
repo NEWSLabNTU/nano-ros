@@ -1,0 +1,1 @@
+Installing a nightly `nros` (by URL or `--version nightly-<date>`) into a store with no stable `nros` and no recorded channel now records the nightly channel and points `bin/nros` at it. Before, the install succeeded and then failed with "no installed version of nros ... nothing to point at", which also stopped the nightly prerelease in its own install check.

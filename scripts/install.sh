@@ -281,6 +281,35 @@ version = "$ver"
 sha256 = "$want"
 EOF
 
+# A nightly installed by URL or by version into a store that has no channel
+# recorded and no stable `nros` would front NOTHING: `sdk-front` reads the
+# missing channel file as stable, and the store has no stable version, so the
+# install succeeded and the front failed. That is how the first nightly
+# prerelease died in its own install probe, and a user running
+# `install.sh --version nightly-<date>` on a fresh host met the same thing.
+# Only the NIGHTLY channel can front such a store, so record it. Nothing here
+# moves a channel somebody chose: an existing channel file, or any stable
+# `nros` already in the store, leaves the rule above ("a version or URL records
+# nothing") as it was.
+if [ -z "$record_channel" ] && [ ! -e "$NROS_HOME/channel" ]; then
+    case "$ver" in
+        nightly-*)
+            stable_installed=""
+            for d in "$STORE/nros"/*/; do
+                [ -d "$d" ] || continue
+                case "$(basename "$d")" in
+                    nightly-*) ;;
+                    *) stable_installed=1 ;;
+                esac
+            done
+            if [ -z "$stable_installed" ]; then
+                record_channel=nightly
+                echo "nros-install:   channel: nightly (recorded in $NROS_HOME/channel: no stable nros is installed)"
+            fi
+            ;;
+    esac
+fi
+
 # Record the channel BEFORE fronting: `sdk-front` fronts the newest release on
 # the RECORDED channel, so recording it afterwards left a first `--channel
 # nightly` install fronting stable (or nothing) until the next one. If the

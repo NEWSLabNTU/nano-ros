@@ -375,6 +375,42 @@ $(cat "$home.log")"
 fi
 arm_ok "channels: stable by default and recorded, nightly refused until published then recorded, an unknown channel refused, a version or URL wins and records nothing"
 
+# --- 9b: a nightly installed by URL into a store with no stable nros ---------
+# This is the release workflow's own install probe for a nightly prerelease:
+# the asset's VERSION is `nightly-<date>`, there is no channel file, and the
+# store holds nothing else. Read as stable, that store has no version to front.
+mkdir -p "$tmp/reln/bin" "$tmp/reln/share/nros"
+cp "$cli" "$tmp/reln/bin/nros"
+echo "nightly-2099-01-01" >"$tmp/reln/share/nros/VERSION"
+tar --zstd -cf "$tmp/serve/nightly-asset.tar.zst" -C "$tmp/reln" bin share
+( cd "$tmp/serve" && sha256sum nightly-asset.tar.zst >nightly-asset.tar.zst.sha256 )
+arm_start
+home="$tmp/n1"
+if NROS_HOME="$home" NROS_INSTALL_URL="$base/nightly-asset.tar.zst" \
+    sh "$installer" >"$home.log" 2>&1; then
+    [ "$(readlink "$home/bin/nros")" = "$home/sdk/nros/nightly-2099-01-01/bin/nros" ] \
+        || fail "9b: the only installed nightly was not fronted ($(readlink "$home/bin/nros"))"
+    [ "$(cat "$home/channel" 2>/dev/null)" = nightly ] \
+        || fail "9b: a store with only a nightly did not record the nightly channel"
+else
+    fail "9b: a nightly into an empty store failed
+$(cat "$home.log")"
+fi
+# A stable nros already there: the nightly installs beside it, the channel is
+# NOT recorded, and the front stays on stable, as for any version install.
+home="$tmp/n2"
+if run_install "$home" "$base/nros-asset.tar.zst" \
+    && NROS_HOME="$home" NROS_INSTALL_URL="$base/nightly-asset.tar.zst" \
+        sh "$installer" >"$home.log" 2>&1; then
+    [ ! -e "$home/channel" ] || fail "9b: a nightly beside a stable nros recorded a channel"
+    [ "$(readlink "$home/bin/nros")" = "$home/sdk/nros/9.9.9-nros7/bin/nros" ] \
+        || fail "9b: a nightly beside a stable nros moved the front ($(readlink "$home/bin/nros"))"
+else
+    fail "9b: a nightly beside a stable nros failed
+$(cat "$home.log")"
+fi
+arm_ok "a nightly alone in the store records the nightly channel and is fronted; beside a stable nros it records nothing and the front stays"
+
 # --- 10: `nros self update` moves the front, never a pin -------------------
 # The asset each prefix carries ships `share/nros/install.sh`, as a release
 # does, so `self update` runs the installer that came with it.
