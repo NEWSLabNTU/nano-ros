@@ -252,6 +252,25 @@ _cc_row_resolves_in_macro() {
     esac
 }
 
+# Rows whose build needs its IMAGE's settings, so its staging runs the full
+# `nros configure` rather than `nros dev bindings` (C1 alone, issue 3087).
+#
+# The compile reads `build/<image>/nros-cargo.toml` (`_cc_image_config`), which
+# only the image stages write. Without it nros-params carves no parameter store
+# and `nros::main!` refuses an image serving the parameter services (issue
+# 2777): every `orch_sched_tasks_*` row failed so on the scheduled tier 1 and
+# tier 2 lanes (#5362, #5363). A list, not a builder: other cargo-build and
+# cross-build rows hold images a full configure refuses by design (an authored
+# root `[workspace]`, a bringup with no launch file, unbounded string
+# parameters) and compile without settings. A row listed here fails if its
+# configure is refused, which is issue 3087's point.
+_cc_row_configures_image() {
+    case "$1" in
+        orch_sched_tasks_*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 # A staged package that depends on its generated adapter crate
 # (`<pkg>_nros_derived = { path = "../../generated/nros-derived/<pkg>" }`,
 # RFC-0071 D13) cannot be LOADED by cargo until that crate exists. `nros
@@ -389,7 +408,11 @@ stage_tree() {
         # RFC-0098 D9, and it has no launch file of its own. The
         # `main_macro_form*` rows never planned it, they only compiled.
         # `nros-cli-core`'s `n9_fixture_image_refused` test pins that shape.
-        ( cd "$staged" && "$_sync_cli" dev bindings >/dev/null )
+        if _cc_row_configures_image "$id"; then
+            ( cd "$staged" && "$_sync_cli" configure >/dev/null )
+        else
+            ( cd "$staged" && "$_sync_cli" dev bindings >/dev/null )
+        fi
         # issue 1454 — this sync is where `nros-launch-resolve` ran, so THIS row
         # is a function of the launch-resolution toolchain and its stamp must
         # say so. Set here rather than guessed at the write site: the condition
