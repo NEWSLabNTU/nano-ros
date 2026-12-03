@@ -2302,7 +2302,10 @@ image listens to then costs no wire traffic.
 zenoh: each publisher is declared for remote destinations only, so
 zenoh-pico's write filter skips the send while no remote subscriber
 matches, and the shim delivers to same-image subscribers itself.
-XRCE refuses it: the agent owns matching, so the client cannot tell.
+Cyclone DDS already behaves this way whatever the knob says: a
+writer with no matched remote reader sends nothing, and readers in
+the same participant are delivered locally. XRCE refuses it: the
+agent owns matching, so the client cannot tell.
 
 The cost is a behaviour change for a topic a host tool reads: the
 first sample a newly matched remote subscriber receives is the first
