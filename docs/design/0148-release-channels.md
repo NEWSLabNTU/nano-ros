@@ -30,8 +30,8 @@ The `nros` CLI gets two channels.
 
 Patch releases are cherry-picks only, for a short list of causes. The blocker
 criteria are written down before each cut, and a flaky red no longer forces a
-re-cut. `nros setup` installs the latest stable release unless told
-otherwise.
+re-cut. The installer and `nros self update` install the latest stable
+release unless told otherwise.
 
 ## Why
 
@@ -87,11 +87,14 @@ to measure.
   `.sha256`) replaced each night. Finding the newest nightly is then
   `releases/download/nros-nightly/<asset>`, the same shape without an API
   call that stable gets from `releases/latest/download/<asset>`.
-- **Opting in:** `nros setup --channel nightly` installs the newest nightly.
-  `nros pin nightly-<date>` pins a project to one.
+- **Opting in:** `install.sh --channel nightly` (or `NROS_INSTALL_CHANNEL=nightly`)
+  installs the newest nightly, and `nros self update --channel nightly` (D7)
+  moves an existing install to it. `nros pin nightly-<date>` pins a project to
+  one. There is no `nros setup --channel`: `nros setup` provisions a board's
+  toolchains and SDKs, not the `nros` CLI (amended 2026-12-04, user ruling).
 - **The installed channel is recorded** in `$NROS_HOME/channel`. `install.sh`
-  sets it from `NROS_INSTALL_CHANNEL`, and both `nros setup --channel` and
-  `nros self update` (D7) read it.
+  writes it from `--channel` / `NROS_INSTALL_CHANNEL`, and `nros self update`
+  (D7) and a plain re-run of `install.sh` read it.
 - **Pruning:** nightlies older than about 30 days are deleted, release and tag.
   A project pinned to a pruned nightly is told to move its pin; nothing is
   rebuilt silently.
@@ -157,9 +160,10 @@ This **amends the earlier rule that a flaky red is a blocker to fix before
 release** (phase-590's "the release check has no flake allowance"). The
 amendment applies to releases from nros13 on.
 
-## D5 — `nros setup` defaults to stable
+## D5 — Stable is the default
 
-`nros setup` with no channel installs the latest stable release. The book
+`install.sh` and `nros self update` with no channel install the latest stable
+release. The book
 documents nightly as opt-in. It says what a nightly promises (it passed
 `ci gate` and the installed probe) and what it does not (the release lanes).
 

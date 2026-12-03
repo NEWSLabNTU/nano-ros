@@ -80,7 +80,7 @@ describes the intended path.
 - **The channel is stored in `$NROS_HOME/channel`,** not inside `bin/`, which
   `sdk-front` manages. `install.sh` writes it from `NROS_INSTALL_CHANNEL`
   (default `stable`), `self update --channel` rewrites it, and
-  `nros setup --channel` (phase-595 W2) reads the same file.
+  a plain re-run of `install.sh` reads the same file (phase-595 W2; there is no `nros setup --channel`, RFC-0148 D1 amended 2026-12-04).
 - **The update is atomic:** the new prefix is installed beside the old one and
   the front is moved last. No pin and no project toolchain is touched.
 
