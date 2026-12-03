@@ -53,6 +53,10 @@ unset _var
 # dir still sets its own.
 mkdir -p "$work/no-work"
 export NROS_SWEEP_WORK="$work/no-work"
+# The free-space clamp (issue 3081) reads the REAL volume the sandbox sits on,
+# so its default would make every case below depend on this host's free disk.
+# Off here; the cases that test it set it.
+export NROS_SWEEP_FIXTURES_FREE_RESERVE_GIB=0
 
 # Two eviction units, both with an OLD directory mtime, differing only in when
 # their contents were last written. `cargo-fixtures` is one of the kinds the
@@ -473,6 +477,68 @@ else
     fail "sweep and job containers differ:
   run:   $run_line
   sweep: $sweep_line"
+fi
+
+# --- issue 3081: metadata-probe units, and the free-space clamp --------------
+#
+# `build/metadata-probe/<component>` was in no area (17 GiB on newslab-118). And
+# the fixtures area sat at 276.8 of its 280 GiB budget, so nothing was evicted,
+# while the volume it shares with the host was down to 910 MiB free.
+w5="$work/w5"
+mkdir -p "$w5/build/metadata-probe/demo__old" "$w5/build/metadata-probe/demo__new" \
+         "$w5/build/cargo-fixtures/grp"
+dd if=/dev/zero of="$w5/build/metadata-probe/demo__old/lib.rlib" bs=1M count=1 status=none
+dd if=/dev/zero of="$w5/build/metadata-probe/demo__new/lib.rlib" bs=1M count=1 status=none
+dd if=/dev/zero of="$w5/build/cargo-fixtures/grp/lib.rlib" bs=1M count=1 status=none
+touch -t "$old" "$w5/build/metadata-probe/demo__old/lib.rlib"
+_sweep_w5() { # <budget-gib> <reserve-gib>
+    NROS_RUNNER_REPO_ROOT="$w5" NROS_BUILD_ROOT="$w5/build" \
+        NROS_SWEEP_BUDGET_FIXTURES_GIB="$1" NROS_SWEEP_FIXTURES_FREE_RESERVE_GIB="$2" \
+        NROS_SWEEP_UNBUDGETED_SHOW_MIB=1 "$sweep" --check --disk 2>&1 || true
+}
+out10="$(_sweep_w5 0 0)"
+old_line="$(printf '%s\n' "$out10" | grep -n 'rm -rf .*/metadata-probe/demo__old' | head -1 | cut -d: -f1)"
+new_line="$(printf '%s\n' "$out10" | grep -n 'rm -rf .*/metadata-probe/demo__new' | head -1 | cut -d: -f1)"
+if [ -n "$old_line" ] && [ -n "$new_line" ] && [ "$old_line" -lt "$new_line" ] \
+   && ! nros_grep_q -E '^ +[0-9.]+ [KMG]iB +.*/metadata-probe' <<<"$out10"; then
+    ok "a metadata-probe component is a fixtures eviction unit, coldest first, never unbudgeted"
+else
+    fail "metadata-probe components are not fixtures-area units (or still reported unbudgeted):
+$out10"
+fi
+
+# The clamp. The sandbox sits on a real volume, so the reserve is set ABOVE what
+# that volume has free: then nothing may stay, under a budget (1000 GiB) the
+# area is nowhere near. 2 GiB of margin absorbs the host's own churn between
+# this `df` and the sweep's.
+avail_gib="$(df -P -B1G "$w5" | awk 'NR==2 {print $4}')"
+out11="$(_sweep_w5 1000 $(( avail_gib + 2 )))"
+if nros_grep_q 'free on its volume; keeping' <<<"$out11" \
+   && nros_grep_q 'rm -rf .*/metadata-probe/demo__new' <<<"$out11" \
+   && nros_grep_q 'rm -rf .*/cargo-fixtures/grp' <<<"$out11"; then
+    ok "with less free than the reserve, the area is evicted though it is under its budget"
+else
+    fail "the free-space reserve did not clamp the fixtures budget:
+$out11"
+fi
+# The negative control: the same run with the clamp off evicts nothing, so the
+# eviction above is the clamp's and not the budget's.
+out12="$(_sweep_w5 1000 0)"
+if ! nros_grep_q 'rm -rf ' <<<"$out12" && ! nros_grep_q 'keeping .* free caps' <<<"$out12"; then
+    ok "control: clamp off, under budget, nothing is evicted"
+else
+    fail "with the clamp off the sweep still evicted or clamped:
+$out12"
+fi
+# And a reserve the volume already satisfies changes nothing.
+if [ "$avail_gib" -gt 3 ]; then
+    out13="$(_sweep_w5 1000 1)"
+    if ! nros_grep_q 'rm -rf ' <<<"$out13"; then
+        ok "a reserve the volume already has evicts nothing"
+    else
+        fail "a satisfied reserve still evicted:
+$out13"
+    fi
 fi
 
 echo ""
