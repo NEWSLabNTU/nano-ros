@@ -102,6 +102,9 @@ jobs:
       rehearse: true
       ref: ${{ needs.select.outputs.sha }}
       images: false
+      # User ruling 2026-12-04: the nightly ships an arm64 asset too, built on
+      # GitHub's hosted arm runner.
+      arm64_hosted: true
 
   publish:
     name: publish the nightly prerelease
@@ -138,8 +141,11 @@ jobs:
           [ -n "$codegen" ] || { echo "::error::could not read NROS_CODEGEN_VERSION" >&2; exit 1; }
           python3 scripts/lib/release_notes.py --body "$VERSION" "$RUNNER_TEMP/notes.md" \
               --codegen "$codegen" --repo "$GITHUB_REPOSITORY"
+          # Both arches or nothing: a dropped arm64 row would otherwise publish
+          # an x86_64-only nightly and say nothing (publish-nightly.sh refuses).
           bash scripts/release/publish-nightly.sh \
               --version "$VERSION" --sha "$SHA" --notes "$RUNNER_TEMP/notes.md" \
+              --arches "x86_64 arm64" \
               "$RUNNER_TEMP"/assets/nros-linux-*
 
   watch:

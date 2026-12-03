@@ -199,7 +199,8 @@ def tree_problems(wf=WF):
     nightly = (wf / "release-nightly.yml").read_text()
     for needle in ("workflows: [host-tests]", "nightly-select.py", "publish-nightly.sh",
                    "rehearse: true", "publish: false", "nightly-select.py --watch",
-                   "reason: ${{ steps.verdict.outputs.reason }}", "--staleness-only"):
+                   "reason: ${{ steps.verdict.outputs.reason }}", "--staleness-only",
+                   "arm64_hosted: true", '--arches "x86_64 arm64"'):
         if needle not in nightly:
             out.append(f"release-nightly.yml no longer has `{needle}`")
     if probe.get("name") != "host-tests":
@@ -210,6 +211,26 @@ def tree_problems(wf=WF):
                        capture_output=True, text=True)
     if r.returncode != 2:
         out.append(f"publish-nightly.sh accepted a malformed version (exit {r.returncode})")
+    # The arch rule, both directions, on a dry run (nothing is published):
+    # one arch missing refuses, both present goes through.
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        d = Path(d)
+        for f in ("notes.md", "nros-linux-x86_64.tar.zst", "nros-linux-arm64.tar.zst"):
+            (d / f).write_text("x\n")
+        env = {**os.environ, "NROS_NIGHTLY_DRY_RUN": "1", "GITHUB_REPOSITORY": "o/r"}
+        base = ["bash", str(ROOT / "scripts/release/publish-nightly.sh"), "--version",
+                "nightly-2026-12-04", "--sha", "a" * 40, "--notes", str(d / "notes.md"),
+                "--arches", "x86_64 arm64"]
+        r = subprocess.run(base + [str(d / "nros-linux-x86_64.tar.zst")],
+                           capture_output=True, text=True, env=env)
+        if r.returncode != 2 or "nros-linux-arm64" not in r.stderr:
+            out.append(f"publish-nightly.sh published without its arm64 asset (exit {r.returncode})")
+        r = subprocess.run(base + [str(d / "nros-linux-x86_64.tar.zst"),
+                                   str(d / "nros-linux-arm64.tar.zst")],
+                           capture_output=True, text=True, env=env)
+        if r.returncode != 0:
+            out.append(f"publish-nightly.sh refused both arches (exit {r.returncode}): {r.stderr.strip()[:200]}")
     return out
 
 
