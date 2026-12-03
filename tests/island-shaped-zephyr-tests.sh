@@ -95,9 +95,23 @@ python3 "$SNAP" diff "$bdir" "$FIXTURE" ||
     fail "the snapshot the merge queue checks is stale"
 
 # Issue 2957 -- the trailer `check island-snapshot-inputs` accepts from a
-# branch that edits a configure input and leaves the snapshot as it was. The
-# digest is over the inputs this run configured, so a later edit voids it.
-digest="$(python3 "$SNAP" digest)" || fail "could not hash the snapshot's inputs"
+# branch that edits a configure input and leaves the snapshot as it was.
+# #5382: it is keyed on the BRANCH's own change to the inputs (a stable patch
+# id over `git diff <merge base> HEAD -- <inputs>`), so main moving an input
+# after this check does not void it; only an edit to this branch's own change
+# does. It falls back to the inputs' whole content when there is no merge base
+# with main here, when the branch changes no input, or when an input carries
+# an uncommitted edit (this run configured the working tree, which HEAD's diff
+# would not describe).
+digest=""
+main_ref="${NROS_MAIN_BASELINE:-origin/main}"
+if mbase="$(git -C "$PROJECT_ROOT" merge-base HEAD "$main_ref" 2>/dev/null)" && [ -n "$mbase" ] \
+    && [ "$(python3 "$SNAP" digest)" = "$(python3 "$SNAP" digest HEAD)" ]; then
+    digest="$(python3 "$SNAP" digest --branch "$mbase")" || digest=""
+fi
+if [ -z "$digest" ]; then
+    digest="$(python3 "$SNAP" digest)" || fail "could not hash the snapshot's inputs"
+fi
 printf '\nisland-shaped-zephyr: every step held.\n'
 printf 'A branch that edits a configure input without regenerating the snapshot\n'
 printf 'can state this check on one of its commits:\n    Island-Snapshot: checked %s\n' "$digest"

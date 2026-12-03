@@ -314,7 +314,9 @@ else
         . "$repo_root/scripts/lib/prepush-log.sh"
         logged=(nros_prepush_run_logged)
     fi
-    if ! (cd "$repo_root" && ${logged[@]+"${logged[@]}"} just check fast); then
+    # #5382: gates that are advisory here (the island-snapshot trailer) read
+    # this; pull-request CI and the merge queue still refuse on them.
+    if ! (cd "$repo_root" && export NROS_PRE_PUSH=1 && ${logged[@]+"${logged[@]}"} just check fast); then
         echo "" >&2
         echo "pre-push: REFUSING to push — the fast gate tier is red." >&2
         if [ "${#logged[@]}" -gt 0 ]; then
