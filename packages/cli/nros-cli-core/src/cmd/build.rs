@@ -3426,6 +3426,10 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                         )
                         .map_err(|e| eyre::eyre!("`{qual}`: {e}"))?,
                     );
+                    // Issue 3090 (D3) -- a project's own zephyr-lang-rust goes
+                    // LAST, so it is the one Zephyr resolves over the
+                    // workspace's.
+                    lang_rust_last(&mut owned_modules);
                     resolved_opt.push(crate::builder::zephyr::image_module_arg(nr, &owned_modules));
                     // Issue 1998 -- and the root the generated app's
                     // `find_package(nano_ros)` imports. The cmake roads pass it
@@ -8010,6 +8014,20 @@ fn board_zephyr_modules(
             }
         })
         .collect()
+}
+
+/// Issue 3090 (user ruling 2026-12-02, D3) -- a module directory that is a
+/// zephyr-lang-rust (named `zephyr-lang-rust`, or at `modules/lang/rust`)
+/// moves to the end, keeping every other module's order. A project carrying a
+/// patched copy names it as a `{ path }` module, and the last one is the copy
+/// Zephyr resolves over the west workspace's own.
+fn lang_rust_last(modules: &mut Vec<PathBuf>) {
+    let is_lang_rust = |p: &PathBuf| {
+        p.file_name().is_some_and(|n| n == "zephyr-lang-rust") || p.ends_with("modules/lang/rust")
+    };
+    let (mut rest, lang): (Vec<_>, Vec<_>) = modules.drain(..).partition(|p| !is_lang_rust(p));
+    rest.extend(lang);
+    *modules = rest;
 }
 
 fn board_snippets_configure_arg(
@@ -13364,6 +13382,28 @@ mod zephyr_base_tests {
         assert_eq!(
             board_zephyr_modules(&d, "x", Some(&base)).unwrap(),
             vec![tmp.path().join("modules/hal/nxp"), outside]
+        );
+    }
+
+    /// Issue 3090 (D3) -- a zephyr-lang-rust copy, either spelling, goes last;
+    /// everything else keeps its order.
+    #[test]
+    fn a_projects_zephyr_lang_rust_goes_last() {
+        let mut m = vec![
+            PathBuf::from("/p/zephyr-lang-rust"),
+            PathBuf::from("/ws/modules/hal/nxp"),
+            PathBuf::from("/p/vendor/modules/lang/rust"),
+            PathBuf::from("/p/hal_rpi_pico"),
+        ];
+        lang_rust_last(&mut m);
+        assert_eq!(
+            m,
+            vec![
+                PathBuf::from("/ws/modules/hal/nxp"),
+                PathBuf::from("/p/hal_rpi_pico"),
+                PathBuf::from("/p/zephyr-lang-rust"),
+                PathBuf::from("/p/vendor/modules/lang/rust"),
+            ]
         );
     }
 
