@@ -57,6 +57,20 @@
 #     SCCACHE_BASEDIRS=<the directory your checkouts live under>
 #     # optional: NROS_SHARED_CACHE_TIMEOUT=900  (seconds for one whole sync)
 #     # optional: NROS_SHARED_CACHE_DIR=<local dir>  (default ~/.cache/sccache-nano-ros)
+#
+# A SELF-HOSTED RUNNER gets the same variables from its container environment,
+# from a 0600 file on the runner's host,
+# ${XDG_CONFIG_HOME:-~/.config}/nano-ros/runner-shared-cache.env, which
+# scripts/ci/runner-container.sh passes with --env-file. It has no ~/.ssh, so
+# that file also carries the runner's own key and the NAS's host key, base64:
+#     NROS_SHARED_CACHE_REMOTE=<user>@<nas>:/volumeN/<share>/sccache/nano-ros
+#     NROS_SHARED_CACHE_DIR=/home/runner/.cache/sccache/nano-ros   (the persistent volume)
+#     SCCACHE_BASEDIRS=/home/runner/_work
+#     NROS_SHARED_CACHE_SSH_KEY=<base64 -w0 of a passphrase-less private key>
+#     NROS_SHARED_CACHE_KNOWN_HOSTS=<base64 -w0 of the NAS's known_hosts line(s)>
+#     # optional: NROS_SHARED_CACHE_SSH_PORT=<port>
+# Every runner checks out at /home/runner/_work/<repo>/<repo>, the one shape
+# where Rust objects hit across hosts with an unpatched sccache.
 # With no file, or no remote in it, every verb prints `off` and exits 0. The
 # NAS module path needs its `/volumeN/<share>/` prefix: a bare `/homes/...`
 # fails with rsync's misleading "module is write only".
@@ -103,6 +117,25 @@ remote="${remote%/}/"
 marker="$local_dir/.nros-shared-cache-synced"
 
 ssh_cmd="ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
+# A runner container has no ~/.ssh: its key and the NAS's host key come in
+# its environment, base64, from the host's runner-shared-cache.env
+# (scripts/ci/runner-container.sh). They are written to 0600 files for this
+# run and removed after it. A host with its own ~/.ssh sets neither.
+sc_ssh_dir=""
+if [ -n "${NROS_SHARED_CACHE_SSH_KEY:-}" ]; then
+    sc_ssh_dir="$(mktemp -d)" || { say "off (cannot write the runner's key)"; exit 0; }
+    trap 'rm -rf "$sc_ssh_dir"' EXIT
+    ( umask 077
+      printf '%s' "$NROS_SHARED_CACHE_SSH_KEY" | base64 -d >"$sc_ssh_dir/key" 2>/dev/null \
+          && printf '%s' "${NROS_SHARED_CACHE_KNOWN_HOSTS:-}" | base64 -d >"$sc_ssh_dir/known_hosts" 2>/dev/null ) \
+        || { say "off (NROS_SHARED_CACHE_SSH_KEY or _KNOWN_HOSTS is not base64)"; exit 0; }
+    if [ ! -s "$sc_ssh_dir/known_hosts" ]; then
+        say "off (NROS_SHARED_CACHE_SSH_KEY is set without NROS_SHARED_CACHE_KNOWN_HOSTS: the NAS's host key is never taken on trust)"
+        exit 0
+    fi
+    ssh_cmd="$ssh_cmd -i $sc_ssh_dir/key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$sc_ssh_dir/known_hosts"
+fi
+[ -n "${NROS_SHARED_CACHE_SSH_PORT:-}" ] && ssh_cmd="$ssh_cmd -p $NROS_SHARED_CACHE_SSH_PORT"
 rsync_args=(-a --ignore-existing --timeout=60 -e "$ssh_cmd")
 
 busy() {  # any compiler of this user running right now?

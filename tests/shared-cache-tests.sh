@@ -76,4 +76,36 @@ check "a FAILED pull still starts the server on the dedicated dir (241's accepta
 echo "NROS_SHARED_CACHE_REMOTE=$t/remote2" >"$t/cfg/nano-ros/shared-cache.env"
 sc "$t/a" push
 check "a failed push's entries go up with the next push" '[ -f "$t/remote2/2/later" ]'
+# A runner's key comes in its environment (#5202): written to a 0600 file
+# for the run, used with the NAS's known host key only, and never taken on
+# trust without one. A stub `ssh` records what it was handed.
+mkdir -p "$t/sshstub"
+cat >"$t/sshstub/ssh" <<STUB
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >"$t/ssh-args"
+for a in "\$@"; do
+    case "\$prev" in -i) stat -c '%a' "\$a" >"$t/ssh-keymode"; cat "\$a" >"$t/ssh-key"; printf '%s' "\$a" >"$t/ssh-keypath" ;; esac
+    prev="\$a"
+done
+exit 255
+STUB
+chmod +x "$t/sshstub/ssh"
+scr() {  # runner-style: config from the environment, no config file
+    env -u SCCACHE_DIR PATH="$t/sshstub:$t/idle:$PATH" XDG_CONFIG_HOME="$t/nocfg" \
+        NROS_SHARED_CACHE_REMOTE="runner@nas.invalid:/x" NROS_SHARED_CACHE_DIR="$t/r" \
+        NROS_SHARED_CACHE_PORT=4321 NROS_SCCACHE_REAL="$t/sccache" NROS_SHARED_CACHE_TIMEOUT=20 \
+        "$@" bash "$here/scripts/build/shared-cache.sh" push 2>"$t/err"
+}
+mkdir -p "$t/r/5"; echo e >"$t/r/5/e"
+key_b64="$(printf 'PRIVATE KEY BYTES\n' | base64 -w0)"
+kh_b64="$(printf 'nas.invalid ssh-ed25519 AAAA\n' | base64 -w0)"
+rm -f "$t/ssh-args"; scr NROS_SHARED_CACHE_SSH_KEY="$key_b64"
+check "a runner key without the NAS's host key is off, never trust-on-first-use" 'has "$t/err" "never taken on trust" && [ ! -e "$t/ssh-args" ]'
+scr NROS_SHARED_CACHE_SSH_KEY="not base64!" NROS_SHARED_CACHE_KNOWN_HOSTS="$kh_b64"
+check "a key that is not base64 is off, with one line" 'has "$t/err" "not base64"'
+rm -f "$t/ssh-args"; scr NROS_SHARED_CACHE_SSH_KEY="$key_b64" NROS_SHARED_CACHE_KNOWN_HOSTS="$kh_b64"; rc=$?
+check "a runner's key is used, with strict host-key checking" '[ $rc -eq 0 ] && has "$t/ssh-args" "-o IdentitiesOnly=yes" && has "$t/ssh-args" "StrictHostKeyChecking=yes"'
+check "the key reaches ssh as a 0600 file with its bytes" '[ "$(cat "$t/ssh-keymode")" = 600 ] && has "$t/ssh-key" "PRIVATE KEY BYTES"'
+check "the key file is removed after the run" '[ -s "$t/ssh-keypath" ] && [ ! -e "$(cat "$t/ssh-keypath")" ]'
+
 [ "$fail" -eq 0 ] && echo "shared-cache tests: OK" || { echo "shared-cache tests: FAILED" >&2; exit 1; }

@@ -2208,6 +2208,27 @@ apt = ["genromfs"]
 pacman = ["genromfs"]
 check = { cmd = "genromfs" }
 
+# #5202 -- the shared compiler cache syncs a host's (and a runner's) sccache
+# dir with the lab NAS over rsync+SSH (scripts/build/shared-cache.sh). The
+# runner image had neither, so every runner job printed `shared-cache: off`.
+[prereq.rsync]
+role = "workspace"
+why = "the shared compiler cache's sync with the NAS (scripts/build/shared-cache.sh, #5202)"
+apt = ["rsync"]
+dnf = ["rsync"]
+pacman = ["rsync"]
+brew = ["rsync"]
+check = { cmd = "rsync" }
+
+[prereq.openssh-client]
+role = "workspace"
+why = "the transport of the shared compiler cache's rsync (scripts/build/shared-cache.sh, #5202)"
+apt = ["openssh-client"]
+dnf = ["openssh-clients"]
+pacman = ["openssh"]
+brew = ["openssh"]
+check = { cmd = "ssh" }
+
 [prereq.socat]
 role = "workspace"
 why = "test-harness serial/TCP relays"
