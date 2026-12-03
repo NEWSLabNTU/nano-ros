@@ -389,10 +389,13 @@ release-branch-frozen:
 # (`disk-sweep` runs its own ownership self-test on every invocation.) Plus
 # disk-guard.py, the DURING-run guard `ci gate`, `ci quick` and `build` run
 # under: its decision cases and a real run it stops, descendants included.
+# And `setup-disk-sweep`'s install: the copied scripts and the unit's resolved
+# PATH, run the way the timer runs them (stubbed systemctl, no host change).
 [private]
 disk-floor:
     @bash tests/disk-floor-tests.sh
     @python3 scripts/build/disk-guard.py --self-test
+    @bash tests/disk-sweep-install-tests.sh
 
 # guideline: none -- RFC-0149 D5's shared compiler cache; no guideline states it yet
 # #5202 — the shared compiler cache's sync: off unless configured, both
