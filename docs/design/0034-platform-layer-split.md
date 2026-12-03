@@ -415,7 +415,7 @@ scope (the lint excludes the vendored submodule).
 
 [platform-c-abi.md]: ../../book/src/reference/platform-api.md
 [issue 0006]: ../issues/archived/0006-rtos-dual-heap.md
-[phase-593]: ../roadmap/phase-593-zephyr-heap-rest-of-ram.md
+[phase-593]: ../roadmap/archived/phase-593-zephyr-heap-rest-of-ram.md
 [issue 3055]: ../issues/3055-zephyr-rust-default-heap-overflows-small-ram.md
 
 ## Review (2026-11-13, phase-555 W2)

@@ -3,8 +3,8 @@
 **Status (2026-12-04). DONE: RFC-0034 D9 ruled 2026-11-30 (user); every work item done.
 W5's last two boards merged in PRs #5342 and #5344 (the RPi Pico W's stated 64 KiB, its bench
 measurement GitHub #5343), W6 in PR #5359, and W4's boot runs are recorded below.** Implements
-[RFC-0034 D9](../design/0034-platform-layer-split.md). Closes
-[issue 3055](../issues/3055-zephyr-rust-default-heap-overflows-small-ram.md).
+[RFC-0034 D9](../../design/0034-platform-layer-split.md). Closes
+[issue 3055](../../issues/3055-zephyr-rust-default-heap-overflows-small-ram.md).
 
 ## Why
 
@@ -76,7 +76,7 @@ NXP 175 built the mr_canhubk3 and s32z270-rtu0 rows at main `1e951acb5f`
 (SDK 0.16.8). Those builds needed three workarounds that predate PR #5130:
 `hal_nxp` through `cmake_args`, `NROS_BOARD_FRAMEWORK=zephyr` for the
 out-of-tree Rust entry, and a raised main stack on s32z
-([issue 3057](../issues/3057-s32z-default-talker-main-stack-1024.md)).
+([issue 3057](../../issues/3057-s32z-default-talker-main-stack-1024.md)).
 
 What the rows decide:
 
