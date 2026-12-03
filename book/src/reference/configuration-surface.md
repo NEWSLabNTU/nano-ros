@@ -17,7 +17,7 @@ A knob has other spellings inside the build, such as an environment
 variable or a Kconfig symbol. Those carry the value between build
 layers. They are not places to set it, so this page does not list them.
 
-178 knobs in 29 groups.
+179 knobs in 29 groups.
 
 ## `action`
 
@@ -2075,6 +2075,7 @@ Knobs for the RMW layer, backend-independent.
 | Knob | Scope | Default | What it is |
 | --- | --- | --- | --- |
 | [`rmw.local_queryable`](#rmwlocal_queryable) | image | `-1` | Same-session query delivery (-1 = derive, 0 = off, 1 = on) |
+| [`rmw.matched_only_wire`](#rmwmatched_only_wire) | image | `false` | Publish on the wire only while a remote subscriber is matched |
 | [`rmw.max_backends`](#rmwmax_backends) | image | per platform | (no description yet) |
 | [`rmw.max_nodes`](#rmwmax_nodes) | image | per platform | (no description yet) |
 | [`rmw.message_info_slots`](#rmwmessage_info_slots) | image | per platform | (no description yet) |
@@ -2113,6 +2114,29 @@ configure says so.
 The name is the RMW's, not zenoh's, because the boot record in
 nros-node carries the resolved value and its rung, and a core crate
 names no backend. Only the zenoh backend consumes it.
+
+### `rmw.matched_only_wire`
+
+Publish on the wire only while a remote subscriber is matched
+
+- **Set it in:** `system.toml`, `[image.<id>.knobs.rmw] matched_only_wire`
+- **Scope:** image
+- **Values:** true or false
+- **Default:** `false`
+
+Matched-only wire publish. Every publisher of the image still delivers
+to subscribers in the same image, and sends on the wire only while a
+subscriber outside the image is matched. A topic that nothing off the
+image listens to then costs no wire traffic.
+
+zenoh: each publisher is declared for remote destinations only, so
+zenoh-pico's write filter skips the send while no remote subscriber
+matches, and the shim delivers to same-image subscribers itself.
+XRCE refuses it: the agent owns matching, so the client cannot tell.
+
+The cost is a behaviour change for a topic a host tool reads: the
+first sample a newly matched remote subscriber receives is the first
+one published after discovery matched it. Off by default.
 
 ### `rmw.max_backends`
 
