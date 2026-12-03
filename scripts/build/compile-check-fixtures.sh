@@ -252,25 +252,6 @@ _cc_row_resolves_in_macro() {
     esac
 }
 
-# Rows whose build needs its IMAGE's settings, so its staging runs the full
-# `nros configure` rather than `nros dev bindings` (C1 alone, issue 3087).
-#
-# The compile reads `build/<image>/nros-cargo.toml` (`_cc_image_config`), which
-# only the image stages write. Without it nros-params carves no parameter store
-# and `nros::main!` refuses an image serving the parameter services (issue
-# 2777): every `orch_sched_tasks_*` row failed so on the scheduled tier 1 and
-# tier 2 lanes (#5362, #5363). A list, not a builder: other cargo-build and
-# cross-build rows hold images a full configure refuses by design (an authored
-# root `[workspace]`, a bringup with no launch file, unbounded string
-# parameters) and compile without settings. A row listed here fails if its
-# configure is refused, which is issue 3087's point.
-_cc_row_configures_image() {
-    case "$1" in
-        orch_sched_tasks_*) return 0 ;;
-        *) return 1 ;;
-    esac
-}
-
 # A staged package that depends on its generated adapter crate
 # (`<pkg>_nros_derived = { path = "../../generated/nros-derived/<pkg>" }`,
 # RFC-0071 D13) cannot be LOADED by cargo until that crate exists. `nros
@@ -361,7 +342,9 @@ _cc_image_config() {
 }
 
 stage_tree() {
-    local id="$1" src="$2" staged="$3"
+    # `$4` = `configure` for a row that BUILDS its image (cargo-build,
+    # cross-build); see the sync below.
+    local id="$1" src="$2" staged="$3" sync_mode="${4:-bindings}"
     _cc_resolver_arg=""
     [ -d "$repo_root/$src" ] || {
         echo "compile-check: source template missing: $src" >&2
@@ -408,8 +391,27 @@ stage_tree() {
         # RFC-0098 D9, and it has no launch file of its own. The
         # `main_macro_form*` rows never planned it, they only compiled.
         # `nros-cli-core`'s `n9_fixture_image_refused` test pins that shape.
-        if _cc_row_configures_image "$id"; then
-            ( cd "$staged" && "$_sync_cli" configure >/dev/null )
+        #
+        # A row that BUILDS its image tries the full `nros configure` first:
+        # its compile reads `build/<image>/nros-cargo.toml`
+        # (`_cc_image_config`), which only the image stages write, and
+        # without it nros-params carves no parameter store, so `nros::main!`
+        # refuses an image that serves the parameter services (issue 2777;
+        # the `orch_sched_tasks_*` rows, #5362/#5363). Some build rows hold
+        # an image configure refuses by design (an authored root
+        # `[workspace]`, a bringup with no launch file, unbounded string
+        # parameters) and compile without settings. So the need is DERIVED
+        # rather than listed: a refused configure falls back to C1 alone and
+        # says so, and the compile decides. An image that needed the
+        # settings still fails its row loudly, naming the command. The
+        # configure's refusal is not this row's verdict; the build is (issue
+        # 3087).
+        if [ "$sync_mode" = configure ]; then
+            local _cfg_log="$staged.configure.log"
+            if ! ( cd "$staged" && "$_sync_cli" configure ) >"$_cfg_log" 2>&1; then
+                echo "compile-check: $id: \`nros configure\` refused an image; staged with C1 alone (\`nros dev bindings\`), the build decides (refusal: $_cfg_log)" >&2
+                ( cd "$staged" && "$_sync_cli" dev bindings >/dev/null )
+            fi
         else
             ( cd "$staged" && "$_sync_cli" dev bindings >/dev/null )
         fi
@@ -476,7 +478,7 @@ stage_and_build() {
     local id="$1" src="$2" manifest_dir="${3:-.}" pkg="${4:-demo_entry}"
     local staged="$out_root/$id"
     echo "== build-fixture: $id =="
-    stage_tree "$id" "$src" "$staged"
+    stage_tree "$id" "$src" "$staged" configure
     rm -f "$staged/.compile-ok"
     # `manifest_dir` (3rd `id:src:dir` field) builds a member that lives in a
     # subdir excluded from the root workspace (e.g. O.5's `demo_entry/`, O.3's
@@ -861,7 +863,7 @@ stage_and_cross_build() {
         return 0
     fi
     echo "== cross-build: $id ($pkg @ $target, profiles: $profiles) =="
-    stage_tree "$id" "$src" "$staged"
+    stage_tree "$id" "$src" "$staged" configure
     rm -f "$staged/.compile-ok"
     # firmware fixtures read the freertos platform sources + cffi headers from
     # the repo via env (the build.rs codegen + cc compile). Build every requested
