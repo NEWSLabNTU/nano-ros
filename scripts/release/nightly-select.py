@@ -24,6 +24,11 @@ and the reason goes to the step summary, naming the run it read.
 
   nightly-select.py --repo O/R --event E [--run-id N --run-sha S --run-at T]
                     [--want-sha S] --github-output FILE
+  nightly-select.py --watch --repo O/R --go G --reason R --publish-result X --run-url U
+                    a night that published nothing, or a newest nightly older than
+                    STALE_DAYS, is filed as one issue (lane-triage.py's helpers) and
+                    the job goes red -- a no-publish used to be only a `::notice`,
+                    and days of nothing went unseen
   nightly-select.py --self-test
   nightly-select.py --gate     self-test, then the tree: the names this reads exist
 """
@@ -40,7 +45,14 @@ WF = ROOT / ".github" / "workflows"
 
 PROBE_JOB = "book probe — installed track"
 GATE_WORKFLOW = "gate.yml"
+# The job whose verdict is the required `CI` context; GATE_WORKFLOW must define it.
+GATE_JOB = "CI"
 PROBE_WORKFLOW = "host-tests.yml"
+# A newest dated nightly older than this many days is a missed nightly even if
+# tonight's selector said go (a run that never fired says nothing at all).
+STALE_DAYS = 2
+NIGHTLY_TAG_PREFIX = "nros-nightly-"
+MISSED_TITLE = "Missed nightly: release-nightly published nothing"
 
 
 def gh(*args):
@@ -59,7 +71,7 @@ def probe_verdict(jobs):
 
 
 def gate_verdict(runs):
-    """True when any merge_group queue run at the commit succeeded."""
+    """True when any merge_group `gate.yml` run at the commit succeeded."""
     return any(r.get("event") == "merge_group" and r.get("conclusion") == "success" for r in runs)
 
 
@@ -72,6 +84,89 @@ def decide(sha, probe, probe_where, gate_ok, gate_where):
     if not gate_ok:
         return False, f"no green merge-queue `ci gate` run at {sha[:10]} ({gate_where})"
     return True, f"{sha[:10]}: the installed probe ({probe_where}) and the queue's ci gate ({gate_where}) passed"
+
+
+def newest_nightly_date(tags):
+    """The newest `nros-nightly-YYYY-MM-DD` date among release tags, or None.
+    The rolling `nros-nightly` tag carries no date and is not counted."""
+    best = None
+    for t in tags:
+        if not t.startswith(NIGHTLY_TAG_PREFIX):
+            continue
+        try:
+            d = dt.date.fromisoformat(t[len(NIGHTLY_TAG_PREFIX):])
+        except ValueError:
+            continue
+        best = d if best is None or d > best else best
+    return best
+
+
+def missed(go, reason, publish_result, newest, today, select_result="success",
+           staleness_only=False):
+    """The reasons this night counts as missed; empty when it published and the
+    newest nightly is fresh. `*_result` are the jobs' results. `staleness_only`
+    is the daily schedule's check, which ran no night of its own: it catches a
+    host-tests that stopped running, so release-nightly never fired at all."""
+    out = []
+    if staleness_only:
+        pass
+    elif select_result != "success":
+        out.append(f"the selector job itself ended `{select_result}` (read its log)")
+    elif go != "true":
+        out.append(f"the selector refused: {reason or '(no reason recorded)'}")
+    elif publish_result != "success":
+        out.append(f"the selector said go ({reason}), but build/publish ended `{publish_result}`")
+    if newest is None:
+        out.append("no dated nightly (`nros-nightly-YYYY-MM-DD`) has ever been published")
+    elif (today - newest).days > STALE_DAYS:
+        out.append(f"the newest nightly is {NIGHTLY_TAG_PREFIX}{newest}, "
+                   f"{(today - newest).days} days old (limit {STALE_DAYS})")
+    return out
+
+
+def missed_body(problems, run_url):
+    return "\n".join([
+        "A night of `release-nightly.yml` published no nightly (RFC-0148 D1; filed by its "
+        "`watch` job through `scripts/ci/lane-triage.py`'s helpers).",
+        "",
+        f"- run: {run_url}",
+        *[f"- {p}" for p in problems],
+        "",
+        "Read the selector's reason above first: a refusal names the run it read. "
+        "A later missed night is added here as a comment, not as a new issue; close this "
+        "once a nightly publishes.",
+    ])
+
+
+def watch(a):
+    tags = [r.get("tag_name", "") for r in gh(f"repos/{a.repo}/releases?per_page=100")]
+    today = dt.datetime.now(dt.timezone.utc).date()
+    problems = missed(a.go, a.reason, a.publish_result, newest_nightly_date(tags), today,
+                      a.select_result, a.staleness_only)
+    if not problems:
+        print("nightly watch: published, and the newest nightly is fresh")
+        return 0
+    for pr in problems:
+        print(f"::error::missed nightly -- {pr}")
+    lt = _lane_triage()
+    body = missed_body(problems, a.run_url)
+    n = lt.open_issue_number(a.repo, MISSED_TITLE)
+    if n:
+        lt.gh(["issue", "comment", str(n), "--repo", a.repo, "--body", body], False, mutate=True)
+        print(f"nightly watch: commented on #{n}")
+    else:
+        out = lt.gh(["issue", "create", "--repo", a.repo, "--title", MISSED_TITLE, "--body", body,
+                     "--label", "A-ci", "--label", "A-infra"], False, mutate=True)
+        print("nightly watch: filed " + out.strip())
+    return 1
+
+
+def _lane_triage():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("lane_triage", ROOT / "scripts/ci/lane-triage.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def version_for(when):
@@ -97,9 +192,14 @@ def tree_problems(wf=WF):
     on = gate.get("on") or gate.get(True) or {}
     if "merge_group" not in on:
         out.append(f"{GATE_WORKFLOW} no longer runs on merge_group")
+    gate_names = [j.get("name") for j in (gate.get("jobs") or {}).values() if isinstance(j, dict)]
+    if GATE_JOB not in gate_names:
+        out.append(f"{GATE_WORKFLOW} has no job named `{GATE_JOB}` -- the required context "
+                   "this reads as the queue's verdict lives elsewhere now")
     nightly = (wf / "release-nightly.yml").read_text()
     for needle in ("workflows: [host-tests]", "nightly-select.py", "publish-nightly.sh",
-                   "rehearse: true", "publish: false"):
+                   "rehearse: true", "publish: false", "nightly-select.py --watch",
+                   "reason: ${{ steps.verdict.outputs.reason }}", "--staleness-only"):
         if needle not in nightly:
             out.append(f"release-nightly.yml no longer has `{needle}`")
     if probe.get("name") != "host-tests":
@@ -124,9 +224,20 @@ def main(argv):
             print(f"check-release-nightly: FAILED -- {b}", file=sys.stderr)
         if bad:
             return 1
-        print("check-release-nightly: OK (selector self-test; the probe job, the queue's "
-              "merge_group trigger and the publisher's refusal are where this reads them)")
+        print("check-release-nightly: OK (selector self-test; the probe job, the required `CI` "
+              "job and its merge_group trigger and the publisher's refusal are where this reads them)")
         return 0
+    if argv[:1] == ["--watch"]:
+        w = argparse.ArgumentParser()
+        w.add_argument("--watch", action="store_true")
+        w.add_argument("--repo", required=True)
+        w.add_argument("--go", default="")
+        w.add_argument("--reason", default="")
+        w.add_argument("--publish-result", default="")
+        w.add_argument("--select-result", default="success")
+        w.add_argument("--staleness-only", action="store_true")
+        w.add_argument("--run-url", default="")
+        return watch(w.parse_args(argv))
     p = argparse.ArgumentParser()
     p.add_argument("--repo", required=True)
     p.add_argument("--event", required=True)
@@ -161,13 +272,14 @@ def main(argv):
     gate_runs = gh(f"repos/{a.repo}/actions/workflows/{GATE_WORKFLOW}/runs"
                    f"?head_sha={sha}&event=merge_group&per_page=20").get("workflow_runs", [])
     gate_ok = gate_verdict(gate_runs)
-    gate_where = (f"queue runs {[r['id'] for r in gate_runs]}" if gate_runs
-                  else f"no merge_group queue run at {sha[:10]}")
+    gate_where = (f"merge_group gate runs {[r['id'] for r in gate_runs]}" if gate_runs
+                  else f"no merge_group gate run at {sha[:10]}")
 
     go, reason = decide(sha, probe, probe_where, gate_ok, gate_where)
     version = version_for(when)
     with open(a.github_output, "a") as f:
-        f.write(f"go={'true' if go else 'false'}\nsha={sha}\nversion={version}\n")
+        f.write(f"go={'true' if go else 'false'}\nsha={sha}\nversion={version}\n"
+                f"reason={' '.join(reason.split())}\n")
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     line = (f"nightly {version}: publishing {reason}" if go
             else f"nightly {version}: NOT published -- {reason}")
@@ -196,6 +308,36 @@ def self_test():
         ("one green merge_group run is enough",
          gate_verdict([{"event": "merge_group", "conclusion": "failure"},
                        {"event": "merge_group", "conclusion": "success"}]) is True),
+        ("a refused night is missed, and says the selector's reason",
+         any("no green merge-queue" in m for m in
+             missed("false", "no green merge-queue `ci gate` run at x", "skipped",
+                    dt.date(2026, 12, 3), dt.date(2026, 12, 3)))),
+        ("a crashed selector is missed, not silent",
+         any("ended `failure`" in m for m in
+             missed("", "", "skipped", dt.date(2026, 12, 3), dt.date(2026, 12, 3), "failure"))),
+        ("a go night whose publish failed is missed",
+         missed("true", "r", "failure", dt.date(2026, 12, 3), dt.date(2026, 12, 3)) != []),
+        ("a published night with a fresh nightly is not missed",
+         missed("true", "r", "success", dt.date(2026, 12, 3), dt.date(2026, 12, 4)) == []),
+        ("a published night still reports a stale newest nightly",
+         any("days old" in m for m in
+             missed("true", "r", "success", dt.date(2026, 11, 30), dt.date(2026, 12, 4)))),
+        ("the daily staleness check ignores the night's jobs",
+         missed("", "", "skipped", dt.date(2026, 12, 3), dt.date(2026, 12, 4), "skipped",
+                staleness_only=True) == []),
+        ("the daily staleness check catches nights that never fired",
+         any("days old" in m for m in missed("", "", "skipped", dt.date(2026, 11, 28),
+                                              dt.date(2026, 12, 4), "skipped",
+                                              staleness_only=True))),
+        ("no nightly ever is missed",
+         any("ever been published" in m for m in missed("true", "r", "success", None,
+                                                        dt.date(2026, 12, 4)))),
+        ("the newest dated tag wins; the rolling tag and others are ignored",
+         newest_nightly_date(["nros-nightly", "nros-0.6.0-nros11", "nros-nightly-2026-12-01",
+                              "nros-nightly-2026-12-03", "nros-nightly-bad"])
+         == dt.date(2026, 12, 3)),
+        ("the missed issue body carries the reason",
+         "no green merge-queue" in missed_body(["the selector refused: no green merge-queue"], "u")),
         ("the version is the UTC date",
          version_for(dt.datetime(2026, 12, 3, 3, 0, tzinfo=dt.timezone.utc)) == "nightly-2026-12-03"),
     ]

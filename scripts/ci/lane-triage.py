@@ -75,6 +75,9 @@ TRIAGE_EXEMPT = {
     "issues-mirror.yml": "repository plumbing every 10 min (#5208 W11c) that tests no commit",
     "automation.yml": "repository plumbing (phase-559 W8): the PR verdict sweep and the "
                       "monthly roadmap audit judge no code",
+    "release-nightly.yml": "its schedule runs only the `watch` job's stale-nightly check, "
+                           "which files its own `Missed nightly` issue; triaging it here too "
+                           "would file the same night twice",
 }
 
 

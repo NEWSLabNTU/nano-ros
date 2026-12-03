@@ -11,9 +11,12 @@
 #     job, which runs on its daily cron at main's tip. This workflow runs when
 #     that run COMPLETES (`workflow_run`), so the commit is the run's own
 #     `head_sha`, never whatever main points at by the time we look.
-#   * `ci gate` on main is the merge queue's verdict: `queue.yml` runs the
-#     `merge_group` batch, and its head IS the commit main is fast-forwarded to
-#     (measured on 7b81934ce6, #5213). A tip with no green `merge_group` run
+#   * `ci gate` on main is the merge queue's verdict: `gate.yml` (the required
+#     `CI` context) runs the `merge_group` batch, and its head IS the commit
+#     main is fast-forwarded to (measured on 7b81934ce6, #5213). Not
+#     `queue.yml`: that optional lane cancels a batch's run once a newer batch
+#     arrives, so it refused commits whose required gate passed. A tip with no
+#     green `merge_group` gate run
 #     is refused, naming the run it read.
 #
 # HOW it is built: `release-nros.yml`, called as a REHEARSAL at that commit,
@@ -32,6 +35,11 @@ on:
     workflows: [host-tests]
     types: [completed]
     branches: [main]
+  # The `watch` job's staleness check ALONE (select/build/publish skip): if
+  # host-tests stops running, the trigger above never fires and no night says
+  # anything, so a stale newest nightly must be found from outside it.
+  schedule:
+    - cron: "0 12 * * *"
   workflow_dispatch:
     inputs:
       sha:
@@ -50,7 +58,7 @@ jobs:
     # A host-tests run that did not succeed may still have a green probe job,
     # so this does not filter on the run's conclusion; the job's own verdict is
     # what is read below.
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.head_branch == 'main' }}
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'main') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -60,6 +68,7 @@ jobs:
       go: ${{ steps.verdict.outputs.go }}
       sha: ${{ steps.verdict.outputs.sha }}
       version: ${{ steps.verdict.outputs.version }}
+      reason: ${{ steps.verdict.outputs.reason }}
     steps:
       - uses: actions/checkout@v4
       - name: Read both checks at one commit
@@ -132,3 +141,34 @@ jobs:
           bash scripts/release/publish-nightly.sh \
               --version "$VERSION" --sha "$SHA" --notes "$RUNNER_TEMP/notes.md" \
               "$RUNNER_TEMP"/assets/nros-linux-*
+
+  watch:
+    # A night that publishes nothing used to leave only a `::notice` on the
+    # select job, and days of no nightly went unseen. This job goes RED and
+    # files (or comments on) one issue, through lane-triage.py's helpers, when
+    # the selector refused, when build/publish did not succeed, or when the
+    # newest dated nightly is older than STALE_DAYS -- stating the selector's
+    # reason. A dispatch is the release owner's own run, read as it lands.
+    name: a night that publishes nothing is filed
+    needs: [select, build, publish]
+    if: ${{ always() && (github.event_name == 'workflow_run' || github.event_name == 'schedule') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: File a missed nightly
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GO: ${{ needs.select.outputs.go }}
+          REASON: ${{ needs.select.outputs.reason }}
+          PUBLISH: ${{ needs.publish.result }}
+          SELECT: ${{ needs.select.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 scripts/release/nightly-select.py --watch --repo "$GITHUB_REPOSITORY" \
+            --go "$GO" --reason "$REASON" --publish-result "$PUBLISH" \
+            --select-result "$SELECT" --run-url "$RUN_URL" \
+            ${{ github.event_name == 'schedule' && '--staleness-only' || '' }}
