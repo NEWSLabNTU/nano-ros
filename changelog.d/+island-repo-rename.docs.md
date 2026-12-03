@@ -1,1 +1,1 @@
-The safety-island reference consumer is now NEWSLabNTU/2026-rtss-safety-island (formerly simple-autoware-safety-island); the board registry, the book and the example READMEs name it.
+The downstream Autoware reference project, which runs Autoware's minimal-risk-maneuver nodes on a Zephyr board, has a new name: [`NEWSLabNTU/2026-rtss-safety-island`](https://github.com/NEWSLabNTU/2026-rtss-safety-island) (formerly `simple-autoware-safety-island`). The board registry, the book and the example READMEs use the new name.
