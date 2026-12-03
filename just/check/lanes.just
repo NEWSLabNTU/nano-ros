@@ -4724,24 +4724,23 @@ address-sanitizer:
     #!/usr/bin/env bash
     set -euo pipefail
     host="$(rustc +{{NIGHTLY}} -vV | awk '/^host:/ {print $2}')"
+    # #5204: through scripts/test/gate-nextest.sh, so the flake quarantine
+    # reaches this lane too (issue 3080: a plain `cargo test` writes no junit,
+    # and an entry for a test only it ran was inert). The nightly is named by
+    # RUSTUP_TOOLCHAIN, which the cargo nextest drives inherits. A run that
+    # matches no test is nextest's exit 4, which the script refuses, so the
+    # old "0 passed" text match is no longer needed.
     asan() {
-        local what="$1"; shift
-        local rc=0 out
-        out="$(RUSTFLAGS="-Zsanitizer=address" ASAN_OPTIONS="detect_leaks=0" \
+        local name="$1" what="$2"; shift 2
+        local rc=0
+        RUSTUP_TOOLCHAIN="{{NIGHTLY}}" RUSTFLAGS="-Zsanitizer=address" ASAN_OPTIONS="detect_leaks=0" \
             CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}/asan" \
-            cargo +{{NIGHTLY}} test --target "$host" "$@" 2>&1)" || rc=$?
-        printf '%s\n' "$out"
+            bash scripts/test/gate-nextest.sh "$name" --target "$host" "$@" || rc=$?
         [ "$rc" -eq 0 ] || { echo "address-sanitizer: $what is red." >&2; exit "$rc"; }
-        # A filter or cfg that leaves nothing to run exits 0; count the passes.
-        case "$out" in
-            *"test result: ok. 0 passed;"*|*"running 0 tests"*)
-                echo "address-sanitizer: $what ran no test -- renamed, or its cfg is off." >&2
-                exit 1 ;;
-        esac
     }
-    asan "the guard-condition lifetime test" \
+    asan asan-guard-condition "the guard-condition lifetime test" \
         -p nros-tests --features trigger-test --test guard_condition_outlives_executor
-    asan "nros-node's lib tests" -p nros-node --lib --features alloc,rmw-cffi
+    asan asan-node-lib "nros-node's lib tests" -p nros-node --lib --features alloc,rmw-cffi
 
 [group('uses:root-target')]
 [metadata("tier", "build")]
