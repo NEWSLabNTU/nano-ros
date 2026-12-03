@@ -40,10 +40,13 @@
 # build. The table derives from each image's own declarations instead
 # (`CONFIG_NROS_ENTITY_MAX_QUERYABLES` = -1), as on the Nucleo-F767ZI.
 #
-# The 32 KiB heap is the Nucleo ethernet image's number: below the C talker's
-# measured 15,152-byte boot peak plus the 24,576-byte headroom floor (39,728
-# in all). It booted and published in the W1 spike; measure the boot report
-# on the bench before a chapter states it (phase-524 W5).
+# The heap is STATED, unlike most Zephyr boards, whose heap is the RAM the
+# link leaves free. Measured 2026-12-03 on the default C talker: the rest of
+# RAM is about 2 KiB below the 114,688-byte heap floor, so the link refuses
+# it, and the 32 KiB this board stated before was refused at configure (the
+# image's parameter services alone allocate 49,152 bytes). 65,536 links, at
+# 221,429 bytes of RAM. No bench has booted it; issue #5343 holds the
+# measurement wanted (the heap peak, the kernel heap's users, the main stack).
 #
 # A board states a knob in a top-level `[knobs.<group>]` (RFC-0103 D6), keyed
 # as an image's `[image.<id>.knobs.<group>]` is. On the Zephyr road the board
@@ -135,4 +138,4 @@ max_subscribers = 1
 service_buffer_bytes = 1024
 
 [knobs.memory]
-heap_bytes = 32768
+heap_bytes = 65536
