@@ -62,7 +62,15 @@ writes down the policy.
 
 ### W4 — Stable bar measured on the branch (D2)
 
-- **Status:** OPEN
+- **Status:** DONE (2026-12-04, the phase-595 W4 PR). `scripts/release/cut-branch.py` cuts
+  `release/<name>` and records `cut/<ver>` in one atomic push. `release-branch-frozen.py`
+  measures a branch with a recorded cut against it: it refuses a re-cut (published or not),
+  a rewind, a `cut/` tag off main, and any commit that is not a `-x` pick. A branch with no
+  `cut/` tag (nros12 and older) keeps phase-567's rule. The lanes are read on the branch
+  (`release-lanes-green.py --branch/--head`, used for nros12). AGENTS.md "Release branches"
+  is rewritten. Evidence: both self-tests in `just check release-branch-frozen`, with
+  mutations (the re-cut and off-main-tag checks each removed fail them). The server-side
+  ruleset is drafted in the PR, for the maintainer to apply.
 - `release/nrosN` is branched from `main` on the announced day.
 - The release lanes run on the branch. They are `LANES` in
   `scripts/release/release-lanes-green.py`, which today holds five lanes in four workflows:
@@ -81,7 +89,10 @@ writes down the policy.
 
 ### W5 — Patch releases and blocker criteria (D3, D4)
 
-- **Status:** OPEN
+- **Status:** DONE (2026-12-04, the phase-595 W4 PR, docs half). AGENTS.md "Release branches"
+  states D3 (three causes, cherry-picks only) and D4 (blocker criteria before the cut, a flaky
+  red gets an issue and a fix on main and never forces a re-cut, from nros13 on). The nros13
+  phase doc's own criteria are W7's, written before its cut day.
 - The release process doc states:
   - the three causes for a patch (`nrosN.1` …);
   - that a patch holds cherry-picks only;

@@ -388,10 +388,16 @@ arm-auto-merge:
 # `lanes` job runs it; this gate runs its cases on a scratch repository:
 # unpublished cut, pick and re-cut (allowed), a plain commit, an off-main
 # pick, a published pick, a published re-cut (naming the tag and both main
-# commits) and rewind (refused), and the commits W1 measures. ~0.3 s.
+# commits) and rewind (refused), and the commits W1 measures. RFC-0148 D2
+# (phase-595 W4), from nros13: a recorded cut (`cut/<ver>`) refuses a re-cut
+# even unpublished, a plain commit, an off-main pick and a cut tag off main;
+# no cut tag keeps the rule above. Then `cut-branch.py`'s cases on a scratch
+# remote: dry run, off-main sha, branch + annotated tag pushed atomically,
+# re-cut and published version refused. ~0.6 s.
 [private]
 release-branch-frozen:
     @python3 scripts/release/release-branch-frozen.py --self-test
+    @python3 scripts/release/cut-branch.py --self-test
 
 # guideline: none -- RFC-0149 D6's disk floor; no guideline states it yet
 # #5201 — the disk floor every build/gate entry point starts with refuses

@@ -283,14 +283,31 @@ When pulling or rebasing the superproject, inspect submodule changes. If a pull 
 
 After rebasing over a remote submodule-pointer change, run `git submodule status --recursive <path>` and update the checkout to the commit recorded by `HEAD` before pushing. Recent pulls advanced `third-party/dds/cyclonedds`; leaving the worktree at the old detached commit made the superproject appear dirty even though the parent commit was correct.
 
-## Release branches (phase-567 W1/W2)
+## Release branches (RFC-0148, phase-595 W4/W5; phase-567 for nros12 and older)
 
-A release is dispatched with `gh workflow run release-nros.yml --ref release/<ver> -f version=<ver>`, and its first job, `lanes`, refuses two things on every run, dry runs included:
+A stable release is monthly, on an announced day (RFC-0148 D2). It is cut once and never re-cut:
 
-- **A re-cut of a published version.** `release/<ver>` may be re-cut from `main` under the same version name for as long as the version is unpublished, which is while no `nros-<ver>` tag exists. Once the tag exists, the name is burned: the branch is frozen at the tagged commit, and a fix reaches it only as `git cherry-pick -x <main-sha>` of a commit already on `main`. Either way, every commit on top of the cut must be such a cherry-pick; the `(cherry picked from commit …)` line is what the check reads. The refusal names the tag and every commit that is not a cherry-pick. (`scripts/release/release-branch-frozen.py`)
-- **A commit the slow lanes did not pass.** Every slow lane must be green (the nightly, tier 1, tier 2, `host-tests` and `live-peer`), in scheduled runs on `main` (or in a `workflow_dispatch` on `main` at that exact commit with every job green, user ruling 2026-11-24; never a branch dispatch), on the cut and on each cherry-pick's source commit, or on an ancestor of it with only documentation changed since. "Documentation" is `scripts/ci/gate-tier.py`'s `tier()`. The lanes never run on a release branch, so a fix is measured where it landed. The refusal names the lane, the run it read and why that run did not count. Every scheduled workflow is a lane or sits in the script's `NOT_LANES` with a reason (runner-watchdog, automation, weekly); its self-test refuses one that is neither, so a new nightly cannot fall outside the rule. (`scripts/release/release-lanes-green.py`)
+- **Cut.** On the announced day, `python3 scripts/release/cut-branch.py --version <ver> --branch release/<name> --sha <main-sha>` prints the plan; add `--push` to act. One atomic push creates `release/<name>` at that main commit AND the annotated tag `cut/<ver>`, which records the cut. It refuses a sha that is not on `origin/main`, and a branch, `cut/<ver>` or `nros-<ver>` that already exists. The tag sits outside `nros-*` on purpose: that namespace is the published releases', which `changelog-audit.py` describes against.
+- **Stabilise by cherry-pick only.** A fix lands on `main` first, then reaches the branch as `git cherry-pick -x <main-sha>`. The `(cherry picked from commit …)` line is what the check reads.
+- **Dispatch.** `gh workflow run release-nros.yml --ref release/<name> -f version=<ver>`. Its first job, `lanes`, refuses two things on every run, dry runs included:
+  - **Anything but a frozen branch** (`scripts/release/release-branch-frozen.py`, gate `just check release-branch-frozen`). With `cut/<ver>` present it refuses:
+    - a re-cut, published or not: the branch's merge base with main has moved past the recorded cut;
+    - a rewind past the cut or past a published `nros-<ver>`;
+    - a `cut/` tag that is not a main commit (a mistyped sha);
+    - any commit after the cut that is not a `-x` cherry-pick of a main commit.
+    
+    A branch with no `cut/` tag, which means nros12 and older, keeps phase-567 W2's rule: it may be re-cut from main while `nros-<ver>` does not exist, and once that tag exists the name is burned.
+  - **A commit the release lanes did not pass** (`scripts/release/release-lanes-green.py`, gate `just check release-lanes-green`). The lanes are `LANES` in that script: the nightly, tier 1, tier 2, `host-tests` and `live-peer`. They are measured on the branch, at its head (`--branch release/<name> --head <sha>`). A dispatched run counts only at the exact commit and with every job green. Every scheduled workflow is a lane or sits in `NOT_LANES` with a reason; the self-test refuses one that is neither, so a new nightly cannot fall outside the rule.
+- **Blocker criteria are written before the cut** (RFC-0148 D4), in the release's own phase doc, before its cut day. A reproducible red blocks. **A flaky red does not force a re-cut:** it gets an issue and a fix on `main`, and reaches the branch only as a clean cherry-pick. This amends the earlier rule that a flaky red is a blocker to fix before release; it applies from nros13 on. nros12 finishes under phase-590's rules.
+- **Patch releases** `nrosN.1`, `nrosN.2`, … (RFC-0148 D3) are cut from `release/nrosN` for exactly three causes:
+  - a security fix;
+  - a data-loss fix;
+  - a regression that blocks a consumer.
+  
+  A patch holds cherry-picks of commits already on `main` and nothing else. Any other fix waits for the next monthly release, or a consumer takes it from nightly.
+- **Server side.** A script cannot stop a force-push. Ruleset protection on `refs/heads/release/*` and `refs/tags/cut/*` (no force-push, no deletion) is a repository setting, applied by the maintainer.
 
-So pick the cut from a commit every lane (`nightly.yml`, `run-matrix.yml`, `host-tests.yml`, `live-peer.yml`) ran green, on a schedule or dispatched on `main` at that commit, and land each fix on `main` before cherry-picking it. Their gates are `just check release-branch-frozen` and `just check release-lanes-green`.
+The nightly prerelease is the other channel (RFC-0148 D1): `release-nightly.yml` publishes `nros-nightly-<date>` from `main` on a night when the merge queue's gate and the installed probe passed one commit. It is not measured by the release lanes.
 
 ## Branch policy for `main` (GitHub ruleset `main-rules`)
 

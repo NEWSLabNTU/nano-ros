@@ -100,6 +100,11 @@ BOOK_NAV = ("book/src/SUMMARY.md", "book/page-map.toml", "book/src/migrating/fro
 FRAGMENTS = "changelog.d/"
 TRAILER = re.compile(r"^Changelog:\s*none\s*$", re.I | re.M)
 TAG_GLOB = "nros-*"
+# A nightly prerelease (RFC-0148 D1) is tagged `nros-nightly-<date>` on a main
+# commit, but it is not a release whose notes this compares against: since
+# the first nightly, the nearest `nros-*` tag was a nightly, and the range
+# shrank to the last day. Excluded by glob, so the rolling `nros-nightly` too.
+TAG_EXCLUDE = "nros-nightly*"
 CITE = re.compile(r"/pull/([0-9]+)\b")
 NONE_LIST = "scripts/changelog-none.txt"
 GQL_BATCH = 100
@@ -133,9 +138,10 @@ def git(args, cwd):
 
 
 def last_tag(cwd, until):
-    """The nearest `nros-*` tag reachable from `until` (by history, not date:
-    two tags made in one second tie on any date)."""
-    p = subprocess.run(["git", "describe", "--tags", "--abbrev=0", "--match", TAG_GLOB, until],
+    """The nearest `nros-*` release tag reachable from `until` (by history, not
+    date: two tags made in one second tie on any date); never a nightly."""
+    p = subprocess.run(["git", "describe", "--tags", "--abbrev=0", "--match", TAG_GLOB,
+                        "--exclude", TAG_EXCLUDE, until],
                        cwd=cwd, capture_output=True, text=True)
     return p.stdout.strip() if p.returncode == 0 and p.stdout.strip() else None
 
@@ -473,9 +479,12 @@ def self_test():
                                                                  q1: [102, "f"], q2: [102, "f"],
                                                                  c1: [103, "c"], c2: [104, "l"],
                                                                  c3: [105, "n"], c4: [106, "i"]})
+            # A nightly on a later main commit is not the range's start.
+            git(["tag", "nros-nightly-2026-12-03"], r)
+            git(["tag", "nros-nightly"], r)
             tag = last_tag(str(r), "HEAD")
             if tag != "nros-0.1.0-b":
-                fails.append(f"last tag: want nros-0.1.0-b, got {tag}")
+                fails.append(f"last tag: want nros-0.1.0-b (nightlies excluded), got {tag}")
             rows, skipped, _, _, _, credit = audit(str(r), tag, "HEAD", use_gh=False,
                                                    included={"book/src/guide/read-by-rust.md"})
             if skipped != 3:
