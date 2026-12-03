@@ -12,7 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Resolved from nros-sdk-index.toml by scripts/sdk/prereq-packages.py --manager apt
-# Keys: cmake unzip curl zstd python3-dev python3-venv python3-pip clang libclang-dev libglib2-dev libpixman-dev libgcrypt-dev socat genromfs kconfig-frontends libmbedtls aria2 doxygen graphviz libz3 gnu-parallel wget qemu-system-misc file qemu-system-aarch64
+# Keys: cmake unzip curl zstd python3-dev python3-venv python3-pip clang libclang-dev libglib2-dev libpixman-dev libgcrypt-dev socat genromfs kconfig-frontends libmbedtls aria2 doxygen graphviz libz3 gnu-parallel wget qemu-system-misc file qemu-system-aarch64 rsync openssh-client
 RUN apt-get update && apt-get install -y --no-install-recommends \
         cmake \
         unzip \
@@ -40,6 +40,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         file \
         qemu-system-arm \
         ipxe-qemu \
+        rsync \
+        openssh-client \
     && rm -rf /var/lib/apt/lists/*
 
 # The ROS 2 apt repository, BEFORE the python layer so that layer measures the

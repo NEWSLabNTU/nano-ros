@@ -273,9 +273,30 @@ if [ "$DO_RUN" -eq 1 ]; then
         TOKEN_FILE="$TOKEN_DIR/env"
         ( umask 077; printf 'RUNNER_TOKEN=%s\n' "$RUNNER_TOKEN" > "$TOKEN_FILE" )
     fi
+    # #5202 -- the shared compiler cache, when this host configures it for its
+    # runner: one 0600 env file on the HOST, never baked into the image and
+    # never on this command line. It names the NAS remote, the cache dir inside
+    # the persistent sccache volume, and the runner's own key and known_hosts
+    # as base64 (scripts/build/shared-cache.sh writes them to 0600 files in
+    # the container: a bind-mounted key owned by the host's uid is unreadable
+    # to the container's). The engine reads it when it creates the container,
+    # like the token file above. Absent: the runner runs uncached, as before.
+    SC_ENV_ARGS=()
+    sc_env="${NROS_RUNNER_SHARED_CACHE_ENV:-${XDG_CONFIG_HOME:-$HOME/.config}/nano-ros/runner-shared-cache.env}"
+    if [ -f "$sc_env" ]; then
+        if [ -n "$(find "$sc_env" -perm /077 2>/dev/null)" ]; then
+            echo "runner-container: $sc_env is readable by others; chmod 600 it (it holds the runner's NAS key)" >&2
+            exit 2
+        fi
+        SC_ENV_ARGS=(--env-file "$sc_env")
+        echo "  shared cache: on ($sc_env)"
+    else
+        echo "  shared cache: off (no $sc_env)"
+    fi
     run_or_echo "$ENGINE" create "${CREATE_FLAGS[@]}" --name "$NAME" \
         "${CONFINE_ARGS[@]}" \
         "${VOLUME_ARGS[@]}" \
+        ${SC_ENV_ARGS[@]+"${SC_ENV_ARGS[@]}"} \
         -e NROS_RUNNER_LABELS="$LABELS" \
         -e NROS_RUNNER_HOST="${NROS_RUNNER_HOST:-}" \
         -e NROS_RUNNER_MIN_FREE_GIB="${NROS_RUNNER_MIN_FREE_GIB:-}" \
