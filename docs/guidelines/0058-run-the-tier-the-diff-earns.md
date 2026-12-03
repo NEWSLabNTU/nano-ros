@@ -44,6 +44,12 @@ runs `check fast`, `cargo clippy -p <changed> --all-targets` and
 crate the CLI compiles (`packages/cli/cli-source-dirs.txt`) also runs the CLI
 workspace's whole unit suite.
 
+Run `python3 scripts/ci/quick-scope.py` first: it prints the tier the diff
+earns without building anything. A `full` tier on a host whose free disk is
+low, near the gate's disk floor, goes to a gate host with room
+rather than running there. The push still runs its pre-push `check fast`
+locally.
+
 There is no knob for the tier. A toolchain bump can surface pre-existing lints;
 fix them locally. `just ci l1` is the old name of `just ci gate` and still
 forwards.
