@@ -176,6 +176,12 @@ def render_index(table: dict) -> str:
                   "own GitHub account. Each one's shipped line is the branch its section "
                   "names, and every patch on it is listed there against the pinned "
                   "upstream ref."]
+    org = table.get("organisation")
+    if org:
+        lines += ["", f"The forks whose URL names `{org}` belong to the nano-ros "
+                  "organisation, and a new fork is created there. Changes land on a "
+                  "fork's patch branch as fast-forward pushes with linear history, "
+                  "never force-pushed, before the submodule pin moves to them."]
     lines += ["", "Authored by nano-ros (no section): "
               + ", ".join(f"`{r['path']}`" for r in table.get("ours", [])) + ".", ""]
     return "\n".join(lines)
