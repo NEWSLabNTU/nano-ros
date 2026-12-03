@@ -72,6 +72,17 @@ use crate::pin;
 /// so rather than silently being the wrong toolchain.
 pub const DISPATCHED_ENV: &str = "NROS_TOOLCHAIN_DISPATCH";
 
+/// Set on the child beside [`DISPATCHED_ENV`]: the handshake the launcher
+/// speaks ([`crate::LAUNCHER_PROTOCOL`]), a `u32`. Absent while
+/// [`DISPATCHED_ENV`] is set means a launcher from before the handshake,
+/// which is protocol 0.
+pub const PROTOCOL_ENV: &str = "NROS_LAUNCHER_PROTOCOL";
+
+/// Set on the child beside [`DISPATCHED_ENV`]: the launcher's own version
+/// ([`crate::LAUNCHER_VERSION`]), for the toolchain to name when it refuses
+/// one.
+pub const LAUNCHER_VERSION_ENV: &str = "NROS_LAUNCHER_VERSION";
+
 /// The deliberate-experiment escape hatch, in the same spelling family as
 /// `NROS_SKIP_STALE_CHECK`.
 pub const SKIP_ENV: &str = "NROS_SKIP_TOOLCHAIN_DISPATCH";
@@ -166,6 +177,26 @@ pub fn decide(ctx: &Context) -> Result<Decision> {
             source: p.source,
         }),
     }
+}
+
+/// The version this process was dispatched as, when it IS the toolchain a
+/// launcher `exec`'d, and `None` otherwise.
+///
+/// The marker is inherited by every descendant (see [`decide`]), so its
+/// presence alone does not say a launcher started THIS process. A toolchain
+/// run directly, or reached as a descendant of another one's build, is not
+/// judged against a launcher that never started it.
+#[must_use]
+pub fn dispatched_here() -> Option<String> {
+    let version = std::env::var(DISPATCHED_ENV).ok()?;
+    let ctx = Context {
+        exe: std::env::current_exe().ok()?,
+        cwd: std::env::current_dir().ok()?,
+        store: crate::store_root::root(),
+        dispatched: Some(version.clone()),
+        skip: false,
+    };
+    is_dispatched_binary(&ctx, &version).then_some(version)
 }
 
 /// Is the running binary the toolchain a `redispatch` to `version` exec'd?
@@ -330,6 +361,8 @@ pub fn exec(bin: &Path, version: &str, args: &[OsString]) -> Result<()> {
     let err = std::process::Command::new(bin)
         .args(args)
         .env(DISPATCHED_ENV, version)
+        .env(PROTOCOL_ENV, crate::LAUNCHER_PROTOCOL.to_string())
+        .env(LAUNCHER_VERSION_ENV, crate::LAUNCHER_VERSION)
         .exec();
     Err(eyre::eyre!("exec {}: {err}", bin.display()))
 }
@@ -339,6 +372,8 @@ pub fn exec(bin: &Path, version: &str, args: &[OsString]) -> Result<()> {
     let status = std::process::Command::new(bin)
         .args(args)
         .env(DISPATCHED_ENV, version)
+        .env(PROTOCOL_ENV, crate::LAUNCHER_PROTOCOL.to_string())
+        .env(LAUNCHER_VERSION_ENV, crate::LAUNCHER_VERSION)
         .status()
         .map_err(|e| eyre::eyre!("run {}: {e}", bin.display()))?;
     std::process::exit(status.code().unwrap_or(1));
