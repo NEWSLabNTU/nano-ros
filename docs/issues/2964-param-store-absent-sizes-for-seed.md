@@ -264,3 +264,29 @@ No new issue: the fix above also fixes this one. An image read as
 templates), gets a `Declared` with no parameters, and so a priced slot. The
 explain line for it already existed: "the parameter services' inbox keeps
 its builtin slot".
+
+### Measured: the inbox half (2026-12-03, nros 175)
+
+Built off the Pico, on `mps2-an385-zephyr` (zenoh), with main at 276cb711a6
+plus a change to `nros image check` that leaves sizing alone. The template
+`nros new --template listener --lang rust`, in three forms:
+
+| Contract | `BUILTIN_INBOX` | `EXECUTOR_BACKING` | RAM |
+| --- | --- | --- | --- |
+| as scaffolded (`params: {}`) | 624 B | 15,648 B | 483,109 B |
+| none (`system.contract.yaml` deleted) | 624 B | 15,648 B | 483,109 B |
+| present, `params:` removed | 624 B | 15,648 B | 483,109 B |
+
+- With no contract the configure prints
+  `NROS_PARAMS_MAX_PARAMETERS=1 DERIVED from this image's entity inventory`
+  and `NROS_PARAMS_MAX_NAME_BYTES=12`: the record was watched whole and read
+  as the seeded `use_sim_time`, so the builtin slot is priced, not floored
+  (6 x 1,044 = 6,264 B before).
+- So on this road the inbox half is closed by the fix above, as predicted.
+- The negative control (a node that opts into undeclared parameters) is not
+  reachable from this template: the component API's `Node` has no
+  `allow_undeclared_parameters`, so `ctx.create_node` cannot opt in. The
+  watch-break case stays covered by `imperative_param_census` and nros 118's
+  executor-API measurement above.
+- Still owed for acceptance, on the board: the Rust server and
+  action-server templates on `rpi-pico-w-zephyr`.
