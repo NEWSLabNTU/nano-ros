@@ -21,7 +21,6 @@
 //! Environment: see `nros-board-freertos/build.rs` for `FREERTOS_DIR` /
 //! `FREERTOS_PORT` / `LWIP_DIR` / `FREERTOS_CONFIG_DIR` / `FREERTOS_CFLAGS`.
 
-
 use nros_board_common::freertos_build::{
     Overlay, OverlayEnv, add_freertos_includes, add_lwip_includes, configure_cflags, run_overlay,
 };
