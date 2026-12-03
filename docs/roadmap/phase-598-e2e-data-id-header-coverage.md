@@ -1,8 +1,8 @@
 # Phase 598 — E2E Data ID and header coverage
 
-**Status (2026-12-03). PROPOSED: the RFC amendment is in review; no work item started.**
+**Status (2026-12-03). OPEN: the RFC amendment is ruled; no work item started.**
 Implements the "Data ID and header coverage" amendment of
-[RFC-0028](../design/0028-e2e-safety-protocol-integration.md) §7 (proposed 2026-12-03).
+[RFC-0028](../design/0028-e2e-safety-protocol-integration.md) §7 (2026-12-03).
 The second of three pieces split from GitHub #5310 (E2E protection gaps for safety
 consumers), after [phase-597](phase-597-e2e-frame-freshness.md) (per-frame freshness).
 A carrier on Cyclone DDS follows as its own phase.
@@ -20,7 +20,14 @@ the header.
 - **(c)** The Data ID is an implicit CRC seed: no wire field.
 - **(d)** A mismatch in the CRC input's version is refused; no migration acceptance.
 
-Questions (e) to (h) of the amendment are open until review.
+- **(e)** A version 1 frame reads `crc_valid = None`, as from a publisher without safety.
+- **(f)** An unstated Data ID is `0`; two unset ends match, which the book says gives no
+  masquerade protection.
+- **(g)** A failing CRC does not advance the tracker.
+- **(h)** A receiver without safety keeps the attachment prefix; a safety receiver keeps the
+  drop. A separate fix, issue 3097, outside this phase.
+
+(c) and (d) were ruled on GitHub #5310; (e) to (h) on GitHub #5358.
 
 ## Work items
 
