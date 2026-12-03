@@ -469,7 +469,7 @@ pub fn assert_rest_of_ram_heap(console: &str) -> (usize, usize, usize) {
         .lines()
         .filter_map(|l| l.split_once(ZEPHYR_HEAP_PEAK).map(|(_, rest)| rest))
         .filter_map(leading_usize)
-        .last()
+        .next_back()
         .unwrap_or_else(|| {
             panic!("no `{ZEPHYR_HEAP_PEAK}` line: the heap peak was never reported.\nConsole:\n{console}")
         });
