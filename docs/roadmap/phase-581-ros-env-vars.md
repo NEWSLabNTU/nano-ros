@@ -748,7 +748,15 @@ board and RMW packages are self-contained.
 
 ### W17 - Follow-up: the names W15 left exempt
 
-- **Status:** OPEN (after W16; ruled 2026-11-21)
+- **Status:** OPEN (after W16; ruled 2026-11-21). The two settings are
+  done: issue 2918's fix made `NROS_HEAP_SIZE` and `NROS_BAREMETAL_STACK_KB`
+  retired spellings of `memory.heap_bytes` and `memory.app_stack_bytes`,
+  refused naming the replacement. The two resource names wait on a ruling:
+  `nros locate tool` does not read `NROS_RISCV64_PREFIX` while all three
+  build-side resolvers do, a `[tool.*]` row has no `env` field, and the
+  variable names a prefix (directory and triple), not an install root; and
+  Orin SPE is unsupported (phase-418 closed its FSP provisioning item), so
+  `NV_SPE_FSP_DIR` has no version to pin.
 - W15 exempted four names in the `read` list that a later stage should
   revisit:
   - `NROS_HEAP_SIZE` and `NROS_BAREMETAL_STACK_KB` are SETTINGS (the

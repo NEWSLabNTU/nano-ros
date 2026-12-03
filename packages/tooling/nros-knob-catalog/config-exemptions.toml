@@ -384,10 +384,11 @@ reason = "a resource location (RFC-0103 D6): the PX4 bridge example's generated-
 # nano-ros provisions (a source tree, a tool, a gated SDK) and nothing else. A
 # name a build hands itself is plumbing; a sub-path, port or config of a
 # provisioned tree, a user's own prefix, or another project's variable is an
-# exemption saying which; an example's own variable is its author's. The two
-# SETTINGS here (NROS_HEAP_SIZE, NROS_BAREMETAL_STACK_KB) say so in their
-# reasons: their rows are rename stages of their own. That gate holds a `read`
-# entry to naming something it reads; this file's other gate ignores the list.
+# exemption saying which; an example's own variable is its author's. No
+# SETTING is exempt here: the two W15 left (the bare-metal heap and stack
+# sizes) are retired spellings of `memory.heap_bytes` and
+# `memory.app_stack_bytes` now. That gate holds a `read` entry to naming
+# something it reads; this file's other gate ignores the list.
 
 [[exempt]]
 list = "read"
