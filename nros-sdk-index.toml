@@ -1122,7 +1122,7 @@ location = "store"
 dest = "third-party/threadx/kernel"
 submodule = "third-party/threadx/kernel"
 git = "https://github.com/NEWSLabNTU/threadx.git"
-ref = "36ce16ff1c3a558ac19b6eaaa66c3126d820bddd"
+ref = "92f2afb75add30c7edf7f9eeddb57b2c6e65f1f1"
 
 [source.zenoh-pico]
 # No `env` override, on purpose: `ZENOH_PICO_DIR` already means the INSTALL

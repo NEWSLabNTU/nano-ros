@@ -1,0 +1,1 @@
+A `threadx-linux` image no longer hangs for good when the host starves it of CPU. The ThreadX Linux port could lose a mutex wake-up to its own preemption signal, which stopped the kernel; the vendored ThreadX now carries upstream's fix.

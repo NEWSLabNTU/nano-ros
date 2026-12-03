@@ -312,11 +312,11 @@ nano-ros builds `third-party/threadx/kernel` from the fork [NEWSLabNTU/threadx](
 | | |
 | --- | --- |
 | Upstream base | `v6.4.5.202504_rel` (merge base [4b6e8100d932](https://github.com/eclipse-threadx/threadx/commit/4b6e8100d932a3a67b34c6eb17f84f3bffb9e2ae)) |
-| Commits on top | 5 |
+| Commits on top | 6 |
 | Upstream commits the pin lacks | 0 |
-| Files changed | 3, +162/−36 |
+| Files changed | 4, +219/−37 |
 
-**Pinned commit:** `36ce16ff1c3a558ac19b6eaaa66c3126d820bddd`
+**Pinned commit:** `92f2afb75add30c7edf7f9eeddb57b2c6e65f1f1`
 
 ### Commits on top of upstream
 
@@ -327,12 +327,13 @@ nano-ros builds `third-party/threadx/kernel` from the fork [NEWSLabNTU/threadx](
 | [9fdb09bea8](https://github.com/NEWSLabNTU/threadx/commit/9fdb09bea84bb773371d407d90682bb5cebe0f8d) | fix(linux port): run each thread on its own ThreadX stack |
 | [ee703dae80](https://github.com/NEWSLabNTU/threadx/commit/ee703dae8045e682d36f8cbf7a0099901d32ffec) | fix(linux port): raise a below-floor thread stack, never hang on it |
 | [36ce16ff1c](https://github.com/NEWSLabNTU/threadx/commit/36ce16ff1c3a558ac19b6eaaa66c3126d820bddd) | fix(linux port): count the tick from CLOCK_MONOTONIC and deliver every owed tick |
+| [92f2afb75a](https://github.com/NEWSLabNTU/threadx/commit/92f2afb75add30c7edf7f9eeddb57b2c6e65f1f1) | Stopped the Linux port losing a mutex wake-up to a suspend signal |
 
 Reproduce:
 
 ```bash
 base=v6.4.5.202504_rel
-head=NEWSLabNTU:threadx:36ce16ff1c3a558ac19b6eaaa66c3126d820bddd
+head=NEWSLabNTU:threadx:92f2afb75add30c7edf7f9eeddb57b2c6e65f1f1
 gh api "repos/eclipse-threadx/threadx/compare/$base...$head" --jq '.ahead_by'
 ```
 
