@@ -120,7 +120,7 @@ impl rmw_message_info_t {
                 implementation_identifier: core::ptr::null(),
                 data: *info.publisher_gid(),
             },
-            from_intra_process: false,
+            from_intra_process: info.from_intra_process(),
         }
     }
 }

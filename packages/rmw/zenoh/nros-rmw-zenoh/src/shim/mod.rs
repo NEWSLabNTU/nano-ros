@@ -42,6 +42,7 @@
 mod bump;
 pub mod entity_gid;
 mod events;
+mod local_gids;
 mod matched;
 mod node_topic;
 pub mod occupancy;
@@ -500,6 +501,7 @@ impl MessageInfo {
         // 16 on the wire (`rmw_zenoh_cpp`'s attachment layout, which
         // cannot move), 24 in the field. One spelling of the padding.
         info.set_publisher_gid(nros_core::pad_publisher_gid(&self.publisher_gid));
+        info.set_from_intra_process(local_gids::is_local(&self.publisher_gid));
         info
     }
 }

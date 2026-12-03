@@ -713,6 +713,9 @@ pub struct nros_cpp_message_info_t {
     pub publisher_gid: [u8; 24],
     /// `true` when the backend reported metadata for this sample at all.
     pub has_info: bool,
+    /// `true` when the sample came from a publisher in this image; `false`
+    /// when it is remote or the backend cannot tell.
+    pub from_intra_process: bool,
 }
 
 impl nros_cpp_message_info_t {
@@ -725,6 +728,7 @@ impl nros_cpp_message_info_t {
                 reception_sequence_number: i.reception_sequence_number() as u64,
                 publisher_gid: *i.publisher_gid(),
                 has_info: true,
+                from_intra_process: i.from_intra_process(),
             },
             None => Self {
                 source_timestamp: 0,
@@ -733,6 +737,7 @@ impl nros_cpp_message_info_t {
                 reception_sequence_number: 0,
                 publisher_gid: [0; 24],
                 has_info: false,
+                from_intra_process: false,
             },
         }
     }

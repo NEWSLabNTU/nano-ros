@@ -1324,6 +1324,11 @@ typedef struct nros_cpp_message_info_t {
    * `true` when the backend reported metadata for this sample at all.
    */
   bool has_info;
+  /**
+   * `true` when the sample came from a publisher in this image; `false`
+   * when it is remote or the backend cannot tell.
+   */
+  bool from_intra_process;
 } nros_cpp_message_info_t;
 
 /**

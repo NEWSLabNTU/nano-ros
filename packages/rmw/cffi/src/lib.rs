@@ -5017,6 +5017,7 @@ pub(crate) fn message_info_from_raw(raw: &generated::rmw_message_info_t) -> Mess
     info.set_publication_sequence_number(seq(raw.publication_sequence_number));
     info.set_reception_sequence_number(seq(raw.reception_sequence_number));
     info.set_publisher_gid(raw.publisher_gid.data);
+    info.set_from_intra_process(raw.from_intra_process);
     info
 }
 
