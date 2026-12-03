@@ -577,6 +577,18 @@ verdict always stands. What changed is what happens next:
 3. The race is then fixed under that issue, and the entry is deleted. A DEFECT
    is never quarantined: it is fixed, or the PR that caused it is reverted.
 
+**Where an entry takes effect.** An entry demotes a failure wherever a nextest
+junit decides the verdict. That covers the test lanes (`test-unit`,
+`test-all`, through `_rewrite-skipped-junit`), every gate's own test run
+(`scripts/test/gate-nextest.sh`), and the gate lanes themselves: `check fast`,
+`just check lane <lane>` and the rest, through `nextest-gates`. There the entry
+names the gate as nextest does, with `binary = "nros-gates::gates"` and
+`test = "fast::check::<gate>"`. The gate lanes were the last to join (#5204):
+before that, #5243's `router-alive-probe` flake could not be quarantined at
+all, because that runner exited with nextest's raw status. A run with
+`--fail-fast` is never demoted, because a quarantined first failure would
+cancel the gates after it.
+
 `_nextest-tolerant` and the skip budget are most of the mechanism already. What
 is missing is a registry and the does-not-block half.
 

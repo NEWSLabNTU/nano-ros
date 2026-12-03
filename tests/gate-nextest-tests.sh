@@ -48,6 +48,7 @@ run() { NROS_QUARANTINE_REGISTRY="$1" CARGO_TARGET_DIR="$t/target" \
 run "$t/none.toml"; rc=$?
 out="$(<"$t/out")"
 check "an unquarantined failure is red, and named" '[ $rc -ne 0 ] && [[ $out == *"real failure"* ]] && [[ $out == *planted_failure* ]]'
+cp "$t/target/nextest/gate-probe/junit.xml" "$t/red.xml"
 check "the junit is under CARGO_TARGET_DIR, and the crate grew no target/" '[ -f "$t/target/nextest/gate-probe/junit.xml" ] && [ ! -e "$t/ws/target" ]'
 run "$t/q.toml"; rc=$?
 out="$(<"$t/out")"
@@ -56,4 +57,19 @@ echo 'fn broken( {' >> "$t/ws/src/lib.rs"
 run "$t/q.toml"; rc=$?
 out="$(<"$t/out")"
 check "a build failure is red, never tolerated" '[ $rc -ne 0 ] && [[ $out == *"build or setup failed"* ]]'
+# --verdict: the same decider for a runner that ran nextest itself. The gate
+# lanes' `nextest-gates` is one (#5204: #5243's gate flake could not be
+# quarantined, because that runner exited with nextest's raw status).
+verdict() { cp "$t/red.xml" "$t/v.xml"
+    NROS_QUARANTINE_REGISTRY="$1" bash "$here/scripts/test/gate-nextest.sh" --verdict probe "$2" "$t/v.xml" >"$t/out" 2>&1; }
+verdict "$t/none.toml" 100; rc=$?
+check "--verdict: an unquarantined failure is red" '[ $rc -ne 0 ] && [[ $(<"$t/out") == *planted_failure* ]]'
+verdict "$t/q.toml" 100; rc=$?
+check "--verdict: the same failure quarantined passes" '[ $rc -eq 0 ]'
+verdict "$t/q.toml" 101; rc=$?
+check "--verdict: a build failure stays red, quarantine or not" '[ $rc -ne 0 ]'
+bash "$here/scripts/test/gate-nextest.sh" --verdict probe 100 >/dev/null 2>&1; rc=$?
+check "--verdict: a wrong argument count is a usage error" '[ $rc -eq 2 ]'
+check "nextest-gates decides through --verdict" \
+    'grep -q "gate-nextest.sh --verdict nextest-gates" "$here/just/check/gates.just"'
 [ "$fail" -eq 0 ] && echo "gate-nextest tests: OK" || { echo "gate-nextest tests: FAILED" >&2; exit 1; }
