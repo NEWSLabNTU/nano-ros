@@ -212,6 +212,7 @@ DomainGain
 ParticipantGain
 UnicastDataOffset
 UnicastMetaOffset
+addrset_empty
 alignup4
 cdds_request_header_t
 check_thread_properties
@@ -255,6 +256,7 @@ thread_states_init
 to_ser
 validate_history_qospolicy
 write_hb_liveliness
+xpack_addmsg
 
 # POSIX, Linux, libc and newlib
 AF_UNIX
