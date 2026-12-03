@@ -133,10 +133,11 @@ BOOK_CLAIMS = (
     },
     {
         "file": "book/src/guide/build/bring-your-own-cpp-library.md",
-        "text": "`nros image check <image> --no-alloc` reads the built image",
+        "text": "nros image check --no-alloc --tier unified --package eigen_node",
         "kind": "disclaimer",
-        "why": "says an image whose package calls nano_ros_hosted_cxx() cannot "
-        "claim to be free of allocation; the match is the check's own flag",
+        "why": "the page's own step: it checks what one package's objects "
+        "allocate outside the platform, never that an image is heap-free; the "
+        "match is the check's own flag",
     },
     # issue 2667: the CLI reference is `nros --help` written out, and its
     # `nros image check` section describes the check, not an image.

@@ -1,0 +1,1 @@
+`nros image check --no-alloc --tier unified --package <name>` reads only one workspace package's objects, so a finding names code you wrote rather than the platform. The "Bring your own C++ library" page now runs it on its Eigen talker, and says that a dynamic-size Eigen matrix allocates with `malloc`, not `operator new`.

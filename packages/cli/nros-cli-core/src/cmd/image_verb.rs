@@ -72,6 +72,11 @@ pub struct CheckArgs {
     /// read. Default: the image's build directory.
     #[arg(long, value_name = "PATH", conflicts_with = "image")]
     pub objects: Vec<PathBuf>,
+    /// With `--tier unified`: read only this package's objects, so a finding
+    /// names code you wrote rather than the platform. May be given more than
+    /// once.
+    #[arg(long, value_name = "NAME", conflicts_with_all = ["elf", "objects"])]
+    pub package: Vec<String>,
     /// Permit one symbol, with the reason: `--allow 'malloc=<why>'`.
     #[arg(long, value_name = "SYMBOL=REASON")]
     pub allow: Vec<String>,
@@ -402,9 +407,19 @@ fn allows(specs: &[String]) -> Result<Vec<String>> {
         .collect()
 }
 
+/// What `built_image` found: the image's name, its linked program, the
+/// directory its objects are in, and the CMake build dir when the road is
+/// CMake (where each workspace package has its own binary dir).
+struct BuiltImage {
+    name: String,
+    elf: PathBuf,
+    objects: PathBuf,
+    cmake_build_dir: Option<PathBuf>,
+}
+
 /// The linked image `nros build` made for the image `name` (or the
 /// workspace's only one), and the directory its objects are in.
-fn built_image(root: &Path, name: Option<&str>) -> Result<(String, PathBuf, PathBuf)> {
+fn built_image(root: &Path, name: Option<&str>) -> Result<BuiltImage> {
     use crate::cmd::build_next::BuildOutput;
     // The target resolution `nros run` and `nros monitor` use, so the image
     // read is the one they would run.
@@ -433,6 +448,10 @@ fn built_image(root: &Path, name: Option<&str>) -> Result<(String, PathBuf, Path
         )),
         Err(e) => cannot_check(&format!("image `{declared_name}`: {e}")),
     };
+    let cmake_build_dir = match output {
+        BuildOutput::CMake { build_dir, .. } => Some(build_dir.clone()),
+        _ => None,
+    };
     let objects = match output {
         BuildOutput::Cargo {
             target_dir,
@@ -451,7 +470,57 @@ fn built_image(root: &Path, name: Option<&str>) -> Result<(String, PathBuf, Path
             .clone()
             .unwrap_or_else(|| elf.parent().unwrap_or(root).to_path_buf()),
     };
-    Ok((declared_name, elf, objects))
+    Ok(BuiltImage {
+        name: declared_name,
+        elf,
+        objects,
+        cmake_build_dir,
+    })
+}
+
+/// The binary dir of each workspace package `names` asks for, in the CMake
+/// build dir `cmake_build_dir` of image `image` (`None`: another road).
+/// `NanoRosWorkspace.cmake` adds every package with
+/// `add_subdirectory(<src> ${CMAKE_BINARY_DIR}/pkg/<name>)`, so that is where
+/// its objects are; keep the two spellings together.
+fn package_object_dirs(
+    image: &str,
+    cmake_build_dir: Option<&Path>,
+    names: &[String],
+) -> std::result::Result<Vec<PathBuf>, String> {
+    let Some(build_dir) = cmake_build_dir else {
+        return Err(format!(
+            "image `{image}` is not built by CMake, so its objects are not kept per \
+             package. Use `--objects <path>` to name them"
+        ));
+    };
+    let pkg_root = build_dir.join("pkg");
+    let mut known: Vec<String> = std::fs::read_dir(&pkg_root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .filter_map(|e| e.file_name().into_string().ok())
+        .collect();
+    known.sort();
+    if known.is_empty() {
+        return Err(format!(
+            "image `{image}` has no package objects yet. Build it first: `nros build {image}`"
+        ));
+    }
+    names
+        .iter()
+        .map(|n| {
+            if known.iter().any(|k| k == n) {
+                Ok(pkg_root.join(n))
+            } else {
+                Err(format!(
+                    "image `{image}` built no package `{n}`; it built: {}",
+                    known.join(", ")
+                ))
+            }
+        })
+        .collect()
 }
 
 fn check(args: CheckArgs) -> Result<()> {
@@ -464,7 +533,7 @@ fn check(args: CheckArgs) -> Result<()> {
         None
     };
     let hint = |path: &Path| match &built {
-        Some((name, ..)) => format!(
+        Some(BuiltImage { name, .. }) => format!(
             "{} does not exist. Build it first: `nros build {name}`",
             path.display()
         ),
@@ -472,11 +541,14 @@ fn check(args: CheckArgs) -> Result<()> {
     };
     let (reports, failed) = match args.tier {
         Tier::HeapFree => {
-            if !args.objects.is_empty() {
-                cannot_check("`--objects` is the `unified` tier's input; add `--tier unified`");
+            if !args.objects.is_empty() || !args.package.is_empty() {
+                cannot_check(
+                    "`--objects` and `--package` are the `unified` tier's input; add \
+                     `--tier unified`",
+                );
             }
             let elves = match &built {
-                Some((_, elf, _)) => vec![elf.clone()],
+                Some(b) => vec![b.elf.clone()],
                 None => args.elf.clone(),
             };
             let mut reports = Vec::new();
@@ -513,7 +585,11 @@ fn check(args: CheckArgs) -> Result<()> {
                 );
             }
             let paths = match &built {
-                Some((_, _, objects)) => vec![objects.clone()],
+                Some(b) if !args.package.is_empty() => {
+                    package_object_dirs(&b.name, b.cmake_build_dir.as_deref(), &args.package)
+                        .unwrap_or_else(|e| cannot_check(&e))
+                }
+                Some(b) => vec![b.objects.clone()],
                 None => args.objects.clone(),
             };
             let r = match alloc_scan::check_objects(&paths, &allows) {
@@ -980,6 +1056,36 @@ fn item_model_rel(d: &ImageItem) -> std::result::Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_package_reads_its_own_binary_dir_under_the_cmake_build() {
+        let t = tempfile::tempdir().unwrap();
+        for p in ["eigen", "eigen_node"] {
+            std::fs::create_dir_all(t.path().join("pkg").join(p)).unwrap();
+        }
+        let got = package_object_dirs("img", Some(t.path()), &["eigen_node".into()]).unwrap();
+        assert_eq!(got, vec![t.path().join("pkg").join("eigen_node")]);
+    }
+
+    #[test]
+    fn an_unknown_package_is_refused_naming_the_built_ones() {
+        let t = tempfile::tempdir().unwrap();
+        for p in ["eigen", "eigen_node"] {
+            std::fs::create_dir_all(t.path().join("pkg").join(p)).unwrap();
+        }
+        let e = package_object_dirs("img", Some(t.path()), &["nope".into()]).unwrap_err();
+        assert!(e.contains("no package `nope`"), "{e}");
+        assert!(e.contains("eigen, eigen_node"), "{e}");
+    }
+
+    #[test]
+    fn a_package_needs_a_built_cmake_image() {
+        let t = tempfile::tempdir().unwrap();
+        let e = package_object_dirs("img", Some(t.path()), &["x".into()]).unwrap_err();
+        assert!(e.contains("nros build img"), "{e}");
+        let e = package_object_dirs("img", None, &["x".into()]).unwrap_err();
+        assert!(e.contains("not built by CMake"), "{e}");
+    }
+
     #[test]
     fn a_listed_refusal_keeps_its_lead_clause_in_the_table() {
         let flat = "2 type(s) carry no derived bound, so it is unknown:     a/msg/A (unbounded)     b/msg/B (unbounded)   Bound the member.";
