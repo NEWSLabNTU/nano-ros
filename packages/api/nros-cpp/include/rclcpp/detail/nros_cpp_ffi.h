@@ -1334,6 +1334,12 @@ typedef struct nros_cpp_integrity_status_t {
    * CRC verdict: `1` = valid, `0` = mismatch, `-1` = no CRC on the wire.
    */
   int8_t crc_valid;
+  /**
+   * `true` if this sample came from a different publisher than the one the
+   * validator was tracking (a restart): the sequence tracking started again
+   * from this sample, so `gap` is 0 and `duplicate` is `false`.
+   */
+  bool publisher_changed;
 } nros_cpp_integrity_status_t;
 
 /**

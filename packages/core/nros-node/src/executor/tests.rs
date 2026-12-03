@@ -1305,7 +1305,7 @@ fn a_validated_subscription_sizes_its_arena_slot_from_the_hint() {
                 "test/msg/TestMsg",
                 "test_hash",
                 QoSProfile::default().keep_last(1),
-                sizing_validated_cb,
+                crate::executor::SafetyCallbackC::Scalars(sizing_validated_cb),
                 core::ptr::null_mut(),
                 hint,
             )
@@ -1330,6 +1330,70 @@ fn a_validated_subscription_sizes_its_arena_slot_from_the_hint() {
         "a hint of 0 must fall back to {default} bytes, not to zero: unhinted \
          claimed {unhinted}, a 128-byte hint claimed {small}"
     );
+}
+
+#[cfg(feature = "safety-e2e")]
+static PUBLISHER_CHANGED_SEEN: portable_atomic::AtomicU8 = portable_atomic::AtomicU8::new(0);
+
+#[cfg(feature = "safety-e2e")]
+unsafe extern "C" fn publisher_changed_cb(
+    _data: *const u8,
+    _len: usize,
+    gap: i64,
+    duplicate: bool,
+    crc_valid: i8,
+    publisher_changed: bool,
+    _ctx: *mut core::ffi::c_void,
+) {
+    assert_eq!((gap, duplicate, crc_valid), (0, false, 1));
+    PUBLISHER_CHANGED_SEEN.store(
+        1 + publisher_changed as u8,
+        portable_atomic::Ordering::SeqCst,
+    );
+}
+
+/// The C++ typed handler's callback shape carries the validator's
+/// `publisher_changed` verdict through the executor, so a restarted
+/// publisher is visible to a C++ consumer and not only to Rust.
+#[cfg(feature = "safety-e2e")]
+#[test]
+fn a_validated_c_callback_sees_the_publisher_change() {
+    let mut executor: Executor = executor_with_clock(MockSession::new());
+    executor
+        .add_arena_subscription_c_validated_callback::<{ crate::config::DEFAULT_RX_BUF_SIZE }>(
+            None,
+            "/publisher_changed",
+            "test/msg/TestMsg",
+            "test_hash",
+            QoSProfile::default().keep_last(1),
+            crate::executor::SafetyCallbackC::WithPublisher(publisher_changed_cb),
+            core::ptr::null_mut(),
+            0,
+        )
+        .unwrap();
+
+    let meta = executor.entries[0].as_ref().unwrap();
+    let arena_ptr = executor.arena.as_ptr() as *const u8;
+    let sub = unsafe { &*(arena_ptr.add(meta.offset) as *const MockSubscriber) };
+    for publisher_changed in [true, false] {
+        PUBLISHER_CHANGED_SEEN.store(0, portable_atomic::Ordering::SeqCst);
+        sub.set_integrity(nros_rmw::IntegrityStatus {
+            gap: 0,
+            duplicate: false,
+            crc_valid: Some(true),
+            publisher_changed,
+        });
+        let (data, len) = encode_test_msg(7);
+        sub.load(data, len);
+
+        let result = executor.spin_once(core::time::Duration::from_millis(0));
+        assert_eq!(result.subscriptions_processed, 1);
+        assert_eq!(
+            PUBLISHER_CHANGED_SEEN.load(portable_atomic::Ordering::SeqCst),
+            1 + publisher_changed as u8,
+            "the callback must see publisher_changed = {publisher_changed}"
+        );
+    }
 }
 
 // ====================================================================

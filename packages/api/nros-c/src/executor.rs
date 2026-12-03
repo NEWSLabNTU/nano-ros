@@ -2398,7 +2398,14 @@ pub unsafe extern "C" fn rclc_executor_add_subscription_raw_validated(
                 };
                 rust_exec
                     .add_arena_subscription_c_validated_callback::<MESSAGE_BUFFER_SIZE>(
-                        node_id, topic, type_name, type_hash, qos, callback, context, rx_bytes,
+                        node_id,
+                        topic,
+                        type_name,
+                        type_hash,
+                        qos,
+                        nros_node::executor::SafetyCallbackC::Scalars(callback),
+                        context,
+                        rx_bytes,
                     )
                     .map_err(|e| {
                         // Issue 2304 -- say which subscription and why.

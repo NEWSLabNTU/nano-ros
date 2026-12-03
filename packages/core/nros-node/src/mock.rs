@@ -137,6 +137,11 @@ pub struct MockSubscriber {
     /// `None` (the default) is the trait default, a backend that reports
     /// none; a test sets it with [`Self::set_info`] (issue 2712).
     info: Cell<Option<nros_core::MessageInfo>>,
+    /// The integrity status `take_validated` reports with each sample.
+    /// `None` (the default) is the trait default, a sample nothing validated;
+    /// a test sets it with [`Self::set_integrity`].
+    #[cfg(feature = "safety-e2e")]
+    integrity: Cell<Option<nros_rmw::IntegrityStatus>>,
 }
 
 impl MockSubscriber {
@@ -154,7 +159,16 @@ impl MockSubscriber {
             matched: Cell::new(None),
             events: MockEventRegs::default(),
             info: Cell::new(None),
+            #[cfg(feature = "safety-e2e")]
+            integrity: Cell::new(None),
         }
+    }
+
+    /// Report `status` as every validated sample's integrity status, as a
+    /// backend that validates does.
+    #[cfg(feature = "safety-e2e")]
+    pub fn set_integrity(&self, status: nros_rmw::IntegrityStatus) {
+        self.integrity.set(Some(status));
     }
 
     /// Report `info` as every taken sample's metadata, as a backend that
@@ -238,6 +252,21 @@ impl Subscription for MockSubscriber {
 
     fn deserialization_error(&self) -> TransportError {
         TransportError::DeserializationError
+    }
+
+    #[cfg(feature = "safety-e2e")]
+    fn take_validated(
+        &mut self,
+        buf: &mut [u8],
+    ) -> Result<Option<(usize, nros_rmw::IntegrityStatus)>, TransportError> {
+        let status = self.integrity.get().unwrap_or(nros_rmw::IntegrityStatus {
+            gap: 0,
+            duplicate: false,
+            crc_valid: None,
+            publisher_changed: false,
+        });
+        self.take_serialized(buf)
+            .map(|opt| opt.map(|len| (len, status)))
     }
 
     // phase-456 W8 — the in-place arm, off unless a test asks for it.

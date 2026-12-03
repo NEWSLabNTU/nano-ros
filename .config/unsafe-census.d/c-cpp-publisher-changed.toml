@@ -1,0 +1,16 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-node"
+kind = "block"
+from = 952
+delta = 1
+reason = "The C++ typed safety handler needs a seven-scalar C callback type carrying publisher_changed (one extern fn type), and its dispatch test needs a matching extern \"C\" callback plus the arena pointer read every executor test uses to reach the mock subscriber."
+
+[[change]]
+crate = "nros-node"
+kind = "extern"
+from = 204
+delta = 2
+reason = "The C++ typed safety handler needs a seven-scalar C callback type carrying publisher_changed (one extern fn type), and its dispatch test needs a matching extern \"C\" callback plus the arena pointer read every executor test uses to reach the mock subscriber."

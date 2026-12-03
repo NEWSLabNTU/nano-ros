@@ -20,9 +20,18 @@
  * call site.
  */
 
+#include <stddef.h>
+
 #include "rclc/client.h"
 #include "rclc/service.h"
 #include "rclc/subscription.h"
+
+/* The integrity status grows by APPENDING: a field added in the middle would
+ * move the ones a caller built against, so each new field sits after the
+ * last. */
+_Static_assert(offsetof(struct rclc_integrity_status_t, publisher_changed) >
+                   offsetof(struct rclc_integrity_status_t, crc_valid),
+               "publisher_changed is appended after crc_valid");
 
 /* The live entry points, with the documented signatures. The subscription
  * drains and the `_raw` service/client drains take the POLLED types: since

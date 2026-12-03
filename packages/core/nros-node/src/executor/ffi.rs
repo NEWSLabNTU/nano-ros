@@ -365,7 +365,7 @@ pub trait ExecutorFfi<'s>: sealed::Sealed + Sized {
         type_name: &str,
         type_hash: &str,
         qos: QoSProfile,
-        callback: super::types::RawSubscriptionSafetyCallback,
+        callback: super::types::SafetyCallbackC,
         context: *mut core::ffi::c_void,
         rx_buffer_hint: usize,
     ) -> Result<HandleId, NodeError>;
@@ -1223,7 +1223,7 @@ impl<'s> ExecutorFfi<'s> for Executor<'s> {
         type_name: &str,
         type_hash: &str,
         qos: QoSProfile,
-        callback: super::types::RawSubscriptionSafetyCallback,
+        callback: super::types::SafetyCallbackC,
         context: *mut core::ffi::c_void,
         rx_buffer_hint: usize,
     ) -> Result<HandleId, NodeError> {

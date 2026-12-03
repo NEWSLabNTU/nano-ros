@@ -2726,6 +2726,10 @@ typedef struct rcl_node_options_t {
  * previous sample, whether it is a `duplicate`, and `crc_valid` (`1` valid,
  * `0` invalid, `-1` no CRC carried). Scalars rather than a struct pointer so
  * the executor hands them over without a wrapper holding state.
+ *
+ * This callback does not say whether the publisher changed (a restart that
+ * re-baselined the sequence tracking); that fact reaches a C caller through
+ * `rclc_integrity_status_t::publisher_changed` on the polling path.
  */
 typedef void (*rclc_subscription_validated_callback_t)(const uint8_t *data,
                                                        size_t len,
@@ -3527,6 +3531,12 @@ typedef struct rclc_integrity_status_t {
    * wire (the publisher was built without `safety-e2e`).
    */
   int8_t crc_valid;
+  /**
+   * `true` if this sample came from a different publisher than the one the
+   * validator was tracking (a restart): the sequence tracking started again
+   * from this sample, so `gap` is 0 and `duplicate` is `false`.
+   */
+  bool publisher_changed;
 } rclc_integrity_status_t;
 
 /**
