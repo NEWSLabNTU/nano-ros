@@ -11451,13 +11451,16 @@ impl<'s> Executor<'s> {
         // survives only as the fallback for a caller that states nothing, which
         // is exactly its role on the plain C path.
         rx_buffer_hint: usize,
+        // The oldest sample this subscription accepts, in milliseconds. `None`
+        // = the topic's contract `max_age`, if it has one; a stated bound wins.
+        max_age_ms: Option<u32>,
     ) -> Result<HandleId, NodeError> {
         use super::arena::{
             SubBufferedRawSafetyCEntry, TrailingBuf, sub_buffered_raw_safety_c_has_data,
             sub_buffered_raw_safety_c_try_process,
         };
         type Entry = SubBufferedRawSafetyCEntry;
-        let max_age_ms = self.contract_max_age(topic_name);
+        let max_age_ms = max_age_ms.or_else(|| self.contract_max_age(topic_name));
 
         let SubscriptionOpen {
             slot,

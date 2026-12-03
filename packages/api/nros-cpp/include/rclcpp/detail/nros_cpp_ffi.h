@@ -1280,6 +1280,16 @@ typedef struct nros_cpp_subscription_options_t {
    * variants now, which it was not before.
    */
   const char *callback_group;
+  /**
+   * The oldest sample a validated subscription
+   * (`nros_cpp_subscription_register_validated`) accepts, in
+   * milliseconds; an older sample, or one of unknown age, reports
+   * `stale`. `0` = no bound of its own: the topic's contract `max_age`
+   * applies when it has one, and otherwise nothing is stale. Appended,
+   * so the fields before it keep their offsets; the other register
+   * variants ignore it.
+   */
+  uint32_t max_age_ms;
 } nros_cpp_subscription_options_t;
 
 /**

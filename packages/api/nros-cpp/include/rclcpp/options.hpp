@@ -91,6 +91,15 @@ struct SubscriptionOptions {
     /// otherwise configure nothing.
     /// With a `MessageInfo` callback it changes nothing.
     bool message_info = false;
+
+    /// The oldest sample a safety subscription
+    /// (`create_subscription_with_safety`) accepts, in milliseconds. An
+    /// older sample, or one whose age is unknown, reaches the handler with
+    /// `stale` set and `is_valid()` false. `0` (the default) states no
+    /// bound of its own: the topic's contract `max_age` applies when it has
+    /// one, and otherwise nothing is stale. Ages assume the publisher's and
+    /// this host's wall clocks are synced. Read only by the safety path.
+    uint32_t max_age_ms = 0;
 };
 
 /// rclcpp-style named options for `Node::create_publisher<M>()`.

@@ -2400,6 +2400,12 @@ pub unsafe extern "C" fn rclc_executor_add_subscription_raw_validated(
         // The E2E sequence number and CRC travel in the attachment, not the
         // payload, so the type's own bound is the whole slot.
         let rx_bytes = subscription_rx_bound(subscription);
+        // `0` = no bound of its own; the executor falls back to the topic's
+        // contract `max_age`.
+        let max_age_ms = match unsafe { (*subscription).options.max_age_ms } {
+            0 => None,
+            ms => Some(ms),
+        };
         register_subscription_entry(
             executor,
             subscription,
@@ -2418,6 +2424,7 @@ pub unsafe extern "C" fn rclc_executor_add_subscription_raw_validated(
                         nros_node::executor::SafetyCallbackC::Scalars(callback),
                         context,
                         rx_bytes,
+                        max_age_ms,
                     )
                     .map_err(|e| {
                         // Issue 2304 -- say which subscription and why.

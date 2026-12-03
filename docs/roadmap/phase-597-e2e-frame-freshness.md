@@ -1,6 +1,6 @@
 # Phase 597 — E2E per-frame freshness
 
-**Status (2026-12-03). OPEN: W1 and W2 in review; W2b and W3 not started.** Implements the
+**Status (2026-12-03). OPEN: W1, W2 and W2b in review; W3 not started.** Implements the
 "Per-frame freshness" amendment of
 [RFC-0028](../design/0028-e2e-safety-protocol-integration.md) §7 (2026-12-03). The first
 of three pieces split from GitHub #5310 (E2E protection gaps for safety consumers);
@@ -71,14 +71,24 @@ overriding it; the contract test fails when the C entry skips the judgement.
 
 ### W2b — An explicit bound from C and C++
 
-- **Status:** OPEN
+- **Status:** OPEN (in review)
 
-C and C++ get the contract default from W2, but cannot state a bound of their own.
-`rcl_subscription_options_t` has two reserved bytes, which is too few for a `u32`, and
-`nros_cpp_subscription_options_t` has none left. Either change is an options-struct
-layout change with its mirrors. The polling takes (`rclc_polling_subscription_take_validated`,
+C and C++ state the bound in the subscription options, as the typed Rust builder does
+with `.max_age(ms)`. Both options structs gain `max_age_ms` (`uint32_t`, `0` = no bound
+of its own, so the contract default from W2 applies), appended after the last field:
+`rcl_subscription_options_t` grows from 4 to 8 bytes and
+`nros_cpp_subscription_options_t` by one trailing word, and no earlier field moves. The C
+registration (`rclc_executor_add_subscription_raw_validated`) reads it from the
+subscription's options; C++ fills it from `rclcpp::SubscriptionOptions::max_age_ms` in
+`create_subscription_with_safety`. Only the validated paths read it.
+
+The polling takes (`rclc_polling_subscription_take_validated`,
 `PollSubscription::take_validated`) have no executor and so no contract row; they report
 `age_ms`, and the caller compares it.
+
+Acceptance: the executor test states a C-path bound over a contract and sees it win (and
+fails when the entry ignores the stated bound); the C and C++ compile probes pin
+`max_age_ms` after the fields it follows, and fail against the headers without it.
 
 ### W3 — Docs and a live check
 

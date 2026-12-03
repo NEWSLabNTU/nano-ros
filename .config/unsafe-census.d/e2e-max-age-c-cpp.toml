@@ -1,0 +1,23 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-c"
+kind = "block"
+from = 600
+delta = 1
+reason = "C and C++ state a validated subscription's maximum sample age in the options struct: nros-c reads it from the subscription handle and nros-cpp from the NULLable options pointer (one raw read each, beside the reads of the other options fields); one more executor test reaches the mock subscriber in the arena slot to load an aged sample."
+
+[[change]]
+crate = "nros-cpp"
+kind = "block"
+from = 1190
+delta = 1
+reason = "C and C++ state a validated subscription's maximum sample age in the options struct: nros-c reads it from the subscription handle and nros-cpp from the NULLable options pointer (one raw read each, beside the reads of the other options fields); one more executor test reaches the mock subscriber in the arena slot to load an aged sample."
+
+[[change]]
+crate = "nros-node"
+kind = "block"
+from = 952
+delta = 1
+reason = "C and C++ state a validated subscription's maximum sample age in the options struct: nros-c reads it from the subscription handle and nros-cpp from the NULLable options pointer (one raw read each, beside the reads of the other options fields); one more executor test reaches the mock subscriber in the arena slot to load an aged sample."
