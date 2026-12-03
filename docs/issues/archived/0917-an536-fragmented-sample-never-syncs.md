@@ -305,8 +305,9 @@ change):
 +    s->rx_status_fifo_size = 1024;
 ```
 
-The patch is kept beside this issue as `0917-lan9118-rx-fifo.patch` for
-anyone who needs to re-run the diagnosis. It should NOT be shipped: 2640 words
+The patch is kept as
+[`docs/patches/0917-lan9118-rx-fifo.patch`](../../patches/0917-lan9118-rx-fifo.patch)
+for anyone who needs to re-run the diagnosis. It should NOT be shipped: 2640 words
 is what the real LAN9118 has, and a lane that quietly gives the guest six times
 that stops being a test of the product on that part.
 
