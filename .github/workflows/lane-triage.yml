@@ -22,7 +22,7 @@ name: lane-triage
 
 on:
   workflow_run:
-    workflows: [nightly, host-tests, live-peer regression, run-matrix, weekly]
+    workflows: [nightly, host-tests, live-peer regression, run-matrix, weekly, nightly-prune]
     types: [completed]
     branches: [main]
 

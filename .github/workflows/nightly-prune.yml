@@ -1,0 +1,57 @@
+# RFC-0148 D1 / phase-595 W3 — nightlies older than about 30 days are deleted,
+# release AND tag, by scripts/release/prune-nightlies.py. The rolling
+# `nros-nightly`, every stable release and the newest dated nightly are never
+# touched (its self-test, run by `just check release-nightly`, holds that).
+#
+# A project pinned to a pruned nightly learns it from `install.sh` when the
+# launcher fetches the pin: it names the newest nightly and the newest stable.
+#
+# A red run is triaged by lane-triage.yml like any scheduled lane, under
+# `Red scheduled lane:` (it is not a release lane: release-lanes-green.py's
+# NOT_LANES).
+#
+# It deletes published releases, so it DELETES NOTHING until enabled: the
+# schedule and a default dispatch are dry runs that list what would go. Only
+# the repository variable `NROS_NIGHTLY_PRUNE_ENABLED=true` lets the schedule
+# delete, and only a dispatch with `dry_run: false` deletes by hand. Turn it on
+# after a dry run's list has been read (user ruling 2026-12-04).
+name: nightly-prune
+
+on:
+  schedule:
+    - cron: "30 12 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "list the nightlies past the window; delete nothing"
+        required: false
+        default: true
+        type: boolean
+
+concurrency:
+  # Never beside a publish: the newest dated nightly is read, then kept.
+  group: release-nightly
+  cancel-in-progress: false
+
+jobs:
+  prune:
+    name: delete nightlies past the window
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prune
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # Deletes only on a dispatch with dry_run=false, or on the schedule
+          # once the variable is set; every other run is a dry run. (A yes/no
+          # word, not `cond && '' || '--dry-run'`: '' is falsy in an
+          # expression, so that spelling is a dry run every time.)
+          DELETE: ${{ ((github.event_name == 'workflow_dispatch' && !inputs.dry_run) || (github.event_name == 'schedule' && vars.NROS_NIGHTLY_PRUNE_ENABLED == 'true')) && 'yes' || 'no' }}
+        run: |
+          set -euo pipefail
+          dry=--dry-run
+          if [ "$DELETE" = yes ]; then dry=""; fi
+          python3 scripts/release/prune-nightlies.py --repo "$GITHUB_REPOSITORY" $dry

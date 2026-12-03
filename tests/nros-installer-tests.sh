@@ -378,6 +378,58 @@ $(cat "$home.log")"
 fi
 arm_ok "channels: stable by default and recorded, nightly refused until published then recorded, an unknown channel refused, a version or URL wins and records nothing"
 
+# --- 9c: a pin to a pruned nightly names where to move it (phase-595 W3) ----
+# Nightlies are deleted after ~30 days, so `--version nightly-<date>` (what the
+# launcher runs for a pinned nightly) can 404. The refusal names the newest
+# nightly and the newest stable, read from each release's SBOM: written here by
+# gen-sbom.py's own `document()`, so the installer's reader is held to the
+# writer's layout rather than to a copy of it.
+sbom_put() { # <dir under the mirror> <version>
+    python3 -I - "$root/scripts/release/gen-sbom.py" "$2" \
+        >"$tmp/serve/rel-mirror/$1/nros-linux-$h_arch.cdx.json" <<'PY'
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("gen_sbom", sys.argv[1])
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+json.dump(m.document(sys.argv[2], "0" * 40, {}), sys.stdout, indent=1, sort_keys=True)
+PY
+}
+arm_start
+home="$tmp/p0"
+if channel_install "$home" NROS_INSTALL_VERSION=nightly-2026-10-01; then
+    fail "9c: a pruned nightly installed"
+else
+    nros_grep_q "nightly-2026-10-01 is not published: nightlies are kept about 30 days" "$home.log" \
+        || fail "9c: a pruned nightly pin is not explained
+$(cat "$home.log")"
+    nros_grep_q "newest nightly: (none found" "$home.log" \
+        || fail "9c: a mirror with no SBOM must say it found none, not guess
+$(cat "$home.log")"
+fi
+sbom_put download/nros-nightly nightly-2026-12-03
+sbom_put latest/download 9.9.9-nros7
+home="$tmp/p1"
+if channel_install "$home" NROS_INSTALL_VERSION=nightly-2026-10-01; then
+    fail "9c: a pruned nightly installed"
+else
+    nros_grep_q "newest nightly: nightly-2026-12-03" "$home.log" \
+        || fail "9c: the newest nightly is not named
+$(cat "$home.log")"
+    nros_grep_q "newest stable:  9.9.9-nros7" "$home.log" \
+        || fail "9c: the newest stable is not named
+$(cat "$home.log")"
+    [ ! -e "$home/channel" ] || fail "9c: a refused pin recorded a channel"
+fi
+# A 404 for a stable version keeps the general refusal: the pruning sentence is
+# about nightlies alone.
+home="$tmp/p2"
+if channel_install "$home" NROS_INSTALL_VERSION=9.9.1-nros1; then
+    fail "9c: a missing stable version installed"
+else
+    ! nros_grep_q "nightlies are kept about 30 days" "$home.log" \
+        || fail "9c: a missing stable version was called a pruned nightly"
+fi
+arm_ok "a pin to a pruned nightly is refused naming the newest nightly and stable (from their SBOMs), or saying none was found; a missing stable keeps the general refusal"
+
 # --- 9b: a nightly installed by URL into a store with no stable nros ---------
 # This is the release workflow's own install probe for a nightly prerelease:
 # the asset's VERSION is `nightly-<date>`, there is no channel file, and the

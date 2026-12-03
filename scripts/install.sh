@@ -213,6 +213,18 @@ sha_url="$url.sha256"
 gh_token="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
 send_token=0
 [ -n "$gh_token" ] && [ -n "$proto_args" ] && send_token=1
+# The version a release under <base> carries, read from its SBOM (`gen-sbom.py`:
+# `metadata.component.version`, the first "version" key after "metadata" in its
+# sorted, indented JSON), or nothing. Plain downloads only, so it also works on
+# a mirror; used for advice, never to choose what to install.
+release_version() { # <base URL of a release's assets>
+    # shellcheck disable=SC2086  # proto_args is a deliberate word-split
+    get -fsSL $proto_args "$1/nros-$HOST.cdx.json" 2>/dev/null | awk '
+        /"metadata": / { m = 1 }
+        m && /"version": *"/ {
+            sub(/.*"version": *"/, ""); sub(/".*/, ""); print; exit
+        }'
+}
 get() { # curl arguments…
     if [ "$send_token" = 1 ]; then
         printf 'Authorization: Bearer %s\n' "$gh_token" | curl -H @- "$@"
@@ -276,6 +288,21 @@ if ! http_code="$(get -fsSL $proto_args -w '%{http_code}' -o "$tmp/nros.tar.zst"
         die "no nightly published yet; stay on stable or retry after the next nightly.
 To stay on stable:  --channel stable"
     fi
+    # A dated nightly is deleted after about 30 days (RFC-0148 D1, phase-595
+    # W3), so a pin to one goes 404. Name what to move the pin to.
+    case "$VERSION" in
+        nightly-*)
+            if [ "$http_code" = 404 ]; then
+                newest_nightly="$(release_version "$RELEASES/download/nros-nightly")"
+                newest_stable="$(release_version "$RELEASES/latest/download")"
+                die "$VERSION is not published: nightlies are kept about 30 days, so it was
+probably pruned. Move the pin to a release that exists:
+  newest nightly: ${newest_nightly:-(none found under $RELEASES)}
+  newest stable:  ${newest_stable:-(none found under $RELEASES)}
+Releases are listed at https://github.com/$REPO/releases"
+            fi
+            ;;
+    esac
     die "could not download $url (HTTP ${http_code:-none})
 
 Releases are listed at https://github.com/$REPO/releases -- check that the
