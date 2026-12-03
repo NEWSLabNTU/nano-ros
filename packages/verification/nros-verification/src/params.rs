@@ -1,24 +1,24 @@
-/// ParameterValue + range proofs (Phase 31.4)
-///
-/// Proves correctness of parameter range containment and type tagging.
-///
-/// ## Trust levels
-///
-/// **Formally linked** (via `assume_specification` + `external_type_specification`):
-/// - `IntegerRange` — transparent struct, pub fields (min: i64, max: i64, step: i64).
-/// - `ParameterType` — transparent enum, 10 variants (NotSet through StringArray).
-/// - `IntegerRange::contains()` — linked to `integer_range_contains_spec`.
-///
-/// **Ghost model** (shared from `nano-ros-ghost-types`, validated by production tests):
-/// - `ParameterValueGhost` — mirrors `ParameterValue` discriminant structure.
-///   Registered via `external_type_specification`.
-///
-/// **Ghost model** (inline, uses Verus `int` type):
-/// - `FloatRangeGhost` — mirrors `FloatingPointRange` using int fields because
-///   Verus does not support f64 reasoning. Cannot move to shared crate.
-use vstd::prelude::*;
-use nros_params::{IntegerRange, ParameterType};
+//! ParameterValue + range proofs
+//!
+//! Proves correctness of parameter range containment and type tagging.
+//!
+//! ## Trust levels
+//!
+//! **Formally linked** (via `assume_specification` + `external_type_specification`):
+//! - `IntegerRange` — transparent struct, pub fields (min: i64, max: i64, step: i64).
+//! - `ParameterType` — transparent enum, 10 variants (NotSet through StringArray).
+//! - `IntegerRange::contains()` — linked to `integer_range_contains_spec`.
+//!
+//! **Ghost model** (shared from `nano-ros-ghost-types`, validated by production tests):
+//! - `ParameterValueGhost` — mirrors `ParameterValue` discriminant structure.
+//!   Registered via `external_type_specification`.
+//!
+//! **Ghost model** (inline, uses Verus `int` type):
+//! - `FloatRangeGhost` — mirrors `FloatingPointRange` using int fields because
+//!   Verus does not support f64 reasoning. Cannot move to shared crate.
 use nros_ghost_types::ParameterValueGhost;
+use nros_params::{IntegerRange, ParameterType};
+use vstd::prelude::*;
 
 verus! {
 

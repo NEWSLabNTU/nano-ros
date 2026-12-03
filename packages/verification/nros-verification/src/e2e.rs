@@ -1,39 +1,41 @@
-/// End-to-end data path proofs (Phase 31.7 + 31.8)
-///
-/// Proves properties across the full publish/subscribe data path, from ROS API
-/// through CDR serialization to zenoh-pico and back. Based on the findings in
-/// `docs/design/e2e-verification-analysis.md`.
-///
-/// ## Module structure
-///
-/// - **Bug existence proofs** (31.7): Formally document bugs F3 (silent truncation)
-///   and F4 (stuck subscription) that existed before the 31.6 fixes. These prove
-///   that the pre-fix behavior was incorrect — same pattern as `time_from_nanos_bug`.
-///
-/// - **Publish path proofs** (31.7): Error propagation and sequence monotonicity.
-///
-/// - **Executor delivery proofs** (31.7): Trigger gating, timer non-starvation,
-///   and progress guarantees.
-///
-/// - **Post-fix correctness proofs** (31.8): Prove the 31.6 fixes are correct —
-///   subscriptions recover from errors and oversized messages produce explicit errors.
-///
-/// ## Trust levels
-///
-/// **Pure math** (from `scheduling.rs`):
-/// - `default_trigger_delivers` and `all_trigger_starvation` build on the
-///   `trigger_any` / `trigger_all` spec functions from `scheduling.rs`.
-///
-/// **Ghost model** (shared from `nros-ghost-types`, validated by production tests):
-/// - `SubscriberBufferGhost` — mirrors `SubscriberBuffer` state machine.
-/// - `PublishChainGhost` — mirrors the publish call chain result propagation.
-/// - `SpinOnceGhost` — mirrors `spin_once()` control flow.
-///
-/// **Pure math** (no link to production code):
-/// - `sequence_number_monotonicity` — arithmetic identity on atomic increment.
+//! End-to-end data path proofs
+//!
+//! Proves properties across the full publish/subscribe data path, from ROS API
+//! through CDR serialization to zenoh-pico and back. Based on the findings in
+//! `docs/design/e2e-verification-analysis.md`.
+//!
+//! ## Module structure
+//!
+//! - **Bug existence proofs** (31.7): Formally document bugs F3 (silent truncation)
+//!   and F4 (stuck subscription) that existed before the 31.6 fixes. These prove
+//!   that the pre-fix behavior was incorrect — same pattern as `time_from_nanos_bug`.
+//!
+//! - **Publish path proofs** (31.7): Error propagation and sequence monotonicity.
+//!
+//! - **Executor delivery proofs** (31.7): Trigger gating, timer non-starvation,
+//!   and progress guarantees.
+//!
+//! - **Post-fix correctness proofs** (31.8): Prove the 31.6 fixes are correct —
+//!   subscriptions recover from errors and oversized messages produce explicit errors.
+//!
+//! ## Trust levels
+//!
+//! **Pure math** (from `scheduling.rs`):
+//! - `default_trigger_delivers` and `all_trigger_starvation` build on the
+//!   `trigger_any` / `trigger_all` spec functions from `scheduling.rs`.
+//!
+//! **Ghost model** (shared from `nros-ghost-types`, validated by production tests):
+//! - `SubscriberBufferGhost` — mirrors `SubscriberBuffer` state machine.
+//! - `PublishChainGhost` — mirrors the publish call chain result propagation.
+//! - `SpinOnceGhost` — mirrors `spin_once()` control flow.
+//!
+//! **Pure math** (no link to production code):
+//! - `sequence_number_monotonicity` — arithmetic identity on atomic increment.
+use super::scheduling::{trigger_all, trigger_any};
+use nros_ghost_types::{
+    PublishChainGhost, ServiceBufferGhost, SpinOnceGhost, SubscriberBufferGhost,
+};
 use vstd::prelude::*;
-use nros_ghost_types::{SubscriberBufferGhost, ServiceBufferGhost, PublishChainGhost, SpinOnceGhost};
-use super::scheduling::{trigger_any, trigger_all};
 
 verus! {
 

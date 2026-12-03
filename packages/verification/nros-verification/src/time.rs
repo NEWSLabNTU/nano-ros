@@ -1,22 +1,22 @@
-/// Duration/Time arithmetic proofs (Phase 31.2 smoke tests + Phase 31.4 proofs)
-///
-/// Proves correctness of nanosecond decomposition, round-trip integrity, and
-/// time arithmetic identities that underpin the executor's scheduling logic.
-///
-/// ## Trust levels
-///
-/// **Formally linked** (via `assume_specification` + `external_type_specification`):
-/// - `Duration` — transparent type, pub fields (sec: i32, nanosec: u32).
-/// - `Time` — transparent type, pub fields (sec: i32, nanosec: u32).
-/// - `Duration::from_nanos` — linked to postconditions about field decomposition.
-/// - `Duration::to_nanos` — linked to postconditions about recomposition.
-///
-/// **Pure math** (no link to production code):
-/// - Round-trip identity, ordering consistency, add/sub inverse.
-/// - `time_from_nanos_bug` — proves failure domain for Time::from_nanos
-///   (which omits `.unsigned_abs()` on the remainder for negative inputs).
-use vstd::prelude::*;
+//! Duration/Time arithmetic proofs
+//!
+//! Proves correctness of nanosecond decomposition, round-trip integrity, and
+//! time arithmetic identities that underpin the executor's scheduling logic.
+//!
+//! ## Trust levels
+//!
+//! **Formally linked** (via `assume_specification` + `external_type_specification`):
+//! - `Duration` — transparent type, pub fields (sec: i32, nanosec: u32).
+//! - `Time` — transparent type, pub fields (sec: i32, nanosec: u32).
+//! - `Duration::from_nanos` — linked to postconditions about field decomposition.
+//! - `Duration::to_nanos` — linked to postconditions about recomposition.
+//!
+//! **Pure math** (no link to production code):
+//! - Round-trip identity, ordering consistency, add/sub inverse.
+//! - `time_from_nanos_bug` — proves failure domain for Time::from_nanos
+//!   (which omits `.unsigned_abs()` on the remainder for negative inputs).
 use nros_core::time::{Duration, Time};
+use vstd::prelude::*;
 
 verus! {
 
