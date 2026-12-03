@@ -27,10 +27,6 @@ KEPT = {
     "just/check/rmw.just:declared-qos-registration":
         "the assertion IS cargo's exact pass count per carrier (2, 5, then 0 "
         "tests), a cfg oracle a demotion would defeat",
-    "just/check/lanes.just:address-sanitizer":
-        "a daily nightly-toolchain `-Zsanitizer` run, not merge-gating; moving it "
-        "needs an instrumented nextest run this change could not exercise "
-        "(follow-up on #5204)",
     "scripts/test/can-frame-socketcan.sh":
         "a hand-run hardware probe (`just linux test-can-frames IFACE`) "
         "against a real CAN FD interface; no gate or CI lane runs it, and its "

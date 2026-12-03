@@ -468,6 +468,18 @@ jobs:
           chan="$(awk '/^channel/ {gsub(/"/,"",$3); print $3; exit}' tools/rust-toolchain.toml)"
           rustup toolchain install "$chan" --profile minimal
 
+      # #5204: the lane's test runs go through scripts/test/gate-nextest.sh,
+      # which takes the PINNED cargo-nextest from the index's store path.
+      - name: Install the pinned cargo-nextest
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          nx_rc=0
+          nx="$(python3 scripts/lib/index_tool.py resolve cargo-nextest cargo-nextest)" || nx_rc=$?
+          if [ "$nx_rc" -ne 0 ]; then
+            python3 scripts/lib/index_tool.py install cargo-nextest --prefix "$(dirname "$(dirname "$nx")")"
+          fi
+
       # `trigger-test` links the zenoh backend, whose C sources are a
       # submodule; the test itself opens no session (a stub backend).
       - name: just check address-sanitizer
