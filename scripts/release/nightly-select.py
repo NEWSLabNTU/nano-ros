@@ -39,6 +39,8 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+import gh_retry  # noqa: E402  issue 3102: a GitHub 5xx is retried, a 4xx never
 
 ROOT = Path(__file__).resolve().parents[2]
 WF = ROOT / ".github" / "workflows"
@@ -56,7 +58,7 @@ MISSED_TITLE = "Missed nightly: release-nightly published nothing"
 
 
 def gh(*args):
-    out = subprocess.run(["gh", "api", *args], capture_output=True, text=True, timeout=120)
+    out = gh_retry.run(["api", *args], timeout=120)
     if out.returncode != 0:
         raise SystemExit(f"::error::gh api {' '.join(args)} failed: {out.stderr.strip()}")
     return json.loads(out.stdout or "null")
@@ -95,13 +97,12 @@ def already_published(tag_commit, sha):
     return bool(tag_commit) and tag_commit == sha
 
 
-def tag_commit(repo, tag):
+def tag_commit(repo, tag, run=gh_retry.run):
     """The commit `tag` names on the remote, or None when there is no such
     tag. An annotated tag is followed to its commit."""
-    out = subprocess.run(["gh", "api", f"repos/{repo}/git/ref/tags/{tag}"],
-                         capture_output=True, text=True, timeout=120)
+    out = run(["api", f"repos/{repo}/git/ref/tags/{tag}"], timeout=120)
     if out.returncode != 0:
-        if "Not Found" in out.stderr or "404" in out.stderr:
+        if "HTTP 404" in out.stderr:
             return None
         raise SystemExit(f"::error::gh api git/ref/tags/{tag} failed: {out.stderr.strip()}")
     obj = json.loads(out.stdout)["object"]
@@ -357,6 +358,14 @@ def main(argv):
     return 0
 
 
+def _raises(fn):
+    try:
+        fn()
+    except SystemExit:
+        return True
+    return False
+
+
 def self_test():
     ok = "a" * 40
     cases = [
@@ -387,6 +396,16 @@ def self_test():
         ("the night's tag at this commit is already published", already_published(ok, ok)),
         ("the night's tag at another commit is not", not already_published("b" * 40, ok)),
         ("no tag is not published", not already_published(None, ok)),
+        ("a tag that does not exist is None (HTTP 404)",
+         tag_commit("o/r", "t", run=lambda a, timeout=None: subprocess.CompletedProcess(
+             a, 1, "", "gh: Not Found (HTTP 404)")) is None),
+        ("a lightweight tag gives its commit",
+         tag_commit("o/r", "t", run=lambda a, timeout=None: subprocess.CompletedProcess(
+             a, 0, json.dumps({"object": {"type": "commit", "sha": ok}}), "")) == ok),
+        ("another error that merely mentions 404 is not read as no tag",
+         _raises(lambda: tag_commit("o/r", "t", run=lambda a, timeout=None:
+                                    subprocess.CompletedProcess(
+                                        a, 1, "", "HTTP 403: rate limit (request 404)")))),
         ("an already-published night is not missed (#5474)",
          missed("false", "already", "skipped", dt.date(2026, 12, 4), dt.date(2026, 12, 4),
                 already=True) == []),
