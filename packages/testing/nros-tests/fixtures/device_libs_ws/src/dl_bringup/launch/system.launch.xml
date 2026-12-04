@@ -1,0 +1,4 @@
+<launch>
+  <node pkg="dl_cam_pkg" exec="dl_cam" name="dl_cam"/>
+  <node pkg="dl_npu_pkg" exec="dl_npu" name="dl_npu"/>
+</launch>
