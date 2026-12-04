@@ -11,7 +11,11 @@ never disagree about what a red means:
               preflight before any cell). On the run's FIRST attempt the run
               gets ONE `gh run rerun --failed`. A second no-verdict is not
               re-run again; it gets an issue (A-infra), because an infra red
-              that recurs is a lane to repair.
+              that recurs is a lane to repair. EXCEPT a red in the lane's
+              PREFLIGHT (issue 1754): that runs this repository's own code
+              (the fixture build, the gates) before any cell, so its issue is
+              filed as a likely DEFECT (C-bug), not infra (#5362/#5363 were a
+              fixture row that no longer built, filed as infra).
   verdict     the job ran and failed. It gets an issue (C-bug), and it is
               NEVER re-run: no retries (`check-nextest-no-retries`). Whether it
               is a flake is decided by a solo re-run of the failing tests
@@ -182,10 +186,25 @@ def issue_title(lane, job, release=True):
     return f"{TITLE_PREFIX if release else SCHEDULED_PREFIX} {lane}, job `{job}`"
 
 
+def preflight(kind, why):
+    """A no-verdict that stopped in the lane's preflight, which builds and
+    checks this repository's code: no verdict about the cells, and not infra
+    either until its log says so."""
+    return kind == "no-verdict" and triage.is_preflight(why)
+
+
 def issue_body(lane, job, kind, why, run, attempt, release=True, legs=None):
     url = run.get("url") or ""
     sha = (run.get("headSha") or "")[:10]
-    if kind == "no-verdict":
+    if preflight(kind, why):
+        what = (f"The job never reached a cell: `{why}`. A preflight builds and checks this "
+                "repository's own code (the fixture build, the gates), so read this as a DEFECT "
+                "on main until its log says otherwise: reproduce the failed preflight step on "
+                "the run's commit. Only a failure outside the repository's code (disk, network, "
+                "a dead runner) makes it infra; relabel it A-infra then."
+                + (" It was re-run once automatically and went red again." if attempt > 1 else ""))
+        cls = "no verdict: preflight"
+    elif kind == "no-verdict":
         what = (f"The job never reached what it tests: `{why}`. "
                 + ("It was re-run once automatically and went red again, so this infra red recurs: "
                    "repair the lane." if attempt > 1 else "Repair the lane."))
@@ -213,8 +232,10 @@ def issue_body(lane, job, kind, why, run, attempt, release=True, legs=None):
     ])
 
 
-def labels_for(kind):
-    return ["A-ci", "A-infra"] if kind == "no-verdict" else ["A-ci", "C-bug"]
+def labels_for(kind, why=""):
+    if kind == "no-verdict" and not preflight(kind, why):
+        return ["A-ci", "A-infra"]
+    return ["A-ci", "C-bug"]
 
 
 def gh(args, dry, mutate=False):
@@ -272,7 +293,7 @@ def run_live(repo, run_id, dry):
                 print(f"  commented on #{n}")
             else:
                 args = ["issue", "create", "--repo", repo, "--title", title, "--body", body]
-                for lab in labels_for(kind):
+                for lab in labels_for(kind, why):
                     args += ["--label", lab]
                 print("  " + (gh(args, dry, mutate=True).strip() or "(dry run: would create)"))
     return 0
@@ -311,6 +332,12 @@ def self_test():
     vd = lambda j: (j, "verdict", "just ci tier1 run")  # noqa: E731
     ok = lambda j: (j, "pass", "")  # noqa: E731
     rm = lane_jobs("run-matrix.yml")
+    # The step runner's markers for a preflight that failed before any cell,
+    # the shape nightly-triage's own self-test reads (issue 1754).
+    PREFLIGHT_LOG = ("==> ci tier1 [1/3] check::tier-preconditions — started 06:30:00Z\n"
+                     "<== ci tier1 [1/3] check::tier-preconditions — FAILED after 1m (at 06:31:00Z)\n")
+    pf = ("preflight `check::tier-preconditions` failed before any cell (issue 1754) "
+          "in: just build tier1")
     cases = [
         ("all green: nothing", decide([ok("a")], 1)[0] == "none"),
         ("infra only, first attempt: one re-run", decide([nv("a"), nv("b")], 1)[0] == "rerun"),
@@ -369,6 +396,18 @@ def self_test():
         ("a verdict issue names the solo-retest triage",
          "flake-triage.py" in issue_body("x", "j", "verdict", "s", {}, 1)),
         ("labels: infra vs bug", labels_for("no-verdict") != labels_for("verdict")),
+        # #5362/#5363: a compile-check fixture row stopped tier 1 and tier 2 in
+        # their preflight, and both were filed as infra.
+        ("a preflight red is filed as a likely defect, not infra",
+         labels_for("no-verdict", pf) == labels_for("verdict")
+         and "A-infra" not in labels_for("no-verdict", pf)),
+        ("...and its issue says so, naming no infra class",
+         "DEFECT" in issue_body("x", "j", "no-verdict", pf, {}, 1)
+         and "class: **infra**" not in issue_body("x", "j", "no-verdict", pf, {}, 1)),
+        ("a provisioning red is still infra",
+         labels_for("no-verdict", "Set up Zephyr") == ["A-ci", "A-infra"]),
+        ("the preflight why the classifier writes is the one this reads",
+         preflight(*triage.reclassify_from_log("verdict", "just build tier1", PREFLIGHT_LOG))),
         # The shared classifier, so lane-triage and nightly-triage agree.
         ("classifier: a failed setup step is no-verdict",
          triage.classify({"conclusion": "failure", "steps": [

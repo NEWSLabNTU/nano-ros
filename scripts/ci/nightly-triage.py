@@ -128,6 +128,19 @@ NO_VERDICT_LOG_MARKERS = (
 )
 
 
+# The `why` of a no-verdict whose lane stopped in its PREFLIGHT (issue 1754).
+# A preflight runs this repository's own code (the fixture build, the gates)
+# before any cell, so a red there is no verdict about the cells and still very
+# often a defect on main: #5362/#5363 were a compile-check fixture row that no
+# longer built. `is_preflight` is how a reader tells it apart from a red in
+# provisioning or a dead runner, which IS infra.
+PREFLIGHT_WHY = "preflight `"
+
+
+def is_preflight(why):
+    return (why or "").startswith(PREFLIGHT_WHY)
+
+
 def reclassify_from_log(kind, why, log_text):
     """Demote a name-classified verdict to no-verdict when its log says so."""
     if kind != "verdict" or not log_text:
@@ -141,7 +154,7 @@ def reclassify_from_log(kind, why, log_text):
     inner = lane_step_markers.reached_cells(log_text)
     if inner.cells_ran is False:
         return ("no-verdict",
-                f"preflight `{inner.failed_step}` failed before any cell "
+                f"{PREFLIGHT_WHY}{inner.failed_step}` failed before any cell "
                 f"(issue 1754) in: {why}")
     return kind, why
 
@@ -392,6 +405,8 @@ def selftest(verbose=False):
     got = reclassify_from_log(*classify(nightly), pre_log)
     chk("...a preflight-only red in its log is NO VERDICT, naming the step",
         got[0] == "no-verdict" and "check::default" in got[1])
+    chk("...and its reason reads as a PREFLIGHT red (lane-triage files it as a defect)",
+        is_preflight(got[1]) and not is_preflight("Set up Zephyr 3.7 workspace"))
     cell_log = pre_log.replace("FAILED", "ok") + (
         "==> ci tier2-nightly [3/5] test-all — started 22:00:00Z\n"
         "<== ci tier2-nightly [3/5] test-all — FAILED after 9m00s (at 22:09:00Z)\n")
