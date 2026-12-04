@@ -60,10 +60,25 @@ import re
 import os
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+import gh_retry  # noqa: E402  issue 3102: a GitHub 5xx is retried, a 4xx never
+
 MIN_AGE_S = 120
+# A read that GitHub answered with no verdict (a 5xx after gh_retry's own
+# attempts, or GraphQL `data: null` with no `errors`) is retried this many times
+# in all, TRANSIENT_WAIT_S apart. Still transient, the run WARNS and exits 0:
+# it cancelled nothing, the next sweep is ten minutes away, and a red run files
+# the sweep's issue (2026-12-04 12:14Z, #5485: one `data: null`, the next five
+# runs green). A refusal GitHub states (auth, schema, `errors`) stays red.
+TRANSIENT_READS = 3
+TRANSIENT_WAIT_S = 10
+TRANSIENT = "transient: "
+
 # The one issue a red sweep files (`report_action`).
 ISSUE_TITLE = "automation.yml `orphans`: the orphaned merge-run sweep is red"
 # Every status the Actions API reports for a run that has not completed.
@@ -113,14 +128,21 @@ def plan(
             # red is posted to the pull requests it built (queue-l3-advisory.sh).
             out.append((r, "keep", f"#{n} merged; an advisory run reports after the merge"))
         else:
-            out.append((r, "cancel", f"#{n} left the queue unmerged and no entry has this head commit"))
+            out.append((r, "cancel", f"no queue entry has this head commit, and #{n} did not merge (it left the queue, or its group was rebuilt)"))
     return out
 
 
+class Transient(Exception):
+    """GitHub gave no verdict: retry later, and do not turn the run red."""
+
+
 def parse_entries(doc: dict[str, Any]) -> set[str]:
-    """The head commits of the queue's entries. Raises on any shape but a readable queue."""
+    """The head commits of the queue's entries. Raises on any shape but a readable
+    queue: `Transient` when GitHub answered without a verdict, else ValueError."""
     if doc.get("errors"):
         raise ValueError("GraphQL errors: %s" % json.dumps(doc["errors"])[:400])
+    if doc.get("data") is None:
+        raise Transient("GraphQL answered `data: null` with no `errors`")
     mq = doc["data"]["repository"]["mergeQueue"]
     if mq is None:
         raise ValueError("no merge queue on this branch")
@@ -129,15 +151,39 @@ def parse_entries(doc: dict[str, Any]) -> set[str]:
         # A page this full may be missing entries, and a missing entry's run
         # would read as an orphan.
         raise ValueError("100 or more queue entries; refusing to judge a partial read")
-    return {n["headCommit"]["oid"] for n in nodes}
+    # An entry still QUEUED behind the batch being tested has no merge group
+    # yet, so `headCommit` is null and no run can be its verdict. Indexing it
+    # crashed every sweep that ran while the queue held more entries than one
+    # batch ("'NoneType' object is not subscriptable", 2026-12-04 12:14Z, #5485).
+    return {n["headCommit"]["oid"] for n in nodes if n.get("headCommit")}
 
 
 def gh(args: list[str], token: str) -> str:
     env = dict(os.environ, GH_TOKEN=token)
-    p = subprocess.run(["gh", *args], capture_output=True, text=True, env=env)
+    p = gh_retry.run(args, runner=lambda cmd, **kw: subprocess.run(cmd, env=env, **kw))
     if p.returncode != 0:
-        raise RuntimeError("gh %s: %s" % (" ".join(args[:3]), p.stderr.strip()[:400]))
+        msg = "gh %s: %s" % (" ".join(args[:3]), p.stderr.strip()[:400])
+        if gh_retry.is_server_error(p.stderr):
+            raise Transient(msg)
+        raise RuntimeError(msg)
     return p.stdout
+
+
+def read_queue(read, tries: int = TRANSIENT_READS, wait=time.sleep) -> set[str]:
+    """`parse_entries(read())`, retried while GitHub gives no verdict."""
+    for i in range(tries):
+        try:
+            return parse_entries(read())
+        except Transient:
+            if i == tries - 1:
+                raise
+            wait(TRANSIENT_WAIT_S)
+    raise AssertionError("unreachable")
+
+
+def is_transient_only(problems: list[str]) -> bool:
+    """Every problem is GitHub withholding a verdict, so the run warns, not fails."""
+    return bool(problems) and all(p.startswith(TRANSIENT) for p in problems)
 
 
 def sweep(repo: str, act: str, queue: str, dry_run: bool) -> list[str]:
@@ -154,10 +200,12 @@ def sweep(repo: str, act: str, queue: str, dry_run: bool) -> list[str]:
             )
             for r in json.loads(out)["workflow_runs"]:
                 runs[r["id"]] = r
+    except Transient as e:
+        return [f"{TRANSIENT}could not list the merge-group runs, so nothing is cancelled: {e}"]
     except (RuntimeError, ValueError, KeyError) as e:
         return [f"could not list the merge-group runs, so nothing is cancelled: {e}"]
     try:
-        doc = json.loads(
+        heads = read_queue(lambda: json.loads(
             gh(
                 [
                     "api", "graphql", "-f", "query=" + QUEUE_QUERY,
@@ -165,8 +213,9 @@ def sweep(repo: str, act: str, queue: str, dry_run: bool) -> list[str]:
                 ],
                 queue,
             )
-        )
-        heads = parse_entries(doc)
+        ))
+    except Transient as e:
+        return [f"{TRANSIENT}could not read the merge queue, so nothing is cancelled: {e}"]
     except (RuntimeError, ValueError, KeyError, TypeError) as e:
         return [f"could not read the merge queue, so nothing is cancelled: {e}"]
     print(f"{len(heads)} queue entr{'y' if len(heads) == 1 else 'ies'}, {len(runs)} open merge-group run(s)")
@@ -257,6 +306,11 @@ def run(repo: str, dry_run: bool) -> int:
         for p in problems:
             print(f"::warning::{p}")
         return 0
+    if is_transient_only(found):
+        for p in problems + found:
+            print(f"::warning::{p}")
+        print("cancelled nothing; GitHub gave no verdict, and the next sweep reads again")
+        return 0
     problems += found
     for p in problems:
         print(f"::error::{p}")
@@ -333,6 +387,49 @@ def self_test(quiet: bool = False) -> int:
     chk("a run with no jobs at all is force-cancelled", cancel_kind([]) == "force-cancel")
     chk("a red sweep with no open issue files one", report_action(None) == "create")
     chk("a red sweep with an open issue adds nothing", report_action(3107) == "none")
+
+    # 2026-12-04 12:14Z (#5485): GraphQL `data: null` with no errors is
+    # transient, retried, and at worst a warning; a stated error stays red.
+    try:
+        parse_entries({"data": None})
+        chk("a `data: null` read is transient", False)
+    except Transient:
+        pass
+    except Exception:  # noqa: BLE001
+        chk("a `data: null` read is transient, not an error", False)
+    try:
+        parse_entries({"errors": [{"message": "Resource not accessible by integration"}],
+                       "data": None})
+        chk("an auth error is refused", False)
+    except Transient:
+        chk("an auth error is not transient: it stays red", False)
+    except ValueError:
+        pass
+    behind = {"data": {"repository": {"mergeQueue": {"entries": {"nodes": [
+        {"headCommit": {"oid": "bb0f"}, "pullRequest": {"number": 5444}},
+        {"headCommit": None, "pullRequest": {"number": 5469}}]}}}}}
+    try:
+        chk("an entry queued behind the batch (no headCommit yet) is skipped",
+            parse_entries(behind) == {"bb0f"})
+    except Exception as e:  # noqa: BLE001
+        chk(f"an entry queued behind the batch crashed the read: {e!r}", False)
+    answers = iter([{"data": None}, good])
+    waited = []
+    try:
+        chk("a transient read is retried and then succeeds",
+            read_queue(lambda: next(answers), wait=waited.append) == {"bb0f"}
+            and len(waited) == 1)
+    except Exception as e:  # noqa: BLE001
+        chk(f"a transient read is retried, not raised: {e!r}", False)
+    try:
+        read_queue(lambda: {"data": None}, wait=lambda _s: None)
+        chk("a read that stays transient raises Transient", False)
+    except Transient:
+        pass
+    chk("only transient problems warn", is_transient_only([TRANSIENT + "x"]))
+    chk("a real problem beside a transient one is red",
+        not is_transient_only([TRANSIENT + "x", "cancel of run 1 failed"]))
+    chk("no problems is not 'transient only'", not is_transient_only([]))
 
     if not quiet or bad:
         print("cancel-orphan-merge-runs self-test: %s" % ("ok" if not bad else f"FAILED ({bad})"))
