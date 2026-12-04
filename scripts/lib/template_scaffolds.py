@@ -228,7 +228,9 @@ def row_name(s: Scaffold) -> str:
 def problems(root: Path = REPO) -> list[str]:
     """What `--check` refuses: a scaffold neither built nor refused, a refusal
     of a scaffold the set no longer derives."""
-    lanes = tomllib.loads((root / "examples/fixtures.toml").read_text()).get(
+    import fixture_rows
+
+    lanes = fixture_rows.load_manifest(root / "examples/fixtures.toml").get(
         "board_example_lanes", {}
     )
     found = scaffolds(root)
