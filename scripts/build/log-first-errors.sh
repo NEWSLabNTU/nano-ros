@@ -97,10 +97,16 @@ first_errors() {
 #               `zephyr-fixture-run-one: ... failed for <image> (...)` -- the
 #               line that NAMES the failing leaf, so a stage summary says which
 #               one without opening a log.
+#   configure   `configure: <image>: not configured — <reason>` -- the one line
+#               per image that says WHY. The `Error: configure: N image(s) not
+#               configured ... (each reason is printed above ...)` summary that
+#               follows matched, and the reasons did not, so run 47280269881's
+#               job log quoted "each reason is printed above" twice and no
+#               reason (GitHub #5362).
 # `[-Werror=...]` inside a warning does not match: the pattern needs `error`
 # followed by `:` or `[`. A class name like `ValueError:` does not match
 # either: the character before `Error` must not be a letter.
-pattern='(^|[^A-Za-z_-])(fatal )?[eE]rror(\[E[0-9]+\])?:|CMake Error|FATAL ERROR|undefined reference to|\[FAIL\]|fixture-(make-driver|run-one): .*failed'
+pattern='(^|[^A-Za-z_-])(fatal )?[eE]rror(\[E[0-9]+\])?:|CMake Error|FATAL ERROR|undefined reference to|\[FAIL\]|fixture-(make-driver|run-one): .*failed|: not configured — '
 consequence='error: recipe `[^`]*` failed'
 
 
@@ -117,6 +123,9 @@ selftest() {
     printf 'zephyr-fixture-make-driver: build-ws-rs-entry-zenoh failed\n  1:Error: missing prerequisites for this build:\nerror: recipe `build-fixtures` failed with exit code 2\n' > "$d/stage.log"
     printf 'error: recipe `build-fixtures` failed with exit code 2\n' > "$d/recipe-only.log"
     printf 'ValueError: not ours\nwarning: y\n' > "$d/classname.log"
+    # GitHub #5362, the shape of run 47280269881's zephyr.log: the reason is
+    # the per-image line, and the summary only points back at it.
+    printf 'configure: demo_bringup:zephyr_native_sim: no configure stamp recorded\nsync: done.\nconfigure: demo_bringup:zephyr_native_sim: not configured — 2 <depend> name(s) resolve to nothing:   listener_pkg\nError: configure: 1 image(s) not configured: demo_bringup:zephyr_native_sim (each reason is printed above)\n' > "$d/configure.log"
     # Issue 2826, the shape of run 44874748326's linux log: the message is the
     # block under `CMake Error at`, and the CLI's own text follows a bare `Error:`.
     printf -- '-- Configuring\nCMake Error at /t/cmake/NanoRosEntityInventory.cmake:676 (message):\n  nros: the entity declaration in this image is not readable.\n\n    Error:\n       0: the knob catalog refuses row `x.y`: N4\n\n  Fix the declaration the named component makes.\n\n\n-- Configuring incomplete, errors occurred!\n' > "$d/cmake.log"
@@ -146,11 +155,15 @@ selftest() {
     case "$out" in *"NanoRosEntityInventory.cmake:676"*"not readable"*"0: the knob catalog refuses row"*"Fix the declaration"*) ;;
         *) echo "selftest: a CMake error's message block is not quoted: $out" >&2; fail=1 ;; esac
     case "$out" in *"Configuring incomplete"*) echo "selftest: the block ran past its indentation: $out" >&2; fail=1 ;; esac
+    out="$(first_errors "$d/configure.log" 12)"
+    case "$out" in *"not configured — 2 <depend> name(s) resolve to nothing"*"image(s) not configured"*) ;;
+        *) echo "selftest: an unconfigured image's reason is not quoted before its summary: $out" >&2; fail=1 ;; esac
+    case "$out" in *"no configure stamp recorded"*) echo "selftest: a stamp note read as an error: $out" >&2; fail=1 ;; esac
     out="$(first_errors "$d/absent.log" 12)"
     [ -z "$out" ] || { echo "selftest: a missing log printed something" >&2; fail=1; }
     rm -f "$d"/*.log && rmdir "$d"
     [ "$fail" -eq 0 ] || return 1
-    echo "log-first-errors --selftest: OK (11 cases)"
+    echo "log-first-errors --selftest: OK (12 cases)"
 }
 
 if [ "${1:-}" = "--selftest" ]; then

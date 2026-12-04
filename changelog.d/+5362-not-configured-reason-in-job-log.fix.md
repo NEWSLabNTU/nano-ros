@@ -1,0 +1,1 @@
+A failing fixture stage quotes why an image was not configured: the first-error excerpt in the job log now includes each `configure: <image>: not configured — <reason>` line, where it used to quote only the summary that points back at them.
