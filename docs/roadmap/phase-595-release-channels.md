@@ -70,7 +70,9 @@ writes down the policy.
   (`release-lanes-green.py --branch/--head`, used for nros12). AGENTS.md "Release branches"
   is rewritten. Evidence: both self-tests in `just check release-branch-frozen`, with
   mutations (the re-cut and off-main-tag checks each removed fail them). The server-side
-  ruleset is drafted in the PR, for the maintainer to apply.
+  rulesets are active since 2026-12-04: `release-branches-never-rewritten` (`release/*`:
+  no deletion, no non-fast-forward) and `release-cut-tags-immutable` (`cut/*`: no deletion,
+  update or non-fast-forward), with no bypass actors.
 - `release/nrosN` is branched from `main` on the announced day.
 - The release lanes run on the branch. They are `LANES` in
   `scripts/release/release-lanes-green.py`, which today holds five lanes in four workflows:

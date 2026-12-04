@@ -305,7 +305,10 @@ A stable release is monthly, on an announced day (RFC-0148 D2). It is cut once a
   - a regression that blocks a consumer.
   
   A patch holds cherry-picks of commits already on `main` and nothing else. Any other fix waits for the next monthly release, or a consumer takes it from nightly.
-- **Server side.** A script cannot stop a force-push. Ruleset protection on `refs/heads/release/*` and `refs/tags/cut/*` (no force-push, no deletion) is a repository setting, applied by the maintainer.
+- **Server side.** A script cannot stop a force-push, so two repository rulesets do, both active since 2026-12-04 with no bypass actors:
+  - `release-branches-never-rewritten` on `refs/heads/release/*`: no deletion, no non-fast-forward push. A `cherry-pick -x` on top is a fast-forward and is allowed.
+  - `release-cut-tags-immutable` on `refs/tags/cut/*`: no deletion, no update, no non-fast-forward. `cut-branch.py` only ever creates a `cut/` tag.
+  Read them with `gh api repos/NEWSLabNTU/nano-ros/rulesets`.
 
 The nightly prerelease is the other channel (RFC-0148 D1): `release-nightly.yml` publishes `nros-nightly-<date>` from `main` on a night when the merge queue's gate and the installed probe passed one commit. It is not measured by the release lanes.
 
