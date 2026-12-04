@@ -122,6 +122,12 @@ pub(super) mod transient_local {
         count: AtomicUsize,
         lens: [AtomicUsize; DEPTH],
         att_lens: [AtomicUsize; DEPTH],
+        // Issue 3107.
+        /// The zenoh source sequence number each retained
+        /// sample's put carried, so its reply carries the same one, and the
+        /// `@adv` entity id both are stamped under.
+        sns: [AtomicU32; DEPTH],
+        eid: AtomicU32,
         /// How many publishes were too large to retain. Read by
         /// [`RetainSlot::oversize_drops`] so a test can assert the refusal
         /// rather than grep a log line.
@@ -148,6 +154,8 @@ pub(super) mod transient_local {
                 count: AtomicUsize::new(0),
                 lens: [const { AtomicUsize::new(0) }; DEPTH],
                 att_lens: [const { AtomicUsize::new(0) }; DEPTH],
+                sns: [const { AtomicU32::new(0) }; DEPTH],
+                eid: AtomicU32::new(0),
                 oversize: AtomicU32::new(0),
                 data: UnsafeCell::new([[0u8; TL_RETAIN_BYTES]; DEPTH]),
                 att: UnsafeCell::new([[0u8; TL_ATTACHMENT_MAX]; DEPTH]),
@@ -200,6 +208,29 @@ pub(super) mod transient_local {
         NEXT_ADV_EID.fetch_add(1, Ordering::Relaxed)
     }
 
+    // Issue 3107.
+    /// Record the `@adv` entity id a slot's replies are stamped
+    /// under; the publisher's puts are stamped under the same one.
+    pub(crate) fn set_eid(slot: usize, eid: u32) {
+        TL_SLOTS[slot].eid.store(eid, Ordering::Relaxed);
+    }
+
+    // Issue 3107.
+    /// The source sequence number the publisher's last put
+    /// carried, or 0 when it carried none (stamping failed to arm). A reply
+    /// stamped 0 is still a valid sequence number to a stock subscriber.
+    pub(crate) fn last_sn(slot: usize, publisher: i32) -> u32 {
+        let session = TL_SLOTS[slot].session.load(Ordering::Acquire);
+        if session.is_null() || publisher < 0 {
+            return 0;
+        }
+        let mut sn = 0u32;
+        // SAFETY: `session` is the live session this slot was armed with, and
+        // `sn` outlives the call.
+        let rc = unsafe { zpico_sys::zpico_publisher_source_sn(session, publisher, &mut sn) };
+        if rc < 0 { 0 } else { sn }
+    }
+
     /// Claim a free retention slot, or `None` when the pool is full.
     pub(crate) fn claim() -> Option<usize> {
         TL_SLOTS.iter().position(|s| {
@@ -247,7 +278,7 @@ pub(super) mod transient_local {
     /// joiner served the previous samples under a KEEP_LAST(N) promise would
     /// be told they are the last N, and they are not — while nothing is a
     /// condition it can detect.
-    pub(crate) fn retain(slot: usize, data: &[u8], attachment: &[u8]) -> bool {
+    pub(crate) fn retain(slot: usize, data: &[u8], attachment: &[u8], sn: u32) -> bool {
         let s = &TL_SLOTS[slot];
         s.writing.store(true, Ordering::Release);
         let fits = data.len() <= TL_RETAIN_BYTES && attachment.len() <= TL_ATTACHMENT_MAX;
@@ -261,6 +292,7 @@ pub(super) mod transient_local {
             }
             s.lens[head].store(data.len(), Ordering::Relaxed);
             s.att_lens[head].store(attachment.len(), Ordering::Relaxed);
+            s.sns[head].store(sn, Ordering::Relaxed);
             // Wrapped by comparison, not `% DEPTH`: at the builtin depth of one
             // that is `% 1`, which clippy refuses (`modulo_one`).
             let next = if head + 1 == DEPTH { 0 } else { head + 1 };
@@ -380,32 +412,29 @@ pub(super) mod transient_local {
                 )
             };
             let last = i + 1 == count;
-            // `ke` is null-terminated by `arm`, which is the contract both
-            // replies' `const char*` takes.
+            // Issue 3107 -- stamped with the source info this sample's put
+            // carried, so a stock advanced subscriber that reads the cache
+            // twice (its global query, then the per-publisher one the `@adv`
+            // token prompts) drops what it already has. `keep` on every
+            // reply but the last, as before.
+            let eid = s.eid.load(Ordering::Relaxed);
+            let sn = s.sns[idx].load(Ordering::Relaxed);
+            // `ke` is null-terminated by `arm`, which is the contract the
+            // reply's `const char*` takes.
             let rc = unsafe {
-                if last {
-                    zpico_sys::zpico_query_reply(
-                        session,
-                        queryable,
-                        seq,
-                        ke.as_ptr().cast(),
-                        data.as_ptr(),
-                        data.len(),
-                        att.as_ptr(),
-                        att.len(),
-                    )
-                } else {
-                    zpico_sys::zpico_query_reply_keep(
-                        session,
-                        queryable,
-                        seq,
-                        ke.as_ptr().cast(),
-                        data.as_ptr(),
-                        data.len(),
-                        att.as_ptr(),
-                        att.len(),
-                    )
-                }
+                zpico_sys::zpico_query_reply_sourced(
+                    session,
+                    queryable,
+                    seq,
+                    ke.as_ptr().cast(),
+                    data.as_ptr(),
+                    data.len(),
+                    att.as_ptr(),
+                    att.len(),
+                    eid,
+                    sn,
+                    !last,
+                )
             };
             // A failed reply has already released the slot inside the C
             // reply; there is no second chance and nothing a callback on the
@@ -447,11 +476,11 @@ pub(super) mod transient_local {
                 return;
             };
             for n in 0..(DEPTH + 3) {
-                assert!(retain(slot, &[n as u8], &[]));
+                assert!(retain(slot, &[n as u8], &[], n as u32));
                 assert_eq!(TL_SLOTS[slot].retained(), (n + 1).min(DEPTH));
             }
             let too_big = [0u8; TL_RETAIN_BYTES + 1];
-            assert!(!retain(slot, &too_big, &[]));
+            assert!(!retain(slot, &too_big, &[], 0));
             assert_eq!(TL_SLOTS[slot].retained(), 0);
             assert_eq!(TL_SLOTS[slot].oversize_drops(), 1);
             release(slot);
@@ -726,7 +755,11 @@ impl ZenohPublisher {
         // granted the depth this retention actually serves, so reaching here
         // with TransientLocal means "serve it".
         let retention = if qos.durability == nros_rmw::QoSDurabilityPolicy::TransientLocal {
-            Some(Self::declare_retention(context, &key)?)
+            Some(Self::declare_retention(
+                context,
+                &key,
+                publisher.as_ref().map_or(-1, |p| p.handle()),
+            )?)
         } else {
             None
         };
@@ -773,6 +806,7 @@ impl ZenohPublisher {
     fn declare_retention(
         context: &Context,
         key: &DataKeyexpr,
+        publisher: i32,
     ) -> Result<TransientLocalRetention, TransportError> {
         let topic_key = key.as_str();
         let Some(slot) = transient_local::claim() else {
@@ -884,6 +918,29 @@ impl ZenohPublisher {
             queryable.handle(),
             key.as_nul_bytes(),
         );
+        // Issue 3107 -- stamp this publisher's puts with zenoh source info
+        // under the cache's own entity id, and its cache replies with the
+        // same, as a stock advanced publisher does. A stock advanced
+        // subscriber de-duplicates by that and nothing else it can read from
+        // us; without it, reading the cache twice delivers the history twice.
+        // Armed before the token, so every put a token-prompted query could
+        // overlap is stamped. Not fatal: an unstamped publisher behaves as it
+        // did before.
+        transient_local::set_eid(slot, eid);
+        if publisher >= 0 {
+            let src_rc = crate::zpico::ffi_guard(|| unsafe {
+                zpico_sys::zpico_publisher_set_source(context.handle(), publisher, eid)
+            });
+            if src_rc < 0 {
+                nros_log::log_warn!(
+                    nros_log::get_logger("nros_rmw_zenoh"),
+                    "qos: TRANSIENT_LOCAL publisher does not stamp source info ({}); a \
+                     stock late joiner may receive its history twice. topic '{}'",
+                    src_rc,
+                    topic_key
+                );
+            }
+        }
         // Issue 2366 -- the `@adv` liveliness token, on the cache's own key, so
         // a subscription that exists BEFORE this publisher queries the cache
         // when the token reaches it. Without it, the one way such a
@@ -1032,7 +1089,11 @@ impl ZenohPublisher {
         let Some(retention) = self.retention.as_ref() else {
             return;
         };
-        if !transient_local::retain(retention.slot, data, attachment) {
+        let sn = transient_local::last_sn(
+            retention.slot,
+            self.publisher.as_ref().map_or(-1, |p| p.handle()),
+        );
+        if !transient_local::retain(retention.slot, data, attachment, sn) {
             transient_local::report_oversize_once(self.name.as_str(), data.len());
         }
     }

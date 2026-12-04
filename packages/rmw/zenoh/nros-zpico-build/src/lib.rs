@@ -621,6 +621,13 @@ pub fn config_header(
     if unstable_api {
         writeln!(header, "#define Z_FEATURE_UNSTABLE_API").unwrap();
     }
+    // Issue 3107 -- a transient-local publisher stamps zenoh source info on
+    // its puts and cache replies, so a stock advanced subscriber can drop a
+    // sample it receives twice. Our zenoh-pico fork exposes just that option
+    // field under this flag, without the rest of the unstable API. Written
+    // for every build: the library and the shim read this one header, so
+    // their option structs agree (issue 0135).
+    writeln!(header, "#define Z_FEATURE_SOURCE_INFO_OPTIONS").unwrap();
     writeln!(header).unwrap();
     writeln!(header, "// Protocol Features").unwrap();
     writeln!(header, "#define Z_FEATURE_FRAGMENTATION 1").unwrap();
@@ -1629,6 +1636,12 @@ int32_t zpico_init(void);\n";
         assert!(header.contains("#define Z_FEATURE_LINK_ISOTP 0"));
         assert!(header.contains("#define Z_FEATURE_LINK_CUSTOM 1"));
         assert!(header.contains("#define Z_FEATURE_UNSTABLE_API"));
+        // Issue 3107 -- on in every build, unstable API or not.
+        assert!(header.contains("#define Z_FEATURE_SOURCE_INFO_OPTIONS"));
+        assert!(
+            config_header(&link, &buf, false, false, false)
+                .contains("#define Z_FEATURE_SOURCE_INFO_OPTIONS")
+        );
         // phase-337 W7.b — both were 0 only under the ~~`orin_spe`~~ flag this
         // signature used to carry; with the board gone they are unconditional.
         assert!(header.contains("#define Z_FEATURE_ENCODING_VALUES 1"));

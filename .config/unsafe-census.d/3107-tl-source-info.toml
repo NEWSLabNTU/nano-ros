@@ -1,0 +1,9 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-rmw-zenoh"
+kind = "block"
+from = 148
+delta = 2
+reason = "Issue 3107: two FFI calls a transient-local publisher needs to stamp zenoh source info -- zpico_publisher_set_source when the cache is armed, and zpico_publisher_source_sn to record the sequence number each retained sample carried. Both take the live session handle the slot was armed with."

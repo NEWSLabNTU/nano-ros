@@ -302,6 +302,13 @@ typedef void (*ZpicoQueryCallback)(const char *keyexpr,
  * for the call) with no declared publisher.
  */
 /**
+ * Stamp zenoh source info (zid, `eid`, sequence number) on every put of
+ * this publisher.
+ */
+/**
+ * The sequence number the publisher's last put carried.
+ */
+/**
  * Claim the head slot for reading; -1 when empty.
  */
 /**
@@ -325,6 +332,10 @@ typedef void (*ZpicoQueryCallback)(const char *keyexpr,
 /**
  * `zpico_query_reply` that keeps the query open for another
  * reply on the same `reply_seq`; a series ends with `zpico_query_reply`.
+ */
+/**
+ * A reply carrying zenoh source info: what the retained sample's own
+ * put carried. `keep` as `zpico_query_reply_keep`.
  */
 /**
  * Reply-slot index from the most recent query callback (the
@@ -637,6 +648,30 @@ int32_t zpico_publish(struct zpico_session_t *_session,
  * 0 on success, negative error code on failure.
  */
 int32_t zpico_undeclare_publisher(struct zpico_session_t *_session, int32_t _handle);
+
+/**
+ * Make a declared publisher stamp zenoh source info on every put: the
+ * session's zid, entity id `eid`, and a sequence number starting at 1.
+ * A transient-local publisher calls it, so a stock advanced subscriber
+ * can drop a sample its cache sends again.
+ *
+ * # Returns
+ * 0 on success, negative error code on failure.
+ */
+int32_t zpico_publisher_set_source(struct zpico_session_t *_session,
+                                   int32_t _handle,
+                                   uint32_t _eid);
+
+/**
+ * The sequence number the publisher's LAST put carried, written to
+ * `sn_out`. Fails for a publisher that does not stamp source info.
+ *
+ * # Returns
+ * 0 on success, negative error code on failure.
+ */
+int32_t zpico_publisher_source_sn(struct zpico_session_t *_session,
+                                  int32_t _handle,
+                                  uint32_t *_sn_out);
 
 /**
  * Declare a subscriber for the given key expression.
@@ -1047,6 +1082,27 @@ int32_t zpico_query_reply_keep(struct zpico_session_t *_session,
                                size_t _len,
                                const uint8_t *_attachment,
                                size_t _attachment_len);
+
+/**
+ * Reply to a query with zenoh source info: the session's zid, entity id
+ * `source_eid` and sequence number `source_sn` -- what the retained
+ * sample's own put carried, so a stock advanced subscriber drops it if it
+ * already has it. `keep` as `zpico_query_reply_keep`.
+ *
+ * # Returns
+ * 0 on success, negative error code on failure.
+ */
+int32_t zpico_query_reply_sourced(struct zpico_session_t *_session,
+                                  int32_t _queryable_handle,
+                                  int64_t _reply_seq,
+                                  const char *_keyexpr,
+                                  const uint8_t *_data,
+                                  size_t _len,
+                                  const uint8_t *_attachment,
+                                  size_t _attachment_len,
+                                  uint32_t _source_eid,
+                                  uint32_t _source_sn,
+                                  bool _keep);
 
 /**
  * Reply-slot index from the most recent query callback (the
