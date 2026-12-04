@@ -27,6 +27,10 @@ set(_NANO_ROS_PREFIX "${_root}")
 # the resolver, so a stand-in keeps the generator out.
 function(nros_generate_interfaces)
 endfunction()
+# Under `cmake -P` CMAKE_BINARY_DIR is the caller's working directory, and the
+# find module writes its stub dir under it on load. The test runs this from the
+# crate dir, so the stubs landed in the source tree. Point it at build/ instead.
+set(CMAKE_BINARY_DIR "${_root}/build/check/runtime-interface-bundle-resolution")
 include("${_root}/cmake/find/_NrosFindRosMsgPackage.cmake")
 
 file(READ "${_root}/packages/core/nros-orchestration-ir/data/runtime-interface-types.json" _json)
