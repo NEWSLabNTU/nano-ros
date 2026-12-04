@@ -155,7 +155,7 @@ template <typename S> class PollClient {
     ///
     /// THE BOUND: `future` is an `rclcpp::Future<Response>`, not a
     /// `std::future`. Nothing here fulfils a promise from another thread,
-    /// so its waits DRIVE the executor instead (`wait_for`,
+    /// so its waits DRIVE the executor instead, outside a callback (`wait_for`,
     /// `rclcpp::Future::get` after the reply); it has the members a ported
     /// caller uses — `get()` returning `std::shared_ptr<Response>`,
     /// `wait_for()`, `valid()` — and `share()` is where a real
@@ -181,7 +181,8 @@ template <typename S> class PollClient {
         ::std::shared_ptr<ResponseType> get() { return future.get(); }
 #endif
 #if defined(NROS_CPP_HAS_STD_FUTURE) // hosted-family: future-interop
-        /// `future.wait_for(timeout)`, which drives the executor.
+        /// `future.wait_for(timeout)`, which drives the executor outside a
+        /// callback and only polls inside one (see `rclcpp::Future::wait_for`).
         template <typename Rep, typename Period>
         ::std::future_status wait_for(::std::chrono::duration<Rep, Period> timeout) {
             return future.wait_for(timeout);

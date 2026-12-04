@@ -387,6 +387,27 @@ template <typename T> struct refuse {
     "Future::get() before the reply: nano-ros never blocks without spinning. "                     \
     "Call spin_until_future_complete first. Returning nullptr."
 
+// A bounded wait (`Future::wait_for`, `DrivenSharedFuture::wait_for`) inside a
+// callback of the executor it would drive, that ran out without its reply.
+// The wait polled without driving the executor, so only a server off this
+// level could have answered.
+#define NROS_RCLCPP_REFUSE_WAIT_FOR_IN_CALLBACK_RUNTIME                                            \
+    "wait_for() inside a callback timed out: its executor is not driven there, so a same-level "   \
+    "server cannot answer. Send now, take the reply on a later callback."
+
+// An unbounded `DrivenSharedFuture::get()` inside a callback: it polls until the
+// reply, as upstream blocks, without driving the executor.
+#define NROS_RCLCPP_REFUSE_GET_IN_CALLBACK_RUNTIME                                                 \
+    "get() inside a callback waits without driving its executor: only a server on a more urgent "  \
+    "level or in another image can answer it."
+
+// `spin_until_future_complete` called from inside a callback of the executor
+// it would spin. That executor is already dispatching, so the
+// spin cannot run and, unbounded, the loop never ended. Upstream throws here.
+#define NROS_RCLCPP_REFUSE_SPIN_UNTIL_IN_CALLBACK_RUNTIME                                          \
+    "spin_until_future_complete() inside a callback: its executor is already dispatching. "        \
+    "Take the reply on a later callback. Returning INTERRUPTED."
+
 // `FutureAndRequestId::share()`. The shared future a request
 // shares into is a `std::shared_future` over a `std::promise`, which a
 // freestanding build (and a hosted libstdc++ without threads) does not have.

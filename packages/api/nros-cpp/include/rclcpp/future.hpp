@@ -19,6 +19,7 @@
 // messages; it also brings `std_detect.hpp`, which defines the capability
 // macros `get()` and `wait_for()` are gated on.
 #include "rclcpp/logging.hpp"
+#include "rclcpp/detail/wait_slice.hpp" // one slice of a wait, inside a callback or not
 
 // FFI declarations
 extern "C" {
@@ -464,12 +465,24 @@ template <typename T, size_t Cap = ::rclcpp::rx_buffer_capacity<T>::value> class
     /// `FutureAndRequestId::wait_for(duration)` — ADOPT-BOUNDED.
     ///
     /// Returns `std::future_status::ready` once the reply has arrived and
-    /// `std::future_status::timeout` when the budget runs out first. It DRIVES
-    /// the executor the client was created on while it waits, in `spin_once`
-    /// slices of at most 10 ms — the wait the blocking-API rule allows — so other entities
-    /// keep being served and the reply can land on a single-threaded
-    /// transport. Upstream's `wait_for` merely blocks on a promise a second
-    /// thread fulfils.
+    /// `std::future_status::timeout` when the budget runs out first. Outside a
+    /// callback it DRIVES the executor the client was created on while it
+    /// waits, in `spin_once` slices of at most 10 ms — the wait the
+    /// blocking-API rule allows — so other entities keep being served and the
+    /// reply can land on a single-threaded transport. Upstream's `wait_for`
+    /// merely blocks on a promise a second thread fulfils.
+    ///
+    /// INSIDE A CALLBACK of that executor it cannot drive it: the executor is
+    /// already dispatching, and `spin_once` refuses. The wait then only polls
+    /// for the reply until the budget runs out (`detail::wait_slice`). So:
+    ///
+    /// - a server on the client's OWN executor level can never answer here,
+    ///   because its callback waits for the one this call is in. Send the
+    ///   request and take the reply on a later callback (`is_ready()`, then
+    ///   `future.try_take`). A wait that times out this way says so once;
+    /// - a server on a MORE URGENT level (its own sched task) preempts this
+    ///   one and answers, and so does a server in another image, as long as
+    ///   the transport delivers replies on its own thread.
     ///
     /// The budget is rounded UP to milliseconds and clamped to `UINT32_MAX`;
     /// a zero or negative duration is one non-waiting check, as for
@@ -482,20 +495,26 @@ template <typename T, size_t Cap = ::rclcpp::rx_buffer_capacity<T>::value> class
         if (link_.ready || is_ready()) return ::std::future_status::ready;
         const int64_t ms = ::rclcpp::detail::chrono_wait_budget_ms(timeout);
         if (ms <= 0 || executor_ == nullptr) {
-            if (executor_ != nullptr) (void)nros_cpp_spin_once(executor_, 0);
+            // A non-waiting check. Inside a callback the spin is refused, which
+            // costs nothing here: the next-tick recipe calls exactly this, so it
+            // is not reported.
+            if (executor_ != nullptr) (void)::rclcpp::detail::wait_slice(executor_, 0);
             return is_ready() ? ::std::future_status::ready : ::std::future_status::timeout;
         }
         const uint64_t start_ns = nros_cpp_time_ns();
         const uint64_t budget_ns = static_cast<uint64_t>(ms) * 1000000ULL;
+        bool driven = true;
         while (true) {
             const uint64_t elapsed_ns = nros_cpp_time_ns() - start_ns;
             if (elapsed_ns >= budget_ns) break;
             const uint64_t left_ms = (budget_ns - elapsed_ns + 999999ULL) / 1000000ULL;
             const int32_t slice = left_ms < 10ULL ? static_cast<int32_t>(left_ms) : 10;
-            (void)nros_cpp_spin_once(executor_, slice);
+            if (driven) driven = ::rclcpp::detail::wait_slice(executor_, slice);
             if (is_ready()) return ::std::future_status::ready;
         }
-        return is_ready() ? ::std::future_status::ready : ::std::future_status::timeout;
+        if (is_ready()) return ::std::future_status::ready;
+        if (!driven) NROS_RCLCPP_SAY_REFUSED(NROS_RCLCPP_REFUSE_WAIT_FOR_IN_CALLBACK_RUNTIME);
+        return ::std::future_status::timeout;
     }
 #endif // NROS_CPP_HAS_STD_FUTURE
 

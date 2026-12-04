@@ -1106,7 +1106,13 @@ inline FutureReturnCode spin_until_future_complete(const Node::SharedPtr& node, 
         if (::rclcpp::detail::future_is_ready(future)) {
             return FutureReturnCode::SUCCESS;
         }
-        (void)::rclcpp::spin_once(kPollMs);
+        // Inside a callback the spin is refused (REENTRANT): no
+        // pass can run here, so an unbounded wait never ended. Refuse, as
+        // upstream does by throwing.
+        if (::rclcpp::spin_once(kPollMs).code() == ErrorCode::Reentrant) {
+            NROS_RCLCPP_SAY_REFUSED(NROS_RCLCPP_REFUSE_SPIN_UNTIL_IN_CALLBACK_RUNTIME);
+            return FutureReturnCode::INTERRUPTED;
+        }
         // Re-check before the deadline test: a future that became ready on the
         // spin just above must report SUCCESS even if the budget expired in
         // the same slice.
@@ -1138,7 +1144,11 @@ inline FutureReturnCode spin_executor_until_future_complete(void* executor, Futu
     const uint64_t budget_ns = bounded ? static_cast<uint64_t>(timeout_ms) * 1000000ull : 0ull;
     while (process ? ::rclcpp::ok() : !::nros_cpp_termination_requested()) {
         if (::rclcpp::detail::future_is_ready(future)) return FutureReturnCode::SUCCESS;
-        (void)nros_cpp_spin_once(executor, kPollMs);
+        // Refused inside a callback, as in the free function.
+        if (nros_cpp_spin_once(executor, kPollMs) == NROS_CPP_RET_REENTRANT) {
+            NROS_RCLCPP_SAY_REFUSED(NROS_RCLCPP_REFUSE_SPIN_UNTIL_IN_CALLBACK_RUNTIME);
+            return FutureReturnCode::INTERRUPTED;
+        }
         if (::rclcpp::detail::future_is_ready(future)) return FutureReturnCode::SUCCESS;
         if (bounded && nros_cpp_time_ns() - start_ns >= budget_ns) return FutureReturnCode::TIMEOUT;
     }

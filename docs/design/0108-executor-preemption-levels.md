@@ -1140,6 +1140,21 @@ a higher level can preempt a re-entering callback. Rule 1 covers that,
 because the preempting pass derives its own reference from `this` under the
 lock.
 
+**One exception: a C++ reply wait polls (user ruling 2026-12-04, issue
+3112).** Inside a callback, the C++ waits on a reply that loop on `spin_once`
+do not refuse. `rclcpp::Future::wait_for`, and
+`DrivenSharedFuture::wait_for` and `get()`, stop driving the executor at the
+first refused spin and poll the future until their budget (or, for `get()`,
+until the reply). A server on a more urgent level, which preempts the client,
+or in another image still answers this way, because its reply reaches the
+client without this executor. That is the shape the contract's
+`call: blocking` allows (`blocking_calls.rs`). A same-level server never can.
+So a bounded wait that runs out says so once, and an unbounded `get()` says
+so when it starts polling. `spin_until_future_complete` still refuses: it
+returns `INTERRUPTED` and says why, as upstream throws there. Every other
+blocking helper is unchanged, including `Future::wait` and
+`wait_for_service` (issue 2848's ruling), which return REENTRANT.
+
 **How it is held.** A pure-Rust harness re-enters from a callback once per
 entry kind, through a raw pointer, as the FFI does. It runs under Miri with
 Tree Borrows, on the owned pass and on a two-band `spin_band_once` pass. It
@@ -1506,6 +1521,10 @@ The first draft's open questions, as decided:
   0.30-0.31 ms, from 2.11-2.86 ms on one thread. The level cost is measured.
 - 2026-11-14: Stable (phase-555 W3; `Accepted` is outside the status
   vocabulary). The deferred items filed as issues 2544 and 2545.
+- 2026-12-04: D9 amended (issue 3112, user ruling): the C++ reply waits
+  (`wait_for`, `DrivenSharedFuture::get`) poll inside a callback instead of
+  refusing, so a server on a more urgent level or in another image can answer.
+  `spin_until_future_complete` refuses there. Tracked by phase-599 W1.
 - 2026-11-17: D9 added (issue 2675): nothing in the dispatch path holds a
   reference into the executor across a callback; every spin entry reaches the
   pass through a raw pointer; one helper derives the executor for every FFI
