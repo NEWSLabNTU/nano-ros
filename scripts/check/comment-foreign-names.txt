@@ -578,7 +578,6 @@ GIT_INDEX_FILE
 GIT_OBJECT_DIRECTORY
 
 # The ELF specification (System V gABI)
-SHN_ABS
 SHN_COMMON
 SHN_XINDEX
 st_info

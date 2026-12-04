@@ -12,6 +12,9 @@ __pycache__/
 
 # C extensions
 *.so
+# Issue 3030: the device-stub test library, a committed input built from its
+# source beside it.
+!nros-cli-core/tests/fixtures/device_stub/libvendor.so
 
 # Distribution / packaging
 .Python
