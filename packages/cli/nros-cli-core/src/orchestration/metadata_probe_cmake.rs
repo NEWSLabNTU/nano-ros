@@ -1555,6 +1555,25 @@ mod tests {
         assert!(txt.contains("PRIVATE talker_lib"), "{txt}");
     }
 
+    /// Issue 3011 -- a component nested below `src/` (ASI's FreeRTOS test
+    /// entry at `src/asi_tests/asi_unit_test`) points the probe's interface
+    /// search path at the workspace's `src/`, where its dependency
+    /// `src/asi_common` lives, not at its parent `src/asi_tests`.
+    #[test]
+    fn a_nested_component_searches_the_whole_workspace_src_for_interfaces() {
+        let nested = CmakeProbeOptions {
+            package: "asi_unit_test".into(),
+            package_dir: PathBuf::from("/ws/src/asi_tests/asi_unit_test"),
+            ..opts()
+        };
+        let txt = render_probe_cmakelists(&[nested]);
+        assert!(
+            txt.contains("set(NROS_INTERFACE_SEARCH_PATH \"/ws/src\")"),
+            "{txt}"
+        );
+        assert!(!txt.contains("/ws/src/asi_tests\")"), "{txt}");
+    }
+
     /// Issue 2787 -- every probe executable links the census's CAN mock, so a
     /// node that calls `nros_platform_can_*` links and is constructed here as
     /// it is in the census, instead of failing on `undefined reference to
