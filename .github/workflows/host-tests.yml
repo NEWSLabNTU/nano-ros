@@ -193,6 +193,20 @@ jobs:
       # the ros2_rust_examples workspace, and asserts the submodule is populated
       # rather than skipping. Its checkout is here, not in the CLI build step,
       # because nothing else in this job reads it.
+      # #5204: `just test-ignored` goes through scripts/test/gate-nextest.sh, which takes
+      # the PINNED cargo-nextest from the index's store path (or a PATH copy that
+      # passes the pin's smoke probe) and refuses anything else.
+      - name: Install the pinned cargo-nextest
+        if: success() || failure()
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          nx_rc=0
+          nx="$(python3 scripts/lib/index_tool.py resolve cargo-nextest cargo-nextest)" || nx_rc=$?
+          if [ "$nx_rc" -ne 0 ]; then
+            python3 scripts/lib/index_tool.py install cargo-nextest --prefix "$(dirname "$(dirname "$nx")")"
+          fi
+
       - name: just test-ignored
         if: success() || failure()
         run: |
