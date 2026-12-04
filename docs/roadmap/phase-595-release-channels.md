@@ -33,6 +33,10 @@ writes down the policy.
   one's `codegen` and commit. `nros-nightly`'s assets match the newest dated nightly. A night
   with a red `ci gate` publishes nothing.
 
+- **arm64 (user ruling 2026-12-04):** the nightly also ships `nros-linux-arm64`, built on
+  GitHub's hosted `ubuntu-22.04-arm` runner (#5411). Its first rehearsal was refused by the
+  release's stack walk on aarch64 Linux (issue 3100, fixed by #5421).
+
 ### W2 — Opting in: `--channel nightly` and `nightly-<date>` pins (D1, D5)
 
 - **Status:** DONE (2026-12-04, the phase-595 W6 PR). Amended 2026-12-04 (user ruling): the channel verbs are
@@ -114,11 +118,13 @@ writes down the policy.
 
 ### W6 — The book documents the channels (D5)
 
-- **Status:** DONE (2026-12-04, the phase-595 W6 PR). `guide/build/install-options.md` "Stable or nightly", linked from
-  `start/install.md` step 2: stable is the default, nightly is opt-in, what a nightly
+- **Status:** DONE (2026-12-04, the phase-595 W6 PR). `guide/build/release-channels.md`, linked from
+  `start/install.md` step 2 (it links back to `install-options.md`): stable is the default, nightly is opt-in, what a nightly
   promises and what it does not, going back to stable, pinning a nightly and the 30-day
   window. Its commands and their output are separate blocks; the output is a real
   `--channel nightly` install of `nightly-2026-12-03`.
+  Its two install steps have no probe track yet; they are baselined under
+  "probe coverage follow-up" and a `nightly` probe track is issue 3101.
 - The install pages say that stable is the default. They show nightly as opt-in, and state what
   a nightly promises (`ci gate` plus the installed probe) and what it does not (the release
   lanes).

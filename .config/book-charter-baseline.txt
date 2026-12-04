@@ -41,6 +41,7 @@ guide/build/existing-cmake-or-vendor-tree.md unprobed-steps=4  # probe coverage 
 guide/build/install-options.md unprobed-steps=3                # probe coverage follow-up
 guide/build/mix-languages.md unprobed-steps=4                  # probe coverage follow-up
 guide/build/organize-a-larger-workspace.md unprobed-steps=8    # probe coverage follow-up
+guide/build/release-channels.md unprobed-steps=2              # probe coverage follow-up, issue 3101 (nightly track)
 guide/deploy/deploy-to-production.md unprobed-steps=5          # probe coverage follow-up
 guide/deploy/troubleshoot.md unprobed-steps=3                  # probe coverage follow-up
 guide/deploy/use-simulated-time.md unprobed-steps=3            # probe coverage follow-up
