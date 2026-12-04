@@ -256,7 +256,8 @@ fn ws_cmd_name(args: &cmd::ws::Args) -> &'static str {
         | cmd::ws::Sub::WestLeafSizing(_)
         | cmd::ws::Sub::RmwDispatch(_)
         | cmd::ws::Sub::SeedLock(_)
-        | cmd::ws::Sub::EntityCensus(_) => "ws-build",
+        | cmd::ws::Sub::EntityCensus(_)
+        | cmd::ws::Sub::DeviceStub(_) => "ws-build",
         _ => "ws",
     }
 }

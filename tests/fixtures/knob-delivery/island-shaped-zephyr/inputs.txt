@@ -25,6 +25,7 @@ cmake/NanoRosComponentMain.cmake
 cmake/NanoRosConfigHeaderMirror.cmake
 cmake/NanoRosConfigureHook.cmake
 cmake/NanoRosCorrosionEnv.cmake
+cmake/NanoRosDeviceLibraries.cmake
 cmake/NanoRosDiagnostics.cmake
 cmake/NanoRosDiagnostics.generated.cmake
 cmake/NanoRosDomainAgreement.cmake
@@ -72,6 +73,7 @@ cmake/NanoRosSizingDescriptor.cmake
 cmake/NanoRosStackFloor.cmake
 cmake/NanoRosStoreRoot.cmake
 cmake/NanoRosSupportLibrary.cmake
+cmake/NanoRosSysroot.cmake
 cmake/NanoRosSystemInclude.cmake
 cmake/NanoRosVerbs.cmake
 cmake/cpp_ffi_Cargo.toml.in
