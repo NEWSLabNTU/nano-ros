@@ -87,6 +87,19 @@ jobs:
       - name: Checkout nano-ros
         uses: actions/checkout@v4
 
+      # The trailer is the branch digest (#5382): a patch id over
+      # `git diff <merge base with main> HEAD -- <inputs>`. The default depth-1
+      # checkout has no merge base, and the check then printed the inputs'
+      # whole-content digest, which main's next input edit voids. On 2026-12-04
+      # #5452 and #5473 copied that line and the merge queue rejected both.
+      # Commits only (`tree:0`): the diff fetches the few trees it reads lazily.
+      - name: Fetch main's history for the merge base
+        run: |
+          git fetch --no-tags --filter=tree:0 --unshallow origin \
+              "+refs/heads/main:refs/remotes/origin/main" 2>/dev/null \
+            || git fetch --no-tags --filter=tree:0 origin "+refs/heads/main:refs/remotes/origin/main"
+          git merge-base HEAD origin/main >/dev/null
+
       - name: Start from a clean tree (self-hosted only)
         run: scripts/ci/self-hosted-clean-tree.sh
 
@@ -111,7 +124,13 @@ jobs:
           set -o pipefail
           just check island-shaped-zephyr 2>&1 | tee "$RUNNER_TEMP/island.log"
           if ! line="$(grep -E '^ +Island-Snapshot: checked [0-9a-f]+$' "$RUNNER_TEMP/island.log" | tail -1 | sed 's/^ *//')" || [ -z "$line" ]; then
-            echo "island-snapshot-check: the check passed but printed no trailer" >&2
+            why="$(grep -E '^NO TRAILER: ' "$RUNNER_TEMP/island.log" | tail -1)"
+            echo "island-snapshot-check: the check passed but printed no trailer${why:+ -- $why}" >&2
+            {
+              echo "### Island-shaped Zephyr snapshot: checked live, NO trailer"
+              echo
+              echo "${why:-The check printed no trailer line.}"
+            } >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
           {
