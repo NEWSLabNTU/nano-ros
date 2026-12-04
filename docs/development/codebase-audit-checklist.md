@@ -25,7 +25,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0075](../guidelines/0075-case-normalize-cmake-enum-args.md) | — | Case-normalize enum-like CMake arguments first | convention | 0 |
 | [GL-0076](../guidelines/0076-sources-keyword-after-multivalue.md) | — | Verbs take an explicit `SOURCES` keyword | convention | 0 |
 | [GL-0077](../guidelines/0077-toolchain-files-never-removed.md) | — | A file under `cmake/toolchain/` is never renamed away or deleted | `toolchain-paths-persist` | 0 |
-| [GL-0117](../guidelines/0117-no-rm-rf-find-the-edge.md) | — | Don't wipe a build to fix it; find the missing edge | `reconfigure-stale` | 0 |
+| [GL-0117](../guidelines/0117-no-rm-rf-find-the-edge.md) | — | Don't wipe a build to fix it; find the missing edge | `reconfigure-stale`, `xrce-agent-paired-stamp` | 0 |
 | [GL-0146](../guidelines/0146-configure-time-emitter-reconfigures.md) | — | A configure-time emitter puts its tool in `CMAKE_CONFIGURE_DEPENDS` | `codegen-tool-reconfigure` | 0 |
 | [GL-0148](../guidelines/0148-whole-archive-libs-need-link-depends.md) | — | A library linked through a raw `-Wl,` flag gets `LINK_DEPENDS` | convention | 0 |
 | [GL-0149](../guidelines/0149-usage-requirement-conditions-on-consumer.md) | — | A propagated usage requirement's condition is a property of the consumer | `runtime-umbrella-link-sites` | 0 |
