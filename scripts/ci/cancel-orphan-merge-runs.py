@@ -26,7 +26,8 @@ The rule, for each merge-group run that has not completed:
   - its pull request MERGED: KEEP. `queue`'s L3 is advisory and outlives the
     merge on purpose; its red is posted to the pull requests it built;
   - otherwise: CANCEL. The entry left the queue unmerged, and nothing is
-    waiting on the run.
+    waiting on the run. A run with no unfinished job left gets a FORCE-cancel
+    (`cancel_kind`): a plain cancel acts on jobs and leaves such a run open.
 
 The runs are read BEFORE the entries. An entry exists before its run is
 created, so any run listed whose entry is still queued finds that entry in the
@@ -182,13 +183,30 @@ def sweep(repo: str, act: str, queue: str, dry_run: bool) -> list[str]:
     problems = []
     for r, verdict, why in plan(sorted(runs.values(), key=lambda r: r["id"]), heads, now, merged):
         print(f"{verdict:6} {r['id']} {r['name']} {r['head_branch']} @ {r['head_sha'][:10]}: {why}")
-        if verdict != "cancel" or dry_run:
+        if verdict != "cancel":
             continue
         try:
-            gh(["api", "-X", "POST", f"repos/{repo}/actions/runs/{r['id']}/cancel"], act)
-        except RuntimeError as e:
+            jobs = json.loads(gh(["api", f"repos/{repo}/actions/runs/{r['id']}/jobs?per_page=100"],
+                                 act))["jobs"]
+            how = cancel_kind(jobs)
+            print(f"       {how}: {sum(j.get('status') != 'completed' for j in jobs)} unfinished job(s)")
+            if not dry_run:
+                gh(["api", "-X", "POST", f"repos/{repo}/actions/runs/{r['id']}/{how}"], act)
+        except (RuntimeError, ValueError, KeyError) as e:
             problems.append(f"cancel of run {r['id']} failed: {e}")
     return problems
+
+
+def cancel_kind(jobs: list[dict[str, Any]]) -> str:
+    """`cancel`, or `force-cancel` for a run with no unfinished job left.
+
+    A plain cancel is carried out by cancelling the run's jobs. A run whose
+    jobs have all completed while the run itself has not has nothing for it
+    to act on, and stays open. Measured on 2026-12-04: the #5444 orphan
+    (47277170677) ignored a plain cancel in exactly that state until it was
+    force-cancelled. A sweep that only ever cancels plainly would retry it
+    every 10 minutes and never close it."""
+    return "force-cancel" if all(j.get("status") == "completed" for j in jobs) else "cancel"
 
 
 def report_action(open_number: int | None) -> str:
@@ -308,6 +326,11 @@ def self_test(quiet: bool = False) -> int:
         except (ValueError, KeyError, TypeError):
             pass
 
+    chk("a run with an unfinished job is cancelled plainly",
+        cancel_kind([{"status": "completed"}, {"status": "in_progress"}]) == "cancel")
+    chk("a run with no unfinished job is force-cancelled (the #5444 orphan)",
+        cancel_kind([{"status": "completed"}, {"status": "completed"}]) == "force-cancel")
+    chk("a run with no jobs at all is force-cancelled", cancel_kind([]) == "force-cancel")
     chk("a red sweep with no open issue files one", report_action(None) == "create")
     chk("a red sweep with an open issue adds nothing", report_action(3107) == "none")
 
