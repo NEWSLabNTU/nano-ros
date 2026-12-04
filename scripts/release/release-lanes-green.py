@@ -54,8 +54,9 @@ release is refused if it fails: a broken refusal would let anything through.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import importlib.util
-import json
+import io
 import os
 import re
 import subprocess
@@ -65,6 +66,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "lib"))
+import gh_retry  # noqa: E402
+from gh_retry import gh_json  # noqa: E402  (issue 3102: a GitHub 5xx is retried, a 4xx never)
 from git_hook_env import nros_clear_inherited_git_env  # noqa: E402
 from git_history import UNKNOWN, ancestry  # noqa: E402  (a NO from a shallow clone is not a verdict)
 
@@ -105,13 +108,6 @@ def _gate_tier():
 
 
 GATE_TIER = _gate_tier()
-
-
-def gh_json(args):
-    r = subprocess.run(["gh", *args], capture_output=True, text=True)
-    if r.returncode != 0:
-        raise RuntimeError(f"gh {' '.join(args)}: {r.stderr.strip()}")
-    return json.loads(r.stdout)
 
 
 def git(args, cwd):
@@ -544,13 +540,20 @@ def self_test():
     finally:
         os.environ.clear()
         os.environ.update(saved)
+    # The release path's gh helper (issue 3102) has its own cases; they run
+    # here, on this gate's normal path, with their retry lines captured.
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+        rc = gh_retry.self_test()
+    if rc != 0:
+        fails.append("gh_retry: " + buf.getvalue().strip().splitlines()[-1])
     for f in fails:
         print(f"release-lanes-green self-test FAIL: {f}", file=sys.stderr)
     if fails:
         return 1
     print("release-lanes-green self-test: OK (exact commit, docs-only descendant, red nightly, "
           "side branch, red tier 2, code since, Rust-read page, older green, no runs, red host-tests, "
-          "red live-peer; dispatch: at the commit, docs-only ancestor, branch, skipped job, red over "
+          "red live-peer; gh 5xx retry; dispatch: at the commit, docs-only ancestor, branch, skipped job, red over "
           "green; cancelled: all jobs green, a cancelled job, no jobs, scheduled; W4 branch: at the "
           "head, older head, red job, green cancel, main not branch, schedule, older green; coverage: covered, unlisted, stale, both, no reason, this tree)")
     return 0

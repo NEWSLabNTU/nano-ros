@@ -34,11 +34,14 @@ from __future__ import annotations
 
 import argparse
 import json
-import subprocess
 import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import gh_retry  # noqa: E402  (issue 3102: a GitHub 5xx is retried, a 4xx never)
+from gh_retry import gh_json  # noqa: E402,F401
 
 LANES = {
     "daily": ("nightly.yml", "schedule"),
@@ -62,11 +65,6 @@ HISTORY_RUNS = 6
 HISTORY_SCAN = 12
 
 
-def gh_json(args: list[str]):
-    r = subprocess.run(["gh", *args], capture_output=True, text=True)
-    if r.returncode != 0:
-        raise RuntimeError(f"gh {' '.join(args)}: {r.stderr.strip()}")
-    return json.loads(r.stdout)
 
 
 def lane_record(repo: str, workflow: str, event: str, fetch=gh_json) -> dict:
@@ -101,10 +99,13 @@ def lane_record(repo: str, workflow: str, event: str, fetch=gh_json) -> dict:
 def gh_board_results(repo: str, run_id: int) -> dict | None:
     """The run's `board-results.json`, or None when it uploaded none."""
     with tempfile.TemporaryDirectory() as d:
-        r = subprocess.run(["gh", "run", "download", str(run_id), "--repo", repo,
-                            "--name", "board-results", "--dir", d],
-                           capture_output=True, text=True)
+        r = gh_retry.run(["run", "download", str(run_id), "--repo", repo,
+                          "--name", "board-results", "--dir", d])
         f = Path(d) / "board-results.json"
+        if r.returncode != 0 and gh_retry.is_server_error(r.stderr):
+            # The server failed past every retry: that is not "no artifact",
+            # and reading it as one would drop the run's results unseen.
+            raise RuntimeError(f"gh run download {run_id}: {r.stderr.strip()}")
         if r.returncode != 0 or not f.is_file():
             return None
         return json.loads(f.read_text())
