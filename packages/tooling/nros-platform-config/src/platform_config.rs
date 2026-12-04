@@ -225,6 +225,61 @@ pub struct Knobs {
     /// Zephyr road, which carries no `NROS_BOARD_TOML`.
     #[serde(skip)]
     pub registry: BTreeMap<String, toml::Value>,
+    /// phase-581 W3 (RFC-0140 D5) -- the keys of [`Self::registry`] that no
+    /// in-tree registry group holds: a PACKAGE's knobs (`acme.pool_slots`),
+    /// stated by the board as `[knobs.<owner>] <name>`.
+    ///
+    /// Not checked here. The rows they name live in the merged catalog of a
+    /// workspace, which a build script does not read; the CLI checks them
+    /// against it where it renders the board rung (type, range, a package
+    /// the image does not link), and delivers each as its env row.
+    /// [`unvalidated_package_keys`] is the build script's side: a key with no
+    /// env row is reported, so a typo is never silent.
+    #[serde(skip)]
+    pub package_keys: std::collections::BTreeSet<String>,
+}
+
+/// phase-581 W3 -- is `group` (the first segment of a board's
+/// `[knobs.<group>]`) a group the compiled registry holds? A group it does
+/// not hold is a package's owner word.
+fn is_registry_group(group: &str) -> bool {
+    nros_zephyr_build::KNOBS
+        .iter()
+        .any(|r| r.image_key.split('.').next() == Some(group))
+}
+
+/// phase-581 W3 -- the env spelling of a package knob `key`: `NROS_` and the
+/// key upper-cased with `.` as `_`, the one derivation the catalog loader
+/// gives a package row (`nros_knob_catalog::derive_id`).
+#[must_use]
+pub fn package_knob_env(key: &str) -> String {
+    format!("NROS_{}", nros_knob_catalog::derive_id(key))
+}
+
+/// phase-581 W3 -- the build script's report of a board's package keys that
+/// reached it with no env row. The CLI delivers every package key it checked
+/// as that row ([`package_knob_env`]), so a key without one was never checked
+/// against the catalog: a build run outside `nros`, or a typo. One line per
+/// key, for `cargo:warning=`.
+#[must_use]
+pub fn unvalidated_package_keys(
+    knobs: &Knobs,
+    get: &dyn Fn(&str) -> Option<String>,
+) -> Vec<String> {
+    knobs
+        .package_keys
+        .iter()
+        .filter(|k| get(&package_knob_env(k)).is_none())
+        .map(|k| {
+            let (g, n) = k.rsplit_once('.').unwrap_or(("", k));
+            format!(
+                "board knob `[knobs.{g}] {n}` is unvalidated: it names no registry knob, and \
+                 no {} row shows the nros CLI checked it against the package catalog. \
+                 Build through nros (configure or build) to check it.",
+                package_knob_env(k)
+            )
+        })
+        .collect()
 }
 
 /// `<path>.<leaf>` in `t`, cloned, if every step is a table.
@@ -369,14 +424,46 @@ impl Knobs {
         for path in &emptied {
             prune_emptied(&mut table, path);
         }
+        // phase-581 W3 (RFC-0140 D5) -- a `[knobs.<owner>]` table no registry
+        // group holds is a package's: its scalars are MOVED into the registry
+        // map unchecked (`package_keys`), for the CLI to check against the
+        // catalog. A deeper table is refused: a knob key has two segments.
+        let mut package_keys = std::collections::BTreeSet::new();
+        let groups: Vec<String> = table
+            .iter()
+            .filter(|(g, v)| v.is_table() && !is_registry_group(g))
+            .map(|(g, _)| g.clone())
+            .collect();
+        for group in groups {
+            let Some(toml::Value::Table(sub)) = table.remove(&group) else {
+                continue;
+            };
+            for (name, v) in sub {
+                match v {
+                    toml::Value::Integer(_) | toml::Value::Boolean(_) | toml::Value::String(_) => {
+                        let key = format!("{group}.{name}");
+                        registry.insert(key.clone(), v);
+                        package_keys.insert(key);
+                    }
+                    other => {
+                        return Err(format!(
+                            "[knobs.{group}] {name} = {other}: a package knob takes an \
+                             integer, a bool or a string, and its key is `<owner>.<name>`"
+                        ));
+                    }
+                }
+            }
+        }
         let mut knobs: Knobs = toml::Value::Table(table).try_into().map_err(|e| {
             format!(
-                "{e}\n(a board's `[knobs]` takes the typed tenants above and every \
+                "{e}\n(a board's `[knobs]` takes the typed tenants above, every \
                  knob in the registry, packages/tooling/nros-zephyr-build/knobs.toml, \
-                 spelled `[knobs.<group>] <name>` as an image's `[image.<id>.knobs]` is)"
+                 and a package's knob, all spelled `[knobs.<group>] <name>` as an \
+                 image's `[image.<id>.knobs]` is)"
             )
         })?;
         knobs.registry = registry;
+        knobs.package_keys = package_keys;
         Ok(knobs)
     }
 
@@ -665,7 +752,15 @@ impl BuildRungs {
             board: std::env::var("NROS_BOARD").ok(),
             board_toml: std::env::var("NROS_BOARD_TOML").ok(),
         };
-        Self::from_env_values(env, &mut |directive| println!("{directive}"))
+        let rungs = Self::from_env_values(env, &mut |directive| println!("{directive}"))?;
+        // phase-581 W3 -- a board's package knob that reached this build with
+        // no env row was never checked against the catalog: say so.
+        if let Some(b) = &rungs.board {
+            for line in unvalidated_package_keys(&b.knobs, &|k| std::env::var(k).ok()) {
+                println!("cargo:warning={line}");
+            }
+        }
+        Some(rungs)
     }
 
     /// [`Self::from_build_env`] over values already read, with the cargo
@@ -3469,6 +3564,49 @@ mod board_capability_tests {
             let f = BoardKnobsFile::parse_for_board(text, board, "t").expect("parse");
             assert_eq!(f.knobs.net.max_udp_sockets, Some(4), "{board:?}");
         }
+    }
+
+    /// phase-581 W3 (RFC-0140 D5) -- a board's `[knobs.<owner>]` for a group
+    /// the registry does not hold parses into `registry` as a package key,
+    /// beside the typed tenants, instead of failing the typed parse.
+    #[test]
+    fn a_board_package_knob_is_carried_unchecked() {
+        let text = "[[board]]\nnames = [\"a\"]\n\n[knobs.net]\nmax_udp_sockets = 4\n\n\
+                    [knobs.acme]\npool_slots = 8\n";
+        let f = BoardKnobsFile::parse_for_board(text, None, "t").expect("parse");
+        assert_eq!(f.knobs.net.max_udp_sockets, Some(4));
+        assert_eq!(
+            f.knobs.registry.get("acme.pool_slots"),
+            Some(&toml::Value::Integer(8))
+        );
+        assert!(f.knobs.package_keys.contains("acme.pool_slots"));
+        assert!(!f.knobs.package_keys.contains("net.max_udp_sockets"));
+        // A third key segment is refused: a knob key is `<owner>.<name>`.
+        let deep = "[knobs.acme.tx]\nbatch = 1\n";
+        let err = BoardKnobsFile::parse_for_board(deep, None, "t").expect_err("must refuse");
+        assert!(err.to_string().contains("`<owner>.<name>`"), "{err}");
+        // A typo inside a registry group still fails the typed parse.
+        let typo = "[knobs.net]\nmax_udp_sockts = 4\n";
+        BoardKnobsFile::parse_for_board(typo, None, "t").expect_err("typo refused");
+    }
+
+    /// phase-581 W3 -- a package key with no env row is reported (the CLI
+    /// never checked it); one with its row is not.
+    #[test]
+    fn an_unvalidated_board_package_knob_is_reported() {
+        let text = "[knobs.acme]\npool_slots = 8\n";
+        let f = BoardKnobsFile::parse_for_board(text, None, "t").expect("parse");
+        let none = unvalidated_package_keys(&f.knobs, &|_| None);
+        assert_eq!(none.len(), 1, "{none:?}");
+        assert!(
+            none[0].contains("`[knobs.acme] pool_slots` is unvalidated"),
+            "{none:?}"
+        );
+        assert!(none[0].contains("NROS_ACME_POOL_SLOTS"), "{none:?}");
+        let delivered = unvalidated_package_keys(&f.knobs, &|k| {
+            (k == "NROS_ACME_POOL_SLOTS").then(|| "8".to_string())
+        });
+        assert!(delivered.is_empty(), "{delivered:?}");
     }
 
     /// phase-484 W8 — the retired `[board.knobs]` is REFUSED, naming the
