@@ -4609,6 +4609,14 @@ no-std:
     # now check that slice; the C++ half (`nros-cpp`'s drop throttle) needs the
     # cross C compiler, so it lives in the feature sweep's CROSS table.
     logcompat="-p nros-log -p nros-platform-cffi --no-default-features --features nros-log/log-compat,nros-platform-cffi/log-compat"
+    # Issue 2962 -- on a target with no atomic CAS, portable-atomic needs a
+    # backend, and choosing it belongs to whatever stands in for the IMAGE: no
+    # library chooses it (`check portable-atomic-backend`). This lane builds
+    # libraries alone, so the lane is the image here and states the backend
+    # itself, scoped to the target. riscv32imc already gets the same cfg from
+    # the root `.cargo/config.toml` (single-hart ESP32-C3). Without this,
+    # PR #4847's fix failed this lane on thumbv6m and was reverted for nros12.
+    export CARGO_TARGET_THUMBV6M_NONE_EABI_RUSTFLAGS="--cfg=portable_atomic_unsafe_assume_single_core"
     # The targets are independent `cargo check`s, so run them under the
     # jobserver rather than back to back (phase-336 W7). nros-rmw-cffi needs ptr
     # atomics — Cortex-M only (riscv32imc lacks them; mirrors ci.yml's per-target
