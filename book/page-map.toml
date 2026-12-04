@@ -481,6 +481,13 @@ was = ["get-started/installation-details.md"]
 note = "Install options, pinning, working offline (W8): one how-to, trimmed and split by task within the page (install a release, provision, ROS 2 and the router, pin, work offline); it takes the pinning and air-gapped parts of guide/build/existing-cmake-or-vendor-tree. Its workspace-layout and Rust-consumer parts went to Organize a larger workspace and Build inside an existing CMake or vendor tree"
 
 [[page]]
+book = "user"
+path = "guide/build/release-channels.md"
+action = "new phase-595"
+batch = "p595-w6"
+note = "Release channels (RFC-0148 D1/D5): stable is the default, nightly is opt-in; what a nightly promises, going back to stable, pinning one, the 30-day window"
+
+[[page]]
 old = "platform-guides/native-host.md"
 book = "user"
 path = "guide/platforms/linux-host.md"

@@ -62,6 +62,7 @@
   - [Build profiles](./guide/build/build-profiles.md)
   - [Build inside an existing CMake or vendor tree](./guide/build/existing-cmake-or-vendor-tree.md)
   - [Install options, pinning, working offline](./guide/build/install-options.md)
+  - [Release channels: stable and nightly](./guide/build/release-channels.md)
   - [Bring your own C++ library](./guide/build/bring-your-own-cpp-library.md)
   - [Pin a commit or a checkout](./guide/build/pin-a-commit.md)
   - [Find what nano-ros offers](./guide/build/find-what-nano-ros-offers.md)

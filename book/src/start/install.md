@@ -163,7 +163,7 @@ Add the `export PATH=…` line to your shell's startup file, such as
 
 This installs the newest **stable** release, the default channel. A nightly
 build of `main` is opt-in:
-[Stable or nightly](../guide/build/install-options.md#stable-or-nightly).
+[Release channels](../guide/build/release-channels.md).
 
 ### 3. Check the install
 
