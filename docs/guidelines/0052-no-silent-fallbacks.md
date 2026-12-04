@@ -6,7 +6,8 @@ legacy:
 - I3
 status: active
 source: []
-gate: convention
+gate:
+- compact-log-build-id
 nets: []
 incidents: []
 since: 2026-12
