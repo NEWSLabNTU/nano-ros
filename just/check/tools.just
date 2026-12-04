@@ -333,7 +333,8 @@ changelog-issue-links:
 # this gate runs its cases on a scratch repository: the commit itself, a
 # docs-only descendant, a red nightly, a side branch, a red tier 2 under a
 # green nightly, code changed since, a book page Rust reads, an older green
-# under a newer red, no runs. Buildless, ~0.3 s.
+# under a newer red, no runs. Buildless, ~0.3 s. The release path's `gh`
+# calls retry a GitHub 5xx and never a 4xx (issue 3102); its cases run here.
 [private]
 release-lanes-green:
     @python3 scripts/release/release-lanes-green.py --self-test

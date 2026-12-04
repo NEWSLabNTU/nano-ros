@@ -16,9 +16,13 @@ parameters so a self-test needs no network.
 from __future__ import annotations
 
 import json
-import subprocess
+import sys
 import tempfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gh_retry  # noqa: E402  (issue 3102: a GitHub 5xx is retried, a 4xx never)
+from gh_retry import gh_json  # noqa: E402,F401
 
 # The lanes that upload a `board-results` artifact, and the events whose runs
 # count. A dispatch on `main` is evidence too (user ruling 2026-11-24); the
@@ -40,20 +44,16 @@ VERDICTS = ("passed", "failed")
 SCHEDULED = ("daily", "weekly", "merge")
 
 
-def gh_json(args: list[str]):
-    r = subprocess.run(["gh", *args], capture_output=True, text=True)
-    if r.returncode != 0:
-        raise RuntimeError(f"gh {' '.join(args)}: {r.stderr.strip()}")
-    return json.loads(r.stdout)
-
-
 def gh_board_results(repo: str, run_id: int) -> dict | None:
     """The run's `board-results.json`, or None when it uploaded none."""
     with tempfile.TemporaryDirectory() as d:
-        r = subprocess.run(["gh", "run", "download", str(run_id), "--repo", repo,
-                            "--name", "board-results", "--dir", d],
-                           capture_output=True, text=True)
+        r = gh_retry.run(["run", "download", str(run_id), "--repo", repo,
+                          "--name", "board-results", "--dir", d])
         f = Path(d) / "board-results.json"
+        if r.returncode != 0 and gh_retry.is_server_error(r.stderr):
+            # The server failed past every retry: that is not "no artifact",
+            # and reading it as one would drop the run's results unseen.
+            raise RuntimeError(f"gh run download {run_id}: {r.stderr.strip()}")
         if r.returncode != 0 or not f.is_file():
             return None
         return json.loads(f.read_text())
