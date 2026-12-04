@@ -214,7 +214,7 @@ r5f-hard-float-abi:
 # build. Links a two-symbol object through the mps2-an385 FreeRTOS scripts
 # with and without a build-id, plus a text object as the negative control.
 # The fast line: arm-none-eabi binutils only, under a second.
-# guideline: GL-0052
+# guideline: none -- RFC-0145/phase-578: a compact-log image without a GNU build-id is refused at link time; no guideline states it yet
 [group('needs:arm-gcc-any')]
 compact-log-build-id:
     @bash scripts/check/check-compact-log-build-id.sh
