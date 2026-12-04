@@ -274,8 +274,9 @@ macro(nros_provide_cyclonedds)
                 "    -DCMAKE_PREFIX_PATH=<cyclonedds-install>          (use a prebuilt install)\n"
                 "    -DCycloneDDS_DIR=<dir with CycloneDDSConfig.cmake>\n"
                 "    -DCYCLONEDDS_SOURCE_DIR=<cyclonedds source tree>  (build from source)\n"
-                "  The nano-ros project root defaults CYCLONEDDS_SOURCE_DIR to its pinned\n"
-                "  third-party/dds/cyclonedds submodule; a standalone consumer must pass one.")
+                "  `nros setup --source cyclonedds-src` provisions the pinned source tree\n"
+                "  (in a nano-ros checkout, the third-party/dds/cyclonedds submodule is the\n"
+                "  default); a standalone consumer must pass one.")
         endif()
     endif()
 endmacro()

@@ -101,9 +101,10 @@ fn main() {
         println!(
             "cargo:warning=nros-board-freertos: FREERTOS_DIR is set but its \
              kernel sources are absent ({} not found); skipping kernel / lwIP \
-             / glue compile. The submodule is not initialised here — run \
-             `git submodule update --init third-party/freertos/kernel`. A link \
-             of this board will fail until you do.",
+             / glue compile. Run `nros setup --source freertos-kernel` (in a \
+             nano-ros checkout, `git submodule update --init \
+             third-party/freertos/kernel`). A link of this board will fail until \
+             you do.",
             freertos_probe.display()
         );
         // issue 1586 — the absence is an INPUT. Returning with no rerun line

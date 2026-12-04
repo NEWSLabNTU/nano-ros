@@ -42,11 +42,15 @@ if(NOT CYCLONEDDS_DIR)
 endif()
 set(NROS_RMW_CDDS_DIR ${NROS_REPO_DIR}/packages/rmw/cyclonedds/nros-rmw-cyclonedds)
 
+# Issue 3110 -- the installed-SDK remedy first: an installed SDK has no
+# submodule to update, and `nros setup` is what fetches the source there.
 if(NOT EXISTS ${CYCLONEDDS_DIR}/src/ddsrt/include/dds/config.h.in)
     message(FATAL_ERROR
         "Cyclone DDS source not found at ${CYCLONEDDS_DIR}. "
-        "Run: git submodule update --init third-party/dds/cyclonedds "
-        "(or point CYCLONEDDS_SOURCE_DIR at a Cyclone tree; "
+        "Run: nros setup --source cyclonedds-src "
+        "(or `nros setup --workspace <ws>` for every source a workspace needs; "
+        "in a nano-ros checkout, git submodule update --init third-party/dds/cyclonedds; "
+        "or point CYCLONEDDS_SOURCE_DIR at a Cyclone tree. "
         "`nros locate cyclonedds-src --why` says which rung answered)")
 endif()
 

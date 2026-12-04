@@ -1881,6 +1881,19 @@ fn census_program_binary(leaf: &Path, build: &Path) -> Result<PathBuf> {
 /// The file `CMAKE_PROJECT_INCLUDE` names in the host census build.
 const CENSUS_PROJECT_INCLUDE: &str = "census-project-include.cmake";
 
+// Issue 3109 -- the host a census build targets, stated once. The census run
+// swaps in the recording backend, so the transport it links is never used,
+// but it is linked and has to be provisioned: `nros setup --workspace` plans
+// this pair whenever an image's census is taken on the host
+// (`setup::census_host_plan`). The configure does not pass `NROS_RMW`: a leaf
+// that sets its own keeps it, and every other one gets the root CMakeLists'
+// default, which is `CENSUS_HOST_RMW` (`census_host_rmw_is_the_root_default`
+// holds the two together).
+/// The board a host census build targets.
+pub(crate) const CENSUS_HOST_BOARD: &str = "linux";
+/// The RMW a host census build links unless its leaf picks one.
+pub(crate) const CENSUS_HOST_RMW: &str = "zenoh";
+
 /// User ruling 2026-12-02 -- what the host census build of a STOCK ament
 /// package ([`builds_ament_program`]) runs after its `project()`: the root a
 /// ported ament workspace writes by hand (the book's "Port a C++ node", step
@@ -2549,7 +2562,7 @@ pub(crate) fn census_host_program(
         // The add_subdirectory road (a ported ament workspace's root,
         // issue 2043) names the SDK root this way instead.
         .arg(format!("-DNROS_REPO_DIR={}", root.display()))
-        .arg("-DNROS_LEAF_BOARD=linux")
+        .arg(format!("-DNROS_LEAF_BOARD={CENSUS_HOST_BOARD}"))
         .args(census_interface_search_arg(src))
         // phase-478 I24 -- this `nros` is the codegen tool, whatever the
         // census build dir cached.
@@ -3894,6 +3907,25 @@ fn summarise(recorded: &serde_json::Value) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// Issue 3109 -- `nros setup --workspace` provisions `CENSUS_HOST_RMW`
+    /// for a host census build that inherits the root CMakeLists' default, so
+    /// the two have to name the same backend.
+    #[test]
+    fn census_host_rmw_is_the_root_default() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(3)
+            .expect("repo root");
+        let cmake = std::fs::read_to_string(root.join("CMakeLists.txt")).expect("CMakeLists.txt");
+        let want = format!("set(NROS_RMW \"{}\" CACHE", super::CENSUS_HOST_RMW);
+        assert!(
+            cmake.contains(&want),
+            "the root CMakeLists.txt no longer defaults NROS_RMW to `{}`; move \
+             CENSUS_HOST_RMW with it",
+            super::CENSUS_HOST_RMW
+        );
+    }
+
     /// GitHub #5405 -- a board-only bringup's take is a note naming what to
     /// declare, and `nros build` still recognises it after the error gains
     /// context on its way up.

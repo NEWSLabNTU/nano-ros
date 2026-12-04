@@ -7161,10 +7161,14 @@ fn run_workspace_install(
         );
     } else {
         let ws_arg = ws.display().to_string();
+        // Issue 3109 -- plus what a host census build links, which no image
+        // may name. The router check below stays on the images' own RMWs.
+        let mut plan = boards.clone();
+        plan.extend(census_host_plan(index, &boards));
         provision_boards(
             index,
             index_path,
-            &boards,
+            &plan,
             args,
             &sudo_rerun_line(&["--workspace", &ws_arg]),
         )?;
@@ -7200,6 +7204,42 @@ fn run_workspace_install(
             rerun: &rerun,
         }),
     )
+}
+
+// Issue 3109.
+/// What a host census build needs that a workspace's own images may not name.
+///
+/// `nros build` takes the census of every CROSS image (a board whose platform
+/// is not `posix`) by building its program for the host
+/// (`entity_census::CENSUS_HOST_BOARD`). That build links
+/// `entity_census::CENSUS_HOST_RMW` unless the leaf picks a backend, even
+/// though the census run swaps in the recording backend and never transports
+/// anything. A workspace whose images are all, say, cyclonedds therefore never
+/// planned zenoh-pico, and an installed SDK -- which fetches sources only on
+/// request -- refused the census with "zenoh-pico source not provisioned".
+/// So a workspace with a cross image also plans the census host's pair. It
+/// over-provisions a workspace whose every leaf picks its own backend; that is
+/// one small source fetch, against a build that cannot start.
+fn census_host_plan(
+    index: &SdkIndex,
+    boards: &[(String, Option<String>)],
+) -> Option<(String, Option<String>)> {
+    use crate::cmd::entity_census::{CENSUS_HOST_BOARD, CENSUS_HOST_RMW};
+    let takes_census = boards.iter().any(|(key, _)| {
+        index
+            .board
+            .get(key)
+            .and_then(|b| b.platform.as_deref())
+            .is_some_and(|p| p != "posix")
+    });
+    let pair = (
+        CENSUS_HOST_BOARD.to_string(),
+        Some(CENSUS_HOST_RMW.to_string()),
+    );
+    let planned = boards
+        .iter()
+        .any(|(k, r)| k == CENSUS_HOST_BOARD && r.as_deref().unwrap_or("zenoh") == CENSUS_HOST_RMW);
+    (takes_census && !planned).then_some(pair)
 }
 
 /// Issue 2151 — the host prerequisites a Rust image needs on the workspace's
@@ -7676,6 +7716,39 @@ mod workspace_scan_tests {
         assert!(is_workspace_root(&root.join("examples/workspaces/c")));
         assert!(!is_workspace_root(Path::new(env!("CARGO_MANIFEST_DIR"))));
         assert!(!is_workspace_root(&root.join("examples")));
+    }
+
+    /// Issue 3109 -- a cyclonedds-only workspace with a cross image still
+    /// plans what its host census build links; a host-only one does not.
+    #[test]
+    fn a_cross_image_plans_the_census_host() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(3)
+            .expect("repo root");
+        let index = SdkIndex::load(&root.join("nros-sdk-index.toml")).expect("index");
+        let cyclone = |b: &str| (b.to_string(), Some("cyclonedds".to_string()));
+        let census = Some(("linux".to_string(), Some("zenoh".to_string())));
+        assert_eq!(
+            census_host_plan(&index, &[cyclone("freertos-posix")]),
+            census,
+            "the ASI shape: a FreeRTOS image on cyclonedds"
+        );
+        let planned = resolve_packages_with_rmw(&index, "linux", Some("zenoh")).expect("linux");
+        assert!(planned.contains(&"zenoh-pico"), "{planned:?}");
+        assert_eq!(
+            census_host_plan(&index, &[cyclone("linux")]),
+            None,
+            "a host image is the producer; nothing takes a census on the host"
+        );
+        assert_eq!(
+            census_host_plan(
+                &index,
+                &[cyclone("freertos-posix"), ("linux".to_string(), None)]
+            ),
+            None,
+            "already planned: the host image is on the default RMW"
+        );
     }
 
     #[test]

@@ -83,8 +83,9 @@ impl std::fmt::Display for Drift {
             ),
             Drift::Source { name, have, pinned } => write!(
                 f,
-                "source `{name}` is at {have}, pinned at {pinned} — `git submodule update` \
-                 restores the pin; `nros update --source {name} --ref {have}` moves it"
+                "source `{name}` is at {have}, pinned at {pinned} — `nros setup --source \
+                 {name}` restores the pin (in a nano-ros checkout, `git submodule update`); \
+                 `nros update --source {name} --ref {have}` moves it"
             ),
             Drift::Pinned {
                 kind,

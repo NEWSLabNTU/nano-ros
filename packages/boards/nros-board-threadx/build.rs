@@ -156,9 +156,9 @@ fn main() {
         if !port_inc.is_dir() {
             println!(
                 "cargo:warning=nros-board-threadx: THREADX_DIR is set but the port sources \
-                 are absent ({} not found); skipping the ThreadX C build. The submodule is \
-                 not initialised here — run `git submodule update --init \
-                 third-party/threadx/kernel`. A link of this board will fail until you do.",
+                 are absent ({} not found); skipping the ThreadX C build. Run `nros setup \
+                 --source threadx` (in a nano-ros checkout, `git submodule update --init \
+                 third-party/threadx/kernel`). A link of this board will fail until you do.",
                 port_inc.display()
             );
             // issue 1586 — the absence is an INPUT: without an edge, the
