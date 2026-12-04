@@ -110,8 +110,9 @@ def strip_comments(text):
 # keywords silently split every call into nonsense — a parser that reads the
 # compliant file as broken would have made this gate unlandable and, worse,
 # could have been "fixed" by loosening the rule instead of the parser.
-RESOLVE_KEYS = {"TOOL", "PREFIXES", "OVERRIDE_VAR", "OUT_PREFIX", "OUT_ORIGIN"}
-REPORT_KEYS = {"TOOL", "PREFIX", "ORIGIN", "OVERRIDE_VAR"}
+RESOLVE_KEYS = {"TOOL", "PREFIXES", "OVERRIDE_VAR", "ROOT_VAR", "RETIRED_VAR",
+                "OUT_PREFIX", "OUT_ORIGIN"}
+REPORT_KEYS = {"TOOL", "PREFIX", "ORIGIN", "OVERRIDE_VAR", "ROOT_VAR"}
 GATED_KEYS = {"TOOL", "ROOT_VAR", "COMPILER"}
 # RFC-0144 D1 — a zig-driven cross toolchain (a GCC override, then the
 # pinned zig, no PATH rung).
@@ -151,11 +152,24 @@ def index_tools(read_index):
     return set(TOOL_SECTION.findall(read_index()))
 
 
+def index_tool_envs(text):
+    """{tool: (env, [retired_env...])} for every `[tool.*]` row that has an
+    `env` (phase-581 W17). A regex reader: the box's Python has no tomllib."""
+    out = {}
+    for m in re.finditer(r"^\[tool\.([A-Za-z0-9_.-]+)\]\s*$(.*?)(?=^\[|\Z)", text, re.M | re.S):
+        body = m.group(2)
+        env = re.search(r'^env\s*=\s*"([^"]+)"', body, re.M)
+        if env:
+            ret = re.search(r"^retired_env\s*=\s*\[([^\]]*)\]", body, re.M)
+            out[m.group(1)] = (env.group(1), re.findall(r'"([^"]+)"', ret.group(1)) if ret else [])
+    return out
+
+
 def index_gated(read_index):
     return set(GATED_SECTION.findall(read_index()))
 
 
-def offenders(files, read, tools, gated=frozenset()):
+def offenders(files, read, tools, gated=frozenset(), envs=None):
     """(path, message) for every rule broken. `files` are repo-relative."""
     bad = []
     for rel in sorted(files):
@@ -224,6 +238,25 @@ def offenders(files, read, tools, gated=frozenset()):
             bad.append((rel, f"report(OVERRIDE_VAR {p_ov}) disagrees with "
                              f"resolve(OVERRIDE_VAR {r_ov}) — the remedy would "
                              f"name a knob that does nothing"))
+        # R5 (phase-581 W17) — the install-root rung is the index row's `env`,
+        # so `nros locate tool` and this file read ONE variable; a retired
+        # override is one the row retires; and a report with no prefix override
+        # names that root, or its remedy names nothing.
+        r_root = one(resolve, "ROOT_VAR")
+        p_root = one(report, "ROOT_VAR")
+        row_env, row_retired = (envs or {}).get(tool, ("", []))
+        if r_root != row_env:
+            bad.append((rel, f"resolve(ROOT_VAR {r_root or '(none)'}) is not "
+                             f"[tool.{tool}] env {row_env or '(none)'} — the "
+                             f"build and `nros locate tool` would read different variables"))
+        r_ret = one(resolve, "RETIRED_VAR")
+        if r_ret and r_ret not in row_retired:
+            bad.append((rel, f"resolve(RETIRED_VAR {r_ret}) is not in "
+                             f"[tool.{tool}] retired_env"))
+        if not p_ov and p_root != r_root:
+            bad.append((rel, f"report has no OVERRIDE_VAR and ROOT_VAR "
+                             f"{p_root or '(none)'} disagrees with resolve's "
+                             f"{r_root or '(none)'} — the remedy would name nothing"))
         for arg, out in (("PREFIX", "OUT_PREFIX"), ("ORIGIN", "OUT_ORIGIN")):
             want = one(resolve, out)
             got = one(report, arg)
@@ -431,7 +464,8 @@ def main():
               f"{TOOLCHAIN_DIR}/ — this gate would examine nothing", file=sys.stderr)
         return 1
 
-    bad = offenders(files, read, tools, index_gated(lambda: index_text)) + exempt_still_needed(
+    bad = offenders(files, read, tools, index_gated(lambda: index_text),
+                    index_tool_envs(index_text)) + exempt_still_needed(
         read, lambda rel: os.path.exists(os.path.join(ROOT, rel)))
     bad += floor_record_offenders(lambda v: probe_floor_record(v, None))
     bad += zig_floor_record_offenders(lambda v: probe_floor_record(v, None, "zig"))
@@ -508,6 +542,25 @@ set(CMAKE_C_COMPILER   "${TI_ARM_CLANG_ROOT}/bin/tiarmclang")
 """
 
 
+GOOD_ROOT = """
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCrossToolchain.cmake")
+nros_cross_toolchain_resolve(
+    TOOL         riscv-none-elf-gcc
+    PREFIXES     riscv-none-elf riscv64-unknown-elf
+    ROOT_VAR     RISCV_NONE_ELF_GCC_DIR
+    RETIRED_VAR  NROS_RISCV64_PREFIX
+    OUT_PREFIX   _P
+    OUT_ORIGIN   _O)
+nros_cross_toolchain_report(
+    TOOL   riscv-none-elf-gcc
+    PREFIX "${_P}"
+    ORIGIN "${_O}"
+    ROOT_VAR RISCV_NONE_ELF_GCC_DIR)
+set(CMAKE_C_COMPILER   ${_P}-gcc)
+"""
+ENVS = {"riscv-none-elf-gcc": ("RISCV_NONE_ELF_GCC_DIR", ["NROS_RISCV64_PREFIX"])}
+
+
 def selftest(verbose=False):
     ok = fail = 0
 
@@ -522,7 +575,28 @@ def selftest(verbose=False):
             print(f"  FAIL {what}", file=sys.stderr)
 
     def run(body):
-        return offenders(["t.cmake"], lambda _rel: body, TOOLS, GATED)
+        return offenders(["t.cmake"], lambda _rel: body, TOOLS, GATED, ENVS)
+
+    # R5 (phase-581 W17)
+    chk("the compliant install-root shape passes", run(GOOD_ROOT) == [])
+    chk("R5 ROOT_VAR that is not the row's env",
+        any("would read different variables" in m for _, m in run(
+            GOOD_ROOT.replace("ROOT_VAR     RISCV_NONE_ELF_GCC_DIR",
+                              "ROOT_VAR     RISCV_GCC_ROOT"))))
+    chk("R5 a row with env and a resolve without ROOT_VAR",
+        any("would read different variables" in m for _, m in run(
+            GOOD_ROOT.replace("    ROOT_VAR     RISCV_NONE_ELF_GCC_DIR\n", ""))))
+    chk("R5 RETIRED_VAR the row does not retire",
+        any("retired_env" in m for _, m in run(
+            GOOD_ROOT.replace("RETIRED_VAR  NROS_RISCV64_PREFIX",
+                              "RETIRED_VAR  NROS_OTHER_PREFIX"))))
+    chk("R5 report with no OVERRIDE_VAR names no root",
+        any("the remedy would name nothing" in m for _, m in run(
+            GOOD_ROOT.replace("    ROOT_VAR RISCV_NONE_ELF_GCC_DIR)", "    )"))))
+    chk("R5 the index reader finds env and retired_env",
+        index_tool_envs('[tool.a]\nversion = "1"\nenv = "A_DIR"\n'
+                        'retired_env = ["OLD"]\n\n[tool.b]\nversion = "2"\n')
+        == {"a": ("A_DIR", ["OLD"])})
 
     chk("the compliant shape passes", run(GOOD) == [])
     chk("the compliant gated shape passes", run(GOOD_GATED) == [])
@@ -590,7 +664,7 @@ def selftest(verbose=False):
     chk("R4 report names a different OVERRIDE_VAR",
         any("name a knob that does nothing" in m for _, m in run(
             GOOD.replace("    OVERRIDE_VAR NROS_ARM_NONE_EABI_PREFIX)",
-                         "    OVERRIDE_VAR NROS_RISCV64_PREFIX)"))))
+                         "    OVERRIDE_VAR NROS_RISCV_NONE_ELF_PREFIX)"))))
     chk("R4 report reads a variable resolve never wrote",
         any("does not read resolve(OUT_PREFIX" in m for _, m in run(
             GOOD.replace('PREFIX "${_P}"', 'PREFIX "${_STALE}"'))))

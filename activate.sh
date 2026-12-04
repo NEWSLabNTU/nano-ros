@@ -360,7 +360,8 @@ fi
 # version only, issue 1546)  ->  this PATH. Point it at a toolchain of your own with, e.g.,
 # `NROS_ARM_NONE_EABI_PREFIX=/opt/gcc/bin/arm-none-eabi`; before issue 1117 the
 # only such knob was NROS_RISCV64_PREFIX, documented nowhere outside its own
-# file.
+# file. That one is retired (phase-581 W17): the riscv toolchain takes its index
+# row's install root, RISCV_NONE_ELF_GCC_DIR, which `nros locate` reads too.
 # `zenohd` was on this whitelist for the book's first-node flow (issue #204),
 # back when `nros setup native` installed a router into the store. It is gone:
 # RFC-0075 / phase-362 retired the vendored router, nothing provisions one, and

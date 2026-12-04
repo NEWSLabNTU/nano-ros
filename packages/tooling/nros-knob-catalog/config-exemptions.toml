@@ -622,11 +622,6 @@ reason = "a resource location (RFC-0103 D6), not a setting: the ThreadX platform
 
 [[exempt]]
 list = "read"
-name = "NROS_RISCV64_PREFIX"
-reason = "a resource location (RFC-0103 D6), not a setting: a riscv64 cross toolchain's bin directory, read before the store's pinned `riscv-none-elf-gcc`; it names a path nano-ros does not provision through `nros-sdk-index.toml` (its in-tree default, or a tree the user supplies), so it is no resource row of the index. A candidate resource row of `[tool.riscv-none-elf-gcc]`, left an exemption because an `env` on a tool row would change what `nros locate` and setup do, which W15 did not measure"
-
-[[exempt]]
-list = "read"
 name = "NROS_RMW_DECLARED_BACKENDS"
 reason = "build plumbing, not a setting: the number of RMW backends the image links, counted from its declarations, computed by `nros` or cmake and handed to a build script, never stated by a user"
 
@@ -743,7 +738,7 @@ reason = "another project's build fact: the vector table object of the NuttX exp
 [[exempt]]
 list = "read"
 name = "NV_SPE_FSP_DIR"
-reason = "a resource location (RFC-0103 D6), not a setting: NVIDIA's SPE FSP tree, read by the nvidia-ivc driver's build script; it names a path nano-ros does not provision through `nros-sdk-index.toml` (its in-tree default, or a tree the user supplies), so it is no resource row of the index. A candidate `[gated.*]` row (a licensed SDK the user stages, as the NXP and TI rows), left an exemption because its pinned version is not established"
+reason = "a resource location (RFC-0103 D6), not a setting: NVIDIA's SPE FSP tree, read by the nvidia-ivc driver's `fsp` feature. Orin SPE is an unsupported board (phase-418 closed its FSP provisioning item, 418.4, as not done), so there is no version to pin and no `[gated.*]` row: a row would claim support nano-ros does not have. Kept here by ruling (phase-581 W17, 2026-12-04) until that board is supported or the feature goes"
 
 [[exempt]]
 list = "read"

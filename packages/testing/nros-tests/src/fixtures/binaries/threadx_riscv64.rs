@@ -30,40 +30,12 @@ pub fn is_netx_available() -> bool {
 
 /// The riscv64 bare-metal gcc this host actually has — issue 0657.
 ///
-/// `[board.rv-virt-threadx]` provisions xPack's `riscv-none-elf-gcc`, so a
-/// probe spelling only Ubuntu's `riscv64-unknown-elf-gcc` reported "no
-/// toolchain" on a host that had one. Resolution order and the env override
-/// live in `scripts/build/riscv64-toolchain.sh`; this is the test-side reader of
-/// the same answer, kept to the candidate list rather than shelling out so a
-/// unit test needs no shell.
+/// `nros_build_paths::riscv64`, the resolver every build script uses: the
+/// index row's `RISCV_NONE_ELF_GCC_DIR`, the store at the pin, then `PATH`.
+/// This was a fourth hand copy until phase-581 W17, and it had drifted (one
+/// triple short, and no refusal of the retired `NROS_RISCV64_PREFIX`).
 fn riscv64_gcc() -> String {
-    if let Ok(prefix) = std::env::var("NROS_RISCV64_PREFIX")
-        && !prefix.is_empty()
-    {
-        return format!("{prefix}-gcc");
-    }
-    // The store copy at the PINNED version only — constructed, never found by
-    // listing the store (issue 1546). Newest-first let a sibling checkout's
-    // newer install, in the store every checkout shares, shadow this tree's pin.
-    let store = crate::store_root().join("sdk");
-    if let Some(pin) = crate::sdk_pin("riscv-none-elf-gcc") {
-        let p = pin
-            .dir_under(&store, "riscv-none-elf-gcc")
-            .join("bin/riscv-none-elf-gcc");
-        if p.is_file() {
-            return p.to_string_lossy().into_owned();
-        }
-    }
-    for cand in ["riscv-none-elf", "riscv64-unknown-elf", "riscv64-none-elf"] {
-        let name = format!("{cand}-gcc");
-        if std::env::var_os("PATH")
-            .map(|paths| std::env::split_paths(&paths).any(|d| d.join(&name).is_file()))
-            .unwrap_or(false)
-        {
-            return name;
-        }
-    }
-    "riscv64-unknown-elf-gcc".to_string()
+    nros_build_paths::riscv64::tool_or_legacy("gcc")
 }
 
 /// Whether a riscv64 bare-metal gcc is available at all.
