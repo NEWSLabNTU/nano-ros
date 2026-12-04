@@ -1,7 +1,7 @@
 ---
 id: 3100
 title: "The release's nros-cpp stack walk refuses on aarch64 Linux: the outline-atomics helpers have no frame in any input"
-status: open
+status: resolved
 type: bug
 severity: medium
 area: [memory, build, release]
@@ -77,3 +77,13 @@ Either way, the self-test needs both directions:
 Do not build with `+lse` to avoid the calls. That raises the floor to
 ARMv8.1, and ARMv8.0 hosts such as Cortex-A72 could no longer run the
 asset.
+
+## Resolution
+
+Fixed on main by 0e5bb254ca (issue-3100 fix PR, 2026-12-04): option 1. The
+helpers are `compiler_builtins` members, assembled from compiler-rt's `lse.S`
+into objects named `<16 hex>-lse_<op><size>_<order>.o`; the walk now reads
+them as linked runtime members with `parse_member_a64`, and an unknown helper
+still refuses. A rehearsal with the fix built the arm64 asset green (run
+47203927154), and the arm64 nightly PR (#5430, replacing #5411) is rehearsed
+on top of it.
