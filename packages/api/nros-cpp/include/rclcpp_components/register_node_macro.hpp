@@ -39,7 +39,9 @@ template <typename T>
 std::shared_ptr<rclcpp::Node> make_component(const rclcpp::NodeOptions& options, const char* name);
 
 // Prefer the stock component constructor `T(const rclcpp::NodeOptions&)`, then
-// the older nano-ros smoke shapes `T()` and `T(std::string)`.
+// the older nano-ros smoke shapes `T()` and `T(std::string)`, then the nano-ros
+// component shape `T(rclcpp::NodeHandle)` on the global executor, so a class
+// written for the image entry also builds where it carries this macro.
 template <typename T>
 typename std::enable_if<std::is_constructible<T, const rclcpp::NodeOptions&>::value,
                         std::shared_ptr<rclcpp::Node>>::type
@@ -60,6 +62,15 @@ typename std::enable_if<!std::is_constructible<T, const rclcpp::NodeOptions&>::v
                         std::shared_ptr<rclcpp::Node>>::type
 construct(const rclcpp::NodeOptions&, const char* name) {
     return std::make_shared<T>(std::string(name));
+}
+template <typename T>
+typename std::enable_if<!std::is_constructible<T, const rclcpp::NodeOptions&>::value &&
+                            !std::is_constructible<T>::value &&
+                            !std::is_constructible<T, const std::string&>::value &&
+                            std::is_constructible<T, rclcpp::NodeHandle>::value,
+                        std::shared_ptr<rclcpp::Node>>::type
+construct(const rclcpp::NodeOptions&, const char* name) {
+    return std::make_shared<T>(rclcpp::NodeHandle(::rclcpp::global_handle(), name, nullptr));
 }
 
 } // namespace nros_ament_component_detail

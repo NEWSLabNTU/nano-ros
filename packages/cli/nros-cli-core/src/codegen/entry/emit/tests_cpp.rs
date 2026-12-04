@@ -403,7 +403,9 @@ fn typed_emit_rclcpp_shape_hands_its_qos_overrides_to_the_handle() {
     // component's construction (where its entities are created).
     let table_at = src.find("__nros_qos_0[] = {").unwrap();
     let handle_at = src.find("::rclcpp::NodeHandle __h(").unwrap();
-    let ctor_at = src.find("__nros_comp_0 = new (").unwrap();
+    let ctor_at = src
+        .find("__nros_comp_0 = ::rclcpp::detail::construct_component<")
+        .unwrap();
     assert!(table_at < handle_at && handle_at < ctor_at, "{src}");
     // No `configure`-shape call leaks into this arm.
     assert!(!src.contains("set_qos_overrides"), "{src}");
@@ -510,7 +512,7 @@ fn typed_emit_rclcpp_shape_constructs_with_handle() {
             "::rclcpp::NodeHandle __h(::rclcpp::global_handle(), \"controller\", nullptr);"
         )
     );
-    assert!(src.contains("__nros_comp_0 = new (__nros_comp_buf_0) ::ctrl_pkg::Controller(__h);"));
+    assert!(src.contains("__nros_comp_0 = ::rclcpp::detail::construct_component< ::ctrl_pkg::Controller>(__nros_comp_buf_0, __h);"));
     assert!(src.contains("if (!__nros_comp_0->ok()) {"));
     assert!(src.contains("report_component_failure(\"controller\""));
     // The rclcpp shape does NOT default-construct a Node or call configure.
@@ -667,7 +669,7 @@ fn typed_emit_mixed_rclcpp_and_configure_shapes() {
     let src = emit_typed(&plan).expect("mixed emit ok");
     // node 0 = rclcpp: arena slot + handle construct, no Node/configure.
     assert!(src.contains("static ::ctrl_pkg::Controller* __nros_comp_0 = nullptr;"));
-    assert!(src.contains("__nros_comp_0 = new (__nros_comp_buf_0) ::ctrl_pkg::Controller(__h);"));
+    assert!(src.contains("__nros_comp_0 = ::rclcpp::detail::construct_component< ::ctrl_pkg::Controller>(__nros_comp_buf_0, __h);"));
     assert!(!src.contains("static ::rclcpp::Node __nros_node_0;"));
     // node 1 = configure: Node + configure, no arena slot.
     assert!(src.contains("static ::rclcpp::Node __nros_node_1;"));
@@ -1615,14 +1617,16 @@ fn typed_emit_sched_tasks_rclcpp_embedded_node_is_seeded() {
     );
     // rclcpp construction path unchanged (placement-new with handle).
     assert!(
-        src.contains("__nros_comp_0 = new (__nros_comp_buf_0) ::ctrl_pkg::Ctrl(__h);"),
-        "rclcpp node still constructs via placement-new"
+        src.contains("__nros_comp_0 = ::rclcpp::detail::construct_component< ::ctrl_pkg::Ctrl>(__nros_comp_buf_0, __h);"),
+        "rclcpp node still constructs into its arena slot"
     );
     // Seed precedes construction.
     let seed_at = src
         .find("nros_cpp_bind_node_name_sched(__exec, \"ctrl\"")
         .unwrap();
-    let ctor_at = src.find("new (__nros_comp_buf_0)").unwrap();
+    let ctor_at = src
+        .find("construct_component< ::ctrl_pkg::Ctrl>(__nros_comp_buf_0")
+        .unwrap();
     assert!(seed_at < ctor_at, "seed must precede rclcpp construction");
 }
 
@@ -1642,7 +1646,7 @@ fn an_rclcpp_node_is_constructed_under_its_declared_callback_groups() {
     let decl = "::rclcpp::detail::DeclaredCallbackGroups __nros_groups_0{\"|ctrl|telem|\", 0u};";
     let install = src.find(decl).expect("the declared list is installed");
     let ctor = src
-        .find("__nros_comp_0 = new (__nros_comp_buf_0) ::sub_pkg::Sub(__h);")
+        .find("__nros_comp_0 = ::rclcpp::detail::construct_component< ::sub_pkg::Sub>(__nros_comp_buf_0, __h);")
         .unwrap();
     let finish = src
         .find("::rclcpp::detail::finish_declared_callback_groups(*__nros_comp_0, __nros_groups_0);")

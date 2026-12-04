@@ -458,6 +458,28 @@ struct NodeHandle {
     }
 };
 
+namespace detail {
+/// The launch's handle for a component that takes upstream's
+/// `X(const rclcpp::NodeOptions&)` instead of `X(rclcpp::NodeHandle)`.
+///
+/// Such a class reaches its `Node` base through `Node(name, options)`, which
+/// knows nothing of the image. So the constructor of the component
+/// (`detail::construct_component`) installs the handle here, and the first
+/// `Node(name, ns)` constructed under it takes the handle and clears the
+/// scope: the component's own node opens on the entry's executor, with the
+/// launch's name, namespace and QoS overrides, exactly as `Node(handle,
+/// name)` would. A node the component constructs later (a member node)
+/// opens as it would anywhere else.
+///
+/// A function-local static of POINTER type is constant-initialised, so it
+/// needs no guard and no runtime, which a freestanding target requires. Boot
+/// constructs components one at a time on one thread.
+inline const ::rclcpp::NodeHandle*& component_handle_scope() {
+    static const ::rclcpp::NodeHandle* scope = nullptr;
+    return scope;
+}
+} // namespace detail
+
 /// Pass as `domain_id` to request an EXPLICIT domain 0. Plain
 /// `0` is the UNSET sentinel (defers to `ROS_DOMAIN_ID` env on hosted, then
 /// the baked `NROS_ENTRY_DOMAIN_ID` macro, then the default — the precedence
@@ -894,6 +916,13 @@ class Node {
     /// compiler cannot.
     explicit Node(const char* name, const char* ns = nullptr)
         : handle_(), initialized_(false), executor_handle_(nullptr), clock_(RCL_ROS_TIME) {
+        // A stock NodeOptions component built by the image entry: open on
+        // the entry's handle, as `Node(handle, name, ns)` does.
+        if (const ::rclcpp::NodeHandle* handle = ::rclcpp::detail::component_handle_scope()) {
+            ::rclcpp::detail::component_handle_scope() = nullptr;
+            this->bind_handle_(*handle, name, ns);
+            return;
+        }
         (void)this->init(name, ns);
 #if defined(NROS_AMENT_START_PARAMETER_SERVICES)
         // Upstream starts the six parameter services in every node
@@ -957,6 +986,14 @@ class Node {
     /// component (no entry, no handle identity) working unchanged.
     explicit Node(::rclcpp::NodeHandle handle, const char* name, const char* ns = nullptr)
         : handle_(), initialized_(false), executor_handle_(nullptr), clock_(RCL_ROS_TIME) {
+        this->bind_handle_(handle, name, ns);
+    }
+
+  private:
+    /// The body of the handle constructor, shared with `Node(name, ns)` when
+    /// the image entry builds a NodeOptions component
+    /// (`detail::component_handle_scope`).
+    void bind_handle_(const ::rclcpp::NodeHandle& handle, const char* name, const char* ns) {
         if (!handle.valid()) {
             this->set_error("ctor (null executor handle)", -1);
             return;
@@ -980,6 +1017,7 @@ class Node {
         }
     }
 
+  public:
     /// `rclcpp::ok()`'s spelling, asked of one node: did this node come up?
     ///
     /// Replaces upstream's throw. See the constructor for the envelope.

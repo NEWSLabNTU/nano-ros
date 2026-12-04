@@ -706,13 +706,14 @@ constexpr ::rclcpp::QoS qos_from_declared(int depth, int reliability, int durabi
 
 /// Register a `rclcpp::Node`-derived class as the pkg's component. Emits:
 ///  - `__nros_component_factory_<pkg>(void* storage, void* node_handle)` — a
-///    C-ABI factory that placement-news `Class(rclcpp::NodeHandle(node_handle))`
-///    into the entry-owned arena slot and returns it as `rclcpp::Node*`.
+///    C-ABI factory that constructs the class into the entry-owned arena slot
+///    (`detail::construct_component`) and returns it as `rclcpp::Node*`.
 ///  - `__nros_component_class_<pkg>` — the `"<pkg>::<Class>"` string for lint.
 ///  - `__nros_component_shape_<pkg>` — the `"rclcpp"` shape marker.
 ///
-/// The derived class MUST have an `explicit Class(rclcpp::NodeHandle)` ctor (it
-/// forwards the handle + the node name to the `Node` base).
+/// The derived class has an `explicit Class(rclcpp::NodeHandle)` ctor (it
+/// forwards the handle + the node name to the `Node` base), or upstream's
+/// `Class(const rclcpp::NodeOptions&)`, whose `Node` base opens on the handle.
 ///
 /// The factory returns `::rclcpp::Node*`. It used to return
 /// `::nros::ComponentNode*`, a type that WRAPPED a node; the merged type IS one,
@@ -733,12 +734,58 @@ constexpr ::rclcpp::QoS qos_from_declared(int depth, int reliability, int durabi
 #define _NROS_COMP_DECLARED_GROUPS nullptr
 #endif
 
+namespace rclcpp {
+namespace detail {
+/// Construct a component in `storage` for the image entry, in whichever of
+/// the two shapes its class has:
+///
+/// - `Class(rclcpp::NodeHandle)`, the nano-ros component shape;
+/// - otherwise upstream's `Class(const rclcpp::NodeOptions&)`, the shape
+///   `RCLCPP_COMPONENTS_REGISTER_NODE` registers. Its `Node` base opens on
+///   `handle` through `component_handle_scope`, so the launch's executor,
+///   name, namespace and QoS overrides apply to it as they do to the first.
+///
+/// A class with neither is a compile error naming both.
+///
+/// The probes are spelled with `decltype` rather than `std::is_constructible`,
+/// which Zephyr's minimal C++ library does not have.
+template <typename Class> struct component_takes_handle {
+    template <typename T> static char probe(decltype(T(::rclcpp::NodeHandle()))*);
+    template <typename T> static long probe(...);
+    static const bool value = sizeof(probe<Class>(nullptr)) == sizeof(char);
+};
+template <typename Class> struct component_takes_options {
+    template <typename T> static char probe(decltype(T(::rclcpp::NodeOptions()))*);
+    template <typename T> static long probe(...);
+    static const bool value = sizeof(probe<Class>(nullptr)) == sizeof(char);
+};
+template <typename Class>
+typename std::enable_if<component_takes_handle<Class>::value, Class*>::type
+construct_component(void* storage, const ::rclcpp::NodeHandle& handle) {
+    return new (storage) Class(handle);
+}
+template <typename Class>
+typename std::enable_if<!component_takes_handle<Class>::value, Class*>::type
+construct_component(void* storage, const ::rclcpp::NodeHandle& handle) {
+    static_assert(component_takes_options<Class>::value,
+                  "a component class needs a constructor the image entry can call: "
+                  "Class(rclcpp::NodeHandle) or upstream's Class(const rclcpp::NodeOptions&)");
+    component_handle_scope() = &handle;
+    Class* node = new (storage) Class(::rclcpp::NodeOptions());
+    // Cleared even if the class never constructed a `Node` from a name.
+    component_handle_scope() = nullptr;
+    return node;
+}
+} // namespace detail
+} // namespace rclcpp
+
 #define NROS_COMPONENT(Class)                                                                      \
     extern "C" ::rclcpp::Node* _NROS_COMP_FACTORY_SYM(NROS_PKG_NAME)(void* storage,                \
                                                                      void* node_handle) {          \
         ::rclcpp::detail::DeclaredCallbackGroups _nros_groups{_NROS_COMP_DECLARED_GROUPS, 0u};     \
         ::rclcpp::detail::declared_callback_groups_scope() = &_nros_groups;                        \
-        Class* _nros_node = new (storage) Class(::rclcpp::NodeHandle(node_handle));                \
+        Class* _nros_node = ::rclcpp::detail::construct_component<Class>(                          \
+            storage, ::rclcpp::NodeHandle(node_handle));                                           \
         ::rclcpp::detail::declared_callback_groups_scope() = nullptr;                              \
         ::rclcpp::detail::finish_declared_callback_groups(*_nros_node, _nros_groups);              \
         return _nros_node;                                                                         \
