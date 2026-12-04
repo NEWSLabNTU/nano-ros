@@ -26,7 +26,7 @@ fails=0
 # Ids picked from the manifest at run time — hardcoding one would rot the day
 # it is renamed, and this gate would then pass by testing nothing.
 ws_id="$(python3 scripts/build/fixtures-manifest.py list-workspaces --platform linux --lang rust \
-    | head -1 | cut -d$'\x1f' -f1)"
+    | awk 'NR == 1' | cut -d$'\x1f' -f1)"  # reads it all: `head` closed the pipe
 fx_id="$(python3 - <<'PY'
 import re
 s = open("examples/fixtures.toml").read()
