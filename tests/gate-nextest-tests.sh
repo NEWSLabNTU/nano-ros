@@ -5,7 +5,9 @@
 #   * a failing test that is NOT quarantined: red, and named;
 #   * the same test quarantined: green, and the demotion is reported;
 #   * a crate that does not compile: red as a build failure, never tolerated;
-#   * the nextest store follows CARGO_TARGET_DIR, so the crate grows no target/.
+#   * the nextest store follows CARGO_TARGET_DIR, so the crate grows no target/;
+#   * NROS_GATE_NEXTEST_INHERIT keeps a named profile's default-filter, and
+#     refuses a profile the config lacks.
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 t="$(mktemp -d)"; trap 'rm -rf "$t"' EXIT
@@ -53,6 +55,17 @@ check "the junit is under CARGO_TARGET_DIR, and the crate grew no target/" '[ -f
 run "$t/q.toml"; rc=$?
 out="$(<"$t/out")"
 check "a quarantined failure is demoted, and the gate passes" '[ $rc -eq 0 ] && [[ $out == *"every failure was quarantined"* ]]'
+# NROS_GATE_NEXTEST_INHERIT: the gate profile inherits a NAMED profile of the
+# workspace's config, so its default-filter still applies (`test-ignored`'s
+# `[profile.ignored]`); a profile the config lacks is refused, not replaced.
+mkdir -p "$t/ws/.config"
+printf '[profile.dropfail]\ndefault-filter = "not test(planted_failure)"\n' > "$t/ws/.config/nextest.toml"
+NROS_GATE_NEXTEST_INHERIT=dropfail run "$t/none.toml"; rc=$?
+check "an inherited profile's default-filter applies" '[ $rc -eq 0 ]'
+run "$t/none.toml"; rc=$?
+check "without the inherit, the same run is red (the filter was the difference)" '[ $rc -ne 0 ]'
+NROS_GATE_NEXTEST_INHERIT=nosuch run "$t/none.toml"; rc=$?
+check "an inherited profile the config lacks is refused" '[ $rc -ne 0 ] && [[ $(<"$t/out") == *"defines no [profile.nosuch]"* ]]'
 echo 'fn broken( {' >> "$t/ws/src/lib.rs"
 run "$t/q.toml"; rc=$?
 out="$(<"$t/out")"

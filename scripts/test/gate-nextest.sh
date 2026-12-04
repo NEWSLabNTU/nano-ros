@@ -49,7 +49,13 @@ decide() {
         echo "gate-nextest $name: build or setup failed (nextest exit $rc), not a test result" >&2
         return 1
     fi
-    python3 "$root/scripts/test/rewrite-skipped-junit.py" "$junit" >/dev/null || true
+    # NROS_GATE_NEXTEST_SKIPS_FAIL=1: a `[SKIPPED]` panic stays a failure. For a
+    # lane whose whole membership must reach a verdict (`test-lane-contracts`,
+    # phase-475 W4: an admitted target that skips has a stale admission), the
+    # skip rewrite would turn that red into a pass. The quarantine still applies.
+    if [ "${NROS_GATE_NEXTEST_SKIPS_FAIL:-}" != 1 ]; then
+        python3 "$root/scripts/test/rewrite-skipped-junit.py" "$junit" >/dev/null || true
+    fi
     python3 "$root/scripts/test/quarantine.py" --demote "$junit" || true
     if ! left="$(python3 - "$junit" <<'PY'
 import sys, xml.etree.ElementTree as ET
@@ -90,6 +96,13 @@ decide_selftest() {
     decide st 101 "$d/none" 2>/dev/null && bad="$bad build-failure;"
     NROS_QUARANTINE_REGISTRY="$d/none.toml" decide st 100 "$d/j.xml" >/dev/null 2>&1 && bad="$bad unquarantined;"
     NROS_QUARANTINE_REGISTRY="$d/q.toml" decide st 100 "$d/j2.xml" >/dev/null 2>&1 || bad="$bad quarantined;"
+    printf '%s\n' '<?xml version="1.0"?>' '<testsuites><testsuite name="b">' \
+        '<testcase classname="b" name="t::s"><failure message="[SKIPPED] no peer">[SKIPPED] no peer</failure></testcase>' \
+        '</testsuite></testsuites>' > "$d/s.xml"
+    cp "$d/s.xml" "$d/s2.xml"
+    NROS_QUARANTINE_REGISTRY="$d/none.toml" decide st 100 "$d/s.xml" >/dev/null 2>&1 || bad="$bad skip-tolerated;"
+    NROS_GATE_NEXTEST_SKIPS_FAIL=1 NROS_QUARANTINE_REGISTRY="$d/none.toml" decide st 100 "$d/s2.xml" >/dev/null 2>&1 \
+        && bad="$bad skips-fail;"
     rm -rf "$d"
     if [ -n "$bad" ]; then
         echo "gate-nextest selftest: FAILED:$bad" >&2
@@ -138,14 +151,24 @@ profile="gate-$name"
 ws_dir="$root"
 [ -n "$manifest" ] && ws_dir="$(cd "$(dirname "$manifest")" && pwd)"
 inherit=""
+# NROS_GATE_NEXTEST_INHERIT=<profile>: the gate's profile inherits that profile
+# of the workspace's config instead of `default`, so its `default-filter` and
+# overrides still apply (`test-ignored`'s `[profile.ignored]` drops the tests a
+# build-variant lane owns). A profile the config does not define is refused,
+# never silently replaced by `default`.
+base_profile="${NROS_GATE_NEXTEST_INHERIT:-default}"
 if [ "$ws_dir" = "$root" ]; then
     cat "$root/.config/nextest.toml" > "$cfg"
-    inherit='inherits = "default"'
+    inherit="inherits = \"$base_profile\""
 elif [ -f "$ws_dir/.config/nextest.toml" ]; then
     cat "$ws_dir/.config/nextest.toml" > "$cfg"
-    inherit='inherits = "default"'
+    inherit="inherits = \"$base_profile\""
 else
     : > "$cfg"
+fi
+if [ "$base_profile" != default ] && ! nros_grep_q "^\[profile\.$base_profile\]" "$cfg"; then
+    echo "gate-nextest $name: NROS_GATE_NEXTEST_INHERIT=$base_profile, but the workspace's nextest config defines no [profile.$base_profile]" >&2
+    exit 1
 fi
 printf '\n[profile.%s]\n%s\n[profile.%s.junit]\npath = "junit.xml"\n' "$profile" "$inherit" "$profile" >> "$cfg"
 

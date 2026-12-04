@@ -1238,10 +1238,11 @@ test-ignored package="": _lane-cells-started
     if [ -n "{{package}}" ]; then
         # A named package may live in EITHER workspace; try the root first,
         # then the cli sub-workspace.
-        NEXTEST_PROFILE=ignored cargo nextest run "${cargo_nextest_args[@]}" -p "{{package}}" \
+        NROS_GATE_NEXTEST_SKIPS_FAIL=1 NROS_GATE_NEXTEST_INHERIT=ignored \
+            bash scripts/test/gate-nextest.sh ignored-root "${cargo_nextest_args[@]}" -p "{{package}}" \
             --run-ignored ignored-only \
-        || cargo nextest run --manifest-path packages/cli/Cargo.toml \
-            -p "{{package}}" --run-ignored ignored-only \
+        || NROS_GATE_NEXTEST_SKIPS_FAIL=1 bash scripts/test/gate-nextest.sh ignored-cli \
+            --manifest-path packages/cli/Cargo.toml -p "{{package}}" --run-ignored ignored-only \
         || rc=$?
     else
         # BOTH workspaces. 16 of the 24 ignored tests live in packages/cli
@@ -1255,7 +1256,13 @@ test-ignored package="": _lane-cells-started
         # see `[profile.ignored]` in `.config/nextest.toml` for each and its
         # owner. Set per command, never exported: the cli sub-workspace below
         # reads its own nextest config, which has no such profile.
-        NEXTEST_PROFILE=ignored cargo nextest run "${cargo_nextest_args[@]}" \
+        # #5204: both runs go through gate-nextest.sh, so the flake quarantine
+        # reaches them. NROS_GATE_NEXTEST_INHERIT=ignored keeps `[profile.ignored]`'s
+        # default-filter (NEXTEST_PROFILE would be overridden by the gate's own
+        # profile), and NROS_GATE_NEXTEST_SKIPS_FAIL=1 keeps a `[SKIPPED]` panic
+        # the failure it was under the bare run.
+        NROS_GATE_NEXTEST_SKIPS_FAIL=1 NROS_GATE_NEXTEST_INHERIT=ignored \
+            bash scripts/test/gate-nextest.sh ignored-root "${cargo_nextest_args[@]}" \
             --workspace --exclude nros-tests --run-ignored ignored-only || rc=$?
         echo "--- packages/cli sub-workspace ---"
         # Issue 2975 (release blocker B42) -- the same rule as `[profile.ignored]` above, for the
@@ -1269,7 +1276,8 @@ test-ignored package="": _lane-cells-started
         #       (`[lane.runner]` claims none), so here they failed by
         #       construction: tier2-nightly 45684820840, job 139498579863.
         cli_ignored_owned_elsewhere='binary(colcon_flag_parity)'
-        cargo nextest run --manifest-path packages/cli/Cargo.toml --workspace \
+        NROS_GATE_NEXTEST_SKIPS_FAIL=1 bash scripts/test/gate-nextest.sh ignored-cli \
+            --manifest-path packages/cli/Cargo.toml --workspace \
             --run-ignored ignored-only -E "not ($cli_ignored_owned_elsewhere)" || rc=$?
         # issue 1507 — a test FILE behind `#![cfg(feature = …)]` that workspace
         # feature unification never enables compiles to nothing, so the run
@@ -1277,7 +1285,8 @@ test-ignored package="": _lane-cells-started
         # tests (the bare-metal `no_std` link and its no-alloc `nm` audit) are
         # behind `std` with `bridge-stub`, which no workspace build selects.
         echo "--- nros-rmw-cyclonedds bare-metal link (bridge-stub,std) ---"
-        NEXTEST_PROFILE=ignored cargo nextest run "${cargo_nextest_args[@]}" \
+        NROS_GATE_NEXTEST_SKIPS_FAIL=1 NROS_GATE_NEXTEST_INHERIT=ignored \
+            bash scripts/test/gate-nextest.sh ignored-cyclone "${cargo_nextest_args[@]}" \
             -p nros-rmw-cyclonedds --no-default-features --features bridge-stub,std \
             --run-ignored ignored-only || rc=$?
     fi
@@ -3961,8 +3970,10 @@ test-lane-contracts:
     args+=(-E "$expr")
     echo "test-lane-contracts: $whole whole target(s) + $single single test(s) admitted by the gate-image census"
     # phase-475 W4 — an ADMITTED target that skips FAILS this lane. That holds by
-    # construction: this is bare nextest, which counts a `[SKIPPED]` panic as a
-    # failure, and nothing here rewrites junit. Do not add the skip-tolerant
+    # construction: NROS_GATE_NEXTEST_SKIPS_FAIL=1 keeps a `[SKIPPED]` panic a
+    # failure, so the only junit rewrite here is the flake quarantine's (#5204:
+    # this lane runs on every pull request and merge group, so a flake in it
+    # ejected a batch with no way to quarantine it). Do not add the skip-tolerant
     # rewrite `test-all` uses: an admitted target skipping means its admission is
     # stale (it gained a precondition), and tolerating that is how a lane's
     # coverage narrows to whatever still passes. What the run CANNOT do alone is
@@ -3973,9 +3984,12 @@ test-lane-contracts:
     # build failure writes none, and an earlier run's file then made this lane
     # report "an ADMITTED target SKIPPED" over a parse error.
     started="$(mktemp)"
-    cargo nextest run "${cargo_nextest_args[@]}" -p nros-tests "${args[@]}" || rc=$?
+    NROS_GATE_NEXTEST_SKIPS_FAIL=1 bash scripts/test/gate-nextest.sh lane-contracts \
+        "${cargo_nextest_args[@]}" -p nros-tests "${args[@]}" || rc=$?
     if [ "$rc" -ne 0 ]; then
-        junit=target/nextest/default/junit.xml
+        # gate-nextest.sh's store: `$CARGO_TARGET_DIR/nextest` when set, else the
+        # workspace root's `target/nextest`; the profile is `gate-<name>`.
+        junit="${CARGO_TARGET_DIR:-target}/nextest/gate-lane-contracts/junit.xml"
         if [ "$junit" -nt "$started" ] && nros_grep_q '\[SKIPPED' "$junit"; then
             echo "" >&2
             echo "test-lane-contracts: an ADMITTED target SKIPPED (phase-475 W4)." >&2

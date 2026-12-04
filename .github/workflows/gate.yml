@@ -2457,6 +2457,20 @@ jobs:
       # merge_group, not pull_request: same "PR cheap, batch thorough" split as
       # `test-unit` directly above, and the same consequence — an orphan row is
       # caught by the queue, and `automation.yml`'s `notify` job comments on the PR.
+      # #5204: `just test-lane-contracts` goes through scripts/test/gate-nextest.sh, which takes
+      # the PINNED cargo-nextest from the index's store path (or a PATH copy that
+      # passes the pin's smoke probe) and refuses anything else.
+      - name: Install the pinned cargo-nextest
+        if: ${{ contains(fromJSON('["merge_group","workflow_dispatch"]'), github.event_name) && !cancelled() }}
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          nx_rc=0
+          nx="$(python3 scripts/lib/index_tool.py resolve cargo-nextest cargo-nextest)" || nx_rc=$?
+          if [ "$nx_rc" -ne 0 ]; then
+            python3 scripts/lib/index_tool.py install cargo-nextest --prefix "$(dirname "$(dirname "$nx")")"
+          fi
+
       - name: just test-lane-contracts (completes the gate lane)
         if: ${{ contains(fromJSON('["merge_group","workflow_dispatch"]'), github.event_name) && !cancelled() }}
         run: |
