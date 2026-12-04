@@ -17,7 +17,7 @@ A knob has other spellings inside the build, such as an environment
 variable or a Kconfig symbol. Those carry the value between build
 layers. They are not places to set it, so this page does not list them.
 
-179 knobs in 29 groups.
+180 knobs in 29 groups.
 
 ## `action`
 
@@ -1341,6 +1341,7 @@ Knobs for logging.
 | [`log.buffer_bytes`](#logbuffer_bytes) | image | `256` | nros-log per-call formatting buffer (bytes) |
 | [`log.dynamic_loggers`](#logdynamic_loggers) | image | `16` | Loggers nros-log may create at run time |
 | [`log.early_records`](#logearly_records) | image | `4` | nros-log records held for delivery |
+| [`log.format`](#logformat) | image | `text` | How log records leave the board |
 | [`log.max_level`](#logmax_level) | image | `0` | nros-log compile-time severity ceiling |
 | [`log.rosout_records`](#logrosout_records) | image | `16` | nros-log /rosout queue depth |
 
@@ -1404,6 +1405,27 @@ sink. nros-log build.rs reads it as
 records are dropped and only counted, and the count is logged.
 Each slot is a formatting buffer plus a logger name in .bss.
 Replaces the deprecated early-records-<N> cargo features.
+
+### `log.format`
+
+How log records leave the board
+
+- **Set it in:** `system.toml`, `[image.<id>.knobs.log] format`
+- **Scope:** image
+- **Values:** one of: text, compact
+- **Default:** `text`
+
+`text` formats each record on the board and writes the finished line.
+`compact` leaves the format strings in the ELF and sends each record as
+an index and its raw arguments on one base64 line; `nros monitor`
+formats it on the host from the same ELF. Compact saves the flash the
+strings take and the formatting work on the board.
+
+A compact image has no finished text on the board, so a sink that needs
+it is refused: enabling /rosout stops the build, and a sink added at run
+time is not installed. Set this back to `text` to get either. A board
+whose linker script does not keep the string section out of flash
+refuses `compact` at build time.
 
 ### `log.max_level`
 

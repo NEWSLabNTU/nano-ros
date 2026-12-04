@@ -52,10 +52,10 @@ extern crate alloc;
 // passthrough.
 use portable_atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicUsize, Ordering};
 
-pub mod console;
 #[doc(hidden)]
 #[path = "compact.rs"]
 pub mod __compact;
+pub mod console;
 pub mod early;
 #[cfg(feature = "log-compat")]
 pub mod log_compat;
