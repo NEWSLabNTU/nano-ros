@@ -144,7 +144,13 @@ jobs:
           # (release-nros.yml) already refused an asset whose manifest disagrees
           # with it, so this is the number the shipped binary reports, read
           # without unpacking a released binary into a CI job.
-          codegen="$(git show "$SHA:packages/core/nros-core/src/codegen_version.rs" \
+          # Under `set -e` a failed `git show` inside `x="$(…)"` exits at the
+          # assignment, before any message (issue 1249), so it is tested here.
+          if ! src="$(git show "$SHA:packages/core/nros-core/src/codegen_version.rs")"; then
+            echo "::error::could not read codegen_version.rs at $SHA" >&2
+            exit 1
+          fi
+          codegen="$(printf '%s\n' "$src" \
               | sed -n 's/^pub const NROS_CODEGEN_VERSION: u32 = \([0-9]\+\);.*/\1/p')"
           [ -n "$codegen" ] || { echo "::error::could not read NROS_CODEGEN_VERSION" >&2; exit 1; }
           python3 scripts/lib/release_notes.py --body "$VERSION" "$RUNNER_TEMP/notes.md" \
