@@ -155,6 +155,13 @@ after the release:
 - [2976](../issues/2976-local-delivery-publish-cost-grew.md): a zenoh publish on mps2/an385 costs
   about 51 µs (7 %) more at a fixed instruction count. Bisected after the release.
 
+Ruled 2026-12-04, also on the release page:
+
+- The XRCE Agent can crash (SIGSEGV) when a replier or requester is torn down while its read
+  thread still runs (#5414). nros12 ships the stock eProsima Agent 2.4.3. The fix is on the fork,
+  and it reaches `main` as `xrce-agent 2.4.3-nros3`, so it ships in nros13. The Agent is opt-in,
+  and taking the fix into nros12 would move the frozen head for both fork pins.
+
 The release workflow path itself is not a blocker. W3 of phase-567 rehearses it end to end
 (the island-shaped workspace job, both starter images, `verify-starter-image.sh` and the
 installed-track probe against the candidate asset), and the 2026-11-17 dry run built
@@ -216,6 +223,13 @@ must print no `REFUSED` line once the 06:00 `run-matrix` finishes, about 10:30 U
 3. `gh workflow run release-nros.yml --ref release/nros12 -f version=0.6.0-nros12`,
    `publish=false`. The lanes job must pass W1 and W2; the build, island and starter-image jobs
    must pass, including the installed-track probe against the candidate asset.
+
+   The `publish=false` run at the branch head (2026-12-04, run 47289605876) failed one job: the
+   `starter-zephyr` image measured 5.00 GB compressed against its 5 GB budget, over by less than
+   0.1 %. The user ruled to raise the budget to 5.5 GB (RFC-0127 D7, amended) and cherry-pick the
+   change to the branch. Bringing the image back under 5 GB is
+   [issue 3108](../issues/3108-starter-zephyr-image-over-5gb-trim.md). The pick moves the branch
+   head, so the five lanes run again at the new head before the next `publish=false` run.
 
 ### W4 -- publish (the user's step)
 
