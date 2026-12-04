@@ -369,6 +369,7 @@ fork-deltas:
 # branch name, a fix pushed to it never reached an existing build. The
 # selftest moves a throwaway remote's branch under an unchanged stamp and
 # requires a rebuild. Buildless, ~1 s.
+# guideline: GL-0117
 xrce-agent-paired-stamp:
     @bash scripts/check/check-xrce-agent-paired-stamp.sh
 
