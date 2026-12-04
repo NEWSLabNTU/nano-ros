@@ -1,7 +1,7 @@
 //! `nros codegen-system` adapter shim → baked `system_config.h` → native_sim
 //! ELF boots (Phase 212.H.1; `system_main.c` retired in phase-258 — issue 0154).
 //!
-//! The native_sim `west build` of `multi_pkg_workspace_zephyr/zephyr_app` runs in
+//! The native_sim `west build` of `multi_pkg_workspace_zephyr/src/zephyr_app` runs in
 //! the **build stage** — the `west_bringup_zephyr` west fixture
 //! (`scripts/build/west-fixtures.sh`, run by `just zephyr build-fixtures`). This
 //! test inspects the prebuilt baked artifacts (`nros-system/system_config.h`,

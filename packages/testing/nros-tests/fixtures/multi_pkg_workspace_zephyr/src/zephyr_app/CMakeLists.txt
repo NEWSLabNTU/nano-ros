@@ -2,7 +2,7 @@
 #
 # Build:
 #   west build -b native_sim/native/64 -d build \
-#     packages/testing/nros-tests/fixtures/multi_pkg_workspace_zephyr/zephyr_app \
+#     packages/testing/nros-tests/fixtures/multi_pkg_workspace_zephyr/src/zephyr_app \
 #     -- -DCONF_FILE="prj.conf;prj-zenoh.conf"
 #
 # The shim (`nros_system_generate(<bringup>)`) is exported by the

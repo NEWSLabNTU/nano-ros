@@ -362,9 +362,29 @@ while IFS= read -r record; do
     _wf_cli="${NROS_CLI_BIN:-$(nros_cli_bin --checkout-only)}"   # issue 1850
     _wf_sync_failed=0
     _wf_bringups=0
-    for _bringup in "$repo_root/$src"/*/; do
-        [ -f "$_bringup/system.toml" ] || continue
-        _wf_bringups=$((_wf_bringups + 1))
+    # GitHub #5362 -- WHERE to configure. A row whose packages sit under
+    # `src/` (colcon layout) is configured ONCE, at its workspace root: that is
+    # the one place every package of the row is in scope. Configured per
+    # bringup instead, a bringup is its own workspace, so a `<depend>` on a
+    # sibling package and an `entry` naming a sibling west app both resolve to
+    # nothing -- which `nros configure` printed and exited 0 on until issue
+    # 3087 made an unconfigured image fatal, and then took two rows red. A row
+    # without `src/` is a self-package (the bringup IS the package, its own
+    # workspace), and keeps the per-bringup configure.
+    _wf_config_dirs=()
+    if compgen -G "$repo_root/$src/src/*/package.xml" >/dev/null; then
+        for _bringup in "$repo_root/$src/src"/*/; do
+            [ -f "$_bringup/system.toml" ] && _wf_bringups=$((_wf_bringups + 1))
+        done
+        [ "$_wf_bringups" -gt 0 ] && _wf_config_dirs+=("$repo_root/$src")
+    else
+        for _bringup in "$repo_root/$src"/*/; do
+            [ -f "$_bringup/system.toml" ] || continue
+            _wf_bringups=$((_wf_bringups + 1))
+            _wf_config_dirs+=("$_bringup")
+        done
+    fi
+    for _bringup in "${_wf_config_dirs[@]}"; do
         # A row WITH a bringup cannot configure without the tool that resolves
         # it, so an absent CLI is this row's failure too — it used to skip the
         # whole block silently and hand the configure the same missing model.

@@ -439,8 +439,8 @@ exclude = [
     # + listener_pkg as members and demo_bringup excluded. Listed here
     # so the outer workspace walker doesn't try to absorb its members.
     "packages/testing/nros-tests/fixtures/multi_pkg_workspace_zephyr",
-    "packages/testing/nros-tests/fixtures/multi_pkg_workspace_zephyr/talker_pkg",
-    "packages/testing/nros-tests/fixtures/multi_pkg_workspace_zephyr/listener_pkg",
+    "packages/testing/nros-tests/fixtures/multi_pkg_workspace_zephyr/src/talker_pkg",
+    "packages/testing/nros-tests/fixtures/multi_pkg_workspace_zephyr/src/listener_pkg",
     # Phase 212.N.9 fixture — its own `[workspace]` root + `@NROS_REPO_DIR@`
     # path-dep placeholders. Listed here so the outer workspace walker
     # doesn't try to absorb its members at codebase scan time.
