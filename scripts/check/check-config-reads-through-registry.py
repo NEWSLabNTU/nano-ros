@@ -260,6 +260,8 @@ READERS = Exemptions(
             "the env closure of the ladder: `executor_env_key` returns a generated tenant name (a registry row)",
         ("packages/tooling/nros-platform-config/src/platform_config.rs", "memory", "k"):
             "the env closure of the ladder's memory tenant: generated names (registry rows)",
+        ("packages/tooling/nros-platform-config/src/platform_config.rs", "from_build_env", "k"):
+            "a board's package knob keys, each read under the env spelling its catalog row has (`package_knob_env`), only to warn when no row reached the build (RFC-0140 D5)",
         ("packages/tooling/nros-platform-config/src/manifest.rs", "interpolate", "var"):
             "a descriptor's `{env:NAME}` / `{envpath:NAME}` token: each name is judged where the descriptor states it",
         ("packages/tooling/nros-platform-config/src/manifest.rs", "matches", "var"):

@@ -121,6 +121,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "nros-knob-catalog"
+version = "0.6.0"
+dependencies = [
+ "nros-zephyr-build",
+ "serde",
+ "toml",
+]
+
+[[package]]
 name = "nros-platform-api"
 version = "0.6.0"
 
@@ -129,6 +138,7 @@ name = "nros-platform-config"
 version = "0.5.0"
 dependencies = [
  "nros-build-paths",
+ "nros-knob-catalog",
  "nros-zephyr-build",
  "serde",
  "toml",
