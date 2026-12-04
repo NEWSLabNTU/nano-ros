@@ -5031,6 +5031,51 @@ executable=prog_b=/b/b
         assert!(include.contains("nros-census-deps/base_lib"), "{include}");
     }
 
+    /// Issue 3011 -- an owned entry nested below `src/` (ASI's FreeRTOS test
+    /// entry at `src/asi_tests/asi_unit_test`) that `<depend>`s on a library
+    /// at `src/asi_common` takes its census with that library added: the
+    /// closure scans the workspace's whole `src/`, not the entry's parent,
+    /// so the census build sees the library's include directories.
+    #[test]
+    fn a_nested_entrys_census_adds_its_workspace_dependency() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src");
+        let entry = src.join("asi_tests/asi_unit_test");
+        let lib = src.join("asi_common");
+        for (dir, name, deps) in [
+            (&entry, "asi_unit_test", "  <depend>asi_common</depend>\n"),
+            (&lib, "asi_common", ""),
+        ] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(
+                dir.join("package.xml"),
+                format!(
+                    "<?xml version=\"1.0\"?>\n<package format=\"3\">\n  <name>{name}</name>\n  \
+                     <version>0.0.0</version>\n{deps}</package>\n"
+                ),
+            )
+            .unwrap();
+            std::fs::write(dir.join("CMakeLists.txt"), format!("project({name})\n")).unwrap();
+        }
+
+        let deps = owned_entry_closure(&entry).unwrap();
+        assert_eq!(
+            deps.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(),
+            ["asi_common"]
+        );
+        assert_eq!(
+            owned_entry_dirs(&entry, &deps),
+            [entry.clone(), lib.clone()]
+        );
+        let stub = write_zephyr_census_stub(&tmp.path().join("build"), &deps, false).unwrap();
+        let include = std::fs::read_to_string(stub.join(CENSUS_PROJECT_INCLUDE)).unwrap();
+        let add = format!(
+            r#"add_subdirectory("{}" "nros-census-deps/asi_common")"#,
+            lib.to_string_lossy()
+        );
+        assert!(include.contains(&add), "{include}");
+    }
+
     /// Issue 1556 items 4-5 -- a standalone leaf's census, end to end through
     /// the reader every leaf consumer calls (`leaf_entity_env::declared_entities`):
     ///
