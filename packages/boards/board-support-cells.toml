@@ -1292,8 +1292,7 @@ comment = '''
 // phase-370 W3 — the freertos family's first cells that run without QEMU.
 // The POSIX simulator is a host process, so `Runtime` here costs a process
 // spawn rather than an emulator, and the RMW is the same host CycloneDDS
-// the `Linux` rows use. No Rust row: the POSIX port has no Rust entry shape
-// of its own and the board carries no Rust board crate.
+// the `Linux` rows use. The board's Rust road is the zenoh cell below.
 '''
 at = ["FreertosPosix", "C", "Cyclonedds", "EntryPubsub", "Workspace"]
 status = 'Runtime'
@@ -1314,10 +1313,14 @@ status = 'Runtime'
 comment = '''
 // phase-577 W7 — the board package's own Rust talker/listener pair
 // (`packages/boards/nros-board-freertos-posix/examples/`), whose build rows
-// `fixtures-manifest.py` derives from the package.
+// `fixtures-manifest.py` derives from the package. phase-581 W18 (ruled
+// 2026-12-04: the board claims a Rust road, runtime-tested) — `Runtime` from
+// the rust workspace's `[image.freertos_posix]` row: `freertos_posix.rs`
+// boots it on a router for delivery, and with the identity variables set and
+// unset for the environment rung.
 '''
 at = ["FreertosPosix", "Rust", "Zenoh", "EntryPubsub", "Workspace"]
-status = 'BuildOnly(BOARD_EXAMPLE_BUILD)'
+status = 'Runtime'
 
 [[cell]]
 comment = '''
