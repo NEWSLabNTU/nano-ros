@@ -234,6 +234,16 @@ def self_test():
     checked, checked-then-moved, an unlisted file, and merge-queue entries
     judged from the event payload."""
     env = nros_clear_inherited_git_env(dict(os.environ))
+    # #5441: the cases judge a scratch repository as a LOCAL run. `require`
+    # answers OK without judging on a run that serves no pull request
+    # (`AUDIT.NO_PR_EVENTS`), so an inherited event made the stale-trailer
+    # cases pass: the scheduled host-tests run's pristine checkout passes
+    # NROS_CHANGELOG_EVENT=schedule, and the self-test failed there and on
+    # push, merge_group and workflow_dispatch alike. Each case that wants an
+    # event (the merge-queue entries below) sets it itself. Pre-push is
+    # cleared for the same reason: its case sets it.
+    for k in (AUDIT.EVENT_ENV, "GITHUB_EVENT_NAME", "GITHUB_EVENT_PATH", PRE_PUSH_ENV):
+        env.pop(k, None)
     failures = 0
     with tempfile.TemporaryDirectory() as tmp:
         repo = Path(tmp) / "repo"
