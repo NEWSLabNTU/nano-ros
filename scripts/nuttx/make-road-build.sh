@@ -323,6 +323,15 @@ if nros_grep_q -F 'built without a sizing descriptor' "$plog"; then
     echo "make-road-build [$id]: the project build warned it is unsized; see $plog" >&2
     exit 1
 fi
+# Issue 2236 -- the configuration catalog `nros configure` wrote for the
+# project reaches cargo (`NROS_KNOB_CATALOG`), so the knob ladder answers an
+# out-of-tree package's row here as on the other roads. The file named must
+# be the project's own catalog, written by this configure.
+catalog="$(sed -n '/^\[env\.NROS_KNOB_CATALOG\]/,/^\[/ s/^value = "\(.*\)"$/\1/p' "$facts")"
+if [ "$catalog" != "$(cd "$proj" && pwd -P)/build/nros/knobs/catalog.toml" ] || [ ! -f "$catalog" ]; then
+    echo "make-road-build [$id]: $facts names no configuration catalog of $proj (got: '$catalog')" >&2
+    exit 1
+fi
 
 # A second make with nothing changed: configure is a no-op and the archive
 # is not rebuilt.
