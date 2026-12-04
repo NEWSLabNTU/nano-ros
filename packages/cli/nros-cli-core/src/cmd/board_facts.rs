@@ -71,6 +71,48 @@ pub struct BoardFactsArgs {
     // Issue 2211.
     #[arg(long, requires = "rust_target")]
     pub zephyr_board: Option<String>,
+
+    /// This configure is a host build of the bringup's components, not one of
+    /// its images: answer with the host board's descriptor facts (`--board`,
+    /// default `linux`) and never match an `[image.*]`. Refused with
+    /// `--deploy`, which names an image, and for a board that is not a host
+    /// board.
+    // GitHub #5419: a board-only bringup's native configure.
+    #[arg(long, conflicts_with = "deploy")]
+    pub host_build: bool,
+}
+
+/// The board a `--host-build` answers for when the configure names none.
+const HOST_BUILD_BOARD: &str = "linux";
+
+/// `--host-build`: the facts of a host board alone, with no image and no site
+/// block. Every image of the bringup is on another board, so matching one would
+/// hand this build a cross board's SDK roots.
+fn resolve_host_build(
+    ws: &Path,
+    root: &Path,
+    board: Option<&str>,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<BTreeMap<String, String>> {
+    let catalog = crate::cmd::board::catalog_for_dir(root, ws)?;
+    let board = board.unwrap_or(HOST_BUILD_BOARD);
+    let descriptor = resolve_board(&catalog, board)
+        .ok_or_else(|| eyre!("{}", unresolved_board(&catalog, board)))?;
+    if descriptor.platform != crate::orchestration::board_descriptor::PlatformKind::Posix {
+        return Err(eyre!(
+            "--host-build: board `{board}` is not a host board (its platform is not posix); \
+             a host build of the components is built for the host"
+        ));
+    }
+    resolve_one(
+        &ws.display().to_string(),
+        root,
+        &catalog,
+        "the host build",
+        board,
+        &BTreeMap::new(),
+        env,
+    )
 }
 
 /// Issue 2211 — which descriptor's `rust_target` a Zephyr configure is checked
@@ -776,6 +818,21 @@ pub fn run(args: BoardFactsArgs) -> Result<()> {
     // stops the configure on it. That is what lets the cmake side stop
     // pattern-matching the error TEXT, which is how both earlier hardenings
     // went wrong (`21be9c0684`, `5d9abbd376`).
+    if args.host_build {
+        // clap refuses the pair on the command line; a caller building the
+        // args directly gets the same answer.
+        if let Some(d) = &args.deploy {
+            return Err(eyre!(
+                "--host-build: --deploy {d} names an image, and a host build is none of them"
+            ));
+        }
+        for (k, v) in resolve_host_build(&ws, &root, args.board.as_deref(), &|k| {
+            std::env::var(k).ok()
+        })? {
+            println!("{k}={v}");
+        }
+        return Ok(());
+    }
     if let Some(why) = nothing_to_carry(&ws, &root, has_system, &args)? {
         eprintln!("board-facts: nothing to carry -- {why}");
         return Ok(());
@@ -1298,6 +1355,7 @@ mod tests {
             board: None,
             rust_target: None,
             zephyr_board: None,
+            host_build: false,
         })
         .unwrap_err()
         .to_string();
@@ -1325,12 +1383,65 @@ mod tests {
             board: None,
             rust_target: None,
             zephyr_board: None,
+            host_build: false,
         })
         .unwrap_err()
         .to_string();
         assert!(err.contains("--deploy zephyr"), "{err}");
         assert!(err.contains("[image.zephyr]"), "{err}");
         assert!(err.contains("no board crate"), "{err}");
+    }
+
+    /// GitHub #5419 — a board-only bringup (images on two different cross
+    /// boards, which `resolve` refuses as ambiguous) asked for a HOST build
+    /// gets the host board's facts, not either image's; a cross board, or a
+    /// named image, is refused.
+    #[test]
+    fn a_host_build_of_a_board_only_bringup_answers_for_the_host_board() {
+        let root = repo_root();
+        let ws = tempfile::tempdir().unwrap();
+        let bringup = ws.path().join("src/island_bringup");
+        std::fs::create_dir_all(&bringup).unwrap();
+        std::fs::write(
+            bringup.join("system.toml"),
+            "[system]\nname = \"island\"\nrmw = \"zenoh\"\ndomain_id = 0\n\n\
+             [image.zephyr]\nboard = \"zephyr\"\n\n[image.qemu]\nboard = \"mps2-an385-freertos\"\n",
+        )
+        .unwrap();
+        let env = |_: &str| None;
+        let ambiguous = resolve(ws.path(), &root, None, None, &env)
+            .unwrap_err()
+            .to_string();
+        assert!(ambiguous.contains("resolve DIFFERENTLY"), "{ambiguous}");
+
+        let facts = resolve_host_build(ws.path(), &root, None, &env).unwrap();
+        assert_eq!(
+            facts.get("NROS_PLATFORM_NAME").map(String::as_str),
+            Some("posix"),
+            "{facts:?}"
+        );
+        assert!(
+            !facts.contains_key("FREERTOS_PORT"),
+            "a cross board's facts leaked: {facts:?}"
+        );
+
+        let cross = resolve_host_build(ws.path(), &root, Some("mps2-an385-freertos"), &env)
+            .unwrap_err()
+            .to_string();
+        assert!(cross.contains("not a host board"), "{cross}");
+
+        let named = run(BoardFactsArgs {
+            path: ws.path().to_path_buf(),
+            nano_ros_path: Some(root.clone()),
+            deploy: Some("zephyr".into()),
+            board: None,
+            rust_target: None,
+            zephyr_board: None,
+            host_build: true,
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(named.contains("--deploy zephyr names an image"), "{named}");
     }
 
     /// Issue 0941 — the configures with no board facts to carry are an
@@ -1346,6 +1457,7 @@ mod tests {
             board: board.map(str::to_string),
             rust_target: None,
             zephyr_board: None,
+            host_build: false,
         };
         // A guest project: no system.toml, no Cargo.toml.
         let guest = tempfile::tempdir().unwrap();
