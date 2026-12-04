@@ -152,31 +152,6 @@ CONFINE_ARGS=(
     --tmpfs "$TMPFS_ARG"
 )
 
-# #5203 / #5202 -- the shared compiler cache, OPTIONAL. A runner reaches the
-# NAS only through a SEPARATE cache-only key (user ruling 2026-12-01), never
-# the host's own NAS key: a host directory holding `id_ed25519`,
-# `known_hosts` and `remote` (one line, e.g. `aeon@<nas-ip>:nano-ros/` under an
-# rrsync forced command). It is mounted READ-ONLY; shared-cache.sh copies the
-# key into the tmpfs at 0600 before use. No directory: no mount, no remote,
-# and jobs use this host's own sccache volume only. Runner jobs are
-# merge_group / schedule / dispatch only (check-workflow-runner-isolation),
-# so a runner writes the cache only from agent-enqueued, not always
-# human-reviewed, code: a trusted writer in that limited sense.
-CACHE_KEY_DIR="${NROS_RUNNER_CACHE_KEY_DIR:-$HOME/.config/nano-ros/runner-cache-key}"
-CACHE_KEY_ARGS=()
-if [ -f "$CACHE_KEY_DIR/id_ed25519" ] && [ -f "$CACHE_KEY_DIR/known_hosts" ] \
-    && [ -s "$CACHE_KEY_DIR/remote" ]; then
-    CACHE_KEY_ARGS=(
-        -v "$CACHE_KEY_DIR:/home/runner/.config/nano-ros/runner-cache-key:ro"
-        -e "NROS_SHARED_CACHE_REMOTE=$(head -n 1 "$CACHE_KEY_DIR/remote")"
-        -e NROS_SHARED_CACHE_KEY=/home/runner/.config/nano-ros/runner-cache-key/id_ed25519
-        -e NROS_SHARED_CACHE_KNOWN_HOSTS=/home/runner/.config/nano-ros/runner-cache-key/known_hosts
-        -e "SCCACHE_BASEDIRS=/home/runner/fixture-tree/$(_r="${GH_REPO:-NEWSLabNTU/nano-ros}"; printf %s "${_r##*/}")"
-    )
-elif [ -e "$CACHE_KEY_DIR" ]; then
-    echo "runner-container: $CACHE_KEY_DIR lacks id_ed25519, known_hosts or remote -- the shared cache stays off" >&2
-fi
-
 command -v "$ENGINE" >/dev/null 2>&1 || {
     echo "runner-container: '$ENGINE' not found (set NROS_CONTAINER_ENGINE)" >&2; exit 2; }
 
@@ -339,7 +314,6 @@ if [ "$DO_RUN" -eq 1 ]; then
         -e GH_REPO="${GH_REPO:-NEWSLabNTU/nano-ros}" \
         -e NROS_FIXTURE_TREE_HOME=/home/runner/fixture-tree \
         -e NROS_RUNNER_FRESH_WORK=1 \
-        "${CACHE_KEY_ARGS[@]}" \
         --env-file "$TOKEN_FILE" \
         -e RUNNER_NAME="${RUNNER_NAME:-$NAME}" \
         "$IMAGE"

@@ -118,9 +118,13 @@ asserts that the checkout and its parent are empty, gate
 kept between jobs, is a named volume keyed by role (`nros-runner-fixtures` for
 a scheduled runner, `nros-runner-fixtures-queue` for a queue runner), linked
 from `_work/<repo>/nros-fixture-tree`. The SDK store and the caches are shared.
-A runner joins the shared compiler cache (#5202) only through a separate
-cache-only NAS key in `~/.config/nano-ros/runner-cache-key/` on the host,
-mounted read-only; with no such directory it uses the host's own sccache.
+A runner joins the shared compiler cache (#5202) through a 0600 env file on
+its host, `~/.config/nano-ros/runner-shared-cache.env`, passed with
+`--env-file` (#5392; its contents are in `scripts/build/shared-cache.sh`'s
+header). With no such file it uses the host's own sccache. Its
+`SCCACHE_BASEDIRS` names both build roots, `/home/runner/_work` and
+`/home/runner/fixture-tree`, since the fixture tree no longer lives under
+`_work`.
 
 ### Capacity: one runner serialises the queue
 
