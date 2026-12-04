@@ -1,0 +1,1 @@
+Taking the entity census of a standalone C/C++ project now reuses one host build of the nano-ros runtime across projects instead of compiling it again for each. Measured over four template projects, the second to fourth took 9 to 28 seconds instead of about 50, and the four together used 1.0 GB of disk instead of 2.85 GB.

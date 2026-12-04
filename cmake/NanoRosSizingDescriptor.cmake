@@ -676,6 +676,15 @@ endfunction()
 # carriers' union and the descriptor's rows describe one runtime.
 function(nros_sizing_descriptor_cargo_env _out_var)
     set(${_out_var} "" PARENT_SCOPE)
+    # Issue 2235 -- the census's own host build is sizing-insensitive: it
+    # counts what the sources create, on crate defaults with no seeds
+    # (`NROS_LEAF_CENSUS_HOST`). Naming the leaf's descriptor to cargo there
+    # sized nothing the census reads, and put a per-leaf PATH into the shared
+    # cargo dir's key (issue 1700's rekey), so no two leaves' census builds
+    # could share a runtime.
+    if(NOT "$ENV{NROS_LEAF_CENSUS_HOST}" STREQUAL "")
+        return()
+    endif()
     get_property(_entries GLOBAL PROPERTY NROS_SIZING_RUNTIME_ENTRIES)
     if(_entries)
         list(REMOVE_DUPLICATES _entries)
