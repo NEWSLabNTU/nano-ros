@@ -23,6 +23,7 @@ nros_cross_toolchain_resolve(
     TOOL         riscv-none-elf-gcc
     PREFIXES     riscv-none-elf
     OVERRIDE_VAR NROS_RISCV_NONE_ELF_PREFIX
+    ROOT_VAR     RISCV_NONE_ELF_GCC_DIR
     OUT_PREFIX   _NROS_RV32_PREFIX
     OUT_ORIGIN   _NROS_RV32_ORIGIN)
 nros_cross_toolchain_report(

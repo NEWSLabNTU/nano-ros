@@ -748,15 +748,22 @@ board and RMW packages are self-contained.
 
 ### W17 - Follow-up: the names W15 left exempt
 
-- **Status:** OPEN (after W16; ruled 2026-11-21). The two settings are
-  done: issue 2918's fix made `NROS_HEAP_SIZE` and `NROS_BAREMETAL_STACK_KB`
-  retired spellings of `memory.heap_bytes` and `memory.app_stack_bytes`,
-  refused naming the replacement. The two resource names wait on a ruling:
-  `nros locate tool` does not read `NROS_RISCV64_PREFIX` while all three
-  build-side resolvers do, a `[tool.*]` row has no `env` field, and the
-  variable names a prefix (directory and triple), not an install root; and
-  Orin SPE is unsupported (phase-418 closed its FSP provisioning item), so
-  `NV_SPE_FSP_DIR` has no version to pin.
+- **Status:** DONE (2026-12-04). The two settings came first: issue 2918's
+  fix made `NROS_HEAP_SIZE` and `NROS_BAREMETAL_STACK_KB` retired spellings of
+  `memory.heap_bytes` and `memory.app_stack_bytes`, refused naming the
+  replacement. The resource names were ruled 2026-12-04:
+  - `NROS_RISCV64_PREFIX` is retired. A `[tool.*]` row gains `env` (an
+    install root) and `retired_env`; `[tool.riscv-none-elf-gcc]` has
+    `env = "RISCV_NONE_ELF_GCC_DIR"`. `nros locate tool`, the shell, cmake and
+    Rust resolvers (and the test-side probe, a fourth copy that had drifted)
+    read it first and search `<root>/bin/<triple>-gcc`; the old prefix is
+    refused naming the root and the conversion. The real bug was that
+    `nros locate tool` never read the old variable while the builds did.
+    `check-cross-toolchain-provenance` R5 holds each cmake `ROOT_VAR` equal to
+    its row's `env`.
+  - `NV_SPE_FSP_DIR` stays a `read` exemption: Orin SPE is unsupported
+    (phase-418 closed 418.4), so there is no version to pin, and a `[gated.*]`
+    row would claim support. The `fsp` feature is not deleted here.
 - W15 exempted four names in the `read` list that a later stage should
   revisit:
   - `NROS_HEAP_SIZE` and `NROS_BAREMETAL_STACK_KB` are SETTINGS (the
@@ -770,6 +777,8 @@ board and RMW packages are self-contained.
     the NXP and TI ones, once its pinned version is established.
 - **Acceptance:** each name is a registry row or a resource row and leaves
   the `read` list; a retired spelling is refused naming its replacement.
+  Amended by the 2026-12-04 ruling: `NV_SPE_FSP_DIR` stays in the `read`
+  list, its reason naming the unsupported board.
 
 ### W18 - Follow-up: the `freertos-posix` Rust road's lasting test
 

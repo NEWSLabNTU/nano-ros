@@ -57,8 +57,12 @@ doctor:
     fi
     # shellcheck source=scripts/build/riscv64-toolchain.sh
     source scripts/build/riscv64-toolchain.sh
-    _rv_prefix="$(nros_riscv64_prefix)"
-    if [ -n "$_rv_prefix" ]; then
+    # phase-581 W17 -- a refusal (the retired NROS_RISCV64_PREFIX, or a
+    # RISCV_NONE_ELF_GCC_DIR with no compiler) is a failure, not "no toolchain".
+    if ! _rv_prefix="$(nros_riscv64_prefix)"; then
+        echo "  [REFUSED] riscv64 toolchain (the reason is printed above)"
+        fail=1
+    elif [ -n "$_rv_prefix" ]; then
         echo "  [OK] ${_rv_prefix}-gcc ($(nros_riscv64_tool gcc))"
         # issue 0657 — probe the QUESTION (can this toolchain preprocess a TU
         # that needs libc headers?), not one libc's answer to it. Two shapes
@@ -162,7 +166,10 @@ build-examples:
     # provisioned toolchain does not contain. Exported here so the lane's cargo
     # builds and its cmake ones use the same compiler.
     nros_riscv64_export_cc
-    if [ -z "$(nros_riscv64_prefix)" ]; then
+    if ! _rv_prefix="$(nros_riscv64_prefix)"; then
+        exit 1  # refused; the reason is printed above (phase-581 W17)
+    fi
+    if [ -z "$_rv_prefix" ]; then
         nros_lane_skip_note threadx-riscv64 "Skipping ThreadX QEMU RISC-V examples (no riscv64 bare-metal gcc: run nros setup rv-virt-threadx)"
         exit 0
     fi
@@ -224,7 +231,10 @@ build-fixture-extras:
     # provisioned toolchain does not contain. Exported here so the lane's cargo
     # builds and its cmake ones use the same compiler.
     nros_riscv64_export_cc
-    if [ -z "$(nros_riscv64_prefix)" ]; then
+    if ! _rv_prefix="$(nros_riscv64_prefix)"; then
+        exit 1  # refused; the reason is printed above (phase-581 W17)
+    fi
+    if [ -z "$_rv_prefix" ]; then
         nros_lane_skip_note threadx-riscv64 "no riscv64 bare-metal gcc (run: nros setup rv-virt-threadx)"; exit 0
     fi
     echo "Building ThreadX-RV64 test fixtures..."
@@ -288,7 +298,9 @@ build-fixture-extras:
         echo "  → skipping ThreadX-RV64 Cyclone fixtures (NROS_THREADX_RV64_CYCLONEDDS_FIXTURES=0 opt-out)"
     elif ! { source scripts/build/fixture-lane.sh; nros_lane_wants_rmw threadx-riscv64 cyclonedds; }; then
         echo "  → ThreadX-RV64 Cyclone fixtures: this run selects no threadx-riscv64 cyclonedds row"
-    elif [ -z "$(nros_riscv64_prefix)" ]; then
+    elif ! _rv_prefix="$(nros_riscv64_prefix)"; then
+        exit 1  # refused; the reason is printed above (phase-581 W17)
+    elif [ -z "$_rv_prefix" ]; then
         # Issue 1758 — the run selected these rows, so a missing prerequisite is
         # a missing prerequisite: named or coordinate-scoped ⇒ FAILURE.
         nros_lane_skip_note threadx-riscv64 "Cyclone fixtures need a riscv64 bare-metal gcc to self-provision Cyclone (nros setup rv-virt-threadx)"

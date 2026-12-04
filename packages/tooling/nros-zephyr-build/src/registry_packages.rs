@@ -61,6 +61,7 @@ pub const RESOURCE_ENV_VARS: &[&str] = &[
     "NUTTX_DIR",
     "NXP_FREERTOS_S32ZE_DIR",
     "PX4_AUTOPILOT_DIR",
+    "RISCV_NONE_ELF_GCC_DIR",
     "S32_RTD_PATH",
     "THREADX_DIR",
     "TI_ARM_CLANG_ROOT",

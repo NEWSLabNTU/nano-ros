@@ -2365,9 +2365,13 @@ ref = \"0123456789abcdef0123456789abcdef01234567\"
 /// provisioned entirely by `nros setup` could not build this platform at all.
 ///
 /// The shell twin is `scripts/build/riscv64-toolchain.sh` and the cmake twin is
-/// in `cmake/toolchain/riscv64-threadx.cmake`; all three read the same order and
-/// honour `NROS_RISCV64_PREFIX` first. Three spellings exist because the three
-/// build systems cannot call each other — not because the rule differs.
+/// in `cmake/toolchain/NanoRosCrossToolchain.cmake`; all three read the same
+/// order, and so does `nros locate tool riscv-none-elf-gcc`. First is the
+/// index row's `env`, `RISCV_NONE_ELF_GCC_DIR`: an install ROOT searched as
+/// `<root>/bin/<triple>-gcc` over the four triples (phase-581 W17). The retired
+/// `NROS_RISCV64_PREFIX` is refused naming it. Three spellings exist because
+/// the three build systems cannot call each other — not because the rule
+/// differs.
 pub mod riscv64 {
     use std::path::PathBuf;
 
@@ -2382,6 +2386,63 @@ pub mod riscv64 {
 
     fn sdk_store() -> PathBuf {
         crate::store::root().join("sdk")
+    }
+
+    /// The `[tool.riscv-none-elf-gcc]` row's `env` (phase-581 W17).
+    pub const ROOT_ENV: &str = "RISCV_NONE_ELF_GCC_DIR";
+    /// Its retired override, a PREFIX only the build side read.
+    pub const RETIRED_ENV: &str = "NROS_RISCV64_PREFIX";
+
+    /// The refusal of [`RETIRED_ENV`], naming [`ROOT_ENV`] and how a prefix
+    /// converts. Pure, so it is unit-tested.
+    pub fn retired_message(prefix: &str) -> String {
+        let root = std::path::Path::new(prefix)
+            .parent()
+            .and_then(|bin| bin.parent())
+            .map(|r| r.display().to_string())
+            .unwrap_or_else(|| "<the directory holding bin/>".into());
+        format!(
+            "{RETIRED_ENV} is retired: set {ROOT_ENV} to the install ROOT, the \
+             directory holding bin/. For {RETIRED_ENV}={prefix} that is {ROOT_ENV}={root}"
+        )
+    }
+
+    /// `<root>/bin/<triple>-<suffix>` for the first of [`CANDIDATES`] whose
+    /// `gcc` is there. Pure over the filesystem, so it is unit-tested.
+    pub fn in_root(root: &std::path::Path, suffix: &str) -> Option<PathBuf> {
+        let bin = root.join("bin");
+        CANDIDATES
+            .iter()
+            .find(|t| bin.join(format!("{t}-gcc")).is_file())
+            .map(|t| bin.join(format!("{t}-{suffix}")))
+    }
+
+    /// The env rung: refuses the retired override, then answers [`ROOT_ENV`].
+    /// A root that holds no candidate is refused too, never fallen through: the
+    /// user named a toolchain, and building with another would hide that.
+    fn env_rung(suffix: &str) -> Option<String> {
+        // Literal names at the read, so the config-reads gate sees them.
+        if let Ok(prefix) = std::env::var("NROS_RISCV64_PREFIX")
+            && !prefix.is_empty()
+        {
+            panic!("{}", retired_message(&prefix));
+        }
+        let root = std::env::var("RISCV_NONE_ELF_GCC_DIR")
+            .ok()
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)?;
+        match in_root(&root, suffix) {
+            Some(p) => Some(p.to_string_lossy().into_owned()),
+            None => panic!(
+                "{ROOT_ENV}={} holds none of {} under bin/",
+                root.display(),
+                CANDIDATES
+                    .iter()
+                    .map(|t| format!("{t}-gcc"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        }
     }
 
     /// The store's `riscv-none-elf-gcc` at the PINNED version, if provisioned.
@@ -2425,10 +2486,8 @@ pub mod riscv64 {
     /// toolchain at all — the caller decides whether that is a skip or an error,
     /// and this function never guesses on its behalf.
     pub fn tool(suffix: &str) -> Option<String> {
-        if let Ok(prefix) = std::env::var("NROS_RISCV64_PREFIX")
-            && !prefix.is_empty()
-        {
-            return Some(format!("{prefix}-{suffix}"));
+        if let Some(p) = env_rung(suffix) {
+            return Some(p);
         }
         if let Some(bin) = store_bin() {
             let p = bin.join(format!("riscv-none-elf-{suffix}"));
@@ -2457,6 +2516,35 @@ pub mod riscv64 {
                 })
             })
             .unwrap_or(false)
+    }
+}
+
+#[cfg(test)]
+mod riscv64_tests {
+    use super::riscv64::*;
+
+    #[test]
+    fn a_retired_prefix_converts_to_its_install_root() {
+        let m = retired_message("/opt/x/bin/riscv64-unknown-elf");
+        assert!(m.contains("RISCV_NONE_ELF_GCC_DIR=/opt/x"), "{m}");
+        assert!(m.contains("NROS_RISCV64_PREFIX is retired"), "{m}");
+    }
+
+    #[test]
+    fn an_install_root_is_searched_over_every_triple() {
+        let root = std::env::temp_dir().join(format!("nros-w17-rv-{}", std::process::id()));
+        let bin = root.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        assert_eq!(in_root(&root, "gcc"), None);
+        std::fs::write(bin.join("riscv64-unknown-elf-gcc"), "").unwrap();
+        assert_eq!(
+            in_root(&root, "ar"),
+            Some(bin.join("riscv64-unknown-elf-ar"))
+        );
+        // The pinned triple wins when both are there.
+        std::fs::write(bin.join("riscv-none-elf-gcc"), "").unwrap();
+        assert_eq!(in_root(&root, "gcc"), Some(bin.join("riscv-none-elf-gcc")));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }
 

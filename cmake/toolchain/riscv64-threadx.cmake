@@ -21,10 +21,11 @@ set(CMAKE_SYSTEM_PROCESSOR  riscv64)
 # provisions xPack's `riscv-none-elf-*` (the portable dist, installed by
 # `nros setup` on every supported host); hardcoding Ubuntu's
 # `riscv64-unknown-elf-*` here meant a provisioned host configured with a
-# compiler it did not have. Same candidate order and the same
-# `NROS_RISCV64_PREFIX` override as the shell twin
-# (scripts/build/riscv64-toolchain.sh) and the Rust one
-# (`nros_build_helpers::riscv64`).
+# compiler it did not have. Same candidate order and the same override as the
+# shell twin (scripts/build/riscv64-toolchain.sh), the Rust one
+# (`nros_build_paths::riscv64`) and `nros locate tool riscv-none-elf-gcc`: the
+# index row's `env`, RISCV_NONE_ELF_GCC_DIR, an install root. The retired
+# NROS_RISCV64_PREFIX is refused naming it (phase-581 W17).
 #
 # issue 1117 — the resolution ORDER this file already had (override, then store,
 # then PATH) is now the shared one, and it reports what it picked. The store
@@ -37,14 +38,15 @@ include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCrossToolchain.cmake")
 nros_cross_toolchain_resolve(
     TOOL         riscv-none-elf-gcc
     PREFIXES     riscv-none-elf riscv64-unknown-elf riscv64-none-elf riscv64-elf
-    OVERRIDE_VAR NROS_RISCV64_PREFIX
+    ROOT_VAR     RISCV_NONE_ELF_GCC_DIR
+    RETIRED_VAR  NROS_RISCV64_PREFIX
     OUT_PREFIX   _NROS_RISCV64_PREFIX
     OUT_ORIGIN   _NROS_RISCV64_ORIGIN)
 nros_cross_toolchain_report(
     TOOL   riscv-none-elf-gcc
     PREFIX "${_NROS_RISCV64_PREFIX}"
     ORIGIN "${_NROS_RISCV64_ORIGIN}"
-    OVERRIDE_VAR NROS_RISCV64_PREFIX)
+    ROOT_VAR RISCV_NONE_ELF_GCC_DIR)
 
 set(CMAKE_C_COMPILER    ${_NROS_RISCV64_PREFIX}-gcc)
 set(CMAKE_CXX_COMPILER  ${_NROS_RISCV64_PREFIX}-g++)

@@ -81,6 +81,9 @@ pub fn run(args: Args) -> Result<()> {
             args.tool,
             p.display()
         ),
+        Err(miss @ (ToolMiss::EnvNotDir { .. } | ToolMiss::Retired { .. })) => {
+            bail!("{}", miss.env_message(&args.tool).unwrap_or_default())
+        }
         Err(ToolMiss::NotInstalled { version, tried }) => {
             // Name every path tried. "Not installed" and "installed where I did
             // not look" printed the same line before, and they need different
@@ -113,11 +116,62 @@ pub(crate) enum ToolMiss {
         version: String,
         tried: Vec<PathBuf>,
     },
+    /// The row's `env` is set and names something that is not a directory.
+    EnvNotDir { var: String, path: PathBuf },
+    /// A retired override is set; `env` is the row's live variable.
+    Retired { var: String, env: String },
+}
+
+impl ToolMiss {
+    /// The text of the two environment misses, shared by `nros dev sdk path`
+    /// and `nros locate tool`; `None` for the others, which each caller words.
+    pub(crate) fn env_message(&self, tool: &str) -> Option<String> {
+        match self {
+            ToolMiss::EnvNotDir { var, path } => Some(format!(
+                "{var}={} is not a directory. It names the install ROOT of {tool}, the \
+                 directory holding bin/",
+                path.display()
+            )),
+            ToolMiss::Retired { var, env } => Some(format!(
+                "{var} is retired: set {env} to the install ROOT of {tool} instead, the \
+                 directory holding bin/. A prefix converts by dropping its last two parts: \
+                 {var}=/opt/x/bin/riscv64-unknown-elf becomes {env}=/opt/x"
+            )),
+            _ => None,
+        }
+    }
+}
+
+/// RFC-0103 D3 rung 2 for a tool row (phase-581 W17): a retired override is
+/// refused naming the live one, then the row's `env`, an install root. `get`
+/// reads one variable, so a test need not touch the process environment.
+pub(crate) fn tool_env_rung(
+    entry: &crate::orchestration::sdk_index::ToolPackage,
+    get: &dyn Fn(&str) -> Option<String>,
+    require: bool,
+) -> Option<std::result::Result<PathBuf, ToolMiss>> {
+    let env = entry.env.as_ref()?;
+    let set = |k: &str| get(k).filter(|v| !v.is_empty());
+    if let Some(var) = entry.retired_env.iter().find(|k| set(k).is_some()) {
+        return Some(Err(ToolMiss::Retired {
+            var: var.clone(),
+            env: env.clone(),
+        }));
+    }
+    let path = PathBuf::from(set(env)?);
+    if require && !path.is_dir() {
+        return Some(Err(ToolMiss::EnvNotDir {
+            var: env.clone(),
+            path,
+        }));
+    }
+    Some(Ok(path))
 }
 
 /// Where a `[tool.<name>]` of the index is — THE answer `nros dev sdk path` and
 /// `nros locate tool <name>` both print (RFC-0103 D3 for a tool row: the
-/// project's `[tools]` row, then the store at the pin, then fail).
+/// row's `env`, then the project's `[tools]` row, then the store at the pin,
+/// then fail).
 ///
 /// Constructed, never enumerated (issue 1546): the candidates are
 /// `<store>/<tool>/<pinned version>` and the legacy flat prefix, both built
@@ -134,6 +188,11 @@ pub(crate) fn tool_path(
             known: index.tool.keys().cloned().collect(),
         });
     };
+
+    // RFC-0103 D3 rung 2 — the row's `env` (phase-581 W17).
+    if let Some(r) = tool_env_rung(entry, &|k| std::env::var(k).ok(), require) {
+        return r;
+    }
 
     // RFC-0103 D3 rung 3 — the project's own `[tools]` row, before the pin.
     if let Some(p) = crate::cmd::locate::project_dir(None)
@@ -213,4 +272,75 @@ fn run_source(index: &SdkIndex, args: &Args) -> Result<()> {
     }
     println!("{}", dir.display());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::orchestration::sdk_index::SdkIndex;
+
+    fn row(extra: &str) -> crate::orchestration::sdk_index::ToolPackage {
+        let raw = format!("[tool.t]\nversion = \"1.0\"\n{extra}");
+        SdkIndex::parse(&raw).unwrap().tool.remove("t").unwrap()
+    }
+
+    fn env_of(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
+        move |k| {
+            pairs
+                .iter()
+                .find(|(n, _)| *n == k)
+                .map(|(_, v)| (*v).to_string())
+        }
+    }
+
+    #[test]
+    fn a_row_without_env_has_no_env_rung() {
+        let get = env_of(&[("T_DIR", "/x")]);
+        assert!(tool_env_rung(&row(""), &get, false).is_none());
+    }
+
+    #[test]
+    fn the_env_rung_answers_the_install_root() {
+        let t = row("env = \"T_DIR\"\n");
+        let get = env_of(&[("T_DIR", "/opt/t")]);
+        let got = tool_env_rung(&t, &get, false).unwrap().unwrap();
+        assert_eq!(got, PathBuf::from("/opt/t"));
+        // Unset or empty falls through to the next rung.
+        assert!(tool_env_rung(&t, &env_of(&[]), false).is_none());
+        assert!(tool_env_rung(&t, &env_of(&[("T_DIR", "")]), false).is_none());
+    }
+
+    #[test]
+    fn a_required_env_root_must_be_a_directory() {
+        let t = row("env = \"T_DIR\"\n");
+        let get = env_of(&[("T_DIR", "/nonexistent/w17-root")]);
+        match tool_env_rung(&t, &get, true) {
+            Some(Err(m @ ToolMiss::EnvNotDir { .. })) => {
+                assert!(m.env_message("t").unwrap().contains("T_DIR="));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_retired_override_is_refused_naming_the_live_one() {
+        let t = row("env = \"T_DIR\"\nretired_env = [\"OLD_PREFIX\"]\n");
+        // Refused even when the live variable is set too.
+        let get = env_of(&[("OLD_PREFIX", "/opt/x/bin/t"), ("T_DIR", "/opt/x")]);
+        match tool_env_rung(&t, &get, false) {
+            Some(Err(m @ ToolMiss::Retired { .. })) => {
+                let msg = m.env_message("t").unwrap();
+                assert!(msg.contains("OLD_PREFIX is retired"), "{msg}");
+                assert!(msg.contains("set T_DIR"), "{msg}");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_retired_override_needs_a_live_env() {
+        let raw = "[tool.t]\nversion = \"1.0\"\nretired_env = [\"OLD\"]\n";
+        let err = SdkIndex::parse(raw).unwrap().validate().unwrap_err();
+        assert!(format!("{err:#}").contains("no `env`"), "{err:#}");
+    }
 }

@@ -15,11 +15,14 @@
 #
 #   shell  — this file (`nros_riscv64_prefix`, `nros_riscv64_tool`)
 #   cmake  — `_nros_riscv64_find_prefix()` in cmake/toolchain/riscv64-threadx.cmake
-#   rust   — `nros_build_helpers::riscv64::prefix()`
+#   rust   — `nros_build_paths::riscv64::tool()`
 #
-# All three read the same candidate order, and all three honour
-# `NROS_RISCV64_PREFIX` first so a host with a fourth toolchain can say so
-# without a patch.
+# All three read the same candidate order, and so does `nros locate tool
+# riscv-none-elf-gcc`. First is the index row's `env`, `RISCV_NONE_ELF_GCC_DIR`:
+# an install ROOT, searched as `<root>/bin/<triple>-gcc` over the four triples,
+# so a host with another toolchain can say so without a patch (phase-581 W17).
+# The retired `NROS_RISCV64_PREFIX` (a prefix only the build side read, so the
+# CLI and the build could disagree) is refused, naming the root variable.
 #
 # Order: the SDK store before `PATH`, because the store holds the version the
 # index PINS — the same rule issue 0500 established for Corrosion, where a stale
@@ -37,6 +40,37 @@ _NROS_RV64_HERE="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 . "$_NROS_RV64_HERE/../lib/sdk-pin.sh"
 # shellcheck source=scripts/lib/store-root.sh
 . "$_NROS_RV64_HERE/../lib/store-root.sh"
+
+_NROS_RV64_TRIPLES="riscv-none-elf riscv64-unknown-elf riscv64-none-elf riscv64-elf"
+
+# _nros_riscv64_env_root
+#
+# The env rung (phase-581 W17): refuses the retired NROS_RISCV64_PREFIX, then
+# prints "<bin dir> <triple>" for RISCV_NONE_ELF_GCC_DIR, or nothing when it is
+# unset. A root holding no candidate is refused, never fallen through: the user
+# named a toolchain, and building with another would hide that.
+_nros_riscv64_env_root() {
+    if [ -n "${NROS_RISCV64_PREFIX:-}" ]; then
+        local root
+        root="$(dirname "$(dirname "$NROS_RISCV64_PREFIX")")"
+        printf '%s\n' \
+            "riscv64-toolchain: NROS_RISCV64_PREFIX is retired: set" \
+            "  RISCV_NONE_ELF_GCC_DIR to the install ROOT, the directory holding bin/." \
+            "  For NROS_RISCV64_PREFIX=$NROS_RISCV64_PREFIX that is RISCV_NONE_ELF_GCC_DIR=$root" >&2
+        return 1
+    fi
+    [ -n "${RISCV_NONE_ELF_GCC_DIR:-}" ] || return 0
+    local t
+    for t in $_NROS_RV64_TRIPLES; do
+        if [ -x "$RISCV_NONE_ELF_GCC_DIR/bin/${t}-gcc" ]; then
+            printf '%s %s' "$RISCV_NONE_ELF_GCC_DIR/bin" "$t"
+            return 0
+        fi
+    done
+    printf 'riscv64-toolchain: RISCV_NONE_ELF_GCC_DIR=%s holds none of %s under bin/\n' \
+        "$RISCV_NONE_ELF_GCC_DIR" "$_NROS_RV64_TRIPLES (each with -gcc)" >&2
+    return 1
+}
 
 # _nros_riscv64_store_bin
 #
@@ -84,8 +118,10 @@ _nros_riscv64_report_unpinned() {
 # is present. Never guesses: a caller that gets an empty string must skip or
 # fail, and say which.
 nros_riscv64_prefix() {
-    if [ -n "${NROS_RISCV64_PREFIX:-}" ]; then
-        printf '%s' "$NROS_RISCV64_PREFIX"
+    local env_hit
+    env_hit="$(_nros_riscv64_env_root)" || return 1
+    if [ -n "$env_hit" ]; then
+        printf '%s' "${env_hit#* }"
         return 0
     fi
 
@@ -98,7 +134,7 @@ nros_riscv64_prefix() {
 
     # 2. whatever is on PATH, in the order a bare-metal rv64 build can use.
     local cand
-    for cand in riscv-none-elf riscv64-unknown-elf riscv64-none-elf riscv64-elf; do
+    for cand in $_NROS_RV64_TRIPLES; do
         if command -v "${cand}-gcc" >/dev/null 2>&1; then
             printf '%s' "$cand"
             return 0
@@ -109,9 +145,16 @@ nros_riscv64_prefix() {
 
 # nros_riscv64_bindir
 #
-# The directory holding the resolved prefix's binaries, when it came from the
-# SDK store (empty when it came from `PATH`, where the caller needs no hint).
+# The directory holding the resolved prefix's binaries, when it came from
+# RISCV_NONE_ELF_GCC_DIR or the SDK store (empty when it came from `PATH`, where
+# the caller needs no hint).
 nros_riscv64_bindir() {
+    local env_hit
+    env_hit="$(_nros_riscv64_env_root 2>/dev/null)" || return 1
+    if [ -n "$env_hit" ]; then
+        printf '%s' "${env_hit%% *}"
+        return 0
+    fi
     _nros_riscv64_store_bin
     return 0
 }
@@ -123,7 +166,7 @@ nros_riscv64_bindir() {
 nros_riscv64_tool() {
     local suffix="${1:?nros_riscv64_tool: suffix (gcc, g++, ar, …)}"
     local prefix bindir
-    prefix="$(nros_riscv64_prefix)"
+    prefix="$(nros_riscv64_prefix)" || return 1
     [ -n "$prefix" ] || return 0
     bindir="$(nros_riscv64_bindir)"
     if [ -n "$bindir" ] && [ -x "$bindir/${prefix}-${suffix}" ]; then

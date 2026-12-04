@@ -459,6 +459,15 @@ dist.macos-arm64 = { url = "https://github.com/zephyrproject-rtos/sdk-ng/release
 [tool.riscv-none-elf-gcc]
 version = "14.2-nros1"
 need = "opt-in"
+# `env` names an install ROOT (the directory holding `bin/`), read first by
+# `nros locate tool riscv-none-elf-gcc` and by all three build-side resolvers
+# (scripts/build/riscv64-toolchain.sh, cmake/toolchain/NanoRosCrossToolchain.cmake,
+# nros_build_paths::riscv64), each searching <root>/bin/<triple>-gcc over the
+# same four triples (phase-581 W17). NROS_RISCV64_PREFIX named a PREFIX
+# (`<dir>/bin/<triple>`) that only the build side read, so `nros locate` and the
+# build could disagree; it is refused now, naming RISCV_NONE_ELF_GCC_DIR.
+env = "RISCV_NONE_ELF_GCC_DIR"
+retired_env = ["NROS_RISCV64_PREFIX"]
 smoke = [
     { run = "bin/riscv-none-elf-gcc --version", expect = "riscv-none-elf-gcc" },
 ]
