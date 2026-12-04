@@ -2355,6 +2355,35 @@ cpp-runtime:
         "$gen/nros-cpp-tests-runtime"/stub_rmw_backend.o \
         "$nros_cpp_lib" -lpthread -ldl -lm
     "$gen/nros-cpp-tests-runtime"/client_future_and_request_id_runtime
+    # issue 3113 -- the image entry constructs a stock `X(const NodeOptions&)`
+    # component: its Node base opens on the entry's handle (launch name,
+    # namespace, executor), the scope does not leak, a NodeHandle component
+    # still works, and RCLCPP_COMPONENTS_REGISTER_NODE accepts both shapes.
+    # Run hosted on the stub, and syntax-checked freestanding (the entry runs
+    # on RTOS boards).
+    _cnr=packages/api/nros-cpp/tests/compile/component_nodeoptions_runtime.cpp
+    test -f "$_cnr" || { echo "ERROR: $_cnr is MISSING -- this check would pass on absence." >&2; exit 1; }
+    echo "  - image entry constructs a stock NodeOptions component (runtime + freestanding, issue 3113)"
+    "$_cxx" -std=c++17 -DNROS_CPP_STD=1 -fno-exceptions -fno-rtti \
+        -I"$cppgen" \
+        -I"$cgen" \
+        -Ipackages/api/nros-cpp/include \
+        -Ipackages/api/nros-c/include \
+        -Ipackages/core/nros-rmw-abi/include \
+        -Ipackages/platform/nros-platform-api/include \
+        -Ipackages/api/nros-c/tests/run \
+        -o "$gen/nros-cpp-tests-runtime"/component_nodeoptions_runtime \
+        "$_cnr" \
+        "$gen/nros-cpp-tests-runtime"/stub_rmw_backend.o \
+        "$nros_cpp_lib" -lpthread -ldl -lm
+    "$gen/nros-cpp-tests-runtime"/component_nodeoptions_runtime
+    "$_cxx" -fsyntax-only -std=c++14 -fno-exceptions -fno-rtti \
+        -I"$cppgen" -I"$cgen" \
+        -Ipackages/api/nros-cpp/include -Ipackages/api/nros-c/include \
+        -Ipackages/core/nros-rmw-abi/include \
+        -Ipackages/platform/nros-platform-api/include \
+        -Ipackages/api/nros-c/tests/run \
+        "$_cnr"
     # issue 2055 -- the client most rclcpp components write: a member
     # Client<S>::SharedPtr holding create_client<S>(name), and
     # async_send_request(request, callback) whose callback runs from the

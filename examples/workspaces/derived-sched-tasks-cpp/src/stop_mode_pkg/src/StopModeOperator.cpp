@@ -7,6 +7,8 @@
 
 #include "stop_mode_pkg/StopModeOperator.hpp"
 
+#include <rclcpp_components/register_node_macro.hpp>
+
 #include <cstdio>
 
 namespace stop_mode_pkg {
@@ -20,8 +22,8 @@ void StopModeOperator::on_timer() {
     count_++;
 }
 
-StopModeOperator::StopModeOperator(::rclcpp::NodeHandle h)
-    : ::rclcpp::NodeWithTimers<1>(h, "stop_mode_operator") {
+StopModeOperator::StopModeOperator(const ::rclcpp::NodeOptions& options)
+    : ::rclcpp::NodeWithTimers<1>("stop_mode_operator", options) {
     // Line-buffer stdout so each tick flushes immediately when piped.
     ::setvbuf(stdout, nullptr, _IOLBF, 0);
     pub_ = create_publisher_in<std_msgs::msg::Int32>("/system/stop_mode/control");
@@ -29,3 +31,5 @@ StopModeOperator::StopModeOperator(::rclcpp::NodeHandle h)
 }
 
 } // namespace stop_mode_pkg
+
+RCLCPP_COMPONENTS_REGISTER_NODE(stop_mode_pkg::StopModeOperator)

@@ -107,7 +107,7 @@ static int32_t __nros_entry_setup() {
     {
         ::rclcpp::NodeHandle __h(::rclcpp::global_handle(), "talker", nullptr);
         if (!__h.valid()) return static_cast<int32_t>(::rclcpp::ErrorCode::NotInitialized);
-        __nros_comp_0 = new (__nros_comp_buf_0) ::talker_pkg::Talker(__h);
+        __nros_comp_0 = ::rclcpp::detail::construct_component< ::talker_pkg::Talker>(__nros_comp_buf_0, __h);
         if (!__nros_comp_0->ok()) {
             ::rclcpp::detail::report_component_failure("talker", __nros_comp_0->error_what(), __nros_comp_0->error_code());
             return __nros_comp_0->error_code();

@@ -92,7 +92,7 @@
         ::rclcpp::detail::DeclaredCallbackGroups __nros_groups_{{ idx }}{"{{ n.declared_callback_groups | c_str }}", 0u};
         ::rclcpp::detail::declared_callback_groups_scope() = &__nros_groups_{{ idx }};
 {%- endif %}
-        __nros_comp_{{ idx }} = new (__nros_comp_buf_{{ idx }}) ::{{ n.class }}(__h);
+        __nros_comp_{{ idx }} = ::rclcpp::detail::construct_component< ::{{ n.class }}>(__nros_comp_buf_{{ idx }}, __h);
 {%- if n.declared_callback_groups %}
         ::rclcpp::detail::declared_callback_groups_scope() = nullptr;
         ::rclcpp::detail::finish_declared_callback_groups(*__nros_comp_{{ idx }}, __nros_groups_{{ idx }});
