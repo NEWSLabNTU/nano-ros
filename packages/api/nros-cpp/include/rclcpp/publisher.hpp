@@ -245,7 +245,7 @@ template <typename M> class Publisher {
     /// dropped, as upstream's `void` is, and a failure is logged instead
     /// (`detail::PublishResult`).
 #if defined(NROS_CPP_STD) // hosted-family: ported-publish
-    ::rclcpp::detail::PublishResult publish(const M& msg) {
+    ::rclcpp::detail::PublishResult publish(const M& msg) const {
         const Result r = initialized_ ? Result(M::ffi_publish(storage_, &msg))
                                       : Result(::rclcpp::ErrorCode::NotInitialized);
         if (!r.ok()) ::rclcpp::detail::report_failed_publish<M>(get_topic_name(), r.raw());
@@ -258,7 +258,8 @@ template <typename M> class Publisher {
     /// serializes, so this publishes `*msg` and the message is freed when the
     /// call returns, as it would be after upstream's call. A null pointer, which
     /// upstream throws on, is refused with `InvalidArgument` and logged.
-    template <typename D>::rclcpp::detail::PublishResult publish(::std::unique_ptr<M, D> msg) {
+    template <typename D>
+    ::rclcpp::detail::PublishResult publish(::std::unique_ptr<M, D> msg) const {
         if (!msg) {
             const Result r(::rclcpp::ErrorCode::InvalidArgument);
             ::rclcpp::detail::report_failed_publish<M>(get_topic_name(), r.raw());
@@ -268,7 +269,7 @@ template <typename M> class Publisher {
     }
 #endif
 #else
-    Result publish(const M& msg) {
+    Result publish(const M& msg) const {
         if (!initialized_) return Result(::rclcpp::ErrorCode::NotInitialized);
         return Result(M::ffi_publish(storage_, &msg));
     }
@@ -280,14 +281,16 @@ template <typename M> class Publisher {
     /// the receive side's `take_serialized` does. ADOPT-BOUNDED: the payload
     /// is a `(data, len)` pair, not an `rclcpp::SerializedMessage`, which owns
     /// a growable buffer through an allocator this API does not have.
-    Result publish_serialized(const uint8_t* data, size_t len) {
+    Result publish_serialized(const uint8_t* data, size_t len) const {
         if (!initialized_) return Result(::rclcpp::ErrorCode::NotInitialized);
         return Result(nros_cpp_publish_raw(storage_, data, len));
     }
 
     /// Renamed to `publish_serialized`; kept one release.
     NROS_CPP_DEPRECATED_MSG("renamed to publish_serialized; call that instead")
-    Result publish_raw(const uint8_t* data, size_t len) { return publish_serialized(data, len); }
+    Result publish_raw(const uint8_t* data, size_t len) const {
+        return publish_serialized(data, len);
+    }
 
     /// Streamed publish.
     ///
@@ -299,7 +302,7 @@ template <typename M> class Publisher {
     /// capped at ~4 KiB) and drains the closure until full.
     ///
     /// `writer` signature: `size_t(uint8_t* chunk, size_t cap)`.
-    template <typename W> Result publish_streamed(size_t total_len, W&& writer) {
+    template <typename W> Result publish_streamed(size_t total_len, W&& writer) const {
         if (!initialized_) return Result(::rclcpp::ErrorCode::NotInitialized);
         struct Ctx {
             W writer;
@@ -593,7 +596,7 @@ template <typename M> class Publisher {
     /// The entity is fine; the assertion
     /// simply did not reach a peer, which is the one thing a caller uses this
     /// for. cyclonedds performs it for real.
-    Result assert_liveliness() {
+    Result assert_liveliness() const {
         if (!initialized_) return Result(::rclcpp::ErrorCode::NotInitialized);
         return Result(nros_cpp_publisher_assert_liveliness(storage_));
     }
@@ -637,7 +640,13 @@ template <typename M> class Publisher {
     // The handle plus the monitor cell pointer and the node's lifecycle gate
     // the runtime stores beside it (`NROS_CPP_PUBLISHER_STORAGE_SIZE`, whose
     // other half is `CppPublisher`'s compile-time assert in publisher.rs).
-    alignas(8) uint8_t storage_[NROS_CPP_PUBLISHER_STORAGE_SIZE];
+    //
+    // `mutable`: sending through the publisher does not change the publisher,
+    // so `publish` is const, as ported code calls it from a const method
+    // through the handle (`void f() const { pub_->publish(m); }`), which
+    // upstream's shallow-const `shared_ptr` allows. The bytes are the
+    // runtime's, which it mutates under its own locking either way.
+    alignas(8) mutable uint8_t storage_[NROS_CPP_PUBLISHER_STORAGE_SIZE];
     char topic_name_[::rclcpp::PUBLISHER_TOPIC_NAME_MAX];
     bool initialized_;
 };

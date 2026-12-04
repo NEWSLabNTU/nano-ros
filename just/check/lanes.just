@@ -2127,6 +2127,34 @@ cpp-runtime:
         "$gen/nros-cpp-tests-runtime"/stub_rmw_backend.o \
         "$nros_cpp_lib" -lpthread -ldl -lm
     "$gen/nros-cpp-tests-runtime"/executor_cancel_runtime
+    # issue 3114 (W3a) -- create_client<S>(name, qos, group), as an Autoware
+    # node on Humble spells it (rmw_qos_profile_services_default + an anonymous
+    # group): hosted it binds Client<S>::SharedPtr and its callback gets the
+    # reply; the future-style client held by value reads its reply on every
+    # target (syntax-checked freestanding).
+    _cgo=packages/api/nros-cpp/tests/compile/client_group_overload_runtime.cpp
+    test -f "$_cgo" || { echo "ERROR: $_cgo is MISSING -- this check would pass on absence." >&2; exit 1; }
+    echo "  - create_client with a callback group (runtime + freestanding, issue 3114)"
+    "$_cxx" -std=c++17 -DNROS_CPP_STD=1 -fno-exceptions -fno-rtti \
+        -I"$cppgen" \
+        -I"$cgen" \
+        -Ipackages/api/nros-cpp/include \
+        -Ipackages/api/nros-c/include \
+        -Ipackages/core/nros-rmw-abi/include \
+        -Ipackages/platform/nros-platform-api/include \
+        -Ipackages/api/nros-c/tests/run \
+        -o "$gen/nros-cpp-tests-runtime"/client_group_overload_runtime \
+        "$_cgo" \
+        "$gen/nros-cpp-tests-runtime"/stub_rmw_backend.o \
+        "$nros_cpp_lib" -lpthread -ldl -lm
+    "$gen/nros-cpp-tests-runtime"/client_group_overload_runtime
+    "$_cxx" -fsyntax-only -std=c++14 -fno-exceptions -fno-rtti \
+        -I"$cppgen" -I"$cgen" \
+        -Ipackages/api/nros-cpp/include -Ipackages/api/nros-c/include \
+        -Ipackages/core/nros-rmw-abi/include \
+        -Ipackages/platform/nros-platform-api/include \
+        -Ipackages/api/nros-c/tests/run \
+        "$_cgo"
     # phase-515 P1/P2 -- rclcpp's executor members with upstream's signatures
     # on an explicit executor: spin_until_future_complete returns SUCCESS
     # without burning its timeout and TIMEOUT no earlier than the budget;
@@ -3336,6 +3364,25 @@ cpp-headers:
         -Ipackages/platform/nros-platform-api/include \
         packages/api/nros-cpp/tests/compile/lifecycle_transition_ids.cpp
     echo "  - the lifecycle node carries rclcpp_lifecycle's surface (phase-417 W4.f)"
+    # issue 3114 (W3c) -- a const method publishes through its handle
+    # (`void f() const { pub_->publish(m); }`, the usual Autoware shape):
+    # `Owned` is deep-const, so the send verbs are const. Freestanding and
+    # hosted, because both surfaces carry `publish`.
+    test -f packages/api/nros-cpp/tests/compile/const_publish_handle.cpp || { \
+        echo "ERROR: const_publish_handle.cpp is MISSING -- this check would pass on absence." >&2; \
+        exit 1; \
+    }
+    for _std in "-std=c++14" "-std=c++17 -DNROS_CPP_STD=1"; do
+        # shellcheck disable=SC2086 # the flags are two words on purpose
+        "$_cxx" -fsyntax-only $_std -fno-exceptions -fno-rtti \
+            -I"$cppgen" \
+            -I"$cgen" \
+            -Ipackages/api/nros-cpp/include \
+            -Ipackages/api/nros-c/include \
+            -Ipackages/platform/nros-platform-api/include \
+            packages/api/nros-cpp/tests/compile/const_publish_handle.cpp
+    done
+    echo "  - a const method publishes through its publisher handle (issue 3114)"
     # Fifteen ledger rows: `register_on_*` (C and Rust had it, C++ did not),
     # the clock, the transition graph as an OBJECT rather than an enum, the
     # managed-entity protocol, and the whole parameter surface forwarded to the
