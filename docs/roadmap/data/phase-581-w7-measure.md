@@ -60,6 +60,44 @@ The island-shaped workspace's Zephyr image states
 `check-knob-delivery` over the rewritten snapshot reports every knob reached
 the compile as resolved.
 
+## A Zephyr Rust image (measured 2026-12-04)
+
+Until W7 a Zephyr Rust image did not read the derived demand: its zenoh
+pools came from the sizing descriptor or the crate default of 8. Measured on
+`main` at 465edc3911 in the same box, the Rust talker
+(`zephyr_talker_node_bringup:zephyr_zenoh`, `examples/zephyr/rust/talker`) on
+`native_sim/native/64`, built with `just zephyr build-one rust/talker zenoh`.
+The C compile defines and the Rust crate's constants are two different
+carriers of one value: the first is cmake's `-D` on the zenoh-pico C build,
+the second is `zpico-sys`'s build script, which reads the forwarded
+`NROS_ZENOH_MAX_*` env rows and writes `shim_constants.rs`.
+
+- **derived**: the in-tree example, unchanged. Its inventory derives 1
+  publisher, 1 subscriber (a runtime subscription), 7 queryables (1
+  transient-local cache + 6 parameter services) and 12 liveliness tokens.
+- **stated 0**: the same image with `[image.zephyr_zenoh.knobs.entity]
+  max_publishers = 0` added for the build and reverted after it (not
+  committed).
+
+| | derived | stated 0 |
+| --- | --- | --- |
+| `CONFIG_NROS_ENTITY_MAX_PUBLISHERS` | `-1` (derive) | `0` |
+| resolved demand, publishers (`NROS_RESOLVED_NROS_ENTITY_MAX_PUBLISHERS`) | 1 | **0** |
+| resolved pool, publishers / subscribers / queryables / liveliness / pending gets (`NROS_RESOLVED_NROS_ZENOH_MAX_*`) | 1 / 1 / 7 / 12 / 4 | **1** / 1 / 7 / 12 / 4 |
+| `-DZPICO_MAX_*` in `build.ninja` (385 compile lines each) | 1 / 1 / 7 / 12 / 4 | 1 / 1 / 7 / 12 / 4 |
+| `zpico-sys` `shim_constants.rs` (`ZPICO_MAX_*`, Rust lane) | 1 / 1 / 7 / 12 / 4 | 1 / 1 / 7 / 12 / 4 |
+
+The stated-0 build re-ran `zpico-sys`'s build script (its `output` and
+`shim_constants.rs` were rewritten during that build; it watches
+`NROS_ENTITY_MAX_PUBLISHERS` and `NROS_ZENOH_MAX_PUBLISHERS`), so its 1 is the
+floor applied to a demand of 0, not a stale constant. It warns as the C
+image does (`NROS_ENTITY_MAX_PUBLISHERS=0, stated by Kconfig ... is BELOW the
+1 this image's entity inventory derives`).
+
+The `.config` still lists `CONFIG_NROS_MAX_*` at `-1`: those are the retired
+spellings' refusal symbols ("Retired -- setting it stops the configure"),
+not pools. No `CONFIG_NROS_ZENOH_MAX_*` symbol exists.
+
 ## Gates
 
 `check-c-array-pool-floors` (31 knob-sized C arrays: 27 guarded, 4
