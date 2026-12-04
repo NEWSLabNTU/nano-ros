@@ -197,7 +197,7 @@ board and RMW packages are self-contained.
 
 ### W7 - Renames, batch 3: the demand and pool split
 
-- **Status:** OPEN (one Zephyr Rust image's pool sizes measured, since a Rust image now reads the derived demand cmake forwards rather than the descriptor or the default of 8; the `nros fix` table test ran in W15 and passes, as W5's)
+- **Status:** DONE (2026-12-04; the last item, a Zephyr Rust image's pool sizes, measured: the Rust lane's zenoh pools equal the C lane's for the derived and a stated-0 demand, floor included; the `nros fix` table test ran in W15 and passes, as W5's; the config-names baseline is empty)
 - **Result:** the six `entity.max_*` core rows and the zenoh pools as
   carriers with no Kconfig symbol; `transitional` and `KCONFIG_PAIRS`
   deleted; a stated demand reaches its pool through the floor (the module,
