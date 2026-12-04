@@ -22,7 +22,11 @@ The rule, for each merge-group run that has not completed:
     run is the entry's verdict;
   - it was created less than MIN_AGE_S ago: KEEP. This covers a lag between
     the queue's own view and the Actions API;
-  - otherwise: CANCEL. No entry is waiting on it.
+  - its ref names no pull request: KEEP;
+  - its pull request MERGED: KEEP. `queue`'s L3 is advisory and outlives the
+    merge on purpose; its red is posted to the pull requests it built;
+  - otherwise: CANCEL. The entry left the queue unmerged, and nothing is
+    waiting on the run.
 
 The runs are read BEFORE the entries. An entry exists before its run is
 created, so any run listed whose entry is still queued finds that entry in the
@@ -37,8 +41,13 @@ cancel every live verdict.
 only mode that touches the network.
 
   cancel-orphan-merge-runs.py --run --repo OWNER/NAME [--dry-run]
-      reads GH_TOKEN (cancels runs; needs actions:write) and QUEUE_TOKEN
-      (reads the merge queue; the queue App's token)
+      reads GH_TOKEN (cancels runs, needs actions:write; files the issue,
+      needs issues:write), QUEUE_TOKEN (reads the merge queue; the queue
+      App's token) and RUN_URL
+
+A red sweep files ONE issue under ISSUE_TITLE and adds nothing while it is
+open (`report_action`): `automation.yml` is exempt from lane-triage, and the
+job runs every 10 minutes.
   cancel-orphan-merge-runs.py --gate        (`just check cancel-orphan-merge-runs`)
   cancel-orphan-merge-runs.py --self-test   the cases alone; every mode runs them first
 """
@@ -46,6 +55,7 @@ only mode that touches the network.
 from __future__ import annotations
 
 import json
+import re
 import os
 import subprocess
 import sys
@@ -53,6 +63,8 @@ from datetime import datetime, timezone
 from typing import Any
 
 MIN_AGE_S = 120
+# The one issue a red sweep files (`report_action`).
+ISSUE_TITLE = "automation.yml `orphans`: the orphaned merge-run sweep is red"
 # Every status the Actions API reports for a run that has not completed.
 OPEN_STATUSES = ("queued", "in_progress", "pending", "waiting", "requested")
 
@@ -72,20 +84,35 @@ def age_s(created_at: str, now: datetime) -> float:
     return (now - t).total_seconds()
 
 
+def pr_of(head_branch: str) -> int | None:
+    """`gh-readonly-queue/main/pr-5444-<base sha>` -> 5444; the ref is the only place it appears."""
+    m = re.match(r"gh-readonly-queue/[^/]+/pr-(\d+)-[0-9a-f]+$", head_branch or "")
+    return int(m.group(1)) if m else None
+
+
 def plan(
-    runs: list[dict[str, Any]], entry_heads: set[str], now: datetime
+    runs: list[dict[str, Any]], entry_heads: set[str], now: datetime, merged: set[int]
 ) -> list[tuple[dict[str, Any], str, str]]:
-    """[(run, "keep"|"cancel", reason)] for every merge-group run that has not completed."""
+    """[(run, "keep"|"cancel", reason)] for every merge-group run that has not completed.
+
+    `merged` holds the pull requests, among these runs' refs, that have merged."""
     out = []
     for r in runs:
         if r.get("event") != "merge_group" or r.get("status") == "completed":
             continue
+        n = pr_of(r.get("head_branch", ""))
         if r["head_sha"] in entry_heads:
             out.append((r, "keep", "its entry is in the queue"))
         elif age_s(r["created_at"], now) < MIN_AGE_S:
             out.append((r, "keep", f"younger than {MIN_AGE_S} s"))
+        elif n is None:
+            out.append((r, "keep", "no pull request number in its ref"))
+        elif n in merged:
+            # `queue`'s L3 is advisory and outlives the merge on purpose: its
+            # red is posted to the pull requests it built (queue-l3-advisory.sh).
+            out.append((r, "keep", f"#{n} merged; an advisory run reports after the merge"))
         else:
-            out.append((r, "cancel", "no queue entry has this head commit"))
+            out.append((r, "cancel", f"#{n} left the queue unmerged and no entry has this head commit"))
     return out
 
 
@@ -112,23 +139,22 @@ def gh(args: list[str], token: str) -> str:
     return p.stdout
 
 
-def run(repo: str, dry_run: bool) -> int:
-    act = os.environ.get("GH_TOKEN", "")
-    queue = os.environ.get("QUEUE_TOKEN", "") or act
-    if not act:
-        print("::error::GH_TOKEN is not set")
-        return 1
+def sweep(repo: str, act: str, queue: str, dry_run: bool) -> list[str]:
+    """Cancel the orphans. Returns the problems, empty when the sweep ran clean."""
     owner, name = repo.split("/", 1)
     now = datetime.now(timezone.utc)
     # Runs first, then entries: see the module docstring.
     runs: dict[int, dict[str, Any]] = {}
-    for st in OPEN_STATUSES:
-        out = gh(
-            ["api", f"repos/{repo}/actions/runs?event=merge_group&status={st}&per_page=100"],
-            act,
-        )
-        for r in json.loads(out)["workflow_runs"]:
-            runs[r["id"]] = r
+    try:
+        for st in OPEN_STATUSES:
+            out = gh(
+                ["api", f"repos/{repo}/actions/runs?event=merge_group&status={st}&per_page=100"],
+                act,
+            )
+            for r in json.loads(out)["workflow_runs"]:
+                runs[r["id"]] = r
+    except (RuntimeError, ValueError, KeyError) as e:
+        return [f"could not list the merge-group runs, so nothing is cancelled: {e}"]
     try:
         doc = json.loads(
             gh(
@@ -141,21 +167,84 @@ def run(repo: str, dry_run: bool) -> int:
         )
         heads = parse_entries(doc)
     except (RuntimeError, ValueError, KeyError, TypeError) as e:
-        print(f"::error::could not read the merge queue, so nothing is cancelled: {e}")
-        return 1
+        return [f"could not read the merge queue, so nothing is cancelled: {e}"]
     print(f"{len(heads)} queue entr{'y' if len(heads) == 1 else 'ies'}, {len(runs)} open merge-group run(s)")
-    bad = 0
-    for r, verdict, why in plan(sorted(runs.values(), key=lambda r: r["id"]), heads, now):
-        line = f"{verdict:6} {r['id']} {r['name']} {r['head_branch']} @ {r['head_sha'][:10]}: {why}"
-        print(line)
+    # Only the runs that would otherwise be cancelled need their pull request's state.
+    candidates = {pr_of(r["head_branch"]) for r, v, _ in plan(list(runs.values()), heads, now, set())
+                  if v == "cancel"}
+    merged = set()
+    try:
+        for n in sorted(c for c in candidates if c is not None):
+            if json.loads(gh(["api", f"repos/{repo}/pulls/{n}"], act)).get("merged"):
+                merged.add(n)
+    except (RuntimeError, ValueError) as e:
+        return [f"could not read a pull request's merge state, so nothing is cancelled: {e}"]
+    problems = []
+    for r, verdict, why in plan(sorted(runs.values(), key=lambda r: r["id"]), heads, now, merged):
+        print(f"{verdict:6} {r['id']} {r['name']} {r['head_branch']} @ {r['head_sha'][:10]}: {why}")
         if verdict != "cancel" or dry_run:
             continue
         try:
             gh(["api", "-X", "POST", f"repos/{repo}/actions/runs/{r['id']}/cancel"], act)
         except RuntimeError as e:
-            print(f"::warning::cancel of run {r['id']} failed: {e}")
-            bad += 1
-    return 1 if bad else 0
+            problems.append(f"cancel of run {r['id']} failed: {e}")
+    return problems
+
+
+def report_action(open_number: int | None) -> str:
+    """What a red sweep does about its issue. This job runs every 10 minutes,
+    and `automation.yml` is exempt from lane-triage, so the job files its own
+    issue: ONE, under a fixed title. While that issue is open, a later red
+    adds nothing to it; a comment per run would be 144 a day."""
+    return "create" if open_number is None else "none"
+
+
+def report(repo: str, token: str, problems: list[str], run_url: str) -> None:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "lane_triage", os.path.join(os.path.dirname(os.path.abspath(__file__)), "lane-triage.py")
+    )
+    lt = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lt)
+    os.environ["GH_TOKEN"] = token
+    n = lt.open_issue_number(repo, ISSUE_TITLE)
+    if report_action(n) == "none":
+        print(f"the sweep's issue #{n} is already open; nothing added")
+        return
+    body = (
+        "`automation.yml` job `orphans` (issue 3106) went red and cancelled nothing.\n\n"
+        + "\n".join(f"- {p}" for p in problems)
+        + f"\n\nFirst red run: {run_url}\n\n"
+        "Later reds add nothing here while this issue is open; close it once the "
+        "job is green, and the next red files a new one."
+    )
+    out = lt.gh(["issue", "create", "--repo", repo, "--title", ISSUE_TITLE, "--body", body,
+                 "--label", "A-ci", "--label", "A-infra"], False, mutate=True)
+    print("filed " + out.strip())
+
+
+def run(repo: str, dry_run: bool) -> int:
+    act = os.environ.get("GH_TOKEN", "")
+    if not act:
+        print("::error::GH_TOKEN is not set")
+        return 1
+    queue = os.environ.get("QUEUE_TOKEN", "")
+    problems = []
+    if not queue:
+        problems.append("the queue App's token was not minted; the queue was read with GITHUB_TOKEN")
+        queue = act
+    found = sweep(repo, act, queue, dry_run)
+    if not found:
+        for p in problems:
+            print(f"::warning::{p}")
+        return 0
+    problems += found
+    for p in problems:
+        print(f"::error::{p}")
+    if not dry_run:
+        report(repo, act, problems, os.environ.get("RUN_URL", "(no run URL)"))
+    return 1
 
 
 def self_test(quiet: bool = False) -> int:
@@ -172,12 +261,12 @@ def self_test(quiet: bool = False) -> int:
         t = now.timestamp() - mins_ago * 60
         return {
             "id": i, "name": "gate", "event": event, "status": status, "head_sha": sha,
-            "head_branch": f"gh-readonly-queue/main/pr-{i}-base",
+            "head_branch": f"gh-readonly-queue/main/pr-{i}-ab12cd",
             "created_at": datetime.fromtimestamp(t, timezone.utc).isoformat().replace("+00:00", "Z"),
         }
 
-    def verdicts(runs, heads):
-        return {x["id"]: v for x, v, _ in plan(runs, heads, now)}
+    def verdicts(runs, heads, merged=frozenset()):
+        return {x["id"]: v for x, v, _ in plan(runs, heads, now, set(merged))}
 
     # The 2026-12-04 #5444 shape: the orphan and the re-enqueued run share a
     # ref; only the live entry's head commit is in the queue.
@@ -192,6 +281,16 @@ def self_test(quiet: bool = False) -> int:
         verdicts([r(6, "aaaa", 60, event="pull_request")], set()) == {})
     chk("every open status is judged",
         all(verdicts([r(7, "x", 60, s)], set()).get(7) == "cancel" for s in OPEN_STATUSES))
+
+    # The 2026-12-04 #5430 shape: `queue`'s advisory L3 still running after
+    # its pull request merged. Its entry is gone, and it must not be cancelled.
+    chk("a merged pull request's run is kept",
+        verdicts([r(5430, "1007", 40)], set(), {5430}).get(5430) == "keep")
+    odd = r(8, "x", 60)
+    odd["head_branch"] = "main"
+    chk("a run whose ref names no pull request is kept", verdicts([odd], set()).get(8) == "keep")
+    chk("pr_of parses the queue ref",
+        pr_of("gh-readonly-queue/main/pr-5444-eefe31f001d378d8aacf8b842ac00bf47a917e0b") == 5444)
 
     # The queue read fails closed: every unreadable shape raises.
     good = {"data": {"repository": {"mergeQueue": {"entries": {"nodes": [
@@ -208,6 +307,9 @@ def self_test(quiet: bool = False) -> int:
             chk(f"{label} refuses", False)
         except (ValueError, KeyError, TypeError):
             pass
+
+    chk("a red sweep with no open issue files one", report_action(None) == "create")
+    chk("a red sweep with an open issue adds nothing", report_action(3107) == "none")
 
     if not quiet or bad:
         print("cancel-orphan-merge-runs self-test: %s" % ("ok" if not bad else f"FAILED ({bad})"))
@@ -233,7 +335,8 @@ def main(argv: list[str]) -> int:
     if self_test(quiet=True):
         return 1
     if a.gate:
-        print(f"cancel-orphan-merge-runs OK: keeps a run whose head is a queue entry, or younger than {MIN_AGE_S} s")
+        print(f"cancel-orphan-merge-runs OK: cancels only a run older than {MIN_AGE_S} s whose head is no queue entry "
+              "and whose pull request did not merge; a red sweep files one issue")
         return 0
     if not a.repo:
         p.error("--run needs --repo")

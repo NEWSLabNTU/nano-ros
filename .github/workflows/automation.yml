@@ -427,6 +427,10 @@ jobs:
       # Cancelling a run. A cancelled run starts no workflow, so GITHUB_TOKEN
       # is enough here; the queue App's token only READS the queue.
       actions: write
+      # A red sweep files ONE issue and adds nothing while it is open: this
+      # file is exempt from lane-triage (TRIAGE_EXEMPT), and the job runs
+      # every 10 minutes.
+      issues: write
     concurrency:
       group: orphan-merge-runs
       cancel-in-progress: false
@@ -441,9 +445,12 @@ jobs:
         with:
           persist-credentials: false
       # The merge queue is read with the queue App's token, which `arm` already
-      # holds `merge-queues` on. A failed read cancels nothing.
+      # holds `merge-queues` on. A failed read cancels nothing. A failed mint
+      # does not stop the job: the script reads with GITHUB_TOKEN instead and
+      # files the issue if that read fails, so a missing secret is reported.
       - name: Mint the queue App's token
         id: app
+        continue-on-error: true
         # v3.3.0, pinned by commit.
         uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510
         with:
@@ -455,6 +462,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           QUEUE_TOKEN: ${{ steps.app.outputs.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 scripts/ci/cancel-orphan-merge-runs.py --run --repo "$GITHUB_REPOSITORY"
 
   notify:

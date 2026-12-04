@@ -385,9 +385,11 @@ arm-auto-merge:
 # issue 3106 — `automation.yml` `orphans` cancels a merge-group run whose
 # queue entry is gone, so a re-enqueue does not wait a whole gate behind it.
 # The self-test runs the keep rule (head is a live entry; younger than the
-# grace), every open status, the ignored shapes (completed, not merge_group)
-# and the fail-closed queue read (GraphQL errors, no queue, a full page).
-# Buildless, offline, ~0.1 s.
+# grace; no pull request in the ref; the pull request merged, so `queue`'s
+# advisory L3 still reports), every open status, the ignored shapes
+# (completed, not merge_group), the fail-closed queue read (GraphQL errors, no
+# queue, a full page) and the one-issue rule for a red sweep. Buildless,
+# offline, ~0.1 s.
 # guideline: none -- the merge automation's run hygiene; no guideline states it yet
 [private]
 cancel-orphan-merge-runs:

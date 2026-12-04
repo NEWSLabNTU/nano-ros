@@ -41,18 +41,33 @@ merge-group runs. They do: 158 App-triggered merge-group runs since
 
 `automation.yml` job `orphans` runs every 10 minutes, or by dispatch with
 job=orphans. It lists the merge-group runs that have not completed, then reads
-the queue's entries. It cancels a run whose head commit is no entry's head
-commit and that is at least 120 s old.
+the queue's entries. It cancels a run only when all three hold:
+
+- its head commit is no entry's head commit;
+- it is at least 120 s old;
+- the pull request named in its ref did not merge.
+
+The last condition is there because `queue`'s L3 job is advisory. It outlives
+the merge on purpose and posts its red to the pull requests it built. A live
+dry run found exactly that: #5430's L3 run was still going after #5430 merged.
 
 - The runs are read before the entries. An entry exists before its run, so a
   live entry's run always finds its entry in the later read.
 - A failed or partial queue read cancels nothing and fails the job.
+- `automation.yml` is exempt from lane-triage, so a red sweep files its own
+  issue, once, under a fixed title. While that issue is open, a later red adds
+  nothing to it. The job runs every 10 minutes, so a comment per run would be
+  144 comments a day.
 - The rule is `scripts/ci/cancel-orphan-merge-runs.py`, tested offline by
-  `just check cancel-orphan-merge-runs`. Its negative control: with the keep
-  rule disabled, the re-enqueued entry's pending run is cancelled.
+  `just check cancel-orphan-merge-runs`. It has three negative controls. With
+  the entry rule disabled, the re-enqueued entry's pending run is cancelled.
+  With the merged rule disabled, #5430's advisory run is cancelled. With the
+  one-issue rule disabled, a red sweep files again while its issue is open.
 
 The worst case after the fix is 10 minutes behind an orphan instead of a full
 gate. It covers ejections and rebuilt groups too, not only a manual dequeue.
 
-A dry run against the live queue on 2026-12-04 at about 06:10Z kept the five
-runs whose entries were queued and named 47277170677 as the only orphan.
+A dry run against the live queue on 2026-12-04 at about 06:40Z kept the five
+other open runs: four whose entries were queued, and #5430's advisory L3 run,
+kept because #5430 had merged. It named 47277170677 (the #5444 orphan) as the
+only cancel.
