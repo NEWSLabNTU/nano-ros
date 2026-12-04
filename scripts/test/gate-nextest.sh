@@ -82,6 +82,11 @@ PY
 # the same failure quarantined. tests/gate-nextest-tests.sh drives the whole
 # runner against a real crate.
 decide_selftest() {
+    # The cases set the knobs they test themselves. A caller's knob must not
+    # reach them: a lane that runs with NROS_GATE_NEXTEST_SKIPS_FAIL=1 made the
+    # "skips are tolerated by default" case red, and every run refused to start
+    # (gate run 47295765109). `local -x` scopes the clear to this function.
+    local -x NROS_GATE_NEXTEST_SKIPS_FAIL= NROS_GATE_NEXTEST_INHERIT=
     local d bad=""
     d="$(mktemp -d "${TMPDIR:-/tmp}/gate-nextest-st.XXXXXX")" || return 1
     printf '%s\n' '<?xml version="1.0"?>' '<testsuites><testsuite name="b">' \
