@@ -337,9 +337,8 @@ date = "2026-12-04"
 verdict = "pass"
 tests = ["action_names_and_types_answer_as_stock_does::case_1_cyclonedds", "declared_parameters_answer_ros2_param_as_stock_does::case_1_cyclonedds", "default_node_interfaces_match_stock::case_1_cyclonedds", "default_qos_reads_as_stock_does::case_1_cyclonedds", "each_node_of_a_two_node_image_publishes_parameter_events_as_stock_does::case_1_cyclonedds", "each_node_of_a_two_node_image_serves_the_parameter_services_as_stock_does::case_1_cyclonedds", "first_node_serves_the_six_parameter_services_as_stock_does::case_1_cyclonedds", "node_info_of_a_publisher_answers_as_stock_does::case_1_cyclonedds", "node_info_of_a_service_client_answers_as_stock_does::case_1_cyclonedds", "node_info_of_a_service_server_answers_as_stock_does::case_1_cyclonedds", "node_info_of_a_subscriber_answers_as_stock_does::case_1_cyclonedds", "node_info_of_an_action_client_answers_as_stock_does::case_1_cyclonedds", "node_info_of_an_action_server_answers_as_stock_does::case_1_cyclonedds", "param_load_answers_as_stock_does::case_1_cyclonedds", "refusals_answer_as_stock_does::case_1_cyclonedds", "replies_for_an_undeclared_name_answer_as_stock_does::case_1_cyclonedds", "service_list_with_types_answers_as_stock_does::case_1_cyclonedds", "topic_list_with_types_answers_as_stock_does::case_1_cyclonedds", "use_sim_time_answers_ros2_param_as_stock_does::case_1_cyclonedds"]
 run = "just linux test-ros2-cli-parity-dds"
-where = "host 241 (x86_64, Ubuntu 22.04, ROS 2 Humble, rmw_cyclonedds_cpp), tree at origin/main 24c2b3060f plus this change"
-evidence = "first run of this cell: all 19 W2 to W6 queries pass against Humble peers. Two of them hold a measured gap in expected-failure form: the workspace images create no parameter services, /rosout or /parameter_events on Cyclone"
-issue = "#5410"
+where = "host 241 (x86_64, Ubuntu 22.04, ROS 2 Humble, rmw_cyclonedds_cpp), tree at 4cdc1a33a3 plus the type-descriptor sizing fix"
+evidence = "all 19 W2 to W6 queries answer as stock does against Humble peers, the default node interfaces and the service list of the workspace images included; no gap is held"
 
 [[verdict]]
 cell = "native-ros2-cli-parity-graph-rust-xrce"

@@ -264,7 +264,14 @@ fn bound_tables_turn_the_model_roads_payload_refusals_into_facts() {
         &nros_orchestration_ir::overlay::LoadedModel::bare(model.clone()),
     )
     .expect("the fixture describes wiring");
-    let tables = [std_msgs_bound_table()];
+    // #5410 -- the image builds the default node interfaces too, so the
+    // closure is the core packages those register as well: their shapes are
+    // what the descriptor builder must hold, and the app's alone is smaller.
+    let tables = [
+        std_msgs_bound_table(),
+        core_bound_table("nros-rcl-interfaces"),
+        core_bound_table("nros-rosgraph-msgs"),
+    ];
     let written = write_for_model(&ModelImage {
         build_dir: &dir,
         entry: "policies",
@@ -305,6 +312,10 @@ fn bound_tables_turn_the_model_roads_payload_refusals_into_facts() {
             fact.refusal()
         );
     }
+    // #5410 -- and the maximum is the node interfaces', not the app's:
+    // `rcl_interfaces/msg/ParameterEvent` nests 61 kinds 5 deep.
+    assert_eq!(desc.types.max_kinds().stated(), Some(&61));
+    assert_eq!(desc.types.max_nested_depth().stated(), Some(&5));
 
     // issue 1393 — `storage_bytes` is STATED too: it is the bound (above), the
     // board's pointer width (the triple) and the declared depth, all three of
@@ -432,6 +443,20 @@ fn a_registered_bound_table_not_yet_built_refuses_by_name() {
 
 /// The committed `nros-std-msgs` bound inventory, by the path it is committed
 /// at. Read, never written.
+/// A committed core interface package's bound table, by crate directory name.
+fn core_bound_table(pkg: &str) -> PathBuf {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../interfaces/generated/humble")
+        .join(pkg)
+        .join("nros_message_bounds.json");
+    assert!(
+        p.is_file(),
+        "precondition: the committed {pkg} bound table is missing at {}",
+        p.display()
+    );
+    p
+}
+
 fn std_msgs_bound_table() -> PathBuf {
     let p = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../interfaces/generated/humble/nros-std-msgs/nros_message_bounds.json");
