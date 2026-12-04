@@ -1,7 +1,9 @@
 ---
 id: 3090
 title: "A Rust image on an out-of-tree board needs nano-ros's zephyr-lang-rust patches written into the shared store workspace"
-status: open
+status: resolved
+resolved: 2026-12-04
+resolved_in: "the store workspace records its line's patch set and `nros build` re-applies it (GitHub #5302); a project's own zephyr-lang-rust is ordered last and the patch check names it (GitHub #5339)"
 type: bug
 severity: medium
 area: [setup, boards, zephyr, rust, store]
@@ -54,3 +56,24 @@ neither documents nor gates.
   board. Either the store workspace already carries the hunks for every line
   it provisions, or the per-project copy above is the supported road and the
   refusal names it.
+
+## Resolved
+
+User rulings 2026-12-02, D2 and D3:
+
+- **D2 (GitHub #5302): the store carries the hunks.** The store's per-line
+  west workspace records the patch set it was given
+  (`.nros-zephyr-patchset.toml`: line, digest, the release that applied it).
+  `nros build` re-applies the set when the recorded digest differs, and says
+  what it applied. So a release that grows a hunk brings every store
+  workspace up to date on its next build, with no `nros setup board` and no
+  per-project edit. Patch sets are additive across releases: the
+  append-only marker ledger `config/zephyr-patch-markers.txt` is gated by
+  `just check zephyr-patch-markers`. A workspace the user named is left
+  alone, and the configure's patch check still refuses it with the remedy.
+- **D3 (GitHub #5339): a project's own copy is supported.** A module that is
+  a zephyr-lang-rust (by name, or at `modules/lang/rust`) is moved to the
+  end of the module list, so it is the copy Zephyr resolves. The configure's
+  patch check reads that copy; over an unpatched copy outside the workspace
+  its remedy names the copy and the three scripts that write the hunks,
+  instead of `nros setup board`.

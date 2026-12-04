@@ -1,7 +1,9 @@
 ---
 id: 3089
 title: "`hal_rpi_pico` is missing from the Zephyr 4.4 store workspace, and an out-of-tree board cannot name a module by path"
-status: open
+status: resolved
+resolved: 2026-12-04
+resolved_in: "a `[board.zephyr] modules` entry may be `{ path = \"...\" }`, anchored to the descriptor (GitHub #5339)"
 type: bug
 severity: medium
 area: [setup, boards, zephyr, store]
@@ -49,3 +51,22 @@ environment fallback, which nano-ros neither documents nor gates.
   example, a path relative to the descriptor or the project, resolved through
   the one source ladder (`nros locate`). An out-of-tree board can then bring a
   module the store does not hold, without writing into the shared store.
+
+## Resolved
+
+User ruling 2026-12-02, D1, landed in GitHub #5339:
+
+- A `[board.zephyr] modules` entry is a string (relative to the west
+  workspace, as before) or `{ path = "..." }`. The catalog anchors a path to
+  the descriptor's own directory; an absolute path stays as written. An
+  unknown key in the table form is refused.
+- `nros build` passes such a module through the same `ZEPHYR_EXTRA_MODULES`
+  carrier, in the order the board lists its modules, and refuses one with no
+  `zephyr/module.yml`, naming it. So an out-of-tree board brings a module its
+  workspace does not hold, with no edit to the shared store and no reliance
+  on Zephyr's `EXTRA_ZEPHYR_MODULES` environment fallback.
+- `[zephyr_module.hal_rpi_pico]` stays `lines = ["3.7"]` by the same ruling,
+  until the in-tree `rpi_pico` board is measured on 4.4. A 4.4 board that
+  needs the HAL names it by path.
+
+The guide is `book/src/guide/platforms/zephyr.md`.
