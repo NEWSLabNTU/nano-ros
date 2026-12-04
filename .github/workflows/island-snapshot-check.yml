@@ -125,12 +125,21 @@ jobs:
           just check island-shaped-zephyr 2>&1 | tee "$RUNNER_TEMP/island.log"
           if ! line="$(grep -E '^ +Island-Snapshot: checked [0-9a-f]+$' "$RUNNER_TEMP/island.log" | tail -1 | sed 's/^ *//')" || [ -z "$line" ]; then
             why="$(grep -E '^NO TRAILER: ' "$RUNNER_TEMP/island.log" | tail -1)"
-            echo "island-snapshot-check: the check passed but printed no trailer${why:+ -- $why}" >&2
             {
               echo "### Island-shaped Zephyr snapshot: checked live, NO trailer"
               echo
               echo "${why:-The check printed no trailer line.}"
             } >> "$GITHUB_STEP_SUMMARY"
+            # A branch that changes no configure input needs no trailer: the
+            # check passed and there is nothing to copy. Every other reason
+            # (no merge base, an uncommitted input) means the line could not
+            # be computed, and the run says so by failing.
+            case "$why" in
+              *"needs no trailer"*)
+                echo "::notice title=island-snapshot-check::${why#NO TRAILER: }"
+                exit 0 ;;
+            esac
+            echo "island-snapshot-check: the check passed but printed no trailer${why:+ -- $why}" >&2
             exit 1
           fi
           {
