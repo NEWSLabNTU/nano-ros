@@ -1,0 +1,16 @@
+# Every image is on a cross board: no host image. A native configure that names
+# no image is a host build of the components, and these per-image rows are not
+# its to apply.
+[system]
+name = "island"
+rmw = "zenoh"
+domain_id = 0
+
+[image.zephyr]
+board = "zephyr"
+
+[image.zephyr.knobs.memory]
+heap_bytes = 4096
+
+[image.qemu]
+board = "mps2-an385-freertos"

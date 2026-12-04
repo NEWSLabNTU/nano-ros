@@ -104,9 +104,22 @@ function(nros_resolve_board_facts)
         set(_deploy "${NROS_DEPLOY}")
     endif()
 
+    # GitHub #5419 -- a board-only bringup's native configure is a HOST build of
+    # its components, not one of its images (`nano_ros_workspace` records
+    # that). Every consumer reaches the facts through this function, so asking
+    # here answers all of them with the host board's facts. The CLI refuses a
+    # host build that also names an image, so one is never silently matched.
+    get_property(_nros_bf_host_build GLOBAL PROPERTY NROS_BOARD_FACTS_HOST_BUILD)
+
     # One cache entry per question asked. `_` is not legal in a cache name
     # position for arbitrary board/deploy spellings, so sanitise.
-    string(MAKE_C_IDENTIFIER "NROS_BOARD_FACTS_ENV__${_board}__${_deploy}" _memo)
+    # A host build is its own question, so it gets its own memo; every other
+    # key keeps its spelling (a test seeds the memo by name).
+    set(_nros_bf_memo_key "NROS_BOARD_FACTS_ENV__${_board}__${_deploy}")
+    if(_nros_bf_host_build)
+        string(APPEND _nros_bf_memo_key "__host_build")
+    endif()
+    string(MAKE_C_IDENTIFIER "${_nros_bf_memo_key}" _memo)
     # issue 1263 -- only a RESOLVED answer outlives the configure that found it.
     # A failure ("no CLI", no workspace, the CLI refusing) describes the build
     # environment of one configure, not the board, and these used to be cached
@@ -209,6 +222,9 @@ function(nros_resolve_board_facts)
     if(NOT _deploy STREQUAL "")
         list(APPEND _args --deploy "${_deploy}")
     endif()
+    if(_nros_bf_host_build)
+        list(APPEND _args --host-build)
+    endif()
 
     execute_process(
         COMMAND "${_nros}" ${_args}
@@ -233,6 +249,9 @@ function(nros_resolve_board_facts)
         endif()
         if(NOT _deploy STREQUAL "")
             string(APPEND _nros_bf_asked " --deploy ${_deploy}")
+        endif()
+        if(_nros_bf_host_build)
+            string(APPEND _nros_bf_asked " --host-build")
         endif()
         message(FATAL_ERROR
             "nano-ros: board facts for ${_ws}${_nros_bf_asked} could not be "
