@@ -731,7 +731,9 @@ def exempt_names(lists=None):
 
 def main(argv):
     reg = kr.registry()
-    names = Names(reg, cn.resource_vars(), exempt_names())
+    # A tool row's retired override is read only to refuse it (phase-581 W17),
+    # as a registry row's retired spellings are: it has a home.
+    names = Names(reg, cn.resource_vars() | cn.retired_resource_vars(), exempt_names())
     files = sources()
     reads, watches, manifests, tree = scan_tree(files)
     try:

@@ -142,6 +142,14 @@ def resource_vars(path: Path = SDK_INDEX) -> set:
     return out
 
 
+def retired_resource_vars(path: Path = SDK_INDEX) -> set:
+    """Every `retired_env` name of a `[tool.*]` row (phase-581 W17): a variable
+    that once overrode the tool, read now only to be refused naming the row's
+    `env`. Not a resource location, so not in `resource_vars`."""
+    rows = tomllib.loads(path.read_text()).get("tool", {})
+    return {n for r in rows.values() for n in r.get("retired_env", [])}
+
+
 # --- the rules -------------------------------------------------------------------
 
 def _unit_problem(name: str, rules: dict):

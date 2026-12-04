@@ -689,7 +689,13 @@ fn run_tool(
         // RFC-0103 §3 — every other `[tool.*]` of the index (the cross gcc,
         // `zephyr-sdk`, …) answers its install DIRECTORY, through the one
         // resolver `nros dev sdk path` prints.
+        let from_env = index
+            .tool
+            .get(name.as_str())
+            .and_then(|t| t.env.as_deref())
+            .is_some_and(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()));
         match sdk_tool_dir(index, name) {
+            Ok(dir) if from_env => (dir, "env (the row's install-root variable)"),
             Ok(dir) => (dir, "store (the pinned [tool.*] version)"),
             Err(why) => bail!("{why}"),
         }
@@ -738,6 +744,9 @@ fn tool_miss_message(name: &str, miss: crate::cmd::sdk_path::ToolMiss) -> String
             "{name}: the project's system.toml names {} under [tools], which is not a directory",
             p.display()
         ),
+        ToolMiss::EnvNotDir { .. } | ToolMiss::Retired { .. } => {
+            miss.env_message(name).unwrap_or_default()
+        }
         ToolMiss::NotInstalled { version, tried } => format!(
             "{name} {version} is not installed (looked at {}). Run `nros setup <board>` for a \
              board that uses it.",

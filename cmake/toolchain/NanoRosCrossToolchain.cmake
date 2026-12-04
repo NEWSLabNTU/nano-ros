@@ -52,6 +52,10 @@
 #      (`arm-none-eabi`) or an absolute one (`/opt/gcc/bin/arm-none-eabi`).
 #      This is the explicit knob; before issue 1117 the only such knob in the
 #      tree was `NROS_RISCV64_PREFIX`, undocumented outside its own file.
+#   1b. The index row's `env` (phase-581 W17), where a tool has one: an install
+#      ROOT, `<root>/bin/<prefix>-gcc` over PREFIXES -- `RISCV_NONE_ELF_GCC_DIR`
+#      for `riscv-none-elf-gcc`, which `nros locate tool` reads too. That root
+#      replaced `NROS_RISCV64_PREFIX`, which is now refused naming it.
 #   2. The SDK store — `$NROS_HOME/sdk`, else `~/.nros/sdk` (RFC-0103 D6) — at `<tool>/<pinned version>/bin/`, the version read from
 #      `nros-sdk-index.toml`. Filled by `nros setup --tool <tool>`. Any OTHER
 #      version in the store is never used; if only others are there, the
@@ -152,20 +156,48 @@ include("${CMAKE_CURRENT_LIST_DIR}/../NanoRosSdkPin.cmake")
 # nros_cross_toolchain_resolve(
 #     TOOL         <sdk-index tool name, e.g. arm-none-eabi-gcc>
 #     PREFIXES     <cmd prefix> [<alternate> ...]   # first is canonical
-#     OVERRIDE_VAR <NROS_..._PREFIX>                # cache var or env var
+#     [OVERRIDE_VAR <NROS_..._PREFIX>]              # cache var or env var
+#     [ROOT_VAR     <the [tool.*] row's env>]       # an install ROOT
+#     [RETIRED_VAR  <a retired override>]           # refused, naming ROOT_VAR
 #     OUT_PREFIX   <var>                            # resolved compiler prefix
 #     OUT_ORIGIN   <var>)                           # where it came from
 #
 # OUT_ORIGIN is one of: `override <VAR>`, `SDK store`, `system PATH`,
 # `NOT FOUND`. It is the half of the answer that was missing.
+#
+# ROOT_VAR (phase-581 W17) is the index row's `env`: the directory holding
+# `bin/`, searched as `<root>/bin/<prefix>-gcc` over PREFIXES in order -- the
+# rung `nros locate tool <TOOL>` reads too, so the CLI and the build agree. A
+# root holding none of them is refused rather than fallen through.
 function(nros_cross_toolchain_resolve)
-    cmake_parse_arguments(_A "" "TOOL;OVERRIDE_VAR;OUT_PREFIX;OUT_ORIGIN" "PREFIXES" ${ARGN})
+    cmake_parse_arguments(_A "" "TOOL;OVERRIDE_VAR;ROOT_VAR;RETIRED_VAR;OUT_PREFIX;OUT_ORIGIN" "PREFIXES" ${ARGN})
     list(GET _A_PREFIXES 0 _canonical)
+
+    # 0. A retired override is refused, naming the root that replaced it and
+    #    how a prefix converts (phase-581 W17).
+    if(_A_RETIRED_VAR)
+        set(_old "")
+        if(DEFINED ${_A_RETIRED_VAR} AND NOT "${${_A_RETIRED_VAR}}" STREQUAL "")
+            set(_old "${${_A_RETIRED_VAR}}")
+        elseif(DEFINED ENV{${_A_RETIRED_VAR}} AND NOT "$ENV{${_A_RETIRED_VAR}}" STREQUAL "")
+            set(_old "$ENV{${_A_RETIRED_VAR}}")
+        endif()
+        if(NOT "${_old}" STREQUAL "")
+            get_filename_component(_old_bin "${_old}" DIRECTORY)
+            get_filename_component(_old_root "${_old_bin}" DIRECTORY)
+            message(FATAL_ERROR
+                "nano-ros: ${_A_RETIRED_VAR} is retired: set ${_A_ROOT_VAR} "
+                "to the install ROOT of ${_A_TOOL}, the directory holding bin/.\n"
+                "  For ${_A_RETIRED_VAR}=${_old} that is ${_A_ROOT_VAR}=${_old_root}")
+        endif()
+    endif()
 
     # 1. Explicit override — a `-D` cache entry or the environment variable of
     #    the same name. Named, so a build that uses one says so.
     set(_ov "")
-    if(DEFINED ${_A_OVERRIDE_VAR} AND NOT "${${_A_OVERRIDE_VAR}}" STREQUAL "")
+    if(NOT _A_OVERRIDE_VAR)
+        # No prefix override for this tool: ROOT_VAR is its only override.
+    elseif(DEFINED ${_A_OVERRIDE_VAR} AND NOT "${${_A_OVERRIDE_VAR}}" STREQUAL "")
         set(_ov "${${_A_OVERRIDE_VAR}}")
     elseif(DEFINED ENV{${_A_OVERRIDE_VAR}} AND NOT "$ENV{${_A_OVERRIDE_VAR}}" STREQUAL "")
         set(_ov "$ENV{${_A_OVERRIDE_VAR}}")
@@ -174,6 +206,28 @@ function(nros_cross_toolchain_resolve)
         set(${_A_OUT_PREFIX} "${_ov}" PARENT_SCOPE)
         set(${_A_OUT_ORIGIN} "override ${_A_OVERRIDE_VAR}" PARENT_SCOPE)
         return()
+    endif()
+
+    # 1b. The row's install root (phase-581 W17), a `-D` or the environment.
+    if(_A_ROOT_VAR)
+        set(_root "")
+        if(DEFINED ${_A_ROOT_VAR} AND NOT "${${_A_ROOT_VAR}}" STREQUAL "")
+            set(_root "${${_A_ROOT_VAR}}")
+        elseif(DEFINED ENV{${_A_ROOT_VAR}} AND NOT "$ENV{${_A_ROOT_VAR}}" STREQUAL "")
+            set(_root "$ENV{${_A_ROOT_VAR}}")
+        endif()
+        if(NOT "${_root}" STREQUAL "")
+            foreach(_p IN LISTS _A_PREFIXES)
+                if(EXISTS "${_root}/bin/${_p}-gcc")
+                    set(${_A_OUT_PREFIX} "${_root}/bin/${_p}" PARENT_SCOPE)
+                    set(${_A_OUT_ORIGIN} "override ${_A_ROOT_VAR}" PARENT_SCOPE)
+                    return()
+                endif()
+            endforeach()
+            list(TRANSFORM _A_PREFIXES APPEND "-gcc" OUTPUT_VARIABLE _want)
+            message(FATAL_ERROR
+                "nano-ros: ${_A_ROOT_VAR}=${_root} holds none of ${_want} under bin/")
+        endif()
     endif()
 
     # 2. The SDK store, at the PINNED version only — CONSTRUCTED, never
@@ -230,9 +284,13 @@ endfunction()
 # the compilers this configure resolves, absolute or a name on PATH.
 #
 #   _nros_ct_refuse_changed_compiler(C <c compiler> CXX <c++ compiler>
-#                                    ORIGIN <origin> OVERRIDE_VAR <var>)
+#                                    ORIGIN <origin> OVERRIDE_VAR <var>
+#                                    [REMEDY <the -D a user sets instead>])
 function(_nros_ct_refuse_changed_compiler)
-    cmake_parse_arguments(_A "" "C;CXX;ORIGIN;OVERRIDE_VAR" "" ${ARGN})
+    cmake_parse_arguments(_A "" "C;CXX;ORIGIN;OVERRIDE_VAR;REMEDY" "" ${ARGN})
+    if(NOT _A_REMEDY)
+        set(_A_REMEDY "-D${_A_OVERRIDE_VAR}=<prefix of the compiler below>")
+    endif()
     file(REMOVE "${CMAKE_BINARY_DIR}/.nros-toolchain-changed")
     foreach(_lang C CXX)
         # Read the PERSISTED file, not the variable. There is normally no
@@ -292,14 +350,16 @@ function(_nros_ct_refuse_changed_compiler)
                 "  resolved toolchain is the one that compiles. 'nros build' does this for\n"
                 "  you: it reconfigures this directory fresh and says so.\n"
                 "  If the build tree's compiler is the one you want, select it explicitly:\n"
-                "      -D${_A_OVERRIDE_VAR}=<prefix of ${_have}>")
+                "      ${_A_REMEDY}\n"
+                "  (the compiler: ${_have})")
         endif()
     endforeach()
 endfunction()
 
 # ---------------------------------------------------------------------------
 # nros_cross_toolchain_report(TOOL <t> PREFIX <resolved> ORIGIN <o>
-#                             OVERRIDE_VAR <NROS_..._PREFIX>)
+#                             [OVERRIDE_VAR <NROS_..._PREFIX>]
+#                             [ROOT_VAR <the [tool.*] row's env>])
 #
 # OVERRIDE_VAR is carried through only so the remedies name the REAL knob. A
 # message that says "set -DNROS_..._PREFIX" is a message that has not told
@@ -307,7 +367,14 @@ endfunction()
 #
 # Prints the line that did not exist, and enforces the floor.
 function(nros_cross_toolchain_report)
-    cmake_parse_arguments(_A "" "TOOL;PREFIX;ORIGIN;OVERRIDE_VAR" "" ${ARGN})
+    cmake_parse_arguments(_A "" "TOOL;PREFIX;ORIGIN;OVERRIDE_VAR;ROOT_VAR" "" ${ARGN})
+    # The one -D a remedy names: the prefix override where the tool has one,
+    # else the row's install root (phase-581 W17).
+    if(_A_OVERRIDE_VAR)
+        set(_remedy "-D${_A_OVERRIDE_VAR}=/path/to/bin/<prefix>")
+    else()
+        set(_remedy "-D${_A_ROOT_VAR}=/path/to/<install root holding bin/>")
+    endif()
 
     # A toolchain file is re-read for every try_compile. Report from the real
     # configure only; the probes would print the same line N times and their
@@ -397,13 +464,14 @@ function(nros_cross_toolchain_report)
     # CMake itself declares a compiler change unrecoverable in place, and no
     # dependency edge can express it.
     _nros_ct_refuse_changed_compiler(C "${_A_PREFIX}-gcc" CXX "${_A_PREFIX}-g++"
-                                     ORIGIN "${_A_ORIGIN}" OVERRIDE_VAR "${_A_OVERRIDE_VAR}")
+                                     ORIGIN "${_A_ORIGIN}" OVERRIDE_VAR "${_A_OVERRIDE_VAR}"
+                                     REMEDY "${_remedy}")
 
     if("${_A_ORIGIN}" STREQUAL "NOT FOUND")
         message(FATAL_ERROR
             "nano-ros: no ${_A_TOOL} found.\n"
             "  Provision the pinned one:  nros setup --tool ${_A_TOOL}\n"
-            "  Or point at your own:      -D${_A_OVERRIDE_VAR}=/path/to/bin/<prefix>\n"
+            "  Or point at your own:      ${_remedy}\n"
             "                             (the same name works as an environment variable)")
     endif()
 
@@ -438,7 +506,7 @@ function(nros_cross_toolchain_report)
                 "      error: 'std::this_thread' has not been declared\n"
                 "  (issue 1936). Refused at configure instead of mid-build.\n"
                 "  Fix:  nros setup --tool ${_A_TOOL}      (installs the pinned ${_pin_text})\n"
-                "  Or:   -D${_A_OVERRIDE_VAR}=/path/to/bin/<prefix>   (any GCC >= "
+                "  Or:   ${_remedy}   (any GCC >= "
                 "${NROS_CROSS_GCC_FLOOR_MAJOR}, also honoured as an env var)\n"
                 "  A C-only image is not refused (it gets the warning above).")
             set_property(GLOBAL PROPERTY _NROS_CT_BELOW_FLOOR "${_below_floor}")
@@ -457,7 +525,7 @@ function(nros_cross_toolchain_report)
                 "  frontend limitation, not a codegen bug. Raising -std= does NOT help: GCC 10 rejects it at\n"
                 "  c++14, c++17 and c++20 alike, and GCC 11+ accepts it at all three.\n"
                 "  Fix:  nros setup --tool ${_A_TOOL}      (installs ${_pin_text})\n"
-                "  Or:   -D${_A_OVERRIDE_VAR}=/path/to/bin/<prefix>   (also honoured as an env var)")
+                "  Or:   ${_remedy}   (also honoured as an env var)")
         endif()
     endif()
 endfunction()

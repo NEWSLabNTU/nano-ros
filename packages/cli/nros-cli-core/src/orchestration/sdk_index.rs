@@ -1249,6 +1249,21 @@ pub struct ToolPackage {
     /// than re-downloaded.
     #[serde(default)]
     pub post_install: Option<PostInstall>,
+    /// The ONE environment variable that names an install of this tool
+    /// somewhere else (RFC-0103 D3 rung 2, D6), as `[source.*]` rows have.
+    ///
+    /// Its value is an install ROOT: the directory holding `bin/`, the same
+    /// shape as the store's `<store>/<tool>/<pin>`. `nros locate tool <name>`
+    /// and every build-side resolver of the tool read it first, so the CLI and
+    /// the build cannot answer differently (phase-581 W17). A row with no
+    /// `env` takes no environment override.
+    #[serde(default)]
+    pub env: Option<String>,
+    /// Variables that once overrode this tool and are now REFUSED where read,
+    /// each refusal naming [`Self::env`] (phase-581 W17). Listed here so the
+    /// config-reads gate knows a resolver reads them only to refuse them.
+    #[serde(default)]
+    pub retired_env: Vec<String>,
     /// `system` resolved to its `[prereq.*]` entries — filled by
     /// [`SdkIndex::parse`], never authored.
     ///
@@ -1994,6 +2009,18 @@ impl SdkIndex {
         // doctor call an installed, pinned tool retired.
         if let Some(name) = self.retired.keys().find(|n| self.tool.contains_key(*n)) {
             bail!("'{name}' is both a [tool.{name}] row and [retired.{name}]");
+        }
+        // phase-581 W17 -- a retired override needs a live one to name.
+        for (name, t) in &self.tool {
+            if !t.retired_env.is_empty() && t.env.is_none() {
+                bail!(
+                    "[tool.{name}] retires {:?} but has no `env` for the refusal to name",
+                    t.retired_env
+                );
+            }
+            if let Some(e) = t.env.as_ref().filter(|e| t.retired_env.contains(e)) {
+                bail!("[tool.{name}] lists `{e}` as both its env and retired");
+            }
         }
         let known = |pkg: &str| {
             self.tool.contains_key(pkg)
