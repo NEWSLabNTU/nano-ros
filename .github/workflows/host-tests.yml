@@ -376,9 +376,15 @@ jobs:
         env:
           NROS_TEST_UNCLAIMED: ""
           NROS_RT_SCHED_LAUNCHER: direct
+        # #5440 -- through gate-nextest.sh, the one runner that applies the
+        # flake quarantine. A bare `cargo nextest run` exits with nextest's own
+        # status, so a `.config/flake-quarantine.toml` entry for this lane was
+        # inert: it read as quarantined while the test still turned the lane
+        # red. The junit lands under `nextest/gate-rt-sched/`, which the upload
+        # below globs.
         run: |
           source ./activate.sh
-          cargo nextest run -p nros-tests --test rt_sched_levels_e2e \
+          bash scripts/test/gate-nextest.sh rt-sched -p nros-tests --test rt_sched_levels_e2e \
             --no-fail-fast --success-output immediate
 
       # phase-585 W8 -- the junit and the ledger, for this run's

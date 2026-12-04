@@ -37,3 +37,27 @@
 # No entries. The last one, issue 0854's action_raw_goal_ships_one_cdr_header,
 # was removed on 2026-10-15: it now passes in 0.7 s solo and in under 1 s with
 # 32 copies and 96 CPU-bound processes running beside it.
+
+[[quarantined]]
+test = "s1_critical_loop_meets_every_deadline_on_its_own_level"
+binary = "nros-tests::rt_sched_levels_e2e"
+issue = "#5440"
+added = "2026-12-04"
+expires = "2026-12-18"
+evidence = """
+Red in host-tests run 47257401685 attempt 1 (scheduled, 2026-12-04, commit
+02c4ffd873, hosted ubuntu-22.04): one 1,138,355 us gap in window 54 of 58;
+every other window had a worst gap of about 1 ms. Load ticks 544 and 545 each
+ran 5000 us with no preemption, and every other tick was normal. The solo
+re-run of that job alone (attempt 2, job 144896014236) passed: 60 windows,
+60000 ticks, 0 misses, worst gap 1131 us. 19 of the previous 20 host-tests
+runs had this job green, and nothing between them touched the executor, the
+posix platform or the test."""
+reason = """
+A single 1.1 s stall of the critical loop on a shared hosted VM, consistent
+with the hypervisor descheduling the vCPU, not with a priority inversion. The
+attitude loop and the posix waits keep time on CLOCK_MONOTONIC, so a wall-clock
+step is ruled out. #5440 owns the decision: either make the S1 verdict tell a
+host stall from telemetry in front of the loop, or run the lane on a host with
+an isolated CPU."""
+
