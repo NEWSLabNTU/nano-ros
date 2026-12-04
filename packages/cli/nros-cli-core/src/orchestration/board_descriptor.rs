@@ -2156,8 +2156,11 @@ impl BoardCatalog {
                 continue;
             }
             // Issue 2478 — a descriptor is a configure input outside the
-            // project, so the read is recorded for the configure stamp.
-            let text = crate::configure_stamp::read_external(&descriptor_path)
+            // project, so the read is recorded for the configure stamp; issue
+            // 2957 — as SCANNED, since the catalog reads every descriptor it
+            // finds: the one a board key resolves to is promoted by
+            // `resolve_deploy`.
+            let text = crate::configure_stamp::read_scanned(&descriptor_path)
                 .map_err(|e| BoardLoadError::Io(descriptor_path.clone(), e))?;
             let file = BoardFile::parse_resolving(&text, families)
                 .map_err(|e| BoardLoadError::Parse(descriptor_path.clone(), e))?;
@@ -2320,8 +2323,11 @@ impl BoardCatalog {
             let descriptor_path = dir.join("nros-board.toml");
             Self::require_announcement(&dir, &descriptor_path)?;
             // Issue 2478 — a descriptor is a configure input outside the
-            // project, so the read is recorded for the configure stamp.
-            let text = crate::configure_stamp::read_external(&descriptor_path)
+            // project, so the read is recorded for the configure stamp; issue
+            // 2957 — as SCANNED, since the catalog reads every descriptor it
+            // finds: the one a board key resolves to is promoted by
+            // `resolve_deploy`.
+            let text = crate::configure_stamp::read_scanned(&descriptor_path)
                 .map_err(|e| BoardLoadError::Io(descriptor_path.clone(), e))?;
             let file = BoardFile::parse_resolving(&text, families)
                 .map_err(|e| BoardLoadError::Parse(descriptor_path.clone(), e))?;
@@ -2477,6 +2483,14 @@ impl BoardCatalog {
     /// args is worse than no projection: the hand-mirrored block it would
     /// shadow is at least the block that links today (issue 0440).
     pub fn resolve_deploy(&self, deploy: &str) -> DeployResolution<'_> {
+        // Issue 2957 — the descriptor a key resolves to is a content input of
+        // the configure that asked, not just a file the catalog scanned.
+        fn resolved(d: &BoardDescriptor) -> &BoardDescriptor {
+            if let Some(src) = d.source.as_deref() {
+                crate::configure_stamp::mark_resolved(src);
+            }
+            d
+        }
         // phase-500 W5 — a retired board key (`native`, and `posix`, the
         // platform) resolves to NOTHING, ahead of every rule below: the
         // platform rule answered `posix` with the host board, an alias for a
@@ -2491,7 +2505,7 @@ impl BoardCatalog {
             .filter(|d| d.answers_to(deploy))
             .collect();
         match by_name.len() {
-            1 => return DeployResolution::Board(by_name[0]),
+            1 => return DeployResolution::Board(resolved(by_name[0])),
             0 => {}
             _ => return DeployResolution::Ambiguous(descriptor_labels(&by_name)),
         }
@@ -2517,7 +2531,7 @@ impl BoardCatalog {
             })
             .collect();
         match by_dir.len() {
-            1 => return DeployResolution::Board(by_dir[0]),
+            1 => return DeployResolution::Board(resolved(by_dir[0])),
             0 => {}
             _ => return DeployResolution::Ambiguous(descriptor_labels(&by_dir)),
         }
@@ -2527,7 +2541,7 @@ impl BoardCatalog {
             .filter(|d| d.platform.kebab().eq_ignore_ascii_case(deploy))
             .collect();
         match by_platform.len() {
-            1 => DeployResolution::Board(by_platform[0]),
+            1 => DeployResolution::Board(resolved(by_platform[0])),
             0 => DeployResolution::Unknown,
             _ => DeployResolution::Ambiguous(descriptor_labels(&by_platform)),
         }

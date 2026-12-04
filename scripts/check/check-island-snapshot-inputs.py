@@ -118,16 +118,22 @@ def judge(cwd, base, head="HEAD"):
         return False, ("%s: %s/%s is missing at %s, so this gate cannot tell which files the "
                        "island-shaped Zephyr configure reads. Regenerate the snapshot:\n    %s"
                        % (NAME, fixture, FIX.INPUTS, head, FIX.REGEN))
-    inputs = FIX.fixture_inputs(text)
-    changed = [p for p in git_history.history_git(
-        str(cwd), "diff", "--name-only", "--no-renames", base, head, fetch=lazy).stdout.splitlines() if p]
+    # Issue 2957: the listed files, and each path the branch adds or
+    # deletes where a listed search looks (a board descriptor that could
+    # claim the image's board key); an edit to a descriptor the search only
+    # scanned is not an input.
+    status = git_history.history_git(
+        str(cwd), "diff", "--name-status", "--no-renames", base, head, fetch=lazy).stdout
+    inputs = FIX.branch_inputs(text, status)
+    changed = [line.split("\t", 1)[1] for line in status.splitlines() if "\t" in line]
     rows = commit_trailers.scan(cwd, base, head, fetch=lazy)
     empty = commit_trailers.empty_carriers(rows, FIX.TRAILER)
     if empty:
         return False, commit_trailers.refusal(NAME, FIX.TRAILER, empty)
     hit = sorted(set(changed) & set(inputs))
     if not hit:
-        return True, "%s: OK (the branch edits none of the %d configure inputs)" % (NAME, len(inputs))
+        return True, "%s: OK (the branch edits none of the %d configure inputs)" % (
+            NAME, len(FIX.fixture_inputs(text)))
     if any(p.startswith(fixture + "/") for p in changed):
         return True, "%s: OK (the branch regenerates the snapshot)" % NAME
     want = FIX.digest(str(cwd), inputs, head)
@@ -368,6 +374,37 @@ def self_test():
                 rc = require(["--base", moved], cwd=repo)
             if rc != 1:
                 print("self-test: the same branch outside pre-push: exit %d, want 1" % rc)
+                failures += 1
+
+            # Issue 2957: a search's listing. Editing a descriptor the
+            # search only scanned is no input; adding one where it looks is.
+            git("checkout", "-q", "-b", "listing", base)
+            write(FIX.FIXTURE + "/" + FIX.INPUTS,
+                  "# header\nzephyr/Kconfig\nboards/own/nros-board.toml\n"
+                  "%sboards/**/nros-board.toml\n" % FIX.LISTING)
+            write("boards/own/nros-board.toml", "own\n")
+            write("boards/other/nros-board.toml", "other\n")
+            base3 = commit("a listed search")
+            write("boards/other/nros-board.toml", "other\n[knobs.entity]\nx = 1\n")
+            commit("edit a scanned descriptor")
+            ok, msg = judge(repo, base3, "HEAD")
+            if not ok:
+                print("self-test: an edit to a scanned descriptor: REFUSED, want OK\n" + msg)
+                failures += 1
+            git("checkout", "-q", "-b", "listing-own", base3)
+            write("boards/own/nros-board.toml", "own\n[knobs.entity]\nx = 1\n")
+            commit("edit the resolved descriptor")
+            ok, msg = judge(repo, base3, "HEAD")
+            if ok:
+                print("self-test: an edit to the resolved descriptor: OK, want REFUSED")
+                failures += 1
+            git("checkout", "-q", "-b", "listing-add", base3)
+            write("boards/new/deep/nros-board.toml", "new\n")
+            commit("add a descriptor where the search looks")
+            ok, msg = judge(repo, base3, "HEAD")
+            if ok or "boards/new/deep/nros-board.toml" not in msg:
+                print("self-test: a descriptor added where the search looks: %s, want "
+                      "REFUSED naming it\n%s" % ("OK" if ok else "REFUSED", msg))
                 failures += 1
 
             git("checkout", "-q", "-b", "regen", edited)

@@ -90,13 +90,22 @@ nano_rosConfig.cmake
 nros-sdk-index.toml
 packages/api/nros-c/cmake/nros-rtos-helpers.cmake
 packages/api/nros-cpp/cmake/nros-serdes-standalone-Cargo.toml
+packages/boards/linux/nros-board.toml
+packages/boards/nros-board-mps2-an385-freertos/nros-board.toml
+packages/boards/zephyr/nros-board.toml
 packages/core/nros-core/src/codegen_version.rs
+packages/platform/nros-platform-freertos/nros-knobs.toml
+packages/platform/nros-platform-threadx/nros-knobs.toml
+packages/platform/nros-platform-zephyr/nros-knobs.toml
+packages/rmw/cyclonedds/nros-rmw-cyclonedds/nros-knobs.toml
 packages/rmw/cyclonedds/nros-rmw-cyclonedds/nros-rmw.toml
 packages/rmw/cyclonedds/nros-rmw-cyclonedds/package.xml
 packages/rmw/uorb/nros-rmw-uorb/nros-rmw.toml
 packages/rmw/uorb/nros-rmw-uorb/package.xml
+packages/rmw/xrce/nros-rmw-xrce/nros-knobs.toml
 packages/rmw/xrce/nros-rmw-xrce/nros-rmw.toml
 packages/rmw/xrce/nros-rmw-xrce/package.xml
+packages/rmw/zenoh/nros-rmw-zenoh/nros-knobs.toml
 packages/rmw/zenoh/nros-rmw-zenoh/nros-rmw.toml
 packages/rmw/zenoh/nros-rmw-zenoh/package.xml
 packages/rmw/zenoh/zpico-sys/zenoh-pico
@@ -125,3 +134,4 @@ zephyr/snippets/nros-nsos/nsos.conf
 zephyr/snippets/nros-nsos/snippet.yml
 zephyr/snippets/nros-xrce/snippet.yml
 zephyr/snippets/nros-zenoh/snippet.yml
+listing packages/boards/**/nros-board.toml

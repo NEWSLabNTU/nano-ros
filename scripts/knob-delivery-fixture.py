@@ -165,7 +165,16 @@ def configure_inputs(build_dir, root):
     None when the build dir has no such edge (not a CMake/ninja build dir).
 
     Build output (a generated file, the CLI binary) is not tracked and so is
-    dropped: only a file a branch can edit belongs on the list."""
+    dropped: only a file a branch can edit belongs on the list.
+
+    The edge carries what the configure's stamp hands its host as file
+    dependencies: the project's files AND the files outside it it read for
+    their content (the resolved board descriptor, the package knob files),
+    so a board-rung knob is on the list (issue 2957). Then one `listing
+    <glob>` line per directory search the configure depended on
+    (`NROS_CONFIGURED_LISTINGS` in the cache), checkout-relative: a file
+    ADDED or REMOVED there can change the answer, though editing one that
+    was only scanned cannot."""
     ninja = os.path.join(build_dir, "build.ninja")
     if not os.path.exists(ninja):
         return None
@@ -179,12 +188,71 @@ def configure_inputs(build_dir, root):
                 found.add(os.path.relpath(path, root))
     if not found:
         return None
-    return sorted(_tracked(root, found))
+    return sorted(_tracked(root, found)) + configure_listings(build_dir, root)
+
+
+#: The inputs.txt prefix of a directory search's line (issue 2957).
+LISTING = "listing "
+
+
+def configure_listings(build_dir, root):
+    """`listing <glob>` lines for the configure's searches under `root`
+    (`NROS_CONFIGURED_LISTINGS` in the build dir's cache), sorted."""
+    cache = os.path.join(build_dir, "CMakeCache.txt")
+    if not os.path.exists(cache):
+        return []
+    with open(cache, encoding="utf8", errors="ignore") as fh:
+        m = re.search(r"^NROS_CONFIGURED_LISTINGS:[A-Z]+=(.*)$", fh.read(), re.M)
+    if not m:
+        return []
+    out = set()
+    for glob in m.group(1).split(";"):
+        glob = glob.strip()
+        if glob.startswith(root + os.sep):
+            out.add(LISTING + os.path.relpath(glob, root))
+    return sorted(out)
 
 
 def fixture_inputs(text):
-    """The paths an inputs.txt text lists (comment lines dropped)."""
-    return [l.strip() for l in text.splitlines() if l.strip() and not l.startswith("#")]
+    """The FILE paths an inputs.txt text lists (comment and listing lines
+    dropped)."""
+    return [l.strip() for l in text.splitlines()
+            if l.strip() and not l.startswith("#") and not l.startswith(LISTING)]
+
+
+def fixture_listings(text):
+    """The search globs an inputs.txt text lists (`listing <glob>` lines)."""
+    return [l[len(LISTING):].strip() for l in text.splitlines() if l.startswith(LISTING)]
+
+
+def _glob_regex(glob):
+    """A search glob as a regex over checkout-relative paths: `**/` is any
+    number of directories, `*` one path segment."""
+    out, i = "", 0
+    while i < len(glob):
+        if glob.startswith("**/", i):
+            out, i = out + "(?:[^/]+/)*", i + 3
+        elif glob[i] == "*":
+            out, i = out + "[^/]*", i + 1
+        else:
+            out, i = out + re.escape(glob[i]), i + 1
+    return re.compile(out + r"\Z")
+
+
+def branch_inputs(text, name_status):
+    """The inputs a branch is judged against (issue 2957): the listed files,
+    and each path the branch ADDED or DELETED where a listed search looks.
+    `name_status` is `git diff --name-status --no-renames <base> <head>`.
+    An edit to a file the search only scanned (M) is not an input."""
+    files = fixture_inputs(text)
+    globs = [_glob_regex(g) for g in fixture_listings(text)]
+    extra = set()
+    for line in name_status.splitlines():
+        parts = line.split("\t")
+        if len(parts) == 2 and parts[0][:1] in ("A", "D") and \
+                any(g.match(parts[1]) for g in globs):
+            extra.add(parts[1])
+    return sorted(set(files) | extra)
 
 
 def digest(root, paths, rev=None):
@@ -421,6 +489,29 @@ def _self_test_inputs(tmp):
         if got != ["Kconfig", "cmake/A.cmake", "sub"]:
             print("self-test: configure_inputs read %r, want the three tracked edge inputs" % got)
             failures += 1
+        # Issue 2957: the configure's searches, from the cache, as listing
+        # lines after the files; a glob outside the checkout is dropped.
+        with open(os.path.join(build, "CMakeCache.txt"), "w") as fh:
+            fh.write("NROS_CONFIGURED_LISTINGS:INTERNAL=%s/boards/**/nros-board.toml;"
+                     "/elsewhere/**/nros-board.toml\n" % repo)
+        with_listing = configure_inputs(build, repo)
+        if with_listing != got + [LISTING + "boards/**/nros-board.toml"]:
+            print("self-test: configure_inputs with a search read %r" % with_listing)
+            failures += 1
+        os.remove(os.path.join(build, "CMakeCache.txt"))
+        text = "# h\nKconfig\n%sboards/**/nros-board.toml\n" % LISTING
+        if fixture_inputs(text) != ["Kconfig"] or \
+                fixture_listings(text) != ["boards/**/nros-board.toml"]:
+            print("self-test: a listing line was read as a file, or lost")
+            failures += 1
+        status = ("M\tboards/a/nros-board.toml\nA\tboards/b/c/nros-board.toml\n"
+                  "D\tboards/d/nros-board.toml\nA\tboards/e/other.toml\nM\tKconfig\n")
+        want = ["Kconfig", "boards/b/c/nros-board.toml", "boards/d/nros-board.toml"]
+        if branch_inputs(text, status) != want:
+            print("self-test: branch_inputs read %r, want %r (an added or deleted "
+                  "descriptor counts, an edited scanned one does not)"
+                  % (branch_inputs(text, status), want))
+            failures += 1
         before = digest(repo, got)
         if before != digest(repo, got, "HEAD"):
             print("self-test: the working-tree and HEAD digests of a clean tree differ")
@@ -450,8 +541,11 @@ def main(argv):
             argv[2], argv[3])
     if argv[1:3] == ["digest", "--branch"] and len(argv) == 4:
         with open(os.path.join(ROOT, FIXTURE, INPUTS), encoding="utf8") as fh:
-            paths = fixture_inputs(fh.read())
-        got = branch_digest(ROOT, paths, argv[3])
+            text = fh.read()
+        import git_history  # the bounded history reader (issue 2442)
+        status = git_history.history_git(ROOT, "diff", "--name-status", "--no-renames",
+                                         argv[3], "HEAD", fetch=True).stdout
+        got = branch_digest(ROOT, branch_inputs(text, status), argv[3])
         if got is None:
             return 1
         print(got)
