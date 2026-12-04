@@ -856,6 +856,7 @@ fixture-row-rmw:
 # scaffold the set still derives. The set's one reader is
 # scripts/lib/template_scaffolds.py (floor table, book chapters, host role x
 # language); its self-test runs first. Buildless, ~0.2 s.
+# guideline: none -- every stock-template scaffold is built or refused; no guideline states it yet
 [private]
 template-scaffolds:
     @python3 scripts/lib/template_scaffolds.py --check
