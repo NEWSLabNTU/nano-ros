@@ -573,7 +573,6 @@ pub_contract
 rt_priority_band
 
 # The ELF specification (System V gABI)
-SHN_ABS
 SHN_COMMON
 SHN_XINDEX
 st_info

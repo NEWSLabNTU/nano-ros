@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>dl_bringup</name>
+  <version>0.1.0</version>
+  <description>issue 3030 -- two components linking a device-only vendor library, probed on the host.</description>
+  <maintainer email="dev@example.com">Developer</maintainer>
+  <license>Apache-2.0</license>
+  <exec_depend>dl_cam_pkg</exec_depend>
+  <exec_depend>dl_npu_pkg</exec_depend>
+  <export>
+    <build_type>nros_cmake</build_type>
+  </export>
+</package>

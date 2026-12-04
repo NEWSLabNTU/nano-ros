@@ -281,6 +281,42 @@ image, such as a cross image and a host image built against different
 copies, goes in that image's `[image.<id>.build] cmake_args`; the probe still
 reads only the `[image_defaults.build]` one.
 
+## Link a library that only the device has
+
+A SoC vendor's SDK often ships its libraries only for the device, inside the
+sysroot of a `link = "dynamic"` image on `linux-aarch64-musl`. Link one with
+`nano_ros_device_link_libraries` rather than `target_link_libraries`:
+
+```cmake
+nano_ros_auto_add_library(camera_lib STATIC src/Camera.cpp)
+nano_ros_device_link_libraries(camera_lib vendor_media vendor_npu)
+```
+
+The device build links `libvendor_media.so` and `libvendor_npu.so` from the
+sysroot. The build also runs a source probe on your computer before that, and
+the probe compiles and runs each node there, where those libraries do not
+exist. So in the probe the same line does this instead:
+
+- The probe reads the vendor's headers from the sysroot's `usr/include`,
+  after your computer's own C library headers. Add
+  `INCLUDE_DIRS <dir>...` to name the vendor's own header directories instead.
+  A relative directory is under the sysroot.
+- The probe links a stand-in for each library, made from the functions and
+  data the library exports. Every stand-in function stops the probe if it is
+  called.
+
+A node that calls the vendor only from its callbacks is probed as usual, and
+the build prints `probed without its device libraries: vendor_media,
+vendor_npu`. A node that calls the vendor while it is constructed cannot be
+probed on your computer. The build keeps it on the sizes the launch files give
+it, and names the function it called. That is reported, not treated as a
+failure.
+
+The probe looks in the sysroot of every image in the bringup. A node whose
+library is in none of them, or whose library exports a function the stand-in
+cannot replace (an indirect function or a thread-local variable), is reported
+the same way, with the reason.
+
 ## What hosted C++ costs
 
 > **Warning:** hosted C++ lets a package allocate behind the platform's
@@ -332,6 +368,9 @@ so a library that throws must be built with its no-exceptions option.
   package. For a copy installed elsewhere, `[image_defaults.build]
   cmake_args` lacks its `-DEigen3_DIR`, or names a directory without
   `Eigen3Config.cmake`.
+- *probe FAILED for … cannot find -lvendor_media*: the node links a device
+  library with `target_link_libraries`. Use `nano_ros_device_link_libraries`
+  (see "Link a library that only the device has").
 - The configure line names `/usr/share/eigen3`: the `find_package` call lacks
   `NO_DEFAULT_PATH`, and CMake found the host's copy.
 - A compile error inside the library: the library does not support this

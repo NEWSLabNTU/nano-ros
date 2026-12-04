@@ -109,6 +109,14 @@ pub enum Sub {
     #[command(name = "model-dims", hide = true)]
     ModelDims(ModelDimsArgs),
 
+    /// Write the host stand-in for a device-only library: a C source whose
+    /// functions trap, a version script, and the symbols no stub can stand in
+    /// for.
+    // Issue 3030. Hidden: a build-system seam, called by
+    // `nano_ros_device_link_libraries` on the metadata probe's host build.
+    #[command(name = "device-stub", hide = true)]
+    DeviceStub(DeviceStubArgs),
+
     /// The old spelling of `nros router config`, which the `nros_zenoh_tools`
     /// command package provides. Runs that package with the arguments
     /// unchanged.
@@ -492,6 +500,15 @@ pub struct ProvidersArgs {
 pub struct ModelDimsArgs {
     /// Path to a committed `system_model.yaml`.
     pub model: PathBuf,
+}
+
+#[derive(Debug, ClapArgs)]
+pub struct DeviceStubArgs {
+    /// The device library, a shared object in the device's sysroot.
+    pub library: PathBuf,
+    /// Where to write `stub.c`, `stub.map` and `unstubbable.txt`.
+    #[arg(long)]
+    pub out_dir: PathBuf,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -925,6 +942,11 @@ pub fn run(args: Args) -> Result<()> {
         Sub::Clean(a) => run_clean(a),
         Sub::Doctor(a) => run_doctor(a),
         Sub::ModelDims(a) => run_model_dims(a),
+        Sub::DeviceStub(a) => {
+            crate::orchestration::device_stub::write(&a.library, &a.out_dir)
+                .map_err(|e| eyre::eyre!("{e}"))?;
+            Ok(())
+        }
         Sub::RouterConfig(a) => {
             crate::cmd::extension::run_alias("router", "config", a.args, "nros_zenoh_tools")
         }

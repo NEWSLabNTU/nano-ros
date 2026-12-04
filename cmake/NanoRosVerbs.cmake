@@ -28,6 +28,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCodegenCore.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosArtifactLayout.cmake")  # issue 1852
 # `nros_read_package_xml_body()` — see phase-348 W1.
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosPackageXml.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosDeviceLibraries.cmake")  # issue 3030
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosEntryAgreement.cmake")  # issue 1894
 
 # `_nros_bootstrap` / `_nros_link` (root resolve + auto-link of the generated
