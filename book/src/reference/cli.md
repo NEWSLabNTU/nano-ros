@@ -782,6 +782,12 @@ Options:
       --settle <SECONDS>
           Once the expectation is met, keep watching for SECONDS before stopping with exit 0: a `--forbid` line or a failing exit inside the window still fails the run, and `console.log` holds the rest of the output. `--timeout` bounds the time to the match only, so the run can take up to `--timeout` + `--settle`
 
+      --ready-expect <TEXT>
+          As `--expect`, but the run does not stop when TEXT appears: it is ready, says so, and keeps running until it is stopped (Ctrl-C, SIGTERM or SIGHUP), which stops the target and anything this command started for it, such as the router. `--forbid` grades the whole run. Exit 0 when stopped after it was ready; 1 when a forbidden line appears, the target ends on its own, or it is not ready by `--timeout`. Repeatable, and mixed with `--expect`: every pattern must match before it is ready
+
+      --ready-file <PATH>
+          Write the line the run became ready on to PATH, the moment it does, and keep running as `--ready-expect` does. Needs an expectation (`--expect`, `--expect-regex` or `--ready-expect`) to say what ready is. The file appears whole, so a script can wait for it to exist
+
       --timeout <SECONDS>
           Stop the target after SECONDS
 
@@ -871,6 +877,12 @@ Options:
       --settle <SECONDS>
           Once the expectation is met, keep watching for SECONDS before stopping with exit 0: a `--forbid` line or a failing exit inside the window still fails the run, and `console.log` holds the rest of the output. `--timeout` bounds the time to the match only, so the run can take up to `--timeout` + `--settle`
 
+      --ready-expect <TEXT>
+          As `--expect`, but the run does not stop when TEXT appears: it is ready, says so, and keeps running until it is stopped (Ctrl-C, SIGTERM or SIGHUP), which stops the target and anything this command started for it, such as the router. `--forbid` grades the whole run. Exit 0 when stopped after it was ready; 1 when a forbidden line appears, the target ends on its own, or it is not ready by `--timeout`. Repeatable, and mixed with `--expect`: every pattern must match before it is ready
+
+      --ready-file <PATH>
+          Write the line the run became ready on to PATH, the moment it does, and keep running as `--ready-expect` does. Needs an expectation (`--expect`, `--expect-regex` or `--ready-expect`) to say what ready is. The file appears whole, so a script can wait for it to exist
+
       --zephyr-workspace <DIR>
           The Zephyr workspace the implicit `nros build` of a stale image uses, as `nros build --zephyr-workspace` takes it
 
@@ -935,6 +947,12 @@ Options:
 
       --settle <SECONDS>
           Once the expectation is met, keep watching for SECONDS before stopping with exit 0: a `--forbid` line or a failing exit inside the window still fails the run, and `console.log` holds the rest of the output. `--timeout` bounds the time to the match only, so the run can take up to `--timeout` + `--settle`
+
+      --ready-expect <TEXT>
+          As `--expect`, but the run does not stop when TEXT appears: it is ready, says so, and keeps running until it is stopped (Ctrl-C, SIGTERM or SIGHUP), which stops the target and anything this command started for it, such as the router. `--forbid` grades the whole run. Exit 0 when stopped after it was ready; 1 when a forbidden line appears, the target ends on its own, or it is not ready by `--timeout`. Repeatable, and mixed with `--expect`: every pattern must match before it is ready
+
+      --ready-file <PATH>
+          Write the line the run became ready on to PATH, the moment it does, and keep running as `--ready-expect` does. Needs an expectation (`--expect`, `--expect-regex` or `--ready-expect`) to say what ready is. The file appears whole, so a script can wait for it to exist
 
       --timeout <SECONDS>
           Stop after SECONDS

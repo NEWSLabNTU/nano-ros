@@ -755,6 +755,15 @@ pub enum Outcome {
     /// Something the session itself had to do failed (a router that could
     /// not start once the link was known).
     Failed(String),
+    // Issue 3111.
+    /// A held session (`--ready-expect` / `--ready-file`) was ready on this
+    /// line and was then stopped by Ctrl-C, SIGTERM or SIGHUP: the clean end
+    /// of a long run.
+    Stopped(String),
+    // Issue 3111.
+    /// A held session's target ended on its own after it was ready and before
+    /// anyone stopped it: the code it ended with.
+    EndedWhileHeld(Option<i32>),
     /// Issue 2863 -- a console line matched a forbidden pattern
     /// (`--forbid` / `--forbid-regex`).
     Forbidden {
@@ -774,7 +783,10 @@ impl Outcome {
     #[must_use]
     pub fn exit_code(&self, expecting: bool) -> u8 {
         match self {
-            Outcome::Matched(_) => exit::SUCCESS,
+            Outcome::Matched(_) | Outcome::Stopped(_) => exit::SUCCESS,
+            // A held target that ends before it is stopped is gone from
+            // under whatever was using it, whatever code it ended with.
+            Outcome::EndedWhileHeld(_) => exit::TARGET_FAILED,
             Outcome::TimedOut if expecting => exit::TARGET_FAILED,
             Outcome::TimedOut => exit::SUCCESS,
             Outcome::Exited(code) => {
@@ -799,6 +811,13 @@ impl Outcome {
         let t = elapsed.as_secs_f64();
         match self {
             Outcome::Matched(line) => format!("matched after {t:.1} s: {line}"),
+            Outcome::Stopped(line) => {
+                format!("stopped after {t:.1} s; it was ready on: {line}")
+            }
+            Outcome::EndedWhileHeld(code) => format!(
+                "the target ended ({}) after {t:.1} s, while it was being held ready",
+                code.map_or_else(|| "killed by a signal".to_string(), |c| format!("code {c}"))
+            ),
             Outcome::TimedOut => match expect {
                 Some(e) => format!("timed out after {t:.1} s without `{}`", e.pattern()),
                 None => format!("stopped after {t:.1} s (--timeout)"),
@@ -851,6 +870,34 @@ pub struct Session {
     /// this long (a later forbidden line, the rest of a report) before the
     /// session ends as matched. `--timeout` bounds the time to the match only.
     pub settle: Option<Duration>,
+    // Issue 3111.
+    /// Hold the session once the expectation is met, until it is stopped by
+    /// a signal or the target ends: `--ready-expect` / `--ready-file`.
+    pub hold: Option<Hold>,
+}
+
+// Issue 3111.
+/// What a held session does when it becomes ready.
+#[derive(Debug, Clone, Default)]
+pub struct Hold {
+    /// Written, holding the line the session became ready on, the moment it
+    /// does. Written whole (a temporary file renamed into place), so a reader
+    /// polling for it never sees half of it.
+    pub ready_file: Option<std::path::PathBuf>,
+}
+
+impl Hold {
+    fn ready(&self, line: &str) -> Result<(), String> {
+        let Some(path) = &self.ready_file else {
+            return Ok(());
+        };
+        crate::atomic_file::atomic_write(path, &format!("{line}\n")).map_err(|e| {
+            format!(
+                "the ready file {} could not be written: {e}",
+                path.display()
+            )
+        })
+    }
 }
 
 impl Session {
@@ -864,6 +911,7 @@ impl Session {
             timeout,
             drain: Duration::from_secs(2),
             settle: None,
+            hold: None,
         }
     }
 
@@ -886,24 +934,46 @@ impl Session {
         // left to decide is only how much of the line it reports.
         let mut finishing: Option<(String, Instant)> = None;
         // Issue 2863 -- the expectation is met and `--settle` keeps watching
-        // until this instant; the line it was met on.
-        let mut settling: Option<(String, Instant)> = None;
+        // until this instant; the line it was met on. Issue 3111 -- a held
+        // session watches with no end (`None`) until it is stopped.
+        let mut settling: Option<(String, Option<Instant>)> = None;
         let settle = self.settle.filter(|d| !d.is_zero());
+        let hold = self.hold.clone();
         // The expectation is met on `line`: the outcome now, or `None` when a
-        // settle window opens instead.
-        let met = |line: String, settling: &mut Option<(String, Instant)>| match settle {
-            Some(d) => {
-                *settling = Some((line, Instant::now() + d));
-                None
+        // settle window (or a hold) opens instead.
+        let met = |line: String, settling: &mut Option<(String, Option<Instant>)>| {
+            if let Some(h) = &hold {
+                if let Err(e) = h.ready(&line) {
+                    return Some(Outcome::Failed(e));
+                }
+                eprintln!(
+                    "nros: ready after {:.1} s: {line}",
+                    started.elapsed().as_secs_f64()
+                );
+                *settling = Some((line, None));
+                return None;
             }
-            None => Some(Outcome::Matched(line)),
+            match settle {
+                Some(d) => {
+                    *settling = Some((line, Some(Instant::now() + d)));
+                    None
+                }
+                None => Some(Outcome::Matched(line)),
+            }
         };
         loop {
             if interrupted() {
+                // Issue 3111 -- stopping a held session that was ready is its
+                // clean end; before it was ready, it is an interrupt.
+                if hold.is_some()
+                    && let Some((line, _)) = &settling
+                {
+                    return Outcome::Stopped(line.clone());
+                }
                 return Outcome::Interrupted;
             }
             if let Some((line, until)) = &settling {
-                if Instant::now() >= *until {
+                if until.is_some_and(|u| Instant::now() >= u) {
                     return Outcome::Matched(line.clone());
                 }
             } else {
@@ -967,8 +1037,20 @@ impl Session {
             }
             for name in self.required.clone() {
                 if let Some(s) = self.group.poll(&name) {
+                    // Issue 3111 -- a member a held run needs (its router)
+                    // died under it: the run cannot go on being used.
+                    if hold.is_some() && settling.is_some() {
+                        return Outcome::MemberDied {
+                            name,
+                            code: s.code(),
+                        };
+                    }
                     // The expectation was met: that verdict stands.
-                    if let Some((line, _)) = settling.take().or_else(|| finishing.take()) {
+                    if let Some(line) = settling
+                        .take()
+                        .map(|(l, _)| l)
+                        .or_else(|| finishing.take().map(|(l, _)| l))
+                    {
                         return Outcome::Matched(line);
                     }
                     return Outcome::MemberDied {
@@ -1011,6 +1093,10 @@ impl Session {
                         }
                         _ => {}
                     }
+                }
+                // Issue 3111 -- a held target ended before it was stopped.
+                if hold.is_some() && settling.is_some() {
+                    return Outcome::EndedWhileHeld(code);
                 }
                 // Issue 2863 -- the target ended inside the settle window: a
                 // clean exit keeps the match, a failing one is the verdict.
@@ -1506,6 +1592,114 @@ pub(crate) mod tests {
             "{}",
             o.describe(None, Duration::from_secs(1))
         );
+    }
+
+    // Issue 3111.
+    /// A held run is ready on its line, writes the ready file, keeps running
+    /// past `--timeout`, and ends clean (exit 0) when it is stopped.
+    #[test]
+    fn a_held_run_is_ready_then_stops_clean_on_a_signal() {
+        let _g = FLAG
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        clear_interrupt();
+        let (mut s, rx, dir) = start_graded(
+            "echo 'island ready'; sleep 30",
+            graded(Some("island ready"), &["FATAL"]),
+        );
+        let ready = dir.path().join("ready");
+        s.timeout = Some(Duration::from_millis(200));
+        s.hold = Some(Hold {
+            ready_file: Some(ready.clone()),
+        });
+        let watcher = {
+            let ready = ready.clone();
+            std::thread::spawn(move || {
+                let t = Instant::now();
+                while !ready.exists() && t.elapsed() < Duration::from_secs(10) {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                // Past `--timeout`: a held run is not cut short by it.
+                std::thread::sleep(Duration::from_millis(600));
+                raise_interrupt();
+            })
+        };
+        let o = s.watch(&rx, Instant::now(), |_, _| Ok(()));
+        s.group.teardown(TEARDOWN_GRACE);
+        watcher.join().unwrap();
+        clear_interrupt();
+        assert_eq!(o, Outcome::Stopped("island ready".into()));
+        assert_eq!(o.exit_code(true), exit::SUCCESS);
+        assert_eq!(
+            std::fs::read_to_string(&ready).unwrap(),
+            "island ready\n",
+            "the ready file holds the line, whole"
+        );
+    }
+
+    // Issue 3111.
+    /// Stopped before it was ready, a held run is an interrupt, and no ready
+    /// file is written.
+    #[test]
+    fn a_held_run_stopped_before_ready_is_an_interrupt() {
+        let _g = FLAG
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        clear_interrupt();
+        let (mut s, rx, dir) = start_graded("sleep 30", graded(Some("island ready"), &[]));
+        let ready = dir.path().join("ready");
+        s.hold = Some(Hold {
+            ready_file: Some(ready.clone()),
+        });
+        let watcher = std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(300));
+            raise_interrupt();
+        });
+        let o = s.watch(&rx, Instant::now(), |_, _| Ok(()));
+        s.group.teardown(TEARDOWN_GRACE);
+        watcher.join().unwrap();
+        clear_interrupt();
+        assert_eq!(o, Outcome::Interrupted);
+        assert!(!ready.exists());
+    }
+
+    // Issue 3111.
+    /// `--forbid` grades a held run for its whole length.
+    #[test]
+    fn a_forbidden_line_after_ready_fails_a_held_run() {
+        let _g = FLAG
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        clear_interrupt();
+        let (mut s, rx, _dir) = start_graded(
+            "echo 'island ready'; sleep 1; echo 'ZEPHYR FATAL ERROR'; sleep 30",
+            graded(Some("island ready"), &["FATAL"]),
+        );
+        s.hold = Some(Hold::default());
+        let o = s.watch(&rx, Instant::now(), |_, _| Ok(()));
+        s.group.teardown(TEARDOWN_GRACE);
+        assert!(matches!(o, Outcome::Forbidden { .. }), "{o:?}");
+        assert_eq!(o.exit_code(true), exit::TARGET_FAILED);
+    }
+
+    // Issue 3111.
+    /// A held target that ends on its own fails the run, even with code 0:
+    /// whatever was using it lost it.
+    #[test]
+    fn a_target_ending_while_held_fails_the_run() {
+        let _g = FLAG
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        clear_interrupt();
+        let (mut s, rx, _dir) = start_graded(
+            "echo 'island ready'; sleep 0.5; exit 0",
+            graded(Some("island ready"), &[]),
+        );
+        s.hold = Some(Hold::default());
+        let o = s.watch(&rx, Instant::now(), |_, _| Ok(()));
+        s.group.teardown(TEARDOWN_GRACE);
+        assert_eq!(o, Outcome::EndedWhileHeld(Some(0)));
+        assert_eq!(o.exit_code(true), exit::TARGET_FAILED);
     }
 
     /// A clean settle window ends as matched, after the window and not at the

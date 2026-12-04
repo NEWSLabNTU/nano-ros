@@ -71,6 +71,24 @@ pub struct GradeArgs {
     /// to `--timeout` + `--settle`.
     #[arg(long, value_name = "SECONDS", requires = "expectation")]
     pub settle: Option<f64>,
+    // Issue 3111.
+    /// As `--expect`, but the run does not stop when TEXT appears: it is
+    /// ready, says so, and keeps running until it is stopped (Ctrl-C,
+    /// SIGTERM or SIGHUP), which stops the target and anything this command
+    /// started for it, such as the router. `--forbid` grades the whole run.
+    /// Exit 0 when stopped after it was ready; 1 when a forbidden line
+    /// appears, the target ends on its own, or it is not ready by
+    /// `--timeout`. Repeatable, and mixed with `--expect`: every pattern
+    /// must match before it is ready.
+    #[arg(long, value_name = "TEXT", group = "expectation")]
+    pub ready_expect: Vec<String>,
+    // Issue 3111.
+    /// Write the line the run became ready on to PATH, the moment it does,
+    /// and keep running as `--ready-expect` does. Needs an expectation
+    /// (`--expect`, `--expect-regex` or `--ready-expect`) to say what ready
+    /// is. The file appears whole, so a script can wait for it to exist.
+    #[arg(long, value_name = "PATH", requires = "expectation")]
+    pub ready_file: Option<PathBuf>,
 }
 
 /// `--forbid-regex`, compiled when the arguments are parsed, so a bad
@@ -86,7 +104,12 @@ impl GradeArgs {
     ///
     /// An `--expect-regex` that does not compile.
     pub fn grade(&self) -> Result<ts::Grade, String> {
-        let mut parts: Vec<Expect> = self.expect.iter().map(|e| Expect::substring(e)).collect();
+        let mut parts: Vec<Expect> = self
+            .expect
+            .iter()
+            .chain(&self.ready_expect)
+            .map(|e| Expect::substring(e))
+            .collect();
         for r in &self.expect_regex {
             parts.push(
                 Expect::regex(r).map_err(|e| {
@@ -134,9 +157,35 @@ impl GradeArgs {
                 .map(|r| regex("forbid_regex", r))
                 .collect::<Result<_, _>>()?,
             settle: test.settle,
+            ready_expect: Vec::new(),
+            ready_file: None,
         };
         args.settle()?;
         Ok(args)
+    }
+
+    // Issue 3111.
+    /// The hold `--ready-expect` / `--ready-file` ask for, or `None` for a run
+    /// that stops when its expectation is met.
+    ///
+    /// # Errors
+    ///
+    /// Combined with `--settle`, which is a bounded wait after the match: a
+    /// held run waits until it is stopped, so the two cannot both apply.
+    pub fn hold(&self) -> Result<Option<ts::Hold>, String> {
+        if self.ready_expect.is_empty() && self.ready_file.is_none() {
+            return Ok(None);
+        }
+        if self.settle.is_some() {
+            return Err(
+                "`--settle` cannot be combined with `--ready-expect` or `--ready-file`: \
+                 a ready run keeps watching until it is stopped"
+                    .to_string(),
+            );
+        }
+        Ok(Some(ts::Hold {
+            ready_file: self.ready_file.clone(),
+        }))
     }
 
     /// `--settle`, checked.
@@ -1340,6 +1389,10 @@ pub fn execute_report_gated(
         Ok(s) => s,
         Err(e) => return fail(exit::PLAN_UNRESOLVED, &e),
     };
+    let hold = match x.exec.grade.hold() {
+        Ok(h) => h,
+        Err(e) => return fail(exit::PLAN_UNRESOLVED, &e),
+    };
     let expect = grade.expect.clone();
     let timeout = match x.exec.timeout() {
         Ok(t) => t,
@@ -1596,6 +1649,7 @@ pub fn execute_report_gated(
     let mut session = Session::new(group, "runner", timeout);
     session.required = required;
     session.settle = settle;
+    session.hold = hold;
     let nano_ros_root = x.nano_ros_root.map(Path::to_path_buf);
     let mut linked = false;
     let outcome = session.watch(&rx, watch_from, |endpoint, s| {
@@ -1725,6 +1779,43 @@ fn console_out(sink: ConsoleSink) -> Box<dyn Write + Send> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Issue 3111.
+    /// `--ready-expect` is an expectation and holds; `--ready-file` needs an
+    /// expectation and holds; neither combines with `--settle`.
+    #[test]
+    fn the_ready_flags_hold_and_refuse_settle() {
+        use clap::Parser;
+        #[derive(clap::Parser, Debug)]
+        struct Cli {
+            #[command(flatten)]
+            grade: GradeArgs,
+        }
+        let parse =
+            |args: &[&str]| Cli::try_parse_from(std::iter::once("t").chain(args.iter().copied()));
+
+        assert!(
+            parse(&["--ready-file", "r"]).is_err(),
+            "a ready file with no expectation says nothing about when"
+        );
+        let g = parse(&["--ready-expect", "island ready"]).unwrap().grade;
+        assert!(g.hold().unwrap().is_some());
+        assert!(g.grade().unwrap().expect.is_some(), "it is the expectation");
+        let g = parse(&["--expect", "up", "--ready-file", "r"])
+            .unwrap()
+            .grade;
+        let hold = g.hold().unwrap().expect("a ready file holds");
+        assert_eq!(hold.ready_file.as_deref(), Some(Path::new("r")));
+        let g = parse(&["--expect", "up"]).unwrap().grade;
+        assert!(
+            g.hold().unwrap().is_none(),
+            "a plain expectation still stops"
+        );
+        let g = parse(&["--ready-expect", "up", "--settle", "2"])
+            .unwrap()
+            .grade;
+        assert!(g.hold().is_err(), "a hold waits for a stop, not a window");
+    }
 
     // RFC-0146 D2.
     /// A `[image.<id>.test]` table lowers to exactly what its
@@ -2430,6 +2521,60 @@ mod tests {
                 runner: Some(runner),
             },
         )
+    }
+
+    // Issue 3111.
+    /// End to end: a held run writes its ready file, keeps the target running
+    /// past `--timeout`, and on a stop exits 0 with the target gone.
+    #[test]
+    fn a_held_run_keeps_the_target_until_stopped_then_reaps_it() {
+        let d = tempfile::tempdir().unwrap();
+        let pid = d.path().join("target.pid");
+        let ready = d.path().join("ready");
+        let r = fake_runner(
+            d.path(),
+            &format!("echo $$ > {}; echo 'island ready'; sleep 30", pid.display()),
+        );
+        let stopper = {
+            let ready = ready.clone();
+            std::thread::spawn(move || {
+                let t = Instant::now();
+                while !ready.exists() && t.elapsed() < Duration::from_secs(20) {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                std::thread::sleep(Duration::from_millis(1500));
+                crate::target_session::raise_interrupt();
+            })
+        };
+        let code = exec_with(
+            d.path(),
+            r,
+            ExecArgs {
+                grade: GradeArgs {
+                    ready_expect: vec!["island ready".into()],
+                    ready_file: Some(ready.clone()),
+                    forbid: vec!["FATAL".into()],
+                    ..GradeArgs::default()
+                },
+                timeout: Some(1.0),
+                router: "none".into(),
+                ..ExecArgs::default()
+            },
+        );
+        stopper.join().unwrap();
+        crate::target_session::clear_interrupt();
+        assert_eq!(code, 0, "stopped after it was ready");
+        assert_eq!(std::fs::read_to_string(&ready).unwrap(), "island ready\n");
+        let pid: i32 = std::fs::read_to_string(&pid)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        // The teardown reaped it, so the pid has no /proc entry left.
+        assert!(
+            !Path::new(&format!("/proc/{pid}")).exists(),
+            "the target (pid {pid}) outlived the stop"
+        );
     }
 
     #[test]
