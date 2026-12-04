@@ -1,7 +1,9 @@
 ---
 id: 2964
 title: "An image observed to declare no parameters keeps the default 32-parameter store, about 62 KB of executor backing"
-status: open
+status: resolved
+resolved: 2026-12-04
+resolved_in: "an image watched whole that declares nothing sizes its store for the seeded parameter (`from_model_observed`); measured on the Pico server and action-server with no contract"
 type: bug
 severity: high
 area: [cli, params, sizing]
@@ -290,3 +292,30 @@ plus a change to `nros image check` that leaves sizing alone. The template
   executor-API measurement above.
 - Still owed for acceptance, on the board: the Rust server and
   action-server templates on `rpi-pico-w-zephyr`.
+
+## Resolved (2026-12-04): the Pico server and action-server, measured
+
+The last acceptance rows, on `rpi-pico-w-zephyr` (Zephyr v3.7, zenoh), built
+on main plus issue 2962's re-landed fix (without it no Rust image compiles
+for this board). Each template was built as `nros new` writes it
+(`params: {}`), then again with its `system.contract.yaml` deleted. RAM is
+of 270,336 B.
+
+| Template | Contract | `NROS_PARAMS_MAX_PARAMETERS` | `EXECUTOR_BACKING` | `BUILTIN_INBOX` | RAM |
+| --- | --- | --- | ---: | ---: | --- |
+| server | `params: {}` | 1, derived | 17,696 B | 624 B | 228,048 B (84.36 %) |
+| server | none | 1, derived | 17,696 B | 624 B | 228,048 B (84.36 %) |
+| action-server | `params: {}` | 1, derived | 23,584 B | 624 B | 242,232 B (89.60 %) |
+| action-server | none | 1, derived | 23,584 B | 624 B | 242,232 B (89.60 %) |
+
+With no contract, both fit at the same backing as with `params: {}`, which
+is the acceptance. The listener's row is above (nros 118, 194,392 B as
+scaffolded). The watch-break negative control is the executor-API
+measurement above (`allow_undeclared_parameters(true)` keeps the default and
+overflows by 16,344 B), and the stale cargo-leaf case keeps the default
+because that reader still checks no freshness, as the road table says.
+
+These are link-time numbers. Every Pico Rust image's stack-floor walk is
+refused and reports its stack as not checked: the board has no emulator, so
+it has no measured stack row (issue 2400, phase-557). That is outside this
+issue, which is about the parameter store.

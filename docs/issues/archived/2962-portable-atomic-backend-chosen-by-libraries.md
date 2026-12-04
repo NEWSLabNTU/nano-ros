@@ -1,7 +1,9 @@
 ---
 id: 2962
 title: "No Rust image builds for rpi-pico-w-zephyr: four library crates chose portable-atomic's backend, and it conflicts with the zephyr crate's"
-status: open
+status: resolved
+resolved: 2026-12-04
+resolved_in: "no library chooses portable-atomic's backend (`check portable-atomic-backend`); `check no-std` states it for thumbv6m itself"
 type: bug
 severity: high
 area: [build, zephyr, boards]
@@ -142,3 +144,32 @@ The release candidate's host-tests lane measured this in job 140647038235
 merged. Re-landing the fix needs the class answered on both sides: the image
 chooses the backend, and so must every place that builds a library alone for a
 no-CAS target (`check no-std`'s slices, and any other such lane).
+
+## Re-landed (2026-12-04)
+
+The fix above is back on main, with the half the revert asked for. `just
+check no-std` builds libraries alone, so the lane stands in for the image
+and states the backend itself:
+`CARGO_TARGET_THUMBV6M_NONE_EABI_RUSTFLAGS=--cfg=portable_atomic_unsafe_assume_single_core`.
+riscv32imc already had the same cfg from the root `.cargo/config.toml`
+(single-hart ESP32-C3). The release branch for nros12 keeps the revert.
+
+- With the fix and without the lane's backend, `just check no-std` fails as
+  the revert recorded: `nros-log` on the three thumbv6m slices ("requires
+  atomic CAS but not available on this target by default") and
+  portable-atomic itself on the log-compat slice ("dependents require atomic
+  CAS"). With it, `no-std OK.`
+- Every Rust template now builds for `rpi-pico-w-zephyr` (Zephyr v3.7,
+  zenoh, as `nros new` writes it, RAM of 270,336 B):
+
+| Template | RAM |
+| --- | --- |
+| talker | 228,056 B (84.36 %) |
+| listener | 226,408 B (83.75 %) |
+| server | 228,048 B (84.36 %) |
+| action-server | 242,232 B (89.60 %) |
+
+Each links; none was run, because the board has no emulator. Their stack is
+not checked for the same reason (issue 2400). The C and C++ rows were never
+blocked by this issue; the 12-row re-measure across all three languages
+stays with issue 2772's recipe.
