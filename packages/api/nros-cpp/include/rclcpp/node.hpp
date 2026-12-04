@@ -1272,6 +1272,14 @@ class Node {
     ::rclcpp::Owned<::rclcpp::PollClient<S>>
     create_client(const ::std::string& name, const ::rclcpp::QoS& qos = ::rclcpp::QoS::services());
 
+    /// `create_client<S>(name, qos, group)`; see the `const char*` overload.
+    template <typename S>
+    ::rclcpp::Owned<::rclcpp::PollClient<S>> create_client(const ::std::string& name,
+                                                           const ::rclcpp::QoS& qos,
+                                                           const ::rclcpp::CallbackGroup* group) {
+        return this->template create_client<S>(name.c_str(), qos, group);
+    }
+
     /// Callback-style service client (`void(const S::Response&)`).
     template <typename S, typename F,
               typename = typename std::enable_if<
@@ -1445,6 +1453,16 @@ class Node {
     template <typename S>
     ::rclcpp::Owned<::rclcpp::PollClient<S>>
     create_client(const char* name, const ::rclcpp::QoS& qos = ::rclcpp::QoS::services());
+
+    /// `create_client<S>(name, qos, group)` — upstream's trailing callback
+    /// group, as `create_service` takes it. `group` is upstream's anonymous
+    /// token, which reads as null (the node default); the call is otherwise the
+    /// two-argument one. A NAMED group is refused at the call: this client is
+    /// polled by whoever waits on its future, never dispatched on a group's
+    /// context, so binding it to one would be a placement that does not happen.
+    template <typename S>
+    ::rclcpp::Owned<::rclcpp::PollClient<S>>
+    create_client(const char* name, const ::rclcpp::QoS& qos, const ::rclcpp::CallbackGroup* group);
 
     /// Callback-style service client (`void(const S::Response&)`).
     template <typename S, typename F,

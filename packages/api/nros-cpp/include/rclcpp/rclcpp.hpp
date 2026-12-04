@@ -1602,6 +1602,18 @@ inline ::rclcpp::Owned<::rclcpp::PollClient<S>> Node::create_client(const char* 
     return ::rclcpp::Owned<::rclcpp::PollClient<S>>(::rclcpp::tr::forward_rvalue(c));
 }
 
+template <typename S>
+inline ::rclcpp::Owned<::rclcpp::PollClient<S>>
+Node::create_client(const char* name, const ::rclcpp::QoS& qos,
+                    const ::rclcpp::CallbackGroup* group) {
+    // See the declaration: an anonymous group is null here.
+    if (group != nullptr && group->get_name() != nullptr) {
+        ::rclcpp::detail::require_created(::rclcpp::Result(::rclcpp::ErrorCode::Unsupported),
+                                          "create_client(..., named callback group)", name);
+    }
+    return this->template create_client<S>(name, qos);
+}
+
 template <typename S, typename F, typename>
 inline typename Client<S>::SharedPtr Node::create_client(const char* name, F callback,
                                                          const ::rclcpp::QoS& qos) {
