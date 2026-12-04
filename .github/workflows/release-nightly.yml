@@ -68,6 +68,7 @@ jobs:
       go: ${{ steps.verdict.outputs.go }}
       sha: ${{ steps.verdict.outputs.sha }}
       version: ${{ steps.verdict.outputs.version }}
+      already: ${{ steps.verdict.outputs.already }}
       reason: ${{ steps.verdict.outputs.reason }}
     steps:
       - uses: actions/checkout@v4
@@ -115,9 +116,16 @@ jobs:
     permissions:
       contents: write
     steps:
+      # #5474: the SCRIPTS are main's, the same tree as this workflow file.
+      # Checking out the nightly's commit ran that commit's publish-nightly.sh
+      # under main's workflow, and a commit older than the `--arches` option
+      # refused it ("unknown option --arches", exit 2). The one fact read from
+      # the nightly's own tree, its codegen version, is read with `git show`.
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.select.outputs.sha }}
+      - name: Fetch the nightly's commit
+        env:
+          SHA: ${{ needs.select.outputs.sha }}
+        run: git fetch --no-tags --depth=1 origin "$SHA"
       - uses: actions/download-artifact@v4
         with:
           pattern: nros-linux-*
@@ -136,8 +144,8 @@ jobs:
           # (release-nros.yml) already refused an asset whose manifest disagrees
           # with it, so this is the number the shipped binary reports, read
           # without unpacking a released binary into a CI job.
-          codegen="$(sed -n 's/^pub const NROS_CODEGEN_VERSION: u32 = \([0-9]\+\);.*/\1/p' \
-              packages/core/nros-core/src/codegen_version.rs)"
+          codegen="$(git show "$SHA:packages/core/nros-core/src/codegen_version.rs" \
+              | sed -n 's/^pub const NROS_CODEGEN_VERSION: u32 = \([0-9]\+\);.*/\1/p')"
           [ -n "$codegen" ] || { echo "::error::could not read NROS_CODEGEN_VERSION" >&2; exit 1; }
           python3 scripts/lib/release_notes.py --body "$VERSION" "$RUNNER_TEMP/notes.md" \
               --codegen "$codegen" --repo "$GITHUB_REPOSITORY"
@@ -171,10 +179,11 @@ jobs:
           GO: ${{ needs.select.outputs.go }}
           REASON: ${{ needs.select.outputs.reason }}
           PUBLISH: ${{ needs.publish.result }}
+          ALREADY: ${{ needs.select.outputs.already }}
           SELECT: ${{ needs.select.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           python3 scripts/release/nightly-select.py --watch --repo "$GITHUB_REPOSITORY" \
             --go "$GO" --reason "$REASON" --publish-result "$PUBLISH" \
-            --select-result "$SELECT" --run-url "$RUN_URL" \
+            --select-result "$SELECT" --run-url "$RUN_URL" --already "$ALREADY" \
             ${{ github.event_name == 'schedule' && '--staleness-only' || '' }}

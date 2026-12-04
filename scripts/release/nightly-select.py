@@ -86,6 +86,30 @@ def decide(sha, probe, probe_where, gate_ok, gate_where):
     return True, f"{sha[:10]}: the installed probe ({probe_where}) and the queue's ci gate ({gate_where}) passed"
 
 
+def already_published(tag_commit, sha):
+    """Does the night's dated tag already name this commit? Then publishing
+    it again changes nothing, and a selector that says go anyway turns a
+    re-run into a false "missed nightly" (#5474: a re-run of one host-tests
+    job re-fired this workflow at a commit that was already the night's
+    nightly)."""
+    return bool(tag_commit) and tag_commit == sha
+
+
+def tag_commit(repo, tag):
+    """The commit `tag` names on the remote, or None when there is no such
+    tag. An annotated tag is followed to its commit."""
+    out = subprocess.run(["gh", "api", f"repos/{repo}/git/ref/tags/{tag}"],
+                         capture_output=True, text=True, timeout=120)
+    if out.returncode != 0:
+        if "Not Found" in out.stderr or "404" in out.stderr:
+            return None
+        raise SystemExit(f"::error::gh api git/ref/tags/{tag} failed: {out.stderr.strip()}")
+    obj = json.loads(out.stdout)["object"]
+    if obj.get("type") == "tag":
+        obj = gh(f"repos/{repo}/git/tags/{obj['sha']}")["object"]
+    return obj.get("sha")
+
+
 def newest_nightly_date(tags):
     """The newest `nros-nightly-YYYY-MM-DD` date among release tags, or None.
     The rolling `nros-nightly` tag carries no date and is not counted."""
@@ -102,7 +126,7 @@ def newest_nightly_date(tags):
 
 
 def missed(go, reason, publish_result, newest, today, select_result="success",
-           staleness_only=False):
+           staleness_only=False, already=False):
     """The reasons this night counts as missed; empty when it published and the
     newest nightly is fresh. `*_result` are the jobs' results. `staleness_only`
     is the daily schedule's check, which ran no night of its own: it catches a
@@ -112,6 +136,8 @@ def missed(go, reason, publish_result, newest, today, select_result="success",
         pass
     elif select_result != "success":
         out.append(f"the selector job itself ended `{select_result}` (read its log)")
+    elif already:
+        pass  # this night's nightly already carries this commit (#5474)
     elif go != "true":
         out.append(f"the selector refused: {reason or '(no reason recorded)'}")
     elif publish_result != "success":
@@ -142,7 +168,7 @@ def watch(a):
     tags = [r.get("tag_name", "") for r in gh(f"repos/{a.repo}/releases?per_page=100")]
     today = dt.datetime.now(dt.timezone.utc).date()
     problems = missed(a.go, a.reason, a.publish_result, newest_nightly_date(tags), today,
-                      a.select_result, a.staleness_only)
+                      a.select_result, a.staleness_only, a.already == "true")
     if not problems:
         print("nightly watch: published, and the newest nightly is fresh")
         return 0
@@ -203,6 +229,18 @@ def tree_problems(wf=WF):
                    "arm64_hosted: true", '--arches "x86_64 arm64"'):
         if needle not in nightly:
             out.append(f"release-nightly.yml no longer has `{needle}`")
+    # #5474: the publish job runs MAIN's scripts (the tree this workflow file is
+    # in). Checking out the nightly's commit ran an older publish-nightly.sh
+    # under main's newer arguments and refused the night.
+    pub = ((yaml.safe_load(nightly) or {}).get("jobs") or {}).get("publish") or {}
+    for st in pub.get("steps") or []:
+        if str(st.get("uses", "")).startswith("actions/checkout") and \
+                "outputs.sha" in str((st.get("with") or {}).get("ref", "")):
+            out.append("release-nightly.yml's publish job checks out the nightly's commit; its "
+                       "scripts must be main's, and the commit read with `git show` (#5474)")
+    for needle in ("--already \"$ALREADY\"", "already: ${{ steps.verdict.outputs.already }}"):
+        if needle not in nightly:
+            out.append(f"release-nightly.yml no longer has `{needle}` (#5474)")
     if probe.get("name") != "host-tests":
         out.append(f"{PROBE_WORKFLOW} is no longer named host-tests (release-nightly.yml's trigger)")
     # The publisher's own refusal of a malformed version (exit 2), run dry.
@@ -258,6 +296,7 @@ def main(argv):
         w.add_argument("--select-result", default="success")
         w.add_argument("--staleness-only", action="store_true")
         w.add_argument("--run-url", default="")
+        w.add_argument("--already", default="")
         return watch(w.parse_args(argv))
     p = argparse.ArgumentParser()
     p.add_argument("--repo", required=True)
@@ -298,8 +337,15 @@ def main(argv):
 
     go, reason = decide(sha, probe, probe_where, gate_ok, gate_where)
     version = version_for(when)
+    already = False
+    if go:
+        tag = f"nros-{version}"
+        if already_published(tag_commit(a.repo, tag), sha):
+            go, already = False, True
+            reason = f"{tag} already names {sha[:10]}: this night is published (a re-run, #5474)"
     with open(a.github_output, "a") as f:
         f.write(f"go={'true' if go else 'false'}\nsha={sha}\nversion={version}\n"
+                f"already={'true' if already else 'false'}\n"
                 f"reason={' '.join(reason.split())}\n")
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     line = (f"nightly {version}: publishing {reason}" if go
@@ -338,6 +384,16 @@ def self_test():
              missed("", "", "skipped", dt.date(2026, 12, 3), dt.date(2026, 12, 3), "failure"))),
         ("a go night whose publish failed is missed",
          missed("true", "r", "failure", dt.date(2026, 12, 3), dt.date(2026, 12, 3)) != []),
+        ("the night's tag at this commit is already published", already_published(ok, ok)),
+        ("the night's tag at another commit is not", not already_published("b" * 40, ok)),
+        ("no tag is not published", not already_published(None, ok)),
+        ("an already-published night is not missed (#5474)",
+         missed("false", "already", "skipped", dt.date(2026, 12, 4), dt.date(2026, 12, 4),
+                already=True) == []),
+        ("an already-published night still reports a stale newest nightly",
+         any("days old" in m for m in
+             missed("false", "already", "skipped", dt.date(2026, 11, 30),
+                    dt.date(2026, 12, 4), already=True))),
         ("a published night with a fresh nightly is not missed",
          missed("true", "r", "success", dt.date(2026, 12, 3), dt.date(2026, 12, 4)) == []),
         ("a published night still reports a stale newest nightly",
