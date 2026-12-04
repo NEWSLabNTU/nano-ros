@@ -966,8 +966,8 @@ reopened Q1 with a wider scope; this revision answers Q1.
   `catalog.toml` of that caller's workspace; there is no process-wide
   catalog, so a configure-then-build or parallel tests in one process never
   see another workspace's rows. The image's run-row table and
-  `Knobs::registry` as the descriptors' parsed shape are not done (phase
-  doc W3).
+  `Knobs::registry` as the descriptors' parsed shape were not done then
+  (the first superseded by W10, the second landed 2026-12-04, below).
 
 - 2026-11-20: **phase-581 W4.** G1 landed. The rule's data, the unit
   allowlist and the baseline are one file,
@@ -1268,6 +1268,19 @@ reopened Q1 with a wider scope; this revision answers Q1.
   to what landed (the clock rows); RFC-0036 carries D12's divergences,
   RFC-0109 D6a is corrected per W0, and RFC-0103 D2b/D6, RFC-0049, RFC-0071
   D18 and RFC-0133 carry an "Amended by RFC-0140" note.
+
+- 2026-12-04: **phase-581 W3 (the board descriptor's package knobs).** A
+  board descriptor states a package's knob as `[knobs.<owner>] <name>`, as
+  an image does. The descriptor parse (`Knobs::from_board_table`, which build
+  scripts share) has no catalog, so a group the compiled registry does not
+  hold is carried into `Knobs::registry` UNCHECKED (`Knobs::package_keys`);
+  the CLI's board rung checks each such key against the merged catalog of the
+  image's workspace (its row, type and range, and D6's "a package the image
+  links") and delivers it as its env row on every road, below the image's own
+  rung. Unchecked is never silent: a build script that meets a package key
+  with no env row, which only a build outside `nros` or a typo produces,
+  prints a `cargo:warning` naming the key (ruled 2026-12-04). A typo inside a
+  registry group still fails the typed parse; a third key segment is refused.
 
 ## Appendix A - Settings that break the rule on `origin/main` (88)
 
