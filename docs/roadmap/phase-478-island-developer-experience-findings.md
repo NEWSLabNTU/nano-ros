@@ -826,6 +826,7 @@ AN536) stay green.
 | a release past nros11 (branch `nano-ros` on `0.6.0-nros11`; everything else on `nano-ros-next` with a source CLI) | filed | issue 2882, I42; planned by [phase-590](phase-590-nros12-release-plan.md) |
 | `halt` after `platform` on a "none" port is unreachable (island writes `sntp` alone, P5) | 2883 resolved | issue 2883, tracked by [phase-582](phase-582-wall-clock-source.md) |
 | SNTP re-sync paced on guest time (`sntp_resync_interval_ms = 0` on every image, P5) | filed | issue 2884, tracked by [phase-582](phase-582-wall-clock-source.md) |
+| CI long-run mode: start the image, say it is ready, keep it running for a scenario, grade `--forbid` for the whole run, stop it all on SIGTERM (the island polls `console.log` for its ready line by hand; GitHub #5489) | fixed on main: `--ready-expect`, `--ready-file` | issue 3111 (owner nros 175) |
 | SNTP re-sync thread stack fixed at 2048 B (7024 B measured on the FVP) | filed with its fix, in review (PR #4632; the issue file lands with it) | [phase-582](phase-582-wall-clock-source.md) W3; I44 needs it |
 | `board` clock re-asked on an interval | open follow-up; the island does not need it today | issue 2866 ([phase-582](phase-582-wall-clock-source.md)) |
 | FreeRTOS wall clock resolves after the network (`fallback_settle_ms = 6000` on an536, s32z2) | fixed, PR #4639; resolved and archived | issue 2865 ([phase-582](phase-582-wall-clock-source.md)); I49 |
