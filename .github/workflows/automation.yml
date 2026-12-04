@@ -11,6 +11,7 @@
 #   triage         nightly-report.yml   workflow_run of `nightly`; dispatch job=nightly-report
 #   lane-fix       (phase-591 W2)       push to main; schedule 07:15; dispatch job=lane-fix
 #   claim          (written here)       issue_comment on an issue
+#   orphans        (issue 3106)         schedule every 10 min; dispatch job=orphans
 #
 # They share a file because nothing forces them apart (phase-559's rule: a file
 # boundary exists only where a named constraint forces it). The constraint that
@@ -326,7 +327,7 @@ on:
   issue_comment:
     types: [created]
   schedule:
-    - cron: "*/10 * * * *"  # arm: a pull request readied after its checks went green
+    - cron: "*/10 * * * *"  # arm: a pull request readied after its checks went green; orphans
     - cron: "0 9 * * *"   # sweep
     - cron: "0 21 * * *"  # sweep
     - cron: "0 7 1 * *"   # audit
@@ -337,7 +338,7 @@ on:
         description: "Which job to run"
         type: choice
         default: enqueue
-        options: [enqueue, pr-verdicts, roadmap-audit, nightly-report, lane-fix]
+        options: [enqueue, orphans, pr-verdicts, roadmap-audit, nightly-report, lane-fix]
 
 permissions: {}
 
@@ -411,6 +412,50 @@ jobs:
           python3 scripts/ci/arm-auto-merge.py --run
           --repo "$GITHUB_REPOSITORY" --head-sha "$HEAD_SHA"
 
+
+  # issue 3106 — cancel a merge-group run whose queue entry is gone (ejected,
+  # dequeued, or rebuilt behind an entry that left). GitHub keeps such a run
+  # going, and `gate.yml` never cancels a merge-group run, so a re-enqueue at
+  # the same base shares its concurrency group and waits PENDING behind it for
+  # a whole gate (about 45 min each for #5399, #5437 and #5444 on 2026-12-04).
+  # The rule and its fail-closed read are `scripts/ci/cancel-orphan-merge-runs.py`
+  # (`just check cancel-orphan-merge-runs`).
+  orphans:
+    name: cancel merge-group runs whose entry left the queue
+    permissions:
+      contents: read
+      # Cancelling a run. A cancelled run starts no workflow, so GITHUB_TOKEN
+      # is enough here; the queue App's token only READS the queue.
+      actions: write
+    concurrency:
+      group: orphan-merge-runs
+      cancel-in-progress: false
+    if: >-
+      ${{ (github.event_name == 'workflow_dispatch' && inputs.job == 'orphans')
+          || (github.event_name == 'schedule' && github.event.schedule == '*/10 * * * *') }}
+    runs-on: ubuntu-latest
+    # Six API reads and a cancel per orphan; floor 10.
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # The merge queue is read with the queue App's token, which `arm` already
+      # holds `merge-queues` on. A failed read cancels nothing.
+      - name: Mint the queue App's token
+        id: app
+        # v3.3.0, pinned by commit.
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510
+        with:
+          app-id: ${{ secrets.QUEUE_APP_ID }}
+          private-key: ${{ secrets.QUEUE_APP_KEY }}
+          permission-merge-queues: read
+          permission-contents: read
+      - name: Cancel the orphaned merge-group runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUEUE_TOKEN: ${{ steps.app.outputs.token }}
+        run: python3 scripts/ci/cancel-orphan-merge-runs.py --run --repo "$GITHUB_REPOSITORY"
 
   notify:
     permissions:

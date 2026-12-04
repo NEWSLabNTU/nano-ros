@@ -383,6 +383,17 @@ issue-claim:
 arm-auto-merge:
     @python3 scripts/ci/arm-auto-merge.py --gate
 
+# issue 3106 — `automation.yml` `orphans` cancels a merge-group run whose
+# queue entry is gone, so a re-enqueue does not wait a whole gate behind it.
+# The self-test runs the keep rule (head is a live entry; younger than the
+# grace), every open status, the ignored shapes (completed, not merge_group)
+# and the fail-closed queue read (GraphQL errors, no queue, a full page).
+# Buildless, offline, ~0.1 s.
+# guideline: none -- the merge automation's run hygiene; no guideline states it yet
+[private]
+cancel-orphan-merge-runs:
+    @python3 scripts/ci/cancel-orphan-merge-runs.py --gate
+
 # phase-567 W2 — a release branch may be re-cut while `nros-<ver>` does not
 # exist; once it does the branch is frozen at the tag, and anything on top of
 # a cut is a `git cherry-pick -x` of a main commit. `release-nros.yml`'s
