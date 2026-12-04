@@ -1,0 +1,1 @@
+The Micro XRCE-DDS Agent that nano-ros builds or installs (`nros setup` now installs 2.4.3-nros3, built from nano-ros's fork) no longer crashes when a client deletes a service client or server while the Agent is still reading from it. A nano-ros XRCE node does this every time it opens a session, so the crash could hit on connect, most often on a loaded host.
