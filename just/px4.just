@@ -575,7 +575,11 @@ test-sitl-example: build-sitl-example
     set -e
     source scripts/build/cargo.sh
     cargo_nextest_args=($(nros_cargo_nextest_args))
-    cargo nextest run "${cargo_nextest_args[@]}" -p nros-tests --test px4_sitl
+    # #5204: through gate-nextest.sh, the one runner that applies the flake
+    # quarantine. A bare `cargo nextest run` exits with nextest's status, so a
+    # `.config/flake-quarantine.toml` entry for a px4_sitl case was inert. Its
+    # junit lands under `nextest/gate-px4-sitl/`, which the nightly upload globs.
+    bash scripts/test/gate-nextest.sh px4-sitl "${cargo_nextest_args[@]}" -p nros-tests --test px4_sitl
 
 # Build every PX4 tier: example integrations and fixtures.
 #
