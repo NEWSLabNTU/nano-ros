@@ -242,6 +242,34 @@ def branch_digest(root, paths, base, head="HEAD"):
     return ids[0][:16] if ids else None
 
 
+def trailer(root, paths, main_ref="origin/main"):
+    """(the `Island-Snapshot: checked <digest>` line, None) when this checkout
+    can state the BRANCH digest (#5382) the merge queue keeps accepting after a
+    rebase, else (None, why not).
+
+    There is deliberately no whole-content fallback. A content digest is
+    voided by main's next edit to any input, so printing one as "the trailer"
+    hands the author a line the merge queue later rejects. That happened to
+    #5452 and #5473 on 2026-12-04: the dispatched check ran in a depth-1 clone
+    with no merge base, and printed the content digest."""
+    mb = subprocess.run(["git", "-C", root, "merge-base", "HEAD", main_ref],
+                        capture_output=True, text=True)
+    base = mb.stdout.strip()
+    if mb.returncode != 0 or not base:
+        return None, ("this checkout has no merge base with %s (a shallow clone, or main not "
+                      "fetched), so it cannot compute the branch digest. A whole-content digest "
+                      "would be voided by main's next edit to any input. Fetch main's history "
+                      "(`git fetch --filter=tree:0 origin main`) and re-run." % main_ref)
+    if digest(root, paths) != digest(root, paths, "HEAD"):
+        return None, ("an input has an uncommitted edit, which HEAD's diff does not describe. "
+                      "Commit it and re-run.")
+    mine = branch_digest(root, paths, base)
+    if mine is None:
+        return None, ("this branch changes none of the configure inputs, so it needs no "
+                      "trailer.")
+    return "%s: checked %s" % (TRAILER, mine), None
+
+
 def read_fixture(fixture_dir):
     out = {}
     for base, _, names in os.walk(fixture_dir):  # walk-ok: a 4-file fixture dir, or a temp dir
@@ -374,11 +402,85 @@ def self_test():
             cap.replay()
             failures += 1
         failures += _self_test_inputs(tmp)
+        failures += _self_test_trailer(tmp)
     # The capture helper's own negative control rides here, the first gate
     # that used it (a pass prints nothing, a fail replays).
     failures += selftest_capture.self_test()
     print("knob-delivery-fixture self-test: %s" % ("FAILED (%d)" % failures if failures else "ok"))
     return 1 if failures else 0
+
+
+def _self_test_trailer(tmp):
+    """`trailer` states the branch digest or nothing: never the whole-content
+    digest a rebase voids (the 2026-12-04 #5452/#5473 trailers)."""
+    failures = 0
+    sys.path.insert(0, os.path.join(ROOT, "scripts", "lib"))
+    from git_hook_env import nros_clear_inherited_git_env  # noqa: E402
+    env = nros_clear_inherited_git_env(dict(os.environ))
+    up = os.path.realpath(os.path.join(tmp, "trailer-up"))
+    os.makedirs(up)
+
+    def git(cwd, *args):
+        return subprocess.run(["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t"]
+                              + list(args), check=True, capture_output=True, text=True,
+                              env=env).stdout.strip()
+
+    def write(root, name, text):
+        with open(os.path.join(root, name), "w") as fh:
+            fh.write(text)
+    write(up, "Kconfig", "k\n")
+    write(up, "README", "r\n")
+    git(up, "init", "-q", "-b", "main")
+    git(up, "add", "Kconfig", "README")
+    git(up, "commit", "-qm", "base")
+    git(up, "checkout", "-q", "-b", "edits")
+    write(up, "Kconfig", "k2\n")
+    git(up, "commit", "-qam", "edit an input")
+    git(up, "checkout", "-q", "-b", "readme", "main")
+    write(up, "README", "r2\n")
+    git(up, "commit", "-qam", "edit no input")
+    paths = ["Kconfig"]
+    old = os.environ.copy()
+    os.environ.clear()
+    os.environ.update(env)
+    try:
+        full = os.path.join(tmp, "trailer-full")
+        git(tmp, "clone", "-q", "-b", "edits", "file://" + up, full)
+        line, why = trailer(full, paths)
+        want = "%s: checked %s" % (TRAILER, branch_digest(full, paths, git(full, "rev-parse",
+                                                                             "origin/main")))
+        if line != want:
+            print("self-test: a branch with history got %r, want the branch digest %r" % (line, want))
+            failures += 1
+        # The defect: a depth-1 clone of the branch alone has no merge base. It
+        # must state no trailer, and above all not the content digest.
+        shallow = os.path.join(tmp, "trailer-shallow")
+        git(tmp, "clone", "-q", "--depth", "1", "--single-branch", "-b", "edits",
+            "file://" + up, shallow)
+        line, why = trailer(shallow, paths)
+        content = "%s: checked %s" % (TRAILER, digest(shallow, paths))
+        if line == content:
+            print("self-test: a shallow clone printed the whole-content digest as the trailer")
+            failures += 1
+        elif line is not None or "merge base" not in (why or ""):
+            print("self-test: a shallow clone got %r / %r, want no trailer naming the merge base"
+                  % (line, why))
+            failures += 1
+        write(full, "Kconfig", "dirty\n")
+        line, why = trailer(full, paths)
+        if line is not None or "uncommitted" not in (why or ""):
+            print("self-test: an uncommitted input edit got %r, want no trailer" % line)
+            failures += 1
+        none = os.path.join(tmp, "trailer-none")
+        git(tmp, "clone", "-q", "-b", "readme", "file://" + up, none)
+        line, why = trailer(none, paths)
+        if line is not None or "needs no" not in (why or ""):
+            print("self-test: a branch editing no input got %r, want no trailer" % line)
+            failures += 1
+    finally:
+        os.environ.clear()
+        os.environ.update(old)
+    return failures
 
 
 def _self_test_inputs(tmp):
@@ -455,6 +557,12 @@ def main(argv):
         if got is None:
             return 1
         print(got)
+        return 0
+    if argv[1:2] == ["trailer"] and len(argv) <= 3:
+        with open(os.path.join(ROOT, FIXTURE, INPUTS), encoding="utf8") as fh:
+            paths = fixture_inputs(fh.read())
+        line, why = trailer(ROOT, paths, argv[2] if len(argv) == 3 else "origin/main")
+        print(line if line else "NO TRAILER: " + why)
         return 0
     if argv[1:2] == ["digest"] and len(argv) <= 3:
         with open(os.path.join(ROOT, FIXTURE, INPUTS), encoding="utf8") as fh:

@@ -99,19 +99,18 @@ python3 "$SNAP" diff "$bdir" "$FIXTURE" ||
 # #5382: it is keyed on the BRANCH's own change to the inputs (a stable patch
 # id over `git diff <merge base> HEAD -- <inputs>`), so main moving an input
 # after this check does not void it; only an edit to this branch's own change
-# does. It falls back to the inputs' whole content when there is no merge base
-# with main here, when the branch changes no input, or when an input carries
-# an uncommitted edit (this run configured the working tree, which HEAD's diff
-# would not describe).
-digest=""
-main_ref="${NROS_MAIN_BASELINE:-origin/main}"
-if mbase="$(git -C "$PROJECT_ROOT" merge-base HEAD "$main_ref" 2>/dev/null)" && [ -n "$mbase" ] \
-    && [ "$(python3 "$SNAP" digest)" = "$(python3 "$SNAP" digest HEAD)" ]; then
-    digest="$(python3 "$SNAP" digest --branch "$mbase")" || digest=""
-fi
-if [ -z "$digest" ]; then
-    digest="$(python3 "$SNAP" digest)" || fail "could not hash the snapshot's inputs"
-fi
+# does. There is no whole-content fallback any more: with no merge base here
+# (a shallow clone), an uncommitted input edit, or no input change, this
+# prints `NO TRAILER: <why>` instead. On 2026-12-04 the fallback handed #5452
+# and #5473 a content digest that main's next input edit voided, and the merge
+# queue rejected both.
+trailer="$(python3 "$SNAP" trailer "${NROS_MAIN_BASELINE:-origin/main}")" ||
+    fail "could not compute the trailer"
 printf '\nisland-shaped-zephyr: every step held.\n'
-printf 'A branch that edits a configure input without regenerating the snapshot\n'
-printf 'can state this check on one of its commits:\n    Island-Snapshot: checked %s\n' "$digest"
+case "$trailer" in
+    "NO TRAILER: "*)
+        printf '%s\n' "$trailer" ;;
+    *)
+        printf 'A branch that edits a configure input without regenerating the snapshot\n'
+        printf 'can state this check on one of its commits:\n    %s\n' "$trailer" ;;
+esac
