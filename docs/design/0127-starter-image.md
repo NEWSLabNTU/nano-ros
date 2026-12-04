@@ -180,7 +180,15 @@ hand.
 **Ruled 2026-11-12 (Q5, Q9):** `latest` moves only when a new probe track,
 `image`, passes: a TIMED pull of the released tag, then the book's first
 project built and run OFFLINE in it. Size budgets, compressed: 2 GB for
-`starter`, 5 GB for `starter-zephyr`; over budget fails the track.
+`starter`, 5.5 GB for `starter-zephyr`; over budget fails the track.
+
+**Amended 2026-12-04 (maintainer ruling): `starter-zephyr` 5 GB -> 5.5 GB.**
+The nros12 dry run measured it at 16.32 GB raw and just over 5.00 GB
+compressed. It was 4.99 GB on the 11-26 dry run. It went over by less than
+0.1% while the tree grew, with no single large addition, and a release with
+no Zephyr image was not an option. The higher budget costs a room of 30 about
+20 minutes more on the D7 link (220 against 200 min). Bringing the image back
+under 5 GB is issue 3108.
 
 The budget follows from the lab link Q9 names: **100 Mbit/s shared by 30
 seats**, i.e. 12.5 MB/s for the room and about 0.42 MB/s a seat when every
@@ -190,7 +198,7 @@ so the SIZE is the gate and the track prints the time it implies:
 | target | budget (compressed) | one room pulls it in | measured |
 | --- | --- | --- | --- |
 | `starter` | 2 GB | 2 GB x 30 / 12.5 MB/s = 80 min | 1.22 GB, about 49 min |
-| `starter-zephyr` | 5 GB | 5 GB x 30 / 12.5 MB/s = 200 min | not built yet |
+| `starter-zephyr` | 5.5 GB | 5.5 GB x 30 / 12.5 MB/s = 220 min | 5.00 GB (16.32 GB raw), 0.6.0-nros12 |
 
 Neither fits inside a lab session started cold, so the course recipe (D4)
 pulls the pinned digest BEFORE the session, or from a local mirror; the book

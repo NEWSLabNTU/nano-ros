@@ -57,7 +57,7 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$REF" ] || { echo "usage: verify-starter-image.sh <image-ref> [--pull]" >&2; exit 2; }
 case "$REF" in
-    *-zephyr) budget=$((5 * 1000 * 1000 * 1000)) ;;
+    *-zephyr) budget=$((5500 * 1000 * 1000)) ;;
     *) budget=$((2 * 1000 * 1000 * 1000)) ;;
 esac
 gb() { awk -v b="$1" 'BEGIN { printf "%.2f GB", b / 1e9 }'; }

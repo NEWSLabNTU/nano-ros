@@ -27,7 +27,7 @@
 #     W5): `latest` moves only after a timed pull of the released tag builds
 #     the first project offline. A retag named `latest` is refused here.
 #
-# The image is over its compressed budget (2 GB `starter`, 5 GB
+# The image is over its compressed budget (2 GB `starter`, 5.5 GB
 # `starter-zephyr`, RFC-0127 D7) -> the build fails and nothing is pushed;
 # `scripts/ci/starter-image.sh` is the one place that budget is measured.
 #
