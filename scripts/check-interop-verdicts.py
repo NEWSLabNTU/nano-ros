@@ -1566,7 +1566,15 @@ def junit_cases(junit: Path, wanted: set[str]) -> list[tuple[str, str, str]]:
         cls = (case.get("classname") or "").split("::")[-1]
         if cls not in wanted:
             continue
-        if case.find("skipped") is not None:
+        sk = case.find("skipped")
+        if sk is not None and sk.get("type") == "nros:quarantine":
+            # #5204: a QUARANTINED failure (`quarantine.py --demote`) ran and
+            # failed; the quarantine stops it blocking, it does not make it a
+            # skip. Read as a skip, it made the cell "produce no result", and
+            # `--assert-ran` failed the live-peer lane over the very entry
+            # meant to stop it blocking.
+            outcome = "fail"
+        elif sk is not None:
             outcome = "skip"
         elif case.find("failure") is not None or case.find("error") is not None:
             outcome = "fail"
@@ -2480,6 +2488,28 @@ def _self_test_runner_split(
     assert rc == 0, (
         f"selftest: a cell that DID produce a result was called a skip: "
         f"{buf.getvalue()}"
+    )
+
+    # #5204: a quarantined case RAN. `quarantine.py --demote` writes it as
+    # `<skipped type="nros:quarantine">`; it is a (failed) result, not a skip.
+    qdir = tmp / "quarantined"
+    qdir.mkdir()
+    (qdir / "q.xml").write_text(
+        '<?xml version="1.0"?><testsuites><testsuite name="nros-tests::alpha_e2e">'
+        '<testcase classname="nros-tests::alpha_e2e" name="meets_a_peer">'
+        '<skipped type="nros:quarantine" message="quarantined (issue #1)">x</skipped>'
+        '</testcase></testsuite></testsuites>'
+    )
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = assert_ran(qdir, ["cell-alpha"], cells, src, owners, "host")
+    assert rc == 0, (
+        f"selftest: a quarantined case was called a skip, so the quarantine "
+        f"failed the lane it exists to unblock: {buf.getvalue()}"
+    )
+    seen_q, _ = observed(qdir / "q.xml", cells, src, owners)
+    assert seen_q.get("cell-alpha", {}).get("failed") == ["meets_a_peer"], (
+        f"selftest: a quarantined case was not kept as a failure: {seen_q}"
     )
 
     buf = io.StringIO()

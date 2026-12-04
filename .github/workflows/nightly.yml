@@ -700,6 +700,19 @@ jobs:
 
       # Builds SITL with the uORB example as EXTERNAL_MODULES_LOCATION, then
       # runs `nros-tests --test px4_sitl` against that tree.
+      # #5204: `just px4 test-sitl-example` runs its cells through
+      # scripts/test/gate-nextest.sh, which takes the PINNED cargo-nextest from
+      # the index's store path (or a PATH copy that passes the pin's smoke probe).
+      - name: Install the pinned cargo-nextest
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          nx_rc=0
+          nx="$(python3 scripts/lib/index_tool.py resolve cargo-nextest cargo-nextest)" || nx_rc=$?
+          if [ "$nx_rc" -ne 0 ]; then
+            python3 scripts/lib/index_tool.py install cargo-nextest --prefix "$(dirname "$(dirname "$nx")")"
+          fi
+
       - name: Build SITL and run the PX4 cells
         run: |
           source ./setup.bash
