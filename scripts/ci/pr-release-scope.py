@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -53,6 +54,38 @@ CAP = 6
 ARM_HOSTED = {"freertos", "baremetal"}
 ARM_LANES_ONLY = {"nuttx": "a NuttX row: it needs a NuttX kernel build, which the PR job does not provision"}
 LANES = "tier 2 (run-matrix) and the tier-2 nightly"
+MATRIX_RS = "packages/testing/nros-tests/src/matrix.rs"
+SCOPE_SH = "scripts/build/scope.sh"
+
+
+def setup_scopes(root: Path = ROOT) -> dict[str, str]:
+    """{fixtures.toml platform token: the `just setup` scope that provisions it}.
+
+    READ from matrix.rs, never hand-listed: the token list (`&["baremetal"]`)
+    and `just_module` (`=> "qemu"`) are the vocabulary's own home, and its doc
+    says why a workflow must not keep a copy. The provision step ran
+    `just setup <token>`, which refused `baremetal` (its module is `qemu`) the
+    first time a pull request touched a bare-metal row (run 47182891289)."""
+    text = (root / MATRIX_RS).read_text(encoding="utf-8")
+    head, sep, tail = text.partition("pub const fn just_module")
+    if not sep:
+        raise SystemExit(f"pr-release-scope: {MATRIX_RS} has no `just_module`")
+    tokens = {v: re.findall(r'"([^"]+)"', t)
+              for v, t in re.findall(r"PlatformId::(\w+)\s*=>\s*&\[([^\]]*)\]", head)}
+    body = tail.split("\n    }\n", 1)[0]
+    module = {}
+    for arm, mod in re.findall(r"((?:\|?\s*PlatformId::\w+\s*)+)=>\s*\"([\w-]+)\"", body):
+        for v in re.findall(r"PlatformId::(\w+)", arm):
+            module[v] = mod
+    return {tok: module[v] for v, toks in tokens.items() if v in module for tok in toks}
+
+
+def scope_platforms(root: Path = ROOT) -> set[str]:
+    """The platform scope tokens `just setup` accepts (scope.sh)."""
+    m = re.search(r'^_NROS_SCOPE_PLATFORMS="([^"]*)"', (root / SCOPE_SH).read_text(encoding="utf-8"), re.M)
+    if not m:
+        raise SystemExit(f"pr-release-scope: {SCOPE_SH} names no _NROS_SCOPE_PLATFORMS")
+    return set(m.group(1).split())
 IDENTITY_SCRIPT = "scripts/check-artifact-identity-budget.sh"
 # The files that decide how many times the mixed workspace compiles a crate:
 # the corrosion roots (R2), the explicit host --target (R3, in the codegen
@@ -155,12 +188,14 @@ def scope(changed: list[str], head: dict[str, dict], base: dict[str, dict], fm,
     boards = sorted({c.split("/")[2] for c in changed
                      if c.startswith("packages/boards/") and c.count("/") >= 3})
     build, not_run = [], []
+    setup = setup_scopes()
     for i in sorted(touched):
         why = classify(head[i], fm, workspace_keys is None or i in workspace_keys)
         if why:
             not_run.append({"id": i, "why": why})
         else:
-            build.append({"id": i, "platform": head[i]["platform"], "lang": head[i]["lang"]})
+            p = head[i]["platform"]
+            build.append({"id": i, "platform": p, "lang": head[i]["lang"], "setup": setup[p]})
     out = {"build": build, "not_run": not_run, "boards": boards, "deferred": False, "reason": "",
            "identity": identity_scope(changed, touched, id_row)}
     if len(build) > cap:
@@ -245,6 +280,17 @@ def self_test() -> int:
     gone = [f for f in IDENTITY_WIRING if not (ROOT / f).exists()]
     if gone:
         bad.append(f"IDENTITY_WIRING names files that are gone: {gone}")
+    # Run 47182891289: `just setup baremetal` refused; the scope is `qemu`.
+    try:
+        su, sp = setup_scopes(), scope_platforms()
+        if su.get("baremetal") != "qemu" or su.get("freertos") != "freertos":
+            bad.append(f"matrix.rs reads baremetal -> qemu and freertos -> freertos ({su})")
+        for plat in sorted(ARM_HOSTED):
+            if su.get(plat) not in sp:
+                bad.append(f"ARM_HOSTED platform `{plat}` has no `just setup` scope "
+                           f"(matrix.rs gives {su.get(plat)!r}; scope.sh accepts {sorted(sp)})")
+    except SystemExit as e:
+        bad.append(str(e))
     try:
         row = identity_row()
         if row not in rows(_fm(), str(ROOT / MANIFEST)):

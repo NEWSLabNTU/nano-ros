@@ -88,14 +88,16 @@ jobs:
           source ./activate.sh
           # Read into variables first (issue 1466): a `$(...)` in argument
           # position would drop the reader's failure and build nothing, green.
-          if ! platforms="$(python3 -c 'import json,sys; print(" ".join(sorted({b["platform"] for b in json.load(open(sys.argv[1]))["build"]})))' "$RUNNER_TEMP/scope.json")"; then
-            echo "::error::could not read the scope's platforms"; exit 1
+          # Each row's `setup` is the `just setup` scope for its platform
+          # (matrix.rs's `just_module`): `baremetal` is set up by `qemu`.
+          if ! scopes="$(python3 -c 'import json,sys; print(" ".join(sorted({b["setup"] for b in json.load(open(sys.argv[1]))["build"]})))' "$RUNNER_TEMP/scope.json")"; then
+            echo "::error::could not read the scope's setup scopes"; exit 1
           fi
           if ! rows="$(python3 -c 'import json,sys; [print(b["platform"], b["lang"], b["id"]) for b in json.load(open(sys.argv[1]))["build"]]' "$RUNNER_TEMP/scope.json")"; then
             echo "::error::could not read the scope's rows"; exit 1
           fi
-          for p in $platforms; do
-            just setup "$p"
+          for s in $scopes; do
+            just setup "$s"
           done
           while read -r platform lang id; do
             echo "--- $id ($platform, $lang)"
