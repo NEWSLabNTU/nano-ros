@@ -368,6 +368,10 @@ function(nano_ros_workspace)
                         "it is a host build of the bringup's components, and the images' "
                         "per-image knob and env rows do not apply to it. Build an image with "
                         "`nros build <id>` or its board's own build (west, -DNROS_IMAGE=<id>).")
+                    # GitHub #5419 -- and its board facts are the host board's,
+                    # not one of the images' (two on different boards are
+                    # otherwise an ambiguity every facts consumer stops on).
+                    set_property(GLOBAL PROPERTY NROS_BOARD_FACTS_HOST_BUILD ON)
                 else()
                     string(REPLACE ";" ", " _nrw_host_text "${_nrw_host_images}")
                     message(FATAL_ERROR

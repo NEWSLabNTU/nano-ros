@@ -109,3 +109,51 @@ fn safety_on_an_rmw_without_crc_is_refused_at_configure() -> TestResult<()> {
     }
     Ok(())
 }
+
+/// GitHub #5419 — a hand-written workspace root that names no image, over a
+/// bringup whose images are all on cross boards (`zephyr`, and a FreeRTOS one)
+/// and that states per-image knob rows. That native configure is a host build
+/// of the components: it must SUCCEED, say why the rows do not apply, and take
+/// the host board's facts. The two images are on different boards, so asking
+/// for either image's facts is ambiguous, and the configure used to stop there
+/// one step after the note. Row `cmake_workspace_board_only_bringup_configures`
+/// (`fixtures/board_only_bringup_ws/`, case `board_only/`).
+#[test]
+fn a_board_only_bringup_configures_natively_as_a_host_build() -> TestResult<()> {
+    let v = require_compile_verdict("cmake_workspace_board_only_bringup_configures")?.outcome;
+    assert!(
+        v.success(),
+        "expected the native configure of a board-only bringup to succeed.\nstdout:\n{}\nstderr:\n{}",
+        v.stdout,
+        v.stderr
+    );
+    let out = v.stdout.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        out.contains("declares only board images (qemu, zephyr)"),
+        "expected the note naming the board images; got:\n{}",
+        v.stdout
+    );
+    Ok(())
+}
+
+/// GitHub #5419 — the same bringup with one HOST image (`[image.linux]`): the
+/// per-image rows could now belong to the image this configure builds, so it
+/// is refused, naming the host image and how to choose it. Row
+/// `cmake_workspace_host_image_rows_refused` (case `with_host/`).
+#[test]
+fn a_bringup_with_a_host_image_refuses_an_unnamed_native_configure() -> TestResult<()> {
+    let v = require_compile_verdict("cmake_workspace_host_image_rows_refused")?.outcome;
+    assert!(
+        !v.success(),
+        "expected the configure to be refused, but cmake exited 0.\nstdout:\n{}\nstderr:\n{}",
+        v.stdout,
+        v.stderr
+    );
+    let err = v.stderr.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        err.contains("-DNROS_IMAGE=<id> to build one of its host images (linux)"),
+        "expected the refusal to name the host image; got:\n{}",
+        v.stderr
+    );
+    Ok(())
+}
