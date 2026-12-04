@@ -377,7 +377,7 @@
       "roads": [],
       "last_run": null,
       "stale_from": null,
-      "breadth": "inherited from FreertosMps2 \u2014 Runtime: Lifecycle, Pubsub, Port, PortSmoke, PortMonitor, PortWorkspace, Service, Action, Logging, EntryPubsub, RealtimeSchedTasks in C, C++, Rust, Mixed over zenoh, cyclonedds. Board-specific: Runtime: EntryPubsub in C, C++ over cyclonedds, zenoh; build-only: Port",
+      "breadth": "inherited from FreertosMps2 \u2014 Runtime: Lifecycle, Pubsub, Port, PortSmoke, PortMonitor, PortWorkspace, Service, Action, Logging, EntryPubsub, RealtimeSchedTasks in C, C++, Rust, Mixed over zenoh, cyclonedds. Board-specific: Runtime: EntryPubsub in C, C++, Rust over cyclonedds, zenoh; build-only: Port",
       "rmws": {
         "runtime": [
           "zenoh",

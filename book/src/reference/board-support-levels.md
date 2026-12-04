@@ -227,7 +227,7 @@ S32Z270 RTU Cortex-R52 on NXP's ARM_CR52_GIC FreeRTOS port, built against a prov
 | Test-matrix platform | FreertosPosix |
 | Runs on | host executable |
 | Cadence | daily |
-| Breadth | inherited from FreertosMps2 — Runtime: Lifecycle, Pubsub, Port, PortSmoke, PortMonitor, PortWorkspace, Service, Action, Logging, EntryPubsub, RealtimeSchedTasks in C, C++, Rust, Mixed over zenoh, cyclonedds. Board-specific: Runtime: EntryPubsub in C, C++ over cyclonedds, zenoh; build-only: Port |
+| Breadth | inherited from FreertosMps2 — Runtime: Lifecycle, Pubsub, Port, PortSmoke, PortMonitor, PortWorkspace, Service, Action, Logging, EntryPubsub, RealtimeSchedTasks in C, C++, Rust, Mixed over zenoh, cyclonedds. Board-specific: Runtime: EntryPubsub in C, C++, Rust over cyclonedds, zenoh; build-only: Port |
 | Book | Run: [freertos posix](../starters/freertos-posix.md#run-it-on-this-machine) |
 | Book probe tracks | `freertos-posix` (weekly), `freertos-posix-rust` (weekly), `freertos-posix-cpp` (weekly), `freertos-posix-zenoh-rust` (weekly), `freertos-posix-zenoh` (weekly), `freertos-posix-zenoh-cpp` (weekly), `platform-freertos-posix` |
 

@@ -41,7 +41,7 @@
 //! | [`CiLane::Tier2`] | 1-wise p, l, r, k, config + the violation-channel cell | 20 | 14 | 23 % |
 //! | [`CiLane::Tier2Nightly`] | pairwise p × l × r × k + platform × config + every realtime-tiers cell | 55 | 42 | 75 % |
 //! | [`CiLane::Merge`] | every zenoh Example cell, Rust/C/C++, on each host witness board (not a cover) | 54 | 9 | 16 % |
-//! | tier 3 | everything | 301 | 56 | 100 % |
+//! | tier 3 | everything | 302 | 57 | 100 % |
 //!
 //! Added 2026-11-12 (phase-535 W8, RFC-0122 D8): the merge lane. It is not
 //! a rung of the ladder below: it is the set a per-merge cadence on the host
@@ -54,6 +54,10 @@
 //! Zephyr Cortex-M board joined at an existing coordinate (ZephyrQemuCortexM,
 //! C, xrce). It is not zenoh and its config is the default, so tiers 1, 2,
 //! nightly and merge are unchanged; tier 3 went 295 -> 296 over the same 56.
+//!
+//! Re-measured 2026-12-04 (phase-581 W18): the FreeRTOS POSIX Rust runtime
+//! cell joined, at a coordinate of its own (freertos-posix, Rust). The lane
+//! rows are unchanged; tier 3 went 301 -> 302 cells and 56 -> 57 coordinates.
 //!
 //! Re-measured 2026-12-04 (phase-556 W16/W17): the `ros2` CLI parity cells
 //! joined on Cyclone DDS and XRCE (Linux, Rust), at existing coordinates. The
@@ -1511,12 +1515,12 @@ _tier-build:
         // tier-3 row was only ever checked for its coordinates.
         let total_cells = all_runtime_cells().count();
         assert_eq!(
-            total_cells, 301,
-            "the table's tier-3 cell count (301) is stale; recomputed {total_cells}"
+            total_cells, 302,
+            "the table's tier-3 cell count (302) is stale; recomputed {total_cells}"
         );
         assert_eq!(
-            total_coords, 56,
-            "the table's tier-3 denominator (56 coordinates) is stale; recomputed \
+            total_coords, 57,
+            "the table's tier-3 denominator (57 coordinates) is stale; recomputed \
              {total_coords}"
         );
     }

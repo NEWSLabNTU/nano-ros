@@ -4033,6 +4033,32 @@ pub fn build_freertos_posix_workspace_c_zenoh_entry() -> TestResult<&'static Pat
         .map(|p| p.as_path())
 }
 
+/// The board's Rust road: the rust workspace's default talker/listener pair as
+/// `[image.freertos_posix]`, over zenoh-pico's FreeRTOS host-socket arm. A host
+/// build, so the binary sits at the row's target dir with no triple. Its
+/// locator is baked (`tcp/127.0.0.1:<port_of>`), so the cell starts a router
+/// there.
+pub fn build_freertos_posix_workspace_rust_entry() -> TestResult<&'static Path> {
+    static FREERTOS_POSIX_WORKSPACE_RUST_ENTRY_BINARY: OnceCell<PathBuf> = OnceCell::new();
+    FREERTOS_POSIX_WORKSPACE_RUST_ENTRY_BINARY
+        .get_or_try_init(|| {
+            // issue 1581 — the image must dial the router this cell starts.
+            crate::fixtures::baked_locator::assert_row_dials_port(
+                "workspace-rust-freertos-posix",
+                crate::alloc::port_of(
+                    crate::matrix::PlatformId::FreertosPosix,
+                    crate::matrix::Lang::Rust,
+                    crate::matrix::Workload::EntryPubsub,
+                ),
+            );
+            build_workspace_rust_generated_entry(
+                "workspace-rust-freertos-posix",
+                "freertos_posix_entry",
+            )
+        })
+        .map(|p| p.as_path())
+}
+
 /// phase-370 W3 — the C++ projection of the cyclone entry above.
 pub fn build_freertos_posix_workspace_cpp_entry() -> TestResult<&'static Path> {
     FREERTOS_POSIX_WORKSPACE_CPP_ENTRY_BINARY

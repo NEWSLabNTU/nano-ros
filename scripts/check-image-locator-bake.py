@@ -118,6 +118,10 @@ READS_ENV = {
         False,
         ["packages/boards/nros-board-freertos", "packages/boards/nros-board-mps2-an385-freertos"],
     ),
+    # phase-581 W18 — the POSIX simulator's Rust road. A host process: the
+    # baked locator comes from the deploy overlay, and the run-time
+    # `NROS_LOCATOR` rung (nros-env) is the override, as on threadx-linux.
+    "freertos-posix": (False, ["packages/boards/nros-board-freertos-posix"]),
     "threadx-linux": (
         False,
         ["packages/boards/nros-board-threadx-linux", "packages/boards/nros-board-threadx"],
