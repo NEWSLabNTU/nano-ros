@@ -64,7 +64,7 @@ fn zephyr_self_pkg_rust_builds_via_shim() -> nros_tests::TestResult<()> {
 
 /// 2. Sibling form — `caller/`'s `nros_system_generate(alpha_pkg)` resolves the
 ///    sibling self-pkg dir (no `system.toml`), still hitting the M-F.3 self-pkg
-///    branch. The build-stage `west build` of `zephyr_self_pkg/sibling/caller`
+///    branch. The build-stage `west build` of `zephyr_self_pkg/sibling/src/caller`
 ///    baked the system from the sibling `alpha_pkg`; assert the bake landed.
 #[test]
 fn zephyr_self_pkg_resolve_bringup_handles_relative_path() -> nros_tests::TestResult<()> {

@@ -22,4 +22,4 @@ packages/testing/nros-tests/fixtures/n_board_agnostic_run_plan/src/posix_entry/s
 packages/testing/nros-tests/fixtures/o4_pkg_index_workspace/src/demo_entry/system.toml
 packages/testing/nros-tests/fixtures/o5_nav2_compat_smoke/src/demo_entry/system.toml
 packages/testing/nros-tests/fixtures/zephyr_self_pkg/self/alpha_pkg/system.toml
-packages/testing/nros-tests/fixtures/zephyr_self_pkg/sibling/alpha_pkg/system.toml
+packages/testing/nros-tests/fixtures/zephyr_self_pkg/sibling/src/alpha_pkg/system.toml

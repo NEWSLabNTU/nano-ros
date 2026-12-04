@@ -9189,7 +9189,7 @@ skip_probe = true
 id = "west_bringup_zephyr"
 builder = "west-build"
 dir = "packages/testing/nros-tests/fixtures/multi_pkg_workspace_zephyr"
-west_subdir = "zephyr_app"
+west_subdir = "src/zephyr_app"
 west_board = "native_sim/native/64"
 # Issue 2189 — the image lives in the sibling `demo_bringup/`, which the module's
 # Kconfig hook cannot find from `zephyr_app/`, so the row names it.
@@ -9214,7 +9214,7 @@ output = "zephyr/zephyr.exe"
 id = "west_bringup_zephyr_cyclone_user_config"
 builder = "west-build"
 dir = "packages/testing/nros-tests/fixtures/multi_pkg_workspace_zephyr"
-west_subdir = "zephyr_app"
+west_subdir = "src/zephyr_app"
 west_board = "native_sim/native/64"
 # Issue 2189 — its own image (`rmw = "cyclonedds"`): it used to build Cyclone
 # while the only image claiming `zephyr_app` said zenoh.
@@ -9336,7 +9336,7 @@ output = "build.ninja"
 id = "zephyr_self_pkg_sibling"
 builder = "west-configure"
 dir = "packages/testing/nros-tests/fixtures/zephyr_self_pkg/sibling"
-west_subdir = "caller"
+west_subdir = "src/caller"
 west_board = "native_sim/native/64"
 # Issue 2189 — the image is `alpha_pkg/system.toml`'s; `nros_system_generate`
 # refuses a bake whose image Kconfig never rendered.
