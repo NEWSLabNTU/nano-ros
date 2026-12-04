@@ -10,6 +10,12 @@
 //! zenoh-pico's FreeRTOS host-socket arm, with a router this file starts on the
 //! image's baked port.
 //!
+//! The board's Rust road (phase-581 W18) is the rust workspace's pair over
+//! zenoh: a delivery case like the C one, and a case that boots it with the
+//! identity variables set and unset, which is the lasting evidence that the
+//! environment rung reaches a FreeRTOS Rust entry (`host_connect_facts.rs`
+//! asks the same of `linux`).
+//!
 //! # Why these cells are not in `entry_e2e.rs`
 //!
 //! That file owns the RTOS `EntryPubsub` subset, and every cell in it is
@@ -39,10 +45,10 @@ use nros_tests::{
     fixtures::{
         ManagedProcess, RequireFixture, ZenohRouter, build_freertos_posix_workspace_c_entry,
         build_freertos_posix_workspace_c_zenoh_entry, build_freertos_posix_workspace_cpp_entry,
-        freertos,
+        build_freertos_posix_workspace_rust_entry, freertos,
     },
     matrix::{Lang, PlatformId, Workload},
-    output::{LISTENER_LOG_PREFIX, TALKER_PAYLOAD_PREFIX},
+    output::{BOOT_CONFIG_LINE, LISTENER_LOG_PREFIX, TALKER_PAYLOAD_PREFIX},
 };
 use std::{path::PathBuf, process::Command, time::Duration};
 
@@ -239,6 +245,138 @@ fn freertos_posix_c_entry_delivers_over_zenoh() {
     );
 }
 
+/// The board's Rust road over zenoh: the rust workspace's in-image pair, the
+/// listener's line after the talker's, through a router on the baked port.
+#[test]
+fn freertos_posix_rust_entry_delivers_over_zenoh() {
+    require_freertos();
+    let entry = build_freertos_posix_workspace_rust_entry()
+        .require("freertos-posix Rust workspace entry (just freertos build-fixtures)");
+    let port = port_of(PlatformId::FreertosPosix, Lang::Rust, Workload::EntryPubsub);
+    // Bound to `_router`, not `_`: dropping the guard kills the router.
+    let _router = ZenohRouter::start_on("127.0.0.1", port)
+        .unwrap_or_else(|e| nros_tests::unmet!("zenohd failed to start on {port}: {e}"));
+    let domain = domain_of(PlatformId::FreertosPosix, Lang::Rust, Workload::EntryPubsub);
+    // A Rust entry has no bounded spin (`NROS_ENTRY_SPIN_MS` is the C and C++
+    // entries'), so it is read up to its first listener line and then dropped,
+    // which kills it; `run_entry`'s clean-exit check does not apply.
+    let mut cmd = Command::new(entry);
+    cmd.env("ROS_DOMAIN_ID", domain.to_string());
+    let label = "freertos-posix-rust-zenoh";
+    let mut proc = ManagedProcess::spawn_image(cmd, label)
+        .unwrap_or_else(|e| panic!("spawn the {label} image at {}: {e}", entry.display()));
+    let out = proc
+        .wait_for_output_pattern(LISTENER_LOG_PREFIX, WINDOW)
+        .unwrap_or_else(|e| panic!("{label}: nothing was delivered: {e}"));
+    assert!(
+        !out.contains(nros_tests::output::FREERTOS_ASSERT_FAILED),
+        "{label}: a FreeRTOS assert fired (issue 1769):\n{out}"
+    );
+    assert_delivered(
+        &out,
+        TALKER_PAYLOAD_PREFIX,
+        LISTENER_LOG_PREFIX,
+        domain,
+        "freertos-posix-rust-zenoh",
+    );
+}
+
+/// One boot, read up to its `boot config:` line: (domain, its source,
+/// locator, its source), plus everything printed by then.
+fn boot_config(
+    entry: &std::path::Path,
+    env: Option<(&str, &str)>,
+    label: &str,
+) -> (String, String, String, String, String) {
+    let mut cmd = Command::new(entry);
+    match env {
+        Some((domain, locator)) => {
+            cmd.env("ROS_DOMAIN_ID", domain)
+                .env("NROS_LOCATOR", locator);
+        }
+        None => {
+            cmd.env_remove("ROS_DOMAIN_ID").env_remove("NROS_LOCATOR");
+        }
+    }
+    cmd.env("NROS_ENTRY_SPIN_MS", "500");
+    let mut proc = ManagedProcess::spawn_image(cmd, label)
+        .unwrap_or_else(|e| panic!("spawn the {label} image at {}: {e}", entry.display()));
+    // No router on purpose: the boot line prints before the session opens,
+    // and the open's refusal then names the locator the transport dialed.
+    let out = proc
+        .wait_for_all_output(Duration::from_secs(20))
+        .unwrap_or_else(|e| panic!("{label} produced no output: {e}"));
+    let line = out
+        .lines()
+        .find(|l| l.contains(BOOT_CONFIG_LINE))
+        .unwrap_or_else(|| panic!("{label}: no `{BOOT_CONFIG_LINE}` line in:\n{out}"));
+    // `boot config: domain <n> (<src>), locator <l> (<src>), rmw …`
+    let rest = &line[line.find(BOOT_CONFIG_LINE).unwrap() + BOOT_CONFIG_LINE.len()..];
+    let mut parts = rest.split(", ");
+    let mut pair = |what: &str| -> (String, String) {
+        let p = parts
+            .next()
+            .unwrap_or_else(|| panic!("{label}: no {what} in {line:?}"));
+        let p = p.strip_prefix(what).unwrap_or(p);
+        let (v, src) = p
+            .rsplit_once(" (")
+            .unwrap_or_else(|| panic!("{label}: no source on {what} in {line:?}"));
+        (v.trim().to_string(), src.trim_end_matches(')').to_string())
+    };
+    let (d, d_src) = pair("");
+    let (l, l_src) = pair("locator ");
+    (d, d_src, l, l_src, out)
+}
+
+/// The identity rows over the environment on this board's Rust road: unset,
+/// the image's baked domain and locator; set, the environment's, and the
+/// transport dials the environment's locator (W12 section 6, now a test).
+#[test]
+fn freertos_posix_rust_entry_takes_its_connect_facts_from_the_environment() {
+    require_freertos();
+    let entry = build_freertos_posix_workspace_rust_entry()
+        .require("freertos-posix Rust workspace entry (just freertos build-fixtures)");
+    let baked = format!(
+        "tcp/127.0.0.1:{}",
+        port_of(PlatformId::FreertosPosix, Lang::Rust, Workload::EntryPubsub)
+    );
+
+    let (d, d_src, l, l_src, out) = boot_config(entry, None, "freertos-posix-rust-unset");
+    assert_eq!(
+        d_src, "baked",
+        "unset: domain {d} should be the baked one:\n{out}"
+    );
+    assert_eq!(
+        (l.as_str(), l_src.as_str()),
+        (baked.as_str(), "baked"),
+        "unset: the locator should be the baked one:\n{out}"
+    );
+
+    // A port nothing listens on, so the refusal names what was dialed.
+    let env_domain = if d == "7" { "8" } else { "7" };
+    let env_locator = "tcp/127.0.0.1:19";
+    let (d, d_src, l, l_src, out) = boot_config(
+        entry,
+        Some((env_domain, env_locator)),
+        "freertos-posix-rust-env",
+    );
+    assert_eq!(
+        (d.as_str(), d_src.as_str()),
+        (env_domain, "env"),
+        "set: ROS_DOMAIN_ID should win:\n{out}"
+    );
+    assert_eq!(
+        (l.as_str(), l_src.as_str()),
+        (env_locator, "env"),
+        "set: NROS_LOCATOR should win:\n{out}"
+    );
+    let after_boot = &out[out.find(BOOT_CONFIG_LINE).unwrap()..];
+    assert!(
+        after_boot.contains(env_locator) && !after_boot.contains(&baked),
+        "set: the session should dial {env_locator}, never the baked {baked}:\n{out}"
+    );
+}
+
 /// RFC-0051 §7c (phase-510 W3) — the cases this file runs are exactly the
 /// Runtime cells `matrix::consumer_of` assigns to it. Fixture-free: a cell
 /// added, retiered or reassigned without this list moving is a red here.
@@ -268,6 +406,13 @@ fn cases_bound_to_matrix_cells() {
             (
                 P::FreertosPosix,
                 L::C,
+                R::Zenoh,
+                W::EntryPubsub,
+                K::Workspace,
+            ),
+            (
+                P::FreertosPosix,
+                L::Rust,
                 R::Zenoh,
                 W::EntryPubsub,
                 K::Workspace,

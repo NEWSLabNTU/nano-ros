@@ -486,8 +486,7 @@ const CELLS_GENERATED: &[Cell] = &[
     // phase-370 W3 — the freertos family's first cells that run without QEMU.
     // The POSIX simulator is a host process, so `Runtime` here costs a process
     // spawn rather than an emulator, and the RMW is the same host CycloneDDS
-    // the `Linux` rows use. No Rust row: the POSIX port has no Rust entry shape
-    // of its own and the board carries no Rust board crate.
+    // the `Linux` rows use. The board's Rust road is the zenoh cell below.
     cell(FreertosPosix, C, Cyclonedds, EntryPubsub, Workspace, Runtime),
     cell(FreertosPosix, Cpp, Cyclonedds, EntryPubsub, Workspace, Runtime),
     // issue 2342 (phase-546) — the board's zenoh image, over zenoh-pico's
@@ -495,8 +494,12 @@ const CELLS_GENERATED: &[Cell] = &[
     cell(FreertosPosix, C, Zenoh, EntryPubsub, Workspace, Runtime),
     // phase-577 W7 — the board package's own Rust talker/listener pair
     // (`packages/boards/nros-board-freertos-posix/examples/`), whose build rows
-    // `fixtures-manifest.py` derives from the package.
-    cell(FreertosPosix, Rust, Zenoh, EntryPubsub, Workspace, BuildOnly(BOARD_EXAMPLE_BUILD)),
+    // `fixtures-manifest.py` derives from the package. phase-581 W18 (ruled
+    // 2026-12-04: the board claims a Rust road, runtime-tested) — `Runtime` from
+    // the rust workspace's `[image.freertos_posix]` row: `freertos_posix.rs`
+    // boots it on a router for delivery, and with the identity variables set and
+    // unset for the environment rung.
+    cell(FreertosPosix, Rust, Zenoh, EntryPubsub, Workspace, Runtime),
     // phase-577 W7 — the bare-metal board package's Rust talker/listener pair
     // (`packages/boards/nros-board-mps2-an385/examples/`), built by its derived row.
     cell(QemuBaremetal, Rust, Zenoh, EntryPubsub, Workspace, BuildOnly(BOARD_EXAMPLE_BUILD)),

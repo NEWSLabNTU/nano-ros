@@ -1273,6 +1273,19 @@ bringup = "src/demo_bringup"
 image = "freertos_posix_zenoh"
 cmake_defs = { NROS_PLATFORM = "freertos", NROS_BOARD = "freertos-posix" }
 
+# The board's Rust road: the rust workspace's default pair on the POSIX
+# simulator, over zenoh. A host build, so no `target`.
+[[workspace_fixture]]
+id = "workspace-rust-freertos-posix"
+platform = "freertos-posix"
+lang = "rust"
+rmw = "zenoh"
+dir = "examples/workspaces/rust"
+bringup = "src/demo_bringup"
+image = "freertos_posix"
+codegen_out = "build-fixtures/demo_bringup"
+target_dir = "target-fixtures/freertos-posix"
+
 [[workspace_fixture]]
 id = "workspace-cpp-freertos-posix"
 platform = "freertos-posix"

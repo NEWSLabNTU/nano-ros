@@ -177,6 +177,15 @@ board = "threadx-linux"
 # `port_of(ThreadxLinux, Rust, EntryPubsub)` (host sim, loopback).
 locator = "tcp/127.0.0.1:9030"
 
+# The FreeRTOS POSIX simulator's Rust road (a host process; zenoh-pico's
+# FreeRTOS host-socket arm). Port 11030 = `port_of(FreertosPosix, Rust,
+# EntryPubsub)`; the cell starts its router there. Its test also boots it with
+# the identity variables set and unset, which is this road's lasting evidence
+# that the environment rung reaches a FreeRTOS Rust entry.
+[image.freertos_posix]
+board = "freertos-posix"
+locator = "tcp/127.0.0.1:11030"
+
 # phase-470 W5.a (issue 1288) — MIGRATED. `src/zephyr_entry` is gone; `nros
 # build zephyr` generates the whole west application (`CMakeLists.txt`,
 # `build.rs`, the staticlib manifest and `src/lib.rs`) under

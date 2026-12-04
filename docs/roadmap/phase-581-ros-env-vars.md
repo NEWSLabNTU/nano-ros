@@ -782,7 +782,15 @@ board and RMW packages are self-contained.
 
 ### W18 - Follow-up: the `freertos-posix` Rust road's lasting test
 
-- **Status:** OPEN (after W17; ruled 2026-11-21, moved out of W16)
+- **Status:** DONE (2026-12-04). The board-support row was ruled 2026-12-04:
+  the board claims a Rust road, runtime-tested. The rust workspace gains
+  `[image.freertos_posix]` (locator `port_of(FreertosPosix, Rust,
+  EntryPubsub)`), the row `workspace-rust-freertos-posix` builds it, and the
+  `(FreertosPosix, Rust, Zenoh, EntryPubsub, Workspace)` cell, which was
+  `BuildOnly` for the board package's own example pair, is `Runtime`.
+  `freertos_posix.rs` boots it on a router for delivery, and with
+  `ROS_DOMAIN_ID`/`NROS_LOCATOR` unset (both `baked`) and set (both `env`, and
+  the session dials the environment's locator).
 - Add the `(FreertosPosix, Rust, Zenoh, Workspace)` cell and a lasting test
   of the board's Rust road (the identity rows over the environment, as
   `tests/host_connect_facts.rs` checks on `linux`), once the board-support
