@@ -214,6 +214,19 @@ pub(crate) struct Stamp {
     /// table, and only `--force` regenerated it.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub(crate) external: std::collections::BTreeMap<PathBuf, String>,
+    /// Issue 2957 -- the keys of [`Self::external`] this configure read only
+    /// because a SEARCH visits every file it finds ([`read_scanned`]: every
+    /// `nros-board.toml` a board catalog loads), and never resolved against.
+    /// They stay in `external`, so the stamp still reads stale when one moves
+    /// (a descriptor's `names` can change what a board key resolves to); what
+    /// changes is what the configure hands its host as file dependencies
+    /// ([`locate_inputs`]): the RESOLVED descriptor, not every descriptor in
+    /// the tree, whose additions and removals the search's `listing:` entry
+    /// covers ([`locate_listings`]). Empty in a stamp from before this field,
+    /// which reads as "every external file is an input": over-inclusive, never
+    /// short, so the format is not bumped.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub(crate) scanned: std::collections::BTreeSet<PathBuf>,
 }
 
 /// Whether a recorded stamp still describes the project.
@@ -301,7 +314,15 @@ fn stamp_file(project: &Path, image: &str) -> PathBuf {
 
 /// Issue 2478 — one configure's record of its external reads: path, and the
 /// digest of the bytes read.
-type ExternalRecord = std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<PathBuf, String>>>;
+type ExternalRecord = std::sync::Arc<std::sync::Mutex<Reads>>;
+
+/// One configure's external reads: each file (or search listing) with its
+/// digest, and which of those files only a search read (issue 2957).
+#[derive(Debug, Default)]
+struct Reads {
+    files: std::collections::BTreeMap<PathBuf, String>,
+    scanned: std::collections::BTreeSet<PathBuf>,
+}
 
 thread_local! {
     /// The record the current thread's reads go to, if a configure installed
@@ -353,10 +374,59 @@ pub(crate) fn read_external(path: &Path) -> std::io::Result<String> {
     if let Some(rec) = RECORDER.with_borrow(Clone::clone) {
         let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         if let Ok(mut seen) = rec.lock() {
-            seen.insert(key, bytes_digest(raw.as_bytes()));
+            // A file the answer depends on is an input, even if a search
+            // also visited it.
+            seen.scanned.remove(&key);
+            seen.files.insert(key, bytes_digest(raw.as_bytes()));
         }
     }
     Ok(raw)
+}
+
+/// Issue 2957 -- [`read_external`] for a file a SEARCH reads because it
+/// visits every file it finds (a board catalog loads every `nros-board.toml`
+/// under its roots). Recorded like any external read, so the stamp reads
+/// stale when it moves, and marked SCANNED: it is not handed to the host as a
+/// file dependency unless the configure resolves against it
+/// ([`mark_resolved`]) or reads it directly. The search's `listing:` entry
+/// ([`record_search`]) is what covers a file added or removed.
+pub(crate) fn read_scanned(path: &Path) -> std::io::Result<String> {
+    let raw = std::fs::read_to_string(path)?;
+    if let Some(rec) = RECORDER.with_borrow(Clone::clone) {
+        let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        if let Ok(mut seen) = rec.lock()
+            && seen
+                .files
+                .insert(key.clone(), bytes_digest(raw.as_bytes()))
+                .is_none()
+        {
+            seen.scanned.insert(key);
+        }
+    }
+    Ok(raw)
+}
+
+/// Issue 2957 -- the configure RESOLVED against the scanned file `source`
+/// (the descriptor a board key resolved to): it is an input like any file
+/// read for its content. `source` is the descriptor's recorded path, absolute
+/// or relative to the root it was found under, so it is matched as a suffix
+/// of a scanned key. Outside a configure, a no-op.
+pub(crate) fn mark_resolved(source: &str) {
+    let Some(rec) = RECORDER.with_borrow(Clone::clone) else {
+        return;
+    };
+    let want = Path::new(source);
+    if let Ok(mut seen) = rec.lock() {
+        let hit: Vec<PathBuf> = seen
+            .scanned
+            .iter()
+            .filter(|k| k.as_path() == want || k.ends_with(want))
+            .cloned()
+            .collect();
+        for k in hit {
+            seen.scanned.remove(&k);
+        }
+    }
 }
 
 /// Load the platform descriptor tree over `roots`, recording every
@@ -486,7 +556,7 @@ pub(crate) fn record_search(root: &Path, search: Search) {
     };
     let entry = (search.key(root), search.digest(root));
     if let Ok(mut seen) = rec.lock() {
-        seen.insert(entry.0, entry.1);
+        seen.files.insert(entry.0, entry.1);
     }
 }
 
@@ -503,9 +573,28 @@ fn external_reads(project: &Path) -> std::collections::BTreeMap<PathBuf, String>
     };
     rec.lock()
         .map(|seen| {
-            seen.iter()
+            seen.files
+                .iter()
                 .filter(|(p, _)| !p.starts_with(&root))
                 .map(|(p, d)| (p.clone(), d.clone()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Issue 2957 -- the recorded reads outside `project` that only a search
+/// made ([`read_scanned`], never [`mark_resolved`]).
+fn external_scanned(project: &Path) -> std::collections::BTreeSet<PathBuf> {
+    let root = std::fs::canonicalize(project).unwrap_or_else(|_| project.to_path_buf());
+    let Some(rec) = RECORDER.with_borrow(Clone::clone) else {
+        return Default::default();
+    };
+    rec.lock()
+        .map(|seen| {
+            seen.scanned
+                .iter()
+                .filter(|p| !p.starts_with(&root))
+                .cloned()
                 .collect()
         })
         .unwrap_or_default()
@@ -767,10 +856,51 @@ pub(crate) fn locate_resolved(project: &Path, image: &str) -> Result<(PathBuf, O
 
 /// Ruling R38 -- the input files `image`'s stamp says its digest covered,
 /// absolute, for a hooked host to depend on. Empty when it recorded none.
+///
+/// Issue 2957 -- and the files OUTSIDE the project it read for their content
+/// ([`Stamp::external`]): the resolved board descriptor, every package knob
+/// file the catalog merged, the SDK index. Before this the host depended on
+/// the project's own files only, so an edit to the board descriptor an image
+/// resolves (a `[knobs]` row the Zephyr road renders into Kconfig) left the
+/// host configure, and the island snapshot's input list, unaware. A file only
+/// a search visited ([`Stamp::scanned`]) is left out: its edits do not move
+/// this image's answer unless it is resolved against, and the search's
+/// listing ([`locate_listings`]) covers one added or removed.
 pub(crate) fn locate_inputs(project: &Path, image: &str) -> Result<Vec<PathBuf>> {
     let key = stamp_key_for(project, image)?;
     Ok(read(project, &key)
-        .map(|s| s.inputs.iter().map(|r| project.join(r)).collect())
+        .map(|s| stamp_input_files(project, &s))
+        .unwrap_or_default())
+}
+
+/// [`locate_inputs`] over a stamp already read.
+fn stamp_input_files(project: &Path, s: &Stamp) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = s.inputs.iter().map(|r| project.join(r)).collect();
+    out.extend(
+        s.external
+            .iter()
+            .filter(|(p, d)| !d.starts_with(LISTING_PREFIX) && !s.scanned.contains(*p))
+            .map(|(p, _)| p.clone()),
+    );
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Issue 2957 -- the directory searches `image`'s configure depended on, as
+/// the glob each one names (`<root>/**/nros-board.toml`): a file ADDED or
+/// REMOVED where one looks can change the answer, which no file dependency
+/// expresses. Empty when the stamp recorded none.
+pub(crate) fn locate_listings(project: &Path, image: &str) -> Result<Vec<PathBuf>> {
+    let key = stamp_key_for(project, image)?;
+    Ok(read(project, &key)
+        .map(|s| {
+            s.external
+                .iter()
+                .filter(|(_, d)| d.starts_with(LISTING_PREFIX))
+                .map(|(p, _)| p.clone())
+                .collect()
+        })
         .unwrap_or_default())
 }
 
@@ -1156,6 +1286,7 @@ pub(crate) fn stamp_now(project: &Path, flags: &OutputFlags) -> Result<Stamp> {
         inputs: input_files(project),
         censuses: census_digests(project),
         external: external_reads(project),
+        scanned: external_scanned(project),
     })
 }
 
@@ -1448,6 +1579,7 @@ mod tests {
             inputs: Vec::new(),
             censuses: census_digests(project),
             external: Default::default(),
+            scanned: Default::default(),
         }
     }
 
@@ -1776,6 +1908,7 @@ mod tests {
             inputs: Vec::new(),
             censuses: Default::default(),
             external: Default::default(),
+            scanned: Default::default(),
         };
         record(&p, "img", &stamp).unwrap();
         let at = |ament: Option<&str>, resolver: Option<&Path>| {
@@ -2075,6 +2208,63 @@ mod tests {
             "img",
             &p.join("build/nros/models/c/m.census.json")
         ));
+    }
+
+    /// Issue 2957: a file only a search read (every descriptor a board
+    /// catalog loads) is a stamp input, so it still stales the stamp, but it
+    /// is handed to the host as a file dependency only once the configure
+    /// resolves against it; a direct read is always handed over, and the
+    /// search's listing is handed over as a listing, never as a file.
+    #[test]
+    fn a_scanned_file_is_a_host_input_only_once_resolved() {
+        let p = tmp("scanned-read");
+        std::fs::write(p.join("system.toml"), "[system]\n").unwrap();
+        let boards = tmp("scanned-read-boards");
+        for b in ["own", "other"] {
+            std::fs::create_dir_all(boards.join(b)).unwrap();
+            std::fs::write(boards.join(b).join("nros-board.toml"), b).unwrap();
+        }
+        let knobs = boards.join("pkg-nros-knobs.toml");
+        std::fs::write(&knobs, "owner = \"x\"\n").unwrap();
+        begin_external_reads();
+        record_search(&boards, Search::Boards);
+        read_scanned(&boards.join("own/nros-board.toml")).unwrap();
+        read_scanned(&boards.join("other/nros-board.toml")).unwrap();
+        read_external(&knobs).unwrap();
+        // The catalog resolved `own`, by the path relative to its root.
+        mark_resolved("own/nros-board.toml");
+        let mut stamp = stamp_for(&p);
+        stamp.external = external_reads(&p);
+        stamp.scanned = external_scanned(&p);
+        let own = std::fs::canonicalize(boards.join("own/nros-board.toml")).unwrap();
+        let other = std::fs::canonicalize(boards.join("other/nros-board.toml")).unwrap();
+        assert!(stamp.external.contains_key(&other), "still a stamp input");
+        assert_eq!(stamp.scanned, [other.clone()].into_iter().collect());
+        record(&p, "img", &stamp).unwrap();
+        let inputs = locate_inputs(&p, "img").unwrap();
+        assert!(inputs.contains(&own), "{inputs:?}");
+        assert!(
+            inputs.contains(&std::fs::canonicalize(&knobs).unwrap()),
+            "{inputs:?}"
+        );
+        assert!(!inputs.contains(&other), "{inputs:?}");
+        assert!(
+            !inputs.iter().any(|i| i.to_string_lossy().contains("**")),
+            "a listing is not a file: {inputs:?}"
+        );
+        let listings = locate_listings(&p, "img").unwrap();
+        assert_eq!(listings, [Search::Boards.key(&boards)]);
+        // An edit to the scanned descriptor still makes the stamp stale.
+        std::fs::write(boards.join("other/nros-board.toml"), "other2").unwrap();
+        assert!(matches!(
+            is_current_with(&p, "img", &real_env(), None).unwrap(),
+            Currency::Stale(_)
+        ));
+        // A read for content after a scan promotes the file.
+        begin_external_reads();
+        read_scanned(&boards.join("other/nros-board.toml")).unwrap();
+        read_external(&boards.join("other/nros-board.toml")).unwrap();
+        assert!(external_scanned(&p).is_empty());
     }
 
     /// Issue 2478: a file outside the project that configure read (a board

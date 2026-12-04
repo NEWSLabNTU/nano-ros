@@ -182,7 +182,15 @@ function(nros_configure_hook)
     if(NOT "${_inputs}" STREQUAL "")
         set_property(DIRECTORY "${CMAKE_SOURCE_DIR}" APPEND PROPERTY
             CMAKE_CONFIGURE_DEPENDS ${_inputs})
+        _nros_configure_depends_unique()
     endif()
+    # Issue 2957 -- a search's glob is no file dependency (a file added there
+    # is caught by the next `nros configure`, whose stamp lists it). It is
+    # kept in the cache so a reader of this build dir (the island snapshot's
+    # regen) can see what the configure's answer also depended on.
+    get_property(_listings GLOBAL PROPERTY NROS_CONFIGURED_LISTINGS)
+    set(NROS_CONFIGURED_LISTINGS "${_listings}" CACHE INTERNAL
+        "the directory searches nros configure depended on")
     # Current only when locate published a CURRENT answer (Ruling R33):
     # configure just ran, but its stamp is what says so.
     get_property(_located_current GLOBAL PROPERTY NROS_CONFIGURED_LOCATED_CURRENT)
@@ -191,6 +199,34 @@ function(nros_configure_hook)
     if(NOT "${_resolved}" STREQUAL "")
         message(STATUS "nano-ros: image `${_images}` answer -> ${_resolved}")
     endif()
+endfunction()
+
+# Issue 2957 -- the stamp hands over real paths, and other modules append
+# the same file spelled through `..` (`cmake/../nros-sdk-index.toml`). CMake
+# writes one phony rule per spelling and ninja, which normalizes paths,
+# refuses the second (`... is defined as an output multiple times`). So once
+# the top directory is processed, its configure dependencies are rewritten
+# as real paths, each once. Deferred, so a spelling appended after this hook
+# is covered too.
+function(_nros_configure_depends_unique)
+    get_property(_armed GLOBAL PROPERTY _NROS_CONFIGURE_DEPENDS_UNIQUE)
+    if(_armed)
+        return()
+    endif()
+    set_property(GLOBAL PROPERTY _NROS_CONFIGURE_DEPENDS_UNIQUE TRUE)
+    cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}"
+        CALL _nros_configure_depends_unique_now)
+endfunction()
+
+function(_nros_configure_depends_unique_now)
+    get_property(_deps DIRECTORY "${CMAKE_SOURCE_DIR}" PROPERTY CMAKE_CONFIGURE_DEPENDS)
+    set(_out "")
+    foreach(_d IN LISTS _deps)
+        file(REAL_PATH "${_d}" _r BASE_DIRECTORY "${CMAKE_SOURCE_DIR}")
+        list(APPEND _out "${_r}")
+    endforeach()
+    list(REMOVE_DUPLICATES _out)
+    set_property(DIRECTORY "${CMAKE_SOURCE_DIR}" PROPERTY CMAKE_CONFIGURE_DEPENDS "${_out}")
 endfunction()
 
 # _nros_configure_hook_run(<cli> <project> <image|ALL> <road>) -- ONE

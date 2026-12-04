@@ -1122,6 +1122,7 @@ mod tests {
             inputs: Vec::new(),
             censuses: Default::default(),
             external: Default::default(),
+            scanned: Default::default(),
         };
         configure_stamp::record(project, key, &stamp).unwrap();
     }

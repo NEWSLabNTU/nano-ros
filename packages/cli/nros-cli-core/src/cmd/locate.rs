@@ -874,6 +874,12 @@ fn run_configured(args: &Args, project: Option<&std::path::Path>) -> Result<()> 
         .iter()
         .map(|p| p.display().to_string())
         .collect();
+    // Issue 2957 -- the searches it depended on, as globs: a file added or
+    // removed there can change the answer, which no file dependency says.
+    let listings: Vec<String> = crate::configure_stamp::locate_listings(&project, image)?
+        .iter()
+        .map(|p| p.display().to_string())
+        .collect();
     match args.format {
         Format::Path => {
             println!("configured\t{stamp}");
@@ -883,6 +889,9 @@ fn run_configured(args: &Args, project: Option<&std::path::Path>) -> Result<()> 
             for i in &inputs {
                 println!("input\t{i}");
             }
+            for l in &listings {
+                println!("listing\t{l}");
+            }
         }
         Format::Sh => {
             let q = |v: &str| v.replace('\'', "'\\''");
@@ -891,6 +900,7 @@ fn run_configured(args: &Args, project: Option<&std::path::Path>) -> Result<()> 
             println!("NROS_LOCATE_CURRENT='{}'", if current { 1 } else { 0 });
             println!("NROS_LOCATE_STALE='{}'", q(&stale));
             println!("NROS_LOCATE_INPUTS='{}'", q(&inputs.join(":")));
+            println!("NROS_LOCATE_LISTINGS='{}'", q(&listings.join(":")));
         }
         Format::Cmake => {
             let q = |v: &str| v.replace('\\', "/").replace('"', "'");
@@ -904,6 +914,10 @@ fn run_configured(args: &Args, project: Option<&std::path::Path>) -> Result<()> 
             println!(
                 "set(NROS_LOCATE_INPUTS \"{}\")",
                 inputs.iter().map(|i| q(i)).collect::<Vec<_>>().join(";")
+            );
+            println!(
+                "set(NROS_LOCATE_LISTINGS \"{}\")",
+                listings.iter().map(|l| q(l)).collect::<Vec<_>>().join(";")
             );
         }
     }

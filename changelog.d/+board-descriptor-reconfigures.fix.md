@@ -1,0 +1,1 @@
+Editing the board descriptor an image builds for, or a package's knob file, now re-runs that image's CMake configure on the next build. Before, only the project's own files did, so a board knob changed in `nros-board.toml` took effect only after another `nros configure`.

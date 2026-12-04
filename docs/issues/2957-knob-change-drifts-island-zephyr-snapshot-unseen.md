@@ -164,10 +164,51 @@ is the smallest set that is right by construction.
      It no longer prints the digest itself, so the line has to come from a
      live run.
 
-Known gap: a change to the CLI alone that moves a resolved knob without
+Known gap (gap 2, open): a change to the CLI alone that moves a resolved knob without
 moving a derived count is still nightly-only. The CLI binary is on the edge,
 but it is build output, so the list carries no CLI source. Adding the CLI's
 closure would take the trigger rate to about 49 %.
+
+### A second gap, closed (2026-12-04)
+
+The list was the configure's RERUN_CMAKE edge, and the host configure
+depended only on the PROJECT's files (the stamp's `inputs`). The files
+outside the project that `nros configure` read for their content were in
+the stamp's `external` (issues 2478 and 2498), but `nros locate configured`
+did not hand them to the host, so they were on neither the edge nor the
+list. The one that matters is the image's board descriptor: on the Zephyr
+road the CLI renders its `[knobs]` into the image's Kconfig (issue 2194).
+
+Measured on a scratch branch off main (`fbfd94cb0d`) that added
+`[knobs.entity] max_pending_gets = 6` to `packages/boards/zephyr/nros-board.toml`
+(the island image's `board = "zephyr"`):
+`just check island-snapshot-inputs` said `OK (the branch edits none of the
+122 configure inputs)`, while `just check island-shaped-zephyr` reported the
+snapshot stale (`NROS_RESOLVED_NROS_ENTITY_MAX_PENDING_GETS` and
+`NROS_RESOLVED_NROS_ZENOH_MAX_PENDING_GETS` 4 -> 6).
+
+The fix keeps the list derived:
+
+- The stamp tells a file the configure resolved against from one a search
+  only scanned. A board catalog reads every `nros-board.toml` it finds, so
+  those reads are SCANNED (`configure_stamp::read_scanned`), and the
+  descriptor a board key resolves to is promoted (`mark_resolved`, from
+  `BoardCatalog::resolve_deploy`). A scanned file still stales the stamp,
+  since its `names` can change what a key resolves to; it is recorded in the
+  stamp's new `scanned` set.
+- `nros locate configured` hands the host the project's files and every
+  external file read for its content, the scanned ones excepted: the
+  resolved descriptor, each package knob file the catalog merged, the SDK
+  index. They become configure dependencies, so they reach the RERUN_CMAKE
+  edge and the list with no authored entry, and an edit to the resolved
+  descriptor now also re-runs the host configure.
+- The search itself is handed over as a glob (`NROS_LOCATE_LISTINGS`, kept
+  in the cache as `NROS_CONFIGURED_LISTINGS`), which the regen writes as a
+  `listing <glob>` line. The gate counts a path a branch ADDS or DELETES
+  where a listed search looks, and not an edit to a descriptor it only
+  scanned, so an unrelated board's pull request needs no island trailer.
+
+Gap 2 below is still open.
 
 ## Acceptance
 
