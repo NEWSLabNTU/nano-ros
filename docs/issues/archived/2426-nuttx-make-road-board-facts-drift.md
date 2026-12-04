@@ -11,7 +11,7 @@ related: [issue-2236, phase-530, phase-550, rfc-0098]
 ---
 
 **Home: [phase-550](../../roadmap/phase-550-nuttx-native-build-infrastructure.md)**
-(W1 to W5, W8, W12), beside [issue 2236](../2236-nuttx-make-app-as-project.md), whose
+(W1 to W5, W8, W12), beside [issue 2236](2236-nuttx-make-app-as-project.md), whose
 design write-up found it while working on
 [phase-530](../../roadmap/phase-530-nros-configure-single-pass.md).
 

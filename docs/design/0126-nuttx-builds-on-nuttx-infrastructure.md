@@ -15,7 +15,7 @@ superseded-by: null
 
 **Status:** Draft; every decision ruled (2026-11-12), implementation not yet
 done. All twenty questions in
-[issue 2236](../issues/2236-nuttx-make-app-as-project.md) are ruled, in two
+[issue 2236](../issues/archived/2236-nuttx-make-app-as-project.md) are ruled, in two
 rulings recorded in "Decided" below (Q1 to Q8 come from the issue's design
 write-up, Q9 to Q20 from its build-system study). The work is
 [phase-550](../roadmap/phase-550-nuttx-native-build-infrastructure.md).

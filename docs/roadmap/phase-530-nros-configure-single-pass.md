@@ -683,7 +683,7 @@ against a stand-in CLI.
   Kconfig declares no knob symbol, issue 2236 section 1). A NuttX image built as a nros
   project uses the CMake leaf road, which is hooked (measured below: 1
   configure, 0 re-runs). Making a make app a project needs a project
-  identity and a knob channel: [issue 2236](../issues/2236-nuttx-make-app-as-project.md). The
+  identity and a knob channel: [issue 2236](../issues/archived/2236-nuttx-make-app-as-project.md). The
   board facts the make road restates by hand have drifted from the board's
   `cargo_config`: [issue 2426](../issues/archived/2426-nuttx-make-road-board-facts-drift.md).
 

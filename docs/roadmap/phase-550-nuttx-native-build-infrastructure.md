@@ -8,7 +8,7 @@ closes when that is offered.**
 The work for
 [RFC-0126](../design/0126-nuttx-builds-on-nuttx-infrastructure.md), all of
 whose decisions are ruled (its "Decided" section). Each item names the question in
-[issue 2236](../issues/2236-nuttx-make-app-as-project.md) that gates it
+[issue 2236](../issues/archived/2236-nuttx-make-app-as-project.md) that gates it
 ("Gate:"); an item gated on an unruled question does not start. Items with
 "Gate: none" fix measured defects that hold whatever is ruled. Each item is
 claimed with `just claim phase-550-wN` before it starts.
@@ -19,7 +19,7 @@ Homes:
   road's verified defects (items 1 to 7): W1 to W5, W8, W12;
 - [issue 2495](../issues/archived/2495-nuttx-make-road-rust-edit-not-rebuilt.md), the
   make road rebuilding nano-ros only on a first build: W6b (fixed);
-- [issue 2236](../issues/2236-nuttx-make-app-as-project.md), the design
+- [issue 2236](../issues/archived/2236-nuttx-make-app-as-project.md), the design
   questions: W0, W6, W7, and the gates below.
 - [issue 2705](../issues/archived/2705-nuttx-guest-make-cyclone-builds-nothing.md), the
   make road offering Cyclone DDS in Kconfig while it builds no Cyclone image

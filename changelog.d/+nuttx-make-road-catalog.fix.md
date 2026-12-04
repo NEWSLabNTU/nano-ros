@@ -1,0 +1,1 @@
+A NuttX `apps/external` make app that names a nano-ros project now builds with that project's configuration catalog, as the other build roads do. A setting declared by an out-of-tree package's own `nros-knobs.toml` now resolves on this road too.

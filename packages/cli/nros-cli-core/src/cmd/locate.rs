@@ -1227,6 +1227,9 @@ fn run_nuttx_image_env(args: &Args, sdk_root: &std::path::Path) -> Result<()> {
         row.insert("force".into(), toml::Value::Boolean(true));
         env.insert(k, toml::Value::Table(row));
     }
+    if let Some((k, row)) = catalog_env_row(&project) {
+        env.insert(k, row);
+    }
     let mut doc = toml::Table::new();
     doc.insert("env".into(), toml::Value::Table(env));
     let body = format!(
@@ -1565,6 +1568,31 @@ fn board_target(sdk_root: &std::path::Path, board: Option<&str>) -> Result<Optio
     let catalog = crate::orchestration::board_descriptor::BoardCatalog::load(sdk_root)
         .map_err(|e| eyre::eyre!("load board catalog: {e}"))?;
     Ok(crate::cmd::board_facts::resolve_board(&catalog, board).and_then(|d| d.target.clone()))
+}
+
+/// Issue 2236 (phase-581 W3, RFC-0140 D5) -- the configuration catalog
+/// `nros configure` wrote for the project, as the cargo `[env]` row that
+/// names it to the knob ladder (`NROS_KNOB_CATALOG`), so an out-of-tree
+/// package's row answers on the make road as on the cargo, cmake and Zephyr
+/// roads. Not `force`d: the cargo road's row is not either, so an exported
+/// value still wins. The path is absolute: this file is read through
+/// `--config` from the image root, and the make road states one spelling of
+/// it, so issue 0491's text comparison has no second spelling to disagree
+/// with. `None` when configure wrote no catalog.
+fn catalog_env_row(project: &std::path::Path) -> Option<(String, toml::Value)> {
+    let catalog = crate::knob_catalog::catalog_path(project);
+    if !catalog.is_file() {
+        return None;
+    }
+    let mut row = toml::Table::new();
+    row.insert(
+        "value".into(),
+        toml::Value::String(catalog.to_string_lossy().into_owned()),
+    );
+    Some((
+        crate::knob_catalog::CATALOG_ENV.to_string(),
+        toml::Value::Table(row),
+    ))
 }
 
 /// The image-env cargo config [`run_nuttx_image_env`] writes beside `--out`.
@@ -1992,6 +2020,26 @@ mod nuttx_project_tests {
         super::select_nuttx_board(cat.descriptors(), "armv7a-nuttx-eabihf", "qemu-armv7a")
             .unwrap()
             .clone()
+    }
+
+    /// Issue 2236 -- the make road names the configured catalog to cargo,
+    /// unforced and absolute, and names nothing when configure wrote none.
+    #[test]
+    fn the_make_road_names_the_configured_catalog() {
+        let ws = tempfile::tempdir().unwrap();
+        assert!(super::catalog_env_row(ws.path()).is_none());
+        let catalog = crate::knob_catalog::catalog_path(ws.path());
+        std::fs::create_dir_all(catalog.parent().unwrap()).unwrap();
+        std::fs::write(&catalog, "").unwrap();
+        let (key, row) = super::catalog_env_row(ws.path()).expect("a row");
+        assert_eq!(key, "NROS_KNOB_CATALOG");
+        let row = row.as_table().unwrap();
+        assert_eq!(
+            row.get("value").and_then(|v| v.as_str()),
+            Some(catalog.to_string_lossy().as_ref())
+        );
+        assert!(Path::new(row["value"].as_str().unwrap()).is_absolute());
+        assert!(row.get("force").is_none(), "an exported value still wins");
     }
 
     /// A one-bringup workspace whose system.toml is `body`.

@@ -1,7 +1,9 @@
 ---
 id: 2236
 title: "A NuttX make app as a nros project needs a project identity and a knob channel"
-status: open
+status: resolved
+resolved: 2026-12-05
+resolved_in: "phase-550 W6 (a make app as a nros project); the make road names the configured catalog to cargo"
 type: limitation
 area: [nuttx, build, configure]
 found: 2026-11-04
@@ -183,7 +185,7 @@ the values, so an edited row re-runs the build script.
 Two of the board facts the make road restates by hand have already drifted
 from the board's `cargo_config` (`-Zbuild-std=std` against `core,alloc`, and
 armv7a-only flags on a tree that also serves rv-virt); that is filed as
-[issue 2426](archived/2426-nuttx-make-road-board-facts-drift.md), held for this ruling.
+[issue 2426](2426-nuttx-make-road-board-facts-drift.md), held for this ruling.
 
 ### 2. Options
 
@@ -413,7 +415,7 @@ If question 7 is answered no, it belongs instead with the later phase
 RFC-0120 D8 names for the hookless adapters.
 
 Update (2026-11-11): the candidate work, including the make-road defects of
-issue 2426, is drafted in [phase-550](../roadmap/phase-550-nuttx-native-build-infrastructure.md),
+issue 2426, is drafted in [phase-550](../../roadmap/phase-550-nuttx-native-build-infrastructure.md),
 each item gated on the questions here; it starts only once they are ruled.
 
 ## NuttX build-system study (2026-11-11)
@@ -499,7 +501,7 @@ claims that could not be checked there are marked "reported, not verified".
   A tree staged for the make road (an `external/` with no `CMakeLists.txt`)
   therefore stops a CMake configure. This corrects a claim that the
   subdirectory is optional; it agrees with
-  [issue 2426](archived/2426-nuttx-make-road-board-facts-drift.md) item 7.
+  [issue 2426](2426-nuttx-make-road-board-facts-drift.md) item 7.
 
 ### Rust
 
@@ -622,8 +624,8 @@ of them restates CPU flags by hand: micro-ROS reads `ARCHCPUFLAGS`.
 What it would take for nano-ros to build NuttX images with NuttX's own build
 machinery and retire what we invented beside it. This section explores; it
 decides nothing. The decision shape is recorded in
-[RFC-0126](../design/0126-nuttx-builds-on-nuttx-infrastructure.md) and the
-candidate work in [phase-550](../roadmap/phase-550-nuttx-native-build-infrastructure.md);
+[RFC-0126](../../design/0126-nuttx-builds-on-nuttx-infrastructure.md) and the
+candidate work in [phase-550](../../roadmap/phase-550-nuttx-native-build-infrastructure.md);
 the questions are numbered on from Q8 at the end.
 
 ### What we invented, and NuttX's own counterpart
@@ -854,7 +856,7 @@ leaves open, each with a recommendation that fits the direction.
 ### What the ruling then unblocks
 
 - With A confirmed and B answered as recommended, every "Gate:" line in
-  [phase-550](../roadmap/phase-550-nuttx-native-build-infrastructure.md) clears,
+  [phase-550](../../roadmap/phase-550-nuttx-native-build-infrastructure.md) clears,
   except W13's road deletion. Q10 (a) deletes no road.
 - RFC-0126 is then rewritten from a decision shape into decisions.
 - RFC-0120 D5/D8 and phase-530 R36 are amended for Q1 and Q7.
@@ -892,12 +894,49 @@ the unified-build design (RFC-0130, one ROS-CMake build, a draft from the
 
 Where it is recorded:
 
-- [RFC-0126](../design/0126-nuttx-builds-on-nuttx-infrastructure.md)'s
+- [RFC-0126](../../design/0126-nuttx-builds-on-nuttx-infrastructure.md)'s
   "Decided" section, and its D1 to D8.
-- [RFC-0120](../design/0120-nros-configure-one-resolver.md) D1 gains the
+- [RFC-0120](../../design/0120-nros-configure-one-resolver.md) D1 gains the
   provisioned-input sentence (Q14).
-- [phase-550](../roadmap/phase-550-nuttx-native-build-infrastructure.md)'s
+- [phase-550](../../roadmap/phase-550-nuttx-native-build-infrastructure.md)'s
   items and gates.
 
 This issue closes when phase-550 W6 lands: a make app as a project, which is
 the road it was filed about.
+
+## Resolution (2026-12-05)
+
+The road this issue was filed about exists: phase-550 W6 (W6a to W6d, DONE
+2026-11-13) implemented the ruling above.
+
+- **Identity (A2).** The app's `Make.defs` names the project. More than one
+  project is refused.
+- **Configure (B1).** `nros configure` runs in the shell's `context::`.
+- **Facts and knobs.** The image's entity and board facts reach cargo
+  through `nros locate nuttx-image-env`, and its own knob rows through
+  `leaf-system --image-env-out`.
+- **Sizing.** The image is sized from the probe (W6d).
+- **Lane.** The make-road lane's project case asserts each of these, and
+  that a `[image.<id>.knobs.*]` edit rebuilds the archive with no clean.
+
+**One piece was missing**, once phase-581 W3 gave the knob ladder a catalog
+rung for a package's own rows: the make road never named the configuration
+catalog to cargo. The cargo, cmake and Zephyr Rust roads do. So an
+out-of-tree package's row could not answer on this road. Now:
+
+- `nros locate nuttx-image-env` writes `NROS_KNOB_CATALOG` beside the image's
+  facts. It is unforced, like the cargo road's row, so an exported value still
+  wins. It is an absolute path, because the make road states one spelling.
+- The lane's project case asserts the row names the project's own catalog,
+  written by the configure that the same case checks is current.
+
+**The remaining limit, plainly.** No in-tree witness shows an out-of-tree
+package's knob reaching a build script on the NuttX make road:
+
+- the one out-of-tree package fixture with such a row, `acme_rmw`, has no
+  NuttX platform feature (POSIX and Zephyr only);
+- the make road builds only RMWs the image crate bundles (issue 2705).
+
+What this road's proof rests on is the shared ladder and the one catalog
+file. RFC-0140 G6 proves those end to end on the cargo, cmake and Zephyr roads
+(phase-581 W3).
