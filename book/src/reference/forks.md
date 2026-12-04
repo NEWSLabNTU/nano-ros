@@ -33,11 +33,11 @@ nano-ros builds `packages/rmw/zenoh/zpico-sys/zenoh-pico` from the fork [jerry73
 | | |
 | --- | --- |
 | Upstream base | `1.10.1` (merge base [e1ab223a28aa](https://github.com/eclipse-zenoh/zenoh-pico/commit/e1ab223a28aaebb5dec1e70d98eab152332f777a)) |
-| Commits on top | 101 |
+| Commits on top | 102 |
 | Upstream commits the pin lacks | 0 |
-| Files changed | 130, +11903/−309 |
+| Files changed | 131, +11910/−314 |
 
-**Pinned commit:** `4e93fb95ab63832a7efc94b3dc81f9834ccb70d6`
+**Pinned commit:** `9cec430c55dd54990066ab8919e1552662b9ba48`
 
 ### Commits on top of upstream
 
@@ -144,12 +144,13 @@ nano-ros builds `packages/rmw/zenoh/zpico-sys/zenoh-pico` from the fork [jerry73
 | [e9675d97b4](https://github.com/jerry73204/zenoh-pico/commit/e9675d97b462c8fca0d8140efa02f7156c7e4297) | fix: the BSD-recv TCP links report end-of-stream too |
 | [57bab09cf6](https://github.com/jerry73204/zenoh-pico/commit/57bab09cf6c1a0c0c6809bb96ee3b4459eeacb09) | fix(tcp): bound the connect of a one-attempt and of a forever open |
 | [4e93fb95ab](https://github.com/jerry73204/zenoh-pico/commit/4e93fb95ab63832a7efc94b3dc81f9834ccb70d6) | fix(tcp): a signal interrupting a connect is not a failed connect |
+| [9cec430c55](https://github.com/jerry73204/zenoh-pico/commit/9cec430c55dd54990066ab8919e1552662b9ba48) | feat(api): source info on publisher puts and query replies without the unstable API |
 
 Reproduce:
 
 ```bash
 base=1.10.1
-head=jerry73204:zenoh-pico:4e93fb95ab63832a7efc94b3dc81f9834ccb70d6
+head=jerry73204:zenoh-pico:9cec430c55dd54990066ab8919e1552662b9ba48
 gh api "repos/eclipse-zenoh/zenoh-pico/compare/$base...$head" --jq '.ahead_by'
 ```
 

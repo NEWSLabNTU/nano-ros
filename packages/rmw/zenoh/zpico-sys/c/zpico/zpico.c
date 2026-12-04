@@ -310,6 +310,17 @@ typedef struct {
 typedef struct {
     z_owned_publisher_t publisher;
     bool active;
+    /* Issue 3107 -- a transient-local publisher stamps zenoh source info on
+     * every put, and its cache replies stamp the same (`zpico_query_reply_
+     * sourced`), as a stock advanced publisher does. A stock advanced
+     * subscriber de-duplicates by (source id, sequence number) and by nothing
+     * else it can read from us, so without it a cache read twice -- the
+     * global history query plus the per-publisher one the `@adv` token
+     * triggers -- delivers the history twice. `src_on` false for every other
+     * publisher; `src_sn` is the number the LAST put carried. */
+    bool src_on;
+    uint32_t src_eid;
+    atomic_uint src_sn;
 } publisher_entry_t;
 
 // Liveliness token entry
@@ -2798,6 +2809,9 @@ int32_t zpico_is_open(zpico_session_t* session) {
 #error "ZPICO_MATCHED_ONLY_WIRE needs Z_FEATURE_LOCAL_SUBSCRIBER=1 for its same-image delivery"
 #endif
 
+static bool zpico_stamp_put(struct zpico_session* s, int32_t handle, z_source_info_t* si,
+                            z_publisher_put_options_t* opts);
+
 static void zpico_deliver_locally(struct zpico_session* s, int32_t handle,
                                   const z_loaned_bytes_t* payload, const uint8_t* attachment,
                                   size_t attachment_len) {
@@ -2912,6 +2926,8 @@ int32_t zpico_publish_streamed(zpico_session_t* session, int32_t handle, size_t 
         opts.attachment = z_bytes_move(&attachment_bytes);
     }
 
+    z_source_info_t si;
+    (void)zpico_stamp_put(s, handle, &si, &opts);
     zpico_deliver_locally(s, handle, z_bytes_loan(&payload), attachment, attachment_len);
     if (z_publisher_put(z_publisher_loan(&s->publishers[handle].publisher), z_bytes_move(&payload),
                         &opts) < 0) {
@@ -3248,6 +3264,9 @@ int32_t zpico_declare_publisher_ex(zpico_session_t* session, const char* keyexpr
     }
 
     /* Claimed by zpico_claim_slot (issue 1711); set again for the reader. */
+    s->publishers[idx].src_on = false;
+    s->publishers[idx].src_eid = 0;
+    atomic_store(&s->publishers[idx].src_sn, 0);
     s->publishers[idx].active = true;
     return idx;
 }
@@ -3265,9 +3284,13 @@ int32_t zpico_publish(zpico_session_t* session, int32_t handle, const uint8_t* d
         return ZPICO_ERR_PUBLISH;
     }
 
+    z_publisher_put_options_t opts;
+    z_publisher_put_options_default(&opts);
+    z_source_info_t si;
+    (void)zpico_stamp_put(s, handle, &si, &opts);
     zpico_deliver_locally(s, handle, z_bytes_loan(&payload), NULL, 0);
     int put_ret = z_publisher_put(z_publisher_loan(&s->publishers[handle].publisher),
-                                  z_bytes_move(&payload), NULL);
+                                  z_bytes_move(&payload), &opts);
     if (put_ret < 0) {
         printk("zpico: z_publisher_put failed: %d\n", put_ret);
         _zpico_report_link_tx_failures(s);
@@ -3286,8 +3309,52 @@ int32_t zpico_undeclare_publisher(zpico_session_t* session, int32_t handle) {
     zpico_declare_lock(s);
     z_undeclare_publisher(z_publisher_move(&s->publishers[handle].publisher));
     zpico_declare_unlock(s);
+    s->publishers[handle].src_on = false;
     zpico_release_slot(s, publishers, handle);
     return ZPICO_OK;
+}
+
+int32_t zpico_publisher_set_source(zpico_session_t* session, int32_t handle, uint32_t eid) {
+    struct zpico_session* s = (struct zpico_session*)session;
+    if (handle < 0 || handle >= ZPICO_MAX_PUBLISHERS || !s->publishers[handle].active) {
+        return ZPICO_ERR_INVALID;
+    }
+    s->publishers[handle].src_eid = eid;
+    atomic_store(&s->publishers[handle].src_sn, 0);
+    s->publishers[handle].src_on = true;
+    return ZPICO_OK;
+}
+
+int32_t zpico_publisher_source_sn(zpico_session_t* session, int32_t handle, uint32_t* sn_out) {
+    struct zpico_session* s = (struct zpico_session*)session;
+    if (sn_out == NULL || handle < 0 || handle >= ZPICO_MAX_PUBLISHERS ||
+        !s->publishers[handle].active || !s->publishers[handle].src_on) {
+        return ZPICO_ERR_INVALID;
+    }
+    *sn_out = atomic_load(&s->publishers[handle].src_sn);
+    return ZPICO_OK;
+}
+
+/* Issue 3107 -- the source info a session's entity `eid` stamps with `sn`. */
+static z_source_info_t zpico_source_info(struct zpico_session* s, uint32_t eid, uint32_t sn) {
+    z_id_t zid = z_info_zid(z_session_loan(&s->session));
+    z_entity_global_id_t gid;
+    (void)z_entity_global_id_new(&gid, &zid, eid);
+    return z_source_info_new(&gid, sn);
+}
+
+/* Issue 3107 -- stamp the next sequence number on a source-stamping
+ * publisher's put. Returns false (and leaves `opts` alone) for every other. */
+static bool zpico_stamp_put(struct zpico_session* s, int32_t handle, z_source_info_t* si,
+                            z_publisher_put_options_t* opts) {
+    publisher_entry_t* e = &s->publishers[handle];
+    if (!e->src_on) {
+        return false;
+    }
+    uint32_t sn = atomic_fetch_add(&e->src_sn, 1) + 1;
+    *si = zpico_source_info(s, e->src_eid, sn);
+    opts->source_info = si;
+    return true;
 }
 
 // ============================================================================
@@ -4323,6 +4390,8 @@ int32_t zpico_publish_with_attachment(zpico_session_t* session, int32_t handle, 
         options.attachment = z_bytes_move(&attachment_bytes);
     }
 
+    z_source_info_t si;
+    (void)zpico_stamp_put(s, handle, &si, &options);
     zpico_deliver_locally(s, handle, z_bytes_loan(&payload), attachment, attachment_len);
     if (z_publisher_put(z_publisher_loan(&s->publishers[handle].publisher), z_bytes_move(&payload),
                         &options) < 0) {
@@ -4421,6 +4490,8 @@ int32_t zpico_publish_with_attachment_aliased(zpico_session_t* session, int32_t 
         options.attachment = z_bytes_move(&attachment_bytes);
     }
 
+    z_source_info_t si;
+    (void)zpico_stamp_put(s, handle, &si, &options);
     zpico_deliver_locally(s, handle, z_bytes_loan(&payload), attachment, attachment_len);
     if (z_publisher_put(z_publisher_loan(&s->publishers[handle].publisher), z_bytes_move(&payload),
                         &options) < 0) {
@@ -5749,26 +5820,39 @@ static void _zpico_release_reply_slot(struct zpico_session* s, int32_t handle, i
 static int32_t _zpico_query_reply_impl(zpico_session_t* session, int32_t queryable_handle,
                                        int64_t reply_seq, const char* keyexpr, const uint8_t* data,
                                        size_t len, const uint8_t* attachment, size_t attachment_len,
-                                       bool release_on_success);
+                                       bool release_on_success, const z_source_info_t* source);
 
 int32_t zpico_query_reply(zpico_session_t* session, int32_t queryable_handle, int64_t reply_seq,
                           const char* keyexpr, const uint8_t* data, size_t len,
                           const uint8_t* attachment, size_t attachment_len) {
     return _zpico_query_reply_impl(session, queryable_handle, reply_seq, keyexpr, data, len,
-                                   attachment, attachment_len, true);
+                                   attachment, attachment_len, true, NULL);
 }
 
 int32_t zpico_query_reply_keep(zpico_session_t* session, int32_t queryable_handle,
                                int64_t reply_seq, const char* keyexpr, const uint8_t* data,
                                size_t len, const uint8_t* attachment, size_t attachment_len) {
     return _zpico_query_reply_impl(session, queryable_handle, reply_seq, keyexpr, data, len,
-                                   attachment, attachment_len, false);
+                                   attachment, attachment_len, false, NULL);
+}
+
+int32_t zpico_query_reply_sourced(zpico_session_t* session, int32_t queryable_handle,
+                                  int64_t reply_seq, const char* keyexpr, const uint8_t* data,
+                                  size_t len, const uint8_t* attachment, size_t attachment_len,
+                                  uint32_t source_eid, uint32_t source_sn, bool keep) {
+    struct zpico_session* s = (struct zpico_session*)session;
+    if (!s->session_open) {
+        return ZPICO_ERR_SESSION;
+    }
+    z_source_info_t si = zpico_source_info(s, source_eid, source_sn);
+    return _zpico_query_reply_impl(session, queryable_handle, reply_seq, keyexpr, data, len,
+                                   attachment, attachment_len, !keep, &si);
 }
 
 static int32_t _zpico_query_reply_impl(zpico_session_t* session, int32_t queryable_handle,
                                        int64_t reply_seq, const char* keyexpr, const uint8_t* data,
                                        size_t len, const uint8_t* attachment, size_t attachment_len,
-                                       bool release_on_success) {
+                                       bool release_on_success, const z_source_info_t* source) {
     struct zpico_session* s = (struct zpico_session*)session;
     if (queryable_handle < 0 || queryable_handle >= ZPICO_MAX_QUERYABLES) {
         return ZPICO_ERR_INVALID;
@@ -5856,6 +5940,11 @@ static int32_t _zpico_query_reply_impl(zpico_session_t* session, int32_t queryab
                 z_slice_drop(z_slice_move(&att_slice));
             }
         }
+    }
+
+    /* Issue 3107 -- a cache reply carries the source info its put carried. */
+    if (source != NULL) {
+        options.source_info = (z_source_info_t*)source;
     }
 
     // Reply using the cloned query held in this reply slot.

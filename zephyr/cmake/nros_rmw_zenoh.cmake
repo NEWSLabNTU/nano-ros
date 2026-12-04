@@ -185,6 +185,13 @@ endif()
 # create high-rate executor wakeups.
 zephyr_compile_definitions(Z_FEATURE_INTEREST=1 Z_FEATURE_MATCHING=0)
 
+# Issue 3107 -- a transient-local publisher stamps zenoh source info on its
+# puts and cache replies. The fork exposes that option field under this flag
+# without the rest of the unstable API. zenoh-pico and zpico.c both compile
+# with these definitions, so their option structs agree (issue 0135); the
+# cargo roads get the same flag from nros-zpico-build's generated header.
+zephyr_compile_definitions(Z_FEATURE_SOURCE_INFO_OPTIONS)
+
 # zsock serializes send/recv on a per-fd mutex, so total tx throughput is
 # capped at ~one send per recv window — make the window Kconfig-tunable
 # (issues 0129/0139; the vendored config.h default is #ifndef-guarded).

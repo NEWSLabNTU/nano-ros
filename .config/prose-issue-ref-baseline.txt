@@ -69,7 +69,17 @@
 #         cites it in `stack_builtins.py`. REMOVE THIS ROW when the PR
 #         carrying `docs/issues/3100-*.md` merges.
 #
+#   3107  IN FLIGHT -- a late stock subscriber gets a transient-local
+#         history twice; filed on PR #5466. The fix cites it in the zenoh
+#         shim, zpico and nros-zpico-build. REMOVE THESE ROWS when #5466
+#         merges (the fix then archives the issue as resolved).
+#
 docs/roadmap/archived/phase-431-ship-the-nros-binary.md:1110
 just/check/docs.just:1110
+packages/rmw/zenoh/nros-rmw-zenoh/src/shim/publisher.rs:3107
+packages/rmw/zenoh/nros-zpico-build/src/lib.rs:3107
+packages/rmw/zenoh/zpico-sys/c/zpico/zpico.c:3107
+packages/rmw/zenoh/zpico-sys/src/ffi.rs:3107
+packages/rmw/zenoh/zpico-sys/src/lib.rs:3107
 scripts/build/rustdoc-set.sh:1110
 scripts/lib/stack_builtins.py:3100

@@ -403,6 +403,37 @@ mod cbindgen_stubs {
         0
     }
 
+    /// Make a declared publisher stamp zenoh source info on every put: the
+    /// session's zid, entity id `eid`, and a sequence number starting at 1.
+    /// A transient-local publisher calls it, so a stock advanced subscriber
+    /// can drop a sample its cache sends again.
+    ///
+    /// # Returns
+    /// 0 on success, negative error code on failure.
+    // Issue 3107.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn zpico_publisher_set_source(
+        _session: *mut zpico_session_t,
+        _handle: i32,
+        _eid: u32,
+    ) -> i32 {
+        0
+    }
+
+    /// The sequence number the publisher's LAST put carried, written to
+    /// `sn_out`. Fails for a publisher that does not stamp source info.
+    ///
+    /// # Returns
+    /// 0 on success, negative error code on failure.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn zpico_publisher_source_sn(
+        _session: *mut zpico_session_t,
+        _handle: i32,
+        _sn_out: *mut u32,
+    ) -> i32 {
+        0
+    }
+
     /// Declare a subscriber for the given key expression.
     ///
     /// # Parameters
@@ -896,6 +927,31 @@ mod cbindgen_stubs {
         _len: usize,
         _attachment: *const u8,
         _attachment_len: usize,
+    ) -> i32 {
+        0
+    }
+
+    /// Reply to a query with zenoh source info: the session's zid, entity id
+    /// `source_eid` and sequence number `source_sn` -- what the retained
+    /// sample's own put carried, so a stock advanced subscriber drops it if it
+    /// already has it. `keep` as `zpico_query_reply_keep`.
+    ///
+    /// # Returns
+    /// 0 on success, negative error code on failure.
+    // Issue 3107.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn zpico_query_reply_sourced(
+        _session: *mut zpico_session_t,
+        _queryable_handle: i32,
+        _reply_seq: i64,
+        _keyexpr: *const c_char,
+        _data: *const u8,
+        _len: usize,
+        _attachment: *const u8,
+        _attachment_len: usize,
+        _source_eid: u32,
+        _source_sn: u32,
+        _keep: bool,
     ) -> i32 {
         0
     }
