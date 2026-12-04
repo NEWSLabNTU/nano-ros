@@ -83,6 +83,12 @@ verdict "$t/q.toml" 101; rc=$?
 check "--verdict: a build failure stays red, quarantine or not" '[ $rc -ne 0 ]'
 bash "$here/scripts/test/gate-nextest.sh" --verdict probe 100 >/dev/null 2>&1; rc=$?
 check "--verdict: a wrong argument count is a usage error" '[ $rc -eq 2 ]'
+# A caller's knobs must not reach the runner's own self-test: a lane that runs
+# with NROS_GATE_NEXTEST_SKIPS_FAIL=1 made the self-test red, so every run of
+# that lane refused to start (gate run 47295765109).
+NROS_GATE_NEXTEST_SKIPS_FAIL=1 NROS_GATE_NEXTEST_INHERIT=ignored \
+    bash "$here/scripts/test/gate-nextest.sh" --verdict probe 0 "$t/none" >/dev/null 2>&1; rc=$?
+check "the self-test holds under a caller's SKIPS_FAIL and INHERIT" '[ $rc -eq 0 ]'
 check "nextest-gates decides through --verdict" \
     'grep -q "gate-nextest.sh --verdict nextest-gates" "$here/just/check/gates.just"'
 [ "$fail" -eq 0 ] && echo "gate-nextest tests: OK" || { echo "gate-nextest tests: FAILED" >&2; exit 1; }
