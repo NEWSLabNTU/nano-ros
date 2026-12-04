@@ -1321,6 +1321,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
             missing.extend(crate::builder::preflight::check_zephyr_rust(
                 descriptor,
                 &root,
+                nano_ros_root.as_deref(),
                 |keys| {
                     index
                         .as_ref()
