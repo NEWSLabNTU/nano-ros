@@ -1631,14 +1631,19 @@ mod tests {
         let configure = render_probe_main(&opts()).expect("emit");
         assert!(configure.contains(".configure("), "{configure}");
         assert!(
-            !configure.contains("::talker_pkg::Talker(__h)"),
+            !configure.contains("construct_component< ::talker_pkg::Talker>("),
             "a configure-shape class has no NodeHandle constructor:\n{configure}"
         );
         let mut o = opts();
         o.shape = "rclcpp".into();
         let rclcpp = render_probe_main(&o).expect("emit");
         assert!(rclcpp.contains("::rclcpp::NodeHandle __h("), "{rclcpp}");
-        assert!(rclcpp.contains("::talker_pkg::Talker(__h)"), "{rclcpp}");
+        // The entry's one constructor, which takes either the NodeHandle
+        // shape or upstream's NodeOptions one.
+        assert!(
+            rclcpp.contains("construct_component< ::talker_pkg::Talker>(__nros_comp_buf_0, __h)"),
+            "{rclcpp}"
+        );
         assert!(!rclcpp.contains(".configure("), "{rclcpp}");
     }
 
