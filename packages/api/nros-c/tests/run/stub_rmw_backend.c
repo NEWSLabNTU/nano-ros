@@ -6,6 +6,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <pthread.h>
 #include <string.h>
 #include <time.h>
 
@@ -639,6 +640,10 @@ typedef struct {
 } stub_reply_t;
 static stub_reply_t s_replies[STUB_REPLY_SLOTS];
 static size_t s_reply_count = 0;
+/* Issue 3112 -- a test may stage a reply from a second thread while a callback
+ * polls for it (a reply from a server off the client's executor level), so the
+ * slots are taken under one lock. */
+static pthread_mutex_t s_reply_lock = PTHREAD_MUTEX_INITIALIZER;
 static int64_t s_next_request_seq = 1;
 static uint32_t s_requests_sent = 0;
 static uint32_t s_max_outstanding = 0; /* 0 = no cap */
@@ -681,8 +686,8 @@ static rmw_ret_t stub_send_request(const rmw_client_t* client, rmw_byte_span_t r
     return NROS_RMW_RET_OK;
 }
 
-static rmw_ret_t stub_take_response(const rmw_client_t* client, rmw_mut_byte_span_t* reply,
-                                    int64_t* seq_out, bool* taken) {
+static rmw_ret_t stub_take_response_locked(const rmw_client_t* client, rmw_mut_byte_span_t* reply,
+                                           int64_t* seq_out, bool* taken) {
     if (taken != NULL) *taken = false;
     /* Issue 2011 — the oldest staged reply THIS client may take: one for a
      * request it sent, or one whose request has no recorded owner. */
@@ -711,6 +716,14 @@ static rmw_ret_t stub_take_response(const rmw_client_t* client, rmw_mut_byte_spa
     return NROS_RMW_RET_OK;
 }
 
+static rmw_ret_t stub_take_response(const rmw_client_t* client, rmw_mut_byte_span_t* reply,
+                                    int64_t* seq_out, bool* taken) {
+    pthread_mutex_lock(&s_reply_lock);
+    rmw_ret_t rc = stub_take_response_locked(client, reply, seq_out, taken);
+    pthread_mutex_unlock(&s_reply_lock);
+    return rc;
+}
+
 /* Issue 2136 — the writer GUID `take_response_with_info` reports for every
  * reply (all zero = not reported, the default), beside the reply's own id. */
 static int8_t s_reply_writer_guid[16];
@@ -734,21 +747,24 @@ static rmw_ret_t stub_take_response_with_info(const rmw_client_t* client,
     if (rc != NROS_RMW_RET_OK || !took) return rc;
     if (seq_out != NULL && s_ids_supported) *seq_out = seq;
     memset(service_info, 0, sizeof(*service_info));
-    memcpy(service_info->request_id.writer_guid, s_reply_writer_guid,
-           sizeof(s_reply_writer_guid));
+    memcpy(service_info->request_id.writer_guid, s_reply_writer_guid, sizeof(s_reply_writer_guid));
     service_info->request_id.sequence_number = s_ids_supported ? seq : 0;
     return NROS_RMW_RET_OK;
 }
 
 bool nros_stub_rmw_stage_reply_for(int64_t seq, const uint8_t* data, size_t len) {
-    if (s_reply_count >= STUB_REPLY_SLOTS) return false;
     if (len > sizeof(s_replies[0].data) || (len > 0 && data == NULL)) return false;
-    stub_reply_t* r = &s_replies[s_reply_count];
-    if (len > 0) memcpy(r->data, data, len);
-    r->len = len;
-    r->seq = seq;
-    ++s_reply_count;
-    return true;
+    pthread_mutex_lock(&s_reply_lock);
+    bool staged = s_reply_count < STUB_REPLY_SLOTS;
+    if (staged) {
+        stub_reply_t* r = &s_replies[s_reply_count];
+        if (len > 0) memcpy(r->data, data, len);
+        r->len = len;
+        r->seq = seq;
+        ++s_reply_count;
+    }
+    pthread_mutex_unlock(&s_reply_lock);
+    return staged;
 }
 
 /* phase-515 C8 — the server-availability answer. -1 = the backend cannot
@@ -784,13 +800,18 @@ void nros_stub_rmw_set_ids_supported(bool supported) {
 }
 
 size_t nros_stub_rmw_staged_replies(void) {
-    return s_reply_count;
+    pthread_mutex_lock(&s_reply_lock);
+    size_t n = s_reply_count;
+    pthread_mutex_unlock(&s_reply_lock);
+    return n;
 }
 
 void nros_stub_rmw_reset_client(void) {
     s_inbound_count = 0;
     s_response_next = 0;
+    pthread_mutex_lock(&s_reply_lock);
     s_reply_count = 0;
+    pthread_mutex_unlock(&s_reply_lock);
     s_outstanding = 0;
     s_max_outstanding = 0;
     s_ids_supported = true;

@@ -20,8 +20,8 @@ for a ported package. The porting steps are in
 | `rclcpp::executors::SingleThreadedExecutor` + `add_node` + `spin` | the process executor every node already lives on | `add_node` checks rather than attaches. `MultiThreadedExecutor` is a compile error naming the alternative: an executor dispatches on one task, and parallelism is a tier, not a callback group. |
 | `executor.spin_some()` / `rclcpp::spin_some(node)` | drain what is ready, without waiting | The bound is milliseconds (`spin_some(5)`), not a `std::chrono` duration. |
 | `client->wait_for_service(1s)` / `wait_for_action_server(10s)` | the millisecond wait, converted | Hosted builds. The budget is still required; a negative duration is refused at the call. |
-| `rclcpp::spin_until_future_complete(node, client->send_request(req))` | spins until the reply arrives | The timeout is milliseconds. |
-| `auto fut = client->async_send_request(std::make_shared<S::Request>(…))` / `fut.get()` / `fut.wait_for(1s)` / `client->remove_pending_request(fut)` | the poll client's `rclcpp::Future`, under upstream's verbs | Hosted builds, except `remove_pending_request`. `get()` returns the reply as an owning `std::shared_ptr<Response>` but never blocks: call it after `spin_until_future_complete` returned `SUCCESS` (before the reply it logs a refusal and returns nullptr). `wait_for` returns `std::future_status` and spins the executor while it waits. Each future is keyed by its request's sequence number, as upstream's is: several may be in flight on one client, each gets its own reply, and a reply that arrives after `remove_pending_request` (or `prune_pending_requests`) is dropped. How many is capped by the transport's own outstanding-request limit (`NROS_ZENOH_MAX_PENDING_GETS` on zenoh); a send past it returns an empty future (`valid()` false). What it returns is upstream's `FutureAndRequestId`: the future as `.future`, the request's sequence id as `.request_id` (`auto [future, id] = …` works), and `share()` hands back a `SharedFutureAndRequestId` whose `future` is a `std::shared_future<SharedResponse>` every copy of which gets the same response; `remove_pending_request` takes the id too. `.future` is an `rclcpp::Future`, not a `std::future`. A freestanding build has `send_request(req)` + `fut.try_take(resp)`; `get()` and `share()` there are compile errors naming them. |
+| `rclcpp::spin_until_future_complete(node, client->send_request(req))` | spins until the reply arrives | The timeout is milliseconds. Inside a callback of the same executor it returns `INTERRUPTED` at once and logs why (upstream throws there): that executor is already dispatching, so it cannot be spun. See [Waiting for a reply inside a callback](#waiting-for-a-reply-inside-a-callback). |
+| `auto fut = client->async_send_request(std::make_shared<S::Request>(…))` / `fut.get()` / `fut.wait_for(1s)` / `client->remove_pending_request(fut)` | the poll client's `rclcpp::Future`, under upstream's verbs | Hosted builds, except `remove_pending_request`. `get()` returns the reply as an owning `std::shared_ptr<Response>` but never blocks: call it after `spin_until_future_complete` returned `SUCCESS` (before the reply it logs a refusal and returns nullptr). `wait_for` returns `std::future_status` and spins the executor while it waits, except inside a callback, where it only polls (see [Waiting for a reply inside a callback](#waiting-for-a-reply-inside-a-callback)). Each future is keyed by its request's sequence number, as upstream's is: several may be in flight on one client, each gets its own reply, and a reply that arrives after `remove_pending_request` (or `prune_pending_requests`) is dropped. How many is capped by the transport's own outstanding-request limit (`NROS_ZENOH_MAX_PENDING_GETS` on zenoh); a send past it returns an empty future (`valid()` false). What it returns is upstream's `FutureAndRequestId`: the future as `.future`, the request's sequence id as `.request_id` (`auto [future, id] = …` works), and `share()` hands back a `SharedFutureAndRequestId` whose `future` is a `std::shared_future<SharedResponse>` every copy of which gets the same response; `remove_pending_request` takes the id too. `.future` is an `rclcpp::Future`, not a `std::future`. A freestanding build has `send_request(req)` + `fut.try_take(resp)`; `get()` and `share()` there are compile errors naming them. |
 | `#include "rclcpp_action/rclcpp_action.hpp"` | an umbrella over `Server<A>` / `Client<A>` and the two free factories | See [Actions with upstream's goal handles](#actions-with-upstreams-goal-handles-hosted). |
 | `rclcpp::init(argc, argv) / shutdown() / ok() / spin(n) / spin_some(n)` | wraps `rclcpp::init_in/shutdown_in/ok/spin_once` | `--ros-args -r from:=to` is honoured, beneath any remap the launch file sets for the same name. `-p [node:]name:=value` and `--params-file <file>` are honoured in an image with a parameter store: the value replaces the default when the node declares the parameter (scalars only from a file; a value of the wrong type is logged and the default kept). Any other ROS argument (`__node`, log flags) aborts, naming it. |
 | `RCLCPP_INFO / WARN / ERROR / DEBUG / FATAL` | dispatched through the `NROS_LOG_*` family into `nros_log` | Carries the logger, so `get_logger("x")` selects a real per-logger level, and `FATAL` is a distinct severity. Reaches `LOG_ERR`/`printk` on embedded, where the legacy `NROS_*` sink is a no-op. `_THROTTLE(logger, clock, ms, ...)` measures its window on the `clock` you pass (steady, system, or ROS time), logs the first record and then at most one per `ms`; an invalid clock is reported once at runtime and the site is throttled on the platform's monotonic clock instead. `_ONCE`, `_SKIPFIRST` and `_SKIPFIRST_THROTTLE` exist at every level. Their state is per call site, in function-local statics. |
@@ -296,7 +296,9 @@ returns the goal-keyed `rclcpp::Future<GoalAccept>`, not a
 `rclcpp_action::detail::DrivenSharedFuture<T>`, which IS-A
 `std::shared_future<T>`: its `is_ready()` (what `spin_until_future_complete`
 polls), `wait_for` and `get` drive the client's dispatch and executor while
-they wait, since no other thread fulfils it. Converted to a bare
+they wait, since no other thread fulfils it. Inside a callback of that
+executor they only poll, as a service future does (see
+[Waiting for a reply inside a callback](#waiting-for-a-reply-inside-a-callback)). Converted to a bare
 `std::shared_future` it still completes, but only when something else drives
 the client. Every `async_get_result` for one goal returns the handle's own
 future; a result-aware goal's handle is kept by the client until its result
@@ -406,3 +408,38 @@ freestanding build refuses the handler at compile time; there, subscribe to
 
 - [RFC-0089: ROS 2 API adoption, and the compile-or-conform rule](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0089-ros2-api-adoption-and-the-compile-or-conform-rule.md) — upstream's namespaces and names, the `_in` rule, the hosted surface
 - [RFC-0018: C++ API design](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/0018-cpp-api-design.md) — freestanding C++14, no exceptions, the `Result` channel
+
+## Waiting for a reply inside a callback
+
+A callback that sends a request runs on its executor, and while it runs, that
+executor cannot dispatch anything else. So a wait inside the callback cannot
+drive it: `spin_until_future_complete` returns `INTERRUPTED`, and `wait_for`
+and an unbounded `get()` poll for the reply without spinning. Which shapes
+work depends on where the server runs:
+
+| Server | What works inside the client's callback |
+| --- | --- |
+| Same executor level (the default for one image) | Nothing that waits. The server's callback needs the one the client is in. Send the request and take the reply on a later callback, as below. `wait_for` times out and logs that a same-level server cannot answer; an unbounded `get()` never returns. A contract with `call: blocking` to the same level is refused at build time. |
+| A more urgent level (its own sched task, `[tasks.*]` / `[[node_overrides]]`) | `wait_for(budget)` or `get()`: the server preempts the client and answers, and the reply reaches the client without its executor. Declare the call `call: blocking` in the contract. |
+| Another image | The same as a more urgent level, as long as the transport delivers replies on its own thread (zenoh on a threaded platform does). |
+
+The same-level shape sends on one tick and takes the reply on a later one:
+
+```cpp
+void on_timer() {
+    if (!pending_.valid()) {                       // nothing in flight: send
+        pending_ = client_->async_send_request(request_);
+        return;
+    }
+    if (pending_.is_ready()) {                     // a later tick: take it
+        S::Response resp;
+        if (pending_.future.try_take(resp).ok()) { /* use resp */ }
+    }
+}
+// members: rclcpp::Owned<rclcpp::PollClient<S>> client_;
+//          rclcpp::PollClient<S>::FutureAndRequestId pending_;
+```
+
+Declare such a client `call: async` in the contract. On a hosted build the
+per-request callback form (`async_send_request(req, callback)`) does the same
+without a member future.

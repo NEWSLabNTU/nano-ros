@@ -2378,6 +2378,30 @@ cpp-runtime:
         "$gen/nros-cpp-tests-runtime"/stub_rmw_backend.o \
         "$nros_cpp_lib" -lpthread -ldl -lm
     "$gen/nros-cpp-tests-runtime"/client_per_request_callback_runtime
+    # issue 3112 -- inside a callback a C++ wait cannot drive the executor that
+    # is dispatching it: an unbounded spin_until_future_complete returns
+    # INTERRUPTED instead of spinning forever, the same-level recipe (send now,
+    # take the reply on a later tick) receives its reply, and wait_for / get()
+    # poll without driving the executor (user ruling 2026-12-04): a reply from
+    # another thread is seen, a same-level wait times out and says so once.
+    test -f packages/api/nros-cpp/tests/compile/client_wait_in_callback_runtime.cpp || { \
+        echo "ERROR: client_wait_in_callback_runtime.cpp is MISSING -- this check would pass on absence." >&2; \
+        exit 1; \
+    }
+    echo "  - client wait inside a callback: refused spin, next-tick recipe, polling wait_for/get (runtime, issue 3112)"
+    "$_cxx" -std=c++17 -DNROS_CPP_STD=1 -fno-exceptions -fno-rtti \
+        -I"$cppgen" \
+        -I"$cgen" \
+        -Ipackages/api/nros-cpp/include \
+        -Ipackages/api/nros-c/include \
+        -Ipackages/core/nros-rmw-abi/include \
+        -Ipackages/platform/nros-platform-api/include \
+        -Ipackages/api/nros-c/tests/run \
+        -o "$gen/nros-cpp-tests-runtime"/client_wait_in_callback_runtime \
+        packages/api/nros-cpp/tests/compile/client_wait_in_callback_runtime.cpp \
+        "$gen/nros-cpp-tests-runtime"/stub_rmw_backend.o \
+        "$nros_cpp_lib" -lpthread -ldl -lm
+    "$gen/nros-cpp-tests-runtime"/client_wait_in_callback_runtime
     # issue 2036 -- rclcpp::MessageInfo: the four upstream two-argument
     # subscription shapes ((const M&|shared_ptr<const M>|shared_ptr<M>|
     # unique_ptr<M>, const MessageInfo&)) each get the message AND what the
