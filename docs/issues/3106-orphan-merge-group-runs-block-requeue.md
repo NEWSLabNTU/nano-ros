@@ -51,6 +51,10 @@ The last condition is there because `queue`'s L3 job is advisory. It outlives
 the merge on purpose and posts its red to the pull requests it built. A live
 dry run found exactly that: #5430's L3 run was still going after #5430 merged.
 
+- A run with no unfinished job left is force-cancelled. A plain cancel acts on
+  a run's jobs, so it leaves such a run open. The #5444 orphan (47277170677)
+  ignored a plain cancel in that state until it was force-cancelled at about
+  06:15Z.
 - The runs are read before the entries. An entry exists before its run, so a
   live entry's run always finds its entry in the later read.
 - A failed or partial queue read cancels nothing and fails the job.
@@ -59,10 +63,12 @@ dry run found exactly that: #5430's L3 run was still going after #5430 merged.
   nothing to it. The job runs every 10 minutes, so a comment per run would be
   144 comments a day.
 - The rule is `scripts/ci/cancel-orphan-merge-runs.py`, tested offline by
-  `just check cancel-orphan-merge-runs`. It has three negative controls. With
+  `just check cancel-orphan-merge-runs`. It has four negative controls. With
   the entry rule disabled, the re-enqueued entry's pending run is cancelled.
   With the merged rule disabled, #5430's advisory run is cancelled. With the
   one-issue rule disabled, a red sweep files again while its issue is open.
+  With force-cancel disabled, a run with no unfinished job gets a plain
+  cancel.
 
 The worst case after the fix is 10 minutes behind an orphan instead of a full
 gate. It covers ejections and rebuilt groups too, not only a manual dequeue.
