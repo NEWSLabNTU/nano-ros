@@ -1417,7 +1417,8 @@ jobs:
     # Longest successful run measured 2026-11-12: 41 min (n=15). Twice that, so a
     # stalled runner fails fast instead of holding a runner for 6 h.
     # phase-567 W4: +15 for the island-shaped Zephyr image (a native_sim build).
-    timeout-minutes: 100
+    # Issue 3030: +10 for the device-libs probe (a host probe project).
+    timeout-minutes: 110
     permissions:
       contents: read
       packages: read
@@ -1567,6 +1568,15 @@ jobs:
         run: |
           source ./activate.sh
           just check island-shaped-zephyr
+
+      # Issue 3030 -- the host metadata probe of nodes that link a device-only
+      # vendor library, against the committed stand-in sysroot. Host build
+      # only; it needs this job's CLI and nros-launch-resolve, not Zephyr.
+      - name: just check device-libs-probe (vendor library stubs in the probe)
+        if: ${{ !cancelled() }}
+        run: |
+          source ./activate.sh
+          just check device-libs-probe
 
       - name: Disk report (after template-copy-out) — issue 1353
         if: ${{ always() }}
