@@ -2562,6 +2562,33 @@ pub(crate) fn census_host_program(
             zephyr_stub.join(CENSUS_PROJECT_INCLUDE).display()
         ))
         .env(LEAF_CENSUS_HOST_ENV, "1");
+    // Issue 2235 -- every census host build compiled its own copy of the host
+    // runtime (~50 s and ~700 MB per leaf). The census is sizing-insensitive
+    // (`NROS_LEAF_CENSUS_HOST`: crate defaults, no seeds), so every take of
+    // one RMW and edition needs the same runtime. It shares one the way the
+    // metadata probe does (phase-489 W4, issue 2676): one generated image root
+    // per CONTENT, and the Corrosion cargo dir through issue 0805's KEYED
+    // mechanism, so two takes share only when their cargo inputs are equal and
+    // a cargo target dir still serves one workspace root (issue 0616). Its own
+    // keys, never the probe's: the probe builds the runtime with
+    // `metadata-mode`. Always passed, so a cached value cannot decide it.
+    let shared_cargo = crate::orchestration::metadata_build::shared_probe_dir(
+        &root,
+        "corrosion-cargo/census-host",
+    );
+    if let Some(shared) = &shared_cargo {
+        configure.arg(format!("-DNROS_SHARED_CARGO_ROOT={}", shared.display()));
+    }
+    configure.arg("-DNROS_SHARED_CARGO_BUILD_DIR=OFF");
+    let shared_image =
+        crate::orchestration::metadata_build::shared_probe_dir(&root, "image-crates/census-host");
+    configure.arg(format!(
+        "-DNROS_SHARED_IMAGE_CRATE_ROOT={}",
+        shared_image
+            .as_deref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default()
+    ));
     // Issue 3042 -- `nros setup` installs the store's pinned ninja, which no
     // `PATH` outside a contributor's `activate.sh` names; put its directory
     // on this configure's `PATH` when `PATH` has none, so the copy the
