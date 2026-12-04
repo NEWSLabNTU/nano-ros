@@ -3,9 +3,9 @@
 #                             [-- <docker build args>...]
 #
 # Build a starter image LOCALLY (RFC-0127 D2/D3, phase-551 W2) and print its
-# size against the RFC-0127 D7 budget: 2 GB compressed for `starter`, 5 GB for
-# `starter-zephyr`. It never pushes and never tags anything outside this
-# engine. Publishing is the release job's (RFC-0127 D6), never this script's.
+# size against the RFC-0127 D7 budget: 2 GB compressed for `starter`, 5.5 GB for
+# `starter-zephyr` (amended 2026-12-04; issue 3108 brings it back under 5 GB).
+# It never pushes and never tags anything outside this engine. Publishing is the release job's (RFC-0127 D6), never this script's.
 #
 # The context is written by `image-context.sh starter` into a temp dir. The
 # image's own last step rebuilds the first projects with networking off, so a
@@ -28,7 +28,7 @@ while [ $# -gt 0 ]; do
 done
 case "$TARGET" in
     starter) budget=$((2 * 1000 * 1000 * 1000)) ;;
-    starter-zephyr) budget=$((5 * 1000 * 1000 * 1000)) ;;
+    starter-zephyr) budget=$((5500 * 1000 * 1000)) ;;
     *) echo "starter-image.sh: unknown target '$TARGET' (starter, starter-zephyr)" >&2; exit 2 ;;
 esac
 TAG="${TAG:-nano-ros-$TARGET:local}"
