@@ -1921,6 +1921,12 @@ fn type_facts(inputs: &DescriptorInputs<'_>, endpoints: &[Endpoint]) -> Types {
         .iter()
         .flat_map(|e| registered_types_of(e.kind, &e.type_name))
         .collect();
+    // #5410 -- and the types the EXECUTOR registers for the image's own node
+    // interfaces. No `[[endpoint]]` row names them, so a maximum over the rows
+    // alone stated `max_fields = 1` for a listener of `std_msgs/String`, and
+    // every `rcl_interfaces` descriptor then failed to build on Cyclone: no
+    // parameter services, no `/rosout`, no `/parameter_events`.
+    schemas.extend(infra_registered_types(inputs.infra_families));
     schemas.sort_unstable();
     schemas.dedup();
 
@@ -1956,12 +1962,16 @@ fn type_facts(inputs: &DescriptorInputs<'_>, endpoints: &[Endpoint]) -> Types {
             ),
             None => format!(
                 "no CycloneDDS schema shape recorded for {} -- either codegen could not \
-                 resolve a nested type, or the `generated/` tree predates this field. These \
-                 are the MESSAGE types this entry's endpoints register (a service's two \
-                 halves, an action's eight members plus the `action_msgs` protocol types), \
-                 not the interface names the `[[endpoint]]` rows carry. Run `nros configure` so \
-                 codegen walks them; a maximum over the types that DO have one would \
-                 under-size the descriptor builder's stack arrays silently",
+                 resolve a nested type, the `generated/` tree predates this field, or the \
+                 type is one the runtime registers for its own node interfaces (parameter \
+                 services, `/rosout`, lifecycle, `/clock`) and this tree generates no table \
+                 for its package. These are the MESSAGE types this entry registers (a \
+                 service's two halves, an action's eight members plus the `action_msgs` \
+                 protocol types, and those node-interface types), not the interface names \
+                 the `[[endpoint]]` rows carry. Run `nros configure` so codegen walks the \
+                 entry's own; the descriptor builder keeps its default size meanwhile, \
+                 because a maximum over the types that DO have one would under-size its \
+                 stack arrays silently",
                 unshaped.join(", ")
             ),
         };
@@ -1972,6 +1982,51 @@ fn type_facts(inputs: &DescriptorInputs<'_>, endpoints: &[Endpoint]) -> Types {
     closure_wire_bound(&mut t, inputs);
     t
 }
+
+/// #5410 -- the message types the executor registers for the node-interface
+/// families an image builds, as a descriptor-carrying backend registers them
+/// (a service's `_Request` and `_Response`).
+///
+/// Read from the one runtime-interface table, so a type added to a family there
+/// joins `[types]`' maxima with no second edit. The `/clock` subscription is
+/// not in that table (it generates no package of its own for the cmake roads)
+/// and is named here.
+///
+/// `None` -- the producer read no bringup -- adds nothing: there is no family
+/// to name. Every road that reads a bringup states the families.
+fn infra_registered_types(families: Option<nros_sizing_descriptor::InfraFamilies>) -> Vec<String> {
+    use nros_orchestration_ir::runtime_interface_types as rit;
+    let Some(families) = families else {
+        return Vec::new();
+    };
+    let [param, lifecycle, rosout, clock] = families.switches();
+    let mut out = Vec::new();
+    for (axis, on) in [
+        ("param_services", param),
+        ("lifecycle", lifecycle),
+        ("rosout", rosout),
+    ] {
+        if !on {
+            continue;
+        }
+        let a = rit::axis(axis)
+            .unwrap_or_else(|| panic!("runtime-interface-types.json has no `{axis}` axis"));
+        for ty in &a.registers {
+            if ty.contains("/srv/") {
+                out.extend(rosidl_codegen::service_member_types(ty));
+            } else {
+                out.push(ty.clone());
+            }
+        }
+    }
+    if clock {
+        out.push(CLOCK_TYPE.to_string());
+    }
+    out
+}
+
+/// The type of the `/clock` subscription `use_sim_time` creates.
+const CLOCK_TYPE: &str = "rosgraph_msgs/msg/Clock";
 
 /// Issue 1595 — `[types] max_wire_bound_bytes`, the CLOSURE fact `RX_BUF` is
 /// sized from (RFC-0100 Amendment 1, "D4 extended").
@@ -4485,6 +4540,105 @@ mod tests {
             .expect("an unshaped registered type refuses")
             .to_string();
         assert!(why.contains("action_msgs/msg/GoalStatusArray"), "{why}");
+    }
+
+    /// #5410 -- the node-interface types the executor registers join the
+    /// maximum. A listener of a one-field type with the parameter services and
+    /// `/rosout` on was stated `max_fields = 1`, and on Cyclone every
+    /// `rcl_interfaces` descriptor then failed to build at boot.
+    #[test]
+    fn the_node_interface_types_join_the_maximum() {
+        let inv = inventory(vec![sub("std_msgs/msg/String", "/chatter", Some(10))]);
+        let mut i = base(&inv);
+        i.infra_families = Some(nros_sizing_descriptor::InfraFamilies::ParamRosoutClock);
+        let mut shapes = vec![shaped("std_msgs/msg/String", 1, 1, 1)];
+        for ty in infra_registered_types(i.infra_families) {
+            shapes.push(shaped(&ty, 2, 3, 1));
+        }
+        // The widest and the deepest are node-interface types, not the app's.
+        shapes.retain(|(n, _)| {
+            n != "rcl_interfaces/srv/GetParameters_Response" && n != "rcl_interfaces/msg/Log"
+        });
+        shapes.push(shaped(
+            "rcl_interfaces/srv/GetParameters_Response",
+            9,
+            12,
+            3,
+        ));
+        shapes.push(shaped("rcl_interfaces/msg/Log", 7, 5, 2));
+        i.schema_shapes = shapes;
+        let d = build(&i);
+        assert_eq!(
+            d.types.distinct_count().stated(),
+            Some(&1),
+            "the declared interfaces"
+        );
+        assert_eq!(d.types.max_fields().stated(), Some(&9));
+        assert_eq!(d.types.max_kinds().stated(), Some(&12));
+        assert_eq!(d.types.max_nested_depth().stated(), Some(&3));
+    }
+
+    /// #5410 -- a node-interface type whose package this tree has no table for
+    /// refuses the maximum, so Cyclone keeps its default builder size, rather
+    /// than stating the app types' smaller one.
+    #[test]
+    fn a_node_interface_type_with_no_shape_refuses_the_maximum() {
+        let inv = inventory(vec![sub("std_msgs/msg/String", "/chatter", Some(10))]);
+        let mut i = base(&inv);
+        i.infra_families = Some(nros_sizing_descriptor::InfraFamilies::ParamRosout);
+        i.schema_shapes = vec![shaped("std_msgs/msg/String", 1, 1, 1)];
+        let d = build(&i);
+        let why = d
+            .types
+            .max_fields()
+            .refusal()
+            .expect("refused, not stated")
+            .to_string();
+        assert!(why.contains("rcl_interfaces/msg/Log"), "{why}");
+        assert!(
+            why.contains("rcl_interfaces/srv/GetParameters_Request"),
+            "{why}"
+        );
+        assert!(d.types.max_kinds().refusal().is_some());
+        assert!(d.types.max_nested_depth().refusal().is_some());
+        let env = WrittenDescriptor {
+            path: std::path::PathBuf::from("x.toml"),
+            desc: d,
+        }
+        .cyclonedds_env();
+        assert!(
+            !env.contains_key("NROS_CYCLONEDDS_MAX_FIELDS"),
+            "a refused maximum emits no row: {env:?}"
+        );
+    }
+
+    /// The families a bringup does not build add no type, and an image whose
+    /// producer read no bringup adds none.
+    #[test]
+    fn only_the_families_an_image_builds_add_types() {
+        use nros_sizing_descriptor::InfraFamilies as F;
+        assert!(infra_registered_types(None).is_empty());
+        assert!(infra_registered_types(Some(F::None)).is_empty());
+        assert_eq!(
+            infra_registered_types(Some(F::Clock)),
+            ["rosgraph_msgs/msg/Clock"]
+        );
+        assert_eq!(
+            infra_registered_types(Some(F::Rosout)),
+            ["rcl_interfaces/msg/Log"]
+        );
+        let param = infra_registered_types(Some(F::Param));
+        assert_eq!(
+            param.len(),
+            13,
+            "six services' two halves and ParameterEvent: {param:?}"
+        );
+        assert!(
+            param.iter().all(|t| !t.ends_with("/srv/GetParameters")),
+            "{param:?}"
+        );
+        let lifecycle = infra_registered_types(Some(F::Lifecycle));
+        assert!(lifecycle.contains(&"lifecycle_msgs/msg/TransitionEvent".to_string()));
     }
 
     /// The `[env]` projection carries only what the descriptor STATES.
