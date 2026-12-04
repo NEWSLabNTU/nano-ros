@@ -161,31 +161,42 @@ pub fn check(board: &BoardDescriptor, root: &Path, nano_ros_root: Option<&Path>)
 pub fn check_zephyr_rust(
     board: &BoardDescriptor,
     root: &Path,
+    nano_ros_root: Option<&Path>,
     missing_prereqs: impl Fn(&[String]) -> Vec<String>,
 ) -> Vec<Missing> {
     let mut out = Vec::new();
     let Some(z) = board.zephyr.as_ref() else {
         return out;
     };
+    // Issue 3104 -- on the toolchain the Rust lane builds with, as the cargo
+    // road's check asks (issue 2370): the Zephyr module pins a project that
+    // chose no toolchain to the stable pin (issue 2546), so asking rustup's
+    // default refused a target that `nros setup board` had installed on the
+    // pin, and the build would have found.
+    let channel = board_rust_channel(board, nano_ros_root, Some(root));
+    let on = channel
+        .as_deref()
+        .map(|c| format!(" --toolchain {c}"))
+        .unwrap_or_default();
     if let Some(target) = z.rust_target_for_host()
-        && !rust_target_installed(&target, None, root)
+        && !rust_target_installed(&target, channel.as_deref(), root)
     {
         out.push(Missing {
             what: format!(
                 "Rust target `{target}` (a Rust image on board `{}`)",
                 board.names[0]
             ),
-            remedy: format!("rustup target add {target}"),
+            remedy: format!("rustup target add {target}{on}"),
         });
     }
     for c in &z.rust_components {
-        if !rust_component_installed(c, None, root) {
+        if !rust_component_installed(c, channel.as_deref(), root) {
             out.push(Missing {
                 what: format!(
                     "rustup component `{c}` (a Rust image on board `{}`)",
                     board.names[0]
                 ),
-                remedy: format!("rustup component add {c}"),
+                remedy: format!("rustup component add {c}{on}"),
             });
         }
     }
@@ -1628,7 +1639,7 @@ mod tests {
         let z = board.zephyr.as_mut().unwrap();
         z.rust_target = Some("nros-not-a-real-triple".into());
         z.rust_components = vec!["nros-not-a-real-component".into()];
-        let got = check_zephyr_rust(&board, &root, |keys| keys.to_vec());
+        let got = check_zephyr_rust(&board, &root, None, |keys| keys.to_vec());
         assert_eq!(got.len(), 3, "{got:?}");
         assert_eq!(got[0].remedy, "rustup target add nros-not-a-real-triple");
         assert_eq!(
@@ -1646,7 +1657,7 @@ mod tests {
         z.rust_target = None;
         z.rust_prereqs.clear();
         z.rust_components.clear();
-        assert!(check_zephyr_rust(&board, &root, |keys| keys.to_vec()).is_empty());
+        assert!(check_zephyr_rust(&board, &root, None, |keys| keys.to_vec()).is_empty());
     }
 
     /// Issue 2358 -- a west workspace without zephyr-lang-rust refuses a Rust
