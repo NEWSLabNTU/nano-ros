@@ -76,58 +76,6 @@ fn require_stock_package(pkg: &str) {
     }
 }
 
-/// Holds a measured difference between nano-ros and stock in expected-failure
-/// form. `gap_present` recognises the recorded difference.
-///
-/// * the answers agree: the gap is fixed, and the test must be flipped to the
-///   plain check, so this FAILS saying so;
-/// * the recorded difference is there: passes;
-/// * they differ some other way: FAILS, because the test no longer measures
-///   what it records.
-fn hold_gap(c: &Compared, what: &str, gap_present: impl Fn(&[String]) -> bool) {
-    let Some(diff) = c.diff() else {
-        panic!(
-            "{what}: nano-ros now answers `ros2 {}` exactly as stock ROS 2 does. This test \
-             held that difference as a known gap so that a fix would be noticed. Change it to \
-             the plain compatibility check (`Compared::assert_same`), and close the gap it \
-             tracked.\n\n{}",
-            c.query,
-            c.report()
-        );
-    };
-    if !gap_present(&changed_lines(&diff)) {
-        panic!(
-            "{what}: nano-ros and stock ROS 2 still answer `ros2 {}` differently, but not in \
-             the way this test records (- nano-ros only, + stock only):\n{diff}\n\nIf nano-ros \
-             changed this answer on purpose to match stock, change this test to the plain \
-             compatibility check (`Compared::assert_same`). Otherwise the answer moved and \
-             the recorded difference needs measuring again.\n\n{}",
-            c.query,
-            c.report()
-        );
-    }
-}
-
-/// The default node interfaces a stock node lists and a Cyclone DDS image
-/// built through the workspace-entry road does not create, as `ros2 node info`
-/// (`indent` 4) and `ros2 service list -t` (`indent` 0) print them for a node
-/// whose name is normalised to `<node>`.
-// #5410: the `rcl_interfaces` type descriptors fail to register in
-// those images, so their parameter services, `/rosout` and
-// `/parameter_events` are never created.
-fn cyclone_missing_parameter_service_lines(node_info: bool) -> Vec<String> {
-    PARAMETER_SERVICES
-        .iter()
-        .map(|(s, ty)| {
-            if node_info {
-                format!("+     {NODE_PLACEHOLDER}/{s}: {ty}")
-            } else {
-                format!("+ {NODE_PLACEHOLDER}/{s} [{ty}]")
-            }
-        })
-        .collect()
-}
-
 fn has_line(a: &CliAnswer, needle: &str) -> bool {
     a.output.lines().any(|l| l.contains(needle))
 }
@@ -544,22 +492,8 @@ fn service_list_with_types_answers_as_stock_does(#[case] backend: Backend) {
                 .count()
                 >= 6
     };
-    let what = "the services of a node serving /add_two_ints";
-    if backend == Backend::CycloneDds {
-        // #5410, held: the nano-ros side lists `/add_two_ints` alone.
-        let c = pair.ask_each(
-            "service list -t",
-            SETTLE,
-            |a| has_line(a, "/add_two_ints ["),
-            complete,
-        );
-        hold_gap(&c, what, |changed| {
-            changed == cyclone_missing_parameter_service_lines(false)
-        });
-        return;
-    }
     pair.ask_until("service list -t", SETTLE, complete)
-        .assert_same(what);
+        .assert_same("the services of a node serving /add_two_ints");
 }
 
 fn action_server_pair(backend: Backend) -> Pair {
@@ -767,8 +701,8 @@ const STOCK_ONLY_PARAMETER_EVENTS_SUBSCRIPTION: &str =
 /// default, as `ros2 node info` lists them: `/rosout` and `/parameter_events`
 /// published, and the six parameter services.
 ///
-/// On Cyclone DDS the workspace images create none of them (#5410),
-/// held in expected-failure form.
+/// On Cyclone DDS a workspace image once created none of them: its descriptor
+/// builder was sized from the app's own types alone (#5410).
 #[rstest]
 #[case::cyclonedds(Backend::CycloneDds)]
 #[case::xrce(Backend::Xrce)]
@@ -786,30 +720,16 @@ fn default_node_interfaces_match_stock(#[case] backend: Backend) {
     };
     let nano_ready = |a: &CliAnswer| {
         has_line(a, "/chatter: ")
-            && (backend == Backend::CycloneDds
-                || (has_line(a, "/rosout: ")
-                    && has_line(a, "/parameter_events: ")
-                    && PARAMETER_SERVICES
-                        .iter()
-                        .all(|(s, _)| has_line(a, &format!("/{s}: ")))))
+            && has_line(a, "/rosout: ")
+            && has_line(a, "/parameter_events: ")
+            && PARAMETER_SERVICES
+                .iter()
+                .all(|(s, _)| has_line(a, &format!("/{s}: ")))
     };
     let c = pair
         .ask_each("node info {node}", SETTLE, nano_ready, stock_ready)
         .filtered(node_info_lines);
     let what = "the interfaces a node has by default";
-    if backend == Backend::CycloneDds {
-        // #5410, held: the nano-ros side lists `/chatter` alone.
-        hold_gap(&c, what, |changed| {
-            let mut expected = vec![
-                STOCK_ONLY_PARAMETER_EVENTS_SUBSCRIPTION.to_string(),
-                "+     /parameter_events: rcl_interfaces/msg/ParameterEvent".to_string(),
-                "+     /rosout: rcl_interfaces/msg/Log".to_string(),
-            ];
-            expected.extend(cyclone_missing_parameter_service_lines(true));
-            changed == expected
-        });
-        return;
-    }
     let diff = c.diff().unwrap_or_default();
     assert_eq!(
         changed_lines(&diff),
