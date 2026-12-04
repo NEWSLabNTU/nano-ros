@@ -268,6 +268,16 @@ unsafe extern "C" {
         is_reliable: i32,
     ) -> i32;
     pub fn zpico_undeclare_publisher(session: *mut zpico_session_t, handle: i32) -> i32;
+    // Issue 3107.
+    /// Stamp zenoh source info (zid, `eid`, sequence number) on every put of
+    /// this publisher.
+    pub fn zpico_publisher_set_source(session: *mut zpico_session_t, handle: i32, eid: u32) -> i32;
+    /// The sequence number the publisher's last put carried.
+    pub fn zpico_publisher_source_sn(
+        session: *mut zpico_session_t,
+        handle: i32,
+        sn_out: *mut u32,
+    ) -> i32;
 
     // Subscribers
     pub fn zpico_declare_subscriber(
@@ -385,6 +395,22 @@ unsafe extern "C" {
         len: usize,
         attachment: *const u8,
         attachment_len: usize,
+    ) -> i32;
+    // Issue 3107.
+    /// A reply carrying zenoh source info: what the retained sample's own
+    /// put carried. `keep` as `zpico_query_reply_keep`.
+    pub fn zpico_query_reply_sourced(
+        session: *mut zpico_session_t,
+        queryable_handle: i32,
+        reply_seq: i64,
+        keyexpr: *const core::ffi::c_char,
+        data: *const u8,
+        len: usize,
+        attachment: *const u8,
+        attachment_len: usize,
+        source_eid: u32,
+        source_sn: u32,
+        keep: bool,
     ) -> i32;
     /// Reply-slot index from the most recent query callback (the
     /// deferred-reply seq); call from inside the synchronous query callback.

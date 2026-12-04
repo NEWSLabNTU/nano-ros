@@ -299,8 +299,17 @@ def branch_digest(root, paths, base, head="HEAD"):
     branches each checked against an older base can still break the
     configure together; the daily Zephyr lane, which configures it live, is
     what catches that (maintainer ruling on #5382, option b)."""
-    d = subprocess.run(["git", "-C", root, "diff", "--no-ext-diff", "--no-color",
-                        "--no-renames", base, head, "--"] + list(paths),
+    # Issue 3107 -- `diff-tree`, plumbing, not porcelain `diff`: its output
+    # does not read the caller's diff.* settings. Porcelain took a gitlink's
+    # format from `diff.submodule`, which `just setup-hooks` sets to `log` (a
+    # commit list, or "commits not present" in a clone without the submodule's
+    # objects), and its prefixes from `diff.noprefix`, so a branch that moved a
+    # pin got one digest from the live check on a contributor's host and
+    # another in CI and the queue. Measured by nros 118: `--submodule=short`
+    # alone still moved with `diff.noprefix`; `diff-tree -p` moved with none of
+    # diff.submodule, noprefix, algorithm, mnemonicPrefix, renames, relative.
+    d = subprocess.run(["git", "-C", root, "diff-tree", "-p", "--no-ext-diff",
+                        "--no-color", "--no-renames", base, head, "--"] + list(paths),
                        capture_output=True, check=True)
     if not d.stdout.strip():
         return None
@@ -628,6 +637,20 @@ def _self_test_inputs(tmp):
             "160000,89abcdef0123456789abcdef0123456789abcdef,sub")
         if digest(repo, got) == edited:
             print("self-test: a submodule pin move did not move the digest")
+            failures += 1
+        # A branch's pin move hashes the same whatever the caller's
+        # `diff.submodule` says (issue 3107).
+        base = subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"], check=True,
+                              capture_output=True, env=env).stdout.decode().strip()
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "pin")
+        seen = {}
+        for cfg in ("", "'diff.submodule=log'", "'diff.noprefix=true'"):
+            os.environ["GIT_CONFIG_PARAMETERS"] = cfg
+            seen[cfg or "default"] = branch_digest(repo, got, base)
+        os.environ.pop("GIT_CONFIG_PARAMETERS", None)
+        if seen["default"] is None or len(set(seen.values())) != 1:
+            print("self-test: a pin move's branch digest depends on the caller's "
+                  "diff config: %r" % seen)
             failures += 1
     finally:
         os.environ.clear()

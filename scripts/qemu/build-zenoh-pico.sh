@@ -151,6 +151,8 @@ cat > "$BUILD_DIR/zenoh-config/zenoh_generic_config.h" << 'EOF'
 #define Z_FEATURE_QUERYABLE 1
 #define Z_FEATURE_LIVELINESS 1
 #define Z_FEATURE_INTEREST 1
+// The source-info option field a transient-local publisher stamps.
+#define Z_FEATURE_SOURCE_INFO_OPTIONS
 
 // Transport Link Features
 #define Z_FEATURE_LINK_TCP 1
