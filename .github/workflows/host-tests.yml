@@ -372,6 +372,19 @@ jobs:
       - name: Point the evidence ledger at the uploaded tree
         run: echo "NROS_TEST_EVIDENCE_DIR=$GITHUB_WORKSPACE/target/nros-evidence" >> "$GITHUB_ENV"
 
+      # #5440: the test run below goes through scripts/test/gate-nextest.sh,
+      # which takes the PINNED cargo-nextest from the index's store path (or a
+      # PATH copy that passes the pin's smoke probe) and refuses anything else.
+      - name: Install the pinned cargo-nextest
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          nx_rc=0
+          nx="$(python3 scripts/lib/index_tool.py resolve cargo-nextest cargo-nextest)" || nx_rc=$?
+          if [ "$nx_rc" -ne 0 ]; then
+            python3 scripts/lib/index_tool.py install cargo-nextest --prefix "$(dirname "$(dirname "$nx")")"
+          fi
+
       - name: rt_sched_levels_e2e
         env:
           NROS_TEST_UNCLAIMED: ""
