@@ -793,6 +793,24 @@ Expected-failure tests, in `ros2_cli_parity_dds_interop`:
 
 Acceptance: both tests are flipped to the plain check and pass.
 
+Cause: the sizing descriptor's `[types]` maxima (`max_fields`, `max_kinds`,
+`max_nested_depth`, which become `NROS_CYCLONEDDS_MAX_*` for the descriptor
+builder) were taken over the types the image's `[[endpoint]]` rows register,
+and no row names the types the executor registers for the node's own
+interfaces. A listener of `std_msgs/String` was stated `1`, `1`, `1`, so every
+`rcl_interfaces` descriptor overflowed the builder. The two-node parameter
+image has its own `main`, states no maxima, and kept the defaults.
+
+Fix: `sizing_descriptor::type_facts` adds the types of every node-interface
+family the image builds (`[image] infra_families`, read from the one
+runtime-interface table, plus `/clock`'s `rosgraph_msgs/msg/Clock`). Their
+packages have no bound table in a workspace's `generated/` tree, so the maxima
+are refused, no `NROS_CYCLONEDDS_MAX_*` row is written, and the builder keeps
+its default size. Stating them from the core packages' committed tables is
+possible later; it is a saving, not a correctness question.
+
+Both tests are the plain check now and pass on host 241 against Humble.
+
 ### W15 — A refused graph token leaves no trace in a hosted image's output
 
 
