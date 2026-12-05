@@ -523,12 +523,18 @@ function(nros_image_kconfig_hook)
 
     set(_frag "${_nros_dir}/${_image}.conf")
     set(_env "${_nros_dir}/${_image}-env.toml")
+    set(_leaf_args dev image leaf-system "${_dir}"
+        --nano-ros-path "${_NROS_IMAGE_KCONFIG_ROOT}"
+        ${_args} --kconfig-out "${_frag}" --image-env-out "${_env}"
+        --kconfig-defaults-out "${_kgen}" --kconfig-packages-out "${_kpkg}"
+        ${_override_args})
+    # Issue 2957 (gap 2) -- the CLI's arguments, one per line, beside what it
+    # renders. The island snapshot records them, so a lane with no west
+    # workspace can render the same files with this tree's CLI and compare.
+    string(REPLACE ";" "\n" _leaf_argv "${_leaf_args}")
+    file(WRITE "${_nros_dir}/leaf-system.argv" "${_leaf_argv}\n")
     execute_process(
-        COMMAND "${_nros}" dev image leaf-system "${_dir}"
-                --nano-ros-path "${_NROS_IMAGE_KCONFIG_ROOT}"
-                ${_args} --kconfig-out "${_frag}" --image-env-out "${_env}"
-                --kconfig-defaults-out "${_kgen}" --kconfig-packages-out "${_kpkg}"
-                ${_override_args}
+        COMMAND "${_nros}" ${_leaf_args}
         OUTPUT_VARIABLE _out ERROR_VARIABLE _err RESULT_VARIABLE _rc
         OUTPUT_STRIP_TRAILING_WHITESPACE)
     # A configure re-runs when the file changes, and when the CLI that rendered

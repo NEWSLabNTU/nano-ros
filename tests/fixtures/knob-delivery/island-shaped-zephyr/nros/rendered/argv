@@ -1,0 +1,34 @@
+# issue 2957 -- snapshot of argv, what `nros dev image leaf-system`
+# rendered for examples/workspaces/island-shaped, image island_bringup:zephyr (its arguments). GENERATED:
+# do not edit. Regenerate with:
+#   just check island-shaped-zephyr-regen   # needs a Zephyr 3.7 west workspace (just setup zephyr)
+dev
+image
+leaf-system
+<nano-ros>/examples/workspaces/island-shaped/src/island_bringup
+--nano-ros-path
+<nano-ros>
+--image
+zephyr
+--language
+cpp
+--west-board
+native_sim/native/64
+--kconfig-out
+<out>/image.conf
+--image-env-out
+<out>/image-env.toml
+--kconfig-defaults-out
+<out>/Kconfig.from-system-toml
+--kconfig-packages-out
+<out>/Kconfig.packages
+--override
+CAPABILITY_LIFECYCLE=n
+--override
+CAPABILITY_PARAM_SERVICES=y
+--override
+CAPABILITY_ROSOUT=y
+--override
+CAPABILITY_SIM_TIME=y
+--override
+PARAMS_STORE=y

@@ -7,6 +7,8 @@
 #
 #   (K runs first: it needs no build.)
 #   D  the snapshot's NROS_DERIVED_* counts equal this census (issue 2957)
+#   R  this tree's CLI renders the Zephyr image as the snapshot records
+#      (`nros dev image leaf-system`, issue 2957 gap 2)
 #   M  the model records both sibling-package param files (absolute and
 #      $(dirname)-relative) as absolute inputs, and every consumer reads it
 #      (issue 2615: model_gate refused every absolute input)
@@ -84,6 +86,15 @@ census_dir="$(dirname "$(dirname "${inventories[0]}")")"
 printf 'census build dir: %s\n' "$census_dir"
 python3 "$PROJECT_ROOT/scripts/knob-delivery-fixture.py" diff-derived "$census_dir" "$FIXTURE" ||
     fail "the Zephyr snapshot's derived counts differ from this tree's census"
+
+# Issue 2957 (gap 2) -- the CLI half, with no west workspace. The Zephyr
+# image's configure reads what `nros dev image leaf-system` renders for it; the
+# snapshot records that command and its output, so this tree's CLI renders it
+# again here. A change to the CLI alone that moves a knob fails on the pull
+# request instead of in the next nightly.
+step "R: this tree's CLI renders the Zephyr image as the snapshot records"
+python3 "$PROJECT_ROOT/scripts/knob-delivery-fixture.py" diff-rendered "$FIXTURE" "$NROS_BIN" ||
+    fail "this tree's CLI renders the Zephyr image differently from the snapshot"
 
 step "M: the sibling param files are absolute model inputs"
 [ -f "$MODEL" ] || fail "no model at $MODEL"
