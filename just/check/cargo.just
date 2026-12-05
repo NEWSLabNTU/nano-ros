@@ -630,10 +630,13 @@ workspace-exclude-list:
 # Issue 1646 — a Rust `staticlib` never comes out of the sccache cache (its key
 # omits the transitive closure, so a build-script C edit served a stale
 # `libnros_cpp.a`). Drives the `scripts/bin/rustc-wrapper/sccache` shim with
-# fakes, and requires every RUSTC_WRAPPER producer to name it. Buildless.
+# fakes, and requires every RUSTC_WRAPPER producer to name it. Plus #5203's
+# C/C++ launcher: exported only for the PINNED store sccache, never an older
+# one (one hung every compile on 241). Buildless.
 [private]
 rustc-wrapper-staticlib:
     @python3 scripts/check-rustc-wrapper-staticlib.py
+    @bash tests/cmake-sccache-launcher-tests.sh
 
 # issue 2407 -- every road asks cargo for the image's STATICLIB ONLY: cargo
 # passes no `-C lto` to a crate that also emits an rlib (nros-cpp's `lib`, every

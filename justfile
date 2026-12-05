@@ -41,9 +41,12 @@ export RUSTC_WRAPPER := if NROS_SCCACHE_REAL == "" { "" } else { justfile_direct
 # this every C/C++ object of a cmake fixture compiled cold on every run while
 # only rustc hit the shared cache. An image the stack floor walks clears the
 # launcher on its own targets (cmake/NanoRosStackFloor.cmake, issue 3058).
+# Only for the PINNED store sccache (scripts/build/cmake-sccache-launcher.sh):
+# an older one hung every compile on 241, and this would spread that to C.
 # Set either variable, even to empty, to override it; empty means uncached.
-export CMAKE_C_COMPILER_LAUNCHER := env_var_or_default("CMAKE_C_COMPILER_LAUNCHER", if NROS_SCCACHE_REAL == "" { "" } else { justfile_directory() / "scripts/bin/sccache-no-jobserver" })
-export CMAKE_CXX_COMPILER_LAUNCHER := env_var_or_default("CMAKE_CXX_COMPILER_LAUNCHER", if NROS_SCCACHE_REAL == "" { "" } else { justfile_directory() / "scripts/bin/sccache-no-jobserver" })
+_nros_cmake_launcher := `scripts/build/cmake-sccache-launcher.sh`
+export CMAKE_C_COMPILER_LAUNCHER := env_var_or_default("CMAKE_C_COMPILER_LAUNCHER", _nros_cmake_launcher)
+export CMAKE_CXX_COMPILER_LAUNCHER := env_var_or_default("CMAKE_CXX_COMPILER_LAUNCHER", _nros_cmake_launcher)
 
 # Phase 165.perf — size the sccache disk cache for a full `build-all`
 # sweep. The default 10 GiB evicts mid-sweep once the ~150 standalone
