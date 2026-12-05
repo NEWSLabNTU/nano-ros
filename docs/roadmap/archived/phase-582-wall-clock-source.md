@@ -6,7 +6,7 @@ wall-clock source per image, behind the one wall-clock symbol. A board can
 supply its clock, every source that can fail falls under one stated policy,
 and the libc shims answer from the same symbol.
 
-Each item is one PR, claimed with `just claim phase-582-wN` before it starts.
+Each item is one PR, claimed with a `/claim` comment on its work-item issue before it starts.
 No item starts before the user accepts RFC-0141.
 
 ## Why

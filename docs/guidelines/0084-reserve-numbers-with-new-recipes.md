@@ -1,6 +1,6 @@
 ---
 guideline: 84
-title: Numbers are reserved only with the `*-new` recipes
+title: Numbers are reserved only with the `*-new` recipes; GitHub numbers issues
 category: L
 status: active
 source: []
@@ -13,23 +13,24 @@ incidents:
 since: 2026-12
 ---
 
-# GL-0084 — Numbers are reserved only with the `*-new` recipes
+# GL-0084 — Numbers are reserved only with the `*-new` recipes; GitHub numbers issues
 
 ## Rule
 
-An issue, phase, RFC or guideline number is taken only with its reserving
-recipe (`just issue-new`, `just phase-new`, `just rfc-new`, `just
-guideline-new`), never by reading the highest number in the tree. The generated
-`docs/issues/open.md` is never `git add`ed.
+A phase, RFC or guideline number is taken only with its reserving recipe
+(`just phase-new`, `just rfc-new`, `just guideline-new`), never by reading the
+highest number in the tree. An issue is a GitHub issue, and its number is the
+one GitHub gives it (RFC-0149 D3); no file in `docs/issues/` is written for it.
 
 ## Why
 
 Reading the highest number is a check-then-act race between sessions that
 cannot see each other's branches; it collided six times before the reservation
-existed. `open.md` is gitignored so concurrent filings no longer conflict
-(issues 0883/0884).
+existed. Issues moved to GitHub with the migration, which numbers them on
+creation, so they need no reservation.
 
 ## How to apply
 
-Regenerate the open list with `python3 scripts/gen-issue-index.py`.
-Renumber only your own files.
+File an issue with `gh issue create`, with its `A-`, `C-` and `P-` labels.
+`docs/issues/` holds the files from before the migration, frozen. Renumber only
+your own files.

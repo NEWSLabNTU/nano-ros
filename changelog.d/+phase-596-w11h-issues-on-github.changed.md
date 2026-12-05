@@ -1,0 +1,1 @@
+Issues are GitHub issues now. To report a bug, open a GitHub issue; the `docs/issues/` files are frozen history from before the migration. Contributors claim work by commenting on the issue, as before, and team members with a `/claim` comment.
