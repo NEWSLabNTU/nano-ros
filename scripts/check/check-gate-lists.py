@@ -352,6 +352,37 @@ def needs_of(groups: set[str]) -> set[str]:
     return {g.removeprefix("needs:") for g in groups if g.startswith("needs:")}
 
 
+# Issue 3132 -- a unit name becomes part of a nextest test name, which the
+# generated tool config quotes into a filter (`test(=<name>)`). A comma, a space
+# or a parenthesis there is a config nextest refuses to load, which stops the
+# whole lane before any gate runs. A lister that printed its RESULTS in list
+# mode produced exactly that (`zephyr-python-floor: 6 passed, 0 failed`).
+UNIT_NAME = re.compile(r"[A-Za-z0-9_.:@/+=-]+")
+# A gate test name as nextest reports it: `<tier>::<target>[#<unit>]`.
+TEST_NAME = re.compile(r"[a-z]+::[A-Za-z0-9_:-]+(#[A-Za-z0-9_.:@/+=-]+)?")
+
+
+def parse_units(name: str, stdout: str) -> list[tuple[str, set[str]]]:
+    """A unit lister's stdout as `(unit, caps)` rows. A unit name outside
+    `UNIT_NAME` refuses the listing, naming the gate and the line: the lister
+    is broken (it ran its cases instead of listing them, say), and a test name
+    built from that line would break the lane for every gate."""
+    units = []
+    for line in stdout.splitlines():
+        if not line.strip():
+            continue
+        unit, _, extra = line.partition("\t")
+        if not UNIT_NAME.fullmatch(unit):
+            raise SystemExit(
+                f"check-gate-lists: `{name}` listed the unit {unit!r}, which is not a "
+                "unit name (letters, digits and `_.:@/+=-` only). Its lister printed "
+                "something other than unit names under NROS_GATE_LIST_UNITS=1 -- "
+                "it must print one name per line and exit (issue 3132).")
+        caps = set(extra.removeprefix("needs:").split(",")) - {""} if extra else set()
+        units.append((unit, caps))
+    return units
+
+
 def gate_units(name: str) -> list[tuple[str, set[str]]] | None:
     """The units a `[group('units')]` gate lists, each with the capabilities
     it needs beyond the gate's own (a lister line is `<unit>` or
@@ -364,13 +395,7 @@ def gate_units(name: str) -> list[tuple[str, set[str]]] | None:
         ["just", f"check::{name}"], cwd=REPO, env=env,
         capture_output=True, text=True,
     )
-    units = []
-    for line in p.stdout.splitlines():
-        if not line.strip():
-            continue
-        unit, _, extra = line.partition("\t")
-        caps = set(extra.removeprefix("needs:").split(",")) - {""} if extra else set()
-        units.append((unit, caps))
+    units = parse_units(name, p.stdout)
     if p.returncode != 0 or not units:
         print(f"check-gate-lists: `{name}` could not list its units "
               f"(rc={p.returncode}); listed as one test", file=sys.stderr)
@@ -617,7 +642,9 @@ def nextest_config(b: dict[str, list[str]], junit: Path | None = None,
     # does not reorder the whole list; nextest's range is -100..=100.
     for name, t in sorted(secs.items(), key=lambda kv: (-kv[1], kv[0])):
         prio = min(100, int(t // 10))
-        if prio < 1 or "'" in name:
+        # Issue 3132: only a well-formed gate test name goes into a filter; one
+        # bad name from an earlier run's junit must not stop this run.
+        if prio < 1 or not TEST_NAME.fullmatch(name):
             continue
         lines.append("[[profile.default.overrides]]")
         lines.append(f"filter = 'test(={name})'")
@@ -725,6 +752,17 @@ def self_test() -> None:
     got, probs = outside_gates(dump)
     assert got == [("test-unit", "gate", {"main"}), ("zephyr::probe", "fast", {"needs:west"})], got
     assert len(probs) == 1 and "needs-arg" in probs[0], probs
+    # issue 3132: a lister's lines are unit names, or the listing is refused.
+    assert parse_units("g", "a\nb\tneeds:west,nuttx\n\n") == [("a", set()), ("b", {"west", "nuttx"})]
+    for bad in ("  ok    NROS_PYTHON wins", "g: 6 passed, 0 failed", "x(y)"):
+        try:
+            parse_units("g", bad + "\n")
+        except SystemExit as e:
+            assert "`g`" in str(e) and "issue 3132" in str(e), e
+        else:
+            raise AssertionError(f"parse_units accepted {bad!r}")
+    assert TEST_NAME.fullmatch("fast::check::zephyr-python-floor#floor-read")
+    assert not TEST_NAME.fullmatch("fast::check::zephyr-python-floor#g: 6 passed, 0 failed")
     # issue 2683: the declared weight is the largest `cpu:<n>`, else 1.
     assert declared_weight(set()) == 1
     assert declared_weight({"needs:cli", "cpu:6"}) == 6
