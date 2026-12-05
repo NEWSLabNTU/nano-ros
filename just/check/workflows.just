@@ -1083,6 +1083,8 @@ issues-mirror:
     @python3 scripts/issues.py --self-test
     @python3 scripts/issues/board-create.py --self-test
     @python3 scripts/lib/board_gql.py --self-test
+    @python3 scripts/issues/migrate-create.py --self-test
+    @python3 scripts/issues/migrate-docs.py --self-test
 
 # phase-489 W6 — the self-hosted fixture lanes build in a tree beside the
 # checkout (`scripts/ci/fixture-tree.sh`). Holds the workflow half

@@ -71,6 +71,10 @@ BASELINE = {
 
 FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n", re.S)
 STATUS = re.compile(r"^status:\s*(\S+)", re.M)
+# phase-596 W11e: an issue moved to GitHub is archived as `status: migrated`,
+# and says where it went. Without the link, "migrated" says nothing a reader
+# can follow, so the pair is required together.
+MIGRATED_TO = re.compile(r"^migrated_to:\s*https://github\.com/[^/\s]+/[^/\s]+/issues/\d+\s*$", re.M)
 
 
 def verdict(name, text, baseline=None):
@@ -83,6 +87,11 @@ def verdict(name, text, baseline=None):
     st = STATUS.search(m.group(1))
     if not st:
         return "frontmatter has no `status:` field"
+    if st.group(1) == "migrated":
+        if not MIGRATED_TO.search(m.group(1)):
+            return ("`status: migrated` needs `migrated_to: https://github.com/<owner>/<repo>"
+                    "/issues/<N>`, the issue it moved to")
+        return None
     if st.group(1) not in OK_STATUS:
         return f"frontmatter says `status: {st.group(1)}` — an archived issue is not open"
     if st.group(1) == "duplicate" and not DUPLICATE_OF.search(m.group(1)):
@@ -106,6 +115,9 @@ def self_test():
         ("x.md", dup_bare, "duplicate_of"),
         ("x.md", nofm, "frontmatter"),
         ("x.md", nost, "status"),
+        ("x.md", "---\nid: 1\nstatus: migrated\nmigrated_to: "
+                 "https://github.com/o/r/issues/5301\n---\n\nbody\n", None),
+        ("x.md", "---\nid: 1\nstatus: migrated\n---\n\nbody\n", "migrated_to"),
         # A baselined file passes whatever it says — that is what a ratchet
         # is. Driven through a synthetic entry, because BASELINE is empty now
         # and a self-test that skips when the list is empty proves nothing
