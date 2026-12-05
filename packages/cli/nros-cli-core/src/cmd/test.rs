@@ -242,6 +242,10 @@ pub struct Finished {
     /// Its console log, when the run got that far.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub log: Option<PathBuf>,
+    /// Why the run shared a router it did not start, when it did: a
+    /// cross-talk red is then explainable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_isolated: Option<String>,
 }
 
 // RFC-0146 D2.
@@ -421,9 +425,11 @@ fn timeout_of(test: &ImageTest) -> f64 {
 
 fn run_one(args: &Args, ws: &Path, s: &Selected) -> Finished {
     let started = Instant::now();
+    let mut not_isolated = None;
     let (verdict, detail, log, place) = match &s.place {
         Place::Local(w) => {
-            let (v, d, l) = run_local(args, ws, s);
+            let (v, d, l, n) = run_local(args, ws, s);
+            not_isolated = n;
             (v, d, l, w.clone())
         }
         Place::Hardware => {
@@ -449,12 +455,17 @@ fn run_one(args: &Args, ws: &Path, s: &Selected) -> Finished {
         seconds: started.elapsed().as_secs_f64(),
         detail,
         log,
+        not_isolated,
     }
 }
 
 /// A host process or an emulator: `nros run`'s own planning and execution,
 /// in this process, graded by the test's table.
-fn run_local(args: &Args, ws: &Path, s: &Selected) -> (Verdict, String, Option<PathBuf>) {
+fn run_local(
+    args: &Args,
+    ws: &Path,
+    s: &Selected,
+) -> (Verdict, String, Option<PathBuf>, Option<String>) {
     // `nros run`'s arguments, parsed by its own definition.
     #[derive(clap::Parser)]
     struct RunCli {
@@ -472,17 +483,20 @@ fn run_local(args: &Args, ws: &Path, s: &Selected) -> (Verdict, String, Option<P
     }
     let mut rargs = match <RunCli as clap::Parser>::try_parse_from(argv) {
         Ok(a) => a.args,
-        Err(e) => return (Verdict::Fail, e.to_string(), None),
+        Err(e) => return (Verdict::Fail, e.to_string(), None, None),
     };
     rargs.exec.grade = match GradeArgs::from_test(image_id(&s.qualified), &s.test) {
         Ok(g) => g,
-        Err(e) => return (Verdict::Fail, e, None),
+        Err(e) => return (Verdict::Fail, e, None, None),
     };
     rargs.exec.timeout = Some(timeout_of(&s.test));
+    // Issue 3045: `own` is this verb's choice, not the user's, so a test
+    // that cannot be isolated runs as `auto` would and says so.
+    rargs.exec.own_is_default = true;
     let planned = match stdout_on_stderr(|| run_plan::prepare(&rargs)) {
         Ok(Ok(p)) => p,
-        Ok(Err(u)) => return (Verdict::Fail, u.message, None),
-        Err(e) => return (Verdict::Fail, format!("{e:#}"), None),
+        Ok(Err(u)) => return (Verdict::Fail, u.message, None, None),
+        Err(e) => return (Verdict::Fail, format!("{e:#}"), None, None),
     };
     let sink = if args.verbose {
         ConsoleSink::Terminal
@@ -500,7 +514,7 @@ fn run_local(args: &Args, ws: &Path, s: &Selected) -> (Verdict, String, Option<P
         sink,
     );
     let (v, d) = judge(&s.test, &report);
-    (v, d, report.log)
+    (v, d, report.log, report.not_isolated)
 }
 
 /// A board: `nros flash --monitor`, graded by the test's table. A board that
@@ -675,6 +689,9 @@ pub fn line(f: &Finished) -> String {
         s.push_str("  ");
         s.push_str(&f.detail);
     }
+    if let Some(why) = &f.not_isolated {
+        s.push_str(&format!("\n      NOT isolated: {why}"));
+    }
     s
 }
 
@@ -691,6 +708,9 @@ pub fn summary(done: &[Finished]) -> String {
     );
     for f in failed {
         s.push_str(&format!("\nFAIL {}: {}\n", f.image, f.detail));
+        if let Some(why) = &f.not_isolated {
+            s.push_str(&format!("  NOT isolated: {why}\n"));
+        }
         if let Some(log) = &f.log {
             for l in tail(log, TAIL_LINES) {
                 s.push_str(&format!("  | {l}\n"));
@@ -720,6 +740,7 @@ mod tests {
             elapsed: Duration::from_secs(1),
             log: None,
             detail: "the verb's line".into(),
+            not_isolated: None,
         }
     }
 
@@ -892,6 +913,7 @@ mod tests {
             seconds: 2.94,
             detail: "matched".into(),
             log: None,
+            not_isolated: None,
         };
         let l = line(&f);
         assert!(l.starts_with("PASS  talker_bringup:linux"), "{l}");
@@ -908,6 +930,26 @@ mod tests {
                 && s.contains("FAIL talker_bringup:linux: timed out"),
             "{s}"
         );
+    }
+
+    // Issue 3045: a test that shared a router it did not start says so on its
+    // line and in the summary, pass or fail, so a cross-talk red is
+    // explainable.
+    #[test]
+    fn a_test_that_was_not_isolated_says_so() {
+        let mut f = Finished {
+            image: "pubsub_bringup:zephyr".into(),
+            board: "mps2-an385-zephyr".into(),
+            place: "qemu:mps2-an385".into(),
+            verdict: Verdict::Pass,
+            seconds: 9.0,
+            detail: "matched".into(),
+            log: None,
+            not_isolated: Some("the image also dials 10.0.2.2".into()),
+        };
+        assert!(line(&f).contains("NOT isolated: the image also dials 10.0.2.2"));
+        f.verdict = Verdict::Fail;
+        assert!(summary(&[f]).contains("NOT isolated: the image also dials 10.0.2.2"));
     }
 
     /// Issue 3048 -- the reason, not the header of the console tail after
