@@ -28,8 +28,19 @@ on:
     - cron: "0 6 * * *"
   workflow_dispatch:
 
+# One group PER REF (issue 3129). A single `run-matrix` group serialised every
+# branch: a release branch's dispatched re-run waited about 5 h behind main's
+# scheduled run (nros12, 2026-12-05). Within a ref the reason above still
+# holds, so runs of one branch queue and none cancels another.
+#
+# The single group guarded no shared resource. Each self-hosted runner runs one
+# job at a time, which is what gives its fixture tree one writer;
+# merge-runtime.yml already builds in that tree from outside this group; and
+# every job syncs the tree to its OWN commit first. What a job of another line
+# of history leaves in the tree is `fixture-tree.sh sync`'s to reset (issue
+# 3122), so runs of two branches may now interleave on a runner.
 concurrency:
-  group: run-matrix
+  group: run-matrix-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:

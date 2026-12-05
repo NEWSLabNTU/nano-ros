@@ -235,7 +235,7 @@ must print no `REFUSED` line once the 06:00 `run-matrix` finishes, about 10:30 U
    runners' persistent fixture tree, not on the branch's code: a generated book page the branch
    does not know, and four example leaves `main` had restructured. The runner owners removed
    them and the failed jobs were re-run. The class is
-   [issue 3122](../issues/3122-fixture-tree-carries-main-state-onto-release-branch.md).
+   [issue 3122](../issues/archived/3122-fixture-tree-carries-main-state-onto-release-branch.md).
 
    After that clean-up, tier 2 passed and the pairwise cover had two real failures. Neither
    reproduced against the evidence: each test passed at the previous branch head, and the

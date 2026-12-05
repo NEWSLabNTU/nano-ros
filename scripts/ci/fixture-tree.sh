@@ -54,7 +54,9 @@
 #     job initialised, so none sits at an old pin while a provisioning verb
 #     reports it `[already present (skip)]` (the trap self-hosted-clean-tree.sh
 #     describes). Which submodules exist is still `just setup <scope>`'s call.
-#   * KEEP every untracked and ignored file. That is the point: `build/`,
+#   * RESET what the move between two lines of history invalidates (issue
+#     3122), and nothing else — see `reset_foreign_state` below.
+#   * KEEP every other untracked and ignored file. That is the point: `build/`,
 #     `generated/`, leaf build dirs, the fixture stamp. None of it is trusted —
 #     `just build <lane>` re-derives freshness for every row (cargo/ninja own
 #     edges, the codegen signatures, `probe_inputs_key`), clears the fixture
@@ -139,6 +141,78 @@ link_tree() {  # <checkout>
     fi
     ln -s "$real" "$link"
     say "the tree is $real (named volume), linked from $link"
+}
+
+# ISSUE 3122 — ONE TREE, TWO LINES OF HISTORY
+#
+# The tree serves `main` and a release branch, and "keep every untracked file"
+# assumes the next job's commit agrees with the last one about what those files
+# ARE. Across two lines whose tracked layout differs it does not, and the
+# release's lanes went red twice on what `main` had left:
+#
+#   1. a file `main` generates and IGNORES (`book/src/reference/configuration.md`)
+#      is, to a branch that neither tracks nor ignores it, a stray source page;
+#   2. a leaf `main` restructured (phase-531 W7: four example leaves became
+#      one-package workspaces) kept `main`'s build state (sync-written cargo
+#      config, leaf build dirs) under a layout the branch's older one reads.
+#
+# The rule (nros 241's dry run, which judged the real tree): every path is
+# judged by the CHECKED-OUT commit's rules, so each reset runs AFTER the
+# checkout, when the working `.gitignore` files are that commit's. What the
+# checkout itself cannot settle needs no rule here: measured, `checkout
+# --force` replaces an untracked file where the commit has a directory and an
+# untracked directory where it has a file.
+#
+#   * VISIBLE files — untracked and NOT ignored by the checked-out commit — are
+#     removed (`git clean -fd`, no `-x`). A build output is ignored on every
+#     line that produces it, so this removes nothing a build of THIS commit
+#     made; it removes exactly what another line's rules hid. Single `-f`: a
+#     nested repository (a submodule, a provisioned SDK) is never entered.
+#   * A RESTRUCTURED leaf — a directory where a build root (`Cargo.toml`,
+#     `CMakeLists.txt`, `package.xml`, `system.toml`) was added or removed
+#     between the two commits — loses its ignored state too (`git clean -fdx
+#     -- <dir>`), because that state was written for the other layout. Never the
+#     repository root: a root manifest change would make every run cold.
+#
+# Host git configuration is cleared for both: a `core.excludesFile` would hide
+# paths the commit does not ignore (118's catch on the dry run).
+clean_git() {  # <tree> <git args...>
+    local tree="$1"; shift
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null git -C "$tree" "$@"
+}
+
+BUILD_ROOTS='Cargo.toml CMakeLists.txt package.xml system.toml'
+
+# restructured_leaves <tree> <before> <want>: each directory (not the root)
+# holding a build root that one commit has and the other does not, once.
+restructured_leaves() {
+    local tree="$1" before="$2" want="$3" path dir base
+    git -C "$tree" diff --no-renames --name-only --diff-filter=AD "$before" "$want" |
+        while IFS= read -r path; do
+            base="${path##*/}"
+            case " $BUILD_ROOTS " in *" $base "*) ;; *) continue ;; esac
+            dir="${path%/*}"
+            [ "$dir" != "$path" ] && printf '%s\n' "$dir"
+        done | LC_ALL=C sort -u
+}
+
+# reset_foreign_state <tree> [restructured dir...]: the two resets above.
+reset_foreign_state() {
+    local tree="$1"; shift
+    local visible n=0 dir
+    visible="$(clean_git "$tree" clean -fdn)"
+    if [ -n "$visible" ]; then
+        n="$(printf '%s\n' "$visible" | wc -l)"
+        say "removing $n untracked path(s) this commit neither tracks nor ignores (issue 3122):"
+        printf '%s\n' "$visible" | sed 's/^Would remove /  /' | head -20
+        [ "$n" -le 20 ] || say "  ... and $((n - 20)) more"
+        clean_git "$tree" clean -fdq
+    fi
+    for dir in "$@"; do
+        [ -n "$(clean_git "$tree" clean -fdxn -- "$dir")" ] || continue
+        say "resetting $dir: its build root moved between the two commits (issue 3122)"
+        clean_git "$tree" clean -fdxq -- "$dir"
+    done
 }
 
 sync_tree() {
@@ -258,6 +332,13 @@ sync_tree() {
     # rewrites it with a new mtime and re-stales everything built from it —
     # the treadmill a user's pull does not have. Measured in --self-test.
     git -C "$tree" update-index -q --refresh >/dev/null 2>&1 || true
+    # Issue 3122: which leaves the move restructures is a question about the
+    # two commits, so it is asked BEFORE the checkout moves HEAD.
+    local restructured=()
+    if [ "$before" != none ] && [ "$before" != "$want" ]; then
+        mapfile -t restructured < <(restructured_leaves "$tree" "$before" "$want")
+        wait $! || die "could not compare the build roots of $before and $want"
+    fi
     git -C "$tree" checkout -q --force --detach "$want"
     local got
     got="$(git -C "$tree" rev-parse HEAD)"
@@ -267,6 +348,7 @@ sync_tree() {
         git -C "$tree" status --short --untracked-files=no --ignore-submodules=all >&2
         die "tracked files still differ from $want after the checkout"
     fi
+    reset_foreign_state "$tree" "${restructured[@]}"
     if [ "$before" = none ]; then
         say "checked out $want"
     elif [ "$before" = "$want" ]; then
@@ -380,7 +462,10 @@ self_test() {
     mkdir -p "$ws"
     git init -q "$ws"
     printf 'a\n' > "$ws/a.c"; printf 'b\n' > "$ws/b.c"
-    git -C "$ws" add a.c b.c && git -C "$ws" commit -qm one
+    # Build output is IGNORED, as in the repository: the sync removes untracked
+    # files the commit does not ignore (issue 3122).
+    printf 'build/\ntarget/\ntmp/\n' > "$ws/.gitignore"
+    git -C "$ws" add a.c b.c .gitignore && git -C "$ws" commit -qm one
     tree="$(tree_for "$ws")"
     [ "$tree" = "$t/_work/repo/$TREE_NAME" ] && pass "tree is a sibling of the checkout" \
         || fail "tree_for gave $tree"
@@ -409,6 +494,46 @@ self_test() {
         && pass "an unchanged source keeps its mtime across a pull" || fail "unchanged a.c rewritten"
     [ "$(stat -c %Y "$tree/b.c")" -gt "$(date -d '2002-02-02' +%s)" ] && [ "$(cat "$tree/b.c")" = b2 ] \
         && pass "a changed source is rewritten with a newer mtime" || fail "changed b.c not rewritten"
+
+    # Issue 3122: a move between two lines of history resets what the other
+    # line's rules hid and what a restructured leaf's old layout left, judged by
+    # the CHECKED-OUT commit, and keeps the rest warm.
+    mkdir -p "$ws/leaf" "$ws/other"
+    printf '[package]\n' > "$ws/leaf/Cargo.toml"; printf '[package]\n' > "$ws/other/Cargo.toml"
+    printf 'build/\ntarget/\ntmp/\n.cargo/\ngen.md\n' > "$ws/.gitignore"
+    git -C "$ws" add leaf other .gitignore && git -C "$ws" commit -qm main-line
+    sync_tree "$ws" "$tree" 7 >/dev/null
+    echo page > "$tree/gen.md"
+    mkdir -p "$tree/leaf/target" "$tree/leaf/.cargo" "$tree/other/target" "$tree/build"
+    echo o > "$tree/leaf/target/obj"; echo c > "$tree/leaf/.cargo/config.toml"
+    echo o > "$tree/other/target/obj"; echo o > "$tree/build/warm"
+    # The other line: it does not ignore gen.md, and leaf/ is a workspace now.
+    printf 'build/\ntarget/\ntmp/\n.cargo/\n' > "$ws/.gitignore"
+    mkdir -p "$ws/leaf/src/pkg"; git -C "$ws" mv leaf/Cargo.toml leaf/src/pkg/Cargo.toml
+    git -C "$ws" commit -qam release-line
+    local said3122
+    said3122="$(sync_tree "$ws" "$tree" 7)"
+    [ ! -e "$tree/gen.md" ] \
+        && pass "a file the other line ignored and this one does not is removed (issue 3122)" \
+        || fail "gen.md survived the move to a line that does not ignore it"
+    [ ! -e "$tree/leaf/target/obj" ] && [ ! -e "$tree/leaf/.cargo/config.toml" ] \
+        && [ -f "$tree/leaf/src/pkg/Cargo.toml" ] \
+        && pass "a leaf whose build root moved loses the ignored state of its old layout" \
+        || fail "restructured leaf kept its old build state"
+    [ -f "$tree/other/target/obj" ] && [ -f "$tree/build/warm" ] \
+        && pass "an unchanged leaf and the shared build dir stay warm" \
+        || fail "the reset reached state the move did not invalidate"
+    case "$said3122" in
+        *"gen.md"*"resetting leaf"*) pass "the sync names what it reset and why" ;;
+        *) fail "the sync did not name what it reset: $said3122" ;;
+    esac
+    # A host core.excludesFile must not hide a path the commit does not ignore.
+    echo page > "$tree/gen.md"
+    printf 'gen.md\n' > "$t/host-excludes"; printf '[core]\n\texcludesFile = %s\n' "$t/host-excludes" > "$t/host-gitconfig"
+    GIT_CONFIG_GLOBAL="$t/host-gitconfig" sync_tree "$ws" "$tree" 7 >/dev/null
+    [ ! -e "$tree/gen.md" ] \
+        && pass "a host core.excludesFile does not shield a stray file from the reset" \
+        || fail "the host's excludesFile hid gen.md from the reset"
 
     # Issue 1991: `reports` copies what THIS run wrote, never an earlier run's.
     mkdir -p "$tree/target/nextest/default" "$tree/tmp/build-test-fixtures-1/x"
