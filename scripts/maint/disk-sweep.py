@@ -40,6 +40,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts" / "lib"))
 from git_hook_env import nros_clear_inherited_git_env  # noqa: E402
+import disk_incidents  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("worktree_prune",
                                                REPO / "scripts" / "worktree-prune.py")
@@ -99,8 +100,13 @@ def main(argv: list[str]) -> int:
         return 1
     repo = wp.common_root(os.getcwd())
     rc = 0
+    swept = losses = 0
+    free_before = _free_gib(repo)
     for path, verdict, dirs in plan(repo, wp.caller_id()):
         print(f"{path}: {verdict}")
+        # The proof that a real run deleted no tracked or unignored file: the
+        # worktree's own `git ls-files` view, taken before and checked after.
+        before = visible_files(path) if apply and dirs else None
         for d in dirs:
             cmd, env = sweep_cmd(path, d, days, apply)
             print(f"  CARGO_TARGET_DIR={d} {' '.join(cmd)}")
@@ -113,9 +119,49 @@ def main(argv: list[str]) -> int:
             if r.returncode != 0:
                 print(f"    FAILED (rc {r.returncode})")
                 rc = 1
+        if before is not None:
+            swept += 1
+            gone = lost(before, path)
+            if gone:
+                losses += 1
+                rc = 1
+                print(f"  LOSS: {len(gone)} tracked or unignored file(s) are gone after the "
+                      f"sweep, e.g. {', '.join(gone[:5])}")
+                disk_incidents.record("sweep-loss", worktree=str(path), n=len(gone),
+                                      sample=gone[:5], owner=wp.caller_id())
+            else:
+                print("  proof: no tracked or unignored file was removed")
+    if apply:
+        # One line per real run: `just disk-incidents --hosts` lists the hosts
+        # the timer runs on from these, so nobody keeps that list by hand.
+        disk_incidents.record("sweep-run", owner=wp.caller_id(), worktrees=swept,
+                              losses=losses, rc=1 if rc else 0,
+                              free_gib_before=free_before, free_gib_after=_free_gib(repo))
     if not apply:
         print("disk-sweep: dry run. `--apply` deletes what is listed.")
     return 1 if rc else 0
+
+
+def _free_gib(path) -> int | None:
+    try:
+        return shutil.disk_usage(path).free // (1024 ** 3)
+    except OSError:
+        return None
+
+
+def visible_files(worktree: Path) -> set[str]:
+    """What git shows in a worktree: tracked files plus untracked ones that are
+    NOT ignored. A sweep may delete only ignored output, so every path here
+    must still exist afterwards."""
+    r = subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "-z"],
+                       cwd=worktree, capture_output=True, check=True)
+    return {p for p in r.stdout.decode(errors="surrogateescape").split("\0") if p}
+
+
+def lost(before: set[str], worktree: Path) -> list[str]:
+    """The paths of `before` that no longer exist, sorted."""
+    root = Path(worktree)
+    return sorted(p for p in before if not os.path.lexists(root / p))
 
 
 def sweep_cmd(worktree, target, days, apply):
@@ -165,6 +211,16 @@ def self_test(quiet: bool = False) -> int:
                                      check=True, capture_output=True, text=True,
                                      env=env).stdout.strip()
             Path(git_dir, wp.MARKER).write_text(who)
+        # The per-run proof: an ignored file may go, a visible one may not.
+        (mine / "target" / "artifact").write_text("built")
+        (mine / "notes.txt").write_text("untracked, unignored")
+        seen = visible_files(mine)
+        (mine / "target" / "artifact").unlink()
+        quiet_loss = lost(seen, mine)
+        (mine / "keep").unlink()
+        (mine / "notes.txt").unlink()
+        loud_loss = lost(seen, mine)
+        sh("git", "checkout", "--", "keep", cwd=mine)
         planned = plan(str(root), "me")
         rows = {p.name: (v, sorted(d.name for d in ds)) for p, v, ds in planned}
         scope = Path(t).resolve()
@@ -185,6 +241,11 @@ def self_test(quiet: bool = False) -> int:
             ("cargo-sweep gets the PROJECT, and the target dir through CARGO_TARGET_DIR",
              sweep_cmd("/w", "/w/target-x", 14, False)
              == (["cargo", "sweep", "--dry-run", "--time", "14", "/w"], {"CARGO_TARGET_DIR": "/w/target-x"})),
+            ("the proof sees tracked and unignored files, not ignored output",
+             {"keep", "notes.txt"} <= seen and not any(p.startswith("target/") for p in seen)),
+            ("deleting ignored output is no loss", quiet_loss == []),
+            ("a tracked or an unignored file gone is a loss, by name",
+             loud_loss == ["keep", "notes.txt"]),
             ("--apply drops --dry-run",
              "--dry-run" not in sweep_cmd("/w", "/w/target", 14, True)[0]),
         ]

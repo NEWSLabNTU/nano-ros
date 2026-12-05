@@ -421,11 +421,17 @@ release-branch-frozen:
 # under: its decision cases and a real run it stops, descendants included.
 # And `setup-disk-sweep`'s install: the copied scripts and the unit's resolved
 # PATH, run the way the timer runs them (stubbed systemctl, no host change).
+# And phase-596 W4's counting: each refusal, stop and sweep run writes one
+# event line, a real `--apply` run proves it removed no tracked or unignored
+# file (and fails, recording a loss, when a stub sweep does), and the reader
+# counts them.
 [private]
 disk-floor:
     @bash tests/disk-floor-tests.sh
     @python3 scripts/build/disk-guard.py --self-test
     @bash tests/disk-sweep-install-tests.sh
+    @bash tests/disk-sweep-run-tests.sh
+    @python3 scripts/maint/disk-incidents.py --self-test
 
 # guideline: none -- RFC-0149 D5's shared compiler cache; no guideline states it yet
 # #5202 — the shared compiler cache's sync: off unless configured, both

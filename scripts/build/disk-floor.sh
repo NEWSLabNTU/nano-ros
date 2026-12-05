@@ -44,6 +44,10 @@ nros_disk_floor() {
         echo "  Nothing was built. Free space first; the biggest wins, roughly in order:"
         nros_disk_floor_remedy "$dir" "$knob"
     } >&2
+    # Counted (phase-596 W4): one line in this host's disk-incident file. Best
+    # effort, bounded, and never in the way of the refusal itself.
+    timeout 10 python3 "$(dirname "${BASH_SOURCE[0]}")/../lib/disk_incidents.py" record refused \
+        "who=$who" "dir=$dir" "free_gib=$free_gib" "floor_gib=$min" "knob=$knob" >/dev/null || true
     exit 1
 }
 

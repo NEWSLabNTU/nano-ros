@@ -128,6 +128,22 @@ Measured before R1 and after R4. Each item says which metric it moves.
   `git check-ignore` confirms.
 - **Acceptance:** an entry point below the floor refuses, with the cleanup named. A sweep run
   deletes no tracked or unignored file. Disk incidents are counted.
+- **Progress:**
+  - On main from nros 118: the entry floor (`scripts/build/disk-floor.sh`), the during-run
+    guard (`scripts/build/disk-guard.py`, #5297), the weekly sweep (`scripts/maint/
+    disk-sweep.py`) and its user-timer install (`just setup-disk-sweep`, which runs a copy of
+    the scripts since #5409). The timer is installed on 118 and 241.
+  - Counting (this item's remaining gap): each refusal and each stop appends one event line
+    to the user's `${XDG_STATE_HOME:-~/.local/state}/nano-ros/disk-incidents.jsonl`
+    (`scripts/lib/disk_incidents.py`). Every `--apply` sweep run records a `sweep-run` line,
+    so `just disk-incidents --hosts` lists the hosts the timer runs on without a hand-kept
+    list. `just disk-incidents` counts incidents per host per ISO week.
+  - The per-run proof: an `--apply` sweep takes each swept worktree's `git ls-files -co
+    --exclude-standard` view before, and checks every path still exists after. A missing one
+    fails the run and records a `sweep-loss` incident. `tests/disk-sweep-run-tests.sh` runs a
+    real `--apply` against a stub sweep that deletes a tracked file.
+  - A host's timer picks this up when `just setup-disk-sweep` is re-run there, after this
+    lands.
 
 ### W5 — R2: ephemeral self-hosted runners (D7)
 

@@ -4298,6 +4298,16 @@ worktree-prune *flags:
 disk-sweep *flags:
     @python3 scripts/maint/disk-sweep.py {{flags}}
 
+# #5201 / phase-596 W4 — count disk incidents: entry-floor refusals, during-run
+# guard stops, and sweep runs that lost a tracked or unignored file, per host
+# per ISO week, from this user's own event file. `--hosts` lists where the
+# weekly sweep has run (the timer records each run), `--file F` reads another
+# host's file, `--json` for a machine.
+# Count disk incidents per host and week (--hosts: where the sweep runs)
+[group("maintenance")]
+disk-incidents *flags:
+    @python3 scripts/maint/disk-incidents.py {{flags}}
+
 # #5201 — install the WEEKLY cleanup for the caller, as systemd USER units
 # (no root): `nros-disk-sweep@<owner>.timer` runs `disk-sweep --apply` for the
 # worktrees marked with <owner>, and a `systemd-tmpfiles` rule ages the
