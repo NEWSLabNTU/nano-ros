@@ -523,6 +523,17 @@ def attributable(profile_dir, images):
         return None
     n = distinct_apps(images)
     if n > 1:
+        # Issue 3046 -- the root workspace's own `target/` is written by plain
+        # `cargo build`/`cargo test` runs, never by a fixture row, so "rebuild
+        # the fixtures" cannot change it. Name what does write it instead.
+        if is_root_workspace_target(profile_dir):
+            return (
+                f"{n} programs share this profile dir's one generated config "
+                f"(last build script wins) — this is the root workspace's own "
+                f"target dir, written by `cargo build`/`cargo test` there and by "
+                f"no fixture build, so its config describes whichever program "
+                f"built last; a fixture rebuild does not change it"
+            )
         return (
             f"{n} programs share this profile dir's one generated config "
             f"(last build script wins) — built before a shared target dir "
@@ -530,6 +541,17 @@ def attributable(profile_dir, images):
             f"rebuild the fixtures to examine them"
         )
     return None
+
+
+def is_root_workspace_target(profile_dir):
+    """Is this a profile dir of the root workspace's own `target/`?
+
+    Issue 3046 -- the one root no fixture row builds into (see
+    `derived_roots`).
+    """
+    target = os.path.join(ROOT, "target")
+    rel = os.path.relpath(os.path.abspath(profile_dir), target)
+    return rel != ".." and not rel.startswith(".." + os.sep)
 
 
 def knob_of(config_paths):
@@ -895,6 +917,27 @@ def self_test(quiet=True):
         got = attributable(prof, apps) is not None
         if got != want_ambiguous:
             fails.append(f"attributable({prof}, {apps}): expected {want_ambiguous}")
+
+    # Issue 3046 -- the root workspace's target dir is still not attributable,
+    # but its reason must not send the reader to a fixture build.
+    root_prof = os.path.join(ROOT, "target", "debug")
+    why = attributable(root_prof, ["a-1111111111111111", "b-2222222222222222"]) or ""
+    if "rebuild the fixtures" in why or "root workspace" not in why:
+        fails.append(f"root target reason names the wrong remedy: {why!r}")
+    fixture_why = attributable(
+        os.path.join(ROOT, "build", "x", "debug"),
+        ["a-1111111111111111", "b-2222222222222222"],
+    ) or ""
+    if "rebuild the fixtures" not in fixture_why:
+        fails.append(f"fixture root lost its remedy: {fixture_why!r}")
+    for prof, want in (
+        (os.path.join(ROOT, "target", "debug"), True),
+        (os.path.join(ROOT, "target"), True),
+        (os.path.join(ROOT, "targetx", "debug"), False),
+        (os.path.join(ROOT, "packages", "x", "target", "debug"), False),
+    ):
+        if is_root_workspace_target(prof) != want:
+            fails.append(f"is_root_workspace_target({prof}): expected {want}")
 
     # Phase-413 W7 / issue 1001. Two properties of the scoping, both of which
     # a "it printed OK" reading cannot distinguish from their absence.
