@@ -1341,8 +1341,13 @@ pub(crate) mod tests {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         // The NuttX C++ talker's shape: the match is in the first piece.
+        // The gap between the pieces is far inside `LINE_FINISH` on purpose:
+        // the shell forks `sleep` and the second `printf`, and on a loaded
+        // host that costs a few hundred ms on top of the sleep. At 200 ms the
+        // second piece missed the 500 ms bound and the test graded the first
+        // piece alone. What is tested here is the join, not the bound.
         let (mut s, rx, dir) = start(
-            "printf \"Publishing: 'Hello\"; sleep 0.2; printf \" World: 1'\\n\"; sleep 30",
+            "printf \"Publishing: 'Hello\"; sleep 0.02; printf \" World: 1'\\n\"; sleep 30",
             Some(Expect::substring("Publishing:")),
         );
         let o = s.watch(&rx, Instant::now(), |_, _| Ok(()));
@@ -1361,8 +1366,11 @@ pub(crate) mod tests {
         let _g = FLAG
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // The second piece lands far inside the bound (see the test above),
+        // and the line still never ends: the session grades it once
+        // `LINE_FINISH` has passed, with both pieces.
         let (mut s, rx, _d) = start(
-            "printf 'Publishing: x'; sleep 0.1; printf 'y'; sleep 30",
+            "printf 'Publishing: x'; sleep 0.02; printf 'y'; sleep 30",
             Some(Expect::substring("Publishing:")),
         );
         let t = Instant::now();
