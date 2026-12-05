@@ -260,7 +260,9 @@ test-generated-dir-guards:
 # AUTHORED and it drifted: `target-excluded-tests` reached 329 MB, untracked, at
 # the repo root — left by a gate on the merge-gating PR lane, which is the
 # `git add -A` hazard CLAUDE.md names. The required entries are DERIVED from the
-# call sites here rather than trusted to the list.
+# call sites here rather than trusted to the list, and from the
+# `scoped_target_dir` values in `.config/feature-lanes.toml` (#5565: a lane's
+# `target-zpico-matched-only/` was in neither).
 [private]
 scoped-target-dirs-ignored:
     @python3 scripts/check-scoped-target-dirs-ignored.py

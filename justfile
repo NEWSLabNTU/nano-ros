@@ -6469,8 +6469,8 @@ clean: clean-examples clean-fixtures
     # ROS-distrobox `$CARGO_TARGET_DIR-<suffix>`. `clean` is non-shebang so it
     # cannot source the helper; the same expansion is inlined here to remove
     # BOTH forms (the box variant is a no-op dup of the host one when unset).
-    rm -rf target-embedded target-zpico-multisession
-    rm -rf "${CARGO_TARGET_DIR:-$PWD/target}-embedded" "${CARGO_TARGET_DIR:-$PWD/target}-zpico-multisession"
+    rm -rf target-embedded target-zpico-multisession target-zpico-matched-only
+    rm -rf "${CARGO_TARGET_DIR:-$PWD/target}-embedded" "${CARGO_TARGET_DIR:-$PWD/target}-zpico-multisession" "${CARGO_TARGET_DIR:-$PWD/target}-zpico-matched-only"
     # Build-stage outputs under build/ (SDK installs preserved — see clean-setup).
     source scripts/build/build-root.sh
     rm -rf build/zephyr-fixtures "$(nros_build_dir "$NROS_KIND_QEMU_ZENOH_PICO")"

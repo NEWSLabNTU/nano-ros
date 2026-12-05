@@ -21,6 +21,12 @@ satisfied by a glob entry covering it (`/target-board-transport-variants-*/`).
 Python callers are scanned too: issue 2116's gate reached the helper from a
 `.py` file, which this scan could not see, so its ignore line was hand-added.
 
+A lane in `.config/feature-lanes.toml` declares its dir as DATA,
+`scoped_target_dir = "<suffix>"`, and `scripts/feature-lanes.py` passes it to
+the helper through an interpolation this scan cannot resolve. So those values
+are read too: #5565 found `target-zpico-matched-only/` (1.2 GiB) untracked at a
+runner's repo root, from a lane this gate never asked about.
+
 Self-tests run on the normal path (CLAUDE.md: a gate that works is not a gate
 that runs).
 """
@@ -58,6 +64,9 @@ SCANNED_NAMES = ("justfile",)
 # A tree with no scoped dir at all means the harvest broke, not that the tree is
 # clean: three recipes use one today, and `check workspace-all` is one of them.
 MIN_CALL_SITES = 3
+# #5565 — the lane table, whose `scoped_target_dir` values are suffixes too.
+LANES = ".config/feature-lanes.toml"
+LANE_DIR = re.compile(r'^\s*scoped_target_dir\s*=\s*"([^"]+)"', re.M)
 
 
 def tracked_files(root: Path) -> list[Path]:
@@ -95,6 +104,11 @@ def call_sites(root: Path) -> list[tuple[str, int, str]]:
         for n, code in enumerate(strip_comments(text, rel).split("\n"), 1):
             for m in CALL.finditer(code):
                 found.append((str(rel), n, m.group(1)))
+    lanes = root / LANES
+    if lanes.exists():
+        text = lanes.read_text(encoding="utf-8", errors="replace")
+        for m in LANE_DIR.finditer(text):
+            found.append((LANES, text.count("\n", 0, m.start()) + 1, m.group(1)))
     return found
 
 
@@ -136,8 +150,10 @@ def check(root: Path) -> tuple[list[str], int, int]:
         suffix = as_glob(suffix)
         wanted = f"/target-{suffix}/"
         if not covered(wanted, entries):
+            how = (f"`scoped_target_dir = \"{suffix}\"`" if rel == LANES
+                   else f"`nros_scoped_target_dir {suffix}`")
             findings.append(
-                f"{rel}:{line}: `nros_scoped_target_dir {suffix}` writes "
+                f"{rel}:{line}: {how} writes "
                 f"`target-{suffix}/` at the repo root, and the root `.gitignore` "
                 f"does not enumerate `{wanted}` -- build output `git status` "
                 f"reports as untracked (issue 1491)"
@@ -256,6 +272,20 @@ def self_test() -> int:
         "a Python comment naming the helper is not a call site",
         "/target/\n",
         {"scripts/x.py": '# nros_scoped_target_dir alpha\n'},
+        0,
+    )
+    case(
+        "a feature lane's scoped_target_dir with no ignore line is caught (#5565)",
+        "/target/\n/target-zpico-multisession/\n",
+        {".config/feature-lanes.toml": (
+            '[[lane]]\nscoped_target_dir = "zpico-multisession"\n'
+            '[[lane]]\nscoped_target_dir = "zpico-matched-only"\n')},
+        1,
+    )
+    case(
+        "a feature lane's scoped_target_dir with its ignore line is clean",
+        "/target/\n/target-zpico-matched-only/\n",
+        {".config/feature-lanes.toml": '[[lane]]\nscoped_target_dir = "zpico-matched-only"\n'},
         0,
     )
     case(
