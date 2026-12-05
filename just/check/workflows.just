@@ -1110,6 +1110,18 @@ workflow-setup-spelling:
 hook-repo-side-effects:
     @bash scripts/check-hook-repo-side-effects.sh
 
+# guideline: none -- the hook naming its own copy is a hook property, stated in issue 2929
+# Issue 2929 -- an ABSOLUTE `core.hooksPath` (it lives in the config every
+# linked worktree shares) made every worktree run the main checkout's
+# pre-push hook, two months old, and its refusals read as this checkout's.
+# The hook now refuses when the copy running is not the pushing checkout's
+# own, naming both and the one-command fix (`just setup-hooks`, which writes
+# the relative value). This builds a checkout, an older copy and a bare
+# remote, and pushes through each shape. No network; ~1 s.
+[private]
+prepush-hook-copy:
+    @bash scripts/check/check-prepush-hook-copy.sh
+
 # Issue 2958 -- the pre-push hook refuses a push whose working tree differs
 # from the commit it publishes (`scripts/lib/prepush-tree.sh`), because the
 # fast gates judge the tree and CI checks out the commit. Ten cases in a
