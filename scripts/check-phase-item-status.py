@@ -31,6 +31,19 @@ Rules:
    The baseline is lowered in its own periodic `--update` PR; `--report` shows
    how far it has fallen behind.
 
+4. A MAPPED doc, one whose phase moved to a GitHub tracking issue (phase-596
+   W11e), carries `**Tracking:** #N` under its title, and from then on the
+   tracking issue is the only live status (user ruling, 2026-12-02). So:
+   - its work items carry NO `- **Status:**` line (rules 1-3 do not apply);
+   - its Tracking line matches docs/issues/MIGRATED.jsonl's line for its
+     phase, `{"phase": N, "number": M}` (a work item's line, which also
+     names an `item`, is not a phase's);
+   - every phase MIGRATED.jsonl maps has a doc carrying its Tracking line.
+   With the issues mirror at hand (the last fetched copy; this gate never
+   fetches), the tracking issue must carry `C-tracking`, and an ARCHIVED
+   mapped doc's tracking issue must be closed. Without the mirror those two
+   are reported NOT VERIFIED, never failed.
+
 A self-test runs on every invocation.
 
     check-phase-item-status.py            # the gate
@@ -50,6 +63,10 @@ BASELINE = os.path.join(".config", "phase-item-status-baseline.txt")
 ITEM_RE = re.compile(r"^### (W\d+[a-z]?)\b.*$", re.M)
 NEXT_RE = re.compile(r"^#{2,3} ", re.M)
 STATUS_RE = re.compile(r"^- \*\*Status:\*\* ([A-Z]+)\b(.*)$", re.M)
+ANY_STATUS_RE = re.compile(r"^- \*\*Status:\*\*", re.M)
+TRACKING_RE = re.compile(r"^\*\*Tracking:\*\* #(\d+)\s*$", re.M)
+PHASE_RE = re.compile(r"^phase-(\d+)")
+MIGRATED = os.path.join("docs", "issues", "MIGRATED.jsonl")
 WORDS = {"OPEN", "DONE", "BLOCKED", "DROPPED"}
 NEEDS_REASON = {"DONE", "BLOCKED", "DROPPED"}
 
@@ -67,6 +84,12 @@ def items(text):
 def judge_doc(text, archived):
     """(unmarked item ids, hard errors)."""
     unmarked, errors = [], []
+    if TRACKING_RE.search(text):
+        for wid, body in items(text):
+            if ANY_STATUS_RE.search(body):
+                errors.append(f"{wid}: a status line in a doc with a Tracking line; the "
+                              f"tracking issue is the live status, so drop the line")
+        return unmarked, errors
     for wid, body in items(text):
         lines = STATUS_RE.findall(body)
         if not lines:
@@ -108,17 +131,90 @@ def read_baseline(root):
     return out
 
 
+def read_tracking(root):
+    """{phase: tracking issue number} from MIGRATED.jsonl's phase lines."""
+    out = {}
+    path = os.path.join(root, MIGRATED)
+    if os.path.isfile(path):
+        import json
+        with open(path, encoding="utf8") as fh:
+            for line in fh:
+                if line.strip():
+                    d = json.loads(line)
+                    if "phase" in d and "item" not in d and "old" not in d:
+                        out[int(d["phase"])] = int(d["number"])
+    return out
+
+
+def load_mirror(root):
+    """The last fetched issues mirror, or None (this gate never fetches)."""
+    sys.path.insert(0, os.path.join(ROOT, "scripts", "lib"))
+    try:
+        import issues_mirror
+        m = issues_mirror.load(root, fetch=False)
+    except Exception:  # noqa: BLE001 -- any failure to read is "not verified"
+        return None
+    return m if m.ok else None
+
+
+def judge_tracking(root, docs, mirror):
+    """(errors, notes) for rule 4 over [(name, rel, archived, text)]."""
+    errors, notes = [], []
+    want = read_tracking(root)
+    seen = set()
+    for name, rel, archived, text in docs:
+        got = TRACKING_RE.findall(text)
+        if not got:
+            continue
+        pm = PHASE_RE.match(name)
+        phase = int(pm.group(1)) if pm else None
+        if len(got) > 1:
+            errors.append(f"{rel}: {len(got)} Tracking lines, want one")
+            continue
+        num = int(got[0])
+        if phase not in want:
+            errors.append(f"{rel}: carries `**Tracking:** #{num}`, and MIGRATED.jsonl maps "
+                          f"no tracking issue for phase {phase}")
+            continue
+        if want[phase] != num:
+            errors.append(f"{rel}: carries `**Tracking:** #{num}`, MIGRATED.jsonl says "
+                          f"#{want[phase]}")
+            continue
+        seen.add(phase)
+        if mirror is None:
+            continue
+        row = mirror.get(num)
+        if row is None:
+            errors.append(f"{rel}: its tracking issue #{num} is not in the issues mirror")
+        else:
+            if "C-tracking" not in row.get("labels", []):
+                errors.append(f"{rel}: its tracking issue #{num} lacks the C-tracking label")
+            if archived and row.get("state") == "OPEN":
+                errors.append(f"{rel}: archived, and its tracking issue #{num} is still open")
+    for phase in sorted(set(want) - seen):
+        errors.append(f"MIGRATED.jsonl maps phase {phase} to #{want[phase]}, and no phase-"
+                      f"{phase} doc carries `**Tracking:** #{want[phase]}`")
+    if mirror is None and seen:
+        notes.append("NOT VERIFIED: the tracking issues' C-tracking label and an archived "
+                     "phase's closed issue (no issues mirror fetched here; "
+                     "`git fetch origin issues-mirror`)")
+    return errors, notes
+
+
 def measure(root):
     """name -> (rel, unmarked ids, errors)."""
     return {name: (rel, *judge_doc(text, archived)) for name, rel, archived, text in phase_docs(root)}
 
 
-def judge(root):
+def judge(root, mirror="load"):
     m = measure(root)
     if not m:
         return 1, ["found NO phase docs -- the gate would pass vacuously"]
     base = read_baseline(root)
     lines = []
+    t_errors, t_notes = judge_tracking(root, phase_docs(root),
+                                       load_mirror(root) if mirror == "load" else mirror)
+    lines += [f"  {e}" for e in t_errors]
     for name in sorted(m):
         rel, unmarked, errors = m[name]
         for e in errors:
@@ -133,7 +229,8 @@ def judge(root):
     # passes: lowering the baseline is a periodic `--update`, never a duty of
     # the PR that marked the items (see the module docstring).
     if lines:
-        return 1, ["phase work items without a valid status line:"] + lines + [
+        return 1, ["phase work items without a valid status line, or a Tracking line "
+                   "that disagrees:"] + lines + [
             "Each `### W<n>` item carries one line: `- **Status:** OPEN`, "
             "`DONE (<when, PR>)`, `BLOCKED (<what>)` or `DROPPED (<why>)`. "
             "Mark DONE only what is done."
@@ -141,7 +238,9 @@ def judge(root):
     total = sum(len(v[1]) for v in m.values())
     slack = sum(max(0, base.get(n, 0) - len(v[1])) for n, v in m.items())
     tail = f"; the baseline is {slack} above the tree (lower it with --update)" if slack else ""
-    return 0, [f"OK -- {len(m)} phase doc(s); {total} unmarked item(s) baselined{tail}."]
+    mapped = sum(1 for _, _, _, t in phase_docs(root) if TRACKING_RE.search(t))
+    return 0, [f"OK -- {len(m)} phase doc(s), {mapped} mapped to a tracking issue; "
+               f"{total} unmarked item(s) baselined{tail}."] + t_notes
 
 
 def self_test():
@@ -182,16 +281,56 @@ def self_test():
         # A status line after `## Order` belongs to no item.
         ("line outside any item", {active: doc.format(a=ok, b="text")}, 1),
     ]
+    # Rule 4: a mapped doc (phase-596 W11e).
+    mapped = "# Phase 901\n\n**Tracking:** #7\n\n### W1 -- a\n\n{a}\n### W2 -- b\n\ntext\n"
+    mig = os.path.join("docs", "issues", "MIGRATED.jsonl")
+    line7 = '{"phase": 901, "number": 7, "title": "t"}\n'
+    item8 = '{"phase": 901, "item": "W1", "number": 8, "title": "w"}\n'
+    cases += [
+        ("mapped, no item status, matching line", {active: mapped.format(a="x"),
+                                                   mig: line7 + item8}, 0),
+        ("mapped, an item still carries a status line",
+         {active: mapped.format(a=ok), mig: line7}, 1),
+        ("mapped, the Tracking line disagrees", {active: mapped.format(a="x"),
+                                                 mig: line7.replace("7,", "9,")}, 1),
+        ("mapped, MIGRATED has only the work item's line",
+         {active: mapped.format(a="x"), mig: item8}, 1),
+        ("MIGRATED maps a phase no doc carries", {active: doc.format(a=ok, b=ok), mig: line7}, 1),
+        ("archived mapped doc", {archived: mapped.format(a="x"), mig: line7}, 0),
+    ]
+
+    class FakeMirror:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def get(self, n):
+            return self.rows.get(int(n))
+    mirror_cases = [
+        ("the mirror: an open C-tracking issue", {active: mapped.format(a="x"), mig: line7},
+         FakeMirror({7: {"labels": ["C-tracking"], "state": "OPEN"}}), 0),
+        ("the mirror: no C-tracking label", {active: mapped.format(a="x"), mig: line7},
+         FakeMirror({7: {"labels": [], "state": "OPEN"}}), 1),
+        ("the mirror: archived with the issue still open", {archived: mapped.format(a="x"), mig: line7},
+         FakeMirror({7: {"labels": ["C-tracking"], "state": "OPEN"}}), 1),
+        ("the mirror: archived with the issue closed", {archived: mapped.format(a="x"), mig: line7},
+         FakeMirror({7: {"labels": ["C-tracking"], "state": "CLOSED"}}), 0),
+    ]
     bad = 0
+    for name, files, mirror, want in mirror_cases:
+        got = judge(tree(files), mirror)[0]
+        if got != want:
+            print(f"  self-test FAIL: {name}: exit {got}, want {want}")
+            bad += 1
     for name, files, want in cases:
-        got = judge(tree(files))[0]
+        got = judge(tree(files), None)[0]
         if got != want:
             print(f"  self-test FAIL: {name}: exit {got}, want {want}")
             bad += 1
     if bad:
-        print(f"check-phase-item-status self-test: {bad} of {len(cases)} case(s) FAILED")
+        print(f"check-phase-item-status self-test: {bad} of "
+              f"{len(cases) + len(mirror_cases)} case(s) FAILED")
         return 1
-    print(f"check-phase-item-status self-test: OK ({len(cases)} cases)")
+    print(f"check-phase-item-status self-test: OK ({len(cases) + len(mirror_cases)} cases)")
     return 0
 
 
