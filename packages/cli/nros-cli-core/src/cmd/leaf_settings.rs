@@ -366,11 +366,16 @@ pub fn build_command(img: &LeafImage) -> (PathBuf, Vec<String>) {
 /// and its alias `baremetal`) state different `NROS_BOARD` values, so a bringup
 /// holding both was refused (phase-535 W6). `None` keeps the board lookup, for
 /// the single-package road, whose leaf builds one image.
+///
+/// `rmw` is the image's RMW word, one of the owners it links (phase-581 W3):
+/// a package knob the board states is checked against the catalog of `dir`'s
+/// workspace and refused for a package the image does not link.
 pub(crate) fn board_fact_layer(
     dir: &Path,
     nano_ros_root: &Path,
     board: &str,
     image: Option<&str>,
+    rmw: Option<&str>,
     env: &mut BTreeMap<String, String>,
     path_env: &mut BTreeMap<String, PathBuf>,
 ) -> Result<()> {
@@ -389,7 +394,22 @@ pub(crate) fn board_fact_layer(
     }
     // Issue 2194 — and the board's KNOB rung, in the same layer, so no cargo
     // road can take the facts without it.
-    board_knob_layer(board, env, path_env)
+    let catalog = crate::knob_catalog::load_written_for(dir);
+    let linked = crate::knob_catalog::linked_owners(
+        rmw,
+        Some(board),
+        env.get("NROS_PLATFORM_NAME").map(String::as_str),
+        Some(nano_ros_root),
+    );
+    board_knob_layer(
+        board,
+        BoardPackages {
+            catalog: catalog.as_ref(),
+            linked: &linked,
+        },
+        env,
+        path_env,
+    )
 }
 
 /// Issue 1512 — the image's connect identity as cargo `[env]` rows. The
@@ -418,13 +438,14 @@ pub(crate) fn entry_identity_env(
 /// pools and under everything the image states.
 fn board_knob_layer(
     board: &str,
+    pkgs: BoardPackages<'_>,
     env: &mut BTreeMap<String, String>,
     path_env: &mut BTreeMap<String, PathBuf>,
 ) -> Result<()> {
     let Some(desc) = path_env.get("NROS_BOARD_TOML").cloned() else {
         return Ok(());
     };
-    for (k, (v, _)) in board_rung_from_file(&desc, board, BoardRungCarries::BoardOnly)? {
+    for (k, (v, _)) in board_rung_from_file(&desc, board, BoardRungCarries::BoardOnly, pkgs)? {
         path_env.remove(&k);
         env.insert(k, v);
     }
@@ -618,9 +639,10 @@ pub fn board_rung(
     nano_ros_root: Option<&Path>,
     board: &str,
     carries: BoardRungCarries,
+    pkgs: BoardPackages<'_>,
 ) -> Result<BoardRung> {
     match catalog.and_then(|c| crate::cmd::board_facts::resolve_board(c, board)) {
-        Some(d) => board_rung_of(d, nano_ros_root, board, carries),
+        Some(d) => board_rung_of(d, nano_ros_root, board, carries, pkgs),
         None => Ok(BoardRung::new()),
     }
 }
@@ -631,6 +653,7 @@ pub fn board_rung_of(
     nano_ros_root: Option<&Path>,
     board: &str,
     carries: BoardRungCarries,
+    pkgs: BoardPackages<'_>,
 ) -> Result<BoardRung> {
     let Some(src) = descriptor.source.as_deref() else {
         return Ok(BoardRung::new());
@@ -640,7 +663,77 @@ pub fn board_rung_of(
         (false, Some(root)) => root.join(src),
         (false, None) => return Ok(BoardRung::new()),
     };
-    board_rung_from_file(&path, board, carries)
+    board_rung_from_file(&path, board, carries, pkgs)
+}
+
+/// phase-581 W3 (RFC-0140 D5/D6) -- what a board's PACKAGE knobs
+/// (`[knobs.<owner>] <name>` for an owner the compiled registry does not
+/// hold) are checked against: the merged catalog of the image's workspace,
+/// and the owner words the image links. The same two inputs, and the same
+/// rule, as an image's own package knobs ([`app_rung`],
+/// [`crate::knob_catalog::refuse_unlinked_package_knobs`]).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BoardPackages<'a> {
+    /// The catalog `nros configure` / `nros sync` wrote; `None` when none is.
+    pub catalog: Option<&'a crate::knob_catalog::Catalog>,
+    /// [`crate::knob_catalog::linked_owners`] of the image.
+    pub linked: &'a [String],
+}
+
+/// phase-581 W3 -- one of a board's package knobs, checked against the
+/// catalog and rendered to its env row (always carried: no typed tenant
+/// reads it, so no `NROS_BOARD_TOML` delivers it).
+fn board_package_knob(
+    pkgs: BoardPackages<'_>,
+    board: &str,
+    key: &str,
+    value: &nros_orchestration_ir::leaf_system::KnobValue,
+) -> std::result::Result<(String, String), String> {
+    let (g, n) = key.rsplit_once('.').unwrap_or(("", key));
+    match package_knob_env_row(pkgs.catalog, "knobs", key, value) {
+        Some(Ok((env, rendered))) => {
+            let cat = pkgs.catalog.expect("a row was found in it");
+            let owner = cat
+                .knob(key)
+                .map(|r| r.owner().to_string())
+                .unwrap_or_default();
+            if !pkgs.linked.contains(&owner) {
+                let package = cat.owner_package(&owner).unwrap_or(owner.as_str());
+                return Err(format!(
+                    "`[knobs.{g}] {n}` is a knob of package {package} (owner `{owner}`), \
+                     which an image on board `{board}` here does not link: it links {}. \
+                     A board states it only for images whose rmw, board or platform is \
+                     `{owner}`.",
+                    if pkgs.linked.is_empty() {
+                        "no package".to_string()
+                    } else {
+                        pkgs.linked
+                            .iter()
+                            .map(|l| format!("`{l}`"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    }
+                ));
+            }
+            Ok((env, rendered))
+        }
+        Some(Err(e)) => Err(e),
+        None => Err(
+            package_retired_key(pkgs.catalog, "knobs", key).unwrap_or_else(|| match pkgs.catalog {
+                Some(_) => format!(
+                    "`[knobs.{g}] {n}` names no knob in the registry \
+                     (packages/tooling/nros-zephyr-build/knobs.toml) nor in any package \
+                     of this workspace's catalog"
+                ),
+                None => format!(
+                    "`[knobs.{g}] {n}` names no knob in the registry \
+                     (packages/tooling/nros-zephyr-build/knobs.toml), and no package \
+                     catalog is written for this workspace to check it against: run \
+                     `nros configure` first"
+                ),
+            }),
+        ),
+    }
 }
 
 /// [`board_rung`] over a descriptor file already located.
@@ -648,6 +741,7 @@ pub fn board_rung_from_file(
     path: &Path,
     board: &str,
     carries: BoardRungCarries,
+    pkgs: BoardPackages<'_>,
 ) -> Result<BoardRung> {
     use nros_board_common::platform_config::{BoardKnobsFile, is_board_only_knob};
     use nros_orchestration_ir::leaf_system::KnobValue;
@@ -656,7 +750,8 @@ pub fn board_rung_from_file(
     let mut rows = BoardRung::new();
     let mut errors = Vec::new();
     for (key, value) in &file.knobs.registry {
-        if carries == BoardRungCarries::BoardOnly && !is_board_only_knob(key) {
+        let package = file.knobs.package_keys.contains(key);
+        if carries == BoardRungCarries::BoardOnly && !package && !is_board_only_knob(key) {
             continue;
         }
         let v = match value {
@@ -665,6 +760,15 @@ pub fn board_rung_from_file(
             toml::Value::String(x) => KnobValue::Str(x.clone()),
             _ => continue,
         };
+        if package {
+            match board_package_knob(pkgs, board, key, &v) {
+                Ok((env, rendered)) => {
+                    rows.insert(env, (rendered, key.clone()));
+                }
+                Err(e) => errors.push(e),
+            }
+            continue;
+        }
         match knob_env_row("knobs", key, &v) {
             Ok((row, rendered)) => {
                 rows.insert(row.env.to_string(), (rendered, key.clone()));
@@ -1507,6 +1611,7 @@ pub fn write_shared(
         nano_ros_root,
         &img.board,
         None,
+        img.decl.rmw.as_deref(),
         &mut env,
         &mut path_env,
     )?;
@@ -1848,7 +1953,7 @@ mod tests {
     }
 
     /// A `LeafSystem` with only the fields a test cares about set.
-    fn decl(transport: Option<&str>, env: &[(&str, &str)]) -> LeafSystem {
+    pub(super) fn decl(transport: Option<&str>, env: &[(&str, &str)]) -> LeafSystem {
         LeafSystem {
             origin: leaf_system::Origin::SystemToml("/w/talker/system.toml".into()),
             test: None,
@@ -3055,11 +3160,12 @@ pub(crate) mod board_rung_tests {
     /// the RAM knobs phase-524 W3 measured. The queryable table is not one
     /// of them: it derives per image.
     pub(crate) fn expected(carries: BoardRungCarries) -> BTreeMap<String, String> {
-        let rows: BTreeMap<String, String> = board_rung_from_file(&descriptor(), BOARD, carries)
-            .expect("the descriptor's knobs render")
-            .into_iter()
-            .map(|(k, (v, _))| (k, v))
-            .collect();
+        let rows: BTreeMap<String, String> =
+            board_rung_from_file(&descriptor(), BOARD, carries, BoardPackages::default())
+                .expect("the descriptor's knobs render")
+                .into_iter()
+                .map(|(k, (v, _))| (k, v))
+                .collect();
         for (k, v) in [
             ("NROS_ENTITY_MAX_LARGE_SUBSCRIBERS", "0"),
             ("NROS_ENTITY_MAX_SUBSCRIBERS", "1"),
@@ -3109,7 +3215,13 @@ pub(crate) mod board_rung_tests {
             "[knobs.entity]\nmax_subscribers = 2\n[knobs.executor]\nmax_cbs = 4\n\
              [knobs.memory]\nheap_bytes = 4096\n",
         );
-        let only = board_rung_from_file(&p, "b", BoardRungCarries::BoardOnly).unwrap();
+        let only = board_rung_from_file(
+            &p,
+            "b",
+            BoardRungCarries::BoardOnly,
+            BoardPackages::default(),
+        )
+        .unwrap();
         assert_eq!(only["NROS_ENTITY_MAX_SUBSCRIBERS"].0, "2");
         assert_eq!(
             only["NROS_ZENOH_MAX_SUBSCRIBERS"].0, "2",
@@ -3121,7 +3233,9 @@ pub(crate) mod board_rung_tests {
                 "a typed tenant's key rides NROS_BOARD_TOML: {only:?}"
             );
         }
-        let every = board_rung_from_file(&p, "b", BoardRungCarries::Every).unwrap();
+        let every =
+            board_rung_from_file(&p, "b", BoardRungCarries::Every, BoardPackages::default())
+                .unwrap();
         assert_eq!(every["NROS_MEMORY_HEAP_BYTES"].0, "4096");
         assert_eq!(
             every["NROS_EXECUTOR_MAX_CBS"],
@@ -3129,10 +3243,119 @@ pub(crate) mod board_rung_tests {
         );
 
         let (_td, bad) = knobs_file("[knobs.entity]\nmax_subscribers = \"many\"\n");
-        let e = board_rung_from_file(&bad, "b", BoardRungCarries::Every)
+        let e = board_rung_from_file(&bad, "b", BoardRungCarries::Every, BoardPackages::default())
             .unwrap_err()
             .to_string();
         assert!(e.contains("[knobs.entity] max_subscribers"), "{e}");
+    }
+
+    /// The merged catalog of a workspace holding the out-of-tree acme RMW
+    /// fixture (`acme.pool_slots`, an int in 1..=64).
+    fn acme_catalog() -> crate::knob_catalog::Catalog {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(3)
+            .expect("repo root")
+            .join("packages/testing/nros-tests/fixtures/out-of-tree-rmw");
+        let scan = cargo_nano_ros::provider_scan::scan_roots(&[root]).unwrap();
+        let cat = crate::knob_catalog::build(&scan.providers).unwrap();
+        assert!(cat.knob("acme.pool_slots").is_some(), "fixture row present");
+        cat
+    }
+
+    /// phase-581 W3 (RFC-0140 D5/D6) -- a board's `[knobs.acme]` is checked
+    /// against the catalog and carried as its env row on every road, below
+    /// the image's own rung; a bad value is refused in the row's words.
+    #[test]
+    fn a_board_package_knob_reaches_the_image_below_its_own_rung() {
+        use nros_orchestration_ir::leaf_system::KnobValue;
+        let cat = acme_catalog();
+        let linked = vec!["acme".to_string(), "b".to_string()];
+        let pkgs = BoardPackages {
+            catalog: Some(&cat),
+            linked: &linked,
+        };
+        let (_td, p) = knobs_file("[knobs.acme]\npool_slots = 8\n");
+        for carries in [BoardRungCarries::BoardOnly, BoardRungCarries::Every] {
+            let rung = board_rung_from_file(&p, "b", carries, pkgs).unwrap();
+            assert_eq!(
+                rung["NROS_ACME_POOL_SLOTS"],
+                ("8".into(), "acme.pool_slots".into()),
+                "{carries:?}"
+            );
+        }
+        // The image's own statement outranks the board's.
+        let board = board_rung_from_file(&p, "b", BoardRungCarries::BoardOnly, pkgs).unwrap();
+        let below = image_layers_over(&super::tests::decl(None, &[]), &board, Some(&cat)).unwrap();
+        assert_eq!(below["NROS_ACME_POOL_SLOTS"], "8");
+        let mut own = super::tests::decl(None, &[]);
+        own.knobs
+            .insert("acme.pool_slots".into(), KnobValue::Int(3));
+        let over = image_layers_over(&own, &board, Some(&cat)).unwrap();
+        assert_eq!(over["NROS_ACME_POOL_SLOTS"], "3");
+        // A value the row does not admit is refused naming the board's table.
+        let (_td, big) = knobs_file("[knobs.acme]\npool_slots = 999\n");
+        let e = board_rung_from_file(&big, "b", BoardRungCarries::BoardOnly, pkgs)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("[knobs.acme] pool_slots = 999") && e.contains("1..=64"),
+            "{e}"
+        );
+    }
+
+    /// phase-581 W3 -- a board's key in a group neither the registry nor the
+    /// catalog holds is refused at the CLI, naming both; with no catalog
+    /// written, the refusal says to sync first.
+    #[test]
+    fn a_board_typo_group_is_refused_against_the_catalog() {
+        let cat = acme_catalog();
+        let linked = vec!["acme".to_string()];
+        let (_td, p) = knobs_file("[knobs.acmee]\npool_slots = 8\n");
+        let e = board_rung_from_file(
+            &p,
+            "b",
+            BoardRungCarries::BoardOnly,
+            BoardPackages {
+                catalog: Some(&cat),
+                linked: &linked,
+            },
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            e.contains("`[knobs.acmee] pool_slots` names no knob in the registry")
+                && e.contains("this workspace's catalog"),
+            "{e}"
+        );
+        let e = board_rung_from_file(&p, "b", BoardRungCarries::Every, BoardPackages::default())
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("`nros configure` first"), "{e}");
+    }
+
+    /// phase-581 W3 (RFC-0140 D6) -- a board's package knob of a package the
+    /// image does not link is refused naming the owner and what it links.
+    #[test]
+    fn a_board_package_knob_of_an_unlinked_owner_is_refused() {
+        let cat = acme_catalog();
+        let linked = vec!["zenoh".to_string(), "b".to_string()];
+        let (_td, p) = knobs_file("[knobs.acme]\npool_slots = 8\n");
+        let e = board_rung_from_file(
+            &p,
+            "b",
+            BoardRungCarries::BoardOnly,
+            BoardPackages {
+                catalog: Some(&cat),
+                linked: &linked,
+            },
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            e.contains("owner `acme`") && e.contains("does not link") && e.contains("`zenoh`"),
+            "{e}"
+        );
     }
 
     /// RFC-0049: the image's own knob outranks the board's, key by key, on
@@ -3192,7 +3415,16 @@ pub(crate) mod board_rung_tests {
         )
         .unwrap();
         let (mut env, mut path_env) = (BTreeMap::new(), BTreeMap::new());
-        board_fact_layer(td.path(), &repo(), BOARD, None, &mut env, &mut path_env).unwrap();
+        board_fact_layer(
+            td.path(),
+            &repo(),
+            BOARD,
+            None,
+            None,
+            &mut env,
+            &mut path_env,
+        )
+        .unwrap();
         for (k, v) in expected(BoardRungCarries::BoardOnly) {
             assert_eq!(env.get(&k), Some(&v), "{k}: the cargo roads' board layer");
         }
@@ -3218,6 +3450,7 @@ pub(crate) mod board_rung_tests {
             &repo(),
             "baremetal",
             None,
+            None,
             &mut env,
             &mut path_env,
         );
@@ -3232,6 +3465,7 @@ pub(crate) mod board_rung_tests {
                 &repo(),
                 want,
                 Some(image),
+                None,
                 &mut env,
                 &mut path_env,
             )

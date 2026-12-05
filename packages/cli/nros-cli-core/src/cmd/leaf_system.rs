@@ -743,31 +743,10 @@ pub fn run(args: LeafSystemArgs) -> Result<()> {
                     .ok_or_else(|| eyre!("--override {o}: expected ID=VALUE"))?;
                 overrides.insert(id.to_string(), v.to_string());
             }
-            // Issue 2194 -- the board's knob rung, every key: Zephyr carries
-            // no `NROS_BOARD_TOML`. Only when the board package applies to
-            // this build (issues 1782/2179, the condition its conf files and
-            // overlay take below).
-            let board_rung = if args.board.is_none()
-                && board_not_applied(catalog.as_ref(), &board, args.west_board.as_deref()).is_none()
-            {
-                crate::cmd::leaf_settings::board_rung(
-                    catalog.as_ref(),
-                    Some(root),
-                    &board,
-                    crate::cmd::leaf_settings::BoardRungCarries::Every,
-                )?
-            } else {
-                Default::default()
-            };
-            // Issue 2372 -- the RMW choice is the backend descriptor's
-            // `[rmw.zephyr] module_backend`, through the workspace's provider
-            // scan, so an out-of-tree backend resolves here as it does on
-            // `nros build`.
-            let rmws = crate::orchestration::rmw_index::for_dir(&dir)?;
             // phase-581 W3 (RFC-0140 D5/D6) -- the catalog `nros configure`
-            // wrote (the hook ran it just before), so the APP rung renders an
-            // out-of-tree package's knob, and one of a package this image
-            // does not link is refused.
+            // wrote (the hook ran it just before) and the owners this image
+            // links: the APP rung below and the board rung check a package's
+            // knob against both.
             let ws_root =
                 crate::cmd::image_facts::workspace_root_from(&dir).unwrap_or_else(|| dir.clone());
             let pkg = crate::knob_catalog::load_written(&ws_root);
@@ -781,6 +760,35 @@ pub fn run(args: LeafSystemArgs) -> Result<()> {
                 platform_word.as_deref(),
                 Some(root),
             );
+            // Issue 2194 -- the board's knob rung, every key: Zephyr carries
+            // no `NROS_BOARD_TOML`. Only when the board package applies to
+            // this build (issues 1782/2179, the condition its conf files and
+            // overlay take below).
+            let board_rung = if args.board.is_none()
+                && board_not_applied(catalog.as_ref(), &board, args.west_board.as_deref()).is_none()
+            {
+                crate::cmd::leaf_settings::board_rung(
+                    catalog.as_ref(),
+                    Some(root),
+                    &board,
+                    crate::cmd::leaf_settings::BoardRungCarries::Every,
+                    crate::cmd::leaf_settings::BoardPackages {
+                        catalog: pkg.as_ref(),
+                        linked: &linked,
+                    },
+                )?
+            } else {
+                Default::default()
+            };
+            // Issue 2372 -- the RMW choice is the backend descriptor's
+            // `[rmw.zephyr] module_backend`, through the workspace's provider
+            // scan, so an out-of-tree backend resolves here as it does on
+            // `nros build`.
+            let rmws = crate::orchestration::rmw_index::for_dir(&dir)?;
+            // phase-581 W3 (RFC-0140 D5/D6) -- the catalog `nros configure`
+            // wrote (the hook ran it just before), so the APP rung renders an
+            // out-of-tree package's knob, and one of a package this image
+            // does not link is refused.
             if let Some(cat) = &pkg {
                 crate::knob_catalog::refuse_unlinked_package_knobs(
                     cat,
@@ -863,19 +871,30 @@ pub fn run(args: LeafSystemArgs) -> Result<()> {
         // reaches its build script through the `NROS_BOARD_TOML` the board
         // facts hand it).
         None => {
+            let pkg = crate::knob_catalog::load_written_for(&dir);
+            let platform_word = catalog
+                .as_ref()
+                .and_then(|cat| crate::cmd::board_facts::resolve_board(cat, &board))
+                .map(|d| d.platform.kebab().to_string());
+            let linked = crate::knob_catalog::linked_owners(
+                leaf.rmw.as_deref(),
+                Some(board.as_str()),
+                platform_word.as_deref(),
+                root.as_deref(),
+            );
             let board_rung = crate::cmd::leaf_settings::board_rung(
                 catalog.as_ref(),
                 root.as_deref(),
                 &board,
                 crate::cmd::leaf_settings::BoardRungCarries::BoardOnly,
+                crate::cmd::leaf_settings::BoardPackages {
+                    catalog: pkg.as_ref(),
+                    linked: &linked,
+                },
             )?;
             (
                 None,
-                crate::cmd::leaf_settings::image_layers_over(
-                    &leaf,
-                    &board_rung,
-                    crate::knob_catalog::load_written_for(&dir).as_ref(),
-                )?,
+                crate::cmd::leaf_settings::image_layers_over(&leaf, &board_rung, pkg.as_ref())?,
             )
         }
     };

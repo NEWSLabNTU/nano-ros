@@ -1,0 +1,1 @@
+A board descriptor can state a knob of a package its images link, as `[knobs.<owner>] <name>`, the same spelling an image uses. `nros` checks it against the workspace's package catalog (its type and range, and that the image links the package) and passes it to the package's build below the image's own value. A build run outside `nros` warns that such a knob was not checked.
