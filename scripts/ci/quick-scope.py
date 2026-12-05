@@ -40,13 +40,24 @@ lane never tests (`nros-tests`, the integration crate, and the `-cffi` shims
 targets, but none of its tests run, because they need fixtures. The queue's
 batch run and the matrix lanes remain the verdict for those.
 
+WHAT `rdeps()` SELECTS. nextest's `rdeps(=<pkg>)` is the package plus every
+package that depends on it, directly or not, over the graph nextest reads from
+`cargo metadata --format-version=1 --all-features --filter-platform <host>`.
+So a change to a leaf crate (nothing depends on it) runs that crate's tests
+alone, and a change to a core crate runs every member that reaches it.
+`--explain` prints that set per workspace from the same graph, without
+building anything; it is a preview, and `cargo nextest list -E` is the answer.
+
 Usage:
-  quick-scope.py [--base <ref>]    the local tree against the merge base
+  quick-scope.py [--base <ref>]             the local tree against the merge base
+  quick-scope.py --explain [--base <ref>]   ... and the packages whose tests run
   quick-scope.py --self-test
 Prints the tier on line 1 and one reason on line 2. For `quick` it then prints
 one line per workspace with work: `<workspace-dir>\t<pkg> <pkg>...`, the
-changed packages, where `.` is the root workspace and `*` means every package. Exits 0, except 2 on a
-usage error.
+changed packages, where `.` is the root workspace and `*` means every package.
+`--explain` adds, per workspace, the packages `rdeps()` selects and the ones
+the unit lane excludes. Exits 0, except 2 on a usage error and 1 when
+`--explain` cannot read a workspace's dependency graph.
 """
 from __future__ import annotations
 
@@ -62,6 +73,11 @@ REPO = Path(__file__).resolve().parents[2]
 # package in a workspace NOT listed here is outside every known package, which
 # is `full`.
 WORKSPACES = (".", "packages/cli", "packages/runners")
+
+# Packages the unit lane never runs in the root workspace (`test-unit`'s and
+# `ci quick`'s `--exclude`s, just/ci.just): they need fixtures or features a
+# workspace run does not turn on. `--explain` reports them, it does not hide them.
+UNIT_EXCLUDED = {".": ("nros-tests", "nros-rmw-xrce-cffi", "nros-rmw-xrce-cffi-staticlib")}
 
 # Workspace-wide inputs inside a package tree (see the module doc).
 WIDE_NAMES = {"Cargo.lock"}
@@ -162,6 +178,72 @@ def scope(paths: list[str], is_doc, pkgs: dict[str, tuple[str, str]],
         {w: sorted(v) for w, v in by_ws.items()}
 
 
+def rdeps(reverse: dict[str, set[str]], seeds) -> set[str]:
+    """nextest's `rdeps(=s)` for every seed, unioned: the seeds and everything
+    that depends on one of them, transitively. `reverse` maps a package to the
+    packages that depend on it directly."""
+    out = set(seeds)
+    stack = list(out)
+    while stack:
+        for up in reverse.get(stack.pop(), ()):
+            if up not in out:
+                out.add(up)
+                stack.append(up)
+    return out
+
+
+def host_triple() -> str:
+    r = subprocess.run(["rustc", "-vV"], cwd=REPO, capture_output=True, text=True,
+                       check=True)
+    for ln in r.stdout.splitlines():
+        if ln.startswith("host: "):
+            return ln.split(" ", 1)[1].strip()
+    raise Unmeasured("rustc -vV names no host triple")
+
+
+def reverse_graph(workspace: str) -> tuple[set[str], dict[str, set[str]]]:
+    """`(members, {package: its direct dependents})` from the graph nextest
+    reads (the module doc). Every edge kind counts: a dev-dependency puts the
+    dependent's tests in `rdeps()` too, which is the point."""
+    cmd = ["cargo", "metadata", "--offline", "--format-version=1", "--all-features",
+           "--filter-platform", host_triple()]
+    try:
+        r = subprocess.run(cmd, cwd=REPO / workspace, capture_output=True, text=True,
+                           timeout=300)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise Unmeasured(f"cargo metadata in {workspace}: {e}") from e
+    if r.returncode != 0:
+        raise Unmeasured(f"cargo metadata in {workspace} exited {r.returncode}: "
+                         f"{r.stderr.strip()[:300]}")
+    md = json.loads(r.stdout)
+    name = {p["id"]: p["name"] for p in md["packages"]}
+    members = {name[i] for i in md["workspace_members"]}
+    reverse: dict[str, set[str]] = {}
+    for node in md["resolve"]["nodes"]:
+        for d in node["deps"]:
+            reverse.setdefault(name[d["pkg"]], set()).add(name[node["id"]])
+    return members, reverse
+
+
+def explain(sc: dict[str, list[str]]) -> int:
+    """Print, per workspace, what `rdeps()` selects for these changed packages."""
+    rc = 0
+    for ws, changed in sorted(sc.items()):
+        try:
+            members, reverse = reverse_graph(ws)
+        except (Unmeasured, subprocess.CalledProcessError) as e:
+            print(f"{ws}\tcannot explain: {e}")
+            rc = 1
+            continue
+        sel = members if "*" in changed else rdeps(reverse, changed) & members
+        excluded = sorted(sel & set(UNIT_EXCLUDED.get(ws, ())))
+        run = sorted(sel - set(excluded))
+        print(f"{ws}\ttests of {len(run)} of {len(members)} member(s): {' '.join(run)}")
+        if excluded:
+            print(f"{ws}\tselected, not run by the unit lane: {' '.join(excluded)}")
+    return rc
+
+
 def self_test(quiet: bool = False) -> int:
     pkgs = {
         "packages/core/nros-node": (".", "nros-node"),
@@ -201,6 +283,33 @@ def self_test(quiet: bool = False) -> int:
          "quick", {".": ["nros-core"], "packages/cli": ["*"]}),
     ]
     fail = 0
+    # What `rdeps()` selects, on a graph shaped like ours: a core crate with a
+    # chain above it, a leaf nothing depends on, and a dev-dependency edge.
+    reverse = {"core": {"node", "serdes-test"}, "node": {"nros"}, "nros": {"board"},
+               "util": {"node"}}
+    rcases = [
+        ("a leaf runs its own tests only", ["board"], {"board"}),
+        ("a core crate runs everything that reaches it", ["core"],
+         {"core", "node", "serdes-test", "nros", "board"}),
+        ("two seeds union", ["util", "board"], {"util", "node", "nros", "board"}),
+    ]
+    for name, seeds, want in rcases:
+        got = rdeps(reverse, seeds)
+        ok = got == want
+        fail |= not ok
+        if not quiet or not ok:
+            print(f"  {'ok  ' if ok else 'FAIL'} {name}: {sorted(got)}",
+                  file=sys.stderr if quiet else sys.stdout)
+    # Negative control: run the same cases with a selector that takes the
+    # changed packages alone (`package(=x)`, no dependents). The core case must
+    # refuse it, or the table could not tell `rdeps()` from a selector that
+    # misses every dependent.
+    caught = [n for n, seeds, want in rcases if set(seeds) != want]
+    if "a core crate runs everything that reaches it" not in caught:
+        print("  FAIL negative control: package(=x) passes the core case", file=sys.stderr)
+        fail = 1
+    elif not quiet:
+        print(f"  ok   negative control: package(=x) fails {len(caught)} case(s), core included")
     for name, paths, want, want_scope in cases:
         got, why, sc = scope(paths, is_doc, pkgs, links, cli_dirs)
         ok = got == want and sc == want_scope
@@ -222,13 +331,17 @@ def self_test(quiet: bool = False) -> int:
         print("quick-scope self-test: FAILED", file=sys.stderr)
         return 1
     if not quiet:
-        print(f"quick-scope self-test: OK ({len(cases)} cases, plus quick-filter.sh's)")
+        print(f"quick-scope self-test: OK ({len(cases)} scope cases, {len(rcases)} rdeps "
+              "cases and a negative control, plus quick-filter.sh's)")
     return 0
 
 
 def main(argv: list[str]) -> int:
     if argv[:1] == ["--self-test"]:
         return self_test()
+    want_explain = argv[:1] == ["--explain"]
+    if want_explain:
+        argv = argv[1:]
     if argv and not (argv[0] == "--base" and len(argv) == 2):
         print(__doc__, file=sys.stderr)
         return 2
@@ -268,6 +381,9 @@ def main(argv: list[str]) -> int:
     print(why)
     for w, names in sorted(sc.items()):
         print(f"{w}\t{' '.join(names)}")
+    if want_explain and t == "quick":
+        print("--- what rdeps() selects ---")
+        return explain(sc)
     return 0
 
 
