@@ -237,6 +237,16 @@ must print no `REFUSED` line once the 06:00 `run-matrix` finishes, about 10:30 U
    them and the failed jobs were re-run. The class is
    [issue 3122](../issues/3122-fixture-tree-carries-main-state-onto-release-branch.md).
 
+   After that clean-up, tier 2 passed and the pairwise cover had two real failures. Neither
+   reproduced against the evidence: each test passed at the previous branch head, and the
+   contract-monitor test also passed in tier 2 at the same commit. The XRCE talker's start
+   deadline is too tight under the lane's load
+   ([issue 3126](../issues/3126-c-xrce-talker-start-deadline-tight.md)), and the compliant
+   contract-monitor pair asserts a rule that measures host scheduling
+   ([issue 3127](../issues/3127-contract-monitor-compliant-pair-jitter-diag-under-load.md)).
+   Under RFC-0148 D4 these are flakes: each gets an issue and a fix on `main`, and the failed
+   jobs ran once more.
+
 ### W4 -- publish (the user's step)
 
 - **Status:** OPEN, the user dispatches it.
