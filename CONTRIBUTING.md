@@ -9,9 +9,10 @@ maintainer box and is not something an outside contributor is expected to own.
 So this page exists mainly to answer one question honestly: **what are you
 actually on the hook for verifying, and what are you not?**
 
-The answer is `just ci-l1`. Roughly six minutes, no SDK, no QEMU, no cross
-toolchain, and it builds no fixtures. That is the whole obligation. Everything
-below is context around that one line.
+The answer is `just ci quick`. It needs no SDK, no QEMU and no cross
+toolchain, and it builds no fixtures. Your diff picks how much it runs: seconds
+for a documentation change, up to roughly six minutes for anything else. That is
+the whole obligation. Everything below is context around that one line.
 
 Related reading, in the order it becomes useful:
 
@@ -113,34 +114,52 @@ the reverted change, so enqueueing it silently re-introduces the defect.
 ## 3. Verify — this is the part people get wrong
 
 ```sh
-just ci-l1
+just format
+just ci quick
 ```
 
-That is it. It is `check-cli-fresh check-fast check-build check-api-parity`
-followed by `test-unit`. **Measured at 354 s (5.9 min)** on a developer machine;
-expect longer on a cold `target/` or a laptop.
+That is it. `just ci quick` looks at your diff and runs the tier it earns:
 
-Why this specific verb and not `just ci`:
+- **Documentation only** (anything under `book/`, and any `*.md` that no Rust
+  source reads): `just check fast`, the source gates. Seconds to a few minutes.
+- **A change inside one or more packages:** `check fast`, plus clippy and the
+  unit tests of the changed packages and of every package that depends on them.
+- **Anything else** (a root `Cargo.toml`, a lock file, a toolchain file, the
+  `justfile`, a submodule pin): the full `just ci gate`, which is the source
+  gates, the compile checks and every unit test. Measured at about six minutes
+  on a developer machine; expect longer on a cold `target/` or a laptop.
+
+To see which tier your diff earns, and which packages' tests it will run,
+without building anything:
+
+```sh
+python3 scripts/ci/quick-scope.py --explain
+```
+
+Why this verb and not `just ci`:
 
 - **It builds no fixtures.** Only `just test` and `just test-all` depend on
-  `_require-fixtures-ready`. That was always true of this tree and was simply
-  never exposed as a verb — 74 of 163 test files never call a fixture resolver
-  at all, and were gated behind a precondition they did not need.
-- **It needs no SDK, no QEMU and no cross toolchain.** Which is precisely what
-  makes it runnable on a fresh clone by someone who is not provisioned for
-  embedded work.
-- **It is not a formality.** In its first two runs it caught two reds already
-  sitting on `main`: three clippy `-D warnings` errors and an unregenerated pool
-  inventory. Neither was caught by anything else that runs on a push.
+  prebuilt fixtures. 74 of 163 test files never call a fixture resolver at all.
+- **It needs no SDK, no QEMU and no cross toolchain.** That is what makes it
+  runnable on a fresh clone by someone who is not provisioned for embedded work.
+- **The merge queue runs the rest.** It runs the full compile-and-unit tier on
+  every batch before anything lands, so a narrower local run is safe: a break
+  it misses is caught before merge, never after.
 
-If `check-cli-fresh` fails immediately, your `nros` CLI is out of date relative
-to its source closure. Run `just setup-cli` and try again. Any pull, rebase or
-`git stash push`/`pop` re-stales it, because those rewrite tracked file mtimes.
+If it stops before running anything, with `[FAIL] N unmet provisioning
+precondition(s)`, it lists every missing piece at once and the command that
+provides each: a submodule (`just setup-worktree`), this checkout's `nros` CLI
+(`just setup-cli`), the launch resolver (`just setup-launch-resolve`), or a
+store tool whose pinned version is not installed (the `store-pins` lines above
+it name the tool and the `nros setup` command that installs it). Run them in
+that order and try again. Any pull, rebase or
+`git stash push`/`pop` re-stales the CLI, because those rewrite tracked file
+mtimes.
 
 ### The ceiling, stated plainly
 
-The lanes are numbered L0 through L6. `just ci-l1` covers L0 (the buildless
-gates) and L1 (compile, lint, unit tests). The five above it — L2
+The lanes are numbered L0 through L6. `just ci quick` covers L0 (the buildless
+gates) and, as far as your diff reaches, L1 (compile, lint, unit tests). The five above it — L2
 host-executable platforms, L3 cross builds, L4 QEMU runs, L5 live ROS 2
 interop, L6 real hardware — **you cannot run, and must not claim to have.**
 
@@ -150,15 +169,16 @@ absent this paragraph, run the lane it *can* run, see green, and report that
 Zephyr works. Nothing in that sequence built anything for Zephyr. The green was
 real and the conclusion was fabricated.
 
-> **"`just ci-l1` passed" is a complete and respectable answer.**
+> **"`just ci quick` passed (tier: quick)" is a complete and respectable answer.**
 > **"CI passed" is not**, when the five lanes above it never ran.
 
-State the verb you ran, verbatim, and stop there.
+State the verb you ran, verbatim, and the tier it printed on its first line,
+and stop there.
 
 ### Some of L1 will skip on your machine, and that is a thing to report
 
-`ci-l1` degrades gracefully rather than failing on a host that lacks optional
-pieces, which is what makes it runnable at all — but it means a green on your
+When your diff earns the full tier, `ci quick` runs `just ci gate`, which
+degrades gracefully rather than failing on a host that lacks optional pieces, which is what makes it runnable at all — but it means a green on your
 laptop covers less than a green on a maintainer's box:
 
 - `check-rmw-cyclonedds` prints `Cyclone DDS skip: submodule not initialised`

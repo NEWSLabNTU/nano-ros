@@ -74,3 +74,64 @@ export NROS_ZEPHYR_WORKSPACE=/path/to/zephyr-workspace
 # Verify west is available
 west --version
 ```
+
+## Gate: `store-pins: REFUSED` or `store-pins: WARNING`
+
+**Symptom**: `just ci gate` or `just ci quick` stops before running any lane:
+
+```
+store-pins: REFUSED — 1 required tool(s) are in the store (/home/you/.nros/store) but not at this checkout's pin:
+    xrce-agent       pin 1.2.0 absent (present: 1.1.0) -> nros setup --tool xrce-agent
+```
+
+or goes on after a warning:
+
+```
+store-pins: WARNING — 1 opt-in tool(s) are in the store (...) but not at this checkout's pin, so they are OFF PATH for this run:
+    sccache          pin 0.9.0 absent (present: 0.8.0) -> nros setup --tool sccache
+```
+
+**Cause**: `activate.sh` puts a store tool on `PATH` only at the version this
+checkout's `nros-sdk-index.toml` pins. The store has the tool, but at another
+version, usually because a sibling checkout or an older checkout provisioned
+it. A required tool missing from `PATH` would make the gate's verdict about a
+different toolchain, so the gate refuses. An opt-in tool (sccache) only costs
+speed: without it every compile is uncached.
+
+**Solution**: run the command each line names, then re-run the gate:
+
+```bash
+nros setup --tool xrce-agent
+```
+
+`bash scripts/check/check-store-pins.sh --live` repeats the check alone.
+
+## Gate: the `gate host share` line, and a gate on a busy host
+
+**What it prints**: every gate's first lines say how much of the host it took:
+
+```
+gate host share: nproc 80, load1 22.9 at gate start -> NROS_GATE_TOKENS=57, NROS_GATE_JOBS=57 (free CPUs, floor 20; ...)
+```
+
+The gate sizes its build-token pool and its nextest job count from the CPUs
+nothing else is using: `nproc` minus the 1-minute load, never below a floor of
+a quarter of the CPUs (at least 4). It measures once, at gate start, and every
+lane inherits the numbers.
+
+**On a busy host** (load above half the CPUs) it adds a warning and the top
+runnable work by user and command name:
+
+```
+gate host share: WARNING -- this host is already busy (load1 52.0 > 40, half of 80 CPUs). Long lanes may run past their timeout; a red here can be the host's. ...
+```
+
+Treat a red from such a run as no verdict until it reproduces on a quiet host:
+long build lanes can run past their nextest timeout on CPU starvation alone.
+
+**Knobs**:
+
+- `NROS_GATE_TOKENS` / `NROS_GATE_JOBS`: set both to choose the size yourself;
+  the measurement is then skipped.
+- `NROS_GATE_MAX_LOAD=<n>`: refuse to start (exit 3, `gate host share:
+  REFUSED`) when the 1-minute load is above `<n>`. Off by default.
