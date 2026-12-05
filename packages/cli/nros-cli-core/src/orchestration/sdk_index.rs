@@ -1561,6 +1561,30 @@ pub struct ToolSource {
     /// would turn a working recipe into a compile error.
     #[serde(default)]
     pub respect_toolchain: bool,
+    /// A second build from the same tree, on the hosts it names, into the same
+    /// prefix: `[tool.<t>.source.extra]`.
+    #[serde(default)]
+    pub extra: Option<ToolSourceExtra>,
+}
+
+// Issue 2852's follow-up -- QEMU's user mode (`qemu-aarch64`, which runs the
+// linux-aarch64-musl board's images on an x86_64 host) must be a STATIC
+// build, so it cannot share the system emulators' configure (dynamic, with
+// the bundled glib and slirp). The prebuilt's build script
+// (nano-ros-sdk's build-qemu.sh) reads this same table, so the two roads
+// build the same binary.
+/// A second build from a tool's source tree, into the same prefix, after the
+/// first: its own `configure` and `install`, run only on `hosts`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToolSourceExtra {
+    /// The host keys it runs on (`linux-x86_64`); elsewhere it is skipped.
+    pub hosts: Vec<String>,
+    /// Configure step, from the source tree's root; `{prefix}` is the
+    /// install prefix.
+    pub configure: String,
+    /// Build + install step, from the source tree's root.
+    pub install: String,
 }
 
 /// A package compiled with the user's app for their chosen target.
