@@ -38,7 +38,8 @@ that; never escalate to it on your own (see Guardrails).
   header line is the `<sha>` every later step diffs against. (Older logs
   without one: use the `origin/main at <sha>` their header names.)
 - List open + archived issues so already-tracked findings are not re-filed:
-  `just issues [text]` (offline, ~20 ms), plus `docs/issues/archived/`.
+  `just issues [text]` (offline, from the issues mirror), plus the frozen
+  `docs/issues/archived/` from before the migration.
 - Work in a worktree branched from a fresh `origin/main` (`git fetch origin`),
   never in a dirty main checkout.
 - Where a guideline names a gate, the rule is enforced: do not re-judge
@@ -143,12 +144,11 @@ Write `docs/development/audit-findings-<YYYY-MM-DD>.md`:
 
 ### 5. File issues
 
-For each confirmed **P1/P2** finding that is not already tracked: reserve the
-id with `just issue-new <slug>` — never by reading the highest number, which
-races parallel sessions (seven collisions) — then fill in the file it creates
-(frontmatter per `docs/issues/README.md`) and link the finding. Do NOT edit an
-issue index: `docs/issues/open.md` is a generated, gitignored artifact (issue
-0884). **P3 findings stay in the findings doc** — do not file.
+For each confirmed **P1/P2** finding that is not already tracked: open a
+GitHub issue with `gh issue create`, with its `A-` area, `C-` kind and `P-`
+priority labels, and link the finding to the number GitHub gives it. Never
+write a file in `docs/issues/`, which is frozen since the migration (RFC-0149
+D3). **P3 findings stay in the findings doc** — do not file.
 
 ### 6. Land
 
