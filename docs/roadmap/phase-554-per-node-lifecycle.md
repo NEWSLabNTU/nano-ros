@@ -11,7 +11,7 @@ and unblocks the lifecycle lab of
 (W10-W14) adds the callbacks.
 
 RFC-0128 becomes Stable only after W0's three upstream verifications (W15).
-Each item is claimed with `just claim phase-554-wN` before it starts.
+Each item is claimed with a `/claim` comment on its work-item issue before it starts.
 
 Every message an item adds that a user can see names the node, the knob or the
 transition, and carries no issue, phase or RFC id (user ruling 2026-11-12).

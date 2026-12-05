@@ -6,7 +6,7 @@ cameras and other job devices as executor event sources, behind a C port ABI
 that board packages implement and an opt-in companion package that node
 authors use. The ROS-counterpart user API is unchanged.
 
-Each item is one PR, claimed with `just claim phase-579-wN` before it starts.
+Each item is one PR, claimed with a `/claim` comment on its work-item issue before it starts.
 No item starts before the user accepts RFC-0139.
 
 ## Why

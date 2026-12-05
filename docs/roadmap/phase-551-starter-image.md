@@ -13,7 +13,7 @@ Supersedes [phase-523](phase-523-education-labs-adoption-probes.md) W2 (the
 instructor image and the semester pin): the instructor image is now one
 audience of a general starter image. Each item names the RFC-0127 question
 that gates it ("Gate:"); an item gated on an unruled question does not start.
-Each item is claimed with `just claim phase-551-wN` before it starts.
+Each item is claimed with a `/claim` comment on its work-item issue before it starts.
 
 ---
 
