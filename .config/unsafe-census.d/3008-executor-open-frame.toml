@@ -1,0 +1,16 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-node"
+kind = "block"
+from = 952
+delta = 8
+reason = "Issue 3008: Executor::open runs in one out-of-line body (open_owning, unsafe under open_in's backing contract), with the default-backing hand-off behind the OpenHandoff trait (four unsafe fns: give-back on a failed open, and take into owned_backing) plus take_default_backing, and their call sites."
+
+[[change]]
+crate = "nros-node"
+kind = "fn"
+from = 290
+delta = 8
+reason = "Issue 3008: Executor::open runs in one out-of-line body (open_owning, unsafe under open_in's backing contract), with the default-backing hand-off behind the OpenHandoff trait (four unsafe fns: give-back on a failed open, and take into owned_backing) plus take_default_backing, and their call sites."
