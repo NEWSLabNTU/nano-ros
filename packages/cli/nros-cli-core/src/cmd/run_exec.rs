@@ -215,9 +215,11 @@ pub struct ExecArgs {
     pub timeout: Option<f64>,
     /// What serves the image's link on this host: `auto` starts the zenoh
     /// router or the XRCE agent when the link needs one here (reusing a zenoh
-    /// router already listening there), `none` starts nothing, a locator
-    /// names a router that is already running.
-    #[arg(long, value_name = "auto|none|LOCATOR", default_value = "auto")]
+    /// router already listening there), `own` starts a zenoh router of this
+    /// run's own on a free port and points a host image at it (`nros test`'s
+    /// default), `none` starts nothing, a locator names a router that is
+    /// already running.
+    #[arg(long, value_name = "auto|own|none|LOCATOR", default_value = "auto")]
     pub router: String,
     /// Run a host image under this command (`--prefix 'valgrind -q'`).
     #[arg(long, value_name = "CMD")]
@@ -255,6 +257,10 @@ impl ExecArgs {
 pub enum RouterMode {
     /// Start what the link needs, if anything.
     Auto,
+    // Issue 3045.
+    /// As `Auto`, but a host image's zenoh router is this run's own, on a
+    /// free port, never one already running.
+    Own,
     /// Start nothing.
     None,
     /// A router already running at this locator.
@@ -270,6 +276,7 @@ impl RouterMode {
     pub fn parse(s: &str) -> Result<Self, String> {
         match s {
             "auto" => Ok(RouterMode::Auto),
+            "own" => Ok(RouterMode::Own),
             "none" => Ok(RouterMode::None),
             loc if loc.split_once('/').is_some_and(|(p, a)| {
                 !p.is_empty() && !a.is_empty() && p.chars().all(|c| c.is_ascii_lowercase())
@@ -278,7 +285,7 @@ impl RouterMode {
                 Ok(RouterMode::External(loc.to_string()))
             }
             other => Err(format!(
-                "`--router {other}`: expected `auto`, `none` or a locator such as \
+                "`--router {other}`: expected `auto`, `own`, `none` or a locator such as \
                  `tcp/127.0.0.1:7447`"
             )),
         }
@@ -482,7 +489,7 @@ pub fn host_side(plan: &RunPlan, mode: &RouterMode) -> HostSide {
     match mode {
         RouterMode::None => return HostSide::Nothing("`--router none`".into()),
         RouterMode::External(l) => return HostSide::Nothing(format!("the router at {l}")),
-        RouterMode::Auto => {}
+        RouterMode::Auto | RouterMode::Own => {}
     }
     // Issue 2381 -- the RMW's declared host peer decides, never its name.
     let rmw = link.rmw.as_deref().unwrap_or("the image's");
@@ -846,6 +853,32 @@ pub(crate) fn plan_router_with(
         }
     }
     Ok(RouterStart::Start { listen, connect })
+}
+
+// Issue 3045.
+/// Whether `--router own` gives this plan's zenoh router a port of its own.
+/// Only a host process: it reads `NROS_LOCATOR` at launch, so
+/// it can be pointed at any port. An emulator dials the locator its image was
+/// built with, so it keeps `auto`'s router until the run can forward that
+/// address to another port.
+#[must_use]
+pub fn owns_its_router(plan: &RunPlan, mode: &RouterMode) -> bool {
+    *mode == RouterMode::Own && plan.target.host && plan.target.emulator.is_none()
+}
+
+/// A loopback endpoint nothing listens on, for a run's own router.
+///
+/// The kernel picks the port; it is released before the router binds it, so
+/// another process can take it in between. The router's start check names
+/// that case ("is the port taken?").
+fn free_loopback_endpoint() -> Result<String, String> {
+    let l = std::net::TcpListener::bind(("127.0.0.1", 0))
+        .map_err(|e| format!("finding a free port for this run's router: {e}"))?;
+    let port = l
+        .local_addr()
+        .map_err(|e| format!("finding a free port for this run's router: {e}"))?
+        .port();
+    Ok(format!("tcp/127.0.0.1:{port}"))
 }
 
 fn wait_for_tcp(port: u16, within: Duration) -> bool {
@@ -1470,6 +1503,9 @@ pub fn execute_report_gated(
     let mut required = Vec::new();
 
     // ---- the host side of the link, when it can start first -------------
+    // Issue 3045: under `--router own`, the locator of the router this run
+    // started for a host image, handed to the image as `NROS_LOCATOR`.
+    let mut own_locator: Option<String> = None;
     let side = host_side(plan, &mode);
     match &side {
         HostSide::Unstated(why) => return fail(exit::PLAN_UNRESOLVED, why),
@@ -1479,7 +1515,30 @@ pub fn execute_report_gated(
             }
         }
         HostSide::ZenohListen(endpoint) => 'router: {
-            let (listen, connect) = match plan_router(endpoint) {
+            let mut endpoint = endpoint.clone();
+            if owns_its_router(plan, &mode) {
+                endpoint = match free_loopback_endpoint() {
+                    Ok(e) => e,
+                    Err(e) => return fail(exit::RUNNER_FAILED, &e),
+                };
+                own_locator = Some(endpoint.clone());
+            } else if mode == RouterMode::Own {
+                eprintln!(
+                    "nros {}: the emulator dials the locator its image was built with, so \
+                     this run serves {endpoint} as `--router auto` does",
+                    verb_word(plan.verb)
+                );
+            }
+            let endpoint = &endpoint;
+            let planned = if own_locator.is_some() {
+                Ok(RouterStart::Start {
+                    listen: vec![endpoint.clone()],
+                    connect: Vec::new(),
+                })
+            } else {
+                plan_router(endpoint)
+            };
+            let (listen, connect) = match planned {
                 Ok(RouterStart::Reuse(at)) => {
                     eprintln!(
                         "nros {}: reusing the zenoh router already listening on {at} (it \
@@ -1549,6 +1608,9 @@ pub fn execute_report_gated(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if let RouterMode::External(l) = &mode {
+        cmd.env("NROS_LOCATOR", l);
+    }
+    if let Some(l) = &own_locator {
         cmd.env("NROS_LOCATOR", l);
     }
     // A stated console command attaches the console instead of the runner
@@ -1949,6 +2011,7 @@ mod tests {
     fn router_switch_parses() {
         assert_eq!(RouterMode::parse("auto"), Ok(RouterMode::Auto));
         assert_eq!(RouterMode::parse("none"), Ok(RouterMode::None));
+        assert_eq!(RouterMode::parse("own"), Ok(RouterMode::Own));
         assert_eq!(
             RouterMode::parse("tcp/10.0.0.5:7447"),
             Ok(RouterMode::External("tcp/10.0.0.5:7447".into()))
@@ -2033,6 +2096,39 @@ mod tests {
             host_side(&p, &RouterMode::None),
             HostSide::Nothing(_)
         ));
+    }
+
+    // Issue 3045: `own` serves the same link as `auto`, and only a host
+    // process is pointed at a port of the run's own; an emulator keeps the
+    // locator its image was built with.
+    #[test]
+    fn an_own_router_is_for_a_host_process_only() {
+        let zenoh = || {
+            link(
+                LinkKind::Tcp,
+                "tcp/127.0.0.1:7447",
+                "zenoh",
+                HostPeer::ZenohRouter,
+            )
+        };
+        let host = plan(true, zenoh());
+        assert_eq!(
+            host_side(&host, &RouterMode::Own),
+            host_side(&host, &RouterMode::Auto)
+        );
+        assert!(owns_its_router(&host, &RouterMode::Own));
+        assert!(!owns_its_router(&host, &RouterMode::Auto));
+        let qemu = plan(false, zenoh());
+        assert!(!owns_its_router(&qemu, &RouterMode::Own));
+    }
+
+    #[test]
+    fn a_free_loopback_endpoint_is_bindable() {
+        let ep = free_loopback_endpoint().unwrap();
+        let (proto, host, port) = split_locator(&ep).unwrap();
+        assert_eq!((proto.as_str(), host.as_str()), ("tcp", "127.0.0.1"));
+        assert_ne!(port, 0);
+        std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
     }
 
     #[test]

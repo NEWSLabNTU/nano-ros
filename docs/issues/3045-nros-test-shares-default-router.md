@@ -9,6 +9,8 @@ related: [phase-578, 1009, 2315]
 found: 2026-11-30
 ---
 
+**Remaining (2026-12-06):** the QEMU half (forward the guest's baked locator to the run's own router) and the acceptance run on `mps2-an385-freertos`. The host half is done (below).
+
 ## What happens
 
 `nros test` runs each local test through `nros run`'s own execution
@@ -58,3 +60,22 @@ Two `nros test` runs of the same scaffolded talker at once, on the host and on
 `mps2-an385-freertos`, each with a `zenohd` already on 7447, never see each
 other's or the bystander's traffic, measured by a subscriber on each router.
 Then the board-example rows can run their test tables in a lane.
+
+## Host half (2026-12-06)
+
+`nros run --router own` is `auto` with one difference: a host image's zenoh
+router is the run's own. The run asks the kernel for a free loopback port,
+starts `rmw_zenohd` there through the same resolver `auto` uses, never reuses
+a router already listening, and hands the image the address as
+`NROS_LOCATOR`. The router is a member of the run's process group, so the run
+stops it, and only it, when the image ends. `nros test` passes `--router own`
+for every local test.
+
+An emulator keeps `auto`'s router for now: it dials the locator its image was
+built with, so pointing it elsewhere needs the QEMU forward above. The run
+says so on stderr. An XRCE agent is unchanged.
+
+Measured on the host: the linux talker example, run by `nros test` while a
+`rmw_zenohd` held `tcp/127.0.0.1:7447`, passed with its own router on
+`tcp/127.0.0.1:45675`. The image's boot line read `locator
+tcp/127.0.0.1:45675 (env)`, and the port was closed once the run ended.
