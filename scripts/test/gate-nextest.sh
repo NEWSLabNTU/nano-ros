@@ -140,6 +140,25 @@ if [ "$nx_rc" -ne 0 ]; then
     exit 1
 fi
 
+# The flags this script owns: it always passes `--no-fail-fast`, its own
+# `--config-file` and `--profile gate-<name>`. nextest refuses a flag given
+# twice, before it runs anything (2026-12-05: host-tests' rt-sched job also
+# passed `--no-fail-fast`, and the scheduled run read "build or setup failed
+# (nextest exit 2), not a test result"). A caller's `--no-fail-fast` says
+# what this script already does, so it is dropped; a caller's own config or
+# profile would replace the gate's, so it is refused by name.
+args=()
+for a in "$@"; do
+    case "$a" in
+        --no-fail-fast) ;;
+        --config-file|--config-file=*|--profile|--profile=*|-P)
+            echo "gate-nextest $name: '$a' is the gate's own (gate-$name over the workspace config); pass NROS_GATE_NEXTEST_INHERIT=<profile> to inherit a profile" >&2
+            exit 2 ;;
+        *) args+=("$a") ;;
+    esac
+done
+set -- ${args[@]+"${args[@]}"}
+
 manifest=""
 prev=""
 for a in "$@"; do

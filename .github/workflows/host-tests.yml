@@ -435,7 +435,7 @@ jobs:
         run: |
           source ./activate.sh
           bash scripts/test/gate-nextest.sh rt-sched -p nros-tests --test rt_sched_levels_e2e \
-            --no-fail-fast --success-output immediate
+            --success-output immediate
 
       # phase-585 W8 -- the junit and the ledger, for this run's
       # `board-results` (the Linux row's cells). GLOB the profile, as the

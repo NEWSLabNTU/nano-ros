@@ -7,7 +7,9 @@
 #   * a crate that does not compile: red as a build failure, never tolerated;
 #   * the nextest store follows CARGO_TARGET_DIR, so the crate grows no target/;
 #   * NROS_GATE_NEXTEST_INHERIT keeps a named profile's default-filter, and
-#     refuses a profile the config lacks.
+#     refuses a profile the config lacks;
+#   * a caller's --no-fail-fast is dropped (the runner passes it), and its own
+#     --config-file/--profile is refused by name.
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 t="$(mktemp -d)"; trap 'rm -rf "$t"' EXIT
@@ -45,7 +47,7 @@ TOML
 fail=0
 check() { if eval "$2"; then echo "  ok   $1"; else echo "  FAIL $1"; fail=1; fi; }
 run() { NROS_QUARANTINE_REGISTRY="$1" CARGO_TARGET_DIR="$t/target" \
-    bash "$here/scripts/test/gate-nextest.sh" probe --manifest-path "$t/ws/Cargo.toml" >"$t/out" 2>&1; }
+    bash "$here/scripts/test/gate-nextest.sh" probe --manifest-path "$t/ws/Cargo.toml" "${@:2}" >"$t/out" 2>&1; }
 
 run "$t/none.toml"; rc=$?
 out="$(<"$t/out")"
@@ -66,6 +68,13 @@ run "$t/none.toml"; rc=$?
 check "without the inherit, the same run is red (the filter was the difference)" '[ $rc -ne 0 ]'
 NROS_GATE_NEXTEST_INHERIT=nosuch run "$t/none.toml"; rc=$?
 check "an inherited profile the config lacks is refused" '[ $rc -ne 0 ] && [[ $(<"$t/out") == *"defines no [profile.nosuch]"* ]]'
+# The flags the runner owns. nextest refuses one given twice before running
+# anything, which read as "build or setup failed" (host-tests rt-sched,
+# 2026-12-05): a caller's --no-fail-fast is dropped, its own profile refused.
+run "$t/q.toml" --no-fail-fast; rc=$?
+check "a caller's --no-fail-fast is the runner's own, not a setup failure" '[ $rc -eq 0 ] && [[ $(<"$t/out") != *"cannot be used multiple times"* ]]'
+run "$t/q.toml" --profile ci; rc=$?
+check "a caller's --profile is refused by name" '[ $rc -eq 2 ] && [[ $(<"$t/out") == *"--profile"*"is the gate"* ]]'
 echo 'fn broken( {' >> "$t/ws/src/lib.rs"
 run "$t/q.toml"; rc=$?
 out="$(<"$t/out")"
