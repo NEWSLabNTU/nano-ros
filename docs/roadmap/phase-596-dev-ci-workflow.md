@@ -1,9 +1,14 @@
 # Phase 596 — Fast local loop, full verdict in CI
 
-**Status (2026-12-02). OPEN: approved by the user 2026-12-02; nothing built.** Implements
+**Status (2026-12-05). OPEN: approved by the user 2026-12-02. Done: W3 (labels, `/claim`),
+W9 (first-pass review), W10 (axoupdater, not adopted). Landed in part: W1 and W2 (`just ci
+quick`), W4 (disk floor and sweep), W5 (empty workspace per job), W6 (the shared cache), W7
+(the quarantine on every lane), W8 (scheduled-lane triage). The user approved the migration's
+dry run 2026-12-05; W11e creates the issues.** Implements
 [RFC-0149](../design/0149-dev-ci-workflow.md). Tracking issue: [#5211](https://github.com/NEWSLabNTU/nano-ros/issues/5211); this doc and
 the RFC are [#5198](https://github.com/NEWSLabNTU/nano-ros/issues/5198).
-**Owners:** nros 118 (CI) leads; nros 175, nros 241 and nros 243 own the items named below.
+**Owners:** nros 118 (CI) leads; nros 139, nros 142, nros 175, nros 241 and nros 243 own the
+items named below.
 
 ## Why
 
@@ -92,7 +97,9 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W3 — R1: labels and `/claim` on GitHub (D3)
 
-- **Status:** OPEN
+- **Status:** DONE (2026-12-02, #5229; [#5200](https://github.com/NEWSLabNTU/nano-ros/issues/5200) closed)
+- The label families exist, `/claim` and `/release` landed in #5229, and the mirror and
+  `just issues` came with #5208's work.
 - **Issue:** [#5200](https://github.com/NEWSLabNTU/nano-ros/issues/5200)
 - **Owner:** nros 175.
 - Create the label families: `A-` area; `C-bug`, `C-limitation`, `C-tech-debt` and `C-tracking`;
@@ -124,9 +131,10 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W5 — R2: ephemeral self-hosted runners (D7)
 
-- **Status:** OPEN
+- **Status:** OPEN (#5427 empties the workspace per job; left: the rollout on each runner host,
+  then the acceptance run)
 - **Issue:** [#5203](https://github.com/NEWSLabNTU/nano-ros/issues/5203)
-- **Owner:** nros 118.
+- **Owner:** nros 241.
 - Self-hosted runners register with `--ephemeral`.
 - **Acceptance:** two consecutive jobs on one runner see no file from each other.
 
@@ -208,7 +216,7 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 - **Status:** OPEN
 - **Issue:** [#5205](https://github.com/NEWSLabNTU/nano-ros/issues/5205)
-- **Owner:** nros 243 (release lanes), with nros 118.
+- **Owner:** nros 142.
 - A `workflow_run` failure workflow classifies by failed step with the triage scripts:
   - infrastructure → `gh run rerun --failed`;
   - flake → quarantine plus an issue;
@@ -480,7 +488,11 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 - **Status:** OPEN
 - **Owner:** the docs session.
-- Starts only after the user approves RFC-0149 D3's 2026-12-05 amendment.
+- Starts only after the user approves RFC-0149 D3's 2026-12-05 amendment. Approved
+  2026-12-05 (#5529).
+- Decided by hand, in the planner's `HAND_ITEMS`: W2 gets its own issue, since #5199 is W1's.
+  W3 is DONE, as #5200 says. #5203 was closed by #5427's merge with W5 unfinished, and was
+  reopened 2026-12-05.
 - `scripts/issues/migrate-plan.py` emits one sub-issue record per open work item, linked to its
   parent: the phase's tracking issue, or the issue of the numbered item a lettered item sits
   under. It follows D3's rules:
