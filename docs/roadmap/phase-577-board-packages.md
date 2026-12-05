@@ -354,6 +354,12 @@ each package is mechanical and the gate checks a rule rather than a list):
   from the board definition's `[board.provisioning] tools` (RFC-0135 D2). An
   unknown key is refused with near matches and the roots searched, never with
   "add an index row".
+- Landed scope: the catalog read is the SDK root's `packages/boards` plus
+  `$NROS_EXTRA_BOARD_PATH` (the trial set it). A board kept only in a
+  project workspace's `src/` reaches `nros setup` once W2's discovery does.
+  A declared tool the index lacks is refused by name on both roads, `nros
+  setup` and the lazy setup before a build. The near-match refusal is still
+  to do.
 - **Acceptance:** an out-of-tree board package with no index row is
   provisioned by `nros setup <key>`. This is W8's first dependency.
 
