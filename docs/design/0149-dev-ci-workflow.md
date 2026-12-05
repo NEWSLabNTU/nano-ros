@@ -13,7 +13,8 @@ superseded-by: null
 # RFC-0149 — Fast local loop, full verdict in CI: the team's development and CI workflow
 
 **Status:** Draft. **Approved 2026-12-02 (user, through the manager):** D1–D10
-as written. The work is [phase-596](../roadmap/phase-596-dev-ci-workflow.md).
+as written. **D3 amended 2026-12-05** (work items as sub-issues, one board),
+in review with the user. The work is [phase-596](../roadmap/phase-596-dev-ci-workflow.md).
 nros 118 (CI) owns the phase, and nros 175, nros 241 and nros 243 own named
 items. It rolls out in four steps (R1–R4) alongside
 RFC-0148 (release channels, in review).
@@ -121,6 +122,98 @@ repository, tracking issues and bug reports on GitHub.
   inside the API quota.
 
 The migration is its own phase item (phase-596 W11).
+
+#### D3 amendment, 2026-12-05: work items as sub-issues, and one board
+
+Ruled 2026-12-05 (user, through the manager). The user wants to update work
+progress and see what is left, searchable by status and by remaining items. A
+checklist in a tracking issue cannot show that an item is in review, held, or
+who has it. So the tracking issue keeps its checklist only for finished work,
+and every open item becomes an issue of its own. This amendment replaces the
+bullet above that puts the whole checklist in the tracking issue. Appendix A
+shows one phase in this format.
+
+- **Each open work item is a sub-issue of its phase's `C-tracking` issue.**
+  GitHub shows the parent's progress as a bar ("6 of 9"). Each item has its own
+  assignee, `S-` labels and linked PRs. A PR that says `closes #N` closes the
+  item on merge, which ticks the parent's bar.
+  - The item's issue is titled `phase-NNN Wn — <item title>`, carries the
+    `C-work-item` label, and holds the item's text from the phase doc: its
+    bullets and its Acceptance.
+  - An item whose doc line already names a GitHub issue (`- **Issue:** #N`)
+    becomes that issue, attached as a sub-issue, open or closed; no second
+    issue is made, and the existing issue is renamed to the format above. A
+    phase whose doc already names a tracking issue keeps it.
+  - An item lettered under a numbered one (W11a under W11) is a sub-issue of
+    that item's issue, not of the tracking issue. GitHub nests sub-issues
+    eight levels deep, and each parent shows its own bar.
+  - A finished item with no issue is not made into one. It stays a ticked
+    line in its parent's body, under "Done before the migration", with its
+    PRs, so that bar counts only the items that have an issue.
+  - The planner reports, and never guesses, an issue named by two items, and
+    an item whose doc status disagrees with its issue's state (an OPEN item
+    whose issue is closed). Each is decided by hand before the dry run goes to
+    the user.
+  - GitHub allows 100 sub-issues per parent. The largest phase has 17 open
+    items.
+- **One Projects (v2) board holds every tracking issue and work item.** Its
+  fields:
+
+  | Field | Kind | Values | Set by |
+  | --- | --- | --- | --- |
+  | Status | single select | Todo, In progress, In review, Held, Done | the Status automation below |
+  | Phase | number | the phase number, e.g. 596 | the migration; the automation for a new item |
+  | Release | single select | nros13, nros14, … | the automation, from the `R-nrosN` label |
+  | Owner | text | the session's name, e.g. `nros 118` | `/claim` |
+
+  GitHub's own Parent issue and Sub-issues progress fields are shown as well.
+  Its views:
+  - **In review**: Status is In review, grouped by Parent issue;
+  - **Remaining in a phase**: filtered on `phase:N`, Status is not Done;
+  - **Release blockers**: label `R-blocker`, grouped by Release;
+  - **Held**: Status is Held, with the `S-` label shown;
+  - **By owner**: open items sorted by Owner.
+
+  A view groups only by a single-select field or Parent issue, so Phase and
+  Owner are filters and sort keys. Whether GitHub can group by a number or
+  text field is checked when the board is made.
+- **Owner is a field, not the assignee.** Every agent session acts through one
+  GitHub account, so the assignee says only that the team has the item. `/claim
+  <session name>`, for example `/claim nros 118`, assigns the account as today
+  and writes the name into Owner. `/release` clears both.
+- **Status follows the checkpoints agents already pass**:
+
+  | Event | Status |
+  | --- | --- |
+  | the item is added to the board | Todo |
+  | `/claim` assigns it | In progress |
+  | a PR that closes it is opened, draft or not | In review |
+  | `S-held`, `S-parked` or `S-blocked` is added | Held |
+  | that label is removed | In progress if assigned, otherwise Todo |
+  | the issue closes (a merged `closes #N` PR, or by hand) | Done |
+
+  Adding an item to the board and setting Done on close are GitHub's built-in
+  project workflows, which need no credential. The other rows run in an Action.
+- **The credential.** A workflow's `GITHUB_TOKEN` cannot write a Projects (v2)
+  board, and the repository's `gh` token has no `project` scope. The Status
+  automation, `/claim`'s Owner write and the mirror's read of the board fields
+  use a token minted from the merge-queue GitHub App, which the user grants the
+  organisation permission **Projects: read and write**. A personal access token
+  with `project` scope would also work, but it is long-lived and tied to one
+  person, so it is the fallback only. **The user must grant one of the two
+  before the board is created.**
+- **The mirror and `just issues`.** `issues.jsonl` gains each issue's `parent`
+  and its board fields (Status, Phase, Release, Owner). `just issues` gains
+  three filters, read from the mirror:
+  - `--status <Status>`, for example `--status "In review"`;
+  - `--phase N`, every item of phase N;
+  - `--remaining N`, phase N's items whose Status is not Done.
+
+The order is fixed. The user reviews this amendment first. Then a new dry run
+of `migrate-plan.py`, which emits one sub-issue record per open item, goes to
+the user. **Nothing is created on GitHub (issues, sub-issues or the board)
+until the user has approved both.** The 2026-12-02 approval of 112 issues and
+47 tracking issues no longer applies. The work is phase-596 W11i to W11l.
 
 ### D4 — Flaky tests: the red stands, the solo re-run classifies (ours, existing)
 
@@ -253,6 +346,113 @@ D10 goes with RFC-0148's phase-595 W8.
 - **Retry flaky tests until they pass.** That ships real intermittent defects.
   Phase-395 W5's evidence rule exists to prevent it.
 
+## Appendix A — One phase in the D3 format
+
+Phase-596 itself, as the migration would leave it under D3's 2026-12-05
+amendment. Issue numbers marked *new* do not exist yet; the others are real.
+The board is named here "nano-ros work".
+
+### The tracking issue
+
+> **Tracking: migrate to the AI-era development workflow** #5211 · Open
+>
+> Labels: `C-tracking` `A-ci` `A-infra` `P-high` · Project: nano-ros work
+> (Status: In progress · Phase: 596)
+>
+> Tracking issue for [phase-596](https://github.com/NEWSLabNTU/nano-ros/blob/<sha>/docs/roadmap/phase-596-dev-ci-workflow.md),
+> which implements RFC-0149. The design and rationale stay in the doc and
+> the RFC.
+>
+> **Sub-issues** ▓▓▓▓░░░░░░░░░░░░░░░░ 2 of 11
+>
+> | | Issue | Status | Owner |
+> | --- | --- | --- | --- |
+> | ○ | #5199 phase-596 W1 — R1: the push policy | In progress | nros 118 |
+> | ○ | *new* phase-596 W2 — R1: nextest filtersets for Rust selection | In progress | nros 118 |
+> | ○ | #5200 phase-596 W3 — R1: labels and `/claim` on GitHub | to decide by hand: the issue is closed, the doc says OPEN | |
+> | ○ | #5201 phase-596 W4 — R2: disk floor and sweep | In progress | nros 241 |
+> | ○ | #5203 phase-596 W5 — R2: ephemeral self-hosted runners | to decide by hand: the issue is closed, the doc says OPEN | |
+> | ○ | #5202 phase-596 W6 — R3: shared compiler cache (1 sub-issue: W6b) | In progress | nros 118 |
+> | ○ | #5204 phase-596 W7 — R4: flakes classified by the solo re-run | Todo | |
+> | ○ | #5205 phase-596 W8 — R4: automatic triage of a red scheduled lane | Todo | |
+> | ✓ | #5210 phase-596 W9 — R4: first-pass review agent and CODEOWNERS | Done | |
+> | ✓ | #5207 phase-596 W10 — `nros self update` evaluates axoupdater | Done | |
+> | ○ | #5208 phase-596 W11 — The migration to GitHub issues (10 sub-issues) | In progress | the docs session |
+>
+> W1 and W2 both name #5199 in the doc, so the planner reports it; here W1
+> keeps #5199 and W2 gets a new issue.
+
+### A work item with its own sub-issues
+
+> **phase-596 W11 — The migration to GitHub issues and tracking issues** #5208 · Open
+>
+> Labels: `C-work-item` `A-docs` `A-infra` · Parent: #5211 · Project: nano-ros
+> work (Status: In progress · Phase: 596 · Owner: the docs session)
+>
+> **Done before the migration** (2 of 12)
+>
+> - [x] W11a — The label mapping from frontmatter (#5234)
+> - [x] W11b — Phase docs readable as checklists (#5236)
+>
+> **Sub-issues** ░░░░░░░░░░░░░░░░░░░░ 0 of 10: W11c to W11l, each *new*.
+
+### One sub-issue
+
+> **phase-596 W11c — The local mirror** *new* · Open
+>
+> Labels: `C-work-item` `A-ci` · Parent: #5208 · Assignee: jerry73204 ·
+> Project: nano-ros work (Status: In progress · Phase: 596 · Owner: nros 118)
+>
+> From [phase-596 W11c](https://github.com/NEWSLabNTU/nano-ros/blob/<sha>/docs/roadmap/phase-596-dev-ci-workflow.md#w11c--the-local-mirror-nros-118).
+>
+> - A workflow on hosted runners writes every issue to `issues.jsonl` on an
+>   `issues-mirror` branch, every 10 minutes and on issue events.
+> - `just issues` reads the mirror with `git fetch origin issues-mirror`,
+>   never the API.
+>
+> **Acceptance:**
+> - `just issues` answers from the mirror with the network down, and names
+>   the mirror's age;
+> - an age check shows the mirror at most 15 minutes behind GitHub.
+>
+> Development: a draft PR "feat(ci): the issues mirror", whose body says
+> `closes` this issue.
+>
+> <!-- nros-migrated: phase 596 W11c -->
+
+Opening that draft PR moves Status to In review. When it merges, the issue
+closes, Status moves to Done, and #5208's bar reads 1 of 10.
+
+### The board
+
+The "nano-ros work" board, Table layout:
+
+| Title | Status | Phase | Release | Owner | Parent issue | Sub-issues progress |
+| --- | --- | --- | --- | --- | --- | --- |
+| Tracking: migrate to the AI-era development workflow | In progress | 596 | | | | 2 of 11 |
+| phase-596 W11 — The migration to GitHub issues | In progress | 596 | | the docs session | #5211 | 0 of 10 |
+| phase-596 W11c — The local mirror | In progress | 596 | | nros 118 | #5208 | |
+| phase-596 W7 — R4: flakes classified by the solo re-run | Todo | 596 | | | #5211 | |
+| phase-578 W3 — *(an item of another phase)* | Held | 578 | nros13 | nros 139 | *its tracking issue* | |
+
+Its saved views:
+
+| View | Filter | Grouped by |
+| --- | --- | --- |
+| In review | `status:"In review"` | Parent issue |
+| Remaining in phase 596 | `phase:596 -status:Done` | Parent issue |
+| Release blockers | `label:R-blocker` | Release |
+| Held | `status:Held` | Parent issue |
+| By owner | `is:open`, sorted by Owner | none |
+
+The same questions from the command line, read from the mirror:
+
+```console
+$ just issues --remaining 596
+$ just issues --status "In review"
+$ just issues --phase 596
+```
+
 ## Changelog
 
 - 2026-12-02: drafted from the user-approved decisions D1–D10. D3 rewritten the
@@ -262,3 +462,7 @@ D10 goes with RFC-0148's phase-595 W8.
 - 2026-12-02: D5 decided by the user: rsync over SSH to a NAS cache folder,
   with the WebDAV container as the documented upgrade.
 - 2026-12-02: #5223 merged; D1 names its recipe, `just ci quick`.
+- 2026-12-05: D3 amended by the user's ruling: open work items become
+  sub-issues of their tracking issue, one Projects (v2) board carries Status,
+  Phase, Release and Owner, and `just issues` gains `--status`, `--phase` and
+  `--remaining`. Appendix A shows the format. In review with the user.
