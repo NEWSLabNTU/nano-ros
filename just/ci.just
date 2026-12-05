@@ -96,6 +96,10 @@ _gate-inner:
         echo "ci gate: NOT RUN — provisioning first (issue 1513)." >&2
         exit 1
     fi
+    # Issue 3031 — the commits of every submodule whose pin this change moves,
+    # which the hosted lanes provide with `init-moved` + `deepen`. Without them
+    # `submodule-pins` can only say NOT VERIFIED, and the harness fails a skip.
+    bash scripts/ci/pin-baseline.sh provide-moved
     # User ruling 2026-11-14 — the tier is chosen by the DIFF: one whose every
     # path is documentation (`scripts/ci/gate-tier.py` says which paths count,
     # and why a Markdown file Rust source reads does not) owes `check fast`
@@ -220,6 +224,10 @@ _quick-inner tier scope="":
         echo "ci quick: NOT RUN — provisioning first (issue 1513)." >&2
         exit 1
     fi
+    # Issue 3031 — the commits of every submodule whose pin this change moves,
+    # which the hosted lanes provide with `init-moved` + `deepen`. Without them
+    # `submodule-pins` can only say NOT VERIFIED, and the harness fails a skip.
+    bash scripts/ci/pin-baseline.sh provide-moved
     rc=0
     bash scripts/ci/run-lane-steps.sh gate check::fast || rc=$?
     if [ "{{tier}}" = "docs" ] || [ "$rc" -ne 0 ]; then

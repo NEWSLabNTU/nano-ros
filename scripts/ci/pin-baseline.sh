@@ -55,6 +55,13 @@
 #   pin-baseline.sh deepen       CI: give each initialised submodule the
 #                                baseline pin's commit, unshallowing for real
 #                                connectivity (issue 1476).
+#   pin-baseline.sh provide-moved
+#                                a LOCAL gate lane (`just ci gate`): both of
+#                                the above for the pins that moved, with the
+#                                baseline resolved here when no workflow
+#                                exported one, and each missing commit fetched
+#                                from the URL the commit under test names
+#                                (issue 3031).
 #
 # `resolve` is also what `submodule-pins-check.sh` asks when it is given no
 # baseline, so the workflow and the gate cannot disagree about the rule.
@@ -272,6 +279,62 @@ cmd_deepen() {
         done
 }
 
+# Issue 3031 — the LOCAL gate lane's half of `init-moved` + `deepen`.
+#
+# The hosted lanes run those two steps before `check fast`; `just ci gate` ran
+# neither, so on a gate host that never initialised a submodule a PR moving
+# its pin reached `submodule-pins` with no object store. The check then said
+# NOT VERIFIED (issue 1043's third outcome, correctly) and the gate harness
+# turned that ledger skip into a FAIL, so a correct fast-forward read as red.
+#
+# Only the pins that MOVED are touched, as in CI, so a change that moves none
+# costs nothing and needs no network. A commit missing from the store is
+# fetched from the URL the commit under test's `.gitmodules` names, by sha:
+# that is how a pin that moved onto a fork (the xrce agent's pin that filed this issue) is found from a
+# store cloned from the old URL. Nothing here writes git config: `git submodule
+# sync` would rewrite the URL in the config every linked worktree shares.
+#
+# Never a verdict and never fatal: whatever cannot be provided is still
+# reported by the pin check itself, as NOT VERIFIED with its remedy.
+cmd_provide_moved() {
+    local baseline path base_sha head_sha name url sha
+    baseline="${NROS_SUBMODULE_PIN_BASELINE:-}"
+    if [ -z "$baseline" ] && ! baseline="$(nros_pin_baseline_resolve HEAD)"; then
+        echo "pin-baseline: no baseline for this checkout; moved pins not provided"
+        return 0
+    fi
+    _nros_pin_gitlinks "$baseline" \
+        | while IFS=$'\t' read -r path base_sha; do
+            [ -n "$path" ] || continue
+            head_sha="$(git ls-tree -r HEAD -- "$path" | awk '$2 == "commit" { print $3 }')"
+            [ -n "$head_sha" ] || continue
+            [ "$head_sha" != "$base_sha" ] || continue
+            name="$(git config --blob HEAD:.gitmodules --get-regexp '^submodule\..*\.path$' 2>/dev/null \
+                | awk -v p="$path" '$2 == p { sub(/^submodule\./, "", $1); sub(/\.path$/, "", $1); print $1; exit }')"
+            url=""
+            [ -z "$name" ] || url="$(git config --blob HEAD:.gitmodules "submodule.$name.url" 2>/dev/null)"
+            echo "  pin moved in $path (${base_sha:0:12} -> ${head_sha:0:12})"
+            if [ ! -e "$path/.git" ]; then
+                git submodule update --init --filter=tree:0 -- "$path" \
+                    || git submodule update --init -- "$path" \
+                    || true
+            fi
+            [ -e "$path/.git" ] || continue
+            if [ "$(git -C "$path" rev-parse --is-shallow-repository 2>/dev/null)" = true ]; then
+                git -C "$path" fetch --no-tags --quiet --unshallow ${url:+"$url"} 2>/dev/null || true
+            fi
+            for sha in "$base_sha" "$head_sha"; do
+                git -C "$path" cat-file -e "${sha}^{commit}" 2>/dev/null && continue
+                [ -n "$url" ] || break
+                echo "    fetching ${sha:0:12} from $url"
+                git -C "$path" fetch --no-tags --quiet --filter=tree:0 "$url" "$sha" 2>/dev/null \
+                    || git -C "$path" fetch --no-tags --quiet "$url" "$sha" 2>/dev/null \
+                    || true
+            done
+        done
+    return 0
+}
+
 # Sourced (by submodule-pins-check.sh) for the function; executed for a verb.
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     case "${1:-}" in
@@ -279,8 +342,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
         provide) cmd_provide ;;
         init-moved) cmd_init_moved ;;
         deepen) cmd_deepen ;;
+        provide-moved) cmd_provide_moved ;;
         *)
-            echo "usage: $0 resolve|provide|init-moved|deepen" >&2
+            echo "usage: $0 resolve|provide|init-moved|deepen|provide-moved" >&2
             exit 2
             ;;
     esac
