@@ -210,8 +210,10 @@ def demote(junit):
     passed = {id(e): 0 for e in entries}
     demoted = []
 
+    ran = set()  # every binary this junit holds a test of
     for case in root.iter("testcase"):
         cls = case.get("classname") or ""
+        ran.add(cls)
         name = case.get("name") or ""
         entry = next((e for e in entries if matches(e, cls, name)), None)
         if entry is None:
@@ -257,19 +259,24 @@ def demote(junit):
             )
 
     # An entry that matched NOTHING is inert while reading as tracked — the
-    # issue-0743 class. This run is the only moment that is knowable.
-    absent = [e for e in entries if seen[id(e)] == 0]
+    # issue-0743 class. This run is the only moment that is knowable, and only
+    # for an entry whose BINARY ran here: then the name is stale (renamed,
+    # deleted, mistyped). A binary this run did not build says only that the
+    # lane does not run it, which is every entry in every other lane: the
+    # live-peer lane printed the rt-sched entry once per cell, 25 times a run
+    # (2026-12-05), and a note on every run is a note nobody reads.
+    absent = [e for e in entries
+              if seen[id(e)] == 0 and (not e.get("binary") or e["binary"] in ran)]
     if absent:
         print(
-            f"[quarantine] {len(absent)} entr(y/ies) matched NO test in this run:",
+            f"[quarantine] {len(absent)} entr(y/ies) matched NO test in a binary this run ran:",
             file=sys.stderr,
         )
         for e in absent:
             print(f"    {e['binary']} {e['test']}", file=sys.stderr)
         print(
-            "    Either this lane does not run them (normal), or the name is stale\n"
-            "    — renamed, deleted, or mistyped. A stale entry protects nothing\n"
-            "    while reading as though it does.",
+            "    The name is stale — renamed, deleted, or mistyped. A stale entry\n"
+            "    protects nothing while reading as though it does.",
             file=sys.stderr,
         )
 
@@ -408,6 +415,23 @@ def _selftest_body(quiet=False):
         root2 = ET.parse(j).getroot()
         ok("demote is idempotent",
            sum(1 for c in root2.iter("testcase") if c.find("failure") is not None) == 2)
+
+    (None if quiet else print("\nan entry that matched nothing is reported only if its binary ran"))
+    with tempfile.TemporaryDirectory() as d:
+        j = os.path.join(d, "junit.xml")
+        for desc, ent, want in [
+            ("a stale name in a binary that ran is reported",
+             {**base, "test": "renamed_away", "binary": "nros-tests::action_raw_goal_e2e"}, True),
+            ("an entry for a binary this run did not build is silent",
+             {**base, "test": "x", "binary": "nros-tests::not_in_this_lane"}, False),
+        ]:
+            with open(j, "w", encoding="utf8") as fh:
+                fh.write(SYNTHETIC)
+            load = lambda _e=ent: [_e]
+            buf = io.StringIO()
+            with contextlib.redirect_stderr(buf):
+                demote(j)
+            ok(desc, ("matched NO test" in buf.getvalue()) == want, buf.getvalue()[:200])
 
     (None if quiet else print("\nan rstest CASE under a quarantined parent is covered; a sibling is not"))
     e2 = {**base, "test": "parent", "binary": "b"}
