@@ -1,7 +1,8 @@
 ---
 id: 3046
 title: "`check-action-client-arena-budget` tells you to rebuild the fixtures for the root `target/debug`, which no fixture builds into"
-status: open
+status: resolved
+resolved: 2026-12-05
 type: bug
 severity: low
 area: [ci, tooling]
@@ -49,3 +50,30 @@ Two lines in `attributable()` (or where the roots are listed): for the root
 build produces is there to examine), or name it as the root workspace's test
 build and drop the "rebuild the fixtures" remedy. The issue 1869/1885 text
 stays for the fixture roots, where it is true.
+
+## Resolution (2026-12-05)
+
+The second option. `attributable()` asks `is_root_workspace_target()`. For a
+profile dir of the root workspace's own `target/`, it still reports the dir
+as not attributable, because the verdict was right. The reason now says the
+dir is written by `cargo build`/`cargo test` there and by no fixture build,
+and that a fixture rebuild does not change it. The issue 1869/1885 text and
+its "rebuild the fixtures" remedy stay for the fixture roots.
+
+Self-test cases:
+- the root target's reason must not name the fixture remedy;
+- a fixture root must keep it;
+- `is_root_workspace_target` is true for `target/` and `target/debug`, and
+  false for `targetx/` and a nested package's `target/`.
+
+Mutation-checked: with the special case disabled, the self-test fails on the
+first case.
+
+Live, on a worktree with no fixtures, the gate now reads:
+
+```text
+  - target/debug: 6 programs share this profile dir's one generated config
+    (last build script wins) -- this is the root workspace's own target dir,
+    written by `cargo build`/`cargo test` there and by no fixture build, ...
+```
+
