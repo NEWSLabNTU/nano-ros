@@ -674,7 +674,12 @@ while IFS=$'\x1f' read -r $west_leaf_vars; do
     extra_cmake_defs="$extra_cmake_defs$row_override_defs"
 
     sccache_launcher=0
-    if [ "$sccache_disable" = "0" ] && command -v sccache >/dev/null 2>&1; then
+    # issue 3133 — the justfile's one answer (pinned store copy, else a host
+    # install, never a store copy off the pin), not a PATH lookup of its own:
+    # a stranded copy on PATH would get the launcher RUSTC_WRAPPER refused.
+    # Outside just, the same helper answers.
+    _sccache_real="${NROS_SCCACHE_REAL-$(. "$script_dir/../lib/sdk-pin.sh" && nros_sdk_tool_bin_or_path sccache 2>/dev/null)}"
+    if [ "$sccache_disable" = "0" ] && [ -n "$_sccache_real" ]; then
         sccache_launcher=1
         # issue 2284 — the launcher drops the jobserver, so a server this compile
         # starts never joins (and drains) the fixture make's token pool.

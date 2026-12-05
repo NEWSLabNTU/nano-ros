@@ -17,7 +17,18 @@ set dotenv-load
 # served stale after a build-script C edit. The shim runs staticlib calls
 # uncached and hands everything else to the real sccache named here.
 # Gate: `just check rustc-wrapper-staticlib`.
-export NROS_SCCACHE_REAL := `command -v sccache 2>/dev/null || true`
+#
+# Issue 3133 — WHICH sccache is `nros_sdk_tool_bin_or_path`'s one answer
+# (scripts/lib/sdk-pin.sh): the pinned store copy, else a host install on PATH
+# (the ci-base image bakes one), never a store copy off the pin. It used to be
+# `command -v sccache` alone, and only activate.sh puts the store copy on PATH,
+# so a gate from a shell that never sourced it ran every compile uncached and
+# nothing said so — against RFC-0103 D6, which says recipes need no
+# activate.sh. Backticks run in the justfile's directory, so the library path
+# is relative. The C/C++ launchers read the same answer: the pinned copy's
+# directory leads PATH below, and `zephyr-fixture-leaves.sh` asks this variable.
+export NROS_SCCACHE_REAL := `bash -c '. scripts/lib/sdk-pin.sh && nros_sdk_tool_bin_or_path sccache' || true`
+_NROS_SCCACHE_PIN_DIR := `bash -c '. scripts/lib/sdk-pin.sh && p="$(nros_sdk_pinned_bin sccache)" && dirname "$p"' 2>/dev/null || true`
 export RUSTC_WRAPPER := if NROS_SCCACHE_REAL == "" { "" } else { justfile_directory() / "scripts/bin/rustc-wrapper/sccache" }
 
 # Phase 165.perf — size the sccache disk cache for a full `build-all`
@@ -66,7 +77,13 @@ export NROS_PROBE_FAILURE := env_var_or_default("NROS_PROBE_FAILURE", "refuse")
 # `nros dev sdk root` (the binary knows its own checkout), so a recipe run from a
 # shell that never sourced `activate.sh` must still find this checkout's CLI
 # rather than none or another checkout's.
-export PATH := _NROS_HERE / "packages/cli/target/release" + ":" + shell('"$2"/scripts/lib/reroot-checkout-pathlist.sh "$1" "$2"', env("HOME") / ".local/bin" + ":" + env_var_or_default("PATH", ""), _NROS_HERE)
+#
+# Issue 3133 — and the PINNED store sccache's directory next, when the store
+# has one, so a tool that runs `sccache` by name (cmake's `find_program`, the
+# C/C++ launcher `scripts/bin/sccache-no-jobserver`) reaches the copy
+# NROS_SCCACHE_REAL names. A host install is NOT moved forward: it is already
+# on PATH, and prepending /usr/bin would reorder everything else.
+export PATH := _NROS_HERE / "packages/cli/target/release" + ":" + (if _NROS_SCCACHE_PIN_DIR == "" { "" } else { _NROS_SCCACHE_PIN_DIR + ":" }) + shell('"$2"/scripts/lib/reroot-checkout-pathlist.sh "$1" "$2"', env("HOME") / ".local/bin" + ":" + env_var_or_default("PATH", ""), _NROS_HERE)
 
 # Issue 2160 -- every recipe sees this checkout by its PHYSICAL path. A shell
 # that entered through a symlink has `PWD=<link>`, and just passes that on, so

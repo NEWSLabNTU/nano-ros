@@ -127,3 +127,74 @@ nros_sdk_pin_stranded() {
     [ -n "$present" ] || return 1
     printf '%s' "$present"
 }
+
+# nros_sdk_pinned_bin <tool> [<binary>] [<index>]
+#
+# Issue 3133 — the PINNED store copy of a tool's binary:
+# `<store>/sdk/<tool>/<pin>/bin/<binary, default tool>` when that file is
+# executable. Status 1 and no output when there is no pin, no copy at the pin,
+# or a retired store variable is set. Built from the pin and the store root,
+# never by listing the store (issue 1546). A RESOLVE, not a compare: callers
+# that need "is this the pinned one" compare against what this prints.
+nros_sdk_pinned_bin() {
+    local tool="${1:?nros_sdk_pinned_bin: tool name}"
+    local bin="${2:-$tool}"
+    local index="${3:-$_NROS_SDK_PIN_LIB_DIR/../../nros-sdk-index.toml}"
+    local pin root
+    pin="$(nros_sdk_pinned_version "$tool" "$index")" || return 1
+    # shellcheck source=scripts/lib/store-root.sh
+    . "$_NROS_SDK_PIN_LIB_DIR/store-root.sh"
+    root="$(nros_store_root 2>/dev/null)" || return 1
+    [ -x "$root/sdk/$tool/$pin/bin/$bin" ] || return 1
+    printf '%s' "$root/sdk/$tool/$pin/bin/$bin"
+}
+
+# nros_sdk_tool_bin_or_path <tool> [<binary>] [<index>]
+#
+# Issue 3133 — the ONE answer for an opt-in tool a recipe runs by path
+# (sccache: the justfile's NROS_SCCACHE_REAL, which RUSTC_WRAPPER and the C/C++
+# launcher both read). In order:
+#
+#   1. the pinned store copy (nros_sdk_pinned_bin);
+#   2. else the first `<binary>` on PATH — a host's own install — skipping any
+#      that resolves under `<store>/sdk/<tool>/`: that is a store copy at another version,
+#      the one activate.sh already leaves off PATH (issue 1563). On one host a
+#      stranded 0.8.2 sccache server hung every compile; a distro sccache
+#      never did. A skipped copy is named on stderr with its remedy;
+#   3. else nothing, status 1.
+#
+# Without (1) a recipe from a shell that never sourced activate.sh ran with no
+# sccache at all (RFC-0103 D6: recipes must not need activate.sh).
+nros_sdk_tool_bin_or_path() {
+    local tool="${1:?nros_sdk_tool_bin_or_path: tool name}"
+    local bin="${2:-$tool}"
+    local index="${3:-$_NROS_SDK_PIN_LIB_DIR/../../nros-sdk-index.toml}"
+    local found real root dir
+    if found="$(nros_sdk_pinned_bin "$tool" "$bin" "$index")"; then
+        printf '%s' "$found"
+        return 0
+    fi
+    # shellcheck source=scripts/lib/store-root.sh
+    . "$_NROS_SDK_PIN_LIB_DIR/store-root.sh"
+    root="$(nros_store_root 2>/dev/null)" || root=""
+    [ -z "$root" ] || root="$(readlink -f "$root" 2>/dev/null || printf '%s' "$root")"
+    # Every PATH entry in order, not `command -v`: a stranded store copy ahead
+    # of a host install must not hide the host install.
+    local IFS=:
+    for dir in $PATH; do
+        [ -n "$dir" ] && [ -f "$dir/$bin" ] && [ -x "$dir/$bin" ] || continue
+        found="$dir/$bin"
+        real="$(readlink -f "$found" 2>/dev/null || printf '%s' "$found")"
+        if [ -n "$root" ]; then
+            case "$real" in
+                "$root/sdk/$tool/"*)
+                    echo "nano-ros: $bin on PATH ($found) is a store copy off this checkout's pin; not used -> nros setup --tool $tool" >&2
+                    continue
+                    ;;
+            esac
+        fi
+        printf '%s' "$found"
+        return 0
+    done
+    return 1
+}
