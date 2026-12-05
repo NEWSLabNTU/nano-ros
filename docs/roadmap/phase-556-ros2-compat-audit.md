@@ -1,7 +1,7 @@
 # Phase 556 — ROS 2 interface compatibility audit
 
-**Status (2026-12-04). IN PROGRESS: W0 to W7, W9 to W12 and W14 to W17
-are done; W8, W13 and W18 are open.** A first by-hand measurement of W2 to W6
+**Status (2026-12-04). IN PROGRESS: W0 to W7, W9 to W12 and W14 to W18
+are done; W8 and W13 are open.** A first by-hand measurement of W2 to W6
 found three gaps (W10 to W12), each held by an expected-failure test; W10,
 W11 and W12 are fixed and their tests are the plain check now. A second
 measurement (W4 to W6, 2026-11-18) found one more gap, the unstated deadline,
@@ -11,8 +11,8 @@ step 5 RAM measurement. W4 closed on 2026-12-04 under W11's ruling: its last
 difference is by design.
 **Update (2026-12-04): W16 and W17 are done.** The W2 to W6 queries run on
 Cyclone DDS and XRCE-DDS (`ros2_cli_parity_dds_interop`). XRCE answers as
-stock does. Cyclone does too, except that its workspace images have none of
-the default node interfaces (W18, held by expected-failure tests).
+stock does. Cyclone does too, except that its workspace images had none of
+the default node interfaces (W18, fixed the same day).
 **Update (2026-11-19): W2 and W7 are done.** W2's last queries (a set of an
 undeclared name and of the wrong type, `/parameter_events` content,
 `ros2 param load`, C and C++ nodes) are tests. By user ruling the same day,
@@ -803,8 +803,7 @@ Done:
 
 ### W18 — A Cyclone workspace image has none of the default node interfaces
 
-- **Status:** OPEN
-  ([#5410](https://github.com/NEWSLabNTU/nano-ros/issues/5410))
+- **Status:** DONE (2026-12-04, this PR; #5410)
 
 Found by W16. The Cyclone builds of the rust workspace images (listener,
 service server) create no parameter services, no `/rosout` publisher and no
@@ -820,6 +819,24 @@ Expected-failure tests, in `ros2_cli_parity_dds_interop`:
 - `service_list_with_types_answers_as_stock_does::case_1_cyclonedds`
 
 Acceptance: both tests are flipped to the plain check and pass.
+
+Cause: the sizing descriptor's `[types]` maxima (`max_fields`, `max_kinds`,
+`max_nested_depth`, which become `NROS_CYCLONEDDS_MAX_*` for the descriptor
+builder) were taken over the types the image's `[[endpoint]]` rows register,
+and no row names the types the executor registers for the node's own
+interfaces. A listener of `std_msgs/String` was stated `1`, `1`, `1`, so every
+`rcl_interfaces` descriptor overflowed the builder. The two-node parameter
+image has its own `main`, states no maxima, and kept the defaults.
+
+Fix: `sizing_descriptor::type_facts` adds the types of every node-interface
+family the image builds (`[image] infra_families`, read from the one
+runtime-interface table, plus `/clock`'s `rosgraph_msgs/msg/Clock`). Their
+packages have no bound table in a workspace's `generated/` tree, so the maxima
+are refused, no `NROS_CYCLONEDDS_MAX_*` row is written, and the builder keeps
+its default size. Stating them from the core packages' committed tables is
+possible later; it is a saving, not a correctness question.
+
+Both tests are the plain check now and pass on host 241 against Humble.
 
 ### W15 — A refused graph token leaves no trace in a hosted image's output
 
