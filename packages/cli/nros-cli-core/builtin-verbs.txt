@@ -73,6 +73,7 @@ dev lock
 dev metadata
 dev migrate-bringup
 dev profile
+dev relay
 dev rmw
 dev runner
 dev sdk
