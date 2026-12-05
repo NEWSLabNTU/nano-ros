@@ -857,6 +857,7 @@ nsos-single-source:
 # CONFIG_NET_QEMU_USER=y (QEMU's user network) or an explicit
 # CONFIG_NET_QEMU_ETHERNET=y TAP opt-in, never Zephyr's default (on
 # qemu_cortex_a53 a TAP that needs root).
+# guideline: none -- a per-board configuration fact (issue 3014), not a general rule
 [group("checks")]
 west-qemu-user-net:
     @python3 scripts/check-west-qemu-user-net.py
