@@ -14,7 +14,7 @@ superseded-by: null
 
 **Status:** Draft. **Approved 2026-12-02 (user, through the manager):** D1–D10
 as written. **D3 amended 2026-12-05** (work items as sub-issues, one board),
-in review with the user. The work is [phase-596](../roadmap/phase-596-dev-ci-workflow.md).
+approved by the user the same day with three choices settled. The work is [phase-596](../roadmap/phase-596-dev-ci-workflow.md).
 nros 118 (CI) owns the phase, and nros 175, nros 241 and nros 243 own named
 items. It rolls out in four steps (R1–R4) alongside
 RFC-0148 (release channels, in review).
@@ -201,8 +201,8 @@ shows one phase in this format.
   use a token minted from the merge-queue GitHub App, which the user grants the
   organisation permission **Projects: read and write**. A personal access token
   with `project` scope would also work, but it is long-lived and tied to one
-  person, so it is the fallback only. **The user must grant one of the two
-  before the board is created.**
+  person, so the user did not choose it. **The App's Projects permission is
+  granted before the board is created.**
 - **The mirror and `just issues`.** `issues.jsonl` gains each issue's `parent`
   and its board fields (Status, Phase, Release, Owner). `just issues` gains
   three filters, read from the mirror:
@@ -210,11 +210,21 @@ shows one phase in this format.
   - `--phase N`, every item of phase N;
   - `--remaining N`, phase N's items whose Status is not Done.
 
-The order is fixed. The user reviews this amendment first. Then a new dry run
-of `migrate-plan.py`, which emits one sub-issue record per open item, goes to
-the user. **Nothing is created on GitHub (issues, sub-issues or the board)
-until the user has approved both.** The 2026-12-02 approval of 112 issues and
-47 tracking issues no longer applies. The work is phase-596 W11i to W11l.
+**Approved 2026-12-05** (user, through the manager), with three choices
+settled:
+
+- the board is written with a token from the merge-queue GitHub App, granted
+  **Projects: read and write**; no personal access token is used;
+- who has an item is the Owner field, which `/claim <session name>` sets; the
+  sessions keep their one GitHub account;
+- a progress bar counts only the items that have an issue; a finished item with
+  none is a ticked line in its parent's body.
+
+The order is fixed. The new dry run of `migrate-plan.py`, which emits one
+sub-issue record per open item, goes to the user next. **Nothing is created on
+GitHub (issues, sub-issues or the board) until the user has approved that dry
+run.** The 2026-12-02 approval of 112 issues and 47 tracking issues no longer
+applies. The work is phase-596 W11i to W11l.
 
 ### D4 — Flaky tests: the red stands, the solo re-run classifies (ours, existing)
 
@@ -466,4 +476,7 @@ $ just issues --phase 596
 - 2026-12-05: D3 amended by the user's ruling: open work items become
   sub-issues of their tracking issue, one Projects (v2) board carries Status,
   Phase, Release and Owner, and `just issues` gains `--status`, `--phase` and
-  `--remaining`. Appendix A shows the format. In review with the user.
+  `--remaining`. Appendix A shows the format. Approved by the user the same
+  day: the merge-queue App writes the board, `/claim` sets Owner, and progress
+  counts only items that have an issue.
+- 2026-12-05: `migrate-plan.py` emits the sub-issue records (phase-596 W11i).
