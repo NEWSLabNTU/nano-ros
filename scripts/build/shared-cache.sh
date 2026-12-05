@@ -76,14 +76,16 @@
 # that file also carries the runner's own key and the NAS's host key, base64:
 #     NROS_SHARED_CACHE_REMOTE=<user>@<nas>:/volumeN/<share>/sccache/nano-ros
 #     NROS_SHARED_CACHE_DIR=/home/runner/.cache/sccache/nano-ros   (the persistent volume)
-#     SCCACHE_BASEDIRS=/home/runner/_work:/home/runner/fixture-tree   (both build roots, #5203)
+#     SCCACHE_BASEDIRS=/home/runner/_work/nano-ros/nano-ros:/home/runner/_work/nano-ros/nros-fixture-tree
+#                                                                     (both build roots, #5203)
 #     NROS_SHARED_CACHE_SSH_KEY=<base64 -w0 of a passphrase-less private key>
 #     NROS_SHARED_CACHE_KNOWN_HOSTS=<base64 -w0 of the NAS's known_hosts line(s)>
 #     # optional: NROS_SHARED_CACHE_SSH_PORT=<port>
 # Every runner checks out at /home/runner/_work/<repo>/<repo>, and builds the
-# fixture tree at /home/runner/fixture-tree/<repo> (#5203), the same paths on
-# every host: the one shape where Rust objects hit across hosts with an
-# unpatched sccache. SCCACHE_BASEDIRS is colon-separated (measured, 0.17.0).
+# fixture tree beside it at /home/runner/_work/<repo>/nros-fixture-tree, the
+# same paths on every host and in every job: the one shape where Rust objects
+# hit across hosts with an unpatched sccache. Since every job builds that tree
+# from clean (#5203), this cache is what keeps a run-matrix job fast. SCCACHE_BASEDIRS is colon-separated (measured, 0.17.0).
 # With no file, or no remote in it, every verb prints `off` and exits 0. The
 # NAS module path needs its `/volumeN/<share>/` prefix: a bare `/homes/...`
 # fails with rsync's misleading "module is write only".

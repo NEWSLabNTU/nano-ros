@@ -1062,12 +1062,13 @@ issues-mirror:
     @python3 scripts/issues/mirror-export.py --self-test
     @python3 scripts/lib/issues_mirror.py
 
-# phase-489 W6 — the self-hosted fixture lanes build in a persistent tree
-# beside the checkout (`scripts/ci/fixture-tree.sh`). Holds the workflow half
+# phase-489 W6 — the self-hosted fixture lanes build in a tree beside the
+# checkout (`scripts/ci/fixture-tree.sh`). Holds the workflow half
 # (self-hosted only, never a merge-gating job, every step and upload in the
 # tree, every self-hosted `just build` job in it) and runs the script's own
-# self-test (build output kept, tracked edits undone, an unchanged source keeps
-# its mtime across a pull, an over-age tree goes cold).
+# self-test (every job starts clean, ignored output and an earlier job's
+# untracked files included (#5203); tracked edits undone; an unchanged source
+# keeps its mtime across a pull).
 [group("checks")]
 fixture-tree-persistence:
     @python3 scripts/check-fixture-tree-persistence.py
@@ -1078,11 +1079,14 @@ fixture-tree-persistence:
 # step's one spelling is scripts/lib/fresh_workspace_step.py. Self-test on the
 # normal path. Plus the acceptance probe's logic (phase-596 W5,
 # runner-isolation-probe.yml): a reused directory is a leak, the same container
-# is not ephemeral, another runner is inconclusive, the fixture link is exempt.
+# is not ephemeral, another runner is inconclusive, a warm fixture tree is a
+# leak. Plus `runner-store.sh --retire`: earlier designs' stores go once unused,
+# and only after the user's one-time OK.
 [group("checks")]
 runner-fresh-workspace:
     @python3 scripts/check-runner-fresh-workspace.py
     @python3 scripts/ci/runner-isolation-probe.py --self-test 2>/dev/null
+    @bash tests/runner-store-retire-tests.sh
 
 [group("checks")]
 workflow-setup-spelling:

@@ -116,17 +116,20 @@ bound to `<store root>/jobs/<name>` on the disk chosen for runner data and
 recreated empty before every job. So every job starts in an empty checkout and
 the two containers never share one (#5203; each self-hosted job's first step
 asserts that the checkout and its parent are empty, gate
-`check-runner-fresh-workspace`). The run-matrix fixture tree, the one thing
-kept between jobs, is a named volume keyed by role (`nros-runner-fixtures` for
-a scheduled runner, `nros-runner-fixtures-queue` for a queue runner), linked
-from `_work/<repo>/nros-fixture-tree`. The SDK store and the caches are shared.
-A runner joins the shared compiler cache (#5202) through a 0600 env file on
-its host, `~/.config/nano-ros/runner-shared-cache.env`, passed with
-`--env-file` (#5392; its contents are in `scripts/build/shared-cache.sh`'s
-header). With no such file it uses the host's own sccache. Its
-`SCCACHE_BASEDIRS` names both build roots, `/home/runner/_work` and
-`/home/runner/fixture-tree`, since the fixture tree no longer lives under
-`_work`.
+`check-runner-fresh-workspace`). The run-matrix fixture tree,
+`_work/<repo>/nros-fixture-tree`, is in that `_work` too, so it goes with the
+job, and `scripts/ci/fixture-tree.sh sync` removes every untracked and
+ignored file at job start for a runner whose tree does persist: every job
+starts clean, and nothing one job built reaches the next. The SDK store and
+the caches are shared, and the shared compiler cache is what keeps a cold
+build fast. A runner joins it (#5202) through a 0600 env file on its host,
+`~/.config/nano-ros/runner-shared-cache.env`, passed with `--env-file` (#5392;
+its contents are in `scripts/build/shared-cache.sh`'s header). With no such
+file it uses the host's own sccache. Its `SCCACHE_BASEDIRS` names both build
+roots, `/home/runner/_work/<repo>/<repo>` and
+`/home/runner/_work/<repo>/nros-fixture-tree`. A host that ran the warm tree
+still has the `nros-runner-fixtures` / `-queue` volumes; removing them is the
+operator's call.
 
 ### Capacity: one runner serialises the queue
 
