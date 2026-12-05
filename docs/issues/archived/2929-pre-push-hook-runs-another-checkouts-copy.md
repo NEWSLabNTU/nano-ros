@@ -1,12 +1,13 @@
 ---
 id: 2929
 title: "An absolute core.hooksPath makes every worktree run the main checkout's pre-push hook, however old, and nothing says so at push time"
-status: open
+status: resolved
 type: bug
 area: [tooling, git, multi-session]
 severity: low
 related: [2583, 0840, 1336]
 found: 2026-11-24
+resolved: 2026-12-05
 ---
 
 ## What happens
@@ -70,3 +71,37 @@ no code. The operator then reset the value to the relative `.githooks`
 (2026-11-24). Each linked worktree now resolves `git rev-parse --git-path
 hooks` to its own `.githooks`. The repo-side defect stands: nothing at push
 time would have said so.
+
+## Resolution (2026-12-05)
+The hook refuses. Before any verdict, `.githooks/pre-push` compares itself,
+byte for byte, with the pushing checkout's own `.githooks/pre-push`. If they
+differ, it refuses and prints:
+- the copy that ran;
+- this checkout's copy;
+- where `core.hooksPath` is set (`git config --show-origin`);
+- the one command that fixes it: `just setup-hooks`.
+
+A checkout with no hook of its own is not judged, and an absolute path to the
+checkout's OWN copy is not refused, because its bytes are the same.
+
+The permanent fix was already in place: `just setup-hooks` applies
+`config/git-settings.txt`, whose `core.hooksPath` row is the RELATIVE
+`.githooks`, which git resolves per worktree. The absolute value on host 133
+was set some other way, not by the recipe. The new gate holds that row
+relative too, so the printed fix cannot write the absolute value.
+
+Limit: the check lives in the hook, so it protects a host once the copy that
+runs carries it. A host whose absolute path points at a checkout older than
+this change still runs that copy, silently, until the checkout moves past it
+or `just setup-hooks` runs. After that, the refusal cannot recur.
+
+Gate `prepush-hook-copy` (`scripts/check/check-prepush-hook-copy.sh`, fast
+line) pushes through each shape in a repository it builds (issue 1465):
+- relative passes;
+- an absolute path to an older copy refuses, naming both paths and the fix,
+  and moves nothing;
+- a linked worktree with the relative value passes;
+- an absolute path to the checkout's own copy passes;
+- the settings row is relative.
+
+Mutation: with the comparison disabled, the refusal case fails.

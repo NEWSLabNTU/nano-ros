@@ -46,6 +46,32 @@ set -euo pipefail
 nros_clear_inherited_git_env
 
 repo_root="$(git rev-parse --show-toplevel)"
+
+# Issue 2929 -- this hook must be the PUSHING checkout's own copy. An ABSOLUTE
+# `core.hooksPath` (it lives in the config every linked worktree shares) makes
+# each worktree run the one checkout's `.githooks/pre-push`, however old: on
+# host 133 a two-month-old copy refused a branch deletion with "a submodule pin
+# would move backward", an issue 2583 had fixed on main, and the refusal read as
+# this checkout's verdict. So before any verdict: if the copy running differs
+# from the copy this checkout carries, say so and refuse. The fix is one command
+# and permanent -- `just setup-hooks` writes the RELATIVE `.githooks`, which git
+# resolves per worktree. A checkout with no hook of its own is not judged.
+own_hook="$repo_root/.githooks/pre-push"
+this_hook="${BASH_SOURCE[0]}"
+if [ -f "$own_hook" ] && ! cmp -s "$this_hook" "$own_hook"; then
+    {
+        echo "pre-push: REFUSING to push -- the hook running is not this checkout's copy (issue 2929)."
+        echo "  running:        $(cd "$(dirname "$this_hook")" && pwd -P)/$(basename "$this_hook")"
+        echo "  this checkout:  $own_hook"
+        echo "  core.hooksPath: $(git config --show-origin core.hooksPath 2>/dev/null || echo '(unset)')"
+        echo "  A verdict from another checkout's hook is not this checkout's. Fix it once, for"
+        echo "  every worktree that shares this config (it sets the relative .githooks):"
+        echo
+        echo "      just setup-hooks"
+    } >&2
+    exit 1
+fi
+
 check="$repo_root/scripts/ci/issue-ids-check.sh"
 # git passes the remote's name as $1; the loops below reuse the positionals.
 push_remote="${1:-origin}"
