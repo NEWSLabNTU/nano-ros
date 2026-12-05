@@ -13,15 +13,32 @@ use nros_tests::{
     count_pattern,
     fixtures::{
         ManagedProcess, Rmw, XrceAgent, c_xrce_listener_binary, c_xrce_talker_binary,
-        require_cmake, require_xrce_agent,
+        require_cmake, require_xrce_agent, wait_for_xrce_client_ready,
     },
 };
 use rstest::rstest;
 use std::{
     path::{Path, PathBuf},
     process::Command,
-    time::Duration,
+    time::{Duration, Instant},
 };
+
+/// The C talker's timer period (`rclc_timer_init_default(..., 1000000000ULL,
+/// ...)` in examples/linux/c/talker/src/native_c_talker/src/main.c). Its
+/// first `Publishing:` line is the first timer callback, so it cannot come
+/// sooner than this after the process starts: the LOWER bound of the start.
+///
+/// Issue 3126 — the UPPER bound is not a number here. Each wait below ends on
+/// the client's own readiness edge through [`wait_for_xrce_client_ready`]
+/// (issue 3071): a dead Agent or an exited client fails at once and names its
+/// stage, and only a client that reports nothing at all is cut off, by that
+/// helper's 45 s watchdog. Measured 2026-12-05 (aarch64): spawn to first
+/// publish 1.12 s solo, 1.18 s with the talker and Agent on one CPU shared
+/// with 8 busy loops, 1.29 s with the Agent alone starved; pausing the Agent
+/// for 3 s after its session opened delayed no publish. The nightly that
+/// failed had a 5 s budget and a 4.5 s green run beside it: a budget the
+/// lane's own load could cross, which this replaces.
+const TALKER_PERIOD: Duration = Duration::from_secs(1);
 
 /// The image's command. It runs line-buffered — `stdbuf -oL -eL`, stated as
 /// the plan's `prefix` ([`nros_tests::run::LINE_BUFFERED`]) at the spawn —
@@ -48,11 +65,12 @@ fn test_c_xrce_talker_starts(c_xrce_talker_binary: PathBuf) {
 
     require_cmake();
 
-    let agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
+    let mut agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
     let addr = agent.addr();
 
     let mut cmd = image_command(&c_xrce_talker_binary);
     cmd.env("NROS_LOCATOR", &addr);
+    let started = Instant::now();
     let mut talker =
         ManagedProcess::spawn_image_with(cmd, nros_tests::run::LINE_BUFFERED, "c-xrce-talker")
             .expect("Failed to start c-xrce-talker");
@@ -60,15 +78,22 @@ fn test_c_xrce_talker_starts(c_xrce_talker_binary: PathBuf) {
     // Phase-277 W5.C1 slimmed linux/c/talker to the official-demo shape,
     // which dropped the "Support initialized" print — the publish line is
     // the talker's started-marker now (also proves the timer fired).
-    let output = talker
-        .wait_for_output_count(
-            nros_tests::output::TALKER_PAYLOAD_PREFIX,
-            1,
-            Duration::from_secs(5),
-        )
-        .expect("C XRCE talker did not initialize");
+    let output = wait_for_xrce_client_ready(
+        &mut talker,
+        &mut agent,
+        nros_tests::output::TALKER_PAYLOAD_PREFIX,
+    )
+    .expect("C XRCE talker did not initialize");
+    let first_publish = started.elapsed();
 
-    eprintln!("C XRCE talker output:\n{}", output);
+    eprintln!("C XRCE talker output ({first_publish:?} to the first publish):\n{output}");
+
+    // The first publish is the first timer callback: never before one period.
+    assert!(
+        first_publish >= TALKER_PERIOD,
+        "the C XRCE talker published {first_publish:?} after it started, sooner than its \
+         {TALKER_PERIOD:?} timer period allows.\nOutput:\n{output}"
+    );
 
     assert!(
         output.contains(nros_tests::output::TALKER_PAYLOAD_PREFIX),
@@ -83,7 +108,7 @@ fn test_c_xrce_listener_starts(c_xrce_listener_binary: PathBuf) {
 
     require_cmake();
 
-    let agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
+    let mut agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
     let addr = agent.addr();
 
     let mut cmd = image_command(&c_xrce_listener_binary);
@@ -92,13 +117,13 @@ fn test_c_xrce_listener_starts(c_xrce_listener_binary: PathBuf) {
         ManagedProcess::spawn_image_with(cmd, nros_tests::run::LINE_BUFFERED, "c-xrce-listener")
             .expect("Failed to start c-xrce-listener");
 
-    let output = listener
-        .wait_for_output_count(
-            nros_tests::output::LISTENER_READY_MARKER,
-            1,
-            Duration::from_secs(5),
-        )
-        .expect("C XRCE listener did not initialize");
+    // Issue 3126 — the listener's readiness edge, not a 5 s guess (see TALKER_PERIOD).
+    let output = wait_for_xrce_client_ready(
+        &mut listener,
+        &mut agent,
+        nros_tests::output::LISTENER_READY_MARKER,
+    )
+    .expect("C XRCE listener did not initialize");
 
     eprintln!("C XRCE listener output:\n{}", output);
 
@@ -122,7 +147,7 @@ fn test_c_xrce_talker_listener_communication(
 
     require_cmake();
 
-    let agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
+    let mut agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
     let addr = agent.addr();
 
     // Start listener first (subscribe before publishing)
@@ -135,13 +160,13 @@ fn test_c_xrce_talker_listener_communication(
     )
     .expect("Failed to start c-xrce-listener");
 
-    let init_output = listener
-        .wait_for_output_count(
-            nros_tests::output::LISTENER_READY_MARKER,
-            1,
-            Duration::from_secs(5),
-        )
-        .expect("C XRCE listener did not initialize");
+    // Issue 3126 — each side's own readiness edge, not a 5 s guess.
+    let init_output = wait_for_xrce_client_ready(
+        &mut listener,
+        &mut agent,
+        nros_tests::output::LISTENER_READY_MARKER,
+    )
+    .expect("C XRCE listener did not initialize");
     eprintln!("C XRCE listener initialized:\n{}", init_output);
 
     // Start talker
@@ -153,7 +178,15 @@ fn test_c_xrce_talker_listener_communication(
         "c-xrce-talker",
     )
     .expect("Failed to start c-xrce-talker");
+    wait_for_xrce_client_ready(
+        &mut talker,
+        &mut agent,
+        nros_tests::output::TALKER_PAYLOAD_PREFIX,
+    )
+    .expect("C XRCE talker did not initialize");
 
+    // Both sides are up, so what is left is delivery: three samples at the
+    // talker's period, with the start-up already behind it.
     let message_output = listener
         .wait_for_output_count(
             nros_tests::output::LISTENER_LOG_PREFIX,
@@ -211,7 +244,7 @@ fn nano_c_xrce(case: &str, _binary: &str) -> PathBuf {
 fn test_c_xrce_service_request_response() {
     require_xrce_agent();
     require_cmake();
-    let agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
+    let mut agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
     let addr = agent.addr();
 
     let server_bin = nano_c_xrce("service-server", "c_service_server");
@@ -223,10 +256,14 @@ fn test_c_xrce_service_request_response() {
         "c-xrce-service-server",
     )
     .expect("start c-xrce-service-server");
-    let _ = server.wait_for_output_pattern(
+    // Issue 3126 — the server's readiness edge. This was a discarded 15 s
+    // wait, so a server that never came up went on to a client timeout.
+    wait_for_xrce_client_ready(
+        &mut server,
+        &mut agent,
         nros_tests::output::SERVICE_SERVER_READY_MARKER,
-        Duration::from_secs(15),
-    );
+    )
+    .expect("C XRCE service server did not initialize");
 
     let client_bin = nano_c_xrce("service-client", "c_service_client");
     let mut client_cmd = image_command(&client_bin);
@@ -268,7 +305,7 @@ fn test_c_xrce_service_request_response() {
 fn test_c_xrce_action_fibonacci() {
     require_xrce_agent();
     require_cmake();
-    let agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
+    let mut agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
     let addr = agent.addr();
 
     let server_bin = nano_c_xrce("action-server", "c_action_server");
@@ -280,10 +317,14 @@ fn test_c_xrce_action_fibonacci() {
         "c-xrce-action-server",
     )
     .expect("start c-xrce-action-server");
-    let _ = server.wait_for_output_pattern(
+    // Issue 3126 — the server's readiness edge. This was a discarded 15 s
+    // wait, so a server that never came up went on to a client timeout.
+    wait_for_xrce_client_ready(
+        &mut server,
+        &mut agent,
         nros_tests::output::ACTION_SERVER_READY_MARKER,
-        Duration::from_secs(15),
-    );
+    )
+    .expect("C XRCE action server did not initialize");
 
     let client_bin = nano_c_xrce("action-client", "c_action_client");
     let mut client_cmd = image_command(&client_bin);
