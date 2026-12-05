@@ -46,16 +46,22 @@ generate() {
         >/dev/null
 }
 
+# The list is in BYTE order. A bare `"$dir"/*` expands in the shell's
+# collation order, so under en_US.UTF-8 `deadline.sh` sorted before
+# `Dockerfile` and under C (CI) after it: a golden written in one locale read
+# as moved in the other (issue 3105's first CI run). `sort` under LC_ALL=C is
+# the order whatever the caller's locale.
 manifest_of() {
     local dir="$1" f name src
-    for f in "$dir"/*; do
+    while IFS= read -r -d '' f; do
         name="$(basename "$f")"
         src="generated"
         for c in "${COPIES[@]}"; do
             [ "${c%% *}" = "$name" ] && src="copy ${c#* }"
         done
         printf '%s %s %s\n' "$(stat -c '%a' "$f")" "$name" "$src"
-    done
+    done < <(find "$dir" -mindepth 1 -maxdepth 1 -print0 | LC_ALL=C sort -z)
+    wait $! || { echo "$NAME: could not list $dir" >&2; return 1; }
 }
 
 # compare <generated dir> <golden dir> -> prints each difference, returns 1 on any
@@ -102,6 +108,14 @@ self_test() {
     ! compare "$t/b" "$t/gold" 2>/dev/null || { echo "$NAME: self-test: an extra context file passed" >&2; return 1; }
     cp -r "$t/gen" "$t/c"; chmod -x "$t/c/entrypoint.sh"
     ! compare "$t/c" "$t/gold" 2>/dev/null || { echo "$NAME: self-test: a lost +x passed" >&2; return 1; }
+    # The MANIFEST order is byte order in every locale: mixed-case names, listed
+    # under a collating locale and under C, come out identical and C-ordered.
+    mkdir -p "$t/d"; touch "$t/d/deadline.sh" "$t/d/Dockerfile" "$t/d/b" "$t/d/A"
+    local want=$'A\nDockerfile\nb\ndeadline.sh' loc
+    for loc in C en_US.UTF-8 C.UTF-8; do
+        [ "$(LC_ALL="$loc" manifest_of "$t/d" 2>/dev/null | cut -d' ' -f2)" = "$want" ] \
+            || { echo "$NAME: self-test: MANIFEST order depends on the locale ($loc)" >&2; return 1; }
+    done
     echo "$NAME: self-test OK"
 }
 
