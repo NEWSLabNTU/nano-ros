@@ -7930,7 +7930,7 @@ fn board_module_configure_arg(
 /// module: `fixture-r5f-tiarmclang` is `fixture-r5f-freertos` built with TI
 /// Arm Clang, and keying on the board looked for a file that does not exist
 /// (phase-575 W3).
-fn board_package_module(
+pub(crate) fn board_package_module(
     descriptor: &crate::orchestration::board_descriptor::BoardDescriptor,
     board: &str,
     nano_ros_root: Option<&std::path::Path>,

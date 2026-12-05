@@ -18,8 +18,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use nros_lang::Language;
+
 use crate::orchestration::{
-    board_descriptor::{BoardCatalog, BoardDescriptor},
+    board_descriptor::{BoardCatalog, BoardDescriptor, EntryKind},
     board_projection,
 };
 
@@ -626,7 +628,7 @@ fn show(args: ShowArgs) -> Result<()> {
             nros_lang::Language::Cpp,
         ]
         .into_iter()
-        .filter(|l| crate::cmd::new::refuse_node_on_board(*l, d.canonical_name(), Some(d)).is_ok())
+        .filter(|l| board_road(*l, d, &root).is_ok())
         .map(|l| l.as_str().to_string())
         .collect(),
         None => Vec::new(),
@@ -775,7 +777,9 @@ pub(crate) fn board_check(root: &Path, ws: &Path, name: &str) -> Result<()> {
 /// - **net**: `[board.net]` resolves over the platform default (what
 ///   `nros dev board net` prints and the image's network starts from);
 /// - **project**: a `[board.zephyr]` board projects into the cmake variables
-///   `nano_ros_use_board()` reads (what `nros board info` prints).
+///   `nano_ros_use_board()` reads (what `nros board info` prints);
+/// - **build**: a `board-run` board has at least one road an image builds on
+///   ([`board_road`]): the board crate for Rust, the CMake module for C/C++.
 pub(crate) fn board_check_in(catalog: &BoardCatalog, root: &Path, name: &str) -> Result<()> {
     let say = |step: &str, what: String| println!("ok    {step:<10} {what}");
     let board = catalog
@@ -849,8 +853,106 @@ pub(crate) fn board_check_in(catalog: &BoardCatalog, root: &Path, name: &str) ->
             "skipped: no [board.zephyr], so no cmake projection".into(),
         );
     }
+    // Issue 3131 -- a board that can build no image is not OK. The scaffold's
+    // descriptor resolved, announced and projected, and its first `nros build`
+    // still had nothing to build with.
+    if board.entry_kind == EntryKind::BoardRun {
+        let langs = [Language::Rust, Language::C, Language::Cpp];
+        let roads: Vec<_> = langs
+            .iter()
+            .map(|l| (*l, board_road(*l, board, root)))
+            .collect();
+        let ok: Vec<&str> = roads
+            .iter()
+            .filter(|(_, r)| r.is_ok())
+            .map(|(l, _)| l.as_str())
+            .collect();
+        if ok.is_empty() {
+            let why: Vec<String> = roads
+                .iter()
+                .filter(|(l, _)| *l != Language::Cpp)
+                .filter_map(|(l, r)| r.as_ref().err().map(|e| format!("  {}: {e}", l.as_str())))
+                .collect();
+            eyre::bail!(
+                "board `{name}` builds no image: it has neither a Rust nor a C/C++ road.\n{}",
+                why.join("\n")
+            );
+        }
+        say("build", format!("node languages {}", ok.join(", ")));
+    } else {
+        say(
+            "build",
+            "skipped: the host or Zephyr owns the entry, not a board package".into(),
+        );
+    }
     println!("board `{name}`: OK");
     Ok(())
+}
+
+/// Issue 3131 -- can a `lang` node build an image on `board`? The entry rule
+/// `nros new` refuses with ([`crate::cmd::new::refuse_node_on_board`]), and for
+/// a `board-run` board the files that rule takes on trust: the board crate a
+/// Rust entry links, and the CMake board module a C/C++ entry configures with.
+/// `nros board new` writes neither, so a scaffold read as buildable in both
+/// languages until its first `nros build`.
+///
+/// # Errors
+///
+/// Why the road is missing, naming the file or table to add.
+pub(crate) fn board_road(
+    lang: Language,
+    board: &BoardDescriptor,
+    root: &Path,
+) -> std::result::Result<(), String> {
+    let rule = || {
+        crate::cmd::new::refuse_node_on_board(lang, board.canonical_name(), Some(board))
+            .map_err(|e| e.to_string())
+    };
+    // The files first: on a fresh scaffold they are what is missing, and
+    // naming them is the actionable answer.
+    if board.entry_kind != EntryKind::BoardRun {
+        return rule();
+    }
+    if lang == Language::Rust {
+        let Some(krate) = board.board_crate.as_deref() else {
+            return Err(
+                "no `board_crate`: the descriptor names no crate for the entry to link".into(),
+            );
+        };
+        let dir = root.join(board.crate_path.as_deref().unwrap_or("."));
+        if !dir.join("Cargo.toml").is_file() {
+            return Err(format!(
+                "board crate `{krate}` has no Cargo.toml at {}",
+                dir.display()
+            ));
+        }
+        return rule();
+    }
+    let module = board
+        .cmake_module
+        .as_deref()
+        .unwrap_or(board.canonical_name());
+    let in_tree = root
+        .join("cmake/board")
+        .join(format!("nano-ros-board-{module}.cmake"));
+    if in_tree.is_file()
+        || crate::cmd::build::board_package_module(board, board.canonical_name(), Some(root))
+            .is_some()
+    {
+        return rule();
+    }
+    let beside = board
+        .source
+        .as_deref()
+        .map(|s| root.join(s))
+        .and_then(|s| s.parent().map(Path::to_path_buf))
+        .map_or_else(
+            || "the board package".to_string(),
+            |d| d.display().to_string(),
+        );
+    Err(format!(
+        "no CMake board module: add cmake/nano-ros-board-{module}.cmake to {beside}"
+    ))
 }
 
 fn net(args: NetArgs) -> Result<()> {
@@ -1457,5 +1559,87 @@ fn main() -> ! {"""
                 "book", "breadth", "cadence", "evidence", "key", "runs_on", "status"
             ]
         );
+    }
+
+    /// Issue 3131 -- [`super::board_road`] adds the files to the entry rule
+    /// and nothing else: every in-tree board keeps the node languages
+    /// `nros new` gives it.
+    #[test]
+    fn in_tree_boards_keep_their_node_languages() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let catalog =
+            crate::orchestration::board_descriptor::BoardCatalog::load_with_extra(&root, &[])
+                .expect("catalog");
+        for d in catalog.descriptors() {
+            for l in [
+                nros_lang::Language::Rust,
+                nros_lang::Language::C,
+                nros_lang::Language::Cpp,
+            ] {
+                let rule =
+                    crate::cmd::new::refuse_node_on_board(l, d.canonical_name(), Some(d)).is_ok();
+                let road = super::board_road(l, d, &root);
+                assert_eq!(
+                    road.is_ok(),
+                    rule,
+                    "{} {}: {road:?}",
+                    d.canonical_name(),
+                    l.as_str()
+                );
+            }
+        }
+    }
+
+    /// Issue 3131 -- `nros board new --out-of-tree` wrote a package `nros check`
+    /// called OK, and no image built on it. The check now says which road is
+    /// missing; the package's CMake module opens the C/C++ road.
+    #[test]
+    fn a_fresh_out_of_tree_scaffold_builds_no_image_until_it_ships_a_road() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let tmp = tempfile::tempdir().unwrap();
+        let boards = tmp.path().join("boards");
+        crate::cmd::board_new::run(crate::cmd::board_new::NewArgs {
+            name: "acme-r5f".into(),
+            platform: "freertos".into(),
+            west_board: None,
+            out_of_tree: Some(boards.clone()),
+            workspace: None,
+            dry_run: false,
+        })
+        .expect("scaffold");
+        let load = || {
+            crate::orchestration::board_descriptor::BoardCatalog::load_with_extra(
+                &root,
+                std::slice::from_ref(&boards),
+            )
+            .expect("catalog")
+        };
+        let err = super::board_check_in(&load(), &root, "acme-r5f")
+            .expect_err("a scaffold with no road is not OK")
+            .to_string();
+        assert!(err.contains("builds no image"), "{err}");
+        assert!(err.contains("cmake/nano-ros-board-acme-r5f.cmake"), "{err}");
+        assert!(err.contains("board_crate"), "{err}");
+
+        let cmake = boards.join("nros-board-acme-r5f/cmake");
+        std::fs::create_dir_all(&cmake).unwrap();
+        std::fs::write(cmake.join("nano-ros-board-acme-r5f.cmake"), "# module\n").unwrap();
+        // With the module the C/C++ road asks only the entry rule, which
+        // reads the catalog of the working directory and so is not this
+        // test's to answer: the missing module is no longer named.
+        let catalog = load();
+        let d = catalog
+            .descriptors()
+            .iter()
+            .find(|d| d.answers_to("acme-r5f"))
+            .unwrap();
+        let c = super::board_road(nros_lang::Language::C, d, &root);
+        assert!(
+            c.as_ref()
+                .map_or_else(|e| !e.contains("CMake board module"), |()| true),
+            "{c:?}"
+        );
+        let rust = super::board_road(nros_lang::Language::Rust, d, &root).unwrap_err();
+        assert!(rust.contains("board_crate"), "{rust}");
     }
 }

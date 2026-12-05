@@ -38,7 +38,9 @@ your RTOS yet, [add the platform](add-a-platform.md) first.
 
    next:
      export NROS_EXTRA_BOARD_PATH=./boards   # how this board is reached
-     nros check my-board   # resolves the board, its announcement, network and projection
+     ./boards/nros-board-my-board/cmake/nano-ros-board-my-board.cmake   # the C/C++ road: port, linker script, startup
+     ./boards/nros-board-my-board/Cargo.toml + `board_crate` and [board.entry] in nros-board.toml   # the Rust road
+     nros check my-board   # resolves the board, its announcement, network, projection and build roads
    ```
 
    The command writes two files: the descriptor `nros-board.toml`, which says

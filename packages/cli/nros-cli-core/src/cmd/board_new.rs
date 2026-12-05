@@ -350,8 +350,21 @@ fn next_steps(args: &NewArgs, dir: &Path) -> Vec<String> {
             args.name
         ));
     }
+    // Issue 3131 -- a `board-run` board needs a road an image builds on, and
+    // the scaffold writes neither: say so here, before `nros check` does.
+    if args.platform != "zephyr" && args.platform != "posix" {
+        out.push(format!(
+            "{}/cmake/nano-ros-board-{}.cmake   # the C/C++ road: port, linker script, startup",
+            dir.display(),
+            args.name
+        ));
+        out.push(format!(
+            "{}/Cargo.toml + `board_crate` and [board.entry] in nros-board.toml   # the Rust road",
+            dir.display()
+        ));
+    }
     out.push(format!(
-        "nros check {}   # resolves the board, its announcement, network and projection",
+        "nros check {}   # resolves the board, its announcement, network, projection and build roads",
         args.name
     ));
     // The checkout's own acceptance, and only the checkout has the recipe. The
@@ -383,6 +396,23 @@ mod tests {
     /// Issue 2294 — the out-of-tree road names `nros check <key>` and no
     /// contributor step; the in-tree arm keeps the checkout's `just check
     /// fast` after it.
+    /// Issue 3131 -- a `board-run` scaffold names both roads it does not
+    /// write; a host or Zephyr board has its entry from elsewhere.
+    #[test]
+    fn the_next_steps_name_the_roads_a_board_run_scaffold_lacks() {
+        let dir = Path::new("/x/nros-board-acme");
+        let steps = next_steps(&args("freertos", None, Some(Path::new("/x"))), dir);
+        assert!(
+            steps
+                .iter()
+                .any(|l| l.starts_with("/x/nros-board-acme/cmake/nano-ros-board-acme.cmake")),
+            "{steps:?}"
+        );
+        assert!(steps.iter().any(|l| l.contains("board_crate")), "{steps:?}");
+        let host = next_steps(&args("posix", None, Some(Path::new("/x"))), dir);
+        assert!(host.iter().all(|l| !l.contains("board_crate")), "{host:?}");
+    }
+
     #[test]
     fn the_next_steps_name_the_user_check() {
         let dir = Path::new("/x/nros-board-acme");
@@ -404,8 +434,9 @@ mod tests {
         }
     }
 
-    /// The scaffold's own output passes `nros check`'s board steps: what it
-    /// writes is a board the check accepts, Zephyr projection included.
+    /// The scaffold's own output passes `nros check`'s descriptor steps,
+    /// Zephyr projection included. A `board-run` scaffold then fails the
+    /// build step, naming what it lacks (issue 3131): it ships neither road.
     #[test]
     fn a_scaffolded_board_passes_the_board_check() {
         use crate::orchestration::board_descriptor::BoardCatalog;
@@ -424,8 +455,15 @@ mod tests {
             std::fs::write(dir.join("nros-board.toml"), render_descriptor(&a)).unwrap();
             std::fs::write(dir.join("package.xml"), render_package_xml(&a)).unwrap();
             let catalog = BoardCatalog::load_with_extra(&sdk, std::slice::from_ref(&base)).unwrap();
-            crate::cmd::board::board_check_in(&catalog, &sdk, "acme")
-                .unwrap_or_else(|e| panic!("{platform}: {e:#}"));
+            let checked = crate::cmd::board::board_check_in(&catalog, &sdk, "acme");
+            if platform == "freertos" {
+                let err = checked
+                    .expect_err("a board-run scaffold builds no image")
+                    .to_string();
+                assert!(err.contains("builds no image"), "{platform}: {err}");
+            } else {
+                checked.unwrap_or_else(|e| panic!("{platform}: {e:#}"));
+            }
 
             // An announcement that drifts from the descriptor fails the check.
             let xml = render_package_xml(&a).replace(

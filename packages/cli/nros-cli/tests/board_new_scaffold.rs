@@ -462,6 +462,20 @@ fn nros_check_runs_the_board_check_on_a_scaffolded_board() {
             .output()
             .expect("run nros check")
     };
+    // Issue 3131 -- the scaffold alone builds no image, and the check says
+    // which file opens the C/C++ road; with it, the board is OK.
+    let out = check("vendorboard");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "a scaffold with no road is not OK");
+    assert!(
+        stderr.contains("builds no image")
+            && stderr.contains("cmake/nano-ros-board-vendorboard.cmake"),
+        "{stderr}"
+    );
+    let cmake = tmp.path().join("nros-board-vendorboard/cmake");
+    std::fs::create_dir_all(&cmake).expect("mkdir cmake");
+    std::fs::write(cmake.join("nano-ros-board-vendorboard.cmake"), "# module\n")
+        .expect("write module");
     for name in ["vendorboard", "nros_board_vendorboard"] {
         let out = check(name);
         let stdout = String::from_utf8_lossy(&out.stdout);
