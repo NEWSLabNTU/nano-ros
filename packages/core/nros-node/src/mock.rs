@@ -142,9 +142,27 @@ pub struct MockSubscriber {
     /// a test sets it with [`Self::set_integrity`].
     #[cfg(feature = "safety-e2e")]
     integrity: Cell<Option<nros_rmw::IntegrityStatus>>,
+    /// Issue 2968 — the live-handle count this subscriber is tracked in, if
+    /// any; see [`MockSession::with_endpoint_create_fault`].
+    live: Cell<Option<&'static core::sync::atomic::AtomicUsize>>,
+}
+
+impl Drop for MockSubscriber {
+    fn drop(&mut self) {
+        if let Some(live) = self.live.get() {
+            live.fetch_sub(1, core::sync::atomic::Ordering::SeqCst);
+        }
+    }
 }
 
 impl MockSubscriber {
+    // Issue 2968.
+    /// Count this subscriber in `live` until it is dropped.
+    pub fn track_live(&self, live: &'static core::sync::atomic::AtomicUsize) {
+        live.fetch_add(1, core::sync::atomic::Ordering::SeqCst);
+        self.live.set(Some(live));
+    }
+
     pub fn new() -> Self {
         Self::new_named("")
     }
@@ -161,6 +179,7 @@ impl MockSubscriber {
             info: Cell::new(None),
             #[cfg(feature = "safety-e2e")]
             integrity: Cell::new(None),
+            live: Cell::new(None),
         }
     }
 
@@ -557,9 +576,27 @@ pub struct MockServiceClient {
     pub last_reply_info: Cell<nros_core::ServiceInfo>,
     /// phase-444 — the service this client was created on.
     service_name: MockName,
+    /// Issue 2968 — the live-handle count this client is tracked in, if any;
+    /// see [`MockSession::with_endpoint_create_fault`].
+    live: Cell<Option<&'static core::sync::atomic::AtomicUsize>>,
+}
+
+impl Drop for MockServiceClient {
+    fn drop(&mut self) {
+        if let Some(live) = self.live.get() {
+            live.fetch_sub(1, core::sync::atomic::Ordering::SeqCst);
+        }
+    }
 }
 
 impl MockServiceClient {
+    // Issue 2968.
+    /// Count this client in `live` until it is dropped.
+    pub fn track_live(&self, live: &'static core::sync::atomic::AtomicUsize) {
+        live.fetch_add(1, core::sync::atomic::Ordering::SeqCst);
+        self.live.set(Some(live));
+    }
+
     pub fn new() -> Self {
         Self::new_named("")
     }
@@ -575,6 +612,7 @@ impl MockServiceClient {
             pending_reply_info: Cell::new(nros_core::ServiceInfo::NOT_REPORTED),
             last_reply_info: Cell::new(nros_core::ServiceInfo::NOT_REPORTED),
             service_name: MockName::new(service_name),
+            live: Cell::new(None),
         }
     }
 
@@ -645,6 +683,14 @@ impl ClientTrait for MockServiceClient {
 }
 
 /// Mock session that produces mock handles.
+/// Issue 2968 — see [`MockSession::with_endpoint_create_fault`].
+#[derive(Clone, Copy)]
+struct EndpointCreateFault {
+    fail_at: usize,
+    calls: &'static core::sync::atomic::AtomicUsize,
+    live: &'static core::sync::atomic::AtomicUsize,
+}
+
 pub struct MockSession {
     /// Issue 0790 — optional observer bumped once per [`Session::close`].
     ///
@@ -667,6 +713,9 @@ pub struct MockSession {
     /// "asked once and gave up" from "asks again on every spin". A `&'static`
     /// the TEST owns, for the reason `close_observer` documents above.
     service_create_attempts: Option<&'static core::sync::atomic::AtomicUsize>,
+    /// Issue 2968 — fail one endpoint creation and track every endpoint
+    /// handle created; see [`Self::with_endpoint_create_fault`].
+    endpoint_fault: Option<EndpointCreateFault>,
     /// phase-444 — answer the RFC-0036 graph slots with a canned graph instead
     /// of the trait default.
     ///
@@ -758,6 +807,7 @@ impl MockSession {
             close_observer: None,
             service_create_error: None,
             service_create_attempts: None,
+            endpoint_fault: None,
             graph: false,
             subscribers_dispatch_in_place: false,
             created: RefCell::new(heapless::Vec::new()),
@@ -795,6 +845,7 @@ impl MockSession {
             close_observer: None,
             service_create_error: Some(error),
             service_create_attempts: Some(attempts),
+            endpoint_fault: None,
             graph: false,
             subscribers_dispatch_in_place: false,
             created: RefCell::new(heapless::Vec::new()),
@@ -804,12 +855,42 @@ impl MockSession {
         }
     }
 
+    // Issue 2968.
+    /// A session whose `fail_at`-th endpoint creation (counting
+    /// `create_client` and `create_subscription` calls together, from 0, in
+    /// `calls`) fails with `ServiceClientCreationFailed` /
+    /// `SubscriberCreationFailed`, and whose created clients and subscribers
+    /// are counted in `live` until dropped. A registration that fails
+    /// part-way must leave `live` where it found it.
+    pub fn with_endpoint_create_fault(
+        fail_at: usize,
+        calls: &'static core::sync::atomic::AtomicUsize,
+        live: &'static core::sync::atomic::AtomicUsize,
+    ) -> Self {
+        Self {
+            endpoint_fault: Some(EndpointCreateFault {
+                fail_at,
+                calls,
+                live,
+            }),
+            ..Self::new()
+        }
+    }
+
+    /// Issue 2968 — whether this endpoint creation is the one to fail.
+    fn endpoint_create_fails(&self) -> bool {
+        self.endpoint_fault.is_some_and(|f| {
+            f.calls.fetch_add(1, core::sync::atomic::Ordering::SeqCst) == f.fail_at
+        })
+    }
+
     /// A session whose `close()` bumps `observer`. See the field doc.
     pub fn with_close_observer(observer: &'static core::sync::atomic::AtomicUsize) -> Self {
         Self {
             close_observer: Some(observer),
             service_create_error: None,
             service_create_attempts: None,
+            endpoint_fault: None,
             graph: false,
             subscribers_dispatch_in_place: false,
             created: RefCell::new(heapless::Vec::new()),
@@ -832,6 +913,7 @@ impl MockSession {
             close_observer: None,
             service_create_error: None,
             service_create_attempts: None,
+            endpoint_fault: None,
             graph: true,
             subscribers_dispatch_in_place: false,
             created: RefCell::new(heapless::Vec::new()),
@@ -937,9 +1019,15 @@ impl Session for MockSession {
         topic: &TopicInfo,
         qos: QoSProfile,
     ) -> Result<MockSubscriber, TransportError> {
+        if self.endpoint_create_fails() {
+            return Err(TransportError::SubscriberCreationFailed);
+        }
         self.record_created(topic.name, topic.type_hash, qos);
         self.record_node(topic.name, topic.node_name);
         let sub = MockSubscriber::new_named(topic.name);
+        if let Some(f) = self.endpoint_fault {
+            sub.track_live(f.live);
+        }
         sub.set_in_place(self.subscribers_dispatch_in_place);
         Ok(sub)
     }
@@ -965,9 +1053,16 @@ impl Session for MockSession {
         service: &ServiceInfo,
         qos: QoSProfile,
     ) -> Result<MockServiceClient, TransportError> {
+        if self.endpoint_create_fails() {
+            return Err(TransportError::ServiceClientCreationFailed);
+        }
         self.record_created(service.name, service.type_hash, qos);
         self.record_node(service.name, service.node_name);
-        Ok(MockServiceClient::new_named(service.name))
+        let client = MockServiceClient::new_named(service.name);
+        if let Some(f) = self.endpoint_fault {
+            client.track_live(f.live);
+        }
+        Ok(client)
     }
 
     fn close(&mut self) -> Result<(), TransportError> {

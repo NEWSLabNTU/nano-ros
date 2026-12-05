@@ -1613,31 +1613,34 @@ impl<const GOAL_BUF: usize, const RESULT_BUF: usize, const FEEDBACK_BUF: usize>
         self.send_goal_client.service_is_ready()
     }
 
-    /// Issue 2360 — [`Self::new`] written IN PLACE at `dst`, never on the
-    /// stack: the core's three buffers (3 KiB at the default sizes) made the
-    /// raw client's registration frame 13,972 B when it was built as a value
-    /// and moved into the arena. Same values as `new`, field by field.
+    /// Issue 2360 — [`Self::new`]'s STATE written in place at `dst`, never on
+    /// the stack: the core's three buffers (3 KiB at the default sizes) made
+    /// the raw client's registration frame 13,972 B when it was built as a
+    /// value and moved into the arena.
+    ///
+    /// Issue 2968 — the four endpoint handles are NOT written here. Passing
+    /// them in by value kept all four live in the caller's frame at once
+    /// (648 B each on the C backend), so the registration frame stayed over
+    /// 4 KiB. Each is created and written into its field by
+    /// `Executor::put_action_client_endpoint`, one at a time, after this.
     ///
     /// # Safety
     ///
-    /// `dst` must be valid for writes of `Self` and properly aligned. Every
-    /// field is initialised on return; [`Self::_every_field_is_written`] makes
-    /// a field added later and not written here a compile error.
-    pub(crate) unsafe fn init_in_place(
-        dst: *mut Self,
-        send_goal_client: session::RmwServiceClient,
-        cancel_goal_client: session::RmwServiceClient,
-        get_result_client: session::RmwServiceClient,
-        feedback_subscriber: session::RmwSubscriber,
-    ) {
+    /// `dst` must be valid for writes of `Self` and properly aligned. On
+    /// return every field EXCEPT the four endpoint handles
+    /// (`send_goal_client`, `cancel_goal_client`, `get_result_client`,
+    /// `feedback_subscriber`) is initialised; those four are still
+    /// uninitialised, so `*dst` is not a valid `Self` until the caller has
+    /// written them all. Until then it must not be read, dropped or
+    /// referenced as a whole. [`Self::_every_field_is_written`] makes a field
+    /// added later a compile error until one of the two writers covers it.
+    pub(crate) unsafe fn init_state_in_place(dst: *mut Self) {
         use core::ptr::addr_of_mut;
         // SAFETY: the caller's contract — `dst` is valid and aligned, so each
-        // field projection is too; every write targets a distinct field.
+        // field projection is too; every write targets a distinct field, and
+        // none reads or drops the uninitialised destination (`write` and
+        // `write_bytes` do neither).
         unsafe {
-            addr_of_mut!((*dst).send_goal_client).write(send_goal_client);
-            addr_of_mut!((*dst).cancel_goal_client).write(cancel_goal_client);
-            addr_of_mut!((*dst).get_result_client).write(get_result_client);
-            addr_of_mut!((*dst).feedback_subscriber).write(feedback_subscriber);
             addr_of_mut!((*dst).goal_buffer).write_bytes(0, 1);
             addr_of_mut!((*dst).result_buffer).write_bytes(0, 1);
             addr_of_mut!((*dst).feedback_buffer).write_bytes(0, 1);
@@ -1652,7 +1655,9 @@ impl<const GOAL_BUF: usize, const RESULT_BUF: usize, const FEEDBACK_BUF: usize>
     }
 
     /// Never called: names every field with no `..`, so adding one to the
-    /// struct fails to compile until [`Self::init_in_place`] writes it too.
+    /// struct fails to compile until it is written in place too: by
+    /// [`Self::init_state_in_place`], or, for an endpoint handle, by
+    /// `Executor::put_action_client_endpoint`.
     #[allow(dead_code)]
     fn _every_field_is_written(&self) {
         let Self {

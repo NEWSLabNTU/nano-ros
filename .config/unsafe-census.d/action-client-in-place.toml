@@ -1,0 +1,16 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-node"
+kind = "block"
+from = 952
+delta = 10
+reason = "An action client's four endpoints are now written into its arena entry one at a time, so the registration frame stays under 4 KiB (2968). New unsafe: the core-pointer helper, the in-place init and the per-endpoint rollback drop (3 unsafe fn), and one raw write per endpoint plus the init, rollback and call sites (10 blocks), each with a SAFETY note naming the init contract."
+
+[[change]]
+crate = "nros-node"
+kind = "fn"
+from = 290
+delta = 3
+reason = "An action client's four endpoints are now written into its arena entry one at a time, so the registration frame stays under 4 KiB (2968). New unsafe: the core-pointer helper, the in-place init and the per-endpoint rollback drop (3 unsafe fn), and one raw write per endpoint plus the init, rollback and call sites (10 blocks), each with a SAFETY note naming the init contract."
