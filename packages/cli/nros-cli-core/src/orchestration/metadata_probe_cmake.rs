@@ -798,13 +798,69 @@ pub const PROBE_EXECUTOR_MAX_CBS: usize = 64;
 /// cargo directory is keyed on it, `nros_knob_key_fields`).
 pub const PROBE_MAX_PARAMETERS: usize = 1024;
 
+/// The parameter-name bytes a store slot holds (`NROS_PARAMS_MAX_NAME_BYTES`,
+/// build default 64), for the same reason: a longer declared name is refused
+/// with `NameTooLong`, which stops the constructor. ROS 2 sets no limit; 256
+/// bytes over the 1,024 slots above is 192 KiB more host BSS.
+pub const PROBE_MAX_PARAM_NAME_BYTES: usize = 256;
+
+/// Instances of one component class the per-class store holds
+/// (`NROS_RUNTIME_MAX_CLASS_INSTANCES`, build default 2). A census host image
+/// starts every node its launch tree names, so a bringup launching a class
+/// three times found the store full at the third.
+pub const PROBE_MAX_CLASS_INSTANCES: usize = 16;
+
+/// Entity-registry slots per component cell, per kind
+/// (`NROS_RUNTIME_MAX_CELL_ENTITIES`, build default 8): a cell registering a
+/// ninth subscription is refused. Set to the executor's callback ceiling,
+/// [`PROBE_EXECUTOR_MAX_CBS`], since no cell can register more than the
+/// executor can hold.
+pub const PROBE_MAX_CELL_ENTITIES: usize = PROBE_EXECUTOR_MAX_CBS;
+
+/// The capacities a HOST build that runs a component's constructor to see
+/// what it creates must never be stopped by, at the floors above: each is a
+/// table whose overflow REFUSES a registration, so a constructor that the
+/// image accepts would fail here. A pool that only sizes a buffer and never
+/// refuses is not listed: it cannot stop a constructor. Both the metadata
+/// probe ([`pin_probe_env`]) and the entity census's host build state them,
+/// so neither can refuse a component that the image it describes accepts.
+///
+/// The census host build names no sizing descriptor to cargo (it shares one
+/// runtime between leaves, keyed on its cargo inputs), so without this its
+/// runtime took the crate defaults: a 32-slot parameter store, and a
+/// component declaring 150 parameters could not construct. The values are
+/// constants, so every census host build keeps one key and still shares.
+pub fn construction_capacity_env() -> [(&'static str, String); 5] {
+    [
+        ("NROS_EXECUTOR_MAX_CBS", PROBE_EXECUTOR_MAX_CBS.to_string()),
+        (
+            "NROS_PARAMS_MAX_PARAMETERS",
+            PROBE_MAX_PARAMETERS.to_string(),
+        ),
+        (
+            "NROS_PARAMS_MAX_NAME_BYTES",
+            PROBE_MAX_PARAM_NAME_BYTES.to_string(),
+        ),
+        (
+            "NROS_RUNTIME_MAX_CLASS_INSTANCES",
+            PROBE_MAX_CLASS_INSTANCES.to_string(),
+        ),
+        (
+            "NROS_RUNTIME_MAX_CELL_ENTITIES",
+            PROBE_MAX_CELL_ENTITIES.to_string(),
+        ),
+    ]
+}
+
 /// The knobs [`pin_probe_env`] states, as `NAME=value` pairs: part of
 /// `probe_inputs_key`, so a sidecar produced under other values reads stale
 /// and is probed again rather than trusted.
 pub fn probe_knob_key() -> String {
-    format!(
-        "NROS_EXECUTOR_MAX_CBS={PROBE_EXECUTOR_MAX_CBS},NROS_PARAMS_MAX_PARAMETERS={PROBE_MAX_PARAMETERS}"
-    )
+    construction_capacity_env()
+        .iter()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// The variables that would make the host probe compile for another target
@@ -1058,12 +1114,8 @@ fn pin_probe_env(cmd: &mut Command, nano_ros: &Path) {
         cmd.env_remove(var);
     }
     cmd.env("NROS_WORKSPACE", nano_ros);
-    cmd.env("NROS_EXECUTOR_MAX_CBS", PROBE_EXECUTOR_MAX_CBS.to_string());
     // Issue 2640 -- and the parameter store's slots, for the same reason.
-    cmd.env(
-        "NROS_PARAMS_MAX_PARAMETERS",
-        PROBE_MAX_PARAMETERS.to_string(),
-    );
+    cmd.envs(construction_capacity_env());
     if let Ok(exe) = std::env::current_exe() {
         cmd.env("NROS_CLI", exe);
     }

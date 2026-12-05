@@ -21,3 +21,11 @@ name = "seeds_cpp"
 
 [image.linux]
 board = "linux"
+
+# Issue 3130 -- a cross image, so building it takes the census of `linux` in a
+# census HOST build: one that names no sizing descriptor and shares a runtime
+# across takes. Both components declare 41 parameters, more than a store at
+# its crate default holds (32), so a census host left at the crate defaults
+# cannot construct them. Built, never run.
+[image.freertos_posix]
+board = "freertos-posix"

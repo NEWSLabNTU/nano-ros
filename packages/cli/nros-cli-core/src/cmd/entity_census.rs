@@ -916,9 +916,11 @@ fn take_census(args: TakeArgs) -> Result<()> {
     let build_dir =
         retarget_to_census_tree(&root, &mut plans)?.unwrap_or_else(|| root.join("build"));
     for p in &plans {
-        crate::cmd::build::build_host_image(p, &[(LEAF_CENSUS_HOST_ENV, "1")]).wrap_err_with(
-            || format!("building the host image `{native_q}`; no census can be taken without it"),
-        )?;
+        let env = census_host_env();
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        crate::cmd::build::build_host_image(p, &env).wrap_err_with(|| {
+            format!("building the host image `{native_q}`; no census can be taken without it")
+        })?;
     }
     // Ruling R42 -- the BUILD step of what was just built, beside the census,
     // so the census step can re-take it during a build without a re-plan.
@@ -946,10 +948,11 @@ fn take_census(args: TakeArgs) -> Result<()> {
                             v.to_string_lossy().into_owned(),
                         )
                     })
-                    .chain(std::iter::once((
-                        LEAF_CENSUS_HOST_ENV.to_string(),
-                        "1".to_string(),
-                    )))
+                    .chain(
+                        census_host_env()
+                            .into_iter()
+                            .map(|(k, v)| (k.to_string(), v)),
+                    )
                     .collect(),
             })
             .collect(),
@@ -1500,6 +1503,23 @@ fn refuse_if_moved_when(on: bool, before: &Option<String>, digest: &Path) -> Res
 /// still recorded rather than stopped at a pool one short (issue 1419's
 /// "census sized by the contract it checks", one road over).
 pub(crate) const LEAF_CENSUS_HOST_ENV: &str = "NROS_LEAF_CENSUS_HOST";
+
+/// The environment every census host build runs under: the producer marker,
+/// and the construction-capacity floor the metadata probe uses too
+/// (`metadata_probe_cmake::construction_capacity_env`).
+///
+/// The census runs each component's constructor to count what it creates, so
+/// a capacity must not be what stops it. The host build names no sizing
+/// descriptor (it shares one runtime across takes), so without the floor its
+/// runtime took the crate defaults and a component declaring more than 32
+/// parameters failed at its 33rd declaration: "the parameter store is full
+/// (32 slots, all nodes)". The floor is a constant, so the shared runtime
+/// keeps one key whatever the component declares.
+pub(crate) fn census_host_env() -> Vec<(&'static str, String)> {
+    std::iter::once((LEAF_CENSUS_HOST_ENV, "1".to_string()))
+        .chain(crate::orchestration::metadata_probe_cmake::construction_capacity_env())
+        .collect()
+}
 
 /// Issue 2862 -- the name a bringup is keyed on (its census path, the
 /// `<bringup>:<image>` qualifier): its package's `<name>`, else its
@@ -2574,10 +2594,11 @@ pub(crate) fn census_host_program(
             "-DCMAKE_PROJECT_INCLUDE={}",
             zephyr_stub.join(CENSUS_PROJECT_INCLUDE).display()
         ))
-        .env(LEAF_CENSUS_HOST_ENV, "1");
+        .envs(census_host_env());
     // Issue 2235 -- every census host build compiled its own copy of the host
     // runtime (~50 s and ~700 MB per leaf). The census is sizing-insensitive
-    // (`NROS_LEAF_CENSUS_HOST`: crate defaults, no seeds), so every take of
+    // (`NROS_LEAF_CENSUS_HOST`: crate defaults, no seeds, and the probe's
+    // constant construction floors, `census_host_env`), so every take of
     // one RMW and edition needs the same runtime. It shares one the way the
     // metadata probe does (phase-489 W4, issue 2676): one generated image root
     // per CONTENT, and the Corrosion cargo dir through issue 0805's KEYED
@@ -2618,10 +2639,7 @@ pub(crate) fn census_host_program(
         return Err(refused("the configure", status));
     }
     let mut build_cmd = host_cmake();
-    build_cmd
-        .arg("--build")
-        .arg(build)
-        .env(LEAF_CENSUS_HOST_ENV, "1");
+    build_cmd.arg("--build").arg(build).envs(census_host_env());
     if let Some(path) = &ninja_path {
         build_cmd.env("PATH", path);
     }
@@ -4528,6 +4546,76 @@ mod tests {
         let cmds = cmds.into_inner();
         assert!(!cmds.is_empty(), "the host configure ran");
         assert_eq!(census_search_arg(&cmds), None, "{cmds:?}");
+    }
+
+    /// Issue 3130 -- every census host build carries the construction floor
+    /// (the probe's), so no table a constructor registers into can stop the
+    /// census at a crate default. And the floor is a CONSTANT: two leaves
+    /// with different components get the same environment and the same
+    /// shared cargo root, so issue 2235's shared runtime keeps one key
+    /// whether a leaf declares 3 parameters or 300.
+    #[test]
+    fn every_census_host_build_carries_one_constant_construction_floor() {
+        use std::os::unix::process::ExitStatusExt;
+        type Seen = Vec<(Vec<String>, Vec<(String, String)>)>;
+        let take = |component: &str| -> Seen {
+            let td = tempfile::tempdir().unwrap();
+            default_census_leaf(td.path(), component);
+            let seen = std::cell::RefCell::new(Vec::new());
+            let host = HostSteps {
+                missing: &|_, _| Vec::new(),
+                run: &|cmd| {
+                    seen.borrow_mut().push((
+                        cmd.get_args()
+                            .map(|a| a.to_string_lossy().into_owned())
+                            // The build dir is per leaf by design.
+                            .filter(|a| !a.contains(&*td.path().to_string_lossy()))
+                            .collect(),
+                        cmd.get_envs()
+                            .filter(|(k, _)| *k != "PATH")
+                            .map(|(k, v)| {
+                                (
+                                    k.to_string_lossy().into_owned(),
+                                    v.map(|v| v.to_string_lossy().into_owned())
+                                        .unwrap_or_default(),
+                                )
+                            })
+                            .collect(),
+                    ));
+                    Ok(std::process::ExitStatus::from_raw(1 << 8))
+                },
+            };
+            let _ = take_leaf_census_with(td.path(), None, 5, false, &host);
+            seen.into_inner()
+        };
+        let small = take("[[component]]\npkg = \"x\"\nclass = \"x::T\"\nname = \"t\"\n");
+        let large = take(
+            "[[component]]\npkg = \"y\"\nclass = \"y::Big\"\nname = \"big\"\n\n\
+             [[component]]\npkg = \"y\"\nclass = \"y::Big\"\nname = \"big2\"\n",
+        );
+        assert!(!small.is_empty(), "the host configure ran");
+        let (_, env) = &small[0];
+        for (k, v) in census_host_env() {
+            assert!(
+                env.iter().any(|(ek, ev)| ek == k && *ev == v),
+                "the census host configure states {k}={v}: {env:?}"
+            );
+        }
+        assert!(
+            env.iter()
+                .any(|(k, v)| k == "NROS_PARAMS_MAX_PARAMETERS"
+                    && v.parse::<usize>().unwrap() > 32),
+            "the parameter store is floored above the crate default: {env:?}"
+        );
+        let shared = |seen: &Seen| {
+            seen[0]
+                .0
+                .iter()
+                .find(|a| a.starts_with("-DNROS_SHARED_CARGO_ROOT="))
+                .cloned()
+        };
+        assert_eq!(small[0].1, large[0].1, "one environment, so one cargo key");
+        assert_eq!(shared(&small), shared(&large), "one shared cargo root");
     }
 
     /// Fix round 2 -- a COMPONENT-LESS leaf has no `[[component]]` to write
