@@ -2520,6 +2520,50 @@ fn system_toml_beside_code_warnings(dirs: &[&Path]) -> Vec<String> {
         .collect()
 }
 
+/// Issue 3093 -- the remedy for a resolve of a HOST model that the
+/// resolver's `supervised-fit` refused for want of a supervision tick.
+///
+/// The resolver's own remedy says to state the monitor's tick in the platform
+/// file. On the host that number has nothing behind it: nano-ros implements no
+/// posix supervision timer, so a `<stem>.system.posix.yaml` tick is a figure
+/// nobody measured. Say so, and name the honest options -- different ones when
+/// the host image sits beside cross images of the same launch and arguments,
+/// where it is the census producer and runs no monitor at all.
+///
+/// Empty unless the refusal is that one, for the host target.
+pub(crate) fn host_tick_remedy(stderr: &str, target: Option<&str>, beside_cross: bool) -> String {
+    let host = nros_orchestration_ir::model_location::HOST_SCHED_TARGET;
+    let is_host = target.is_none_or(|t| t == host);
+    let tick_refusal = stderr.contains("[supervised-fit]")
+        && stderr.contains("the detection delay is unknown")
+        && stderr.contains("supervision: { tick }");
+    if !is_host || !tick_refusal {
+        return String::new();
+    }
+    let common = "\nnano-ros: this model is resolved for the host (`posix`), and the refusal \
+                  above asks its platform file for a supervision tick. nano-ros implements no \
+                  supervision timer on the host, so no tick there is a measured fact: a \
+                  `<stem>.system.posix.yaml` that states one only quiets the check.";
+    if beside_cross {
+        format!(
+            "{common} Here the host image shares its launch and arguments with cross images, \
+             so it is the census producer: the census runs each component once and never runs \
+             a monitor. Options: (1) keep the host image and state the cross board's tick in \
+             `<stem>.system.posix.yaml`, knowing it is not a host measurement; (2) remove the \
+             host image and set `[census] on_missing = \"warn\"`, so the cross images build \
+             without a census check of their contracts; (3) supervise these budgets with \
+             `mechanism: executor` and an analysed bound for every callback, which needs no tick."
+        )
+    } else {
+        format!(
+            "{common} Options: (1) supervise these budgets with `mechanism: executor` and an \
+             analysed bound for every callback, which needs no tick; (2) state a tick in \
+             `<stem>.system.posix.yaml` only if you have measured one on this host; (3) drop \
+             `supervise:` from the budgets this host image runs."
+        )
+    }
+}
+
 /// The line put AHEAD of the resolver's output when the contract checker
 /// refused a spelling a migration rewrites (`stderr` names one), or `""`.
 ///
@@ -3358,6 +3402,11 @@ fn resolve_system_models(scan: &[WsPkg], verbose: bool, model_dir: Option<&Path>
         // because the model locators read "is there a split?" off the tree.
         let mut resolved: Vec<(std::path::PathBuf, std::path::PathBuf, Option<String>)> =
             Vec::new();
+        // Issue 3093 -- the host models that sit beside cross images of the
+        // same (launch, args): the host image there is the census producer,
+        // and a supervised-fit refusal of its model needs its own remedy.
+        let mut host_beside_cross: std::collections::BTreeSet<std::path::PathBuf> =
+            std::collections::BTreeSet::new();
         for (launch, model) in targets {
             let model_name = model.file_name().and_then(|s| s.to_str()).unwrap_or("");
             let wanted: Vec<String> =
@@ -3372,6 +3421,9 @@ fn resolve_system_models(scan: &[WsPkg], verbose: bool, model_dir: Option<&Path>
                     }
                     Targets::Several(by_target) => {
                         let host = nros_orchestration_ir::model_location::HOST_SCHED_TARGET;
+                        if by_target.contains_key(host) {
+                            host_beside_cross.insert(model.clone());
+                        }
                         resolved.push((
                             launch.clone(),
                             model.clone(),
@@ -3529,7 +3581,15 @@ fn resolve_system_models(scan: &[WsPkg], verbose: bool, model_dir: Option<&Path>
                 // names the copy under build/).
                 let raw = String::from_utf8_lossy(&out.stderr);
                 let remedy = migration_remedy(&raw, &pkg.dir);
-                let stderr = format!("{remedy}{}", crate::rlm_migrate::name_nros_remedy(&raw));
+                let stderr = format!(
+                    "{remedy}{}{}",
+                    crate::rlm_migrate::name_nros_remedy(&raw),
+                    host_tick_remedy(
+                        &raw,
+                        sched_target.as_deref(),
+                        host_beside_cross.contains(&model),
+                    )
+                );
                 // phase-460 W1 (issue 1420) -- QUARANTINE. The previous model
                 // was intact by every check it would ever meet (its recorded
                 // inputs are those of the resolve that SUCCEEDED), so leaving
@@ -11413,5 +11473,59 @@ mod target_split_tests {
         assert!(left("system_model.census.json"));
         assert!(left("system_model.refused-20261202T000000Z.yaml"));
         assert!(left("other_model.zephyr.yaml"));
+    }
+}
+
+#[cfg(test)]
+mod host_tick_remedy_tests {
+    use super::host_tick_remedy;
+
+    // Issue 3093 -- the resolver's refusal, as the island measured it.
+    const REFUSAL: &str = "error: [supervised-fit] error: safety_island.contract.yaml:946: \
+        hazard 'hpc_loss': `nodes.mrm_handler.paths.call_mrm.max_latency` is supervised, but its \
+        overrun case cannot be checked: the detection delay is unknown: state the monitor's tick \
+        in the platform file (`supervision: { tick }` in `<stem>.system.<target>.yaml`) \
+        [requirement SG-01]\nError: refusing to emit a SystemModel: 7 contract error(s)";
+
+    #[test]
+    fn a_census_producer_is_told_it_runs_no_monitor() {
+        let note = host_tick_remedy(REFUSAL, Some("posix"), true);
+        assert!(
+            note.contains("implements no supervision timer on the host"),
+            "{note}"
+        );
+        assert!(note.contains("census producer"), "{note}");
+        assert!(note.contains("on_missing = \"warn\""), "{note}");
+        // The quarantine marker records the first line naming `refusing` or
+        // `error`: the note must not become that line.
+        assert!(
+            !note.contains("refusing") && !note.contains("error"),
+            "{note}"
+        );
+    }
+
+    #[test]
+    fn a_host_image_alone_gets_the_options_without_the_census() {
+        for target in [None, Some("posix")] {
+            let note = host_tick_remedy(REFUSAL, target, false);
+            assert!(note.contains("implements no supervision timer"), "{note}");
+            assert!(!note.contains("census producer"), "{note}");
+            assert!(note.contains("mechanism: executor"), "{note}");
+        }
+    }
+
+    #[test]
+    fn a_cross_target_or_another_refusal_gets_nothing() {
+        // A cross board's platform file can state a real tick: the resolver's
+        // own remedy is right there.
+        assert_eq!(host_tick_remedy(REFUSAL, Some("zephyr"), true), "");
+        assert_eq!(
+            host_tick_remedy(
+                "error: [qos-depth] something else\nError: refusing to emit a SystemModel",
+                Some("posix"),
+                true
+            ),
+            ""
+        );
     }
 }
