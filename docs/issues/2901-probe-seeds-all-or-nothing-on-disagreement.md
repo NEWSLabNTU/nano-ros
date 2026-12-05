@@ -61,7 +61,7 @@ safety island's FreeRTOS POSIX parameter census read 148 declared against
 150 seeded (`ego_nearest_dist_threshold`, `ego_nearest_yaw_threshold`
 "seeded, but never declared"), where the build without it reads 150/150.
 
-**Cause (diagnosed 2026-11-28, [issue 3020](3020-has-parameter-counts-unadopted-launch-seed.md)):** the defect is in nano-ros, but
+**Cause (diagnosed 2026-11-28, [issue 3020](archived/3020-has-parameter-counts-unadopted-launch-seed.md)):** the defect is in nano-ros, but
 it is older than #5039. `nros_cpp_node_has_param` answers true for a launch
 seed the node has not adopted, where rclcpp answers false. Stock Autoware's
 controllers write
