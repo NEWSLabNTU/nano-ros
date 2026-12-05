@@ -153,6 +153,9 @@ pub mod stale_guard;
 // every target verb shares (`nros run`; `nros flash --monitor` and `nros
 // monitor` reuse it).
 pub mod target_session;
+// The host half of the compact log format: a console stream with its
+// `\x1bNL1:` records turned back into text from the image's ELF.
+pub mod compact_log;
 // Issue 0455 — one `scratch_dir` for every unit test in this crate. Nine
 // hand-written `temp_dir().join(...)` spellings raced each other; the
 // differences between them WERE the bug. Test-only, so it ships nothing.

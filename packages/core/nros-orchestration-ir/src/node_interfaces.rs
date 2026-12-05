@@ -36,6 +36,64 @@ pub enum NodeInterfaces {
     Stock,
     /// The stock set is removed, even where a broader table declared it.
     None,
+    /// The stock set without `/rosout`: what an image that would get the
+    /// stock set resolves to when it logs in the compact format, which has no
+    /// finished text for `/rosout` to publish ([`compact_log_default`]).
+    /// Never written by a user: `system.toml` refuses the spelling, and only
+    /// the overlay `nros configure` writes carries it.
+    // RFC-0145 D8 (user ruling 2026-12-01).
+    #[serde(skip_deserializing, rename = "stock-without-rosout")]
+    StockWithoutRosout,
+}
+
+/// The `/rosout` axis, the one stock axis a compact-format image cannot serve.
+pub const ROSOUT: &str = "rosout";
+
+/// The registry knob that picks the log line format (`text` or `compact`),
+/// flattened the way `[image.<id>.knobs.<group>]` is read.
+pub const LOG_FORMAT_KNOB: &str = "log.format";
+
+/// Whether an image's own knob table (`[image.<id>.knobs]` over
+/// `[image_defaults.knobs]`, already flattened) states the compact log
+/// format. A format stated any other way (the environment, a board's
+/// `[knobs]`) does not reach the feature list, so `/rosout` stays and
+/// `nros-log` refuses the pair by name.
+pub fn states_compact_log(
+    knobs: &std::collections::BTreeMap<String, crate::leaf_system::KnobValue>,
+) -> bool {
+    matches!(
+        knobs.get(LOG_FORMAT_KNOB),
+        Some(crate::leaf_system::KnobValue::Str(s)) if s == "compact"
+    )
+}
+
+/// The switch a compact-format image resolves to: an image that would get the
+/// stock set (`resolved`, already through [`resolve`]; `None` = the default)
+/// gets it without `/rosout`, so it builds instead of meeting `nros-log`'s
+/// refusal. An image that declares `rosout` itself keeps its switch and is
+/// still refused: the drop applies to the stock set only, never to a
+/// statement. Anything else is returned unchanged.
+pub fn compact_log_default<S: AsRef<str>>(
+    resolved: Option<NodeInterfaces>,
+    declared: &[S],
+    compact: bool,
+) -> Option<NodeInterfaces> {
+    let stock = resolved.or(DEFAULT_NODE_INTERFACES) == Some(NodeInterfaces::Stock);
+    if compact && stock && !declared.iter().any(|f| f.as_ref() == ROSOUT) {
+        Some(NodeInterfaces::StockWithoutRosout)
+    } else {
+        resolved
+    }
+}
+
+/// The note a build prints for an image [`compact_log_default`] took `/rosout`
+/// from, so the missing topic is never a surprise.
+pub fn compact_log_note(image: &str) -> String {
+    format!(
+        "note: image `{image}` logs in the compact format, so it does not publish /rosout \
+         (its log lines are decoded on the host instead); the other stock node interfaces \
+         are kept"
+    )
 }
 
 /// What an image that states no switch gets: the stock set, as on stock ROS 2.
@@ -51,6 +109,7 @@ impl NodeInterfaces {
         match self {
             NodeInterfaces::Stock => "stock",
             NodeInterfaces::None => "none",
+            NodeInterfaces::StockWithoutRosout => "stock-without-rosout",
         }
     }
 
@@ -96,6 +155,15 @@ pub fn effective_features<S: AsRef<str>>(
             }
         }
         Some(NodeInterfaces::None) => out.retain(|f| !STOCK.contains(&f.as_str())),
+        // Adds the rest of the stock set and removes nothing: a declared
+        // `rosout` stays, for `nros-log` to refuse by name.
+        Some(NodeInterfaces::StockWithoutRosout) => {
+            for s in STOCK.iter().filter(|s| **s != ROSOUT) {
+                if !out.iter().any(|o| o == s) {
+                    out.push((*s).to_string());
+                }
+            }
+        }
     }
     out
 }
@@ -160,6 +228,20 @@ pub fn resolve(
     entry: Option<NodeInterfaces>,
 ) -> Option<NodeInterfaces> {
     image.or(image_defaults).or(system).or(entry)
+}
+
+/// [`from_table`] for the overlay `nros configure` writes, which may also carry the
+/// resolved-only [`NodeInterfaces::StockWithoutRosout`].
+pub fn from_overlay_table(
+    t: Option<&toml::Value>,
+    what: &str,
+) -> Result<Option<NodeInterfaces>, String> {
+    match t.and_then(|t| t.get(KEY)).and_then(|v| v.as_str()) {
+        Some(s) if s == NodeInterfaces::StockWithoutRosout.as_str() => {
+            Ok(Some(NodeInterfaces::StockWithoutRosout))
+        }
+        _ => from_table(t, what),
+    }
 }
 
 /// Read the switch from one parsed `system.toml` table (`[system]`,
@@ -324,5 +406,66 @@ mod tests {
         assert_eq!(resolve(None, None, Some(Stock), rtic), Some(Stock));
         assert_eq!(resolve(Some(Stock), None, None, rtic), Some(Stock));
         assert!(effective_features(&none, resolve(None, None, None, rtic)).is_empty());
+    }
+
+    #[test]
+    fn a_compact_image_drops_only_the_stock_rosout() {
+        use NodeInterfaces::{Stock, StockWithoutRosout};
+        let none: [&str; 0] = [];
+        assert_eq!(
+            compact_log_default(Option::None, &none, true),
+            Some(StockWithoutRosout)
+        );
+        assert_eq!(
+            compact_log_default(Some(Stock), &none, true),
+            Some(StockWithoutRosout)
+        );
+        assert_eq!(
+            effective_features(&none, Some(StockWithoutRosout)),
+            vec!["param_services", "sim_time"]
+        );
+        // A statement is never dropped: `nros-log` refuses it by name.
+        assert_eq!(
+            compact_log_default(Option::None, &["rosout"], true),
+            Option::None
+        );
+        assert_eq!(
+            effective_features(&["rosout"], Some(StockWithoutRosout)),
+            vec!["rosout", "param_services", "sim_time"]
+        );
+        // `none`, and a text image, are untouched.
+        assert_eq!(
+            compact_log_default(Some(NodeInterfaces::None), &none, true),
+            Some(NodeInterfaces::None)
+        );
+        assert_eq!(
+            compact_log_default(Option::None, &none, false),
+            Option::None
+        );
+    }
+
+    #[test]
+    fn the_resolved_only_spelling_is_refused_from_a_user() {
+        let t: toml::Value = toml::from_str("node_interfaces = \"stock-without-rosout\"").unwrap();
+        assert!(from_table(Some(&t), "[image.a]").is_err());
+        assert!(toml::from_str::<NodeInterfaces>("\"stock-without-rosout\"").is_err());
+        assert_eq!(
+            from_overlay_table(Some(&t), "[image.a]").unwrap(),
+            Some(NodeInterfaces::StockWithoutRosout)
+        );
+    }
+
+    #[test]
+    fn the_compact_format_is_read_from_the_log_format_knob() {
+        use crate::leaf_system::KnobValue;
+        let mut k = std::collections::BTreeMap::new();
+        assert!(!states_compact_log(&k));
+        k.insert(LOG_FORMAT_KNOB.to_string(), KnobValue::Str("text".into()));
+        assert!(!states_compact_log(&k));
+        k.insert(
+            LOG_FORMAT_KNOB.to_string(),
+            KnobValue::Str("compact".into()),
+        );
+        assert!(states_compact_log(&k));
     }
 }

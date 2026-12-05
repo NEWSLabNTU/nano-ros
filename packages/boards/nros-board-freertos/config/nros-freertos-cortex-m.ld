@@ -143,6 +143,20 @@ SECTIONS
         . = ALIGN(4);
     } > FLASH
 
+    /* GNU build-id note — RFC-0145 D5. A compact log record carries the first
+     * bytes of the image's build-id, so the host can refuse to format a record
+     * against the wrong ELF. The board reads its own id at run time through
+     * these two symbols, so the note must be in FLASH, not only in the file.
+     * The linker writes the note only under `--build-id`, which both roads
+     * pass for a compact image alone: a text image has no note here. */
+    .note.gnu.build-id :
+    {
+        PROVIDE(__nros_build_id_start = .);
+        KEEP(*(.note.gnu.build-id))
+        PROVIDE(__nros_build_id_end = .);
+        . = ALIGN(4);
+    } > FLASH
+
     /* Global offset table — phase-518 W4. A ported ROS 2 package may compile
      * position-independent (Nav2's `nav2_package()` adds `-fPIC` to its whole
      * directory, which includes the board entry this executable compiles), and
@@ -223,4 +237,20 @@ SECTIONS
         . = . + _Min_Stack_Size;
         . = ALIGN(4);
     } > RAM
+
+    /* Compact log strings — RFC-0145 D3. Each log call site in a compact
+     * image puts its format string, file and line in `.nros_log`. `(INFO)`
+     * keeps the section in the ELF for the host and loads it nowhere: no
+     * FLASH, no RAM. Its addresses start at 0, so an entry's address is its
+     * index, which is all the board ever sends. No `KEEP`: an entry no code
+     * names is a call site the image does not contain. */
+    .nros_log 0 (INFO) :
+    {
+        *(.nros_log .nros_log.*)
+    }
 }
+
+/* A compact image defines `__nros_log_compact`. Without a build-id note its
+ * records could not name the ELF they came from, so stop the link. */
+ASSERT(!DEFINED(__nros_log_compact) || __nros_build_id_end > __nros_build_id_start,
+       "nros: a compact-log image needs a build-id; link with --build-id")

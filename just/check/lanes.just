@@ -387,6 +387,27 @@ c: c-fmt c-link-smoke
         "$nros_c_lib" -lpthread -ldl -lm \
         -o tmp/named_logger_levels
     ./tmp/named_logger_levels
+    echo "  - a compact C call site places its entry and sends each argument as a value"
+    # Another compile+link+run TU, because a walker that takes one `long` off
+    # the va_list as an `int` compiles and links: only the frame it sends can
+    # say. The TU states the compact format itself (this archive is a text
+    # build; the call site and its walker are what is under test) and decodes
+    # the record it captures. -no-pie: the frame's index is the entry's
+    # address in 32 bits, which the TU reads back to check the entry.
+    test -f packages/api/nros-c/tests/run/compact_log_walk.c || { \
+        echo "ERROR: compact_log_walk.c is MISSING -- this check passes on absence." >&2; \
+        exit 1; }
+    cc -std=c11 -Wall -Wextra -Wmissing-prototypes -D_GNU_SOURCE -no-pie \
+        -I"$cgen" \
+        -Ipackages/api/nros-c/include \
+        -Ipackages/core/nros-rmw-abi/include \
+        -Ipackages/platform/nros-platform-api/include \
+        -Ipackages/api/nros-c/tests/run \
+        packages/api/nros-c/tests/run/compact_log_walk.c \
+        packages/api/nros-c/tests/run/stub_rmw_backend.c \
+        "$nros_c_lib" -lpthread -ldl -lm \
+        -o tmp/compact_log_walk
+    ./tmp/compact_log_walk
     echo "  - phase-417 W4.e: a node-created C guard condition is REGISTERED, and a"
     echo "    cross-thread trigger reaches the executor"
     # The FOURTH compile+link+run TU, same reason as the three above: the shape

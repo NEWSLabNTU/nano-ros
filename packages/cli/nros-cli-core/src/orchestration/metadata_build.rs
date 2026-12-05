@@ -792,6 +792,12 @@ pub fn build_metadata_staged(o: &MetadataBuildOptions) -> Result<PathBuf> {
         // host's ordinary prebuilt libraries, which is what an empty value
         // selects.
         .env("CARGO_UNSTABLE_BUILD_STD", "")
+        // A host probe logs in text whatever the image states (see
+        // `PROBE_LOG_FORMAT`).
+        .env(
+            crate::orchestration::metadata_probe_cmake::PROBE_LOG_FORMAT.0,
+            crate::orchestration::metadata_probe_cmake::PROBE_LOG_FORMAT.1,
+        )
         // Issue 2827 -- the harness writes this process's staging file, never
         // the sidecar; the stamp moves it into place.
         .env(

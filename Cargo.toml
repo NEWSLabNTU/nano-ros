@@ -40,6 +40,8 @@ members = [
     "packages/core/nros-log",
     # The one run-time reader of environment variables (RFC-0140 D11).
     "packages/core/nros-env",
+    "packages/core/nros-log-macros",
+    "packages/core/nros-log-wire",
     # Shared per-sched-task orchestration schema + resolver (RFC-0015). Leaf crate
     # consumed by BOTH the nros CLI codegen and the nros::main! proc-macro so
     # the sched task resolution never drifts between build-time and codegen paths.
@@ -522,6 +524,8 @@ nros-rmw-cffi = { version = "0.6.0", path = "packages/rmw/cffi", default-feature
 nros-node = { version = "0.6.0", path = "packages/core/nros-node", default-features = false }
 nros-log = { version = "0.6.0", path = "packages/core/nros-log" }
 nros-env = { version = "0.6.0", path = "packages/core/nros-env" }
+nros-log-macros = { version = "0.6.0", path = "packages/core/nros-log-macros" }
+nros-log-wire = { version = "0.6.0", path = "packages/core/nros-log-wire" }
 nros-build-helpers = { version = "0.6.0", path = "packages/tooling/nros-build-helpers" }
 nros-sizes-build = { version = "0.6.0", path = "packages/tooling/nros-sizes-build" }
 nros-platform = { version = "0.6.0", path = "packages/platform/nros-platform", default-features = false }

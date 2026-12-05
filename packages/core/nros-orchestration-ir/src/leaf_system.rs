@@ -1229,11 +1229,17 @@ fn image_system(
             .chain(image_features.iter())
             .map(String::as_str)
             .collect();
-        resolve(
+        let resolved = resolve(
             ni(image_v, &format!("[{at}]"))?,
             ni(doc.get("image_defaults"), "[image_defaults]")?,
             ni(doc.get("system"), "[system]")?,
             entry_default(framework.as_deref(), &declared),
+        );
+        // A compact-format image gets the stock set without `/rosout`.
+        crate::node_interfaces::compact_log_default(
+            resolved,
+            &declared,
+            crate::node_interfaces::states_compact_log(&knobs),
         )
     };
     let features = crate::node_interfaces::image_features(
@@ -2366,6 +2372,20 @@ domain_id = 4
         let l = read(d.path()).unwrap().unwrap();
         assert_eq!(l.env["A"], "image", "the image wins the key it also names");
         assert_eq!(l.env["B"], "base", "and inherits the one it does not");
+    }
+
+    /// A leaf image that logs in the compact format builds without the stock
+    /// `/rosout`, and one that names `rosout` keeps it for `nros-log` to refuse.
+    #[test]
+    fn a_compact_leaf_image_builds_without_the_stock_rosout() {
+        let stock = format!("{SYSTEM}\n[image.esp32.knobs.log]\nformat = \"compact\"\n");
+        let d = leaf(&[("Cargo.toml", CARGO), ("system.toml", &stock)]);
+        let l = read(d.path()).unwrap().unwrap();
+        assert_eq!(l.features, vec!["param_services", "sim_time"]);
+        let named = stock.replace("[system]\n", "[system]\nfeatures = [\"rosout\"]\n");
+        let d = leaf(&[("Cargo.toml", CARGO), ("system.toml", &named)]);
+        let l = read(d.path()).unwrap().unwrap();
+        assert!(l.features.iter().any(|f| f == "rosout"), "{:?}", l.features);
     }
 
     /// phase-484 W8 (RFC-0103 D6) — `[image.<id>.knobs.<group>] <name>`,

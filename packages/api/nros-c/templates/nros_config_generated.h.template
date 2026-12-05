@@ -119,4 +119,9 @@ typedef struct ActionServerRawHandle {
  * `undefined reference`. */
 #define NROS_HAS_PARAM_SERVICES @HAS_PARAM_SERVICES@
 
+/* The format the image's log records leave the board in (the `log.format`
+ * knob, as nros-log resolved it): 1 = compact, so <rclc/log.h>'s macros send
+ * an index and their arguments instead of formatting. */
+#define NROS_LOG_COMPACT @NROS_LOG_COMPACT@
+
 #endif /* NROS_CONFIG_GENERATED_H */

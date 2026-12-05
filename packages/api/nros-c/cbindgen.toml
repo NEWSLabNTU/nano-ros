@@ -137,6 +137,15 @@ exclude = [
     "rclc_log_sink_fn",
     "Option_nros_log_sink_fn",
     "rclc_log_add_sink",
+    # The compact log form's internal ABI: `c-stubs/log_fmt.c` declares and
+    # calls these itself; no public header names them.
+    "nros_log_compact_emit",
+    "nros_log_compact_push_unsigned",
+    "nros_log_compact_push_signed",
+    "nros_log_compact_push_double",
+    "nros_log_compact_push_bytes",
+    "CompactWalk",
+    "Option_CompactWalk",
     "rclc_log_throttle_admit",
     "rclc_log_throttle_admit_at",
     "rclc_log_timestamp_available",

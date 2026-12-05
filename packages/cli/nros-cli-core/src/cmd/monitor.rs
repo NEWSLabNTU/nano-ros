@@ -48,6 +48,10 @@ pub struct Args {
     /// Send LINE to the board once the console is open (repeatable).
     #[arg(long, value_name = "LINE")]
     pub send: Vec<String>,
+    /// The image's ELF, to decode compact log lines with (else the plan's;
+    /// a bare `--port` session has none).
+    #[arg(long, value_name = "PATH")]
+    pub elf: Option<PathBuf>,
     /// Print the resolved plan and open nothing.
     #[arg(long)]
     pub dry_run: bool,
@@ -187,6 +191,11 @@ fn resolve_plan(args: &Args) -> RunPlan {
 pub fn run(args: Args) -> eyre::Result<()> {
     let mut plan = resolve_plan(&args);
     apply_invocation(&mut plan, args.baud, &args.send);
+    if let Some(elf) = &args.elf {
+        plan.artifacts.insert("elf".to_string(), elf.clone());
+        plan.provenance
+            .insert("artifacts.elf".to_string(), INVOCATION.to_string());
+    }
     if args.dry_run {
         print!("{}", run_plan::render_plan_text(&plan, args.why, args.json));
         return Ok(());

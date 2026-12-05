@@ -116,6 +116,9 @@ config NROS_LOG_DYNAMIC_LOGGERS
 config NROS_LOG_EARLY_RECORDS
     int "nros-log records held for delivery"
 
+config NROS_LOG_FORMAT
+    string "How log records leave the board"
+
 config NROS_LOG_MAX_LEVEL
     int "nros-log compile-time severity ceiling"
 

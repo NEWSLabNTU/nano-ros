@@ -49,6 +49,43 @@
 //! the platform clock — `.throttle(d)`. A plain `&Logger` is still the common
 //! case. See [`crate::log_params`] for the bounds.
 
+/// Internal macro binding one record's message to `$buf`, a
+/// [`crate::FormatBuffer`].
+///
+/// A text image formats the arguments into it in place, exactly the code the
+/// log macros emitted before the compact format existed: building the buffer
+/// inside this macro and returning it moved the whole buffer at every call
+/// site, which grew a text image's `.text` by about 1.5 KiB. A
+/// `FormatBuffer::write_str` never returns `Err`: overflow truncates and is
+/// reported by `truncated()`.
+#[cfg(not(nros_log_compact))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __nros_log_message {
+    ($buf:ident; $($arg:tt)+) => {
+        let mut $buf = $crate::FormatBuffer::new();
+        {
+            use ::core::fmt::Write as _;
+            let _ = ::core::write!($buf, $($arg)+);
+        }
+    };
+}
+
+// RFC-0145 D2.
+/// Internal macro binding one record's message to `$buf`.
+///
+/// A compact image keeps the format string out of flash and sends the
+/// arguments encoded; the buffer holds the record's console text. See
+/// `nros_log::__compact`.
+#[cfg(nros_log_compact)]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __nros_log_message {
+    ($buf:ident; $($arg:tt)+) => {
+        let $buf = $crate::__compact::__compact_line!($crate, $($arg)+);
+    };
+}
+
 /// Internal macro emitting one log record at `$severity`.
 ///
 /// Use the named helpers ([`nros_trace!`](crate::nros_trace),
@@ -63,12 +100,7 @@ macro_rules! __nros_log_emit {
         let __logger: &$crate::Logger = $logger;
         let __sev = $severity;
         if __logger.is_enabled(__sev) {
-            use ::core::fmt::Write as _;
-            let mut __buf = $crate::FormatBuffer::new();
-            // Ignoring `write!` result — `FormatBuffer::write_str`
-            // never returns `Err`; overflow is signalled via the
-            // `truncated()` accessor (not the `Result`).
-            let _ = ::core::write!(__buf, $($arg)+);
+            $crate::__nros_log_message!(__buf; $($arg)+);
             let __record = $crate::Record {
                 severity:     __sev,
                 logger_name:  __logger.name(),
@@ -113,9 +145,7 @@ macro_rules! __nros_log_params_emit {
                     || __NROS_LOG_THROTTLE
                         .should_log(__now, $crate::log_params::__duration_ns(__throttle)))
             {
-                use ::core::fmt::Write as _;
-                let mut __buf = $crate::FormatBuffer::new();
-                let _ = ::core::write!(__buf, $($arg)+);
+                $crate::__nros_log_message!(__buf; $($arg)+);
                 let __record = $crate::Record {
                     severity:     __sev,
                     logger_name:  __logger.name(),
@@ -362,9 +392,7 @@ macro_rules! __nros_log_emit_throttled {
         // Severity first, window second — see `Logger::is_enabled_throttled`.
         // Also short-circuits the format call, like the unthrottled macros.
         if __logger.is_enabled_throttled(__sev, $state, __now, __interval) {
-            use ::core::fmt::Write as _;
-            let mut __buf = $crate::FormatBuffer::new();
-            let _ = ::core::write!(__buf, $($arg)+);
+            $crate::__nros_log_message!(__buf; $($arg)+);
             let __record = $crate::Record {
                 severity:     __sev,
                 logger_name:  __logger.name(),

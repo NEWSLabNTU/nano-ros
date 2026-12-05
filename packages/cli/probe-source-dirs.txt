@@ -16,6 +16,8 @@ packages/core/nros-core
 packages/core/nros-env
 packages/core/nros-executor-layout
 packages/core/nros-log
+packages/core/nros-log-macros
+packages/core/nros-log-wire
 packages/core/nros-macros
 packages/core/nros-node
 packages/core/nros-orchestration-ir

@@ -960,6 +960,9 @@ Options:
       --send <LINE>
           Send LINE to the board once the console is open (repeatable)
 
+      --elf <PATH>
+          The image's ELF, to decode compact log lines with (else the plan's; a bare `--port` session has none)
+
       --dry-run
           Print the resolved plan and open nothing
 

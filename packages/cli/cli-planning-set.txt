@@ -26,6 +26,7 @@
 + packages/cli/rosidl-parser
 + packages/cli/rosidl-resolve
 + packages/core/nros-core
++ packages/core/nros-log-wire
 + packages/core/nros-orchestration-ir
 + packages/core/nros-params
 + packages/core/nros-rmw

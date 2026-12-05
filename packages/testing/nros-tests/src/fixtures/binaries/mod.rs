@@ -6967,13 +6967,34 @@ pub fn build_logging_smoke_freertos_mps2() -> TestResult<&'static Path> {
     LOGGING_SMOKE_FREERTOS_MPS2_BINARY
         .get_or_try_init(|| {
             // phase-531 W7 — an owned-entry workspace row (issue 2448).
-            const DIR: &str = "packages/testing/nros-tests/bins/logging-smoke-freertos-mps2";
             migrated_leaf_binary(
-                DIR,
+                LOGGING_SMOKE_FREERTOS_MPS2_DIR,
                 Rmw::Zenoh,
-                crate::fixtures::migrated_leaf::LeafVariant::Plain,
+                crate::fixtures::migrated_leaf::LeafVariant::Image("mps2-an385-freertos"),
             )
-            .unwrap_or_else(|| Err(not_migrated(DIR)))
+            .unwrap_or_else(|| Err(not_migrated(LOGGING_SMOKE_FREERTOS_MPS2_DIR)))
+        })
+        .map(|p| p.as_path())
+}
+
+/// The FreeRTOS MPS2 logging-smoke leaf; it builds two images.
+const LOGGING_SMOKE_FREERTOS_MPS2_DIR: &str =
+    "packages/testing/nros-tests/bins/logging-smoke-freertos-mps2";
+
+/// The same logging program as [`build_logging_smoke_freertos_mps2`], built in
+/// the compact log format (`[image.mps2-an385-freertos-compact]`, row
+/// `freertos-logging-smoke-mps2-compact`): its console carries encoded
+/// records, which the test decodes against this ELF.
+pub fn build_logging_smoke_freertos_mps2_compact() -> TestResult<&'static Path> {
+    static BINARY: OnceCell<PathBuf> = OnceCell::new();
+    BINARY
+        .get_or_try_init(|| {
+            migrated_leaf_binary(
+                LOGGING_SMOKE_FREERTOS_MPS2_DIR,
+                Rmw::Zenoh,
+                crate::fixtures::migrated_leaf::LeafVariant::Image("mps2-an385-freertos-compact"),
+            )
+            .unwrap_or_else(|| Err(not_migrated(LOGGING_SMOKE_FREERTOS_MPS2_DIR)))
         })
         .map(|p| p.as_path())
 }

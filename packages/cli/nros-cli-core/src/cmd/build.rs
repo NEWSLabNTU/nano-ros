@@ -4592,6 +4592,7 @@ pub fn run(args: Args) -> Result<()> {
     }
 
     let mut plans = plan_with_host_tools_and(&args, stale)?;
+    print_compact_log_notes(&plans);
     if args.verbose {
         for p in &mut plans {
             for h in p.configure.iter_mut().chain(p.handoff.iter_mut()) {
@@ -5821,7 +5822,19 @@ fn run_configure_step(cfg: &Handoff) -> Result<()> {
 /// not evidence that a capability is declared. Whatever is wrong with it will be
 /// reported by the code whose job that is, with better words than this has.
 /// [`declared_capabilities_for`], owned, for a plan to carry.
+///
+/// Planning an image that logs in the compact format, and so builds without
+/// the stock `/rosout`, records it for [`print_compact_log_notes`].
 fn owned_caps(bringup_dir: &std::path::Path, image: Option<&str>) -> Vec<String> {
+    if let Some(id) = image.filter(|id| compact_log_drops_rosout(bringup_dir, id)) {
+        let bringup = bringup_dir
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if let Ok(mut n) = COMPACT_LOG_NOTES.lock() {
+            n.insert(format!("{bringup}:{id}"));
+        }
+    }
     declared_capabilities_for(bringup_dir, image)
         .into_iter()
         .map(str::to_string)
@@ -5850,6 +5863,45 @@ pub(crate) fn declared_capabilities_for(
         .filter(|c| sys.capability_enabled(c.declared))
         .map(|c| c.declared)
         .collect()
+}
+
+/// `<bringup>:<image>` of each planned image that builds without the stock
+/// `/rosout` because it logs in the compact format.
+static COMPACT_LOG_NOTES: std::sync::Mutex<std::collections::BTreeSet<String>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// Print the note, once per image, for each image this build builds that
+/// drops the stock `/rosout`. Planning resolves every image of a bringup, so
+/// the recorded set is narrowed to the plans actually selected.
+// RFC-0145 D8.
+fn print_compact_log_notes(plans: &[ResolvedBuild]) {
+    let Ok(noted) = COMPACT_LOG_NOTES.lock() else {
+        return;
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    for p in plans {
+        if noted.contains(&p.qualified) && seen.insert(&p.qualified) {
+            let image = p.qualified.rsplit(':').next().unwrap_or(&p.qualified);
+            eprintln!(
+                "nros build: {}",
+                nros_orchestration_ir::node_interfaces::compact_log_note(image)
+            );
+        }
+    }
+}
+
+/// Whether image `image` of the bringup at `bringup_dir` resolves to the stock
+/// node interfaces without `/rosout`, because it logs in the compact format.
+fn compact_log_drops_rosout(bringup_dir: &std::path::Path, image: &str) -> bool {
+    let Ok(raw) = nros_system_include::read_to_string(bringup_dir.join("system.toml")) else {
+        return false;
+    };
+    let Ok(sys) = toml::from_str::<crate::orchestration::cargo_metadata_schema::SystemToml>(&raw)
+    else {
+        return false;
+    };
+    sys.with_image_features(Some(image)).system.node_interfaces
+        == Some(nros_orchestration_ir::node_interfaces::NodeInterfaces::StockWithoutRosout)
 }
 
 /// A Path A bringup: a `system.toml` in a directory with no build file of its

@@ -444,10 +444,20 @@ version = "0.6.0"
 dependencies = [
  "heapless",
  "log",
+ "nros-log-macros",
+ "nros-log-wire",
  "nros-platform-config",
  "nros-zephyr-build",
  "portable-atomic",
 ]
+
+[[package]]
+name = "nros-log-macros"
+version = "0.6.0"
+
+[[package]]
+name = "nros-log-wire"
+version = "0.6.0"
 
 [[package]]
 name = "nros-macros"

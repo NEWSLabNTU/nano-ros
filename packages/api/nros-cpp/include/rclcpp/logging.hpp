@@ -63,9 +63,16 @@ constexpr rcl_log_severity_t sink_severity(const char* level) {
 }
 } // namespace detail
 } // namespace rclcpp
+#if NROS_LOG_COMPACT
+// The compact call site places its own `__FILE__` / `__LINE__`, which every
+// caller passes here anyway.
+#define NROS_LOG_SINK(level, file, line, ...)                                                      \
+    RCLC_LOG_AT_(::rclc_log_default_logger(), ::rclcpp::detail::sink_severity(level), __VA_ARGS__)
+#else
 #define NROS_LOG_SINK(level, file, line, ...)                                                      \
     ::rclc_log_emit_fmt_at(::rclc_log_default_logger(), ::rclcpp::detail::sink_severity(level),    \
                            (file), static_cast<uint32_t>(line), __VA_ARGS__)
+#endif
 #endif
 #endif
 
@@ -1004,8 +1011,7 @@ inline bool throttle_admit(const ClockT& clock, uint64_t* last_ns, bool* refused
 
 #define NROS_RCLCPP_LOG_(severity, logger, ...)                                                    \
     do {                                                                                           \
-        rclc_log_emit_fmt_at(::rclcpp::detail::log_handle(logger), (severity), __FILE__,           \
-                             (uint32_t)__LINE__, __VA_ARGS__);                                     \
+        RCLC_LOG_AT_(::rclcpp::detail::log_handle(logger), (severity), __VA_ARGS__);               \
     } while (0)
 #define RCLCPP_DEBUG(logger, ...)                                                                  \
     NROS_RCLCPP_AT_DEBUG_(NROS_RCLCPP_LOG_)(RCLC_LOG_SEVERITY_DEBUG, logger, __VA_ARGS__)
@@ -1030,8 +1036,7 @@ inline bool throttle_admit(const ClockT& clock, uint64_t* last_ns, bool* refused
         const rclc_logger_t nros_rclcpp_handle_ = ::rclcpp::detail::log_handle(logger);            \
         if (rclc_logger_is_enabled(nros_rclcpp_handle_, (severity)) &&                             \
             ::rclcpp::detail::claim_once(&nros_rclcpp_once_)) {                                    \
-            rclc_log_emit_fmt_at(nros_rclcpp_handle_, (severity), __FILE__, (uint32_t)__LINE__,    \
-                                 __VA_ARGS__);                                                     \
+            RCLC_LOG_AT_(nros_rclcpp_handle_, (severity), __VA_ARGS__);                            \
         }                                                                                          \
     } while (0)
 #define NROS_RCLCPP_LOG_SKIPFIRST_(severity, logger, ...)                                          \
@@ -1040,8 +1045,7 @@ inline bool throttle_admit(const ClockT& clock, uint64_t* last_ns, bool* refused
         const rclc_logger_t nros_rclcpp_handle_ = ::rclcpp::detail::log_handle(logger);            \
         if (rclc_logger_is_enabled(nros_rclcpp_handle_, (severity)) &&                             \
             !::rclcpp::detail::claim_once(&nros_rclcpp_seen_)) {                                   \
-            rclc_log_emit_fmt_at(nros_rclcpp_handle_, (severity), __FILE__, (uint32_t)__LINE__,    \
-                                 __VA_ARGS__);                                                     \
+            RCLC_LOG_AT_(nros_rclcpp_handle_, (severity), __VA_ARGS__);                            \
         }                                                                                          \
     } while (0)
 // `skipfirst` is a literal 0 or 1. With it, the first record the throttle
@@ -1058,8 +1062,7 @@ inline bool throttle_admit(const ClockT& clock, uint64_t* last_ns, bool* refused
                 (clock), &nros_rclcpp_throttle_last_, &nros_rclcpp_throttle_refused_,              \
                 ::rclcpp::detail::throttle_period_ms(period_ms), __FILE__, (uint32_t)__LINE__) &&  \
             (!(skipfirst) || !::rclcpp::detail::claim_once(&nros_rclcpp_throttle_seen_))) {        \
-            rclc_log_emit_fmt_at(nros_rclcpp_handle_, (severity), __FILE__, (uint32_t)__LINE__,    \
-                                 __VA_ARGS__);                                                     \
+            RCLC_LOG_AT_(nros_rclcpp_handle_, (severity), __VA_ARGS__);                            \
         }                                                                                          \
     } while (0)
 #define RCLCPP_DEBUG_ONCE(logger, ...)                                                             \

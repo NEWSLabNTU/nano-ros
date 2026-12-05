@@ -209,6 +209,16 @@ board-key-family-sites:
 r5f-hard-float-abi:
     @bash scripts/check/check-r5f-hard-float-abi.sh
 
+# A compact-log image linked without a GNU build-id is refused at link time:
+# its records carry the build-id so the host can tell a board running another
+# build. Links a two-symbol object through the mps2-an385 FreeRTOS scripts
+# with and without a build-id, plus a text object as the negative control.
+# The fast line: arm-none-eabi binutils only, under a second.
+# guideline: none -- RFC-0145/phase-578: a compact-log image without a GNU build-id is refused at link time; no guideline states it yet
+[group('needs:arm-gcc-any')]
+compact-log-build-id:
+    @bash scripts/check/check-compact-log-build-id.sh
+
 # phase-575 W2 / phase-577 W8 (RFC-0135 D2) -- a board package kept OUTSIDE
 # nano-ros builds hard-float FreeRTOS images in C, C++ and Rust with nothing
 # patched. Copies the fixture board package and its vendor SDK stand-in to a
