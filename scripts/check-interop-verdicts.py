@@ -2497,7 +2497,7 @@ def _self_test_runner_split(
     (qdir / "q.xml").write_text(
         '<?xml version="1.0"?><testsuites><testsuite name="nros-tests::alpha_e2e">'
         '<testcase classname="nros-tests::alpha_e2e" name="meets_a_peer">'
-        '<skipped type="nros:quarantine" message="quarantined (issue #1)">x</skipped>'
+        '<skipped type="nros:quarantine" message="quarantined">x</skipped>'
         '</testcase></testsuite></testsuites>'
     )
     buf = io.StringIO()
