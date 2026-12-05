@@ -81,6 +81,9 @@ tools/*
 # NROS_ZENOH_MAX_SESSIONS=2; its own target dir keeps the default-1 tiers from
 # rebuilding it back and forth on every alternation.
 /target-zpico-multisession/
+# #5565 — its matched-only lane (RFC-0125 D2) builds the shim with the knob on,
+# in its own target dir too.
+/target-zpico-matched-only/
 
 # Per-developer local Claude Code settings
 .claude/settings.local.json
