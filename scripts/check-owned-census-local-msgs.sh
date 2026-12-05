@@ -17,10 +17,10 @@
 set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ws="$repo/packages/testing/nros-tests/bins/owned-census-local-msgs"
+# The tracked workspace. The take runs on a private COPY of it (below), never
+# on this directory.
+src_ws="$repo/packages/testing/nros-tests/bins/owned-census-local-msgs"
 image="owned_census_bringup:threadx-linux"
-census="$ws/build/nros/census/owned/owned_census_bringup/threadx-linux.census.json"
-log="$ws/build/census-take.log"
 
 # shellcheck source=scripts/lib/grep-q.sh
 source "$repo/scripts/lib/grep-q.sh"
@@ -92,7 +92,21 @@ fi
 
 # A fresh take every run: a census left by an earlier run would answer the
 # take as current and prove nothing about this tree.
-rm -rf "$ws/build"
+#
+# Issue 3083 -- on a private copy of the workspace, not in the tracked one.
+# This gate used to `rm -rf` the tracked workspace's `build/` first, and under
+# a full lane that removal failed with "Directory not empty": another process
+# was writing into `build/nros` while it ran. A directory nothing else can
+# name cannot be written into by anything else, whoever that writer is, and a
+# fresh directory makes the take cold without deleting anything shared. The
+# workspace holds no relative path out of itself, and `nros` finds this
+# checkout from its own executable, so the copy builds exactly what the
+# tracked tree describes (its working-tree files, edits included).
+tmp_root="${TMPDIR:-/tmp}"
+ws="$(mktemp -d "$tmp_root/owned-census-local-msgs.XXXXXX")"
+cp -R "$src_ws/src" "$src_ws/.colcon_workspace" "$ws/"
+census="$ws/build/nros/census/owned/owned_census_bringup/threadx-linux.census.json"
+log="$ws/build/census-take.log"
 mkdir -p "$ws/build"
 echo "check-owned-census-local-msgs: taking the census of $image"
 if ! (
@@ -107,3 +121,5 @@ if ! verdict="$(verify "$census")"; then
     fail "$verdict (log: $log)"
 fi
 echo "check-owned-census-local-msgs: OK (census of $image taken: $census)"
+# Kept on failure (every `fail` above exits first), so its log can be read.
+rm -rf "$ws"

@@ -1,7 +1,8 @@
 ---
 id: 3083
 title: "check owned-census-local-msgs fails at its own `rm -rf build` under a full lane: something else writes into the bin dir"
-status: open
+status: resolved
+resolved: 2026-12-05
 type: bug
 severity: low
 area: [gates, testing]
@@ -59,3 +60,35 @@ instance of this gate in the same lane.
    (the census written under a temporary root) or order the two.
 3. If it fails again before the writer is found, it is a quarantine candidate
    under the merge-queue flow. It is not a reason to rerun a whole lane.
+
+## Resolution (2026-12-05)
+
+Option 2: the gate takes the census in a private directory. It copies the
+tracked workspace's working-tree files (`src/`, `.colcon_workspace`) into
+`mktemp -d "$TMPDIR/owned-census-local-msgs.XXXXXX"` and runs the take there.
+It never runs `rm -rf` on the tracked `bins/owned-census-local-msgs/build`.
+
+- **A writer cannot reach it.** Nothing else can name a directory created
+  per run, so no concurrent writer can put entries into it, whoever that
+  writer is.
+- **The take stays cold.** The directory is new each run, so it still proves
+  something about this tree.
+- **The copy builds the same thing.** The workspace holds no relative path
+  out of itself, and `nros` finds this checkout from its own executable.
+- **Cleanup.** The directory is removed on success and kept on failure, so
+  its log can be read.
+
+**The writer was not named.** No gate in `just/` or `scripts/` names this
+bin directory, and the gate is registered once in the harness (its other
+registration is a separate `gate.yml` job, not in the lane). The remaining
+candidates:
+- an orphaned host build from an earlier aborted run on the shared runner
+  (a take's cmake/cargo build writes into `build/nros/census-image`);
+- a process that found the workspace by walking up from a path inside it.
+
+The private directory makes the gate immune to both. The tracked `build/`
+stays gitignored (`bins/.gitignore`: `/*/build/`) and is no longer touched.
+
+Measured: `just check owned-census-local-msgs` passes in 38 s. The tracked
+workspace gains no `build/`, and the temporary directory is gone afterwards.
+
