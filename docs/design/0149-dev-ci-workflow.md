@@ -116,7 +116,7 @@ repository, tracking issues and bug reports on GitHub.
     linked PR. A linked PR is only GitHub's own link: a closing keyword in the
     PR, or the Development sidebar. A passing mention does not count.
 
-  This retires `just claim` and `just issue-new`.
+  This retires the `claim` and `issue-new` recipes.
 - **Agents read from a local mirror, never by polling the API.** A scheduled
   export writes the issues to a git branch or JSON, read through `just issues`.
   Only claims, labels and comments are writes, which keeps every session
@@ -195,6 +195,8 @@ shows one phase in this format.
 
   Adding an item to the board and setting Done on close are GitHub's built-in
   project workflows, which need no credential. The other rows run in an Action.
+  A tracking issue follows the same table: open and unassigned, it reads Todo,
+  and its progress is its Sub-issues bar.
 - **The credential.** A workflow's `GITHUB_TOKEN` cannot write a Projects (v2)
   board, and the repository's `gh` token has no `project` scope. The Status
   automation, `/claim`'s Owner write and the mirror's read of the board fields
@@ -368,7 +370,7 @@ The board is named here "nano-ros work".
 > **Tracking: migrate to the AI-era development workflow** #5211 · Open
 >
 > Labels: `C-tracking` `A-ci` `A-infra` `P-high` · Project: nano-ros work
-> (Status: In progress · Phase: 596)
+> (Status: Todo · Phase: 596)
 >
 > Tracking issue for [phase-596](https://github.com/NEWSLabNTU/nano-ros/blob/<sha>/docs/roadmap/phase-596-dev-ci-workflow.md),
 > which implements RFC-0149. The design and rationale stay in the doc and
@@ -440,7 +442,7 @@ The "nano-ros work" board, Table layout:
 
 | Title | Status | Phase | Release | Owner | Parent issue | Sub-issues progress |
 | --- | --- | --- | --- | --- | --- | --- |
-| Tracking: migrate to the AI-era development workflow | In progress | 596 | | | | 2 of 11 |
+| Tracking: migrate to the AI-era development workflow | Todo | 596 | | | | 2 of 11 |
 | phase-596 W11 — The migration to GitHub issues | In progress | 596 | | the docs session | #5211 | 0 of 10 |
 | phase-596 W11c — The local mirror | In progress | 596 | | nros 118 | #5208 | |
 | phase-596 W7 — R4: flakes classified by the solo re-run | Todo | 596 | | | #5211 | |
@@ -480,3 +482,5 @@ $ just issues --phase 596
   day: the merge-queue App writes the board, `/claim` sets Owner, and progress
   counts only items that have an issue.
 - 2026-12-05: `migrate-plan.py` emits the sub-issue records (phase-596 W11i).
+- 2026-12-05: a tracking issue's Status follows the same table as an item, so
+  an open, unassigned one reads Todo; Appendix A shows #5211 as Todo.

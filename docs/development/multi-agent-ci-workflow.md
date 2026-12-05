@@ -5,6 +5,11 @@ has landed since. A section re-read against the tree says so, with its date;
 a section with no date is the proposal as drafted, and its measurements and
 recipe names are those of 2026-08-28.
 
+> Claiming and filing below (the `claim` and `issue-new` recipes,
+> `refs/claims/`) are superseded by RFC-0149 D3: issues and work items are GitHub issues, taken
+> with `/claim <session name>`. AGENTS.md "Issues and work items live on
+> GitHub" has the current flow.
+
 Ten-plus agents work this repo concurrently. Each one runs a long local
 verification before pushing, they collide on the same issues and phases, and the
 GitHub CI that was supposed to catch the rest takes hours. This doc proposes a
@@ -586,7 +591,7 @@ verdict always stands. What changed is what happens next:
    `just retest-failures-solo` writes the same report to
    `target/nextest/<profile>/flake-triage.md`.
 2. **Within the hour**, whoever owns the ejected PR (or the red lane) reserves
-   an issue with `just issue-new <slug>`, puts its id in the drafted entry's
+   a GitHub issue with `gh issue create`, puts its number in the drafted entry's
    `issue = "NNNN"`, and lands the entry. The test keeps running and
    reporting, but it stops ejecting innocent batches. `check-flake-quarantine`
    refuses the placeholder, an expired entry and a closed issue.
@@ -671,7 +676,7 @@ is missing is a registry and the does-not-block half.
 ## Agent protocol
 
 1. **Claim** the work: `refs/claims/issue-NNNN` carrying agent id + lease, using
-   the same atomic-ref trick as `just issue-new`. Renew while working; the claim
+   the same atomic-ref trick as the `issue-new` recipe. Renew while working; the claim
    lapses if the agent dies. A shared markdown task list has the lost-update
    race that `issue-new` was written to fix — reuse the ref.
    *Does this work across machines?* Yes, and the mechanism is already proven
@@ -805,7 +810,7 @@ The lanes are not new machinery so much as a re-cut of what exists. The
 | interop cells (`interop::CELLS`) | **L5** | split out of the general sweep |
 
 New recipes the workflow files above assume, none of which exist yet:
-`just ci-l1`, `just ci`, `just ci-l3`, `just ci matrix`, and `just claim`.
+`just ci-l1`, `just ci`, `just ci-l3`, `just ci matrix`, and the `claim` recipe.
 Adding them is the real work; the YAML is thin by convention
 ([ci-workflow-reorg.md](ci-workflow-reorg.md)) and stays that way.
 
@@ -1008,7 +1013,7 @@ batch.
 
 ```sh
 # 1. Claim the work — atomic, race-free, and it expires if the agent dies.
-just claim issue-0827
+/claim nros <N>          # a comment on issue #NNNN (RFC-0149 D3)
 
 # 2. Isolate.
 git worktree add ../nros-0827 -b fix/0827
@@ -1106,7 +1111,7 @@ out where they exist.
 | **5 review** | respond | maintainer reads the diff, approves CI, enqueues |
 | **6 land** | — | queue runs L3; failures are triaged by a maintainer |
 
-**Stage 0 — claiming without push access.** `just claim` writes to
+**Stage 0 — claiming without push access.** The `claim` recipe writes to
 `refs/claims/…` and needs write access, so outsiders claim by commenting and a
 maintainer assigns the issue. That makes issue assignment the visible half of
 the claim system, and it is why an agent with push access must check **both**
@@ -1201,7 +1206,7 @@ above.
 
 ### Claims do not work for them
 
-`just claim` writes `refs/claims/…` to origin, which needs push access. An
+The `claim` recipe writes `refs/claims/…` to origin, which needs push access. An
 outside contributor cannot claim, so for them the coordination mechanism is
 GitHub issue assignment — and an agent must therefore check **both** the claim
 refs and the issue's assignee before starting, or it will duplicate an outsider's
@@ -1246,7 +1251,7 @@ claims W3b. Both succeed — different refs — but W3b's macro needs W3a's
 valid claim on blocked work. Doing W3a→W3b sequentially in one session hides
 this completely.
 
-*Fix:* `just claim` refuses a wave whose predecessor is claimed-and-unlanded, or
+*Fix:* the `claim` recipe refuses a wave whose predecessor is claimed-and-unlanded, or
 wave order becomes machine-readable in the phase doc.
 
 **2. Claims cover PLANNED work; most collisions are INCIDENTAL.** Two agents

@@ -7,7 +7,7 @@ per target computes the floor of a thread's stack from the frames that thread
 runs, and every gate reads that producer instead of holding its own number.
 The design and every ruling are recorded in the issue; this doc tracks the
 work items and their acceptance. Each item is claimed with
-`just claim issue-2400-wN` before it starts.
+a `/claim` comment on its work-item issue before it starts.
 
 Rulings in force (issue 2400 "Rulings"):
 

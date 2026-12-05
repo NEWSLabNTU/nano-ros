@@ -4,7 +4,7 @@
 step 1. Owner: unassigned.** Opened by the user's ruling of 2026-11-18: "Have
 Zenoh-rs follow-up in a proper phase."
 
-Each item is one PR, claimed with `just claim phase-576-wN` before it starts.
+Each item is one PR, claimed with a `/claim` comment on its work-item issue before it starts.
 
 ## Why
 
