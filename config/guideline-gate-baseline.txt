@@ -109,7 +109,6 @@ ci-image-inputs
 ci-image-python-deps
 ci-no-fixture-tolerance
 ci-no-verb-fallback
-claim-protocol
 cli-clippy
 cli-companion-packages
 cli-fmt

@@ -712,7 +712,7 @@ is missing is a registry and the does-not-block half.
    lapses if the agent dies. A shared markdown task list has the lost-update
    race that `issue-new` was written to fix — reuse the ref.
    *Does this work across machines?* Yes, and the mechanism is already proven
-   in this repo. `scripts/reserve-issue-id.sh` arbitrates at **origin**, not
+   in this repo. The issue-id reservation arbitrated at **origin**, not
    locally: it builds an object nobody else can produce, pushes it to the ref,
    and treats push success as ownership — because *"`git push` creating a ref
    that already exists on the remote is REJECTED"*. Two agents on two machines
@@ -813,8 +813,9 @@ Parallel agents collide on shared registries. Ours:
   distinct ids against files, so it cannot see a duplicate: `main` currently
   carries **two open `#0824` rows** and reports OK. **Generate the open list**,
   the way the pool inventory and RMW matrix are generated.
-- The three numbered series are already race-free for *ids* thanks to
-  `issue-new` / `phase-new`; it is the indexes that hurt.
+- The three numbered series were already race-free for *ids* thanks to
+  `issue-new` / `phase-new` (GitHub numbers issues now); it is the indexes
+  that hurt.
 
 ## Gates must be able to fail
 
@@ -1313,7 +1314,7 @@ cross build.
 full-footprint changes to a serial lane.
 
 **5. The shared index breaks batching outright — not just one PR.** Three agents
-file issues concurrently. Ids are race-free thanks to `issue-new`, but all three
+file issues concurrently. Ids were race-free thanks to `issue-new`, but all three
 edit `docs/issues/README.md`. A merge queue needs the batch to merge cleanly, so
 a textual conflict there means **the batch cannot form at all**. With ten
 doc-heavy agents this is the common case, not the corner case.

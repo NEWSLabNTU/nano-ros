@@ -30,8 +30,8 @@ effect of a bad night.
 
 So this exits 0 whether the evidence is green, red, or absent. It exits non-zero
 ONLY when the TOOL is broken: no `gh`, not authenticated, an unreadable
-registry, a failed self-test. That is the same distinction `reserve-claim.sh`
-draws between contention (a normal answer) and a broken remote (an error).
+registry, a failed self-test: contention is a normal answer, a broken remote
+is an error.
 
 THREE STATES, NOT TWO
 

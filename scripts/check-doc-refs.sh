@@ -18,8 +18,9 @@
 # script was still untracked, and `git grep` cannot see what git does not
 # track. Verify a grep-based gate AFTER staging it.)
 #
-# Renumbering is rare but not exceptional — parallel sessions collide on ids
-# often enough that `just issue-new` exists to reserve them — and archiving
+# Renumbering is rare but not exceptional — parallel sessions collided on ids
+# often enough that a reservation recipe existed until GitHub numbered issues —
+# and archiving
 # MOVES a resolved issue under `archived/`. So a reference resolves if the file
 # is at the named path OR in that series' `archived/` directory, which is where
 # the same basename lands.

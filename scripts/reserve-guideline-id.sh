@@ -6,7 +6,7 @@
 # Guidelines are the fourth numbered series, beside issues, phases and RFCs,
 # and they are numbered the same way for the same reason: "highest existing +
 # 1" read from a tree is a check-then-act race between sessions that cannot see
-# each other's branches (`reserve-issue-id.sh` says why an instruction cannot
+# each other's branches (`reserve-phase-id.sh` says why an instruction cannot
 # fix it). A guideline number is cited as `GL-NNNN` from CLAUDE.md, AGENTS.md
 # and gate recipes, so a collision resolves silently to the other rule, like an
 # RFC's.

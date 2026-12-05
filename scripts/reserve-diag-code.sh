@@ -10,7 +10,8 @@
 # highest code in codes.lock, plus one" is the check-then-act race that made
 # issue ids collide seven times: two sessions read the same lock and both
 # write the next number. So a number is owned by a ref on origin, the same
-# compare-and-swap `scripts/reserve-issue-id.sh` uses:
+# compare-and-swap issue ids used before GitHub numbered them
+# (`scripts/lib/reserve-ref.sh`):
 #
 #   git push <unique commit>:refs/diag-codes/NNNN
 #

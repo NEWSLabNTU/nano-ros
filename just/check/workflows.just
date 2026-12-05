@@ -198,13 +198,6 @@ ci-no-fixture-tolerance:
 ci-no-verb-fallback:
     @python3 scripts/check-ci-no-verb-fallback.py
 
-# The claim CAS, proven against a throwaway bare repo — hermetic, no network,
-# ~2 s. On the fast line because a coordination primitive that cannot fail is
-# worse than none: it would report agreement it never established.
-[private]
-claim-protocol:
-    @bash scripts/reserve-claim.sh --selftest
-
 # guideline: GL-0040
 # Issue 0926 / phase-327 W4 — a dist's `system = [..]` must cover the libraries
 # it ACTUALLY needs, re-measured from the provisioned dists themselves.
