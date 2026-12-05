@@ -107,3 +107,41 @@ fn a_c_component_is_probed_with_its_launch_values() {
 fn a_cpp_component_is_probed_with_its_launch_values() {
     assert_probed_with_launch_values("seeds_cpp_pkg", "seeds_cpp", "C++");
 }
+
+/// Issue 3130 -- building the workspace's FreeRTOS POSIX image takes the
+/// census of its `linux` image in a census HOST build
+/// (`workspace-probe-seeds-census` row). That build names no sizing
+/// descriptor, so it must carry the construction floor: at the crate defaults
+/// its parameter store holds 32, and each component here declares 41. Before
+/// the floor, the census failed at the 33rd declaration ("the parameter store
+/// is full (32 slots, all nodes)") and the cross image could not be built at
+/// all. The census the build left records every declaration of both nodes.
+#[test]
+fn the_census_host_build_holds_every_declared_parameter() {
+    fixtures::build_workspace_cmake_generated_entry(
+        "workspace-probe-seeds-census",
+        "freertos_posix_entry",
+    )
+    .require("prebuilt probe_seeds_ws freertos_posix_entry");
+    let path = project_root()
+        .join(WS)
+        .join("build/nros/models/seeds_bringup/system_model.census.json");
+    let text =
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    let census: serde_json::Value =
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("parse {}: {e}", path.display()));
+    let rows = census["census"]["parameters"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the census records parameters: {text}"));
+    for node in ["seeds_c", "seeds_cpp"] {
+        let declared = rows
+            .iter()
+            .filter(|r| r["node"].as_str() == Some(node))
+            .count();
+        assert_eq!(
+            declared, DECLARED,
+            "the census records all {DECLARED} declarations of `{node}`, more than a \
+             crate-default store holds ({DEFAULT_STORE}): {text}"
+        );
+    }
+}
