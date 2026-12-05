@@ -506,3 +506,14 @@ gate-needs:
 [private]
 cache-trim:
     @python3 scripts/build/trim-caches.py
+
+# Issue 3123: a store tool held at a version other than this checkout's pin
+# is off PATH, and the only notice was activate.sh's stderr, which gate
+# runners discard. Runs its negative control (a fake store: a stranded
+# `required` pin refuses, an `opt-in` one warns, a pinned store is silent),
+# then reports this host. `ci gate` reaches the same report through
+# `_require-worktree-provisioning`. Buildless, under a second.
+# guideline: none -- a host provisioning report, not a source-tree rule
+[group("hygiene")]
+store-pins:
+    @bash scripts/check/check-store-pins.sh

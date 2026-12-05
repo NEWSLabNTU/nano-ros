@@ -77,3 +77,53 @@ nros_sdk_tool_source_configure() {
     [ -n "$line" ] || return 1
     printf '%s' "$line"
 }
+
+# nros_sdk_tool_need <tool> [<index>]
+#
+# Issue 3123 — the `need` of `[tool.<tool>]` (`required` or `opt-in`), or
+# nothing (status 1) when the index, the section or the key is absent. Same
+# section bound as `nros_sdk_pinned_version`.
+nros_sdk_tool_need() {
+    local tool="${1:?nros_sdk_tool_need: tool name}"
+    local index="${2:-$_NROS_SDK_PIN_LIB_DIR/../../nros-sdk-index.toml}"
+    [ -r "$index" ] || return 1
+    local need
+    need="$(awk -v hdr="[tool.$tool]" '
+        $0 == hdr { inside = 1; next }
+        /^\[/     { inside = 0 }
+        inside && /^need[ \t]*=/ {
+            v = $0
+            sub(/^need[ \t]*=[ \t]*"/, "", v)
+            sub(/".*$/, "", v)
+            print v
+            exit
+        }
+    ' "$index")"
+    [ -n "$need" ] || return 1
+    printf '%s' "$need"
+}
+
+# nros_sdk_pin_stranded <tool> <sdk-store> [<index>]
+#
+# Issue 3123 — the ONE answer to "the store holds versions of <tool>, but not
+# the one this checkout pins". Prints the version directories that ARE there
+# (space-separated, in readdir order: they are named, never chosen from) and
+# returns 0 when stranded; returns 1 when the pin is present, when there is no
+# pin, or when the tool was never provisioned at all. `activate.sh` asks it to
+# decide what it leaves off PATH, and the gate preflight asks it to decide what
+# it reports (`scripts/check/check-store-pins.sh`), so the two cannot disagree.
+#
+# "Absent" is about the PIN DIRECTORY, never its `bin/` (a CMake package such as
+# corrosion ships none) — the distinction activate.sh's notice once conflated.
+nros_sdk_pin_stranded() {
+    local tool="${1:?nros_sdk_pin_stranded: tool name}"
+    local store="${2:?nros_sdk_pin_stranded: sdk store dir}"
+    local index="${3:-$_NROS_SDK_PIN_LIB_DIR/../../nros-sdk-index.toml}"
+    local pin present
+    pin="$(nros_sdk_pinned_version "$tool" "$index")" || return 1
+    [ -d "$store/$tool" ] || return 1
+    [ -d "$store/$tool/$pin" ] && return 1
+    present="$(find "$store/$tool" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' -exec basename {} \; 2>/dev/null | tr '\n' ' ')"
+    [ -n "$present" ] || return 1
+    printf '%s' "$present"
+}

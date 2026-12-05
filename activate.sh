@@ -120,8 +120,9 @@ _nros_store_tool_bin() {
     if _nros_stb_pin="$(nros_sdk_pinned_version "$1" "$_nros_root/nros-sdk-index.toml")"; then
         if [ -d "$_nros_stb_dir/$_nros_stb_pin/bin" ]; then
             _nros_stb_out="$_nros_stb_dir/$_nros_stb_pin/bin"
-        elif [ ! -d "$_nros_stb_dir/$_nros_stb_pin" ] && [ -d "$_nros_stb_dir" ] && [ -n "$(find "$_nros_stb_dir" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' 2>/dev/null)" ]; then
-            _nros_store_stranded="${_nros_store_stranded:-}  $1: pin $_nros_stb_pin absent (present: $(find "$_nros_stb_dir" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' -exec basename {} \; 2>/dev/null | tr '\n' ' '))
+        elif _nros_stb_present="$(nros_sdk_pin_stranded "$1" "$(_nros_sdk_store)" "$_nros_root/nros-sdk-index.toml")"; then
+            # issue 3123 — the same predicate the gate preflight reports from.
+            _nros_store_stranded="${_nros_store_stranded:-}  $1: pin $_nros_stb_pin absent (present: $_nros_stb_present)
 "
         fi
     fi
@@ -129,7 +130,7 @@ _nros_store_tool_bin() {
         _nros_stb_out="$_nros_stb_dir/bin"
     fi
     eval "$2=\$_nros_stb_out"
-    unset _nros_stb_dir _nros_stb_out _nros_stb_pin
+    unset _nros_stb_dir _nros_stb_out _nros_stb_pin _nros_stb_present
 }
 
 # True when directory $1 holds at least one `*-gcc` (cross-toolchain probe).
