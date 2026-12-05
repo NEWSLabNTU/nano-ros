@@ -328,6 +328,7 @@ enum SourceStamp {
 fn board_clock_source_stamp_per_backend(#[case] rmw: Rmw, #[case] want: SourceStamp) {
     use nros_tests::fixtures::{
         Rmw as FixtureRmw, XrceAgent, build_message_info_observer_rmw, require_xrce_agent,
+        wait_for_client_ready,
     };
     let image = talker_rmw(Lang::Rust, rmw, &[Config::ClockBoard]);
     let label = format!("Rust {rmw:?} linux_talker_clock_board");
@@ -363,7 +364,8 @@ fn board_clock_source_stamp_per_backend(#[case] rmw: Rmw, #[case] want: SourceSt
     let before = host_now_ns();
     let mut obs =
         ManagedProcess::spawn_image(obs_cmd, "message-info-observer").expect("start the observer");
-    obs.wait_for_output_pattern(LISTENER_READY_MARKER, WAIT)
+    // Issue 3071 — over XRCE the wait ends on the observer's session outcome.
+    wait_for_client_ready(&mut obs, _agent.as_mut(), LISTENER_READY_MARKER, WAIT)
         .expect("the observer never created its subscription");
     // Discovery on both backends is slower than a zenoh router's.
     std::thread::sleep(Duration::from_secs(2));
@@ -371,6 +373,8 @@ fn board_clock_source_stamp_per_backend(#[case] rmw: Rmw, #[case] want: SourceSt
     let obs_out = obs
         .wait_for_output_count(MESSAGE_INFO_LOG_PREFIX, SAMPLES, WAIT)
         .unwrap_or_else(|e| panic!("the observer did not report {SAMPLES} samples: {e}"));
+    // Not an XRCE readiness wait: the observer has already received the
+    // talker's samples, so its session is up; this reads its clock line.
     let talker_out = talker
         .wait_for_output_pattern(CLOCK_BOARD_PREFIX, WAIT)
         .unwrap_or_else(|e| panic!("{label} never printed its wall clock: {e}"));

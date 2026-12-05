@@ -21,6 +21,7 @@ use std::{path::PathBuf, process::Command, time::Duration};
 
 use nros_tests::fixtures::{
     ManagedProcess, XrceAgent, px4_companion_binary, px4_stub_binary, require_xrce_agent,
+    wait_for_xrce_client_ready,
 };
 use rstest::rstest;
 
@@ -66,7 +67,7 @@ fn test_px4_companion_cross_session_receive(
 ) {
     require_xrce_agent();
 
-    let agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
+    let mut agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
     let addr = agent.addr();
     let domain = nros_tests::unique_ros_domain_id().to_string();
 
@@ -80,7 +81,11 @@ fn test_px4_companion_cross_session_receive(
         .env("RUST_LOG", "info");
     let mut companion =
         ManagedProcess::spawn_image(comp_cmd, "px4-companion").expect("Failed to start companion");
-    let _ = companion.wait_for_output_pattern("companion wired", Duration::from_secs(20));
+    // Issue 3071 — wait on the companion's own XRCE session outcome. This was
+    // a fixed 20 s whose result was discarded, so a companion that never got
+    // a session read later as an odometry regression.
+    wait_for_xrce_client_ready(&mut companion, &mut agent, "companion wired")
+        .expect("the PX4 companion did not finish its XRCE setup");
     std::thread::sleep(Duration::from_secs(2));
 
     let mut stub_cmd = Command::new(&px4_stub_binary);

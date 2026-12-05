@@ -17,7 +17,10 @@
 
 use nros_tests::{
     TestResult,
-    fixtures::{ManagedProcess, XrceAgent, ZenohRouter, require_xrce_agent, require_zenohd},
+    fixtures::{
+        ManagedProcess, XrceAgent, ZenohRouter, require_xrce_agent, require_zenohd,
+        wait_for_client_ready, wait_for_xrce_client_ready,
+    },
     matrix::{Cell as MCell, Kind as MK, Lang as ML, Rmw as MR, Tier as MT, Workload as MW},
     output::{
         ACTION_GOAL_RESENT_MARKER, ACTION_RESULT_PREFIX, ACTION_SENDING_GOAL_MARKER, DemoRole,
@@ -307,7 +310,11 @@ fn run_cell(cell: &MCell) {
     // Server first; wait its ready marker so the client's request finds it.
     let mut srv = ManagedProcess::spawn_image(server_cmd, "native-example-server")
         .unwrap_or_else(|e| panic!("[{}] spawn server: {e}", rmw_str(cell.rmw)));
-    let _ = srv.wait_for_output_pattern(ready, Duration::from_secs(30));
+    // Issue 3071 — over XRCE the wait ends on the server's own session
+    // outcome. It was a fixed 30 s whose result was discarded, so a server
+    // that never came up failed later as a client with no reply.
+    wait_for_client_ready(&mut srv, _agent.as_mut(), ready, Duration::from_secs(30))
+        .unwrap_or_else(|e| panic!("[{}] server never became ready: {e}", rmw_str(cell.rmw)));
     std::thread::sleep(Duration::from_secs(1));
 
     let mut cli =
@@ -316,6 +323,8 @@ fn run_cell(cell: &MCell) {
             panic!("[{}] spawn client: {e}", rmw_str(cell.rmw))
         });
 
+    // Not an XRCE readiness wait: the result follows a request and reply
+    // through the server, after both sessions are up.
     let out = cli
         .wait_for_output_pattern(result, Duration::from_secs(30))
         .unwrap_or_else(|_| {
@@ -405,7 +414,7 @@ fn xrce_action_goal_sent_before_its_server_is_resent(#[case] lang: ML) {
         .unwrap_or_else(|e| panic!("{} client fixture not built: {e}", lang.as_str()));
 
     require_xrce_agent();
-    let agent = XrceAgent::start_unique()
+    let mut agent = XrceAgent::start_unique()
         .unwrap_or_else(|e| nros_tests::unmet!("XRCE Agent failed to start: {e:?}"));
     let addr = agent.addr();
     let domain = nros_tests::unique_ros_domain_id().to_string();
@@ -421,8 +430,9 @@ fn xrce_action_goal_sent_before_its_server_is_resent(#[case] lang: ML) {
     // Client FIRST: its first goal goes out with no server on the graph.
     let mut cli = ManagedProcess::spawn_image(client_cmd, "xrce-blind-client")
         .unwrap_or_else(|e| panic!("[{}/xrce] spawn client: {e}", lang.as_str()));
-    let mut out = cli
-        .wait_for_output_pattern(ACTION_SENDING_GOAL_MARKER, Duration::from_secs(30))
+    // Issue 3071 — the client sends its goal once its XRCE session and
+    // entities exist, so the wait ends on that session's outcome.
+    let mut out = wait_for_xrce_client_ready(&mut cli, &mut agent, ACTION_SENDING_GOAL_MARKER)
         .unwrap_or_else(|e| panic!("[{}/xrce] client never sent its goal: {e}", lang.as_str()));
     // The send follows the marker line directly; give it time to reach the
     // Agent so the first goal is written while there is still no reader.
@@ -432,7 +442,17 @@ fn xrce_action_goal_sent_before_its_server_is_resent(#[case] lang: ML) {
         cli.kill();
         panic!("[{}/xrce] spawn server: {e}", lang.as_str())
     });
-    srv.expect_ready(DemoRole::ActionServer, lang, Duration::from_secs(30));
+    wait_for_xrce_client_ready(
+        &mut srv,
+        &mut agent,
+        nros_tests::output::ready_marker(DemoRole::ActionServer, lang),
+    )
+    .unwrap_or_else(|e| {
+        panic!(
+            "[{}/xrce] late server never became ready: {e}",
+            lang.as_str()
+        )
+    });
 
     // Rust re-sends after 5 s of silence, C after its 15 s goal-response
     // timeout, C++ after ~30 s (measured); 60 s covers all three.

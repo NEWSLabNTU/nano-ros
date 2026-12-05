@@ -109,7 +109,42 @@ one is an XRCE readiness wait):
 | `linux_example_pubsub_e2e.rs` | 1 |
 | `px4_xrce.rs` | 1 |
 
-They are left for a follow-up, not this release fix. Each moves to
-`wait_for_xrce_client_ready` where its marker follows the client's session.
-The embedded XRCE cells (Zephyr, QEMU) are not host clients of this shape:
-their readiness comes from the board banner.
+They were left for a follow-up to the release fix, and the follow-up below
+moved them. The embedded XRCE cells (Zephyr, QEMU) are not host clients of
+this shape: their readiness comes from the board banner.
+
+## Follow-up: the sweep, and a guard for the class
+
+Every host XRCE client readiness wait in those nine files now goes through
+`wait_for_xrce_client_ready`. A test that runs one client over several RMWs
+goes through `wait_for_client_ready`, which is the same wait over XRCE and the
+old bounded one elsewhere. The helper takes either Agent (`XrceAgentWatch`:
+the UDP `XrceAgent` and the `XrceSerialAgent`), so the serial cells moved too.
+
+What the sweep found besides the fixed budgets:
+
+- Ten of the sites discarded the result (`let _ = …`), so a client that
+  never got a session failed later as "no messages" or "no reply". They now
+  fail at the wait, naming the stage.
+- The two XRCE action-server interop tests waited 8 s for `Action server
+  ready`. The `action-server` image never prints that line, and it ran without
+  `RUST_LOG`, so it printed no INFO at all. Every run slept 8 s and went on
+  unchecked. Both now wait on `ACTION_SERVER_READY_MARKER`, at INFO.
+- The `*_starts` probes in `xrce.rs` excused a missing marker while the
+  process still ran. A stall is now a failure that names its stage.
+
+Not moved, each with a `// Not an XRCE readiness wait: <why>` line: a result
+that follows a request, a zenoh talker in a bridge test, a transition callback
+a `ros2 lifecycle set` drove, the clock line of a talker whose samples already
+arrived, and the graph-change probe's arming, which waits on discovery after
+the session.
+
+Guard: `xrce_readiness_guard::no_test_waits_a_fixed_duration_for_an_xrce_client`
+(in `nros-tests`' `fixtures/xrce_agent.rs`). Inside any test function that
+holds an XRCE Agent (the type, or a binding named `agent`/`_agent`), it
+refuses a `wait_for_output_pattern` or `expect_ready` that has no exemption
+line in the 4 lines above it. Its negative control,
+`a_fixed_wait_on_an_xrce_client_is_refused`, feeds it the shape (both wait
+forms, both Agents, a method that reaches the Agent through `self._agent`), an
+exempted wait, and a zenoh-only function. Mutation: putting a fixed wait back
+on `xrce.rs`'s talker fails the guard at that line.

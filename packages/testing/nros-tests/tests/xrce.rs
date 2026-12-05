@@ -22,8 +22,8 @@
 
 use nros_tests::fixtures::{
     ManagedProcess, XrceAgent, XrceSerialAgent, require_socat, require_xrce_agent,
-    xrce_large_msg_test_binary, xrce_listener_binary, xrce_serial_listener_binary,
-    xrce_serial_talker_binary, xrce_talker_binary,
+    wait_for_xrce_client_ready, xrce_large_msg_test_binary, xrce_listener_binary,
+    xrce_serial_listener_binary, xrce_serial_talker_binary, xrce_talker_binary,
 };
 use rstest::rstest;
 use std::{path::PathBuf, process::Command, time::Duration};
@@ -50,7 +50,7 @@ fn set_xrce_udp_locator<'a>(cmd: &'a mut Command, addr: &str, domain: &str) -> &
 fn test_xrce_talker_starts(xrce_talker_binary: PathBuf) {
     require_xrce_agent();
 
-    let agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
+    let mut agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
     let addr = agent.addr();
     let domain = nros_tests::unique_ros_domain_id().to_string();
 
@@ -59,33 +59,23 @@ fn test_xrce_talker_starts(xrce_talker_binary: PathBuf) {
     let mut talker =
         ManagedProcess::spawn_image(cmd, "xrce-talker").expect("Failed to start talker");
 
-    // Wait for readiness (talker prints "Publishing" after setup)
-    match talker.wait_for_output_pattern(
+    // Issue 3071 — the marker follows the client's XRCE session, so the wait
+    // ends on that session's outcome (marker, session-open failure, exit, or
+    // a dead Agent) and names the stage, instead of a fixed budget whose
+    // expiry said nothing and, here, was excused while the process ran.
+    wait_for_xrce_client_ready(
+        &mut talker,
+        &mut agent,
         nros_tests::output::TALKER_LOG_PREFIX,
-        Duration::from_secs(30),
-    ) {
-        Ok(_) => eprintln!("xrce-talker started and published successfully"),
-        Err(_) => {
-            // Issue 0702 — the readiness marker did not arrive. That is only
-            // acceptable if the process is STILL RUNNING (a slow start under
-            // load); a process that EXITED is the failure this test exists to
-            // catch, and it used to be reported as a printed note on a green
-            // run, because this `match` is the test's last statement.
-            assert!(
-                talker.is_running(),
-                "xrce-talker exited before printing its readiness marker — it did \
-                 not start. Output above is the whole story this test has."
-            );
-            eprintln!("xrce-talker running (no readiness marker yet)");
-        }
-    }
+    )
+    .expect("the XRCE client did not reach its readiness marker");
 }
 
 #[rstest]
 fn test_xrce_listener_starts(xrce_listener_binary: PathBuf) {
     require_xrce_agent();
 
-    let agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
+    let mut agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
     let addr = agent.addr();
     let domain = nros_tests::unique_ros_domain_id().to_string();
 
@@ -94,26 +84,16 @@ fn test_xrce_listener_starts(xrce_listener_binary: PathBuf) {
     let mut listener =
         ManagedProcess::spawn_image(cmd, "xrce-listener").expect("Failed to start listener");
 
-    // Wait for readiness (listener prints "Waiting for" after setup)
-    match listener.wait_for_output_pattern(
+    // Issue 3071 — the marker follows the client's XRCE session, so the wait
+    // ends on that session's outcome (marker, session-open failure, exit, or
+    // a dead Agent) and names the stage, instead of a fixed budget whose
+    // expiry said nothing and, here, was excused while the process ran.
+    wait_for_xrce_client_ready(
+        &mut listener,
+        &mut agent,
         nros_tests::output::LISTENER_READY_MARKER,
-        Duration::from_secs(30),
-    ) {
-        Ok(_) => eprintln!("xrce-listener started successfully"),
-        Err(_) => {
-            // Issue 0702 — the readiness marker did not arrive. That is only
-            // acceptable if the process is STILL RUNNING (a slow start under
-            // load); a process that EXITED is the failure this test exists to
-            // catch, and it used to be reported as a printed note on a green
-            // run, because this `match` is the test's last statement.
-            assert!(
-                listener.is_running(),
-                "xrce-listener exited before printing its readiness marker — it did \
-                 not start. Output above is the whole story this test has."
-            );
-            eprintln!("xrce-listener running (no readiness marker yet)");
-        }
-    }
+    )
+    .expect("the XRCE client did not reach its readiness marker");
 
     drop(agent);
 }
@@ -177,7 +157,7 @@ fn test_xrce_serial_talker_starts(xrce_serial_talker_binary: PathBuf) {
 
     require_socat();
 
-    let agent = XrceSerialAgent::start(1).expect("Failed to start XRCE Serial Agent");
+    let mut agent = XrceSerialAgent::start(1).expect("Failed to start XRCE Serial Agent");
     let domain = nros_tests::unique_ros_domain_id().to_string();
 
     let mut cmd = Command::new(&xrce_serial_talker_binary);
@@ -186,25 +166,16 @@ fn test_xrce_serial_talker_starts(xrce_serial_talker_binary: PathBuf) {
     let mut talker = ManagedProcess::spawn_image(cmd, "xrce-serial-talker")
         .expect("Failed to start serial talker");
 
-    match talker.wait_for_output_pattern(
+    // Issue 3071 — the marker follows the client's XRCE session, so the wait
+    // ends on that session's outcome (marker, session-open failure, exit, or
+    // a dead Agent) and names the stage, instead of a fixed budget whose
+    // expiry said nothing and, here, was excused while the process ran.
+    wait_for_xrce_client_ready(
+        &mut talker,
+        &mut agent,
         nros_tests::output::TALKER_LOG_PREFIX,
-        Duration::from_secs(15),
-    ) {
-        Ok(_) => eprintln!("xrce-serial-talker started and published successfully"),
-        Err(_) => {
-            // Issue 0702 — the readiness marker did not arrive. That is only
-            // acceptable if the process is STILL RUNNING (a slow start under
-            // load); a process that EXITED is the failure this test exists to
-            // catch, and it used to be reported as a printed note on a green
-            // run, because this `match` is the test's last statement.
-            assert!(
-                talker.is_running(),
-                "xrce-serial-talker exited before printing its readiness marker — it did \
-                 not start. Output above is the whole story this test has."
-            );
-            eprintln!("xrce-serial-talker running (no readiness marker yet)");
-        }
-    }
+    )
+    .expect("the XRCE client did not reach its readiness marker");
 }
 
 #[rstest]
@@ -215,7 +186,7 @@ fn test_xrce_serial_listener_starts(xrce_serial_listener_binary: PathBuf) {
 
     require_socat();
 
-    let agent = XrceSerialAgent::start(1).expect("Failed to start XRCE Serial Agent");
+    let mut agent = XrceSerialAgent::start(1).expect("Failed to start XRCE Serial Agent");
     let domain = nros_tests::unique_ros_domain_id().to_string();
 
     let mut cmd = Command::new(&xrce_serial_listener_binary);
@@ -224,25 +195,16 @@ fn test_xrce_serial_listener_starts(xrce_serial_listener_binary: PathBuf) {
     let mut listener = ManagedProcess::spawn_image(cmd, "xrce-serial-listener")
         .expect("Failed to start serial listener");
 
-    match listener.wait_for_output_pattern(
+    // Issue 3071 — the marker follows the client's XRCE session, so the wait
+    // ends on that session's outcome (marker, session-open failure, exit, or
+    // a dead Agent) and names the stage, instead of a fixed budget whose
+    // expiry said nothing and, here, was excused while the process ran.
+    wait_for_xrce_client_ready(
+        &mut listener,
+        &mut agent,
         nros_tests::output::LISTENER_READY_MARKER,
-        Duration::from_secs(15),
-    ) {
-        Ok(_) => eprintln!("xrce-serial-listener started successfully"),
-        Err(_) => {
-            // Issue 0702 — the readiness marker did not arrive. That is only
-            // acceptable if the process is STILL RUNNING (a slow start under
-            // load); a process that EXITED is the failure this test exists to
-            // catch, and it used to be reported as a printed note on a green
-            // run, because this `match` is the test's last statement.
-            assert!(
-                listener.is_running(),
-                "xrce-serial-listener exited before printing its readiness marker — it did \
-                 not start. Output above is the whole story this test has."
-            );
-            eprintln!("xrce-serial-listener running (no readiness marker yet)");
-        }
-    }
+    )
+    .expect("the XRCE client did not reach its readiness marker");
 
     drop(agent);
 }
@@ -260,7 +222,7 @@ fn test_xrce_serial_communication(
 
     // Serial is point-to-point: use a single agent in multiserial mode with
     // two PTY pairs so both clients route through the same agent.
-    let agent = XrceSerialAgent::start(2).expect("Failed to start XRCE Serial Agent");
+    let mut agent = XrceSerialAgent::start(2).expect("Failed to start XRCE Serial Agent");
     let domain = nros_tests::unique_ros_domain_id().to_string();
 
     // Start listener first (subscribe before publishing)
@@ -271,11 +233,15 @@ fn test_xrce_serial_communication(
     let mut listener = ManagedProcess::spawn_image(listener_cmd, "xrce-serial-listener")
         .expect("Failed to start serial listener");
 
-    // Wait for listener to be ready
-    let _ = listener.wait_for_output_pattern(
+    // Issue 3071 — wait on the listener's own session outcome. This was a
+    // fixed 15 s whose result was discarded, so a listener that never got a
+    // session went on to fail later as "no messages".
+    wait_for_xrce_client_ready(
+        &mut listener,
+        &mut agent,
         nros_tests::output::LISTENER_READY_MARKER,
-        Duration::from_secs(15),
-    );
+    )
+    .expect("serial XRCE listener did not become ready");
 
     // Stabilization delay — let XRCE Agent propagate the subscription
     std::thread::sleep(Duration::from_secs(3));

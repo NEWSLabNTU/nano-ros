@@ -30,9 +30,10 @@ use nros_tests::{
     count_pattern,
     fixtures::{
         DEFAULT_ROS_DISTRO, ManagedProcess, Ros2DdsProcess, XrceAgent, require_ros2_dds,
-        require_xrce_agent, xrce_action_client_binary, xrce_action_server_binary,
-        xrce_action_server_concurrent_binary, xrce_listener_binary, xrce_service_client_binary,
-        xrce_service_info_server_binary, xrce_service_server_binary, xrce_talker_binary,
+        require_xrce_agent, wait_for_xrce_client_ready, xrce_action_client_binary,
+        xrce_action_server_binary, xrce_action_server_concurrent_binary, xrce_listener_binary,
+        xrce_service_client_binary, xrce_service_info_server_binary, xrce_service_server_binary,
+        xrce_talker_binary,
     },
     unique_ros_domain_id,
 };
@@ -66,7 +67,7 @@ fn test_xrce_to_ros2_pubsub(xrce_talker_binary: PathBuf) {
     require_ros2_dds();
 
     // Start XRCE Agent on ephemeral port
-    let agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
+    let mut agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
     let addr = agent.addr();
     let domain_id = unique_ros_domain_id();
 
@@ -101,10 +102,12 @@ fn test_xrce_to_ros2_pubsub(xrce_talker_binary: PathBuf) {
         ManagedProcess::spawn_image(talker_cmd, "xrce-talker").expect("Failed to start talker");
 
     // Wait for talker to publish
-    let _ = talker.wait_for_output_pattern(
+    wait_for_xrce_client_ready(
+        &mut talker,
+        &mut agent,
         nros_tests::output::TALKER_LOG_PREFIX,
-        Duration::from_secs(5),
-    );
+    )
+    .expect("the XRCE client did not reach its readiness marker");
 
     // phase-342 W9 — wait for the DELIVERY this test asserts (`data:` lines from
     // the ROS 2 listener) instead of sleeping 2 s for it. W8 could not convert
@@ -155,7 +158,7 @@ fn test_ros2_to_xrce_pubsub(xrce_listener_binary: PathBuf) {
     require_ros2_dds();
 
     // Start XRCE Agent on ephemeral port
-    let agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
+    let mut agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
     let addr = agent.addr();
     let domain_id = unique_ros_domain_id();
 
@@ -173,10 +176,12 @@ fn test_ros2_to_xrce_pubsub(xrce_listener_binary: PathBuf) {
         .expect("Failed to start listener");
 
     // Wait for listener to be ready
-    let _ = listener.wait_for_output_pattern(
+    wait_for_xrce_client_ready(
+        &mut listener,
+        &mut agent,
         nros_tests::output::LISTENER_READY_MARKER,
-        Duration::from_secs(5),
-    );
+    )
+    .expect("the XRCE client did not reach its readiness marker");
 
     // Wait for DDS discovery + XRCE Agent to propagate subscription
     std::thread::sleep(Duration::from_secs(1));
@@ -247,7 +252,7 @@ fn an_oversized_relayed_sample_is_dropped_and_the_stream_goes_on(xrce_listener_b
     require_ros2_dds();
 
     const AFTER: usize = 3;
-    let agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
+    let mut agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
     let addr = agent.addr();
     let domain_id = unique_ros_domain_id();
 
@@ -261,10 +266,12 @@ fn an_oversized_relayed_sample_is_dropped_and_the_stream_goes_on(xrce_listener_b
         .env("RUST_LOG", "info");
     let mut listener = ManagedProcess::spawn_image(listener_cmd, "xrce-listener")
         .expect("Failed to start listener");
-    let _ = listener.wait_for_output_pattern(
+    wait_for_xrce_client_ready(
+        &mut listener,
+        &mut agent,
         nros_tests::output::LISTENER_READY_MARKER,
-        Duration::from_secs(5),
-    );
+    )
+    .expect("the XRCE client did not reach its readiness marker");
 
     let peer = nros_tests::project_root()
         .join("packages/testing/nros-tests/fixtures/xrce-oversized-relay/relay_peer.py");
@@ -327,7 +334,7 @@ fn test_xrce_service_ros2_client(xrce_service_server_binary: PathBuf) {
     require_ros2_dds();
 
     // Start XRCE Agent on ephemeral port
-    let agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
+    let mut agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
     let addr = agent.addr();
     let domain_id = unique_ros_domain_id();
 
@@ -385,15 +392,15 @@ fn test_xrce_service_ros2_client(xrce_service_server_binary: PathBuf) {
     // did not travel the 350 lines to here, so this one kept reporting an
     // interop regression for whatever had actually happened.
     //
-    // 20 s, not 5 s, for the same reason the sibling uses 20: the bound exists to
-    // catch a server that never starts, not to race one that starts slowly, and a
-    // wait that returns as soon as the marker appears costs nothing when it is fast.
-    let server_startup = server
-        .wait_for_output_pattern(
-            nros_tests::output::SERVICE_SERVER_READY_MARKER,
-            Duration::from_secs(20),
-        )
-        .unwrap_or_else(|e| format!("<server never reported ready: {e}>"));
+    // Issue 3071 — no fixed budget at all now: the wait ends on the server's
+    // own XRCE session outcome, and a server that never starts is reported
+    // with the stage it stopped at.
+    let server_startup = wait_for_xrce_client_ready(
+        &mut server,
+        &mut agent,
+        nros_tests::output::SERVICE_SERVER_READY_MARKER,
+    )
+    .unwrap_or_else(|e| format!("<server never reported ready: {e}>"));
 
     // Wait for DDS discovery to propagate the service
     std::thread::sleep(Duration::from_secs(1));
@@ -543,7 +550,7 @@ fn test_xrce_service_reports_the_stock_clients_request_id(
     };
     let started_ns = wall_ns();
 
-    let agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
+    let mut agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
     let addr = agent.addr();
     let domain_id = unique_ros_domain_id();
 
@@ -571,12 +578,12 @@ fn test_xrce_service_reports_the_stock_clients_request_id(
         .env("RUST_LOG", "info");
     let mut server = ManagedProcess::spawn_image(server_cmd, "xrce-service-info-server")
         .expect("Failed to start service-info-server");
-    let server_startup = server
-        .wait_for_output_pattern(
-            nros_tests::output::SERVICE_SERVER_READY_MARKER,
-            Duration::from_secs(20),
-        )
-        .unwrap_or_else(|e| format!("<server never reported ready: {e}>"));
+    let server_startup = wait_for_xrce_client_ready(
+        &mut server,
+        &mut agent,
+        nros_tests::output::SERVICE_SERVER_READY_MARKER,
+    )
+    .unwrap_or_else(|e| format!("<server never reported ready: {e}>"));
 
     std::thread::sleep(Duration::from_secs(1));
 
@@ -749,7 +756,7 @@ fn test_xrce_service_endpoints_hold_the_requested_qos(
     require_xrce_agent();
     require_ros2_dds();
 
-    let agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
+    let mut agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
     let addr = agent.addr();
     let domain_id = unique_ros_domain_id();
 
@@ -763,12 +770,12 @@ fn test_xrce_service_endpoints_hold_the_requested_qos(
         .env("RUST_LOG", "info");
     let mut server = ManagedProcess::spawn_image(server_cmd, "xrce-service-info-server")
         .expect("Failed to start service-info-server");
-    let server_startup = server
-        .wait_for_output_pattern(
-            nros_tests::output::SERVICE_SERVER_READY_MARKER,
-            Duration::from_secs(20),
-        )
-        .unwrap_or_else(|e| format!("<server never reported ready: {e}>"));
+    let server_startup = wait_for_xrce_client_ready(
+        &mut server,
+        &mut agent,
+        nros_tests::output::SERVICE_SERVER_READY_MARKER,
+    )
+    .unwrap_or_else(|e| format!("<server never reported ready: {e}>"));
 
     let env_setup = nros_tests::ros2::ros2_env_setup_dds_with_domain(DEFAULT_ROS_DISTRO, domain_id);
     let deadline = nros_tests::process::deadline(40);
@@ -874,7 +881,7 @@ fn test_xrce_publisher_gid_is_the_one_a_stock_graph_reports() {
     use nros_tests::fixtures::RequireFixture;
     let probe_bin = nros_tests::fixtures::build_graph_probe_rmw(nros_tests::fixtures::Rmw::Xrce)
         .require("prebuilt XRCE graph-probe");
-    let agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
+    let mut agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
     let addr = agent.addr();
     let domain_id = unique_ros_domain_id();
     const TOPIC: &str = "/nros_xrce_gid_out";
@@ -889,12 +896,12 @@ fn test_xrce_publisher_gid_is_the_one_a_stock_graph_reports() {
         .env("GRAPH_PROBE_TIMEOUT_MS", "40000");
     let mut probe =
         ManagedProcess::spawn_image(cmd, "graph-probe-gid-xrce").expect("spawn the gid probe");
-    let ready = probe
-        .wait_for_output_pattern(
-            nros_tests::output::GRAPH_PROBE_GID_READY,
-            Duration::from_secs(20),
-        )
-        .unwrap_or_else(|e| format!("<probe never reported ready: {e}>"));
+    let ready = wait_for_xrce_client_ready(
+        &mut probe,
+        &mut agent,
+        nros_tests::output::GRAPH_PROBE_GID_READY,
+    )
+    .unwrap_or_else(|e| format!("<probe never reported ready: {e}>"));
     let ours = probe_gid(&ready);
 
     // Poll: the peer learns the publisher from SPDP/SEDP and the node from a
@@ -1086,6 +1093,8 @@ fn xrce_a_peer_leaving_fires_the_graph_change_guard() {
         .env("ROS_DOMAIN_ID", domain.to_string());
     let mut probe = ManagedProcess::spawn_image(cmd, "graph-probe-change-xrce")
         .expect("spawn the XRCE graph-change probe");
+    // Not an XRCE readiness wait: arming needs the stock talker in the probe's
+    // graph, so this waits on discovery after the session, not on the session.
     let armed = probe
         .wait_for_output_pattern(
             nros_tests::output::GRAPH_PROBE_CHANGE_ARMED,
@@ -1143,7 +1152,7 @@ fn test_xrce_action_ros2_client(xrce_action_server_binary: PathBuf) {
     use std::process::Command;
     require_xrce_agent();
     require_ros2_dds();
-    let agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
+    let mut agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
     let addr = agent.addr();
     let domain_id = unique_ros_domain_id();
 
@@ -1152,10 +1161,20 @@ fn test_xrce_action_ros2_client(xrce_action_server_binary: PathBuf) {
         .env("NROS_LOCATOR", &addr)
         .env("XRCE_AGENT_ADDR", &addr)
         .env("ROS_DOMAIN_ID", domain_id.to_string())
-        .env("XRCE_TIMEOUT", "30");
+        .env("XRCE_TIMEOUT", "30")
+        .env("RUST_LOG", "info");
     let mut server = ManagedProcess::spawn_image(server_cmd, "xrce-action-server")
         .expect("Failed to start xrce action server");
-    let _ = server.wait_for_output_pattern("Action server ready", Duration::from_secs(8));
+    // Issue 3071 — this waited 8 s for "Action server ready", a line this
+    // image never prints (and it ran without RUST_LOG, so it printed no INFO
+    // at all), and discarded the result: every run slept 8 s and went on
+    // unchecked. Its readiness line is ACTION_SERVER_READY_MARKER, at INFO.
+    wait_for_xrce_client_ready(
+        &mut server,
+        &mut agent,
+        nros_tests::output::ACTION_SERVER_READY_MARKER,
+    )
+    .expect("the XRCE action server did not become ready");
     std::thread::sleep(Duration::from_secs(1));
 
     let mut ros2_client = match Ros2DdsProcess::action_send_goal_with_domain(
@@ -1209,7 +1228,7 @@ fn test_xrce_action_ros2_concurrent(xrce_action_server_concurrent_binary: PathBu
     use std::process::Command;
     require_xrce_agent();
     require_ros2_dds();
-    let agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
+    let mut agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
     let addr = agent.addr();
     let domain_id = unique_ros_domain_id();
 
@@ -1226,7 +1245,15 @@ fn test_xrce_action_ros2_concurrent(xrce_action_server_concurrent_binary: PathBu
         .env("RUST_LOG", "info");
     let mut server = ManagedProcess::spawn_image(server_cmd, "xrce-action-server-concurrent")
         .expect("Failed to start xrce action server");
-    let _ = server.wait_for_output_pattern("Action server ready", Duration::from_secs(8));
+    // Issue 3071 — wait on the server's own XRCE session outcome, not a
+    // fixed 8 s whose result was discarded. ACTION_SERVER_READY_MARKER is the
+    // readiness line both action-server images print.
+    wait_for_xrce_client_ready(
+        &mut server,
+        &mut agent,
+        nros_tests::output::ACTION_SERVER_READY_MARKER,
+    )
+    .expect("the XRCE action server did not become ready");
     std::thread::sleep(Duration::from_secs(1));
 
     // Long-running goals (order 20 ≈ 2 s) so both overlap and both early

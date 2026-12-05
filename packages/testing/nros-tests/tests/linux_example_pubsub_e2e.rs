@@ -27,7 +27,10 @@
 
 use nros_tests::{
     TestResult,
-    fixtures::{ManagedProcess, XrceAgent, ZenohRouter, require_xrce_agent, require_zenohd},
+    fixtures::{
+        ManagedProcess, XrceAgent, ZenohRouter, require_xrce_agent, require_zenohd,
+        wait_for_client_ready,
+    },
     matrix::{Cell as MCell, Kind as MK, Lang as ML, Rmw as MR, Tier as MT, Workload as MW},
     output::LISTENER_LOG_PREFIX,
     unique_ros_domain_id,
@@ -264,11 +267,15 @@ fn run_cell(cell: &MCell) {
     if needs_settle {
         // phase-342 — role, not string: the harness knows this demo spells
         // readiness differently in rust and C/C++, and it FAILS on timeout.
-        listener_proc.expect_ready(
-            nros_tests::output::DemoRole::Listener,
-            lang,
+        // Issue 3071 — over XRCE the wait ends on the listener's own session
+        // outcome and names the stage; over Cyclone it keeps its 30 s bound.
+        wait_for_client_ready(
+            &mut listener_proc,
+            _agent.as_mut(),
+            nros_tests::output::ready_marker(nros_tests::output::DemoRole::Listener, lang),
             Duration::from_secs(30),
-        );
+        )
+        .unwrap_or_else(|e| panic!("[{}] listener never became ready: {e}", rmw_str(cell.rmw)));
         std::thread::sleep(Duration::from_secs(2));
     }
     let mut talker_proc = ManagedProcess::spawn_image(talker_cmd, "native-example-talker")

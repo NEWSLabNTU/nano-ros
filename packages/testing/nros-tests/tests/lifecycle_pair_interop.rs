@@ -38,6 +38,7 @@ use nros_tests::{
         ManagedProcess, RequireFixture, Rmw as FixtureRmw, XrceAgent, ZenohRouter,
         build_c_lifecycle_pair, build_cpp_lifecycle_pair, require_ros2, require_ros2_cyclonedds,
         require_ros2_dds, require_xrce_agent, require_zenohd, ros2_env_setup_with_locator,
+        wait_for_client_ready,
     },
     ros2::{
         DEFAULT_ROS_DISTRO, is_ros2_package_available, lifecycle_get_state,
@@ -166,7 +167,7 @@ impl Bus {
         }
     }
 
-    fn start_image(&self, binary: &Path, label: &str) -> ManagedProcess {
+    fn start_image(&mut self, binary: &Path, label: &str) -> ManagedProcess {
         let mut cmd = Command::new(binary);
         // Long enough for every step below; the process is killed on drop.
         cmd.env("NROS_SPIN_MS", "180000");
@@ -179,9 +180,15 @@ impl Bus {
         }
         let mut image =
             ManagedProcess::spawn_image(cmd, label).expect("spawn the lifecycle-pair image");
-        let boot = image
-            .wait_for_output_pattern("Ready. Drive them", Duration::from_secs(15))
-            .expect("the lifecycle-pair image never reached its ready line");
+        // Issue 3071 — over XRCE the wait ends on the image's own session
+        // outcome and names the stage, not a fixed 15 s.
+        let boot = wait_for_client_ready(
+            &mut image,
+            self._agent.as_mut(),
+            "Ready. Drive them",
+            Duration::from_secs(15),
+        )
+        .expect("the lifecycle-pair image never reached its ready line");
         for node in [ALPHA, BETA] {
             assert!(
                 boot.contains(&format!("Lifecycle services registered on {node}")),
@@ -240,6 +247,8 @@ impl Bus {
             "`ros2 lifecycle set {node} {transition}` did not succeed:\n{out}"
         );
         let callback = format!("{} on_{transition}", &node[1..]);
+        // Not an XRCE readiness wait: the image is up (`start_image`), and
+        // this waits on a transition callback a `ros2 lifecycle set` drove.
         image
             .wait_for_output_pattern(&callback, Duration::from_secs(5))
             .unwrap_or_else(|e| panic!("`{transition}` on {node} never ran `{callback}`: {e}"));
@@ -374,7 +383,7 @@ fn pair_binary(lang: &str, rmw: FixtureRmw) -> &'static Path {
 #[case::c_xrce("c", FixtureRmw::Xrce)]
 #[case::cpp_xrce("cpp", FixtureRmw::Xrce)]
 fn two_managed_nodes_are_silent_until_each_is_active(#[case] lang: &str, #[case] rmw: FixtureRmw) {
-    let bus = Bus::new(rmw);
+    let mut bus = Bus::new(rmw);
     let binary = pair_binary(lang, rmw);
     let mut image = bus.start_image(binary, &format!("{lang}-lifecycle-pair-{rmw:?}"));
     let spin = bus.spin();

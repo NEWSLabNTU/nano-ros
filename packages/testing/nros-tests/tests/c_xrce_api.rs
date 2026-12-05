@@ -13,7 +13,7 @@ use nros_tests::{
     count_pattern,
     fixtures::{
         ManagedProcess, Rmw, XrceAgent, c_xrce_listener_binary, c_xrce_talker_binary,
-        require_cmake, require_xrce_agent,
+        require_cmake, require_xrce_agent, wait_for_xrce_client_ready,
     },
 };
 use rstest::rstest;
@@ -211,7 +211,7 @@ fn nano_c_xrce(case: &str, _binary: &str) -> PathBuf {
 fn test_c_xrce_service_request_response() {
     require_xrce_agent();
     require_cmake();
-    let agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
+    let mut agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
     let addr = agent.addr();
 
     let server_bin = nano_c_xrce("service-server", "c_service_server");
@@ -223,10 +223,15 @@ fn test_c_xrce_service_request_response() {
         "c-xrce-service-server",
     )
     .expect("start c-xrce-service-server");
-    let _ = server.wait_for_output_pattern(
+    // Issue 3071 — wait on the server's own XRCE session outcome. This was a
+    // fixed 15 s whose result was discarded, so a server that never came up
+    // read later as a roundtrip with no calls.
+    wait_for_xrce_client_ready(
+        &mut server,
+        &mut agent,
         nros_tests::output::SERVICE_SERVER_READY_MARKER,
-        Duration::from_secs(15),
-    );
+    )
+    .expect("the C XRCE server did not become ready");
 
     let client_bin = nano_c_xrce("service-client", "c_service_client");
     let mut client_cmd = image_command(&client_bin);
@@ -268,7 +273,7 @@ fn test_c_xrce_service_request_response() {
 fn test_c_xrce_action_fibonacci() {
     require_xrce_agent();
     require_cmake();
-    let agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
+    let mut agent = XrceAgent::start_unique().expect("Failed to start XRCE Agent");
     let addr = agent.addr();
 
     let server_bin = nano_c_xrce("action-server", "c_action_server");
@@ -280,10 +285,15 @@ fn test_c_xrce_action_fibonacci() {
         "c-xrce-action-server",
     )
     .expect("start c-xrce-action-server");
-    let _ = server.wait_for_output_pattern(
+    // Issue 3071 — wait on the server's own XRCE session outcome. This was a
+    // fixed 15 s whose result was discarded, so a server that never came up
+    // read later as a roundtrip with no calls.
+    wait_for_xrce_client_ready(
+        &mut server,
+        &mut agent,
         nros_tests::output::ACTION_SERVER_READY_MARKER,
-        Duration::from_secs(15),
-    );
+    )
+    .expect("the C XRCE server did not become ready");
 
     let client_bin = nano_c_xrce("action-client", "c_action_client");
     let mut client_cmd = image_command(&client_bin);
