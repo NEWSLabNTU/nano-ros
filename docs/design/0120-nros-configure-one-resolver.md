@@ -252,7 +252,12 @@ before it claims the Rust half.
 
 The census's own host build is **sizing-insensitive**. It counts
 registrations, so it configures with crate defaults, reads no seeds and runs
-no promise checks. That makes it one pass by construction, where today it
+no promise checks. *Amended 2026-12-05:* except the tables whose overflow
+refuses a registration (executor callbacks, parameter slots and name bytes,
+class instances, cell entities). Those take the metadata probe's floors,
+because a crate default there stops a constructor the image accepts. A census
+host build that named no sizing descriptor gave a 150-parameter Autoware
+controller a 32-slot store, and its census failed. That makes it one pass by construction, where today it
 builds up to three times (`entity_census.rs:376-387`, issue 1252).
 
 Consequences:

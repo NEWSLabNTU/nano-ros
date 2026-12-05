@@ -1,0 +1,21 @@
+# Node interface contract for system.launch.xml.
+#
+# Issue 3130 -- a contract is what makes a cross image's build take a census
+# of the host image (a model that folds in no contract has nothing for a
+# census to reconcile). Each component creates one timer, at the period its
+# launch `<param>` sets: 20 ms (50 Hz) and 25 ms (40 Hz).
+
+version: 1
+
+nodes:
+  seeds_c:
+    paths:
+      on_tick:
+        trigger: { timer: { rate: 50Hz } }
+        output: []
+
+  seeds_cpp:
+    paths:
+      on_timer:
+        trigger: { timer: { rate: 40Hz } }
+        output: []
