@@ -1,0 +1,1 @@
+A Zephyr image on Cyclone DDS whose contract has rate or age monitors builds again: its build no longer stops before compiling with ninja reporting the runtime interface table "defined as an output multiple times". The same kind of path is now normalized everywhere the build lists it as an input.

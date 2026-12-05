@@ -22,6 +22,10 @@
 #   E. `nros_runtime_interface_derived_types` does nothing on a road that has
 #      not run `nros_runtime_interface_types` yet (the Zephyr module's order),
 #      and nothing for a backend with no per-message hook.
+#   F. The table is a configure dependency by its NORMALIZED path (issue 3088):
+#      a `cmake/../packages/...` spelling beside a normalized one is the same
+#      file to ninja, which then refuses to load ("defined as an output
+#      multiple times").
 
 set -euo pipefail
 
@@ -107,5 +111,23 @@ set_property(GLOBAL PROPERTY NROS_RUNTIME_INTERFACE_RMW none)
 nros_runtime_interface_derived_types(INVENTORY \"$TMP/rate.cmake\")
 get_property(r GLOBAL PROPERTY NROS_RUNTIME_INTERFACE_RMW)
 expect(\"\${r}\" none \"the replay must not overwrite the recorded road\")"
+
+# The package walk uses `IN_LIST`, so this case sets the policy a project's
+# `cmake_minimum_required` would, BEFORE the include (a function records the
+# policies in force where it is defined).
+run_case "F: the table is a configure dependency by its normalized path" "cmake_policy(VERSION 3.22)
+$PRE
+_nros_runtime_interface_packages(contract_reporter p)
+get_property(deps DIRECTORY PROPERTY CMAKE_CONFIGURE_DEPENDS)
+set(found 0)
+foreach(d IN LISTS deps)
+    if(d MATCHES \"runtime-interface-types[.]json\$\")
+        set(found 1)
+        if(d MATCHES \"/[.][.]/\")
+            message(FATAL_ERROR \"un-normalized configure dependency: \${d}\")
+        endif()
+    endif()
+endforeach()
+expect(\"\${found}\" 1 \"the table is a configure dependency\")"
 
 exit "$fail"

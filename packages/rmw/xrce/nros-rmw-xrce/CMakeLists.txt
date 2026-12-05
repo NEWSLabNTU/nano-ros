@@ -59,13 +59,17 @@ if(NOT MICROXRCEDDS_CLIENT_DIR AND COMMAND nros_locate_source)
     nros_locate_source(MICROXRCEDDS_CLIENT_DIR micro-xrce-dds-client)
 endif()
 if(NOT MICROXRCEDDS_CLIENT_DIR)
-    set(MICROXRCEDDS_CLIENT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../xrce-sys/micro-xrce-dds-client")
+    # Issue 3088 -- normalized: these reach CMAKE_CONFIGURE_DEPENDS, where a
+    # `/../` spelling beside another of the same file stops ninja loading.
+    # (`get_filename_component(... ABSOLUTE)`: this file supports CMake 3.16,
+    # which has no `cmake_path`.)
+    get_filename_component(MICROXRCEDDS_CLIENT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../xrce-sys/micro-xrce-dds-client" ABSOLUTE)
 endif()
 if(NOT MICROCDR_DIR AND COMMAND nros_locate_source)
     nros_locate_source(MICROCDR_DIR micro-cdr)
 endif()
 if(NOT MICROCDR_DIR)
-    set(MICROCDR_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../xrce-sys/micro-cdr")
+    get_filename_component(MICROCDR_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../xrce-sys/micro-cdr" ABSOLUTE)
 endif()
 
 # ---- The vendored compile: NOT HERE ANY MORE (phase-420 W9 step 4) ---------
@@ -277,7 +281,7 @@ message(STATUS
 # binaries) — it was a CTest harness validating values no image compiles.
 #
 # Gate: `just check xrce-config-manifest`.
-set(_xrce_config "${CMAKE_CURRENT_SOURCE_DIR}/../xrce-config.txt")
+get_filename_component(_xrce_config "${CMAKE_CURRENT_SOURCE_DIR}/../xrce-config.txt" ABSOLUTE)
 if(NOT EXISTS "${_xrce_config}")
     message(FATAL_ERROR
         "nros-rmw-xrce: shared config manifest not found at '${_xrce_config}'. "
@@ -506,7 +510,7 @@ endforeach()
 # two phases the invariant pointed at nothing. Correcting the list would have
 # restored the mirror and left the next append to drift again; deriving it is
 # the fix. Gate: `just check xrce-source-manifest`.
-set(_xrce_manifest "${CMAKE_CURRENT_SOURCE_DIR}/../xrce-sources.txt")
+get_filename_component(_xrce_manifest "${CMAKE_CURRENT_SOURCE_DIR}/../xrce-sources.txt" ABSOLUTE)
 if(NOT EXISTS "${_xrce_manifest}")
     message(FATAL_ERROR
         "nros-rmw-xrce: shared source manifest not found at '${_xrce_manifest}'. "

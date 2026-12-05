@@ -181,8 +181,10 @@ _EXPECTED_UCDR = re.compile(r"^\s*set\(\s*_microcdr_version\s+\"?(\d+\.\d+\.\d+)
 # --- CMake lane wiring ------------------------------------------------------
 
 # `set(MICROCDR_DIR "…/micro-cdr" CACHE PATH …)` — spans lines, so the value is
-# taken as the first quoted string after the name.
-_CM_SET_STR = re.compile(r"set\(\s*([A-Za-z0-9_]+)\s+\"([^\"]*)\"")
+# taken as the first quoted string after the name. Issue 3088: also
+# `get_filename_component(MICROCDR_DIR "…/micro-cdr" ABSOLUTE)`, the spelling
+# that normalizes a `/../` path before it reaches CMAKE_CONFIGURE_DEPENDS.
+_CM_SET_STR = re.compile(r"(?:\bset|get_filename_component)\(\s*([A-Za-z0-9_]+)\s+\"([^\"]*)\"")
 
 # `_nros_xrce_project_version("${MICROCDR_DIR}/CMakeLists.txt" microcdr _ucdr)`
 _CM_DERIVE = re.compile(

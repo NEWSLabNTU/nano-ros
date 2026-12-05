@@ -28,7 +28,11 @@ include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCli.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCliRows.cmake")  # issue 2200
 
-set(_NROS_LOCATE_INDEX "${CMAKE_CURRENT_LIST_DIR}/../nros-sdk-index.toml"
+# Issue 3088 -- normalized: it becomes a CMAKE_CONFIGURE_DEPENDS entry, and a
+# `cmake/../` spelling beside a normalized one is one file to ninja, which then
+# refuses to load ("defined as an output multiple times").
+cmake_path(SET _nros_locate_index NORMALIZE "${CMAKE_CURRENT_LIST_DIR}/../nros-sdk-index.toml")
+set(_NROS_LOCATE_INDEX "${_nros_locate_index}"
     CACHE INTERNAL "the index nros_locate_var() asks about")
 
 function(_nros_locate_load)

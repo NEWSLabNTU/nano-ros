@@ -59,3 +59,17 @@ panic = "platform"
 # is the image's (RFC-0098 D10), rendered into Kconfig by the module.
 [image.zephyr.knobs.zenoh]
 socket_timeout_ms = 5
+
+# Issue 3088 -- the same derived-sched-task image on Cyclone DDS, for the
+# `west_derived_sched_tasks_cpp_cyclonedds` compile-check row. The contract's
+# rate rows arm the /diagnostics reporter, so this image takes the runtime
+# interface table's DERIVED `contract_reporter` axis on the Zephyr road --
+# the path whose configure dependency stopped ninja loading, and which no
+# other row reached: every other Zephyr image with monitor rows is zenoh, and
+# every other Zephyr Cyclone image has no contract. Build and link only.
+[image.zephyr_cyclonedds]
+board = "zephyr"
+rmw = "cyclonedds"
+os_config = ["prj-cyclonedds.conf"]
+panic = "platform"
+

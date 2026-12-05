@@ -59,7 +59,14 @@ function(_nros_runtime_interface_packages features out)
     # Resolved from this file, not a variable set at include time: the file is
     # include_guard(GLOBAL)ed, so a variable would exist only in the first
     # including directory's scope.
-    set(_table "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../packages/core/nros-orchestration-ir/data/runtime-interface-types.json")
+    # Issue 3088 -- NORMALIZED. The raw `cmake/../packages/...` spelling went
+    # into CMAKE_CONFIGURE_DEPENDS beside a normalized spelling of the same
+    # file from another directory, and ninja canonicalises both to one path:
+    # "is defined as an output multiple times" at load, on every Zephyr
+    # Cyclone image whose contract has monitor rows (the derived replay adds
+    # the table a second time).
+    cmake_path(SET _table NORMALIZE
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../packages/core/nros-orchestration-ir/data/runtime-interface-types.json")
     if(NOT EXISTS "${_table}")
         message(FATAL_ERROR
             "nano-ros: the runtime interface table is missing at ${_table}; "
