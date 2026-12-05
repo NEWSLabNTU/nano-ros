@@ -11,7 +11,7 @@ severity: medium
 found: 2026-09-28
 resolved: 2026-09-28
 resolved_in: "phase-457 W5 — piece 1 (the Rust probe's SUBSCRIPTION rows). The `ENTITIES` grammar, a launch declaration and every service endpoint still refuse, on purpose: piece 2 needs phase-454 W6.b's pricing to read a service row first, and file it fresh when it does"
-related: [1340, 1319, 1393, 1407, 0518, 0196]
+related: [1340, 1319, 1393, 1407, 0518, 0196, 2926]
 ---
 
 > **RESOLVED 2026-09-28 (phase-457 W5), for the first of the two pieces.**
@@ -253,3 +253,13 @@ Filed as a correction rather than as an edit to the analysis above, because the
 analysis is the record of what was believed when the work was done. What
 changes is the instruction: the successor states a determinate fact and gates
 its premise — it does not build a channel to observe a constant.
+
+## Note (2026-12-05): a second consumer for a raw-registration row
+
+[Issue 2926](2926-contract-road-prices-c-action-clients-in-arena.md) found that a
+row stating how an ACTION endpoint registers (raw C/C++, or typed Rust) would
+also let `nros-node`'s `build.rs` drop the Rust-only parts from the per-action
+arena term (the typed-goal allowance and the client's feedback-stream region),
+which a raw C or C++ entry does not occupy. Today that fact is refused on a
+cmake entry, so the term stays conservative.
+
