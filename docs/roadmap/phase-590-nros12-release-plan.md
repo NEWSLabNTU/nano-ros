@@ -243,7 +243,7 @@ must print no `REFUSED` line once the 06:00 `run-matrix` finishes, about 10:30 U
    deadline is too tight under the lane's load
    ([issue 3126](../issues/3126-c-xrce-talker-start-deadline-tight.md)), and the compliant
    contract-monitor pair asserts a rule that measures host scheduling
-   ([issue 3127](../issues/3127-contract-monitor-compliant-pair-jitter-diag-under-load.md)).
+   ([issue 3127](../issues/archived/3127-contract-monitor-compliant-pair-jitter-diag-under-load.md)).
    Under RFC-0148 D4 these are flakes: each gets an issue and a fix on `main`, and the failed
    jobs ran once more.
 

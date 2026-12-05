@@ -159,7 +159,8 @@ fn contract_monitor_violations_report_on_diagnostics(zenohd_unique: ZenohRouter)
 }
 
 /// Compliant twin: a fast (20 Hz) publisher with fresh stamps meets both
-/// contracts, so `/diagnostics` stays silent while messages still flow.
+/// contracts, so `/diagnostics` carries neither contract's rule while
+/// messages still flow. Host-scheduling rules are not judged (issue 3127).
 #[rstest]
 fn contract_monitor_compliant_pair_stays_silent(zenohd_unique: ZenohRouter) {
     require_zenohd();
@@ -202,17 +203,37 @@ fn contract_monitor_compliant_pair_stays_silent(zenohd_unique: ZenohRouter) {
     sub.wait_for_output_count("received header", 5, Duration::from_secs(10))
         .expect("compliant sub received no messages — graph not alive");
 
-    // Drain the observer across two rate windows (~12 s): no rule may appear.
-    let diag_out = diagsink.collect_until(CONTRACT_MONITOR_DIAG_PREFIX, Duration::from_secs(12));
+    // Drain the observer across two rate windows (~12 s), the WHOLE window:
+    // `collect_until` returns at the first DIAG line, so one call would stop
+    // at an unrelated rule and never see a contract violation printed after it.
+    let window = Duration::from_secs(12);
+    let start = std::time::Instant::now();
+    let mut diag_out = String::new();
+    loop {
+        let left = window.saturating_sub(start.elapsed());
+        if left.is_zero() {
+            break;
+        }
+        diag_out.push_str(&diagsink.collect_until(CONTRACT_MONITOR_DIAG_PREFIX, left));
+    }
 
     publisher.kill();
     sub.kill();
     diagsink.kill();
 
-    assert!(
-        !diag_out.contains(CONTRACT_MONITOR_DIAG_PREFIX),
-        "compliant pair must not report any contract violation on /diagnostics, got:\n{diag_out}"
-    );
+    // Issue 3127: judge the two contracts this pair declares and meets.
+    // `release-jitter-runtime` and the other executor rules measure how the
+    // HOST scheduled the spin loop, which a loaded runner can starve for a
+    // period; such a line stays in the printed output, unjudged.
+    for rule in [RULE_MAX_AGE_RUNTIME, RULE_RATE_HIERARCHY_RUNTIME] {
+        assert!(
+            !diag_out.contains(rule),
+            "compliant pair must not report {rule} on /diagnostics, got:\n{diag_out}"
+        );
+    }
+    if diag_out.contains(CONTRACT_MONITOR_DIAG_PREFIX) {
+        eprintln!("other rules seen on /diagnostics (not judged here, issue 3127):\n{diag_out}");
+    }
 }
 
 /// phase-462 W1 -- the C++ twin, a one-package C++ workspace whose `main()`

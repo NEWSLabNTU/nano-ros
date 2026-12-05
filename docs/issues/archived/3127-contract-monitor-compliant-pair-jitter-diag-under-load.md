@@ -1,12 +1,13 @@
 ---
 id: 3127
 title: "The compliant contract-monitor pair asserts that no rule fires, and release-jitter-runtime fires when the lane's load starves its spin loop"
-status: open
+status: resolved
 type: bug
 severity: medium
 area: [testing, diagnostics]
 related: [phase-590]
 found: 2026-12-05
+resolved: 2026-12-05
 ---
 ## Seen
 `contract_monitor_parity::contract_monitor_compliant_pair_stays_silent` was one
@@ -55,3 +56,19 @@ Pick one and record why:
 Option 1 matches what the test's doc comment says it proves ("meets both
 contracts"). Option 2 keeps the stronger claim but makes it a claim about the
 runner. Do not add a retry.
+
+## Resolution (2026-12-05) -- option 1
+The compliant test now asserts that neither `max-age-runtime` nor
+`rate-hierarchy-runtime` appears, which is what its doc comment says it
+proves. Any other rule it saw is printed, not judged. It also drains the
+whole 12 s window: `collect_until` returns at the first `DIAG` line, so a
+jitter line arriving first used to end the window before a later contract
+violation could be seen.
+
+Verified on newslab-server243 with the `contract-monitor` fixture rebuilt:
+the test passes (12.6 s, the full window). As a mutation, the compliant
+publisher was made 2000 ms stale, and the test failed with
+`compliant pair must not report max-age-runtime`.
+
+Option 2 was not taken. A `max-threads` cap would make the stronger claim
+true only for the runner it was sized on.
