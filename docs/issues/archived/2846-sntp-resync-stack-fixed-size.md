@@ -11,8 +11,6 @@ resolved: 2026-11-28
 resolved_in: "zephyr-net-batch"
 ---
 
-**Remaining (2026-12-05):** the 64-bit `[[observed]]` row and whether the 8,192 B default is right for 64-bit; 32-bit is measured and enforced.
-
 ## What
 
 Phase-582 W3 added the Zephyr SNTP re-sync thread
