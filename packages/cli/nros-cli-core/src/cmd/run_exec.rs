@@ -856,14 +856,79 @@ pub(crate) fn plan_router_with(
 }
 
 // Issue 3045.
-/// Whether `--router own` gives this plan's zenoh router a port of its own.
-/// Only a host process: it reads `NROS_LOCATOR` at launch, so
-/// it can be pointed at any port. An emulator dials the locator its image was
-/// built with, so it keeps `auto`'s router until the run can forward that
-/// address to another port.
+/// Whether `--router own` points this plan's image at its own router through
+/// `NROS_LOCATOR`. Only a host process reads it at launch; an emulator dials
+/// the locator its image was built with, and is reached through
+/// [`guest_forward`] instead.
 #[must_use]
 pub fn owns_its_router(plan: &RunPlan, mode: &RouterMode) -> bool {
     *mode == RouterMode::Own && plan.target.host && plan.target.emulator.is_none()
+}
+
+/// The address QEMU's user network gives the host, as an emulated image dials
+/// it.
+const QEMU_USER_HOST: &str = "10.0.2.2";
+/// Where a run's guest forward moves that alias: inside the default
+/// `10.0.2.0/24`, clear of its DHCP range (from `10.0.2.15`) and DNS
+/// (`10.0.2.3`).
+const QEMU_USER_HOST_MOVED: &str = "10.0.2.254";
+
+/// The router `--router own` starts for a run, and how the image reaches it.
+struct OwnRouter {
+    /// Where the router listens, `tcp/127.0.0.1:<free port>`.
+    endpoint: String,
+    /// A host image is told it as `NROS_LOCATOR`; an emulator's dial is
+    /// forwarded to it instead.
+    image_env: bool,
+}
+
+/// The command QEMU runs per guest connection to reach a run's own router:
+/// this `nros`, as `nros dev relay <address>` (the address is appended).
+fn relay_command() -> String {
+    let exe = std::env::current_exe().map_or_else(|_| "nros".into(), |p| p.display().to_string());
+    format!("{exe} dev relay")
+}
+
+/// `plan` with its QEMU user network forwarding the address the guest dials
+/// (the image's baked locator) to `endpoint`, through `relay` run once per
+/// guest connection, or `None` when the plan has no such network.
+///
+/// A `guestfwd` to a `tcp:` chardev would be ONE connection, opened when QEMU
+/// starts, so a client that drops and re-dials would find nothing; `cmd:`
+/// starts a new relay for every connection the guest makes.
+fn guest_forward(plan: &RunPlan, endpoint: &str, relay: &str) -> Option<RunPlan> {
+    plan.target.emulator.as_ref()?;
+    let link = plan.link.as_ref()?;
+    let (proto, host, port) = split_locator(&link.locator)?;
+    let (_, own_host, own_port) = split_locator(endpoint)?;
+    let nic = plan.args.get("nic")?;
+    if proto != "tcp" || !(nic == "user" || nic.starts_with("user,")) {
+        return None;
+    }
+    // QEMU refuses a guest forward on its host alias, `10.0.2.2`, which is
+    // what an emulated image dials ("Conflicting/invalid host:port in guest
+    // forwarding rule", measured). Moving the alias to the top of the
+    // default network frees that address for the forward. A network or alias
+    // the board states itself is left alone.
+    if nic
+        .split(',')
+        .any(|o| o.starts_with("net=") || o.starts_with("host="))
+    {
+        return None;
+    }
+    let alias = if host == QEMU_USER_HOST {
+        format!(",host={QEMU_USER_HOST_MOVED}")
+    } else {
+        String::new()
+    };
+    // QEMU option syntax: a comma inside a value is written twice.
+    let target = format!("{relay} {own_host}:{own_port}").replace(',', ",,");
+    let mut p = plan.clone();
+    p.args.insert(
+        "nic".into(),
+        format!("{nic}{alias},guestfwd=tcp:{host}:{port}-cmd:{target}"),
+    );
+    Some(p)
 }
 
 /// A loopback endpoint nothing listens on, for a run's own router.
@@ -1467,6 +1532,42 @@ pub fn execute_report_gated(
         return fail(exit::RUNNER_FAILED, &e);
     }
 
+    // Issue 3045: `--router own` picks the run's own router port before the
+    // plan is written, because an emulator reaches that router through a
+    // guest forward the plan's QEMU line carries.
+    let mut own: Option<OwnRouter> = None;
+    let forwarded;
+    let plan: &RunPlan =
+        if mode == RouterMode::Own && matches!(host_side(plan, &mode), HostSide::ZenohListen(_)) {
+            let endpoint = match free_loopback_endpoint() {
+                Ok(e) => e,
+                Err(e) => return fail(exit::RUNNER_FAILED, &e),
+            };
+            if owns_its_router(plan, &mode) {
+                own = Some(OwnRouter {
+                    endpoint,
+                    image_env: true,
+                });
+                plan
+            } else if let Some(p) = guest_forward(plan, &endpoint, &relay_command()) {
+                forwarded = p;
+                own = Some(OwnRouter {
+                    endpoint,
+                    image_env: false,
+                });
+                &forwarded
+            } else {
+                eprintln!(
+                    "nros {}: this target cannot be pointed at another port, so the run \
+                 serves its link as `--router auto` does",
+                    verb_word(plan.verb)
+                );
+                plan
+            }
+        } else {
+            plan
+        };
+
     let dir = run_dir(x.ws, &plan.image);
     if let Err(e) = std::fs::create_dir_all(&dir) {
         return fail(
@@ -1503,9 +1604,6 @@ pub fn execute_report_gated(
     let mut required = Vec::new();
 
     // ---- the host side of the link, when it can start first -------------
-    // Issue 3045: under `--router own`, the locator of the router this run
-    // started for a host image, handed to the image as `NROS_LOCATOR`.
-    let mut own_locator: Option<String> = None;
     let side = host_side(plan, &mode);
     match &side {
         HostSide::Unstated(why) => return fail(exit::PLAN_UNRESOLVED, why),
@@ -1515,22 +1613,8 @@ pub fn execute_report_gated(
             }
         }
         HostSide::ZenohListen(endpoint) => 'router: {
-            let mut endpoint = endpoint.clone();
-            if owns_its_router(plan, &mode) {
-                endpoint = match free_loopback_endpoint() {
-                    Ok(e) => e,
-                    Err(e) => return fail(exit::RUNNER_FAILED, &e),
-                };
-                own_locator = Some(endpoint.clone());
-            } else if mode == RouterMode::Own {
-                eprintln!(
-                    "nros {}: the emulator dials the locator its image was built with, so \
-                     this run serves {endpoint} as `--router auto` does",
-                    verb_word(plan.verb)
-                );
-            }
-            let endpoint = &endpoint;
-            let planned = if own_locator.is_some() {
+            let endpoint = own.as_ref().map_or(endpoint, |o| &o.endpoint);
+            let planned = if own.is_some() {
                 Ok(RouterStart::Start {
                     listen: vec![endpoint.clone()],
                     connect: Vec::new(),
@@ -1610,8 +1694,8 @@ pub fn execute_report_gated(
     if let RouterMode::External(l) = &mode {
         cmd.env("NROS_LOCATOR", l);
     }
-    if let Some(l) = &own_locator {
-        cmd.env("NROS_LOCATOR", l);
+    if let Some(o) = own.as_ref().filter(|o| o.image_env) {
+        cmd.env("NROS_LOCATOR", &o.endpoint);
     }
     // A stated console command attaches the console instead of the runner
     // (`[board.console] command`): its stdout is what is graded and logged,
@@ -2120,6 +2204,46 @@ mod tests {
         assert!(!owns_its_router(&host, &RouterMode::Auto));
         let qemu = plan(false, zenoh());
         assert!(!owns_its_router(&qemu, &RouterMode::Own));
+    }
+
+    // Issue 3045: an emulator on QEMU's user network reaches the run's own
+    // router through a guest forward of the address its image dials, run
+    // per connection (`cmd:`), so a client that re-dials is forwarded again.
+    #[test]
+    fn an_emulator_dial_is_forwarded_to_the_own_router_per_connection() {
+        let mut p = plan(
+            false,
+            link(
+                LinkKind::Tcp,
+                "tcp/10.0.2.2:7447",
+                "zenoh",
+                HostPeer::ZenohRouter,
+            ),
+        );
+        p.args.insert("nic".into(), "user,model=lan9118".into());
+        let f = guest_forward(&p, "tcp/127.0.0.1:45675", "/opt/a,b/nros dev relay").unwrap();
+        assert_eq!(
+            f.args["nic"],
+            "user,model=lan9118,host=10.0.2.254,guestfwd=tcp:10.0.2.2:7447-cmd:/opt/a,,b/nros \
+             dev relay 127.0.0.1:45675"
+        );
+        // A board that states its own network: left alone.
+        p.args
+            .insert("nic".into(), "user,net=192.168.7.0/24".into());
+        assert!(guest_forward(&p, "tcp/127.0.0.1:45675", "nros dev relay").is_none());
+        // No user network, or a host process: nothing to forward.
+        p.args.insert("nic".into(), "none".into());
+        assert!(guest_forward(&p, "tcp/127.0.0.1:45675", "nros dev relay").is_none());
+        let host = plan(
+            true,
+            link(
+                LinkKind::Tcp,
+                "tcp/127.0.0.1:7447",
+                "zenoh",
+                HostPeer::ZenohRouter,
+            ),
+        );
+        assert!(guest_forward(&host, "tcp/127.0.0.1:45675", "nros dev relay").is_none());
     }
 
     #[test]

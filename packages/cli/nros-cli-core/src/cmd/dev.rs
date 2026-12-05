@@ -93,6 +93,19 @@ pub enum Noun {
     // the rule `nros build` applies, rather than keeping a second copy.
     #[command(name = "zephyr-toolchain")]
     ZephyrToolchain(ZephyrToolchainArgs),
+    /// Copy stdin to a TCP connection and the connection to stdout, until
+    /// either side closes. QEMU runs one per guest connection to forward an
+    /// emulated board's baked locator to a run's own router.
+    // Issue 3045. Born under `nros dev`: no old spelling. `nros run --router
+    // own` names it in a QEMU `guestfwd=...-cmd:` so a test needs no socat.
+    Relay(RelayArgs),
+}
+
+/// `nros dev relay`.
+#[derive(Debug, ClapArgs)]
+pub struct RelayArgs {
+    /// The address to connect to (`127.0.0.1:45675`).
+    pub to: String,
 }
 
 /// `nros dev zephyr-toolchain`.
@@ -332,7 +345,8 @@ pub fn lower(args: Args) -> Cmd {
         | Noun::Bindings(_)
         | Noun::Jobserver(_)
         | Noun::SharedBuildDirCheck(_)
-        | Noun::ZephyrToolchain(_)) => Cmd::Dev(Args { noun }),
+        | Noun::ZephyrToolchain(_)
+        | Noun::Relay(_)) => Cmd::Dev(Args { noun }),
     }
 }
 
@@ -346,6 +360,7 @@ pub const BORN_IN_DEV: &[&str] = &[
     "dev jobserver repair-makes",
     "dev shared-build-dir-check",
     "dev zephyr-toolchain",
+    "dev relay",
     "dev image entity-facts",
     "dev image system-toml",
     "dev image adapter",
@@ -386,8 +401,53 @@ pub fn run_unlowered(args: Args) -> eyre::Result<()> {
                 ToolchainCheck::Unknown => Ok(()),
             }
         }
+        Noun::Relay(a) => relay(&a.to, std::io::stdin(), std::io::stdout()),
         other => unreachable!("`nros dev` lowers {other:?}"),
     }
+}
+
+/// `nros dev relay`: one connection to `to`, with `input` copied to it and
+/// what it sends copied to `output`, until either side closes.
+///
+/// When `input` ends the connection's write half is shut, so the peer sees
+/// the close; the copy back runs until the peer closes too.
+///
+/// # Errors
+///
+/// The connection could not be made.
+pub fn relay(
+    to: &str,
+    mut input: impl std::io::Read + Send + 'static,
+    mut output: impl std::io::Write,
+) -> eyre::Result<()> {
+    use eyre::WrapErr as _;
+    let stream = std::net::TcpStream::connect(to)
+        .wrap_err_with(|| format!("nros dev relay: connecting to {to}"))?;
+    let _ = stream.set_nodelay(true);
+    let mut up = stream
+        .try_clone()
+        .wrap_err("nros dev relay: cloning the connection")?;
+    let pump = std::thread::spawn(move || {
+        let _ = std::io::copy(&mut input, &mut up);
+        let _ = up.shutdown(std::net::Shutdown::Write);
+    });
+    let mut down = stream;
+    // Unbuffered both ways: QEMU's pipe and a zenoh frame both want each
+    // write delivered as it comes, not when a buffer fills.
+    let mut buf = [0u8; 16 * 1024];
+    loop {
+        match std::io::Read::read(&mut down, &mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                if output.write_all(&buf[..n]).is_err() || output.flush().is_err() {
+                    break;
+                }
+            }
+        }
+    }
+    let _ = down.shutdown(std::net::Shutdown::Both);
+    drop(pump);
+    Ok(())
 }
 
 /// `nros dev jobserver repair-makes` (issue 2421).
@@ -618,5 +678,50 @@ pub(crate) mod tests {
             find(&root, "dev").is_hide_set(),
             "`nros dev` must be hidden"
         );
+    }
+}
+
+#[cfg(test)]
+mod relay_tests {
+    use super::relay;
+    use std::io::{Read, Write};
+
+    // Issue 3045: QEMU runs one relay per guest connection, so a client that
+    // drops and re-dials gets a second relay to the same router. Two relays in
+    // turn must each carry their own exchange, both ways.
+    #[test]
+    fn each_relay_carries_one_connection_and_a_second_one_reconnects() {
+        let server = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let to = server.local_addr().unwrap().to_string();
+        let echo = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut c, _) = server.accept().unwrap();
+                let mut got = Vec::new();
+                c.read_to_end(&mut got).unwrap();
+                got.reverse();
+                c.write_all(&got).unwrap();
+            }
+        });
+        for word in ["first", "again"] {
+            let mut out = Vec::new();
+            relay(
+                &to,
+                std::io::Cursor::new(word.as_bytes().to_vec()),
+                &mut out,
+            )
+            .unwrap();
+            let want: Vec<u8> = word.bytes().rev().collect();
+            assert_eq!(out, want, "relay for `{word}`");
+        }
+        echo.join().unwrap();
+    }
+
+    #[test]
+    fn a_relay_with_nothing_to_reach_fails_naming_the_address() {
+        let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let to = l.local_addr().unwrap().to_string();
+        drop(l);
+        let e = relay(&to, std::io::empty(), std::io::sink()).unwrap_err();
+        assert!(format!("{e:#}").contains(&to), "{e:#}");
     }
 }
