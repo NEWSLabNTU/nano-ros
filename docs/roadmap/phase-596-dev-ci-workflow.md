@@ -32,9 +32,9 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W1 — R1: the push policy (RFC-0149 D1)
 
-- **Status:** OPEN
+- **Status:** OPEN (docs done; the time-to-push measurement is pending)
 - **Issue:** [#5199](https://github.com/NEWSLabNTU/nano-ros/issues/5199)
-- **Owner:** nros 118.
+- **Owner:** nros 139 (from nros 118, 2026-12-05).
 - `just ci quick [base]` (#5223, merged) is the step before a pull request goes ready: the diff
   picks `check fast` alone, `check fast` plus clippy and the nextest `rdeps()` of the changed
   packages, or the full gate. Hosted CI must also be green at the head.
@@ -43,16 +43,52 @@ Measured before R1 and after R4. Each item says which metric it moves.
   tool. The user approved #5223's CLAUDE.md change on 2026-12-02.
 - **Acceptance:** the rule "Rust/C/CMake changes need a local full gate" no longer appears in
   AGENTS.md, CLAUDE.md or the guidelines. Local time-to-push is measured before and after.
+- **Progress (2026-12-05, nros 139):**
+  - AGENTS.md and GL-0058 now say: run `just ci quick` before a pull request
+    goes ready, with hosted CI green at the head; the merge queue's batch run is
+    the full verdict; a local `just ci gate` is a debugging tool for
+    reproducing a queue red. The "why `just ci l1` locally is not optional"
+    section is replaced, and the sample flow, the tier table and the verb list
+    name `just ci quick`.
+  - A sweep of AGENTS.md, `docs/guidelines/`, `docs/development/` and `book/`
+    finds no remaining rule that a code change needs a local full gate.
+    CLAUDE.md still carries four such lines. They are left for the user, and
+    the pull request quotes them.
+  - Open: local time-to-push, before (`just ci gate`) and after
+    (`just ci quick`), warm, on one host, for a docs-only, a leaf-crate and a
+    core-crate diff.
 
 ### W2 — R1: nextest filtersets for Rust selection (D2)
 
-- **Status:** OPEN
+- **Status:** OPEN (selection and its test landed; the live nextest count is pending)
 - **Issue:** [#5199](https://github.com/NEWSLabNTU/nano-ros/issues/5199)
-- **Owner:** nros 118.
+- **Owner:** nros 139 (from nros 118, 2026-12-05).
 - Rust tests are selected with `rdeps(<crate>)` over the crates the diff touches.
   `gate-tier.py` keeps the inputs that are not Rust.
 - **Acceptance:** a change to one leaf crate runs that crate's reverse dependencies only, and a
   change to a core crate runs everything that depends on it.
+- **Progress (2026-12-05, nros 139):**
+  - The selection itself landed with `just ci quick` (#5223):
+    `scripts/ci/quick-scope.py` names the changed packages,
+    `scripts/ci/quick-filter.sh` turns them into `rdeps(=<pkg>) | …`, and
+    `gate-tier.py` still sends every input that is not inside a package to the
+    full gate.
+  - `quick-scope.py --explain` prints, per workspace, the packages whose tests
+    `rdeps()` selects. It reads the same graph nextest does
+    (`cargo metadata --format-version=1 --all-features --filter-platform
+    <host>`) and builds nothing. On the root workspace at 425456e46d:
+    - leaf crate `nros-board-linux` selects its own tests only: **1 of 74**
+      members (16 members are leaves);
+    - core crate `nros-core` selects **43 of 74**: 40 that the unit lane runs
+      (`nros`, `nros-node`, `nros-rmw`, every board and RMW backend…), plus
+      `nros-tests` and the two xrce-cffi shims, which the unit lane excludes.
+  - The self-test (`just check quick-scope`) checks the closure on a graph
+    shaped like ours: a leaf selects itself, a core crate selects everything
+    that reaches it, and two seeds union. Its negative control runs the same
+    cases with `package(=x)`, which must fail the core case. A mutant
+    `rdeps()` that returns the seeds alone turns the gate red.
+  - Open: the live count, `cargo nextest list -E` for both filters, checked
+    against `--explain`.
 
 ### W3 — R1: labels and `/claim` on GitHub (D3)
 

@@ -120,10 +120,16 @@ still is the implementation — it prints a deprecation for one release.
 - `just test`: standard dev tier; skips heavy platform/ROS 2 groups.
 - `just test-all`: full matrix, doctests, Miri, and C codegen tests. Run `just build-test-fixtures` first.
 - `just check`: formatting and clippy checks across Rust, C, C++, and Python surfaces.
-- `just ci l1`: `check` plus `test-unit`. ~6 min, and it builds **no fixtures** —
-  only `test`/`test-all` require them. This is the verb to run before a push
-  (phase-395 W2); it catches the compile-tier reds that the `pre-push`
-  `check-fast` hook deliberately excludes.
+- `just ci quick`: the verb to run before a pull request goes ready
+  ([GL-0058](docs/guidelines/0058-run-the-tier-the-diff-earns.md)). The diff
+  picks the tier: `check fast` alone for documentation, `check fast` plus clippy
+  and the nextest `rdeps()` of the changed packages for a diff inside packages,
+  and `just ci gate` for anything else. `python3 scripts/ci/quick-scope.py
+  --explain` previews the tier and the packages whose tests run, building
+  nothing.
+- `just ci gate` (`just ci l1` forwards): `check` plus `test-unit`, and it builds
+  **no fixtures**: only `test`/`test-all` require them. The merge queue's batch
+  run is the full verdict; run this locally to reproduce a queue red.
 - `just ci`: `check` plus `test-all`. Requires a fixture build; run it when you
   need fixture-backed coverage.
 
@@ -348,9 +354,9 @@ empty, admins included. **The flow is now:**
 just claim issue-NNNN                  # so two agents do not do one job
 git switch -c fix/NNNN-<slug>
 # ... work ...
-just ci l1                             # STRICTER than the gate (see below)
+just ci quick                          # the tier the diff earns (GL-0058)
 git push -u origin fix/NNNN-<slug>
-gh pr create --base main --fill
+gh pr create --base main --fill        # ready once hosted CI is green at the head
 gh pr merge --auto --rebase            # fire and forget; the queue lands it
 just claim-release issue-NNNN
 ```
@@ -467,7 +473,7 @@ If something ahead of you is stuck, dequeue it (above) rather than waiting out
 the timeout — especially when it is a PR your own stack already contains, which
 is the common case.
 
-## Where each tier runs, and why your local run is load-bearing
+## Where each tier runs, and what your local run is for
 
 The merge queue batches up to **five** pull requests so a tier is paid once per
 batch instead of once per pull request. The one required status context does
@@ -485,25 +491,21 @@ may resolve an artifact only if that JOB builds it.
 
 | stage | runs | measured | gates? |
 | --- | --- | --- | --- |
-| local, before push | `just ci l1` | ~6 min warm | you |
+| local, before ready | `just ci quick` (the diff picks the tier) | seconds (docs) to a full `ci gate` | you |
 | pull request | `check-fast`, `compile-smoke`, `cli-tests`, `workspace-all`, `test-lane-contracts` (phase-489 W9) | ~16-22 min, `cli-tests` the critical path | **required** |
 | merge group | + `test-unit`, `template-copy-out` (issue 1453) | ~9 min; template-copy-out is a parallel job, ~8 min (issue 1453) | **required** |
 
-**`just ci l1` is NOT what CI runs, and that is deliberate** (phase-399 W3).
-CI's required context is `check-fast` + `test-unit`; `ci-l1` additionally runs
-`check-build`. So the local tier is a SUPERSET of the gate — you catch
-compile-tier breakage before the queue does, and the queue stays cheap and
-always-satisfiable. (`check-api-parity` was on that "additionally" list until
-issue 1066: it is an ordinary fast-lane gate now, so `check-fast` runs it and
-the required context includes it. It is the slowest gate in that lane —
-217.5 s of the lane's 386 s wall at -P4 — and still not its critical path.) This line used to say "the SAME tier the
-merge group runs", which stopped being true when phase-396 W1 took `check-build`
-off the merge group (it could never pass there — it needs generated bindings and
-prebuilt `.compile-ok` that no CI job builds).
+**`just ci gate` is NOT what CI runs, and that is deliberate** (phase-399 W3).
+CI's required context is `check-fast` + `test-unit`; `ci gate` additionally runs
+`check-build`, so as a debugging tool it reproduces a superset of the queue's
+checks. (`check-api-parity` was on that "additionally" list until issue 1066: it
+is an ordinary fast-lane gate now, so `check-fast` runs it and the required
+context includes it.) The step before ready is in
+[GL-0058](docs/guidelines/0058-run-the-tier-the-diff-earns.md).
 
 **Exactly one CI job builds a fixture:** `post-submit`'s `build-test-fixtures
 lane=tier2`, after merge. Everything pre-merge is fixture-free by construction,
-which is why `ci-l1`'s "NO FIXTURES" claim has to hold and why
+which is why `ci gate`'s "NO FIXTURES" claim has to hold and why
 `check-lane-contracts` enforces it — a CI job may resolve an artifact only if
 that job builds it.
 | schedule (03:00) | `host-tests` (L2) — schedule-only since 2026-10-03: on push, 26 of 29 runs were cancelled | ~15 min | no |
@@ -519,16 +521,16 @@ that: a lane in an affordability tier may resolve a compile-stage stamp only if
 it builds it (~13 s), and may never reach a runtime fixture. Fixture-bearing
 lanes are post-merge.
 
-### Why `just ci l1` locally is not optional
+### The merge queue's run is the verdict; the local full gate is for debugging
 
-The PR gate no longer compiles. That means **a compile error in your branch is
-caught by the merge queue, not by your PR** — and there it ejects the other
-pull requests batched with it. GitHub re-tests them in smaller groups, so the
-damage is bounded, but it is real and it is paid by other agents.
-
-`just ci l1` is exactly the tier the merge group runs. Running it before you
-push is what makes the cheap PR gate affordable for everyone else. Skipping it
-does not save you time; it moves your time onto three other agents.
+The PR gate no longer compiles, so a compile error in your branch is caught by
+the merge queue, not by your PR, and there it ejects the pull requests batched
+with it. What keeps that rare is the step before ready,
+[GL-0058](docs/guidelines/0058-run-the-tier-the-diff-earns.md): its quick tier
+compiles, lints and unit-tests exactly the packages a diff can reach, and
+escalates to the full lane only for a diff it cannot scope. GL-0058 also says
+what the local full gate is for: reproducing a queue red on the merged state
+(below).
 
 ## Stacking: when PR B builds on PR A
 
@@ -637,14 +639,14 @@ here.
 
 ```
 git fetch origin && git rebase origin/main
-just ci l1        # STRICTER than the gate (see 'Where each tier runs')
+just ci gate      # the full local gate, as a debugging tool
 ```
 
 Two things reproduce this way, and the second is the reason the queue exists:
 
 * **Your PR is simply broken.** The PR gate is deliberately cheap (source gates
   only), so a compile error reaches the queue rather than your PR. Rebasing is
-  incidental; `just ci l1` finds it.
+  incidental; `just ci gate` finds it.
 * **A semantic conflict.** Your change and something that landed while you
   waited are each correct alone and wrong together — a caller you added against
   a signature someone else changed. No textual conflict, so git merges cleanly
