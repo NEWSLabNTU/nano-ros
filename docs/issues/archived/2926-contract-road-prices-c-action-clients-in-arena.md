@@ -1,7 +1,9 @@
 ---
 id: 2926
 title: "Adding a QoS contract to a C or C++ image grows its executor arena by ~28 KB for two action endpoints the arena already held"
-status: open
+status: resolved
+resolved: 2026-12-05
+resolved_in: "the model road's merge folds a declared action's probe-seen parts into the action"
 type: bug
 area: [sizing, cmake, memory, book]
 severity: medium
@@ -93,3 +95,70 @@ saved) broke in all three tracks. The Rust half is mostly not a defect: issue
 2768 sizes the parameter store from declarations without a contract, so that
 saving now lands in the "before" image. Issue 2927 is the rest of the Rust
 half.
+
+## Resolution (2026-12-05)
+
+**Which half was off: neither. The action was counted twice.**
+
+- **The probe:** a C or C++ action registration reaches the metadata probe as
+  its parts. A server shows as its `send_goal`, `cancel_goal` and
+  `get_result` services and its `status` and `feedback` publishers; a client
+  as the three service clients and its `feedback` subscription.
+- **The contract:** states the action itself.
+- **The merge:** the model road combines the two with
+  `EntityInventory::merged_per_kind_max`, which takes the larger count per
+  KIND. The parts and the action are different kinds, so both survived.
+- **The result:** every pool counted the action twice. The arena priced the
+  parts as services, clients and a subscription, and then the whole action
+  on top. The publishers, queryables, liveliness tokens and subscriber slots
+  doubled with it (the "other +6 KB" above).
+
+Measured with the in-tree C++ workspace's action images
+(`examples/workspaces/cpp`, `action_bringup:freertos_action_server` and
+`freertos_action_client`, `mps2-an385-freertos`, QEMU, one router). The
+issue's single image was split into a server image and a client image. The
+arena figures are the executor's own boot line, capacity / claimed at first
+spin:
+
+| image | no contract | contract, before the fix | contract, fixed |
+| --- | --- | --- | --- |
+| action server | 15,424 / 6,888 | 24,384 / 6,888 | 15,168 / 6,888 |
+| action client | 24,492 / 6,056 | 40,528 / 6,056 | 22,244 / 6,056 |
+
+- **The double count's size:** the before-fix growth is exactly build.rs's
+  `action_server_entry` (+8,960) and `action_client_entry` (+16,036).
+- **The round trip:** passed on every boot (`Result received: [0, 1, 1, 2,
+  3, 5, 8, 13, 21, 34, 55]`).
+- **The other pools:** with the fix, they equal the no-contract image's.
+
+| pool | server: none / before / fixed | client: none / before / fixed |
+| --- | --- | --- |
+| `publisher_count` | 2 / 4 / 2 | 0 / 0 / 0 |
+| `service_server_queryables` | 3 / 6 / 3 | 0 / 0 / 0 |
+| `entity_liveliness_tokens` | 5 / 10 / 5 | 4 / 8 / 4 |
+| `subscriber_count` | 1 / 1 / 1 | 2 / 3 / 2 |
+
+**The fix.** In the merge, once either side declares an action, its parts are
+dropped from both sides: an endpoint under `<action>/_action/` of the role's
+kinds (`declared_actions`, `is_part_of_declared_action`). The action then
+prices them once.
+
+- **What stays:** an endpoint of another kind under that prefix is kept.
+- **Without a contract nothing changes:** the probe's view stands. A
+  contract-less image may under-price an action (it pays for its parts, not
+  its entry), and this fix does not touch that road.
+- **Test:** `entity_inventory::a_declared_action_subsumes_the_parts_the_probe_saw`.
+
+**Not changed: a raw entry's own price.** The arena's per-action term still
+carries the Rust-only allowance (the typed-goal allowance and the client's
+feedback stream region), which a raw C or C++ registration does not occupy.
+Narrowing it needs one fact saying how the image registers its actions. The
+model road has no such fact today: the descriptor's `registration_path` is
+refused on a cmake entry, and the road states no entry language, because it
+composes several packages. Deriving one here would be a second derivation, so
+the term stays the conservative one.
+
+**Not re-measured: the tutorial chapter's numbers** (`book/src/tutorial/tell-the-build.md`).
+They come from the book's probe replay of the sensor workspace on all three
+tracks. Its C and C++ "after" image now prices the two actions once. The Rust
+half is issue 2927's.

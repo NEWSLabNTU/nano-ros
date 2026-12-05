@@ -4994,9 +4994,15 @@ impl EntityInventory {
     pub fn merged_per_kind_max(&self, model: &EntityInventory) -> EntityInventory {
         use std::collections::BTreeMap;
 
-        fn by_kind(d: &Declaration) -> BTreeMap<EntityKind, Vec<EntityDecl>> {
+        fn by_kind_without_parts(
+            d: &Declaration,
+            actions: &[(EntityKind, String)],
+        ) -> BTreeMap<EntityKind, Vec<EntityDecl>> {
             let mut m: BTreeMap<EntityKind, Vec<EntityDecl>> = BTreeMap::new();
             for e in d.entities() {
+                if is_part_of_declared_action(e, actions) {
+                    continue;
+                }
                 m.entry(e.kind).or_default().push(e.clone());
             }
             m
@@ -5134,8 +5140,18 @@ impl EntityInventory {
             // A component the declaration says nothing about is NOT a zero, so
             // the model simply stands. `Declaration::None` IS a zero and the
             // max still holds.
-            let decl_kinds = by_kind(&decl_row.declaration);
-            let model_kinds = by_kind(&model_row.declaration);
+            // Issue 2926 -- an action is ONE entity. A C or C++ action
+            // registration reaches the probe as its parts (the server's three
+            // services and two publishers, the client's three service clients
+            // and feedback subscription), while a contract states the action
+            // itself. Per kind they never meet, so the max kept both and every
+            // pool counted the action twice: measured +8,960 bytes of arena on
+            // a server image and +16,036 on a client, with the claim unchanged.
+            // Once either side declares the action, its parts are dropped from
+            // both, and the action prices them once.
+            let actions = declared_actions(&decl_row.declaration, &model_row.declaration);
+            let decl_kinds = by_kind_without_parts(&decl_row.declaration, &actions);
+            let model_kinds = by_kind_without_parts(&model_row.declaration, &actions);
 
             let mut merged: Vec<EntityDecl> = Vec::new();
             let mut kinds: Vec<EntityKind> = decl_kinds
@@ -7707,6 +7723,45 @@ pub(crate) fn bare_without_stock(
     let mut l = nros_orchestration_ir::overlay::LoadedModel::bare(m);
     l.overlay.node_interfaces = Some(nros_orchestration_ir::node_interfaces::NodeInterfaces::None);
     l
+}
+
+/// Issue 2926 -- the actions either side of a merge declares, as `(kind,
+/// name)` with the name's leading `/` trimmed.
+fn declared_actions(a: &Declaration, b: &Declaration) -> Vec<(EntityKind, String)> {
+    a.entities()
+        .iter()
+        .chain(b.entities())
+        .filter(|e| matches!(e.kind, EntityKind::ActionServer | EntityKind::ActionClient))
+        .filter_map(|e| {
+            e.name
+                .as_deref()
+                .map(|n| (e.kind, n.trim_start_matches('/').to_string()))
+        })
+        .collect()
+}
+
+/// Issue 2926 -- whether `e` is one of the parts a declared action registers:
+/// an endpoint under `<action>/_action/` of the role's kinds. A server's parts
+/// are its `send_goal`, `cancel_goal` and `get_result` services and its
+/// `status` and `feedback` publishers; a client's are the three matching
+/// service clients and its `feedback` subscription. An endpoint of another
+/// kind under that prefix is not a part and is kept.
+fn is_part_of_declared_action(e: &EntityDecl, actions: &[(EntityKind, String)]) -> bool {
+    let Some(name) = e.name.as_deref() else {
+        return false;
+    };
+    let name = name.trim_start_matches('/');
+    actions.iter().any(|(kind, action)| {
+        let parts: &[EntityKind] = match kind {
+            EntityKind::ActionServer => &[EntityKind::ServiceServer, EntityKind::Publisher],
+            EntityKind::ActionClient => &[EntityKind::ServiceClient, EntityKind::Subscription],
+            _ => &[],
+        };
+        parts.contains(&e.kind)
+            && name
+                .strip_prefix(action.as_str())
+                .is_some_and(|rest| rest.starts_with("/_action/"))
+    })
 }
 
 #[cfg(test)]
@@ -11003,6 +11058,116 @@ structure:
         assert_eq!(
             k.max_cbs, 3,
             "two subscriptions plus the timer only the declaration knows"
+        );
+    }
+
+    /// Issue 2926 -- a C or C++ action reaches the probe as its parts and the
+    /// contract as one action. The merge prices it once: the parts the probe
+    /// saw are the action's, so the merged knobs equal the action alone, and an
+    /// endpoint under the prefix that is not one of the role's parts is kept.
+    #[test]
+    fn a_declared_action_subsumes_the_parts_the_probe_saw() {
+        let e = |k, ty: &str, n: &str| EntityDecl::bare(k, Some(ty.into()), Some(n.into()));
+        let srv = "example_interfaces/srv/X";
+        let msg = "example_interfaces/msg/X";
+        let act = "example_interfaces/action/Fibonacci";
+        let row = |c: &str, d: Vec<EntityDecl>| ComponentEntities {
+            pkg: "p".into(),
+            component: c.into(),
+            class: String::new(),
+            declaration: Declaration::Stated(d),
+        };
+        let mut probe = EntityInventory::new("metadata");
+        probe.insert(row(
+            "server",
+            vec![
+                e(
+                    EntityKind::ServiceServer,
+                    srv,
+                    "/fibonacci/_action/send_goal",
+                ),
+                e(
+                    EntityKind::ServiceServer,
+                    srv,
+                    "/fibonacci/_action/cancel_goal",
+                ),
+                e(
+                    EntityKind::ServiceServer,
+                    srv,
+                    "/fibonacci/_action/get_result",
+                ),
+                e(EntityKind::Publisher, msg, "/fibonacci/_action/status"),
+                e(EntityKind::Publisher, msg, "/fibonacci/_action/feedback"),
+                // Not a server part: a subscription under the prefix stays.
+                e(EntityKind::Subscription, msg, "/fibonacci/_action/feedback"),
+            ],
+        ));
+        probe.insert(row(
+            "client",
+            vec![
+                e(
+                    EntityKind::ServiceClient,
+                    srv,
+                    "/fibonacci/_action/send_goal",
+                ),
+                e(
+                    EntityKind::ServiceClient,
+                    srv,
+                    "/fibonacci/_action/cancel_goal",
+                ),
+                e(
+                    EntityKind::ServiceClient,
+                    srv,
+                    "/fibonacci/_action/get_result",
+                ),
+                e(EntityKind::Subscription, msg, "/fibonacci/_action/feedback"),
+            ],
+        ));
+        let mut model = EntityInventory::new("model");
+        model.insert(row(
+            "server",
+            vec![e(EntityKind::ActionServer, act, "/fibonacci")],
+        ));
+        model.insert(row(
+            "client",
+            vec![e(EntityKind::ActionClient, act, "fibonacci")],
+        ));
+
+        let merged = probe.merged_per_kind_max(&model);
+        let kinds = |c: &str| -> Vec<EntityKind> {
+            let mut v: Vec<EntityKind> = merged
+                .components
+                .iter()
+                .find(|r| r.component == c)
+                .unwrap()
+                .declaration
+                .entities()
+                .iter()
+                .map(|e| e.kind)
+                .collect();
+            v.sort_by_key(|k| k.tag());
+            v
+        };
+        assert_eq!(
+            kinds("server"),
+            vec![EntityKind::ActionServer, EntityKind::Subscription],
+            "the server's five parts fold into its action; the odd subscription stays"
+        );
+        assert_eq!(
+            kinds("client"),
+            vec![EntityKind::ActionClient],
+            "the client's four parts fold into its action, a relative name included"
+        );
+
+        // Without a declared action nothing is folded: the probe's view stands.
+        let alone = probe.merged_per_kind_max(&EntityInventory::new("model"));
+        assert_eq!(
+            alone
+                .components
+                .iter()
+                .map(|r| r.declaration.entities().len())
+                .sum::<usize>(),
+            10
         );
     }
 
