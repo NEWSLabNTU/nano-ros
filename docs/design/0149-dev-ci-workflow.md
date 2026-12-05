@@ -116,7 +116,7 @@ repository, tracking issues and bug reports on GitHub.
     linked PR. A linked PR is only GitHub's own link: a closing keyword in the
     PR, or the Development sidebar. A passing mention does not count.
 
-  This retires `just claim` and `just issue-new`.
+  This retires just claim and just issue-new.
 - **Agents read from a local mirror, never by polling the API.** A scheduled
   export writes the issues to a git branch or JSON, read through `just issues`.
   Only claims, labels and comments are writes, which keeps every session

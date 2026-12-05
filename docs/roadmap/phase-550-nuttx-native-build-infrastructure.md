@@ -13,7 +13,7 @@ whose decisions are ruled (its "Decided" section). Each item names the question 
 [issue 2236](../issues/archived/2236-nuttx-make-app-as-project.md) that gates it
 ("Gate:"); an item gated on an unruled question does not start. Items with
 "Gate: none" fix measured defects that hold whatever is ruled. Each item is
-claimed with `just claim phase-550-wN` before it starts.
+claimed with `/claim` on its GitHub issue before it starts.
 
 Homes:
 

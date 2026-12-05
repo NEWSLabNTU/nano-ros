@@ -6,7 +6,7 @@
 three-language ruling leaves on PX4: an in-firmware nano-ros module on PX4 can
 be written only in C++ today. Work items and acceptance only; no design is
 chosen and no work is claimed. Each work item is claimed with
-`just claim phase-549-wN` before it starts.
+`/claim` on its GitHub issue before it starts.
 
 Depends on:
 

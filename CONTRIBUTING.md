@@ -36,19 +36,14 @@ entry points. Both labels exist and are used.
 
 **Claim by commenting on the issue, and wait to be assigned.** Do not skip this.
 
-Contributors with push access claim work by pushing a ref under `refs/claims/…`
-— the same atomic origin-side reservation `just issue-new` uses for issue ids,
-where the server rejects a second push to an existing ref and that rejection
-*is* the lock. You cannot write that ref from a fork, so for you the
-coordination mechanism is **GitHub issue assignment**, which is the visible half
-of the same system. An agent or maintainer starting work is required to check
-both the claim refs and the issue's assignee, so an assignment genuinely
-protects you from someone landing the same fix while you are working.
+Everyone claims work the same way: through the issue. A maintainer or agent
+with write access comments `/claim` on it, which assigns it; you comment and a
+maintainer assigns you. An agent or maintainer starting work checks the
+issue's assignee first, so an assignment genuinely protects you from someone
+landing the same fix while you are working.
 
-The same applies to filing: `just issue-new <slug>` pushes to origin and will
-fail for you. Open a GitHub issue instead and a maintainer will reserve the id.
-This is not bureaucracy — id reservation by "read the highest number and add
-one" has collided seven times in this repo, twice in the same afternoon.
+To report something, open a GitHub issue. GitHub numbers it, so there is no
+id to reserve.
 
 ## 1. Set up
 

@@ -10,8 +10,8 @@
 # work. (The second was renumbered to `phase-352` once this tool existed; the
 # first kept 350.) Neither could see the other: both read "highest
 # existing + 1" from a tree that did not yet contain the other's file. That is
-# the same check-then-act race `reserve-issue-id.sh` was written for, in the
-# third numbered series CLAUDE.md names.
+# the same check-then-act race issue ids had before GitHub numbered them, in
+# the third numbered series CLAUDE.md names.
 #
 # WHEN **NOT** TO USE THIS
 #

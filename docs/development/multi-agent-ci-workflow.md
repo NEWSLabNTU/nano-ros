@@ -617,9 +617,9 @@ verdict always stands. What changed is what happens next:
    summary and in the `flake-triage-test-unit` artifact. Locally,
    `just retest-failures-solo` writes the same report to
    `target/nextest/<profile>/flake-triage.md`.
-2. **Within the hour**, whoever owns the ejected PR (or the red lane) reserves
-   an issue with `just issue-new <slug>`, puts its id in the drafted entry's
-   `issue = "NNNN"`, and lands the entry. The test keeps running and
+2. **Within the hour**, whoever owns the ejected PR (or the red lane) opens a
+   GitHub issue, puts its number in the drafted entry's `issue = "NNNN"` as
+   `#N`, and lands the entry. The test keeps running and
    reporting, but it stops ejecting innocent batches. `check-flake-quarantine`
    refuses the placeholder, an expired entry and a closed issue.
 3. The race is then fixed under that issue, and the entry is deleted. A DEFECT
@@ -702,12 +702,19 @@ is missing is a registry and the does-not-block half.
 
 ## Agent protocol
 
-1. **Claim** the work: `refs/claims/issue-NNNN` carrying agent id + lease, using
-   the same atomic-ref trick as `just issue-new`. Renew while working; the claim
+1. **Claim** the work. *Since phase-596 W11g this is a `/claim` comment on the
+   work's GitHub issue*, which assigns it and records the session in the
+   board's Owner field; a phase item is a sub-issue of its phase's tracking
+   issue, so it is claimed the same way. just claim, the `refs/claims/*`
+   lease described below, and just issue-new are retired. What follows is the
+   design the ref-based claims had, kept as history.
+
+   The ref-based claim: `refs/claims/issue-NNNN` carrying agent id + lease, using
+   the same atomic-ref trick as just issue-new did. Renew while working; the claim
    lapses if the agent dies. A shared markdown task list has the lost-update
    race that `issue-new` was written to fix — reuse the ref.
    *Does this work across machines?* Yes, and the mechanism is already proven
-   in this repo. `scripts/reserve-issue-id.sh` arbitrates at **origin**, not
+   in this repo. The issue-id reservation arbitrated at **origin**, not
    locally: it builds an object nobody else can produce, pushes it to the ref,
    and treats push success as ownership — because *"`git push` creating a ref
    that already exists on the remote is REJECTED"*. Two agents on two machines
@@ -808,8 +815,9 @@ Parallel agents collide on shared registries. Ours:
   distinct ids against files, so it cannot see a duplicate: `main` currently
   carries **two open `#0824` rows** and reports OK. **Generate the open list**,
   the way the pool inventory and RMW matrix are generated.
-- The three numbered series are already race-free for *ids* thanks to
-  `issue-new` / `phase-new`; it is the indexes that hurt.
+- The three numbered series were already race-free for *ids* thanks to
+  `issue-new` / `phase-new` (GitHub numbers issues now); it is the indexes
+  that hurt.
 
 ## Gates must be able to fail
 
@@ -837,7 +845,7 @@ The lanes are not new machinery so much as a re-cut of what exists. The
 | interop cells (`interop::CELLS`) | **L5** | split out of the general sweep |
 
 New recipes the workflow files above assume, none of which exist yet:
-`just ci-l1`, `just ci`, `just ci-l3`, `just ci matrix`, and `just claim`.
+`just ci-l1`, `just ci`, `just ci-l3`, `just ci matrix`, and just claim.
 Adding them is the real work; the YAML is thin by convention
 ([ci-workflow-reorg.md](ci-workflow-reorg.md)) and stays that way.
 
@@ -1039,8 +1047,8 @@ batch.
 ## What a contributor or agent actually does
 
 ```sh
-# 1. Claim the work — atomic, race-free, and it expires if the agent dies.
-just claim issue-0827
+# 1. Claim the work: comment `/claim <session name>` on its GitHub issue.
+#    (just claim retired with phase-596 W11g.)
 
 # 2. Isolate.
 git worktree add ../nros-0827 -b fix/0827
@@ -1138,8 +1146,10 @@ out where they exist.
 | **5 review** | respond | maintainer reads the diff, approves CI, enqueues |
 | **6 land** | — | queue runs L3; failures are triaged by a maintainer |
 
-**Stage 0 — claiming without push access.** `just claim` writes to
-`refs/claims/…` and needs write access, so outsiders claim by commenting and a
+**Stage 0 — claiming without push access.** (Since phase-596 W11g, `/claim`
+on the issue is the one mechanism for everyone; this paragraph is the history.)
+just claim wrote to
+`refs/claims/…` and needed write access, so outsiders claimed by commenting and a
 maintainer assigns the issue. That makes issue assignment the visible half of
 the claim system, and it is why an agent with push access must check **both**
 before starting.
@@ -1233,7 +1243,9 @@ above.
 
 ### Claims do not work for them
 
-`just claim` writes `refs/claims/…` to origin, which needs push access. An
+(History: retired by phase-596 W11g, where GitHub issue assignment through
+`/claim` became the only mechanism.) just claim wrote `refs/claims/…` to
+origin, which needed push access. An
 outside contributor cannot claim, so for them the coordination mechanism is
 GitHub issue assignment — and an agent must therefore check **both** the claim
 refs and the issue's assignee before starting, or it will duplicate an outsider's
@@ -1278,7 +1290,7 @@ claims W3b. Both succeed — different refs — but W3b's macro needs W3a's
 valid claim on blocked work. Doing W3a→W3b sequentially in one session hides
 this completely.
 
-*Fix:* `just claim` refuses a wave whose predecessor is claimed-and-unlanded, or
+*Fix:* just claim refuses a wave whose predecessor is claimed-and-unlanded, or
 wave order becomes machine-readable in the phase doc.
 
 **2. Claims cover PLANNED work; most collisions are INCIDENTAL.** Two agents
@@ -1308,7 +1320,7 @@ cross build.
 full-footprint changes to a serial lane.
 
 **5. The shared index breaks batching outright — not just one PR.** Three agents
-file issues concurrently. Ids are race-free thanks to `issue-new`, but all three
+file issues concurrently. Ids were race-free thanks to `issue-new`, but all three
 edit `docs/issues/README.md`. A merge queue needs the batch to merge cleanly, so
 a textual conflict there means **the batch cannot form at all**. With ten
 doc-heavy agents this is the common case, not the corner case.

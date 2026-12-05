@@ -11,7 +11,7 @@ its items and the RTIC dispatch-lint gap as an item." W1 to W7 are RFC-0111's
 "Migration and work" steps, in its order; W8 is RFC-0112 D5; W9 is the lint
 gap; W10 re-promotes RTIC to Tier 1.
 
-Each item is one PR, claimed with `just claim phase-562-wN` before it starts.
+Each item is one PR, claimed with `/claim` on its GitHub issue before it starts.
 
 ## Why
 
