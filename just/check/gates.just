@@ -518,6 +518,17 @@ cache-trim:
 store-pins:
     @bash scripts/check/check-store-pins.sh
 
+# Issue 3133: WHICH sccache a recipe uses is `nros_sdk_tool_bin_or_path`'s one
+# answer (the pinned store copy, else a host install, never a store copy off
+# the pin), read by RUSTC_WRAPPER and the C/C++ launchers. It was `command -v
+# sccache`, so a gate from a shell that never sourced activate.sh compiled
+# everything uncached. Negative control over a fake store/index/PATH, then the
+# justfile's own NROS_SCCACHE_REAL with no sccache on PATH. Buildless, ~1 s.
+# guideline: none -- a host provisioning resolver, not a source-tree rule
+[group("hygiene")]
+sccache-resolve:
+    @bash scripts/check/check-sccache-resolve.sh
+
 # Issues 3124/3125: the gate's token pool and job count come from the CPUs
 # nothing else is using, measured once at the gate's start and inherited by
 # every lane; a busy host gets a warning naming its top consumers by user and
