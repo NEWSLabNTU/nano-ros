@@ -18,13 +18,22 @@
 #
 # Dispatched runs (a release re-cut's evidence) are not triaged here: their
 # reds are the release owner's, read as they land.
+#
+# phase-596 W8 (#5205): a red job that re-ran its failures solo publishes the
+# triage (.github/actions/flake-triage), and its issue says FLAKE or DEFECT; a
+# FLAKE's drafted quarantine entry carries the issue's own number. The one
+# exception to "dispatched runs are not triaged" is the acceptance drill,
+# `lane-triage drill`, dispatched on a `drill/*` branch: its issues are titled
+# `[drill] ...` and closed as soon as they are filed. After each scheduled
+# triage, an audit lists any red scheduled run of the last day with no issue.
 name: lane-triage
 
 on:
   workflow_run:
-    workflows: [nightly, host-tests, live-peer regression, run-matrix, weekly, nightly-prune]
+    workflows: [nightly, host-tests, live-peer regression, run-matrix, weekly, nightly-prune,
+                lane-triage drill]
     types: [completed]
-    branches: [main]
+    branches: [main, 'drill/**']
 
 concurrency:
   group: lane-triage-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}
@@ -34,8 +43,12 @@ jobs:
   triage:
     name: triage a red scheduled lane
     if: >-
-      ${{ github.event.workflow_run.event == 'schedule'
-          && github.event.workflow_run.conclusion == 'failure' }}
+      ${{ github.event.workflow_run.conclusion == 'failure'
+          && ((github.event.workflow_run.event == 'schedule'
+               && github.event.workflow_run.head_branch == 'main')
+              || (github.event.workflow_run.name == 'lane-triage drill'
+                  && github.event.workflow_run.event == 'workflow_dispatch'
+                  && startsWith(github.event.workflow_run.head_branch, 'drill/'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -49,3 +62,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.event.workflow_run.id }}
         run: python3 scripts/ci/lane-triage.py --run-id "$RUN_ID" --repo "$GITHUB_REPOSITORY"
+      - name: Audit -- every red scheduled run of the last day has an issue (W8)
+        if: ${{ always() && github.event.workflow_run.event == 'schedule' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/lane-triage.py --audit 24 --repo "$GITHUB_REPOSITORY"

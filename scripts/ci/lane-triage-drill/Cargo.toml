@@ -1,0 +1,14 @@
+# phase-596 W8 (#5205) -- the planted tests `lane-triage-drill.yml` runs, so
+# one drill shows lane-triage taking the right action for each class. Its own
+# workspace (the table below), never a member of the repository's: no lane but
+# the drill builds or runs it, and it has no dependencies.
+[package]
+name = "lane-triage-drill"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[lib]
+path = "src/lib.rs"

@@ -1,0 +1,8 @@
+# phase-596 W8 -- the drill's own nextest profile: a junit for flake-triage.py
+# to read, and no retries (the repository's rule: a red is never re-rolled).
+[profile.default]
+retries = 0
+fail-fast = false
+
+[profile.default.junit]
+path = "junit.xml"

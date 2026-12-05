@@ -40,7 +40,18 @@ re-run. The scheduled workflows that are not triaged are in TRIAGE_EXEMPT,
 each with why; the gate derives the scheduled set from the workflows'
 `schedule:` triggers, so a new one must be watched or exempted.
 
+phase-596 W8 (#5205) adds three things:
+  * a verdict red whose job re-ran its failures solo (`flake-triage-<job>`
+    artifact, .github/actions/flake-triage) is filed as FLAKE or DEFECT, and a
+    FLAKE's drafted quarantine entry gets `issue = "#<this issue>"`;
+  * the acceptance drill (`lane-triage-drill.yml`), triaged only when
+    dispatched on a `drill/*` branch, files `[drill] ...` issues and closes them;
+  * `--audit HOURS` lists every red scheduled run of the window that no issue
+    names (lane-triage.yml runs it after each scheduled triage).
+The issues are GitHub issues, the post-W11e route, with the repo's own token.
+
   lane-triage.py --run-id N [--repo O/R] [--dry-run]
+  lane-triage.py --audit HOURS [--repo O/R]
   lane-triage.py --self-test
   lane-triage.py --gate     self-test, then the tree (the trigger covers LANES)
 """
@@ -69,6 +80,15 @@ lanes_green = _load("release_lanes_green", ROOT / "scripts" / "release" / "relea
 LANES = lanes_green.LANES
 TITLE_PREFIX = "Red release lane:"
 SCHEDULED_PREFIX = "Red scheduled lane:"
+
+# phase-596 W8 (#5205). A red job that re-ran its failures solo publishes the
+# triage as an artifact named `flake-triage-<job>`, with the job's display name
+# in `job.txt` (.github/actions/flake-triage). The drill plants one red of each
+# class; its issues are titled `[drill] ...` and closed as soon as they are
+# filed, and only a dispatched run on a `drill/*` branch is triaged.
+FLAKE_ARTIFACT = "flake-triage-"
+DRILL_WORKFLOW = "lane-triage-drill.yml"
+DRILL_PREFIX = "[drill] "
 
 # Scheduled workflows this does not triage, each with why. Everything else
 # with a `schedule:` trigger is watched by lane-triage.yml (`tree_problems`).
@@ -193,7 +213,39 @@ def preflight(kind, why):
     return kind == "no-verdict" and triage.is_preflight(why)
 
 
-def issue_body(lane, job, kind, why, run, attempt, release=True, legs=None):
+def solo_verdicts(md):
+    """The verdict column of a flake-triage.md table: {FLAKE, DEFECT, NOT RE-RUN: n}."""
+    out = {}
+    for m in re.finditer(r"^\|[^\n]*\|\s*\*\*(FLAKE|DEFECT|NOT RE-RUN)\*\*\s*\|", md or "", re.M):
+        out[m.group(1)] = out.get(m.group(1), 0) + 1
+    return out
+
+
+def solo_class(reports):
+    """'defect' if any test failed solo too, 'flake' if every re-run test passed
+    solo, else '' (no report, or nothing re-run): the solo re-run's call."""
+    seen = {}
+    for md in reports:
+        for k, n in solo_verdicts(md).items():
+            seen[k] = seen.get(k, 0) + n
+    if seen.get("DEFECT"):
+        return "defect"
+    if seen.get("FLAKE"):
+        return "flake"
+    return ""
+
+
+def fill_issue(md, number):
+    """flake-triage.py leaves a placeholder `issue` (`"NNNN"`, or `"#N"` once
+    phase-596 W7 lands); a lane issue IS the entry's issue, and
+    check-flake-quarantine resolves `#N` through issue_status.py."""
+    if not number:
+        return md
+    return re.sub(r'^issue = "(?:NNNN|#N)"$', f'issue = "#{number}"', md, flags=re.M)
+
+
+def issue_body(lane, job, kind, why, run, attempt, release=True, legs=None, solo=None,
+               number=None):
     url = run.get("url") or ""
     sha = (run.get("headSha") or "")[:10]
     if preflight(kind, why):
@@ -210,11 +262,24 @@ def issue_body(lane, job, kind, why, run, attempt, release=True, legs=None):
                    "repair the lane." if attempt > 1 else "Repair the lane."))
         cls = "infra"
     else:
-        what = (f"The job ran and failed in `{why}`. It is NOT re-run automatically (no retries). "
-                "Classify it within one working day: reproduce the failing tests solo "
-                "(`just retest-failures-solo` + `scripts/test/flake-triage.py`); FLAKE goes into "
-                "quarantine with THIS issue's number, DEFECT gets a fix on main.")
-        cls = "verdict"
+        call = solo_class(solo or [])
+        if call == "flake":
+            what = (f"The job ran and failed in `{why}`. Its failures were re-run solo on the "
+                    "same runner and PASSED: a start race or load flake. The red verdict stands "
+                    "(no retries). Land the drafted entry below in "
+                    "`.config/flake-quarantine.toml` within the hour, its `issue` is this issue, "
+                    "then fix the race.")
+            cls = "verdict, FLAKE by its solo re-run"
+        elif call == "defect":
+            what = (f"The job ran and failed in `{why}`. Its failures were re-run solo on the "
+                    "same runner and FAILED again: a DEFECT. Fix it on main; never quarantine it.")
+            cls = "verdict, DEFECT by its solo re-run"
+        else:
+            what = (f"The job ran and failed in `{why}`. It is NOT re-run automatically (no "
+                    "retries). Classify it within one working day: reproduce the failing tests "
+                    "solo (`just retest-failures-solo` + `scripts/test/flake-triage.py`); FLAKE "
+                    "goes into quarantine with THIS issue's number, DEFECT gets a fix on main.")
+            cls = "verdict"
     return "\n".join([
         (f"Scheduled release lane **{lane}** went red (RFC-0148 D8; filed by `lane-triage.yml`)."
          if release else
@@ -227,6 +292,8 @@ def issue_body(lane, job, kind, why, run, attempt, release=True, legs=None):
         what,
         *([] if not legs else ["", "Red legs of this matrix job:",
                               *[f"- `{n}`: {k}, `{w}`" for n, k, w in legs]]),
+        *([] if not solo else ["", "Solo re-run (`flake-triage.py`, published by the job):", "",
+                               *[fill_issue(md, number).rstrip() for md in solo]]),
         "",
         "A later red of the same job is added here as a comment, not as a new issue.",
     ])
@@ -257,12 +324,106 @@ def open_issue_number(repo, title):
     return None
 
 
+def flake_reports(repo, run_id):
+    """{job display name: flake-triage.md} from the run's `flake-triage-*` artifacts."""
+    import tempfile
+    arts = json.loads(gh(["api", f"repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100"],
+                         False) or "{}").get("artifacts", [])
+    out = {}
+    for a in arts:
+        name = a.get("name") or ""
+        if not name.startswith(FLAKE_ARTIFACT) or a.get("expired"):
+            continue
+        with tempfile.TemporaryDirectory() as d:
+            try:
+                gh(["run", "download", str(run_id), "--repo", repo, "--name", name, "--dir", d],
+                   False)
+            except SystemExit as e:  # a report that cannot be read classifies nothing
+                print(f"lane-triage: could not read {name}: {e}")
+                continue
+            try:
+                job = (Path(d) / "job.txt").read_text().strip()
+                md = (Path(d) / "flake-triage.md").read_text()
+            except OSError:
+                continue
+        out.setdefault(job, []).append(md)
+    return out
+
+
+def reports_for(reports, job, legs):
+    names = [n for n, _, _ in legs] if legs else [job]
+    return [md for n in names for md in reports.get(n, [])]
+
+
+def is_drill(meta):
+    """A drill run lane-triage acts on: the drill workflow, dispatched, on drill/*."""
+    wf_file = Path((meta.get("path") or "").split("@")[0]).name
+    return (wf_file == DRILL_WORKFLOW and meta.get("event") == "workflow_dispatch"
+            and (meta.get("head_branch") or "").startswith("drill/"))
+
+
+def audit_gaps(runs, mentioned, now, settle_s=1800):
+    """Red scheduled runs with no issue naming them, past the settle window
+    (a run that just ended may still be in its own triage)."""
+    import datetime
+    out = []
+    for r in runs:
+        try:
+            ended = datetime.datetime.fromisoformat((r.get("updatedAt") or "").replace("Z", "+00:00"))
+        except ValueError:
+            ended = now
+        if (now - ended).total_seconds() < settle_s:
+            continue
+        if str(r.get("databaseId")) not in mentioned:
+            out.append(r)
+    return out
+
+
+def watched_workflows(wf_dir=WF):
+    import yaml
+    me = yaml.safe_load((wf_dir / "lane-triage.yml").read_text()) or {}
+    on = me.get("on") or me.get(True) or {}
+    drill = (yaml.safe_load((wf_dir / DRILL_WORKFLOW).read_text()) or {}).get("name")
+    return [w for w in ((on.get("workflow_run") or {}).get("workflows") or []) if w != drill]
+
+
+def audit_live(repo, hours):
+    """G3 of W8: every red scheduled run of the last `hours` has an issue, or was
+    re-run green (a green re-run is no longer a red run). Reports; exit 0."""
+    import datetime
+    now = datetime.datetime.now(datetime.timezone.utc)
+    since = (now - datetime.timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    runs = []
+    for wf in watched_workflows():
+        runs += json.loads(gh(["run", "list", "--repo", repo, "--workflow", wf, "--event",
+                               "schedule", "--status", "failure", "--created", f">={since}",
+                               "--limit", "50", "--json",
+                               "databaseId,workflowName,url,updatedAt"], False) or "[]")
+    mentioned = set()
+    for r in runs:
+        rid = str(r.get("databaseId"))
+        hit = json.loads(gh(["issue", "list", "--repo", repo, "--state", "all", "--search",
+                             f'"{rid}" in:body,comments', "--json", "number"], False) or "[]")
+        if hit:
+            mentioned.add(rid)
+    gaps = audit_gaps(runs, mentioned, now)
+    print(f"lane-triage audit: {len(runs)} red scheduled run(s) in the last {hours} h, "
+          f"{len(gaps)} with no issue")
+    for r in gaps:
+        print(f"::warning::red scheduled run with no issue: {r.get('workflowName')} {r.get('url')}")
+    return 0
+
+
 def run_live(repo, run_id, dry):
     meta = json.loads(gh(["api", f"repos/{repo}/actions/runs/{run_id}"], False))
     jobs = json.loads(gh(["run", "view", str(run_id), "--repo", repo, "--json", "jobs"], False))
     run = {"url": meta.get("html_url"), "headSha": meta.get("head_sha"),
            "attempt": meta.get("run_attempt"), "jobs": jobs.get("jobs", [])}
     wf_file = Path((meta.get("path") or "").split("@")[0]).name
+    drill = is_drill(meta)
+    if wf_file == DRILL_WORKFLOW and not drill:
+        print(f"lane-triage: {wf_file} is triaged only when dispatched on a drill/* branch")
+        return 0
     if wf_file in TRIAGE_EXEMPT:
         print(f"lane-triage: {wf_file} is not triaged: {TRIAGE_EXEMPT[wf_file]}")
         return 0
@@ -283,19 +444,34 @@ def run_live(repo, run_id, dry):
     if action == "rerun":
         gh(["run", "rerun", str(run_id), "--repo", repo, "--failed"], dry, mutate=True)
     elif action == "issues":
+        reports = flake_reports(repo, run_id) if any(k == "verdict" for _, k, _ in red) else {}
         for lane, job, kind, why, release, legs in issue_groups(
                 red, wf_name, of_lane, matrix_prefixes(wf_file)):
-            title = issue_title(lane, job, release)
+            title = (DRILL_PREFIX if drill else "") + issue_title(lane, job, release)
+            solo = reports_for(reports, job, legs) if kind == "verdict" else []
             n = None if dry else open_issue_number(repo, title)
-            body = issue_body(lane, job, kind, why, run, attempt, release, legs)
             if n:
+                body = issue_body(lane, job, kind, why, run, attempt, release, legs, solo, n)
                 gh(["issue", "comment", str(n), "--repo", repo, "--body", body], dry, mutate=True)
                 print(f"  commented on #{n}")
             else:
+                body = issue_body(lane, job, kind, why, run, attempt, release, legs, solo)
                 args = ["issue", "create", "--repo", repo, "--title", title, "--body", body]
                 for lab in labels_for(kind, why):
                     args += ["--label", lab]
-                print("  " + (gh(args, dry, mutate=True).strip() or "(dry run: would create)"))
+                url = gh(args, dry, mutate=True).strip()
+                print("  " + (url or "(dry run: would create)"))
+                m = re.search(r"/issues/(\d+)$", url)
+                n = int(m.group(1)) if m else None
+                if n and solo_class(solo) == "flake":
+                    # The drafted entry's `issue` is this issue: fill it in.
+                    body = issue_body(lane, job, kind, why, run, attempt, release, legs, solo, n)
+                    gh(["issue", "edit", str(n), "--repo", repo, "--body", body], dry, mutate=True)
+            if drill and n:
+                gh(["issue", "close", str(n), "--repo", repo, "--reason", "not planned",
+                    "--comment", "Drill issue (phase-596 W8): filed to show the action, and "
+                    "closed by lane-triage as soon as it was filed."], dry, mutate=True)
+                print(f"  closed drill issue #{n}")
     return 0
 
 
@@ -416,6 +592,55 @@ def self_test():
          triage.classify({"conclusion": "failure", "steps": [
              {"name": "just ci tier1 run", "conclusion": "failure"}]})[0] == "verdict"),
     ]
+    # phase-596 W8: the solo re-run's report, as flake-triage.py writes it.
+    import datetime
+    flake_md = ("### Flake triage (solo re-run; the red verdict stands)\n\n"
+                "| test | verdict | red | solo |\n| --- | --- | --- | --- |\n"
+                "| `b` `t1` | **FLAKE** | 0.0 s | 0.5 s |\n\n```toml\n[[quarantined]]\n"
+                'test = "t1"\nissue = "NNNN"\n```\n')
+    defect_md = ("| test | verdict | red | solo |\n| --- | --- | --- | --- |\n"
+                 "| `b` `t2` | **DEFECT** | 0.0 s | 0.0 s |\n")
+    now = datetime.datetime(2026, 12, 5, 12, 0, tzinfo=datetime.timezone.utc)
+    old_run = {"databaseId": 1, "updatedAt": "2026-12-05T09:00:00Z"}
+    fresh_run = {"databaseId": 2, "updatedAt": "2026-12-05T11:50:00Z"}
+    cases += [
+        ("solo report: its verdict column is read", solo_verdicts(flake_md) == {"FLAKE": 1}),
+        ("solo: every re-run test passed is a flake", solo_class([flake_md]) == "flake"),
+        ("solo: any test failing solo too makes it a defect",
+         solo_class([flake_md, defect_md]) == "defect"),
+        ("solo: no report is no call", solo_class([]) == ""),
+        ("a flake issue says FLAKE and carries the entry",
+         "FLAKE by its solo re-run" in issue_body("x", "j", "verdict", "s", {}, 1, solo=[flake_md])
+         and "[[quarantined]]" in issue_body("x", "j", "verdict", "s", {}, 1, solo=[flake_md])),
+        ("the entry's issue is filled with the lane issue's number, as #N",
+         'issue = "#5462"' in issue_body("x", "j", "verdict", "s", {}, 1, solo=[flake_md],
+                                         number=5462)),
+        ("W7's `#N` placeholder is filled the same way",
+         fill_issue('issue = "#N"\n', 7) == 'issue = "#7"\n'
+         and fill_issue('issue = "#5"\n', 7) == 'issue = "#5"\n'),
+        ("a defect issue says DEFECT and never asks for quarantine",
+         "DEFECT by its solo re-run" in issue_body("x", "j", "verdict", "s", {}, 1,
+                                                   solo=[defect_md])),
+        ("reports are matched to a job, or to each leg of a matrix job",
+         reports_for({"j": [flake_md]}, "j", None) == [flake_md]
+         and reports_for({"g — a": [defect_md]}, "g", [("g — a", "verdict", "s")]) == [defect_md]),
+        ("a drill is the drill workflow, dispatched, on drill/*",
+         is_drill({"path": ".github/workflows/lane-triage-drill.yml", "event": "workflow_dispatch",
+                   "head_branch": "drill/w8"})),
+        ("the drill on main, or scheduled, is not triaged",
+         not is_drill({"path": ".github/workflows/lane-triage-drill.yml",
+                       "event": "workflow_dispatch", "head_branch": "main"})
+         and not is_drill({"path": ".github/workflows/lane-triage-drill.yml",
+                           "event": "schedule", "head_branch": "drill/x"})),
+        ("a lane is never a drill",
+         not is_drill({"path": ".github/workflows/nightly.yml", "event": "workflow_dispatch",
+                       "head_branch": "drill/x"})),
+        ("audit: a settled red with no issue is a gap", audit_gaps([old_run], set(), now) == [old_run]),
+        ("audit: a red an issue names is not", audit_gaps([old_run], {"1"}, now) == []),
+        ("audit: a red still inside its own triage window is not judged yet",
+         audit_gaps([fresh_run], set(), now) == []),
+        ("audit: the drill is never audited", "lane-triage drill" not in watched_workflows()),
+    ]
     failed = [n for n, good in cases if not good]
     if failed:
         print("lane-triage: SELFTEST FAILED -- " + "; ".join(failed), file=sys.stderr)
@@ -439,11 +664,15 @@ def main(argv):
               "every other scheduled workflow, except TRIAGE_EXEMPT)")
         return 0
     p = argparse.ArgumentParser()
-    p.add_argument("--run-id", required=True)
+    p.add_argument("--run-id")
+    p.add_argument("--audit", type=int, metavar="HOURS",
+                   help="list red scheduled runs of the last HOURS with no issue (W8 G3)")
     p.add_argument("--repo", default="NEWSLabNTU/nano-ros")
     p.add_argument("--dry-run", action="store_true")
     a = p.parse_args(argv)
-    if not re.fullmatch(r"\d+", a.run_id):
+    if a.audit is not None:
+        return audit_live(a.repo, a.audit)
+    if not a.run_id or not re.fullmatch(r"\d+", a.run_id):
         raise SystemExit(f"--run-id {a.run_id!r} is not a run id")
     return run_live(a.repo, a.run_id, a.dry_run)
 
