@@ -16,7 +16,7 @@ nodes:
         output: [cmd, diag]
     sub:
       # Feedback from the monitor, read as state by the next control tick.
-      alive:  { state: true, qos: { history: keep_last, depth: 1 } }
+      alive:  { sampled: true, qos: { history: keep_last, depth: 1 } }
       status: { qos: { history: keep_last, depth: 1 } }
     pub:
       cmd: {}

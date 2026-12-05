@@ -39,7 +39,7 @@ nodes:
   listener:
     sub:
       chatter:
-        state: true
+        sampled: true
         buffer: queue
         qos:
           history: keep_last

@@ -528,7 +528,7 @@ pub struct EntityDecl {
     /// phase-454 W8 -- `latest` / `queue`, or `None` for "nobody said".
     ///
     /// NOT a QoS policy and not a size (RFC-0100 D9): it is the FAULT MODE the
-    /// author declared for a `state: true` subscription. `None` must never read
+    /// author declared for a `sampled: true` subscription. `None` must never read
     /// as `Latest` even though `latest` is the schema's default when the key is
     /// absent -- see [`crate::queue_depth::BufferDiscipline`].
     pub buffer: Option<BufferDiscipline>,
@@ -4309,7 +4309,7 @@ impl EntityInventory {
                 .and_then(|c| c.qos.as_ref())
         };
         // phase-454 W8 / issue 1339 -- the `buffer:` discipline of a
-        // `state: true` subscription. ONE translation from the model's
+        // `sampled: true` subscription. ONE translation from the model's
         // vocabulary into this crate's, beside the QoS ones, so the mapping
         // has a single spelling.
         // phase-519 W3b -- the subscription's declared `arrival_curve.rate_hz`, as
