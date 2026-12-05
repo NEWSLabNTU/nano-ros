@@ -265,7 +265,11 @@ nros_router_exec() {
 #
 # Exit 0 only when BOTH hold: the process is present and not a zombie at
 # <secs>, and the status it then exits with, on our SIGTERM, is a clean one
-# (0 or 143, or 137 from the SIGKILL 3 s later if it ignores the TERM). `timeout`'s 124 answers neither: it means "the timer fired",
+# (0 or 143, or 137 from the SIGKILL 3 s later if it ignores the TERM). The
+# stop is scripts/lib/deadline.sh's `nros_stop_pid` (issue 3105): it never
+# SIGKILLs a process that is still writing its core dump, so a 137 here comes
+# only from a router that ignored the TERM, and a crash reports its own signal
+# (134 for SIGABRT) instead of reading as alive. `timeout`'s 124 answers neither: it means "the timer fired",
 # which it also does over a process that crashed and is still dumping core
 # (issue 2973 measured a 6 s dump against a 3 s deadline). `--preserve-status`
 # alone does not separate them either: measured with ROS humble's
@@ -275,18 +279,25 @@ nros_router_exec() {
 nros_router_alive_after() {
     local secs="${1:?nros_router_alive_after: seconds}"
     shift
+    # deadline.sh sits beside this file in the runner image (both are copied
+    # into /opt/nros-ros) and under scripts/lib/ in a checkout.
+    if ! declare -F nros_stop_pid >/dev/null; then
+        local here
+        here="$(dirname "${BASH_SOURCE[0]}")"
+        if [ -f "$here/deadline.sh" ]; then
+            # shellcheck source=scripts/lib/deadline.sh
+            . "$here/deadline.sh"
+        else
+            # shellcheck source=scripts/lib/deadline.sh
+            . "$here/../lib/deadline.sh"
+        fi
+    fi
     "$@" &
     local pid=$! state rc=0
     sleep "$secs"
     state="$(ps -o stat= -p "$pid" 2>/dev/null | tr -d ' ')"
-    kill -TERM "$pid" 2>/dev/null
-    # A router that ignores SIGTERM must not hang this: SIGKILL after 3 s
-    # (the deadline helper's grace). Its 137 is still "alive at the deadline".
-    ( sleep 3; kill -KILL "$pid" 2>/dev/null ) &
-    local reaper=$!
-    wait "$pid" || rc=$?
-    kill "$reaper" 2>/dev/null
-    wait "$reaper" 2>/dev/null
+    # TERM, then SIGKILL at the shared grace -- but never mid-core-dump.
+    nros_stop_pid "$pid" || rc=$?
     echo "router after ${secs} s: state=${state:-gone}, exit on SIGTERM rc=$rc" >&2
     case "$state" in
         '' | Z*) return 1 ;;

@@ -36,6 +36,7 @@ GENERATED=(Dockerfile entrypoint.sh nros-python-layer.json)
 COPIES=(
     "ros2-apt-source.sh scripts/sdk/ros2-apt-source.sh"
     "zenohd.sh scripts/dev/zenohd.sh"
+    "deadline.sh scripts/lib/deadline.sh"
     "python-packages.py scripts/sdk/python-packages.py"
     "index_packages.py scripts/lib/index_packages.py"
 )
