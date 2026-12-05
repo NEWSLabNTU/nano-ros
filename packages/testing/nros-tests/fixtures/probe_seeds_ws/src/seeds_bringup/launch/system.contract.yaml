@@ -19,3 +19,10 @@ nodes:
       on_timer:
         trigger: { timer: { rate: 40Hz } }
         output: []
+
+  # Issue 2901 -- the second instance of the C++ component.
+  seeds_cpp_b:
+    paths:
+      on_timer:
+        trigger: { timer: { rate: 40Hz } }
+        output: []
