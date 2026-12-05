@@ -10,22 +10,29 @@
 #   * PULL  only the entries this host is missing, before a gate or a fixture
 #     build. Every push also uploads its file list as a MANIFEST,
 #     `<remote>/.nros-manifests/<host>-<time>.list`; a pull fetches that small
-#     directory, diffs the union of its lists against a local listing, and
-#     sends the missing names with `--files-from` (#5202: a whole-tree
+#     directory, diffs the RECENT lists against a local listing, and sends
+#     the missing names with `--files-from` (#5202: a whole-tree
 #     `rsync --ignore-existing` makes both sides list every entry, and on 241 it
 #     hit the wall timeout four times in a day, 15 minutes before each gate).
+#     The pull is BOUNDED, because the remote only grows while the local cache
+#     is capped (pull_missing): the last NROS_SHARED_CACHE_PULL_DAYS days of
+#     manifests, newest first, at most NROS_SHARED_CACHE_PULL_MAX entries, in
+#     chunks inside NROS_SHARED_CACHE_PULL_TIMEOUT (300 s). Running out of
+#     time is a PARTIAL pull that keeps every finished chunk, never a failure
+#     that keeps nothing; the next pull starts from what is still missing.
 #     With no manifest on the remote yet it falls back to that whole-tree pull;
 #     `shared-cache.sh seed` uploads one host's full listing once to start
-#     them. A pull's wall time is NROS_SHARED_CACHE_PULL_TIMEOUT (300 s): what
-#     it does not finish is fetched by the next one, since nothing it already
-#     has is sent again. sccache sizes its cache when its server STARTS, so
+#     them. sccache sizes its cache when its server STARTS, so
 #     the pull stops the server first and restarts it after. It does that only
 #     when no rustc/cc of this user is running; otherwise it pulls without the
 #     restart, which still serves the new entries but leaves the size
 #     accounting stale until the next start.
-#   * PUSH  after a build, ONLY the entries written since the last sync: the
-#     ones newer than a marker file the last successful pull or push left,
-#     sent with `--files-from`. A push of the whole dir is a 30 GiB first push
+#   * PUSH  after a build, ONLY the entries written since the last push: the
+#     ones newer than a marker file the last successful push left, less any
+#     name a manifest already lists (a pulled entry), sent with
+#     `--files-from`. A pull never moves the marker: it once did, and an entry
+#     a failed push left behind was then older than the marker and never
+#     sent. A push of the whole dir is a 30 GiB first push
 #     that cannot finish inside the wall timeout (241's acceptance run: rc 124
 #     after 901 s), and it re-lists every entry on every later push.
 #   * The synced dir is DEDICATED to nano-ros (`NROS_SHARED_CACHE_DIR`,
@@ -67,6 +74,9 @@
 #     SCCACHE_BASEDIRS=<the directory your checkouts live under>
 #     # optional: NROS_SHARED_CACHE_TIMEOUT=900  (seconds for one push)
 #     # optional: NROS_SHARED_CACHE_PULL_TIMEOUT=300  (seconds for one pull)
+#     # optional: NROS_SHARED_CACHE_PULL_DAYS=7  (manifests older than this are not pulled)
+#     # optional: NROS_SHARED_CACHE_PULL_MAX=20000  (entries one pull fetches at most)
+#     # optional: NROS_SHARED_CACHE_PULL_CHUNK=2000  (entries one rsync fetches)
 #     # optional: NROS_SHARED_CACHE_DIR=<local dir>  (default ~/.cache/sccache-nano-ros)
 #
 # A SELF-HOSTED RUNNER gets the same variables from its container environment,
@@ -175,9 +185,9 @@ sync_dir() {  # <label> <rsync args...>; returns rsync's status, never exits
     return "$rc"
 }
 
-# A stamp taken BEFORE a sync starts becomes the marker only if the sync
-# succeeds, so an entry written during a sync, or a failed sync's entries,
-# are still "new" next time.
+# A stamp taken BEFORE a push starts becomes the marker only if the push
+# succeeds, so an entry written during a push, or a failed push's entries,
+# are still "new" next time. Only a push moves the marker.
 new_stamp() { mktemp "$local_dir/.nros-shared-cache-stamp.XXXXXX"; }
 keep_stamp() { mv -f "$1" "$marker" 2>/dev/null || rm -f "$1"; }
 
@@ -194,12 +204,130 @@ list_local() {
 upload_manifest() {
     local list="$1" kind="$2" stage name rc=0
     stage="$(mktemp -d)"
-    name="${kind}$(hostname -s 2>/dev/null || echo host)-$(date -u +%Y%m%dT%H%M%SZ)-$$.list"
+    # The sequence number: a chunked push uploads several in one second.
+    manifest_seq=$(( ${manifest_seq:-0} + 1 ))
+    name="${kind}$(hostname -s 2>/dev/null || echo host)-$(date -u +%Y%m%dT%H%M%SZ)-$$-$manifest_seq.list"
     mkdir -p "$stage/.nros-manifests"
     cp "$list" "$stage/.nros-manifests/$name"
     sync_dir "manifest $name -> $remote" -R "$stage/./.nros-manifests/$name" "$remote" || rc=$?
     rm -rf "$stage"
     return "$rc"
+}
+
+# pull_missing: fetch what the recent manifests name and this host lacks,
+# newest first, capped, in chunks, inside the pull's one deadline.
+#
+# The want-set used to be the union of EVERY manifest ever uploaded, against a
+# local cache sccache caps at SCCACHE_CACHE_SIZE: the remote only grows, the
+# local cache evicts, so "missing" grew without bound and one rsync of all of
+# it could never finish. On 2026-12-05 every pull was "pull 174511 missing
+# entries ... FAILED (rc 124 after 301 s)": five minutes lost per gate and
+# nothing kept to show for it. Now:
+#   * only manifests uploaded in the last NROS_SHARED_CACHE_PULL_DAYS days
+#     (default 7) count: an old entry was compiled from an old tree and is
+#     the least likely to hit;
+#   * newest manifest first, and at most NROS_SHARED_CACHE_PULL_MAX entries
+#     (default 20000) a pull: what the host is about to build looks most like
+#     what was pushed last;
+#   * chunks of NROS_SHARED_CACHE_PULL_CHUNK names (default 2000), each its
+#     own rsync with the time left before the deadline. A chunk that runs out
+#     of time ends the pull as PARTIAL, not FAILED: every chunk before it is
+#     on disk, and the next pull starts from what is still missing.
+pull_missing() {
+    local days="${NROS_SHARED_CACHE_PULL_DAYS:-7}" max="${NROS_SHARED_CACHE_PULL_MAX:-20000}"
+    local size="${NROS_SHARED_CACHE_PULL_CHUNK:-2000}" work have total n c rc left done_n=0 nchunks i=0
+    work="$(mktemp -d)"
+    # Newest first, by the upload time rsync -a carried over from the remote.
+    find "$manifests_local" -maxdepth 1 -name '*.list' -mtime -"$days" -printf '%T@ %p\n' \
+        | sort -rn | cut -d' ' -f2- >"$work/recent"
+    if [ ! -s "$work/recent" ]; then
+        say "pull: no manifest from the last $days day(s); nothing to fetch"
+        rm -rf "$work"; return 0
+    fi
+    list_local >"$work/have"
+    # Each name once, in manifest order (newest first); count past the cap.
+    total=$(awk -v max="$max" -v out="$work/missing" -v recent="$work/recent" '
+        { have[$0] = 1 }
+        END {
+            while ((getline f < recent) > 0)
+                while ((getline e < f) > 0)
+                    if (e != "" && !(e in have) && !(e in seen)) {
+                        seen[e] = 1
+                        if (n < max) print e > out
+                        n++
+                    }
+            print n + 0
+        }' "$work/have")
+    n=0; [ -f "$work/missing" ] && n=$(wc -l <"$work/missing")
+    if [ "$n" -eq 0 ]; then
+        say "pull: nothing missing ($(wc -l <"$work/recent") manifest(s) from the last $days day(s))"
+        rm -rf "$work"; return 0
+    fi
+    [ "$total" -gt "$n" ] && say "pull: $total entries missing in the last $days day(s); fetching the newest $n (NROS_SHARED_CACHE_PULL_MAX)"
+    split -l "$size" -a 4 "$work/missing" "$work/chunk."
+    nchunks=$(compgen -G "$work/chunk.*" | wc -l)
+    for c in "$work"/chunk.*; do
+        i=$((i + 1))
+        left=$(( deadline - $(date +%s) ))
+        if [ "$left" -lt 15 ]; then
+            say "pull PARTIAL: $done_n of $n entries in the ${pull_wall} s budget; the next pull fetches the rest"
+            rm -rf "$work"; return 0
+        fi
+        rc=0
+        sync_wall="$left" sync_dir "pull chunk $i/$nchunks ($(wc -l <"$c") entries) $remote -> $local_dir" \
+            --ignore-missing-args --files-from="$c" "$remote" "$local_dir/" || rc=$?
+        if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+            say "pull PARTIAL: $done_n of $n entries in the ${pull_wall} s budget; the next pull fetches the rest"
+            rm -rf "$work"; return 0
+        elif [ "$rc" -ne 0 ]; then
+            rm -rf "$work"; return "$rc"
+        fi
+        done_n=$(( done_n + $(wc -l <"$c") ))
+    done
+    say "pull: fetched $n entries"
+    rm -rf "$work"
+}
+
+# push_chunks <list> <n>: send the list in chunks of NROS_SHARED_CACHE_PUSH_CHUNK
+# names (default 5000) inside one NROS_SHARED_CACHE_TIMEOUT deadline, each
+# chunk followed by its own manifest. A chunk whose manifest is up is also
+# recorded here (`local-*.list` beside the pulled manifests), so the next push
+# leaves it out even though the marker did not move: a push that runs out of
+# time keeps its progress instead of sending everything again, which, like
+# the pull, was a retry that only grew. Returns 0 only when every chunk went.
+push_chunks() {
+    local list="$1" n="$2" size="${NROS_SHARED_CACHE_PUSH_CHUNK:-5000}" work c i=0 nchunks left
+    local done_n=0 deadline=$(( $(date +%s) + wall ))
+    work="$(mktemp -d)"
+    split -l "$size" -a 4 "$list" "$work/chunk."
+    nchunks=$(compgen -G "$work/chunk.*" | wc -l)
+    for c in "$work"/chunk.*; do
+        i=$((i + 1))
+        left=$(( deadline - $(date +%s) ))
+        if [ "$left" -lt 15 ]; then
+            say "push PARTIAL: $done_n of $n new entries in the ${wall} s budget; the next push sends the rest"
+            rm -rf "$work"; return 1
+        fi
+        if ! sync_wall="$left" sync_dir "push chunk $i/$nchunks ($(wc -l <"$c") entries) $local_dir -> $remote" \
+                --files-from="$c" "$local_dir/" "$remote"; then
+            [ "$done_n" -gt 0 ] && say "push PARTIAL: $done_n of $n new entries; the next push sends the rest"
+            rm -rf "$work"; return 1
+        fi
+        left=$(( deadline - $(date +%s) )); [ "$left" -lt 15 ] && left=15
+        sync_wall="$left" upload_manifest "$c" "" || { rm -rf "$work"; return 1; }
+        cp "$c" "$manifests_local/local-$(basename "$c")-$(date -u +%Y%m%dT%H%M%SZ)-$$.list" 2>/dev/null || true
+        done_n=$(( done_n + $(wc -l <"$c") ))
+    done
+    rm -rf "$work"
+}
+
+# known_remote <out>: every name a manifest here says the remote holds.
+known_remote() {
+    if compgen -G "$manifests_local/*.list" >/dev/null; then
+        cat "$manifests_local"/*.list | LC_ALL=C sort -u >"$1"
+    else
+        : >"$1"
+    fi
 }
 
 case "$verb" in
@@ -211,8 +339,11 @@ case "$verb" in
             "$sccache" --stop-server >/dev/null 2>&1 || true
             restart=1
         fi
-        stamp="$(new_stamp)" || stamp=""
-        ok=0
+        # The pull never advances the push marker: an entry a failed push
+        # left behind is older than any later pull, so a pull that moved the
+        # marker made it "old" and no push ever sent it. A pulled entry is
+        # kept out of the next push by the manifests instead (see push).
+        deadline=$(( $(date +%s) + pull_wall ))
         sync_wall="$pull_wall"
         mkdir -p "$manifests_local"
         # The manifests first: small, and only the ones this host lacks.
@@ -220,30 +351,13 @@ case "$verb" in
         sync_dir "pull manifests $manifests_remote -> $manifests_local" \
             "$manifests_remote" "$manifests_local/" || mrc=$?
         if [ "$mrc" -eq 0 ] && compgen -G "$manifests_local/*.list" >/dev/null; then
-            want="$(mktemp)"; have="$(mktemp)"; missing="$(mktemp)"
-            cat "$manifests_local"/*.list | LC_ALL=C sort -u >"$want"
-            list_local >"$have"
-            LC_ALL=C comm -13 "$have" "$want" >"$missing"
-            n=$(wc -l <"$missing")
-            if [ "$n" -eq 0 ]; then
-                say "pull: nothing missing ($(wc -l <"$want") entries in $(ls "$manifests_local"/*.list | wc -l) manifest(s))"
-                ok=1
-            elif sync_dir "pull $n missing entries $remote -> $local_dir" \
-                    --ignore-missing-args --files-from="$missing" "$remote" "$local_dir/"; then
-                ok=1
-            fi
-            rm -f "$want" "$have" "$missing"
+            pull_missing
         elif [ "$mrc" -eq 0 ] || [ "$mrc" -eq 23 ]; then
             # No manifest on the remote yet (rsync's 23: the dir is absent).
             say "pull: no manifests on $remote yet; pulling the whole tree (seed them once: shared-cache.sh seed)"
-            sync_dir "pull $remote -> $local_dir" --exclude=/.nros-manifests/ "$remote" "$local_dir/" && ok=1
+            sync_dir "pull $remote -> $local_dir" --exclude=/.nros-manifests/ "$remote" "$local_dir/"
         fi
         unset sync_wall
-        if [ "$ok" = 1 ]; then
-            [ -n "$stamp" ] && keep_stamp "$stamp"
-        else
-            rm -f "$stamp"
-        fi
         # Whether or not the pull succeeded: the fallback is the local
         # DEDICATED cache, never another dir. The server is nano-ros's own
         # (its port, dir and basedirs come from nros_shared_cache_env, as for
@@ -268,6 +382,7 @@ case "$verb" in
         ;;
     push)
         stamp="$(new_stamp)" || { say "push skipped: cannot write a stamp in $local_dir"; exit 0; }
+        mkdir -p "$manifests_local"
         list="$(mktemp)"
         newer=()
         [ -e "$marker" ] && newer=(-newer "$marker")
@@ -276,12 +391,19 @@ case "$verb" in
             say "push skipped: could not list $local_dir"
             rm -f "$stamp" "$list"; exit 0
         fi
+        # A pulled entry keeps the mtime it has on the remote, which can be
+        # newer than this host's marker; a manifest already names it, so it
+        # is not sent back (the pull no longer advances the marker).
+        known="$(mktemp)"; known_remote "$known"
+        if [ -s "$known" ]; then
+            LC_ALL=C sort -u "$list" | LC_ALL=C comm -23 - "$known" >"$list.new" && mv -f "$list.new" "$list"
+        fi
+        rm -f "$known" "$list.new"
         n=$(wc -l <"$list")
         if [ "$n" -eq 0 ]; then
             say "push: nothing new since the last sync"
             keep_stamp "$stamp"
-        elif sync_dir "push $n new entries $local_dir -> $remote" --files-from="$list" "$local_dir/" "$remote" \
-                && upload_manifest "$list" ""; then
+        elif push_chunks "$list" "$n"; then
             keep_stamp "$stamp"
         else
             rm -f "$stamp"
