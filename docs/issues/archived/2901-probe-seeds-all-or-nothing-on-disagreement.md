@@ -1,7 +1,9 @@
 ---
 id: 2901
 title: "The metadata probe seeds launch values only when every instance agrees on every parameter; one disagreeing key drops the seeds for all of them"
-status: open
+status: resolved
+resolved: 2026-12-05
+resolved_in: "the change that adds this line"
 type: feature
 severity: medium
 area: [cli, params, cmake]
@@ -9,9 +11,7 @@ related: [phase-478, issue-2640]
 found: 2026-11-23
 ---
 
-**Remaining (2026-12-05):** re-land seeding every agreed key. Blocker: b5b5b581c5 was reverted for nros12 (a73e626748); it re-lands after the publish, with issue 3020.
-
-**Home:** [phase-478](../roadmap/phase-478-island-developer-experience-findings.md)
+**Home:** [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md)
 I52. Consumer: the safety island (autoware-safety-island fork), branch
 `nano-ros-next`.
 
@@ -63,7 +63,7 @@ safety island's FreeRTOS POSIX parameter census read 148 declared against
 150 seeded (`ego_nearest_dist_threshold`, `ego_nearest_yaw_threshold`
 "seeded, but never declared"), where the build without it reads 150/150.
 
-**Cause (diagnosed 2026-11-28, [issue 3020](archived/3020-has-parameter-counts-unadopted-launch-seed.md)):** the defect is in nano-ros, but
+**Cause (diagnosed 2026-11-28, [issue 3020](3020-has-parameter-counts-unadopted-launch-seed.md)):** the defect is in nano-ros, but
 it is older than #5039. `nros_cpp_node_has_param` answers true for a launch
 seed the node has not adopted, where rclcpp answers false. Stock Autoware's
 controllers write
@@ -77,5 +77,38 @@ Two earlier readings are withdrawn. One said the island's census check was
 stricter than the runtime. The other said partial seeding must be intersected
 with the declared set; that change would drop real launch values.
 
-**Re-landing needs:** issue 3020's fix first, then #5039 as it was. The
-census must read 150 declared / 150 seeded with seeding on.
+**Re-landed (2026-12-05)** after issue 3020's fix merged (#5546): the
+change below is #5039 as it was, restored by reverting its revert.
+
+## Fixed: option (a), seed per key
+
+When a component's launch instances disagree, the probe now seeds every key
+they agree on (`Seeding::Disagree { agreed, .. }`, which `params()` returns),
+and only the keys they disagree on run on their declaration defaults. A key
+one instance omits is not agreed, since there it takes its default. The note
+and the refusal name only the disagreeing keys, and a refusal now tells the
+user to give each of those keys a declaration default or make the instances
+agree on it. The old "probe one instance per bringup" remedy is gone, because
+option (b) was not taken.
+
+The sidecar's `probe` object records the split as
+`partial_seeds { instances, seeded, defaulted, sources, digest }`.
+`unseeded` stays for instances that agree on no key. The probe key's seed
+digest is unchanged: it still covers every instance's values, so editing a
+disagreeing value still re-probes.
+
+**Acceptance item 1.** `fixtures/probe_seeds_ws` now launches the C++
+component twice. Both instances set `ctrl_period_ms`, which has no default,
+to 25, and they set `gain_03`, which has default 3, to 7 and 9.
+`tests/probe_seeds_workspace.rs` asserts that the sidecar records the timer
+at 25 ms, all 41 parameters, and `partial_seeds` with `seeded =
+[ctrl_period_ms]` and `defaulted = [gain_03]`.
+
+Negative control: with main's `probe_seeds.rs` and the same fixture, that
+test fails with `left: []`. No timer is recorded, because the one
+disagreeing key dropped the period's seed too.
+
+**Acceptance item 2** is the island's step: removing its controller's
+declaration defaults except for `wheel_base`, `max_pitch_rad` and
+`min_pitch_rad`, the three keys its two models disagree on. Phase-478 I52
+tracks it.
