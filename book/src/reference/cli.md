@@ -791,8 +791,8 @@ Options:
       --timeout <SECONDS>
           Stop the target after SECONDS
 
-      --router <auto|none|LOCATOR>
-          What serves the image's link on this host: `auto` starts the zenoh router or the XRCE agent when the link needs one here (reusing a zenoh router already listening there), `none` starts nothing, a locator names a router that is already running
+      --router <auto|own|none|LOCATOR>
+          What serves the image's link on this host: `auto` starts the zenoh router or the XRCE agent when the link needs one here (reusing a zenoh router already listening there), `own` starts a zenoh router of this run's own on a free port and points a host image at it (`nros test`'s default), `none` starts nothing, a locator names a router that is already running
           
           [default: auto]
 

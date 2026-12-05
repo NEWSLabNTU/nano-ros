@@ -463,6 +463,10 @@ fn run_local(args: &Args, ws: &Path, s: &Selected) -> (Verdict, String, Option<P
     }
     let mut argv = vec!["nros run".to_string(), s.qualified.clone()];
     argv.extend(common_args(args));
+    // Issue 3045: a test never joins a router it did not start, so nothing
+    // else on this host reaches its graph and its grade sees only its own
+    // traffic.
+    argv.extend(["--router".into(), "own".into()]);
     if args.verbose {
         argv.push("--verbose".into());
     }
