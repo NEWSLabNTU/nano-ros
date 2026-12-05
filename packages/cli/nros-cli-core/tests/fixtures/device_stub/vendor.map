@@ -1,0 +1,5 @@
+VENDOR_1 { };
+VENDOR_2 {
+    global: vendor_hook; vendor_table; vendor_tls; vendor_fast;
+    local: *;
+} VENDOR_1;

@@ -1,0 +1,29 @@
+# Issue 3030 -- two C++ components link the vendor library `vendor`, which
+# exists only in the device's sysroot (`../../sysroot`, a stand-in). The host
+# metadata probe reads the sysroot's header and stands a stub in for the
+# library: `dl_cam` calls the vendor only from its timer, so it is probed
+# "without its device libraries"; `dl_npu` calls it in its constructor, so it
+# is recorded un-probeable, naming the function.
+
+[system]
+name = "device_libs"
+rmw = "zenoh"
+domain_id = 0
+default_launch = "system.launch.xml"
+
+[[component]]
+pkg = "dl_cam_pkg"
+class = "dl_cam_pkg::Camera"
+name = "dl_cam"
+
+[[component]]
+pkg = "dl_npu_pkg"
+class = "dl_npu_pkg::Npu"
+name = "dl_npu"
+
+[sources]
+sysroot-linux-aarch64-musl = "../../sysroot"
+
+[image.device]
+board = "linux-aarch64-musl"
+link = "dynamic"
