@@ -1,12 +1,13 @@
 ---
 id: 3132
 title: "`zephyr-python-floor` is a units gate whose lister ignores list mode, so its result lines become test names and can stop the next `check fast` from starting"
-status: open
+status: resolved
 type: bug
 severity: medium
 area: [ci, gates]
 related: [phase-543, 2821]
 found: 2026-12-06
+resolved: 2026-12-06
 ---
 ## Seen
 
@@ -70,3 +71,22 @@ Two defects, the second making the first fatal.
   is not a well-formed gate test name, so one bad name can never stop a lane.
 - A `check-gate-lists.py` self-test case: a unit lister that prints a line
   with a space or comma is refused at listing time, naming the gate.
+
+## Resolution
+
+- `tests/zephyr-python-floor-tests.sh` has a list mode: under
+  `NROS_GATE_LIST_UNITS=1` it prints its six case names (`floor-read`,
+  `venv-preferred`, `no-candidate-meets-floor`, `fallback`,
+  `nros-python-wins`, `no-floor`) and exits. Under `NROS_GATE_UNIT=<unit>` it
+  runs that case alone, and refuses an unknown unit with exit 2. A run that
+  selects no case is red.
+- `check-gate-lists.py` checks every listed unit name against
+  `[A-Za-z0-9_.:@/+=-]+` (`parse_units`). A lister that prints anything else
+  stops the listing with a message naming the gate and the line, so a broken
+  lister is a loud red instead of a config that breaks every gate in the lane.
+  The `priority` rows read from a previous run's junit are now written only for
+  well-formed gate test names (`TEST_NAME`), so one bad name in an old junit
+  cannot stop a run either.
+- Self-test cases cover both: the three bad shapes seen here (`  ok    …`,
+  `g: 6 passed, 0 failed`, `x(y)`) are refused, and a result line is not a
+  `TEST_NAME`.
