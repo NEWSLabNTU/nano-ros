@@ -13,8 +13,13 @@
 #     entries from the next push, and a pulled entry is never pushed back;
 #   * pull stops and restarts the server when no compiler runs;
 #   * an unreachable remote is ONE warning line and exit 0: never a failed
-#     build.
+#     build;
+#   * only runner jobs and opted-in same-path hosts push data.
 set -uo pipefail
+# The data-pushing checks run as a pushing host; the pull-only default is
+# checked on its own below.
+export NROS_SHARED_CACHE_PUSH=1
+unset GITHUB_ACTIONS
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 t="$(mktemp -d)"; trap 'rm -rf "$t"' EXIT
 mkdir -p "$t/cfg/nano-ros" "$t/a" "$t/b" "$t/c" "$t/d" "$t/remote"
@@ -194,5 +199,15 @@ rm -f "$t/ssh-args"; scr NROS_SHARED_CACHE_SSH_KEY="$key_b64" NROS_SHARED_CACHE_
 check "a runner's key is used, with strict host-key checking" '[ $rc -eq 0 ] && has "$t/ssh-args" "-o IdentitiesOnly=yes" && has "$t/ssh-args" "StrictHostKeyChecking=yes"'
 check "the key reaches ssh as a 0600 file with its bytes" '[ "$(cat "$t/ssh-keymode")" = 600 ] && has "$t/ssh-key" "PRIVATE KEY BYTES"'
 check "the key file is removed after the run" '[ -s "$t/ssh-keypath" ] && [ ! -e "$(cat "$t/ssh-keypath")" ]'
+
+# Who pushes (phase-596 W6): not a runner job and not opted in is pull-only.
+mkdir -p "$t/remote6" "$t/w/u" "$t/w2/u"; echo mine >"$t/w/u/mine"; echo ours >"$t/w2/u/ours"
+printf 'NROS_SHARED_CACHE_REMOTE=%s\n' "$t/remote6" >"$t/cfg/nano-ros/shared-cache.env"
+NROS_SHARED_CACHE_PUSH= sc "$t/w" push
+check "an agent host is pull-only by default: no data goes up" '[ ! -e "$t/remote6/u/mine" ] && has "$t/err" "pull-only"'
+NROS_SHARED_CACHE_PUSH= GITHUB_ACTIONS=true sc "$t/w2" push
+check "a runner job pushes" '[ -f "$t/remote6/u/ours" ]'
+NROS_SHARED_CACHE_PUSH=0 GITHUB_ACTIONS=true sc "$t/w2" push
+check "NROS_SHARED_CACHE_PUSH=0 turns a runner off" 'has "$t/err" "pull-only"'
 
 [ "$fail" -eq 0 ] && echo "shared-cache tests: OK" || { echo "shared-cache tests: FAILED" >&2; exit 1; }
