@@ -1,0 +1,102 @@
+# #5203 / phase-596 W5 acceptance: two consecutive jobs on ONE self-hosted
+# runner see no file from each other.
+#
+# Dispatch only. Job `first` plants a marker named for this run in the job
+# workspace, `_work/<repo>`, $HOME and the temp dir; job `second` runs next on
+# the same runner and fails if it can see any of them, if it is in the same
+# container (the runner is not ephemeral), or if the runner was not rolled out
+# (NROS_RUNNER_FRESH_WORK unset). If GitHub hands job `second` to another
+# runner the run is INCONCLUSIVE and fails: the labels below must match ONE
+# runner, so they name a host label and a role label. Logic and self-test:
+# scripts/ci/runner-isolation-probe.py.
+#
+# Not checked, by design: the fixture volume (`nros-runner-fixtures` /
+# `-queue`, linked from `_work/<repo>/nros-fixture-tree`), which keeps the
+# run-matrix fixture tree warm between jobs (#5427). The marker is never
+# written there, and the search does not follow that link.
+#
+# Host 241 only. 118 is a runner host too; probing it needs its owner's word.
+name: runner-isolation-probe
+
+on:
+  workflow_dispatch:
+    inputs:
+      role:
+        description: "Which of host 241's runners: heavy (nros-heavy) or queue (nros-queue)"
+        type: choice
+        options: [heavy, queue]
+        default: heavy
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runner-isolation-probe
+  cancel-in-progress: false
+
+jobs:
+  first:
+    name: job 1 plants a marker
+    runs-on: [self-hosted, nros-host-241, "${{ inputs.role == 'queue' && 'nros-queue' || 'nros-heavy' }}"]
+    # A checkout of one file and a few writes.
+    timeout-minutes: 15
+    outputs:
+      runner: ${{ steps.plant.outputs.runner }}
+      container: ${{ steps.plant.outputs.container }}
+    steps:
+      # #5203 -- a self-hosted job starts in an EMPTY workspace: `_work` is the
+      # runner container's own volume. The first step, always
+      # (scripts/lib/fresh_workspace_step.py, check-runner-fresh-workspace).
+      - name: The job workspace is empty (#5203)
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          shopt -s nullglob dotglob
+          ws=("$GITHUB_WORKSPACE"/*)
+          up=("$(dirname "$GITHUB_WORKSPACE")"/*)
+          if [ "${NROS_RUNNER_FRESH_WORK:-}" != 1 ]; then
+            echo "::notice::NOT VERIFIED: this runner predates #5203 (NROS_RUNNER_FRESH_WORK unset), so its _work may hold an earlier job's files"
+          elif [ "${#ws[@]}" -ne 0 ] || [ "${#up[@]}" -ne 1 ] || [ "${up[0]}" != "$GITHUB_WORKSPACE" ]; then
+            echo "::error::the job workspace is not empty at job start (#5203): ${ws[*]} ${up[*]}"
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/ci/runner-isolation-probe.py
+          sparse-checkout-cone-mode: false
+      - name: Plant the marker
+        id: plant
+        run: python3 scripts/ci/runner-isolation-probe.py plant "${{ github.run_id }}" >> "$GITHUB_OUTPUT"
+
+  second:
+    name: job 2 sees none of job 1's files
+    needs: first
+    runs-on: [self-hosted, nros-host-241, "${{ inputs.role == 'queue' && 'nros-queue' || 'nros-heavy' }}"]
+    timeout-minutes: 15
+    steps:
+      # #5203 -- a self-hosted job starts in an EMPTY workspace: `_work` is the
+      # runner container's own volume. The first step, always
+      # (scripts/lib/fresh_workspace_step.py, check-runner-fresh-workspace).
+      - name: The job workspace is empty (#5203)
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          shopt -s nullglob dotglob
+          ws=("$GITHUB_WORKSPACE"/*)
+          up=("$(dirname "$GITHUB_WORKSPACE")"/*)
+          if [ "${NROS_RUNNER_FRESH_WORK:-}" != 1 ]; then
+            echo "::notice::NOT VERIFIED: this runner predates #5203 (NROS_RUNNER_FRESH_WORK unset), so its _work may hold an earlier job's files"
+          elif [ "${#ws[@]}" -ne 0 ] || [ "${#up[@]}" -ne 1 ] || [ "${up[0]}" != "$GITHUB_WORKSPACE" ]; then
+            echo "::error::the job workspace is not empty at job start (#5203): ${ws[*]} ${up[*]}"
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/ci/runner-isolation-probe.py
+          sparse-checkout-cone-mode: false
+      - name: No file of job 1 is visible, and this is a new container
+        run: >-
+          python3 scripts/ci/runner-isolation-probe.py check "${{ github.run_id }}"
+          "${{ needs.first.outputs.runner }}" "${{ needs.first.outputs.container }}"

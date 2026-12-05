@@ -1076,10 +1076,13 @@ fixture-tree-persistence:
 # #5203 — every job that may run self-hosted asserts, as its FIRST step, that
 # its workspace is empty (`_work` is the runner container's own volume). The
 # step's one spelling is scripts/lib/fresh_workspace_step.py. Self-test on the
-# normal path.
+# normal path. Plus the acceptance probe's logic (phase-596 W5,
+# runner-isolation-probe.yml): a reused directory is a leak, the same container
+# is not ephemeral, another runner is inconclusive, the fixture link is exempt.
 [group("checks")]
 runner-fresh-workspace:
     @python3 scripts/check-runner-fresh-workspace.py
+    @python3 scripts/ci/runner-isolation-probe.py --self-test 2>/dev/null
 
 [group("checks")]
 workflow-setup-spelling:

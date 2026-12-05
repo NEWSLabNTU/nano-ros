@@ -136,7 +136,26 @@ Measured before R1 and after R4. Each item says which metric it moves.
 - **Issue:** [#5203](https://github.com/NEWSLabNTU/nano-ros/issues/5203)
 - **Owner:** nros 241.
 - Self-hosted runners register with `--ephemeral`.
-- **Acceptance:** two consecutive jobs on one runner see no file from each other.
+- **Acceptance:** two consecutive jobs on one runner see no file from each other. The fixture
+  volume (`nros-runner-fixtures` / `-queue`, linked from `_work/<repo>/nros-fixture-tree`) is
+  excluded by design: it keeps the run-matrix fixture tree warm between jobs (#5427).
+- **Progress:**
+  - On main from #5427: `_work` is a per-container volume removed with its container, the
+    fixture tree is on its own role-keyed volume, and every self-hosted job starts with "The
+    job workspace is empty" (`check-runner-fresh-workspace`). The runners were already
+    `--ephemeral`, one container per job; the persistent `_work` volume was the leak.
+  - The acceptance probe: `runner-isolation-probe.yml` (dispatch) runs two jobs back to back
+    on one runner. Its labels name a host and a role, so they match one runner. Job 1 plants
+    a marker named for the run in the workspace, `_work/<repo>`, `$HOME` and the temp dir;
+    job 2 fails if it sees one, if it is in the same container, or if the runner has not been
+    rolled out. A run whose second job lands on another runner is inconclusive and fails. Its
+    logic and self-test are `scripts/ci/runner-isolation-probe.py`, in `just check
+    runner-fresh-workspace`. It is pinned to host 241's runners.
+  - Runner hosts: 241 (`nros-heavy`, `nros-queue`) and 118. Neither has #5427 rolled out
+    yet: on 241 `docker volume ls` still shows `nros-runner-work` and no fixture volume.
+  - Open: roll #5427 out on 241 (after the nros12 release) and run the probe there; 118's
+    rollout is its owner's and the user's call; removing the old `nros-runner-work` volumes
+    deletes data and needs the user's OK after a green probe.
 
 ### W6 — R3: shared compiler cache synced through the lab NAS (D5)
 
