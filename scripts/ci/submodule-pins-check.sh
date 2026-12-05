@@ -396,6 +396,128 @@ nros_submodule_pins_mutation_selftest() {
             ;;
     esac
 
+    # Mutations 4 and 5 — issue 3031. A gate host that never initialised the
+    # submodule: no store at all. The lane's provisioning step
+    # (`pin-baseline.sh provide-moved`, run by `just ci gate`) must hand the
+    # check what it needs to give a VERDICT both ways: a fast-forward is OK
+    # and a rewind is still a REWIND. A provider that fetched nothing would
+    # leave both at NOT VERIFIED, which the gate harness fails.
+    local up mv_super mv_super2
+    up="$tmp/upstream"
+    mv_super="$tmp/moved"
+    mv_super2="$tmp/moved-rewind"
+    (
+        set -e
+        export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+        export GIT_AUTHOR_NAME=nros GIT_AUTHOR_EMAIL=nros@invalid
+        export GIT_COMMITTER_NAME=nros GIT_COMMITTER_EMAIL=nros@invalid
+        git init -q "$up"
+        git -C "$up" commit -q --allow-empty -m "sub: older"
+        git -C "$up" rev-parse HEAD > "$tmp/mv-old"
+        git -C "$up" commit -q --allow-empty -m "sub: newer"
+        git -C "$up" rev-parse HEAD > "$tmp/mv-new"
+        git init -q "$mv_super"
+        printf '[submodule "sub"]\n\tpath = sub\n\turl = file://%s\n' "$up" > "$mv_super/.gitmodules"
+        git -C "$mv_super" add .gitmodules
+        git -C "$mv_super" update-index --add --cacheinfo "160000,$(cat "$tmp/mv-old"),sub"
+        git -C "$mv_super" commit -q -m "pin older"
+        git -C "$mv_super" update-index --add --cacheinfo "160000,$(cat "$tmp/mv-new"),sub"
+        git -C "$mv_super" commit -q -m "pin newer (fast-forward)"
+        git -C "$mv_super" update-index --add --cacheinfo "160000,$(cat "$tmp/mv-old"),sub"
+        git -C "$mv_super" commit -q -m "pin older (rewind)"
+        git clone -q --no-recurse-submodules "$mv_super" "$mv_super2"
+        git -C "$mv_super" checkout -q --detach HEAD~1
+        test ! -e "$mv_super/sub/.git" && test ! -e "$mv_super2/sub/.git"
+    ) >"$tmp/moved.log" 2>&1 || {
+        echo "submodule-pins SELFTEST FAILED: could not build the moved-pin fixture" >&2
+        sed 's/^/    /' "$tmp/moved.log" >&2
+        rm -rf "$tmp"
+        exit 1
+    }
+    local provider label dir want_rc want_word
+    provider="$(dirname "$self")/pin-baseline.sh"
+    for label in fast-forward rewind; do
+        if [ "$label" = fast-forward ]; then
+            dir="$mv_super" want_rc=0 want_word="(1 pin(s) moved — 1 verified fast-forward)"
+        else
+            dir="$mv_super2" want_rc=1 want_word=REWIND
+        fi
+        out="$(cd "$dir" \
+               && GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
+                  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=protocol.file.allow GIT_CONFIG_VALUE_0=always \
+                  NROS_SUBMODULE_PIN_BASELINE=HEAD~1 bash "$provider" provide-moved 2>&1 \
+               && NROS_SUBMODULE_PINS_REENTRY=1 NROS_ALLOW_SUBMODULE_REWIND=0 \
+                  NROS_SUBMODULE_PINS_STRICT= NROS_SUBMODULE_PIN_EXCEPTIONS=/dev/null \
+                  bash "$self" HEAD~1 HEAD 2>&1)"
+        rc=$?
+        case "$rc:$out" in
+            "$want_rc":*"$want_word"*) ;;
+            *)
+                echo "submodule-pins SELFTEST FAILED: with no store for the submodule," >&2
+                echo "  \`pin-baseline.sh provide-moved\` then this check must give the" >&2
+                echo "  $label a verdict (got rc=$rc, want $want_rc with '$want_word')." >&2
+                echo "  Without one, \`just ci gate\` fails a correct pin move (issue 3031)." >&2
+                echo "$out" | sed 's/^/    /' >&2
+                rm -rf "$tmp"
+                exit 1
+                ;;
+        esac
+    done
+
+    # Mutation 6 — the xrce agent pin move that filed issue 3031. The store exists but was cloned from the OLD
+    # URL, and the change moves the pin onto a fork commit that URL never had.
+    # A fetch from the store's own remote cannot find it; the provider must
+    # fetch it from the URL the commit under test names.
+    local fork mv_super3
+    fork="$tmp/fork"
+    mv_super3="$tmp/moved-fork"
+    (
+        set -e
+        export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+        export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=protocol.file.allow GIT_CONFIG_VALUE_0=always
+        export GIT_AUTHOR_NAME=nros GIT_AUTHOR_EMAIL=nros@invalid
+        export GIT_COMMITTER_NAME=nros GIT_COMMITTER_EMAIL=nros@invalid
+        git clone -q "$up" "$fork"
+        git -C "$fork" commit -q --allow-empty -m "fork: our patch"
+        git -C "$fork" rev-parse HEAD > "$tmp/mv-fork"
+        git init -q "$mv_super3"
+        printf '[submodule "sub"]\n\tpath = sub\n\turl = file://%s\n' "$up" > "$mv_super3/.gitmodules"
+        git -C "$mv_super3" add .gitmodules
+        git -C "$mv_super3" update-index --add --cacheinfo "160000,$(cat "$tmp/mv-new"),sub"
+        git -C "$mv_super3" commit -q -m "pin upstream"
+        git -C "$mv_super3" submodule update -q --init
+        printf '[submodule "sub"]\n\tpath = sub\n\turl = file://%s\n' "$fork" > "$mv_super3/.gitmodules"
+        git -C "$mv_super3" add .gitmodules
+        git -C "$mv_super3" update-index --add --cacheinfo "160000,$(cat "$tmp/mv-fork"),sub"
+        git -C "$mv_super3" commit -q -m "pin the fork"
+        ! git -C "$mv_super3/sub" cat-file -e "$(cat "$tmp/mv-fork")^{commit}"
+    ) >"$tmp/fork.log" 2>&1 || {
+        echo "submodule-pins SELFTEST FAILED: could not build the fork-URL fixture" >&2
+        sed 's/^/    /' "$tmp/fork.log" >&2
+        rm -rf "$tmp"
+        exit 1
+    }
+    out="$(cd "$mv_super3" \
+           && GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
+              GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=protocol.file.allow GIT_CONFIG_VALUE_0=always \
+              NROS_SUBMODULE_PIN_BASELINE=HEAD~1 bash "$provider" provide-moved 2>&1 \
+           && NROS_SUBMODULE_PINS_REENTRY=1 NROS_ALLOW_SUBMODULE_REWIND=0 \
+              NROS_SUBMODULE_PINS_STRICT= NROS_SUBMODULE_PIN_EXCEPTIONS=/dev/null \
+              bash "$self" HEAD~1 HEAD 2>&1)"
+    rc=$?
+    case "$rc:$out" in
+        "0:"*"(1 pin(s) moved — 1 verified fast-forward)"*) ;;
+        *)
+            echo "submodule-pins SELFTEST FAILED: a pin moved onto a fork commit the" >&2
+            echo "  store's own URL lacks must still get a verdict, fetched from the URL" >&2
+            echo "  the commit under test names (got rc=$rc, want 0 with '1 verified" >&2
+            echo "  fast-forward'). Issue 3031." >&2
+            echo "$out" | sed 's/^/    /' >&2
+            rm -rf "$tmp"
+            exit 1
+            ;;
+    esac
+
     rm -rf "$tmp"
 }
 nros_submodule_pins_selftest
@@ -602,7 +724,8 @@ while IFS=$'\t' read -r path new_sha; do
             echo "    or could not fetch. Nothing you can push fixes it from the" >&2
             echo "    branch — the LANE has to hand the objects over." >&2
         else
-            echo "    Run \`git submodule update --init $path\` to turn this skip into" >&2
+            echo "    Run \`bash scripts/ci/pin-baseline.sh provide-moved\` (what" >&2
+            echo "    \`just ci gate\` runs first, issue 3031) to turn this skip into" >&2
             echo "    a verdict; the pin is unchecked until you do." >&2
         fi
         continue

@@ -1,7 +1,7 @@
 ---
 id: 3031
 title: "A PR that moves a submodule's pin fails the full gate on any host that never initialised that submodule, while the pin check itself says NOT VERIFIED"
-status: open
+status: resolved
 type: bug
 severity: low
 area: [ci, gates, submodules]
@@ -58,3 +58,33 @@ Acceptance: on a host where the moved submodule was never initialised, a PR
 that fast-forwards its pin is green in the full gate, and a PR that rewinds
 it is red (a negative control in the check's self-test, with no store
 present for the submodule).
+
+## Resolution
+
+The first fix: the lane provisions what the check needs. The check and its
+three outcomes (FAIL, NOT VERIFIED, OK) are unchanged.
+
+- `scripts/ci/pin-baseline.sh provide-moved` is the local gate lane's half of
+  the hosted lanes' `init-moved` + `deepen`. It resolves the baseline itself
+  when no workflow exported one. For each pin that moved, and only those, it
+  initialises the submodule commits-only when it has no store, unshallows a
+  shallow store, and fetches any missing base or head commit by sha from the
+  URL the commit under test's `.gitmodules` names. That last step covers the
+  139 case: a store cloned from the old URL lacks the fork commit, and
+  `git fetch --all` asks only the old URL. It writes no git config, because
+  `git submodule sync` would rewrite the URL in the config every linked
+  worktree shares. It never fails the lane; whatever it cannot provide, the
+  check still reports as NOT VERIFIED with its remedy.
+- `just ci gate` and `just ci quick` run it after the provisioning preflight,
+  before any gate.
+- The check's self-test gains three cases, run on the normal path:
+  - with no store at all, a fast-forward reads `1 verified fast-forward`;
+  - with no store at all, a rewind is still a REWIND;
+  - with a store from the old URL, a pin moved onto a fork commit reads
+    `1 verified fast-forward`.
+
+  Each case was mutation-tested against the provider: as a no-op, with no
+  init, and with no fetch by URL, each is red.
+
+Not changed: the pre-push hook. It runs `check fast` in the developer's own
+checkout, where the remedy the check prints applies.
