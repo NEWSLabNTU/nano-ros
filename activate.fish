@@ -97,8 +97,10 @@ function _nros_store_tool_bin -a root tool
         end
         # Absent means the PIN DIRECTORY is not there — not that it holds no
         # `bin/`. See the long note on `_nros_store_tool_bin` in activate.sh.
-        set -l present (find $dir -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' -exec basename {} \; 2>/dev/null)
-        if test -n "$present"; and not test -d $dir/$pin
+        # Issue 3123 — the one predicate, shared with activate.sh and the gate
+        # preflight (`nros_sdk_pin_stranded`, scripts/lib/sdk-pin.sh).
+        set -l present (bash -c '. "$0"; nros_sdk_pin_stranded "$1" "$2" "$3"' $root/scripts/lib/sdk-pin.sh $tool (_nros_sdk_store) $root/nros-sdk-index.toml 2>/dev/null)
+        if test -n "$present"
             set -g _nros_store_stranded $_nros_store_stranded "  $tool: pin $pin absent (present: $present)"
         end
     end

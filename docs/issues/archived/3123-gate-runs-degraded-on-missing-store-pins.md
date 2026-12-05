@@ -1,7 +1,8 @@
 ---
 id: 3123
 title: "`just ci gate` runs to completion on a host whose SDK store lacks a pinned tool, and the only signal is an activate.sh notice"
-status: open
+status: resolved
+resolved: 2026-12-05
 type: bug
 area: [ci, sdk, build]
 severity: medium
@@ -75,3 +76,25 @@ Give the gate preflight the same answer `activate.sh` already computes:
 Acceptance: on a host with one pinned tool moved aside, `just ci gate` stops
 or warns in its first seconds and names the tool and the `nros setup` line.
 With every pin present it is silent.
+
+## Resolution
+
+`scripts/check/check-store-pins.sh` is the report, and
+`_require-worktree-provisioning` runs it with `--live` at the head of
+`ci gate` and `ci quick`, so the block lands in the lane's own log:
+
+- a `need = "required"` row whose pin is absent while another version of the
+  tool is in the store refuses the lane (`[FAIL] … store`), naming the tool,
+  what is there instead, and the `nros setup --tool` line;
+- an `opt-in` row (sccache, xrce-agent, openocd) prints a `store-pins: WARNING`
+  block with the same detail, and the lane goes on;
+- a fully pinned store prints one OK line.
+
+"Stranded" has one spelling, `nros_sdk_pin_stranded` in
+`scripts/lib/sdk-pin.sh` (with `nros_sdk_tool_need` beside it). `activate.sh`
+and `activate.fish` now ask it for their notice, so the shells and the
+preflight cannot disagree. `just check store-pins` runs the negative control
+every time (a fake store and index: one stranded required pin, one stranded
+opt-in pin, a pinned row, a never-provisioned row, a `bin/`-less CMake
+package, and a `.source` sub-table whose `version` must not be read), then
+reports this host.
