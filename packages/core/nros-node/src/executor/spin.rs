@@ -8189,6 +8189,18 @@ impl<'s> Executor<'s> {
         self.pending_region = Some(FreedRegion { offset, len });
     }
 
+    /// Issue 2968 -- give back the region the most recent entry allocation
+    /// handed out, for a registration that failed after allocating and before
+    /// `emplace_entry` recorded it. The arena returns to the shape it had
+    /// before the allocation (`arena_release` coalesces, and a region at the
+    /// top goes back to the bump pointer). The caller must have dropped
+    /// whatever it had written into the region.
+    pub(crate) fn abandon_pending_entry(&mut self) {
+        if let Some(r) = self.pending_region.take() {
+            self.arena_release(r.offset, r.len);
+        }
+    }
+
     /// Issue 1667 — the length a region of `len` requested bytes occupies:
     /// rounded up to the grain, and never shorter than a free-list node.
     const fn arena_region_len(len: usize) -> usize {
