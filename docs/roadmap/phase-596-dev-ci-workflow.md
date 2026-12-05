@@ -194,6 +194,12 @@ Measured before R1 and after R4. Each item says which metric it moves.
     and a DEFECT). Its `[drill]` issues close as soon as they are filed;
   - `lane-triage.py --audit 24` runs after each scheduled triage and lists any red scheduled
     run of the last day that no issue names.
+- **Still to do.** After the release quiet window, a small follow-up PR adds the same solo
+  re-run step to the self-hosted release lanes (`nightly`, `run-matrix`'s cells): one
+  `.github/actions/flake-triage` step per job. It is part of this item's acceptance, since the
+  release lanes' reds must each get an issue that says FLAKE or DEFECT. Then the drill is
+  dispatched twice (`class=infra`, `class=verdict`) on the manager's go, after nros12 is
+  published and this lands.
 - **Issue route.** lane-triage files GitHub issues with the workflow's own `GITHUB_TOKEN`
   (`issues: write`, `actions: write`, no `contents: write`, no auto-PR). That is already the
   post-W11e route, so nothing changes for it at W11e (manager ruling, 2026-12-05).
