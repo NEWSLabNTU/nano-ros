@@ -211,8 +211,10 @@ Measured before R1 and after R4. Each item says which metric it moves.
 - The open `docs/issues/` files (112 at `origin/main` on 2026-12-02, highest id 3075) become
   GitHub issues. The 2,875 archived files stay in-repo, read-only. GitHub's own numbering is
   already above 5000, so a new number never meets an old file id.
-- The active phase docs each become a `C-tracking` issue holding the work-item checklist and
-  the linked PRs. Long measurements and rationale move into the RFC or a findings doc first.
+- The active phase docs each become a `C-tracking` issue. Under RFC-0149 D3's 2026-12-05
+  amendment, each open work item is a sub-issue of it, and one Projects (v2) board carries
+  Status, Phase, Release and Owner (W11i to W11l). Long measurements and rationale move into
+  the RFC or a findings doc first.
 - RFCs stay in `docs/design/`. `implements-tracked-by` names the tracking issue.
 - From W11e on, a phase's tracking issue is its only live status; its doc is the design record
   (user ruling, 2026-12-02; W11e).
@@ -302,7 +304,7 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W11d — The dry run, reviewed by the user
 
-- **Status:** DONE (2026-12-02, approved by the user)
+- **Status:** OPEN (the 2026-12-02 approval was superseded by D3's 2026-12-05 amendment)
 - **Owner:** the docs session.
 - `migrate-plan.py --summary` and the full JSON plan go to the user, through the manager, with:
   - the number of issues to create, and the effect: each one notifies the repository's watchers;
@@ -312,13 +314,17 @@ Measured before R1 and after R4. Each item says which metric it moves.
 - **Acceptance:** the user's approval is recorded here with its date.
 - **Approved by the user on 2026-12-02**, as planned: 112 issues and 47 tracking issues (159
   in all), relayed by the manager to nros 118 for W11e.
+- **That approval no longer applies** (user, 2026-12-05). A new dry run goes to the user only
+  after the user approves D3's amendment. It also gives the sub-issue count and the items
+  decided by hand (W11i). Nothing is created on GitHub before both approvals.
 
 ### W11e — Create the issues
 
 - **Status:** OPEN
 - **Owner:** nros 118 runs it; the docs session checks the result.
 - It starts only when the manager relays the user's W11d approval to nros 118, naming W11e.
-- From the approved plan, one issue per record, in file-id order. It creates at most one issue
+- From the approved plan, one issue per record, in file-id order; then each phase's tracking
+  issue, then its work items as sub-issues (W11i), each attached to its parent as it is made. It creates at most one issue
   every 3 seconds and stops at the first 403 or secondary rate limit.
 - Each created number goes into `docs/issues/MIGRATED.jsonl`, one object per line, sorted by
   old id:
@@ -411,3 +417,60 @@ Measured before R1 and after R4. Each item says which metric it moves.
   `C-tracking` issue and adds the Tracking line before the first item starts.
   CLAUDE.md changes go to the user as an exact diff.
 - **Acceptance:** no guideline or agent doc tells an agent to write a new `docs/issues/` file.
+
+### W11i — Work items as sub-issues: the planner
+
+- **Status:** OPEN
+- **Owner:** the docs session.
+- Starts only after the user approves RFC-0149 D3's 2026-12-05 amendment.
+- `scripts/issues/migrate-plan.py` emits one sub-issue record per open work item, linked to its
+  parent: the phase's tracking issue, or the issue of the numbered item a lettered item sits
+  under. It follows D3's rules:
+  - an item with an `Issue:` line reuses that issue, renamed to `phase-NNN Wn — <title>`;
+  - a finished item with no issue stays a ticked line in its parent's body;
+  - an issue named by two items, and an item whose doc status disagrees with its issue's state,
+    are reported for decision by hand, never guessed.
+- It maps the six areas that are unmapped at main on 2026-12-05: `git`, `multi-session`,
+  `merge-queue`, `scripts`, `qos` and `linux`.
+- `--summary` gives the issue, tracking-issue and sub-issue counts, the label counts and the
+  list decided by hand. It goes to the user through the manager (W11d).
+- **Acceptance:** `migrate-plan.py` exits 0 at main, and its self-test covers a reused issue, a
+  nested item, a finished item and each reported case.
+
+### W11j — The board and its fields
+
+- **Status:** OPEN
+- **Owner:** the docs session specifies it; nros 118 creates it once the credential exists.
+- After nros12 publishes, and after both of the user's approvals.
+- One organisation Projects (v2) board, "nano-ros work", with the fields and views of RFC-0149
+  D3 (Status, Phase, Release, Owner; In review, Remaining in a phase, Release blockers, Held,
+  By owner). GitHub's built-in workflows add every issue labelled `C-tracking` or
+  `C-work-item` and set Done on close.
+- **Needs from the user:** the merge-queue GitHub App granted **Projects: read and write** on
+  the organisation (or, as the fallback, a personal access token with `project` scope).
+- **Acceptance:** each view in RFC-0149 Appendix A answers on the real board.
+
+### W11k — Status automation
+
+- **Status:** OPEN
+- **Owner:** nros 118.
+- After nros12 publishes, and after W11j.
+- An Action, with a token minted from the App, sets Status at the agents' existing checkpoints:
+  `/claim` sets In progress, a PR that closes the item sets In review, an `S-held`, `S-parked` or
+  `S-blocked` label sets Held, and removing it restores In progress or Todo. Release follows
+  the `R-nrosN` label.
+- `/claim <session name>` writes the name into Owner; `/release` clears it.
+- **Acceptance:** each row of D3's Status table moves a test item on the board; `/claim nros 118`
+  sets Owner and Status together.
+
+### W11l — The mirror's board fields and `just issues` filters
+
+- **Status:** OPEN
+- **Owner:** nros 118 (the mirror); the docs session (the recipe's help and the docs).
+- After nros12 publishes, and after W11j.
+- `issues.jsonl` gains `parent` and the board fields Status, Phase, Release and Owner, read
+  with the App's token.
+- `just issues` gains `--status <Status>`, `--phase N` and `--remaining N`, read from the
+  mirror, offline like every other filter.
+- **Acceptance:** `just issues --remaining 596` lists phase-596's open items with their Status
+  and Owner, with the network down.
