@@ -1587,6 +1587,75 @@ naming the board's rows. On pico-w it is refused below 32,768 B, naming the
 fallback, with a warning. A measured talker is not refused by the board
 floor. `git grep NROS_RUST_MAIN_STACK_FLOOR` finds no number.
 
+### W11 — Every stock template is built as `nros new` writes it (issue 2837)
+
+- **Status:** DONE (2026-12-01; stage A #5166, stage B the PR that archives issue 2837)
+
+Nothing built what `nros new` writes for each stock template and board. So the
+floor table's action-server image on nucleo-f767zi-zephyr failed its link, and
+the first build it got was a user's (issue 2837).
+
+**Route (ruled by the manager 2026-12-01; replaces the 2026-11-27 copy-out
+design).** Each scaffold is a derived `[[workspace_fixture]]` row, not a step of
+`check-template-copy-out`. That way it gets the lane machinery, the
+`lane-boards` provisioning and the stale checks with no second spelling, and
+nothing generated is committed.
+
+- **The set has one reader**, `scripts/lib/template_scaffolds.py`. It takes:
+  - every template image the floor table names (`[[observed]]` and
+    `[[drift]]`);
+  - every board scaffold a book chapter shows, with `nros new`'s defaults;
+  - every role × language on `linux`.
+
+  Measured on main: 57 scaffolds.
+- **Refusals** (`config/template-scaffold-refusals.toml`): a scaffold that
+  cannot build is listed with its reason and an issue. Today there are 10: the
+  book's `my-board` placeholder, and 9 on the NuttX and riscv64 ThreadX boards,
+  which no lane builds.
+- **Gate `template-scaffolds`** (fast tier) holds the list both ways: every
+  scaffold has a lane or a refusal, and every refusal names a scaffold that
+  still exists.
+- **Rows**: `scaffold_rows` in `fixtures-manifest.py` derives the rows, with the
+  lane taken from `[board_example_lanes]`.
+- **Scaffolding**: `scripts/build/scaffold-fixtures.py` runs `nros new` into
+  each row's ignored `build/scaffolds/<name>` before the builder lists its
+  rows. It copies only the files that changed, so an unchanged template keeps
+  the row fresh and a template edit re-stales it.
+- **Build dirs**: until the step has run, a C/C++ row's build dir is a named
+  unknown, never a default.
+- **Matrix**: four new `BuildOnly(TEMPLATE_SCAFFOLD_BUILD)` cells model the
+  coordinates the board examples had not already opened.
+
+**Stage A, measured 2026-12-01** (one host, each row built alone through
+`workspace-fixtures-build.sh`):
+
+- **Host:** all 21 host rows build, 25–50 s each. As 18 role × language
+  scaffolds built by hand, the total was 598 s cold.
+- **Other lanes:** all 15 rows on freertos-posix, baremetal, freertos and
+  threadx-linux build, 16–56 s each, 567 s in all.
+- **Nothing to fix.** No stock template is broken on these lanes today; the rows
+  guard against regressions.
+- **Off the merge queue.** Fixture rows are built only by the fixture lanes
+  (tier 1, tier 2, the nightly), never by the PR or merge-queue `ci gate`, so
+  they add nothing to its latency.
+
+**Stage B, measured 2026-12-01**: the 11 Zephyr west rows (native_sim,
+mps2-an385 and nucleo-f767zi; Rust, C and C++) are build-only west rows,
+shaped as the board examples'. Each builds through `just build zephyr` from a
+clean `build/scaffolds`, in 231–278 s including the lane's pre-pass. That
+includes the acceptance image `action-server/rust/zenoh@nucleo-f767zi-zephyr`,
+which issue 2772's fix (#4843) made fit.
+
+The first run found four defects, all fixed in the scaffold step:
+
+- it reverted `nros sync`'s edit to the node's `Cargo.toml`, staling the
+  probe;
+- it left a workspace that had never been synced;
+- it ran after the census pre-pass, which needs the rows;
+- two checks required a generated bringup on disk.
+
+Issue 2837 is archived with stage B.
+
 ## Issues homed here (2026-11-15)
 
 Rehomed from [phase-548](archived/phase-548-three-languages-every-board.md) when it closed.
@@ -1606,6 +1675,6 @@ Rehomed from [phase-548](archived/phase-548-three-languages-every-board.md) when
 | [#2693](../issues/2693-stack-floor-check-off-on-tiarmclang.md) | The check is OFF for TI Arm Clang images. W9e; its home stays phase-575 W3. |
 | [#2834](../issues/archived/2834-host-image-stack-floor-walk.md) | WONTFIX 2026-11-28: a host image is checked against its measured peak, never walked. The host libc cannot be walked soundly: NSS modules (`getaddrinfo`) are unboundable, and stdio's jump tables, `printf`'s alloca and the port's signal frames are outside a static bound. |
 | [#2836](../issues/archived/2836-link-overflow-unexplained.md) | A link that overflows a region fails with the linker's bare line: `nros build` hands the terminal to the tool, so it cannot say what the image reserves (the main stack and its floor row, the heap) or which knob to move. Capture once on every road, then explain from the log. |
-| [#2837](../issues/2837-stock-templates-unbuilt-on-merge.md) | No check builds `nros new` for each stock template and board this phase's floor table names: the merge queue scaffolds only the talker on two boards, and the nightly Zephyr part drops scaffolds, so a stock Rust action-server on nucleo-f767zi-zephyr that fails to link went unseen. |
+| [#2837](../issues/archived/2837-stock-templates-unbuilt-on-merge.md) | RESOLVED 2026-12-01 (W11): every stock template, as `nros new` writes it, is a fixture row on its board's lane. No check builds `nros new` for each stock template and board this phase's floor table names: the merge queue scaffolds only the talker on two boards, and the nightly Zephyr part drops scaffolds, so a stock Rust action-server on nucleo-f767zi-zephyr that fails to link went unseen. |
 | [#2968](../issues/2968-nros-frames-over-max-frame-cap.md) | nano-ros frames over the 4 KiB cap that `check-max-frame` holds in its baseline (release blocker B34): the lifecycle registration's on-stack state machine, `install_in_with_launch_params`, the raw action client, NuttX `Executor::pass`, and the board entries that inline the user's closure beside their own boot code. |
 | [#2963](../issues/archived/2963-stack-floor-twin-measures-only-main-thread.md) | RESOLVED 2026-11-25: the twin takes bringup keys, reads the role's own thread (`--role-thread`), and starts a row's `twin_peers`; issue 2846's `SNTP_RESYNC` row re-measures at its recorded 1,160 B. |
