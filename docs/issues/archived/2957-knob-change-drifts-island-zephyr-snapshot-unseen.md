@@ -1,7 +1,9 @@
 ---
 id: 2957
 title: "A knob or Kconfig change can drift the island-shaped Zephyr snapshot unseen: the merge queue never configures that image live"
-status: open
+status: resolved
+resolved: 2026-12-05
+resolved_in: "the pull-request lane re-renders the Zephyr image with this tree's CLI and compares it with the snapshot"
 type: tech-debt
 severity: medium
 area: [zephyr, testing, build]
@@ -9,7 +11,7 @@ related: [2886, 2780, phase-567, phase-590]
 found: 2026-11-25
 ---
 
-**Remaining (2026-12-05):** gap 2: a CLI-only change that moves a resolved knob without moving a derived count is still caught only nightly.
+**Resolved (2026-12-05):** gap 2 closed; see "Gap 2, closed" below.
 
 ## What happens
 
@@ -166,7 +168,7 @@ is the smallest set that is right by construction.
      It no longer prints the digest itself, so the line has to come from a
      live run.
 
-Known gap (gap 2, open): a change to the CLI alone that moves a resolved knob without
+Known gap (gap 2, closed 2026-12-05, below): a change to the CLI alone that moves a resolved knob without
 moving a derived count is still nightly-only. The CLI binary is on the edge,
 but it is build output, so the list carries no CLI source. Adding the CLI's
 closure would take the trigger rate to about 49 %.
@@ -210,7 +212,57 @@ The fix keeps the list derived:
   where a listed search looks, and not an edit to a descriptor it only
   scanned, so an unrelated board's pull request needs no island trailer.
 
-Gap 2 below is still open.
+Gap 2 is closed below.
+
+### Gap 2, closed (2026-12-05)
+
+The CLI's source stays off the list (about 49 % of pull requests would
+trigger). The lane checks the CLI's OUTPUT for this image instead. On the
+Zephyr road, a resolved knob comes from three things:
+
+- the tracked CMake and Kconfig code, which is on the inputs list;
+- the census's NROS_DERIVED_* counts, checked by `diff-derived`;
+- what `nros dev image leaf-system` renders for the image: the image
+  fragment, the image env, the generated knob defaults and the package
+  Kconfig. This was the unchecked part.
+
+The fix:
+
+- The Zephyr hook (`zephyr/cmake/nros_image_kconfig.cmake`) writes the
+  command's arguments beside its output (`nros/leaf-system.argv`).
+- The regen keeps both in the snapshot under `nros/rendered/`. The checkout
+  path is written `<nano-ros>` and each output path `<out>/<name>`, so the
+  snapshot does not name the checkout it was taken in.
+- `knob-delivery-fixture.py diff-rendered <fixture> <nros>` re-runs the
+  recorded command with this tree's CLI, in a temporary directory, and
+  compares the output. It needs no west workspace.
+- `tests/island-shaped-workspace-tests.sh` runs it as step R, right after
+  step D (`diff-derived`), in `workspace-all` on every pull request.
+- Its self-test covers three cases: a snapshot taken in one checkout checks
+  in another, an unchanged render passes, and a moved knob is refused.
+
+**Mutation, measured.** A scratch commit made the CLI render
+`ENTITY_MAX_PUBLISHERS` one higher than the image states, which is a change
+to `packages/cli` alone. Against the regenerated snapshot:
+
+- `check-island-snapshot-inputs` on that commit alone:
+  `OK (the branch edits none of the 131 configure inputs)`.
+- Step D: `the derived counts ... match` the census.
+- Step R refused:
+
+  ```text
+  knob-delivery-fixture: this tree's CLI renders the island image differently from the committed snapshot .../island-shaped-zephyr:
+    - nros/rendered/Kconfig.from-system-toml
+        cli          default 10
+        snapshot     default 9
+  ```
+
+Before this, the same commit passed every per-PR check.
+
+**What a later branch needs:** the snapshot now includes the rendered
+files. A branch whose CLI change moves what the CLI renders for this image
+regenerates the snapshot (`just check island-shaped-zephyr-regen`) or
+dispatches the live check, as a configure-input edit does.
 
 ## Acceptance
 

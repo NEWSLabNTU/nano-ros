@@ -33,6 +33,7 @@ Usage:
   knob-delivery-fixture.py extract <build-dir> <fixture-dir>
   knob-delivery-fixture.py diff    <build-dir> <fixture-dir>
   knob-delivery-fixture.py diff-derived <build-dir> <fixture-dir>
+  knob-delivery-fixture.py diff-rendered <fixture-dir> <nros-cli>
   knob-delivery-fixture.py digest  [<rev>]
   knob-delivery-fixture.py --self-test
 
@@ -41,6 +42,12 @@ lane with no west workspace can check them against any configured nano-ros
 build dir of the same workspace (issue 2957). `digest` prints the hash of the
 snapshot's inputs at <rev> (default: the working tree), which the live check
 prints as an `Island-Snapshot: checked <digest>` trailer.
+
+`diff-rendered` (issue 2957, gap 2) re-runs the CLI command the Zephyr hook ran
+(`nros dev image leaf-system`, its arguments recorded in the snapshot) with
+this tree's CLI, and compares what it renders with the snapshot. A change to
+the CLI alone that moves a knob the image's configure reads changes those
+files, so a lane with no west workspace sees it.
 """
 import hashlib
 import importlib.util
@@ -59,6 +66,17 @@ REGEN = ("just check island-shaped-zephyr-regen   # needs a Zephyr 3.7 west "
 FIXTURE = "tests/fixtures/knob-delivery/island-shaped-zephyr"
 INPUTS = "inputs.txt"
 DERIVED = ("nros/entity_inventory.cmake", "nros/message_bound_knobs.cmake")
+# Issue 2957 gap 2 -- what the CLI renders for the image, by the flag that names
+# each output, and the snapshot file it is kept as.
+RENDERED = "nros/rendered"
+RENDERED_OUTPUTS = (
+    ("--kconfig-out", "image.conf"),
+    ("--image-env-out", "image-env.toml"),
+    ("--kconfig-defaults-out", "Kconfig.from-system-toml"),
+    ("--kconfig-packages-out", "Kconfig.packages"),
+)
+ARGV = RENDERED + "/argv"
+OUT = "<out>"
 TRAILER = "Island-Snapshot"
 
 
@@ -72,6 +90,15 @@ def _knob_delivery():
 
 
 def _header(name):
+    if name.startswith(RENDERED + "/"):
+        return [
+            "# issue 2957 -- snapshot of %s, what `nros dev image leaf-system`"
+            % name[len(RENDERED) + 1:],
+            "# rendered for examples/workspaces/island-shaped, image island_bringup:zephyr"
+            + (" (its arguments)" if name == ARGV else "") + ". GENERATED:",
+            "# do not edit. Regenerate with:",
+            "#   " + REGEN,
+        ]
     return [
         "# phase-567 W4 -- snapshot of %s from a configured Zephyr build dir" % name,
         "# of examples/workspaces/island-shaped, image island_bringup:zephyr,",
@@ -105,6 +132,33 @@ def _derived_lines(build_dir):
     return out
 
 
+def _rendered(build_dir, root):
+    """{snapshot name: lines} of the CLI's rendered files, and its arguments,
+    with `root` written `<nano-ros>` and each output path `<out>/<name>`."""
+    argv_path = os.path.join(build_dir, "nros", "leaf-system.argv")
+    if not os.path.exists(argv_path):
+        return {}
+    with open(argv_path, encoding="utf8") as fh:
+        argv = [a for a in fh.read().split("\n") if a != ""]
+    out, kept = {}, []
+    flags = dict(RENDERED_OUTPUTS)
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a in flags and i + 1 < len(argv):
+            kept += [a, "%s/%s" % (OUT, flags[a])]
+            if os.path.exists(argv[i + 1]):
+                with open(argv[i + 1], encoding="utf8", errors="ignore") as fh:
+                    out["%s/%s" % (RENDERED, flags[a])] = [
+                        line.replace(root, "<nano-ros>") for line in fh.read().splitlines()]
+            i += 2
+            continue
+        kept.append(a.replace(root, "<nano-ros>"))
+        i += 1
+    out[ARGV] = kept
+    return out
+
+
 def snapshot(build_dir):
     """{relative path: text} of the cut-down build dir."""
     files = {}
@@ -128,6 +182,9 @@ def snapshot(build_dir):
     root = os.path.realpath(ROOT)
     files = {name: sorted(set(line.replace(root, "<nano-ros>") for line in lines))
              for name, lines in files.items()}
+    # Issue 2957 gap 2 -- kept in order: an argument list and a rendered file
+    # are sequences, not sets.
+    files.update(_rendered(build_dir, root))
     inputs = configure_inputs(build_dir, root)
     if inputs is not None:
         files[INPUTS] = inputs
@@ -417,6 +474,118 @@ def diff_derived(build_dir, fixture_dir):
     return 1
 
 
+def render(fixture_dir, nros, root=None):
+    """Re-run the recorded CLI command with `nros` against this checkout.
+
+    Returns ({snapshot name: text}, error). The outputs go to a temporary
+    directory; `<nano-ros>` becomes this checkout's real path, so the snapshot
+    taken in one checkout checks in any other.
+    """
+    root = os.path.realpath(root or ROOT)
+    have = read_fixture(fixture_dir)
+    if ARGV not in have:
+        return None, "the snapshot records no CLI arguments (%s)" % ARGV
+    argv = [a for a in have[ARGV].splitlines() if a and not a.startswith("#")]
+    with tempfile.TemporaryDirectory() as tmp:
+        run = [a.replace("<nano-ros>", root).replace(OUT, tmp) for a in argv]
+        proc = subprocess.run([nros] + run, capture_output=True, text=True)
+        if proc.returncode != 0:
+            return None, "`nros %s` failed:\n%s" % (" ".join(argv[:4]), proc.stderr.strip())
+        got = {}
+        for _, name in RENDERED_OUTPUTS:
+            path = os.path.join(tmp, name)
+            if os.path.exists(path):
+                with open(path, encoding="utf8", errors="ignore") as fh:
+                    lines = [line.replace(root, "<nano-ros>") for line in fh.read().splitlines()]
+                key = "%s/%s" % (RENDERED, name)
+                got[key] = "\n".join(_header(key) + lines) + "\n"
+    return got, None
+
+
+def diff_rendered(fixture_dir, nros, root=None):
+    """issue 2957 gap 2 -- what this tree's CLI renders for the island image,
+    against the snapshot. No west workspace: the CLI renders without one."""
+    got, err = render(fixture_dir, nros, root)
+    if got is None:
+        print("knob-delivery-fixture: cannot render the island image: %s" % err)
+        return 1
+    have = {n: t for n, t in read_fixture(fixture_dir).items()
+            if n.startswith(RENDERED + "/") and n != ARGV}
+    bad = sorted(n for n in set(got) | set(have) if got.get(n) != have.get(n))
+    if not bad:
+        print("knob-delivery-fixture: what this CLI renders for the island image"
+              " matches %s" % fixture_dir)
+        return 0
+    print("knob-delivery-fixture: this tree's CLI renders the island image differently"
+          " from the committed snapshot %s:" % fixture_dir)
+    for n in bad:
+        live = set(got.get(n, "").splitlines())
+        print("  - %s" % n)
+        for line in sorted(live ^ set(have.get(n, "").splitlines())):
+            print("      %-8s %s" % ("cli" if line in live else "snapshot", line))
+    print("\n  The Zephyr image's configure reads these files, so its snapshot is stale."
+          "\n  Regenerate it and commit the result:\n    " + REGEN +
+          "\n  or dispatch the live check: gh workflow run island-snapshot-check.yml"
+          " --ref <branch>")
+    return 1
+
+
+def _self_test_rendered(tmp):
+    """The CLI half: a snapshot taken in one checkout checks in another, an
+    unchanged render passes, and a moved knob is refused."""
+    failures = 0
+    fake = os.path.join(tmp, "fake-nros")
+    with open(fake, "w") as fh:
+        fh.write(
+            "#!/usr/bin/env python3\n"
+            "import sys, os\n"
+            "a = sys.argv[1:]\n"
+            "root = a[a.index('--nano-ros-path') + 1]\n"
+            "val = os.environ.get('FAKE_KNOB', '4')\n"
+            "out = a[a.index('--kconfig-out') + 1]\n"
+            "open(out, 'w').write('# from ' + root + '/system.toml\\nCONFIG_NROS_X=' + val + '\\n')\n"
+            "pk = a[a.index('--kconfig-packages-out') + 1]\n"
+            "open(pk, 'w').write('source \"' + root + '/k\"\\n')\n")
+    os.chmod(fake, 0o755)
+    first = os.path.join(tmp, "checkout-a")
+    second = os.path.join(tmp, "checkout-b")
+    build = os.path.join(first, "build")
+    os.makedirs(os.path.join(build, "nros"))
+    argv = ["dev", "image", "leaf-system", first + "/ws", "--nano-ros-path", first,
+            "--kconfig-out", build + "/nros/zephyr.conf",
+            "--kconfig-packages-out", build + "/nros/Kconfig.packages"]
+    with open(os.path.join(build, "nros", "leaf-system.argv"), "w") as fh:
+        fh.write("\n".join(argv) + "\n")
+    subprocess.run([fake] + argv, check=True)
+    fix = os.path.join(tmp, "rendered-fixture")
+    for name, lines in _rendered(build, os.path.realpath(first)).items():
+        path = os.path.join(fix, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as fh:
+            fh.write("\n".join(_header(name) + lines) + "\n")
+    argv_text = read_fixture(fix)[ARGV]
+    if first in argv_text or build in argv_text or "<nano-ros>" not in argv_text:
+        print("self-test: the recorded arguments name the checkout they were taken in")
+        failures += 1
+    os.makedirs(second)
+    with planted() as cap:
+        rc = diff_rendered(fix, fake, root=second)
+    if rc != 0:
+        print("self-test: a snapshot taken in one checkout does not check in another")
+        cap.replay()
+        failures += 1
+    os.environ["FAKE_KNOB"] = "6"
+    try:
+        with planted() as cap:
+            rc = diff_rendered(fix, fake, root=second)
+    finally:
+        del os.environ["FAKE_KNOB"]
+    if rc == 0:
+        print("self-test: a knob the CLI renders differently was not reported")
+        failures += 1
+    return failures
+
+
 def self_test():
     with tempfile.TemporaryDirectory() as tmp:
         build = os.path.join(tmp, "build")
@@ -479,6 +648,7 @@ def self_test():
             cap.replay()
             failures += 1
         failures += _self_test_inputs(tmp)
+        failures += _self_test_rendered(tmp)
         failures += _self_test_trailer(tmp)
     # The capture helper's own negative control rides here, the first gate
     # that used it (a pass prints nothing, a fail replays).
@@ -661,6 +831,8 @@ def _self_test_inputs(tmp):
 def main(argv):
     if argv[1:] == ["--self-test"]:
         return self_test()
+    if len(argv) == 4 and argv[1] == "diff-rendered":
+        return diff_rendered(argv[2], argv[3])
     if len(argv) == 4 and argv[1] in ("extract", "diff", "diff-derived"):
         return {"extract": extract, "diff": diff, "diff-derived": diff_derived}[argv[1]](
             argv[2], argv[3])
