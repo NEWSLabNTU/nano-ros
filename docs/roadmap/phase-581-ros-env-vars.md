@@ -728,10 +728,15 @@ board and RMW packages are self-contained.
   corrected if W0 says so; RFC-0103 D2b/D6, RFC-0049, RFC-0071 D18 and
   RFC-0133 carry an "Amended by RFC-0140" note; CLAUDE.md's knob-registry
   line names the contributor files and the naming rule.
-- From W13: a hosted Cyclone image whose baked `cyclonedds.xml` turns tracing
-  on writes `cyclonedds.log` into its working directory; W13's test runs each
-  image in a temp dir, but other tests that start such an image from a source
-  directory leave the same file. Sweep them (or stop the baked file tracing).
+- From W13 (done, #5565): a hosted Cyclone image whose baked
+  `cyclonedds.xml` turns tracing on writes `cyclonedds.log` into its working
+  directory, and a run without one left the file in
+  `packages/testing/nros-tests/` on both runners. The harness now starts every
+  `nros run` (host image, resolved plan, QEMU, Renode) in its own run
+  directory unless the test names one, so the file goes with the run and a
+  failing test keeps it with its other logs. The baked tracing stays, for the
+  reason W13's sweep gave; `packages/testing/nros-tests/.gitignore` ignores
+  the file as a backstop for a writer outside the harness.
 - From W12 (ruled 2026-11-21): the `(FreertosPosix, Rust, Zenoh,
   Workspace)` cell, moved to W18.
 - Cleanup left by W9 (ruled 2026-11-20): retire the two deprecated aliases

@@ -372,6 +372,15 @@ fn nros_cli() -> TestResult<PathBuf> {
 /// executes it: `nros run --plan <file> --workspace <dir> --nano-ros-path
 /// <root> --router none`. The directory is the verb's workspace, so two cells
 /// running the same image never share a run directory.
+///
+/// It is the command's working directory too, which the runner hands to the
+/// image. Left unset, the image inherited the test binary's, the nextest crate
+/// dir in the source tree, and whatever it wrote there stayed: a hosted Cyclone
+/// image whose baked `cyclonedds.xml` turns tracing on opens its default
+/// `<OutputFile>`, `cyclonedds.log`, in its working directory. Here the file
+/// goes with the run, and a failing test keeps it ([`keep_failed_run_logs`]
+/// copies every `*.log` in the directory). A test that sets the image's
+/// directory still gets it ([`host_image`]).
 fn verb_command(
     nros: PathBuf,
     plan: &serde_json::Value,
@@ -390,7 +399,8 @@ fn verb_command(
         .arg(dir.path())
         .arg("--nano-ros-path")
         .arg(crate::project_root())
-        .args(["--router", "none"]);
+        .args(["--router", "none"])
+        .current_dir(dir.path());
     Ok((dir, command))
 }
 
@@ -864,6 +874,25 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         assert!(gone, "the child in its own group outlived stop()");
+    }
+
+    #[test]
+    fn an_image_with_no_directory_runs_in_its_own_run_directory() {
+        if crate::nros_cli_bin_path().is_none() {
+            crate::unmet!("nros CLI not built");
+        }
+        // #5565: never the test binary's directory, which is in the
+        // source tree; the run directory, which goes with the run.
+        let run = host_image(&Command::new("/b/talker"), &[]).unwrap();
+        let cwd = run.command.get_current_dir().expect("a working directory");
+        assert_eq!(Some(cwd), run.plan_path().parent());
+        assert_ne!(Some(cwd), std::env::current_dir().ok().as_deref());
+        let plan = serde_json::json!({ "protocol": 1, "verb": "run" });
+        let resolved = resolved_plan(&plan).unwrap();
+        assert_eq!(
+            resolved.command.get_current_dir(),
+            resolved.plan_path().parent()
+        );
     }
 
     #[test]
