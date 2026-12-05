@@ -10,7 +10,7 @@ I45 landed on the island (2026-11-23). The open items, in order: I50, I51,
 I52, I36, I37, I38, I41, I49, I43, I44, I40, I39, I46, I47, I48; I42 and
 then I26's island switch; T4 after each. T2, T3 and D4's on-board check below are older and stay open. Done
 means the island's branch `nano-ros-next` drops the workaround each row
-names. Items claim with `just claim phase-478-<item>`.
+names. Items are claimed with a `/claim` comment on their work-item issue.
 
 Before that, **Status (2026-10-24). IN PROGRESS -- D1-D4 decided, I1-I8 landed; T2 and
 T3 wait on the island's board.** Refreshed 2026-10-24: D2/I3 and the first half

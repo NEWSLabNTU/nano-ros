@@ -348,8 +348,8 @@ census for `entities = "census"` (issue 2086), and that spelling keeps working.
     derived-rung knob through `nros_derived_knob_env` (issue 1796), so the gap
     may be closed. It remains open only if the bound knobs resolve on another
     rung, or if a Rust entry has no bound producer at all (it calls no
-    `nros_find_interfaces`). If a gap is confirmed, file it with
-    `just issue-new` and fix it here.
+    `nros_find_interfaces`). If a gap is confirmed, open a GitHub issue for it
+    and fix it here.
   - Also measure whether a clean generated Rust entry arms the sizing
     descriptor's deferred backstop (`NanoRosSizingDescriptor.cmake:748-765`).
 - **Multi-entry (case 3).** C5 resolves once per `cmake_coordinate` as the

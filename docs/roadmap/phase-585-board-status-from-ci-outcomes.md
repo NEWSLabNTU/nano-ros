@@ -44,7 +44,7 @@ defect of this phase: the derivation is reporting what ran.
 
 ## Work items
 
-Each item is one PR, claimed with `just claim phase-585-wN` before it starts,
+Each item is one PR, claimed with a `/claim` comment on its work-item issue before it starts,
 in the order below.
 
 ### W1 — The evidence ledger, from the resolver

@@ -26,7 +26,7 @@ node that declare the same interface are asked the same `ros2` CLI questions,
 and the two answers are compared. Every difference that is not by design
 becomes an issue with a measured reproduction and a work item here.
 
-Each item is claimed with `just claim phase-556-wN` before it starts.
+Each item is claimed with a `/claim` comment on its work-item issue before it starts.
 
 Every message an item adds that a user can see (a test's failure text, a CLI
 line) names the interface, the node or the command, and carries no issue,

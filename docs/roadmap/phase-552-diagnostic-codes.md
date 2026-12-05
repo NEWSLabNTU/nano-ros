@@ -15,7 +15,7 @@ The user rulings of 2026-11-12, relayed by the manager session:
 
 The rulings are quoted in full in the RFC. Per the standing rule of the same
 day, this phase doc tracks the RFC's implementation, progress and acceptance.
-Each item is claimed with `just claim phase-552-wN` before it starts.
+Each item is claimed with a `/claim` comment on its work-item issue before it starts.
 
 Implements: [RFC-0129](../design/0129-diagnostic-codes.md).
 

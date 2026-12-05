@@ -16,7 +16,7 @@ D8/D9 (which job keeps which cadence) and
 file each job lives in. Owners: nros 175 (coordinator of this phase), nros 118,
 nros 142, wtf, as named per item.
 
-Each item is one small PR, claimed with `just claim phase-559-wN` before it
+Each item is one small PR, claimed with a `/claim` comment on its work-item issue before it
 starts. Every PR that moves or renames a workflow or a job updates, in the
 same PR, every consumer that reads the name. The known readers:
 `record-lane-runs`, `check-cadence-jobs` (`WEEKLY_WF`, the daily binding),

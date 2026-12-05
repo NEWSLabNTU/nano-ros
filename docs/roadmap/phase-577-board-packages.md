@@ -6,7 +6,7 @@ experience: switch boards with one line, and let a board package carry
 everything needed to build, link, configure, flash, run and monitor. Implements
 [RFC-0135](../design/0135-board-packages.md).
 
-Each item is one PR, claimed with `just claim phase-577-wN` before it starts.
+Each item is one PR, claimed with a `/claim` comment on its work-item issue before it starts.
 No item starts before the user accepts RFC-0135.
 
 ## Why

@@ -337,6 +337,39 @@ nothing here).
 Scope is `refs/heads/main` only, and **`bypass_actors` is empty** — nobody,
 including admins, is exempt. A rule everyone can bypass is not a rule.
 
+### Issues and work items live on GitHub (RFC-0149 D3)
+
+Issues, phase tracking and work items are GitHub issues. `docs/issues/` holds the
+files from before the migration, frozen: never write a new one.
+
+- **A bug, limitation or tech-debt item** is a GitHub issue: `gh issue create`
+  with its `A-` area, `C-` kind and `P-` priority labels. GitHub numbers it
+  ([GL-0084](docs/guidelines/0084-reserve-numbers-with-new-recipes.md)).
+- **A phase** keeps its design in `docs/roadmap/`. `just phase-new <slug>`
+  reserves the number. Open the phase's `C-tracking` issue and put its
+  `**Tracking:** #N` line in the doc before the first item starts.
+- **A work item** is a sub-issue of its phase's tracking issue, titled
+  `phase-NNN Wn — <title>` and labelled `C-work-item`. A lettered item (W11c)
+  is a sub-issue of its numbered item (W11).
+- **Take work** with a `/claim <session name>` comment on the issue, for
+  example `/claim nros 118`. It assigns the issue and sets the board's Owner.
+  It refuses held, parked, assigned or in-PR work, and names the reason.
+  `/release` gives the work back.
+- **Close it** from the PR that does the work: the body says `closes #N`, and
+  the merge closes the issue and ticks its parent's progress bar
+  ([GL-0085](docs/guidelines/0085-resolved-issue-digest-in-archive.md)).
+- **The board's Status** follows those steps: Todo, then In progress on
+  `/claim`, In review once a closing PR is open, and Done on close. It reads
+  Held while `S-held`, `S-parked` or `S-blocked` is set.
+- **Read it offline** from the issues mirror:
+
+  ```
+  just issues zenoh router              # free text
+  just issues --status "In review"      # by board Status
+  just issues --phase 596               # every item of a phase
+  just issues --remaining 596           # a phase's items not yet Done
+  ```
+
 ### DIRECT PUSH TO `main` NO LONGER WORKS (live since 2026-08-28)
 
 `git push origin main` is REJECTED:
@@ -351,15 +384,16 @@ That is not a misconfiguration and there is no override — `bypass_actors` is
 empty, admins included. **The flow is now:**
 
 ```
-just claim issue-NNNN                  # so two agents do not do one job
+/claim nros <N>                        # a comment on issue #NNNN, so two agents do not do one job
 git switch -c fix/NNNN-<slug>
 # ... work ...
 just ci quick                          # the tier the diff earns (GL-0058)
 git push -u origin fix/NNNN-<slug>
-gh pr create --base main --fill        # ready once hosted CI is green at the head
+gh pr create --base main --fill        # body says `closes #NNNN`; ready once hosted CI is green
 gh pr merge --auto --rebase            # fire and forget; the queue lands it
-just claim-release issue-NNNN
 ```
+
+The merge closes the issue; `/release` is only for work you give up.
 
 `gh pr merge` prints *"The merge strategy for main is set by the merge queue"* —
 that is INFORMATIONAL and the PR is queued. A FORCE-PUSH cancels auto-merge, so
@@ -438,9 +472,9 @@ queue rules are independent, which is the point.
 
 Branch rulesets target `refs/heads/**`, so the custom refs the coordination
 primitives depend on are unaffected — **verified by pushing and deleting
-`refs/issue-ids/9999` under the active ruleset**, both rc 0. So `just issue-new`
-and `just claim` keep working, and a `deletion` rule on `main` does not stop a
-claim being released.
+`refs/issue-ids/9999` under the active ruleset**, both rc 0. So the reservation
+refs `just phase-new` and its siblings push keep working, and a `deletion` rule on
+`main` does not stop a reservation being released.
 
 Agent branches are also untouched: the ruleset targets `refs/heads/main`, NOT
 `~ALL`. Force-pushing your own `fix/<id>` branch while rebasing is still fine,
@@ -553,7 +587,7 @@ automatically, and B queues with only its own changes.
 
 **Simplest of all: do not stack.** Land A, rebase B onto the new `main`, then
 open B. It costs one queue cycle and has no failure mode. Stack only when B is
-genuinely blocked on A's code, which is rarer than it feels — `just claim` exists
+genuinely blocked on A's code, which is rarer than it feels — `/claim` exists
 so two agents do not need the same work in flight.
 
 ### What stacking costs, measured 2026-09-07

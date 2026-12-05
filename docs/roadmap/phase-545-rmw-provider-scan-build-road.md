@@ -6,7 +6,7 @@ resolved and archived; RFC-0071 D16 step 3 (Zephyr) moved out to
 user ruling, and is resolved there (2026-11-10, RFC-0071 D18). Design accepted the same day (user
 ruling: it enables third-party RMW backends on the `nros build` road). Owned
 by the phase-537 book session ("AUO 139 book", user ruling 2026-11-07), which
-wrote the amendment. Each work item is claimed with `just claim phase-545-wN`
+wrote the amendment. Each work item is claimed with a `/claim` comment on its work-item issue
 before it starts.
 Implements [RFC-0071](../design/0071-rmw-backend-descriptor.md)
 Amendment 2026-11-07, D14 to D16. Closes

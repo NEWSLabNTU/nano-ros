@@ -196,8 +196,8 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0062](../guidelines/0062-push-fork-branch-first.md) | — | Push a vendored fork's branch before bumping its pointer | convention | 0 |
 | [GL-0081](../guidelines/0081-bisect-protocol-matches-failure.md) | — | A bisect step reproduces the failing environment's protocol | convention | 0 |
 | [GL-0083](../guidelines/0083-history-reads-through-helpers.md) | — | Old trees are read through the history helpers | `history-object-reads`, `ancestry-truncation` | 0 |
-| [GL-0084](../guidelines/0084-reserve-numbers-with-new-recipes.md) | — | Numbers are reserved only with the `*-new` recipes | `issue-ids` | 0 |
-| [GL-0085](../guidelines/0085-resolved-issue-digest-in-archive.md) | — | A resolved issue's digest goes in its archived file | `issue-index` | 0 |
+| [GL-0084](../guidelines/0084-reserve-numbers-with-new-recipes.md) | — | Numbers are reserved only with the `*-new` recipes; GitHub numbers issues | `issue-ids` | 0 |
+| [GL-0085](../guidelines/0085-resolved-issue-digest-in-archive.md) | — | A resolved issue is closed by the PR that resolves it | `issue-index` | 0 |
 | [GL-0086](../guidelines/0086-no-git-stash-as-scratch.md) | — | Don't use `git stash` as a scratch buffer | convention | 0 |
 | [GL-0087](../guidelines/0087-no-submodule-deinit-in-worktree.md) | — | Never `git submodule deinit` in a linked worktree | convention | 0 |
 | [GL-0089](../guidelines/0089-log-background-runs-to-files.md) | — | Write a background run's full log to a file | convention | 0 |

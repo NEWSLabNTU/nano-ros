@@ -34,8 +34,10 @@ a stop.
 
 ## Filing
 
-Each stop is one issue. Reserve the id with `just issue-new <slug>` and add a
-`purpose:` line to its frontmatter (`industrial`, `field` or `education`):
+Each stop is one issue: open a GitHub issue, and name its purpose in the body
+(`industrial`, `field` or `education`). The stops filed before the migration to
+GitHub issues (RFC-0149 D3) are `docs/issues/` files that carry a `purpose:`
+line in their frontmatter:
 
 ```yaml
 ---
