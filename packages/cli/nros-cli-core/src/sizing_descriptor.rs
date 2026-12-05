@@ -353,6 +353,14 @@ impl ModelHorizon {
     /// dispatch prices it at NO receive region (issue 1340), so it is refused
     /// and keeps its region: the over-statement, never the under-size.
     pub fn registration_path(&self) -> String {
+        self.registration_path_because(None)
+    }
+
+    /// Issue 2927 -- [`Self::registration_path`], naming the cause that fired
+    /// when the producer knows it (the contract join's own reason for this
+    /// row) instead of the road's list of every cause that could.
+    pub fn registration_path_because(&self, specific: Option<&str>) -> String {
+        let why = specific.unwrap_or(self.unobserved);
         format!(
             "this descriptor was written from {from} ({road}), which does not say how each \
              endpoint REGISTERS -- {why}. The backend dispatches in place, so the row turns on the \
@@ -360,7 +368,7 @@ impl ModelHorizon {
              it at no receive region; refused, so it keeps its region. {tracked}",
             from = self.from,
             road = self.road,
-            why = self.unobserved,
+            why = why,
             tracked = if self.unobserved == MODEL_ROWS_ARE_NOT_JOINED_TO_THE_PROBE {
                 format!(
                     "Run `nros configure` in the workspace so its probe sidecars are current; this is \
@@ -835,7 +843,13 @@ fn endpoint_row(
     // the language and still refuse with the horizon's own prose. So the
     // road-specific refusal moved INSIDE the composer, where the arm that
     // actually runs out of inputs is the one that reports.
-    match registration_path(kind, inputs, d.in_place_capable, d.observed_buffered_row) {
+    match registration_path(
+        kind,
+        inputs,
+        d.in_place_capable,
+        d.observed_buffered_row,
+        d.observation_refusal.as_deref(),
+    ) {
         Ok(path) => {
             ep.set_registration_path(Some(path));
         }
@@ -1226,6 +1240,7 @@ fn registration_path(
     inputs: &DescriptorInputs<'_>,
     observed_in_place_capable: Option<bool>,
     observed_buffered_row: Option<crate::entity_inventory::ObservedBufferedRow>,
+    observation_refusal: Option<&str>,
 ) -> Result<RegistrationPath, String> {
     let Some(dispatch) = inputs.backend_dispatch else {
         return Err(registration_path_refusal(inputs));
@@ -1260,7 +1275,7 @@ fn registration_path(
             // the fact-specific reason.
             None => {
                 return Err(match &inputs.horizon {
-                    Some(h) => h.registration_path(),
+                    Some(h) => h.registration_path_because(observation_refusal),
                     None => unobserved_registration_refusal(inputs),
                 });
             }
@@ -1302,7 +1317,7 @@ fn registration_path(
         // Nobody observed it and no single entry language exists (the model
         // road). Refused: guessing a row is what issue 1648 removed.
         return Err(match &inputs.horizon {
-            Some(h) => h.registration_path(),
+            Some(h) => h.registration_path_because(observation_refusal),
             None => unobserved_buffered_refusal(inputs),
         });
     };

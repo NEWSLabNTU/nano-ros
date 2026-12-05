@@ -48,7 +48,8 @@
 //! | --- | --- |
 //! | the node declares NO remaps, the written name is ABSOLUTE, and `(kind, type, name)` picks out ONE row on each side | attributed |
 //! | the node declares any remap | REFUSED — a remap can rename this endpoint and the model does not say which endpoint it applied to |
-//! | the written name is relative (`chatter`) or private (`~/chatter`) | REFUSED — resolving it needs the namespace, and the namespace is only half the answer without the remaps |
+//! | the written name is relative (`chatter`) or private (`~/chatter`), on a node with no remaps that is the only node running its component | RESOLVED against that node's namespace and name (`nros_core::names::expand_name`, the runtime's rule), then keyed like an absolute name (issue 2927) |
+//! | the written name is relative or private, and the component runs as several nodes or as none | REFUSED — there is no single namespace to resolve it against |
 //! | the key picks out zero, or more than one, on EITHER side | REFUSED, naming the row and what the contract does describe |
 //!
 //! **Both sides, not just the contract's.** Two registrations on one topic and
@@ -128,6 +129,14 @@ pub fn join(
         .map(|(fqn, _)| component_of(fqn))
         .collect();
 
+    // Issue 2927 -- each component's node, as `(namespace, node name)`, from
+    // the model's node FQNs: what a WRITTEN relative or private name resolves
+    // against. A component two nodes run is ambiguous and resolves nothing.
+    let nodes = NodeNames {
+        remapped,
+        by_component: nodes_by_component(model),
+    };
+
     // The contract's rows, per component, indexed by the join key. `Vec` and
     // not a single value because a duplicate key is the ambiguity this join
     // refuses on, and a map that silently kept the last one would be the
@@ -155,7 +164,8 @@ pub fn join(
         // half of the uniqueness rule.
         let mut registrations: BTreeMap<Key, usize> = BTreeMap::new();
         for r in rows {
-            if let Some(k) = key_of(r, r.source_topic.as_deref()) {
+            let resolved = resolve_written(r, &c.component, &nodes).ok();
+            if let Some(k) = key_of(r, resolved.as_deref()) {
                 *registrations.entry(k).or_default() += 1;
             }
         }
@@ -167,7 +177,7 @@ pub fn join(
                 attribute(
                     row,
                     &c.component,
-                    &remapped,
+                    &nodes,
                     per_component,
                     &registrations,
                     &mut claimed,
@@ -238,6 +248,78 @@ fn key_of(row: &EntityDecl, name: Option<&str>) -> Option<Key> {
     Some((row.kind, ty.to_string(), name.to_string()))
 }
 
+/// Issue 2927 -- what a WRITTEN name is resolved against: which components'
+/// nodes the launch description remaps, and each component's node(s).
+struct NodeNames {
+    remapped: BTreeSet<String>,
+    by_component: BTreeMap<String, Vec<(String, String)>>,
+}
+
+/// Issue 2927 -- each component's node(s), as `(namespace, node name)`, from
+/// the model's node FQNs (`/sensor/sensor_node` -> `("/sensor", "sensor_node")`).
+fn nodes_by_component(
+    model: &nros_orchestration_ir::overlay::LoadedModel,
+) -> BTreeMap<String, Vec<(String, String)>> {
+    let mut out: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+    for fqn in model.structure.nodes.keys() {
+        let (ns, name) = fqn.rsplit_once('/').unwrap_or(("", fqn.as_str()));
+        out.entry(component_of(fqn))
+            .or_default()
+            .push((ns.to_string(), name.to_string()));
+    }
+    out
+}
+
+/// Issue 2927 -- the RESOLVED name a probe row registers on: its written name
+/// expanded against its node's namespace and name
+/// (`nros_core::names::expand_name`, the runtime's own rule). An absolute name
+/// is itself. Refused, with the reason, when the row carries no written name,
+/// when its node is remapped, or when the component is not run by exactly one
+/// node: each of those leaves more than one possible answer.
+fn resolve_written(row: &EntityDecl, component: &str, nodes: &NodeNames) -> Result<String, String> {
+    let Some(source) = row.source_topic.as_deref() else {
+        return Err(format!(
+            "this {} carries no written topic in the leaf's `metadata/` probe, so there is \
+             nothing to compare with the resolved name the contract states",
+            row.kind.tag()
+        ));
+    };
+    if source.starts_with('/') {
+        return Ok(source.to_string());
+    }
+    if nodes.remapped.contains(component) {
+        return Err(format!(
+            "this {} registers on `{source}`, a relative name, on node `{component}`, which the \
+             launch description remaps, so the name it resolves to is not known",
+            row.kind.tag()
+        ));
+    }
+    match nodes.by_component.get(component).map(Vec::as_slice) {
+        Some([(ns, name)]) => nros_core::names::expand_name(source, name, ns)
+            .map(|n| n.as_str().to_string())
+            .map_err(|()| {
+                format!(
+                    "`{source}` on node `{name}` in namespace `{ns}` does not expand to a ROS \
+                     name of at most {} bytes",
+                    nros_core::names::MAX_RESOLVED_NAME_LEN
+                )
+            }),
+        Some(many) if many.len() > 1 => Err(format!(
+            "this {} registers on `{source}`, a relative name, and component `{component}` runs \
+             as {} nodes in different namespaces, so which one this registration belongs to is \
+             ambiguous",
+            row.kind.tag(),
+            many.len()
+        )),
+        _ => Err(format!(
+            "this {} registers on `{source}`, a relative name, and no node in the launch \
+             description runs component `{component}`, so there is no namespace to resolve it \
+             against",
+            row.kind.tag()
+        )),
+    }
+}
+
 /// Does this kind name an endpoint a contract can describe?
 ///
 /// `EntityKind::carries_qos_depth` draws the same line for the depth table; a
@@ -251,7 +333,7 @@ fn is_endpoint(kind: EntityKind) -> bool {
 fn attribute(
     row: &EntityDecl,
     component: &str,
-    remapped: &BTreeSet<String>,
+    nodes: &NodeNames,
     declared: &BTreeMap<Key, Vec<EntityDecl>>,
     registrations: &BTreeMap<Key, usize>,
     claimed: &mut BTreeSet<(String, Key)>,
@@ -284,7 +366,7 @@ fn attribute(
         );
     }
 
-    if remapped.contains(component) {
+    if nodes.remapped.contains(component) {
         // RFC-0100 D6.
         return refused(
             row,
@@ -311,15 +393,19 @@ fn attribute(
         );
     };
 
-    let Some(key) = key_of(row, Some(source)) else {
+    // Issue 2927 -- a relative or private written name is RESOLVED against the
+    // node's namespace and name, with the one expansion the runtime uses. Safe
+    // here because the two things that would make it wrong are already
+    // refusals: a remapped node (above) and a component no single node runs.
+    let resolved = match resolve_written(row, component, nodes) {
+        Ok(r) => r,
+        Err(why) => return refused(row, why, notes),
+    };
+    let Some(key) = key_of(row, Some(&resolved)) else {
         return refused(
             row,
             format!(
-                "this {} registers on `{source}`, which is not an absolute name. A contract \
-                 states RESOLVED names, and resolving `{source}` needs the node's namespace AND \
-                 its remappings -- neither of which reaches this reader per endpoint. Write the \
-                 name absolutely at the call site, or declare the endpoint the contract already \
-                 names",
+                "this {} registers on `{source}`, which resolves to no ROS name",
                 row.kind.tag()
             ),
             notes,
@@ -331,8 +417,8 @@ fn attribute(
     if matches != 1 || registered != 1 {
         let why = if matches == 0 {
             format!(
-                "no {} in this image's contract carries type `{}` on `{source}`. The contract \
-                 describes: {}",
+                "no {} in this image's contract carries type `{}` on `{resolved}` (written \
+                 `{source}`). The contract describes: {}",
                 row.kind.tag(),
                 key.1,
                 describe(&of_kind),
@@ -471,10 +557,26 @@ pub fn observe_registrations(
         (String, Key),
         (bool, Option<crate::entity_inventory::ObservedBufferedRow>),
     > = BTreeMap::new();
+    // Issue 2927 -- per component, why each of its probed subscriptions could
+    // not be attributed, so a row left unobserved names the cause that fired.
+    let mut refusals: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let probed: BTreeSet<String> = joined
+        .inventory
+        .components()
+        .into_iter()
+        .map(|c| c.component.clone())
+        .collect();
     if joined.contract_seen {
         for c in joined.inventory.components() {
             for r in c.declaration.entities() {
-                if r.kind != EntityKind::Subscription || r.contract_refusal.is_some() {
+                if r.kind != EntityKind::Subscription {
+                    continue;
+                }
+                if let Some(why) = &r.contract_refusal {
+                    refusals
+                        .entry(c.component.clone())
+                        .or_default()
+                        .push(why.clone());
                     continue;
                 }
                 let (Some(obs), Some(k)) = (r.in_place_capable, key_of(r, r.name.as_deref()))
@@ -512,9 +614,11 @@ pub fn observe_registrations(
                     observed += 1;
                     return r.clone();
                 }
-                let obs = key_of(r, r.name.as_deref())
-                    .filter(|k| per_key.get(k) == Some(&1))
-                    .and_then(|k| seen.get(&(c.component.clone(), k)).copied());
+                let key = key_of(r, r.name.as_deref());
+                let obs = key
+                    .as_ref()
+                    .filter(|k| per_key.get(*k) == Some(&1))
+                    .and_then(|k| seen.get(&(c.component.clone(), k.clone())).copied());
                 match obs {
                     Some((v, buffered)) => {
                         observed += 1;
@@ -526,7 +630,16 @@ pub fn observe_registrations(
                     }
                     None => {
                         unobserved += 1;
-                        r.clone()
+                        EntityDecl {
+                            observation_refusal: Some(why_unobserved(
+                                &c.component,
+                                key.as_ref(),
+                                &per_key,
+                                &probed,
+                                refusals.get(&c.component),
+                            )),
+                            ..r.clone()
+                        }
                     }
                 }
             })
@@ -541,6 +654,44 @@ pub fn observe_registrations(
         inventory: target.with_components(rows_out),
         observed,
         unobserved,
+    }
+}
+
+/// Issue 2927 -- the cause that left one target subscription without a
+/// registration observation, in the reader's terms.
+fn why_unobserved(
+    component: &str,
+    key: Option<&Key>,
+    per_key: &BTreeMap<Key, usize>,
+    probed: &BTreeSet<String>,
+    refused: Option<&Vec<String>>,
+) -> String {
+    let Some(k) = key else {
+        return "this row carries no absolute name and type to look an observation up by".into();
+    };
+    if per_key.get(k).copied().unwrap_or(0) > 1 {
+        return format!(
+            "{} subscriptions of `{}` on `{}` in component `{component}` share one key, so an \
+             observation cannot be given to one of them",
+            per_key[k], k.1, k.2
+        );
+    }
+    if !probed.contains(component) {
+        return format!(
+            "no current probe sidecar describes component `{component}` (none was written, or \
+             it is stale)"
+        );
+    }
+    match refused {
+        Some(why) if !why.is_empty() => format!(
+            "the contract join did not attribute component `{component}`'s probed \
+             subscription(s): {}",
+            why.join("; ")
+        ),
+        _ => format!(
+            "component `{component}`'s probe records no subscription of `{}` on `{}`",
+            k.1, k.2
+        ),
     }
 }
 
@@ -792,11 +943,11 @@ mod tests {
         );
     }
 
-    /// A relative spelling is NOT resolved here. `chatter` and `/chatter` name
-    /// the same endpoint only in the root namespace with no remaps, and this
-    /// reader is told neither per endpoint.
+    /// Issue 2927 -- a relative spelling IS resolved, against the namespace and
+    /// name of the one node that runs the component, so `chatter` in the root
+    /// namespace joins `/chatter`.
     #[test]
-    fn a_relative_topic_refuses_rather_than_being_resolved() {
+    fn a_relative_topic_resolves_against_its_nodes_namespace() {
         let m = model_yaml("listener", "/chatter", "std_msgs/msg/String", "");
         let p = probe(
             "listener",
@@ -811,9 +962,92 @@ mod tests {
             &nros_orchestration_ir::overlay::LoadedModel::bare(m.clone()),
         );
         let row = &rows_of(&j.inventory)[0];
-        assert_eq!(row.depth, None);
-        let why = row.contract_refusal.clone().unwrap();
-        assert!(why.contains("not an absolute name"), "{why}");
+        assert_eq!(row.depth, Some(1), "{:?}", row.contract_refusal);
+        assert_eq!(row.name.as_deref(), Some("/chatter"));
+    }
+
+    /// Issue 2927 -- the tutorial's shape: node `sensor_node` in `/sensor`,
+    /// subscription written `reading`, contract naming `/sensor/reading`. The
+    /// QoS joins, and so does the probe's registration observation, which is
+    /// what the model row's `registration_path` was missing.
+    #[test]
+    fn a_namespaced_relative_subscription_joins_and_lends_its_observation() {
+        let text = "meta:\n\
+             \x20 version: 1\n\
+             structure:\n\
+             \x20 nodes:\n\
+             \x20   /sensor/sensor_node:\n\
+             \x20     scope: system.launch.xml\n\
+             \x20     pkg: demo\n\
+             \x20     exec: sensor_node\n\
+             \x20     node_name: sensor_node\n\
+             \x20     namespace: /sensor\n\
+             \x20 topics:\n\
+             \x20   /sensor/reading:\n\
+             \x20     type: std_msgs/msg/String\n\
+             \x20     sub:\n\
+             \x20     - /sensor/sensor_node/ep\n\
+             contracts:\n\
+             \x20 sub_endpoints:\n\
+             \x20   /sensor/sensor_node/ep:\n";
+        let m = SystemModel::from_yaml_str(&format!("{text}{QOS_DEPTH_1}\n")).expect("parses");
+        let loaded = nros_orchestration_ir::overlay::LoadedModel::bare(m);
+        let p = probe(
+            "sensor_node",
+            vec![observed_sub("on_reading", Some("reading"), Some(true))],
+        );
+        let j = join(&p, &loaded);
+        let row = &rows_of(&j.inventory)[0];
+        assert_eq!(row.depth, Some(1), "{:?}", row.contract_refusal);
+        assert_eq!(row.name.as_deref(), Some("/sensor/reading"));
+
+        let target = EntityInventory::from_model("model", &loaded).unwrap();
+        let o = observe_registrations(&target, &p, &loaded);
+        assert_eq!(model_row_observation(&o.inventory), Some(true));
+        assert_eq!((o.observed, o.unobserved), (1, 0));
+
+        // A private name resolves under the node: `~/reading` is
+        // `/sensor/sensor_node/reading`, which this contract does not name.
+        let private = probe(
+            "sensor_node",
+            vec![probe_sub(
+                "std_msgs/msg/String",
+                "on_reading",
+                Some("~/reading"),
+            )],
+        );
+        let why = rows_of(&join(&private, &loaded).inventory)[0]
+            .contract_refusal
+            .clone()
+            .expect("a different endpoint");
+        assert!(why.contains("/sensor/sensor_node/reading"), "{why}");
+    }
+
+    /// Issue 2927 -- a relative name resolves only when ONE node runs the
+    /// component; several, or none, leave no single namespace, and say so.
+    #[test]
+    fn a_relative_name_needs_exactly_one_node_for_its_component() {
+        let row = probe_sub("std_msgs/msg/String", "on_x", Some("x"));
+        let mut nodes = NodeNames {
+            remapped: BTreeSet::new(),
+            by_component: BTreeMap::new(),
+        };
+        nodes
+            .by_component
+            .insert("c".into(), vec![("/a".into(), "c".into())]);
+        assert_eq!(resolve_written(&row, "c", &nodes).unwrap(), "/a/x");
+        nodes
+            .by_component
+            .get_mut("c")
+            .unwrap()
+            .push(("/b".into(), "c".into()));
+        let why = resolve_written(&row, "c", &nodes).unwrap_err();
+        assert!(why.contains("ambiguous"), "{why}");
+        let why = resolve_written(&row, "d", &nodes).unwrap_err();
+        assert!(why.contains("no node"), "{why}");
+        nodes.remapped.insert("c".into());
+        let why = resolve_written(&row, "c", &nodes).unwrap_err();
+        assert!(why.contains("remaps"), "{why}");
     }
 
     /// A node the launch description REMAPS refuses every one of its rows,
@@ -1061,16 +1295,11 @@ mod tests {
             "std_msgs/msg/String",
             "      remaps:\n      - from: /chatter\n        to: /other\n",
         );
-        let cases: [(&SystemModel, EntityDecl, &str); 5] = [
+        let cases: [(&SystemModel, EntityDecl, &str); 4] = [
             (
                 &remapped,
                 observed_sub("on_chatter", Some("/chatter"), Some(true)),
                 "remapped node",
-            ),
-            (
-                &plain,
-                observed_sub("on_chatter", Some("chatter"), Some(true)),
-                "relative written name",
             ),
             (
                 &plain,
@@ -1101,6 +1330,13 @@ mod tests {
             );
             assert_eq!(model_row_observation(&o.inventory), None, "{why}");
             assert_eq!((o.observed, o.unobserved), (0, 1), "{why}");
+            // Issue 2927 -- the row names the cause that fired.
+            let reason = rows_of(&o.inventory)
+                .into_iter()
+                .find(|r| r.kind == EntityKind::Subscription)
+                .and_then(|r| r.observation_refusal)
+                .unwrap_or_default();
+            assert!(!reason.is_empty(), "{why}: no reason carried");
         }
     }
 

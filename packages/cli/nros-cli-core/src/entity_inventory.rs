@@ -570,9 +570,13 @@ pub struct EntityDecl {
     /// `None` on every producer but the probe: the `ENTITIES` grammar and
     /// `from_model` both put the topic in `name` already, so there is nothing
     /// to carry twice. WRITTEN, not resolved -- a relative or private spelling
-    /// arrives here verbatim and [`crate::contract_join`] refuses it rather
-    /// than resolving it, because resolution needs the namespace AND the
-    /// remappings and a wrong answer attributes a depth to the wrong endpoint.
+    /// arrives here verbatim. [`crate::contract_join`] resolves it against the
+    /// node's namespace and name from the model (issue 2927), with the
+    /// runtime's own expansion (`nros_core::names::expand_name`). It needs the
+    /// namespace AND the remappings, and both are settled before it resolves:
+    /// a remapped node is refused outright, and a component no single node runs
+    /// is refused as ambiguous, since a wrong answer attributes a depth to the
+    /// wrong endpoint.
     pub source_topic: Option<String>,
     /// phase-454 W12 -- why this row carries no contract QoS.
     ///
@@ -586,6 +590,11 @@ pub struct EntityDecl {
     /// sizing descriptor) publishes the prose to whoever sizes a buffer from
     /// this endpoint, rather than to a build log nobody kept.
     pub contract_refusal: Option<String>,
+    /// Issue 2927 -- why this subscription carries no REGISTRATION
+    /// observation on the model road: the specific reason the contract join
+    /// could not attribute the probe's row to it. `None` where the row was
+    /// observed, or where no join ran.
+    pub observation_refusal: Option<String>,
     /// phase-457 W3 -- can THIS endpoint's registration dispatch out of the
     /// backend's own receive slot? `None` = nobody observed it.
     ///
@@ -681,6 +690,7 @@ impl EntityDecl {
             arrival_rate: None,
             source_topic: None,
             contract_refusal: None,
+            observation_refusal: None,
             // phase-457 W3 -- "nobody observed this". Only the probe road sets
             // it, and only for a subscription.
             in_place_capable: None,

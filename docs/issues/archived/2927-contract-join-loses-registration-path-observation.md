@@ -1,7 +1,9 @@
 ---
 id: 2927
 title: "Once a contract names a subscription by its resolved name, the probe's registration observation no longer joins, so the row is priced as buffered"
-status: open
+status: resolved
+resolved: 2026-12-05
+resolved_in: "the contract join resolves a written relative name against its node's namespace"
 type: bug
 area: [sizing, cli, orchestration, memory]
 severity: low
@@ -64,3 +66,62 @@ the "before" image's, less what the contract's depths save.
 
 Issue 2926, the same replay. The tutorial chapter's RAM claim broke in all
 three tracks.
+
+## Progress (2026-12-05)
+
+**The key.** The probe's sidecar records the subscription's written name with
+its kind (`{"value": "reading", "kind": "relative"}`), and the CLI kept only the
+value. `contract_join` keyed on that and refused any name that is not
+absolute, so the probe row never matched the contract's `/sensor/reading` and
+its observation never reached the model row. Without a contract no join runs,
+which is why the observation survived there.
+
+**The fix (draft).**
+- **The join resolves the written name** against the namespace and name of
+  the one node that runs the component (from the model's node FQN), with
+  `nros_core::names::expand_name`. That is the runtime's own expansion,
+  moved from `nros-node::names` into `nros-core` so the build tooling reaches
+  the same spelling; `nros-node` re-exports it. It resolves only where the
+  answer is certain:
+  - a remapped node is still refused;
+  - a component run by several nodes, or by none, is refused as ambiguous.
+- **A row left unobserved now carries the cause that fired**
+  (`EntityDecl::observation_refusal`), and the descriptor prints it instead of
+  the five-cause list.
+
+Unit tests:
+- `a_namespaced_relative_subscription_joins_and_lends_its_observation` (the
+  tutorial's shape);
+- `a_relative_name_needs_exactly_one_node_for_its_component`;
+- `a_relative_topic_resolves_against_its_nodes_namespace`.
+
+## Resolution (2026-12-05)
+
+**The scratch workspace.** No in-tree workspace has the tutorial's shape, so
+one was built for this check:
+- `nros new sensor_ws --board mps2-an385-freertos --lang rust --template listener`;
+- its subscription rewritten to the relative `chatter`;
+- a launch file putting the node in `/sensor`;
+- the scaffold's contract moved beside the launch file, naming
+  `/sensor/chatter`;
+- a `linux` host image declared for the census.
+
+It was built three ways. `EXECUTOR_BACKING` comes from the image's symbol
+table, and `registration_path` from the subscription's descriptor row:
+
+| build | `registration_path` | `EXECUTOR_BACKING` |
+| --- | --- | --- |
+| no contract | `in_place` | 31,552 |
+| contract, CLI at the main tip | refused (the five-cause text) | 42,856 |
+| contract, this fix | `in_place` | 31,552 |
+
+- **The issue reproduces** on the main tip, and with the fix the contract
+  image equals the contract-less one.
+- **The size of the refusal:** +11,304 bytes on this image. The tutorial's
+  image measured +3,072, but it differs in this image's receive region.
+- **No depth saving here.** This contract states only `durability`, so the
+  equality is exact.
+
+**Not re-measured: the tutorial chapter** (`book/src/tutorial/tell-the-build.md`).
+That book re-measure is a separate docs item, together with issue 2926's.
+
