@@ -1,7 +1,9 @@
 ---
 id: 3105
 title: "A deadline's grace SIGKILL lands mid-core-dump, so an abort reads as 137, \"alive at the deadline\""
-status: open
+status: resolved
+resolved: 2026-12-05
+resolved_in: "the router probe stops its router with nros_stop_pid, and the runner image carries deadline.sh beside zenohd.sh"
 type: bug
 severity: high
 area: [testing, gates, scripts]
@@ -9,7 +11,7 @@ related: [issue-2973, issue-1723, issue-1741, phase-488]
 found: 2026-12-04
 ---
 
-**Remaining (2026-12-05):** the deadline.sh copy for the runner image. The rclcpp boot check is fixed (54b87c8d60).
+**Resolved (2026-12-05):** both halves; see "The router probe (2026-12-05)" below. The rclcpp boot check was fixed in 54b87c8d60.
 
 ## What happened
 `build::check::cpp-runtime` went red in a `ci gate` on a loaded host, in
@@ -82,10 +84,39 @@ Swept with `git grep -nE '\b137\b' -- scripts just` and every
   `ci/docker/runner-context.golden/Dockerfile.golden`), so sourcing
   `deadline.sh` from it changes the runner image. That is a follow-up: copy
   `deadline.sh` in beside it and replace the reaper with `nros_stop_pid`.
-  This issue stays open until that lands.
+  It landed on 2026-12-05; see below.
 - `scripts/bench/threadx-linux-starvation.sh`,
   `scripts/check-hook-repo-side-effects.sh` and `scripts/ci/gate-host-lock.sh`
   read 124 and 137 as a hang, i.e. FAILURE. A crash that reads as a hang is
   still red, so they are not affected.
 - Rust (`nros_tests::process::deadline`): no reader treats a SIGKILL as
   success.
+
+## The router probe (2026-12-05)
+
+`scripts/dev/zenohd.sh` `nros_router_alive_after` now stops its router with
+`deadline.sh`'s `nros_stop_pid` instead of its own TERM-then-KILL reaper. A
+router still writing its core dump when the 3 s grace ends is waited for, and
+reports its own signal (134 for SIGABRT), so it reads as NOT running. A 137
+now comes only from a router that ignored the TERM and was not dumping, which
+still reads as running.
+
+- **Where the helper is found:** the function sources `deadline.sh` on first
+  use, from beside itself (the runner image) or from `../lib/` (a checkout).
+- **The image:** `scripts/ci/lib/image-context.sh` copies
+  `scripts/lib/deadline.sh` into the runner context beside `zenohd.sh`, and the
+  Dockerfile copies it to `/opt/nros-ros/`. The golden
+  (`ci/docker/runner-context.golden/`) and
+  `check-runner-context-golden`'s copy list include it.
+- **Tests:** `tests/router-alive-probe-tests.sh` has two new cases.
+  - A stand-in that ignores the TERM and is still dumping core (a fake `/proc`
+    says `CoreDumping: 1`) past the grace reads as not running.
+  - The image layout, with `zenohd.sh` beside `deadline.sh` in a shell that has
+    not sourced the helper, still finds it.
+- **Mutation:** with the old reaper restored, the dump case fails
+  (`rc=0, want 1`) and the other 7 pass.
+
+**What it takes:** the runner image must be rebuilt for its build-time router
+check to use the new probe. Until then, the image's
+`RUN ... nros_router_alive_after 3 ...` runs the old copy baked into it.
+
