@@ -9,7 +9,7 @@ related: [phase-578, 1009, 2315]
 found: 2026-11-30
 ---
 
-**Remaining (2026-12-06):** the QEMU half (forward the guest's baked locator to the run's own router) and the acceptance run on `mps2-an385-freertos`. The host half is done (below).
+**Remaining (2026-12-06):** the acceptance measurement as written: two `nros test` runs at once, each with a subscriber on its own router. The host and QEMU halves are done and measured one run at a time (below).
 
 ## What happens
 
@@ -71,11 +71,42 @@ a router already listening, and hands the image the address as
 stops it, and only it, when the image ends. `nros test` passes `--router own`
 for every local test.
 
-An emulator keeps `auto`'s router for now: it dials the locator its image was
-built with, so pointing it elsewhere needs the QEMU forward above. The run
-says so on stderr. An XRCE agent is unchanged.
+An XRCE agent is unchanged.
 
 Measured on the host: the linux talker example, run by `nros test` while a
 `rmw_zenohd` held `tcp/127.0.0.1:7447`, passed with its own router on
 `tcp/127.0.0.1:45675`. The image's boot line read `locator
 tcp/127.0.0.1:45675 (env)`, and the port was closed once the run ended.
+
+## QEMU half (2026-12-06)
+
+An emulator on QEMU's user network reaches the run's own router through a
+guest forward of the address its image dials. The plan's `nic` gains
+`guestfwd=tcp:<locator host>:<port>-cmd:<nros> dev relay 127.0.0.1:<own
+port>`. `nros dev relay` is a dev-tier verb (RFC-0117), so no `socat` or
+`netcat` is needed on the host.
+
+Three facts were measured on `mps2-an385-freertos`, the talker example:
+
+- QEMU refuses a guest forward on its own host alias, `10.0.2.2`, which is
+  exactly what an emulated image dials ("Conflicting/invalid host:port in
+  guest forwarding rule"). The run therefore moves the alias to
+  `host=10.0.2.254`, which frees `10.0.2.2` for the forward. A board whose
+  `nic` states its own `net=` or `host=` is left alone and served as `auto`
+  serves it.
+- A `tcp:` forward target would be one connection, opened when QEMU starts.
+  The `cmd:` target starts one relay per guest connection.
+- QEMU forks the relay twice, so it is not in the run's process tree. It
+  ends with its connection: when QEMU exits, and at the latest when the
+  run stops its own router.
+
+Measured:
+
+- With nothing on 7447, `nros test` passed, which it can only do through
+  the forward.
+- With a bystander `rmw_zenohd` on 7447, `nros run --router own` ran for
+  60 s. Its relay (the one naming the run's own port) was killed after
+  about 8 s of publishing. QEMU started a second relay for the guest's
+  re-dial, and that relay stayed connected to the run's own router until
+  the end. Publishing ran from message 1 to message 57 with no gap. No
+  relay was left after the run.
