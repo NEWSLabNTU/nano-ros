@@ -10,7 +10,6 @@ found: 2026-11-30
 ---
 
 **Remaining (2026-12-06):**
-- The acceptance measurement as written: two `nros test` runs at once, each with a subscriber on its own router. The host and QEMU halves are done and measured one run at a time (below).
 - Under a QEMU forward, the guest's gateway (`10.0.2.2` on every QEMU board) stays reachable inside the network: the forwarded router answered there. Traffic the gateway routes off-subnet is untested with the host alias moved.
 
 ## What happens
@@ -133,3 +132,24 @@ Asked for (`nros run --router own`), such a run is refused, naming the
 reason (for the alias, the key, its value and the file). Chosen by
 `nros test`, it runs as `--router auto` would, and the test's line and
 summary say `NOT isolated: <reason>`, so a cross-talk red is explainable.
+
+## Acceptance (2026-12-06)
+
+Two runs at once, a `rmw_zenohd` bystander on 7447, and a
+`demo_nodes_cpp listener` on each run's own router and on the bystander.
+On each side the listener was connected through a session file naming that
+router. The runs are `nros run --router own --timeout`, the same
+isolation path `nros test` takes: `nros test` ends at its first expected
+line, too soon for a subscriber to join. Each pair was started a few
+seconds apart, so the two talkers' counters differ while both publish.
+
+| pair | A's listener | B's listener | bystander's listener |
+| --- | --- | --- | --- |
+| linux talker, two workspaces | 25 samples, `Hello World` 17-41 | 25 samples, 13-37 | 0 |
+| mps2-an385-freertos talker, QEMU | 17 samples, 51-67 | 25 samples, 10-34 | 0 |
+
+Each listener saw one unbroken counter sequence with no value twice, so it
+saw its own run's samples only. The bystander saw nothing. A stock
+`ros2 topic echo` received no sample from the nano-ros talker here, though
+`ros2 topic list` showed `/chatter` on the same router. That is the
+measurement's tool, not this issue, and is not investigated here.
