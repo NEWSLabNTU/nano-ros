@@ -151,5 +151,11 @@ the path and links the example.
    first answer and is never asked again, so both runs report `steps 0`,
    while ASI's acceptance covers every later re-sync. It waits on the next
    release dispatch.
-3. Evidence of a later re-sync once 2866 is in: a run whose stamp line
-   reports `steps` above 0.
+3. Evidence of a later re-sync once 2866 is in: after an SNTP server step on
+   the AN536 lane (`sntp-server.py --step-after-seconds`), a stamp line after
+   the next board re-ask shows the stepped epoch. (Revised 2026-12-05: the
+   earlier criterion, a stamp line reporting `steps` above 0, cannot be met by
+   design, because
+   [RFC-0141 D2](../design/0141-wall-clock-source.md) does not count a
+   same-source board re-answer as a step. The ASI side builds the matching
+   run.)
