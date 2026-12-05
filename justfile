@@ -957,6 +957,13 @@ _require-worktree-provisioning:
     source scripts/build/launch-resolve-stale.sh
     NROS_CLI= nros_cli_bin --checkout-only >/dev/null \
         || missing+=("binary     nros (this checkout's CLI)              -> just setup-cli")
+    # Issue 3123 — a store tool held at a version other than this checkout's
+    # pin is left off PATH by activate.sh, whose one notice gate runners send
+    # to /dev/null. Report it HERE, in the lane's own log: a `required` row
+    # refuses the lane, an `opt-in` one (sccache, xrce-agent) is a loud
+    # warning and the lane goes on.
+    bash scripts/check/check-store-pins.sh --live \
+        || missing+=("store      a required tool is off its pin, or the index could not be read (the store-pins lines above say which)")
     [ -x "$(nros_launch_resolve_built_bin .)" ] \
         || missing+=("binary     nros-launch-resolve                     -> just setup-launch-resolve")
     # phase-478 D1.3 — the third thing a fresh worktree lacks is the repo's
