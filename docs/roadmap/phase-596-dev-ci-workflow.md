@@ -136,9 +136,10 @@ Measured before R1 and after R4. Each item says which metric it moves.
 - **Issue:** [#5203](https://github.com/NEWSLabNTU/nano-ros/issues/5203)
 - **Owner:** nros 241.
 - Self-hosted runners register with `--ephemeral`.
-- **Acceptance:** two consecutive jobs on one runner see no file from each other. The fixture
-  volume (`nros-runner-fixtures` / `-queue`, linked from `_work/<repo>/nros-fixture-tree`) is
-  excluded by design: it keeps the run-matrix fixture tree warm between jobs (#5427).
+- **Acceptance:** two consecutive jobs on one runner see no file from each other, the run-matrix
+  fixture tree included: job 2 sees nothing job 1 built. No build output is kept between jobs;
+  the shared compiler cache (W6) keeps a clean build fast. The cost is measured: one tier-1 job's
+  wall time with the warm tree against a clean tree with the shared cache.
 - **Progress:**
   - On main from #5427: `_work` is a per-container volume removed with its container, the
     fixture tree is on its own role-keyed volume, and every self-hosted job starts with "The
@@ -153,9 +154,20 @@ Measured before R1 and after R4. Each item says which metric it moves.
     runner-fresh-workspace`. It is pinned to host 241's runners.
   - Runner hosts: 241 (`nros-heavy`, `nros-queue`) and 118. Neither has #5427 rolled out
     yet: on 241 `docker volume ls` still shows `nros-runner-work` and no fixture volume.
-  - Open: roll #5427 out on 241 (after the nros12 release) and run the probe there; 118's
-    rollout is its owner's and the user's call; removing the old `nros-runner-work` volumes
-    deletes data and needs the user's OK after a green probe.
+  - 2026-12-05, the user's ruling: "the runner should clean up the env before running the
+    next task. The cache is now moved to the shared cache server." So the warm fixture tree is
+    retired. It now lives in the job's own `_work` (`_work/<repo>/nros-fixture-tree`) and goes
+    with the job. `fixture-tree.sh sync` removes every untracked and ignored file at job
+    start (`git clean -ffdx`, and in each initialised submodule), so a runner whose tree
+    persists starts clean too; this replaces the 7-day periodic cold run. The role-keyed
+    `nros-runner-fixtures` volume, its link and its store are gone, and `SCCACHE_BASEDIRS`
+    names both build roots under `_work`. The probe plants in the fixture tree and searches
+    it, through a link if a runner still has one. This also closes the release-branch case
+    (issue 3122): a release job no longer inherits main's untracked files.
+  - Open: roll this out on 241 (after the nros12 release) and run the probe there, then
+    measure the tier-1 cost; 118's rollout is its owner's and the user's call; removing the
+    old `nros-runner-work` and `nros-runner-fixtures` volumes deletes data and needs the
+    user's OK after a green probe.
 
 ### W6 — R3: shared compiler cache synced through the lab NAS (D5)
 

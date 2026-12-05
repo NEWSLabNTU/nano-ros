@@ -57,10 +57,10 @@
 #              after the fact, and the entrypoint's exit 78 ("these labels can
 #              never be true here") is precisely the code that must not be lost.
 #   --sweep    sweep the runner's VOLUMES in a throwaway container from the
-#              image (issue 2191), then exit. The fixture tree lives in
-#              `nros-runner-fixtures`, which only a container mounts, so a sweep on
-#              the host — what `runner-loop-container.sh` ran between jobs —
-#              swept the operator's own checkout instead and never reached it.
+#              image (issue 2191), then exit. The caches live in volumes only
+#              a container mounts, so a sweep on the host — what
+#              `runner-loop-container.sh` ran between jobs — swept the
+#              operator's own checkout instead and never reached them.
 #   --check    print what would happen, touch nothing
 #
 # With neither --build nor --run, does both.
@@ -100,7 +100,6 @@ while [ $# -gt 0 ]; do
 done
 . "$REPO_ROOT/scripts/lib/runner-name.sh"
 . "$REPO_ROOT/scripts/lib/runner-tmpfs.sh"
-. "$REPO_ROOT/scripts/lib/runner-fixture-volume.sh"
 . "$REPO_ROOT/scripts/lib/runner-host-label.sh"
 NAME="$(nros_require_runner_name runner-container)"
 
@@ -122,16 +121,19 @@ if [ "$DO_BUILD" -eq 0 ] && [ "$DO_RUN" -eq 0 ] && [ "$DO_SWEEP" -eq 0 ]; then D
 # `--drop-job` removes it after the container exits. It sits on the store root,
 # the disk the operator chose for runner data, NOT under the engine's data
 # root on `/`, where an anonymous volume would (241's review of #5242).
-# The fixture tree, the one thing worth keeping, is the role-keyed named volume
-# below (scripts/lib/runner-fixture-volume.sh), mounted `nocopy` like any bind
-# store: without it Docker copies the image's directory into an EMPTY volume
-# on first mount and hands the bind directory to the image's uid (host 241's
-# `work-queue`, 2026-11-14; runner-store.sh `ensure`). The toolchain volumes
-# keep the copy: on a fresh host it is what puts the image's cargo and rustup
-# into them.
+# The run-matrix fixture tree lives in that `_work` too
+# (`_work/<repo>/nros-fixture-tree`), so it goes with the job: no build output
+# outlives the job that made it (the user's ruling, 2026-12-05). It is no
+# longer a named volume kept warm between jobs; the shared compiler cache
+# (#5202, below) is what keeps a cold build fast. A host that ran the warm
+# tree still has `nros-runner-fixtures` / `-queue`; removing them is the
+# operator's call. `_work` is mounted `nocopy` like any bind store: without it
+# Docker copies the image's directory into an EMPTY volume on first mount and
+# hands the bind directory to the image's uid (host 241's `work-queue`,
+# 2026-11-14; runner-store.sh `ensure`). The toolchain volumes keep the copy:
+# on a fresh host it is what puts the image's cargo and rustup into them.
 VOLUME_ARGS=(
     -v "nros-runner-job-$NAME:/home/runner/_work:nocopy"
-    -v "$(nros_runner_fixture_volume "$LABELS"):/home/runner/fixture-tree:nocopy"
     -v "nros-runner-cargo:/home/runner/.cargo"
     -v "nros-runner-sccache:/home/runner/.cache/sccache"
     -v "nros-runner-nros:/home/runner/.nros"
@@ -188,7 +190,11 @@ run_or_echo() {
 
 if [ "$DO_BUILD" -eq 1 ]; then
     echo "runner-container: building $IMAGE (labels: $LABELS)"
-    run_or_echo "$ENGINE" build -t "$IMAGE" "$CONTEXT"
+    run_or_echo "$ENGINE" build --label nano-ros.runner-image=1 -t "$IMAGE" "$CONTEXT"
+    # #5203 -- a rebuild leaves the previous image untagged. Only THIS image's
+    # untagged predecessors go (dangling, carrying our label): never a global
+    # prune, which on a shared host reaches other users' images.
+    run_or_echo "$ENGINE" image prune -f --filter label=nano-ros.runner-image=1 >/dev/null || true
     echo "  NOTE: the image carries the RUNNER, not the toolchain and not this"
     echo "  checkout. Both live in PERSISTENT VOLUMES, populated once by:"
     echo "      just runner-bootstrap $LABELS"
@@ -312,7 +318,6 @@ if [ "$DO_RUN" -eq 1 ]; then
         -e NROS_RUNNER_HOST="${NROS_RUNNER_HOST:-}" \
         -e NROS_RUNNER_MIN_FREE_GIB="${NROS_RUNNER_MIN_FREE_GIB:-}" \
         -e GH_REPO="${GH_REPO:-NEWSLabNTU/nano-ros}" \
-        -e NROS_FIXTURE_TREE_HOME=/home/runner/fixture-tree \
         -e NROS_RUNNER_FRESH_WORK=1 \
         --env-file "$TOKEN_FILE" \
         -e RUNNER_NAME="${RUNNER_NAME:-$NAME}" \
@@ -338,9 +343,10 @@ if [ "$DO_RUN" -eq 1 ]; then
 fi
 
 if [ "$DO_SWEEP" -eq 1 ]; then
-    # What runs inside: the persistent fixture tree is the checkout to sweep
-    # (its host target dirs are cargo-sweep's subject), and `_work` is the
-    # runner work dir (`_temp`, `_actions`). The RULES are origin/main's
+    # What runs inside: the last job's fixture tree, if its `_work` still
+    # exists, is the checkout to sweep, and `_work` is the runner work dir
+    # (`_temp`, `_actions`). The caches (sccache, cargo, the SDK store) are
+    # what persists, and what the sweep is for. The RULES are origin/main's
     # (#5346, scripts/lib/current-sweep.sh): the tree is at the last job's
     # commit, which after a release-branch job predates main's sweep. The lib
     # itself is read from origin/main too, so this works whatever commit the
@@ -354,8 +360,8 @@ if [ "$DO_SWEEP" -eq 1 ]; then
     SWEEP_SH='
 export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
 src="${NROS_SRC:-/home/runner/src/nano-ros}"
-work="${NROS_RUNNER_WORK_DIR:-/home/runner/fixture-tree}"
-tree="$work/${GH_REPO##*/}"
+work="${NROS_RUNNER_WORK_DIR:-/home/runner/_work/${GH_REPO##*/}}"
+tree="$work/nros-fixture-tree"
 root="$src"
 [ -e "$tree/.git" ] && root="$tree"
 sweep="$root/scripts/ci/runner-sweep.sh"

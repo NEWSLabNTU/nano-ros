@@ -52,11 +52,11 @@
 # fail somewhere less obvious than here.
 set -euo pipefail
 
-# `fixtures-queue` is the merge-queue runner's fixture tree
-# (scripts/lib/runner-fixture-volume.sh); a host running only one role leaves
-# the other's directory empty. There is no `work` store any more (#5203): a
-# job's `_work` is per container (`jobs/<name>`, below). A host
-# that ran an older runner still has `work` and `work-queue` directories and
+# There is no `work` store any more (#5203): a job's `_work` is per container
+# (`jobs/<name>`, below), and the run-matrix fixture tree lives in it, so it
+# goes with the job (the user's ruling, 2026-12-05: every job starts clean).
+# There is no `fixtures` store either. A host that ran an older runner still
+# has `work`, `work-queue`, `fixtures` and `fixtures-queue` directories and
 # volumes; removing them is the operator's call, once the new runner runs.
 #
 # A job's `_work` is NOT an anonymous volume, though it was in #5203's first
@@ -67,7 +67,7 @@ set -euo pipefail
 # under `$ROOT/jobs/<container name>`, as the bind volume
 # `nros-runner-job-<name>`: `--fresh-job` empties and recreates it before a
 # start, and `--drop-job` removes it after the container exits.
-STORES=(fixtures fixtures-queue cargo rustup local cmake sccache nros src)
+STORES=(cargo rustup local cmake sccache nros src)
 ROOT="${NROS_RUNNER_STORE_ROOT:-$HOME/nros-runner}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 IMAGE="${NROS_RUNNER_IMAGE:-nano-ros-runner:local}"
@@ -155,6 +155,74 @@ drop_job() {
     rm -rf "$p"
 }
 
+# --retire [--check]: remove what earlier runner designs left on this host, so
+# no human step keeps the disk bounded (the user's ruling, 2026-12-05: "the
+# runner clean up process should be automated. Otherwise, the leftover files
+# will grow over time"). Run by runner-loop-container.sh before every job.
+#
+#   * RETIRED stores: `work` / `work-queue` (the shared `_work`, before
+#     per-container `_work`) and `fixtures` / `fixtures-queue` (the warm
+#     fixture tree, retired when every job started clean). Each is removed,
+#     volume and directory, once NO container (running or stopped) mounts it;
+#     a volume backed by anything but this root's own directory is reported
+#     and left alone, since it is not ours to judge.
+#   * ORPHANED job dirs: `jobs/<name>` with no container of that name, left by
+#     a loop that was killed or renamed. A live container's is never touched.
+#
+# Deleting an earlier design's data needs the user's OK ONCE per host, before
+# the first run (the same ruling). That OK is recorded as the file
+# `${XDG_CONFIG_HOME:-~/.config}/nano-ros/runner-retire-ok`; without it this
+# prints what it would remove, with sizes, and removes nothing. Orphaned job
+# dirs need no OK: they are this design's own per-job output.
+RETIRED=(work work-queue fixtures fixtures-queue)
+RETIRE_OK="${NROS_RUNNER_RETIRE_OK_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/nano-ros/runner-retire-ok}"
+
+retire() {
+    local check="${1:-}" s v p dev users size apply=1
+    [ "$check" = --check ] && apply=0
+    if [ "$apply" -eq 1 ] && [ ! -f "$RETIRE_OK" ]; then
+        apply=0
+        echo "runner-store: retired stores are listed, not removed: no $RETIRE_OK (the user's one-time OK)"
+    fi
+    for s in "${RETIRED[@]}"; do
+        v="nros-runner-$s" p="$ROOT/$s" dev=""
+        if docker volume inspect "$v" >/dev/null 2>&1; then
+            dev="$(docker volume inspect "$v" --format '{{.Options.device}}' 2>/dev/null || true)"
+            if [ "$dev" != "$p" ]; then
+                echo "runner-store: $v is backed by '${dev:-<not a bind>}', not $p: left alone"
+                continue
+            fi
+            users="$(docker ps -a --filter "volume=$v" --format '{{.Names}}' 2>/dev/null | tr '\n' ' ')"
+            if [ -n "${users// /}" ]; then
+                echo "runner-store: $v is still mounted by: $users- kept until that container is gone"
+                continue
+            fi
+        elif [ ! -d "$p" ]; then
+            continue
+        fi
+        size="$( [ -d "$p" ] && du -sh "$p" 2>/dev/null | cut -f1 || echo 0)"
+        if [ "$apply" -eq 1 ]; then
+            docker volume rm "$v" >/dev/null 2>&1 || true
+            rm -rf "$p" || echo "runner-store: could not remove all of $p" >&2
+            echo "runner-store: retired $s ($size): volume $v and $p removed"
+        else
+            echo "runner-store: would retire $s ($size): volume $v and $p"
+        fi
+    done
+    local d name
+    for d in "$ROOT"/jobs/*/; do
+        [ -d "$d" ] || continue
+        name="$(basename "$d")"
+        docker ps -a --filter "name=^${name}\$" --format '{{.Names}}' 2>/dev/null | grep -qx "$name" && continue
+        if [ "$check" = --check ]; then
+            echo "runner-store: would drop the orphaned job dir $d"
+        else
+            drop_job "$name"
+            echo "runner-store: dropped the orphaned job dir $d (no container named $name)"
+        fi
+    done
+}
+
 # --fresh-job <name>: an EMPTY `_work` for the container about to start, on the
 # store root, as a bind volume.
 fresh_job() {
@@ -170,25 +238,6 @@ fresh_job() {
     echo "runner-store: fresh _work for $name at $ROOT/jobs/$name"
 }
 
-# A host that ran the runner before #5203 kept its fixture tree inside
-# `work/<repo>/nros-fixture-tree` (and `work-queue/...`). Its new home is the
-# `fixtures` (`fixtures-queue`) store. Both are under this root, so moving it
-# is a rename and copies nothing. This OFFERS the command; it never moves
-# data on its own.
-offer_fixture_migration() {
-    local old new tree
-    for pair in "work:fixtures" "work-queue:fixtures-queue"; do
-        old="${pair%%:*}"; new="${pair##*:}"
-        for tree in "$ROOT/$old"/*/nros-fixture-tree; do
-            [ -d "$tree" ] || continue
-            local repo; repo="$(basename "$(dirname "$tree")")"
-            [ -e "$ROOT/$new/$repo" ] && continue
-            echo "  NOTE: a pre-#5203 fixture tree is at $tree, and $ROOT/$new/$repo is absent."
-            echo "        The first run-matrix after this rollout is cold unless it moves (a rename, no copy):"
-            echo "          mv '$tree' '$ROOT/$new/$repo'"
-        done
-    done
-}
 
 ensure() {
     local uid; uid="$(container_uid)"
@@ -230,7 +279,6 @@ ensure() {
         printf '  %-10s %s\n' "$s" "$p"
     done
     mkdir -p "$ROOT/jobs"
-    offer_fixture_migration
     echo "runner-store: ready"
 }
 
@@ -239,8 +287,9 @@ case "${1:-}" in
     --ensure)    ensure ;;
     --fresh-job) fresh_job "${2:?--fresh-job needs the container name}" ;;
     --drop-job)  drop_job "${2:?--drop-job needs the container name}" ;;
+    --retire)    retire "${2:-}" ;;
     --reset)     reset_one "${2:?--reset needs a store name (${STORES[*]})}" ;;
     --reset-all) running && die "a runner container ($IMAGE) is running — stop it first"
                  for s in "${STORES[@]}"; do reset_one "$s"; done ;;
-    *)           die "unknown argument '$1' (--report | --ensure | --fresh-job <name> | --drop-job <name> | --reset <name> | --reset-all)" ;;
+    *)           die "unknown argument '$1' (--report | --ensure | --fresh-job <name> | --drop-job <name> | --retire [--check] | --reset <name> | --reset-all)" ;;
 esac

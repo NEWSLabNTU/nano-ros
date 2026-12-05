@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Gate: the persistent fixture tree is used where it is safe, and only there.
+"""Gate: the fixture tree is used where it is safe, and only there.
 
 phase-489 W6. The self-hosted fixture lanes (run-matrix tier 1 / tier 2, the
-tier-2 nightly) build in a persistent checkout BESIDE the job's own, kept
-across runs by `scripts/ci/fixture-tree.sh`. That only accelerates if every
-piece lines up, and each piece fails silently when it does not:
+tier-2 nightly) build in a checkout BESIDE the job's own, maintained by
+`scripts/ci/fixture-tree.sh`. It was kept warm across runs; since #5203 every
+job starts it clean (the user's ruling, 2026-12-05) and the shared compiler
+cache carries the speed, so the rules below no longer buy a warm tree. They
+still hold the shape every job relies on: the sync happens, the build runs in
+the synced tree at the job's commit, and reports come from this run only.
 
 R1  A job that syncs the tree runs on a SELF-HOSTED runner. A hosted VM has no
     tomorrow; the tree would be built cold every run and nothing would say so.

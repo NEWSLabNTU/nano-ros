@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #
-# A PERSISTENT checkout for the self-hosted fixture lanes. phase-489 W6.
+# The checkout the self-hosted fixture lanes build in. phase-489 W6; since
+# #5203 every job starts it CLEAN (see "EVERY JOB STARTS CLEAN" below).
 #
 # usage: scripts/ci/fixture-tree.sh sync           sweep the tree's disk, then bring it to this job's commit
 #        scripts/ci/fixture-tree.sh reports <dest>  copy THIS run's junit and logs to <dest>
@@ -32,10 +33,9 @@
 # inside that checkout either. It lives BESIDE it:
 #
 #     _work/<repo>/<repo>             actions/checkout, cleaned every job
-#     _work/<repo>/nros-fixture-tree  this tree, kept: on a contained runner a
-#                                     link into the `nros-runner-fixtures`
-#                                     volume, which outlives the container
-#                                     (#5203, link_tree below)
+#     _work/<repo>/nros-fixture-tree  this tree; on a contained runner `_work`
+#                                     is the container's own volume, so the
+#                                     tree goes with it at job end (#5203)
 #
 # The workflow names the same place as the job's run default,
 # `${{ github.workspace }}/../nros-fixture-tree`;
@@ -54,21 +54,23 @@
 #     job initialised, so none sits at an old pin while a provisioning verb
 #     reports it `[already present (skip)]` (the trap self-hosted-clean-tree.sh
 #     describes). Which submodules exist is still `just setup <scope>`'s call.
-#   * RESET what the move between two lines of history invalidates (issue
-#     3122), and nothing else — see `reset_foreign_state` below.
-#   * KEEP every other untracked and ignored file. That is the point: `build/`,
-#     `generated/`, leaf build dirs, the fixture stamp. None of it is trusted —
-#     `just build <lane>` re-derives freshness for every row (cargo/ninja own
-#     edges, the codegen signatures, `probe_inputs_key`), clears the fixture
-#     stamp before building and rewrites it only after a full build, and the
-#     test half's `_require-fixtures` + `_check-fixtures-stale` re-probe every
-#     fixture it runs. A stale artifact rebuilds; a missing one builds.
+#   * REMOVE every untracked and ignored file, in the tree and in each
+#     initialised submodule (`git clean -ffdx`); object stores are kept.
 #
-# A PERIODIC COLD RUN. The incremental path is what users take; the cold path
-# is what a fresh clone takes, and both must work. When the tree is older than
-# NROS_FIXTURE_TREE_MAX_AGE_DAYS (default 7) every untracked and ignored file
-# in it and in its submodules is removed — object stores are kept — and the
-# age restarts. That also bounds what the tree can accumulate.
+# EVERY JOB STARTS CLEAN (#5203, the user's ruling of 2026-12-05: "the runner
+# should clean up the env before running the next task", with the speed coming
+# from the shared compiler cache). This tree used to KEEP its build output
+# between jobs, as a user's checkout does, and reset it only every 7 days. Two
+# things went wrong with that. A warm tree is state one job hands the next, so
+# a result could depend on which job ran before it; and a release-branch job
+# inherited main's untracked leftovers (issue 3122: a file main generates and
+# ignores was neither tracked nor ignored on the release branch). So nothing
+# an earlier job wrote survives into this one. On a contained runner the tree
+# is in the job's own `_work` volume and starts empty anyway; this clean is
+# what makes an uncontained runner, whose tree persists on disk, start the
+# same way. The rustc half of the cold build is served by sccache
+# (scripts/build/shared-cache.sh), whose SCCACHE_BASEDIRS names this tree's
+# path, so a rebuild is a cache hit across jobs and hosts.
 #
 # WHAT `reports` IS FOR — issue 1991
 #
@@ -88,7 +90,6 @@ say() { printf 'fixture-tree: %s\n' "$*"; }
 die() { printf 'fixture-tree: FAIL — %s\n' "$*" >&2; exit 1; }
 
 TREE_NAME=nros-fixture-tree
-BORN_MARK=nros-fixture-tree-born   # under .git/, so no clean removes it
 RUN_MARK=nros-fixture-tree-run-start   # under .git/; its mtime is this run's start
 
 # The tree for a checkout at $1: a SIBLING of it, never inside it.
@@ -119,104 +120,9 @@ reinit_git_dir() {
     fi
 }
 
-# #5203 -- a runner's `_work` is per container now (empty at every job start),
-# so the tree cannot live in it. The container mounts a role-keyed named volume
-# at $NROS_FIXTURE_TREE_HOME, and the sibling path becomes a SYMLINK to
-# `$NROS_FIXTURE_TREE_HOME/<repo>`. Every spelling of the tree (the workflows'
-# `${{ github.workspace }}/../nros-fixture-tree`, `tree_for`) is unchanged.
-# Unset (a developer, an older runner): the sibling is a real directory, as
-# before. A real directory already at the sibling path is left alone.
-link_tree() {  # <checkout>
-    local home="${NROS_FIXTURE_TREE_HOME:-}" link real
-    [ -n "$home" ] || return 0
-    link="$(tree_for "$1")"
-    real="$home/$(basename "$(dirname "$1")")"
-    mkdir -p "$real"
-    if [ -L "$link" ]; then
-        [ "$(readlink "$link")" = "$real" ] && return 0
-        rm -f "$link"
-    elif [ -e "$link" ]; then
-        say "$link is a real directory; using it, not $real"
-        return 0
-    fi
-    ln -s "$real" "$link"
-    say "the tree is $real (named volume), linked from $link"
-}
-
-# ISSUE 3122 — ONE TREE, TWO LINES OF HISTORY
-#
-# The tree serves `main` and a release branch, and "keep every untracked file"
-# assumes the next job's commit agrees with the last one about what those files
-# ARE. Across two lines whose tracked layout differs it does not, and the
-# release's lanes went red twice on what `main` had left:
-#
-#   1. a file `main` generates and IGNORES (`book/src/reference/configuration.md`)
-#      is, to a branch that neither tracks nor ignores it, a stray source page;
-#   2. a leaf `main` restructured (phase-531 W7: four example leaves became
-#      one-package workspaces) kept `main`'s build state (sync-written cargo
-#      config, leaf build dirs) under a layout the branch's older one reads.
-#
-# The rule (nros 241's dry run, which judged the real tree): every path is
-# judged by the CHECKED-OUT commit's rules, so each reset runs AFTER the
-# checkout, when the working `.gitignore` files are that commit's. What the
-# checkout itself cannot settle needs no rule here: measured, `checkout
-# --force` replaces an untracked file where the commit has a directory and an
-# untracked directory where it has a file.
-#
-#   * VISIBLE files — untracked and NOT ignored by the checked-out commit — are
-#     removed (`git clean -fd`, no `-x`). A build output is ignored on every
-#     line that produces it, so this removes nothing a build of THIS commit
-#     made; it removes exactly what another line's rules hid. Single `-f`: a
-#     nested repository (a submodule, a provisioned SDK) is never entered.
-#   * A RESTRUCTURED leaf — a directory where a build root (`Cargo.toml`,
-#     `CMakeLists.txt`, `package.xml`, `system.toml`) was added or removed
-#     between the two commits — loses its ignored state too (`git clean -fdx
-#     -- <dir>`), because that state was written for the other layout. Never the
-#     repository root: a root manifest change would make every run cold.
-#
-# Host git configuration is cleared for both: a `core.excludesFile` would hide
-# paths the commit does not ignore (118's catch on the dry run).
-clean_git() {  # <tree> <git args...>
-    local tree="$1"; shift
-    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null git -C "$tree" "$@"
-}
-
-BUILD_ROOTS='Cargo.toml CMakeLists.txt package.xml system.toml'
-
-# restructured_leaves <tree> <before> <want>: each directory (not the root)
-# holding a build root that one commit has and the other does not, once.
-restructured_leaves() {
-    local tree="$1" before="$2" want="$3" path dir base
-    git -C "$tree" diff --no-renames --name-only --diff-filter=AD "$before" "$want" |
-        while IFS= read -r path; do
-            base="${path##*/}"
-            case " $BUILD_ROOTS " in *" $base "*) ;; *) continue ;; esac
-            dir="${path%/*}"
-            [ "$dir" != "$path" ] && printf '%s\n' "$dir"
-        done | LC_ALL=C sort -u
-}
-
-# reset_foreign_state <tree> [restructured dir...]: the two resets above.
-reset_foreign_state() {
-    local tree="$1"; shift
-    local visible n=0 dir
-    visible="$(clean_git "$tree" clean -fdn)"
-    if [ -n "$visible" ]; then
-        n="$(printf '%s\n' "$visible" | wc -l)"
-        say "removing $n untracked path(s) this commit neither tracks nor ignores (issue 3122):"
-        printf '%s\n' "$visible" | sed 's/^Would remove /  /' | head -20
-        [ "$n" -le 20 ] || say "  ... and $((n - 20)) more"
-        clean_git "$tree" clean -fdq
-    fi
-    for dir in "$@"; do
-        [ -n "$(clean_git "$tree" clean -fdxn -- "$dir")" ] || continue
-        say "resetting $dir: its build root moved between the two commits (issue 3122)"
-        clean_git "$tree" clean -fdxq -- "$dir"
-    done
-}
 
 sync_tree() {
-    local src="$1" tree="$2" max_age_days="$3"
+    local src="$1" tree="$2"
     [ -e "$src/.git" ] || die "no checkout at $src"
     src="$(cd "$src" && pwd -P)"
     mkdir -p "$tree"
@@ -245,15 +151,13 @@ sync_tree() {
         # Unreadable git METADATA (a killed job, a corrupt store). The build
         # output is not affected: re-create the git dir alone; the checkout
         # below restores tracked content over the worktree.
-        say "the tree's git dir is unreadable — re-initialising it (build output kept)"
+        say "the tree's git dir is unreadable — re-initialising it"
         reinit_git_dir "$tree"
         fresh=1
     fi
     # Paths inside the git dir are ASKED of git, never modelled (issue 1336).
-    local born_mark lock
-    born_mark="$(git -C "$tree" rev-parse --path-format=absolute --git-path "$BORN_MARK")"
+    local lock
     lock="$(git -C "$tree" rev-parse --path-format=absolute --git-path index.lock)"
-    [ "$fresh" -eq 0 ] || date +%s > "$born_mark"
     # Every report written from here on is this run's (`reports`).
     : > "$(git -C "$tree" rev-parse --path-format=absolute --git-path "$RUN_MARK")"
     # A lock at job start is a killed job's: one job per runner, one writer.
@@ -275,22 +179,6 @@ sync_tree() {
         rm -f "$stale"
     done
 
-    local born now age_days
-    born="$(cat "$born_mark" 2>/dev/null || echo 0)"
-    now="$(date +%s)"
-    age_days=$(( (now - born) / 86400 ))
-    if [ "$age_days" -ge "$max_age_days" ]; then
-        say "tree is ${age_days}d old (limit ${max_age_days}d): periodic COLD run —"
-        say "  removing every untracked and ignored file; object stores kept"
-        git -C "$tree" clean -ffdxq
-        if [ -f "$tree/.gitmodules" ]; then
-            git -C "$tree" submodule foreach --quiet --recursive 'git clean -ffdxq' || true
-        fi
-        born="$now"
-        echo "$born" > "$born_mark"
-    else
-        say "tree is ${age_days}d old (cold reset at ${max_age_days}d): incremental run"
-    fi
 
     local before=none
     before="$(git -C "$tree" rev-parse -q --verify HEAD 2>/dev/null || echo none)"
@@ -317,10 +205,8 @@ sync_tree() {
     }
     if ! fetch_head; then
         # Readable but unusable (a store missing objects its refs name).
-        say "the tree's git state is unusable — re-initialising its git dir (build output kept)"
+        say "the tree's git state is unusable — re-initialising its git dir"
         reinit_git_dir "$tree"
-        born_mark="$(git -C "$tree" rev-parse --path-format=absolute --git-path "$BORN_MARK")"
-        echo "$born" > "$born_mark"
         : > "$(git -C "$tree" rev-parse --path-format=absolute --git-path "$RUN_MARK")"
         [ -z "$url" ] || git -C "$tree" remote add origin "$url"
         fetch_head
@@ -332,13 +218,6 @@ sync_tree() {
     # rewrites it with a new mtime and re-stales everything built from it —
     # the treadmill a user's pull does not have. Measured in --self-test.
     git -C "$tree" update-index -q --refresh >/dev/null 2>&1 || true
-    # Issue 3122: which leaves the move restructures is a question about the
-    # two commits, so it is asked BEFORE the checkout moves HEAD.
-    local restructured=()
-    if [ "$before" != none ] && [ "$before" != "$want" ]; then
-        mapfile -t restructured < <(restructured_leaves "$tree" "$before" "$want")
-        wait $! || die "could not compare the build roots of $before and $want"
-    fi
     git -C "$tree" checkout -q --force --detach "$want"
     local got
     got="$(git -C "$tree" rev-parse HEAD)"
@@ -348,7 +227,6 @@ sync_tree() {
         git -C "$tree" status --short --untracked-files=no --ignore-submodules=all >&2
         die "tracked files still differ from $want after the checkout"
     fi
-    reset_foreign_state "$tree" "${restructured[@]}"
     if [ "$before" = none ]; then
         say "checked out $want"
     elif [ "$before" = "$want" ]; then
@@ -357,12 +235,22 @@ sync_tree() {
         say "moved $before -> $want ($(git -C "$tree" diff --name-only "$before" "$want" 2>/dev/null | wc -l) path(s) rewritten; the rest keep their mtimes)"
     fi
 
+    # Every job starts clean (#5203): nothing an earlier job built or left
+    # survives, in the tree or in an initialised submodule. `-ff` also removes
+    # a nested repository an earlier job cloned; a submodule's own worktree is
+    # a gitlink path and is kept, and its store is under `.git/modules`.
+    local left
+    left="$(git -C "$tree" clean -ffdxn | wc -l)"
+    git -C "$tree" clean -ffdxq
+
     # Initialised submodules follow the new pins, like a user's
     # `git submodule update` after a pull. Uninitialised ones stay that way.
     if [ -f "$tree/.gitmodules" ] && [ -n "$(git -C "$tree" submodule status 2>/dev/null | grep -v '^-' || true)" ]; then
         git -C "$tree" submodule sync -q --recursive
         git -C "$tree" submodule update --recursive --force
+        git -C "$tree" submodule foreach --quiet --recursive 'git clean -ffdxq'
     fi
+    say "cleaned: $left untracked or ignored path(s) an earlier job left were removed"
 
     if [ -n "${GITHUB_ENV:-}" ]; then
         echo "NROS_FIXTURE_TREE=$tree" >> "$GITHUB_ENV"
@@ -381,7 +269,7 @@ sync_tree() {
 # '…/_temp/<id>.sh'` without starting (run 41280184109). Nothing then frees
 # the space, and every later job fails the same way. The between-jobs sweep in
 # `runner-loop-container.sh` cannot either: it runs on the HOST, and this tree
-# lives in the container's `nros-runner-fixtures` volume.
+# lives in the container's own `_work` volume.
 #
 # So each job sweeps first, from inside, with the tree as the checkout to sweep.
 # `sync` does it before it writes anything, which keeps the sync step directly
@@ -470,79 +358,77 @@ self_test() {
     [ "$tree" = "$t/_work/repo/$TREE_NAME" ] && pass "tree is a sibling of the checkout" \
         || fail "tree_for gave $tree"
 
-    sync_tree "$ws" "$tree" 7 >/dev/null
+    sync_tree "$ws" "$tree" >/dev/null
     [ "$(git -C "$tree" rev-parse HEAD)" = "$(git -C "$ws" rev-parse HEAD)" ] \
         && pass "first sync checks out the job's commit" || fail "first sync HEAD"
     [ "$(cat "$GITHUB_ENV")" = "NROS_FIXTURE_TREE=$tree" ] \
         && pass "sync exports the tree to the step environment file it was given" \
         || fail "GITHUB_ENV holds '$(cat "$GITHUB_ENV")'"
 
-    # Build output survives; a tracked edit an earlier job left is undone.
-    mkdir -p "$tree/build"; echo out > "$tree/build/obj"
+    # An earlier job's output is removed, ignored or not (#5203: every job
+    # starts clean); a tracked edit it left is undone.
+    printf 'build/\n' > "$tree/.git/info/exclude"
+    mkdir -p "$tree/build" "$tree/gen"; echo out > "$tree/build/obj"; echo g > "$tree/gen/page.md"
+    mkdir -p "$tree/nested" && git init -q "$tree/nested"
     echo junk >> "$tree/a.c"; rm "$tree/b.c"
-    touch -d '2001-01-01' "$tree/build/obj"
-    sync_tree "$ws" "$tree" 7 >/dev/null
-    [ -f "$tree/build/obj" ] && pass "untracked build output is kept" || fail "build output removed"
+    said="$(sync_tree "$ws" "$tree")"
+    [ ! -e "$tree/build/obj" ] && pass "an earlier job's ignored build output is removed" || fail "ignored build output kept"
+    [ ! -e "$tree/gen/page.md" ] && pass "an earlier job's untracked, unignored file is removed (issue 3122)" \
+        || fail "untracked leftover kept"
+    [ ! -e "$tree/nested" ] && pass "a nested repository an earlier job cloned is removed" || fail "nested repo kept"
+    [[ "$said" == *"cleaned: 3 "* ]] && pass "sync says how much an earlier job left" || fail "clean count: $said"
     [ "$(cat "$tree/a.c")" = a ] && [ -f "$tree/b.c" ] \
         && pass "a modified/deleted tracked file is restored" || fail "tracked state not restored"
 
     # A new commit rewrites only what changed: the unchanged file keeps its mtime.
     touch -d '2002-02-02' "$tree/a.c" "$tree/b.c"
     printf 'b2\n' > "$ws/b.c"; git -C "$ws" commit -qam two
-    sync_tree "$ws" "$tree" 7 >/dev/null
+    sync_tree "$ws" "$tree" >/dev/null
     [ "$(stat -c %Y "$tree/a.c")" = "$(date -d '2002-02-02' +%s)" ] \
         && pass "an unchanged source keeps its mtime across a pull" || fail "unchanged a.c rewritten"
     [ "$(stat -c %Y "$tree/b.c")" -gt "$(date -d '2002-02-02' +%s)" ] && [ "$(cat "$tree/b.c")" = b2 ] \
         && pass "a changed source is rewritten with a newer mtime" || fail "changed b.c not rewritten"
 
-    # Issue 3122: a move between two lines of history resets what the other
-    # line's rules hid and what a restructured leaf's old layout left, judged by
-    # the CHECKED-OUT commit, and keeps the rest warm.
+    # Issue 3122: a move between two lines of history leaves nothing the other
+    # line wrote, whatever either line's rules say, because every job starts
+    # clean (#5203).
     mkdir -p "$ws/leaf" "$ws/other"
     printf '[package]\n' > "$ws/leaf/Cargo.toml"; printf '[package]\n' > "$ws/other/Cargo.toml"
     printf 'build/\ntarget/\ntmp/\n.cargo/\ngen.md\n' > "$ws/.gitignore"
     git -C "$ws" add leaf other .gitignore && git -C "$ws" commit -qm main-line
-    sync_tree "$ws" "$tree" 7 >/dev/null
+    sync_tree "$ws" "$tree" >/dev/null
     echo page > "$tree/gen.md"
-    mkdir -p "$tree/leaf/target" "$tree/leaf/.cargo" "$tree/other/target" "$tree/build"
+    mkdir -p "$tree/leaf/target" "$tree/leaf/.cargo"
     echo o > "$tree/leaf/target/obj"; echo c > "$tree/leaf/.cargo/config.toml"
-    echo o > "$tree/other/target/obj"; echo o > "$tree/build/warm"
     # The other line: it does not ignore gen.md, and leaf/ is a workspace now.
     printf 'build/\ntarget/\ntmp/\n.cargo/\n' > "$ws/.gitignore"
     mkdir -p "$ws/leaf/src/pkg"; git -C "$ws" mv leaf/Cargo.toml leaf/src/pkg/Cargo.toml
     git -C "$ws" commit -qam release-line
-    local said3122
-    said3122="$(sync_tree "$ws" "$tree" 7)"
+    sync_tree "$ws" "$tree" >/dev/null
     [ ! -e "$tree/gen.md" ] \
         && pass "a file the other line ignored and this one does not is removed (issue 3122)" \
         || fail "gen.md survived the move to a line that does not ignore it"
     [ ! -e "$tree/leaf/target/obj" ] && [ ! -e "$tree/leaf/.cargo/config.toml" ] \
         && [ -f "$tree/leaf/src/pkg/Cargo.toml" ] \
-        && pass "a leaf whose build root moved loses the ignored state of its old layout" \
+        && pass "a leaf whose build root moved keeps none of its old layout's state" \
         || fail "restructured leaf kept its old build state"
-    [ -f "$tree/other/target/obj" ] && [ -f "$tree/build/warm" ] \
-        && pass "an unchanged leaf and the shared build dir stay warm" \
-        || fail "the reset reached state the move did not invalidate"
-    case "$said3122" in
-        *"gen.md"*"resetting leaf"*) pass "the sync names what it reset and why" ;;
-        *) fail "the sync did not name what it reset: $said3122" ;;
-    esac
     # A host core.excludesFile must not hide a path the commit does not ignore.
     echo page > "$tree/gen.md"
     printf 'gen.md\n' > "$t/host-excludes"; printf '[core]\n\texcludesFile = %s\n' "$t/host-excludes" > "$t/host-gitconfig"
-    GIT_CONFIG_GLOBAL="$t/host-gitconfig" sync_tree "$ws" "$tree" 7 >/dev/null
+    GIT_CONFIG_GLOBAL="$t/host-gitconfig" sync_tree "$ws" "$tree" >/dev/null
     [ ! -e "$tree/gen.md" ] \
-        && pass "a host core.excludesFile does not shield a stray file from the reset" \
-        || fail "the host's excludesFile hid gen.md from the reset"
+        && pass "a host core.excludesFile does not shield a stray file from the clean" \
+        || fail "the host's excludesFile hid gen.md from the clean"
 
     # Issue 1991: `reports` copies what THIS run wrote, never an earlier run's.
     mkdir -p "$tree/target/nextest/default" "$tree/tmp/build-test-fixtures-1/x"
+    sync_tree "$ws" "$tree" >/dev/null
+    mkdir -p "$tree/target/nextest/default" "$tree/tmp/build-test-fixtures-1/x"
+    # Older than the run mark: what a report from before this run looks like.
     echo old > "$tree/target/nextest/default/junit.xml"
     echo oldlog > "$tree/tmp/build-test-fixtures-1/x/zephyr.log"
     touch -d '2001-01-01' "$tree/target/nextest/default/junit.xml" "$tree/tmp/build-test-fixtures-1/x/zephyr.log"
-    sync_tree "$ws" "$tree" 7 >/dev/null
     local rep="$t/reports"
-    local said
     said="$(collect_reports "$tree" "$rep")"
     # It SAW both old files and left them: an empty <dest> alone would also be
     # what a scan that never found them produces.
@@ -566,21 +452,12 @@ self_test() {
     rm -rf "$tree/target" "$tree/tmp"
 
     # Inside the checkout is refused: the checkout's clean would remove it.
-    if (sync_tree "$ws" "$ws/inner" 7) >/dev/null 2>&1; then
+    if (sync_tree "$ws" "$ws/inner") >/dev/null 2>&1; then
         fail "a tree inside the checkout was accepted"
     else
         pass "a tree inside the checkout is refused"
     fi
 
-    # Past the age limit the next sync is a cold run.
-    local mark
-    mark="$(git -C "$tree" rev-parse --path-format=absolute --git-path "$BORN_MARK")"
-    echo 0 > "$mark"
-    sync_tree "$ws" "$tree" 7 >/dev/null
-    [ ! -e "$tree/build/obj" ] && [ -f "$tree/a.c" ] \
-        && pass "an over-age tree is reset to tracked content (cold run)" || fail "age reset"
-    [ "$(( $(date +%s) - $(cat "$mark") ))" -lt 60 ] \
-        && pass "the reset restarts the age" || fail "age not restarted"
 
     # A killed job's locks are cleared at the next start, all of them (241,
     # 2026-12-02: a stale shallow.lock failed the fetch), except provisioning's
@@ -589,7 +466,7 @@ self_test() {
     gd="$(git -C "$tree" rev-parse --path-format=absolute --git-common-dir)"
     mkdir -p "$gd/nros-provision"
     : > "$gd/shallow.lock"; : > "$gd/nros-provision/held.lock"
-    sync_tree "$ws" "$tree" 7 >/dev/null
+    sync_tree "$ws" "$tree" >/dev/null
     [ ! -e "$gd/shallow.lock" ] && [ -e "$gd/nros-provision/held.lock" ] \
         && pass "a stale shallow.lock is cleared; provisioning's flock file is kept" \
         || fail "locks: shallow.lock $( [ -e "$gd/shallow.lock" ] && echo kept || echo gone ), provision lock $( [ -e "$gd/nros-provision/held.lock" ] && echo kept || echo gone )"
@@ -603,11 +480,14 @@ self_test() {
     printf 'gitdir: %s\n' "$gd/modules/sub" > "$tree/sub/.git"
     rm -rf "$(git -C "$tree" rev-parse --path-format=absolute --git-path objects)"
     local said
-    said="$(sync_tree "$ws" "$tree" 7 2>&1)" || true
+    said="$(sync_tree "$ws" "$tree" 2>&1)" || true
     if [[ "$said" == *"re-initialising"* ]]; then
-        git -C "$tree/sub" rev-parse --git-dir >/dev/null 2>&1 \
+        # The planted `sub` is untracked here, so the clean removes its
+        # worktree; what must survive is the STORE its gitlink points at.
+        git --git-dir="$(git -C "$tree" rev-parse --path-format=absolute --git-common-dir)/modules/sub" \
+            rev-parse --git-dir >/dev/null 2>&1 \
             && [ "$(git -C "$tree" rev-parse HEAD)" = "$(git -C "$ws" rev-parse HEAD)" ] \
-            && pass "a re-initialised store keeps .git/modules, so a submodule gitlink still resolves" \
+            && pass "a re-initialised store keeps .git/modules, so a submodule's store survives" \
             || fail "after re-init: submodule gitlink dangling, or HEAD wrong"
     else
         fail "the planted unusable store did not take the re-init path: ${said:0:200}"
@@ -621,7 +501,7 @@ self_test() {
     mkdir -p "$(dirname "$sh")"
     git clone -q --depth=1 "file://$deep" "$sh"
     shtree="$(tree_for "$sh")"
-    sync_tree "$sh" "$shtree" 7 >/dev/null
+    sync_tree "$sh" "$shtree" >/dev/null
     [ "$(git -C "$shtree" rev-parse --is-shallow-repository)" = true ] \
         && pass "a shallow job checkout gives a shallow tree (issue 1476)" || fail "tree not shallow"
     [ "$(git -C "$shtree" rev-parse -q --verify refs/remotes/origin/HEAD 2>/dev/null || true)" \
@@ -651,7 +531,7 @@ self_test() {
     mkdir -p "$(dirname "$pc")"
     git clone -q --depth=1 "file://$up" "$pc"
     pctree="$(tree_for "$pc")"
-    sync_tree "$pc" "$pctree" 7 >/dev/null
+    sync_tree "$pc" "$pctree" >/dev/null
     echo '{}' > "$ev"
     # A fixture lane's environment: CI, a schedule event, cwd = the tree.
     pin_gate() {
@@ -696,14 +576,13 @@ self_test() {
     fi
     if (bash "$0") >/dev/null 2>&1; then fail "a bare invocation did something"; else pass "a bare invocation refuses"; fi
 
-    # A tree whose git metadata is broken (a killed job) recovers; its build
-    # output survives the recovery.
+    # A tree whose git metadata is broken (a killed job) recovers, clean.
     mkdir -p "$tree/build"; echo out > "$tree/build/kept"
     rm -rf "$(git -C "$tree" rev-parse --path-format=absolute --git-path objects)"
-    (sync_tree "$ws" "$tree" 7) >/dev/null 2>&1 || true
+    (sync_tree "$ws" "$tree") >/dev/null 2>&1 || true
     [ "$(git -C "$tree" rev-parse HEAD 2>/dev/null)" = "$(git -C "$ws" rev-parse HEAD)" ] \
-        && [ -f "$tree/build/kept" ] && [ "$(cat "$tree/b.c")" = b3 ] \
-        && pass "a tree with a broken git store recovers, build output kept" \
+        && [ ! -e "$tree/build/kept" ] && [ "$(cat "$tree/b.c")" = b3 ] \
+        && pass "a tree with a broken git store recovers, and starts clean" \
         || fail "broken git store not recovered"
 
     # `sweep` sweeps the TREE (its Cargo.toml / target), never the checkout the
@@ -738,21 +617,6 @@ self_test() {
         && pass "sweep with no tree yet does nothing and succeeds" \
         || fail "sweep with no tree: $out"
 
-    # #5203: with a tree home, the sibling path is a link into it, and a sync
-    # through the link builds the tree there; a second link_tree is a no-op.
-    local lws="$t/_work2/repo/repo" home="$t/fixture-home" ltree
-    mkdir -p "$lws" && git init -q "$lws"
-    printf 'a\n' > "$lws/a.c" && git -C "$lws" add a.c && git -C "$lws" commit -qm one
-    NROS_FIXTURE_TREE_HOME="$home" link_tree "$lws" >/dev/null
-    NROS_FIXTURE_TREE_HOME="$home" link_tree "$lws" >/dev/null
-    ltree="$(tree_for "$lws")"
-    [ -L "$ltree" ] && [ "$(readlink "$ltree")" = "$home/repo" ] \
-        && pass "with a tree home, the sibling is a link to <home>/<repo>" \
-        || fail "tree home link: $(ls -la "$(dirname "$ltree")" 2>&1)"
-    in_sandbox sync_tree "$lws" "$ltree" 7 >/dev/null
-    [ "$(git -C "$home/repo" rev-parse HEAD 2>/dev/null)" = "$(git -C "$lws" rev-parse HEAD)" ] \
-        && pass "a sync through the link checks out into the tree home" \
-        || fail "sync through the link"
 
     echo "fixture-tree self-test: $ok ok, $bad failed"
     [ "$bad" -eq 0 ]
@@ -773,10 +637,8 @@ cmd="${1:-}"
 case "$cmd" in
     sync)
         [ -n "${GITHUB_WORKSPACE:-}" ] || die "GITHUB_WORKSPACE is unset (this is a CI step)"
-        link_tree "$GITHUB_WORKSPACE"
         sweep_tree "$(tree_for "$GITHUB_WORKSPACE")"
-        sync_tree "$GITHUB_WORKSPACE" "$(tree_for "$GITHUB_WORKSPACE")" \
-            "${NROS_FIXTURE_TREE_MAX_AGE_DAYS:-7}"
+        sync_tree "$GITHUB_WORKSPACE" "$(tree_for "$GITHUB_WORKSPACE")"
         ;;
     reports)
         [ -n "${GITHUB_WORKSPACE:-}" ] || die "GITHUB_WORKSPACE is unset (this is a CI step)"
@@ -790,7 +652,6 @@ case "$cmd" in
     sweep)
         [ -n "${GITHUB_WORKSPACE:-}" ] || die "GITHUB_WORKSPACE is unset (this is a CI step)"
         shift
-        link_tree "$GITHUB_WORKSPACE"
         sweep_tree "$(tree_for "$GITHUB_WORKSPACE")" "$@"
         ;;
     --self-test) self_test ;;

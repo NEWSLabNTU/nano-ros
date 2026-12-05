@@ -409,14 +409,14 @@ fi
 
 # --- issue 2191: the between-jobs sweep runs where the volumes are -------------
 #
-# The contained runner's tree lives in the `nros-runner-fixtures` volume, which the
+# The contained runner's caches and its last job's `_work` live in volumes the
 # host cannot see, so `runner-loop-container.sh` sweeps through
 # `runner-container.sh --sweep`: a throwaway container from the runner image
 # with the job container's volumes. A stub engine stands in for docker — it
 # logs its argv and, for the sweep, runs the `-c` script here with the
 # container paths pointed at $w4.
 w4="$work/w4"
-tree4="$w4/work/nano-ros"   # NROS_RUNNER_WORK_DIR stands for the fixture-tree volume (#5203)
+tree4="$w4/work/nros-fixture-tree"   # NROS_RUNNER_WORK_DIR stands for `_work/<repo>` (#5203)
 mkdir -p "$tree4/.git" "$tree4/scripts/ci" "$w4/src/scripts/ci" "$tree4/scripts/lib" "$w4/src/scripts/lib"
 # The sweep asks each tree's own grep helper whether it knows --provision.
 cp "$repo_root/scripts/lib/grep-q.sh" "$tree4/scripts/lib/"
@@ -508,18 +508,16 @@ if ! (
     fail "could not build the #5346 sandbox repositories under $w6"
 fi
 tree6="$w6/work/nano-ros/nros-fixture-tree"
-# #5203: between jobs the tree is read from the fixture volume's home,
-# `<home>/<repo>`, which in a job the sibling path links to. Here the home's
-# entry links to the sandbox tree, the same tree the in-job case below reads.
-mkdir -p "$w6/home" && ln -sfn "$tree6" "$w6/home/nano-ros"
+# #5203: between jobs the tree is read where the job left it,
+# `_work/<repo>/nros-fixture-tree` — the same tree the in-job case below reads.
 _sweep_w6() {
     W4="$w6" W6="$w6" NROS_CONTAINER_ENGINE="$w4/engine" NROS_RUNNER_NAME=t-runner \
-        GH_REPO=NEWSLabNTU/nano-ros NROS_RUNNER_WORK_DIR="$w6/home" NROS_SRC="$w6/src" \
+        GH_REPO=NEWSLabNTU/nano-ros NROS_RUNNER_WORK_DIR="$w6/work/nano-ros" NROS_SRC="$w6/src" \
         bash "$repo_root/scripts/ci/runner-container.sh" nros-big --sweep 2>&1 || true
 }
 rm -f "$w6/swept"
 out14="$(_sweep_w6)"
-if [ "$(cat "$w6/swept" 2>/dev/null)" = "rules=main root=$w6/home/nano-ros" ]; then
+if [ "$(cat "$w6/swept" 2>/dev/null)" = "rules=main root=$tree6" ]; then
     ok "the between-job sweep runs origin/main's rules over a tree left on another commit"
 else
     fail "between-job sweep did not run main's rules (swept: $(cat "$w6/swept" 2>/dev/null)):
@@ -553,7 +551,7 @@ fi
 git -C "$tree6" remote set-url origin "$w6/no-such-origin" >/dev/null 2>&1
 rm -f "$w6/swept"
 out16="$(_sweep_w6)"
-if [ "$(cat "$w6/swept" 2>/dev/null)" = "rules=release root=$w6/home/nano-ros" ] \
+if [ "$(cat "$w6/swept" 2>/dev/null)" = "rules=release root=$tree6" ] \
    && nros_grep_q "origin/main unreadable" <<<"$out16"; then
     ok "control: origin/main unreadable, the tree's own rules run and the log says so"
 else

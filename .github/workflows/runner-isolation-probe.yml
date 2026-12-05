@@ -2,7 +2,8 @@
 # runner see no file from each other.
 #
 # Dispatch only. Job `first` plants a marker named for this run in the job
-# workspace, `_work/<repo>`, $HOME and the temp dir; job `second` runs next on
+# workspace, `_work/<repo>`, the run-matrix fixture tree
+# (`_work/<repo>/nros-fixture-tree`), $HOME and the temp dir; job `second` runs next on
 # the same runner and fails if it can see any of them, if it is in the same
 # container (the runner is not ephemeral), or if the runner was not rolled out
 # (NROS_RUNNER_FRESH_WORK unset). If GitHub hands job `second` to another
@@ -10,10 +11,9 @@
 # runner, so they name a host label and a role label. Logic and self-test:
 # scripts/ci/runner-isolation-probe.py.
 #
-# Not checked, by design: the fixture volume (`nros-runner-fixtures` /
-# `-queue`, linked from `_work/<repo>/nros-fixture-tree`), which keeps the
-# run-matrix fixture tree warm between jobs (#5427). The marker is never
-# written there, and the search does not follow that link.
+# The fixture tree is checked like the rest: every job starts clean, with no
+# build output kept between jobs (the user's ruling, 2026-12-05). A runner that
+# still links the tree from a warm volume fails.
 #
 # Host 241 only. 118 is a runner host too; probing it needs its owner's word.
 name: runner-isolation-probe

@@ -91,6 +91,8 @@ if [ "$CHECK" -eq 1 ]; then
     echo "    $ENGINE rm -f $NAME  (only if a stale container of that name exists)"
     echo "    runner-container.sh $LABELS --run --attach"
     echo "    runner-container.sh $LABELS --sweep  (in a throwaway container: the volumes are not on the host)"
+    echo "    runner-store.sh --retire  (earlier designs' volumes and orphaned job dirs, once unused)"
+    echo "    append the store size and free space to ${XDG_STATE_HOME:-$HOME/.local/state}/nano-ros/runner-disk-$NAME.tsv"
     echo "  on a failed mint or exit 75 (token refused): mint again, $MAX_MINT_ROUNDS rounds"
     echo "  on exit 78 (labels not true): runner-bootstrap.sh $LABELS once, then retry"
     echo "  stops on a second exit 78 in a row or $MAX_CONSECUTIVE_FAILURES failures in a row"
@@ -109,6 +111,20 @@ if ! "$ENGINE" volume inspect nros-runner-src >/dev/null 2>&1; then
 fi
 
 stop() { say "stopping after $N job(s)"; exit "${1:-0}"; }
+
+# #5203 acceptance: disk use on the runner host stays FLAT across consecutive
+# jobs. One line per finished job: the store root's size (everything the
+# runner keeps: caches, SDK store, the last job's `_work`) and the backing
+# disk's free space. Read it with `column -t <file>`. Never fatal.
+DISK_LOG="${XDG_STATE_HOME:-$HOME/.local/state}/nano-ros/runner-disk-$NAME.tsv"
+record_disk() {
+    local root="${NROS_RUNNER_STORE_ROOT:-$HOME/nros-runner}" used free
+    mkdir -p "$(dirname "$DISK_LOG")" 2>/dev/null || return 0
+    used="$(timeout 900 nice -n 19 du -sb "$root" 2>/dev/null | cut -f1)" || used=""
+    free="$(df -B1 --output=avail "$root" 2>/dev/null | tail -1 | tr -d ' ')" || free=""
+    [ -s "$DISK_LOG" ] || printf 'time\tjob\tstore_bytes\tfree_bytes\n' > "$DISK_LOG"
+    printf '%s\t%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$N" "${used:-?}" "${free:-?}" >> "$DISK_LOG" || true
+}
 trap 'stop 0' INT TERM
 
 say "repo=$REPO labels=$LABELS  (Ctrl-C to stop; each iteration is one job)"
@@ -123,6 +139,10 @@ while :; do
     # And its `_work` (runner-store.sh: a bind volume on the store root, which
     # `-v` does not remove). runner-container.sh recreates it empty on start.
     "$REPO_ROOT/scripts/ci/runner-store.sh" --drop-job "$NAME" || true
+    # #5203 -- what earlier designs left (the shared `_work`, the warm fixture
+    # tree) and any orphaned job dir go too, automatically, once nothing
+    # mounts them: no human step keeps this host's disk bounded. Never fatal.
+    "$REPO_ROOT/scripts/ci/runner-store.sh" --retire || true
 
     if ! TOKEN="$(nros_mint_runner_token runner-loop-container "$REPO")"; then
         MINT_FAILS=$((MINT_FAILS + 1))
@@ -145,12 +165,13 @@ while :; do
         0)
             N=$((N + 1)); FAILS=0; HEALED=0
             say "job $N finished; sweeping"
-            # Issue 2191 — IN a container. The fixture tree lives in the
-            # `nros-runner-fixtures` volume (#5203), which the host cannot see, so the host
+            # Issue 2191 — IN a container. The caches live in volumes only a
+            # container mounts (#5203), which the host cannot see, so the host
             # sweep this replaced swept $REPO_ROOT (the operator's own checkout)
             # and never reached the disk the jobs fill.
             GH_REPO="$REPO" "$REPO_ROOT/scripts/ci/runner-container.sh" "$LABELS" --sweep \
                 || say "(sweep reported a problem — continuing)"
+            record_disk
             ;;
         75)
             # EX_TEMPFAIL: the entrypoint refused the token's SHAPE before

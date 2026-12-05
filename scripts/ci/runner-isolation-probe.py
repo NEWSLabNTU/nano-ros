@@ -8,7 +8,9 @@ carries). The first job PLANTS a marker named for the run in every place a job
 can write and a later job could read; the second job CHECKS:
 
   plant   writes `nros-isolation-probe-<id>` into the job workspace, its parent
-          (`_work/<repo>`), `$HOME` and the temp dir, and prints the runner
+          (`_work/<repo>`), the run-matrix fixture tree beside it
+          (`_work/<repo>/nros-fixture-tree`), `$HOME` and the temp dir, and
+          prints the runner
           name and the container's identity as `key=value` lines for
           `$GITHUB_OUTPUT`.
   check   fails unless ALL of:
@@ -18,10 +20,11 @@ can write and a later job could read; the second job CHECKS:
             * the runner sets NROS_RUNNER_FRESH_WORK=1 (it was rolled out);
             * no file named for the run exists under those places.
 
-What is deliberately NOT checked: the fixture volume (`nros-runner-fixtures`
-/ `-queue`, linked from `_work/<repo>/nros-fixture-tree`). It keeps the
-run-matrix fixture tree warm between jobs by design (#5427). The plant never
-writes there, and the search does not follow that link or cross a filesystem.
+The fixture tree IS checked (the user's ruling, 2026-12-05: every job starts
+clean, with no build output kept between jobs). It used to be a named volume
+kept warm on purpose and was excluded here; on a runner that still links it
+from a volume, the tree is searched through the link, so a warm tree fails.
+Elsewhere the search follows no symlink and crosses no filesystem.
 
 Paths can be overridden (PROBE_WORKSPACE, PROBE_HOME, PROBE_TMP) for the
 self-test, which plays both jobs against scratch directories: a reused set of
@@ -40,13 +43,14 @@ import tempfile
 from pathlib import Path
 
 PREFIX = "nros-isolation-probe-"
+FIXTURE_TREE = "nros-fixture-tree"  # scripts/ci/fixture-tree.sh's TREE_NAME
 
 
 def places() -> list[Path]:
     ws = Path(os.environ.get("PROBE_WORKSPACE") or os.environ.get("GITHUB_WORKSPACE") or ".")
     home = Path(os.environ.get("PROBE_HOME") or os.path.expanduser("~"))
     tmp = Path(os.environ.get("PROBE_TMP") or tempfile.gettempdir())
-    return [ws, ws.parent, home, tmp]
+    return [ws, ws.parent, ws.parent / FIXTURE_TREE, home, tmp]
 
 
 def container_id() -> str:
@@ -125,8 +129,8 @@ def check(run_id: str, first_runner: str, first_container: str) -> int:
         for line in problems:
             print("  " + line, file=sys.stderr)
         return 1
-    print(f"OK: job 2 on {first_runner} saw no file of job 1, in a different container "
-          f"({first_container} -> {container_id()}). Not checked, by design: the fixture volume.")
+    print(f"OK: job 2 on {first_runner} saw no file of job 1 (fixture tree included), in a "
+          f"different container ({first_container} -> {container_id()}).")
     return 0
 
 
@@ -180,15 +184,24 @@ def self_test() -> int:
         other = {**dirs("c2"), "RUNNER_NAME": "r2", "PROBE_CONTAINER": "c2",
                  "NROS_RUNNER_FRESH_WORK": "1"}
         case("a different runner is inconclusive", 2, other, ["42", "r1", first])
-        # A symlink to another tree (the fixture volume's shape) is not searched.
+        # The fixture tree, kept in a volume and linked from `_work/<repo>`
+        # (the warm shape this ruling retired), is searched THROUGH the link.
         linked = Path(t) / "c3" / "_work" / "repo"
         linked.mkdir(parents=True)
-        (linked / "nros-fixture-tree").symlink_to(Path(t) / "c1" / "home")
+        (linked / FIXTURE_TREE).symlink_to(Path(t) / "c1" / "_work" / "repo" / FIXTURE_TREE)
         via_link = {"PROBE_WORKSPACE": str(linked / "repo"), "PROBE_HOME": f"{t}/c3/home",
                     "PROBE_TMP": f"{t}/c3/tmp", "RUNNER_NAME": "r1", "PROBE_CONTAINER": "c3",
                     "NROS_RUNNER_FRESH_WORK": "1"}
-        case("a file behind the fixture-tree link is not job 2's to see", 0, via_link,
+        case("a warm fixture tree, linked from a volume, is a leak", 1, via_link,
              ["42", "r1", first])
+        # Any other link stays unfollowed: a link to job 1's $HOME is not a leak.
+        other_link = Path(t) / "c4" / "_work" / "repo"
+        other_link.mkdir(parents=True)
+        (other_link / "elsewhere").symlink_to(Path(t) / "c1" / "home")
+        via_other = {"PROBE_WORKSPACE": str(other_link / "repo"), "PROBE_HOME": f"{t}/c4/home",
+                     "PROBE_TMP": f"{t}/c4/tmp", "RUNNER_NAME": "r1", "PROBE_CONTAINER": "c4",
+                     "NROS_RUNNER_FRESH_WORK": "1"}
+        case("an unrelated symlink is not followed", 0, via_other, ["42", "r1", first])
     print(f"runner-isolation-probe self-test: {'OK' if not fails else 'FAILED'}")
     return 1 if fails else 0
 
