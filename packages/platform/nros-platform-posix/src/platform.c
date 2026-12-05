@@ -507,6 +507,44 @@ static void *nros_posix_task_trampoline(void *raw) {
     return start.entry(start.arg);
 }
 
+/* Issue 3120 -- ONE report for a POSIX call this port turns into -1.
+ *
+ * The port's contract returns -1 and nothing else, so the caller cannot say
+ * WHY a lock or a wait failed, and the failure surfaced as whatever the caller
+ * was doing: under QEMU user mode before 7.2 the first mutex lock of a zenoh
+ * open fails with ENOSYS (no FUTEX_LOCK_PI), and the image reported
+ * "zenoh open: ... ConnectionFailed" with no socket ever opened, which aims
+ * the reader at the network. The error is now said once per call site, with
+ * its code, at the place that has it.
+ *
+ * Once per SITE (the static the macro declares), not per call: these are hot
+ * paths, and a lock that fails once fails on every spin. Not from a signal
+ * handler (`fprintf` is not async-signal-safe), so the ISR variants keep
+ * their bare -1. `err` is the call's own code: a pthread function's return
+ * value, or `errno` for the `sem_*` calls. */
+static void nros_posix_report_failure(atomic_int *once, const char *call, int err,
+                                      bool priority_inheriting) {
+    if (atomic_exchange(once, 1) != 0) {
+        return;
+    }
+    if (err == ENOSYS && priority_inheriting) {
+        fprintf(stderr,
+                "[error] nros: %s failed: the kernel does not implement it (ENOSYS).\n"
+                "       Every nano-ros mutex inherits priority, which needs the kernel's\n"
+                "       priority-inheriting futexes (FUTEX_LOCK_PI). QEMU user mode before\n"
+                "       7.2 does not implement them: run the image under QEMU 7.2 or newer.\n",
+                call);
+        return;
+    }
+    fprintf(stderr, "[error] nros: %s failed: %s (error %d).\n", call, strerror(err), err);
+}
+
+#define NROS_POSIX_REPORT(call, err, pi)                                       \
+    do {                                                                       \
+        static atomic_int nros_posix_reported_;                                \
+        nros_posix_report_failure(&nros_posix_reported_, (call), (err), (pi)); \
+    } while (0)
+
 int8_t nros_platform_task_init(void *task, void *attr,
                                void *(*entry)(void *), void *arg) {
     /* phase-364 W1 — INVALID: the caller passed a NULL where storage or an
@@ -632,6 +670,12 @@ int8_t nros_platform_task_init(void *task, void *attr,
     }
     if (rc != 0) {
         free(start); /* no thread was created, so nothing else will */
+        /* Issue 3120 -- EAGAIN is the transient shortage below, which the
+         * caller retries; anything else (EINVAL from an attribute the
+         * libc refuses) is said once. */
+        if (rc != EAGAIN) {
+            NROS_POSIX_REPORT("pthread_create", rc, false);
+        }
         /* phase-364 W1 — NOMEM, not ERROR. `pthread_create` fails with EAGAIN
          * when the system is out of thread resources, and issue 0246 is exactly
          * that: a TRANSIENT failure on NuttX under load, which the sched task spawn
@@ -666,21 +710,36 @@ int8_t nros_platform_task_join(void *task) {
     if (task == NULL) {
         return -1;
     }
-    return pthread_join(*(pthread_t *) task, NULL) == 0 ? 0 : -1;
+    int rc = pthread_join(*(pthread_t *) task, NULL);
+    if (rc != 0) {
+        NROS_POSIX_REPORT("pthread_join", rc, false);
+        return -1;
+    }
+    return 0;
 }
 
 int8_t nros_platform_task_detach(void *task) {
     if (task == NULL) {
         return -1;
     }
-    return pthread_detach(*(pthread_t *) task) == 0 ? 0 : -1;
+    int rc = pthread_detach(*(pthread_t *) task);
+    if (rc != 0) {
+        NROS_POSIX_REPORT("pthread_detach", rc, false);
+        return -1;
+    }
+    return 0;
 }
 
 int8_t nros_platform_task_cancel(void *task) {
     if (task == NULL) {
         return -1;
     }
-    return pthread_cancel(*(pthread_t *) task) == 0 ? 0 : -1;
+    int rc = pthread_cancel(*(pthread_t *) task);
+    if (rc != 0) {
+        NROS_POSIX_REPORT("pthread_cancel", rc, false);
+        return -1;
+    }
+    return 0;
 }
 
 void nros_platform_task_exit(void) {
@@ -714,20 +773,31 @@ void nros_platform_task_free(void **task) {
 #  error "nros-platform-posix on NuttX needs CONFIG_PRIORITY_INHERITANCE=y: set it in the board defconfig"
 #endif
 
+
 /* Initialise `m` as a priority-inheriting mutex of `type`. */
 static int8_t nros_posix_pi_mutex_init(pthread_mutex_t *m, int type) {
     pthread_mutexattr_t attr;
-    if (pthread_mutexattr_init(&attr) != 0) {
+    int err = pthread_mutexattr_init(&attr);
+    if (err != 0) {
+        NROS_POSIX_REPORT("pthread_mutexattr_init", err, false);
         return -1;
     }
-    int8_t rc = -1;
-    if (pthread_mutexattr_settype(&attr, type) == 0
-        && pthread_mutexattr_setprotocol(&attr, PTHREAD_PRIO_INHERIT) == 0
-        && pthread_mutex_init(m, &attr) == 0) {
-        rc = 0;
+    const char *call = "pthread_mutexattr_settype";
+    err = pthread_mutexattr_settype(&attr, type);
+    if (err == 0) {
+        call = "pthread_mutexattr_setprotocol(PTHREAD_PRIO_INHERIT)";
+        err = pthread_mutexattr_setprotocol(&attr, PTHREAD_PRIO_INHERIT);
+    }
+    if (err == 0) {
+        call = "pthread_mutex_init";
+        err = pthread_mutex_init(m, &attr);
     }
     pthread_mutexattr_destroy(&attr);
-    return rc;
+    if (err != 0) {
+        NROS_POSIX_REPORT(call, err, true);
+        return -1;
+    }
+    return 0;
 }
 
 int8_t nros_platform_mutex_init(void *m) {
@@ -741,14 +811,24 @@ int8_t nros_platform_mutex_drop(void *m) {
     if (m == NULL) {
         return -1;
     }
-    return pthread_mutex_destroy((pthread_mutex_t *) m) == 0 ? 0 : -1;
+    int rc = pthread_mutex_destroy((pthread_mutex_t *) m);
+    if (rc != 0) {
+        NROS_POSIX_REPORT("pthread_mutex_destroy", rc, true);
+        return -1;
+    }
+    return 0;
 }
 
 int8_t nros_platform_mutex_lock(void *m) {
     if (m == NULL) {
         return -1;
     }
-    return pthread_mutex_lock((pthread_mutex_t *) m) == 0 ? 0 : -1;
+    int rc = pthread_mutex_lock((pthread_mutex_t *) m);
+    if (rc != 0) {
+        NROS_POSIX_REPORT("pthread_mutex_lock", rc, true);
+        return -1;
+    }
+    return 0;
 }
 
 int8_t nros_platform_mutex_try_lock(void *m) {
@@ -758,6 +838,7 @@ int8_t nros_platform_mutex_try_lock(void *m) {
     int r = pthread_mutex_trylock((pthread_mutex_t *) m);
     if (r == 0)        return 0;
     if (r == EBUSY)    return 1;
+    NROS_POSIX_REPORT("pthread_mutex_trylock", r, true);
     return -1;
 }
 
@@ -765,7 +846,12 @@ int8_t nros_platform_mutex_unlock(void *m) {
     if (m == NULL) {
         return -1;
     }
-    return pthread_mutex_unlock((pthread_mutex_t *) m) == 0 ? 0 : -1;
+    int rc = pthread_mutex_unlock((pthread_mutex_t *) m);
+    if (rc != 0) {
+        NROS_POSIX_REPORT("pthread_mutex_unlock", rc, true);
+        return -1;
+    }
+    return 0;
 }
 
 /* ---- Recursive mutex ---- */
@@ -808,36 +894,59 @@ int8_t nros_platform_condvar_init(void *cv) {
         return -1;
     }
     pthread_condattr_t attr;
-    if (pthread_condattr_init(&attr) != 0) {
+    int rc = pthread_condattr_init(&attr);
+    if (rc != 0) {
+        NROS_POSIX_REPORT("pthread_condattr_init", rc, false);
         return -1;
     }
-    int rc = pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
+    const char *call = "pthread_condattr_setclock(CLOCK_MONOTONIC)";
+    rc = pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
     if (rc == 0) {
+        call = "pthread_cond_init";
         rc = pthread_cond_init((pthread_cond_t *) cv, &attr);
     }
     pthread_condattr_destroy(&attr);
-    return rc == 0 ? 0 : -1;
+    if (rc != 0) {
+        NROS_POSIX_REPORT(call, rc, false);
+        return -1;
+    }
+    return 0;
 }
 
 int8_t nros_platform_condvar_drop(void *cv) {
     if (cv == NULL) {
         return -1;
     }
-    return pthread_cond_destroy((pthread_cond_t *) cv) == 0 ? 0 : -1;
+    int rc = pthread_cond_destroy((pthread_cond_t *) cv);
+    if (rc != 0) {
+        NROS_POSIX_REPORT("pthread_cond_destroy", rc, false);
+        return -1;
+    }
+    return 0;
 }
 
 int8_t nros_platform_condvar_signal(void *cv) {
     if (cv == NULL) {
         return -1;
     }
-    return pthread_cond_signal((pthread_cond_t *) cv) == 0 ? 0 : -1;
+    int rc = pthread_cond_signal((pthread_cond_t *) cv);
+    if (rc != 0) {
+        NROS_POSIX_REPORT("pthread_cond_signal", rc, false);
+        return -1;
+    }
+    return 0;
 }
 
 int8_t nros_platform_condvar_signal_all(void *cv) {
     if (cv == NULL) {
         return -1;
     }
-    return pthread_cond_broadcast((pthread_cond_t *) cv) == 0 ? 0 : -1;
+    int rc = pthread_cond_broadcast((pthread_cond_t *) cv);
+    if (rc != 0) {
+        NROS_POSIX_REPORT("pthread_cond_broadcast", rc, false);
+        return -1;
+    }
+    return 0;
 }
 
 /* Phase 124.B.7.a — ISR-safe signal.
@@ -881,6 +990,7 @@ int8_t nros_platform_condvar_wait_until(void *cv, void *m, uint64_t abstime_ms) 
                                    &deadline);
     if (r == 0)         return 0;
     if (r == ETIMEDOUT) return 1;
+    NROS_POSIX_REPORT("pthread_cond_timedwait", r, true);
     return -1;
 }
 
@@ -973,7 +1083,10 @@ static int8_t nros_posix_wake_wait_rel_ns(nros_wake_t *wp, uint64_t rel_ns) {
 #else
     const clockid_t clk = CLOCK_REALTIME;
 #endif
-    if (clock_gettime(clk, &ts) != 0) return -1;
+    if (clock_gettime(clk, &ts) != 0) {
+        NROS_POSIX_REPORT("clock_gettime", errno, false);
+        return -1;
+    }
     ts.tv_sec  += (time_t) (rel_ns / 1000000000ULL);
     ts.tv_nsec += (long)   (rel_ns % 1000000000ULL);
     if (ts.tv_nsec >= 1000000000L) {
@@ -997,6 +1110,7 @@ static int8_t nros_posix_wake_wait_rel_ns(nros_wake_t *wp, uint64_t rel_ns) {
         }
         if (errno == ETIMEDOUT) return 1;
         if (errno == EINTR)     continue;
+        NROS_POSIX_REPORT("sem_timedwait", errno, false);
         return -1;
     }
 }
@@ -1015,7 +1129,10 @@ int8_t nros_platform_wake_init(void *w) {
     memset(&wp->isr_pipe_work, 0, sizeof(wp->isr_pipe_work));
     atomic_init(&wp->isr_pipe_filep, NULL);
 #endif
-    if (sem_init(&wp->sem, 0, 0) != 0) return -1;
+    if (sem_init(&wp->sem, 0, 0) != 0) {
+        NROS_POSIX_REPORT("sem_init", errno, false);
+        return -1;
+    }
 #ifndef __NuttX__
     /* phase-521 W6 — a termination signal posts this object, so a parked
      * executor sees the guard's flag at once (termination.c). NuttX compiles
@@ -1045,7 +1162,11 @@ int8_t nros_platform_wake_drop(void *w) {
     if (pw >= 0) close(pw);
     if (wp->pipe_r >= 0) close(wp->pipe_r);
     wp->pipe_r = -1;
-    return sem_destroy(&wp->sem) == 0 ? 0 : -1;
+    if (sem_destroy(&wp->sem) != 0) {
+        NROS_POSIX_REPORT("sem_destroy", errno, false);
+        return -1;
+    }
+    return 0;
 }
 
 int8_t nros_platform_wake_wait_ms(void *w, uint32_t timeout_ms) {
@@ -1140,9 +1261,15 @@ int8_t nros_platform_wake_signal(void *w) {
      * take finds the pipe already made (it is made before the take), so it
      * writes the byte below. */
     int val = 0;
-    if (sem_getvalue(&wp->sem, &val) != 0) return -1;
+    if (sem_getvalue(&wp->sem, &val) != 0) {
+        NROS_POSIX_REPORT("sem_getvalue", errno, false);
+        return -1;
+    }
     if (val > 0) return 0;
-    if (sem_post(&wp->sem) != 0) return -1;
+    if (sem_post(&wp->sem) != 0) {
+        NROS_POSIX_REPORT("sem_post", errno, false);
+        return -1;
+    }
     nros_posix_wake_pipe_byte(wp);
     return 0;
 }
@@ -1233,7 +1360,10 @@ extern int ppoll(struct pollfd *fds, nfds_t nfds, const struct timespec *tmo_p,
 
 static int nros_posix_wake_make_pipe(nros_wake_t *wp) {
     int fds[2];
-    if (pipe(fds) != 0) return -1;
+    if (pipe(fds) != 0) {
+        NROS_POSIX_REPORT("pipe", errno, false);
+        return -1;
+    }
     for (int i = 0; i < 2; ++i) {
         int fl = fcntl(fds[i], F_GETFL);
         if (fl < 0 || fcntl(fds[i], F_SETFL, fl | O_NONBLOCK) != 0 ||

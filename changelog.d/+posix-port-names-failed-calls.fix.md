@@ -1,0 +1,1 @@
+On Linux and other POSIX hosts, a failed mutex, condition variable, semaphore or thread call is now reported once with the call and its error, instead of surfacing as an unrelated failure such as "zenoh open: ... ConnectionFailed". Under QEMU user mode older than 7.2, which lacks priority-inheriting futexes, the report says so and names QEMU 7.2 as the minimum.
