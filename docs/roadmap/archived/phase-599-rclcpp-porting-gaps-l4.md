@@ -1,7 +1,8 @@
 # Phase 599 — rclcpp porting gaps found by an Autoware port
 
-**Status (2026-12-04). OPEN: W1 is in review (ruled by the user the same
-day); W2 and W3 are open.** Owner: nros 139.
+**Status (2026-12-05). DONE: W1, W2, W3a and W3c are on main; W3b needed no
+API change, and its build check (#5516) is in the merge queue. Issues 3112,
+3113 and 3114 are resolved.** Owner: nros 139.
 
 The downstream L4 project ported Autoware C++ nodes onto nano-ros (boards
 `linux` and `s32z270-freertos`, zenoh, Humble) and filed three gaps on
@@ -23,9 +24,9 @@ the command, and carries no issue, phase or RFC id (user ruling 2026-11-12).
 
 ### W1 — `wait_for` inside a callback says what it cannot do
 
-- **Status:** OPEN (in review, draft PR)
+- **Status:** DONE (2026-12-05, #5503, 47f4a8c208)
 
-[Issue 3112](../issues/3112-cpp-wait-for-swallows-reentrant.md).
+[Issue 3112](../../issues/archived/3112-cpp-wait-for-swallows-reentrant.md).
 `FutureAndRequestId::wait_for` discards `spin_once`'s REENTRANT inside a
 callback, so it busy-polls to its timeout. Its doc says it drives the
 executor, which is false there.
@@ -61,9 +62,9 @@ executor, which is false there.
 
 ### W2 — The image entry constructs a stock NodeOptions component
 
-- **Status:** OPEN
+- **Status:** DONE (2026-12-05, #5505, adc2075adf)
 
-[Issue 3113](../issues/3113-cpp-image-entry-nodeoptions-component.md).
+[Issue 3113](../../issues/archived/3113-cpp-image-entry-nodeoptions-component.md).
 The generated C++ entry constructs only `X(rclcpp::NodeHandle)`. A stock
 `X(const rclcpp::NodeOptions&)` component registered with
 `RCLCPP_COMPONENTS_REGISTER_NODE` must build and run on the image road,
@@ -72,12 +73,24 @@ hosted and freestanding.
 - Acceptance: a fixture component with only the NodeOptions constructor,
   built as an image on a host board and on a freestanding board, starts
   and is visible in the graph.
+- **Notes (2026-12-05): how it landed (#5505).** The entry and
+  `NROS_COMPONENT` build a component through `rclcpp::detail::construct_component`,
+  which takes either constructor shape (detected with `decltype` probes, since
+  Zephyr's minimal C++ library has no `std::is_constructible`).
+  `RCLCPP_COMPONENTS_REGISTER_NODE` accepts a NodeHandle-only class too.
+  `derived-sched-tasks-cpp`'s `stop_mode_operator` is now written in the stock
+  shape: its native image runs with all four nodes ticking, and the queue's
+  gate built its Zephyr sibling (freestanding). `component_nodeoptions_runtime.cpp`
+  runs under `just check cpp-runtime` and is syntax-checked freestanding.
 
 ### W3 — `create_client` with a group, `wait_for` without std::future, a const `publish`
 
-- **Status:** OPEN
+- **Status:** DONE (2026-12-05, #5506 and #5516)
+- W3a and W3c landed in #5506 (57a610cebc). W3b needed no change, since
+  main's ported surface already has it on arm-none-eabi; #5516, in the merge
+  queue, adds the build check that holds it and the book note.
 
-[Issue 3114](../issues/3114-cpp-rclcpp-porting-gaps-client-group-wait-for-const-publish.md).
+[Issue 3114](../../issues/archived/3114-cpp-rclcpp-porting-gaps-client-group-wait-for-const-publish.md).
 
 - W3a: a `create_client<S>(name, qos, group)` overload, and a handle that
   converts to `rclcpp::Client<S>::SharedPtr`.
@@ -87,3 +100,19 @@ hosted and freestanding.
   handle types, or a const `publish`.
 - Acceptance: compile tests for each shape on a hosted and a freestanding
   build, plus a runtime test for W3b.
+- **Notes (2026-12-05).**
+  - W3a and W3c (#5506): `create_client<S>(name, qos, group)` accepts the
+    group `create_callback_group(type)` returns and refuses only a named group
+    it cannot honour; the publisher's send verbs are `const`. Held by
+    `client_group_overload_runtime.cpp` (`just check cpp-runtime`) and
+    `const_publish_handle.cpp` (`just check cpp-headers`).
+  - W3b, measured rather than built (#5516): `wait_for` needs only
+    `std::future_status` and `<chrono>`, and arm-none-eabi's thread-less
+    libstdc++ has both; only `std::promise` is missing, which `share()` alone
+    needs. A package on an RTOS toolchain gets that surface by
+    `find_package(rclcpp)` (or `ROS2_MAIN`), so upstream's
+    `f.wait_for(10ms) == std::future_status::ready` already compiles there. The
+    freestanding surface has no `<chrono>`, so no chrono `wait_for` can be
+    written there; its wait stays `future.wait(executor, timeout_ms, out)`.
+    The runtime half of the acceptance is W1's `client_wait_in_callback_runtime.cpp`,
+    which drives the same `wait_for`.
