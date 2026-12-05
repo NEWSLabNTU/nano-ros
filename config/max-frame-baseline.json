@@ -13,11 +13,6 @@
       "bytes": 9424
     },
     {
-      "function": "_RINvMNtNtC9nros_node8executor6actionNtNtB_4spin8Executor32register_action_client_raw_sizedKj400_KB_KB_EC4nros",
-      "image": "action_bringup@mps2-an385-baremetal (examples/workspaces/rust/target-fixtures/baremetal-action-client-rtic/nros-stack-floor)",
-      "bytes": 6920
-    },
-    {
       "function": "_RINvMNtNtC9nros_node8executor6actionNtNtB_4spin8Executor32register_action_server_raw_sizedKj400_KB_KB_Kj4_EB_",
       "image": "zephyr_talker_node_bringup@mps2-an385-zephyr (<zephyr-builds>/3.7/build-cortex-m-rust-talker-serial-zenoh/nros/stack-floor)",
       "bytes": 6192
@@ -258,11 +253,6 @@
       "bytes": 4376
     },
     {
-      "function": "_RINvYNtNtNtC9nros_node8executor4node4NodeNtNtC4nros4node15DeclarativeNode44create_action_client_with_callbacks_for_nameNtNtNtC18example_interfaces6action9fibonacci9FibonacciEC17action_client_pkg",
-      "image": "action_bringup@mps2-an385-baremetal (examples/workspaces/rust/target-fixtures/baremetal-action-client-rtic/nros-stack-floor)",
-      "bytes": 4232
-    },
-    {
       "function": "_RNCNvNtC18qemu_rtic_main_e2e10___nros_app10___nros_run0B_",
       "image": "qemu_rtic_main_e2e_bringup@mps2-an385-baremetal (packages/testing/nros-tests/bins/rtic-run-plan-e2e/target/nros-stack-floor)",
       "bytes": 4112
@@ -291,11 +281,6 @@
       "function": "_RNvMNtNtC9nros_node8executor4spinNtB_8Executor4pass",
       "image": "isr_wake_nuttx_qemu_arm_bringup@nuttx (packages/testing/nros-tests/bins/isr-wake-nuttx-qemu-arm/target/nros-stack-floor)",
       "bytes": 4512
-    },
-    {
-      "function": "_RNvMNtNtC9nros_node8executor6actionNtNtB_4spin8Executor26register_action_client_raw",
-      "image": "action_bringup@mps2-an385-freertos (examples/workspaces/c/build/freertos-zenoh-mps2-an385-freertos-action_bringup-freertos_action_client/cmake/nros/stack-floor)",
-      "bytes": 6888
     },
     {
       "function": "_RNvMNtNtC9nros_node8executor6actionNtNtB_4spin8Executor26register_action_server_raw",

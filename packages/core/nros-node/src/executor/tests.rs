@@ -22767,3 +22767,163 @@ fn device_completion_is_sampled_in_let_mode() {
     assert_eq!(runs.load(core::sync::atomic::Ordering::SeqCst), 1);
     assert!(!done.is_signalled());
 }
+
+/// Issue 2968 — an action client's endpoints are created one at a time and
+/// written into its arena entry in place. When one fails, the ones before it
+/// must be dropped and the entry's region given back, or a failed
+/// registration leaks transport handles and arena bytes for the life of the
+/// image. Each of the four positions is failed in turn; a fifth run, with no
+/// failure, is the control that the counters see a registration at all.
+fn raw_action_client_spec() -> super::action::RawActionClientSpec<'static> {
+    super::action::RawActionClientSpec {
+        node_id: None,
+        action_name: "/verb",
+        type_name: "test_msgs/action/Fibonacci",
+        type_hash: "RIHS01_0000",
+        hashes: nros_rmw::ActionEndpointHashes::uniform("RIHS01_0000"),
+        goal_response_callback: Some(no_op_goal_response),
+        feedback_callback: None,
+        result_callback: None,
+        cancel_response_callback: None,
+        context: core::ptr::null_mut(),
+    }
+}
+
+#[test]
+fn a_raw_action_client_failing_at_any_endpoint_drops_the_earlier_ones_and_gives_its_region_back() {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+    static CALLS: [AtomicUsize; 5] = [const { AtomicUsize::new(0) }; 5];
+    static LIVE: [AtomicUsize; 5] = [const { AtomicUsize::new(0) }; 5];
+
+    for fail_at in 0..5 {
+        let session =
+            MockSession::with_endpoint_create_fault(fail_at, &CALLS[fail_at], &LIVE[fail_at]);
+        let mut executor = executor_with_clock(session);
+        CALLS[fail_at].store(0, Ordering::SeqCst);
+        let (used, released) = (executor.arena_used(), executor.arena_released());
+        let entries = executor.entries.iter().filter(|e| e.is_some()).count();
+
+        let r = executor.register_action_client_raw(raw_action_client_spec());
+
+        if fail_at == 4 {
+            assert!(
+                r.is_ok(),
+                "control: with no failure the client registers: {:?}",
+                r.as_ref().err()
+            );
+            assert_eq!(
+                LIVE[fail_at].load(Ordering::SeqCst),
+                4,
+                "control: four endpoints live"
+            );
+            assert!(
+                executor.arena_used() > used,
+                "control: the entry took arena bytes"
+            );
+            continue;
+        }
+        assert!(
+            matches!(r, Err(NodeError::Transport(_))),
+            "endpoint {fail_at} failing must fail the registration with the transport's error: {:?}",
+            r.as_ref().err()
+        );
+        assert_eq!(
+            CALLS[fail_at].load(Ordering::SeqCst),
+            fail_at + 1,
+            "creation must stop at the endpoint that failed"
+        );
+        assert_eq!(
+            LIVE[fail_at].load(Ordering::SeqCst),
+            0,
+            "the {fail_at} endpoint(s) created before the failure must be dropped"
+        );
+        assert_eq!(
+            (executor.arena_used(), executor.arena_released()),
+            (used, released),
+            "the entry's region must be given back: the arena is as it was"
+        );
+        assert_eq!(
+            executor.entries.iter().filter(|e| e.is_some()).count(),
+            entries,
+            "no entry is recorded for a failed registration"
+        );
+        // The arena still serves: the next registration (no fault left at
+        // this position, since the counter has moved past it) succeeds in
+        // the region given back.
+        assert!(
+            executor
+                .register_action_client_raw(raw_action_client_spec())
+                .is_ok()
+        );
+    }
+}
+
+/// Issue 2968 — the typed (callback) action client shares the in-place
+/// construction with the raw one, so it gets the same four failures.
+#[test]
+fn a_typed_action_client_failing_at_any_endpoint_drops_the_earlier_ones_and_gives_its_region_back()
+{
+    use core::sync::atomic::{AtomicUsize, Ordering};
+    static CALLS: [AtomicUsize; 5] = [const { AtomicUsize::new(0) }; 5];
+    static LIVE: [AtomicUsize; 5] = [const { AtomicUsize::new(0) }; 5];
+
+    for fail_at in 0..5 {
+        let session =
+            MockSession::with_endpoint_create_fault(fail_at, &CALLS[fail_at], &LIVE[fail_at]);
+        let mut executor: Executor = executor_with_clock(session);
+        let nid = executor.node_builder("act_fault").build().unwrap();
+        // The node may create endpoints of its own; count from here, and
+        // judge `live` against what is live now.
+        CALLS[fail_at].store(0, Ordering::SeqCst);
+        let live = LIVE[fail_at].load(Ordering::SeqCst);
+        let (used, released) = (executor.arena_used(), executor.arena_released());
+        let entries = executor.entries.iter().filter(|e| e.is_some()).count();
+
+        let r = executor
+            .node_mut(nid)
+            .create_action_client_with_callbacks::<TestAction, _, _, _>(
+                "/act",
+                |_: &nros_core::GoalUuid, _: bool| {},
+                |_: &nros_core::GoalUuid, _: &TestFeedback| {},
+                |_: &nros_core::GoalUuid, _: nros_core::GoalStatusCode, _: &TestResult| {},
+            );
+
+        if fail_at == 4 {
+            assert!(r.is_ok(), "control: with no failure the client registers");
+            assert_eq!(
+                LIVE[fail_at].load(Ordering::SeqCst),
+                live + 4,
+                "control: four endpoints live"
+            );
+            assert!(
+                executor.arena_used() > used,
+                "control: the entry took arena bytes"
+            );
+            continue;
+        }
+        assert!(
+            matches!(r, Err(NodeError::Transport(_))),
+            "endpoint {fail_at} failing must fail the registration with the transport's error"
+        );
+        assert_eq!(
+            CALLS[fail_at].load(Ordering::SeqCst),
+            fail_at + 1,
+            "creation must stop at the endpoint that failed"
+        );
+        assert_eq!(
+            LIVE[fail_at].load(Ordering::SeqCst),
+            live,
+            "the {fail_at} endpoint(s) created before the failure must be dropped"
+        );
+        assert_eq!(
+            (executor.arena_used(), executor.arena_released()),
+            (used, released),
+            "the entry's region (with its trailing feedback buffer) must be given back"
+        );
+        assert_eq!(
+            executor.entries.iter().filter(|e| e.is_some()).count(),
+            entries,
+            "no entry is recorded for a failed registration"
+        );
+    }
+}
