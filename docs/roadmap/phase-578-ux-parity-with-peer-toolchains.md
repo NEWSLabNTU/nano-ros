@@ -286,9 +286,10 @@ copies and builds.
     fix, every fresh linux talker logs one. (2) The board-example fixture rows
     (#5103) build the generated talkers but do not run them; with `nros test`
     they can run each one's test table, which is the end-to-end guard in CI.
-    That waits on issue 3045: `nros test` reuses whatever router is on the
-    image's default locator, so runs on one host cross-talk; the rows stay
-    build-only until each run owns its router. (3) Hardware evidence: one
+    It waited on issue 3045, which this branch fixes: each local
+    `nros test` run now owns its router (a free port, the image pointed at it
+    through `NROS_LOCATOR` or QEMU's network), so runs on one host no longer
+    cross-talk, and the rows can run their test tables in a lane. (3) Hardware evidence: one
     `nros test --board` pass and one forced failure on a real board. DONE
     2026-11-30, below: the boot-line pass after issues 3047, 3048, 3052 and
     3053 landed (#5137).

@@ -968,6 +968,26 @@ fn finish(
         }
     }
 
+    // Issue 3045 -- whether the image reads its locator at launch, so a run
+    // can point it at a router of its own (`--router own`): a process the
+    // host kernel runs (a host image, or a Linux image under QEMU user mode)
+    // built by cargo or CMake reads `$NROS_LOCATOR` through the nros runtime;
+    // a west-built one (Zephyr native_sim) has it baked from Kconfig.
+    let reads_env = !baked
+        && (plan.target.host
+            || plan
+                .target
+                .emulator
+                .as_deref()
+                .is_some_and(|e| e.starts_with("qemu-user:")));
+    if reads_env {
+        plan.args.insert(
+            crate::cmd::run_exec::LOCATOR_ENV_ARG.into(),
+            "NROS_LOCATOR".into(),
+        );
+        prov.set("args.locator_env", METHOD);
+    }
+
     // ---- artifacts: the planner's values, never a second derivation ---------
     match i.output {
         Some(BuildOutput::West {
@@ -1977,6 +1997,14 @@ mod tests {
         .unwrap();
         assert_eq!(p.runner.name, "native");
         assert_eq!(p.provenance.get("runner").map(String::as_str), Some(METHOD));
+        // Issue 3045 -- a cargo-built host image reads `$NROS_LOCATOR` at
+        // launch, so a run can point it at a router of its own.
+        assert_eq!(
+            p.args
+                .get(crate::cmd::run_exec::LOCATOR_ENV_ARG)
+                .map(String::as_str),
+            Some("NROS_LOCATOR")
+        );
 
         let tables = ImageTables {
             run_method: Some("acme".into()),
@@ -2669,6 +2697,13 @@ mod tests {
         let plan = |tables: &ImageTables| {
             let mut p = go(Verb::Run, &z, &out, tables, &inv).unwrap();
             assert!(p.target.host, "native_sim is a host target");
+            // Issue 3045 -- its locator is baked: it states no variable a run
+            // could point elsewhere (`--router own` then shares, as `auto`).
+            assert!(
+                !p.args.contains_key(crate::cmd::run_exec::LOCATOR_ENV_ARG),
+                "{:?}",
+                p.args
+            );
             decorate(&mut p, Some("zenoh"), &zenoh, &Default::default());
             p
         };
@@ -2873,7 +2908,11 @@ host = true
 [console]
 kind = "stdio"
 
+[args]
+locator_env = "NROS_LOCATOR"
+
 [provenance]
+"args.locator_env" = "method"
 "console.kind" = "board"
 runner = "method"
 "target.host" = "board"

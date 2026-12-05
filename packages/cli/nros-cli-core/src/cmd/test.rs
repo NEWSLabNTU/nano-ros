@@ -455,26 +455,10 @@ fn run_one(args: &Args, ws: &Path, s: &Selected) -> Finished {
 /// A host process or an emulator: `nros run`'s own planning and execution,
 /// in this process, graded by the test's table.
 fn run_local(args: &Args, ws: &Path, s: &Selected) -> (Verdict, String, Option<PathBuf>) {
-    // `nros run`'s arguments, parsed by its own definition.
-    #[derive(clap::Parser)]
-    struct RunCli {
-        #[command(flatten)]
-        args: run_plan::Args,
-    }
-    let mut argv = vec!["nros run".to_string(), s.qualified.clone()];
-    argv.extend(common_args(args));
-    if args.verbose {
-        argv.push("--verbose".into());
-    }
-    let mut rargs = match <RunCli as clap::Parser>::try_parse_from(argv) {
-        Ok(a) => a.args,
-        Err(e) => return (Verdict::Fail, e.to_string(), None),
-    };
-    rargs.exec.grade = match GradeArgs::from_test(image_id(&s.qualified), &s.test) {
-        Ok(g) => g,
+    let rargs = match local_run_args(args, s) {
+        Ok(a) => a,
         Err(e) => return (Verdict::Fail, e, None),
     };
-    rargs.exec.timeout = Some(timeout_of(&s.test));
     let planned = match stdout_on_stderr(|| run_plan::prepare(&rargs)) {
         Ok(Ok(p)) => p,
         Ok(Err(u)) => return (Verdict::Fail, u.message, None),
@@ -497,6 +481,31 @@ fn run_local(args: &Args, ws: &Path, s: &Selected) -> (Verdict, String, Option<P
     );
     let (v, d) = judge(&s.test, &report);
     (v, d, report.log)
+}
+
+/// `nros run`'s arguments for a local test, parsed by its own definition,
+/// with the test's grading and timeout.
+fn local_run_args(args: &Args, s: &Selected) -> Result<run_plan::Args, String> {
+    #[derive(clap::Parser)]
+    struct RunCli {
+        #[command(flatten)]
+        args: run_plan::Args,
+    }
+    let mut argv = vec!["nros run".to_string(), s.qualified.clone()];
+    argv.extend(common_args(args));
+    if args.verbose {
+        argv.push("--verbose".into());
+    }
+    let mut rargs = <RunCli as clap::Parser>::try_parse_from(argv)
+        .map_err(|e| e.to_string())?
+        .args;
+    rargs.exec.grade = GradeArgs::from_test(image_id(&s.qualified), &s.test)?;
+    rargs.exec.timeout = Some(timeout_of(&s.test));
+    // Issue 3045 -- a test owns its router: on a free port, shared with no
+    // other run and no router a developer has running, so it grades only its
+    // own image's traffic.
+    rargs.exec.router = "own".into();
+    Ok(rargs)
 }
 
 /// A board: `nros flash --monitor`, graded by the test's table. A board that
@@ -739,6 +748,22 @@ mod tests {
             place,
             test: test_of("expect = [\"x\"]\n"),
         }
+    }
+
+    /// A local test owns its router (issue 3045): it never reuses one a
+    /// developer or another run has on the default locator.
+    #[test]
+    fn a_local_test_runs_with_a_router_of_its_own() {
+        let r = local_run_args(
+            &args(&[]),
+            &sel("b:linux", "linux", Place::Local("host".into())),
+        )
+        .unwrap();
+        assert_eq!(r.exec.router, "own");
+        assert_eq!(
+            run_exec::RouterMode::parse(&r.exec.router),
+            Ok(run_exec::RouterMode::Own)
+        );
     }
 
     fn fleet() -> (Vec<Selected>, Vec<String>) {
