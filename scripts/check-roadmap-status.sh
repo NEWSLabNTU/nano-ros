@@ -61,7 +61,10 @@ while IFS= read -r doc; do
     # first cut recognising only `**Status` flagged `303-xcdr2-interop`, and
     # reformatting the phase would have been "the gate bending the tree to
     # itself". Widening here keeps every shape listed above passing.
-    if ! nros_grep_q -iE '^[[:space:]]*(#+[[:space:]]*)?(\*\*)?Status\b' "$doc"; then
+    # phase-596 W11e: a phase moved to GitHub says where it stands through its
+    # tracking issue, `**Tracking:** #N` (check-phase-item-status holds that
+    # the number matches MIGRATED.jsonl), so that line is its status line.
+    if ! nros_grep_q -iE '^[[:space:]]*(#+[[:space:]]*)?(\*\*)?(Status\b|Tracking:\*\* #[0-9]+)' "$doc"; then
         if [ "$missing" -eq 0 ]; then
             echo "check-roadmap-status: active phase with no findable status line:" >&2
         fi

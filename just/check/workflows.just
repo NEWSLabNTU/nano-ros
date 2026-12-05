@@ -1061,6 +1061,8 @@ cadence-jobs:
 issues-mirror:
     @python3 scripts/issues/mirror-export.py --self-test
     @python3 scripts/lib/issues_mirror.py
+    @python3 scripts/issues/migrate-create.py --self-test
+    @python3 scripts/issues/migrate-docs.py --self-test
 
 # phase-489 W6 — the self-hosted fixture lanes build in a persistent tree
 # beside the checkout (`scripts/ci/fixture-tree.sh`). Holds the workflow half
