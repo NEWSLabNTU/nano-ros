@@ -45,6 +45,10 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+from board_gql import PERMISSION_HINT, board_gql  # noqa: E402
 
 SCHEMA = 2
 FIELDS = ("Status", "Phase", "Release", "Owner")
@@ -161,14 +165,12 @@ def render(repo: str, nodes: list[dict], now: str, board: dict | None = None,
                    for x in [head, *rows])
 
 
-def _graphql(query: str, variables: dict, token: str | None = None) -> dict:
+def _graphql(query: str, variables: dict) -> dict:
+    """The repository's issues, with the job's own token (the board goes through board_gql)."""
     args = ["gh", "api", "graphql", "-f", f"query={query}"]
     for k, v in variables.items():
         args += ["-F", f"{k}={v}"]
-    env = dict(os.environ)
-    if token:
-        env["GH_TOKEN"] = token
-    out = subprocess.run(args, capture_output=True, text=True, check=True, env=env).stdout
+    out = subprocess.run(args, capture_output=True, text=True, check=True).stdout
     return json.loads(out)["data"]
 
 
@@ -192,10 +194,10 @@ def fetch_board(owner: str, number: int, token: str) -> tuple[str, list[dict]]:
         v = {"owner": owner, "number": number}
         if cursor:
             v["cursor"] = cursor
-        proj = _graphql(BOARD_QUERY, v, token)["organization"]["projectV2"]
+        proj = board_gql("mirror-export", BOARD_QUERY, token, **v)["organization"]["projectV2"]
         if proj is None:
-            raise SystemExit(f"mirror-export: board {owner}/{number} not found, or the "
-                             f"token cannot read it")
+            raise SystemExit(f"mirror-export: board {owner}/{number} not found. If it "
+                             f"exists, {PERMISSION_HINT}")
         title = proj["title"]
         items += proj["items"]["nodes"]
         if not proj["items"]["pageInfo"]["hasNextPage"]:

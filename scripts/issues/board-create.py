@@ -39,7 +39,7 @@ scope, so without the variable `--apply` refuses.
 
     board-create.py                       # dry run: the plan and the checklist
     board-create.py --apply               # create what is missing
-    board-create.py --verify              # read the board back; exit 1 if anything is off
+    board-create.py --verify              # read the board back, probe a no-op write; exit 1 if anything is off
     board-create.py --self-test
     (--owner NEWSLabNTU --repo nano-ros --title "nano-ros work" are the defaults)
 
@@ -54,6 +54,10 @@ import os
 import subprocess
 import sys
 import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+from board_gql import PERMISSION_HINT, board_gql  # noqa: E402
 
 OWNER = "NEWSLabNTU"
 REPO = "nano-ros"
@@ -150,20 +154,7 @@ def plan(state: dict | None) -> tuple[list[tuple], list[str], list[str]]:
 # --------------------------------------------------------------- GitHub
 
 def gql(query: str, **variables) -> dict:
-    token = os.environ.get("BOARD_GH_TOKEN", "")
-    if not token:
-        raise SystemExit("board-create: BOARD_GH_TOKEN is not set (an App token with "
-                         "organization Projects: read and write; the gh login has no "
-                         "`project` scope)")
-    body = json.dumps({"query": query, "variables": variables})
-    r = subprocess.run(["gh", "api", "graphql", "--input", "-"], input=body,
-                       capture_output=True, text=True, env={**os.environ, "GH_TOKEN": token})
-    if r.returncode != 0:
-        raise SystemExit(f"board-create: GraphQL failed: {r.stderr.strip() or r.stdout.strip()}")
-    out = json.loads(r.stdout)
-    if out.get("errors"):
-        raise SystemExit(f"board-create: GraphQL errors: {out['errors']}")
-    return out["data"]
+    return board_gql("board-create", query, os.environ.get("BOARD_GH_TOKEN", ""), **variables)
 
 
 READ = """
@@ -192,6 +183,13 @@ query($owner: String!, $repo: String!, $title: String!) {
     }
   }
   repository(owner: $owner, name: $repo) { id }
+}
+"""
+
+
+WRITE_PROBE = """
+mutation($project: ID!, $title: String!) {
+  updateProjectV2(input: {projectId: $project, title: $title}) { projectV2 { id } }
 }
 """
 
@@ -391,7 +389,15 @@ def main(argv: list[str]) -> int:
         acts, checklist, problems = plan(state)
     report(acts, checklist, problems, ids.get("number"))
     if "--verify" in flags:
-        ok = state is not None and not acts and not checklist and not problems
+        if state is None:
+            print(f"\nboard-create --verify: no board titled {title!r} is visible to this "
+                  f"token. If it exists, {PERMISSION_HINT}")
+            return 1
+        # A write that changes nothing: the board's title set to itself. A read
+        # can succeed on an installation that has not accepted write access.
+        gql(WRITE_PROBE, project=ids["project"], title=title)
+        print("board-create --verify: the token can write the board (title set to itself)")
+        ok = not acts and not checklist and not problems
         print(f"\nboard-create --verify: {'OK' if ok else 'NOT DONE'}")
         return 0 if ok else 1
     return 0
