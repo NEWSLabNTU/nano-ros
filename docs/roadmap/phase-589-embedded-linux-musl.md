@@ -201,9 +201,10 @@ Each piece of hand wiring is a work item below.
     how a compile reads a sysroot's headers, for issue 3030's probe too.
     The run plan's `args["ld_prefix"]`,
     with provenance, becomes qemu's `-L <sysroot>`. Done when a dynamic image
-    starts under qemu-user. Open: issue 3120, a dynamic image started by
+    starts under qemu-user. Resolved, issue 3120: a dynamic image started by
     `qemu-aarch64-static -L` directly, rather than through `nros run`, failed
-    its single zenoh connect attempt with a router listening.
+    its single zenoh connect attempt: Ubuntu 22.04's QEMU 6.2 has no
+    `FUTEX_LOCK_PI`, and the POSIX port now names that instead of a bare -1.
   - **W8.e — the symbol check (D5).** DONE (2026-11-29): the negative
     control holds. Against the Alpine 3.16.9 sysroot (musl 1.2.3), a C++ node
     calling `statx`, which zig's musl has, is refused naming it. Dynamic Rust

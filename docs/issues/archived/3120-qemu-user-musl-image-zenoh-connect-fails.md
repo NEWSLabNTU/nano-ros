@@ -1,7 +1,9 @@
 ---
 id: 3120
 title: "A linux-aarch64-musl image under qemu-user fails its one zenoh connect attempt with a router listening"
-status: open
+status: resolved
+resolved: 2026-12-05
+resolved_in: "the POSIX port reports a failed lock, wait or thread call with its error, once per site; the cause was QEMU user mode 6.2"
 type: bug
 area: [rmw-zenoh, linux, qemu]
 found: 2026-12-04
@@ -75,3 +77,57 @@ separately and is in flight as GH #5499.
 ## Home
 
 phase-589 (the `linux-aarch64-musl` board, RFC-0144) owns the board's runtime.
+
+## Resolution (2026-12-05)
+
+**Cause: QEMU user mode 6.2, not the network and not the connect budget.**
+175's run used `/usr/bin/qemu-aarch64-static`, "qemu-aarch64 version 6.2.0
+(Debian 1:6.2+dfsg-2ubuntu6.27)", from Ubuntu 22.04's `qemu-user-static`.
+QEMU before 7.2 answers `FUTEX_LOCK_PI` with `ENOSYS`, as phase-589 W5
+found. `nros run` refuses such a QEMU, naming the reason; starting it by hand
+skips that check.
+
+Evidence, from a static `linux-aarch64-musl` talker (`nros new --board
+linux-aarch64-musl --lang rust`, then `nros build`) under `qemu-aarch64`
+11.1.3, with `rmw_zenohd` listening:
+
+- **The image publishes** with the builtin connect budget of 0 and the
+  default locator, started directly rather than through `nros run`. So one
+  attempt is enough under qemu-user, and no board needs a connect budget for
+  it.
+- **`-strace`: the zenoh open's first syscall is a mutex lock.**
+  `futex(...,FUTEX_LOCK_PI,...) = 0` comes before `socket()`. Under 6.2 that
+  call returns `ENOSYS`, so the open fails before any socket exists. That
+  matches the ~3 ms failure above.
+- **`connect()` is handled correctly.** It returns `EINPROGRESS` (errno 115),
+  then `ppoll` and `getsockopt(SO_ERROR)` complete it. A non-blocking connect
+  is not the cause.
+
+**The defect was the report, not the run.** The POSIX port turned every
+failed lock, wait and thread call into a bare -1 and dropped the error, so the
+caller reported what it was doing: "zenoh open: ... ConnectionFailed".
+
+`nros-platform-posix` now reports each such failure once per call site, with
+the call and its error code (`nros_posix_report_failure`, one helper behind
+`NROS_POSIX_REPORT`). This covers:
+
+- the mutex calls: init, lock, trylock, unlock, destroy;
+- the condvar calls: init, destroy, signal, broadcast, timed wait;
+- the wake semaphore: init, destroy, getvalue, post, timed wait, and the
+  `clock_gettime` behind that wait;
+- the handle park's `pipe()`;
+- `pthread_create`, except the EAGAIN its caller retries;
+- `pthread_join`, `pthread_detach` and `pthread_cancel`.
+
+`ENOSYS` from a priority-inheriting mutex names the missing PI futexes and
+the QEMU 7.2 floor. There is no fallback to plain mutexes, because issue 1196
+relies on priority inheritance. The ISR signal variants keep a bare -1, since
+`fprintf` is not async-signal-safe.
+
+Test: `c_port_posix::a_failed_mutex_call_reports_its_error_once`. It unlocks
+a PI mutex the thread does not hold (EPERM from the kernel's PI path) and
+checks that one line names the call and the code.
+
+Not reproduced locally under 6.2 itself: fetching Ubuntu's 6.2 binary was not
+done. The cause rests on 175's version, the syscall order above and phase-589
+W5's measurement of 6.2's `FUTEX_LOCK_PI`.

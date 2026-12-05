@@ -431,3 +431,55 @@ fn both_mutex_kinds_inherit_priority() {
         "mutex_rec_init must create a PTHREAD_PRIO_INHERIT mutex (its futex word holds the owner tid)"
     );
 }
+
+/// Issue 3120 -- a failed lock call says WHAT failed and WHY, once, instead of
+/// returning a bare -1 that the caller reports as something else (a zenoh open
+/// read "ConnectionFailed" when the first mutex lock had failed with ENOSYS).
+///
+/// Unlocking a priority-inheriting mutex this thread does not hold is refused
+/// with EPERM by the kernel's PI futex path, so it drives the same report a
+/// lock that fails does, on any Linux host. fd 2 is pointed at a file for the
+/// two calls; the second call proves the report is said once per site.
+#[test]
+fn a_failed_mutex_call_reports_its_error_once() {
+    let m = Box::into_raw(Box::new(MaybeUninit::<libc::pthread_mutex_t>::uninit())) as *mut c_void;
+    assert_eq!(CffiPlatform::mutex_init(m), 0);
+
+    let path = std::env::temp_dir().join(format!("nros-c-port-report-{}", std::process::id()));
+    let file = std::fs::File::create(&path).unwrap();
+    let (rc1, rc2) = unsafe {
+        use std::os::fd::AsRawFd;
+        let saved = libc::dup(2);
+        assert!(saved >= 0);
+        libc::dup2(file.as_raw_fd(), 2);
+        let rc1 = CffiPlatform::mutex_unlock(m);
+        let rc2 = CffiPlatform::mutex_unlock(m);
+        libc::fflush(core::ptr::null_mut());
+        libc::dup2(saved, 2);
+        libc::close(saved);
+        (rc1, rc2)
+    };
+    let text = std::fs::read_to_string(&path).unwrap();
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(CffiPlatform::mutex_drop(m), 0);
+    unsafe {
+        let _ = Box::from_raw(m as *mut MaybeUninit<libc::pthread_mutex_t>);
+    }
+
+    assert_eq!(
+        (rc1, rc2),
+        (-1, -1),
+        "unlocking a mutex nobody holds must fail"
+    );
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|l| l.contains("pthread_mutex_unlock"))
+        .collect();
+    assert_eq!(lines.len(), 1, "said once per site, got:\n{text}");
+    assert!(
+        lines[0].contains("[error] nros: pthread_mutex_unlock failed:")
+            && lines[0].contains(&format!("(error {})", libc::EPERM)),
+        "names the call and its error code, got: {}",
+        lines[0]
+    );
+}
