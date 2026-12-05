@@ -16,6 +16,14 @@ two commands:
   /release  unassigns the commenter when they are assigned; otherwise it
             replies with why not (no assignee, or someone else's).
 
+`/claim <session name>` (RFC-0149 D3, 2026-12-05 amendment): every agent
+session acts through one GitHub account, so the assignee says only that the
+team has the item. The rest of the command's line, e.g. `nros 118`, is the
+OWNER, written to the board's Owner field by scripts/ci/board-status.py
+(phase-596 W11k), which also sets Status. `/release` clears it. This script
+reports what it did on $GITHUB_OUTPUT (`outcome=assign|unassign|none`,
+`owner=<name>`) so the board step acts only on a claim that took.
+
 Success is a +1 reaction on the command comment, not a reply: the
 assignee list already says what happened, and a reply per claim would bury
 the issue's discussion.
@@ -69,6 +77,27 @@ def command_of(body: str) -> str | None:
     if words and words[0] in COMMANDS:
         return words[0]
     return None
+
+
+def claim_name(body: str) -> str:
+    """The session name after `/claim` on the command's line, or "".
+
+    `/claim nros 118` names `nros 118`; a bare `/claim` names nobody, and
+    the board's Owner is then left as it is.
+    """
+    first = (body or "").strip().splitlines()[0] if (body or "").strip() else ""
+    words = first.split(maxsplit=1)
+    return words[1].strip()[:64] if len(words) == 2 and words[0] == "/claim" else ""
+
+
+def report_outcome(outcome: str, owner: str = "") -> None:
+    """`outcome` and `owner` for the workflow's next step, when it has one."""
+    path = os.environ.get("GITHUB_OUTPUT")
+    if not path:
+        return
+    with open(path, "a", encoding="utf-8") as fh:
+        # One line each; the owner is already one trimmed line.
+        fh.write(f"outcome={outcome}\nowner={owner.replace(chr(10), ' ')}\n")
 
 
 def _pr_ref(pr: dict[str, Any], repo: str) -> str:
@@ -219,11 +248,13 @@ def run(repo: str, issue: int, comment_id: int, body: str, actor: str,
     print(f"action: {act['action']}")
     kind = act["action"]
     if kind == "none":
+        report_outcome("none")
         return 0
     if kind == "refuse":
         for r in act["reasons"]:
             print(f"  {r}")
         post_comment(repo, issue, act["comment"])
+        report_outcome("none")
         return 0
     path = f"repos/{repo}/issues/{issue}/assignees"
     if kind == "assign":
@@ -233,12 +264,14 @@ def run(repo: str, issue: int, comment_id: int, body: str, actor: str,
         if msg:
             print("  GitHub did not accept the assignee")
             post_comment(repo, issue, msg)
+            report_outcome("none")
             return 0
     else:
         gh(["api", "-X", "DELETE", path, "-f", f"assignees[]={actor}"])
     gh(["api", "-X", "POST", f"repos/{repo}/issues/comments/{comment_id}/reactions",
         "-f", "content=+1"])
     print(f"  {kind}ed @{actor}")
+    report_outcome(kind, claim_name(body) if kind == "assign" else "")
     return 0
 
 
@@ -381,6 +414,27 @@ def self_test(quiet: bool = False) -> int:
     chk("the query asks for closed PRs and the fields parse_state reads",
         all(s in QUERY for s in ("includeClosedPrs:true", "closedByPullRequestsReferences",
                                  "nameWithOwner", "assignees", "labels", "state")))
+    # RFC-0149 D3 amendment: `/claim <session name>` names the board's Owner.
+    chk("`/claim nros 118` names `nros 118`", claim_name("/claim nros 118") == "nros 118")
+    chk("a bare `/claim` names nobody", claim_name("/claim") == "" and claim_name("") == "")
+    chk("only the command's line is the name",
+        claim_name("/claim  nros 118 \nand a note") == "nros 118")
+    chk("`/release` and other text name nobody",
+        claim_name("/release nros 118") == "" and claim_name("hi /claim x") == "")
+    chk("`/claim nros 118` still decides on the command alone",
+        decide("/claim nros 118", "a", st(), "MEMBER") == {"action": "assign", "login": "a"})
+    import tempfile as _tf
+    with _tf.NamedTemporaryFile("r+", suffix=".out") as fh:
+        old = os.environ.get("GITHUB_OUTPUT")
+        os.environ["GITHUB_OUTPUT"] = fh.name
+        try:
+            report_outcome("assign", "nros 118")
+        finally:
+            if old is None:
+                del os.environ["GITHUB_OUTPUT"]
+            else:
+                os.environ["GITHUB_OUTPUT"] = old
+        chk("the outcome reaches $GITHUB_OUTPUT", fh.read() == "outcome=assign\nowner=nros 118\n")
 
     if fails:
         for f in fails:
