@@ -1,0 +1,1 @@
+Contributor docs: before a pull request goes ready, run `just ci quick`, which scopes compile and unit tests to the packages a change can reach. The merge queue gives the full verdict, and a local full gate or tier-2 run is for reproducing a red.

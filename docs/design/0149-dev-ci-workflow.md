@@ -60,6 +60,7 @@ existing tool, set up for us) or **ours** (written here, with the reason).
 
 ### D1 — No mandatory local full gate (configure)
 
+The rule agents follow is [GL-0058](../guidelines/0058-run-the-tier-the-diff-earns.md).
 Before marking a pull request ready, an agent runs `just ci quick [base]` (#5223,
 approved by the user 2026-12-02), and hosted CI must be green at the head. The
 diff picks the tier (`scripts/ci/quick-scope.py`):
