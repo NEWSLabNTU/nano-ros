@@ -53,6 +53,17 @@ root-target = 2   # the root workspace's `target/` (cargo's build-directory lock
 # parallel build (phase-489's one unit per 8 CPUs). The disk bound alone let a
 # disk-backed /tmp admit dozens, and a 32-core host sat at load 100-130.
 scratch-tree = { scratch-gib = 5, cpus = 8 }
+# issue 2683: step 8's reds were a shared DISK cost. The lane sat mostly idle
+# (runnable p50 1-3) while `cli-tests` waited on the disk 50-90 times longer
+# than it ran, and the gates that hit 2400 s hit it together. Every build-tier
+# gate that runs a parallel build (weight > 1) and holds no other resource holds
+# this one, DERIVED from its weight (`gate_resource` in check-gate-lists.py), so
+# no list names them; a measured exception says `disk-basis light`. The count
+# is threads, as nextest counts a group: 8 admits `cli-tests` (4) beside two
+# weight-2 gates, and refuses the four W9.d lost together (4+2+2+2 = 10). A
+# 4-slot CI runner never reaches it. The quiet/loaded A/B on a gate host decides
+# the number; until then it is a stated start, not a measured knee.
+disk-build = 8
 
 [lane.fast]
 # `check / fast` on the hosted runner: the ci-base image provides these.
