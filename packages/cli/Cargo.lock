@@ -934,6 +934,7 @@ dependencies = [
  "nros-board-common",
  "nros-build-paths",
  "nros-cargo-profile",
+ "nros-core",
  "nros-diagnostic-codes",
  "nros-entry-lower",
  "nros-extension",

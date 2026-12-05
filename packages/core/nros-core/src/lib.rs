@@ -97,6 +97,7 @@ pub mod codegen_version;
 pub mod lifecycle;
 pub mod logger;
 pub mod message_info;
+pub mod names;
 pub mod service;
 pub mod service_info;
 pub mod time;
