@@ -1,12 +1,14 @@
 ---
 id: 3112
 title: "C++ `wait_for` inside a callback discards REENTRANT and busy-polls to its timeout, while its doc says it drives the executor"
-status: open
+status: resolved
 type: bug
 severity: high
 area: [cpp, executor]
 related: [phase-599, rfc-0108, rfc-0089, issue-2848]
 found: 2026-12-04
+resolved: 2026-12-05
+resolved_in: "#5503: the in-callback reply waits poll and report; `spin_until_future_complete` refuses; RFC-0108 D9 amended; the book's recipe"
 ---
 ## What happens
 A timer callback sends a request and waits for the reply, and the server is
@@ -74,6 +76,23 @@ RFC-0108 D9's refusal. `spin_until_future_complete` refuses there, returning
 `INTERRUPTED`.
 
 ## Fix
-See [phase-599](../roadmap/phase-599-rclcpp-porting-gaps-l4.md) W1: stop
+See [phase-599](../../roadmap/archived/phase-599-rclcpp-porting-gaps-l4.md) W1: stop
 discarding REENTRANT, correct the doc, and document and test the supported
 shapes.
+
+## Resolution (2026-12-05)
+
+Done as ruled, in #5503 (47f4a8c208).
+
+- `Future::wait_for`, `DrivenSharedFuture::wait_for` and `get()` stop driving
+  the executor at the first refused spin and poll the future
+  (`rclcpp::detail::wait_slice`). A bounded wait that runs out reports once
+  that a same-level server cannot answer; an unbounded `get()` reports as it
+  starts polling.
+- Both `spin_until_future_complete` forms report and return `INTERRUPTED`
+  inside a callback.
+- The docs in `future.hpp`, `polling_client.hpp` and `driven_future.hpp` say
+  what happens inside a callback. The book's "Waiting for a reply inside a
+  callback" (`book/src/reference/rclcpp-compatibility.md`) gives the
+  supported shapes. RFC-0108 D9 records the exception.
+- Held by `client_wait_in_callback_runtime.cpp` under `just check cpp-runtime`.
