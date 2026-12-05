@@ -9,6 +9,8 @@ found: 2026-11-01
 related: [2201, 1122, 1125, 1324, 1033, phase-524, phase-530]
 ---
 
+**Remaining (2026-12-05):** the stack half and the 48 KiB heap tier for images with no action. Blocker: parked behind issue 2360, and the heap tier by the 2026-11-10 ruling.
+
 **Home:** [phase-524](../roadmap/phase-524-emulator-twins.md)
 — W3. These are the RAM defaults every small adopter board falls back to; issue 2194 (resolved) added the board rung that overrides them.
 

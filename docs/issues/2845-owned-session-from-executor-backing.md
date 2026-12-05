@@ -8,6 +8,9 @@ area: [executor, memory]
 related: [issue-2675, phase-573]
 found: 2026-11-23
 ---
+
+**Remaining (2026-12-05):** re-land the owned-session carve. Blocker: 7c43c7265d was reverted for nros12 (ef0adcd9d2); it re-lands after the publish.
+
 ## What
 Phase-573 W3 gave the per-sched-task model a sound shared session under
 `alloc`: the owning executor puts its session in its own allocation and hands

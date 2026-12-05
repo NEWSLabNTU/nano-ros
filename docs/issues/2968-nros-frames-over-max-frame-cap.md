@@ -9,6 +9,8 @@ related: [issue-2815, issue-2070, issue-3072, phase-557]
 found: 2026-11-25
 ---
 
+**Remaining (2026-12-05):** each frame shrunk below 4,096 B or given a reasoned `[[frame_allow]]`; b489f2b76b added baseline rows, which the acceptance does not count.
+
 ## What
 
 `just check max-frame` caps any single stack frame in nano-ros's own code at

@@ -8,6 +8,9 @@ area: [testing, gates, scripts]
 related: [issue-2973, issue-1723, issue-1741, phase-488]
 found: 2026-12-04
 ---
+
+**Remaining (2026-12-05):** the deadline.sh copy for the runner image. The rclcpp boot check is fixed (54b87c8d60).
+
 ## What happened
 `build::check::cpp-runtime` went red in a `ci gate` on a loaded host, in
 `scripts/check-rclcpp-examples-boot.sh`'s own negative control, the same

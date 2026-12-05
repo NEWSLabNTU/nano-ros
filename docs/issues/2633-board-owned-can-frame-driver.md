@@ -9,6 +9,8 @@ related: [rfc-0132, phase-560, 2573, rfc-0109, rfc-0080, phase-478]
 found: 2026-11-16
 ---
 
+**Remaining (2026-12-05):** the board-owned CAN frame driver itself (RFC-0132 is a draft; 61364bbd78 only gated the wrapper).
+
 GitHub: NEWSLabNTU/nano-ros#4012
 
 **Home: [phase-560](../roadmap/phase-560-contract-revision-follow.md) W9**,

@@ -9,6 +9,8 @@ related: [phase-575, issue-2400, phase-557]
 found: 2026-11-18
 ---
 
+**Remaining (2026-12-05):** the stack-floor check for images TI Arm Clang builds; it stays off (8421ddb298 restricted the cargo road to GCC).
+
 **Home: phase-575 W3.**
 
 ## What happens

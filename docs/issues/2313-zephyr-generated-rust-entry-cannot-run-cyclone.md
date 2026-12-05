@@ -9,6 +9,8 @@ found: 2026-11-07
 related: [phase-535, 0155, 0163, 1288, phase-548, phase-531]
 ---
 
+**Remaining (2026-12-05):** the threadx-riscv64 half; the Zephyr half re-measured 5/5 on main (a877dac37d).
+
 **Home: [phase-535](../roadmap/phase-535-example-reorg-and-cadence-ci.md)**, whose W5
 and W6 keep the Cyclone leaves for it. Rehomed 2026-11-15 from
 [phase-548](../roadmap/archived/phase-548-three-languages-every-board.md) (archived).

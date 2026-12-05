@@ -8,6 +8,9 @@ area: [boards, sdk, toolchain, build]
 related: [phase-589, issue-2844]
 found: 2026-11-23
 ---
+
+**Remaining (2026-12-05):** the first-class items still open in the 2026-11-25 progress (nros 175); the cross board landed in 9ac180307e.
+
 Found by a downstream proof of concept on an embedded Linux camera SoC (HiSilicon Hi3519DV500: 2x Cortex-A55, Linux 5.10, musl 1.2.3, BusyBox), built as an out-of-tree hosted board; see phase-589.
 
 ## What

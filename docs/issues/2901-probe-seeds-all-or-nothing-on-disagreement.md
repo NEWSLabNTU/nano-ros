@@ -9,6 +9,8 @@ related: [phase-478, issue-2640]
 found: 2026-11-23
 ---
 
+**Remaining (2026-12-05):** re-land seeding every agreed key. Blocker: b5b5b581c5 was reverted for nros12 (a73e626748); it re-lands after the publish, with issue 3020.
+
 **Home:** [phase-478](../roadmap/phase-478-island-developer-experience-findings.md)
 I52. Consumer: the safety island (autoware-safety-island fork), branch
 `nano-ros-next`.

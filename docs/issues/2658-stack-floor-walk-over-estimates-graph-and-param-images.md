@@ -9,6 +9,8 @@ found: 2026-11-16
 related: [issue-2360, issue-2202, issue-2402, issue-2784, phase-557, phase-592]
 ---
 
+**Remaining (2026-12-05):** per-task rooting of the stack-floor walk, moved here from issue 2784.
+
 **Home: [phase-557](../roadmap/phase-557-stack-floor-measured-frames.md).** The
 walk binds an indirect call to every function its type allows, so a path it
 cannot follow becomes a chain of every candidate. This
