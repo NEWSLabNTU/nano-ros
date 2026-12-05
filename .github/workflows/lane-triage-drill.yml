@@ -1,0 +1,111 @@
+# phase-596 W8 (#5205) -- the acceptance drill for lane-triage.
+#
+# Plants one red of each class lane-triage.py tells apart, so a dispatched run
+# shows the action it takes for each. Dispatch only, from a `drill/*` branch,
+# on hosted runners only. Never scheduled, and never on main's schedule:
+# lane-triage.yml triages this workflow only for a `workflow_dispatch` run on a
+# `drill/*` branch, titles its issues `[drill] …`, labels them `drill` and
+# closes them as soon as they are filed.
+#
+# Two dispatches, because the re-run rule is per RUN, by design:
+# `gh run rerun --failed` re-runs every red job of a run, so lane-triage
+# re-runs only a run whose every red is a no-verdict. A run mixing an infra red
+# with a verdict red is correctly filed, not re-run.
+#   class=infra    one no-verdict red (a provisioning step). Attempt 1 gets ONE
+#                  automatic re-run; attempt 2 goes red again and gets a
+#                  `[drill]` A-infra issue.
+#   class=verdict  a FLAKE (start race: red in parallel, green solo) and a
+#                  DEFECT (red solo too). Each gets a `[drill]` issue; the
+#                  flake's carries its drafted quarantine entry, its `issue`
+#                  filled with that issue's own number.
+name: lane-triage drill
+
+on:
+  workflow_dispatch:
+    inputs:
+      class:
+        description: "Which class to plant: infra or verdict"
+        required: true
+        type: choice
+        options: [infra, verdict]
+
+permissions:
+  contents: read
+
+jobs:
+  infra:
+    name: drill infra (planted no-verdict)
+    if: ${{ inputs.class == 'infra' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Provision the drill toolchain (planted no-verdict)
+        run: |
+          echo "planted: this provisioning step fails before anything is tested"
+          exit 1
+
+  flake:
+    name: drill flake (planted start race)
+    if: ${{ inputs.class == 'verdict' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - name: Run the planted tests in parallel
+        id: tests
+        working-directory: scripts/ci/lane-triage-drill
+        run: cargo nextest run --no-fail-fast -E 'test(start_race)'
+      - name: Solo re-run of the failures (flake triage)
+        if: ${{ failure() && steps.tests.outcome == 'failure' }}
+        continue-on-error: true
+        working-directory: scripts/ci/lane-triage-drill
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          cp target/nextest/default/junit.xml junit-red.xml
+          cargo nextest run --no-fail-fast --test-threads=1 -E 'test(start_race)' || true
+          python3 ../../test/flake-triage.py junit-red.xml target/nextest/default/junit.xml \
+            --lane "lane-triage drill / flake" --run "$RUN_URL" | tee flake-triage.md
+      - name: Publish the flake triage
+        if: ${{ failure() && steps.tests.outcome == 'failure' }}
+        continue-on-error: true
+        uses: ./.github/actions/flake-triage
+        with:
+          job: drill flake (planted start race)
+          report: scripts/ci/lane-triage-drill/flake-triage.md
+
+  defect:
+    name: drill defect (planted always-red)
+    if: ${{ inputs.class == 'verdict' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - name: Run the planted tests
+        id: tests
+        working-directory: scripts/ci/lane-triage-drill
+        run: cargo nextest run --no-fail-fast -E 'test(planted_defect)'
+      - name: Solo re-run of the failures (flake triage)
+        if: ${{ failure() && steps.tests.outcome == 'failure' }}
+        continue-on-error: true
+        working-directory: scripts/ci/lane-triage-drill
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          cp target/nextest/default/junit.xml junit-red.xml
+          cargo nextest run --no-fail-fast --test-threads=1 -E 'test(planted_defect)' || true
+          python3 ../../test/flake-triage.py junit-red.xml target/nextest/default/junit.xml \
+            --lane "lane-triage drill / defect" --run "$RUN_URL" | tee flake-triage.md
+      - name: Publish the flake triage
+        if: ${{ failure() && steps.tests.outcome == 'failure' }}
+        continue-on-error: true
+        uses: ./.github/actions/flake-triage
+        with:
+          job: drill defect (planted always-red)
+          report: scripts/ci/lane-triage-drill/flake-triage.md

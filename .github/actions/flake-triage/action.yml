@@ -1,0 +1,56 @@
+# phase-596 W8 (#5205) -- publish a red job's solo-re-run triage where
+# lane-triage.py finds it.
+#
+# A job whose tests went red re-runs the failures solo (`just
+# retest-failures-solo`, or the drill's own two runs) and writes
+# `flake-triage.md` (scripts/test/flake-triage.py). This uploads that report
+# as an artifact named `flake-triage-<job>`, with the job's DISPLAY name beside
+# it in `job.txt`, because lane-triage.py classifies jobs by display name and
+# an artifact name cannot hold every character a job name can.
+#
+# One spelling of the artifact's name and contents, so lane-triage.py has one
+# shape to read (`flake_reports`). Always continue-on-error at the call site:
+# the report classifies a red, it never changes the job's verdict.
+name: flake-triage report
+description: Upload a red job's flake-triage.md for lane-triage.py
+inputs:
+  job:
+    description: The job's display name, exactly as the run lists it
+    required: true
+  report:
+    description: Path (or a glob; its first match) of the flake-triage.md the solo re-run wrote
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: stage the report
+      id: stage
+      shell: bash
+      env:
+        JOB_NAME: ${{ inputs.job }}
+        REPORT: ${{ inputs.report }}
+      run: |
+        dir="$RUNNER_TEMP/flake-triage"
+        mkdir -p "$dir"
+        found=""
+        for f in $REPORT; do
+          [ -f "$f" ] && { found="$f"; break; }
+        done
+        if [ -n "$found" ]; then
+          cp "$found" "$dir/flake-triage.md"
+          cat "$found" >> "$GITHUB_STEP_SUMMARY"
+        else
+          echo "flake triage: no report at $REPORT (the solo re-run did not reach the triage)" \
+            | tee "$dir/flake-triage.md" >> "$GITHUB_STEP_SUMMARY"
+        fi
+        printf '%s\n' "$JOB_NAME" > "$dir/job.txt"
+        slug="$(printf '%s' "$JOB_NAME" | tr -c 'A-Za-z0-9._-' '-' | tr -s '-' | cut -c1-80)"
+        echo "slug=$slug" >> "$GITHUB_OUTPUT"
+        echo "dir=$dir" >> "$GITHUB_OUTPUT"
+    - name: upload the report
+      uses: actions/upload-artifact@v4
+      with:
+        name: flake-triage-${{ steps.stage.outputs.slug }}
+        path: ${{ steps.stage.outputs.dir }}
+        if-no-files-found: error
+        retention-days: 14

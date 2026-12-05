@@ -178,9 +178,32 @@ jobs:
           just setup linux
 
       - name: just test-unit
+        id: test-unit
         run: |
           source ./activate.sh
           just test-unit
+
+      # phase-596 W8 (#5205) -- a red `test-unit` re-runs its failures solo on
+      # this runner, the only place that can, and publishes the triage for
+      # lane-triage.py: FLAKE (passed solo) gets its quarantine entry drafted
+      # into the lane's issue, DEFECT stays a bug. Classifies; never changes
+      # the verdict, which is the red run's.
+      - name: Solo re-run of the test-unit failures (flake triage)
+        if: ${{ failure() && steps.test-unit.outcome == 'failure' }}
+        continue-on-error: true
+        env:
+          NROS_TRIAGE_LANE: host-tests / workspace unit tests
+          NROS_TRIAGE_RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          source ./activate.sh
+          just retest-failures-solo || true
+      - name: Publish the flake triage
+        if: ${{ failure() && steps.test-unit.outcome == 'failure' }}
+        continue-on-error: true
+        uses: ./.github/actions/flake-triage
+        with:
+          job: workspace unit tests
+          report: target/nextest/*/flake-triage.md
 
       # Issue 1507 — the `#[ignore]`d tests, both cargo workspaces. They need
       # no fixture, so they ride the job that already has the toolchain and the

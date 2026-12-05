@@ -181,6 +181,22 @@ Measured before R1 and after R4. Each item says which metric it moves.
   This automates RFC-0148 D8 (phase-595 W9).
 - **Acceptance:** one planted failure of each class gets the right action, and the release lanes'
   reds each have an issue the same day.
+- **Built so far.** `lane-triage.yml` and `scripts/ci/lane-triage.py` already classify by failed
+  step (nightly-triage's classifier), re-run an all-no-verdict run once and file one issue per
+  (lane, job) (#5205's earlier commits). This item adds the rest:
+  - a red job re-runs its failures solo on its own runner and publishes the report
+    (`.github/actions/flake-triage`, first wired into `host-tests`' unit job). Its issue then
+    says FLAKE or DEFECT, and a FLAKE's drafted quarantine entry carries `issue = "#<that
+    issue>"`, which `check-flake-quarantine` resolves through `scripts/lib/issue_status.py`;
+  - `lane-triage-drill.yml` plants the classes on hosted runners, dispatch only, from a
+    `drill/*` branch. It takes two dispatches, because the re-run rule is per run:
+    `class=infra` (re-run once, then an A-infra issue) and `class=verdict` (a start-race FLAKE
+    and a DEFECT). Its `[drill]` issues close as soon as they are filed;
+  - `lane-triage.py --audit 24` runs after each scheduled triage and lists any red scheduled
+    run of the last day that no issue names.
+- **Issue route.** lane-triage files GitHub issues with the workflow's own `GITHUB_TOKEN`
+  (`issues: write`, `actions: write`, no `contents: write`, no auto-PR). That is already the
+  post-W11e route, so nothing changes for it at W11e (manager ruling, 2026-12-05).
 
 ### W9 — R4: first-pass review agent and CODEOWNERS (D9)
 
