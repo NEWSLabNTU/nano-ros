@@ -56,6 +56,10 @@ import os
 import re
 import subprocess
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+from board_gql import board_gql  # noqa: E402
 
 HOLD = ("S-held", "S-parked", "S-blocked")
 RELEASE = re.compile(r"^R-(nros\d+)$")
@@ -170,16 +174,7 @@ query($owner: String!, $name: String!, $n: Int!) {
 
 
 def gql(query: str, **variables) -> dict:
-    body = json.dumps({"query": query, "variables": variables})
-    env = {**os.environ, "GH_TOKEN": os.environ["BOARD_GH_TOKEN"]}
-    r = subprocess.run(["gh", "api", "graphql", "--input", "-"], input=body,
-                       capture_output=True, text=True, env=env)
-    if r.returncode != 0:
-        raise SystemExit(f"board-status: GraphQL failed: {r.stderr.strip() or r.stdout.strip()}")
-    out = json.loads(r.stdout)
-    if out.get("errors"):
-        raise SystemExit(f"board-status: GraphQL errors: {out['errors']}")
-    return out["data"]
+    return board_gql("board-status", query, os.environ.get("BOARD_GH_TOKEN", ""), **variables)
 
 
 def issue_state(node: dict) -> dict:
