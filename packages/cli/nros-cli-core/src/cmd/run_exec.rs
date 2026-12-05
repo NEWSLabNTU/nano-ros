@@ -221,6 +221,11 @@ pub struct ExecArgs {
     /// already running.
     #[arg(long, value_name = "auto|own|none|LOCATOR", default_value = "auto")]
     pub router: String,
+    /// `own` was chosen for the user (`nros test`), not asked for: where the
+    /// run cannot isolate the image it serves it as `auto` does and reports
+    /// [`Report::not_isolated`], instead of refusing.
+    #[arg(skip)]
+    pub own_is_default: bool,
     /// Run a host image under this command (`--prefix 'valgrind -q'`).
     #[arg(long, value_name = "CMD")]
     pub prefix: Option<String>,
@@ -874,12 +879,93 @@ const QEMU_USER_HOST: &str = "10.0.2.2";
 const QEMU_USER_HOST_MOVED: &str = "10.0.2.254";
 
 /// The router `--router own` starts for a run, and how the image reaches it.
+#[derive(Debug)]
 struct OwnRouter {
     /// Where the router listens, `tcp/127.0.0.1:<free port>`.
     endpoint: String,
     /// A host image is told it as `NROS_LOCATOR`; an emulator's dial is
     /// forwarded to it instead.
     image_env: bool,
+}
+
+/// What `--router own` does for `plan`: nothing to isolate (`Ok(None)`), the
+/// run's own router and, for an emulator, the plan with its guest forward
+/// (`Ok(Some(..))`), or why this run cannot be isolated (`Err`).
+fn own_router_for(
+    plan: &RunPlan,
+    mode: &RouterMode,
+) -> Result<Option<(OwnRouter, Option<RunPlan>)>, String> {
+    match host_side(plan, mode) {
+        HostSide::Nothing(_) | HostSide::Unstated(_) => return Ok(None),
+        HostSide::XrceAgent(_) => {
+            return Err(
+                "the image's link is an XRCE agent's, and `own` starts a zenoh \
+                        router only"
+                    .into(),
+            );
+        }
+        HostSide::AfterLink { .. } => {
+            return Err(
+                "the image's link is a serial endpoint, and `own` serves a network \
+                        link only"
+                    .into(),
+            );
+        }
+        HostSide::ZenohListen(_) => {}
+    }
+    let endpoint = free_loopback_endpoint()?;
+    if owns_its_router(plan, mode) {
+        return Ok(Some((
+            OwnRouter {
+                endpoint,
+                image_env: true,
+            },
+            None,
+        )));
+    }
+    if let Some(user) = alias_user(plan) {
+        return Err(format!(
+            "the image also dials QEMU's host alias {QEMU_USER_HOST} for something other \
+             than its router ({user}), and forwarding its router there moves that alias"
+        ));
+    }
+    let p = guest_forward(plan, &endpoint, &relay_command()).ok_or_else(|| {
+        "the target dials the locator its image was built with, and its emulator has no \
+         user network this run can forward (a board stating its own `net=` or `host=`, \
+         or no `nic`)"
+            .to_string()
+    })?;
+    Ok(Some((
+        OwnRouter {
+            endpoint,
+            image_env: false,
+        },
+        Some(p),
+    )))
+}
+
+/// A setting of the built image that dials QEMU's host alias for anything
+/// but the image's own router or gateway, as `KEY=value in <file>`.
+///
+/// Read from the configuration the build wrote (a Zephyr image's merged
+/// `<build_dir>/zephyr/.config`), never from the sources: Zephyr merges its
+/// fragments last-wins, so only that file says what the firmware dials.
+/// An image with no such file states nothing here.
+fn alias_user(plan: &RunPlan) -> Option<String> {
+    let file = plan.build_dir.as_ref()?.join("zephyr").join(".config");
+    let text = std::fs::read_to_string(&file).ok()?;
+    alias_user_in(&text).map(|l| format!("{l} in {}", file.display()))
+}
+
+/// [`alias_user`] over a `.config` text.
+fn alias_user_in(text: &str) -> Option<&str> {
+    const OWN: &[&str] = &["CONFIG_NROS_LOCATOR=", "CONFIG_NET_CONFIG_MY_IPV4_GW="];
+    text.lines().map(str::trim).find(|l| {
+        !l.starts_with('#')
+            && !OWN.iter().any(|k| l.starts_with(k))
+            && l.split(|c: char| !(c.is_ascii_digit() || c == '.'))
+                .any(|w| w == QEMU_USER_HOST)
+    })
 }
 
 /// The command QEMU runs per guest connection to reach a run's own router:
@@ -1410,6 +1496,9 @@ pub struct Report {
     pub log: Option<PathBuf>,
     /// One line saying how it ended: the verdict, or why it never started.
     pub detail: String,
+    /// `--router own` chosen by default could not isolate this run, and why:
+    /// it shared whatever router answered as `auto` does.
+    pub not_isolated: Option<String>,
 }
 
 /// Execute a resolved plan and return the verb's exit code (RFC-0118 D2).
@@ -1477,6 +1566,7 @@ pub fn execute_report_gated(
             elapsed: Duration::ZERO,
             log: None,
             detail: msg.to_string(),
+            not_isolated: None,
         }
     };
     let grade = match x.exec.grade.grade() {
@@ -1534,39 +1624,46 @@ pub fn execute_report_gated(
 
     // Issue 3045: `--router own` picks the run's own router port before the
     // plan is written, because an emulator reaches that router through a
-    // guest forward the plan's QEMU line carries.
+    // guest forward the plan's QEMU line carries. Asked for, a run that
+    // cannot be isolated is refused; chosen by default (`nros test`), it is
+    // served as `auto` serves it, and the report says it was not isolated.
     let mut own: Option<OwnRouter> = None;
+    let mut not_isolated: Option<String> = None;
     let forwarded;
-    let plan: &RunPlan =
-        if mode == RouterMode::Own && matches!(host_side(plan, &mode), HostSide::ZenohListen(_)) {
-            let endpoint = match free_loopback_endpoint() {
-                Ok(e) => e,
-                Err(e) => return fail(exit::RUNNER_FAILED, &e),
-            };
-            if owns_its_router(plan, &mode) {
-                own = Some(OwnRouter {
-                    endpoint,
-                    image_env: true,
-                });
-                plan
-            } else if let Some(p) = guest_forward(plan, &endpoint, &relay_command()) {
-                forwarded = p;
-                own = Some(OwnRouter {
-                    endpoint,
-                    image_env: false,
-                });
-                &forwarded
-            } else {
+    let plan: &RunPlan = if mode == RouterMode::Own {
+        match own_router_for(plan, &mode) {
+            Ok(None) => plan,
+            Ok(Some((o, p))) => {
+                own = Some(o);
+                match p {
+                    Some(p) => {
+                        forwarded = p;
+                        &forwarded
+                    }
+                    None => plan,
+                }
+            }
+            Err(why) if x.exec.own_is_default => {
                 eprintln!(
-                    "nros {}: this target cannot be pointed at another port, so the run \
-                 serves its link as `--router auto` does",
+                    "nros {}: NOT isolated: {why}; serving the link as `--router auto` does",
                     verb_word(plan.verb)
                 );
+                not_isolated = Some(why);
                 plan
             }
-        } else {
-            plan
-        };
+            Err(why) => {
+                return fail(
+                    exit::PLAN_UNRESOLVED,
+                    &format!(
+                        "`--router own`: {why}. Pass `--router auto` to share the router \
+                         already serving that address"
+                    ),
+                );
+            }
+        }
+    } else {
+        plan
+    };
 
     let dir = run_dir(x.ws, &plan.image);
     if let Err(e) = std::fs::create_dir_all(&dir) {
@@ -1876,6 +1973,7 @@ pub fn execute_report_gated(
         elapsed,
         log: Some(dir.join(log_name)),
         detail: line.clone(),
+        not_isolated: not_isolated.clone(),
     };
     if !terminal {
         return Report {
@@ -2244,6 +2342,59 @@ mod tests {
             ),
         );
         assert!(guest_forward(&host, "tcp/127.0.0.1:45675", "nros dev relay").is_none());
+    }
+
+    // Issue 3045: a built image that dials the host alias for a service of
+    // its own (#5550's DNS stand-in) cannot have the alias moved under it.
+    #[test]
+    fn a_built_config_naming_the_alias_for_another_service_is_found() {
+        let cfg = "CONFIG_NROS_LOCATOR=\"tcp/10.0.2.2:7447\"\n\
+                   CONFIG_NET_CONFIG_MY_IPV4_GW=\"10.0.2.2\"\n\
+                   # CONFIG_FOO=\"10.0.2.2\"\n\
+                   CONFIG_NET_CONFIG_PEER_IPV4_ADDR=\"10.0.2.22\"\n";
+        assert_eq!(alias_user_in(cfg), None);
+        let dns = format!("{cfg}CONFIG_DNS_SERVER1=\"10.0.2.2:15353\"\n");
+        assert_eq!(
+            alias_user_in(&dns),
+            Some("CONFIG_DNS_SERVER1=\"10.0.2.2:15353\"")
+        );
+    }
+
+    // Issue 3045: asked-for isolation the run cannot give is a reason, never
+    // a silent `auto`.
+    #[test]
+    fn own_names_why_an_xrce_or_serial_link_cannot_be_isolated() {
+        let xrce = plan(
+            true,
+            link(
+                LinkKind::Udp,
+                "udp/127.0.0.1:2018",
+                "xrce",
+                HostPeer::XrceAgent,
+            ),
+        );
+        assert!(
+            own_router_for(&xrce, &RouterMode::Own)
+                .unwrap_err()
+                .contains("XRCE")
+        );
+        let none = plan(true, None);
+        assert!(own_router_for(&none, &RouterMode::Own).unwrap().is_none());
+        let mut qemu = plan(
+            false,
+            link(
+                LinkKind::Tcp,
+                "tcp/10.0.2.2:7447",
+                "zenoh",
+                HostPeer::ZenohRouter,
+            ),
+        );
+        qemu.args.insert("nic".into(), "none".into());
+        assert!(
+            own_router_for(&qemu, &RouterMode::Own)
+                .unwrap_err()
+                .contains("user network")
+        );
     }
 
     #[test]

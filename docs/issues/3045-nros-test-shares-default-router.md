@@ -9,7 +9,9 @@ related: [phase-578, 1009, 2315]
 found: 2026-11-30
 ---
 
-**Remaining (2026-12-06):** the acceptance measurement as written: two `nros test` runs at once, each with a subscriber on its own router. The host and QEMU halves are done and measured one run at a time (below).
+**Remaining (2026-12-06):**
+- The acceptance measurement as written: two `nros test` runs at once, each with a subscriber on its own router. The host and QEMU halves are done and measured one run at a time (below).
+- Under a QEMU forward, the guest's gateway (`10.0.2.2` on every QEMU board) stays reachable inside the network: the forwarded router answered there. Traffic the gateway routes off-subnet is untested with the host alias moved.
 
 ## What happens
 
@@ -110,3 +112,24 @@ Measured:
   re-dial, and that relay stayed connected to the run's own router until
   the end. Publishing ran from message 1 to message 57 with no gap. No
   relay was left after the run.
+
+## When a run cannot be isolated
+
+`own` cannot isolate every image:
+
+- An XRCE agent's or serial link: `own` starts a zenoh router only.
+- An emulator with no user network the run can forward: no `nic`, or a
+  board stating its own `net=` or `host=`.
+- An image whose BUILT configuration dials QEMU's host alias for something
+  other than its router or gateway. Moving the alias would take that
+  service away. The run reads the Zephyr image's merged
+  `<build_dir>/zephyr/.config`. In-tree, two zenoh images name
+  `CONFIG_DNS_SERVER1="10.0.2.2:15353"`, the DNS stand-in for their SNTP
+  server: `pubsub_bringup` on mps2-an385 Zephyr and `smp_sntp_bringup` on
+  qemu-cortex-a53. `guestfwd` is TCP-only, so that UDP service cannot be
+  forwarded instead.
+
+Asked for (`nros run --router own`), such a run is refused, naming the
+reason (for the alias, the key, its value and the file). Chosen by
+`nros test`, it runs as `--router auto` would, and the test's line and
+summary say `NOT isolated: <reason>`, so a cross-talk red is explainable.
