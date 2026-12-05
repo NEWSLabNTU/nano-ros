@@ -4,9 +4,9 @@ wrong answer is possible, which is the whole point. A checkbox everyone ticks
 carries no information; a sentence that turns out to be false is a thing a
 reviewer can catch.
 
-New here? Read CONTRIBUTING.md. The short version: `just ci-l1` (~6 min, no
-SDK, no QEMU, no fixtures) is the entire verification obligation for an
-outside contributor.
+New here? Read CONTRIBUTING.md. The short version: `just ci quick` (no SDK,
+no QEMU, no fixtures; your diff picks how much it runs) is the entire
+verification obligation for an outside contributor.
 -->
 
 ## What this changes, and why
@@ -20,12 +20,13 @@ outside contributor.
 <!--
 Name the verb, verbatim, and paste or paraphrase how it ended. For example:
 
-    just ci-l1 — passed (5m51s). check-rmw-cyclonedds skipped: submodule not
-    initialised. check-required-features-tests reported [SKIPPED:capability]
+    just ci quick — tier quick, passed (2m10s). check-rmw-cyclonedds skipped:
+    submodule not initialised. check-required-features-tests reported [SKIPPED:capability]
     (no zenoh router on this host).
 
 "CI passed" is not an answer to this question — it names no lane. There are
-seven (L0 source through L6 hardware), `just ci-l1` covers the first two, and
+seven (L0 source through L6 hardware), `just ci quick` covers at most the first
+two, and
 a green there says nothing about the other five.
 
 If a sub-lane SKIPPED, say so here. Skips are legitimate and expected on a

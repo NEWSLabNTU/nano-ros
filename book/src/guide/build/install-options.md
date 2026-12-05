@@ -30,10 +30,9 @@ the message-to-IDL step the Cyclone DDS backend uses; empy must stay 3.x.
 
 Fedora and Arch ship no packages for the rosidl Python side, so Install has
 them installed with `pip install --user`; Arch's externally managed Python
-also needs `--break-system-packages`. To keep them out of your user site,
-create a virtual environment (`python -m venv ~/.venvs/nros`), activate it,
-run the same `pip install` without `--user`, and activate it in every shell
-you build from.
+also needs `--break-system-packages`. To keep them out of your user site, install
+them without `--user` into a virtual environment (`python -m venv
+~/.venvs/nros`) that you activate in every shell you build from.
 
 ## Install a specific release
 
@@ -107,13 +106,16 @@ plan, and lists the OS packages the workspace names, with the install command
 (`--sudo` runs it, `--check` only reports). Every `<depend>` must resolve
 first; one that does not stops it and names its `package.xml`.
 
-Then build every image. The first build generates the message bindings from
-your ROS 2 install, so source it in that shell:
+Then build every image, with ROS 2 sourced for the message bindings:
 
 ```bash probe=50 track=installed variant=workspace
 source /opt/ros/humble/setup.bash
 nros build --all
 ```
+
+The workspace form provisions every image and cannot narrow to one. For one
+image, such as a per-board CI job, run `nros setup <board> --rmw <rmw>` with
+its `board` and `rmw`.
 
 Other selections: `nros toolchain list --available` lists every package in the index,
 `--tool <name>` and `--source <name>` fetch one package, `--licenses` lists
@@ -249,10 +251,8 @@ For Humble, use `ubuntu:22.04` and `ros-humble-…`. For Jazzy on 2026-11-07,
 this downloaded 606 packages, 227 MB. On the offline machine,
 `sudo apt install ./debs/*.deb` installs them all, ROS 2 included.
 
-The container's release must match the offline machine's. apt takes each
-package's newest version on the day, and a carried package older than the
-offline machine's own copy would be a downgrade, so download after that
-machine's last update.
+Match the offline machine's release, and download after its last update: a
+carried package older than its own copy would be a downgrade.
 
 ### 2. Mirror the release asset
 

@@ -1,0 +1,1 @@
+Contributor docs: CONTRIBUTING.md and the pull request template name `just ci quick` as the check to run before a pull request, and the internals book explains the gate's store-pins refusal and its host-share line. The install guide says when to provision a whole workspace and when to provision one board.
