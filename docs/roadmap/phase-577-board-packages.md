@@ -343,8 +343,12 @@ each package is mechanical and the gate checks a rule rather than a list):
 
 ### W10 — `nros setup` through the board catalog
 
-- **Owner:** unassigned.
-- **Status:** OPEN
+- **Owner:** nros 139 AUO (2026-12-06, the manager's assignment; review by nros 175).
+- **Status:** OPEN (in review: a board with no index row is provisioned from its
+  `[board.provisioning] tools`)
+- Found by the AUO J784S4 board's installed-CLI trial (2026-12-06): `nros setup
+  j784s4-r5f-freertos` refused with "reaches no index board key", so the store had no
+  FreeRTOS, lwIP or mbedtls sources and `nros build` failed in the metadata probe.
 - `nros setup <key>` resolves the key through the board catalog (every root),
   taking packages from the in-tree index row where one exists, and otherwise
   from the board definition's `[board.provisioning] tools` (RFC-0135 D2). An
