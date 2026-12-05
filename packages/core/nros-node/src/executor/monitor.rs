@@ -41,7 +41,7 @@
 //!   (`route_take`, `route_judge`). Record only: the rule has no action.
 //!
 //! One more rule runs on the same drain, and it is the other half of
-//! what the contract's `on_violation` lowers to:
+//! what the contract's `fault_reaction` lowers to:
 //! - `silence-runtime` -- a contracted subscription that took NOTHING for a
 //!   whole `max_age_ms` window (`check_silence`). A violation is either "the
 //!   callback ran too long", which is the deadline action, or "the input
@@ -1685,7 +1685,7 @@ pub(crate) struct AgeState {
 /// The bound needs no new declaration and deliberately does not invent one.
 /// `max_age_ms` already says how old this input's data may be; data that never
 /// arrives is older than that by the same clock, so the window IS the declared
-/// bound. (`on_violation` selects what the executor then DOES about it; the
+/// bound. (`fault_reaction` selects what the executor then DOES about it; the
 /// reaction beyond reporting is the fault hook phase-462 W3 owns.)
 ///
 /// Why this is not `max-age-runtime` with a longer arm: that rule judges a

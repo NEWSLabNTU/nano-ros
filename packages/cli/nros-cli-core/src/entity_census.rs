@@ -1815,7 +1815,7 @@ nodes:
         trigger: { timer: { rate: 30Hz } }
         output: [emergency_control_cmd, status]
     sub:
-      control_cmd: { min_rate: 30Hz, qos: { depth: 1 }, state: true }
+      control_cmd: { min_rate: 30Hz, qos: { depth: 1 }, sampled: true }
     pub:
       emergency_control_cmd: { min_rate: 30Hz }
       status: { min_rate: 30Hz }

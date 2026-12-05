@@ -1483,10 +1483,11 @@ pub fn violation_rows(model: &SystemModel) -> Result<Vec<ViolationRow>> {
         };
         let Some(age) = sub.max_age_ms else {
             bail!(
-                "SystemModel: endpoint `{ep_ref}` declares `on_violation` (reaction \
-                 `{}`) but no `max_age_ms` -- nothing would detect the violation the \
-                 reaction answers, so the image would carry the promise and never run \
-                 it. Declare the age bound the reaction is owed against.",
+                "SystemModel: endpoint `{ep_ref}` declares a fault reaction (the contract's \
+                 `fault_reaction:`, reaction `{}`) but no `max_age_ms` -- nothing would \
+                 detect the violation the reaction answers, so the image would carry the \
+                 promise and never run it. Declare the age bound the reaction is owed \
+                 against (the endpoint's `max_age`).",
                 on_violation.reaction
             );
         };

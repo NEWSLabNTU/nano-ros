@@ -33,7 +33,7 @@ nodes:
         max_latency: 180ms
     sub:
       # The handler feeds itself, so the loop is cut here, at its cache.
-      avail: { qos: { depth: 1 }, state: true }
+      avail: { qos: { depth: 1 }, sampled: true }
     pub:
       state: { qos: { depth: 10 } }
       answer: { qos: { depth: 10 } }

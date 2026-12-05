@@ -13,9 +13,10 @@
 #                available only once the HPC is lost (`requires_lost`).
 #
 # Every detector is a `max_age` evaluated on the node's own clock
-# (`mechanism: application`), the one detector nano-ros's image and
-# play_launch's checker both count as the subscriber's age limit, so the two
-# realizers' rows have the same terms.
+# (`mechanism: application`, stated in `ladder.system.posix.yaml` since rlm
+# v0.3.34 moved how a target realizes the contract to its platform file), the
+# one detector nano-ros's image and play_launch's checker both count as the
+# subscriber's age limit, so the two realizers' rows have the same terms.
 
 version: 1
 
@@ -29,10 +30,9 @@ modes:
     requires: [hpc_alive, lanes, radar]
     fallback: [lane_keep_hold, pull_over, blind_stop]
   lane_keep_hold:
-    requires: [lanes]
-    requires_lost: [hpc_alive]
+    requires: [lanes, { lost: hpc_alive }]
     reaction: island.hold
-    min_dwell: { duration: { min: 2s, max: 5s }, param: state_machine.t_hold }
+    dwell: { min: 2s, max: 5s, param: state_machine.t_hold }
     within: 100ms
   pull_over:
     requires: [lanes]
@@ -86,15 +86,15 @@ nodes:
       heartbeat:
         min_rate: 100Hz
         max_age: 30ms
-        on_violation: { on: [omission], mechanism: application, reaction: declare_hpc_lost }
+        fault_reaction: { on: [omission], reaction: declare_hpc_lost }
       lanes:
         min_rate: 20Hz
         max_age: 150ms
-        on_violation: { on: [omission], mechanism: application, reaction: declare_blind }
+        fault_reaction: { on: [omission], reaction: declare_blind }
       tracks:
         min_rate: 20Hz
         max_age: 150ms
-        on_violation: { on: [omission], mechanism: application, reaction: declare_radar_lost }
+        fault_reaction: { on: [omission], reaction: declare_radar_lost }
     pub:
       hpc_state: { aperiodic: true }
       blind: { aperiodic: true }

@@ -1,0 +1,14 @@
+# rlm v0.3.34 (play_launch phase 107 C): how this target realizes the
+# contract. Each detector is the subscriber's own age limit, judged on the
+# node's clock. Nothing is scheduled: `manual` with no overrides derives no
+# plan.
+target: posix
+priority_assignment: manual
+
+realization:
+  nodes:
+    supervisor:
+      fault_reaction:
+        heartbeat: { mechanism: application }
+        lanes: { mechanism: application }
+        tracks: { mechanism: application }

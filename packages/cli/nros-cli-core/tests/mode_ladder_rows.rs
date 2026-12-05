@@ -180,6 +180,14 @@ fn a_missed_within_is_refused_on_the_same_row() {
         launch.join("ladder.launch.xml"),
     )
     .expect("copy launch");
+    // How the detectors are realized is the platform file's since rlm
+    // v0.3.34; without it the mechanisms are unstated and the detectors count
+    // for nothing.
+    fs::copy(
+        src.join("ladder.system.posix.yaml"),
+        launch.join("ladder.system.posix.yaml"),
+    )
+    .expect("copy platform file");
     let contract = fs::read_to_string(src.join("ladder.contract.yaml")).expect("read contract");
     assert!(
         contract.contains("    within: 100ms\n"),

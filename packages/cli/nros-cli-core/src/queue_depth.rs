@@ -14,7 +14,7 @@
 //! That is FAULT-ANALYSIS vocabulary. An earlier draft of RFC-0100 proposed it
 //! as the `SLOTS` source and D9 retracts that, because it is deterministic in
 //! neither direction: `queue` states no depth, `latest` does not forbid a depth
-//! above one, and the key is only defined for `state: true` endpoints, which
+//! above one, and the key is only defined for `sampled: true` endpoints (the contract spelled it `state: true` before rlm v0.3.32), which
 //! are a minority. A sizing input that answers "some number" for one value and
 //! "not necessarily one" for the other is not a sizing input.
 //!
@@ -86,7 +86,7 @@ use std::fmt;
 // analysis fact with exactly one reader, which is this file — so it lives here,
 // beside the derivation it selects, rather than in a module about QoS.
 
-/// The buffering discipline a `state: true` subscription declared.
+/// The buffering discipline a `sampled: true` subscription declared.
 ///
 /// `None` on an [`crate::entity_inventory::EntityDecl`] means NOBODY SAID, and
 /// it must never read as `Latest`: `latest` IS the schema's default, but "the
