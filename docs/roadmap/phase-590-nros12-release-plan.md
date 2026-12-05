@@ -241,7 +241,7 @@ must print no `REFUSED` line once the 06:00 `run-matrix` finishes, about 10:30 U
    reproduced against the evidence: each test passed at the previous branch head, and the
    contract-monitor test also passed in tier 2 at the same commit. The XRCE talker's start
    deadline is too tight under the lane's load
-   ([issue 3126](../issues/3126-c-xrce-talker-start-deadline-tight.md)), and the compliant
+   ([issue 3126](../issues/archived/3126-c-xrce-talker-start-deadline-tight.md)), and the compliant
    contract-monitor pair asserts a rule that measures host scheduling
    ([issue 3127](../issues/archived/3127-contract-monitor-compliant-pair-jitter-diag-under-load.md)).
    Under RFC-0148 D4 these are flakes: each gets an issue and a fix on `main`, and the failed
