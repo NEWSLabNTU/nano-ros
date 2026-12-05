@@ -31,6 +31,20 @@ export NROS_SCCACHE_REAL := `bash -c '. scripts/lib/sdk-pin.sh && nros_sdk_tool_
 _NROS_SCCACHE_PIN_DIR := `bash -c '. scripts/lib/sdk-pin.sh && p="$(nros_sdk_pinned_bin sccache)" && dirname "$p"' 2>/dev/null || true`
 export RUSTC_WRAPPER := if NROS_SCCACHE_REAL == "" { "" } else { justfile_directory() / "scripts/bin/rustc-wrapper/sccache" }
 
+# #5203 -- and every cmake configure's C/C++ compiles, through the launcher
+# the Zephyr fixture leaves already use (scripts/bin/sccache-no-jobserver,
+# issue 2284: it keeps a server it starts out of the caller's jobserver).
+# CMake reads these as the DEFAULT for a new build dir's
+# CMAKE_<LANG>_COMPILER_LAUNCHER, so a `-D` or a leaf's own setting still
+# wins, and CycloneDDS's own launcher (ProvideCycloneDDS.cmake) defers to it.
+# A self-hosted job builds its fixture tree from clean every time, so without
+# this every C/C++ object of a cmake fixture compiled cold on every run while
+# only rustc hit the shared cache. An image the stack floor walks clears the
+# launcher on its own targets (cmake/NanoRosStackFloor.cmake, issue 3058).
+# Set either variable, even to empty, to override it; empty means uncached.
+export CMAKE_C_COMPILER_LAUNCHER := env_var_or_default("CMAKE_C_COMPILER_LAUNCHER", if NROS_SCCACHE_REAL == "" { "" } else { justfile_directory() / "scripts/bin/sccache-no-jobserver" })
+export CMAKE_CXX_COMPILER_LAUNCHER := env_var_or_default("CMAKE_CXX_COMPILER_LAUNCHER", if NROS_SCCACHE_REAL == "" { "" } else { justfile_directory() / "scripts/bin/sccache-no-jobserver" })
+
 # Phase 165.perf — size the sccache disk cache for a full `build-all`
 # sweep. The default 10 GiB evicts mid-sweep once the ~150 standalone
 # example/fixture crates plus the Zephyr C objects (picolibc, kernel,

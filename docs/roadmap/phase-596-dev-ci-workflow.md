@@ -164,6 +164,14 @@ Measured before R1 and after R4. Each item says which metric it moves.
     names both build roots under `_work`. The probe plants in the fixture tree and searches
     it, through a link if a runner still has one. This also closes the release-branch case
     (issue 3122): a release job no longer inherits main's untracked files.
+  - The shared cache covers C and C++ too: the justfile exports
+    `CMAKE_C_COMPILER_LAUNCHER` / `CMAKE_CXX_COMPILER_LAUNCHER` as
+    `scripts/bin/sccache-no-jobserver` (the launcher the Zephyr leaves already used) when
+    sccache is on PATH, so a cold cmake fixture is a cache hit for its C/C++ objects as well
+    as its Rust. An image the stack floor walks still compiles uncached. The cost is measured
+    after the rollout on 241, as tier-1 build minutes: clean with the rustc-only cache (a
+    dispatch on main before this lands), then clean with the C/C++ launcher, against the warm
+    baseline of the two weeks before (median 104 min, 26 runs).
   - Open: roll this out on 241 (after the nros12 release) and run the probe there, then
     measure the tier-1 cost; 118's rollout is its owner's and the user's call; removing the
     old `nros-runner-work` and `nros-runner-fixtures` volumes deletes data and needs the
