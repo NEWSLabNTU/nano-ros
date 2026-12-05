@@ -194,6 +194,11 @@ def migrated(root: str = ROOT) -> dict[str, int]:
                     if not line.strip():
                         continue
                     row = json.loads(line)
+                    # A tracking issue's line, `{"phase": N, ...}`, and a
+                    # work item's, `{"phase": N, "item": "Wn", ...}`, map
+                    # no old id: W11e writes them to the same file.
+                    if "old" not in row and "phase" in row:
+                        continue
                     # `number` is what W11e writes (#5234); `new` was the
                     # draft spelling and is read only as a fallback.
                     old = row.get("old")
@@ -392,6 +397,8 @@ def self_test() -> list[str]:
             write(os.path.join(d, "0102-moved.md"), "---\nstatus: open\n---\n")
             write(os.path.join(d, "0103-moved.md"), "---\nstatus: open\n---\n")
             write(MIGRATED, '{"old": "0102", "number": 900, "title": "a"}\n'
+                            '{"phase": 596, "number": 5211, "title": "t"}\n'
+                            '{"item": "W11c", "phase": 596, "number": 5300, "title": "w"}\n'
                             '{"old": "0103", "new": 901, "title": "b"}\n')  # the fallback key
             mfile = os.path.join(root, "mirror.jsonl")
             with open(mfile, "w", encoding="utf-8") as fh:
