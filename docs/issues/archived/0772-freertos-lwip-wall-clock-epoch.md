@@ -1,13 +1,15 @@
 ---
 id: 772
 title: "FreeRTOS/lwIP has no wall-clock epoch — the same consumer that drove the Zephyr one runs a FreeRTOS board too"
-status: open
+status: resolved
+resolved: 2026-12-05
+resolved_in: "the board wall-clock hook re-asked on an interval steps the stamp clock after an SNTP server step, asserted on every AN536 run"
 type: enhancement
 area: platform, boards
 related: [issue-0758, phase-372, phase-292, phase-478]
 ---
 
-**Home: [phase-478](../roadmap/phase-478-island-developer-experience-findings.md)** — re-homed 2026-10-12 from phase-385, which is archived.
+**Home: [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md)** — re-homed 2026-10-12 from phase-385, which is archived.
 
 ## What is missing
 
@@ -156,6 +158,29 @@ the path and links the example.
    the next board re-ask shows the stepped epoch. (Revised 2026-12-05: the
    earlier criterion, a stamp line reporting `steps` above 0, cannot be met by
    design, because
-   [RFC-0141 D2](../design/0141-wall-clock-source.md) does not count a
+   [RFC-0141 D2](../../design/0141-wall-clock-source.md) does not count a
    same-source board re-answer as a step. The ASI side builds the matching
    run.)
+
+## Resolution (2026-12-05)
+
+All three close criteria hold.
+
+1. **The doc.** The book page states the board hook as the FreeRTOS path.
+   Its worked example is autoware-safety-island
+   `actuation_module/src/asi_common/src/platform/freertos/board_wall_clock.cpp`
+   at `2f4e908`.
+2. **The board re-ask interval** (issue 2866) landed in #4767.
+3. **A later re-sync, by the amended criterion.**
+   [RFC-0141 D2](../../design/0141-wall-clock-source.md) does not count a
+   same-source re-answer as a step. ASI's CI showed it:
+   - **The run:** 47498108573 (job 145605739046), at ASI commit `2f4e908`
+     on nano-ros pin `f9328488ab`. All three lanes were green.
+   - **The AN536 image:** it states `knobs.clock.source = "board"` and
+     `board_resync_interval_ms = 2000`.
+   - **The step:** `sntp-server.py` stepped +1000 s at 08:25:29.30.
+   - **The re-sync:** `Stamp clock moved: +1000 s at cycle 481` at
+     08:25:32.36, about 3 s later, through the board re-ask.
+
+   `run-freertos-an536-ci.sh` now asserts that line on every run.
+
