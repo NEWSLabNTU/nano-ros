@@ -489,7 +489,8 @@ pub fn plan_from_model(
     // reports it (`unanalysable`).
     nros_orchestration_ir::callback_record::check_model(&model)
         .map_err(|e| eyre::eyre!("model `{}`: {e}", model_path.display()))?;
-    // phase-462 W2 -- the same ruling for `on_violation`: the contract's word
+    // phase-462 W2 -- the same ruling for `fault_reaction` (the model's
+    // `on_violation`): the contract's word
     // and the sched task table's `deadline_policy` are two statements about one
     // fact. The map is applied to the sched task defs below; the error is raised
     // here, before anything is baked, for the reason the QoS check above
@@ -498,7 +499,7 @@ pub fn plan_from_model(
         .map_err(|e| eyre::eyre!("model `{}`: {e}", model_path.display()))?;
     // ... and the rows the lowering produces, whose own refusals are about a
     // reaction the image could not run (an unknown reaction path, an
-    // `on_violation` with no `max_age_ms` to detect it by).
+    // fault reaction with no `max_age_ms` to detect it by).
     model_ingest::violation_rows(&model)
         .map_err(|e| eyre::eyre!("model `{}`: {e}", model_path.display()))?;
     let board = board.unwrap_or_else(|| "linux".to_string());

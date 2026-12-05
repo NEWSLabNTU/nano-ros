@@ -1,4 +1,4 @@
-//! The contract's `on_violation` and the sched task table's
+//! The contract's `fault_reaction` (the model's `on_violation`) and the sched task table's
 //! `deadline_policy` are two statements about ONE fact, so a divergence is a
 //! build error naming both sites (the shape of
 //! [`crate::qos_agreement`]).
@@ -171,7 +171,8 @@ impl fmt::Display for ViolationAgreementError {
         match self {
             ViolationAgreementError::UnknownReaction { endpoint, reaction } => write!(
                 f,
-                "contract: `sub_endpoints.{endpoint}.on_violation.reaction` names `{reaction}`, \
+                "contract: the fault reaction of `{endpoint}` (`fault_reaction.reaction`; the \
+                 model's `sub_endpoints.{endpoint}.on_violation.reaction`) names `{reaction}`, \
                  which is not a node path in this model. The contract says a reaction is owed \
                  and cannot say what runs it, so the image would carry the promise and not the \
                  behaviour."
@@ -191,7 +192,7 @@ impl fmt::Display for ViolationAgreementError {
             ViolationAgreementError::Divergent(ds) => {
                 writeln!(
                     f,
-                    "{} sched task(s) disagree between the launch contract's `on_violation` and the \
+                    "{} sched task(s) disagree between the launch contract's `fault_reaction` and the \
                      sched task table's `deadline_policy`. The contract is the authoritative producer: \
                      it is what play_launch enforces on the Linux side of the same system, and \
                      an image that reacts differently on target is the divergence this check \

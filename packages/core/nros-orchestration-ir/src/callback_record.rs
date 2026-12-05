@@ -6,9 +6,9 @@
 //!
 //! | release kind | parameters | contract source |
 //! | --- | --- | --- |
-//! | periodic | T; D = T unless stated | a timer path's `rate_hz`; its `max_latency` |
-//! | sporadic | T_min; D | `min_interarrival` on the input, or a rate (`max_rate_hz`, the topic's `rate_hz`) |
-//! | served | Q per P; D | `budget` + `budget_period` on the input |
+//! | periodic | T; D = T unless stated | a timer path's `rate`; its `max_latency` |
+//! | sporadic | T_min; D | `arrival_curve.min_interarrival` on the input, or a rate (`max_rate`, the topic's `rate`) |
+//! | served | Q per P; D | `budget` + `budget_period` on the input (deprecated in rlm v0.3.31: a reservation is the platform file's) |
 //! | unanalysable | none | an event input with none of these |
 //!
 //! C (execution time) is the measurement profile's bound at the path boundary
@@ -415,18 +415,17 @@ fn fix_for(t: &CallbackRecord) -> String {
     let node = t.node.rsplit('/').next().unwrap_or(&t.node);
     match t.kind {
         CallbackKind::Subscription => format!(
-            "declare `min_interarrival: <duration>` or `budget: <duration>` + \
-             `budget_period: <duration>` on `nodes.{node}.sub.{ep}` (or a rate bound, \
-             `max_rate_hz` or the topic's `rate_hz`)"
+            "declare `arrival_curve: {{ min_interarrival: <duration> }}` on \
+             `nodes.{node}.sub.{ep}` (or a rate bound, `max_rate` or the topic's `rate`)"
         ),
         CallbackKind::ServiceServer => format!(
-            "declare `min_interarrival: <duration>` or `budget: <duration>` + \
-             `budget_period: <duration>` on `nodes.{node}.srv.{ep}`"
+            "declare `arrival_curve: {{ min_interarrival: <duration> }}` on \
+             `nodes.{node}.srv.{ep}`"
         ),
         CallbackKind::ServiceClient => format!(
             "its responses follow its requests: bound the paths that issue them \
              (`output: [{ep}]`), each released by a timer or by inputs that declare \
-             `min_interarrival` or `budget` + `budget_period`"
+             `arrival_curve: {{ min_interarrival }}`"
         ),
         CallbackKind::ActionServer | CallbackKind::ActionClient => {
             "the contract grammar has no release bound for an action endpoint yet".to_string()
@@ -762,12 +761,18 @@ mod tests {
         assert_eq!(d.len(), 1, "{d:#?}");
         assert_eq!(d[0].node, "/n/unbounded");
         assert_eq!(d[0].dim, "unanalysable");
-        assert!(d[0].reason.contains("min_interarrival"), "{}", d[0].reason);
-        assert!(d[0].reason.contains("budget_period"), "{}", d[0].reason);
+        assert!(
+            d[0].reason.contains("arrival_curve: { min_interarrival"),
+            "{}",
+            d[0].reason
+        );
+        // A reservation is the platform file's since rlm v0.3.31, so the fix
+        // no longer asks for one in the contract.
+        assert!(!d[0].reason.contains("budget_period"), "{}", d[0].reason);
     }
 
-    /// Acceptance: the same input is refused by name, naming the two keys
-    /// that would fix it, on an image whose contract supervises a deadline.
+    /// Acceptance: the same input is refused by name, naming the key that
+    /// would fix it, on an image whose contract supervises a deadline.
     #[test]
     fn an_unbounded_input_is_refused_by_name_on_a_safety_image() {
         let mut model = fixture();
@@ -789,8 +794,7 @@ mod tests {
         let msg = err.to_string();
         for needle in [
             "`/n/unbounded` (subscription)",
-            "`min_interarrival: <duration>`",
-            "`budget: <duration>` + `budget_period: <duration>`",
+            "`arrival_curve: { min_interarrival: <duration> }`",
             "`nodes.n.sub.unbounded`",
             "`supervise:` on `/n`",
         ] {

@@ -195,7 +195,7 @@ impl DeadlineAction {
     /// vocabulary; runtime tolerance here avoids a boot-time panic path.
     ///
     /// That string is no longer authored per sched task and nothing
-    /// else. The launch contract's `on_violation` is now its SOURCE
+    /// else. The launch contract's `fault_reaction` is now its SOURCE
     /// (`nros-orchestration-ir::violation_agreement`, applied in
     /// `plan_from_model`), and a sched task table that states a different word is a
     /// resolve-time refusal naming both. So these four variants are what the
@@ -884,7 +884,7 @@ mod tests {
     /// phase-462 W2 -- the four words are the interface between the bake and
     /// this crate. `nros-orchestration-ir`'s `violation_agreement` pins the
     /// same three non-default ones in `the_sched_task_spelling_round_trips`; if
-    /// either side renames one, the contract's `on_violation` silently lowers
+    /// either side renames one, the contract's `fault_reaction` silently lowers
     /// to `Ignore` and the image stops reacting.
     #[test]
     fn the_contract_vocabulary_is_the_sched_task_vocabulary() {

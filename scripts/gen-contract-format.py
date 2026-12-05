@@ -146,6 +146,7 @@ def table_keys(rs: str) -> set[tuple[str, str]]:
 
 def doc_keys(md: str) -> set[tuple[str, str]]:
     """(section, key) for every row of a `| key | kind | status | meaning |`
+    (or, since rlm v0.3.31, `| key | kind | layer | status | meaning |`)
     table in the rendered reference. The Bounds and later sections use other
     columns and are not key allowlists."""
     out, section, in_keys = set(), None, False
@@ -157,7 +158,9 @@ def doc_keys(md: str) -> set[tuple[str, str]]:
         if line.startswith("## "):
             section, in_keys = None, False
             continue
-        if line.startswith("| key | kind | status | meaning |"):
+        # rlm v0.3.31 added a `layer` column (core | safety) after `kind`.
+        if line.startswith(("| key | kind | status | meaning |",
+                            "| key | kind | layer | status | meaning |")):
             in_keys = section is not None
             continue
         m = re.match(r"^\| `([^`]+)` \|", line)
@@ -228,7 +231,7 @@ def render(upstream: str, tag: str, commit: str) -> str:
 
 
 # Upstream's ids that `scrub_ids` (written for ours) does not reach.
-UP_CITE = r"(?:play_launch )?[Pp]hase \d{1,3}(?: [A-Z]\d+)?"
+UP_CITE = r"(?:play_launch )?[Pp]hase \d{1,3}(?: [A-Z]\d*)?"
 ANY_ID = re.compile(r"\b[Pp]hase[- ]\d{1,4}\b|\b[Ii]ssues?[- ]#?\d{3,4}\b|\bRFC-?\d{4}\b")
 
 
@@ -285,6 +288,12 @@ def self_test() -> None:
           "## `nodes.<name>`\n\n| key | kind | status | meaning |\n|---|---|---|---|\n| `old` |  | **removed** | gone. |\n\n"
           "## Bounds\n\n| key | where |\n|---|---|\n| `max_latency` | `paths.<name>` |\n")
     assert agree(rs, md) == [], agree(rs, md)
+    # The `layer` column rlm v0.3.31 added reads the same.
+    md_layer = (md.replace("| key | kind | status | meaning |\n|---|---|---|---|",
+                           "| key | kind | layer | status | meaning |\n|---|---|---|---|---|")
+                  .replace("| `version` | meta |  |", "| `version` | meta | core |  |")
+                  .replace("| `old` |  | **removed** |", "| `old` |  | core | **removed** |"))
+    assert md_layer != md and agree(rs, md_layer) == [], agree(rs, md_layer)
     # A key the table has and the rendering lacks, and the reverse, are refused.
     assert agree(rs, md.replace("| `old` |", "| `older` |")) == [
         f"in {TABLE}, not in {UPSTREAM_DOC}: `old` under `nodes.<name>`",
@@ -292,6 +301,8 @@ def self_test() -> None:
     assert scrub("Removed in phase 70 — write x. Links (play_launch phase 97): y (play_launch phase 97 P5, "
                  "not adopted).") == "Removed — write x. Links: y (not adopted)."
     assert scrub("(since v0.3.17; phase 104 S3): a") == "(since v0.3.17): a"
+    assert scrub("Deprecated in v0.3.32 (play_launch phase 107 B): a") == "Deprecated in v0.3.32: a"
+    assert scrub("(Harel 1987; v0.3.33, play_launch phase 107 D), a") == "(Harel 1987; v0.3.33), a"
     assert refused(lambda: scrub("since phase 70 the key is gone")), "a remaining id passed"
     assert escape_cell_pipes("| `k` | `{ a | b }` |") == "| `k` | `{ a \\| b }` |"
     assert escape_cell_pipes("prose `a | b`") == "prose `a | b`"
