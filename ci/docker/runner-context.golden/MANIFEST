@@ -1,3 +1,4 @@
+644 deadline.sh copy scripts/lib/deadline.sh
 644 Dockerfile generated
 755 entrypoint.sh generated
 644 index_packages.py copy scripts/lib/index_packages.py

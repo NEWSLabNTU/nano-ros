@@ -107,6 +107,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 ENV ROS_DISTRO=humble
 ENV AMENT_PREFIX_PATH=/opt/ros/humble
 COPY zenohd.sh /opt/nros-ros/zenohd.sh
+COPY deadline.sh /opt/nros-ros/deadline.sh
 RUN bash -c '. /opt/nros-ros/zenohd.sh && nros_zenohd_bin \
       && nros_router_alive_after 3 \
            bash -c ". /opt/nros-ros/zenohd.sh && nros_router_exec tcp/127.0.0.1:17447"'

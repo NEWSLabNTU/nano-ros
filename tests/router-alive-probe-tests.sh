@@ -11,6 +11,10 @@
 #   crashes     -- present at the deadline, aborts on SIGTERM (a dump in
 #                  progress reads exactly like this: present, then a signal
 #                  status other than TERM's).
+#   dumping     -- ignores SIGTERM and is still writing its core dump when
+#                  the 3 s SIGKILL grace ends (a fake /proc says
+#                  `CoreDumping: 1`), then aborts (issue 3105). The old
+#                  reaper SIGKILLed it mid-dump, and its 137 read as running.
 # Each must get its verdict, and `timeout`'s 124 must get `crashes` WRONG,
 # or this file models nothing (the negative control).
 #
@@ -97,6 +101,26 @@ expect "a process alive at the deadline that dies of SIGTERM is running" 0 "${al
 expect "a process that ignores SIGTERM is killed, not waited on, and is running" 0 "${deaf[@]}"
 expect "a process that exited 0 before the deadline is NOT running" 1 "${early[@]}"
 expect_ordered "a process that aborts when signalled is NOT running" 1 "${crashes_ordered[@]}"
+
+# Issue 3105 -- a router still dumping core past the grace is NOT running. The
+# stand-in is the probed pid itself (bash -c, no exec), so the fake /proc entry
+# it writes under its own $$ is the one the probe reads.
+proc="$(mktemp -d "${TMPDIR:-/tmp}/router-alive-proc.XXXXXX")"
+dumping=(bash -c 'trap "" TERM; mkdir -p "$1/$$"; printf "CoreDumping:\t1\n" >"$1/$$/status"; sleep 5; kill -ABRT $$' _ "$proc")
+rc=0
+err="$(NROS_DEADLINE_PROC="$proc" nros_router_alive_after 1 "${dumping[@]}" 2>&1 >/dev/null)" || rc=$?
+verdict "a process still dumping core when the grace ends is NOT running" 1 "$rc" "$err"
+rm -rf "$proc"
+
+# The runner image copies zenohd.sh and deadline.sh side by side into
+# /opt/nros-ros (scripts/ci/lib/image-context.sh); the probe must find the
+# helper there too, in a shell that has not sourced it.
+img="$(mktemp -d "${TMPDIR:-/tmp}/router-alive-image.XXXXXX")"
+cp "$repo_root/scripts/dev/zenohd.sh" "$repo_root/scripts/lib/deadline.sh" "$img/"
+rc=0
+err="$(bash -c '. "$1/zenohd.sh"; shift; nros_router_alive_after 1 "$@"' _ "$img" "${alive[@]}" 2>&1 >/dev/null)" || rc=$?
+verdict "the image layout (zenohd.sh beside deadline.sh) finds the stop helper" 0 "$rc" "$err"
+rm -rf "$img"
 
 # Negative control: the old check, `timeout`'s 124, passes the crashing one.
 rc=0
