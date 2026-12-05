@@ -43,8 +43,8 @@ written without that code, and the code cannot exist without its explanation
   and nothing can construct it.
 - `codes.lock`, generated and committed: every number ever allocated, with its
   name and status.
-- A `code-new` recipe that reserves a number on origin, mirroring
-  `scripts/reserve-issue-id.sh`.
+- A `code-new` recipe that reserves a number on origin, mirroring the
+  issue-id reservation (retired since: GitHub numbers issues).
 - Seed codes: the refusals that W5's first batch converts, starting with the
   new platform-family refusal (a board whose platform reaches no built-in
   family).

@@ -12,8 +12,8 @@
 # file. The later filing renumbered to 0089, which cost a sweep across 111 files
 # in six extensions, four of which a filtered grep could not see.
 #
-# That is the same check-then-act race `reserve-issue-id.sh` and
-# `reserve-phase-id.sh` were written for. RFCs were the last of the three
+# That is the same check-then-act race issue ids had (GitHub numbers those
+# now) and `reserve-phase-id.sh` was written for. RFCs were the last of the three
 # numbered series still numbered by reading the directory, which is why this is
 # the third copy of one idea rather than the first.
 #

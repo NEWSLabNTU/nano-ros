@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # issue 1964 — the pre-push hook keeps its fast-gate output, outside the checkout.
 #
-# Exercises `scripts/lib/prepush-log.sh` directly (the hook itself costs ~20 s,
-# almost all `issue-ids-check.sh`): the verdict is the command's, the log holds
+# Exercises `scripts/lib/prepush-log.sh` directly (the hook itself costs
+# minutes, almost all `just check fast`): the verdict is the command's, the log holds
 # both streams, the per-gate timings file is routed beside it, an unwritable log
 # dir never changes the verdict, retention is bounded, and the hook actually
 # routes `just check fast` through the helper. Buildless, tmpdir, <1 s.

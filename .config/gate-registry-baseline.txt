@@ -56,7 +56,6 @@ ci-doc-workflow-refs
 ci-image-python-deps
 ci-no-fixture-tolerance
 ci-no-verb-fallback
-claim-protocol
 cli-fmt
 cli-fresh
 cli-source-dirs
