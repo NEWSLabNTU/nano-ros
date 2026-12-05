@@ -4118,6 +4118,40 @@ cpp-headers:
             "arm-none-eabi-g++ not on PATH (nros setup arm-none-eabi-gcc) -- the ILP32 half of issue 1678's probe did not run"
     fi
 
+    # issue 3114 (W3b) -- upstream's `f.wait_for(10ms) == std::future_status::ready`
+    # compiles on the ported surface of an RTOS toolchain: arm-none-eabi's
+    # libstdc++ has no threads, so no `std::promise` (`share()` is refused), but
+    # `<chrono>` and `std::future_status` are there, and that is all wait_for
+    # needs. Hosted, and on arm-none-eabi with -DNROS_CPP_STD=1.
+    _w3b_probe=packages/api/nros-cpp/tests/compile/future_wait_for_ported_rtos.cpp
+    test -f "$_w3b_probe" || { echo "ERROR: $_w3b_probe is MISSING -- this check would pass on absence." >&2; exit 1; }
+    echo "  - issue 3114: wait_for(10ms) on the ported surface, hosted and on arm-none-eabi (no std::promise)"
+    "$_cxx" -fsyntax-only -std=c++14 -fno-exceptions -fno-rtti -DNROS_CPP_STD=1 \
+        -I"$cppgen" \
+        -I"$cgen" \
+        -Ipackages/api/nros-cpp/include \
+        -Ipackages/api/nros-c/include \
+        -Ipackages/platform/nros-platform-api/include \
+        "$_w3b_probe"
+    if command -v arm-none-eabi-g++ >/dev/null 2>&1; then
+        arm-none-eabi-g++ -mcpu=cortex-m3 -mthumb -fsyntax-only -std=c++14 -fno-exceptions \
+            -fno-rtti -DNROS_CPP_STD=1 \
+            -I"$cppgen" \
+            -I"$cgen" \
+            -Ipackages/api/nros-cpp/include \
+            -Ipackages/api/nros-c/include \
+            -Ipackages/platform/nros-platform-api/include \
+            "$_w3b_probe" || {
+            echo "check-cpp: wait_for does not compile on the RTOS ported surface (arm-none-eabi)" >&2
+            exit 1
+        }
+    else
+        # shellcheck source=scripts/build/check-skip.sh
+        source scripts/build/check-skip.sh
+        nros_check_skip cpp-future-wait-for-arm \
+            "arm-none-eabi-g++ not on PATH (nros setup arm-none-eabi-gcc) -- the RTOS half of issue 3114's wait_for probe did not run"
+    fi
+
     # `nros_grep_q`, not `grep -q`: grep exits 1 for "no match" and >=2 for a
     # tool ERROR, and a bare `grep -q ... || finding` reports the second as the
     # first (issue 0726 — a forked grep that failed to start under a 32-way
