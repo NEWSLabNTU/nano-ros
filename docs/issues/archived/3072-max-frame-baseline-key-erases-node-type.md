@@ -1,7 +1,7 @@
 ---
 id: 3072
 title: "The max-frame baseline keys a generic per user type, so every new node or app reads as a new frame"
-status: open
+status: resolved
 type: tech-debt
 severity: low
 area: [stack-floor, build]
@@ -52,3 +52,34 @@ then passes; one that grows past it still fails.
 
 Regression test (in `--self-test`): two symbols differing only in a foreign
 type argument key alike; two differing in an argument of OUR crate do not.
+
+## Resolution
+
+`stable_name` now reads the v0 grammar far enough to find each instantiation
+of a generic defined in one of our crates. When such an instantiation has a
+type argument from a crate that is neither ours nor the standard library's,
+that argument becomes the placeholder type `p`, each const argument becomes
+`Kp` (the node's entity counts come with the node type), and a foreign
+instantiating crate after the path is dropped. A type argument of our own
+crates, a standard-library type around ours (`Result<(), NodeDeclError>`) and
+every lifetime stay, so those instances still key apart. Back-references are
+followed on the raw symbol; a stored key's `B_` points at the item being read
+and counts as ours, so a stored key reads as itself.
+
+`offenders` keeps a family's largest member per image and records which
+instance it was; `compare` names that instance in a failure. The B34 clash
+check compares names with the erasure applied, so two members of one family
+are not a clash, while two functions that only noise removal merged still are.
+
+Existing rows collapse on read; no two rows of the current baseline are in
+one family on one image, so the file is unchanged and the next
+`--write-baseline` writes the family keys.
+
+Regression cases in `--self-test`, on symbols rustc emitted: two instances
+for two user types (with different consts) key alike; two for two types of
+our crate do not; a `core::result::Result` around ours stays; a user crate
+that only instantiated our generic leaves the key; family keys are
+idempotent; one image's two members are one row at the larger size naming
+it; a family's growth fails naming the instance. Mutations of the erasure,
+the standard-library rule, the clash check, the instance record, the const
+erasure and the instantiating-crate drop each turn a case red.

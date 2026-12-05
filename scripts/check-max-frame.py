@@ -37,6 +37,13 @@ three things the walk does not:
     exceed a size nobody accepted. B48's own case (+88 B over the largest
     row) is such a failure, recorded on purpose;
   - a function no row names is new and fails, whichever image has it.
+  "Function" is a FAMILY when a generic of ours is instantiated by a user's
+  type (issue 3072): `install_in_with_launch_params<talker_pkg::Talker>` and
+  `<listener_pkg::Listener>` are the same nano-ros code, so the key erases the
+  user's type arguments (and the consts that came with them), and a family
+  keeps the largest size any member has on an image. A new node type at or
+  under that size passes; one past it fails, and the message names the
+  instance. A type argument of our own crates still tells instances apart.
   A row may be deleted or lowered by hand, which only tightens the gate. Adding
   or raising one goes through `--write-baseline`, which writes it from the
   reports; `--merge` keeps the rows this tree did not see and the larger size
@@ -57,6 +64,7 @@ the fast line through `just check stack-floor-table`.
 """
 from __future__ import annotations
 
+import functools
 import importlib.util
 import json
 import os
@@ -110,15 +118,252 @@ _LEGACY_HASH = re.compile(r"17h[0-9a-f]{16}E$")
 _LLVM_SUFFIX = re.compile(r"\.llvm\.\d+$")
 
 
-def stable_name(sym: str) -> str:
-    """The baseline's key for a symbol: idempotent, so a stored key keys the
-    same as the symbol it was made from."""
-    sym = _LLVM_SUFFIX.sub("", sym)
+class _Unparsed(Exception):
+    """A v0 symbol this reader does not follow; its args are then kept as they are."""
+
+
+_V0_BASIC = set("abcdefhijlmnostuvxyzp")
+# The standard library is nobody's USER type: `Result<(), NodeDeclError>` is
+# ours, and stays in the key; only a crate that is neither ours nor these is.
+_V0_NEUTRAL = frozenset({"core", "alloc", "std"})
+
+
+class _V0Args:
+    """Issue 3072 -- a generic nano-ros owns, instantiated by a USER's type, is one
+    function: `install_in_with_launch_params<talker_pkg::Talker>` and
+    `<listener_pkg::Listener>` are the same nano-ros code. A reader of the Rust v0
+    grammar just deep enough to find each instantiation (`I <path> {arg} E`) whose
+    path is defined in one of OUR crates, and to edit, for an instantiation with a
+    type argument from a crate that is not ours:
+      - that type argument becomes the placeholder type `p`;
+      - each const argument becomes the placeholder const `Kp` -- the user's type
+        chose those (the node's entity counts), so they are the user's too;
+      - a type argument of OUR crates, and every lifetime, stays.
+    The standard library's crates count as nobody's (`_V0_NEUTRAL`). The
+    instantiating crate after the symbol's path (`...E C17action_client_pkg`)
+    goes when it is neither ours nor the standard library's. Back-references are followed on the raw symbol; one
+    that points at an item still being read (a stored key's `B_`, which
+    `stable_name` writes) tells nothing, and counts as ours -- so a stored key
+    reads as itself."""
+
+    def __init__(self, sym: str, crates: set[str]):
+        self.s, self.crates = sym, crates
+        self.mine = set(crates) | _V0_NEUTRAL
+        self.edits: list[tuple[int, int, str]] = []
+        self.active: list[int] = []
+
+    def b62(self, i: int) -> tuple[int, int]:
+        s = self.s
+        if s[i] == "_":
+            return 0, i + 1
+        v = 0
+        while s[i] != "_":
+            c = s[i]
+            d = (ord(c) - 48 if c.isdigit() else ord(c) - 87 if c.islower()
+                 else ord(c) - 29 if c.isupper() else None)
+            if d is None:
+                raise _Unparsed(i)
+            v, i = v * 62 + d, i + 1
+        return v + 1, i + 1
+
+    def undis(self, i: int) -> tuple[str, int]:
+        s = self.s
+        if s[i] == "u":
+            i += 1
+        j = i
+        while s[j].isdigit():
+            j += 1
+        if j == i:
+            raise _Unparsed(i)
+        n, i = int(s[i:j]), j
+        if s[i] == "_":
+            i += 1
+        return s[i:i + n], i + n
+
+    def disamb(self, i: int) -> int:
+        return self.b62(i + 1)[1] if self.s[i] == "s" else i
+
+    def backref(self, i: int, kind, rec: bool) -> tuple[int, list[str]]:
+        off, end = self.b62(i + 1)
+        target = 2 + off
+        if target >= i or target in self.active:
+            return end, []
+        return end, kind(target, False)[1]
+
+    def path(self, i: int, rec: bool) -> tuple[int, list[str]]:
+        s, c = self.s, self.s[i]
+        if c == "B":
+            return self.backref(i, self.path, rec)
+        self.active.append(i)
+        try:
+            if c == "C":
+                name, j = self.undis(self.disamb(i + 1))
+                return j, [name]
+            if c == "M":
+                j, a = self.path(self.disamb(i + 1), rec)
+                j, b = self.type(j, rec)
+                return j, a + b
+            if c == "X":
+                j, a = self.path(self.disamb(i + 1), rec)
+                j, b = self.type(j, rec)
+                j, d = self.path(j, rec)
+                return j, a + b + d
+            if c == "Y":
+                j, a = self.type(i + 1, rec)
+                j, b = self.path(j, rec)
+                return j, a + b
+            if c == "N":
+                if not s[i + 1].isalpha():
+                    raise _Unparsed(i)
+                j, a = self.path(i + 2, rec)
+                _, j = self.undis(self.disamb(j))
+                return j, a
+            if c == "I":
+                return self.instantiation(i, rec)
+            raise _Unparsed(i)
+        finally:
+            self.active.pop()
+
+    def instantiation(self, i: int, rec: bool) -> tuple[int, list[str]]:
+        j, inner = self.path(i + 1, rec)
+        args, out = [], list(inner)
+        while self.s[j] != "E":
+            c = self.s[j]
+            if c == "L":
+                k, cr = self.b62(j + 1)[1], []
+            elif c == "K":
+                k, cr = self.const(j + 1, rec)
+            else:
+                k, cr = self.type(j, rec)
+            args.append((j, k, c if c in "LK" else "T", cr))
+            out += cr
+            j = k
+        if rec and inner and inner[0] in self.crates:
+            user = any(kind == "T" and any(x not in self.mine for x in cr)
+                       for _, _, kind, cr in args)
+            for a, b, kind, cr in args if user else ():
+                put = ("p" if kind == "T" and any(x not in self.mine for x in cr)
+                       else "Kp" if kind == "K" else None)
+                if put is not None:
+                    self.edits = [e for e in self.edits if not a <= e[0] < b]
+                    self.edits.append((a, b, put))
+        return j + 1, out
+
+    def const(self, i: int, rec: bool) -> tuple[int, list[str]]:
+        s = self.s
+        if s[i] == "p":
+            return i + 1, []
+        if s[i] == "B":
+            return self.backref(i, self.const, rec)
+        if s[i] not in _V0_BASIC:
+            raise _Unparsed(i)
+        i += 1
+        if s[i] == "n":
+            i += 1
+        while s[i] != "_":
+            if s[i] not in "0123456789abcdef":
+                raise _Unparsed(i)
+            i += 1
+        return i + 1, []
+
+    def type(self, i: int, rec: bool) -> tuple[int, list[str]]:
+        s, c = self.s, self.s[i]
+        if c in _V0_BASIC:
+            return i + 1, []
+        if c == "B":
+            return self.backref(i, self.type, rec)
+        if c == "A":
+            j, a = self.type(i + 1, rec)
+            j, b = self.const(j, rec)
+            return j, a + b
+        if c in "SPO":
+            return self.type(i + 1, rec)
+        if c in "RQ":
+            j = self.b62(i + 2)[1] if s[i + 1] == "L" else i + 1
+            return self.type(j, rec)
+        if c == "T":
+            j, out = i + 1, []
+            while s[j] != "E":
+                j, a = self.type(j, rec)
+                out += a
+            return j + 1, out
+        if c == "F":
+            j = self.b62(i + 2)[1] if s[i + 1] == "G" else i + 1
+            if s[j] == "U":
+                j += 1
+            if s[j] == "K":
+                j = j + 2 if s[j + 1] == "C" else self.undis(j + 1)[1]
+            out = []
+            while s[j] != "E":
+                j, a = self.type(j, rec)
+                out += a
+            j, a = self.type(j + 1, rec)
+            return j, out + a
+        if c == "D":
+            j = self.b62(i + 2)[1] if s[i + 1] == "G" else i + 1
+            out = []
+            while s[j] != "E":
+                j, a = self.path(j, rec)
+                out += a
+                while s[j] == "p":
+                    _, j = self.undis(j + 1)
+                    j, a = self.type(j, rec)
+                    out += a
+            if s[j + 1] != "L":
+                raise _Unparsed(j)
+            return self.b62(j + 2)[1], out
+        return self.path(i, rec)
+
+    def erase(self) -> str:
+        s = self.s
+        if not s.startswith("_R") or s[2:3].isdigit():
+            return s
+        end, top = self.path(2, True)
+        if end < len(s) and s[end] in "CB":
+            k, inst = self.path(end, False)
+            if top and top[0] in self.crates and inst and inst[0] not in self.mine:
+                self.edits.append((end, k, ""))
+        for a, b, put in sorted(self.edits, reverse=True):
+            s = s[:a] + put + s[b:]
+        return s
+
+
+def erase_foreign_args(sym: str, crates: set[str]) -> str:
+    """`sym` with a user's type arguments of OUR generics erased (`_V0Args`);
+    unchanged when it is not v0, or not v0 this reader follows."""
+    try:
+        return _V0Args(sym, crates).erase()
+    except (_Unparsed, IndexError, ValueError, RecursionError):
+        return sym
+
+
+def _noise_free(sym: str) -> str:
+    """`sym` with what a rebuild may change removed (above)."""
     if sym.startswith("_R"):
         sym = _V0_DISAMBIG.sub("C", sym)
         sym = _V0_IMPL_INDEX.sub(r"\1", sym)
         return _V0_BACKREF.sub("B_", sym)
     return _LEGACY_HASH.sub("E", sym)
+
+
+def stable_name(sym: str, crates: set[str] | None = None) -> str:
+    """The baseline's key for a symbol: idempotent, so a stored key keys the
+    same as the symbol it was made from. A user's instantiation of a generic of
+    ours keys as its family (issue 3072): every node type's
+    `install_in_with_launch_params` is one key, judged by its largest row."""
+    sym = _LLVM_SUFFIX.sub("", sym)
+    if sym.startswith("_R"):
+        sym = erase_foreign_args(sym, owned_crates() if crates is None else crates)
+    return _noise_free(sym)
+
+
+def family_member(sym: str, crates: set[str]) -> str:
+    """What tells two members of one key apart for the B34 check in `offenders`:
+    the erased symbol with only its back-references normalised (they are byte
+    offsets, so an erased argument of another length moves them). Two symbols
+    the ERASURE merged agree here; two that only noise removal merged do not."""
+    sym = _LLVM_SUFFIX.sub("", sym)
+    return _V0_BACKREF.sub("B_", erase_foreign_args(sym, crates)) if sym.startswith("_R") else sym
 
 
 def image_key(r: dict) -> str:
@@ -129,7 +374,8 @@ def image_key(r: dict) -> str:
     return f"{r.get('image') or '?'} ({where})"
 
 
-def owned_crates() -> set[str]:
+@functools.lru_cache(maxsize=None)
+def owned_crates() -> frozenset[str]:
     """Every crate under `packages/`, from the tracked manifests: the
     `[lib] name` if it sets one, else the package name with `-` as `_`."""
     out = subprocess.run(["git", "-C", str(ROOT), "ls-files", "packages/**/Cargo.toml",
@@ -147,7 +393,7 @@ def owned_crates() -> set[str]:
         lib = doc.get("lib", {}).get("name")
         if lib:
             crates.add(lib)
-    return crates
+    return frozenset(crates)
 
 
 def _ident_at(sym: str, m: re.Match) -> str:
@@ -355,11 +601,14 @@ def git_tracked_dirs() -> set[str]:
     return tracked_dirs([p for p in out.stdout.split("\0") if p])
 
 
-def offenders(reports: list[dict], crates: set[str], allow: list[dict]
+def offenders(reports: list[dict], crates: set[str], allow: list[dict],
+              inst: dict[tuple[str, str], str] | None = None
               ) -> tuple[dict[tuple[str, str], int], list[str]]:
     """(the nros-owned frames over the cap that no allow row accepts, keyed by
     (the function's stable name, the image): its size there; problems with the
-    reports)."""
+    reports). A key that is a family (issue 3072) holds its largest member's
+    size, and `inst`, when given, gets that member's symbol, so a message names
+    the instance that grew."""
     seen: dict[tuple[str, str], int] = {}
     problems = []
     for r in reports:
@@ -370,17 +619,21 @@ def offenders(reports: list[dict], crates: set[str], allow: list[dict]
             continue
         # B34 -- one image holds each function once, so two DIFFERENT symbols
         # of one image under one key are two functions the key would merge.
-        # Refuse, naming both, rather than let one hide the other's frame.
+        # Refuse, naming both, rather than let one hide the other's frame. Two
+        # instances of one generic of ours for two user types are one family
+        # (issue 3072), and `family_member` says so.
         names: dict[str, set[str]] = {}
         for fn, n in r["big_frames"]:
             if owner(fn, crates) is None:
                 continue
             if any(a["match"] in fn for a in allow):
                 continue
-            key = stable_name(fn)
-            names.setdefault(key, set()).add(_LLVM_SUFFIX.sub("", fn))
+            key = stable_name(fn, crates)
+            names.setdefault(key, set()).add(family_member(fn, crates))
             if int(n) > seen.get((key, image), 0):
                 seen[(key, image)] = int(n)
+                if inst is not None:
+                    inst[(key, image)] = _LLVM_SUFFIX.sub("", fn)
         for key, raw in sorted(names.items()):
             if len(raw) > 1:
                 problems.append(f"{image}: {len(raw)} different functions share the baseline "
@@ -390,20 +643,25 @@ def offenders(reports: list[dict], crates: set[str], allow: list[dict]
 
 
 def compare(seen: dict[tuple[str, str], int], baseline: dict[tuple[str, str], int],
-            cap: int) -> tuple[list[str], list[str]]:
+            cap: int, inst: dict[tuple[str, str], str] | None = None
+            ) -> tuple[list[str], list[str]]:
     """(failures, notes). Issue 3007: a frame is judged against ITS image's row.
     A known function in an image with no row is a note (not yet measured there),
-    never a failure; a function no row names fails."""
+    never a failure; a function no row names fails. A family's message names the
+    instance `inst` records for it (issue 3072)."""
     known = {fn for fn, _ in baseline}
     fails, notes = [], []
-    for (fn, image), n in sorted(seen.items()):
-        was = baseline.get((fn, image))
+    for (key, image), n in sorted(seen.items()):
+        fn = key
+        if inst and inst.get((key, image), key) != key:
+            fn = f"{key} (instance {inst[(key, image)]})"
+        was = baseline.get((key, image))
         if was is not None:
             if n > was:
                 fails.append(f"{image}: {fn}: a {n} B frame, grown from {was} B on this "
                              f"image (over the {cap} B cap)")
-        elif fn in known:
-            other = max(b for (f, _), b in baseline.items() if f == fn)
+        elif key in known:
+            other = max(b for (f, _), b in baseline.items() if f == key)
             if n > other:
                 fails.append(f"{image}: {fn}: a {n} B frame on an image with no row, over "
                              f"the {other} B this function is accepted at on any image "
@@ -677,10 +935,41 @@ def self_test(quiet: bool = False) -> int:
         fails.append("an allow row naming no tracked source fails, by name")
     if not stale_allow_rows([{"match": "bind_subscription", "reason": " "}], held):
         fails.append("an allow row with no reason fails")
+    # Issue 3072 -- real v0 symbols (rustc nightly, `-Csymbol-mangling-version=v0`)
+    # of one generic of OURS (`nros`), instantiated by a user crate (`talker_pkg`).
+    ours = {"nros"}
+    head = "_RINvNtCscjiDBb9dEbZ_4nros12node_runtime29install_in_with_launch_params"
+    talker = head + "NtCsdUqn0FKtw8U_10talker_pkg6TalkerKj2_Kj1_Kj0_EB18_"
+    listener = head + "NtCsdUqn0FKtw8U_10talker_pkg8ListenerKj2_Kj0_KB1M_EB18_"
+    alpha = head + "NtB2_5AlphaKj2_Kj1_Kj0_ECsdUqn0FKtw8U_10talker_pkg"
+    beta = head + "NtB2_4BetaKj2_Kj1_Kj0_ECsdUqn0FKtw8U_10talker_pkg"
+    wrap = ("_RINvNtCscjiDBb9dEbZ_4nros12node_runtime11out_of_lineINtNtCs9xW7P2vDFDD_4core6"
+            "result6ResultuNtB2_4SinkENCNvB2_4call0EB4_")
+    if stable_name(talker, ours) != stable_name(listener, ours):
+        fails.append("two instances differing only in a user's type (and the consts it "
+                     "chose) key alike")
+    if stable_name(alpha, ours) == stable_name(beta, ours):
+        fails.append("two instances differing in a type of OUR crate keep different keys")
+    if "talker_pkg" in stable_name(alpha, ours):
+        fails.append("a user crate that only INSTANTIATED our generic leaves the key")
+    if "core6result" not in stable_name(wrap, ours):
+        fails.append("a standard-library type around ours is nobody's user type, so it stays")
+    if any(stable_name(stable_name(s, ours), ours) != stable_name(s, ours)
+           for s in (talker, listener, alpha, wrap)):
+        fails.append("an erased key is idempotent, so a stored family key reads as itself")
+    fam, probs = offenders([{"image": "f@b", "big_frames": [[talker, 7480], [listener, 7952]]}],
+                           ours, [], inst := {})
+    fk = (stable_name(talker, ours), "f@b (.)")
+    if probs or fam != {fk: 7952} or inst.get(fk) != listener:
+        fails.append("one image's two instances of a family are one row at the larger size, "
+                     "naming that instance, and no B34 clash")
+    f5, _ = compare(fam, {fk: 7480}, 4096, inst)
+    if not f5 or "8ListenerKj2_" not in f5[0]:
+        fails.append("a family's growth fails naming the instance that grew")
     for f in fails:
         print(f"check-max-frame self-test FAIL: {f}", file=sys.stderr)
     if not quiet or fails:
-        print(f"check-max-frame self-test: {len(cases) + 33} checks, {len(fails)} failed")
+        print(f"check-max-frame self-test: {len(cases) + 40} checks, {len(fails)} failed")
     return 1 if fails else 0
 
 
@@ -725,7 +1014,8 @@ def main(argv: list[str]) -> int:
               "the fixtures first (`just build-test-fixtures`); a gate that read nothing "
               "would pass on any tree.", file=sys.stderr)
         return 1
-    seen, problems = offenders(reports, owned_crates(), allow)
+    inst: dict[tuple[str, str], str] = {}
+    seen, problems = offenders(reports, owned_crates(), allow, inst)
     if "--write-baseline" in argv:
         if problems:
             print("check-max-frame: not writing the baseline:\n  " + "\n  ".join(problems),
@@ -735,7 +1025,7 @@ def main(argv: list[str]) -> int:
         print(f"check-max-frame: wrote {BASELINE.relative_to(ROOT)}: {len(seen)} (function, image) row(s) "
               f"over {cap} B from {len(reports)} image report(s)")
         return 0
-    grew, notes = compare(seen, read_baseline(), cap)
+    grew, notes = compare(seen, read_baseline(), cap, inst)
     fails = problems + grew
     for n in notes:
         print(f"check-max-frame: NOTE {n}")
