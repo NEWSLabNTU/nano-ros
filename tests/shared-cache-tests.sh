@@ -8,6 +8,9 @@
 #     failed push leaves its entries "new" for the next one;
 #   * pull fetches only what a manifest names and the host lacks, falls back
 #     to the whole tree when the remote has no manifest, and `seed` starts one;
+#   * pull is bounded: recent manifests, newest first, capped, and a pull out
+#     of time keeps what it fetched (PARTIAL); it never hides a failed push's
+#     entries from the next push, and a pulled entry is never pushed back;
 #   * pull stops and restarts the server when no compiler runs;
 #   * an unreachable remote is ONE warning line and exit 0: never a failed
 #     build.
@@ -96,8 +99,70 @@ check "and is bounded (${dt}s <= 40s)" '[ $dt -le 40 ]'
 : >"$t/calls"; sc "$t/a" pull
 check "a FAILED pull still starts the server on the dedicated dir (241's acceptance run)" 'has "$t/err" FAILED && has "$t/calls" "--start-server dir=$t/a port=4321"'
 echo "NROS_SHARED_CACHE_REMOTE=$t/remote2" >"$t/cfg/nano-ros/shared-cache.env"
+# A pull that succeeds in between must not hide them: the pull used to move
+# the push marker past every entry older than itself.
+sc "$t/a" pull
 sc "$t/a" push
-check "a failed push's entries go up with the next push" '[ -f "$t/remote2/2/later" ]'
+check "a failed push's entries go up with the next push, even after a good pull" '[ -f "$t/remote2/2/later" ]'
+
+# The pull is bounded: recent manifests only, newest first, capped, chunked
+# under one deadline (2026-12-05: "pull 174511 missing entries ... FAILED
+# (rc 124 after 301 s)" on every gate, i.e. five minutes for nothing).
+mkdir -p "$t/remote3/.nros-manifests" "$t/remote3/n" "$t/e" "$t/f" "$t/g"
+for x in old1 new1 new2 new3; do echo "$x" >"$t/remote3/n/$x"; done
+printf 'n/old1\n' >"$t/remote3/.nros-manifests/old.list"
+touch -d '30 days ago' "$t/remote3/.nros-manifests/old.list"
+printf 'n/new1\n' >"$t/remote3/.nros-manifests/mid.list"
+touch -d '2 hours ago' "$t/remote3/.nros-manifests/mid.list"
+printf 'n/new2\nn/new3\n' >"$t/remote3/.nros-manifests/latest.list"
+echo "NROS_SHARED_CACHE_REMOTE=$t/remote3" >"$t/cfg/nano-ros/shared-cache.env"
+sc "$t/e" pull
+check "a manifest older than the window is not pulled" '[ ! -e "$t/e/n/old1" ] && [ -f "$t/e/n/new1" ] && [ -f "$t/e/n/new2" ]'
+echo "NROS_SHARED_CACHE_PULL_MAX=2" >>"$t/cfg/nano-ros/shared-cache.env"
+sc "$t/f" pull
+check "the cap takes the newest manifest's entries first" '[ -f "$t/f/n/new2" ] && [ -f "$t/f/n/new3" ] && [ ! -e "$t/f/n/new1" ] && has "$t/err" "fetching the newest 2"'
+check "a capped pull is not a failure" '! has "$t/err" FAILED'
+sc "$t/f" push
+check "a pulled entry is not pushed back" 'has "$t/err" "nothing new"'
+# A chunk that runs out of the budget: the first chunk is real, every later
+# one hangs. The finished chunk stays and the pull reads PARTIAL.
+mkdir -p "$t/slow"
+cat >"$t/slow/rsync" <<STUB
+#!/usr/bin/env bash
+case "\$*" in *files-from*)
+    if [ -e "$t/slow/once" ]; then sleep 60; exit 0; fi
+    : >"$t/slow/once" ;;
+esac
+exec $(command -v rsync) "\$@"
+STUB
+chmod +x "$t/slow/rsync"
+printf 'NROS_SHARED_CACHE_REMOTE=%s\nNROS_SHARED_CACHE_PULL_CHUNK=1\nNROS_SHARED_CACHE_PULL_TIMEOUT=18\n' "$t/remote3" \
+    >"$t/cfg/nano-ros/shared-cache.env"
+s0=$(date +%s)
+env -u SCCACHE_DIR PATH="$t/slow:$t/idle:$PATH" XDG_CONFIG_HOME="$t/cfg" \
+    NROS_SHARED_CACHE_DIR="$t/g" NROS_SHARED_CACHE_PORT=4321 NROS_SCCACHE_REAL="$t/sccache" \
+    bash "$here/scripts/build/shared-cache.sh" pull 2>"$t/err"
+dt=$(( $(date +%s) - s0 ))
+check "a pull out of time keeps its finished chunks and reads PARTIAL, not FAILED" 'has "$t/err" "pull PARTIAL: 1 of 3" && [ "$(find "$t/g/n" -type f | wc -l)" -eq 1 ]'
+check "and stays inside its budget (${dt}s <= 25s)" '[ $dt -le 25 ]'
+# The push is chunked the same way, each chunk with its own manifest, so a
+# push cut short keeps what it sent and the next one sends only the rest.
+mkdir -p "$t/remote4" "$t/h/p" "$t/stop"
+for x in 1 2 3; do echo "$x" >"$t/h/p/$x"; done
+cat >"$t/stop/rsync" <<STUB
+#!/usr/bin/env bash
+case "\$*" in *files-from*chunk.aaab*) exit 12 ;; esac
+exec $(command -v rsync) "\$@"
+STUB
+chmod +x "$t/stop/rsync"
+printf 'NROS_SHARED_CACHE_REMOTE=%s\nNROS_SHARED_CACHE_PUSH_CHUNK=1\n' "$t/remote4" >"$t/cfg/nano-ros/shared-cache.env"
+env -u SCCACHE_DIR PATH="$t/stop:$t/idle:$PATH" XDG_CONFIG_HOME="$t/cfg" \
+    NROS_SHARED_CACHE_DIR="$t/h" NROS_SHARED_CACHE_PORT=4321 NROS_SCCACHE_REAL="$t/sccache" \
+    bash "$here/scripts/build/shared-cache.sh" push 2>"$t/err"
+check "a push cut short keeps its finished chunk and its manifest" 'has "$t/err" "push PARTIAL: 1 of 3" && [ "$(find "$t/remote4/p" -type f | wc -l)" -eq 1 ] && [ "$(ls "$t"/remote4/.nros-manifests/*.list | wc -l)" -eq 1 ]'
+sc "$t/h" push
+check "the next push sends only the rest, one manifest a chunk" 'has "$t/err" "push chunk 2/2" && ! has "$t/err" "chunk 3/" && [ "$(find "$t/remote4/p" -type f | wc -l)" -eq 3 ] && [ "$(ls "$t"/remote4/.nros-manifests/*.list | wc -l)" -eq 3 ]'
+echo "NROS_SHARED_CACHE_REMOTE=$t/remote2" >"$t/cfg/nano-ros/shared-cache.env"
 # A runner's key comes in its environment (#5202): written to a 0600 file
 # for the run, used with the NAS's known host key only, and never taken on
 # trust without one. A stub `ssh` records what it was handed.
