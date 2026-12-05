@@ -84,6 +84,19 @@ for s in "${steps[@]}"; do
     fi
 done
 
+# Issues 3124/3125 -- size the gate from the CPUs nothing else is using, once,
+# here at the lane's start, and export it: every step's gate-lane.sh inherits
+# the numbers rather than measuring a host its own earlier steps are loading.
+# Warns on a busy host; refuses only under NROS_GATE_MAX_LOAD (opt-in).
+_share_rc=0
+_share="$(python3 "$(cd "$(dirname "${BASH_SOURCE[0]}")/../build" && pwd)/gate-host-share.py" exports)" || _share_rc=$?
+if [ "$_share_rc" -ne 0 ]; then
+    printf 'ci %s: NO VERDICT -- the host-share check refused or failed (rc=%d, above); no step ran.\n' \
+        "$lane" "$_share_rc" >&2
+    exit 2
+fi
+eval "$_share"
+unset _share _share_rc
 declare -a verdict=() took=()
 failed_at=-1
 current=-1

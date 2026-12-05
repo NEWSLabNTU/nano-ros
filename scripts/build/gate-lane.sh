@@ -96,6 +96,18 @@ for p in $preconditions; do
     fi
 done
 
+# Issues 3124/3125 -- a lane started on its own (not under run-lane-steps.sh,
+# which measured once at the gate's start and exported) sizes itself from the
+# host's free CPUs here. With both numbers already set this is a no-op, so a
+# nested lane (pristine-checkout's inner `check fast`) inherits its gate's.
+_share_rc=0
+_share="$(python3 scripts/build/gate-host-share.py exports)" || _share_rc=$?
+if [ "$_share_rc" -ne 0 ]; then
+    echo "gate lane \`$lane\`: the host-share check refused or failed (rc=$_share_rc, above); no gate ran." >&2
+    exit 1
+fi
+eval "$_share"
+unset _share _share_rc
 jobs="${NROS_GATE_JOBS:-$(nproc)}"
 _share=$(( $(nproc 2>/dev/null || echo 4) / jobs ))
 [ "$_share" -lt 1 ] && _share=1
