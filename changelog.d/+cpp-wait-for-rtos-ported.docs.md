@@ -1,0 +1,1 @@
+C++: the rclcpp compatibility reference now says that a ported package on an RTOS toolchain (one that calls `find_package(rclcpp)`) can wait on a reply with upstream's `fut.wait_for(10ms) == std::future_status::ready`: only `share()`, which needs `std::promise`, is refused there. A build check holds this on arm-none-eabi.
