@@ -179,9 +179,11 @@ def markers_on_github(repo: str) -> dict[str, tuple[int, str]]:
     spec.loader.exec_module(me)
     found = {}
     for n in me.fetch(repo):
-        m = MARK.search(n.get("body") or "")
-        if m:
-            found[m.group(1)] = (n["number"], n["title"])
+        # The LAST marker is the record's: this script appends it, and a body
+        # may quote marker syntax above it (phase-596 W11e's own text does).
+        ms = list(MARK.finditer(n.get("body") or ""))
+        if ms:
+            found[ms[-1].group(1)] = (n["number"], n["title"])
     return found
 
 
