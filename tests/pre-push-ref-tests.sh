@@ -4,11 +4,16 @@
 # carries an all-zero local sha: it must pass without arming any check, while
 # a branch update that moves a pin backward is still refused.
 #
-# Runs the REAL hook in a scratch repository whose four checks
-# (issue ids, diag codes, submodule pins, submodule reachability) are stubs
+# Runs the REAL hook in a scratch repository whose three checks
+# (diag codes, submodule pins, submodule reachability) are stubs
 # that log their arguments, so each case asserts both the verdict and which
 # checks ran with which shas. `NROS_SKIP_PREPUSH_CHECKS=1` keeps the fast tier
 # out. Buildless, tmpdir, <1 s.
+#
+# The scratch repository has NO scripts/ci/issue-ids-check.sh (phase-596
+# W11g retired the hook's duplicate-issue-id guard). The hook once exited 0,
+# skipping every later check, when that script was missing, so the refused
+# backward pin below also proves the hook no longer depends on it.
 
 set -uo pipefail
 
@@ -34,7 +39,7 @@ cp "$repo_root/scripts/lib/git-hook-env.sh" "$r/scripts/lib/git-hook-env.sh"
 log="$work/calls.log"
 # A stub fails, as the real script does ("could not read the gitlinks at
 # '0000…'"), when handed an all-zero sha: that is the refusal issue 2583 hit.
-for name in issue-ids-check diag-codes-check submodule-pins-check submodule-commits-reachable; do
+for name in diag-codes-check submodule-pins-check submodule-commits-reachable; do
     printf '#!/usr/bin/env bash\necho "%s $*" >> "%s"\nfor a in "$@"; do case "$a" in *[!0]*|"") ;; *) exit 1 ;; esac; done\nexit "${STUB_%s_RC:-0}"\n' \
         "$name" "$log" "$(echo "$name" | tr 'a-z-' 'A-Z_')" > "$r/scripts/ci/$name.sh"
     chmod +x "$r/scripts/ci/$name.sh"

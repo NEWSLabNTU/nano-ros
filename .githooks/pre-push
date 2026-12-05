@@ -1,21 +1,17 @@
 #!/usr/bin/env bash
 #
-# Refuse to push (a) a duplicate issue id, (b) a submodule pin that moved
-# backward, or (c) anything the fast gate tier rejects.
+# Refuse to push (a) an unclaimed or reused diagnostic code, (b) a submodule
+# pin that moved backward, or (c) anything the fast gate tier rejects.
 #
-# `scripts/reserve-issue-id.sh` stops two sessions from CHOOSING the same id.
-# This stops a duplicate from LANDING when the reservation was skipped, or when
-# the id was chosen by hand before the tool existed. Both are needed: the first
-# prevents wasted work, the second is the guarantee.
+# Why here and not only in `check-fast`: WHEN it runs. A session runs
+# `check-fast` (green in ITS tree), rebases onto a main that has moved, and
+# pushes. The rebase is the moment a conflict with someone else's work becomes
+# visible, and nothing re-checked between the rebase and the push. `pre-push`
+# is exactly that gap.
 #
-# Why here and not only in `check-fast`: the gate has always been able to catch
-# this, and repeatedly did not, because of WHEN it runs. A session files 0372,
-# runs `check-fast` (green — no duplicate exists in ITS tree), rebases onto a
-# main that now contains someone else's 0372, and pushes. The rebase is the
-# moment the duplicate becomes visible, and nothing re-checked between the
-# rebase and the push. `pre-push` is exactly that gap.
-#
-# Cheap by construction: reads filenames, no build, no network.
+# The duplicate-issue-id guard that stood first here retired with the move of
+# issues to GitHub (phase-596 W11g): GitHub numbers an issue, so no two
+# sessions can choose the same one.
 #
 # Install: `just setup-hooks` (or `git config core.hooksPath .githooks`).
 # Bypass for a genuine emergency: `git push --no-verify`.
@@ -72,15 +68,12 @@ if [ -f "$own_hook" ] && ! cmp -s "$this_hook" "$own_hook"; then
     exit 1
 fi
 
-check="$repo_root/scripts/ci/issue-ids-check.sh"
 # git passes the remote's name as $1; the loops below reuse the positionals.
 push_remote="${1:-origin}"
 
-[ -x "$check" ] || exit 0
-
 # A ref line whose LOCAL sha is all zeros DELETES the remote ref (issue 2583):
-# `git push --delete <ref>` publishes no commit, so there is no tree, no pin
-# and no issue file to check, and the sha is not a commit any check can read.
+# `git push --delete <ref>` publishes no commit, so there is no tree and no
+# pin to check, and the sha is not a commit any check can read.
 # Every loop below asks this one predicate before treating `<local-sha>` as a
 # commit; an empty field counts as zero.
 nros_prepush_deletes() { case "${1:-}" in *[!0]*) return 1 ;; *) return 0 ;; esac; }
@@ -89,12 +82,11 @@ nros_prepush_deletes() { case "${1:-}" in *[!0]*) return 1 ;; *) return 0 ;; esa
 #
 # git feeds us `<local-ref> <local-sha> <remote-ref> <remote-sha>` per ref. An
 # earlier draft ignored that and checked every push, which deadlocked: while a
-# duplicate existed, `reserve-issue-id.sh` could not push its reservation ref
-# either — so the tool that resolves a collision was blocked BY the collision.
-# Found by dogfooding the reservation immediately after writing the hook.
+# collision existed, the reservation that resolves it (`refs/diag-codes/*`,
+# then also issue ids) could not be pushed either -- the tool was blocked BY
+# the collision.
 #
-# Non-branch pushes (`refs/issue-ids/*`, tags, notes) carry no issue files and
-# have nothing to corrupt.
+# Non-branch pushes (reservation refs, tags, notes) carry no tree to check.
 # git feeds the ref lines on stdin ONCE. Both checks below need them, so spool
 # them to a temp file rather than letting the first consumer eat them (an
 # earlier draft did, and the pin check silently never ran).
@@ -114,31 +106,17 @@ done < "$hook_stdin"
 
 # NO ref lines means git is pushing nothing — it already rejected the update
 # locally (e.g. a non-fast-forward reservation re-claim, which is the CAS
-# working). Reporting an issue-id failure there would blame the wrong thing:
-# an earlier draft did exactly that, and the "duplicate issue ids" error came
-# out of a push that had nothing to do with issue files.
+# working). Reporting a failure there would blame the wrong thing: an earlier
+# draft did exactly that, with an error about a push that had nothing to do
+# with what it checked.
 #
 # Verified against git's actual behaviour rather than assumed — it feeds
 # `<local-ref> <local-sha> <remote-ref> <remote-sha>` for a ref it intends to
 # push, and feeds NOTHING when it does not.
 [ "$guard" -eq 0 ] && exit 0
 
-if ! out="$("$check" 2>&1)"; then
-    printf '%s\n' "$out" >&2
-    echo "" >&2
-    echo "pre-push: REFUSING to push — the issue-id namespace would be corrupted." >&2
-    echo "" >&2
-    echo "  If this appeared right after a rebase, another session filed the same" >&2
-    echo "  id first. Renumber YOUR filing (the later one), update its \`id:\`" >&2
-    echo "  frontmatter and every reference, then push again." >&2
-    echo "" >&2
-    echo "  Reserve ids atomically to avoid this entirely:" >&2
-    echo "      just issue-new <slug>" >&2
-    exit 1
-fi
-
 # A diagnostic code is CLAIMED on the remote or not allocated (RFC-0129 D3).
-# Branch pushes only, like the issue-id guard above: `just code-new` claims a
+# Branch pushes only (the guard above): `just code-new` claims a
 # number by pushing `refs/diag-codes/NNNN`, and that push must never be blocked
 # by the collision it exists to resolve. Refuses a codes.lock that renames a
 # number main has, or adds a number with no claim ref; an unreachable remote is
@@ -159,7 +137,7 @@ fi
 
 # A submodule pin may only move FORWARD (fast-forward to a descendant).
 #
-# Here for the same reason the issue-id check is: WHEN it runs. A rewind is
+# Here for the same reason the diag-code check is: WHEN it runs. A rewind is
 # usually not authored, it is INHERITED — you rebase onto a main whose pin went
 # backward, and your push carries that rewind along with your own work. Nothing
 # between the rebase and the push looks at it, and a `-Subproject commit` line

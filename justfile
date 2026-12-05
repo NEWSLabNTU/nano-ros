@@ -779,10 +779,6 @@ issues *ARGS:
 api-comparison *args:
     @python3 scripts/gen-api-comparison.py {{args}}
 
-# Reserve the next free issue id ATOMICALLY across parallel sessions, and print
-# it. Use this instead of eyeballing the highest existing number: that is a
-# check-then-act race, and it has produced six id collisions (see
-# `scripts/reserve-issue-id.sh` for why an instruction cannot fix it).
 # phase-419 W3 — candidates for a roadmap verification pass. A REPORT, never a
 # gate: supersession, a reversed premise and a claim of absence all need
 # judgment, and W2's `check-roadmap-claims` already took everything that does
@@ -792,10 +788,6 @@ api-comparison *args:
 [group("docs")]
 roadmap-audit *ARGS:
     @python3 scripts/roadmap-audit.py {{ ARGS }}
-
-[group("docs")]
-issue-new slug="":
-    @scripts/reserve-issue-id.sh {{slug}}
 
 # RFC-0129 D3 (phase-552 W1) — claim the next diagnostic code (`NROS-NNNN`)
 # on origin, atomically, before declaring it in nros-diagnostic-codes. A code is
@@ -3836,65 +3828,11 @@ retest-failures-solo junit="":
     # non-zero without having run anything.
     exit $rc
 
-# Claim a unit of work — `refs/claims/<id>` — ATOMICALLY across parallel agents
-# and across machines, by the same origin-side compare-and-swap `just issue-new`
-# uses: a push creating a ref that already exists is REJECTED, so the SERVER
-# arbitrates rather than trust. phase-395 W8.
-#
-# Unlike an issue id, a claim EXPIRES (default 4h) — an agent that dies must not
-# freeze the work behind it. The TTL is hours because an OPEN PR SUPERSEDES the
-# claim: the ref only governs the window before first push.
-#
-# Claims are ADVISORY. There is no mechanical map from a diff to a claim, so
-# nothing enforces this — it prevents accidental duplication between COOPERATING
-# agents and nothing more. Outside contributors cannot write refs at all, so
-# check the GitHub issue's assignee too.
-#
-#   just claim issue-0827        just claim phase-392-W3a --ttl 2
-#
-# rc: 0 ok | 2 held (live) | 3 remote unreachable | 4 held (expired, use steal)
-[group("docs")]
-claim id="" *flags:
-    @scripts/reserve-claim.sh claim {{id}} {{flags}}
-
-# Refresh a lease. Idempotent, and it re-claims a released id so a timer works
-# from its first tick. Drive it from a LIVENESS supervisor while the agent
-# process is alive — not between the agent's steps, or a 40-minute fixture build
-# looks like death.
-[group("docs")]
-claim-renew id="" *flags:
-    @scripts/reserve-claim.sh renew {{id}} {{flags}}
-
-# Keep a claim alive while its agent is — phase-395 W14. Renewal keyed on the
-# PROCESS being alive, never on progress: a 40-minute fixture build is not
-# death, and a claim that lapses mid-task lets another agent steal live work
-# with the tooling's blessing.
-#
-#   just claim issue-0827
-#   just claim-supervise issue-0827 --pid $$ &
-[group("docs")]
-claim-supervise id="" *flags:
-    @bash scripts/ci/claim-supervisor.sh {{id}} {{flags}}
-
-# Drop a claim on completion. Do NOT wait for expiry, or every finished task
-# leaves hours of phantom occupancy.
-[group("docs")]
-claim-release id="" *flags:
-    @scripts/reserve-claim.sh release {{id}} {{flags}}
-
-# Take an EXPIRED claim. `--force-with-lease` means two agents racing to steal
-# one dead claim cannot both win. Prints what the dead agent left — a pushed
-# `fix/<id>` branch nobody would look for, partially landed commits — and says
-# to comment on the issue, because an agent dying there is otherwise invisible
-# and recurs.
-[group("docs")]
-claim-steal id="" *flags:
-    @scripts/reserve-claim.sh steal {{id}} {{flags}}
-
-# Every claim on origin, with holder, age and state.
-[group("docs")]
-claim-list:
-    @scripts/reserve-claim.sh list
+# `just claim` and its family (renew, supervise, release, steal, list) retired
+# with the move of issues to GitHub (phase-596 W11g): every open piece of work,
+# a phase item included, is a GitHub issue, and the `/claim` comment on it takes
+# it (assignee plus the board's Owner field). `just issue-new` retired with it:
+# GitHub numbers an issue when it is opened.
 
 
 # ---------------------------------------------------------------------------
