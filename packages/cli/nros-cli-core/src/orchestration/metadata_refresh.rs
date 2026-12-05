@@ -502,10 +502,11 @@ pub fn refresh_stale_sidecars(
                 let text = seeding
                     .refusal(&node, &first_error_line(&raw))
                     .map_or(raw.clone(), |r| format!("{r}\n{raw}"));
-                if let Some(k) = key.as_deref() {
+                // Issue 3128 -- recorded against the runtime too, like C/C++.
+                if let Some(k) = key.as_deref().and_then(|k| negative_key(k, Some(nano_ros))) {
                     // A cargo probe path-depends on `nano_ros` itself, so that
                     // IS the compile root.
-                    mark_unprobeable_with_reason(&sidecar, k, Some(nano_ros), Some(&text));
+                    mark_unprobeable_with_reason(&sidecar, &k, Some(nano_ros), Some(&text));
                 }
                 report
                     .degraded
@@ -602,9 +603,11 @@ pub fn refresh_stale_sidecars(
                             let text = seeding
                                 .refusal(&node, &first_error_line(&raw))
                                 .map_or(raw.clone(), |r| format!("{r}\n{raw}"));
+                            // Issue 3128 -- recorded against the runtime too.
+                            let negative = key.as_deref().and_then(|k| negative_key(k, nano_ros));
                             mark_unprobeable_now(
                                 &opts.output_path,
-                                key.as_deref(),
+                                negative.as_deref(),
                                 nano_ros,
                                 compile_root().as_deref(),
                                 &text,
@@ -1605,7 +1608,151 @@ fn is_known_unprobeable_now(
     seeding: &Seeding,
 ) -> bool {
     component_probe_key(&decl.package_root, nano_ros, seeding)
+        .and_then(|k| negative_key(&k, nano_ros))
         .is_some_and(|k| is_known_unprobeable(sidecar, &k, nano_ros))
+}
+
+/// Issue 3128 -- the key a recorded FAILURE is held to: the probe key plus
+/// [`probe_runtime_digest`], or `None` (never honoured) when the runtime
+/// cannot be fingerprinted.
+///
+/// The probe key ([`probe_inputs_key`]) deliberately leaves the RMW backends
+/// out: what a SUCCESSFUL probe reports does not depend on them, and watching
+/// them would re-probe every component on a backend edit. A FAILURE can come
+/// from anything the probe compiles, and the C/C++ probe compiles a network
+/// backend beside the recording one ([`super::metadata_probe_cmake::probe_rmw`]).
+/// Keyed on the probe key alone, a failure in that backend was ABSORBING: a
+/// worktree whose zenoh-pico submodule had drifted failed every C workspace
+/// probe in `zpico.c`, and after `git submodule update` fixed it every later
+/// sync replayed "recorded on an earlier sync; the source is unchanged" until
+/// the markers were deleted by hand. Over-watch costs one re-probe of a
+/// component that already failed; under-watch is that.
+fn negative_key(key: &str, nano_ros: Option<&Path>) -> Option<String> {
+    Some(format!("{key}:rt={}", probe_runtime_digest(nano_ros?)?))
+}
+
+/// Issue 3128 -- a fingerprint of the runtime a probe compiles against, beyond
+/// [`probe_closure_digest`]'s crates: every RMW backend's in-tree sources
+/// (`packages/rmw/`), each nested repository there by its checked-out commit
+/// and its uncommitted state, the checked-out commit of every submodule of the
+/// checkout (a backend's third-party source can live outside `packages/rmw/`,
+/// as Cyclone's does), and `nros-sdk-index.toml`, which pins the sources the
+/// store provides. `None` when `packages/rmw/` is absent.
+///
+/// Memoised per root for the life of the process: one `nros sync` asks it once
+/// per C/C++ component, and nothing a sync does changes these inputs.
+fn probe_runtime_digest(nano_ros: &Path) -> Option<String> {
+    use std::{
+        collections::HashMap,
+        sync::{Mutex, OnceLock},
+    };
+    static MEMO: OnceLock<Mutex<HashMap<PathBuf, Option<String>>>> = OnceLock::new();
+    let memo = MEMO.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(hit) = memo.lock().expect("runtime digest memo").get(nano_ros) {
+        return hit.clone();
+    }
+    let answer = compute_probe_runtime_digest(nano_ros);
+    memo.lock()
+        .expect("runtime digest memo")
+        .insert(nano_ros.to_path_buf(), answer.clone());
+    answer
+}
+
+fn compute_probe_runtime_digest(nano_ros: &Path) -> Option<String> {
+    let rmw = nano_ros.join("packages").join("rmw");
+    if !rmw.is_dir() {
+        return None;
+    }
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mix = |bytes: &[u8], hash: &mut u64| {
+        for b in bytes {
+            *hash ^= u64::from(*b);
+            *hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    let mut files = Vec::new();
+    let mut nested = Vec::new();
+    collect_runtime_sources(&rmw, &rmw, &mut files, &mut nested);
+    files.sort();
+    nested.sort();
+    for rel in &files {
+        mix(rel.to_string_lossy().as_bytes(), &mut hash);
+        if let Ok(bytes) = std::fs::read(rmw.join(rel)) {
+            mix(&bytes, &mut hash);
+        }
+    }
+    for rel in &nested {
+        mix(b"\0repo:", &mut hash);
+        mix(rel.to_string_lossy().as_bytes(), &mut hash);
+        let dir = rmw.join(rel);
+        mix(git_out(&dir, &["rev-parse", "HEAD"]).as_bytes(), &mut hash);
+        mix(
+            git_out(&dir, &["status", "--porcelain", "--untracked-files=no"]).as_bytes(),
+            &mut hash,
+        );
+    }
+    mix(b"\0submodules:", &mut hash);
+    mix(
+        git_out(nano_ros, &["submodule", "status"]).as_bytes(),
+        &mut hash,
+    );
+    mix(b"\0index:", &mut hash);
+    if let Ok(bytes) = std::fs::read(nano_ros.join("nros-sdk-index.toml")) {
+        mix(&bytes, &mut hash);
+    }
+    Some(format!("fnv1a64:{hash:016x}"))
+}
+
+/// [`collect_sources`] that stops at a nested repository (a submodule or any
+/// directory with its own `.git`) and lists it in `nested` instead: its
+/// commit and state stand for its files, which can be tens of megabytes.
+fn collect_runtime_sources(
+    root: &Path,
+    dir: &Path,
+    out: &mut Vec<PathBuf>,
+    nested: &mut Vec<PathBuf>,
+) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with('.') {
+            continue;
+        }
+        if path.is_dir() {
+            if is_build_output_dir(&name) {
+                continue;
+            }
+            if path.join(".git").exists() {
+                if let Ok(rel) = path.strip_prefix(root) {
+                    nested.push(rel.to_path_buf());
+                }
+                continue;
+            }
+            collect_runtime_sources(root, &path, out, nested);
+        } else if let Ok(rel) = path.strip_prefix(root) {
+            out.push(rel.to_path_buf());
+        }
+    }
+}
+
+/// `git -C dir args` stdout, or a fixed token when git cannot answer (no
+/// repository: an installed SDK), so the digest still forms and stays stable.
+fn git_out(dir: &Path, args: &[&str]) -> String {
+    nros_build_paths::git_env::nros_git_command("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map_or_else(
+            || "no-git".to_string(),
+            |o| String::from_utf8_lossy(&o.stdout).into_owned(),
+        )
 }
 
 /// Record a C/C++ probe failure against [`probe_inputs_key`], WITH its reason
@@ -2335,7 +2482,8 @@ fn plan_component(
     if decl.deploy_bound
         && key
             .as_deref()
-            .is_some_and(|k| is_known_unprobeable(&sidecar, k, nano_ros))
+            .and_then(|k| negative_key(k, nano_ros))
+            .is_some_and(|k| is_known_unprobeable(&sidecar, &k, nano_ros))
     {
         return ComponentPlan::RustKnownFailure;
     }
@@ -3395,6 +3543,8 @@ mod tests {
         assert!(plan().writes_sidecar());
 
         let key = component_probe_key(&dir, Some(&root), &Seeding::None).expect("keyed");
+        // Issue 3128 -- a failure is recorded against the runtime too.
+        let key = negative_key(&key, Some(&root)).expect("runtime keyed");
         std::fs::create_dir_all(sidecar.parent().unwrap()).unwrap();
         mark_unprobeable_with_reason(&sidecar, &key, Some(&root), None);
         assert!(
@@ -3426,6 +3576,7 @@ mod tests {
         assert!(matches!(plan(), ComponentPlan::RustProbe { .. }));
 
         let key = probe_inputs_key(&dir, Some(&root)).expect("keyed");
+        let key = negative_key(&key, Some(&root)).expect("runtime keyed");
         std::fs::create_dir_all(sidecar.parent().unwrap()).unwrap();
         mark_unprobeable_with_reason(&sidecar, &key, Some(&root), None);
         assert!(matches!(plan(), ComponentPlan::RustKnownFailure));
@@ -3450,7 +3601,146 @@ mod tests {
             std::fs::create_dir_all(&src).unwrap();
             std::fs::write(src.join("lib.rs"), "pub const IN_PLACE: bool = false;\n").unwrap();
         }
+        // Issue 3128 -- a backend for the runtime half of a failure's key.
+        let backend = root.join("packages/rmw/zenoh/zpico-sys/c");
+        std::fs::create_dir_all(&backend).unwrap();
+        std::fs::write(backend.join("zpico.c"), "/* runtime A */\n").unwrap();
         root
+    }
+
+    /// Issue 3128 -- the negative control. A failure recorded against runtime
+    /// A is re-probed at runtime B, whichever part of the runtime moved: a
+    /// backend source, a nested repository's commit (the zenoh-pico submodule
+    /// the defect was about), or the SDK index's pins. And a successful
+    /// probe's key does not move with it, so a backend edit re-probes only
+    /// what already failed.
+    #[test]
+    fn a_failure_recorded_against_one_runtime_is_re_probed_at_another() {
+        let root = fake_nano_ros("runtime-key-root");
+        let dir = tmp("runtime-key-pkg");
+        std::fs::write(dir.join("src/lib.rs"), "// the component\n").unwrap();
+        let decl = probeable_decl(&dir, ComponentLanguage::C);
+        let sidecar = decl.source_metadata_path();
+        let probe_root = dir.join("probe");
+        let host = host_triple();
+        let key = component_probe_key(&dir, Some(&root), &Seeding::None).expect("keyed");
+        std::fs::create_dir_all(sidecar.parent().unwrap()).unwrap();
+        // The plan reads the memoised digest; this test moves the runtime
+        // inside one process, so it records and compares with fresh ones.
+        let negative = |root: &Path| {
+            format!(
+                "{key}:rt={}",
+                compute_probe_runtime_digest(root).expect("digest")
+            )
+        };
+        let known = |root: &Path, k: &str| is_known_unprobeable(&sidecar, k, Some(root));
+
+        // A marker keyed the old way, on the probe key alone, is what the
+        // defect replayed for ever. It is never honoured now: one re-probe.
+        mark_unprobeable_with_reason(&sidecar, &key, Some(&root), Some("error: in zpico.c"));
+        assert!(
+            matches!(
+                plan_component(&decl, Some(&root), &host, &probe_root, None, &Seeding::None),
+                ComponentPlan::CppProbe(_)
+            ),
+            "a failure recorded without the runtime is re-probed"
+        );
+
+        let at_a = negative(&root);
+        mark_unprobeable_with_reason(&sidecar, &at_a, Some(&root), Some("error: in zpico.c"));
+        assert!(known(&root, &at_a), "the same runtime holds the probe off");
+        assert!(
+            matches!(
+                plan_component(&decl, Some(&root), &host, &probe_root, None, &Seeding::None),
+                ComponentPlan::CppKnownFailure(_)
+            ),
+            "the plan honours a failure recorded against this runtime"
+        );
+
+        // A backend source moves: runtime B.
+        std::fs::write(
+            root.join("packages/rmw/zenoh/zpico-sys/c/zpico.c"),
+            "/* B */\n",
+        )
+        .unwrap();
+        let at_b = negative(&root);
+        assert_ne!(at_a, at_b, "a backend edit moves the runtime");
+        assert!(
+            !known(&root, &at_b),
+            "a failure from runtime A is re-probed at runtime B"
+        );
+        assert_eq!(
+            component_probe_key(&dir, Some(&root), &Seeding::None).as_deref(),
+            Some(key.as_str()),
+            "the POSITIVE key is unchanged: a backend edit re-probes only failures"
+        );
+
+        // A nested repository's commit moves (a submodule bump or drift).
+        let sub = root.join("packages/rmw/zenoh/zpico-sys/zenoh-pico");
+        std::fs::create_dir_all(&sub).unwrap();
+        let git = |args: &[&str]| {
+            let ok = nros_build_paths::git_env::nros_git_command("git")
+                .arg("-C")
+                .arg(&sub)
+                .args([
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
+                .args(args)
+                .output()
+                .expect("git runs")
+                .status
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        git(&["init", "-q"]);
+        std::fs::write(sub.join("types.h"), "struct opts { int a; };\n").unwrap();
+        git(&["add", "types.h"]);
+        git(&["commit", "-q", "-m", "a"]);
+        let at_c1 = compute_probe_runtime_digest(&root).unwrap();
+        std::fs::write(
+            sub.join("types.h"),
+            "struct opts { int a; void *source_info; };\n",
+        )
+        .unwrap();
+        let dirty = compute_probe_runtime_digest(&root).unwrap();
+        assert_ne!(
+            at_c1, dirty,
+            "an uncommitted edit inside the nested repo moves it"
+        );
+        git(&["commit", "-q", "-am", "b"]);
+        let at_c2 = compute_probe_runtime_digest(&root).unwrap();
+        assert_ne!(
+            at_c1, at_c2,
+            "a new commit in the nested repo moves the runtime"
+        );
+
+        // The SDK index's pins move.
+        std::fs::write(
+            root.join("nros-sdk-index.toml"),
+            "[tool.x]\nversion = \"1\"\n",
+        )
+        .unwrap();
+        let pinned = compute_probe_runtime_digest(&root).unwrap();
+        std::fs::write(
+            root.join("nros-sdk-index.toml"),
+            "[tool.x]\nversion = \"2\"\n",
+        )
+        .unwrap();
+        assert_ne!(
+            pinned,
+            compute_probe_runtime_digest(&root).unwrap(),
+            "a pin moves it"
+        );
+
+        // No backend tree: no runtime digest, so no failure is ever honoured.
+        let bare = tmp("runtime-key-bare");
+        assert!(compute_probe_runtime_digest(&bare).is_none());
+        assert!(negative_key(&key, Some(&bare)).is_none());
     }
 
     /// Issue 1578 — THE reproduction, at the level the key decides it. A change
