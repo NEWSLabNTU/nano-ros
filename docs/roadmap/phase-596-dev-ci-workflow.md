@@ -180,6 +180,33 @@ Measured before R1 and after R4. Each item says which metric it moves.
   - a push after a build sends only the new entries and finishes within a minute;
   - the runners' key cannot read or write outside the cache folder;
   - local time-to-push is measured before and after.
+- **Who pushes (measured 2026-12-05, one read-only NAS listing plus every manifest).** The NAS
+  held **802.7 GiB in 1,221,850 entries** after 4 upload days, about 230 GiB a day.
+  - **Who uploaded it** (the same listing plus all 56 manifests, each named after the pushing
+    host; a manifest does not record the checkout path, so this is per host; a key two hosts
+    both pushed counts for each, so the rows overlap by the 8.0 % below):
+
+    | pushing host | entries its manifests name | GiB | share |
+    | --- | ---: | ---: | ---: |
+    | newslab-server133 (agent worktrees) | 520,212 | 360.9 | 44.4 % |
+    | newslab-175-26-server (agent worktrees) | 187,765 | 146.5 | 18.0 % |
+    | newslab-server-241 (agent worktrees) | 24,884 | 19.5 | 2.4 % |
+    | runner container 1460ec2a66d9 | 108,146 | 27.7 | 3.4 % |
+    | runner container 4539a60ba77a | 114,660 | 15.3 | 1.9 % |
+    | named by no manifest (pushed before manifests, 12-02/03) | 390,608 | 272.6 | 33.5 % |
+
+    By upload day, the agent hosts sent 264.6 GiB (12-04) and 241.4 GiB (12-05); the runners sent
+    26.5 GiB as first uploader on 12-04 (one push each) and nothing since. So the ~230 GiB a day
+    is agent worktrees, whose Rust keys carry their own checkout paths (the W6 scope ruling
+    above).
+  - **Cross-host hits: not measurable from what the NAS holds today.** A pull leaves no trace on
+    the NAS and a hit never moves a NAS mtime. The closest proxy: **99,447 entries (8.0 %, 23.4
+    GiB) were uploaded by more than one host**, i.e. the same key compiled independently on two
+    hosts, a hit the sync could have given and did not. The eviction change adds an `xhit-`
+    manifest naming each entry a host pulled and then hit, so the count can be read off the NAS.
+  - **Push is restricted** to runner jobs (`GITHUB_ACTIONS=true`) and hosts that opt in because
+    they build at a shared path (`NROS_SHARED_CACHE_PUSH=1`), until W6b's two-path acceptance
+    passes. Every other host pulls and reports its cross-host hits.
 
 ### W6b — Rust keys without the checkout path: a carried sccache patch
 

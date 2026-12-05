@@ -102,6 +102,10 @@
 # an I/O timeout, and the whole sync has a wall timeout. Any failure prints one
 # line and exits 0, and the build then compiles from the local cache.
 #
+# WHO PUSHES: runner jobs (GITHUB_ACTIONS=true) and hosts that opt in with
+# NROS_SHARED_CACHE_PUSH=1 because they build at a shared path; every other
+# host pulls only, until W6b gives Rust keys without the checkout path.
+#
 # Usage: shared-cache.sh pull | push | seed | status | zero | stop
 set -uo pipefail
 
@@ -382,6 +386,25 @@ case "$verb" in
         ;;
     push)
         stamp="$(new_stamp)" || { say "push skipped: cannot write a stamp in $local_dir"; exit 0; }
+        # WHO PUSHES (phase-596 W6, 2026-12-05). A Rust key carries the
+        # checkout path until W6b, so an entry compiled in an agent worktree
+        # is one nobody else can hit: measured, the two agent hosts that
+        # pushed sent ~250 GiB a day, the runners 26.5 GiB in all. Data goes
+        # up only from a runner job (GITHUB_ACTIONS=true) or a host whose
+        # config opts in because it builds at a shared path
+        # (NROS_SHARED_CACHE_PUSH=1); every other host only pulls.
+        # NROS_SHARED_CACHE_PUSH=0 turns a runner off. The marker still
+        # moves, so a host that opts in later sends only what it builds next.
+        case "${NROS_SHARED_CACHE_PUSH:-}" in
+            1) push_on=1 ;;
+            0) push_on=0 ;;
+            *) [ "${GITHUB_ACTIONS:-}" = true ] && push_on=1 || push_on=0 ;;
+        esac
+        if [ "$push_on" = 0 ]; then
+            say "push: pull-only host (entries from a worktree path hit nowhere else until W6b; NROS_SHARED_CACHE_PUSH=1 opts a same-path host in)"
+            keep_stamp "$stamp"
+            exit 0
+        fi
         mkdir -p "$manifests_local"
         list="$(mktemp)"
         newer=()
