@@ -9,7 +9,7 @@ board or RMW package declares its own knobs and environment variables without
 editing a central file; and the environment-variable rule of RFC-0140 Part B
 (env over statement, warned once; IGNORE with a notice; REFUSE where unsafe).
 
-Each item is one PR, claimed with `just claim phase-581-wN`. Every rename
+Each item is one PR, claimed with a `/claim` comment on its work-item issue. Every rename
 stage is its own item and lands with its refusals. W10 to W15 (Part B)
 depend only on W1 and may run beside W4 to W9.
 

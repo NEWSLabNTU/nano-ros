@@ -6,7 +6,7 @@ of the scope. The nano-ros includes a board only if it meets a support
 criteria. We may place board support package in the user project. My idea is
 to check the feasibility and fix the nano-ros to enable the apps."
 
-Each item is one PR, claimed with `just claim phase-574-wN` before it starts.
+Each item is one PR, claimed with a `/claim` comment on its work-item issue before it starts.
 
 ## Why
 

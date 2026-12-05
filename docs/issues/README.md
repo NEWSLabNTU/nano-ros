@@ -1,6 +1,14 @@
 # nano-ros Issues
 
-This directory tracks nano-ros bugs, limitations, and tech-debt — one file
+> **Frozen: issues are GitHub issues now** (RFC-0149 D3, phase-596 W11e). Each
+> open file here became a GitHub issue, whose body names the file it came from,
+> and `docs/issues/MIGRATED.jsonl` maps each old id to its new number. File a
+> new issue with `gh issue create`, close one with a PR that says `closes #N`,
+> and read them offline with `just issues`. AGENTS.md "Issues and work items
+> live on GitHub" has the flow. Nothing below is written to any more; it
+> describes the files as they were.
+
+This directory tracked nano-ros bugs, limitations, and tech-debt — one file
 per issue, mirroring the repo's numbered-RFC convention
 (`docs/design/NNNN-*.md`) and the roadmap `archived/` pattern. Each file
 carries YAML frontmatter plus the issue body (problem, evidence, current
@@ -23,7 +31,7 @@ resolved_in:             # (resolved only) commit short-hash or phase, e.g. "Pha
 ---
 ```
 
-**Lifecycle**:
+**Lifecycle**, before the migration:
 
 1. Open an issue as `docs/issues/NNNN-slug.md` with `status: open`.
 2. When resolved, set `status: resolved` + `resolved_in:` and **move** the
