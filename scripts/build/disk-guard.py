@@ -58,6 +58,14 @@ def _watchdog():
     return mod
 
 
+def _incidents():
+    spec = importlib.util.spec_from_file_location(
+        "disk_incidents", os.path.join(ROOT, "scripts", "lib", "disk_incidents.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def _int_env(name, default):
     v = os.environ.get(name, "")
     try:
@@ -131,6 +139,8 @@ def run(who, floors, knob, cmd, poll, measure=free_gib):
                   f"free space before running it again:", file=sys.stderr)
             print(remedy(d, knob), file=sys.stderr, end="")
             kill_tree(proc, wd)
+            # Counted (phase-596 W4); never in the way of the stop itself.
+            _incidents().record("stopped", who=who, dir=d, free_gib=f, floor_gib=floor, knob=knob)
             print(f"STOPPED: disk below the floor during the run -- {d}: {f} GiB free",
                   file=sys.stderr)
             return STOPPED_RC
@@ -152,6 +162,9 @@ def self_test():
     # The kill path, for real: a child (and ITS child) that would run for
     # minutes, against a measurement that says the disk is full.
     with tempfile.TemporaryDirectory() as t:
+        events = os.path.join(t, "incidents.jsonl")
+        saved = os.environ.get("NROS_DISK_INCIDENTS_FILE")
+        os.environ["NROS_DISK_INCIDENTS_FILE"] = events
         pidf = os.path.join(t, "grandchild.pid")
         cmd = ["bash", "-c", f'sleep 300 & echo $! > "{pidf}"; sleep 300']
         t0 = time.monotonic()
@@ -176,6 +189,13 @@ def self_test():
         rc = run("self-test", [(t, 10)], "NROS_DISK_GUARD_MIN_FREE_GIB",
                  ["bash", "-c", "exit 3"], 0.2, measure=lambda d: 999)
         check("an untroubled run returns its own status", rc == 3)
+        lines = open(events).read().splitlines() if os.path.exists(events) else []
+        check("the stop is recorded once as a 'stopped' disk incident",
+              len(lines) == 1 and '"kind": "stopped"' in lines[0] and '"who": "self-test"' in lines[0])
+        if saved is None:
+            os.environ.pop("NROS_DISK_INCIDENTS_FILE", None)
+        else:
+            os.environ["NROS_DISK_INCIDENTS_FILE"] = saved
     print(f"disk-guard self-test: {ok} ok, {bad} failed")
     return 0 if bad == 0 else 1
 

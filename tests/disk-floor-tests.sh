@@ -20,10 +20,19 @@ run() {  # <expect-rc> <name> <env...> -- <args>
     fi
     LAST="$out"
 }
-run 1 "an impossible floor refuses" X=1 -- t "$here" 999999 NROS_T_FLOOR
+ev="$(mktemp -d)/incidents.jsonl"; trap 'rm -rf "$(dirname "$ev")"' EXIT
+# Every refusal below records an incident: none may land in the caller's real file.
+export NROS_DISK_INCIDENTS_FILE="$(dirname "$ev")/others.jsonl"
+run 1 "an impossible floor refuses" NROS_DISK_INCIDENTS_FILE="$ev" -- t "$here" 999999 NROS_T_FLOOR
 case "$LAST" in *"REFUSED"*"999999 GiB floor"*"worktree-prune"*"trim-caches"*"disk-sweep"*) echo "  ok   the refusal names the floor and the remedies";;
     *) echo "  FAIL the refusal text"; fail=1;; esac
-run 0 "a floor of 1 GiB passes" X=1 -- t "$here" 1 NROS_T_FLOOR
+if [ "$(grep -c '"kind": "refused"' "$ev" 2>/dev/null)" = 1 ] && grep -q '"floor_gib": 999999' "$ev"; then
+    echo "  ok   the refusal is recorded once as a 'refused' disk incident"
+else echo "  FAIL the refusal's incident record"; cat "$ev" 2>/dev/null | sed 's/^/       /'; fail=1; fi
+run 0 "a floor of 1 GiB passes" NROS_DISK_INCIDENTS_FILE="$ev" -- t "$here" 1 NROS_T_FLOOR
+[ "$(wc -l <"$ev")" -eq 1 ] && echo "  ok   a passing floor records nothing" || { echo "  FAIL a passing floor recorded an incident"; fail=1; }
+blocked="$(dirname "$ev")/file"; : >"$blocked"
+run 1 "an unwritable incident file still refuses" NROS_DISK_INCIDENTS_FILE="$blocked/x.jsonl" -- t "$here" 999999 NROS_T_FLOOR
 run 0 "the knob set to 0 turns it off" NROS_T_FLOOR=0 -- t "$here" 999999 NROS_T_FLOOR
 run 1 "the knob overrides the default" NROS_T_FLOOR=999999 -- t "$here" 1 NROS_T_FLOOR
 [ "$fail" -eq 0 ] && echo "disk-floor tests: OK" || { echo "disk-floor tests: FAILED" >&2; exit 1; }

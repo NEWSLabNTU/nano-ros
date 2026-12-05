@@ -27,7 +27,8 @@ set -euo pipefail
 # Everything disk-sweep.py loads, in repository layout. tests/disk-sweep-
 # install-tests.sh runs the installed copy's self-test under the unit's PATH,
 # so a new import that is missing here fails there.
-DISK_SWEEP_FILES=(scripts/maint/disk-sweep.py scripts/worktree-prune.py scripts/lib/git_hook_env.py)
+DISK_SWEEP_FILES=(scripts/maint/disk-sweep.py scripts/worktree-prune.py scripts/lib/git_hook_env.py
+                  scripts/lib/disk_incidents.py)
 
 owner="${NROS_WORKTREE_OWNER:-${CLAUDE_CODE_SESSION_ID:-}}"
 if [ -z "$owner" ]; then
