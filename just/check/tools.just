@@ -367,9 +367,13 @@ pr-release-scope:
 # assignee, each hold label, an open linked pull request, a release by a
 # non-assignee) and holds that a closed or merged linked pull request does not
 # block. Buildless, offline, ~0.1 s.
+# phase-596 W11k: `/claim <session name>`'s Owner, and the board's Status
+# and Release as a function of the issue (every row of RFC-0149 D3's Status
+# table), in board-status.py's self-test.
 [private]
 issue-claim:
     @python3 scripts/ci/issue-claim.py --gate
+    @python3 scripts/ci/board-status.py --self-test
 
 # `automation.yml` `arm` arms auto-merge on, and enqueues, a ready pull request
 # after a green `gate` run and on a 10-minute sweep (no `pull_request_target`).

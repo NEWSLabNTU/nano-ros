@@ -12,6 +12,7 @@
 #   lane-fix       (phase-591 W2)       push to main; schedule 07:15; dispatch job=lane-fix
 #   claim          (written here)       issue_comment on an issue
 #   orphans        (issue 3106)         schedule every 10 min; dispatch job=orphans
+#   board-status   (phase-596 W11k)     issues events; schedule every 10 min; dispatch job=board-status
 #
 # They share a file because nothing forces them apart (phase-559's rule: a file
 # boundary exists only where a named constraint forces it). The constraint that
@@ -326,6 +327,10 @@ on:
   # `claim` only: `/claim` and `/release` comments on an issue.
   issue_comment:
     types: [created]
+  # `board-status` only: an issue's Status follows its labels, assignees and
+  # state (phase-596 W11k).
+  issues:
+    types: [labeled, unlabeled, assigned, unassigned, closed, reopened]
   schedule:
     - cron: "*/10 * * * *"  # arm: a pull request readied after its checks went green; orphans
     - cron: "0 9 * * *"   # sweep
@@ -338,7 +343,7 @@ on:
         description: "Which job to run"
         type: choice
         default: enqueue
-        options: [enqueue, orphans, pr-verdicts, roadmap-audit, nightly-report, lane-fix]
+        options: [enqueue, orphans, pr-verdicts, roadmap-audit, nightly-report, lane-fix, board-status]
 
 permissions: {}
 
@@ -925,6 +930,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Apply /claim or /release
+        id: claim
         env:
           GH_TOKEN: ${{ github.token }}
           COMMENT_BODY: ${{ github.event.comment.body }}
@@ -935,3 +941,99 @@ jobs:
         run: >-
           python3 scripts/ci/issue-claim.py --run
           --repo "$GITHUB_REPOSITORY" --issue "$ISSUE" --comment-id "$COMMENT_ID"
+      # phase-596 W11k: a claim that took writes the board's Owner (the
+      # `/claim <session name>` text) and Status; `/release` clears Owner.
+      # Only once the board exists (NROS_BOARD_NUMBER); the App token is
+      # the only credential that can write it.
+      - name: Mint the board-writing token
+        id: board-token
+        if: ${{ vars.NROS_BOARD_NUMBER != '' && (steps.claim.outputs.outcome == 'assign' || steps.claim.outputs.outcome == 'unassign') }}
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510
+        with:
+          app-id: ${{ secrets.QUEUE_APP_ID }}
+          private-key: ${{ secrets.QUEUE_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          permission-organization-projects: write
+          permission-issues: read
+          permission-pull-requests: read
+      - name: Board Owner and Status
+        if: ${{ steps.board-token.outputs.token != '' }}
+        env:
+          BOARD_GH_TOKEN: ${{ steps.board-token.outputs.token }}
+          NROS_BOARD_NUMBER: ${{ vars.NROS_BOARD_NUMBER }}
+          ISSUE: ${{ github.event.issue.number }}
+          OWNER_NAME: ${{ steps.claim.outputs.owner }}
+          OUTCOME: ${{ steps.claim.outputs.outcome }}
+        run: |
+          set -euo pipefail
+          if [ "$OUTCOME" = unassign ]; then OWNER_NAME=""; fi
+          if [ "$OUTCOME" = assign ] && [ -z "$OWNER_NAME" ]; then
+            # A bare /claim names nobody: leave Owner as it is.
+            python3 scripts/ci/board-status.py --repo "$GITHUB_REPOSITORY" --issue "$ISSUE"
+          else
+            python3 scripts/ci/board-status.py --repo "$GITHUB_REPOSITORY" --issue "$ISSUE" --owner "$OWNER_NAME"
+          fi
+
+# ============================================================================
+# board-status (the board's Status and Release follow each issue)
+# ============================================================================
+#
+# phase-596 W11k, RFC-0149 D3's Status table. Status and Release are a pure
+# function of an issue's state (`scripts/ci/board-status.py`'s `want()`,
+# tested offline by `just check issue-claim`), so this job RECONCILES rather
+# than handles events: an `issues` event reconciles its one issue at once,
+# and the 10-minute sweep reconciles the whole board, which is what moves an
+# item to In review when a pull request that closes it is opened (no
+# privileged job here sees a pull request event: see "WHY NOT
+# pull_request_target"). Owner is `/claim`'s, written by the `claim` job.
+#
+# Until the board exists the repository variable NROS_BOARD_NUMBER is unset
+# and the job does nothing. The writes use a token minted from the
+# merge-queue App with organization Projects: write; GITHUB_TOKEN cannot
+# write an organisation board. No pull request code is checked out (H6).
+
+  board-status:
+    permissions:
+      contents: read
+    concurrency:
+      # One writer at a time: a sweep and an event on the same item must not
+      # interleave their reads and writes. Never cancelled: a cut-short run
+      # would leave the board behind until the next.
+      group: board-status
+      cancel-in-progress: false
+    if: >-
+      ${{ vars.NROS_BOARD_NUMBER != ''
+          && (github.event_name == 'issues'
+              || (github.event_name == 'schedule' && github.event.schedule == '*/10 * * * *')
+              || (github.event_name == 'workflow_dispatch' && inputs.job == 'board-status')) }}
+    runs-on: ubuntu-latest
+    # A sweep of a few hundred items writes only what differs; floor 10.
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - name: Mint the board-writing token
+        id: board-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510
+        with:
+          app-id: ${{ secrets.QUEUE_APP_ID }}
+          private-key: ${{ secrets.QUEUE_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          permission-organization-projects: write
+          permission-issues: read
+          permission-pull-requests: read
+      - name: Reconcile
+        env:
+          BOARD_GH_TOKEN: ${{ steps.board-token.outputs.token }}
+          NROS_BOARD_NUMBER: ${{ vars.NROS_BOARD_NUMBER }}
+          ISSUE: ${{ github.event.issue.number }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = issues ]; then
+            python3 scripts/ci/board-status.py --repo "$GITHUB_REPOSITORY" --issue "$ISSUE"
+          else
+            python3 scripts/ci/board-status.py --repo "$GITHUB_REPOSITORY" --sweep
+          fi
