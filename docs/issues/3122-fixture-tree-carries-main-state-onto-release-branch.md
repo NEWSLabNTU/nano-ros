@@ -1,0 +1,57 @@
+---
+id: 3122
+title: "The persistent fixture tree carries main's generated and ignored files onto a release branch, and the branch's lanes go red on them"
+status: open
+type: bug
+severity: high
+area: [ci, release, testing]
+related: [phase-590]
+found: 2026-12-05
+---
+## What happened
+Self-hosted fixture lanes build in one persistent checkout per runner,
+`nros-fixture-tree` (`scripts/ci/fixture-tree.sh`). `sync` checks out the
+job's commit and keeps every untracked and ignored file on purpose, so a warm
+tree stays warm. The same tree serves `main` and a release branch. The
+release branch's `run-matrix` on `release/nros12` went red twice on files
+that `main`'s runs had left there:
+
+1. **A generated page.** `main` generates `book/src/reference/configuration.md`
+   (`scripts/gen-config-reference.py`), ignores it, and gives it a page-map row.
+   `release/nros12` has none of those three. After `main`'s run, the file stayed
+   in the tree, untracked on the branch, and `check-book-page-map` refused it in
+   `fast::check::book-audience` on all three jobs: tier 1 on 118, tier 2 and the
+   pairwise cover on 241. No cell ran.
+2. **A restructured leaf.** `main`'s phase-531 W7 change turned four example
+   leaves into one-package workspaces:
+   `examples/zephyr/rust/action-server`, `examples/rv-virt-threadx/rust/listener`,
+   `examples/rv-virt-threadx/rust/talker` and
+   `examples/threadx-linux/rust/listener`. The state `main`'s builds left under
+   those leaves (sync-written cargo config, leaf build dirs) broke the branch's
+   older layout. The branch's Zephyr Rust action-server row failed with
+   `error: no matching package named nros-platform found / location searched:
+   crates.io index`. Its sibling rows built, and the row was green on the same
+   branch before the W7 change landed on `main`.
+
+Each cost a full matrix attempt, and the release waited on runner owners to
+delete files by hand.
+
+## Why the design allows it
+`sync` assumes the untracked state is either the job's own or is re-derived by
+the build: "None of it is trusted — `just build <lane>` re-derives freshness for
+every row". That holds within one line of history. It does not hold across
+two lines whose TRACKED layout differs. A generated file that one commit
+ignores is a stray source page to the other, and a leaf one commit treats as a
+workspace root carries state that the other's sync never rewrites. Freshness
+probes look at outputs, not at untracked inputs that only one side knows about.
+
+## What closes this
+`fixture-tree.sh sync` compares the tree's previous commit with the job's
+commit. For every directory whose tracked file set differs, and for every path
+the two commits' ignore rules classify differently, it removes the untracked
+and ignored files under that path before the build (`git clean -fdx -- <path>`),
+and leaves the rest of the tree warm. A self-test builds a two-commit repository
+covering both shapes: a path ignored on one side only, and a leaf
+restructured between the commits. It asserts that `sync` cleans exactly those
+paths. Until then, a release-branch lane that goes red in a fast gate or a
+single fixture row should be read for this cause first.
