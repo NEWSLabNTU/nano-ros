@@ -1,0 +1,5 @@
+# Backstop for #5565: a hosted Cyclone image with tracing on writes
+# `cyclonedds.log` into its working directory. The harness runs every image in
+# its own run directory, so nothing should land here; this line only keeps a
+# writer the harness does not reach out of `git status`.
+/cyclonedds.log
