@@ -231,6 +231,12 @@ must print no `REFUSED` line once the 06:00 `run-matrix` finishes, about 10:30 U
    [issue 3108](../issues/3108-starter-zephyr-image-over-5gb-trim.md). The pick moves the branch
    head, so the five lanes run again at the new head before the next `publish=false` run.
 
+   The re-dispatched `run-matrix` went red twice on files `main`'s runs had left in the
+   runners' persistent fixture tree, not on the branch's code: a generated book page the branch
+   does not know, and four example leaves `main` had restructured. The runner owners removed
+   them and the failed jobs were re-run. The class is
+   [issue 3122](../issues/3122-fixture-tree-carries-main-state-onto-release-branch.md).
+
 ### W4 -- publish (the user's step)
 
 - **Status:** OPEN, the user dispatches it.
