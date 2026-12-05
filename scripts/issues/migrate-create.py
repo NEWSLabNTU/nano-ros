@@ -9,6 +9,27 @@ point resumes where it left off:
 
     {"old": "0776", "number": 5301, "title": "..."}       an issue file
     {"phase": 596, "number": 5302, "title": "..."}        a tracking issue
+    {"phase": 596, "item": "W11c", "number": 5303, ...}   a work item (W11i)
+
+WORK ITEMS (RFC-0149 D3's 2026-12-05 amendment; phase-596 W11e over the
+record shape migrate-plan.py emits for W11i). A `work-item` record names
+its `parent` (the tracking issue, or the numbered item a lettered one sits
+under), which the plan puts before it; a record with `reuse: N` (an item, or
+a phase, whose doc already names its issue) renames and marks issue N
+instead of creating one, reopening it only when the record says `reopen`.
+A work item with an Owner is assigned to the account, as `/claim` does.
+Once every record has its issue, two more stages run, each idempotent:
+  - sub-issues: each work item is attached to its parent; one already
+    attached is skipped, and one under ANOTHER parent stops the run;
+  - the board (only with NROS_BOARD_NUMBER and BOARD_GH_TOKEN, the App's
+    token): every tracking issue and work item is added, with its Phase and
+    a work item's starting Status and Owner. A field that already has a
+    value is left alone. Without the two variables this stage is skipped
+    and the same command does it later.
+A plan is refused before anything is written when a child precedes its
+parent, a status is unknown, or a record carries an unresolved decision.
+`--create-labels` creates the one label W11i needs, C-work-item, and no
+other.
 
 IDEMPOTENT. Every created body ends with a marker,
 `<!-- nros-migrated: issue 0776 -->` or `<!-- nros-migrated: phase 596 -->`.
@@ -40,10 +61,13 @@ labels it needs, and the first rendered records. `--apply` creates.
     migrate-create.py plan.jsonl                # dry run
     migrate-create.py plan.jsonl --apply        # create, resumably
     migrate-create.py plan.jsonl --apply --limit 5
+    migrate-create.py plan.jsonl --apply --create-labels
     migrate-create.py --self-test
 
-User approval (2026-12-02, in nros 118's session): 159 issues, after the W11c
-mirror, #5229 /claim, nros wtf's `issue #N` sweep and #5234 have merged.
+The 2026-12-02 approval (159 issues) was superseded by RFC-0149 D3's
+2026-12-05 amendment. `--apply` runs only after the user approves the new
+dry-run counts and grants the merge-queue App Projects access, relayed by
+the manager to nros 118 naming W11e (phase-596 W11d/W11e).
 """
 from __future__ import annotations
 
@@ -61,7 +85,12 @@ OUT = ROOT / "docs" / "issues" / "MIGRATED.jsonl"
 REPO = "NEWSLabNTU/nano-ros"
 PAUSE_S = 3.0
 BLOB = re.compile(r"/blob/([0-9a-f]{40})/")
-MARK = re.compile(r"<!-- nros-migrated: (issue (\d{4})|phase (\d+)) -->")
+MARK = re.compile(r"<!-- nros-migrated: (issue (\d{4})|phase (\d+)(?: (W[0-9A-Za-z.]+))?) -->")
+# RFC-0149 D3 (2026-12-05 amendment): the board's starting Status per record.
+STATUSES = ("Todo", "In progress", "Held", "Done")
+# The labels this script may create (`--create-labels`), and nothing else:
+# label creation is a decision, and W11i's work items need exactly this one.
+CREATABLE = {"C-work-item": ("1d76db", "A phase work item, a sub-issue of its tracking issue")}
 
 
 def key(rec: dict) -> str:
@@ -69,7 +98,36 @@ def key(rec: dict) -> str:
         return f"issue {int(rec['old_id']):04d}"
     if rec["kind"] == "tracking":
         return f"phase {int(rec['phase'])}"
+    if rec["kind"] == "work-item":
+        return f"phase {int(rec['phase'])} {rec['item']}"
     raise ValueError(f"unknown record kind {rec.get('kind')!r}")
+
+
+def parent_key(rec: dict) -> str | None:
+    """The key of a work item's parent: its tracking issue or numbered item."""
+    if rec["kind"] != "work-item":
+        return None
+    par = rec["parent"]
+    return f"phase {int(par['phase'])}" + (f" {par['item']}" if par.get("item") else "")
+
+
+def plan_problems(plan: list[dict], done: dict) -> list[str]:
+    """What makes a plan unsafe to apply, before anything is written."""
+    out, seen = [], set(done)
+    for r in plan:
+        k = key(r)
+        if r.get("decide"):
+            out.append(f"{k}: carries an unresolved hand decision")
+        if r["kind"] == "work-item":
+            if r.get("status") not in STATUSES:
+                out.append(f"{k}: status {r.get('status')!r} is not one of {', '.join(STATUSES)}")
+            pk = parent_key(r)
+            if pk not in seen:
+                out.append(f"{k}: its parent {pk} comes later in the plan, or nowhere")
+        if r.get("reopen") and r.get("reuse") is None:
+            out.append(f"{k}: `reopen` without an issue to reuse")
+        seen.add(k)
+    return out
 
 
 def marker(rec: dict) -> str:
@@ -79,11 +137,27 @@ def marker(rec: dict) -> str:
 def out_line(rec: dict, number: int) -> dict:
     if rec["kind"] == "issue":
         return {"old": f"{int(rec['old_id']):04d}", "number": number, "title": rec["title"]}
+    if rec["kind"] == "work-item":
+        return {"phase": int(rec["phase"]), "item": rec["item"], "number": number,
+                "title": rec["title"]}
     return {"phase": int(rec["phase"]), "number": number, "title": rec["title"]}
 
 
 def line_key(line: dict) -> str:
-    return f"issue {line['old']}" if "old" in line else f"phase {int(line['phase'])}"
+    if "old" in line:
+        return f"issue {line['old']}"
+    if "item" in line:
+        return f"phase {int(line['phase'])} {line['item']}"
+    return f"phase {int(line['phase'])}"
+
+
+def line_of_key(k: str, number: int, title: str) -> dict:
+    parts = k.split()
+    if parts[0] == "issue":
+        return {"old": parts[1], "number": number, "title": title}
+    if len(parts) == 3:
+        return {"phase": int(parts[1]), "item": parts[2], "number": number, "title": title}
+    return {"phase": int(parts[1]), "number": number, "title": title}
 
 
 def read_done(path: Path) -> dict[str, dict]:
@@ -118,6 +192,16 @@ def repo_labels(repo: str) -> set[str]:
     return {x for x in out.splitlines() if x}
 
 
+def assign_account(rec: dict) -> bool:
+    """A work item with an Owner is assigned to the account, as `/claim` does.
+
+    Every session acts through one GitHub account (D3), so an item the plan
+    gives an Owner is assigned to it; otherwise the Status automation
+    (W11k), which reads the assignee, would move it back to Todo.
+    """
+    return rec["kind"] == "work-item" and bool(rec.get("owner")) and rec.get("status") != "Done"
+
+
 def create(repo: str, rec: dict) -> int:
     with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as fh:
         fh.write(rec["body"].rstrip("\n") + "\n\n" + marker(rec) + "\n")
@@ -127,6 +211,8 @@ def create(repo: str, rec: dict) -> int:
                 "--body-file", body]
         for lb in rec.get("labels", []):
             args += ["--label", lb]
+        if assign_account(rec):
+            args += ["--assignee", "@me"]
         r = subprocess.run(args, capture_output=True, text=True)
     finally:
         os.unlink(body)
@@ -136,6 +222,158 @@ def create(repo: str, rec: dict) -> int:
     if not m:
         raise RuntimeError(f"no issue URL in gh's output: {r.stdout.strip()!r}")
     return int(m.group(1))
+
+
+def _gh(args: list[str], stdin: str | None = None) -> str:
+    r = subprocess.run(["gh", *args], input=stdin, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(r.stderr.strip() or f"gh exited {r.returncode}")
+    return r.stdout
+
+
+def reuse(repo: str, rec: dict) -> int:
+    """Make an existing issue the record's: rename it, label it, mark it.
+
+    An item whose doc already names its issue (`- **Issue:** #N`), and a
+    phase whose doc already names its tracking issue, keep that issue (D3).
+    Its open or closed state is left alone unless the record says `reopen`.
+    """
+    n = int(rec["reuse"])
+    body = json.loads(_gh(["issue", "view", str(n), "--repo", repo, "--json", "body"]))["body"]
+    args = ["issue", "edit", str(n), "--repo", repo, "--title", rec["title"]]
+    for lb in rec.get("labels", []):
+        args += ["--add-label", lb]
+    if assign_account(rec):
+        args += ["--add-assignee", "@me"]
+    if marker(rec) not in (body or ""):
+        args += ["--body-file", "-"]
+        _gh(args, stdin=(body or "").rstrip("\n") + "\n\n" + marker(rec) + "\n")
+    else:
+        _gh(args)
+    if rec.get("reopen"):
+        _gh(["issue", "reopen", str(n), "--repo", repo])
+    return n
+
+
+def materialise(repo: str, rec: dict) -> int:
+    return reuse(repo, rec) if rec.get("reuse") is not None else create(repo, rec)
+
+
+ISSUE_NODE = """query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, name: $r) {
+  issue(number: $n) { id parent { number } } } }"""
+
+
+def attach(repo: str, child: int, parent: int) -> str:
+    """Make `child` a sub-issue of `parent`; "attached", "already", or raise.
+
+    A child already under ANOTHER parent is refused, never moved: that is a
+    decision the plan did not make.
+    """
+    o, r = repo.split("/", 1)
+
+    def node(n):
+        out = json.loads(_gh(["api", "graphql", "-f", f"query={ISSUE_NODE}", "-F", f"o={o}",
+                              "-F", f"r={r}", "-F", f"n={n}"]))
+        return out["data"]["repository"]["issue"]
+    c = node(child)
+    have = (c.get("parent") or {}).get("number")
+    if have == parent:
+        return "already"
+    if have is not None:
+        raise RuntimeError(f"#{child} is already a sub-issue of #{have}, not #{parent}")
+    p = node(parent)
+    _gh(["api", "graphql", "-f",
+         "query=mutation($p: ID!, $c: ID!) { addSubIssue(input: {issueId: $p, subIssueId: $c}) "
+         "{ issue { number } } }", "-F", f"p={p['id']}", "-F", f"c={c['id']}"])
+    return "attached"
+
+
+def link_stage(plan: list[dict], done: dict, repo: str, attach_fn, pause: float) -> int:
+    """Attach every work item to its parent, in plan order; 0, or 1 on a stop."""
+    n_new = n_old = 0
+    for r in plan:
+        if r["kind"] != "work-item":
+            continue
+        k, pk = key(r), parent_key(r)
+        try:
+            how = attach_fn(repo, done[k]["number"], done[pk]["number"])
+        except RuntimeError as e:
+            print(f"migrate-create: STOP attaching {k} (#{done[k]['number']}) to {pk}: {e}\n"
+                  f"  Re-run the same command to resume.", file=sys.stderr)
+            return 1
+        if how == "attached":
+            n_new += 1
+            time.sleep(pause)
+        else:
+            n_old += 1
+    print(f"migrate-create: sub-issues: {n_new} attached, {n_old} already attached")
+    return 0
+
+
+def board_stage(plan: list[dict], done: dict, repo: str) -> int:
+    """Put every tracking issue and work item on the board, with its Phase,
+    and a work item's starting Status and Owner (phase-596 W11j/W11k).
+
+    Idempotent: adding an issue that is on the board returns its item, and a
+    field that already has a value is left alone, since by then `/claim` or
+    the Status automation may have set it. Needs the board (NROS_BOARD_NUMBER)
+    and the App token (BOARD_GH_TOKEN); without them this stage is skipped
+    and a later run does it.
+    """
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("board_status",
+                                                  ROOT / "scripts/ci/board-status.py")
+    bs = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bs)
+    owner_login = repo.split("/", 1)[0]
+    number = int(os.environ["NROS_BOARD_NUMBER"])
+    board = bs.gql(bs.BOARD, owner=owner_login, number=number,
+                   cursor=None)["organization"]["projectV2"]
+    fields = bs.board_fields(board["fields"]["nodes"])
+    o, name = repo.split("/", 1)
+    n_set = 0
+    for r in plan:
+        if r["kind"] not in ("tracking", "work-item"):
+            continue
+        num = done[key(r)]["number"]
+        node = bs.gql("""query($o: String!, $r: String!, $n: Int!) { repository(owner: $o,
+              name: $r) { issue(number: $n) { id } } }""", o=o, r=name, n=num)
+        item = bs.gql("""mutation($p: ID!, $c: ID!) { addProjectV2ItemById(input:
+              {projectId: $p, contentId: $c}) { item { id fieldValues(first: 30) { nodes {
+              ... on ProjectV2ItemFieldSingleSelectValue { name field { ... on ProjectV2FieldCommon { name } } }
+              ... on ProjectV2ItemFieldNumberValue { number field { ... on ProjectV2FieldCommon { name } } }
+              ... on ProjectV2ItemFieldTextValue { text field { ... on ProjectV2FieldCommon { name } } }
+              } } } } }""", p=board["id"], c=node["repository"]["issue"]["id"])
+        it = item["addProjectV2ItemById"]["item"]
+        have = {((v or {}).get("field") or {}).get("name") for v in it["fieldValues"]["nodes"]}
+        if "Phase" not in have:
+            bs.gql("""mutation($p: ID!, $i: ID!, $f: ID!, $v: Float!) {
+                  updateProjectV2ItemFieldValue(input: {projectId: $p, itemId: $i, fieldId: $f,
+                  value: {number: $v}}) { clientMutationId } }""",
+                   p=board["id"], i=it["id"], f=fields["Phase"]["id"], v=float(r["phase"]))
+        start = {}
+        if r["kind"] == "work-item":
+            if "Status" not in have:
+                start["Status"] = r["status"]
+            if "Owner" not in have and r.get("owner"):
+                start["Owner"] = r["owner"]
+        bs.write(board["id"], it["id"], fields, start)
+        n_set += 1
+    print(f"migrate-create: board: {n_set} item(s) on board {number}")
+    return 0
+
+
+def create_labels(repo: str, missing: list[str]) -> list[str]:
+    """Create the missing labels this script may create; return the rest."""
+    rest = []
+    for lb in missing:
+        if lb in CREATABLE:
+            color, desc = CREATABLE[lb]
+            _gh(["label", "create", lb, "--repo", repo, "--color", color, "--description", desc])
+            print(f"migrate-create: created label {lb}")
+        else:
+            rest.append(lb)
+    return rest
 
 
 def append(path: Path, line: dict) -> None:
@@ -181,13 +419,24 @@ def on_origin_main(sha: str) -> bool:
 
 
 def run(plan: list[dict], apply: bool, limit: int | None, repo: str = REPO, out: Path = OUT,
-        creator=create, labels_fn=repo_labels, markers_fn=markers_on_github, pause=PAUSE_S,
-        published_fn=on_origin_main, strays_fn=stray_files) -> int:
+        creator=materialise, labels_fn=repo_labels, markers_fn=markers_on_github, pause=PAUSE_S,
+        published_fn=on_origin_main, strays_fn=stray_files, attach_fn=attach,
+        board_fn=board_stage, label_maker=create_labels, make_labels=False) -> int:
     keys = [key(r) for r in plan]
     if len(set(keys)) != len(keys):
         print("migrate-create: the plan names one issue twice", file=sys.stderr)
         return 1
     done = read_done(out)
+    problems = plan_problems(plan, done)
+    if problems:
+        print("migrate-create: STOP, the plan is not safe to apply:\n  "
+              + "\n  ".join(problems), file=sys.stderr)
+        return 1
+    reused = [r for r in plan if r.get("reuse") is not None]
+    assigned = [r for r in plan if assign_account(r)]
+    print(f"migrate-create: {sum(r['kind'] == 'work-item' for r in plan)} work item(s), "
+          f"{len(reused)} reusing an existing issue (renamed, not created), "
+          f"{len(assigned)} assigned to the account (they have an Owner)")
     need_labels = sorted({lb for r in plan for lb in r.get("labels", [])})
     todo = [r for r in plan if key(r) not in done]
     print(f"migrate-create: {len(plan)} planned, {len(done)} already in {out.name}, "
@@ -217,14 +466,18 @@ def run(plan: list[dict], apply: bool, limit: int | None, repo: str = REPO, out:
         print("\nmigrate-create: DRY RUN, nothing written. --apply creates.")
         return 0
     missing = [lb for lb in need_labels if lb not in labels_fn(repo)]
+    if missing and make_labels:
+        missing = label_maker(repo, missing)
     if missing:
-        print(f"migrate-create: STOP, labels missing in {repo}: {', '.join(missing)}", file=sys.stderr)
+        hint = (" (--create-labels makes " + ", ".join(sorted(CREATABLE)) + ")"
+                if any(m in CREATABLE for m in missing) else "")
+        print(f"migrate-create: STOP, labels missing in {repo}: {', '.join(missing)}{hint}",
+              file=sys.stderr)
         return 1
     # Reconcile first: an issue created by a killed run carries its marker.
     for k, (num, title) in markers_fn(repo).items():
         if k not in done and k in keys:
-            line = ({"old": k.split()[1], "number": num, "title": title} if k.startswith("issue")
-                    else {"phase": int(k.split()[1]), "number": num, "title": title})
+            line = line_of_key(k, num, title)
             append(out, line)
             done[k] = line
             print(f"migrate-create: reconciled {k} -> #{num} (created by an earlier run)")
@@ -244,8 +497,19 @@ def run(plan: list[dict], apply: bool, limit: int | None, repo: str = REPO, out:
         made += 1
         print(f"migrate-create: {key(r)} -> #{num}  {r['title'][:80]}")
         time.sleep(pause)
-    left = len([r for r in plan if key(r) not in read_done(out)])
+    done = read_done(out)
+    left = len([r for r in plan if key(r) not in done])
     print(f"migrate-create: created {made}; {left} left.")
+    if left:
+        return 0
+    # Every record has its issue: attach the work items, then the board.
+    if link_stage(plan, done, repo, attach_fn, pause) != 0:
+        return 1
+    if os.environ.get("NROS_BOARD_NUMBER") and os.environ.get("BOARD_GH_TOKEN"):
+        return board_fn(plan, done, repo)
+    print("migrate-create: board stage SKIPPED: NROS_BOARD_NUMBER and BOARD_GH_TOKEN are not "
+          "both set (the board does not exist yet, or the App token is missing). Re-run the "
+          "same command once they are; everything before it is already done.")
     return 0
 
 
@@ -353,11 +617,122 @@ def self_test() -> int:
                         "docs/issues/archived/sample.patch"], check=True, env=env)
         if stray_files(r) != ["docs/issues/archived/sample.patch"]:
             bad.append("stray_files counts only tracked non-issue files")
+    bad += _self_test_work_items()
     if bad:
         print("migrate-create self-test: FAILED: " + "; ".join(bad), file=sys.stderr)
         return 1
-    print("migrate-create self-test: OK (11 checks)")
+    print("migrate-create self-test: OK (22 checks)")
     return 0
+
+
+def _self_test_work_items() -> list[str]:
+    """phase-596 W11e over W11i's records (agreed with the docs session,
+    migrate-plan.py 64d1952a18): reuse, parents, the link and board stages."""
+    bad = []
+    wi = lambda item, parent, **kw: {"kind": "work-item", "phase": 596, "item": item,  # noqa: E731
+                                     "parent": parent, "reuse": None, "status": "Todo",
+                                     "owner": None, "title": f"phase-596 {item} — t",
+                                     "labels": ["C-work-item"], "body": "b", **kw}
+    plan = [
+        {"kind": "tracking", "phase": 596, "reuse": 5211, "title": "Tracking: t",
+         "labels": ["C-tracking"], "body": "y"},
+        wi("W11", {"phase": 596}, status="In progress", owner="nros 241"),
+        wi("W11c", {"phase": 596, "item": "W11"}, reuse=5204, status="Done"),
+        wi("W12", {"phase": 596}, status="Held", labels=["C-work-item", "S-held"]),
+    ]
+    nostray = lambda: []  # noqa: E731
+    none = lambda repo: {}  # noqa: E731
+    labels = lambda repo: {"C-tracking", "C-work-item", "S-held"}  # noqa: E731
+    saved = {k: os.environ.pop(k, None) for k in ("NROS_BOARD_NUMBER", "BOARD_GH_TOKEN")}
+    quiet = open(os.devnull, "w")
+    old_out, old_err = sys.stdout, sys.stderr
+    sys.stdout = sys.stderr = quiet
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "M.jsonl"
+            calls, attached, boards = [], [], []
+
+            def fake(repo, rec):
+                calls.append((key(rec), rec.get("reuse")))
+                return rec["reuse"] if rec.get("reuse") is not None else 6000 + len(calls)
+            fail_once = [True]
+
+            def fake_attach(repo, child, parent):
+                if child == 5204 and fail_once[0]:
+                    fail_once[0] = False
+                    raise RuntimeError("HTTP 502")
+                if (child, parent) in attached:
+                    return "already"
+                attached.append((child, parent))
+                return "attached"
+            kw = dict(out=out, creator=fake, labels_fn=labels, markers_fn=none, pause=0,
+                      strays_fn=nostray, attach_fn=fake_attach,
+                      board_fn=lambda pl, dn, repo: boards.append(len(pl)) or 0)
+            rc1 = run(plan, True, None, **kw)
+            rc2 = run(plan, True, None, **kw)
+            os.environ["NROS_BOARD_NUMBER"], os.environ["BOARD_GH_TOKEN"] = "7", "t"
+            rc3 = run(plan, True, None, **kw)
+            n_calls = len(calls)
+            lines = [json.loads(x) for x in out.read_text().splitlines()]
+            rc_order = run([plan[1], plan[0]], False, None, out=Path(d) / "o.jsonl", creator=fake,
+                           labels_fn=labels, markers_fn=none, pause=0, strays_fn=nostray)
+            rc_status = run([plan[0], dict(plan[1], status="Doing")], False, None,
+                            out=Path(d) / "s.jsonl", creator=fake, labels_fn=labels,
+                            markers_fn=none, pause=0, strays_fn=nostray)
+            rc_decide = run([dict(plan[0], decide=True)], False, None, out=Path(d) / "x.jsonl",
+                            creator=fake, labels_fn=labels, markers_fn=none, pause=0,
+                            strays_fn=nostray)
+            made_lab = []
+            nolab = lambda repo: {"C-tracking", "S-held"}  # noqa: E731
+            rc_nolab = run(plan, True, None, out=Path(d) / "l.jsonl", creator=fake,
+                           labels_fn=nolab, markers_fn=none, pause=0, strays_fn=nostray)
+            rc_mklab = run(plan, True, None, out=Path(d) / "m.jsonl", creator=fake,
+                           labels_fn=nolab, markers_fn=none, pause=0, strays_fn=nostray,
+                           attach_fn=lambda *a: "already", board_fn=lambda *a: 0,
+                           label_maker=lambda repo, miss: made_lab.extend(miss) or [],
+                           make_labels=True)
+            rec = Path(d) / "r.jsonl"
+            rc_rec = run(plan[:2], True, None, out=rec, creator=lambda r, x: 1 / 0,
+                         labels_fn=labels, pause=0, strays_fn=nostray,
+                         markers_fn=lambda r: {"phase 596": (5211, "T"), "phase 596 W11": (6100, "W")},
+                         attach_fn=lambda *a: "already", board_fn=lambda *a: 0)
+            rec_done = read_done(rec)
+            order_written = (Path(d) / "o.jsonl").exists()
+    finally:
+        sys.stdout, sys.stderr = old_out, old_err
+        quiet.close()
+        for k, v in saved.items():
+            os.environ.pop(k, None)
+            if v is not None:
+                os.environ[k] = v
+    checks = [
+        ("a reused issue is renamed, never created: the tracking issue and W11c keep theirs",
+         ("phase 596", 5211) in calls and ("phase 596 W11c", 5204) in calls
+         and [ln["number"] for ln in lines[:1]] == [5211]),
+        ("a work item's MIGRATED line names its phase and item",
+         {"phase": 596, "item": "W11c", "number": 5204, "title": "phase-596 W11c — t"} in lines),
+        ("a failed attach stops; the rerun attaches, each pair once, in plan order",
+         rc1 == 1 and rc2 == 0 and attached == [(6002, 5211), (5204, 6002), (6004, 5211)]),
+        ("nothing is created twice across the three runs", n_calls == 4),
+
+        ("the board stage runs only with the board and the token",
+         rc3 == 0 and boards == [4]),
+        ("a child before its parent is refused before anything is written",
+         rc_order == 1 and not order_written),
+        ("an unknown starting status is refused", rc_status == 1),
+        ("a record carrying an unresolved decision is refused", rc_decide == 1),
+        ("a missing C-work-item stops without --create-labels, which makes it alone",
+         rc_nolab == 1 and rc_mklab == 0 and made_lab == ["C-work-item"]),
+        ("a work item found by its marker is recorded, not created again",
+         rc_rec == 0 and rec_done.get("phase 596 W11", {}).get("number") == 6100
+         and MARK.search("<!-- nros-migrated: phase 596 W11c -->").group(1) == "phase 596 W11c"),
+        ("an Owner assigns the account, a Done item does not",
+         assign_account(plan[1]) and not assign_account(plan[2]) and not assign_account(plan[3])),
+    ]
+    for n, ok in checks:
+        if not ok:
+            bad.append(n)
+    return bad
 
 
 class _Capture:
@@ -387,8 +762,12 @@ def main(argv: list[str]) -> int:
     # migrate-plan.py prints its self-test line first; records are the `{` lines.
     plan = [json.loads(x) for x in Path(argv[0]).read_text(encoding="utf-8").splitlines()
             if x.startswith("{")]
-    plan = [r for r in plan if r.get("kind") in ("issue", "tracking")]
-    return run(plan, apply, limit)
+    unknown = sorted({str(r.get("kind")) for r in plan} - {"issue", "tracking", "work-item"})
+    if unknown:
+        print(f"migrate-create: the plan holds record kinds this script does not know: "
+              f"{', '.join(unknown)}", file=sys.stderr)
+        return 1
+    return run(plan, apply, limit, make_labels="--create-labels" in argv)
 
 
 if __name__ == "__main__":
