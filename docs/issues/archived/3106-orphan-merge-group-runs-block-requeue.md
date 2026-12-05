@@ -1,7 +1,9 @@
 ---
 id: 3106
 title: "A merge-group run outlives its queue entry, and a re-enqueue at the same base waits a whole gate behind it"
-status: open
+status: resolved
+resolved: 2026-12-05
+resolved_in: "the orphan sweep cancels merge-group runs whose queue entry is gone"
 type: bug
 severity: medium
 area: [ci]
@@ -77,3 +79,7 @@ A dry run against the live queue on 2026-12-04 at about 06:40Z kept the five
 other open runs: four whose entries were queued, and #5430's advisory L3 run,
 kept because #5430 had merged. It named 47277170677 (the #5444 orphan) as the
 only cancel.
+
+## Resolution (2026-12-05)
+
+Found already fixed on main by the open-issue sweep of 2026-12-05. f45dd28b5c, 15f641369a and b7e21af60f are on main: `automation.yml` job `orphans` and `scripts/ci/cancel-orphan-merge-runs.py`, checked offline by `just check cancel-orphan-merge-runs` with the four negative controls this issue lists.

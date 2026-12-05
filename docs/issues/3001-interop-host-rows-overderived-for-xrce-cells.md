@@ -9,6 +9,8 @@ found: 2026-11-27
 related: [2904, 1127]
 ---
 
+**Remaining (2026-12-05):** the fix itself. Blocker: the draft is held until after the nros12 dispatch; 83f8c6b46c landed the resolver-call derivation.
+
 ## What happens
 
 Live-peer's host job builds only the workspace rows derived from the

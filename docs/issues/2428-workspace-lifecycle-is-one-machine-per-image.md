@@ -9,6 +9,8 @@ related: [2269, phase-537, rfc-0045, rfc-0128, phase-554]
 found: 2026-11-11
 ---
 
+**Remaining (2026-12-05):** the callback half: a Rust or C component cannot see its node's state or supply transition callbacks. The publisher half is accepted (e22905498c). Blocker: phase-554 phase C, W10 onward.
+
 **Home: [phase-554](../roadmap/phase-554-per-node-lifecycle.md) W6** (managed
 publishers follow the node's state), narrowed 2026-11-22 to defect 3 below;
 first filed under [phase-537](../roadmap/phase-537-book-user-guide-organization.md). **Blocks** the lifecycle lab of issue 2269 (phase-537 W5, absorbed from

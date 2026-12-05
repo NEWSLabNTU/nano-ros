@@ -9,6 +9,8 @@ related: [issue-2380]
 found: 2026-11-17
 ---
 
+**Remaining (2026-12-05):** the items of "Done when" the 2026-11-23 status did not meet.
+
 ## Measured
 
 Reported by session nros 139 on 2026-11-17. Both runs are `just ci gate`, and

@@ -9,6 +9,8 @@ related: [2886, 2780, phase-567, phase-590]
 found: 2026-11-25
 ---
 
+**Remaining (2026-12-05):** gap 2: a CLI-only change that moves a resolved knob without moving a derived count is still caught only nightly.
+
 ## What happens
 
 The merge queue checks knob delivery for the island-shaped Zephyr image over a

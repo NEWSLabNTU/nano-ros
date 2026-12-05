@@ -9,6 +9,8 @@ related: [issue-2901, issue-2969, issue-2768]
 found: 2026-11-28
 ---
 
+**Remaining (2026-12-05):** the fix, in flight as PR #5523.
+
 ## What happens
 
 An image's entry seeds every launch parameter of a node before it builds the

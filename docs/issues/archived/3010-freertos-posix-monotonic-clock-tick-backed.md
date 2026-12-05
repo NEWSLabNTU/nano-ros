@@ -1,7 +1,9 @@
 ---
 id: 3010
 title: "On the FreeRTOS POSIX port the monotonic clock counts ticks, and the tick runs slow under host load"
-status: open
+status: resolved
+resolved: 2026-12-05
+resolved_in: "the FreeRTOS POSIX port's tick catches up with CLOCK_MONOTONIC"
 type: bug
 severity: medium
 area: [platform, freertos, timing]
@@ -154,3 +156,6 @@ Acceptance: the ASI control loop at 33.33 Hz under host load, re-run on
 `freertos-posix` at this pin on 2026-11-28, meets its rate. The issue
 stays open until the fix lands on `main`.
 
+## Resolution (2026-12-05)
+
+Found already fixed on main by the open-issue sweep of 2026-12-05. 514e22f31f ("fix(freertos-posix): the tick catches up with host time under load") is on main: the kernel submodule points at the NEWSLabNTU/FreeRTOS-Kernel fork, branch `nano-ros`, pinned at c365701264, and `tests/freertos_posix_tick.rs` holds the drift under 0.5 % both ways. That was this issue's remaining condition ("open until the fix lands on main").

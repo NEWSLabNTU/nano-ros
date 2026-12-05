@@ -9,6 +9,8 @@ related: [phase-585, issue-1226]
 found: 2026-11-27
 ---
 
+**Remaining (2026-12-05):** (2): QemuBaremetal's nightly job still runs only shell checks. Blocker: the derived consumer lanes (cea04c37b0) were reverted for nros12.
+
 ## What happened
 
 Phase-585 W5's release recorder, run read-only against the repository on

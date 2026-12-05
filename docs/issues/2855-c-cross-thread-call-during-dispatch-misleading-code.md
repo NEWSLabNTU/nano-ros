@@ -8,6 +8,9 @@ area: [c-api, executor]
 related: [phase-573]
 found: 2026-11-23
 ---
+
+**Remaining (2026-12-05):** finding 2. Blocker: no C lock-install API exists or is planned; finding 1 landed in ddb2f22cd8.
+
 ## What
 Two findings from the phase-573 W3 review, both about a C call made from
 thread B while thread A's executor pass runs a callback:

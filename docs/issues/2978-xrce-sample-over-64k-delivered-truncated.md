@@ -9,6 +9,8 @@ related: [phase-556, phase-574, phase-590]
 found: 2026-11-26
 ---
 
+**Remaining (2026-12-05):** the items under "What is still open"; the Agent fork's drop is pinned (18c001fa3d, 9092fb58a4).
+
 ## What happened
 
 Phase 574 W2 ran the `stress-xrce` bench

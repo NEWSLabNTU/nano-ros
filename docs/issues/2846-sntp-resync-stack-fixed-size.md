@@ -9,6 +9,8 @@ related: [rfc-0141, phase-582, phase-557, issue-0758, issue-2400, issue-2897, is
 found: 2026-11-23
 ---
 
+**Remaining (2026-12-05):** the 64-bit `[[observed]]` row and whether the 8,192 B default is right for 64-bit; 32-bit is measured and enforced.
+
 ## What
 
 Phase-582 W3 added the Zephyr SNTP re-sync thread
