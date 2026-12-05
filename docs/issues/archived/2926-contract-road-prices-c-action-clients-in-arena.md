@@ -7,7 +7,7 @@ resolved_in: "the model road's merge folds a declared action's probe-seen parts 
 type: bug
 area: [sizing, cmake, memory, book]
 severity: medium
-related: [2927, 2768, 2425]
+related: [2927, 2768, 2425, 1522]
 found: 2026-11-24
 ---
 
@@ -156,7 +156,9 @@ Narrowing it needs one fact saying how the image registers its actions. The
 model road has no such fact today: the descriptor's `registration_path` is
 refused on a cmake entry, and the road states no entry language, because it
 composes several packages. Deriving one here would be a second derivation, so
-the term stays the conservative one.
+the term stays the conservative one. The fact it needs is the per-row registration
+path of [issue 1522](1522-registration-path-unobserved-on-roads-whose-probe-does-not-register.md),
+which now records this second consumer.
 
 **Not re-measured: the tutorial chapter's numbers** (`book/src/tutorial/tell-the-build.md`).
 They come from the book's probe replay of the sensor workspace on all three
