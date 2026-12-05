@@ -2727,7 +2727,9 @@ impl BoardCatalog {
                 None => {
                     return Err(format!(
                         "board `{word}` ({}) reaches no index board key: its cmake_module, \
-                         names and platform name none of the index's [board.*] entries",
+                         names and platform name none of the index's [board.*] entries. \
+                         State what it needs in its nros-board.toml as \
+                         `[board.provisioning] tools = [<index package>, ...]`",
                         descriptor_labels(&[d]).join(", ")
                     ));
                 }

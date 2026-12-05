@@ -738,7 +738,7 @@ fn run_setup(args: Args) -> Result<()> {
         return Ok(());
     }
 
-    let (index_path, index) = load_resolved_index(&args.index)?;
+    let (index_path, mut index) = load_resolved_index(&args.index)?;
 
     if route == Route::List {
         print_list(&index);
@@ -835,7 +835,7 @@ fn run_setup(args: Args) -> Result<()> {
         let checked = args
             .board
             .as_deref()
-            .map(|b| canonical_setup_board(&index, index_path.parent(), b))
+            .map(|b| canonical_setup_board(&mut index, index_path.parent(), b))
             .transpose()?;
         if let Some(notice) = check_board_argument(&index, checked.as_deref())? {
             eprintln!("{notice}");
@@ -880,7 +880,7 @@ fn run_setup(args: Args) -> Result<()> {
     }
 
     let board = match args.board.as_deref() {
-        Some(b) => canonical_setup_board(&index, index_path.parent(), b)?,
+        Some(b) => canonical_setup_board(&mut index, index_path.parent(), b)?,
         None => {
             bail!("nros setup: give a <board>, `--tool <name>`, `--list`, or `--licenses`")
         }
@@ -2061,10 +2061,18 @@ fn ensure_tools_from(board: &str, index_path: Option<PathBuf>) -> Result<Vec<Pat
     let Some(index_path) = index_path else {
         return Ok(Vec::new());
     };
-    let index = SdkIndex::load(&index_path)?;
+    let mut index = SdkIndex::load(&index_path)?;
     let host = host_key();
     let root = store_root();
     let ws = index_workspace(&index_path);
+    // Phase-577 W10 -- a catalog board with no index row brings its own
+    // `[board.provisioning] tools`, here as under `nros setup <board>`.
+    if !index.board.contains_key(board)
+        && let Ok(catalog) = crate::orchestration::board_descriptor::BoardCatalog::load(&ws)
+        && let Ok(Some(entry)) = declared_board_entry(&index, &catalog, board)
+    {
+        index.board.insert(board.to_string(), entry);
+    }
 
     // Unknown board ⇒ no known package set — warn + skip (lazy auto-setup is
     // best-effort; the user provides tools). `nros setup` errors instead.
@@ -2075,7 +2083,8 @@ fn ensure_tools_from(board: &str, index_path: Option<PathBuf>) -> Result<Vec<Pat
         Err(_) => {
             eprintln!(
                 "nros: board '{board}' not in the SDK index — skipping auto-setup \
-                 (provide its tools yourself, or add a [board.{board}] entry)"
+                 (provide its tools yourself, or list them in its nros-board.toml \
+                 `[board.provisioning] tools`)"
             );
             return Ok(Vec::new());
         }
@@ -2113,11 +2122,11 @@ fn ensure_tools_from(board: &str, index_path: Option<PathBuf>) -> Result<Vec<Pat
 /// a pin. A board the index does not know returns `Err`, which the report
 /// prints rather than skips.
 pub fn report_toolchain(index_path: &Path, board: &str, rmw: &str) -> Result<Vec<String>> {
-    let index = SdkIndex::load(index_path)?;
+    let mut index = SdkIndex::load(index_path)?;
     let host = host_key();
     let root = store_root();
     let ws = index_workspace(index_path);
-    let key = canonical_setup_board(&index, Some(&ws), board)?;
+    let key = canonical_setup_board(&mut index, Some(&ws), board)?;
     let packages = resolve_packages_with_rmw(&index, &key, Some(rmw))?;
     let plan = SessionPlan::resolve(
         &index,
@@ -3106,8 +3115,14 @@ fn describe(action: &InstallAction, version: &str, host: &str) -> String {
 /// alias (`baremetal`) resolves to its key (`mps2-an385-baremetal`) and
 /// says so. With no catalog to read (an index outside any SDK root) the word is
 /// returned unchanged, so the index lookup that follows refuses it as before.
+///
+/// Phase-577 W10 -- a catalog board that reaches no index key but states
+/// `[board.provisioning] tools` is provisioned from those: its entry is added
+/// to `index` under the word ([`declared_board_entry`]), so every step after
+/// this one (packages, the RMW axis, the build-road tools) treats it as an
+/// index board.
 pub fn canonical_setup_board(
-    index: &SdkIndex,
+    index: &mut SdkIndex,
     sdk_root: Option<&std::path::Path>,
     word: &str,
 ) -> Result<String> {
@@ -3118,6 +3133,19 @@ pub fn canonical_setup_board(
     let Some(catalog) = sdk_root.and_then(|r| BoardCatalog::load(r).ok()) else {
         return Ok(word.to_string());
     };
+    if let Some(entry) = declared_board_entry(index, &catalog, word)? {
+        eprintln!(
+            "nros setup: board `{word}` has no index row; provisioning what its \
+             [board.provisioning] tools declare: {}",
+            if entry.packages.is_empty() {
+                "(nothing)".to_string()
+            } else {
+                entry.packages.join(", ")
+            }
+        );
+        index.board.insert(word.to_string(), entry);
+        return Ok(word.to_string());
+    }
     match catalog.setup_board(word, &|k| index.board.contains_key(k)) {
         Ok(SetupBoard::Key(k)) => Ok(k),
         Ok(SetupBoard::Alias { key, .. }) => {
@@ -3130,6 +3158,60 @@ pub fn canonical_setup_board(
             bail!("nros setup: {why}. Index boards: {}.", known.join(", "))
         }
     }
+}
+
+/// Phase-577 W10 -- the index entry a catalog board with no index row
+/// declares: its `[board.provisioning] tools`, each an index package name.
+/// `None` when the word reaches an index key (the alias road answers it), when
+/// no single board answers to it, or when that board declares no
+/// `[board.provisioning]` (the catalog's refusal then says what to add).
+///
+/// # Errors
+///
+/// A declared name the index does not have, naming the board's file.
+pub(crate) fn declared_board_entry(
+    index: &SdkIndex,
+    catalog: &crate::orchestration::board_descriptor::BoardCatalog,
+    word: &str,
+) -> Result<Option<crate::orchestration::sdk_index::BoardEntry>> {
+    let is_key = |k: &str| index.board.contains_key(k);
+    if catalog.setup_board(word, &is_key).is_ok() {
+        return Ok(None);
+    }
+    let named: Vec<_> = catalog
+        .descriptors()
+        .iter()
+        .filter(|d| d.answers_to(word) && d.setup_key(&is_key).is_none())
+        .collect();
+    let [d] = named.as_slice() else {
+        return Ok(None);
+    };
+    let Some(prov) = d.provisioning.as_ref() else {
+        return Ok(None);
+    };
+    let known = |n: &str| {
+        index.tool.contains_key(n) || index.source.contains_key(n) || index.gated.contains_key(n)
+    };
+    let unknown: Vec<&str> = prov
+        .tools
+        .iter()
+        .map(String::as_str)
+        .filter(|n| !known(n))
+        .collect();
+    if !unknown.is_empty() {
+        bail!(
+            "nros setup: board `{word}` ({}) declares [board.provisioning] tools the SDK \
+             index has no package for: {}. Each must name an index `[tool.*]`, `[source.*]` \
+             or `[gated.*]` package (`nros toolchain list --available` names them).",
+            d.source.as_deref().unwrap_or("its nros-board.toml"),
+            unknown.join(", ")
+        );
+    }
+    Ok(Some(crate::orchestration::sdk_index::BoardEntry {
+        platform: Some(d.platform.kebab().to_string()),
+        packages: prov.tools.clone(),
+        ..Default::default()
+    }))
 }
 
 fn check_board_argument(index: &SdkIndex, board: Option<&str>) -> Result<Option<String>> {
@@ -5529,9 +5611,9 @@ mod tests {
         .unwrap();
         assert_eq!((got.clone(), whence), (own.clone(), IndexWhence::Checkout));
         assert_eq!(hits.get(), 0, "the stale store cache was consulted");
-        let index = SdkIndex::load(&got).unwrap();
+        let mut index = SdkIndex::load(&got).unwrap();
         assert_eq!(
-            canonical_setup_board(&index, None, "only-current-board").unwrap(),
+            canonical_setup_board(&mut index, None, "only-current-board").unwrap(),
             "only-current-board"
         );
         assert!(
@@ -8470,5 +8552,94 @@ mod board_rust_targets_tests {
         );
         // A board that needs Rust keeps its list in a C-only workspace.
         assert_eq!(board_rust_targets(&m3, None, false), (m3, None));
+    }
+}
+
+/// Phase-577 W10 -- a board package with no index row is provisioned from its
+/// own `[board.provisioning] tools`.
+#[cfg(test)]
+mod declared_board_tests {
+    use super::declared_board_entry;
+    use crate::orchestration::{board_descriptor::BoardCatalog, sdk_index::SdkIndex};
+    use std::path::{Path, PathBuf};
+
+    fn root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
+    }
+
+    /// One out-of-tree board package under `extra`, its descriptor's tail
+    /// given.
+    fn board(extra: &Path, key: &str, tail: &str) {
+        let dir = extra.join(format!("nros-board-{key}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("nros-board.toml"),
+            format!(
+                "[[board]]\nnames = [\"{key}\"]\nplatform = \"freertos\"\n\
+                 toolchain = \"stable\"\nentry_kind = \"board-run\"\n{tail}"
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("package.xml"),
+            format!(
+                "<package format=\"3\"><name>nros_board_{u}</name><version>0.1.0</version>\
+                 <description>d</description><maintainer email=\"a@b.c\">a</maintainer>\
+                 <license>MIT</license><export><nano_ros_provides kind=\"board\" \
+                 name=\"{key}\"/></export></package>\n",
+                u = key.replace('-', "_")
+            ),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_board_with_no_index_row_brings_its_declared_packages() {
+        let index = SdkIndex::load(&root().join("nros-sdk-index.toml")).expect("index");
+        let tmp = tempfile::tempdir().unwrap();
+        let extra = tmp.path().join("boards");
+        board(
+            &extra,
+            "acme-r5f",
+            "\n[board.provisioning]\ntools = [\"freertos-kernel\", \"lwip\"]\n",
+        );
+        board(&extra, "acme-bare", "");
+        board(
+            &extra,
+            "acme-typo",
+            "\n[board.provisioning]\ntools = [\"freertos-kernal\"]\n",
+        );
+        let catalog =
+            BoardCatalog::load_with_extra(&root(), std::slice::from_ref(&extra)).expect("catalog");
+
+        let e = declared_board_entry(&index, &catalog, "acme-r5f")
+            .expect("declared")
+            .expect("an entry");
+        assert_eq!(e.packages, ["freertos-kernel", "lwip"]);
+        assert_eq!(e.platform.as_deref(), Some("freertos"));
+
+        // No `[board.provisioning]`: the catalog's refusal says what to add.
+        assert!(
+            declared_board_entry(&index, &catalog, "acme-bare")
+                .unwrap()
+                .is_none()
+        );
+        let why = catalog
+            .setup_board("acme-bare", &|k| index.board.contains_key(k))
+            .unwrap_err();
+        assert!(why.contains("[board.provisioning] tools"), "{why}");
+
+        // A name the index has no package for is refused, naming it.
+        let err = declared_board_entry(&index, &catalog, "acme-typo")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("freertos-kernal"), "{err}");
+
+        // An index board answers through the index, never a declaration.
+        assert!(
+            declared_board_entry(&index, &catalog, "mps3-an536-freertos")
+                .unwrap()
+                .is_none()
+        );
     }
 }
