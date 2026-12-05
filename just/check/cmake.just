@@ -73,6 +73,15 @@ excluded-fmt:
 cmake-cli-rows:
     @bash packages/testing/nros-tests/tests/cmake_cli_rows.sh
 
+# Issue 3088 -- a path with a `/../` segment fed to CMAKE_CONFIGURE_DEPENDS or
+# to a custom command's OUTPUT/DEPENDS is refused: ninja canonicalises it, and
+# beside another spelling of the same file the build cannot LOAD ("defined as
+# an output multiple times"), the class of issue 0882. Static over every
+# tracked cmake file; `--self-test` holds the rule to the shape 3088 shipped.
+# guideline: none -- ninja's load-time output identity (issue 0882's class); no guideline states it yet
+cmake-normalized-dep-paths:
+    @python3 scripts/check/check-cmake-normalized-dep-paths.py
+
 # Issue 2276 -- a configure-time FATAL's re-configure remedy asks whether west
 # drove the configure (`WEST_PYTHON`) and whether this is a sysbuild image
 # (`SYSBUILD`, dir `<build>/<image>`), instead of reading "Zephyr" as "west"

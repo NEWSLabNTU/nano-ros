@@ -1,7 +1,9 @@
 ---
 id: 3088
 title: "A Cyclone Zephyr image with contract monitors panics at boot: the `/diagnostics` publisher has no `DiagnosticArray` descriptor, and its failure fails the first node"
-status: open
+status: resolved
+resolved: 2026-12-05
+resolved_in: "the runtime-interface table is a configure dependency by its normalized path; a gate refuses a `/../` dependency path"
 type: bug
 severity: high
 area: [rmw-cyclonedds, zephyr, contract]
@@ -105,3 +107,64 @@ This was read from the code at 3c2e8cf685; that pin was not built.
 
 (a) makes `/diagnostics` work. (b) makes a missing descriptor stop costing the
 image its boot. Neither depends on the other.
+
+## Resolution (2026-12-05)
+
+**Both fix options were already on main** when this issue was checked:
+- (b), the containment: 605f2a1702, `Executor::optional_executor_entity`.
+  `Unsupported` is logged and the node registers.
+- (a), the class fix: 170d99f2ec, a DERIVED `contract_reporter` axis in the
+  runtime-interface table (builtin_interfaces, std_msgs, diagnostic_msgs). It
+  is turned on by the inventory's monitor rows on the cmake, Zephyr and
+  cargo roads, and a road with no diagnostic_msgs refuses at configure.
+
+**The verification build found a defect (a) introduced.** A native_sim
+Zephyr image on Cyclone with monitor rows (a scratch copy of
+`derived-sched-tasks-cpp` with `rmw = "cyclonedds"`) configured, and then
+ninja refused to load it:
+
+```text
+ninja: error: build.ninja:25326: .../packages/core/nros-orchestration-ir/data/runtime-interface-types.json is defined as an output multiple times
+```
+
+The table went into `CMAKE_CONFIGURE_DEPENDS` as `cmake/../packages/...`,
+beside a normalized spelling of the same file, and ninja canonicalises both
+to one output: issue 0882's load-time class. Every Zephyr Cyclone image
+with monitor rows hit it, including the RTSS island's `native_sim` image.
+
+**Fixed here:**
+- The table path is normalized (`cmake_path(SET ... NORMALIZE)`).
+- **A gate for the class:** `check-cmake-normalized-dep-paths` (fast tier)
+  refuses a `/../` path fed to `CMAKE_CONFIGURE_DEPENDS` or to a custom
+  command's `OUTPUT`/`DEPENDS`, whether literal or through a same-file
+  `set()`. Its self-test refuses this issue's shape. Its first run found
+  five more sites, all now normalized:
+  - `NanoRosLocate.cmake`'s SDK index;
+  - four in `nros-rmw-xrce/CMakeLists.txt`.
+- **A unit test:** case F of `tests/cmake-runtime-interface-derived-axes-tests.sh`
+  fails on the old code and passes now.
+- **A build row:** compile-check row
+  `west_derived_sched_tasks_cpp_cyclonedds`, over a new
+  `[image.zephyr_cyclonedds]` on `derived-sched-tasks-cpp`. Before it, no
+  row reached the combination: every other Zephyr image with monitor rows
+  is zenoh, and every other Zephyr Cyclone image has no contract.
+
+**Measured on the scratch image with the fix:**
+- It builds and links, with `diagnostic_msgs_msg_dds__DiagnosticArray__desc`
+  in the executable.
+- It boots for 12 s with all four nodes ticking and no refusal line.
+- With one rate floor raised to 500 Hz, it logs
+  `contract violation: rate-hierarchy-runtime ... measured=30200 declared=500000`
+  at 5.2 s, and no "publisher is unavailable" line. So the reporter's
+  `/diagnostics` publisher was created on Cyclone.
+
+**Not shown:** the sample on the wire. A stock `ros2` on Cyclone in the
+build container discovered none of the image's nodes (`ros2 node list`
+empty), so its echo could not tell this defect apart from host discovery.
+
+**Where a wire proof would come from:** none exists today. `interop::CELLS`
+has no Zephyr to ROS 2 Cyclone cell. Its one Zephyr Cyclone row,
+`zephyr-qos-cpp-cyclone-CARVED`, is carved out, and every Cyclone interop
+cell that runs is `Linux`. A `/diagnostics` wire check would need such a
+cell first.
+

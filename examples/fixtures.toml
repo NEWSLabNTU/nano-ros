@@ -9221,6 +9221,23 @@ west_board = "native_sim/native/64"
 west_extra = "-DCONF_FILE=prj.conf;prj-cyclonedds.conf -DNROS_IMAGE_SYSTEM_DIR=../demo_bringup -DNROS_IMAGE=zephyr_native_sim_cyclonedds"
 output = "zephyr/zephyr.exe"
 
+# Issue 3088 -- a Zephyr Cyclone image whose contract has monitor rows. Such an
+# image takes the runtime-interface table's DERIVED `contract_reporter` axis
+# (diagnostic_msgs for the /diagnostics reporter), and before the table's path
+# was normalized its configure dependency stopped ninja from LOADING the build
+# ("defined as an output multiple times"). No row reached the combination:
+# every other Zephyr image with monitor rows is zenoh, and every other Zephyr
+# Cyclone image has no contract. Build and link only;
+# `check-cmake-normalized-dep-paths` guards the class on every pull request.
+[[compile_check_fixture]]
+id = "west_derived_sched_tasks_cpp_cyclonedds"
+builder = "west-build"
+dir = "examples/workspaces/derived-sched-tasks-cpp"
+west_subdir = "src/demo_bringup"
+west_board = "native_sim/native/64"
+west_nros_image = "demo_bringup:zephyr_cyclonedds"
+output = "zephyr/zephyr.exe"
+
 [[compile_check_fixture]]
 id = "west_board_import"
 builder = "west-configure"
