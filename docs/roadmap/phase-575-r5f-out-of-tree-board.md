@@ -101,6 +101,10 @@ an outside FreeRTOS board must copy the family's three config headers, because
 the cargo road's C builds see only `FREERTOS_CONFIG_DIR` (issue 2687, not a
 precondition).
 
+Found by the AUO J784S4 board's installed-CLI trial (2026-12-06): `nros check`
+called a fresh `nros board new --out-of-tree` scaffold OK although it ships no
+board crate and no CMake board module, so no image builds on it (issue 3131).
+
 ### W3 — linking nano-ros into an image another compiler builds
 
 - **Status:** OPEN, and needed (settled 2026-11-18)
