@@ -25,7 +25,7 @@ require every measured item to match its own row.
 two drifted apart (an old trailing back-reference, and const arguments not
 erased to a family), so 31 frames that had not grown read as "(new)", and the
 gate went red on unchanged code while one real regression hid among them
-(issue 3134, filed by PR #5577).
+(issue 3134).
 
 ## How to apply
 
