@@ -11,7 +11,7 @@ include_guard(GLOBAL)
 
 # nros_resolve_cli(<out_var> [CONTEXT <caller-label>] [OPTIONAL])
 #
-# THE shared resolver for the `nros` CLI binary — issue #219 retired the four
+# THE shared resolver for the `nros` CLI binary — issue 0219 retired the four
 # divergent hand-written copies (NanoRosEntry, nano_ros_workspace_metadata,
 # zephyr nros_system_generate, and the find half of
 # `_nros_resolve_codegen_tool` in NanoRosCodegenCore.cmake). One documented precedence order:
@@ -121,7 +121,7 @@ function(nros_resolve_cli _out)
     set(_paths "${_nros_store}/bin")
     # host-tool-path-ok: rung 4 of THIS resolver (PATH, then the store).
     find_program(_NROS_CLI_RESOLVED NAMES nros PATHS ${_paths}
-        DOC "nros CLI (shared resolver — issue #219)")
+        DOC "nros CLI (shared resolver — issue 0219)")
     if(_NROS_CLI_RESOLVED)
         set(${_out} "${_NROS_CLI_RESOLVED}" PARENT_SCOPE)
         return()
@@ -157,7 +157,7 @@ endfunction()
 # moves. Measured in this checkout: `zephyr-workspace/build-rust-talker-zenoh`'s
 # RERUN_CMAKE edge lists 3592 inputs and NOT ONE is under `packages/cli`.
 #
-# `nano_ros_entry()` learned this as issue #182 and registered the binary right
+# `nano_ros_entry()` learned this as issue 0182 and registered the binary right
 # there, in its own function. That fixed the site, not the class: the three
 # sibling configure-time emitters (this Zephyr interfaces lane,
 # `nros_system_generate()`, the ESP-IDF shim's `codegen-system`) kept nothing,

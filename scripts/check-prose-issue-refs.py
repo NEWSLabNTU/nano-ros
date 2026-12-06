@@ -67,17 +67,26 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
 from baseline_shape import late_comment_lines
+import issue_status as issue_resolver  # phase-596 W11f: the one issue lookup
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASELINE = os.path.join(ROOT, ".config", "prose-issue-ref-baseline.txt")
 
-# `issue 0883`, `issues 0883/0884`, `issue-0196`, `issue #0883`
-REF = re.compile(r"issues?[-\s]#?(\d{4})(?!-\d)\b", re.I)
+# phase-596 W11f: two spellings.
+#   GitHub issue  `issue #5300`, `issues #5300/#5301` (no leading zero), or the
+#                 issues URL of this repository (`scripts/lib/issue_status.py`).
+#   old id        `issue 0883`, `issues 0883/0884`, `issue-0196`, and `issue
+#                 #0883` (a leading zero: GitHub never writes one).
+# A legacy reference with a hash before an old id (`#141` meaning 0141) was
+# respelled by
+# scripts/oneshot/sweep-legacy-issue-hash.py; written now, it names GitHub
+# issue 141 and must exist there.
+REF = re.compile(r"issues?[-\s](?:#(?P<new>[1-9]\d*)|#?(?P<old>\d{4}))(?!-\d)\b", re.I)
 # A second id after a separator: `issues 0883/0884`, `issues 0632, 0640`
 # `(?!-\d)` rejects a DATE. `issue 0364, 2026-07-31` is one id and a date, not
 # a pair — without this the year is read as a second issue and the gate invents
 # a dangling reference to issue 2026. Found by running the audit on this tree.
-TAIL = re.compile(r"\s*[/,]\s*#?(\d{4})(?!-\d)\b")
+TAIL = re.compile(r"\s*[/,]\s*(?:#(?P<new>[1-9]\d*)|#?(?P<old>\d{4}))(?!-\d)\b")
 
 SEARCH_ROOTS = ("docs", "book/src", "cmake", "scripts", "just", ".github")
 SEARCH_FILES = ("CLAUDE.md", "AGENTS.md", "README.md", "justfile")
@@ -93,7 +102,12 @@ EXEMPT_DIRS = (os.path.join("docs", "issues", "archived"),)
 # and a gate that flags itself for documenting its own cases is unusable —
 # `check-doc-refs` records hitting exactly this and solved it by paraphrasing;
 # an explicit exemption is clearer than prose contorted to avoid a regex.
-EXEMPT_FILES = ("scripts/check-prose-issue-refs.py",)
+EXEMPT_FILES = (
+    "scripts/check-prose-issue-refs.py",
+    # The issue lookup: its self-test spells every reference form against a
+    # scratch mirror, for the same reason this file names its own cases.
+    "scripts/lib/issue_status.py",
+)
 
 
 def existing_ids():
@@ -180,19 +194,46 @@ def _drop_ignored(paths):
     return {p for p in paths if p not in ignored}
 
 
+def _ref(m):
+    return f"#{m.group('new')}" if m.group("new") else m.group("old")
+
+
 def refs_in(text):
-    """Every id referenced, including the tail of `issues A/B` and `A, B`."""
+    """Every reference, including the tail of `issues A/B` and `A, B`: an old
+    id as `"0883"`, a GitHub issue as `"#5300"` (an issues URL included)."""
     found = set()
     for m in REF.finditer(text):
-        found.add(m.group(1))
+        found.add(_ref(m))
         pos = m.end()
+        # A tail keeps its head's spelling: in `issue 0153 / #188` the `#188`
+        # is some other number (a PR, an upstream issue), never an old id and
+        # never one of our GitHub issues by implication.
+        new = bool(m.group("new"))
         while True:
             t = TAIL.match(text, pos)
-            if not t:
+            if not t or bool(t.group("new")) != new:
                 break
-            found.add(t.group(1))
+            found.add(_ref(t))
             pos = t.end()
+    for m in issue_resolver.URL_REF.finditer(text):
+        c = issue_resolver.canonical(m.group(0))
+        if c:
+            found.add(c)
     return found
+
+
+def dangles(ref, have, status_of=None):
+    """True when `ref` names no issue. An old id needs a file (open or
+    archived, so the walk below sees one added in the working tree); a
+    GitHub issue needs a row in the issues mirror, and an unreadable mirror
+    is NOT VERIFIED rather than a dangling reference."""
+    if not ref.startswith("#"):
+        return ref not in have
+    st = (status_of or issue_resolver.issue_status)(ref)
+    if st == issue_resolver.UNVERIFIED:
+        issue_resolver.why_not_open(ref, lambda _r: st)
+        return False
+    return st is None
 
 
 def scan():
@@ -211,7 +252,7 @@ def scan():
         # Frontmatter `related:` / `resolved_in:` belong to check-issue-ids.
         text = re.sub(r"^(related|resolved_in):.*$", "", text, flags=re.M)
         for n in refs_in(text):
-            if n not in have:
+            if dangles(n, have):
                 bad.add(f"{rel}:{n}")
     return bad
 
@@ -339,7 +380,20 @@ def self_test():
     case("slashed pair", "(issues 0883/0884) — the ledger", {"0883", "0884"})
     case("comma pair", "→ issues 0632, 0640.", {"0632", "0640"})
     case("hyphenated", "the issue-0196 rule", {"0196"})
-    case("hash", "issue #0975 deadlocked the queue", {"0975"})
+    case("leading-zero hash is an old id", "issue #0975 deadlocked the queue", {"0975"})
+    case("GitHub issue", "tracked in issue #5300", {"#5300"})
+    case("GitHub pair", "issues #5300/#5301", {"#5300", "#5301"})
+    case("a #N tail after an old id is not a reference", "issue 0153 / #188 root", {"0153"})
+    case("issues URL", "https://github.com/NEWSLabNTU/nano-ros/issues/5300", {"#5300"})
+    case("a bare #N is no reference", "see #5300 and PR #5229", set())
+    # Dangling, per spelling.
+    fake = {"#5300": "open", "#5301": "closed", "#5302": issue_resolver.UNVERIFIED}.get
+    issue_resolver._REPORTED.add("#5302")  # keep the skip ledger out of the self-test
+    for ref, want in (("0883", False), ("0884", True), ("#5300", False), ("#5301", False),
+                      ("#5309", True), ("#5302", False)):
+        if dangles(ref, {"0883"}, fake) != want:
+            print(f"  [FAIL] dangles({ref}) != {want}", file=sys.stderr)
+            fails += 1
     # A bare number is NOT a reference — this is what keeps the gate quiet.
     case("bare number ignored", "port 7447 and 0640 bytes", set())
     case("word boundary", "issue 09755 is not an id", set())
@@ -396,7 +450,9 @@ def main():
         print("check-prose-issue-refs: FAIL — reference(s) to an issue with no file:", file=sys.stderr)
         for row in sorted(new):
             path, n = row.rsplit(":", 1)
-            print(f"    {path} cites issue {n}, and docs/issues/{n}-*.md does not exist", file=sys.stderr)
+            where = ("the issues mirror has no such issue" if n.startswith("#")
+                     else f"docs/issues/{n}-*.md does not exist")
+            print(f"    {path} cites issue {n}, and {where}", file=sys.stderr)
         print(file=sys.stderr)
         print("  Either the issue was never filed, or its file is in another open PR.", file=sys.stderr)
         print("  If it is in flight, add the row to the baseline and say which PR:", file=sys.stderr)
