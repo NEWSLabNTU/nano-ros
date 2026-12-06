@@ -1439,6 +1439,10 @@ pub mod locate {
         /// it, so the ladder stops after the project rung and its refusal
         /// names the ways to state it, never `nros setup`.
         pub provided: bool,
+        /// `interop = "<why>"` (issue 2533): the pin is an INTEROP decision,
+        /// not a convenience, so an override that replaces it is announced
+        /// ([`interop_override`]) rather than taken silently.
+        pub interop: Option<String>,
     }
 
     /// Which rung answered.
@@ -1566,6 +1570,64 @@ pub mod locate {
             (Some(r), true) => format!("{}+{}", row.version, &r[..r.len().min(8)]),
             _ => row.version.clone(),
         }
+    }
+
+    /// The pin a row states, for a person: `<version>` and, when the row
+    /// names a commit, its first eight hex digits.
+    #[must_use]
+    pub fn pin_label(row: &Row) -> String {
+        match &row.git_ref {
+            Some(r) => format!("{} ({})", row.version, &r[..r.len().min(8)]),
+            None => row.version.clone(),
+        }
+    }
+
+    /// The trees that ARE the pin: the store copy of a store row, and the
+    /// checkout copy unless [`checkout_edit`] says it moved off the pin.
+    /// Canonical, so a caller compares them with a canonical answer.
+    #[must_use]
+    pub fn pinned_trees(row: &Row, ctx: &Ctx) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        if row.in_store {
+            out.push(crate::canonical(&store_path(row, &ctx.store)));
+        }
+        if let (Some(d), Some(c), None) = (&row.dest, &ctx.checkout, &ctx.checkout_edit) {
+            out.push(crate::canonical(&c.join(d)));
+        }
+        out
+    }
+
+    /// Issue 2533 -- the line a build prints when an override replaces a
+    /// tree pinned for INTEROP (`interop = "<why>"` on the row): the tree,
+    /// the rung that answered with its path, and the pin it displaced. Issue
+    /// 0500's rule: what a build used is read off a printed line, never
+    /// inferred.
+    ///
+    /// `None` for a row with no `interop`, for the store and checkout rungs
+    /// (they ARE the pin), and for an override that canonicalizes to one of
+    /// the [`pinned_trees`] (a `-D` naming the checkout copy displaces
+    /// nothing). A local edit is always announced: same path, other content.
+    #[must_use]
+    pub fn interop_override(row: &Row, ctx: &Ctx, answer: &Answer) -> Option<String> {
+        let why = row.interop.as_deref()?;
+        let at = crate::canonical(&answer.path);
+        match answer.rung {
+            Rung::Store | Rung::Checkout => return None,
+            Rung::LocalEdit => {}
+            Rung::Arg | Rung::Env | Rung::Project => {
+                if pinned_trees(row, ctx).contains(&at) {
+                    return None;
+                }
+            }
+        }
+        Some(format!(
+            "{} source {} via {} (overrides the interop pin {}: {})",
+            row.name,
+            at.display(),
+            answer.rung.label(),
+            pin_label(row),
+            why
+        ))
     }
 
     /// Is the checkout copy of `row` a contributor's edit in progress?
@@ -1927,6 +1989,7 @@ pub mod locate {
                 "location" => row.in_store = v == "store",
                 "ref" => row.git_ref = Some(v.to_string()),
                 "submodule" => row.submodule = true,
+                "interop" => row.interop = Some(v.to_string()),
                 _ => {}
             }
         }
@@ -1975,10 +2038,16 @@ pub mod locate {
         };
         match resolve(&row, &ctx) {
             Ok(a) => {
+                // Issue 2533 -- an override of an interop pin names itself,
+                // the rung and the pin it displaced.
+                let interop = interop_override(&row, &ctx, &a);
+                if let Some(line) = &interop {
+                    println!("cargo:warning=nano-ros: {line}");
+                }
                 // A contributor's edit outranks the store, and the build says
                 // so: building the edit is right, building it unannounced
                 // makes "why does my image differ" unanswerable.
-                if a.rung == Rung::LocalEdit {
+                if a.rung == Rung::LocalEdit && interop.is_none() {
                     if let Some(s) = a.trace.last() {
                         println!("cargo:warning={name}: {} — {}", s.rung, s.saw);
                     }
@@ -2046,6 +2115,67 @@ location = \"store\"
             let r = row_from_index(INDEX, "rosidl").unwrap();
             assert!(r.in_store && r.env.is_none());
             assert!(row_from_index(INDEX, "nope").is_none());
+        }
+
+        // Issue 2533.
+        #[test]
+        fn an_override_of_an_interop_pin_is_announced_and_the_pin_itself_is_not() {
+            let t = tmp("interop");
+            let checkout = t.join("co");
+            let pinned = checkout.join("third-party/dds/cyclonedds");
+            fill(&pinned);
+            let other = t.join("my-cyclone");
+            fill(&other);
+            let idx = "[source.cyclonedds-src]\nenv = \"CYCLONEDDS_SOURCE_DIR\"\nversion = \"0.10.5-nros1\"\ndest = \"third-party/dds/cyclonedds\"\nref = \"05b3c9eda50a389c\"\ninterop = \"follows the Cyclone ROS ships\"\n";
+            let row = row_from_index(idx, "cyclonedds-src").unwrap();
+            assert_eq!(
+                row.interop.as_deref(),
+                Some("follows the Cyclone ROS ships")
+            );
+            let ctx = |env: Option<&Path>, arg: Option<&Path>| Ctx {
+                arg: arg.map(Path::to_path_buf),
+                env_value: env.map(Path::to_path_buf),
+                checkout: Some(checkout.clone()),
+                store: t.join("s"),
+                ..Ctx::default()
+            };
+            let note = |c: &Ctx| interop_override(&row, c, &resolve(&row, c).unwrap());
+
+            // Another tree through the env rung or an argument: announced,
+            // naming the tree, the rung and the pin.
+            let c = ctx(Some(&other), None);
+            let line = note(&c).expect("an env override is announced");
+            assert_eq!(
+                line,
+                format!(
+                    "cyclonedds-src source {} via env (overrides the interop pin \
+                     0.10.5-nros1 (05b3c9ed): follows the Cyclone ROS ships)",
+                    crate::canonical(&other).display()
+                )
+            );
+            assert!(
+                note(&ctx(None, Some(&other)))
+                    .unwrap()
+                    .contains(" via arg ")
+            );
+
+            // The pinned tree itself, by any spelling: silent.
+            assert_eq!(note(&ctx(None, None)), None, "the checkout rung is the pin");
+            assert_eq!(note(&ctx(Some(&pinned), None)), None);
+            let dotted = checkout.join("third-party/dds/../dds/cyclonedds");
+            assert_eq!(note(&ctx(None, Some(&dotted))), None);
+
+            // A row whose pin is not an interop decision: silent.
+            let plain = Row {
+                interop: None,
+                ..row.clone()
+            };
+            let c = ctx(Some(&other), None);
+            assert_eq!(
+                interop_override(&plain, &c, &resolve(&plain, &c).unwrap()),
+                None
+            );
+            let _ = std::fs::remove_dir_all(&t);
         }
 
         #[test]
