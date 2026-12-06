@@ -1,15 +1,15 @@
 ---
 id: 3001
 title: "The live-peer host lane builds 97 workspace rows and its last green run used 39; the coordinate rule alone adds 47, of which 6 are used"
-status: open
+status: resolved
 type: bug
 severity: medium
 area: [ci, testing, interop]
 found: 2026-11-27
 related: [2904, 1127]
+resolved: 2026-11-28
+resolved_in: "GitHub #4981 (83f8c6b46c)"
 ---
-
-**Remaining (2026-12-05):** the fix itself. Blocker: the draft is held until after the nros12 dispatch; 83f8c6b46c landed the resolver-call derivation.
 
 ## What happens
 
@@ -109,3 +109,27 @@ ceiling drops from 100 to 70.
 
 Still to measure after it lands: the live-peer fixture step's time on its
 first scheduled run.
+
+## Resolution
+
+Fixed by GitHub #4981 (`83f8c6b46c`, merged 2026-11-28), the change in the Fix
+section above. The heading's "held until after the nros12 dispatch" and the
+2026-12-05 Remaining line (removed here) were stale: no other PR carries this
+fix. Checked against main (`227b1068b5`): `check-interop-verdicts.py
+--self-test` passes, with `HOST_WORKSPACE_ROWS_CEILING = 70`.
+
+The one item left to measure, the live-peer fixture step on its first
+scheduled run, read from the runs' step times (`Build this shard's fixture
+rows`, 4 shards):
+
+| scheduled run | | longest shard | all shards |
+| --- | --- | --- | --- |
+| 45753606904, 2026-11-26 | before | 48.6 min | 166.2 min |
+| 45938473951, 2026-11-27 | before | 48.6 min | 167.4 min |
+| 46106246123, 2026-11-28 04:09Z | before (merge was 22:49Z) | 39.7 min | 121.5 min |
+| 46223673526, 2026-11-29 | first after | 31.5 min | 104.5 min |
+| 46351708137, 2026-11-30 | after | 34.0 min | 129.6 min |
+| 46574394400, 2026-12-01 | after | 33.3 min | 125.2 min |
+
+The 2026-11-28 run fell before the merge, so something else also moved the
+time; this fix's share is not separated from it.
