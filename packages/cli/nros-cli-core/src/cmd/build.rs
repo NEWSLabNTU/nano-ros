@@ -1953,6 +1953,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                     nros_root,
                     &board,
                     Some(&image_id),
+                    image.rmw.as_deref(),
                     &mut env,
                     &mut path_env,
                 )?;
@@ -10198,11 +10199,22 @@ fn cmake_image_rows(
     bringup_dir: &Path,
     pkg: Option<&crate::knob_catalog::Catalog>,
 ) -> Result<std::collections::BTreeMap<String, String>> {
+    let board = image.board.as_deref().unwrap_or_default();
+    let linked = crate::knob_catalog::linked_owners(
+        image.rmw.as_deref(),
+        Some(board),
+        Some(descriptor.platform.kebab()),
+        nano_ros_root,
+    );
     let board_rung = crate::cmd::leaf_settings::board_rung_of(
         descriptor,
         nano_ros_root,
-        image.board.as_deref().unwrap_or_default(),
+        board,
         crate::cmd::leaf_settings::BoardRungCarries::BoardOnly,
+        crate::cmd::leaf_settings::BoardPackages {
+            catalog: pkg,
+            linked: &linked,
+        },
     )?;
     crate::cmd::leaf_settings::refuse_off_platform_knobs(
         image_id,
