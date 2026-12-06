@@ -5765,6 +5765,17 @@ island-snapshot-inputs:
 island-shaped-zephyr-regen:
     ./tests/island-shaped-zephyr-tests.sh --regen
 
+# Issue 3030 -- the host metadata probe of nodes that link a device-only
+# vendor library (`nano_ros_device_link_libraries`) against a committed
+# stand-in sysroot: one probed with a host stub, one recorded un-probeable by
+# the vendor function its constructor calls, and both un-probeable with no
+# sysroot. Builds the probe project; minutes.
+# guideline: none -- a live check of one fixture workspace
+[private]
+[metadata("tier", "exempt", "builds the metadata probe project; minutes")]
+device-libs-probe:
+    ./tests/device-libs-probe-tests.sh
+
 # Check workspace for embedded target (Cortex-M4F)
 # Excludes zpico-sys: requires native system headers for CMake build
 # Excludes nros-tests: requires std (test framework dependencies)

@@ -375,11 +375,24 @@ pub fn refresh_stale_sidecars(
                     let why = recorded_unprobeable_reason(&opts.output_path).unwrap_or_else(|| {
                         "probe failed at this source on an earlier sync".to_string()
                     });
-                    report.failed.push(ProbeFailure::new(
-                        format!("{}::{}", decl.config.package, decl.config.component),
-                        &format!("{why} (recorded on an earlier sync; the source is unchanged)"),
-                        Some(unprobeable_marker(&opts.output_path)),
-                    ));
+                    // Issue 3030 -- a component the host probe cannot serve
+                    // stays a degrade on every later sync, as on the first.
+                    if why
+                        .starts_with(crate::orchestration::metadata_probe_cmake::UNPROBEABLE_PREFIX)
+                    {
+                        report.degraded.push(format!(
+                            "{}::{} ({why}; recorded on an earlier sync, the source is unchanged)",
+                            decl.config.package, decl.config.component
+                        ));
+                    } else {
+                        report.failed.push(ProbeFailure::new(
+                            format!("{}::{}", decl.config.package, decl.config.component),
+                            &format!(
+                                "{why} (recorded on an earlier sync; the source is unchanged)"
+                            ),
+                            Some(unprobeable_marker(&opts.output_path)),
+                        ));
+                    }
                     if verbose {
                         println!(
                             "sync: metadata {}::{} — skipped; recorded failure in {}",
@@ -540,11 +553,15 @@ pub fn refresh_stale_sidecars(
         let rmws = workspace_image_rmws(&workspace);
         let rmw =
             crate::orchestration::metadata_probe_cmake::probe_rmw(rmws.iter().map(String::as_str));
+        let sysroots = nano_ros
+            .map(|nr| workspace_image_sysroots(&workspace, nr))
+            .unwrap_or_default();
         match crate::orchestration::metadata_probe_cmake::run_probes(
             &dir,
             &cpp_members,
             &cpp_batch,
             rmw,
+            &sysroots,
         ) {
             Ok(outcomes) => {
                 // Matched by name, not zipped: a component dropped to let the
@@ -591,7 +608,29 @@ pub fn refresh_stale_sidecars(
                             if let Some(note) = seeding.unseeded_note(&node) {
                                 report.notes.push(note);
                             }
+                            if !o.without.is_empty() {
+                                report.notes.push(probed_without_note(&node, &o.without));
+                            }
                             report.rebuilt.push(opts.output_path.clone());
+                        }
+                        // Issue 3030 -- the host probe cannot serve this
+                        // component by design. Recorded, so the next sync at
+                        // this source skips it, and reported as a degrade.
+                        Err(why)
+                            if why
+                                .downcast_ref::<crate::orchestration::metadata_probe_cmake::Unprobeable>()
+                                .is_some() =>
+                        {
+                            let _ = std::fs::remove_file(probe_staging_path(&opts.output_path));
+                            let text = format!("{why}");
+                            mark_unprobeable_now(
+                                &opts.output_path,
+                                key.as_deref(),
+                                nano_ros,
+                                compile_root().as_deref(),
+                                &text,
+                            );
+                            report.degraded.push(format!("{node} ({text})"));
                         }
                         Err(why) => {
                             // Issue 2827 -- a failed probe's partial output is
@@ -845,6 +884,54 @@ fn cpp_probe_member(
 /// Every image's resolved RMW across the workspace's `system.toml` files (a
 /// file with no `[image.*]` contributes its system default). A file that does
 /// not parse contributes nothing here; the build reports it where it is read.
+/// Issue 3030 -- the note for a component probed with host stubs in place of
+/// its device libraries.
+fn probed_without_note(node: &str, libs: &[String]) -> String {
+    format!(
+        "metadata {node}: probed without its device libraries: {}",
+        libs.join(", ")
+    )
+}
+
+/// Issue 3030 -- the device sysroots the workspace's images locate (RFC-0144
+/// D3), for the probe to read a node's device libraries from. An image whose
+/// board or sysroot does not resolve adds none: its own build says why.
+fn workspace_image_sysroots(workspace: &Workspace, nano_ros: &Path) -> Vec<PathBuf> {
+    use crate::orchestration::cargo_metadata_schema::SystemToml;
+    let mut out: Vec<PathBuf> = Vec::new();
+    let Ok(catalog) = crate::orchestration::board_descriptor::BoardCatalog::load(nano_ros) else {
+        return out;
+    };
+    for path in workspace
+        .packages
+        .iter()
+        .filter_map(|p| p.system_toml.as_ref())
+    {
+        let Some(sys) = nros_system_include::read_to_string(path)
+            .ok()
+            .and_then(|raw| toml::from_str::<SystemToml>(&raw).ok())
+        else {
+            continue;
+        };
+        let Some(project) = path.parent() else {
+            continue;
+        };
+        for (id, image) in &sys.image {
+            let Ok(d) = crate::orchestration::image::resolve_image_board(&catalog, id, image)
+            else {
+                continue;
+            };
+            if let Ok(Some(s)) =
+                crate::cmd::link_check::dynamic_sysroot(d, image.link, nano_ros, project)
+                && !out.contains(&s.path)
+            {
+                out.push(s.path);
+            }
+        }
+    }
+    out
+}
+
 fn workspace_image_rmws(workspace: &Workspace) -> Vec<String> {
     use crate::orchestration::cargo_metadata_schema::SystemToml;
     let mut out = Vec::new();
