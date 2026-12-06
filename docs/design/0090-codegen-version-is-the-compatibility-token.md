@@ -329,13 +329,18 @@ serialization format.
    (recorded 2026-11-14):** configure reads `codegen_version.rs` directly, never
    `nros --codegen-version` (`cmake/NanoRosCodegenCore.cmake`), which is also
    what issue 1360 needed (a stale binary's answer is the wrong one).
-3. (2026-11: the ESP-IDF half is gone, its integration deleted in phase-468 W2
-   and its build road by RFC-0065 D3's 2026-09-28 amendment; PlatformIO remains.)
-   Does the ESP-IDF / PlatformIO integration path (`integrations/`) get the
-   anchor, given both emit with a soft failure today? **Moved to
-   [issue 2530](../issues/2530-codegen-anchor-for-platformio-unanswered.md)**
-   (2026-11-14).
+3. ~~Does the ESP-IDF / PlatformIO integration path (`integrations/`) get the
+   anchor?~~ **ANSWERED 2026-12-07 (issue
+   [2530](../issues/archived/2530-codegen-anchor-for-platformio-unanswered.md)):
+   yes, with the cmake bootstrap's contract.** The ESP-IDF half had already gone
+   (phase-468 W2, RFC-0065 D3). The PlatformIO hook asks the CLI
+   `--codegen-version`, reads the accepted range from its own library tree's
+   `codegen_version.rs` (a `lib_deps` clone carries it, as does a toolchain's
+   `share/nano-ros`), and refuses a mismatch before the bake. A side that cannot
+   answer continues, as in cmake, but the hook prints which side it could not
+   check. Gate: `just check platformio-codegen-anchor`.
 
 ## Changelog
 
 - 2026-09 — created (phase-429), from the discussion on issue 1018.
+- 2026-12 -- open question 3 answered: the PlatformIO hook gets the anchor (issue 2530).

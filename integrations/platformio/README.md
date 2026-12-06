@@ -58,19 +58,29 @@ injects them into the environment's `CPPPATH` + `SRC_FILTER`.
 
 - `../library.json` (repo-root) — PIO library manifest; declares this
   script as the `build.extraScript`.
-- `nros_codegen.py` — ~50 LoC pre-build hook (PIO requires Python).
+- `nros_codegen.py` -- the pre-build hook (PIO requires Python).
 - `README.md` — this file.
 
 ## Required environment
 
 - `NROS_BRINGUP_NAME` (via `build_flags = -D…` or env) — bringup pkg name.
-- Optional `NROS_BIN` — explicit `nros` path (default: PATH lookup, then
-  the in-tree `packages/cli/target/release/nros`, then `~/.nros/bin/nros`
-  as a transitional fallback).
+- Optional `NROS_CLI` -- explicit `nros` path (default: PATH lookup, then
+  `$NROS_REPO_DIR/packages/cli/target/release/nros`, then
+  `$NROS_HOME/bin/nros`).
+
+## Codegen version check
+
+Before the bake the hook asks the CLI `nros --codegen-version` and compares it
+with the range this library's runtime accepts
+(`packages/core/nros-core/src/codegen_version.rs` in the library tree). A
+number outside the range stops the build, naming the CLI, both numbers and the
+remedy. When the CLI cannot answer, or the range cannot be read, the build
+continues and the hook prints a line saying what it did not check -- the same
+contract as the cmake configure. Covered by
+`just check platformio-codegen-anchor`.
 - Optional `NROS_WORKSPACE` — explicit workspace root (default: PROJECT_DIR).
 
 ## LoC budget
 
-`tokei integrations/platformio/` reports < 100 LoC. The repo-root
-`library.json` adds ~20 lines of JSON. Total adapter surface ≤ 200 LoC
-per the Phase 212 §H.8 budget.
+The Phase 212 section H.8 budget (under 100 LoC here) was exceeded on purpose by
+the codegen version check, which is plain functions with a gate of their own.
