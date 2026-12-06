@@ -9,7 +9,7 @@ related: [2400, phase-593]
 found: 2026-11-30
 ---
 
-**Remaining (2026-12-05):** the acceptance build (default Rust and C++ talkers, no os_config). Blocker: needs hal_nxp; left to the board owner. The fix landed in 2107cfdc3d.
+**Remaining (2026-12-07):** fix on main (2107cfdc3d); acceptance needs the s32z270-rtu0-zephyr build with hal_nxp (default Rust and C++ talkers, no os_config), and no host has it.
 
 **Found by** NXP 175 during phase-593's end-of-RAM survey, at main
 `1e951acb5f` (Zephyr 3.7, SDK 0.16.8). It was a build only, with no board.
