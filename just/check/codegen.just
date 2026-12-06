@@ -111,6 +111,19 @@ codegen-stamp-inputs:
 codegen-tool-reconfigure:
     @python3 scripts/check-codegen-tool-reconfigure.py
 
+# guideline: GL-0050
+# issue 2530 -- the PlatformIO hook gets the codegen version anchor, with the
+# cmake bootstrap's contract (`_nros_bootstrap_codegen_assert_accepted`): ask
+# the CLI `--codegen-version`, read the accepted range from the library's own
+# `codegen_version.rs`, refuse a mismatch before the bake. A side that cannot
+# answer continues, and the hook prints which (GL-0052). No lane runs
+# PlatformIO, so this drives the hook's plain functions with a fake `nros` and
+# fake trees, checks its parse is cmake's regex for regex, and that it asks
+# before it bakes.
+[group("checks")]
+platformio-codegen-anchor:
+    @python3 scripts/check-platformio-codegen-anchor.py
+
 # Issue 1857 -- a generator's outputs are its PREDICTED list, never a glob of
 # its output dir: codegen never deletes an output it stopped writing, so a glob
 # compiles every orphan beside its replacement (phase-306, phase-492).

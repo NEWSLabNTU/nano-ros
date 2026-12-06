@@ -7,6 +7,7 @@ legacy:
 status: active
 source: []
 gate:
+- platformio-codegen-anchor
 - workspace-source-root-lookups
 nets: []
 incidents: []
