@@ -42,7 +42,7 @@
 
 | # | Guideline | File:line | Severity | Finding | Fix sketch | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | GL-0047 | `AGENTS.md:167`, `:270`, `:272` | P2 | Describes the retired `native` lane word, a committed `config/system_model.yaml`, and the retired `--locked` cargo shim. It also names the phase-329 doc at its pre-archive path. | Rewrite the three passages to match CLAUDE.md | new, [issue 3142](../issues/3142-agents-md-retired-lane-model-shim.md) |
+| 1 | GL-0047 | `AGENTS.md:167`, `:270`, `:272` | P2 | Describes the retired `native` lane word, a committed `config/system_model.yaml`, and the retired `--locked` cargo shim. It also names the phase-329 doc at its pre-archive path. | Rewrite the three passages to match CLAUDE.md | new, [issue 3142](../issues/archived/3142-agents-md-retired-lane-model-shim.md) |
 | 2 | GL-0049 | `book/src/extending/custom-rmw.md:243`, `guide/platforms/zephyr-west-app.md:513`, `:591`, `starters/nucleo-f767zi.md:159` | P2 | How-to and starter steps edit with `sed -i` or read with `grep`, which the book's writing rules forbid | Diff blocks and file excerpts; rerun the probes | new, [issue 3143](../issues/3143-book-breaks-readability-rules.md) |
 | 3 | GL-0049 | `book/src/guide/deploy/troubleshoot.md:61` | P3 | `grep` in a diagnostic step, without saying why, as the rule asks | Covered by issue 3143 | new |
 | 4 | GL-0047 | `docs/development/build-ux-audit.md:8`, `:52`, `:53`, `:105`, `:138` | P3 | A dated audit names paths that have since moved: phase docs now archived, `examples/native/…`, the dormant esp32 example | Report only: a dated record | new |
