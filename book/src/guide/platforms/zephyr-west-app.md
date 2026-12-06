@@ -583,24 +583,11 @@ publisher of either kind.
 The board here is ST's Nucleo-F767ZI (Zephyr's `nucleo_f767zi`). Its ST-LINK
 debugger is also a USB serial port, so the talker reaches the router over
 that cable with no network on the board: a zenoh serial link. Provision the
-board:
+board and add its HAL, `hal_stm32`, to the west workspace:
 
 ```bash probe=52 track=installed variant=west-app-flash
 nros setup nucleo-f767zi-zephyr --rmw zenoh
-```
-
-Add its HAL, `hal_stm32`, to the west workspace:
-
-```diff probe=52 track=installed variant=west-app-flash edit=manifest/west.yml
-       import:
--        name-allowlist: [cmsis, picolibc, mbedtls, tinycrypt, mcuboot, net-tools]
-+        name-allowlist: [cmsis, picolibc, mbedtls, tinycrypt, mcuboot, net-tools, hal_stm32]
-     - name: zephyr-lang-rust
-```
-
-Then fetch it:
-
-```bash probe=52 track=installed variant=west-app-flash
+sed -i 's/net-tools]/net-tools, hal_stm32]/' manifest/west.yml
 west update --narrow -o=--depth=1
 nros setup board nucleo-f767zi-zephyr --zephyr-workspace "$PWD"
 ```
