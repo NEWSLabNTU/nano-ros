@@ -776,6 +776,9 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
     // relative paths in generated files that are supposed to be byte-identical.
     let root = std::fs::canonicalize(&root)
         .wrap_err_with(|| format!("resolving workspace root {}", root.display()))?;
+    // The source roots `--base-paths` names; empty means the workspace's own
+    // layout. Every package lookup below reads it (issue 3121).
+    let base_paths: &[PathBuf] = &args.selection.sources.base_paths;
 
     // phase-517 W6 — `--board` is a way of NAMING an image, so it is resolved
     // to one here and the rest of planning sees exactly `nros build <image>`.
@@ -932,7 +935,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
     // Runs once per invocation, before anything is generated, because an
     // undeclared prerequisite is cheapest to report before a toolchain is
     // touched (RFC-0065 D2's reasoning, applied to dependencies).
-    check_declared_depends(&root, &all_packages, nano_ros_root.as_deref())?;
+    check_declared_depends(&root, base_paths, &all_packages, nano_ros_root.as_deref())?;
     // RFC-0094 D3 / phase-439 W3 — a package that PARTICIPATES (carries a build
     // file) must carry the file its declared `<build_type>` needs.
     //
@@ -1081,7 +1084,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                     .ok()?;
             Some((
                 plan::qualified(&b, &id),
-                generated_outputs(&root, &id, &img, &platform, driver, &b, &bd),
+                generated_outputs(&root, base_paths, &id, &img, &platform, driver, &b, &bd),
             ))
         })
         .collect();
@@ -1511,6 +1514,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
             let coord = cmake_coordinate(&platform, &image, &bringup, &image_id, &bringup_dir);
             match bringup_closure_dirs(
                 &root,
+                base_paths,
                 &found,
                 &bringup_dir,
                 &coordinate_members(&bringup, &coord),
@@ -1553,6 +1557,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
         // paid by every image for the benefit of the few that derive.
         let resolved = resolve_image(
             &root,
+            base_paths,
             &bringup,
             &bringup_dir,
             &image_id,
@@ -1772,6 +1777,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                 // claim: the entry stops being hand-written.
                 let generated = generate_entry(
                     &root,
+                    base_paths,
                     &bringup_dir,
                     &bringup,
                     &image_id,
@@ -1816,7 +1822,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                 let image_dir = generated_entry_dir(&root, &platform, &image, &image_id);
                 // RFC-0071 D19 — the owned entry `[image.<id>] entry` names,
                 // or `src/<id>_entry`.
-                let owned_dir = owned_entry_dir(&root, &image_id, &image)?;
+                let owned_dir = owned_entry_dir(&root, base_paths, &image_id, &image)?;
                 let hand_written = owned_dir
                     .clone()
                     .unwrap_or_else(|| root.join("src").join(&want_entry));
@@ -2406,7 +2412,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                         // RFC-0071 D19 — an image naming an owned entry builds
                         // that package, which the root already adds as a
                         // subdirectory; it emits no entry of its own.
-                        match owned_entry_dir(&root, &id, &img) {
+                        match owned_entry_dir(&root, base_paths, &id, &img) {
                             Ok(Some(_)) => return None,
                             Ok(None) => {}
                             Err(e) => return Some(Err(e)),
@@ -2557,7 +2563,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                 // Issue 3077 -- every owned entry these images build.
                 let mut owned_entries: Vec<String> = Vec::new();
                 for (_, bd, id, img) in coordinate_members(&bringup, &coord) {
-                    let Ok(Some(owned_pkg)) = owned_entry_dir(&root, &id, &img) else {
+                    let Ok(Some(owned_pkg)) = owned_entry_dir(&root, base_paths, &id, &img) else {
                         continue;
                     };
                     let rel = owned_pkg
@@ -2590,7 +2596,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                     // entities = "census"` (`owned_entry_census_applies_to`).
                     // A host image that does not keeps issue 2904's
                     // declared-only arm.
-                    let census = match owned_entry_dir(&root, &id, &img) {
+                    let census = match owned_entry_dir(&root, base_paths, &id, &img) {
                         Ok(Some(pkg))
                             if crate::cmd::entity_census::owned_entry_census_applies_to(
                                 &bd,
@@ -2904,7 +2910,9 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                 // RFC-0071 D19 — a NAMED owned entry's executable is whatever
                 // its own CMakeLists.txt calls it, under `pkg/<name>/`.
                 let owned_entry = match image.entry {
-                    Some(_) => owned_entry_dir(&root, &image_id, &image).ok().flatten(),
+                    Some(_) => owned_entry_dir(&root, base_paths, &image_id, &image)
+                        .ok()
+                        .flatten(),
                     None => None,
                 };
                 let named_owned = owned_entry.is_some();
@@ -3094,6 +3102,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                 } else {
                     generate_entry(
                         &root,
+                        base_paths,
                         &bringup_dir,
                         &bringup,
                         &image_id,
@@ -3116,7 +3125,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                     // the package walk below never saw it and the build fell
                     // back to the bringup ("doesn't contain a CMakeLists.txt").
                     // The same predicate `generate_entry` stopped at.
-                    (None, None) => match owned_entry_dir(&root, &image_id, &image)? {
+                    (None, None) => match owned_entry_dir(&root, base_paths, &image_id, &image)? {
                         Some(d) if image.entry.is_none() => d,
                         _ => west_application_dir(
                             &image_id,
@@ -6434,6 +6443,7 @@ fn plan_host_tools(args: &Args, images: &[ResolvedBuild]) -> Result<Vec<Resolved
 #[allow(clippy::too_many_arguments)]
 fn generate_entry(
     root: &std::path::Path,
+    base_paths: &[PathBuf],
     bringup_dir: &std::path::Path,
     bringup: &str,
     image_id: &str,
@@ -6487,7 +6497,7 @@ fn generate_entry(
     // so a directory-existence check reads a deleted entry as still present and
     // silently generates nothing. phase-383 W10 tripped over exactly that on
     // the first workspace it tried.
-    if owned_entry_dir(root, image_id, image)?.is_some() {
+    if owned_entry_dir(root, base_paths, image_id, image)?.is_some() {
         return Ok(GeneratedEntry::default());
     }
 
@@ -7430,6 +7440,7 @@ fn cmake_root_excluded(
 /// is returned and the caller leaves the root unscoped.
 fn bringup_closure_dirs(
     root: &Path,
+    base_paths: &[PathBuf],
     found: &crate::builder::discover::Discovered,
     bringup_dir: &Path,
     members: &[CoordinateMember],
@@ -7446,7 +7457,7 @@ fn bringup_closure_dirs(
     };
     let mut seeds: Vec<String> = name_of(bringup_dir).into_iter().collect();
     for (_, bd, id, img) in members {
-        let owned = owned_entry_dir(root, id, img).map_err(|e| e.to_string())?;
+        let owned = owned_entry_dir(root, base_paths, id, img).map_err(|e| e.to_string())?;
         if let Some(dir) = &owned {
             kept.insert(dir.clone());
             seeds.extend(name_of(dir));
@@ -8470,6 +8481,7 @@ fn image_locations(
 #[allow(clippy::too_many_arguments)]
 fn resolve_image(
     root: &std::path::Path,
+    base_paths: &[PathBuf],
     bringup: &str,
     bringup_dir: &std::path::Path,
     image_id: &str,
@@ -8535,7 +8547,7 @@ fn resolve_image(
     let owned_census_road =
         crate::cmd::entity_census::owned_entry_without_model(bringup_dir, image)
             && matches!(
-                owned_entry_dir(root, image_id, image),
+                owned_entry_dir(root, base_paths, image_id, image),
                 Ok(Some(pkg)) if crate::cmd::entity_census::owned_entry_census_applies_to(
                     bringup_dir,
                     &pkg,
@@ -10595,30 +10607,55 @@ fn launch_only_chooses_programs(
     Ok(true)
 }
 
+/// The owned entry package of `image`: the package its `entry` names, else a
+/// hand-written `<image_id>_entry`, looked up under the workspace's package
+/// roots ([`crate::cmd::ws::package_roots`]: `<root>/src` and `package_paths`,
+/// or exactly the `--base-paths` roots). `None` when the image names no entry
+/// and has no hand-written one.
 pub(crate) fn owned_entry_dir(
     root: &Path,
+    base_paths: &[PathBuf],
     image_id: &str,
     image: &crate::orchestration::image::ImageBlock,
 ) -> Result<Option<PathBuf>> {
     let has_build_file =
         |d: &Path| d.join("Cargo.toml").is_file() || d.join("CMakeLists.txt").is_file();
+    let roots: Vec<PathBuf> = crate::cmd::ws::package_roots(root, base_paths, &root.join("src"))?
+        .roots
+        .into_iter()
+        .filter(|r| r.exists)
+        .map(|r| r.path)
+        .collect();
     if let Some(name) = image.entry.as_deref() {
-        let direct = root.join("src").join(name);
-        if has_build_file(&direct) {
-            return Ok(Some(direct));
+        for r in &roots {
+            let direct = r.join(name);
+            if has_build_file(&direct) {
+                return Ok(Some(direct));
+            }
+            if let Some(d) = find_package_named(r, name, 4) {
+                return Ok(Some(d));
+            }
         }
-        if let Some(d) = find_package_named(&root.join("src"), name, 4) {
-            return Ok(Some(d));
-        }
+        let under = if roots.is_empty() {
+            root.join("src").display().to_string()
+        } else {
+            roots
+                .iter()
+                .map(|r| r.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
         eyre::bail!(
-            "[image.{image_id}] names entry `{name}`, which is no package under {}              (looked for a directory or a `Cargo.toml` / `package.xml` name of that              spelling)",
-            root.join("src").display()
+            "[image.{image_id}] names entry `{name}`, which is no package under {under} \
+             (looked for a directory or a `Cargo.toml` / `package.xml` name of that \
+             spelling)",
         );
     }
-    let hand_written = root
-        .join("src")
-        .join(crate::builder::entry::package_name(image_id));
-    Ok(has_build_file(&hand_written).then_some(hand_written))
+    let entry = crate::builder::entry::package_name(image_id);
+    Ok(roots
+        .iter()
+        .map(|r| r.join(&entry))
+        .find(|d| has_build_file(d)))
 }
 
 /// A directory under `dir` (at most `depth` levels down, skipping build
@@ -10693,8 +10730,10 @@ fn find_package_named(dir: &Path, name: &str, depth: usize) -> Option<PathBuf> {
 /// * cargo and west write the entry package (it has no selection package
 ///   since RFC-0071 D13);
 ///   cmake emits a target of that name into the root at `build/<cmake-coord>/`.
+#[allow(clippy::too_many_arguments)]
 fn generated_outputs(
     root: &Path,
+    base_paths: &[PathBuf],
     image_id: &str,
     image: &crate::orchestration::image::ImageBlock,
     platform: &str,
@@ -10715,7 +10754,10 @@ fn generated_outputs(
         // fails the image's own build, and claims the generated path
         // meanwhile.
         Driver::Cargo | Driver::CMake
-            if matches!(owned_entry_dir(root, image_id, image), Ok(Some(_))) =>
+            if matches!(
+                owned_entry_dir(root, base_paths, image_id, image),
+                Ok(Some(_))
+            ) =>
         {
             Vec::new()
         }
@@ -11836,6 +11878,7 @@ pub(crate) fn collect_images(
 /// so a build that used it cannot be mistaken for one that passed.
 pub(crate) fn check_declared_depends(
     root: &std::path::Path,
+    base_paths: &[PathBuf],
     packages: &[cargo_nano_ros::provider_scan::WorkspacePackage],
     nano_ros_root: Option<&std::path::Path>,
 ) -> Result<()> {
@@ -11845,7 +11888,7 @@ pub(crate) fn check_declared_depends(
         from_snapshot,
         snapshot_ref,
         ..
-    } = declared_depends_report(root, packages, nano_ros_root)?;
+    } = declared_depends_report(root, base_paths, packages, nano_ros_root)?;
     report_declared_depends(unresolved, wrong_role, from_snapshot, snapshot_ref)
 }
 
@@ -11877,11 +11920,13 @@ pub struct DependsReport {
 /// second spelling of this ladder is what that issue rules out.
 pub fn declared_depends_report(
     root: &std::path::Path,
+    base_paths: &[PathBuf],
     packages: &[cargo_nano_ros::provider_scan::WorkspacePackage],
     nano_ros_root: Option<&std::path::Path>,
 ) -> Result<DependsReport> {
     declared_depends_report_with_ament(
         root,
+        base_paths,
         packages,
         nano_ros_root,
         crate::orchestration::prereq_resolve::ros_packages(),
@@ -11900,13 +11945,22 @@ pub fn declared_depends_report(
 /// (issue 1313's shape), never an environment write.
 pub fn declared_depends_report_with_ament(
     root: &std::path::Path,
+    base_paths: &[PathBuf],
     packages: &[cargo_nano_ros::provider_scan::WorkspacePackage],
     nano_ros_root: Option<&std::path::Path>,
     ros: std::collections::BTreeSet<String>,
 ) -> Result<DependsReport> {
     use crate::orchestration::prereq_resolve as pr;
 
-    let declared = pr::declared_depends(root);
+    // The workspace's package roots: the whole workspace and `package_paths`,
+    // or exactly the `--base-paths` roots (issue 3121).
+    let roots: Vec<PathBuf> = crate::cmd::ws::package_roots(root, base_paths, root)?
+        .roots
+        .into_iter()
+        .filter(|r| r.exists)
+        .map(|r| r.path)
+        .collect();
+    let declared = pr::declared_depends(&roots);
     if declared.is_empty() {
         return Ok(DependsReport::default());
     }
@@ -11973,7 +12027,7 @@ pub fn declared_depends_report_with_ament(
     // Off-ROS safety: a package's own buildtool is satisfied by the builder that
     // is building it. Without this, adding the `<buildtool_depend>` that rosdep
     // expects would hard-fail every host with no `AMENT_PREFIX_PATH`.
-    let mut self_buildtools = pr::self_satisfied_buildtools(root);
+    let mut self_buildtools = pr::self_satisfied_buildtools(&roots);
     // ...and so is a ROS package nano-ros's own compat layer supplies
     // (`rclcpp`, `rclcpp_components`, `ament_cmake_auto`, …). A workspace's
     // C++ includes `<rclcpp/rclcpp.hpp>` and gets nano-ros's (phase-417), so
@@ -14962,12 +15016,12 @@ mod owned_entry_tests {
         };
         // By package name, one level down.
         assert_eq!(
-            owned_entry_dir(root, "linux", &named("message-info-observer")).unwrap(),
+            owned_entry_dir(root, &[], "linux", &named("message-info-observer")).unwrap(),
             Some(pkg.clone())
         );
         // By directory name.
         assert_eq!(
-            owned_entry_dir(root, "linux", &named("observer")).unwrap(),
+            owned_entry_dir(root, &[], "linux", &named("observer")).unwrap(),
             Some(pkg.clone())
         );
         // Two images, one entry: both resolve it and neither generates.
@@ -14975,6 +15029,7 @@ mod owned_entry_tests {
             assert!(
                 generated_outputs(
                     root,
+                    &[],
                     id,
                     &named("message-info-observer"),
                     "posix",
@@ -14986,14 +15041,14 @@ mod owned_entry_tests {
             );
         }
         // A name nothing answers is an error naming the image.
-        let e = owned_entry_dir(root, "linux", &named("absent")).unwrap_err();
+        let e = owned_entry_dir(root, &[], "linux", &named("absent")).unwrap_err();
         assert!(e.to_string().contains("[image.linux]"), "{e}");
         // No name and no `src/<id>_entry`: generated.
         let bare = ImageBlock {
             board: Some("linux".to_string()),
             ..Default::default()
         };
-        assert_eq!(owned_entry_dir(root, "linux", &bare).unwrap(), None);
+        assert_eq!(owned_entry_dir(root, &[], "linux", &bare).unwrap(), None);
     }
 }
 
@@ -15021,7 +15076,7 @@ mod generated_output_collision_tests {
         let (bringup, id) = qual.split_once(':').expect("qualified");
         (
             qual.to_string(),
-            generated_outputs(root, id, image, platform, driver, bringup, root),
+            generated_outputs(root, &[], id, image, platform, driver, bringup, root),
         )
     }
 
@@ -15084,6 +15139,7 @@ mod generated_output_collision_tests {
         let z = img("zephyr");
         let outs = generated_outputs(
             t.path(),
+            &[],
             "zephyr",
             &z,
             "zephyr",
@@ -15141,7 +15197,8 @@ mod generated_output_collision_tests {
         let z = img("zephyr");
         for d in [Driver::West, Driver::Cargo, Driver::CMake] {
             assert!(
-                generated_outputs(t.path(), "zephyr", &z, "zephyr", d, "b", t.path()).is_empty(),
+                generated_outputs(t.path(), &[], "zephyr", &z, "zephyr", d, "b", t.path())
+                    .is_empty(),
                 "{d:?}"
             );
         }
@@ -15199,6 +15256,7 @@ mod generated_output_collision_tests {
         assert!(
             generated_outputs(
                 t.path(),
+                &[],
                 "zephyr",
                 &image,
                 "zephyr_robot1",
@@ -15216,6 +15274,7 @@ mod generated_output_collision_tests {
         assert!(
             !generated_outputs(
                 t.path(),
+                &[],
                 "zephyr",
                 &image,
                 "zephyr_robot1",
@@ -15240,6 +15299,7 @@ mod generated_output_collision_tests {
         assert!(
             generated_outputs(
                 t.path(),
+                &[],
                 "zephyr",
                 &z,
                 "zephyr",
@@ -15252,6 +15312,7 @@ mod generated_output_collision_tests {
         assert!(
             !generated_outputs(
                 t.path(),
+                &[],
                 "zephyr",
                 &z,
                 "zephyr",
@@ -17339,7 +17400,7 @@ mod package_closure_tests {
                 ..Default::default()
             },
         )];
-        let kept = bringup_closure_dirs(root, &found, &bringup, &members, StaleModel::Refuse)
+        let kept = bringup_closure_dirs(root, &[], &found, &bringup, &members, StaleModel::Refuse)
             .expect("closure");
         let mut names: Vec<String> = kept
             .iter()
@@ -17480,6 +17541,7 @@ mod not_derived_verdict_tests {
     ) -> Result<Option<ResolvedImage>> {
         resolve_image(
             root,
+            &[],
             "demo_bringup",
             bringup_dir,
             "img",

@@ -7244,7 +7244,7 @@ fn run_workspace_install(
     // The nano-ros root by `nros build`'s own ladder: the index may be a fetched
     // copy whose directory holds no SDK.
     let nano_ros_root = crate::orchestration::nano_ros_root::resolve(None, ws);
-    crate::cmd::build::check_declared_depends(ws, &found.packages, nano_ros_root.as_deref())
+    crate::cmd::build::check_declared_depends(ws, &[], &found.packages, nano_ros_root.as_deref())
         .map_err(|e| eyre::eyre!("nros setup: {e}"))?;
     if args.check {
         return Ok(());

@@ -1434,6 +1434,80 @@ pub fn source_roots(workspace: &Path, base_paths: &[PathBuf]) -> Result<provider
         .map_err(|e| eyre::eyre!("{e}"))
 }
 
+/// The directories a lookup of the workspace's OWN packages walks: the
+/// [`source_roots`], with the workspace root itself read as `home`.
+///
+/// `home` is where the caller's layout keeps the workspace's packages when no
+/// `--base-paths` is given: `<ws>/src` for sync's scan and an image's `entry`
+/// lookup, the workspace itself for the `<depend>` check. With `--base-paths`
+/// the workspace root is not in the list, so `home` is unused and every
+/// lookup walks exactly the roots the flag names. Each root keeps its origin
+/// and its `exists` flag; a caller skips the ones that are not directories.
+///
+/// # Errors
+///
+/// As [`source_roots`].
+pub fn package_roots(
+    workspace: &Path,
+    base_paths: &[PathBuf],
+    home: &Path,
+) -> Result<provider_scan::SearchPath> {
+    let mut roots = source_roots(workspace, base_paths)?;
+    for r in &mut roots.roots {
+        if r.origin == provider_scan::RootOrigin::Workspace {
+            r.path = home.to_path_buf();
+            r.exists = home.is_dir();
+        }
+    }
+    Ok(roots)
+}
+
+/// How sync and the `ws` queries read a workspace's layout.
+enum SyncLayout {
+    /// The root IS the one package (a single-package leaf).
+    SinglePkg,
+    /// Packages under [`package_roots`]: `<ws>/src` plus `package_paths`, or
+    /// exactly the `--base-paths` roots.
+    Roots(provider_scan::SearchPath),
+}
+
+/// Decide [`SyncLayout`] for `ws_root`. `verb` prefixes the refusal.
+///
+/// Without `--base-paths`: colcon-style iff `src/` holds a package at any
+/// depth; else single-package iff the root carries a `package.xml` (`src/`
+/// may then be the cargo source dir); else refused. With `--base-paths` the
+/// flag names the source roots, so the layout is those roots whatever the
+/// root holds.
+fn sync_layout(ws_root: &Path, base_paths: &[PathBuf], verb: &str) -> Result<SyncLayout> {
+    let src = ws_root.join("src");
+    if base_paths.is_empty() {
+        let colcon_layout = src.is_dir() && has_pkg_subdir(&src);
+        if !colcon_layout {
+            if ws_root.join("package.xml").is_file() {
+                return Ok(SyncLayout::SinglePkg);
+            }
+            bail!(
+                "{verb}: no `src/<pkg>/package.xml` and no `package.xml` at root \
+                 under {} — expected colcon-style workspace or single-pkg dir \
+                 (or name the source roots with `--base-paths`)",
+                ws_root.display()
+            );
+        }
+    }
+    Ok(SyncLayout::Roots(package_roots(ws_root, base_paths, &src)?))
+}
+
+/// The roots a [`SyncLayout::Roots`] scan walks, for a message.
+fn roots_display(roots: &provider_scan::SearchPath) -> String {
+    roots
+        .roots
+        .iter()
+        .filter(|r| r.exists)
+        .map(|r| r.path.display().to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// [`provider_search_path_for`] with the nano-ros root already decided — the
 /// shape `--nano-ros-root` and `nros sync` need, and the one place the
 /// environment is read.
@@ -4406,18 +4480,16 @@ pub fn run_sync(args: SyncArgs) -> Result<()> {
     // immediate subdir with `package.xml`. Falls through to single-pkg mode
     // when the workspace root itself carries `package.xml` (the standalone
     // example shape; `src/` may exist as the cargo source dir).
-    let colcon_layout = ws_root.join("src").is_dir() && has_pkg_subdir(&ws_root.join("src"));
-    let single_pkg_mode = !colcon_layout && ws_root.join("package.xml").is_file();
-    let src_root = if colcon_layout {
-        ws_root.join("src")
-    } else if single_pkg_mode {
-        ws_root.clone()
-    } else {
-        bail!(
-            "sync: no `src/<pkg>/package.xml` and no `package.xml` at root \
-             under {} — expected colcon-style workspace or single-pkg dir",
-            ws_root.display()
-        );
+    //
+    // `--base-paths` names the source roots outright (colcon's flag), so with
+    // it the layout is those roots, whatever the workspace root holds.
+    let layout = sync_layout(&ws_root, &base_paths, "sync")?;
+    let single_pkg_mode = matches!(layout, SyncLayout::SinglePkg);
+    // The `src/` layout; the retirements below are about that shape only.
+    let colcon_layout = base_paths.is_empty() && !single_pkg_mode;
+    let scanned_under = match &layout {
+        SyncLayout::SinglePkg => ws_root.display().to_string(),
+        SyncLayout::Roots(roots) => roots_display(roots),
     };
     if colcon_layout && let Some(gone) = retire_generated_workspace_root(&ws_root)? {
         println!(
@@ -4442,7 +4514,7 @@ pub fn run_sync(args: SyncArgs) -> Result<()> {
 
     let mut scan = Vec::new();
     if single_pkg_mode {
-        scan_one_pkg_dir(&src_root, &mut scan)?;
+        scan_one_pkg_dir(&ws_root, &mut scan)?;
         // phase-445 W3 (RFC-0098 D3/D5) — a single-package leaf's deployment,
         // through the ONE reader. A leaf still carrying a retired manifest key
         // is refused HERE, before anything is written, naming the file to
@@ -4460,8 +4532,8 @@ pub fn run_sync(args: SyncArgs) -> Result<()> {
         if let Some(nrp) = nano_ros_for_probes.as_deref() {
             crate::cmd::leaf_settings::check_leaf_image(&ws_root, nrp, args.image.as_deref())?;
         }
-    } else {
-        scan_workspace(&ws_root, &src_root, &mut scan)?;
+    } else if let SyncLayout::Roots(roots) = &layout {
+        scan_workspace(&ws_root, roots, &mut scan)?;
         // A workspace PACKAGE can be a single-package leaf too (a `[package]`
         // manifest with its own `system.toml`, as the copy-out templates' Rust
         // packages are). Its declaration is checked here for the same reason
@@ -4480,7 +4552,7 @@ pub fn run_sync(args: SyncArgs) -> Result<()> {
         eprintln!("{w}");
     }
     if scan.is_empty() {
-        println!("sync: no pkgs under {}", src_root.display());
+        println!("sync: no pkgs under {scanned_under}");
         return Ok(());
     }
     // Phase 212.M-F.21 — Rust consumer's transitive msg deps via path-deps.
@@ -4501,7 +4573,7 @@ pub fn run_sync(args: SyncArgs) -> Result<()> {
             scan.len(),
             msg_pkgs.len(),
             scan.iter().filter(|p| p.is_rust_pkg).count(),
-            src_root.display()
+            scanned_under
         );
         println!("sync: topo order: {topo:?}");
     }
@@ -4678,8 +4750,26 @@ pub fn run_sync(args: SyncArgs) -> Result<()> {
     // GitHub #5311 -- workspaces that EXCLUDE a consumer: an earlier
     // configure wrote that consumer's rows into their config.
     let mut excluding_roots: HashSet<PathBuf> = HashSet::new();
+    // Issue 3121 -- a package a `--base-paths` root reaches OUTSIDE the
+    // workspace stops its walk at that root: climbing on would make whatever
+    // tree holds the root (a nano-ros checkout, say) the patch authority.
+    let walk_boundary = |dir: &Path| -> PathBuf {
+        let SyncLayout::Roots(roots) = &layout else {
+            return ws_root.clone();
+        };
+        if dir.starts_with(&ws_root) {
+            return ws_root.clone();
+        }
+        roots
+            .roots
+            .iter()
+            .filter(|r| dir.starts_with(&r.path))
+            .map(|r| r.path.clone())
+            .min_by_key(|p| p.components().count())
+            .unwrap_or_else(|| ws_root.clone())
+    };
     for c in &rust_consumers {
-        let (authority, excluded_by) = patch_authority_walk(&c.dir, &ws_root)?;
+        let (authority, excluded_by) = patch_authority_walk(&c.dir, &walk_boundary(&c.dir))?;
         excluding_roots.extend(excluded_by);
         // phase-333 W1 — only deps this consumer declares BY REGISTRY NAME can be
         // stranded by a narrower patch block; a path dep resolves without one.
@@ -4732,7 +4822,7 @@ pub fn run_sync(args: SyncArgs) -> Result<()> {
     // can't resolve the dep at all (it'll search crates.io and fail).
     let mut authority_to_extra: HashMap<PathBuf, Vec<String>> = HashMap::new();
     for c in &rust_consumers {
-        let authority = find_patch_authority(&c.dir, &ws_root)?;
+        let authority = find_patch_authority(&c.dir, &walk_boundary(&c.dir))?;
         let cargo_toml = c.dir.join("Cargo.toml");
         let extras = match std::fs::read_to_string(&cargo_toml) {
             Ok(body) => extract_consumer_registry_nros_deps(&body),
@@ -5819,8 +5909,9 @@ fn scan_one_pkg_dir_inner(
     Ok(())
 }
 
-/// Every package of a colcon-layout workspace: under `src/`, at any depth, and
-/// under each `nros.toml` `[workspace] package_paths` entry.
+/// Every package of a colcon-layout workspace: under each of `sources` (from
+/// [`package_roots`]: `src/` and each `nros.toml` `[workspace] package_paths`
+/// entry, or exactly the `--base-paths` roots), at any depth.
 ///
 /// The walk is the provider scan's ([`provider_scan::scan_workspace_packages`]),
 /// colcon's rule: recurse, stop at a `package.xml`, prune build output and any
@@ -5830,14 +5921,22 @@ fn scan_one_pkg_dir_inner(
 /// The same package NAME in two directories is refused, naming both: the scan
 /// feeds one generated tree and one launch resolution per name, and keeping
 /// whichever was met first would be a silent choice.
-fn scan_workspace(ws_root: &Path, src_root: &Path, out: &mut Vec<WsPkg>) -> Result<()> {
-    let sources = source_roots(ws_root, &[])?;
+fn scan_workspace(
+    ws_root: &Path,
+    sources: &provider_scan::SearchPath,
+    out: &mut Vec<WsPkg>,
+) -> Result<()> {
     let mut roots: Vec<PathBuf> = Vec::new();
     for r in &sources.roots {
         match r.origin {
-            // The workspace's own packages live under `src/` in this layout.
-            provider_scan::RootOrigin::Workspace => roots.push(src_root.to_path_buf()),
-            provider_scan::RootOrigin::PackagePaths if r.exists => roots.push(r.path.clone()),
+            // The workspace's own packages live under `src/` in this layout
+            // ([`package_roots`] has already read the workspace as `src/`).
+            provider_scan::RootOrigin::Workspace => roots.push(r.path.clone()),
+            provider_scan::RootOrigin::PackagePaths | provider_scan::RootOrigin::BasePaths
+                if r.exists =>
+            {
+                roots.push(r.path.clone());
+            }
             provider_scan::RootOrigin::PackagePaths => eprintln!(
                 "warning: package_paths entry {} in {} is not a directory, so nothing was found \
                  there",
@@ -8075,24 +8174,10 @@ fn scan_for_query(
         Some(p) => std::fs::canonicalize(p).wrap_err_with(|| format!("ws: {}", p.display()))?,
         None => std::env::current_dir()?,
     };
-    let colcon_layout = ws_root.join("src").is_dir() && has_pkg_subdir(&ws_root.join("src"));
-    let single_pkg_mode = !colcon_layout && ws_root.join("package.xml").is_file();
-    let src_root = if colcon_layout {
-        ws_root.join("src")
-    } else if single_pkg_mode {
-        ws_root.clone()
-    } else {
-        bail!(
-            "ws: no `src/<pkg>/package.xml` and no `package.xml` at root \
-             under {} — expected colcon-style workspace or single-pkg dir",
-            ws_root.display()
-        );
-    };
     let mut scan = Vec::new();
-    if single_pkg_mode {
-        scan_one_pkg_dir(&src_root, &mut scan)?;
-    } else {
-        scan_workspace(&ws_root, &src_root, &mut scan)?;
+    match sync_layout(&ws_root, &[], "ws")? {
+        SyncLayout::SinglePkg => scan_one_pkg_dir(&ws_root, &mut scan)?,
+        SyncLayout::Roots(roots) => scan_workspace(&ws_root, &roots, &mut scan)?,
     }
     let build_root = if build_dir.is_absolute() {
         build_dir.to_path_buf()
@@ -11111,7 +11196,12 @@ mod scan_workspace_tests {
 
     fn names(ws: &Path) -> Vec<String> {
         let mut scan = Vec::new();
-        scan_workspace(ws, &ws.join("src"), &mut scan).unwrap();
+        scan_workspace(
+            ws,
+            &super::package_roots(ws, &[], &ws.join("src")).unwrap(),
+            &mut scan,
+        )
+        .unwrap();
         let mut n: Vec<String> = scan.into_iter().map(|p| p.name).collect();
         n.sort();
         n
@@ -11169,9 +11259,13 @@ mod scan_workspace_tests {
         pkg(&d.path().join("src/a/twin"), "twin");
         pkg(&d.path().join("src/b/twin"), "twin");
         let mut scan = Vec::new();
-        let e = scan_workspace(d.path(), &d.path().join("src"), &mut scan)
-            .unwrap_err()
-            .to_string();
+        let e = scan_workspace(
+            d.path(),
+            &super::package_roots(d.path(), &[], &d.path().join("src")).unwrap(),
+            &mut scan,
+        )
+        .unwrap_err()
+        .to_string();
         assert!(
             e.contains("`twin`") && e.contains("src/a/twin") && e.contains("src/b/twin"),
             "{e}"

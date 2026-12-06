@@ -475,6 +475,8 @@ fn configure_project(
     // ---- C1: what `nros sync` did -------------------------------------
     let nano_ros_path = sync.nano_ros_path.clone();
     let offline = sync.offline;
+    // The source roots C1 scanned are the ones C2-C6 plan over (issue 3121).
+    let base_paths = sync.sources.base_paths.clone();
     // Ruling R9/R14: which image holds a leaf's shared output (`generated/`),
     // recorded before C1 writes the first byte, so `nros build <other>`
     // moves it too.
@@ -510,6 +512,7 @@ fn configure_project(
     for t in &targets {
         let mut args = build_args(project, &t.select, &nano_ros_path, false, offline);
         args.zephyr_workspace = zephyr_workspace.clone();
+        args.selection.sources.base_paths = base_paths.clone();
         match build::plan_builds(&args) {
             Ok(plans) => {
                 let (coord, dir) = planned_facts(project, &plans);

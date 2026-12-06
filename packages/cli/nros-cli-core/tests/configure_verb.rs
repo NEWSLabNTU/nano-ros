@@ -839,3 +839,91 @@ fn an_image_selector_given_as_the_workspace_names_the_path_and_the_flags() {
     assert!(err.contains(missing), "{err}");
     assert!(!err.contains("--census"), "{err}");
 }
+
+/// `--base-paths` names the source roots, and every package lookup of a
+/// configure reads them: sync's layout check, the image stage's `<depend>`
+/// check and its `entry` lookup (issue 3121).
+///
+/// A colcon-style root that keeps its packages beside each other, with no
+/// `src/`, configures with `--base-paths .`. Before, sync refused it for
+/// having neither `src/<pkg>/package.xml` nor a root `package.xml`.
+#[test]
+fn base_paths_dot_configures_a_workspace_with_no_src() {
+    setup();
+    let ws = scratch_copy("examples/templates/multi-node-workspace", "bp-flat");
+    for e in fs::read_dir(ws.join("src")).unwrap().flatten() {
+        fs::rename(e.path(), ws.join(e.file_name())).unwrap();
+    }
+    fs::remove_dir(ws.join("src")).unwrap();
+    let out = configure_outcome_as(&offline(&[
+        "configure",
+        ws.to_str().unwrap(),
+        "--base-paths",
+        ".",
+    ]));
+    assert_eq!(out.configured, ["demo_bringup:linux"], "{out:?}");
+    assert!(out.not_configured.is_empty(), "{out:?}");
+    cleanup(&ws);
+}
+
+/// Run in a bringup with `--base-paths ..`, the bringup's `<depend>`s on its
+/// sibling packages resolve. Before, configure handed the image stage no
+/// base paths, so the siblings were `<depend>` names that resolve to nothing.
+#[test]
+fn base_paths_parent_resolves_sibling_depends() {
+    setup();
+    let ws = scratch_copy("examples/templates/multi-node-workspace", "bp-depends");
+    let bringup = ws.join("src/demo_bringup");
+    // The siblings sit outside the workspace (the bringup), inside this
+    // checkout: their cargo patch rows must stay at their source root, never
+    // climb to the checkout's own `.cargo/config.toml`.
+    let checkout_config = repo_root().join(".cargo/config.toml");
+    let before = fs::read_to_string(&checkout_config).unwrap();
+    let out = configure_outcome_as(&offline(&[
+        "configure",
+        bringup.to_str().unwrap(),
+        "--base-paths",
+        "..",
+    ]));
+    assert_eq!(out.configured, ["demo_bringup:linux"], "{out:?}");
+    assert!(out.not_configured.is_empty(), "{out:?}");
+    assert_eq!(
+        fs::read_to_string(&checkout_config).unwrap(),
+        before,
+        "configure wrote into the checkout's own cargo config"
+    );
+    assert!(ws.join("src/.cargo/config.toml").is_file());
+    cleanup(&ws);
+}
+
+/// Run in a package with `--base-paths ..`, an image's `entry` naming a
+/// sibling package resolves. Before, the lookup searched `<package>/src`
+/// only. The image is a Zephyr one, so a host with no Zephyr skips it; what
+/// this asserts is that the entry and `<depend>` lookups no longer refuse it.
+#[test]
+fn base_paths_parent_resolves_a_sibling_entry() {
+    setup_env();
+    let ws = scratch_copy(
+        "packages/testing/nros-tests/fixtures/zephyr_self_pkg/sibling",
+        "bp-entry",
+    );
+    let alpha = ws.join("src/alpha_pkg");
+    let out = configure_outcome_as(&offline(&[
+        "configure",
+        alpha.to_str().unwrap(),
+        "--base-paths",
+        "..",
+    ]));
+    for (key, why) in &out.not_configured {
+        assert!(
+            !why.contains("names entry") && !why.contains("resolve to nothing"),
+            "{key}: {why}"
+        );
+    }
+    assert_eq!(
+        out.configured.len() + out.skipped.len(),
+        1,
+        "the one image configured or was skipped for this host: {out:?}"
+    );
+    cleanup(&ws);
+}
