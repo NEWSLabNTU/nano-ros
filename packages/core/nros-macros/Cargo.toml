@@ -59,7 +59,7 @@ nros-system-include = { path = "../../tooling/nros-system-include" }
 # SystemModel at compile time (the canonical bake input). Same vendored crate
 # the CLI uses; path crosses into the cli sub-workspace (host-only proc-macro
 # dep, same rationale as nros-pkg-index / nros-launch-parser above).
-ros-launch-manifest-model = { git = "https://github.com/NEWSLabNTU/ros-launch-manifest.git", tag = "v0.3.34" }
+ros-launch-manifest-model = { git = "https://github.com/NEWSLabNTU/ros-launch-manifest.git", tag = "v0.3.36" }
 
 [lints]
 workspace = true
