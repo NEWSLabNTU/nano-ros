@@ -1251,7 +1251,7 @@ fn real_preflight(
 fn real_ament_moved(project: &Path) -> Result<Vec<String>> {
     let search = crate::cmd::configure::interface_search_path_for(project);
     Ok(
-        crate::cmd::ws::ament_moved_packages(project, search.as_deref())?
+        crate::cmd::ws::ament_moved_packages(project, &[], search.as_deref())?
             .into_iter()
             .map(|m| m.package)
             .collect(),

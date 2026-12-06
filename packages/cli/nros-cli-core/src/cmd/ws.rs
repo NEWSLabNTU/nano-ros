@@ -5735,12 +5735,14 @@ struct GeneratedScan {
 
 fn scan_generated(
     ws_root: &Path,
+    base_paths: &[PathBuf],
     search: Option<&std::ffi::OsStr>,
 ) -> Result<Option<GeneratedScan>> {
     if !ws_root.join("generated").is_dir() {
         return Ok(None);
     }
-    let Ok((ws_root, scan, build_root)) = scan_for_query(Some(ws_root), Path::new("generated"))
+    let Ok((ws_root, scan, build_root)) =
+        scan_for_query_in(Some(ws_root), base_paths, Path::new("generated"))
     else {
         return Ok(None);
     };
@@ -5760,9 +5762,10 @@ fn scan_generated(
 /// acts on, so the two can never disagree about what moved.
 pub(crate) fn ament_moved_packages(
     ws_root: &Path,
+    base_paths: &[PathBuf],
     search: Option<&std::ffi::OsStr>,
 ) -> Result<Vec<MovedGenerated>> {
-    Ok(scan_generated(ws_root, search)?
+    Ok(scan_generated(ws_root, base_paths, search)?
         .map(|g| g.moved)
         .unwrap_or_default())
 }
@@ -5780,6 +5783,7 @@ pub(crate) fn ament_moved_packages(
 /// that sync cannot scan) has nothing sync generated, and is left alone.
 pub(crate) fn refresh_generated(
     ws_root: &Path,
+    base_paths: &[PathBuf],
     search: Option<&std::ffi::OsStr>,
     dry_run: bool,
 ) -> Result<Vec<String>> {
@@ -5789,7 +5793,7 @@ pub(crate) fn refresh_generated(
         build_root,
         moved,
         unresolved,
-    }) = scan_generated(ws_root, search)?
+    }) = scan_generated(ws_root, base_paths, search)?
     else {
         return Ok(Vec::new());
     };
@@ -6254,8 +6258,17 @@ fn resolves_to_message_package(
 /// (`std_msgs`, `builtin_interfaces`, ...; a closed set, every dependency of
 /// one is another) is generated from those, never from ament, so it needs
 /// none: a cross build on a host with no ROS 2 configures.
-pub(crate) fn needs_ament_for_messages(project: &Path, search: Option<&std::ffi::OsStr>) -> bool {
-    let Ok((_, scan, build_root)) = scan_for_query(Some(project), Path::new("generated")) else {
+///
+/// The packages are the ones sync would scan: under `--base-paths` when the
+/// caller names them (issue 3121), so the decision and C1 agree.
+pub(crate) fn needs_ament_for_messages(
+    project: &Path,
+    base_paths: &[PathBuf],
+    search: Option<&std::ffi::OsStr>,
+) -> bool {
+    let Ok((_, scan, build_root)) =
+        scan_for_query_in(Some(project), base_paths, Path::new("generated"))
+    else {
         // No package layout sync can scan: nothing for it to generate.
         return false;
     };
@@ -8241,12 +8254,22 @@ fn scan_for_query(
     workspace: Option<&Path>,
     build_dir: &Path,
 ) -> Result<(PathBuf, Vec<WsPkg>, PathBuf)> {
+    scan_for_query_in(workspace, &[], build_dir)
+}
+
+/// [`scan_for_query`] over the caller's `--base-paths` (empty: the default
+/// roots), through [`sync_layout`] like `nros sync` (issue 3121).
+fn scan_for_query_in(
+    workspace: Option<&Path>,
+    base_paths: &[PathBuf],
+    build_dir: &Path,
+) -> Result<(PathBuf, Vec<WsPkg>, PathBuf)> {
     let ws_root: PathBuf = match workspace {
         Some(p) => std::fs::canonicalize(p).wrap_err_with(|| format!("ws: {}", p.display()))?,
         None => std::env::current_dir()?,
     };
     let mut scan = Vec::new();
-    match sync_layout(&ws_root, &[], "ws")? {
+    match sync_layout(&ws_root, base_paths, "ws")? {
         SyncLayout::SinglePkg => scan_one_pkg_dir(&ws_root, &mut scan)?,
         SyncLayout::Roots(roots) => scan_workspace(&ws_root, &roots, &mut scan)?,
     }
@@ -10761,7 +10784,11 @@ mod generated_freshness_tests {
     #[test]
     fn refresh_is_a_no_op_without_a_generated_tree() {
         let t = tempfile::tempdir().unwrap();
-        assert!(refresh_generated(t.path(), None, false).unwrap().is_empty());
+        assert!(
+            refresh_generated(t.path(), &[], None, false)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -10776,7 +10803,7 @@ mod generated_freshness_tests {
         )
         .unwrap();
         assert_eq!(
-            refresh_generated(t.path(), None, true).unwrap(),
+            refresh_generated(t.path(), &[], None, true).unwrap(),
             ["my_msgs"]
         );
         assert_eq!(fs::read_to_string(&record).unwrap(), before);
@@ -11267,6 +11294,35 @@ mod sync_edition_tests {
             resolve_sync_edition(None, d.path(), &[], None).unwrap(),
             RosEdition::Humble
         );
+    }
+}
+
+#[cfg(test)]
+mod ament_decision_tests {
+    use super::needs_ament_for_messages;
+    use std::path::PathBuf;
+
+    /// Issue 3121 -- configure's "does C1 need an ament install?" reads the
+    /// packages sync would scan, so a workspace message package reached only
+    /// through `--base-paths` needs one. Without the flag this workspace (no
+    /// `src/`, no root `package.xml`) has no layout, so nothing to generate.
+    #[test]
+    fn a_base_paths_message_package_needs_ament() {
+        let d = tempfile::tempdir().unwrap();
+        let pkg = d.path().join("peers/my_msgs");
+        std::fs::create_dir_all(pkg.join("msg")).unwrap();
+        std::fs::write(pkg.join("msg/Foo.msg"), "int32 a\n").unwrap();
+        std::fs::write(
+            pkg.join("package.xml"),
+            "<package format=\"3\"><name>my_msgs</name><version>0.1.0</version></package>",
+        )
+        .unwrap();
+        assert!(needs_ament_for_messages(
+            d.path(),
+            &[PathBuf::from("peers")],
+            None
+        ));
+        assert!(!needs_ament_for_messages(d.path(), &[], None));
     }
 }
 
