@@ -1,7 +1,8 @@
 ---
 id: 3085
 title: "An installed `nros` cannot create the Zephyr workspace for a board's line: the release ships no line manifest and no verb runs `west init`/`west update`"
-status: open
+status: resolved
+resolved: 2026-12-06
 type: limitation
 severity: medium
 area: [cli, zephyr, setup]
@@ -76,3 +77,33 @@ NROS_ZEPHYR_CREATE_VENV=1 nros setup board <board> --zephyr-workspace <ws>
 
 The last command needs `uv` on PATH for the venv. Without
 `NROS_ZEPHYR_CREATE_VENV=1`, it checks the venv and prints what is missing.
+
+## Resolution
+
+`nros setup board <board> --zephyr-workspace <ws> --init` creates the west
+workspace on the line the board declares. It copies that line's manifest from
+the SDK root into `<ws>/nros/`, checks the line's host preconditions
+(`scripts/zephyr/line-preflight.sh`), then runs `west init -l --mf <manifest>`
+and `west update`: the steps `scripts/zephyr/setup.sh` takes on a checkout.
+A workspace that has `.west/` but no `zephyr/` is completed with `west update`;
+one already holding `zephyr/` is used as it is, and the existing line check
+reads its `zephyr/VERSION`. A workspace created from nano-ros's manifest for
+another line is refused before anything is fetched.
+
+The release now stages `west.yml` and `west-4.4.yml` into `share/nano-ros/`,
+through `scripts/stage-sdk-root.sh`'s `git archive` of the tracked files, so
+they are the files nano-ros's own builds and `check-zephyr-module-allowlist`
+read, never copies. A unit test holds the staging list to
+`ZEPHYR_MANIFEST_LINES`. This also gives an installed `nros build` the
+manifest it reads the zephyr-lang-rust pin from, which it could not read
+before.
+
+The book's west-app chapter uses the option in place of its hand-written 3.7
+manifest, which had already dropped two of the line's modules.
+
+Measured from a root staged by `stage-sdk-root.sh`, with the CLI pointed at it:
+`--init` for `mps2-an385-zephyr` into an empty directory created and updated a
+3.7 workspace, applied the patch set, and the line check passed; a re-run
+fetched nothing. With a 4.4 board, a fetched 3.7 tree was refused by the line
+check, and a never-updated 3.7 workspace was refused by `--init` before any
+fetch.

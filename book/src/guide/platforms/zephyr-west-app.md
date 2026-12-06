@@ -49,37 +49,14 @@ export ZEPHYR_SDK_INSTALL_DIR="$(nros locate tool zephyr-sdk)"
 The directory one level above the root also works. A value that names no SDK
 stops the build.
 
-If you already have a west workspace, skip the next block. This one pins
-Zephyr 3.7 and fetches only the modules nano-ros's boards use. Its last
-project, `zephyr-lang-rust`, is Zephyr's Rust support; leave it out if you
-write no Rust application:
+Have a west workspace already? Skip the next block. It creates one from
+nano-ros's manifest for the board's Zephyr line, with Zephyr's Rust support,
+and applies nano-ros's changes. A workspace for another line is refused
+before any fetch:
 
 ```bash probe=34 track=installed variant=west-app,west-app-cpp,west-app-rust,west-app-flash
-mkdir -p my_zephyr_ws/manifest && cd my_zephyr_ws
-```
-
-```yaml probe=34 track=installed variant=west-app,west-app-cpp,west-app-rust,west-app-flash file=manifest/west.yml
-manifest:
-  remotes:
-    - name: zephyrproject-rtos
-      url-base: https://github.com/zephyrproject-rtos
-  projects:
-    - name: zephyr
-      remote: zephyrproject-rtos
-      revision: v3.7.2
-      import:
-        name-allowlist: [cmsis, picolibc, mbedtls, tinycrypt, mcuboot, net-tools]
-    - name: zephyr-lang-rust
-      remote: zephyrproject-rtos
-      revision: 404fcefdbab0f2711cd342a1fab9d2eda52a1ba9
-      path: modules/lang/rust
-  self:
-    path: manifest
-```
-
-```bash probe=34 track=installed variant=west-app,west-app-cpp,west-app-rust,west-app-flash
-west init -l manifest
-west update --narrow -o=--depth=1
+nros setup board zephyr --zephyr-workspace my_zephyr_ws --init
+cd my_zephyr_ws
 pip3 install --user -r zephyr/scripts/requirements-base.txt
 export ZEPHYR_BASE="$PWD/zephyr"
 ```
@@ -583,13 +560,11 @@ publisher of either kind.
 
 The board here is ST's Nucleo-F767ZI (Zephyr's `nucleo_f767zi`). Its ST-LINK
 debugger is also a USB serial port, so the talker reaches the router over
-that cable with no network on the board: a zenoh serial link. Provision the
-board and add its HAL, `hal_stm32`, to the west workspace:
+that cable with no network on the board: a zenoh serial link. The workspace
+already holds the board's HAL, `hal_stm32`. Provision the board:
 
 ```bash probe=52 track=installed variant=west-app-flash
 nros setup nucleo-f767zi-zephyr --rmw zenoh
-sed -i 's/net-tools]/net-tools, hal_stm32]/' manifest/west.yml
-west update --narrow -o=--depth=1
 nros setup board nucleo-f767zi-zephyr --zephyr-workspace "$PWD"
 ```
 

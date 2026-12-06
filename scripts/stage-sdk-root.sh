@@ -120,6 +120,14 @@
 #                       `$(nros dev sdk root)/integrations/…` (phase-517 W2), which
 #                       without this line names a directory only a checkout
 #                       has. 276 KB.
+#   west.yml           the Zephyr line manifests, one per line (3.7, 4.4).
+#   west-4.4.yml       `nros setup board --init` creates a user's west
+#                       workspace from the board's line's manifest, and
+#                       `nros build` reads the zephyr-lang-rust pin from it. The
+#                       tracked files themselves, so the pins a user gets are
+#                       the ones nano-ros builds against (issue 3085). The CLI's
+#                       `ZEPHYR_MANIFEST_LINES` names them; a unit test holds
+#                       this list to it.
 #   CMakeLists.txt     `_nros_import_once` does `add_subdirectory("${root}")`,
 #                       so the root listfile IS executed by every workspace.
 #   nano_rosConfig.cmake
@@ -211,6 +219,8 @@ packages
 zephyr
 scripts
 integrations
+west.yml
+west-4.4.yml
 CMakeLists.txt
 nano_rosConfig.cmake
 Cargo.toml
@@ -293,6 +303,8 @@ need -f cmake/NanoRosWorkspace.cmake "the workspace modules every user CMakeList
 need -f .nros-ignore "the marker that keeps a walk from above out of this tree (issue 1810)"
 need -f nano_rosConfig.cmake "the find_package(nano_ros) entry point"
 need -d integrations/px4/module-template "the PX4 external-module shell the book copies from the SDK root"
+need -f west.yml "the Zephyr 3.7 manifest nros setup board --init creates a workspace from"
+need -f west-4.4.yml "the Zephyr 4.4 manifest nros setup board --init creates a workspace from"
 need -f CMakeLists.txt "the listfile _nros_import_once add_subdirectory()s"
 need -f Cargo.toml "the workspace manifest every member inherits from"
 need -f Cargo.lock "the resolution this release was built on"
