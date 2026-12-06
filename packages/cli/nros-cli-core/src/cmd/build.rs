@@ -1889,6 +1889,8 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                     >(&raw)
                     .map_err(|e| eyre::eyre!("parsing {}: {e}", toml_path.display()))?;
                     let facade = crate::orchestration::facade::write_facade(
+                        &root,
+                        base_paths,
                         &owned_name,
                         hand_written,
                         &hand_written.join("Cargo.toml"),
@@ -6927,6 +6929,7 @@ fn generate_entry(
         spec.selection = Some(
             crate::orchestration::facade::entry_selection(
                 root,
+                base_paths,
                 &crate::builder::entry::package_name(image_id),
                 &sys,
                 nros_root,

@@ -1537,6 +1537,8 @@ mod tests {
         s.selection = Some(
             crate::orchestration::facade::entry_selection_in(
                 rmws,
+                &root,
+                &[],
                 &package_name(image),
                 sys,
                 &root,
