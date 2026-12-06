@@ -25,53 +25,10 @@
 //! nothing under `target-*` was ever a legitimate hash input.
 //!
 //! Prefix-match, in one place, so the next suffix someone invents is covered
-//! without a fourth copy of the list.
+//! without a fourth copy of the list. The one place is
+//! [`nros_pkg_index::is_build_output_dir`].
 
-/// Directory names that are build output outright.
-const EXACT: &[&str] = &["target", "build", "generated", "metadata", "node_modules"];
-
-/// Prefixes for the suffixed variants (`target-xrce`, `build-zenoh`, …).
-const PREFIXES: &[&str] = &["target-", "build-"];
-
-/// True when a directory of this name holds build output and a source walk
-/// should not descend into it.
-///
-/// Takes the FILE NAME, not a path — callers already have it from `read_dir`.
-pub fn is_build_output_dir(name: &str) -> bool {
-    EXACT.contains(&name) || PREFIXES.iter().any(|p| name.starts_with(p))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::is_build_output_dir;
-
-    #[test]
-    fn plain_build_output_names_are_skipped() {
-        for name in ["target", "build", "generated", "metadata", "node_modules"] {
-            assert!(is_build_output_dir(name), "{name} should be skipped");
-        }
-    }
-
-    #[test]
-    fn suffixed_build_output_names_are_skipped() {
-        // The class that every exact-match walker missed.
-        for name in [
-            "target-zenoh",
-            "target-xrce",
-            "target-cyclonedds",
-            "build-zenoh",
-            "build-workspace-fixtures-nuttx",
-        ] {
-            assert!(is_build_output_dir(name), "{name} should be skipped");
-        }
-    }
-
-    #[test]
-    fn source_directories_are_not_skipped() {
-        // Guard the prefix rule against over-reach: a package legitimately
-        // named `targeting` or `builder` is source, not output.
-        for name in ["src", "targeting", "builder", "targets", "buildings"] {
-            assert!(!is_build_output_dir(name), "{name} should NOT be skipped");
-        }
-    }
-}
+// The predicate lives in `nros-pkg-index`, the leaf crate every walk can
+// reach (the package index and the provider scan included), so there is one
+// list rather than one per crate.
+pub use nros_pkg_index::is_build_output_dir;

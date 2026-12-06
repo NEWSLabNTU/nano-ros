@@ -80,14 +80,11 @@ pub fn is_ignored_dir(dir: &Path) -> bool {
     IGNORE_MARKERS.iter().any(|m| dir.join(m).exists())
 }
 
-/// Directory names skipped during the recursive `package.xml` walk —
-/// build / cache artefacts and source-control internals.
+/// Directory names skipped during the recursive `package.xml` walk besides
+/// build output ([`is_build_output_dir`]): caches and source-control internals.
 const SKIP_DIRS: &[&str] = &[
-    "target",
-    "build",
     ".git",
     ".cargo",
-    "node_modules",
     "__pycache__",
     // Agent worktrees. `.claude/worktrees/<name>/` holds a FULL checkout of
     // this repository, so walking into one finds every package a second time
@@ -106,6 +103,32 @@ const SKIP_DIRS: &[&str] = &[
     // never source.
     ".claude",
 ];
+
+/// Is a directory of this name build output, which a walk looking for packages
+/// must not descend into?
+///
+/// The one predicate for that question: every package walk asks it, rather
+/// than keeping its own list. Exact names (`target`, `build`, `generated`,
+/// `metadata`, `node_modules`) and the suffixed variants this repo's builds
+/// write (`target-zenoh`, `target-fixtures`, `build-zenoh`,
+/// `build-workspace-fixtures-nuttx`).
+///
+/// An exact-match list misses the suffixed ones. A walk that enters them reads
+/// what a concurrent build is writing and deleting, and fails on an entry that
+/// vanished under it.
+///
+/// Takes the file NAME, not a path. A package directory may not be named
+/// `target-*` or `build-*`.
+#[must_use]
+pub fn is_build_output_dir(name: &str) -> bool {
+    BUILD_OUTPUT_EXACT.contains(&name) || BUILD_OUTPUT_PREFIXES.iter().any(|p| name.starts_with(p))
+}
+
+/// Directory names that are build output outright.
+const BUILD_OUTPUT_EXACT: &[&str] = &["target", "build", "generated", "metadata", "node_modules"];
+
+/// Prefixes for the suffixed variants (`target-xrce`, `build-zenoh`, ...).
+const BUILD_OUTPUT_PREFIXES: &[&str] = &["target-", "build-"];
 
 /// In-memory pkg-name → pkg-source-dir index.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -204,19 +227,18 @@ struct CachedEntry {
     mtime: (u64, u32),
 }
 
-/// Build the workspace pkg-index by recursive `package.xml` walk.
+/// Every `package.xml` under `workspace_root`, sorted, skipping build output.
 ///
-/// Writes the result to `$OUT_DIR/.nros-pkg-index.json` when `$OUT_DIR`
-/// is set (build-script context). CLI callers without `$OUT_DIR`
-/// rebuild the index every call — fast enough for hundreds of pkgs.
-pub fn build_pkg_index(workspace_root: &Path) -> Result<PkgIndex> {
-    let workspace_root = workspace_root
-        .canonicalize()
-        .wrap_err_with(|| format!("canonicalize workspace root `{}`", workspace_root.display()))?;
-
+/// `on_entry` sees each entry the walk yields, in walk order; tests use it to
+/// change the tree mid-walk.
+fn find_package_xmls(
+    workspace_root: &Path,
+    on_entry: &mut dyn FnMut(&Path),
+) -> Result<Vec<PathBuf>> {
     let mut package_xml_paths: Vec<PathBuf> = Vec::new();
-    let walker = WalkDir::new(&workspace_root)
+    let walker = WalkDir::new(workspace_root)
         .follow_links(false)
+        .sort_by_file_name()
         .into_iter();
     let filter = |entry: &walkdir::DirEntry| -> bool {
         if entry.depth() == 0 {
@@ -224,11 +246,13 @@ pub fn build_pkg_index(workspace_root: &Path) -> Result<PkgIndex> {
         }
         let file_name = entry.file_name().to_string_lossy();
         if entry.file_type().is_dir() {
-            // Skip well-known build / cache / vcs dirs.
-            if SKIP_DIRS.iter().any(|name| file_name == *name) {
+            // Build output: a fixture build writes `target-fixtures*` beside
+            // the sources while other rows walk the same workspace.
+            if is_build_output_dir(&file_name) {
                 return false;
             }
-            if file_name.starts_with("build-") {
+            // Caches and source-control internals.
+            if SKIP_DIRS.iter().any(|name| file_name == *name) {
                 return false;
             }
             // A dir carrying any ignore marker is opaque to discovery.
@@ -240,8 +264,27 @@ pub fn build_pkg_index(workspace_root: &Path) -> Result<PkgIndex> {
     };
 
     for entry in walker.filter_entry(filter) {
-        let entry = entry
-            .wrap_err_with(|| format!("walk workspace root `{}`", workspace_root.display()))?;
+        let entry = match entry {
+            Ok(entry) => entry,
+            // An entry listed by its parent and gone before the walk reached
+            // it: another build removed it. What is not there holds no
+            // package, so it is skipped rather than failing the whole index.
+            // The root itself is never skipped: a missing root is an error.
+            Err(e) if e.depth() > 0 && vanished(&e) => continue,
+            // The io cause goes in the message itself: a caller that prints
+            // only the top line (`nros::main!`) must still say what failed.
+            Err(e) => {
+                let at = e
+                    .path()
+                    .map(|p| format!(" at `{}`", p.display()))
+                    .unwrap_or_default();
+                bail!(
+                    "walk workspace root `{}`{at}: {e}",
+                    workspace_root.display()
+                );
+            }
+        };
+        on_entry(entry.path());
         if !entry.file_type().is_file() {
             continue;
         }
@@ -251,6 +294,26 @@ pub fn build_pkg_index(workspace_root: &Path) -> Result<PkgIndex> {
     }
     // Deterministic iteration order so the cache is stable.
     package_xml_paths.sort();
+    Ok(package_xml_paths)
+}
+
+/// Did the walk fail only because the entry no longer exists?
+fn vanished(e: &walkdir::Error) -> bool {
+    e.io_error()
+        .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// Build the workspace pkg-index by recursive `package.xml` walk.
+///
+/// Writes the result to `$OUT_DIR/.nros-pkg-index.json` when `$OUT_DIR`
+/// is set (build-script context). CLI callers without `$OUT_DIR`
+/// rebuild the index every call — fast enough for hundreds of pkgs.
+pub fn build_pkg_index(workspace_root: &Path) -> Result<PkgIndex> {
+    let workspace_root = workspace_root
+        .canonicalize()
+        .wrap_err_with(|| format!("canonicalize workspace root `{}`", workspace_root.display()))?;
+
+    let package_xml_paths = find_package_xmls(&workspace_root, &mut |_| {})?;
 
     // Try the OUT_DIR cache first.
     let cache_path = std::env::var_os("OUT_DIR")
@@ -266,8 +329,12 @@ pub fn build_pkg_index(workspace_root: &Path) -> Result<PkgIndex> {
     let mut pkgs: BTreeMap<String, PathBuf> = BTreeMap::new();
     let mut seen_dirs: BTreeSet<PathBuf> = BTreeSet::new();
     for pkg_xml in &package_xml_paths {
-        let name = read_package_xml_name(pkg_xml)
-            .wrap_err_with(|| format!("parse `{}`", pkg_xml.display()))?;
+        let name = match read_package_xml_name(pkg_xml) {
+            Ok(name) => name,
+            // Removed between the walk and the read, as above.
+            Err(_) if !pkg_xml.exists() => continue,
+            Err(e) => return Err(e).wrap_err_with(|| format!("parse `{}`", pkg_xml.display())),
+        };
         let dir = pkg_xml
             .parent()
             .map(Path::to_path_buf)
@@ -587,5 +654,119 @@ mod worktree_tests {
                 "{marker} did not hide the package"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod walk_race_tests {
+    use super::*;
+
+    fn pkg_xml(name: &str) -> String {
+        format!("<package format=\"3\"><name>{name}</name></package>")
+    }
+
+    fn scratch(tag: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!(
+            "nros-pkg-index-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    /// Another build creates and removes directories while the index walks
+    /// the same workspace. A directory listed by its parent and gone before
+    /// the walk reaches it is skipped, and the packages still there are found.
+    #[test]
+    fn a_directory_removed_mid_walk_is_skipped() {
+        let root = scratch("race");
+        for (dir, name) in [("a_pkg", "a_pkg"), ("z_pkg", "z_pkg")] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+            std::fs::write(root.join(dir).join("package.xml"), pkg_xml(name)).unwrap();
+        }
+        // Build output another row is writing, with a nested dir so the walk
+        // must open it after its parent listed it.
+        std::fs::create_dir_all(root.join("m_out/deep/deeper")).unwrap();
+
+        let gone = root.join("m_out");
+        let mut fired = false;
+        let found = find_package_xmls(&root, &mut |p: &Path| {
+            // The walk is sorted, so `a_pkg` comes before `m_out`, which the
+            // parent has already listed by then.
+            if !fired && p.ends_with("a_pkg") {
+                fired = true;
+                std::fs::create_dir_all(root.join("b_new/inner")).unwrap();
+                std::fs::remove_dir_all(&gone).unwrap();
+            }
+        })
+        .expect("a vanished directory must not fail the walk");
+        assert!(fired, "the hook never ran, so nothing was removed mid-walk");
+
+        let names: Vec<String> = found
+            .iter()
+            .map(|p| {
+                p.parent()
+                    .unwrap()
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(names, ["a_pkg", "z_pkg"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The walk still fails when the root itself does not exist.
+    #[test]
+    fn a_missing_root_is_still_an_error() {
+        let root = scratch("noroot");
+        let missing = root.join("not-there");
+        assert!(find_package_xmls(&missing, &mut |_| {}).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn build_output_names_are_build_output() {
+        for name in [
+            "target",
+            "build",
+            "generated",
+            "metadata",
+            "node_modules",
+            "target-zenoh",
+            "target-fixtures-xrce",
+            "build-zenoh",
+            "build-workspace-fixtures-nuttx",
+        ] {
+            assert!(is_build_output_dir(name), "{name} should be build output");
+        }
+        // The prefix rule does not reach a source name that merely starts alike.
+        for name in ["src", "targeting", "builder", "targets", "buildings"] {
+            assert!(
+                !is_build_output_dir(name),
+                "{name} should NOT be build output"
+            );
+        }
+    }
+
+    /// A cargo target dir with a suffix (`target-fixtures`) is build output,
+    /// like `target` and `build-<x>`, and is not walked.
+    #[test]
+    fn a_suffixed_target_dir_is_not_walked() {
+        let root = scratch("target");
+        std::fs::create_dir_all(root.join("src/real")).unwrap();
+        std::fs::write(root.join("src/real/package.xml"), pkg_xml("real")).unwrap();
+        let out = root.join("target-fixtures/debug/deps/x");
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(out.join("package.xml"), pkg_xml("real")).unwrap();
+
+        let index = build_pkg_index(&root).expect("no duplicate from build output");
+        assert!(index.resolve_pkg("real").unwrap().ends_with("src/real"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
