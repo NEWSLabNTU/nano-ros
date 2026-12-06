@@ -1716,6 +1716,12 @@ pub struct SourcePackage {
     /// the board provisions.
     #[serde(default)]
     pub system: Vec<String>,
+    /// Issue 2533 -- why this pin is an INTEROP decision (the tree must match
+    /// what a peer ships, e.g. the Cyclone DDS ROS ships). Present, an
+    /// override that replaces the pinned tree is announced by every build
+    /// road (`nros_build_paths::locate::interop_override`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interop: Option<String>,
 }
 
 /// One python dependency a `[source.*]` tree's own code declares — issue 1483.
@@ -1770,6 +1776,7 @@ impl Default for SourcePackage {
             check: None,
             python: BTreeMap::new(),
             system: Vec::new(),
+            interop: None,
         }
     }
 }

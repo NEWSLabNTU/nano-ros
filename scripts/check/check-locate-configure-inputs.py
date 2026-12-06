@@ -23,6 +23,14 @@ This gate holds that shape:
      (issue 3029); and a stated input that does not exist is not registered,
      so a missing file cannot make every build re-configure.
 
+  4. self-test, issue 2533: an override of a tree pinned for INTEROP
+     (`interop = "<why>"` on its row) prints ONE `nano-ros: <name> source
+     <path> via <rung> (overrides the interop pin <pin>: <why>)` line per
+     configure, whether the ladder answered it (the CLI's judged
+     `NROS_LOCATE_INTEROP_NOTE_<ROW>`) or a `-D<VAR>` the ladder never saw
+     did; a `-D` naming a pinned tree, by any spelling, and a row with no
+     `interop` print nothing.
+
 What the CLI states for each rung is the Rust side's test
 (`locate::watch_inputs`); what no file states (an environment variable, a
 checkout's uncommitted edits) is `nros build`'s re-ask
@@ -171,14 +179,92 @@ def cmake_self_test() -> None:
             tree_a, tree_b = tree_b, tree_a
 
 
+ANNOUNCE = "overrides the interop pin"
+
+
+def interop_self_test() -> None:
+    """Issue 2533: the cmake half of the interop announcement."""
+    with tempfile.TemporaryDirectory() as t:
+        t = Path(t)
+        pinned, other, freertos = t / "co" / "cyclonedds", t / "mine", t / "my-freertos"
+        for d in (pinned, other, freertos):
+            d.mkdir(parents=True)
+        note = t / "note"            # the ladder's judged note, or empty
+        why = "an image must speak the Cyclone DDS that ROS 2 ships"
+        fake = t / "nros"
+        fake.write_text(
+            "#!/bin/sh\n"
+            f'echo "set(NROS_LOCATE_CYCLONEDDS_SRC \\"{pinned}\\")"\n'
+            f'echo "set(NROS_LOCATE_ENV_CYCLONEDDS_SOURCE_DIR \\"{pinned}\\")"\n'
+            'echo "set(NROS_LOCATE_ENV_ROW_CYCLONEDDS_SOURCE_DIR \\"CYCLONEDDS_SRC\\")"\n'
+            f'echo "set(NROS_LOCATE_INTEROP_CYCLONEDDS_SRC \\"{why}\\")"\n'
+            'echo "set(NROS_LOCATE_INTEROP_NAME_CYCLONEDDS_SRC \\"cyclonedds-src\\")"\n'
+            'echo "set(NROS_LOCATE_INTEROP_PIN_CYCLONEDDS_SRC \\"0.10.5-nros1 (05b3c9ed)\\")"\n'
+            f'echo "set(NROS_LOCATE_INTEROP_PINNED_CYCLONEDDS_SRC \\"{pinned}\\")"\n'
+            'echo "set(NROS_LOCATE_INTEROP_ENV_CYCLONEDDS_SOURCE_DIR \\"CYCLONEDDS_SRC\\")"\n'
+            f'[ -s {note} ] && echo "set(NROS_LOCATE_INTEROP_NOTE_CYCLONEDDS_SRC \\"$(cat {note})\\")"\n'
+            f'echo "set(NROS_LOCATE_FREERTOS_KERNEL \\"{t}\\")"\n'
+            f'echo "set(NROS_LOCATE_ENV_FREERTOS_DIR \\"{t}\\")"\n'
+            'echo "set(NROS_LOCATE_ENV_ROW_FREERTOS_DIR \\"FREERTOS_KERNEL\\")"\n'
+            'echo "set(NROS_LOCATE_PROJECT \\"\\")"\n'
+            "exit 0\n")
+        fake.chmod(0o755)
+        src = t / "src"
+        src.mkdir()
+        (src / "CMakeLists.txt").write_text(
+            "cmake_minimum_required(VERSION 3.22)\n"
+            "project(locate_interop_probe NONE)\n"
+            f'include("{ROOT / MODULE}")\n'
+            # Asked twice: still one line.
+            "nros_locate_var(CYCLONEDDS_SOURCE_DIR)\n"
+            "nros_locate_var(CYCLONEDDS_SOURCE_DIR)\n"
+            "if(PROBE_SOURCE)\n"
+            "  nros_locate_source(_c cyclonedds-src)\n"
+            "  nros_locate_source(_c cyclonedds-src)\n"
+            "endif()\n"
+            "nros_locate_var(FREERTOS_DIR)\n")
+        env = dict(os.environ, NROS_CLI=str(fake))
+        for v in ("CYCLONEDDS_SOURCE_DIR", "FREERTOS_DIR"):
+            env.pop(v, None)
+        n = 0
+
+        def configure(*defs: str) -> list[str]:
+            nonlocal n
+            n += 1
+            out = run(["cmake", "-S", str(src), "-B", str(t / f"b{n}"), "-G", "Ninja", *defs], t, env)
+            return [l for l in out.splitlines() if ANNOUNCE in l]
+
+        expect = (f"-- nano-ros: cyclonedds-src source {other.resolve()} via arg "
+                  f"(overrides the interop pin 0.10.5-nros1 (05b3c9ed): {why})")
+        lines = configure(f"-DCYCLONEDDS_SOURCE_DIR={other}")
+        assert lines == [expect], f"a -D over the interop pin: {lines}"
+        dotted = pinned.parent / ".." / pinned.parent.name / pinned.name
+        lines = configure(f"-DCYCLONEDDS_SOURCE_DIR={dotted}")
+        assert lines == [], f"a -D naming the pinned tree announced: {lines}"
+        lines = configure(f"-DFREERTOS_DIR={freertos}")
+        assert lines == [], f"a row with no interop announced: {lines}"
+        assert configure() == [], "the ladder's pinned answer announced"
+        assert configure("-DPROBE_SOURCE=ON") == [], "the ladder's pinned answer announced"
+        ladder = f"cyclonedds-src source {other} via env ({ANNOUNCE} 0.10.5-nros1 (05b3c9ed): {why})"
+        note.write_text(ladder)
+        lines = configure()
+        assert lines == [f"-- nano-ros: {ladder}"], f"nros_locate_var, the ladder's override: {lines}"
+        # nros_locate_source alone (the variable names the pinned tree, so
+        # nros_locate_var says nothing).
+        lines = configure("-DPROBE_SOURCE=ON", f"-DCYCLONEDDS_SOURCE_DIR={pinned}")
+        assert lines == [f"-- nano-ros: {ladder}"], f"nros_locate_source, the ladder's override: {lines}"
+
+
 def main() -> int:
     static_self_test()
     try:
         cmake_self_test()
+        interop_self_test()
     except AssertionError as e:
         print(f"check-locate-configure-inputs self-test: FAILED — {e}", file=sys.stderr)
         return 1
-    print("check-locate-configure-inputs self-test: OK (6 scan cases, cmake re-configure on 2 input kinds and none on an unasked row)")
+    print("check-locate-configure-inputs self-test: OK (6 scan cases, cmake re-configure on 2 input kinds "
+          "and none on an unasked row, 7 interop-override cases)")
     files = {p: (ROOT / p).read_text(errors="replace") for p in tracked_cmake()}
     errs = scan(files)
     if errs:

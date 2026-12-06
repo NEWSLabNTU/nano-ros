@@ -99,6 +99,7 @@ pub fn locate_row(name: &str, s: &SourcePackage) -> nros_build_paths::locate::Ro
         submodule: s.submodule.is_some(),
         builds_in_place: s.builds_in_place,
         provided: false,
+        interop: s.interop.clone(),
     }
 }
 
@@ -4385,6 +4386,7 @@ mod tests {
             python: Default::default(),
             // Provisioning does not read it (issue 2068: only the plan does).
             system: Vec::new(),
+            interop: None,
         };
         assert_eq!(
             provision_source("lwip", &clone, &ws, false, None).unwrap(),
@@ -4522,6 +4524,7 @@ mod tests {
             python: Default::default(),
             // Provisioning does not read it (issue 2068: only the plan does).
             system: Vec::new(),
+            interop: None,
         }
     }
 
