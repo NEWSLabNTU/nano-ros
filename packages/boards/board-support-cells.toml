@@ -1799,3 +1799,25 @@ at = ["Px4", "Rust", "Xrce", "Pubsub", "Example"]
 status = '''
 Gated("`just build px4` then `just test px4` — the leaves need the \
                 PX4-Autopilot `.msg` tree (`just px4 setup`), which no CI runner carries")'''
+
+[[cell]]
+comment = '''
+// Issue 2837 — the stock templates as `nros new` scaffolds them for a board
+// (a book chapter's board, the stack-floor table's images), built by the rows
+// `fixtures-manifest.py` derives from `scripts/lib/template_scaffolds.py`.
+// The other scaffold coordinates already have a cell.
+'''
+at = ["QemuBaremetal", "C", "Zenoh", "EntryPubsub", "Workspace"]
+status = 'BuildOnly(TEMPLATE_SCAFFOLD_BUILD)'
+
+[[cell]]
+at = ["QemuBaremetal", "Cpp", "Zenoh", "EntryPubsub", "Workspace"]
+status = 'BuildOnly(TEMPLATE_SCAFFOLD_BUILD)'
+
+[[cell]]
+at = ["FreertosPosix", "Rust", "Cyclonedds", "EntryPubsub", "Workspace"]
+status = 'BuildOnly(TEMPLATE_SCAFFOLD_BUILD)'
+
+[[cell]]
+at = ["FreertosPosix", "Cpp", "Zenoh", "EntryPubsub", "Workspace"]
+status = 'BuildOnly(TEMPLATE_SCAFFOLD_BUILD)'

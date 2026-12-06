@@ -120,3 +120,40 @@ gate fails once the image builds.
 
 **Approved 2026-11-27 (manager):** nightly first; part 3 moves to the merge
 queue only after a nightly measures it under the shards' 50 min cap.
+
+## Route changed (2026-12-01, manager): fixture rows, in two stages
+
+The set above is kept: floor-table template images, book-chapter boards, and
+host role × language, read by one reader (`scripts/lib/template_scaffolds.py`).
+So is the refusal list (`config/template-scaffold-refusals.toml`, each entry
+with a reason and an issue). What changed is where they are built.
+
+Each scaffold is now a derived `[[workspace_fixture]]` row
+(`scaffold_rows` in `scripts/build/fixtures-manifest.py`), not a step of
+`check-template-copy-out`. Before the builder lists its rows,
+`scripts/build/scaffold-fixtures.py` runs `nros new` into the row's ignored
+`build/scaffolds/<name>`. The builder then builds the row with `nros build`,
+like any workspace row. The lane is the board's `[board_example_lanes]` entry,
+the same fact the board examples use. A C/C++ row not yet scaffolded has a
+NAMED unknown build dir, so it stays unattributable until the step has run;
+it never gets a default.
+
+Why: the rows get the lane machinery, the `lane-boards` provisioning and the
+stale checks with no second spelling. Nothing generated is committed. The
+board examples ARE committed, but only because users copy them from an
+installed package.
+
+Fixture rows are built by the fixture lanes (tier 1, tier 2, the nightly),
+never by the PR or merge-queue `ci gate`. So they start outside the queue's
+latency, as the manager required.
+
+- **Stage A** (first PR): the reader, the refusals, the step, and the rows on
+  every non-west lane: the 21 host images and 15 more on freertos-posix,
+  baremetal, freertos and threadx-linux.
+- **Stage B**: the Zephyr west rows, reusing the board examples' west-leaf
+  plumbing (`west_leaf_fields.py`, the build-only west row). They include the
+  acceptance image `action-server/rust/zenoh@nucleo-f767zi-zephyr`. Issue
+  2772's fix (#4843, merged 2026-11-29) should make it build, and stage B is
+  what proves it in CI.
+
+This issue closes with stage B.

@@ -105,6 +105,15 @@ def self_test() -> list[str]:
 
     for e in wanted:
         rid = e.get("id")
+        if e.get("scaffold"):
+            # Issue 2837 -- a stock-template scaffold row owns its dir: with no
+            # CLI (or no project yet) that dir is its root, and it is skippable
+            # like every workspace row, attributed by id. Held to THAT rule.
+            if fm.row_artifact_root(e) != e["dir"].rstrip("/"):
+                errors.append(f"self-test: scaffold row {rid}'s root is not its own dir")
+            if not fm.row_is_lane_skippable(e, rows, kind="workspace_fixture"):
+                errors.append(f"self-test: a lane may never omit scaffold row {rid}")
+            continue
         if not e.get(fm.BUILD_DIR_UNKNOWN) or "build_subdir" in e:
             errors.append(f"self-test: no CLI, but {rid} has a build dir {e.get('build_subdir')!r}")
         if fm.row_artifact_root(e) != "":
@@ -141,6 +150,11 @@ def main() -> int:
     fm = manifest_module()
     rows = fm.load_workspace_fixtures(str(MANIFEST))
     wanted = [e for e in rows if fm.wants_derived_build_dir(e)]
+    # Issue 2837 -- a stock-template scaffold row's project is written at
+    # build time, so before then its build dir cannot be asked of any CLI. It
+    # is counted, never a reason to call the rest unverified.
+    pending = [e for e in wanted if e.get(fm.SCAFFOLD_PENDING)]
+    wanted = [e for e in wanted if not e.get(fm.SCAFFOLD_PENDING)]
     unknown = [e for e in wanted if e.get(fm.BUILD_DIR_UNKNOWN)]
     if unknown:
         import check_skip
@@ -150,7 +164,8 @@ def main() -> int:
     if missing:
         print(f"{NAME}: no derived build dir for: {', '.join(missing)}", file=sys.stderr)
         return 1
-    print(f"{NAME}: OK ({len(wanted)} generated cmake image row(s), each build dir from the CLI; self-test passed)")
+    note = f"; {len(pending)} scaffold row(s) not yet scaffolded, asked when built" if pending else ""
+    print(f"{NAME}: OK ({len(wanted)} generated cmake image row(s), each build dir from the CLI{note}; self-test passed)")
     return 0
 
 
