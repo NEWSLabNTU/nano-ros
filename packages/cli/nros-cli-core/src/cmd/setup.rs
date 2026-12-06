@@ -256,6 +256,16 @@ pub struct BoardSetupArgs {
     /// Resolve + print the provisioning plan without fetching/patching.
     #[arg(long)]
     pub dry_run: bool,
+
+    /// Create the west workspace first, on the Zephyr line the board
+    /// declares: `west init` from that line's manifest (shipped with
+    /// nano-ros, the one its own builds use), then `west update`. A workspace
+    /// that exists but was never updated is completed with `west update`; one
+    /// already holding `zephyr/` is used as it is. A workspace created for
+    /// another line is refused before anything is fetched. Needs `west` on
+    /// PATH and `--zephyr-workspace <dir>`.
+    #[arg(long)]
+    pub init: bool,
 }
 
 /// Which ONE arm of `nros setup` an invocation runs (issue 1935).
@@ -1351,6 +1361,167 @@ fn board_setup_zephyr_workspace(
     Ok((ws, label))
 }
 
+/// The directory under the workspace that holds the line's manifest, as west's
+/// manifest repository. `self: path:` in both line manifests says `nros`.
+const ZEPHYR_MANIFEST_PROJECT_DIR: &str = "nros";
+
+// Issue 3085.
+/// What `nros setup board --init` does to a workspace.
+#[derive(Debug, PartialEq, Eq)]
+enum ZephyrWsInit {
+    /// `zephyr/` is there: nothing is fetched; the line check that follows
+    /// still runs.
+    Present,
+    /// `.west/` is there and `zephyr/` is not: `west update` completes it.
+    Update,
+    /// No west workspace yet: `west init -l` from the line's manifest, then
+    /// `west update`.
+    Create,
+}
+
+/// Decide what `--init` does for `zephyr_line` at `ws`, and name the line's
+/// manifest file. Reads only the workspace, so it refuses a workspace made for
+/// another line before anything is fetched.
+fn zephyr_ws_init_plan(ws: &Path, zephyr_line: &str) -> Result<(ZephyrWsInit, &'static str)> {
+    use crate::orchestration::sdk_index::ZEPHYR_MANIFEST_LINES;
+    let Some(&(_, manifest)) = ZEPHYR_MANIFEST_LINES
+        .iter()
+        .find(|(line, _)| *line == zephyr_line)
+    else {
+        let known: Vec<&str> = ZEPHYR_MANIFEST_LINES.iter().map(|(l, _)| *l).collect();
+        bail!(
+            "nros setup board --init: nano-ros carries no west manifest for Zephyr \
+             {zephyr_line} (lines: {}).",
+            known.join(", ")
+        );
+    };
+    if ws.join("zephyr").is_dir() {
+        return Ok((ZephyrWsInit::Present, manifest));
+    }
+    if ws.join(".west").is_dir() {
+        let config = std::fs::read_to_string(ws.join(".west").join("config")).unwrap_or_default();
+        let file = crate::cmd::build::west_config_value(&config, "manifest", "file")
+            .unwrap_or_else(|| "west.yml".to_string());
+        // Only nano-ros's own line manifests say which line they are; a user's
+        // own manifest is updated, and the line check after the fetch reads
+        // what it brought.
+        if let Some((other, _)) = ZEPHYR_MANIFEST_LINES
+            .iter()
+            .find(|(line, f)| *f == file && *line != zephyr_line)
+        {
+            bail!(
+                "nros setup board --init: the west workspace {} was created from `{file}`, \
+                 nano-ros's Zephyr {other} manifest, but this board declares Zephyr \
+                 {zephyr_line}. Nothing was fetched. Pass a different --zephyr-workspace \
+                 directory for the {zephyr_line} line.",
+                ws.display()
+            );
+        }
+        return Ok((ZephyrWsInit::Update, manifest));
+    }
+    Ok((ZephyrWsInit::Create, manifest))
+}
+
+/// Run one step of `--init`, with the user's terminal, failing on a non-zero
+/// exit. A missing `west` is named, not reported as an OS error.
+fn run_init_step(cmd: &mut std::process::Command, what: &str) -> Result<()> {
+    eprintln!("      $ {what}");
+    let status = match cmd.status() {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => bail!(
+            "nros setup board --init: `{what}` could not start: its program is not on \
+             PATH. West is Zephyr's own tool: install it with `pip install west`."
+        ),
+        Err(e) => return Err(eyre::eyre!("nros setup board --init: run `{what}`: {e}")),
+    };
+    if !status.success() {
+        bail!("nros setup board --init: `{what}` failed ({status})");
+    }
+    Ok(())
+}
+
+// Issue 3085.
+/// `nros setup board --init`: create or complete the west
+/// workspace at `ws` on `zephyr_line`, the same steps `scripts/zephyr/setup.sh`
+/// takes on a checkout. The manifest is the SDK root's own line manifest, so
+/// the pins have one source. Returns whether `zephyr/` is there afterwards
+/// (`false` only on a dry run that would have fetched it).
+fn init_zephyr_workspace(root: &Path, ws: &Path, zephyr_line: &str, dry_run: bool) -> Result<bool> {
+    use std::process::Command;
+    let (plan, manifest) = zephyr_ws_init_plan(ws, zephyr_line)?;
+    let update = || {
+        run_init_step(
+            Command::new("west").arg("update").current_dir(ws),
+            "west update",
+        )
+    };
+    match plan {
+        ZephyrWsInit::Present => {
+            eprintln!(
+                "  (init) {} already holds zephyr/: nothing to fetch",
+                ws.display()
+            );
+            Ok(true)
+        }
+        ZephyrWsInit::Update => {
+            eprintln!(
+                "  (init) {} is a west workspace with no zephyr/ yet: west update",
+                ws.display()
+            );
+            if dry_run {
+                return Ok(false);
+            }
+            update()?;
+            Ok(true)
+        }
+        ZephyrWsInit::Create => {
+            let src = root.join(manifest);
+            if !src.is_file() {
+                bail!(
+                    "nros setup board --init: this nano-ros carries no {manifest} at {} \
+                     (the Zephyr {zephyr_line} manifest). A release older than this \
+                     option does not ship it.",
+                    src.display()
+                );
+            }
+            let project = ws.join(ZEPHYR_MANIFEST_PROJECT_DIR);
+            let preflight = root.join("scripts/zephyr/line-preflight.sh");
+            eprintln!(
+                "  (init) new west workspace at {} on Zephyr {zephyr_line}, from {}",
+                ws.display(),
+                src.display()
+            );
+            if dry_run {
+                eprintln!(
+                    "      would copy {manifest} to {}, check the line's host \
+                     preconditions, then `west init -l --mf {manifest}` and `west update`",
+                    project.display()
+                );
+                return Ok(false);
+            }
+            std::fs::create_dir_all(&project)
+                .wrap_err_with(|| format!("create {}", project.display()))?;
+            std::fs::copy(&src, project.join(manifest))
+                .wrap_err_with(|| format!("copy {} into {}", src.display(), project.display()))?;
+            // The line's host preconditions (the 4.4 line's Python 3.12 venv)
+            // need nothing from the fetch, so they are checked before it.
+            run_init_step(
+                Command::new("bash").arg(&preflight).arg(manifest).arg(ws),
+                &format!("bash {} {manifest} {}", preflight.display(), ws.display()),
+            )?;
+            run_init_step(
+                Command::new("west")
+                    .args(["init", "-l", "--mf", manifest])
+                    .arg(&project)
+                    .current_dir(ws),
+                &format!("west init -l --mf {manifest} {}", project.display()),
+            )?;
+            update()?;
+            Ok(true)
+        }
+    }
+}
+
 fn verify_zephyr_line(zephyr_ws: &Path, zephyr_line: &str) -> Result<()> {
     let version_file = zephyr_ws.join("zephyr").join("VERSION");
     let text = match std::fs::read_to_string(&version_file) {
@@ -1436,15 +1607,6 @@ fn run_board(args: BoardSetupArgs) -> Result<()> {
             zephyr_ws.display()
         );
     }
-    if !zephyr_ws.join("zephyr").is_dir() {
-        bail!(
-            "nros setup board: --zephyr-workspace `{}` does not look like a Zephyr \
-             workspace (no `zephyr/` subdir). Point it at the consumer's west \
-             topdir (the tree containing `zephyr/` + `modules/`).",
-            zephyr_ws.display()
-        );
-    }
-
     // 3. Read the board's provisioning contract.
     //
     //    RFC-0064 R5 D6 — from the DESCRIPTOR, resolved through the board
@@ -1474,6 +1636,29 @@ fn run_board(args: BoardSetupArgs) -> Result<()> {
             args.name
         );
     };
+
+    // Issue 3085 -- `--init` creates (or completes) the west workspace from the
+    // line's own manifest. It runs after the line is known and before the
+    // tree is required, so the line is the board's, never the user's guess.
+    if args.init {
+        let fetched = init_zephyr_workspace(&root, zephyr_ws, zephyr_line, args.dry_run)?;
+        if args.dry_run && !fetched {
+            eprintln!(
+                "  (--dry-run: the remaining steps need the fetched tree; re-run without \
+                 --dry-run)"
+            );
+            return Ok(());
+        }
+    }
+    if !zephyr_ws.join("zephyr").is_dir() {
+        bail!(
+            "nros setup board: --zephyr-workspace `{}` does not look like a Zephyr \
+             workspace (no `zephyr/` subdir). Point it at the consumer's west \
+             topdir (the tree containing `zephyr/` + `modules/`), or add --init to \
+             create one on the board's Zephyr line.",
+            zephyr_ws.display()
+        );
+    }
 
     // Verify the consumer's Zephyr matches the board's declared line BEFORE
     // touching the tree — the line-specific patch set + nano-ros's
@@ -8715,5 +8900,125 @@ mod declared_board_tests {
             .to_string();
         assert!(err.contains("freertos-kernal"), "{err}");
         assert!(!index.board.contains_key("acme-typo"));
+    }
+}
+
+// Issue 3085 -- `nros setup board --init`.
+#[cfg(test)]
+mod zephyr_ws_init_tests {
+    use super::*;
+    use crate::orchestration::sdk_index::ZEPHYR_MANIFEST_LINES;
+
+    fn west_ws(dir: &Path, manifest_file: &str) {
+        std::fs::create_dir_all(dir.join(".west")).unwrap();
+        std::fs::write(
+            dir.join(".west/config"),
+            format!("[manifest]\npath = nros\nfile = {manifest_file}\n"),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn an_empty_directory_is_created_from_the_lines_own_manifest() {
+        let t = tempfile::tempdir().unwrap();
+        for (line, file) in ZEPHYR_MANIFEST_LINES {
+            assert_eq!(
+                zephyr_ws_init_plan(t.path(), line).unwrap(),
+                (ZephyrWsInit::Create, *file)
+            );
+        }
+        // A directory that does not exist yet is created too.
+        assert_eq!(
+            zephyr_ws_init_plan(&t.path().join("new"), "4.4").unwrap().0,
+            ZephyrWsInit::Create
+        );
+    }
+
+    #[test]
+    fn a_tree_holding_zephyr_is_used_as_it_is() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(t.path().join("zephyr")).unwrap();
+        // Even with another line's manifest recorded: the line check after
+        // this reads zephyr/VERSION, which is the authority on a fetched tree.
+        west_ws(t.path(), "west.yml");
+        assert_eq!(
+            zephyr_ws_init_plan(t.path(), "4.4").unwrap().0,
+            ZephyrWsInit::Present
+        );
+    }
+
+    #[test]
+    fn a_workspace_never_updated_is_completed() {
+        let t = tempfile::tempdir().unwrap();
+        west_ws(t.path(), "west-4.4.yml");
+        assert_eq!(
+            zephyr_ws_init_plan(t.path(), "4.4").unwrap(),
+            (ZephyrWsInit::Update, "west-4.4.yml")
+        );
+        // A user's own manifest says nothing about its line, so it is updated.
+        let u = tempfile::tempdir().unwrap();
+        west_ws(u.path(), "my-app.yml");
+        assert_eq!(
+            zephyr_ws_init_plan(u.path(), "3.7").unwrap().0,
+            ZephyrWsInit::Update
+        );
+    }
+
+    #[test]
+    fn a_workspace_made_for_another_line_is_refused_before_any_fetch() {
+        let t = tempfile::tempdir().unwrap();
+        west_ws(t.path(), "west.yml");
+        let err = zephyr_ws_init_plan(t.path(), "4.4")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("west.yml"), "{err}");
+        assert!(err.contains("Zephyr 3.7"), "{err}");
+        assert!(err.contains("declares Zephyr 4.4"), "{err}");
+        assert!(err.contains("Nothing was fetched"), "{err}");
+    }
+
+    #[test]
+    fn an_unknown_line_names_the_lines_carried() {
+        let t = tempfile::tempdir().unwrap();
+        let err = zephyr_ws_init_plan(t.path(), "9.9")
+            .unwrap_err()
+            .to_string();
+        for (line, _) in ZEPHYR_MANIFEST_LINES {
+            assert!(err.contains(line), "{err}");
+        }
+    }
+
+    #[test]
+    fn a_dry_run_fetches_nothing_and_writes_nothing() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let t = tempfile::tempdir().unwrap();
+        let ws = t.path().join("ws");
+        assert!(!init_zephyr_workspace(&root, &ws, "4.4", true).unwrap());
+        assert!(!ws.exists(), "a dry run created {}", ws.display());
+    }
+
+    /// The installed path reads every line manifest from the SDK root, so the
+    /// release must stage each one -- the tracked file itself, through the
+    /// staging script's `git archive`, never a copy that could drift.
+    #[test]
+    fn the_release_stages_every_line_manifest() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let script = std::fs::read_to_string(root.join("scripts/stage-sdk-root.sh")).unwrap();
+        let paths = script
+            .split("PATHS=\"")
+            .nth(1)
+            .and_then(|s| s.split('"').next())
+            .expect("stage-sdk-root.sh has a PATHS list");
+        for (line, file) in ZEPHYR_MANIFEST_LINES {
+            assert!(
+                paths.lines().any(|p| p.trim() == *file),
+                "the Zephyr {line} manifest {file} is not in stage-sdk-root.sh's PATHS"
+            );
+            assert!(
+                script.contains(&format!("need -f {file} ")),
+                "stage-sdk-root.sh does not verify it staged {file}"
+            );
+            assert!(root.join(file).is_file(), "{file} is not at the repo root");
+        }
     }
 }

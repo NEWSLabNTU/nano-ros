@@ -11392,7 +11392,7 @@ fn project_west_zephyr(root: &std::path::Path) -> Option<(PathBuf, PathBuf)> {
 }
 
 /// One `key = value` of one `[section]` of a west config file (INI).
-fn west_config_value(text: &str, section: &str, key: &str) -> Option<String> {
+pub(crate) fn west_config_value(text: &str, section: &str, key: &str) -> Option<String> {
     let mut in_section = false;
     for line in text.lines() {
         let line = line.trim();

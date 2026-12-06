@@ -347,9 +347,29 @@ curl -fsSL file://$RELEASE_MOUNT/install.sh | NROS_INSTALL_URL=file://$RELEASE_M
         # `nros run` steps, so it verifies like any platform chapter.
         if [[ -n "$NROS_TWIN_KIND" && -z "$NROS_TWIN_CHAPTER_RUN" ]]; then
             VERIFIER="verify-installed-twin.sh"
+            # The chapter's workspace comes from `nros setup board --init`,
+            # i.e. the line manifest the release ships, so the twin's modules
+            # must already be in its allowlist; there is no hand-written
+            # manifest left to add them to (issue 3085).
+            # shellcheck source=../lib/grep-q.sh
+            . "$REPO_ROOT/scripts/lib/grep-q.sh"
+            for twin_module in $NROS_TWIN_MODULES; do
+                rc=0
+                nros_grep_q -E "^ *- ${twin_module}\$" "$REPO_ROOT/west.yml" || rc=$?
+                case $rc in
+                    0) ;;
+                    1)
+                        echo "probe: [UNMET PRECONDITION] twin $NROS_TWIN_BOARD needs Zephyr module '$twin_module', which west.yml's allowlist does not fetch. Add it to the module's lines in nros-sdk-index.toml and mirror the manifest." >&2
+                        exit 1
+                        ;;
+                    *)
+                        echo "probe: could not read $REPO_ROOT/west.yml (grep exit $rc)" >&2
+                        exit 2
+                        ;;
+                esac
+            done
             TWIN_SUBST=(
                 --subst "nros setup zephyr --rmw zenoh:::nros setup $NROS_TWIN_BOARD --rmw zenoh"
-                --subst "mcuboot, net-tools]:::mcuboot, net-tools, ${NROS_TWIN_MODULES// /, }]"
                 --prelude "$SCRIPT_DIR/twin/$NROS_TWIN_KIND.sh"
                 --prelude "$SCRIPT_DIR/twin/smoke.sh"
             )

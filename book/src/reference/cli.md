@@ -413,6 +413,9 @@ Options:
       --dry-run
           Resolve + print the provisioning plan without fetching/patching
 
+      --init
+          Create the west workspace first, on the Zephyr line the board declares: `west init` from that line's manifest (shipped with nano-ros, the one its own builds use), then `west update`. A workspace that exists but was never updated is completed with `west update`; one already holding `zephyr/` is used as it is. A workspace created for another line is refused before anything is fetched. Needs `west` on PATH and `--zephyr-workspace <dir>`
+
   -h, --help
           Print help (see a summary with '-h')
 

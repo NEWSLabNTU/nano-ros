@@ -247,6 +247,14 @@ RUST_SANCTIONED = "module_arg("
 RUST_FN = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s", re.M)
 # `west --version` is a probe, not a build.
 RUST_PROBE = re.compile(r'"--version"')
+# A west call whose FIRST argument is a workspace sub-command is not a build:
+# `nros setup board --init` runs `west init` / `west update` (issue 3085), and
+# neither configures an image, so neither has a module to name. Keyed on the
+# argument written on the call itself, never on the enclosing function, so a
+# build in the same function is still harvested.
+RUST_WORKSPACE_VERB = re.compile(
+    r'^\w+::new\(\s*"west"\s*\)\s*\.args?\(\s*\[?\s*"(?:init|update)"'
+)
 
 
 def rust_commands(text: str):
@@ -260,7 +268,8 @@ def rust_commands(text: str):
     body = text[: cut.start()] if cut else text
     for m in RUST_WEST.finditer(body):
         call_end = body.find(";", m.end())
-        if RUST_PROBE.search(body[m.start(): call_end if call_end != -1 else len(body)]):
+        stmt = body[m.start(): call_end if call_end != -1 else len(body)]
+        if RUST_PROBE.search(stmt) or RUST_WORKSPACE_VERB.search(stmt):
             continue
         starts = [f.start() for f in RUST_FN.finditer(body, 0, m.start())]
         start = starts[-1] if starts else 0
@@ -674,6 +683,18 @@ def selftest(root: str, quiet: bool = False) -> int:
         'pub fn is_west_available() -> bool {\n    Command::new("west")\n'
         '        .arg("--version")\n        .status();\n}\n',
         False,
+    )
+    expect_rs(
+        "`west init` / `west update` create a workspace, not a build",
+        'fn ws() {\n    Command::new("west")\n        .args(["init", "-l", "--mf", m])\n'
+        '        .status();\n    Command::new("west").arg("update").status();\n}\n',
+        False,
+    )
+    expect_rs(
+        "...but a build beside them in the same function is still an offence",
+        'fn ws() {\n    Command::new("west").arg("update").status();\n'
+        '    Command::new("west").args(["build", "-b", b]).status();\n}\n',
+        True,
     )
     expect_rs(
         "a handoff inside `#[cfg(test)] mod` is a unit test, not a build",
