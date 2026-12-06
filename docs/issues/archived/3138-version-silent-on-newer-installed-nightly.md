@@ -1,12 +1,13 @@
 ---
 id: 3138
 title: "`nros version` does not say a newer installed nightly is not the project's pin"
-status: open
+status: resolved
 type: bug
 severity: low
 area: [cli, ux, release]
 related: [3137]
 found: 2026-12-06
+resolved: 2026-12-06
 ---
 ## Seen
 
@@ -49,3 +50,16 @@ rebuilds an image with a different codegen). What is missing is the hint.
 - Nothing is printed when the pin is the newest installed, or outside a
   project.
 - A test with two installed versions and an older pin.
+
+## Resolution (2026-12-06)
+
+Inside a project with a release pin, `nros version` marks its version line
+"(this project's pin, nros-toolchain.toml)" when the pin chose the running
+binary, and prints `newer installed: <v>; adopt it with \`nros pin <v>\`` when
+a newer version of the pin's own channel is installed. "Installed" is
+`nros_launcher::launch::installed_versions`, the store listing the launcher
+already uses; there is no network lookup. A nightly never counts as newer than
+a stable pin, a pin that is not installed gets no hint, and nothing is added
+outside a project or when the pin is the newest installed. Tests cover two
+installed nightlies with the older one pinned, the other channel, and a pin
+that is not installed.
