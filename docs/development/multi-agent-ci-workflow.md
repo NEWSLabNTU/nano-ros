@@ -1,7 +1,9 @@
 # Multi-agent CI workflow
 
-**Status: draft, 2026-08-28.** Written to be argued with. Nothing here is
-implemented yet; the measurements are real, the design is a proposal.
+**Status: first drafted 2026-08-28, written to be argued with.** Much of it
+has landed since. A section re-read against the tree says so, with its date;
+a section with no date is the proposal as drafted, and its measurements and
+recipe names are those of 2026-08-28.
 
 Ten-plus agents work this repo concurrently. Each one runs a long local
 verification before pushing, they collide on the same issues and phases, and the
@@ -352,8 +354,9 @@ platforms cleanly:
 
 `ZephyrNativeSim` builds with `ZEPHYR_TOOLCHAIN_VARIANT=host` — **plain host
 gcc, no SDK**. So the host-executable group carries roughly 50 runtime cells,
-including three RTOS APIs, at host speed on a hosted runner. Today `just ci`
-runs `NROS_TEST_SCOPE=linux` and gets none of it.
+including three RTOS APIs, at host speed on a hosted runner. When this was
+drafted, `just ci` ran `NROS_TEST_SCOPE=linux` and got none of it. That name
+filter is retired (issue 1900); every lane now narrows by fixture coordinate.
 
 ### The lanes
 
@@ -787,7 +790,8 @@ gate ships with a self-test that proves it fails on the thing it forbids.
 
 ## Migration: what each current recipe becomes
 
-The lanes are not new machinery so much as a re-cut of what exists.
+The lanes are not new machinery so much as a re-cut of what exists. The
+`today` column is the tree of 2026-08-28.
 
 | today | becomes | change needed |
 | --- | --- | --- |

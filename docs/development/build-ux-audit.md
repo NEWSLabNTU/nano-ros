@@ -5,7 +5,10 @@
   repo's internal `just ci` / fixture matrix).
 - **Companion:** the profiling feature this audit motivates is specified in
   `docs/superpowers/specs/2026-06-16-build-profiling-design.md` and tracked in
-  `docs/roadmap/phase-251-build-profile-analyzer.md`.
+  `docs/roadmap/archived/phase-251-build-profile-analyzer.md`.
+- **A dated record:** the measurements and example paths are those of
+  2026-06-16. `examples/native/` is now `examples/linux/`, and the esp32-c3
+  bare-metal example has since been removed.
 
 ## Why
 
@@ -49,8 +52,8 @@ coarse (one row per platform slice).
 
 | Source | Pain |
 | --- | --- |
-| `docs/issues/0057-host-integration-tests-red-oom-and-skip-gating.md` | Fixture build fans out `NROS_BUILD_JOBS=8` cargo frontends; heavy codegen deps exceed CI RAM → kernel OOM-kills rustc → silent corrupt fixtures. No memory-aware job feedback. |
-| `docs/roadmap/phase-226-fixture-build-orchestration-audit.md` §3 | Shared crates (`nros-c`, `nros-cpp`, heapless…) recompile **3×+** because standalone examples use isolated per-example `target/` dirs. Manifest supports `target_dir` pooling but it is not broadly used. |
+| `docs/issues/archived/0057-host-integration-tests-red-oom-and-skip-gating.md` | Fixture build fans out `NROS_BUILD_JOBS=8` cargo frontends; heavy codegen deps exceed CI RAM → kernel OOM-kills rustc → silent corrupt fixtures. No memory-aware job feedback. |
+| `docs/roadmap/archived/phase-226-fixture-build-orchestration-audit.md` §3 | Shared crates (`nros-c`, `nros-cpp`, heapless…) recompile **3×+** because standalone examples use isolated per-example `target/` dirs. Manifest supports `target_dir` pooling but it is not broadly used. |
 | phase-226 §4 | Scheduler bypasses: GNU `parallel`, raw shell `&` jobs, static `NROS_*_JOBS` splits hidden from the jobserver → uneven CPU use. |
 | phase-226 §5 | Lock contention: multiple cargo frontends serialize on registry/index/cache + rustup component locks. |
 | `docs/development/codebase-audit-checklist.md` §GL-0037 | CLI error-message quality + bootstrap friction; provisioning has no progress feedback. |
