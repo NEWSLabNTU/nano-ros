@@ -1,0 +1,1 @@
+The book now shows each file change as a diff block or a file excerpt, instead of a `sed` or `grep` command: selecting a custom RMW, switching a Zephyr west application to Rust, adding the STM32 HAL to `west.yml`, and the Nucleo starter's serial locator.

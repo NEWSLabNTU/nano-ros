@@ -345,11 +345,12 @@ curl -fsSL file://$RELEASE_MOUNT/install.sh | NROS_INSTALL_URL=file://$RELEASE_M
         # replaying its board's OWN chapter (phase-524 W4b: the row's
         # `book_run`, NROS_TWIN_CHAPTER_RUN) runs the twin in the chapter's
         # `nros run` steps, so it verifies like any platform chapter.
+        # The board's west modules are the chapter's own step (the Zephyr
+        # west-app chapter edits its allowlist), so the twin adds none.
         if [[ -n "$NROS_TWIN_KIND" && -z "$NROS_TWIN_CHAPTER_RUN" ]]; then
             VERIFIER="verify-installed-twin.sh"
             TWIN_SUBST=(
                 --subst "nros setup zephyr --rmw zenoh:::nros setup $NROS_TWIN_BOARD --rmw zenoh"
-                --subst "mcuboot, net-tools]:::mcuboot, net-tools, ${NROS_TWIN_MODULES// /, }]"
                 --prelude "$SCRIPT_DIR/twin/$NROS_TWIN_KIND.sh"
                 --prelude "$SCRIPT_DIR/twin/smoke.sh"
             )

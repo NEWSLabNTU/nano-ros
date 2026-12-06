@@ -239,13 +239,12 @@ pub fn register() -> Result<(), RegisterError> {
 
 Select it in the bringup:
 
-```bash probe=660 track=installed
-sed -i 's/^rmw = "zenoh"/rmw = "acme"/' src/acme_node_bringup/system.toml
-grep -n '^rmw' src/acme_node_bringup/system.toml
-```
-
-```text
-7:rmw = "acme"
+```diff probe=660 track=installed edit=src/acme_node_bringup/system.toml
+ [system]
+ name = "acme_node"
+-rmw = "zenoh"
++rmw = "acme"
+ ros_edition = "humble"
 ```
 
 Build and run the talker. `nros run` reads the descriptor's `peer`, starts
