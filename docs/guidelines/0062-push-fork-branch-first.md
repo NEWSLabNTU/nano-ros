@@ -4,7 +4,8 @@ title: Push a vendored fork's branch before bumping its pointer
 category: L
 status: active
 source: []
-gate: convention
+gate:
+- submodule-commits-reachable
 nets: []
 incidents: []
 since: 2026-12

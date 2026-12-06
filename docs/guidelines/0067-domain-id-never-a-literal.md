@@ -4,7 +4,9 @@ title: Never pin a ROS domain id to a literal in a conf
 category: C
 status: active
 source: []
-gate: convention
+gate:
+- cyclone-domain-not-pinned
+- literal-domain-id
 nets: []
 incidents: []
 since: 2026-12

@@ -5,7 +5,8 @@ category: F
 status: active
 source:
 - rfc-0075
-gate: convention
+gate:
+- router-sourced-twins
 nets: []
 incidents:
 - 774

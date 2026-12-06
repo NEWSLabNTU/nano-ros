@@ -141,6 +141,29 @@ Scope `on.push`/`on.pull_request` `paths:` to the inputs the job actually
 validates, plus the workflow file itself. Keeps the matrix off unrelated commits.
 Always include `workflow_dispatch:` so a workflow can be re-run by hand.
 
+## How `just ci quick` picks the tier
+
+The rule is [GL-0159](../../../docs/guidelines/0159-the-diff-picks-the-tier.md);
+this is how the two scripts apply it.
+
+`scripts/ci/gate-tier.py` decides what counts as docs: anything under
+`book/` or `book-internals/`, and any `*.md`, except a file Rust source reads
+(`include_str!` or a repo-path literal). Non-Markdown files under `docs/`, an
+empty diff and a diff the script cannot compute take the full gate.
+
+`scripts/ci/quick-scope.py` decides the quick tier: every non-doc path sits
+inside a package of the root, `packages/cli` or `packages/runners` workspace,
+and none is a workspace-wide input (a root `Cargo.toml`, a `Cargo.lock`,
+`rust-toolchain*`, `.cargo/`, `.config/nextest.toml`) or a submodule pin. It
+runs `check fast`, `cargo clippy -p <changed> --all-targets` and
+`cargo nextest run -E 'rdeps(=<changed>)'` per workspace. A change to a root
+crate the CLI compiles (`packages/cli/cli-source-dirs.txt`) also runs the CLI
+workspace's whole unit suite.
+
+`rdeps(=<pkg>)` is the package plus everything that depends on it, so a leaf
+crate runs its own tests and a core crate runs every member that reaches it.
+`just ci l1` is the old name of `just ci gate` and still forwards.
+
 ## Cost discipline
 
 - **Validate the dep chain, don't rebuild the world.** Full per-platform builds

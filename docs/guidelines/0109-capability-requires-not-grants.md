@@ -4,7 +4,8 @@ title: A capability requires what it needs; it never grants it
 category: B
 status: active
 source: []
-gate: convention
+gate:
+- feature-contract
 nets: []
 incidents: []
 since: 2026-12

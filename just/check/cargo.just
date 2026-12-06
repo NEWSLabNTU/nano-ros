@@ -13,6 +13,7 @@
 # `just/check.just` became the worst conflict surface in the tree at 48 of
 # 300 commits.
 
+# guideline: GL-0043
 # issues 0320 / 0334 — no build-host absolute paths in tracked code/config.
 # A pure grep, so it belongs in the source-free tier (see #337 for what happens
 # when a gate here needs more than the index).
@@ -465,7 +466,7 @@ stale-cli-attribution:
 core-only-predicate:
     @bash packages/testing/nros-tests/tests/core_only_predicate.sh
 
-# guideline: GL-0022
+# guideline: GL-0022, GL-0109
 # phase-361 W4 — the `std`/`alloc` feature contract (ARCHITECTURE.md §2).
 # Six clauses over every crate in `packages/`: `std` implies `alloc` in the
 # MANIFEST and nowhere else, the heap gate has one spelling, no `no_std` crate
@@ -530,6 +531,7 @@ host-triple-literals:
 just-recipe-refs:
     @python3 scripts/check-just-recipe-refs.py
 
+# guideline: GL-0108
 # Issue 0359 — leaf `Cargo.lock` files outside the root workspace must keep
 # satisfying their own manifests. Nothing ran `--locked` over them, so drift
 # grew silently with every manifest edit and a drifted lock pins NOTHING (the
@@ -793,6 +795,7 @@ git-dir-layout-assumptions:
 repo-dir-readers:
     @python3 scripts/check-repo-dir-readers.py
 
+# guideline: GL-0099, GL-0101
 # Issue 0336 — a retired submodule path must not survive anywhere that a user or
 # a CI job would follow it. RFC-0060's sweep missed scripts/bootstrap.sh, nine
 # doc copies and eight workflow refs; this grep would have caught all of them.
@@ -869,6 +872,7 @@ shared-image-crate-race:
 source-manifest:
     @bash scripts/check-source-manifest.sh
 
+# guideline: GL-0062
 # The sibling of `check-submodule-pins`: that one asks whether a pin moved the
 # right DIRECTION, this one asks whether the commit it names exists anywhere a
 # CLONE can reach.
@@ -908,6 +912,7 @@ submodule-commits-reachable:
     fi
     exit "$rc"
 
+# guideline: GL-0041
 # Issue 0550 — a submodule checked out BEHIND the commit the superproject
 # records. Not in `check-fast`: drift is a working-copy state, so the index and
 # the commit always agree in anything you can push and a source gate could never
@@ -938,6 +943,7 @@ pin-drift:
 zephyr-pin-drift:
     @python3 scripts/check-zephyr-pin-drift.py
 
+# guideline: GL-0101
 # issue 0560 — a lock whose dependency versions are decided by a SUBMODULE's
 # manifest goes stale when the pointer moves, and the two halves are updated by
 # different commits. `nros-launch-resolve` sat unbuildable on main that way:
