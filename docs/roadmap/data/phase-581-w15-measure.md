@@ -121,7 +121,7 @@ NXP and TI ones, whose pinned version is not established).
 `nros-rmw-zenoh`'s build script reads the two rows
 (`NROS_ZENOH_CONNECT_FOREVER`, `NROS_ZENOH_CONNECT_TIMEOUT_MS`) through the
 ladder and hands them to `build_connect_budget.rs`, which
-`tests/connect_budget.rs` includes (3 tests PASS: one attempt by default,
+`packages/rmw/zenoh/nros-rmw-zenoh/tests/connect_budget.rs` includes (3 tests PASS: one attempt by default,
 `forever` over a budget, an over-`int32` budget saturates).
 `check-knob-single-reader` names the zenoh build script as the two knobs'
 reader; core's tests keep only that the platform tenant carries them.

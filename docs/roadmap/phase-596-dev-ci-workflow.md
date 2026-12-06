@@ -440,7 +440,7 @@ Measured before R1 and after R4. Each item says which metric it moves.
 - Each gate is ported to the mirror or retired, and its PR says which. A gate that reads the
   mirror reports NOT VERIFIED, not a failure, when the mirror is unavailable. The gates:
   - `check-issue-index.sh` and `gen-issue-index.py` (the generated index);
-  - `ci/issue-ids-check.sh` (id reservation);
+  - `scripts/ci/issue-ids-check.sh` (id reservation);
   - `check-archived-issue-status.py`;
   - `check-issue-phase-links.py`;
   - `check-prose-issue-refs.py`, which must accept a GitHub `#NNNN` and an archived file;

@@ -222,7 +222,7 @@ Depends on issue 2243 being fixed (phase-466) and on W0.3.
       build SITL (PX4's upstream Python requirements, ruled hosted-only on
       2026-11-03), so tiers 2 and nightly leave an own-lane platform out of
       their pools (`ci_lane::pool`); tier 1's pool never had it. Their
-      `NROS_TEST_COORDS` then never names `px4`, and `tests/px4_sitl.rs`'s
+      `NROS_TEST_COORDS` then never names `px4`, and `packages/testing/nros-tests/tests/px4_sitl.rs`'s
       `require_platform_in_lane` deselects by coordinate there; the
       `px4-sitl` job sets no coordinate scope and runs everything. Tiers 1, 2
       and nightly did not move (25/11, 12/11, 47/41); tier 3 went 259 -> 260

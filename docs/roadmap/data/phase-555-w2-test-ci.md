@@ -31,7 +31,7 @@ places, and those are fixed.
 - The matrix is one declaration, with two lists: `matrix::CELLS` and
   `interop::CELLS` (`packages/testing/nros-tests/src/matrix.rs:896`,
   `src/interop.rs`). The ⊆⊇ coverage gate with G1 to G4 is
-  `tests/matrix_fixture_coverage.rs:582-706`. The §7 `config` axis is in the
+  `packages/testing/nros-tests/tests/matrix_fixture_coverage.rs:582-706`. The §7 `config` axis is in the
   code (`matrix.rs:711`, `Cell::config` at `matrix.rs:807`), and so is
   `Tier::Gated` (`matrix.rs:780`).
 - **Pair 0051-0114 (tier 2):** RFC-0114 D12 did take the cell rows
@@ -47,7 +47,7 @@ places, and those are fixed.
   cites the other, and neither restates the other's rules.
 - **Fixed:** the allocator formula in §3 now matches `src/alloc.rs:38-117`
   (the draft's `workload*40 + lang*10 + rmw` was never shipped).
-  `matrix-gen` → `tests/matrix_fixture_coverage.rs` plus the `cell-isolation`
+  `matrix-gen` → `packages/testing/nros-tests/tests/matrix_fixture_coverage.rs` plus the `cell-isolation`
   binary (`src/bin/cell-isolation.rs`, issue 2251). `StandardChecker` → the
   `checker` module's `ready_marker` / `delivery_marker` / `assert_delivery`
   (`src/checker.rs:31,42,122`). `matrix::sched_dims::CELLS` →

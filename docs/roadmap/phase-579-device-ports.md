@@ -32,7 +32,7 @@ device. RFC-0139's Motivation has the measurements and the driver survey.
   test. A port no test reaches does not claim the signal.
 - **As built:** `GuardCondition::trigger_from_isr() -> bool` (Rust),
   `WakeCtx`/`NodeWake::signal_from_isr`, and `BandWaiter::new` taking a
-  `wake_from_isr`. FreeRTOS and POSIX are tested (`tests/isr_wake_rtos.rs`,
+  `wake_from_isr`. FreeRTOS and POSIX are tested (`packages/testing/nros-tests/tests/isr_wake_rtos.rs`,
   83 to 102 us; `c_port_posix_wake.rs`, a real signal handler). mps2 bare
   metal followed (2026-11-19, the same test file, 182 to 247 us), after its
   park stopped reading the wake flag outside the idle's critical section.

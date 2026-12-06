@@ -281,7 +281,7 @@ has two callers: the zenoh backend's build script
 (`packages/rmw/zenoh/nros-rmw-zenoh/build.rs:248-249`, the Rust const used by
 `shim/service.rs:1797`) and `nros-build-helpers` (`src/c.rs:130`), which bakes
 `SERVICE_DEFAULT_TIMEOUT_MS` into `nros-c`'s config
-(`templates/nros_c_config.rs.template:8`), read by `nros-c/src/service.rs:1159`
+(`packages/api/nros-c/templates/nros_c_config.rs.template:8`), read by `nros-c/src/service.rs:1159`
 for every C service client whatever the RMW. Owner: core. New key
 `service.timeout_ms`; its env spelling `NROS_SERVICE_TIMEOUT_MS` is already the
 mechanical one.

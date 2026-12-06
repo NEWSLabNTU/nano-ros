@@ -513,9 +513,9 @@ The Rust test framework replaces the previous shell-based tests:
 
 | Shell Script | Rust Equivalent |
 |--------------|-----------------|
-| `tests/emulator/` | `tests/emulator.rs` |
-| `tests/nano2nano/` | `tests/nano2nano.rs` |
-| `tests/platform/` | `tests/platform.rs` |
+| `tests/emulator/` | `packages/testing/nros-tests/tests/emulator.rs` |
+| `tests/nano2nano/` | `packages/testing/nros-tests/tests/nano2nano.rs` |
+| `tests/platform/` | `packages/testing/nros-tests/tests/platform.rs` |
 | `tests/rmw-interop/` | `tests/rmw_interop.rs` |
 | `tests/rmw-detailed/` | `tests/rmw_interop.rs` |
 | `tests/smoltcp/` | Unit tests in crate |

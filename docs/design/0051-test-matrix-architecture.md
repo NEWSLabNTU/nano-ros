@@ -91,7 +91,7 @@ they live in `crate::interop::CELLS` as `InteropCell`s (the nano `Cell` +
 `build`/`peer`/`dir`/`test`). Both types implement `trait TestCell` so `ci_lane`
 selection and coverage iterate one type. The correspondence between what is
 tested, built and run is a `Binding` per interop cell, gated by
-`tests/matrix_fixture_coverage.rs` G1–G4 — a cell whose declared coordinate
+`packages/testing/nros-tests/tests/matrix_fixture_coverage.rs` G1–G4 — a cell whose declared coordinate
 disagrees with what its test builds (the 0341 defect-2 drift) is a gate failure,
 not the silent pass the pre-324 `Kind::Interop | Kind::Bridge` fixture-coverage
 exemption allowed. Build methods stay separate (no `build_for` unifier; interop
@@ -110,7 +110,7 @@ artifacts are NOT moved into `fixtures.toml`).
   --bin matrix-gen`, build-stage) emits/verifies the derived columns
   (ports, domains, locators) so rows can never drift from the allocator.
   *As built:* no `matrix-gen` binary shipped. The ⊆⊇ check is the test
-  `tests/matrix_fixture_coverage.rs`, and the fixture build reads every
+  `packages/testing/nros-tests/tests/matrix_fixture_coverage.rs`, and the fixture build reads every
   baked port and domain from the `cell-isolation` binary
   (`src/bin/cell-isolation.rs`, issue 2251) instead of recomputing them.
 
