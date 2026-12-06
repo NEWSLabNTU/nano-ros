@@ -342,7 +342,7 @@ fn bare_in_workspace(args: &Args) -> bool {
 /// a bare `nros setup` into a workspace install nobody asked for.
 fn is_workspace_root(dir: &std::path::Path) -> bool {
     dir.join("package.xml").is_file()
-        || std::fs::read_dir(dir.join("src"))
+        || std::fs::read_dir(dir.join("src")) // source-root: workspace-recognition
             .is_ok_and(|rd| rd.flatten().any(|e| e.path().join("package.xml").is_file()))
 }
 

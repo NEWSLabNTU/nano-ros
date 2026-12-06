@@ -697,7 +697,7 @@ pub fn infer_bringup_dir(model: &Path) -> Option<PathBuf> {
     // The bringup sits under one of the workspace's package roots (`src/`
     // and `package_paths`, issue 3121), or at the workspace's top.
     let mut candidates: Vec<PathBuf> =
-        crate::cmd::ws::package_root_dirs(root, &[], &root.join("src"))
+        crate::cmd::ws::package_root_dirs(root, &[], &root.join("src")) // source-root: resolver-home
             .unwrap_or_default()
             .into_iter()
             .map(|r| r.join(name))

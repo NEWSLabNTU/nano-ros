@@ -575,7 +575,7 @@ pub fn run(mut args: Args) -> Result<()> {
 
         let cwd = std::env::current_dir()?;
         let ws_root = args.workspace_root.clone().unwrap_or_else(|| cwd.clone());
-        let into = args.into.clone().unwrap_or_else(|| ws_root.join("src"));
+        let into = args.into.clone().unwrap_or_else(|| ws_root.join("src")); // source-root: writes
         // A bringup is optional here: a node package written before any system
         // exists is a legitimate order to work in, and refusing it would make
         // the scaffolds usable in exactly one sequence.
@@ -643,7 +643,7 @@ pub fn run(mut args: Args) -> Result<()> {
 
         let cwd = std::env::current_dir()?;
         let ws_root = args.workspace_root.clone().unwrap_or_else(|| cwd.clone());
-        let into = args.into.clone().unwrap_or_else(|| ws_root.join("src"));
+        let into = args.into.clone().unwrap_or_else(|| ws_root.join("src")); // source-root: writes
         let bringup_dir = match args.bringup.as_deref() {
             Some(b) => crate::cmd::new_entry::named_bringup(&ws_root, b),
             None => crate::cmd::new_entry::sole_bringup(&ws_root)?,

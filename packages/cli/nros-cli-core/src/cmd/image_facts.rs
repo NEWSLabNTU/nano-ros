@@ -128,7 +128,7 @@ pub fn workspace_root_from(start: &std::path::Path) -> Option<PathBuf> {
     let abs = start.canonicalize().unwrap_or_else(|_| start.to_path_buf());
     let mut cur = Some(abs.as_path());
     while let Some(dir) = cur {
-        let src = dir.join("src");
+        let src = dir.join("src"); // source-root: workspace-recognition
         if src.is_dir()
             && let Ok(entries) = std::fs::read_dir(&src)
             && entries
@@ -157,7 +157,7 @@ pub fn enclosing_workspace(dir: &std::path::Path) -> Option<PathBuf> {
         return Some(ws);
     }
     let leaf = dir.join("system.toml").is_file();
-    let colcon = std::fs::read_dir(dir.join("src"))
+    let colcon = std::fs::read_dir(dir.join("src")) // source-root: workspace-recognition
         .map(|es| {
             es.flatten().any(|e| {
                 // A package by any of the manifests a workspace package has:

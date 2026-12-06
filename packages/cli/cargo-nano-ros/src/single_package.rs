@@ -48,7 +48,7 @@ const NOT_CARRIED: [&str; 7] = [
 /// in a workspace the entry is generated from the bringup, so the package's own
 /// `main.rs`, its `system.toml` (which moves to the bringup) and its README
 /// (which describes the single-package shape) are not node files.
-const ENTRY_HALF: [&str; 3] = ["system.toml", "README.md", "src/main.rs"];
+const ENTRY_HALF: [&str; 3] = ["system.toml", "README.md", "src/main.rs"]; // source-root: package-src
 
 /// `nros new <ws> --workspace --from <package>`: a workspace at `ws` holding
 /// the package's node at `src/<package>/` and its `system.toml`, unchanged, as
@@ -149,8 +149,8 @@ pub fn grow_workspace(ws: &Path, from: &Path, force: bool) -> Result<PathBuf> {
         fs::remove_dir_all(ws)?;
     }
 
-    let node = ws.join("src").join(&pkg);
-    let bringup = ws.join("src").join(format!("{pkg}_bringup"));
+    let node = ws.join("src").join(&pkg); // source-root: writes
+    let bringup = ws.join("src").join(format!("{pkg}_bringup")); // source-root: writes
     fs::create_dir_all(&node)?;
     fs::create_dir_all(&bringup)?;
     fs::write(

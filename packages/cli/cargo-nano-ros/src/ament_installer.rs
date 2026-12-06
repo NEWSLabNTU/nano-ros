@@ -531,7 +531,7 @@ pub fn is_library_package(project_root: &Path) -> Result<bool> {
 
     // Check if there's a [[bin]] section or default binary
     let has_bin_section = cargo_toml.contains("[[bin]]");
-    let has_default_main = project_root.join("src").join("main.rs").exists();
+    let has_default_main = project_root.join("src").join("main.rs").exists(); // source-root: package-src
 
     Ok(!has_bin_section && !has_default_main)
 }

@@ -123,7 +123,7 @@ pub fn check_workspace(workspace_root: &Path) -> Result<WorkspaceLintReport> {
         let has_cmake = pkg_dir.join("CMakeLists.txt").is_file();
         let has_system = pkg_dir.join("system.toml").is_file();
         let has_package_xml = pkg_dir.join("package.xml").is_file();
-        let has_src = pkg_dir.join("src").is_dir();
+        let has_src = pkg_dir.join("src").is_dir(); // source-root: package-src
 
         // Phase 212.F.2 — bringup detection is `package.xml + system.toml`
         // presence, regardless of forbidden surfaces. A dir that LOOKS like

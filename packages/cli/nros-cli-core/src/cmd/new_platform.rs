@@ -73,7 +73,7 @@ description = "nano-ros platform layer for {name}: clock, sleep, net shims"
     )?;
 
     write_new(
-        &dir.join("src/lib.rs"),
+        &dir.join("src/lib.rs"), // source-root: writes
         &format!(
             // See phase-349 W2b.
             r#"//! nano-ros platform layer for {name}.

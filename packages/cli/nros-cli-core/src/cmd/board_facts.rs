@@ -785,7 +785,7 @@ fn load_system_tomls(
     let found = crate::fix::system_toml_paths(ws, &[])?;
     if found.is_empty() {
         return Err(eyre!(
-            "no system.toml at {} or {}/src/*/",
+            "no system.toml at {} or {}/src/*/", // source-root: message
             ws.display(),
             ws.display()
         ));

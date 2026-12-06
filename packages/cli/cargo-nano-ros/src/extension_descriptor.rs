@@ -209,7 +209,7 @@ pub fn cargo_bins(package_dir: &Path) -> Vec<String> {
         .and_then(|p| p.get("name"))
         .and_then(toml::Value::as_str);
     match package_name {
-        Some(n) if package_dir.join("src/main.rs").is_file() => vec![n.to_string()],
+        Some(n) if package_dir.join("src/main.rs").is_file() => vec![n.to_string()], // source-root: package-src
         _ => Vec::new(),
     }
 }

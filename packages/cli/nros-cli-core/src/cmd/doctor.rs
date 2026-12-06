@@ -742,7 +742,7 @@ fn report_bringup_layout() {
     let is_project = cwd
         .join(nros_orchestration_ir::leaf_system::SYSTEM_TOML)
         .is_file()
-        || cwd.join("src").is_dir();
+        || cwd.join("src").is_dir(); // source-root: workspace-recognition
     if !is_project || cwd.join("nros-sdk-index.toml").is_file() {
         return;
     }

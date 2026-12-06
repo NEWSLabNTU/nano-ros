@@ -35,7 +35,7 @@ fn generate_entry_packs() {
     let manifest_dir = std::path::PathBuf::from(
         std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
     );
-    let rel_root = "src/codegen/entry/packs/entry";
+    let rel_root = "src/codegen/entry/packs/entry"; // source-root: package-src
     let root = manifest_dir.join(rel_root);
     // A DIRECTORY watch: cargo walks it, so a new pack directory or an edited
     // template re-runs this. A list of files would be the authored list again.

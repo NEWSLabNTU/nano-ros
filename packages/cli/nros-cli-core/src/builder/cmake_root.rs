@@ -673,7 +673,7 @@ pub fn render(
     // `nros ws env` (or set it for an out-of-workspace package tree) keeps
     // their entry and its precedence — earlier roots win the shadowing order.
     // History: Issue 1111.
-    let src_rel = super::paths::relative_or_err(manifest_dir, &spec.workspace.join("src"))?;
+    let src_rel = super::paths::relative_or_err(manifest_dir, &spec.workspace.join("src"))?; // source-root: interface-search-path
     out.push_str(&interface_search_path_cmake(&src_rel));
 
     if spec.images_only {

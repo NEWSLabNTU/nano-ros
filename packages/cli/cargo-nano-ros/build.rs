@@ -54,7 +54,7 @@ use std::{
 // declares the same file as `pub mod derived_descriptor`). A build script
 // cannot depend on its own crate, and a second copy of `format!("{kind}-{name}")`
 // is exactly the second spelling this wave exists to delete.
-#[path = "src/derived_descriptor.rs"]
+#[path = "src/derived_descriptor.rs"] // source-root: package-src
 mod derived_descriptor;
 
 /// The provider kind this script lowers. `cargo_feature` is `<kind>-<name>`.
@@ -63,14 +63,14 @@ const KIND: &str = "rmw";
 // phase-421 W4 — the descriptor parser + the derivations, shared VERBATIM with
 // the library rather than re-implemented here. See the module's own header for
 // why it is std-only.
-include!("src/serdes_descriptor.rs");
+include!("src/serdes_descriptor.rs"); // source-root: package-src
 
 // phase-439 W4 — same arrangement for the RMW descriptor, which until this wave
 // was parsed ONLY here, privately. That is what made the in-tree table the only
 // answer to "which backends exist" and left an out-of-tree provider discoverable
 // and not dispatchable (issue 1214). `resolve_rmw_in` reads a descriptor through
 // these same functions at selection time.
-include!("src/rmw_descriptor.rs");
+include!("src/rmw_descriptor.rs"); // source-root: package-src
 
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());

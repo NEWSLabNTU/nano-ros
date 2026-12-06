@@ -670,6 +670,21 @@ no-tracked-file-find:
 repo-root-walk-scope:
     @python3 scripts/check-repo-root-walk-scope.py
 
+# guideline: GL-0050
+# issue 3121 -- `--base-paths` names the workspace's source roots, and every
+# lookup of the workspace's packages goes through the ONE resolver
+# (`cmd::ws::package_roots` / `package_root_dirs`, `bringup_dirs`,
+# `build::hand_written_entry_dir`). Sites that joined `src` onto the root by
+# hand ignored the flag: sync's layout check, the image stage's `<depend>` and
+# `entry` lookups, the bringup readers, the census. In non-test Rust under
+# packages/cli, every `src` spelling (`.join("src")`, a `"src/` literal, a
+# `}/src/` format string) carries `// source-root: <class>` naming why it is
+# not a package lookup, from a closed list; a lookup routes through the
+# resolver instead. Self-test plants each case first.
+[group("check")]
+workspace-source-root-lookups:
+    @python3 scripts/check-workspace-source-root-lookups.py
+
 # guideline: GL-0152
 # issue 0491 — the sibling rule to the gate above: a `cargo:rerun-if-env-changed`
 # on a PATH-valued variable fingerprints the SPELLING of a directory, and one

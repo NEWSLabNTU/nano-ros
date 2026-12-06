@@ -184,7 +184,7 @@ fn scaffold_component_rust(dir: &Path, cfg: &ComponentScaffoldConfig) -> Result<
         }
         fs::remove_dir_all(&dir)?;
     }
-    fs::create_dir_all(dir.join("src"))?;
+    fs::create_dir_all(dir.join("src"))?; // source-root: writes
 
     let crate_name = cfg.name.replace('-', "_");
     // The node's ROS name, which is also the component id's module segment.
@@ -207,6 +207,7 @@ fn scaffold_component_rust(dir: &Path, cfg: &ComponentScaffoldConfig) -> Result<
 
     let cargo_toml = format!(
         // See RFC-0040, RFC-0098, phase-517 W8.
+        // source-root: writes
         r#"[package]
 name = "{name}"
 version = "0.1.0"
@@ -252,7 +253,7 @@ nros-log = {{ version = "*", default-features = false }}
 
     // The role's node (phase-517 W12) — the same template every Rust scaffold
     // writes, so a component and a package of one role are one program.
-    fs::write(dir.join("src/lib.rs"), rust_node_lib(cfg.template, module))?;
+    fs::write(dir.join("src/lib.rs"), rust_node_lib(cfg.template, module))?; // source-root: writes
     if cfg.workspace_member {
         return Ok(());
     }
@@ -340,7 +341,7 @@ fn scaffold_component_cpp(dir: &Path, cfg: &ComponentScaffoldConfig) -> Result<(
     }
     // Header lives at `include/<pkg>/<Class>.hpp` so the typed Entry can
     // `#include "<pkg>/<Class>.hpp"` (nano_ros_node_register adds `include/`).
-    fs::create_dir_all(dir.join("src"))?;
+    fs::create_dir_all(dir.join("src"))?; // source-root: writes
     fs::create_dir_all(dir.join("include").join(cfg.name.replace('-', "_")))?;
 
     // Pkg name → namespace + class. `my-talker` → ns `my_talker`, class
@@ -398,7 +399,7 @@ target_link_libraries({pkg_sym}_{node_name}_component
         cfg.template,
         &pkg_sym,
         node_name,
-        &dir.join("src"),
+        &dir.join("src"), // source-root: writes
         &dir.join("include").join(&pkg_sym),
         &format!("{pkg_sym}/{class_name}.hpp"),
     )?;
@@ -443,7 +444,7 @@ fn scaffold_component_c(dir: &Path, cfg: &ComponentScaffoldConfig) -> Result<()>
         }
         fs::remove_dir_all(&dir)?;
     }
-    fs::create_dir_all(dir.join("src"))?;
+    fs::create_dir_all(dir.join("src"))?; // source-root: writes
 
     let pkg_sym = cfg.name.replace('-', "_");
     let class_name = cfg.template.class();
@@ -483,7 +484,7 @@ nano_ros_add_node({node_name} CLASS {pkg_sym}::{class_name} TYPED
     fs::write(dir.join("CMakeLists.txt"), cmake)?;
 
     // The role's typed component (phase-517 W12).
-    let src_dir = dir.join("src");
+    let src_dir = dir.join("src"); // source-root: writes
     write_typed_component(
         Language::C,
         cfg.template,

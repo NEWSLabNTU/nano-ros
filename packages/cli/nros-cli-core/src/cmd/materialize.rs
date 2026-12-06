@@ -92,7 +92,7 @@ pub fn run(args: Args) -> Result<()> {
         .unwrap_or(&args.image)
         .to_string();
     let pkg = crate::builder::entry::package_name(&image_id);
-    let dest = root.join("src").join(&pkg);
+    let dest = root.join("src").join(&pkg); // source-root: writes
     refuse_hidden_destination(&root, &args.sources.base_paths, &dest)?;
 
     if dest.exists() && !args.force {
@@ -143,7 +143,7 @@ pub fn run(args: Args) -> Result<()> {
         );
         let rebased = crate::builder::materialize::owned_manifest(&rebased, &pkg, &adapter_rel);
         for name in ["main.rs", "lib.rs"] {
-            let path = dest.join("src").join(name);
+            let path = dest.join("src").join(name); // source-root: writes
             if let Ok(text) = std::fs::read_to_string(&path) {
                 std::fs::write(&path, crate::builder::materialize::owned_source(&text))
                     .wrap_err_with(|| format!("writing {}", path.display()))?;

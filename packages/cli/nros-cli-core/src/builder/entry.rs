@@ -767,12 +767,12 @@ pub fn render_manifest(
             // crate. Both facts read off the hand-written zephyr_entry.
             out.push_str("[lib]\n");
             out.push_str("name = \"rustapp\"\n");
-            out.push_str("path = \"src/lib.rs\"\ncrate-type = [\"staticlib\", \"rlib\"]\n\n");
+            out.push_str("path = \"src/lib.rs\"\ncrate-type = [\"staticlib\", \"rlib\"]\n\n"); // source-root: writes
         }
         EntryKind::HostedMain | EntryKind::BoardRun => {
             out.push_str("[[bin]]\n");
             out.push_str(&format!("name = \"{pkg}\"\n"));
-            out.push_str("path = \"src/main.rs\"\n\n");
+            out.push_str("path = \"src/main.rs\"\n\n"); // source-root: writes
         }
     }
 
@@ -1239,10 +1239,10 @@ pub fn write(spec: &EntrySpec, board: &BoardFacts, parent: &Path) -> Result<Path
         _ => "main.rs",
     };
 
-    std::fs::create_dir_all(dir.join("src"))
-        .map_err(|e| format!("creating {}: {e}", dir.join("src").display()))?;
+    std::fs::create_dir_all(dir.join("src")) // source-root: writes
+        .map_err(|e| format!("creating {}: {e}", dir.join("src").display()))?; // source-root: writes
     write_if_changed(&dir.join("Cargo.toml"), &manifest)?;
-    write_if_changed(&dir.join("src").join(src_name), &source)?;
+    write_if_changed(&dir.join("src").join(src_name), &source)?; // source-root: writes
     Ok(dir)
 }
 

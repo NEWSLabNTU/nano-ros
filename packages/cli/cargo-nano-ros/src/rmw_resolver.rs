@@ -727,7 +727,7 @@ pub mod test_support {
     /// announcing it, an `nros-rmw.toml`, and the cargo crate `acme-rmw` it
     /// names. Nothing in the nano-ros tree names it.
     pub fn write_acme_provider(dir: &Path) {
-        std::fs::create_dir_all(dir.join("src")).expect("acme dir");
+        std::fs::create_dir_all(dir.join("src")).expect("acme dir"); // source-root: writes
         std::fs::write(
             dir.join("package.xml"),
             "<?xml version=\"1.0\"?>\n<package format=\"3\">\n  <name>acme_rmw</name>\n  \
@@ -753,7 +753,7 @@ pub mod test_support {
              acme-safety = []\nplatform-posix = []\n",
         )
         .expect("acme Cargo.toml");
-        std::fs::write(dir.join("src/lib.rs"), "pub fn register() {}\n").expect("acme lib.rs");
+        std::fs::write(dir.join("src/lib.rs"), "pub fn register() {}\n").expect("acme lib.rs"); // source-root: writes
     }
 
     /// Write an out-of-tree rmw provider `stub` into `dir` that is its own
@@ -796,7 +796,7 @@ pub mod test_support {
     /// shape `nros build` scans, with `acme` written into the workspace.
     #[must_use]
     pub fn acme_index(workspace: &Path) -> RmwIndex {
-        write_acme_provider(&workspace.join("src/acme_rmw"));
+        write_acme_provider(&workspace.join("src/acme_rmw")); // source-root: writes
         let roots = vec![checkout().join("packages/rmw"), workspace.to_path_buf()];
         let scan = crate::provider_scan::scan_roots(&roots).expect("scan");
         RmwIndex::new(scan, roots)
