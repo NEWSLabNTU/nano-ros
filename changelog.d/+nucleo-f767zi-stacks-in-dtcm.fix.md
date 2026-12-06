@@ -1,0 +1,1 @@
+A Zephyr image for the Nucleo-F767ZI configures again. The board placed its nano-ros task stacks in DTCM through a `prj.conf` line, which the configure refuses for a nano-ros knob; it now states `stacks_in_dtcm = true` under `[knobs.zephyr]` in its board descriptor, where an image can still override it.
