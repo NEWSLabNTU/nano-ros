@@ -135,7 +135,13 @@ pub fn configure(args: Args) -> Result<Outcome> {
     }
     if let Some(want) = &args.census {
         let named: Vec<String> = args.sync.image.iter().cloned().collect();
-        take_censuses(&project, want, &named, args.sync.offline)?;
+        take_censuses(
+            &project,
+            &args.sync.sources.base_paths,
+            want,
+            &named,
+            args.sync.offline,
+        )?;
     }
     // `--check` and `--dry-run` keep the meaning they had on `nros sync`: a
     // check, and a print of what would be written. Neither writes, so neither
@@ -192,6 +198,7 @@ pub fn ensure_current(
     offline: bool,
     verb: &str,
     zephyr_workspace: Option<&Path>,
+    base_paths: &[PathBuf],
 ) -> Result<bool> {
     // phase-530 W2 (RFC-0120 D1) retired ~~`NROS_CONFIGURE_HELD`~~: nothing a
     // configure runs calls back into `nros build` or `nros configure` any
@@ -222,6 +229,9 @@ pub fn ensure_current(
     // on the default line's store workspace, and on a host that has only the
     // named one it refused with "no Zephyr found" before the build ever ran.
     sync.zephyr_workspace = zephyr_workspace.map(Path::to_path_buf);
+    // Issue 3121 — the caller's `--base-paths`, so the configure it runs
+    // scans the roots the caller's own lookups walk.
+    sync.sources.base_paths = base_paths.to_vec();
     // Ruling R43: a dry run never configures, so it writes nothing (no C1
     // codegen, model, lock seed or stamp). It says what a real run would do,
     // and the caller plans from the project as it stands.
@@ -354,7 +364,13 @@ pub(crate) fn migratable(project: &Path) -> Vec<PathBuf> {
 /// every image the configure covers when `want` is empty. A take with nothing
 /// to do (a host image, a model with no contract, a fresh census) does
 /// nothing; one that cannot run fails the configure, naming the image.
-fn take_censuses(project: &Path, want: &str, named: &[String], offline: bool) -> Result<()> {
+fn take_censuses(
+    project: &Path,
+    base_paths: &[PathBuf],
+    want: &str,
+    named: &[String],
+    offline: bool,
+) -> Result<()> {
     if is_leaf(project) {
         let image = if want.is_empty() {
             named.first().map(|n| bare_id(n).to_string())
@@ -376,7 +392,7 @@ fn take_censuses(project: &Path, want: &str, named: &[String], offline: bool) ->
             .collect()
     };
     for q in images {
-        crate::cmd::entity_census::take_for_configure(project, &q, offline)
+        crate::cmd::entity_census::take_for_configure(project, base_paths, &q, offline)
             .wrap_err_with(|| format!("nros configure --census: `{q}`"))?;
     }
     Ok(())

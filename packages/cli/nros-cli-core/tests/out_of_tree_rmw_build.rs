@@ -142,7 +142,7 @@ fn nros_build_links_and_registers_a_workspace_rmw_provider() {
     let ws = scratch_copy();
     let wss = ws.to_str().unwrap();
 
-    nros_cli_core::cmd::configure::ensure_current(&ws, &[], false, false, "build", None)
+    nros_cli_core::cmd::configure::ensure_current(&ws, &[], false, false, "build", None, &[])
         .unwrap_or_else(|e| panic!("the implicit configure of an `acme` image: {e:?}"));
     nros(&[
         "build",
@@ -272,18 +272,19 @@ fn an_image_stating_a_knob_of_a_package_it_does_not_link_is_refused() {
     );
     fs::write(&system, text).unwrap();
 
-    let err = nros_cli_core::cmd::configure::ensure_current(&ws, &[], false, false, "build", None)
-        .map_err(|e| format!("{e:?}"))
-        .and_then(|_| {
-            nros(&[
-                "build",
-                "demo_bringup:plain",
-                "--dry-run",
-                "--workspace",
-                wss,
-            ])
-        })
-        .expect_err("a knob of a package the image does not link");
+    let err =
+        nros_cli_core::cmd::configure::ensure_current(&ws, &[], false, false, "build", None, &[])
+            .map_err(|e| format!("{e:?}"))
+            .and_then(|_| {
+                nros(&[
+                    "build",
+                    "demo_bringup:plain",
+                    "--dry-run",
+                    "--workspace",
+                    wss,
+                ])
+            })
+            .expect_err("a knob of a package the image does not link");
     assert!(
         err.contains(
             "`[image.plain.knobs.acme] pool_slots` is a knob of package acme_rmw (owner `acme`)"
@@ -331,7 +332,7 @@ fn nros_build_generates_a_west_application_over_a_workspace_rmw_provider() {
     let ws = scratch_copy();
     let wss = ws.to_str().unwrap();
 
-    nros_cli_core::cmd::configure::ensure_current(&ws, &[], false, false, "build", None)
+    nros_cli_core::cmd::configure::ensure_current(&ws, &[], false, false, "build", None, &[])
         .unwrap_or_else(|e| panic!("the implicit configure of an `acme` image: {e:?}"));
     nros(&[
         "build",
@@ -461,7 +462,7 @@ fn an_rmw_package_that_is_its_own_zephyr_module_joins_the_choice() {
         "packages/testing/nros-tests/fixtures/zephyr-module-rmw",
         "src/stub_rmw/zephyr/module.yml",
     );
-    nros_cli_core::cmd::configure::ensure_current(&ws, &[], false, false, "build", None)
+    nros_cli_core::cmd::configure::ensure_current(&ws, &[], false, false, "build", None, &[])
         .unwrap_or_else(|e| panic!("the implicit configure of a `stub` image: {e:?}"));
     let frag = ws.join("build/kconfig-zephyr.conf");
     let defaults = ws.join("build/kconfig-zephyr-defaults.conf");
