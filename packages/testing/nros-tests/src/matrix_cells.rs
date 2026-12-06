@@ -698,4 +698,18 @@ const CELLS_GENERATED: &[Cell] = &[
     cell(Px4, Rust, Xrce, Pubsub, Example,
          Gated("`just build px4` then `just test px4` — the leaves need the \
                 PX4-Autopilot `.msg` tree (`just px4 setup`), which no CI runner carries")),
+    // Issue 2837 — the stock templates as `nros new` scaffolds them for a board
+    // (a book chapter's board, the stack-floor table's images), built by the rows
+    // `fixtures-manifest.py` derives from `scripts/lib/template_scaffolds.py`.
+    // The other scaffold coordinates already have a cell.
+    cell(QemuBaremetal, C, Zenoh, EntryPubsub, Workspace, BuildOnly(TEMPLATE_SCAFFOLD_BUILD)),
+    cell(QemuBaremetal, Cpp, Zenoh, EntryPubsub, Workspace, BuildOnly(TEMPLATE_SCAFFOLD_BUILD)),
+    cell(FreertosPosix, Rust, Cyclonedds, EntryPubsub, Workspace, BuildOnly(TEMPLATE_SCAFFOLD_BUILD)),
+    cell(FreertosPosix, Cpp, Zenoh, EntryPubsub, Workspace, BuildOnly(TEMPLATE_SCAFFOLD_BUILD)),
+    // Issue 2837 stage B — the stock templates as `nros new` scaffolds them for a
+    // Zephyr board, built by derived build-only west rows; the coordinates the
+    // board examples and stage A had not opened.
+    cell(ZephyrNucleoF767zi, C, Zenoh, EntryPubsub, Workspace, BuildOnly(TEMPLATE_SCAFFOLD_BUILD)),
+    cell(ZephyrNucleoF767zi, Cpp, Zenoh, EntryPubsub, Workspace, BuildOnly(TEMPLATE_SCAFFOLD_BUILD)),
+    cell(ZephyrQemuCortexM, C, Zenoh, EntryPubsub, Workspace, BuildOnly(TEMPLATE_SCAFFOLD_BUILD)),
 ];
