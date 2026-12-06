@@ -205,12 +205,43 @@ def lane_verdict(run, job, jobs_of):
     return "absent"
 
 
-def dispatch_bar(run, sha, jobs_of):
-    """Why a dispatched run cannot count for `sha`, or None when it can.
+def lane_jobs_bar(run, name, job, jobs_of):
+    """Why this run's jobs cannot count for lane `name`, or None when they can.
+
+    A whole-run lane (`job` None) needs the run AND every job green. A lane
+    that is one job of a shared run is judged by ITS OWN jobs: `job` itself,
+    which must be present, plus its `<name> — …` verdict job when the
+    workflow reports one. Another lane's job in the same run does not count
+    for or against it (user ruling 2026-12-06): the pairwise job's red in a
+    run-matrix dispatch says nothing about the tier 1 job beside it, and a
+    scheduled run was already read this way (`lane_verdict`). A SKIPPED or
+    cancelled own job is not green, so it still refuses its own lane.
+    """
+    jobs = jobs_of(run["databaseId"])
+    if job is None:
+        if run_conclusion(run, jobs_of) != "success":
+            return f"concluded `{run.get('conclusion')}`"
+        bad = [f"{j.get('name')}={j.get('conclusion')}" for j in jobs
+               if j.get("conclusion") != "success"]
+        if bad:
+            return f"not every job is green ({', '.join(bad[:3])})"
+        return None
+    own = [j for j in jobs
+           if j.get("name") == job or (j.get("name") or "").startswith(f"{name} — ")]
+    if not any(j.get("name") == job for j in own):
+        return f"it has no `{job}` job"
+    bad = [f"{j.get('name')}={j.get('conclusion')}" for j in own
+           if j.get("conclusion") != "success"]
+    if bad:
+        return f"not every {name} job is green ({', '.join(bad[:3])})"
+    return None
+
+
+def dispatch_bar(run, sha, name, job, jobs_of):
+    """Why a dispatched run cannot count for `sha` on lane `name`, or None.
 
     A scheduled run passes through (None). A dispatch counts only on `main`, at
-    the commit itself, with the run AND every one of its jobs green: a dispatch
-    may narrow what a lane runs, so one skipped job is enough to refuse it.
+    the commit itself, with the lane's own jobs green (`lane_jobs_bar`).
     """
     if run.get("event", "schedule") == "schedule":
         return None
@@ -221,24 +252,19 @@ def dispatch_bar(run, sha, jobs_of):
     if run["headSha"] != sha:
         return (f"a dispatch counts only at the commit itself, and this one ran on "
                 f"{run['headSha'][:10]}")
-    if run_conclusion(run, jobs_of) != "success":
-        return f"the dispatch concluded `{run.get('conclusion')}`"
-    bad = [f"{j.get('name')}={j.get('conclusion')}" for j in jobs_of(run["databaseId"])
-           if j.get("conclusion") != "success"]
-    if bad:
-        return f"not every job of the dispatch is green ({', '.join(bad[:3])})"
-    return None
+    bar = lane_jobs_bar(run, name, job, jobs_of)
+    return f"the dispatch: {bar}" if bar else None
 
 
 def branch_decide(branch, head, branch_runs_of, jobs_of):
     """[(lane, ok, message)] for a release measured on its branch (W4).
 
     A lane passes only on a `workflow_dispatch` run on `branch` whose head IS
-    `head`, with the run and every job green (`run_conclusion` reads a cancel
-    that left every job green as green, as `dispatch_bar` does).
+    `head`, with the lane's own jobs green (`lane_jobs_bar`; `run_conclusion`
+    reads a cancel that left every job green as green).
     """
     out = []
-    for name, wf, _job in LANES:
+    for name, wf, job in LANES:
         hit, seen = None, None
         for run in branch_runs_of(wf, branch):  # newest first
             if run.get("event") != "workflow_dispatch" or run.get("headBranch") != branch:
@@ -246,13 +272,9 @@ def branch_decide(branch, head, branch_runs_of, jobs_of):
             if run.get("headSha") != head:
                 seen = seen or (run, f"ran on {run['headSha'][:10]}, not the head {head[:10]}")
                 continue
-            if run_conclusion(run, jobs_of) != "success":
-                seen = seen or (run, f"concluded `{run.get('conclusion')}`")
-                continue
-            bad = [f"{j.get('name')}={j.get('conclusion')}" for j in jobs_of(run["databaseId"])
-                   if j.get("conclusion") != "success"]
-            if bad:
-                seen = seen or (run, f"not every job is green ({', '.join(bad[:3])})")
+            bar = lane_jobs_bar(run, name, job, jobs_of)
+            if bar:
+                seen = seen or (run, bar)
                 continue
             hit = run
             break
@@ -281,7 +303,7 @@ def decide(sha, cwd, included, runs_of, jobs_of):
             if not ok:
                 newest = newest or (run, why)
                 continue
-            bar = dispatch_bar(run, sha, jobs_of)
+            bar = dispatch_bar(run, sha, name, job, jobs_of)
             if bar:
                 newest = newest or (run, bar)
                 continue
@@ -399,6 +421,13 @@ def self_test():
                      {"name": "tier 2 (1-wise matrix)", "conclusion": "success"}]
             red2 = [{"name": "tier 1 (cells)", "conclusion": "success"},
                     {"name": "tier 2 (1-wise matrix)", "conclusion": "failure"}]
+            # The nros12 shape (run-matrix 47555005043): tier 1 and tier 2 and
+            # their verdict jobs green, the pairwise job beside them red.
+            pw_red = green + [{"name": "tier 1 — VERDICT: cells ran and passed", "conclusion": "success"},
+                              {"name": "tier 2 — VERDICT: cells ran and passed", "conclusion": "success"},
+                              {"name": "tier 2 nightly (pairwise cover)", "conclusion": "failure"}]
+            verdict1_red = green + [{"name": "tier 1 — NO VERDICT: the job ended before it reported",
+                                     "conclusion": "failure"}]
 
             def verdict(sha, nightly, matrix, jobs, included=frozenset(), daily=None):
                 rs, js = scenario(nightly, matrix, jobs, daily or {})
@@ -437,18 +466,27 @@ def self_test():
                  [disp(1, a)], [run(2, a)], {1: [], 2: green}, {}, {"nightly"}),
                 ("a dispatch on a branch does not count", a,
                  [disp(1, a, branch="fix/x")], [run(2, a)], {1: [], 2: green}, {}, {"nightly"}),
-                ("a dispatch with a skipped job does not count, even for the green job", a,
-                 [run(1, a)], [disp(2, a)], {2: skip1}, {}, {"tier 1", "tier 2"}),
+                ("a skipped job refuses its own lane, not the lane beside it", a,
+                 [run(1, a)], [disp(2, a)], {2: skip1}, {}, {"tier 1"}),
+                ("another lane's red job does not refuse a dispatch's green lanes", a,
+                 [run(1, a)], [disp(2, a, "failure")], {2: pw_red}, {}, set()),
+                ("a lane's own red verdict job refuses it", a,
+                 [run(1, a)], [disp(2, a, "failure")], {2: verdict1_red}, {}, {"tier 1"}),
                 ("a red dispatch does not hide an older green scheduled run", a,
                  [disp(3, a, "failure"), run(1, a)], [run(2, a)], {3: [], 2: green}, {}, set()),
                 ("a cancelled dispatch whose every job passed counts", a,
                  [disp(1, a, "cancelled")], [disp(2, a, "cancelled")],
                  {1: [{"name": "j", "conclusion": "success"}], 2: green, 5: [], 6: []}, {}, set(),
                  {"host-tests.yml": [disp(5, a)], "live-peer.yml": [disp(6, a)]}),
-                ("a cancelled dispatch with a cancelled job does not count", a,
+                ("a cancelled job refuses its own lane only", a,
                  [run(1, a)], [disp(2, a, "cancelled")],
-                 {2: green + [{"name": "board results", "conclusion": "cancelled"}]}, {},
-                 {"tier 1", "tier 2"}),
+                 {2: [{"name": "tier 1 (cells)", "conclusion": "cancelled"},
+                      {"name": "tier 2 (1-wise matrix)", "conclusion": "success"},
+                      {"name": "board results", "conclusion": "cancelled"}]}, {},
+                 {"tier 1"}),
+                ("a cancelled whole-run dispatch with a cancelled job does not count", a,
+                 [disp(1, a, "cancelled")], [run(2, a)],
+                 {1: [{"name": "j", "conclusion": "cancelled"}], 2: green}, {}, {"nightly"}),
                 ("a cancelled dispatch with no jobs does not count", a,
                  [disp(1, a, "cancelled")], [run(2, a)], {1: [], 2: green}, {}, {"nightly"}),
                 ("a cancelled SCHEDULED whole-run lane with every job green counts", a,
@@ -487,17 +525,21 @@ def self_test():
                 def branch_runs_of(wf, _branch):
                     return sorted(runs.get(wf, []), key=lambda x: x["createdAt"], reverse=True)
                 return {n for n, ok, _ in branch_decide(br, head, branch_runs_of,
-                                                        lambda rid: jobs.get(rid, ok_jobs)) if not ok}
+                                                        lambda rid: jobs.get(rid, ok_jobs + green)) if not ok}
 
             every = {wf: [bdisp(10 + i, head)] for i, wf in enumerate(all_wfs)}
             bcases = [
                 ("W4: every lane dispatched green on the branch at its head", every, {}, set()),
                 ("W4: a lane run at an older branch commit does not count",
                  {**every, "nightly.yml": [bdisp(10, older)]}, {}, {"nightly"}),
-                ("W4: a red job refuses (tier 1 and tier 2 share the run)",
-                 every, {10 + all_wfs.index("run-matrix.yml"):
-                         [{"name": "tier 1 (cells)", "conclusion": "failure"}]},
-                 {"tier 1", "tier 2"}),
+                ("W4: a red job refuses its own lane, not the one sharing the run",
+                 every, {10 + all_wfs.index("run-matrix.yml"): red2}, {"tier 2"}),
+                ("W4: the pairwise job's red refuses neither tier 1 nor tier 2",
+                 every, {10 + all_wfs.index("run-matrix.yml"): pw_red}, set()),
+                ("W4: a skipped own job refuses its lane",
+                 every, {10 + all_wfs.index("run-matrix.yml"): skip1}, {"tier 1"}),
+                ("W4: a lane whose job is absent from the run is refused",
+                 every, {10 + all_wfs.index("run-matrix.yml"): green[1:]}, {"tier 1"}),
                 ("W4: a cancel that left every job green counts",
                  {**every, "host-tests.yml": [bdisp(10 + all_wfs.index("host-tests.yml"), head,
                                                     "cancelled")]}, {}, set()),
@@ -553,9 +595,10 @@ def self_test():
         return 1
     print("release-lanes-green self-test: OK (exact commit, docs-only descendant, red nightly, "
           "side branch, red tier 2, code since, Rust-read page, older green, no runs, red host-tests, "
-          "red live-peer; gh 5xx retry; dispatch: at the commit, docs-only ancestor, branch, skipped job, red over "
-          "green; cancelled: all jobs green, a cancelled job, no jobs, scheduled; W4 branch: at the "
-          "head, older head, red job, green cancel, main not branch, schedule, older green; coverage: covered, unlisted, stale, both, no reason, this tree)")
+          "red live-peer; gh 5xx retry; dispatch: at the commit, docs-only ancestor, branch, skipped own job, "
+          "another lane's red, own verdict red, red over green; cancelled: all jobs green, a cancelled own "
+          "job, whole-run cancel, no jobs, scheduled; W4 branch: at the head, older head, red own job, "
+          "pairwise red, skipped own job, absent job, green cancel, main not branch, schedule, older green; coverage: covered, unlisted, stale, both, no reason, this tree)")
     return 0
 
 
