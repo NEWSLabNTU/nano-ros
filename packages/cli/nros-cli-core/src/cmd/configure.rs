@@ -1096,18 +1096,67 @@ pub(crate) fn default_interface_search_path(
     Some(ws::join_search_path_cmake(&entries).into())
 }
 
+/// Issue 3146 -- the ONE search path: `roots` (the workspace's interface
+/// roots, in order), then each entry of the user's exported value that is not
+/// already among them. An exported value split on `:` or `;`, the two
+/// separators every reader splits on; an empty one adds nothing.
+pub(crate) fn merge_search_entries(
+    roots: &[String],
+    user: Option<&std::ffi::OsStr>,
+) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for r in roots {
+        if !out.contains(r) {
+            out.push(r.clone());
+        }
+    }
+    if let Some(user) = user {
+        for e in user.to_string_lossy().split([':', ';']) {
+            if !e.is_empty() && !out.iter().any(|o| o == e) {
+                out.push(e.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// [`interface_search_path_for`] with the exported value an argument: the
+/// workspace's interface roots ([`ws::interface_search_roots`]) then the
+/// exported value, merged by [`merge_search_entries`] and `;`-joined. With
+/// nothing exported it is [`default_interface_search_path`]; with no
+/// interface root, the exported value alone, as before.
+pub(crate) fn interface_search_path_with(
+    project: &Path,
+    base_paths: &[PathBuf],
+    user: Option<&std::ffi::OsStr>,
+) -> Option<std::ffi::OsString> {
+    let user = user.filter(|u| !u.is_empty());
+    let Ok(roots) = ws::interface_search_roots(project, base_paths) else {
+        return user.map(std::ffi::OsStr::to_os_string);
+    };
+    let roots: Vec<String> = roots.iter().map(|r| r.display().to_string()).collect();
+    Some(ws::join_search_path_cmake(&merge_search_entries(&roots, user)).into())
+}
+
 /// The interface search path a configure of `project` runs with, passed as
-/// an argument to sync, the stamp and `nros build` (Ruling R45): the user's,
-/// else [`default_interface_search_path`]. RFC-0120 D2: configure computes it
-/// itself, which retires `eval "$(nros dev ws env)"`. Derived per PROJECT
-/// (Ruling R12): a process that configures two projects hands each its own.
+/// an argument to sync, the stamp and `nros build` (Ruling R45). RFC-0120 D2:
+/// configure computes it itself, which retires `eval "$(nros dev ws env)"`.
+/// Derived per PROJECT (Ruling R12): a process that configures two projects
+/// hands each its own.
+///
+/// Issue 3146 -- the workspace's roots FIRST, then the user's exported value,
+/// the order every generated root and `-D` already used. An exported value
+/// used to REPLACE the roots here, so with one exported the workspace's own
+/// message packages fell out of sync's and the stamp's search path.
 pub(crate) fn interface_search_path_for(
     project: &Path,
     base_paths: &[PathBuf],
 ) -> Option<std::ffi::OsString> {
-    user_interface_search_path()
-        .cloned()
-        .or_else(|| default_interface_search_path(project, base_paths))
+    interface_search_path_with(
+        project,
+        base_paths,
+        user_interface_search_path().map(std::ffi::OsString::as_os_str),
+    )
 }
 
 /// Issues 2805 and 2876 -- the `-DNROS_INTERFACE_SEARCH_PATH=` a build of an
@@ -1120,16 +1169,25 @@ pub(crate) fn interface_search_path_for(
 /// build of an owned program (2805) and an owned west entry's west line
 /// (2876). `None` when `ws` has no interface root.
 pub(crate) fn owned_interface_search_arg(ws: &Path, base_paths: &[PathBuf]) -> Option<String> {
-    let roots = ws::interface_search_roots(ws, base_paths).ok()?;
-    let mut entries: Vec<String> = roots.iter().map(|r| r.display().to_string()).collect();
-    if let Some(user) = user_interface_search_path()
-        && !user.is_empty()
-    {
-        entries.push(user.to_string_lossy().into_owned());
-    }
+    owned_interface_search_arg_with(
+        ws,
+        base_paths,
+        user_interface_search_path().map(std::ffi::OsString::as_os_str),
+    )
+}
+
+/// [`owned_interface_search_arg`] with the exported value an argument: the
+/// value of [`interface_search_path_with`] (issue 3146: one answer).
+pub(crate) fn owned_interface_search_arg_with(
+    ws: &Path,
+    base_paths: &[PathBuf],
+    user: Option<&std::ffi::OsStr>,
+) -> Option<String> {
+    ws::interface_search_roots(ws, base_paths).ok()?;
+    let value = interface_search_path_with(ws, base_paths, user)?;
     Some(format!(
         "-DNROS_INTERFACE_SEARCH_PATH={}",
-        ws::join_search_path_cmake(&entries)
+        value.to_string_lossy()
     ))
 }
 
@@ -1150,12 +1208,57 @@ mod tests {
             default_interface_search_path(ws, &[]),
             Some(src.clone().into_os_string())
         );
-        let mut want = format!("-DNROS_INTERFACE_SEARCH_PATH={}", src.display());
-        if let Some(user) = user_interface_search_path().filter(|u| !u.is_empty()) {
-            want.push(';');
-            want.push_str(&user.to_string_lossy());
-        }
-        assert_eq!(owned_interface_search_arg(ws, &[]), Some(want));
+        // Nothing exported: the texts they always were.
+        assert_eq!(
+            owned_interface_search_arg_with(ws, &[], None),
+            Some(format!("-DNROS_INTERFACE_SEARCH_PATH={}", src.display()))
+        );
+        assert_eq!(
+            interface_search_path_with(ws, &[], None),
+            Some(src.into_os_string())
+        );
+    }
+
+    /// Issue 3146 -- an exported value no longer REPLACES the workspace's
+    /// roots: it follows them, once, in every carrier (sync's argument, the
+    /// stamp's value, the owned `-D`), so a workspace's own message package
+    /// is found with an unrelated directory exported.
+    #[test]
+    fn an_exported_value_follows_the_workspace_roots_once() {
+        let td = tempfile::tempdir().unwrap();
+        let ws = td.path();
+        crate::cmd::ws::interface_search_roots_test_pkg(&ws.join("src/a_msgs"), "a_msgs", true);
+        let src = std::fs::canonicalize(ws.join("src")).unwrap();
+        let src_s = src.display().to_string();
+        let user = std::ffi::OsString::from(format!("/elsewhere:{src_s};/other"));
+        let want = format!("{src_s};/elsewhere;/other");
+        assert_eq!(
+            interface_search_path_with(ws, &[], Some(&user)),
+            Some(want.clone().into())
+        );
+        assert_eq!(
+            owned_interface_search_arg_with(ws, &[], Some(&user)),
+            Some(format!("-DNROS_INTERFACE_SEARCH_PATH={want}"))
+        );
+        // An empty export is no export.
+        assert_eq!(
+            interface_search_path_with(ws, &[], Some(std::ffi::OsStr::new(""))),
+            Some(src.clone().into_os_string())
+        );
+        // No interface root: the exported value alone, as before.
+        let bare = tempfile::tempdir().unwrap();
+        assert_eq!(
+            interface_search_path_with(bare.path(), &[], Some(&user)),
+            Some(user.clone())
+        );
+        assert_eq!(
+            owned_interface_search_arg_with(bare.path(), &[], Some(&user)),
+            None
+        );
+        assert_eq!(
+            interface_search_path_with(bare.path(), &[], Some(std::ffi::OsStr::new(""))),
+            None
+        );
     }
 
     /// Issue 3141 -- a message package under a `package_paths` root and one

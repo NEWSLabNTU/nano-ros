@@ -107,6 +107,15 @@ cpp-lane-compiler:
 locate-configure-inputs:
     @python3 scripts/check/check-locate-configure-inputs.py
 
+# Issue 3146 -- a codegen call sees the workspace's interface roots, then the
+# user's exported NROS_INTERFACE_SEARCH_PATH, once: never the exported value
+# instead of the roots (self-test: real cmake configures with a stand-in CLI
+# that records the environment it ran with, and the ament witness's record).
+# guideline: GL-0053
+[private]
+codegen-search-path:
+    @python3 scripts/check/check-codegen-search-path.py
+
 # Forbid `find` scans for git-tracked files (7m36s -> 0.8s, measured).
 # Ratchet: no NEW `grep -q` conditional that reads a tool error as a
 # non-match (issue 0726). Existing sites are baselined per file.
