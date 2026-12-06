@@ -273,11 +273,6 @@
       "bytes": 8648
     },
     {
-      "function": "_RNvXNtC4nros12node_runtimeNtB_12ExecutorSinkNtNtB_4node9FrameSink11create_node",
-      "image": "pubsub_bringup@mps2-an385-baremetal (examples/workspaces/rust/target-fixtures/baremetal-listener-serial/nros-stack-floor)",
-      "bytes": 17856
-    },
-    {
       "function": "_RNvYNtNtNtC9nros_node8executor4node4NodeNtNtC4nros4node15DeclarativeNode28declare_timer_with_autostart",
       "image": "zephyr_talker_node_bringup@mps2-an385-zephyr (<zephyr-builds>/3.7/build-cortex-m-rust-talker-serial-zenoh/nros/stack-floor)",
       "bytes": 5720
