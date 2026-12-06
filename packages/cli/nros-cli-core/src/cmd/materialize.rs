@@ -36,6 +36,10 @@ pub struct Args {
     /// otherwise silently discard the edits the first one existed to enable.
     #[arg(long)]
     pub force: bool,
+
+    /// `--base-paths`, as `nros configure` takes it (issue 3121).
+    #[command(flatten)]
+    pub sources: crate::cmd::build::BasePathsArgs,
 }
 
 pub fn run(args: Args) -> Result<()> {
@@ -61,7 +65,10 @@ pub fn run(args: Args) -> Result<()> {
         offline: true,
         // phase-420 W7 — a QUERY resolves the whole workspace. Narrowing it
         // would answer a question nobody asked.
-        selection: Default::default(),
+        selection: super::build::SelectionArgs {
+            sources: args.sources.clone(),
+            ..Default::default()
+        },
         continue_on_error: false,
         cmake_args: Vec::new(),
         cargo_args: Vec::new(),
@@ -86,6 +93,7 @@ pub fn run(args: Args) -> Result<()> {
         .to_string();
     let pkg = crate::builder::entry::package_name(&image_id);
     let dest = root.join("src").join(&pkg);
+    refuse_hidden_destination(&root, &args.sources.base_paths, &dest)?;
 
     if dest.exists() && !args.force {
         if crate::builder::materialize::is_materialized(&dest) {
@@ -157,6 +165,7 @@ pub fn run(args: Args) -> Result<()> {
     if manifest.is_file() {
         write_adapter_now(
             &root,
+            &args.sources.base_paths,
             &plan.qualified,
             &pkg,
             &dest,
@@ -195,6 +204,49 @@ pub fn run(args: Args) -> Result<()> {
     Ok(())
 }
 
+/// Issue 3121 -- refuse to materialise where a later build cannot see the
+/// entry. The entry is written to `<ws>/src/<id>_entry`, and a build finds a
+/// hand-written entry one level below a package root
+/// ([`crate::cmd::build::hand_written_entry_dir`]). Without `--base-paths`,
+/// `src/` is that root; with it, only the roots named are, so a set that
+/// leaves `src` out would write an entry the next `nros build` ignores (and
+/// generates over), silently.
+fn refuse_hidden_destination(
+    root: &std::path::Path,
+    base_paths: &[PathBuf],
+    dest: &std::path::Path,
+) -> Result<()> {
+    if base_paths.is_empty() {
+        return Ok(());
+    }
+    let Some(home) = dest.parent() else {
+        return Ok(());
+    };
+    let same = |a: &std::path::Path, b: &std::path::Path| match (
+        std::fs::canonicalize(a),
+        std::fs::canonicalize(b),
+    ) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => a == b,
+    };
+    let roots = crate::cmd::ws::package_roots(root, base_paths, home)?;
+    if roots.roots.iter().any(|r| same(&r.path, home)) {
+        return Ok(());
+    }
+    let named = base_paths
+        .iter()
+        .map(|p| p.display().to_string())
+        .collect::<Vec<_>>()
+        .join(" ");
+    eyre::bail!(
+        "nros materialize: the entry would be written to {}, but `--base-paths {named}` \
+         does not include `src`, so a build with the same `--base-paths` would not find \
+         it and would generate the entry instead.\n  \
+         Add `src` to the roots: --base-paths src {named}",
+        dest.display()
+    )
+}
+
 /// RFC-0071 D13 — write the owned entry's adapter crate
 /// (`generated/nros-derived/<pkg>`) from its bringup's `system.toml`.
 ///
@@ -205,12 +257,13 @@ pub fn run(args: Args) -> Result<()> {
 /// among `src/*` by directory or `package.xml` name. It reads no model.
 pub(crate) fn write_adapter(
     root: &std::path::Path,
+    base_paths: &[PathBuf],
     qualified: &str,
     pkg: &str,
     dest: &std::path::Path,
     sdk_root: Option<&std::path::Path>,
 ) -> std::result::Result<Option<crate::orchestration::facade::Facade>, String> {
-    let (dir, sys) = bringup_system(root, qualified)?;
+    let (dir, sys) = bringup_system(root, base_paths, qualified)?;
     crate::orchestration::facade::write_facade(
         pkg,
         dest,
@@ -229,6 +282,7 @@ pub(crate) fn write_adapter(
 /// directory or `package.xml` name, and its parsed `system.toml`.
 fn bringup_system(
     root: &std::path::Path,
+    base_paths: &[PathBuf],
     qualified: &str,
 ) -> std::result::Result<
     (
@@ -238,7 +292,7 @@ fn bringup_system(
     String,
 > {
     let bringup = qualified.split(':').next().unwrap_or_default();
-    let dir = crate::cmd::ws::bringup_dirs(root, &[])
+    let dir = crate::cmd::ws::bringup_dirs(root, base_paths)
         .map_err(|e| format!("{e:#}"))?
         .into_iter()
         .find(|d| {
@@ -267,6 +321,10 @@ pub struct AdapterArgs {
     /// nano-ros checkout holding `packages/boards`.
     #[arg(long)]
     pub nano_ros_path: Option<PathBuf>,
+
+    /// `--base-paths`, as `nros configure` takes it (issue 3121).
+    #[command(flatten)]
+    pub sources: crate::cmd::build::BasePathsArgs,
 }
 
 /// Write an owned entry's adapter crate and nothing else: no configure, no
@@ -284,7 +342,9 @@ pub fn run_adapter(args: AdapterArgs) -> Result<()> {
             args.image
         );
     };
-    let (bringup_dir, sys) = bringup_system(&root, &args.image).map_err(|e| eyre::eyre!(e))?;
+    let base_paths = &args.sources.base_paths;
+    let (bringup_dir, sys) =
+        bringup_system(&root, base_paths, &args.image).map_err(|e| eyre::eyre!(e))?;
     let image = sys.image.get(image_id).ok_or_else(|| {
         eyre::eyre!(
             "the bringup of `{}` declares no `[image.{image_id}]`",
@@ -296,7 +356,7 @@ pub fn run_adapter(args: AdapterArgs) -> Result<()> {
     let owned = if image.entry.is_none() && bringup_dir.join("Cargo.toml").is_file() {
         Some(bringup_dir.clone())
     } else {
-        crate::cmd::build::owned_entry_dir(&root, &[], image_id, image)?
+        crate::cmd::build::owned_entry_dir(&root, base_paths, image_id, image)?
     };
     let Some(dest) = owned else {
         eyre::bail!(
@@ -323,6 +383,7 @@ pub fn run_adapter(args: AdapterArgs) -> Result<()> {
         })?;
     match write_adapter(
         &root,
+        base_paths,
         &args.image,
         &pkg,
         &dest,
@@ -344,12 +405,13 @@ pub fn run_adapter(args: AdapterArgs) -> Result<()> {
 /// never a build.
 fn write_adapter_now(
     root: &std::path::Path,
+    base_paths: &[PathBuf],
     qualified: &str,
     pkg: &str,
     dest: &std::path::Path,
     sdk_root: Option<&std::path::Path>,
 ) {
-    let result = write_adapter(root, qualified, pkg, dest, sdk_root);
+    let result = write_adapter(root, base_paths, qualified, pkg, dest, sdk_root);
     match result {
         Ok(Some(f)) => println!("wrote {}", f.dir.display()),
         Ok(None) => {}
@@ -423,4 +485,76 @@ fn copy_tree(src: &std::path::Path, dest: &std::path::Path) -> std::io::Result<(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod base_paths_tests {
+    use super::{AdapterArgs, Args, bringup_system};
+    use clap::Parser;
+    use std::path::PathBuf;
+
+    #[derive(Parser)]
+    struct Adapter {
+        #[command(flatten)]
+        args: AdapterArgs,
+    }
+
+    /// Issue 3121 -- `nros materialize` and `nros dev image adapter` take
+    /// configure's `--base-paths`, after the image (the flag takes several
+    /// values, so a positional after it would be read as a root).
+    #[test]
+    fn both_verbs_take_the_base_paths_flag() {
+        let a = Args::try_parse_from(["materialize", "linux", "--base-paths", "a", "b"]).unwrap();
+        assert_eq!(a.image, "linux");
+        assert_eq!(
+            a.sources.base_paths,
+            [PathBuf::from("a"), PathBuf::from("b")]
+        );
+        let a = Adapter::try_parse_from(["adapter", "demo:linux", "--base-paths", ".."]).unwrap();
+        assert_eq!(a.args.image, "demo:linux");
+        assert_eq!(a.args.sources.base_paths, [PathBuf::from("..")]);
+    }
+
+    /// Issue 3121 -- with `--base-paths`, materialize refuses a destination
+    /// no named root reaches (`<ws>/src` left out), naming the fix; with
+    /// `src` among the roots, or no flag, it proceeds.
+    #[test]
+    fn a_base_paths_set_without_src_is_refused() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("src")).unwrap();
+        std::fs::create_dir_all(d.path().join("peers")).unwrap();
+        let dest = d.path().join("src/linux_entry");
+        let e = super::refuse_hidden_destination(d.path(), &[PathBuf::from("peers")], &dest)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("linux_entry") && e.contains("--base-paths src peers"),
+            "{e}"
+        );
+        super::refuse_hidden_destination(
+            d.path(),
+            &[PathBuf::from("src"), PathBuf::from("peers")],
+            &dest,
+        )
+        .unwrap();
+        super::refuse_hidden_destination(d.path(), &[], &dest).unwrap();
+    }
+
+    /// Issue 3121 -- the bringup a qualified image names is looked for under
+    /// the `--base-paths` roots, not `src/` alone.
+    #[test]
+    fn the_bringup_is_found_under_the_base_paths_roots() {
+        let d = tempfile::tempdir().unwrap();
+        let b = d.path().join("peers/demo_bringup");
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::write(
+            b.join("system.toml"),
+            "[system]\nname = \"demo_bringup\"\nrmw = \"zenoh\"\ndomain_id = 0\n",
+        )
+        .unwrap();
+        let (dir, _) =
+            bringup_system(d.path(), &[PathBuf::from("peers")], "demo_bringup:linux").unwrap();
+        assert_eq!(dir, b);
+        assert!(bringup_system(d.path(), &[], "demo_bringup:linux").is_err());
+    }
 }

@@ -1501,7 +1501,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
             .is_some();
             for q in take {
                 if !leaf_road && census_taken.insert(q.clone()) {
-                    crate::cmd::entity_census::take_for_build(&root, &q, args.offline);
+                    crate::cmd::entity_census::take_for_build(&root, base_paths, &q, args.offline);
                 }
             }
         }
@@ -4603,7 +4603,12 @@ pub fn run(args: Args) -> Result<()> {
     // the same question of their own generated trees at configure (`nros
     // codegen --ament-witness`).
     let search = crate::cmd::configure::interface_search_path_for(&root);
-    let regenerated = crate::cmd::ws::refresh_generated(&root, search.as_deref(), args.dry_run)?;
+    let regenerated = crate::cmd::ws::refresh_generated(
+        &root,
+        &args.selection.sources.base_paths,
+        search.as_deref(),
+        args.dry_run,
+    )?;
     if !args.dry_run {
         observe_system(&args, &regenerated);
     }
@@ -4732,6 +4737,7 @@ pub(crate) fn configure_implicitly(
         args.offline,
         verb,
         args.zephyr_workspace.as_deref(),
+        &args.selection.sources.base_paths,
     )?;
     Ok((
         root,
@@ -10782,8 +10788,9 @@ fn find_package_named(dir: &Path, name: &str, depth: usize) -> Option<PathBuf> {
 ///
 /// The predicate is the build's own, per road:
 ///
-/// * a hand-written `src/<id>_entry` (either build file) suppresses
-///   generation on every road (`generate_entry`, and the cmake root's
+/// * a hand-written `<id>_entry` under a package root (`src/`, or the
+///   `--base-paths` roots; [`hand_written_entry_dir`]) with either build
+///   file suppresses generation on every road (`generate_entry`, and the cmake root's
 ///   "contributes nothing");
 /// * on the west road an `[image.<id>] entry` names the application, and
 ///   `generate_entry` is never called;
@@ -10802,8 +10809,13 @@ fn generated_outputs(
     bringup_dir: &Path,
 ) -> Vec<PathBuf> {
     let pkg = crate::builder::entry::package_name(image_id);
-    let hand_written = root.join("src").join(&pkg);
-    if hand_written.join("Cargo.toml").is_file() || hand_written.join("CMakeLists.txt").is_file() {
+    // The build's own lookup (issue 3121): a hand-written `<id>_entry` under
+    // any package root. A root set that cannot be read finds none here; the
+    // build refuses that workspace in its own words.
+    if matches!(
+        hand_written_entry_dir(root, base_paths, image_id),
+        Ok(Some(_))
+    ) {
         return Vec::new();
     }
     let rel = |p: PathBuf| p.strip_prefix(root).map(Path::to_path_buf).unwrap_or(p);
@@ -15184,6 +15196,32 @@ mod generated_output_collision_tests {
             ),
         ];
         assert!(generated_output_collisions(&claims).is_empty());
+    }
+
+    /// Issue 3121 -- a hand-written entry in a `--base-paths` root suppresses
+    /// generation as one under `src/` does: the build's own lookup decides,
+    /// so the generated paths an image claims cannot disagree with it.
+    #[test]
+    fn a_base_paths_hand_written_entry_claims_no_generated_path() {
+        let t = tempfile::tempdir().unwrap();
+        let entry = t.path().join("peers/zephyr_entry");
+        std::fs::create_dir_all(&entry).unwrap();
+        std::fs::write(entry.join("CMakeLists.txt"), "").unwrap();
+        let z = img("zephyr");
+        let outs = |base: &[PathBuf]| {
+            generated_outputs(
+                t.path(),
+                base,
+                "zephyr",
+                &z,
+                "zephyr",
+                Driver::West,
+                "b",
+                t.path(),
+            )
+        };
+        assert!(outs(&[PathBuf::from("peers")]).is_empty());
+        assert!(!outs(&[]).is_empty());
     }
 
     /// The claimed entry dir is the one the build WRITES, not a parallel

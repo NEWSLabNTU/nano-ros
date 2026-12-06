@@ -72,6 +72,10 @@ pub(crate) struct OutputFlags {
     /// currency check re-runs ([`real_preflight`]). Not in `pairs`: where a
     /// toolchain is does not change what configure writes.
     pub(crate) zephyr_workspace: Option<PathBuf>,
+    /// Issue 3121 — `--base-paths`, as given. Also in `pairs` (a digest
+    /// input), and recorded in the stamp so a reader that runs no configure
+    /// ([`locate_currency`], the ament check) walks the same roots.
+    pub(crate) base_paths: Vec<PathBuf>,
 }
 
 impl OutputFlags {
@@ -104,12 +108,23 @@ impl OutputFlags {
             nano_ros_path: sync.nano_ros_path.clone(),
             interface_search_path: sync.interface_search_path.clone(),
             zephyr_workspace: sync.zephyr_workspace.clone(),
+            base_paths: sync.sources.base_paths.clone(),
         }
     }
 
     /// Every output flag at its default: a configure with no flags.
+    #[cfg(test)]
     pub(crate) fn defaults() -> Self {
         Self::of(&crate::cmd::configure::default_sync_args())
+    }
+
+    /// [`Self::defaults`] with a recorded `--base-paths` (issue 3121): the
+    /// flags a configure that recorded them was run with, for a reader that
+    /// names no flag of its own.
+    pub(crate) fn defaults_with_base_paths(base_paths: &[PathBuf]) -> Self {
+        let mut sync = crate::cmd::configure::default_sync_args();
+        sync.sources.base_paths = base_paths.to_vec();
+        Self::of(&sync)
     }
 }
 
@@ -227,6 +242,13 @@ pub(crate) struct Stamp {
     /// short, so the format is not bumped.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub(crate) scanned: std::collections::BTreeSet<PathBuf>,
+    /// Issue 3121 — the `--base-paths` this configure ran with, as given
+    /// (relative to the project). Read by every currency check that names no
+    /// flags of its own, and by the ament check. Empty — what a stamp from
+    /// before this field reads — is "no `--base-paths`", which is what such a
+    /// stamp's digest was taken with, so the format is not bumped.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) base_paths: Vec<PathBuf>,
 }
 
 /// Whether a recorded stamp still describes the project.
@@ -908,9 +930,21 @@ pub(crate) fn locate_listings(project: &Path, image: &str) -> Result<Vec<PathBuf
 /// question `nros configure` asks before it skips (an unnamed image, every
 /// output flag at its default: the configure the Zephyr hook and `nros build`
 /// both run). A host configure seeds only from a current stamp.
+///
+/// The flags are the defaults except `--base-paths`, which is the stamp's own
+/// (issue 3121): the hook names none, and a project configured with the flag
+/// must not read stale on every locate.
 pub(crate) fn locate_currency(project: &Path, image: &str) -> Result<Currency> {
     let key = stamp_key_for(project, image)?;
-    is_current(project, &key, false, &OutputFlags::defaults())
+    let recorded = read(project, &key)
+        .map(|s| s.base_paths)
+        .unwrap_or_default();
+    is_current(
+        project,
+        &key,
+        false,
+        &OutputFlags::defaults_with_base_paths(&recorded),
+    )
 }
 
 /// The stamp key `image` names: itself when a stamp is recorded under it,
@@ -1248,10 +1282,13 @@ fn real_preflight(
 
 /// The generated message crates whose recorded ament inputs moved (RFC-0120
 /// D7, issue 1780): `ws`'s own comparison, never a second one.
-fn real_ament_moved(project: &Path) -> Result<Vec<String>> {
+///
+/// `base_paths` is the stamp's recorded `--base-paths` (issue 3121), so the
+/// scan is the one the configure that wrote it ran.
+fn real_ament_moved(project: &Path, base_paths: &[PathBuf]) -> Result<Vec<String>> {
     let search = crate::cmd::configure::interface_search_path_for(project);
     Ok(
-        crate::cmd::ws::ament_moved_packages(project, search.as_deref())?
+        crate::cmd::ws::ament_moved_packages(project, base_paths, search.as_deref())?
             .into_iter()
             .map(|m| m.package)
             .collect(),
@@ -1287,6 +1324,7 @@ pub(crate) fn stamp_now(project: &Path, flags: &OutputFlags) -> Result<Stamp> {
         censuses: census_digests(project),
         external: external_reads(project),
         scanned: external_scanned(project),
+        base_paths: flags.base_paths.clone(),
     })
 }
 
@@ -1339,6 +1377,10 @@ fn with_recorded_env(
 /// refuses, `None` passes.
 pub(crate) type PreflightProbe<'a> = &'a dyn Fn(&Path, &str) -> Result<Option<String>>;
 
+/// The ament check [`currency`] runs: the generated crates whose recorded
+/// ament inputs moved, scanned over the stamp's recorded `--base-paths`.
+pub(crate) type AmentProbe<'a> = &'a dyn Fn(&Path, &[PathBuf]) -> Result<Vec<String>>;
+
 /// [`is_current`] with everything it observes injected: whether the image was
 /// named, the environment, the resolved `nros-launch-resolve`, which generated
 /// crates' ament inputs moved, and (for a SKIP stamp only) the image's
@@ -1353,7 +1395,7 @@ pub(crate) fn currency(
     env: &[(String, Option<String>)],
     flags: &OutputFlags,
     resolver: Option<&Path>,
-    ament_moved: &dyn Fn(&Path) -> Result<Vec<String>>,
+    ament_moved: AmentProbe<'_>,
     preflight: PreflightProbe<'_>,
 ) -> Result<Currency> {
     let Some(stamp) = read(project, image) else {
@@ -1475,7 +1517,7 @@ pub(crate) fn currency(
     }
     // RFC-0120 D7 — the AMENT install's content: `AMENT_PREFIX_PATH`'s value
     // is a digest input, but an `apt` upgrade moves the files under it.
-    if let Some(pkg) = ament_moved(project)?.into_iter().next() {
+    if let Some(pkg) = ament_moved(project, &stamp.base_paths)?.into_iter().next() {
         return Ok(Currency::Stale(format!("ament inputs moved: {pkg}")));
     }
     // The WHOLE probe key the resolve compares (component
@@ -1580,6 +1622,7 @@ mod tests {
             censuses: census_digests(project),
             external: Default::default(),
             scanned: Default::default(),
+            base_paths: Vec::new(),
         }
     }
 
@@ -1909,6 +1952,7 @@ mod tests {
             censuses: Default::default(),
             external: Default::default(),
             scanned: Default::default(),
+            base_paths: Vec::new(),
         };
         record(&p, "img", &stamp).unwrap();
         let at = |ament: Option<&str>, resolver: Option<&Path>| {
@@ -2916,7 +2960,7 @@ mod tests {
         }
     }
 
-    fn nothing_moved(_: &Path) -> Result<Vec<String>> {
+    fn nothing_moved(_: &Path, _: &[PathBuf]) -> Result<Vec<String>> {
         Ok(Vec::new())
     }
 
@@ -2946,7 +2990,8 @@ mod tests {
             .unwrap(),
             Currency::Current
         );
-        let moved = |_: &Path| -> Result<Vec<String>> { Ok(vec!["std_msgs".to_string()]) };
+        let moved =
+            |_: &Path, _: &[PathBuf]| -> Result<Vec<String>> { Ok(vec!["std_msgs".to_string()]) };
         assert_eq!(
             currency(
                 &p,
@@ -2961,6 +3006,69 @@ mod tests {
             .unwrap(),
             Currency::Stale("ament inputs moved: std_msgs".into())
         );
+    }
+
+    /// Issue 3121 -- the stamp records `--base-paths`. A reader that names no
+    /// flags (`nros locate configured`, the hooked host's question) checks
+    /// with the recorded value, so a project configured with the flag is not
+    /// stale on every locate; and the ament check scans the recorded roots.
+    #[test]
+    fn the_recorded_base_paths_are_what_a_flagless_reader_checks() {
+        let p = tmp("base-paths-recorded");
+        std::fs::write(p.join("system.toml"), "[system]\n").unwrap();
+        std::fs::create_dir_all(p.join("peers")).unwrap();
+        let base = vec![PathBuf::from("peers")];
+        let flags = OutputFlags::defaults_with_base_paths(&base);
+        let s = Stamp {
+            launch_resolve: current_launch_resolver(),
+            digest: input_digest_with(&p, &project_env(&p, &flags), &flags).unwrap(),
+            base_paths: base.clone(),
+            ..stamp_for(&p)
+        };
+        record(&p, "img", &s).unwrap();
+        assert_eq!(read(&p, "img").unwrap().base_paths, base);
+        assert_eq!(locate_currency(&p, "img").unwrap(), Currency::Current);
+        // A configure with a different set re-runs: the flag is a digest input.
+        assert!(matches!(
+            is_current(&p, "img", false, &OutputFlags::defaults()).unwrap(),
+            Currency::Stale(_)
+        ));
+        // The ament check is handed the recorded roots.
+        let moved = |_: &Path, b: &[PathBuf]| -> Result<Vec<String>> {
+            Ok(if b == [PathBuf::from("peers")] {
+                vec!["peer_msgs".to_string()]
+            } else {
+                Vec::new()
+            })
+        };
+        assert_eq!(
+            currency(
+                &p,
+                "img",
+                false,
+                &real_env(),
+                &flags,
+                None,
+                &moved,
+                &still_refuses
+            )
+            .unwrap(),
+            Currency::Stale("ament inputs moved: peer_msgs".into())
+        );
+    }
+
+    /// Issue 3121 -- a stamp from before the field reads as "no
+    /// `--base-paths`" (what its digest was taken with), and one written
+    /// without the flag does not carry the field, so no existing build dir
+    /// re-stales.
+    #[test]
+    fn a_stamp_without_base_paths_reads_as_none_and_writes_none() {
+        let p = tmp("base-paths-absent");
+        std::fs::write(p.join("system.toml"), "[system]\n").unwrap();
+        record(&p, "img", &stamp_for(&p)).unwrap();
+        let body = std::fs::read_to_string(stamp_file(&p, "img")).unwrap();
+        assert!(!body.contains("base_paths"), "{body}");
+        assert!(read(&p, "img").unwrap().base_paths.is_empty());
     }
 
     /// Ruling R15 — a SKIP stamp is current for a configure that does not

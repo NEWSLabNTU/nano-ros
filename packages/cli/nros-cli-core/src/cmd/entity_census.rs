@@ -243,6 +243,11 @@ pub struct TakeArgs {
     #[arg(long, value_name = "DIR")]
     pub workspace: Option<PathBuf>,
 
+    /// `--base-paths`, as `nros configure` takes it (issue 3121): the configure
+    /// this take runs first, and its own package lookups, walk these roots.
+    #[command(flatten)]
+    pub sources: crate::cmd::build::BasePathsArgs,
+
     /// Configure and build the host image offline: only crates already
     /// fetched are used.
     #[arg(long)]
@@ -644,6 +649,7 @@ fn take_census_verb(args: TakeArgs) -> Result<()> {
             "ws entity-census take",
             // The census verb names no Zephyr workspace; the ladder decides.
             None,
+            &args.sources.base_paths,
         )?;
     }
     take_census(args)
@@ -694,7 +700,9 @@ fn take_census(args: TakeArgs) -> Result<()> {
         .wrap_err_with(|| format!("resolving workspace root {}", root.display()))?;
 
     let members = discover::cargo_members_or_walk(&root);
-    let found = discover::discover(&root, &members).map_err(|e| eyre::eyre!("{e}"))?;
+    let base_paths = &args.sources.base_paths;
+    let found =
+        discover::discover_with(&root, base_paths, &members).map_err(|e| eyre::eyre!("{e}"))?;
     let bringups = crate::cmd::build::collect_images(&found.packages)?;
     let asked =
         plan::resolve(&bringups, std::slice::from_ref(&image)).map_err(|e| eyre::eyre!("{e}"))?;
@@ -727,7 +735,7 @@ fn take_census(args: TakeArgs) -> Result<()> {
     // bringup opts in with `[system] entities = "census"`
     // (`owned_entry_census_applies_to`).
     let host = is_host(&image);
-    let owned = crate::cmd::build::owned_entry_dir(&root, &[], &image_id, &image)?
+    let owned = crate::cmd::build::owned_entry_dir(&root, base_paths, &image_id, &image)?
         .filter(|d| owned_entry_census_applies_to(&bringup_dir, d, host));
     // Issue 2871 -- `runs_nano_ros = false` is a statement about an owned
     // entry's census on a cross board; on any other image it states something
@@ -887,14 +895,12 @@ fn take_census(args: TakeArgs) -> Result<()> {
             crate::builder::preflight::report(&missing)
         );
     }
-    let mut plans = crate::cmd::build::plan_builds(&crate::cmd::configure::build_args(
-        &root,
-        &native_q,
-        &None,
-        false,
-        args.offline,
-    ))
-    .wrap_err_with(|| format!("planning the host image `{native_q}` the census is taken with"))?;
+    let mut native_args =
+        crate::cmd::configure::build_args(&root, &native_q, &None, false, args.offline);
+    native_args.selection.sources.base_paths = base_paths.clone();
+    let mut plans = crate::cmd::build::plan_builds(&native_args).wrap_err_with(|| {
+        format!("planning the host image `{native_q}` the census is taken with")
+    })?;
     // Issue 2960 -- the stack-floor facts, through the same helper `nros
     // build` arms its plans with, so the census build is configured like the
     // image a person builds.
@@ -1027,11 +1033,14 @@ impl std::error::Error for NoHostImage {}
 /// sibling, a host build that failed) leaves the census missing and the check
 /// refuses or warns exactly as it did before this ran, with this take's reason
 /// printed above it.
-pub(crate) fn take_for_build(root: &Path, qualified: &str, offline: bool) {
+pub(crate) fn take_for_build(root: &Path, base_paths: &[PathBuf], qualified: &str, offline: bool) {
     let args = TakeArgs {
         image: Some(qualified.to_string()),
         leaf: None,
         workspace: Some(root.to_path_buf()),
+        sources: crate::cmd::build::BasePathsArgs {
+            base_paths: base_paths.to_vec(),
+        },
         offline,
         plan: false,
         model: None,
@@ -1054,11 +1063,19 @@ pub(crate) fn take_for_build(root: &Path, qualified: &str, offline: bool) {
 /// Issue 2394 -- `nros configure --census`: take `qualified`'s census the way
 /// `take --image` does, and FAIL when it cannot, because the user asked for it.
 /// Plans the host image from a current tree first ([`take_census_verb`]).
-pub(crate) fn take_for_configure(root: &Path, qualified: &str, offline: bool) -> Result<()> {
+pub(crate) fn take_for_configure(
+    root: &Path,
+    base_paths: &[PathBuf],
+    qualified: &str,
+    offline: bool,
+) -> Result<()> {
     take_census_verb(TakeArgs {
         image: Some(qualified.to_string()),
         leaf: None,
         workspace: Some(root.to_path_buf()),
+        sources: crate::cmd::build::BasePathsArgs {
+            base_paths: base_paths.to_vec(),
+        },
         offline,
         plan: false,
         model: None,
@@ -3948,6 +3965,29 @@ fn summarise(recorded: &serde_json::Value) -> String {
         per_node("timers"),
         parameters,
     )
+}
+
+#[cfg(test)]
+mod base_paths_flag_tests {
+    use super::TakeArgs;
+    use clap::Parser;
+    use std::path::PathBuf;
+
+    #[derive(Parser)]
+    struct Take {
+        #[command(flatten)]
+        args: TakeArgs,
+    }
+
+    /// Issue 3121 -- `nros dev census take` takes configure's `--base-paths`,
+    /// one struct (`BasePathsArgs`) so the flag reads the same on both.
+    #[test]
+    fn take_accepts_the_base_paths_flag() {
+        let t = Take::try_parse_from(["take", "--image", "demo:threadx", "--base-paths", ".."])
+            .unwrap();
+        assert_eq!(t.args.image.as_deref(), Some("demo:threadx"));
+        assert_eq!(t.args.sources.base_paths, [PathBuf::from("..")]);
+    }
 }
 
 #[cfg(test)]

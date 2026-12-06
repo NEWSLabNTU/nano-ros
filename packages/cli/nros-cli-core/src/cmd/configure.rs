@@ -135,7 +135,13 @@ pub fn configure(args: Args) -> Result<Outcome> {
     }
     if let Some(want) = &args.census {
         let named: Vec<String> = args.sync.image.iter().cloned().collect();
-        take_censuses(&project, want, &named, args.sync.offline)?;
+        take_censuses(
+            &project,
+            &args.sync.sources.base_paths,
+            want,
+            &named,
+            args.sync.offline,
+        )?;
     }
     // `--check` and `--dry-run` keep the meaning they had on `nros sync`: a
     // check, and a print of what would be written. Neither writes, so neither
@@ -192,6 +198,7 @@ pub fn ensure_current(
     offline: bool,
     verb: &str,
     zephyr_workspace: Option<&Path>,
+    base_paths: &[PathBuf],
 ) -> Result<bool> {
     // phase-530 W2 (RFC-0120 D1) retired ~~`NROS_CONFIGURE_HELD`~~: nothing a
     // configure runs calls back into `nros build` or `nros configure` any
@@ -222,6 +229,9 @@ pub fn ensure_current(
     // on the default line's store workspace, and on a host that has only the
     // named one it refused with "no Zephyr found" before the build ever ran.
     sync.zephyr_workspace = zephyr_workspace.map(Path::to_path_buf);
+    // Issue 3121 — the caller's `--base-paths`, so the configure it runs
+    // scans the roots the caller's own lookups walk.
+    sync.sources.base_paths = base_paths.to_vec();
     // Ruling R43: a dry run never configures, so it writes nothing (no C1
     // codegen, model, lock seed or stamp). It says what a real run would do,
     // and the caller plans from the project as it stands.
@@ -354,7 +364,13 @@ pub(crate) fn migratable(project: &Path) -> Vec<PathBuf> {
 /// every image the configure covers when `want` is empty. A take with nothing
 /// to do (a host image, a model with no contract, a fresh census) does
 /// nothing; one that cannot run fails the configure, naming the image.
-fn take_censuses(project: &Path, want: &str, named: &[String], offline: bool) -> Result<()> {
+fn take_censuses(
+    project: &Path,
+    base_paths: &[PathBuf],
+    want: &str,
+    named: &[String],
+    offline: bool,
+) -> Result<()> {
     if is_leaf(project) {
         let image = if want.is_empty() {
             named.first().map(|n| bare_id(n).to_string())
@@ -376,7 +392,7 @@ fn take_censuses(project: &Path, want: &str, named: &[String], offline: bool) ->
             .collect()
     };
     for q in images {
-        crate::cmd::entity_census::take_for_configure(project, &q, offline)
+        crate::cmd::entity_census::take_for_configure(project, base_paths, &q, offline)
             .wrap_err_with(|| format!("nros configure --census: `{q}`"))?;
     }
     Ok(())
@@ -444,6 +460,7 @@ fn configure_project(
     let stamp_keys: Vec<&str> = keys.iter().map(|(k, _)| *k).collect();
     for (var, value) in recorded_env_to_restore_with(
         project,
+        &sync.sources.base_paths,
         sync.interface_search_path.as_deref(),
         &stamp_keys,
         std::env::var_os(configure_stamp::AMENT_VAR).is_some(),
@@ -725,6 +742,7 @@ pub(crate) fn recorded_env_to_restore_for(
 ) -> Result<Vec<(&'static str, std::ffi::OsString)>> {
     recorded_env_to_restore_with(
         project,
+        &[],
         interface_search_path_for(project).as_deref(),
         keys,
         ament_set,
@@ -736,6 +754,7 @@ pub(crate) fn recorded_env_to_restore_for(
 /// [`recorded_env_to_restore`] with the interface search path the run uses.
 pub(crate) fn recorded_env_to_restore_with(
     project: &Path,
+    base_paths: &[PathBuf],
     search: Option<&std::ffi::OsStr>,
     keys: &[&str],
     ament_set: bool,
@@ -749,7 +768,7 @@ pub(crate) fn recorded_env_to_restore_with(
         // Ruling R44: only a C1 with a message package to generate needs
         // ament; a project with none configures on any host. Issue 2850: nor
         // does one whose messages the bundled core interfaces supply.
-        if !ament_set && ws::needs_ament_for_messages(project, search) {
+        if !ament_set && ws::needs_ament_for_messages(project, base_paths, search) {
             // RFC-0120 D2: no record → refuse. Issue 2279: the remedy is a
             // command to retype, the one the reader ran.
             use crate::diag::{Diag, DiagExt};
@@ -1126,6 +1145,7 @@ mod tests {
             censuses: Default::default(),
             external: Default::default(),
             scanned: Default::default(),
+            base_paths: Vec::new(),
         };
         configure_stamp::record(project, key, &stamp).unwrap();
     }

@@ -719,6 +719,11 @@ Options:
           
           Off by default: the whole point is that the builder stops touching it, and so should this verb. A second `materialize` without `--force` would otherwise silently discard the edits the first one existed to enable.
 
+      --base-paths <PATH>...
+          The workspace's source roots, relative to the workspace (default: `.`, plus `nros.toml` `package_paths`).
+          
+          They replace the workspace and its `package_paths`, and nothing else: the nano-ros packages and `NROS_PACKAGE_PATH` stay on the search path. As in colcon, the roots are peers searched recursively, their order does not matter, a path repeated or inside another counts once, and a package name found in two of them is an error. A path that does not exist is an error; one that holds no package is a warning.
+
   -h, --help
           Print help (see a summary with '-h')
 
