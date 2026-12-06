@@ -1,12 +1,13 @@
 ---
 id: 3143
 title: "Four book how-to steps edit or read a file with `sed` or `grep`, which the book's own rules forbid"
-status: open
+status: resolved
 type: tech-debt
 severity: medium
 area: [book, docs]
 related: [phase-537]
 found: 2026-12-06
+resolved: 2026-12-06
 ---
 ## Seen
 
@@ -42,3 +43,20 @@ passing.
 
 Then run the probe tracks those pages belong to: installed, and the
 `west-app-*` variants.
+
+## Resolution (2026-12-06)
+
+- Each `sed -i` is now a diff block with context lines:
+  - `rmw` in custom-rmw's `system.toml`;
+  - the API swap in the west app's `prj.conf`, now one diff in place of
+    the `sed` and the append block;
+  - the `hal_stm32` allowlist line in `west.yml`.
+- The nucleo starter shows its `[image.zephyr]` excerpt in place of
+  `grep '^locator'`.
+- The troubleshoot page says why `grep` picks out one line.
+- The Zephyr west-app twin probe track no longer pre-adds the board's
+  modules to `west.yml`. The chapter's own step adds `hal_stm32`, as a
+  reader does.
+
+Each diff was applied, with the probe's own edit code, to the file it
+edits, and matched exactly once.
