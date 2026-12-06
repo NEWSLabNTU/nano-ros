@@ -28,8 +28,8 @@ since: 2026-12
 For one scope, `just setup <scope>` provisions everything
 `just build <scope>` needs, and `just build <scope>` builds every fixture
 `just test <scope>` resolves. A missing tool, peer, SDK or fixture fails
-(`[UNMET PRECONDITION]`), and the only skip is `lane_skip!`, decided before
-any probe.
+(`[UNMET PRECONDITION]`) rather than passing; how a test fails or skips is
+GL-0026.
 
 ## Why
 

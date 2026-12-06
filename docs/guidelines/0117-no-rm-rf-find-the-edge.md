@@ -10,6 +10,7 @@ gate:
 nets: []
 incidents:
 - 475
+- 834
 - 882
 - 1406
 - 2978
@@ -33,9 +34,17 @@ works. Issue 0475's fix was a `LINK_DEPENDS` edge, not a wipe.
 
 ## How to apply
 
-The one exemption is a build that cannot converge: a core-crate or
-`repr(C)` change mixing objects from before and after an append (GL-0080). If you
-wiped and it worked, you have a lead, not a diagnosis. "Does it load" and "will
+A wipe is sanctioned only for a build that cannot converge, and there are
+two:
+
+- a core-crate or `repr(C)` change, where an incremental build mixes objects
+  from before and after a struct append (GL-0080 says when to rebuild);
+- the sizes-header mirror's absorbing state (issue 0834): a mirror directory
+  holding `nros_cpp_config_generated.h.stamp` and not the header. Cargo is up to
+  date, so nothing re-emits the header, and deleting the stamp or building the
+  header target does not help; only removing the west build directory does.
+
+Outside those, if you wiped and it worked, you have a lead, not a diagnosis. "Does it load" and "will
 it build" are different questions (issue 1406).
 
 A build stamp is an edge too: it names what was built, never a label that

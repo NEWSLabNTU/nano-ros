@@ -20,12 +20,13 @@ since: 2026-12
 
 The RMW, platform and board C headers are the source of truth. After a
 header edit, run `scripts/gen-abi-bindings.sh` (the pinned bindgen) and commit
-both; `generated.rs` is never edited by hand.
+both.
 
 ## Why
 
 Rust consumes the committed bindings; a hand edit or a stale output is a
-silent ABI split (RFC-0054). Until issue 1464 no CI image had bindgen, so the
+silent ABI split (RFC-0054). That `generated.rs` is never hand-edited is
+GL-0017. Until issue 1464 no CI image had bindgen, so the
 staleness gate had never run.
 
 ## How to apply

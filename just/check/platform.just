@@ -1134,6 +1134,7 @@ knob-resolved-once:
 knob-single-reader:
     @python3 scripts/check/check-knob-single-reader.py
 
+# guideline: GL-0067
 [group("main")]
 literal-domain-id:
     @python3 scripts/check-literal-domain-id.py
@@ -1152,7 +1153,7 @@ no-board-init:
 no-direct-kernel-alloc:
     @bash scripts/check-no-direct-kernel-alloc.sh
 
-# guideline: GL-0011, GL-0131
+# guideline: GL-0131
 # Issue 0589 — no `std::`-qualified stdio in a `#![no_std]` crate's `src/`.
 #
 # On Zephyr `native_sim` a Rust `std::eprintln!` does not print, it SIGSEGVs the

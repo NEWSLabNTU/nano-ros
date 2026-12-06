@@ -17,9 +17,9 @@ since: 2026-12
 ## Rule
 
 A path CMake writes into a generated file is relative
-(`file(RELATIVE_PATH)`), and no CMake file walks up to the repository root.
+(`file(RELATIVE_PATH)`).
 
 ## Why
 
-An absolute or walked-up path ties the output to one checkout (214.B). The
-package half of this is GL-0044.
+An absolute path ties the output to one checkout (214.B). A CMake file that
+walks up to the repository root is GL-0044.

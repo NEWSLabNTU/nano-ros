@@ -7,7 +7,6 @@ legacy:
 status: active
 source:
 - rfc-0001
-- rfc-0012
 gate: convention
 nets: []
 incidents: []
@@ -19,7 +18,9 @@ since: 2026-12
 ## Rule
 
 Dependencies flow in the direction RFC-0001's layer map gives; no lower
-layer reaches up, and `packages/drivers/` keeps RFC-0012's category split.
+layer reaches up, and `packages/drivers/` keeps the category split its
+[README](../../packages/drivers/README.md) documents (`net/`, `serial/`,
+`ipc/`, `sys/`).
 
 ## Why
 

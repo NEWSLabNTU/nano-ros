@@ -4,7 +4,7 @@ title: CMake logic lives in one file, not copies that diverge
 category: A
 legacy:
 - A1
-status: active
+status: retired
 source: []
 gate: convention
 nets: []
@@ -13,6 +13,8 @@ since: 2026-12
 ---
 
 # GL-0002 — CMake logic lives in one file, not copies that diverge
+
+Superseded by GL-0050.
 
 ## Rule
 

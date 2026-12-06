@@ -27,4 +27,5 @@ Unconditional output is noise on the hot path and bloats the binary.
 
 ## How to apply
 
-Each net hit is a finding only if it is not level-gated.
+Each net hit is a finding only if it is not level-gated. In a `no_std`
+crate, logging goes through `nros_log` (GL-0131).
