@@ -3,9 +3,7 @@
 # (or mark it `none -- <reason>`), then run
 #   python3 scripts/guidelines.py --update-gate-baseline
 abi-enum-width
-absolute-paths
 action-client-arena-budget
-activate-shells
 address-sanitizer
 allocator-never-waits
 ament-census-sizing
@@ -192,7 +190,6 @@ cxx-compat-shim-coverage
 cxx-compat-shim-facilities
 cxx-standard-floor
 cyclone-backend-sources
-cyclone-domain-not-pinned
 cyclonedds-descriptor-cap
 ddsrt-funnel-producers
 declared-fact-carriers
@@ -257,7 +254,6 @@ fixtures-manifest-subcommands
 flake-quarantine
 flavour-lanes
 foreign-env-path-inputs
-fork-deltas
 format-macro-scope
 freertos-config-branch-carriers
 freertos-config-single-carrier
@@ -338,13 +334,11 @@ launch-resolve-fresh
 launch-resolve-stamp-locale
 leaf-cache-plan-parse
 leaf-deployment-spelling
-leaf-lockfiles
 leaf-row-build-class
 ledger-doc-single-home
 ledger-key-spelling
 ledger-orphan-refs
 linux-check
-literal-domain-id
 live-peer-board-build
 load-sampler
 locate-configure-inputs
@@ -388,7 +382,6 @@ node-std-tests
 nros-c-feature-agreement
 nros-installer
 nros-log-riscv32
-nros-tests-ignore-reasons
 nuttx-build-inputs
 nuttx-cpu-flag-copies
 nuttx-export-machine
@@ -454,7 +447,6 @@ px4-uorb-nuttx-compile
 pyo3-path-stable
 python
 python-entry-provenance
-qemu-one-ladder
 qos-mask-derivation
 qos-profile-ssot
 queue-notify-decision
@@ -463,7 +455,6 @@ queue-timeout-selftest
 quiet-run-diagnostics
 r5f-hard-float-abi
 rclcpp-examples-table
-readiness-marker-literals
 refusal-needles
 release-branch-frozen
 release-fixture-intermediates
@@ -510,7 +501,6 @@ roadmap-commit-refs
 roadmap-status
 ros-env-spelling
 router-alive-probe
-router-sourced-twins
 rtos-feature-set-excludes-analysis
 rtos-service-heap
 rtos-target-os
@@ -573,9 +563,6 @@ staticlib-only-roads
 staticlib-symbols
 store-source-readers
 string-conventions
-submodule-commits-reachable
-submodule-drift
-submodule-pinned-locks
 submodule-provision
 subtree-guard
 support-status
@@ -585,13 +572,11 @@ system-toml-in-bringup
 system-toml-keys
 system-toml-one-reader
 test-capture-bounded
-test-domain-assignment
 test-generated-dir-guards
 test-scripts-have-callers
 test-targets
 test-tree-walkers
 tests-can-fail
-third-party-is-submodules
 threadx-app-config-per-image
 tiarmclang-image
 toolchain-change-reconfigure
