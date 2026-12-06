@@ -49,14 +49,14 @@ Then run the probe tracks those pages belong to: installed, and the
 - Each `sed -i` is now a diff block with context lines:
   - `rmw` in custom-rmw's `system.toml`;
   - the API swap in the west app's `prj.conf`, now one diff in place of
-    the `sed` and the append block;
-  - the `hal_stm32` allowlist line in `west.yml`.
+    the `sed` and the append block.
 - The nucleo starter shows its `[image.zephyr]` excerpt in place of
   `grep '^locator'`.
 - The troubleshoot page says why `grep` picks out one line.
-- The Zephyr west-app twin probe track no longer pre-adds the board's
-  modules to `west.yml`. The chapter's own step adds `hal_stm32`, as a
-  reader does.
+- The `sed` on `west.yml` in the west app's flash section is gone with
+  the hand-written manifest itself: issue 3085's change creates the
+  workspace from the line manifest nano-ros ships, which already carries
+  `hal_stm32`.
 
 Each diff was applied, with the probe's own edit code, to the file it
 edits, and matched exactly once.
