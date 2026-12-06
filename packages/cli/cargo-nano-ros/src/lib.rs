@@ -120,6 +120,34 @@ fn shared_interface_index() -> Option<&'static AmentIndex> {
         .as_ref()
 }
 
+/// Issue 3147 -- the interface index for a generation call: over the search
+/// path the caller HANDS it (`interface_search_path`, the configure's computed
+/// path: the workspace's roots, then the exported value), else
+/// [`shared_interface_index`], whose environment in a codegen subprocess IS
+/// the path cmake forwarded.
+///
+/// One index per distinct path, built once and kept for the process: a
+/// process-wide `OnceLock` over the ENVIRONMENT answered a call that named its
+/// path with a different index, so a nested type from another of the
+/// workspace's own message packages was found by the dependency resolution
+/// and missed by the nested-type lookup -- and got no bound.
+fn interface_index_for(search: Option<&str>) -> Option<&'static AmentIndex> {
+    let Some(search) = search else {
+        return shared_interface_index();
+    };
+    type Cache = std::collections::HashMap<String, Option<&'static AmentIndex>>;
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<Cache>> = std::sync::OnceLock::new();
+    let mut cache = CACHE
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    *cache.entry(search.to_string()).or_insert_with(|| {
+        load_index_with_search_path(Some(search), false)
+            .ok()
+            .map(|i| &*Box::leak(Box::new(i)))
+    })
+}
+
 /// phase-403 W6 — the ONE nested-type lookup the C and C++ generation paths use.
 ///
 /// A message's size bound cannot be derived without reaching every nested type.
@@ -138,8 +166,10 @@ fn shared_interface_index() -> Option<&'static AmentIndex> {
 fn nested_msg_lookup(
     package_name: &str,
     local_dirs: Vec<PathBuf>,
+    search: Option<&str>,
 ) -> impl Fn(&str) -> Option<rosidl_parser::Message> + use<> {
     let package_name = package_name.to_string();
+    let search = search.map(str::to_string);
     move |fqn: &str| -> Option<rosidl_parser::Message> {
         let mut parts = fqn.split('/');
         let first = parts.next()?;
@@ -161,7 +191,7 @@ fn nested_msg_lookup(
                 return None;
             }
         }
-        let idx = shared_interface_index()?;
+        let idx = interface_index_for(search.as_deref())?;
         let package = idx.packages().get(first)?;
         let body = std::fs::read_to_string(package.get_message_path(name)).ok()?;
         rosidl_parser::parse_message(&body).ok()
@@ -1171,7 +1201,12 @@ fn args_ament_stamp(args: &GenerateCArgs) -> Result<Option<rosidl_codegen::ament
     else {
         return Ok(None);
     };
-    package_ament_stamp(&args.package_name, &root).map(Some)
+    package_ament_stamp(
+        &args.package_name,
+        &root,
+        args.interface_search_path.as_deref(),
+    )
+    .map(Some)
 }
 
 /// The stamp for package `name` rooted at `root`, its dependency closure
@@ -1181,8 +1216,9 @@ fn args_ament_stamp(args: &GenerateCArgs) -> Result<Option<rosidl_codegen::ament
 fn package_ament_stamp(
     name: &str,
     root: &std::path::Path,
+    search: Option<&str>,
 ) -> Result<rosidl_codegen::ament_stamp::Stamp> {
-    let index = shared_interface_index();
+    let index = interface_index_for(search);
     let (own, own_root) = (name.to_string(), root.to_path_buf());
     let lookup = move |n: &str| {
         if n == own {
@@ -1278,6 +1314,12 @@ struct GenerateCArgs {
     /// the same answer across.
     #[serde(default)]
     codegen_config_chain: Vec<PathBuf>,
+    /// Issue 3147 -- the interface search path a caller in this process
+    /// hands the generation (`GenerateCStandaloneConfig`). Never read from
+    /// the args file: a codegen subprocess takes its path from its
+    /// environment, which cmake set.
+    #[serde(skip)]
+    interface_search_path: Option<String>,
 }
 
 /// RFC-0033 resolution for the CMake lane, in precedence order: whatever walking
@@ -1357,7 +1399,11 @@ pub fn generate_c_from_args_file(config: GenerateCConfig) -> Result<()> {
         .iter()
         .filter_map(|p| p.parent().map(PathBuf::from))
         .collect();
-    let nested_lookup = nested_msg_lookup(&args.package_name, msg_dirs);
+    let nested_lookup = nested_msg_lookup(
+        &args.package_name,
+        msg_dirs,
+        args.interface_search_path.as_deref(),
+    );
     // phase-403 W6 — the inventory is built from the SAME lookup and the SAME
     // rule as the header constants above it, so the exported fact and the
     // emitted `#define` can never disagree.
@@ -1639,7 +1685,8 @@ pub fn generate_c_from_package_xml(config: GenerateCStandaloneConfig) -> Result<
             .iter()
             .filter_map(|p| p.parent().map(PathBuf::from))
             .collect();
-        let nested_lookup = nested_msg_lookup(pkg_name, msg_dirs);
+        let nested_lookup =
+            nested_msg_lookup(pkg_name, msg_dirs, config.interface_search_path.as_deref());
         let mut inventory = rosidl_codegen::BoundInventory::new(pkg_name);
 
         for file_path in &interface_files {
@@ -1757,7 +1804,11 @@ pub fn generate_c_from_package_xml(config: GenerateCStandaloneConfig) -> Result<
         write_bound_inventory(&pkg_output, &inventory)?;
         // RFC-0104 D5 — and what they came from, as the args-file road records.
         write_ament_record(
-            &package_ament_stamp(pkg_name, &package.share_dir)?,
+            &package_ament_stamp(
+                pkg_name,
+                &package.share_dir,
+                config.interface_search_path.as_deref(),
+            )?,
             &pkg_output,
         )?;
 
@@ -1894,6 +1945,7 @@ pub fn generate_cpp_from_package_xml(config: GenerateCStandaloneConfig) -> Resul
             ros_edition: config.ros_edition.clone(),
             codegen_config: config.codegen_config.clone(),
             codegen_config_chain: Vec::new(),
+            interface_search_path: config.interface_search_path.clone(),
         };
         generate_cpp_with(&args, &resolver, config.verbose)?;
     }
@@ -2235,7 +2287,11 @@ fn generate_cpp_with(
         .iter()
         .filter_map(|p| p.parent().map(PathBuf::from))
         .collect();
-    let nested_lookup = nested_msg_lookup(&args.package_name, msg_dirs);
+    let nested_lookup = nested_msg_lookup(
+        &args.package_name,
+        msg_dirs,
+        args.interface_search_path.as_deref(),
+    );
     let mut inventory = rosidl_codegen::BoundInventory::new(&args.package_name);
 
     // Process each interface file

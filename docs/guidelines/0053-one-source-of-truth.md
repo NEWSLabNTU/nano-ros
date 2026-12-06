@@ -11,6 +11,7 @@ gate:
 - fixture-row-readers
 - fixture-row-rmw
 - guideline-restated
+- interface-search-path-readers
 nets: []
 incidents:
 - 42

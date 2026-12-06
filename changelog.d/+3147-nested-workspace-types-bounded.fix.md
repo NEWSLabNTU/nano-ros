@@ -1,0 +1,1 @@
+A message that contains a type from another message package in your own workspace now gets its size bound in a C or C++ build. Before, that nested type was looked up only in the installed and exported packages, so the message was left without a bound.

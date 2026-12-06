@@ -45,7 +45,13 @@ pub fn load(workspace: Option<&Path>) -> Result<AmentIndex> {
             index.merge(local);
         }
     }
-    index.merge(cargo_nano_ros::load_index_with_fallback(false)?);
+    // The search path every other reader uses (issue 3147): the workspace's
+    // roots, then the exported value -- never the environment alone.
+    let search = crate::cmd::configure::interface_search_path_for(&ws, &[]);
+    index.merge(cargo_nano_ros::load_index_with_search_path(
+        search.as_deref().and_then(|s| s.to_str()),
+        false,
+    )?);
     Ok(index)
 }
 

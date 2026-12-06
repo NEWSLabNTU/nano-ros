@@ -116,6 +116,15 @@ locate-configure-inputs:
 codegen-search-path:
     @python3 scripts/check/check-codegen-search-path.py
 
+# Issues 3146/3147 -- only the named edges read NROS_INTERFACE_SEARCH_PATH from
+# the process environment, and only named callers use the environment forms,
+# in every Rust crate under packages/ (self-test: planted readers in
+# cargo-nano-ros' own source text).
+# guideline: GL-0053
+[private]
+interface-search-path-readers:
+    @python3 scripts/check/check-interface-search-path-readers.py
+
 # Forbid `find` scans for git-tracked files (7m36s -> 0.8s, measured).
 # Ratchet: no NEW `grep -q` conditional that reads a tool error as a
 # non-match (issue 0726). Existing sites are baselined per file.
