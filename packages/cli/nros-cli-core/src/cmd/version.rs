@@ -4,7 +4,33 @@ use eyre::Result;
 use nros_launcher::pin::{self, VersionOrigin};
 
 pub fn run() -> Result<()> {
-    println!("nros {}", release_version());
+    let version = release_version();
+    // Issue 3138 — inside a project, say which pin chose this binary, and when
+    // a newer nano-ros of the same channel is installed, the one command that
+    // adopts it. Read from the store only (`installed_versions`), never the
+    // network; outside a project, or with no newer install, nothing is added.
+    let project_pin = std::env::current_dir()
+        .ok()
+        .and_then(|cwd| pin::find_and_load(&cwd).ok().flatten());
+    match &project_pin {
+        Some(p) if p.version == version => println!(
+            "nros {version} (this project's pin, {})",
+            p.path.file_name().map_or_else(
+                || p.path.display().to_string(),
+                |n| n.to_string_lossy().into_owned()
+            )
+        ),
+        _ => println!("nros {version}"),
+    }
+    if let Some(p) = &project_pin
+        && p.source == pin::PinSource::Release
+        && let Some(newer) = newer_installed(
+            &p.version,
+            &nros_launcher::launch::installed_versions(&nros_launcher::store_root::root()),
+        )
+    {
+        println!("newer installed: {newer}; adopt it with `nros pin {newer}`");
+    }
     // phase-429 W2 — the release version above answers "which build is this";
     // this answers "what does it emit, and what runtime can compile that". They
     // are different questions, and conflating them is what the old ABI guard
@@ -16,6 +42,23 @@ pub fn run() -> Result<()> {
     // launcher's dispatch read `--version` as one line.
     println!("{}", crate::BUILD_INFO);
     Ok(())
+}
+
+/// The newest installed version on `pinned`'s channel, when it is newer than
+/// `pinned`. `installed` is oldest first, as
+/// [`nros_launcher::launch::installed_versions`] returns it. A pin that is not
+/// installed gets no hint: running it installs it, which is a different
+/// message, and its place in the order is unknown.
+fn newer_installed(pinned: &str, installed: &[String]) -> Option<String> {
+    use nros_launcher::channel::channel_of;
+    let at = installed.iter().position(|v| v == pinned)?;
+    let channel = channel_of(pinned);
+    let (i, newest) = installed
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(_, v)| channel_of(v) == channel)?;
+    (i > at).then(|| newest.clone())
 }
 
 /// The version a user compares against an installer line or a pin: the STORE
@@ -89,6 +132,48 @@ mod tests {
         assert!(!got.contains("-nros"), "never invent a suffix: {got}");
         let got = describe("0.6.0", None, "unknown");
         assert_eq!(got, "0.6.0 (checkout build, no release version)");
+    }
+
+    fn v(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn an_older_pin_names_the_newer_install_on_its_channel() {
+        let installed = v(&["0.6.0-nros11", "nightly-2026-12-05", "nightly-2026-12-06"]);
+        assert_eq!(
+            newer_installed("nightly-2026-12-05", &installed).as_deref(),
+            Some("nightly-2026-12-06")
+        );
+    }
+
+    #[test]
+    fn the_newest_pin_and_the_other_channel_say_nothing() {
+        let installed = v(&["0.6.0-nros11", "0.6.0-nros12", "nightly-2026-12-06"]);
+        assert_eq!(newer_installed("nightly-2026-12-06", &installed), None);
+        // A newer nightly is not a newer stable release.
+        assert_eq!(newer_installed("0.6.0-nros12", &installed), None);
+        assert_eq!(
+            newer_installed("0.6.0-nros11", &installed).as_deref(),
+            Some("0.6.0-nros12")
+        );
+        // A pin that is not installed has no place in the order.
+        assert_eq!(newer_installed("nightly-2026-12-01", &installed), None);
+    }
+
+    #[test]
+    fn the_store_listing_orders_two_installed_nightlies() {
+        let store = tempfile::tempdir().unwrap();
+        for ver in ["nightly-2026-12-06", "nightly-2026-12-05"] {
+            let bin = store.path().join("sdk/nros").join(ver).join("bin");
+            std::fs::create_dir_all(&bin).unwrap();
+            std::fs::write(bin.join("nros"), "").unwrap();
+        }
+        let installed = nros_launcher::launch::installed_versions(store.path());
+        assert_eq!(
+            newer_installed("nightly-2026-12-05", &installed).as_deref(),
+            Some("nightly-2026-12-06")
+        );
     }
 
     #[test]

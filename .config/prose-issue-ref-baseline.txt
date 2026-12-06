@@ -63,6 +63,11 @@
 #         none). Issue 2377 cites it so the two cannot drift. REMOVE THIS ROW
 #         when the PR carrying `docs/issues/2376-*.md` merges.
 #
+#   3138  IN FLIGHT — filed on PR #5586 (an installed-CLI trial's issue files).
+#         Cited by the fix's code comment (`nros version`'s newer-install hint).
+#         REMOVE THIS ROW when #5586 merges; the fix's PR archives the file.
+#
 docs/roadmap/archived/phase-431-ship-the-nros-binary.md:1110
 just/check/docs.just:1110
 scripts/build/rustdoc-set.sh:1110
+packages/cli/nros-cli-core/src/cmd/version.rs:3138
