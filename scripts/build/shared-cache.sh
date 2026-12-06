@@ -107,7 +107,10 @@ nros_shared_cache_env
 remote="${NROS_SHARED_CACHE_REMOTE:-}"
 wall="${NROS_SHARED_CACHE_TIMEOUT:-900}"
 pull_wall="${NROS_SHARED_CACHE_PULL_TIMEOUT:-300}"
-sccache="${NROS_SCCACHE_REAL:-$(command -v sccache 2>/dev/null || true)}"
+# Issue 3133 / #5203 — the justfile's one answer (set and empty means
+# uncached); outside just the same helper, never a bare PATH lookup that could
+# pick a stranded store copy off the pin.
+sccache="${NROS_SCCACHE_REAL-$(. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/../lib/sdk-pin.sh" && nros_sdk_tool_bin_or_path sccache 2>/dev/null)}"
 
 say() { echo "shared-cache: $*" >&2; }
 

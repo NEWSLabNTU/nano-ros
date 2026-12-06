@@ -167,7 +167,8 @@ Measured before R1 and after R4. Each item says which metric it moves.
   - The shared cache covers C and C++ too: the justfile exports
     `CMAKE_C_COMPILER_LAUNCHER` / `CMAKE_CXX_COMPILER_LAUNCHER` as
     `scripts/bin/sccache-no-jobserver` (the launcher the Zephyr leaves already used) when
-    sccache is on PATH, so a cold cmake fixture is a cache hit for its C/C++ objects as well
+    the justfile resolves an sccache, and the launcher runs that same binary: the pinned
+    store copy, else a host install, never a store copy off the pin (issue 3133), so a cold cmake fixture is a cache hit for its C/C++ objects as well
     as its Rust. An image the stack floor walks still compiles uncached. The cost is measured
     after the rollout on 241, as tier-1 build minutes: clean with the rustc-only cache (a
     dispatch on main before this lands), then clean with the C/C++ launcher, against the warm

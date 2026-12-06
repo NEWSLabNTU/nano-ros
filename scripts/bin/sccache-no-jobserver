@@ -12,8 +12,28 @@
 # `-flto=jobserver`), so the launcher drops it for the whole compile and the
 # server it may start can never join. Used where a build hands sccache to
 # CMake as `CMAKE_<LANG>_COMPILER_LAUNCHER`.
+#
+# Issue 3133 / #5203 — WHICH sccache is the one the justfile resolved
+# (NROS_SCCACHE_REAL: the pinned store copy, else a host install, never a store
+# copy off the pin), so C/C++ and Rust compiles talk to the same server. It
+# used to be a bare `sccache`, i.e. whatever PATH said: the pinned store copy
+# is on PATH only under activate.sh, so from a plain shell the launcher either
+# failed every compile with "not found" or ran a stranded older copy whose
+# server hung every compile on one host. Outside just, the same helper
+# (scripts/lib/sdk-pin.sh) answers. With no sccache at all this is an error,
+# not a silent uncached compile: whoever named this launcher asked for a cache.
+here="$(cd "$(dirname "$0")" && pwd -P)"
+real="${NROS_SCCACHE_REAL:-}"
+if [ -z "$real" ]; then
+    # sdk-pin.sh is bash; run the helper in bash, not this sh.
+    real="$(bash -c '. "$1/../lib/sdk-pin.sh" && nros_sdk_tool_bin_or_path sccache' _ "$here")" || real=""
+fi
+if [ -z "$real" ]; then
+    echo "nano-ros: sccache-no-jobserver: no usable sccache (pinned store copy or host install); run \`nros setup --tool sccache\`, or configure without the compiler launcher" >&2
+    exit 127
+fi
 # #5202 — the same server as the Rust wrapper's when the shared cache is on.
 # shellcheck source=scripts/build/shared-cache-env.sh
-. "$(cd "$(dirname "$0")" && pwd -P)/../build/shared-cache-env.sh"
+. "$here/../build/shared-cache-env.sh"
 nros_shared_cache_env
-exec env -u MAKEFLAGS -u MFLAGS -u CARGO_MAKEFLAGS sccache "$@"
+exec env -u MAKEFLAGS -u MFLAGS -u CARGO_MAKEFLAGS "$real" "$@"
