@@ -93,6 +93,7 @@ pub fn run(args: Args) -> Result<()> {
         .to_string();
     let pkg = crate::builder::entry::package_name(&image_id);
     let dest = root.join("src").join(&pkg);
+    refuse_hidden_destination(&root, &args.sources.base_paths, &dest)?;
 
     if dest.exists() && !args.force {
         if crate::builder::materialize::is_materialized(&dest) {
@@ -201,6 +202,49 @@ pub fn run(args: Args) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// Issue 3121 -- refuse to materialise where a later build cannot see the
+/// entry. The entry is written to `<ws>/src/<id>_entry`, and a build finds a
+/// hand-written entry one level below a package root
+/// ([`crate::cmd::build::hand_written_entry_dir`]). Without `--base-paths`,
+/// `src/` is that root; with it, only the roots named are, so a set that
+/// leaves `src` out would write an entry the next `nros build` ignores (and
+/// generates over), silently.
+fn refuse_hidden_destination(
+    root: &std::path::Path,
+    base_paths: &[PathBuf],
+    dest: &std::path::Path,
+) -> Result<()> {
+    if base_paths.is_empty() {
+        return Ok(());
+    }
+    let Some(home) = dest.parent() else {
+        return Ok(());
+    };
+    let same = |a: &std::path::Path, b: &std::path::Path| match (
+        std::fs::canonicalize(a),
+        std::fs::canonicalize(b),
+    ) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => a == b,
+    };
+    let roots = crate::cmd::ws::package_roots(root, base_paths, home)?;
+    if roots.roots.iter().any(|r| same(&r.path, home)) {
+        return Ok(());
+    }
+    let named = base_paths
+        .iter()
+        .map(|p| p.display().to_string())
+        .collect::<Vec<_>>()
+        .join(" ");
+    eyre::bail!(
+        "nros materialize: the entry would be written to {}, but `--base-paths {named}` \
+         does not include `src`, so a build with the same `--base-paths` would not find \
+         it and would generate the entry instead.\n  \
+         Add `src` to the roots: --base-paths src {named}",
+        dest.display()
+    )
 }
 
 /// RFC-0071 D13 — write the owned entry's adapter crate
@@ -469,6 +513,31 @@ mod base_paths_tests {
         let a = Adapter::try_parse_from(["adapter", "demo:linux", "--base-paths", ".."]).unwrap();
         assert_eq!(a.args.image, "demo:linux");
         assert_eq!(a.args.sources.base_paths, [PathBuf::from("..")]);
+    }
+
+    /// Issue 3121 -- with `--base-paths`, materialize refuses a destination
+    /// no named root reaches (`<ws>/src` left out), naming the fix; with
+    /// `src` among the roots, or no flag, it proceeds.
+    #[test]
+    fn a_base_paths_set_without_src_is_refused() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("src")).unwrap();
+        std::fs::create_dir_all(d.path().join("peers")).unwrap();
+        let dest = d.path().join("src/linux_entry");
+        let e = super::refuse_hidden_destination(d.path(), &[PathBuf::from("peers")], &dest)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("linux_entry") && e.contains("--base-paths src peers"),
+            "{e}"
+        );
+        super::refuse_hidden_destination(
+            d.path(),
+            &[PathBuf::from("src"), PathBuf::from("peers")],
+            &dest,
+        )
+        .unwrap();
+        super::refuse_hidden_destination(d.path(), &[], &dest).unwrap();
     }
 
     /// Issue 3121 -- the bringup a qualified image names is looked for under
