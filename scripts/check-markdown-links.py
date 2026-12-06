@@ -71,8 +71,8 @@ LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 REFDEF = re.compile(r"^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*<?([^\s>]+)>?", re.M)
 
 
-def strip_code(text):
-    """Remove code from the text, keeping line numbers intact.
+def strip_blocks(text):
+    """Remove code BLOCKS from the text, keeping line numbers intact.
 
     Three forms, and the third was found the hard way: this gate's OWN issue
     file quotes the broken link it is about, as a 4-space indented block —
@@ -82,6 +82,8 @@ def strip_code(text):
     — and the first version of this function stripped fences and inline spans
     only, so it reported the illustration as a defect. A gate that cannot read
     its own documentation is not one anybody keeps.
+
+    Inline spans are left in place here: the path pass reads them.
     """
     # Fenced, ``` or ~~~.
     text = re.sub(r"^(```|~~~).*?^\1", lambda m: "\n" * m.group(0).count("\n"),
@@ -95,9 +97,12 @@ def strip_code(text):
         else:
             out.append(line)
             prev_blank = not line.strip()
-    text = "\n".join(out)
-    # Inline spans.
-    return re.sub(r"`[^`\n]*`", "", text)
+    return "\n".join(out)
+
+
+def strip_code(text):
+    """Remove every form of code: blocks, then inline spans."""
+    return re.sub(r"`[^`\n]*`", "", strip_blocks(text))
 
 
 def tracked_paths(root):
@@ -125,6 +130,125 @@ def dead_links(root, files, tracked, dirs):
             line = text[:m.start()].count("\n") + 1
             out.append((f, line, target, p))
     return out
+
+
+# A repo path written in backticks (issue 3144). The link pass above strips
+# code spans, so `docs/roadmap/phase-329-….md` in prose was invisible to it
+# while the file moved to `archived/` (issue 3142's AGENTS.md line). That is
+# issue 0196's shape: the gate's reach was narrower than GL-0048's rule.
+#
+# A span counts as a repo path only when it is ONE token, contains a `/`, and
+# its first segment is a tracked top-level directory. That is what keeps
+# `cmd/locate.rs` (crate-relative shorthand) and `T operator[](i)` out. A
+# trailing `:LINE` or `:A-B` is a location, not part of the path.
+SPAN = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
+LINE_SUFFIX = re.compile(r":\d+(-\d+)?$")
+# A template or a pattern names no one file: `NNNN-slug.md`, `<ws>/build/…`,
+# `examples/*/rust`, `${VAR}/x`, `phase-…`.
+PLACEHOLDER = re.compile(r"[<>*{}$\[\]…]|\.\.\.|NNN|XXX")
+
+
+def backticked_paths(text, top):
+    """Yield (offset, token) for each span that looks like a repo path."""
+    for m in SPAN.finditer(text):
+        tok = m.group(1).strip().rstrip(".,;:")
+        if not tok or any(c.isspace() for c in tok):
+            continue
+        tok = LINE_SUFFIX.sub("", tok.split("#")[0])
+        if "/" not in tok or tok.startswith(("/", "./", "../", "~")):
+            continue
+        if "://" in tok or PLACEHOLDER.search(tok):
+            continue
+        if tok.split("/")[0] not in top:
+            continue
+        yield m.start(), tok
+
+
+def git_ignored(root, paths):
+    """The subset of `paths` the tree ignores: build output, `open.md`."""
+    if not paths:
+        return set()
+    r = subprocess.run(["git", "-C", root, "check-ignore", "--stdin"],
+                       input="\n".join(sorted(paths)) + "\n",
+                       capture_output=True, text=True)
+    return set(r.stdout.split())
+
+
+def dead_paths(root, files, tracked, dirs, ignored=git_ignored):
+    """Backticked repo paths that name nothing in the tree.
+
+    A path resolves from the repo root, or from the document's own directory or
+    any directory above it, because a package README writes `tests/x.rs` for
+    its own `tests/`. Exact otherwise: unlike `check-doc-refs`, the `archived/`
+    sibling does not count, since the reader is told a path and finds nothing
+    there (issue 3142's phase-329 line passed that gate for that reason).
+    """
+    top = {p.split("/")[0] for p in tracked if "/" in p}
+    cands = []
+    for f in files:
+        try:
+            with open(os.path.join(root, f), encoding="utf8") as fh:
+                text = strip_blocks(fh.read())
+        except OSError:
+            continue
+        for off, tok in backticked_paths(text, top):
+            t = tok.rstrip("/")
+            bases, d = [""], os.path.dirname(f)
+            while d:
+                bases.append(d)
+                d = os.path.dirname(d)
+            if any(os.path.normpath(os.path.join(b, t)) in tracked
+                   or os.path.normpath(os.path.join(b, t)) in dirs for b in bases):
+                continue
+            cands.append((f, text[:off].count("\n") + 1, tok))
+    # Ask with the trailing `/` too: a `sdk/` ignore rule matches a directory
+    # only when the path says it is one.
+    asked = {c[2].rstrip("/") for c in cands}
+    skip = {p.rstrip("/") for p in ignored(root, asked | {a + "/" for a in asked})}
+    return [c for c in cands if c[2].rstrip("/") not in skip | EXEMPT]
+
+
+def all_dirs(tracked):
+    """Every directory that holds a tracked file, at any depth."""
+    dirs = set()
+    for p in tracked:
+        d = os.path.dirname(p)
+        while d and d not in dirs:
+            dirs.add(d)
+            d = os.path.dirname(d)
+    return dirs
+
+
+def path_baseline_path(root):
+    return os.path.join(root, ".config", "backticked-path-baseline.txt")
+
+
+def read_path_baseline(root):
+    """`<count> <file>` rows; a file not listed is held to zero."""
+    out = {}
+    try:
+        with open(path_baseline_path(root), encoding="utf8") as fh:
+            for line in fh:
+                line = line.split("#")[0].strip()
+                if line:
+                    n, f = line.split(None, 1)
+                    out[f] = int(n)
+    except OSError:
+        return None
+    return out
+
+
+def per_file(dead):
+    counts = {}
+    for f, _line, _tok in dead:
+        counts[f] = counts.get(f, 0) + 1
+    return counts
+
+
+def path_ratchet(counts, baseline):
+    """Files whose count rose above the baseline: (file, now, allowed)."""
+    return [(f, n, baseline.get(f, 0)) for f, n in sorted(counts.items())
+            if n > baseline.get(f, 0)]
 
 
 def partition(tracked):
@@ -219,8 +343,51 @@ def self_test(quiet=False):
         got = check("[dir](../issues/archived)\n")
         assert got == [], f"a directory link must not fire; got {got}"
 
+    # The backticked-path pass (issue 3144).
+    with tempfile.TemporaryDirectory() as tmp:
+        for d in ("docs/roadmap/archived", "packages/a/tests"):
+            os.makedirs(os.path.join(tmp, d))
+        moved = "docs/roadmap/archived/phase-1-a.md"
+        own = "packages/a/tests/x.rs"
+        page = "packages/a/README.md"
+        for p in (moved, own):
+            open(os.path.join(tmp, p), "w").write("x\n")
+
+        def paths(body, ignored=()):
+            with open(os.path.join(tmp, page), "w", encoding="utf8") as fh:
+                fh.write(body)
+            tracked = {moved, own, page}
+            return dead_paths(tmp, [page], tracked, all_dirs(tracked),
+                              ignored=lambda _r, ps: set(ps) & set(ignored))
+
+        # Issue 3142's shape: the doc moved to archived/, the backticked path
+        # did not. The archived sibling does NOT count.
+        got = paths("see `docs/roadmap/phase-1-a.md`\n")
+        assert len(got) == 1, f"a backticked path to a moved file must fire; got {got}"
+        # …and a removed directory.
+        got = paths("built in `packages/b/`\n")
+        assert len(got) == 1, f"a backticked path to a missing dir must fire; got {got}"
+        # Negative controls: each must stay silent.
+        for body, why in [
+            ("see `docs/roadmap/archived/phase-1-a.md:12`\n", "a resolving path with a line"),
+            ("see `tests/x.rs`\n", "a path relative to the document's own package"),
+            ("see `docs/issues/NNNN-slug.md`\n", "a placeholder template"),
+            ("see `packages/*/README.md`\n", "a glob"),
+            ("see `cmd/locate.rs`\n", "crate-relative shorthand, no top-level dir"),
+            ("run `cargo build packages/b`\n", "a command, not one token"),
+            ("```\nsee `packages/b/`\n```\n", "a fenced block"),
+        ]:
+            got = paths(body)
+            assert got == [], f"{why} must not fire; got {got}"
+        got = paths("see `packages/b/out/`\n", ignored={"packages/b/out/"})
+        assert got == [], f"a gitignored path must not fire; got {got}"
+        # The ratchet: rising above the baseline fails, at or below passes.
+        assert path_ratchet({"f": 2}, {"f": 1}) == [("f", 2, 1)]
+        assert path_ratchet({"f": 1}, {"f": 1}) == []
+        assert path_ratchet({"g": 1}, {}) == [("g", 1, 0)]
+
     if not quiet:
-        print("check-markdown-links self-test: OK (11 case(s))")
+        print("check-markdown-links self-test: OK (24 case(s))")
     return 0
 
 
@@ -238,6 +405,36 @@ def main(argv):
 
     bad = dead_links(ROOT, live, tracked, dirs)
     arch_bad = dead_links(ROOT, archived, tracked, dirs)
+    # Archived documents are not read for paths: a historical record names the
+    # tree as it was, and the link pass already counts what they hold.
+    path_dead = dead_paths(ROOT, live, tracked, all_dirs(tracked))
+    path_counts = per_file(path_dead)
+    path_base = read_path_baseline(ROOT)
+
+    if "--write-path-baseline" in argv:
+        # Only shrinks: a file may fall or leave, never rise or join.
+        if path_base is not None:
+            rose = path_ratchet(path_counts, path_base)
+            if rose:
+                print("check-markdown-links: refusing to RAISE the path baseline:")
+                for f, n, allowed in rose:
+                    print(f"  {f}: {n} > {allowed}")
+                print("  Fix the paths instead; the baseline only shrinks.")
+                return 1
+        with open(path_baseline_path(ROOT), "w", encoding="utf8") as fh:
+            fh.write(
+                "# Backticked repo paths in live documents that name nothing in the\n"
+                "# tree, per file (scripts/check-markdown-links.py, issue 3144).\n"
+                "# Mostly dated records: a phase doc or an RFC naming a file as it was.\n"
+                "# A ratchet: a file's count may only fall, and a file not listed is\n"
+                "# held to zero. Rewrite with --write-path-baseline, which refuses to\n"
+                "# raise a count.\n"
+            )
+            for f, n in sorted(path_counts.items()):
+                fh.write(f"{n} {f}\n")
+        print(f"check-markdown-links: path baseline written "
+              f"({sum(path_counts.values())} in {len(path_counts)} file(s))")
+        return 0
 
     if "--write-baseline" in argv:
         os.makedirs(os.path.dirname(baseline_path(ROOT)), exist_ok=True)
@@ -284,11 +481,33 @@ def main(argv):
             "  a link that was already dead, which is worth fixing before it moves."
         )
 
+    if path_base is None:
+        failed = True
+        print("check-markdown-links: no path baseline; run --write-path-baseline.")
+    else:
+        rose = path_ratchet(path_counts, path_base)
+        if rose:
+            failed = True
+            rose_files = {f for f, _n, _a in rose}
+            print("\ncheck-markdown-links: backticked repo path(s) that name nothing in the tree:")
+            for f, line, tok in path_dead:
+                if f in rose_files:
+                    print(f"  {f}:{line}: `{tok}`")
+            for f, n, allowed in rose:
+                print(f"  ({f}: {n} now, baseline {allowed})")
+            print(
+                "\n  A path in backticks is one a reader goes looking for (issue 3144).\n"
+                "  If the file moved, write where it is now: `archived/` counts only\n"
+                "  when the path says so. If it is gone, say so in prose. A template\n"
+                "  takes `NNNN` or `<name>`; build output is skipped when gitignored."
+            )
+
     if failed:
         return 1
     print(
         f"check-markdown-links: OK ({len(live)} live document(s), every link resolves; "
-        f"{len(arch_bad)} dead in archived documents, baseline {baseline})"
+        f"{len(arch_bad)} dead in archived documents, baseline {baseline}; "
+        f"{sum(path_counts.values())} backticked path(s) within the per-file baseline)"
     )
     return 0
 

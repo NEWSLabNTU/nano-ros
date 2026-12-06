@@ -144,7 +144,7 @@ Two measurements behind that, both against the pinned 0.10.5:
 * The writer's lease is registered at creation for any non-AUTOMATIC
   kind with a finite duration, independent of whether a reader ever
   matched, and its expiry raises `LIVELINESS_LOST` on the writer
-  itself. So `tests/assert_liveliness.cpp` can provoke the whole thing
+  itself. So `packages/rmw/cyclonedds/nros-rmw-cyclonedds/tests/assert_liveliness.cpp` can provoke the whole thing
   with no peer: a 500 ms lease held open by assertions every 100 ms
   (no event), then left alone (event). Stubbing the implementation to
   return OK without touching the writer makes it fail at 500 ms, which
@@ -382,7 +382,7 @@ by `just check board-registry`.)*
   toolchain in the Zephyr SDK install, and hardware or the Arm FVP
   (user-provided, installed from Arm) for any runtime claim.
 
-See `docs/roadmap/phase-117-cyclonedds-rmw.md` for the per-item
+See `docs/roadmap/archived/phase-117-cyclonedds-rmw.md` for the per-item
 breakdown.
 
 ## Runtime type registry sizing (Phase 212.K.7)
@@ -411,7 +411,7 @@ pool (Phase 177.22) — pre-budget it for the worst-case set of
 message types the participant will publish or subscribe to.
 
 See section 212.K.7 of
-`docs/roadmap/phase-212-ux-cargo-native-and-file-consolidation.md`
+`docs/roadmap/archived/phase-212-ux-cargo-native-and-file-consolidation.md`
 for the full design + work-item ledger.
 
 ## `rx_buffer_hint` is inapplicable here, not unimplemented
