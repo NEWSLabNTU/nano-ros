@@ -368,7 +368,7 @@ convenience form would have introduced.
 
 **`_in`**, which is already in the tree rather than invented here:
 `Node::create_timer_in`, `create_subscription_in` and `create_publisher_in`
-(`packages/api/nros-cpp/include/nros/node.hpp:878`, `:909`, `:926`), where the
+(`packages/api/nros-cpp/include/rclcpp/node.hpp:878`, `:909`, `:926`), where the
 suffix marks the form that writes into caller-owned storage in a named callback
 group. Under this rule the suffix generalises to the ours-only family as a
 whole: caller-supplied storage, `Result` channel, no allocation — and the
@@ -391,7 +391,7 @@ and stating that is what makes it a rule rather than three coincidences:
    accompanied by a RENAME, so a stale call fails on the identifier.*
 2. **The clock-taking C timer verb** — phase-430 W1, shipped as
    `nros_timer_init_on_clock` rather than as a widened `nros_timer_init`
-   (`packages/api/nros-c/include/nros/rcl_compat.h:389-398`). Its recorded
+   (`packages/api/nros-c/include/rclc/detail/rcl_compat.h:389-398`). Its recorded
    reason is arity and the absence of C overloading, which is the same
    observation from the language that cannot hide it.
 3. **This one**, which is the first time the mechanism is C++ overload
@@ -3531,7 +3531,7 @@ Already settled and unchanged: `c:get_disable_loaned_message` and
 `disposition: absent`.
 
 The ledger edits themselves belong to the disposition pass — see
-`docs/roadmap/phase-417-ros2-api-adoption.md`, "Disposition before
+`docs/roadmap/archived/phase-417-ros2-api-adoption.md`, "Disposition before
 implementation", family **(1)**. This section is the ruling that pass applies.
 
 ## Consequences for RFC-0036

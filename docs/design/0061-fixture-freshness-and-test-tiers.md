@@ -654,7 +654,7 @@ These do not depend on proposals 1–2 but bound the same cost:
    `packages/cli/nros-launch-resolve/tests/fixtures/fingerprint-launch/`, hashed by
    `scripts/build/resolve-fingerprint.sh`.
 
-   The load-bearing detail is not the location: `tests/codegen_golden.rs` reads the
+   The load-bearing detail is not the location: `packages/cli/rosidl-codegen/tests/codegen_golden.rs` reads the
    SAME `emit_corpus()` map the fingerprint hashes. A golden test covering
    different bytes than the fingerprint could pass while the fingerprint moved (or
    the reverse), and then neither signal is trustworthy.

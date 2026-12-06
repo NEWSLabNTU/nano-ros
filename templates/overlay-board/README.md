@@ -16,8 +16,6 @@ the full cookbook + contract.
 | `Cargo.toml.template` | Crate manifest — deps on the generic crate. | Replace `{NAME}`, `{VENDOR}`, `{KERNEL}`, `{REPO}`, `{AUTHOR}`. |
 | `src/lib.rs.template` | Re-exports `Config` / `run` from the generic crate + `#[no_mangle]` hook stubs. | Replace `{KERNEL_CRATE}`. Fill in vendor HAL calls. |
 | `build.rs.template` | cc-rs HAL-source injection scaffold + env-var contract. | Replace `{VENDOR_SDK_DIR}` + the C source list. |
-| `config/linker.ld.template` | Optional per-board linker script. | Fill in flash/RAM layout, vector table, etc. |
-| `config/board_config.h.template` | Optional vendor kernel-config header. | E.g. `FreeRTOSConfig.h` or `tx_user.h` overrides. |
 
 ## Quick-start
 
@@ -57,8 +55,6 @@ responsibility.
 
 ## Canonical in-tree precedents
 
-- `packages/boards/nros-board-orin-spe/` — FSP-FreeRTOS overlay
-  (NVIDIA FSP V10.4.3 kernel; IVC link instead of lwIP).
 - `packages/boards/nros-board-mps2-an385-freertos/` — stock FreeRTOS
   kernel + LAN9118 Ethernet driver.
 

@@ -439,7 +439,7 @@ board and RMW packages are self-contained.
   uORB bridge's `NROS_LOCATOR` read stays, for W15 (it builds only in a PX4
   SITL tree).
   Acceptance ran per row on C, C++ and Rust `linux` images:
-  `tests/host_connect_facts.rs` (a third image per language, `<lang>_identity`,
+  `packages/testing/nros-tests/tests/host_connect_facts.rs` (a third image per language, `<lang>_identity`,
   and two new tests, one against a router reading the graph); the
   `freertos-posix` Rust road was measured once by hand, because a lasting
   fixture there needs a `(FreertosPosix, Rust)` matrix cell from the
@@ -478,7 +478,7 @@ board and RMW packages are self-contained.
   line; the read and the line move behind `<nros/env.h>` in W15).
   `NROS_BRIDGE_<N>_*` read through `nros_env::resolve_named_from`, compared
   with the `[[domain]]`; a domain that is not a number refuses. Acceptance
-  ran on C, C++ and Rust `linux` images (`tests/host_connect_facts.rs`, four
+  ran on C, C++ and Rust `linux` images (`packages/testing/nros-tests/tests/host_connect_facts.rs`, four
   new tests, 7 of 7 PASS): the override acts (no `NROS_LOCATOR`, the node
   reaches a router's graph only through it), each of the six refuses (18
   runs), each file row warns exactly when a file was baked, and the Cyclone
@@ -523,8 +523,8 @@ board and RMW packages are self-contained.
   the sink); the POSIX port's sink (every `nros_log` record, Rust, C and
   C++) and the `linux` board's stdout `log` bridge render rcutils' tokens and
   colour. Acceptance ran on a new C image opening two sessions
-  (`bins/env-notice-probe-c`, `tests/host_env_notices.rs`) and on the C, C++
-  and Rust identity images (`tests/host_connect_facts.rs`): each of the 14
+  (`bins/env-notice-probe-c`, `packages/testing/nros-tests/tests/host_env_notices.rs`) and on the C, C++
+  and Rust identity images (`packages/testing/nros-tests/tests/host_connect_facts.rs`): each of the 14
   IGNORE cases noticed exactly once over two sessions with no other notice;
   `RMW_IMPLEMENTATION=rmw_zenoh_cpp` silent on all three roads,
   `rmw_cyclonedds_cpp` noticed once; enforced security refuses naming the
@@ -798,7 +798,7 @@ board and RMW packages are self-contained.
   the session dials the environment's locator).
 - Add the `(FreertosPosix, Rust, Zenoh, Workspace)` cell and a lasting test
   of the board's Rust road (the identity rows over the environment, as
-  `tests/host_connect_facts.rs` checks on `linux`), once the board-support
+  `packages/testing/nros-tests/tests/host_connect_facts.rs` checks on `linux`), once the board-support
   row that makes that cell evidence is ruled: `board-support-cells.toml`
   holds the board's C and C++ cells and no Rust one. W12 measured the road
   by hand ([data](data/phase-581-w12-measure.md) section 6).

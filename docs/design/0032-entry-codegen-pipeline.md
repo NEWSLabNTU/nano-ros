@@ -397,7 +397,7 @@ for the record, each with its outcome:
 The C++ Entry path (Phase 219) emits the launch tree → register sequence →
 `NodeContext` dispatch, but only against `nros::board::LinuxBoard` and only
 with a **recording** `NodeContextOps` (every op a no-op — see
-`packages/api/nros-cpp/include/nros/main.hpp`, since moved to
+`packages/api/nros-cpp/include/rclcpp/detail/main.hpp`, since moved to
 `packages/api/nros-cpp/include/rclcpp/detail/main.hpp`; the recording op set is
 retired). So a generated C++ `main()`
 exercises codegen + symbol resolution + launch-order dispatch end-to-end, but

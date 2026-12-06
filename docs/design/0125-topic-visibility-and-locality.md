@@ -189,7 +189,7 @@ and needs no rlm grammar. W1, W3 and W4 wait for the rlm release.
 ## Review (2026-11-13, phase-555 W2)
 
 **Verdict: keep** (Draft, no phase yet; phase-563 opened 2026-11-14). Fixed: the dead path
-`packages/api/nros-cpp/include/nros/options.hpp` is
+`packages/api/nros-cpp/include/rclcpp/options.hpp` is
 `packages/api/nros-cpp/include/rclcpp/options.hpp` (where
 `use_intra_process_comms` is refused).
 

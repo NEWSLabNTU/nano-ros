@@ -229,7 +229,7 @@ What the bump does to the model road's contract join (issue 1594,
   recorder's `SOURCE_METADATA_SCHEMA_VERSION` (already 6) did not
   move; the CLI mirror (`SourceMetadata::probe`) reads it.
 - Measured on `fixtures/probe_seeds_ws` (row `workspace-probe-seeds`, test
-  `tests/probe_seeds_workspace.rs`): unseeded, the C component's probe failed
+  `packages/testing/nros-tests/tests/probe_seeds_workspace.rs`): unseeded, the C component's probe failed
   and the C++ one recorded no timer; seeded, both record their launch periods
   (20 and 25 ms) and all 41 parameters.
 

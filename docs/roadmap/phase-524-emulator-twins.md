@@ -872,7 +872,7 @@ user-run and never in CI, so its row stays manual.
   renode`), so the probe track and the cell find Renode the same way. A
   missing Renode is `unmet!` naming `nros setup --tool renode`.
 - **The cell**, `(ZephyrNucleoF767zi, C, Zenoh, Pubsub, Example)`,
-  `tests/zephyr_renode_twin.rs`: the router listens on the twin's link pty
+  `packages/testing/nros-tests/tests/zephyr_renode_twin.rs`: the router listens on the twin's link pty
   (`serial/`) and on `port_of(ZephyrNucleoF767zi, C, Pubsub)` = 9900, the host
   Rust listener connects there, Renode starts, and the cell asserts the
   listener heard a sample and the console (USART6) printed `Publishing:`.

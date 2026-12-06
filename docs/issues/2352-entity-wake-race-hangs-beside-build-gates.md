@@ -195,7 +195,7 @@ watch item rather than closing it on a run count.
 ## A Cyclone sighting (2026-11-18), a different test, output lost
 
 Another host reported one red of `nros_rmw_cyclonedds_entity_wake` (the
-Cyclone backend's own ctest, `tests/entity_wake.cpp`, plain arm). It came
+Cyclone backend's own ctest, `packages/rmw/cyclonedds/nros-rmw-cyclonedds/tests/entity_wake.cpp`, plain arm). It came
 in a full backend `ctest -j8` at load 50-68, beside a `just ci gate` in
 another worktree, on a branch that changes descriptors and graph code but
 not the wake path. Three solo reruns passed in 0.36 s. That is not the test

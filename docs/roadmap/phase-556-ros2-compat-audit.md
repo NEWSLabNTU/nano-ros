@@ -413,7 +413,7 @@ Acceptance: as W2, per query, on the new cell.
 Result: `ros2_compat::GraphSide::on(Backend::CycloneDds, …)` gives each side
 its own ROS domain, with the CLI and the stock peer on `rmw_cyclonedds_cpp`
 and both halves pinned to loopback. The queries are
-`tests/ros2_cli_parity_dds_interop.rs`; each test runs once per backend as an
+`packages/testing/nros-tests/tests/ros2_cli_parity_dds_interop.rs`; each test runs once per backend as an
 rstest case. The cell is `native-ros2-cli-parity-graph-rust-cyclonedds`, run
 by `just linux test-ros2-cli-parity-dds`.
 
@@ -724,7 +724,7 @@ Progress (2026-11-18, the refusal the default needs):
   PX4's uORB modules build on. Per node, naming the node, image, backend, axis
   and the way out (`node_interfaces = "none"`).
 - The fact is `[rmw.facts] services`, stated only where MEASURED: uORB's
-  `false`, held by `tests/register_smoke.cpp` (`just check rmw-uorb`), which
+  `false`, held by `packages/rmw/uorb/nros-rmw-uorb/tests/register_smoke.cpp` (`just check rmw-uorb`), which
   calls the slots and checks the descriptor agrees. Absent is unknown and
   refuses nothing. Cyclone/Zephyr's `Unsupported` was a bug (issue 2704: the
   Zephyr road generated no `rcl_interfaces` descriptors), so Cyclone states no

@@ -180,7 +180,7 @@ detection model: `class_id`, `class_name` (`"person"`), `score` and `bbox`.
 The probe is `packages/testing/nros-tests/bins/large-msg`: one program, one
 image per RMW and target, each image stating the size knobs it needs. A cell
 sends five `std_msgs/UInt8MultiArray` samples and the listener checks every
-byte of each. The passing host cells are in `tests/large_msg.rs`
+byte of each. The passing host cells are in `packages/testing/nros-tests/tests/large_msg.rs`
 (`large_message_is_delivered_intact_on_the_host`), from the fixture rows
 `large-msg-probe-<rmw>`.
 

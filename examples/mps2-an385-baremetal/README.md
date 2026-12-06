@@ -58,7 +58,7 @@ identity to the board's C start at run time (`<nros/board.h>`'s
 configure. Every row says `builder = "cmake"`
 (`scripts/build/workspace-fixtures-build.sh baremetal c` / `cpp`).
 
-`test_qemu_baremetal_capi_e2e` in `tests/emulator.rs` runs every C/C++ pair end
+`test_qemu_baremetal_capi_e2e` in `packages/testing/nros-tests/tests/emulator.rs` runs every C/C++ pair end
 to end under QEMU, each against its own router.
 
 The UART configurations (zenoh `serial/UART_0` pair, XRCE `custom://uart`
@@ -68,7 +68,7 @@ talker) are images of `examples/workspaces/rust/src/pubsub_bringup`:
 RTIC is the same board with another entry framework (`board =
 "mps2-an385-baremetal"` plus `framework = "rtic"`). Its talker/listener, service and action pairs are the
 `baremetal_<role>_rtic` images of the Rust workspace's pubsub, service and
-action bringups; `tests/emulator.rs` runs them.
+action bringups; `packages/testing/nros-tests/tests/emulator.rs` runs them.
 
 `rust/dds/` is build support, not a case. Test-only e2e fixtures
 (`rtic-run-plan-e2e`, `qemu-baremetal-main-e2e`) live under

@@ -384,7 +384,7 @@ Linux zenoh image of features' `c_lifecycle_talker_pkg` with three
   [lifecycle_msgs/msg/TransitionEvent]`, as `/lc_talker` does.
 - `ros2 lifecycle set/list` on two managed nodes, and the comparison with
   `lifecycle_talker` in every primary state, are
-  `tests/lifecycle_pair_interop.rs` (W9); the declared-vs-derived queryable
+  `packages/testing/nros-tests/tests/lifecycle_pair_interop.rs` (W9); the declared-vs-derived queryable
   count is `nros-rmw-zenoh`'s `lifecycle_group` test.
 
 The image also logged issue 3041's `/parameter_events ... were not
@@ -566,7 +566,7 @@ XRCE cells also exposed examples that ended their `NROS_SPIN_MS` budget early
 fixed).
 
 Landed 2026-11-27: the embedded silent-until-active cell, on FreeRTOS QEMU
-over zenoh, in C, C++ and Rust (`tests/freertos_lifecycle_e2e.rs`, rows
+over zenoh, in C, C++ and Rust (`packages/testing/nros-tests/tests/freertos_lifecycle_e2e.rs`, rows
 `freertos-{c,cpp,rust}-lifecycle-mps2`). Each image boots one managed talker
 unconfigured. A native nano-ros lifecycle client (`bins/lifecycle-driver`)
 drives it, so the cell needs no ROS 2 install and runs in the tier lanes.

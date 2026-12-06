@@ -135,7 +135,7 @@ one number. Fixture (#3759): `packages/cli/nros-cli-core/tests/fixtures/mode_lad
 a reduced L4 ladder with three hazards (every level run, two skipped by
 `requires`, one skipped by `requires_lost`); every row, binding row and the
 `level-within` refusal equal play_launch 0.34.0's
-(`tests/mode_ladder_rows.rs`).
+(`packages/cli/nros-cli-core/tests/mode_ladder_rows.rs`).
 
 Not charged by the image, as before: a class with no executor-side detector
 (`reported` among them), so a hazard whose only class is `reported` has no

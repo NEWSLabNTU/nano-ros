@@ -85,7 +85,7 @@ make -C $PX4_AUTOPILOT_DIR px4_sitl_default
 ```
 
 This is the shape the book's PX4 page teaches (the `px4` probe track
-replays it), and `tests/integration_px4.rs` (the Phase 139.6 smoke test)
+replays it), and `packages/testing/nros-tests/tests/integration_px4.rs` (the Phase 139.6 smoke test)
 covers it. The 212.H.7 multi-component emit above is the build-tool path
 beside it.
 

@@ -194,5 +194,5 @@ one-size meta-build:
 - `book/src/background/differences-from-ros2.md` — feature parity (some Build-row
   entries predate Phase 172; corrected alongside this doc).
 - `docs/research/sdk-ux/micro-ros.md` — the one-CLI / precompiled-artifact UX gap.
-- `docs/roadmap/phase-172-orchestration-deferred.md` — the deployment model this
+- `docs/roadmap/archived/phase-172-orchestration-deferred.md` — the deployment model this
   doc evaluates (W.4 = the real-hardware-deploy gap above).

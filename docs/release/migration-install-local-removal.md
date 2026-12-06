@@ -121,5 +121,5 @@ with the cargo path more than once (Phase 134 UDP multicast
 linker error was the proof) and added ~30 s warm / ~10 min cold to
 every test-all run. Removing it collapses two surfaces into one.
 
-See `docs/roadmap/phase-140-install-local-rip-off.md` for the full
+See `docs/roadmap/archived/phase-140-install-local-rip-off.md` for the full
 design notes and the audit table that drove the deletion.
