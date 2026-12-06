@@ -44,85 +44,85 @@ const CPP_FILES: &[(&str, &str)] = &[
         include_str!("../../../../examples/templates/multi-node-workspace-cpp/README.md"),
     ),
     (
-        "src/demo_bringup/.gitignore",
+        "src/demo_bringup/.gitignore", // source-root: writes
         include_str!(
             "../../../../examples/templates/multi-node-workspace-cpp/src/demo_bringup/.gitignore"
         ),
     ),
     (
-        "src/demo_bringup/launch/system.launch.xml",
+        "src/demo_bringup/launch/system.launch.xml", // source-root: writes
         include_str!(
             "../../../../examples/templates/multi-node-workspace-cpp/src/demo_bringup/launch/system.launch.xml"
         ),
     ),
     (
-        "src/demo_bringup/package.xml",
+        "src/demo_bringup/package.xml", // source-root: writes
         include_str!(
             "../../../../examples/templates/multi-node-workspace-cpp/src/demo_bringup/package.xml"
         ),
     ),
     (
-        "src/demo_bringup/system.toml",
+        "src/demo_bringup/system.toml", // source-root: writes
         include_str!(
             "../../../../examples/templates/multi-node-workspace-cpp/src/demo_bringup/system.toml"
         ),
     ),
     (
-        "src/listener_pkg/.gitignore",
+        "src/listener_pkg/.gitignore", // source-root: writes
         include_str!(
             "../../../../examples/templates/multi-node-workspace-cpp/src/listener_pkg/.gitignore"
         ),
     ),
     (
-        "src/listener_pkg/CMakeLists.txt",
+        "src/listener_pkg/CMakeLists.txt", // source-root: writes
         include_str!(
             "../../../../examples/templates/multi-node-workspace-cpp/src/listener_pkg/CMakeLists.txt"
         ),
     ),
     (
-        "src/listener_pkg/include/listener_pkg/Listener.hpp",
+        "src/listener_pkg/include/listener_pkg/Listener.hpp", // source-root: writes
         include_str!(
             "../../../../examples/templates/multi-node-workspace-cpp/src/listener_pkg/include/listener_pkg/Listener.hpp"
         ),
     ),
     (
-        "src/listener_pkg/package.xml",
+        "src/listener_pkg/package.xml", // source-root: writes
         include_str!(
             "../../../../examples/templates/multi-node-workspace-cpp/src/listener_pkg/package.xml"
         ),
     ),
     (
-        "src/listener_pkg/src/Listener.cpp",
+        "src/listener_pkg/src/Listener.cpp", // source-root: writes
         include_str!(
             "../../../../examples/templates/multi-node-workspace-cpp/src/listener_pkg/src/Listener.cpp"
         ),
     ),
     (
-        "src/talker_pkg/.gitignore",
+        "src/talker_pkg/.gitignore", // source-root: writes
         include_str!(
             "../../../../examples/templates/multi-node-workspace-cpp/src/talker_pkg/.gitignore"
         ),
     ),
     (
-        "src/talker_pkg/CMakeLists.txt",
+        "src/talker_pkg/CMakeLists.txt", // source-root: writes
         include_str!(
             "../../../../examples/templates/multi-node-workspace-cpp/src/talker_pkg/CMakeLists.txt"
         ),
     ),
     (
-        "src/talker_pkg/include/talker_pkg/Talker.hpp",
+        "src/talker_pkg/include/talker_pkg/Talker.hpp", // source-root: writes
         include_str!(
             "../../../../examples/templates/multi-node-workspace-cpp/src/talker_pkg/include/talker_pkg/Talker.hpp"
         ),
     ),
     (
-        "src/talker_pkg/package.xml",
+        "src/talker_pkg/package.xml", // source-root: writes
         include_str!(
             "../../../../examples/templates/multi-node-workspace-cpp/src/talker_pkg/package.xml"
         ),
     ),
     (
-        "src/talker_pkg/src/Talker.cpp",
+        "src/talker_pkg/src/Talker.cpp", // source-root: writes
         include_str!(
             "../../../../examples/templates/multi-node-workspace-cpp/src/talker_pkg/src/Talker.cpp"
         ),
@@ -146,73 +146,73 @@ const RUST_FILES: &[(&str, &str)] = &[
         include_str!("../../../../examples/templates/multi-node-workspace/README.md"),
     ),
     (
-        "src/demo_bringup/.gitignore",
+        "src/demo_bringup/.gitignore", // source-root: writes
         include_str!(
             "../../../../examples/templates/multi-node-workspace/src/demo_bringup/.gitignore"
         ),
     ),
     (
-        "src/demo_bringup/launch/system.launch.xml",
+        "src/demo_bringup/launch/system.launch.xml", // source-root: writes
         include_str!(
             "../../../../examples/templates/multi-node-workspace/src/demo_bringup/launch/system.launch.xml"
         ),
     ),
     (
-        "src/demo_bringup/package.xml",
+        "src/demo_bringup/package.xml", // source-root: writes
         include_str!(
             "../../../../examples/templates/multi-node-workspace/src/demo_bringup/package.xml"
         ),
     ),
     (
-        "src/demo_bringup/system.toml",
+        "src/demo_bringup/system.toml", // source-root: writes
         include_str!(
             "../../../../examples/templates/multi-node-workspace/src/demo_bringup/system.toml"
         ),
     ),
     (
-        "src/listener_pkg/.gitignore",
+        "src/listener_pkg/.gitignore", // source-root: writes
         include_str!(
             "../../../../examples/templates/multi-node-workspace/src/listener_pkg/.gitignore"
         ),
     ),
     (
-        "src/listener_pkg/Cargo.toml",
+        "src/listener_pkg/Cargo.toml", // source-root: writes
         include_str!(
             "../../../../examples/templates/multi-node-workspace/src/listener_pkg/Cargo.toml"
         ),
     ),
     (
-        "src/listener_pkg/package.xml",
+        "src/listener_pkg/package.xml", // source-root: writes
         include_str!(
             "../../../../examples/templates/multi-node-workspace/src/listener_pkg/package.xml"
         ),
     ),
     (
-        "src/listener_pkg/src/lib.rs",
+        "src/listener_pkg/src/lib.rs", // source-root: writes
         include_str!(
             "../../../../examples/templates/multi-node-workspace/src/listener_pkg/src/lib.rs"
         ),
     ),
     (
-        "src/talker_pkg/.gitignore",
+        "src/talker_pkg/.gitignore", // source-root: writes
         include_str!(
             "../../../../examples/templates/multi-node-workspace/src/talker_pkg/.gitignore"
         ),
     ),
     (
-        "src/talker_pkg/Cargo.toml",
+        "src/talker_pkg/Cargo.toml", // source-root: writes
         include_str!(
             "../../../../examples/templates/multi-node-workspace/src/talker_pkg/Cargo.toml"
         ),
     ),
     (
-        "src/talker_pkg/package.xml",
+        "src/talker_pkg/package.xml", // source-root: writes
         include_str!(
             "../../../../examples/templates/multi-node-workspace/src/talker_pkg/package.xml"
         ),
     ),
     (
-        "src/talker_pkg/src/lib.rs",
+        "src/talker_pkg/src/lib.rs", // source-root: writes
         include_str!(
             "../../../../examples/templates/multi-node-workspace/src/talker_pkg/src/lib.rs"
         ),
@@ -260,6 +260,7 @@ fn parameterize(_lang: Language, rmw: &str, rel: &str, text: &str) -> Result<Str
     //   board crate and RMW features come from the selection facade `nros sync`
     //   writes from `system.toml`'s `rmw`. The hand-written `robot_entry` this
     //   used to rewrite was the second and third place that choice had to agree.
+    // source-root: writes
     if rel == "src/demo_bringup/system.toml" {
         out = rewrite_once(rel, out, "rmw = \"zenoh\"", &format!("rmw = \"{rmw}\""))?;
     }

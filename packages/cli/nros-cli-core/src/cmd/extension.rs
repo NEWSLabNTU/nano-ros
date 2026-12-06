@@ -156,7 +156,7 @@ pub fn is_workspace(dir: &Path) -> bool {
     ["nros.toml", "system.toml", "package.xml"]
         .iter()
         .any(|f| dir.join(f).is_file())
-        || dir.join("src").is_dir()
+        || dir.join("src").is_dir() // source-root: workspace-recognition
 }
 
 fn announces(scan: &ScanResult, verb: &str) -> bool {

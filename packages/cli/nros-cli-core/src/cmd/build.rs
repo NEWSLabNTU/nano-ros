@@ -7646,7 +7646,7 @@ fn package_closure<'a>(
     let found = crate::builder::discover::discover_with(root, base_paths, &[])?;
     // A launch-named package `discover` did not list (a cargo-only node, no
     // `package.xml`) is looked for by directory under the package roots.
-    let package_roots = crate::cmd::ws::package_root_dirs(root, base_paths, &root.join("src"))
+    let package_roots = crate::cmd::ws::package_root_dirs(root, base_paths, &root.join("src")) // source-root: resolver-home
         .map_err(|e| format!("{e:#}"))?;
     let by_name: std::collections::BTreeMap<
         &str,
@@ -10676,7 +10676,7 @@ pub(crate) fn owned_entry_dir(
 ) -> Result<Option<PathBuf>> {
     let has_build_file =
         |d: &Path| d.join("Cargo.toml").is_file() || d.join("CMakeLists.txt").is_file();
-    let roots = crate::cmd::ws::package_root_dirs(root, base_paths, &root.join("src"))?;
+    let roots = crate::cmd::ws::package_root_dirs(root, base_paths, &root.join("src"))?; // source-root: resolver-home
     if let Some(name) = image.entry.as_deref() {
         for r in &roots {
             let direct = r.join(name);
@@ -10688,7 +10688,7 @@ pub(crate) fn owned_entry_dir(
             }
         }
         let under = if roots.is_empty() {
-            root.join("src").display().to_string()
+            root.join("src").display().to_string() // source-root: message
         } else {
             roots
                 .iter()
@@ -10717,7 +10717,7 @@ pub(crate) fn hand_written_entry_dir(
 ) -> Result<Option<PathBuf>> {
     let entry = crate::builder::entry::package_name(image_id);
     Ok(
-        crate::cmd::ws::package_root_dirs(root, base_paths, &root.join("src"))?
+        crate::cmd::ws::package_root_dirs(root, base_paths, &root.join("src"))? // source-root: resolver-home
             .into_iter()
             .map(|r| r.join(&entry))
             .find(|d| d.join("Cargo.toml").is_file() || d.join("CMakeLists.txt").is_file()),

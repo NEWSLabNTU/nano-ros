@@ -82,7 +82,7 @@ pub fn scaffold_node(cfg: &NodeScaffold) -> Result<NodeScaffoldOut> {
     // it, since that names the package rather than the node.
     let node_name = name.trim_end_matches("_pkg").to_string();
 
-    fs::create_dir_all(cfg.node_dir.join("src"))
+    fs::create_dir_all(cfg.node_dir.join("src")) // source-root: writes
         .wrap_err_with(|| format!("create {}", cfg.node_dir.display()))?;
 
     let mut files = Vec::new();
@@ -98,7 +98,7 @@ pub fn scaffold_node(cfg: &NodeScaffold) -> Result<NodeScaffoldOut> {
 
     put("package.xml", render_package_xml(&name))?;
     put("Cargo.toml", render_cargo_toml(&name))?;
-    put("src/lib.rs", render_lib_rs(&name, &type_name, &node_name))?;
+    put("src/lib.rs", render_lib_rs(&name, &type_name, &node_name))?; // source-root: writes
 
     let declared_in = match &cfg.bringup_dir {
         Some(b) => {

@@ -106,7 +106,7 @@ pub fn named_bringup(ws_root: &Path, b: &str) -> PathBuf {
         .unwrap_or_default()
         .into_iter()
         .find(|d| d.file_name().is_some_and(|n| n == b))
-        .unwrap_or_else(|| ws_root.join("src").join(b))
+        .unwrap_or_else(|| ws_root.join("src").join(b)) // source-root: message
 }
 
 /// The single bringup in the workspace at `ws_root`
@@ -122,7 +122,7 @@ pub fn sole_bringup(ws_root: &Path) -> Result<PathBuf> {
         0 => bail!(
             "no bringup package under {} (a directory carrying `system.toml`).\n  \
              Create one first: nros new system <name>_bringup --components <pkgs>",
-            ws_root.join("src").display()
+            ws_root.join("src").display() // source-root: message
         ),
         1 => Ok(found.remove(0)),
         _ => bail!(
@@ -165,7 +165,7 @@ pub fn scaffold_entry(cfg: &EntryScaffold) -> Result<EntryScaffoldOut> {
         );
     }
 
-    fs::create_dir_all(cfg.entry_dir.join("src"))
+    fs::create_dir_all(cfg.entry_dir.join("src")) // source-root: writes
         .wrap_err_with(|| format!("create {}", cfg.entry_dir.display()))?;
 
     let mut files = Vec::new();
@@ -203,7 +203,7 @@ pub fn scaffold_entry(cfg: &EntryScaffold) -> Result<EntryScaffoldOut> {
         ),
     )?;
     put("build.rs", render_build_rs().to_string())?;
-    put("src/lib.rs", render_lib_rs(&name, &bringup))?;
+    put("src/lib.rs", render_lib_rs(&name, &bringup))?; // source-root: writes
     put("CMakeLists.txt", render_cmakelists(&name))?;
     put("prj.conf", render_prj_conf().to_string())?;
     put(&format!("prj-{}.conf", cfg.rmw), render_rmw_conf(&cfg.rmw))?;

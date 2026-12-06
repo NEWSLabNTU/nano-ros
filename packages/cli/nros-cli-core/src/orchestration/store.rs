@@ -771,6 +771,7 @@ pub fn lock_path_for(start: &Path) -> PathBuf {
 #[must_use]
 pub fn project_of(start: &Path) -> Option<PathBuf> {
     let is_workspace = |dir: &Path| {
+        // source-root: workspace-recognition
         std::fs::read_dir(dir.join("src")).is_ok_and(|entries| {
             entries
                 .flatten()

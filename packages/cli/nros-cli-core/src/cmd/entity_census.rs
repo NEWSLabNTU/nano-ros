@@ -1743,7 +1743,7 @@ fn record_stated_empty_census(
     // configure stamp checks), and an absolute path reads the same from each.
     let rel = |p: &Path| -> String { p.to_string_lossy().into_owned() };
     let mut inputs = Vec::new();
-    let src = pkg.join("src");
+    let src = pkg.join("src"); // source-root: package-src
     if src.is_dir() {
         inputs.push(Input {
             role: "source_tree",
@@ -3648,7 +3648,7 @@ fn retarget_to_census_tree(
 
 fn locate_entry_binary(build: &Path, entry: &str) -> Result<PathBuf> {
     let mut candidates = vec![
-        build.join("src").join(entry).join(entry),
+        build.join("src").join(entry).join(entry), // source-root: build-output
         build.join(entry).join(entry),
         build.join(entry),
     ];
@@ -3798,7 +3798,7 @@ fn collect_inputs(
                 .join(nros_orchestration_ir::leaf_system::SYSTEM_TOML)
                 .is_file()
         {
-            let src = ws.join("src");
+            let src = ws.join("src"); // source-root: package-src
             if src.is_dir() {
                 inputs.push(Input {
                     role: "source_tree",

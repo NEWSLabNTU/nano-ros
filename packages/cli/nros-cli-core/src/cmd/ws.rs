@@ -1497,6 +1497,7 @@ pub fn package_root_dirs(
 /// As [`source_roots`].
 pub fn bringup_dirs(workspace: &Path, base_paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
     let mut found: Vec<PathBuf> = Vec::new();
+    // source-root: resolver-home
     for root in package_root_dirs(workspace, base_paths, &workspace.join("src"))? {
         let Ok(entries) = std::fs::read_dir(&root) else {
             continue;
@@ -1535,7 +1536,7 @@ enum SyncLayout {
 /// flag names the source roots, so the layout is those roots whatever the
 /// root holds.
 fn sync_layout(ws_root: &Path, base_paths: &[PathBuf], verb: &str) -> Result<SyncLayout> {
-    let src = ws_root.join("src");
+    let src = ws_root.join("src"); // source-root: resolver-home
     if base_paths.is_empty() {
         let colcon_layout = src.is_dir() && has_pkg_subdir(&src);
         if !colcon_layout {
@@ -2248,7 +2249,7 @@ fn resolve_env_root(arg: Option<&Path>) -> Result<PathBuf> {
 /// (phase-530 W1, RFC-0120 D2: configure computes the interface search path
 /// itself, retiring `eval "$(nros dev ws env)"`).
 pub(crate) fn interface_search_root(cwd: &Path) -> Result<PathBuf> {
-    let src = cwd.join("src");
+    let src = cwd.join("src"); // source-root: interface-search-path
     if src.is_dir() && has_pkg_subdir(&src) {
         return std::fs::canonicalize(&src).map_err(|e| eyre!("ws env: {}: {e}", src.display()));
     }
@@ -5444,6 +5445,7 @@ fn bringup_edition(ws_root: &Path, base_paths: &[PathBuf]) -> Result<Option<RosE
     if base_paths.is_empty() {
         dirs.push(ws_root.to_path_buf());
     }
+    // source-root: resolver-home
     for d in package_root_dirs(ws_root, base_paths, &ws_root.join("src"))? {
         if !dirs.contains(&d) {
             dirs.push(d);
@@ -6330,6 +6332,7 @@ fn write_managed_msg_deps(
         // issue 1512) reaches its messages through C bindings `nros generate c`
         // writes from the same `<depend>`s — a Rust message crate there is a
         // second, unused copy of every type.
+        // source-root: package-src
         if compiles_c_family_sources(&dir.join("src")) {
             continue;
         }

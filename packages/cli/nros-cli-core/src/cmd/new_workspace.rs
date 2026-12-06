@@ -36,7 +36,7 @@ pub fn enclosing_workspace(cwd: &Path) -> Option<PathBuf> {
         .find(|d| {
             d.join("nros.toml").is_file()
                 || d.join(WORKSPACE_MARKER).is_file()
-                || holds_packages(&d.join("src"))
+                || holds_packages(&d.join("src")) // source-root: workspace-recognition
         })
         .map(Path::to_path_buf)
 }
@@ -151,7 +151,7 @@ pub fn scaffold_project(p: &WorkspaceProject<'_>) -> Result<PathBuf> {
             p.dir.display()
         );
     }
-    let src = p.dir.join("src");
+    let src = p.dir.join("src"); // source-root: writes
     let node_dir = src.join(p.node.name);
     let bringup = bringup_name(p.node.name);
     let bringup_dir = src.join(&bringup);
@@ -887,7 +887,7 @@ pub fn scaffold_into_workspace(
             crate::cmd::new::refuse_node_on_board(node.lang, board, desc)?;
         }
     }
-    let node_dir = ws.join("src").join(node.name);
+    let node_dir = ws.join("src").join(node.name); // source-root: writes
     if node_dir.exists() && !node.force {
         bail!(
             "nros new: {} already exists (use --force to overwrite it)",
@@ -928,7 +928,7 @@ fn image_boards(bringup: &Path) -> Result<Vec<String>> {
 fn find_bringup(ws: &Path, b: &str) -> Result<PathBuf> {
     let p = PathBuf::from(b);
     // A path relative to a package root (`src/<a/b>`) still resolves.
-    let roots = crate::cmd::ws::package_root_dirs(ws, &[], &ws.join("src"))?;
+    let roots = crate::cmd::ws::package_root_dirs(ws, &[], &ws.join("src"))?; // source-root: resolver-home
     if let Some(dir) = [p.clone(), ws.join(&p)]
         .into_iter()
         .chain(roots.iter().map(|r| r.join(&p)))

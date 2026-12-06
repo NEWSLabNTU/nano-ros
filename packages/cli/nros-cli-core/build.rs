@@ -23,7 +23,7 @@
 // its surface, and an unused-function warning here would be noise, not signal.
 #![allow(dead_code)]
 
-include!("src/source_stamp.rs");
+include!("src/source_stamp.rs"); // source-root: package-src
 include!("../build-support/submodule_watch.rs");
 include!("build_entry_packs.rs");
 

@@ -338,6 +338,7 @@ pub fn render_harness_cargo_toml(o: &MetadataBuildOptions) -> Result<String> {
     // History: `panic = "abort"` is issue 0288; the metadata executor is
     // phase-483 W3; the posix C port is issue 0288 layer 5.
     Ok(format!(
+        // source-root: writes
         "[package]\n\
          name = \"nros-metadata-probe-{slug}\"\n\
          version = \"0.0.0\"\n\
@@ -708,7 +709,7 @@ pub fn build_metadata(o: &MetadataBuildOptions) -> Result<()> {
 /// a caller that stamps it into place (`metadata_refresh::stamp_probe`):
 /// issue 2827, the sidecar's path only ever holds a stamped body there.
 pub fn build_metadata_staged(o: &MetadataBuildOptions) -> Result<PathBuf> {
-    let src = o.harness_dir.join("src");
+    let src = o.harness_dir.join("src"); // source-root: writes
     std::fs::create_dir_all(&src).wrap_err_with(|| format!("create {}", src.display()))?;
     write_if_changed(
         &o.harness_dir.join("Cargo.toml"),

@@ -242,6 +242,7 @@ impl Workspace {
         }
         // The packages one level below each package root: `src/` and
         // `package_paths` (issue 3121's one root set, never `src/` by hand).
+        // source-root: resolver-home
         for src in crate::cmd::ws::package_root_dirs(&root, &[], &root.join("src"))? {
             for entry in fs::read_dir(&src)? {
                 let entry = entry?;

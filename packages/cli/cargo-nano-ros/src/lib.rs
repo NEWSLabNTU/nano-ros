@@ -621,7 +621,7 @@ fn apply_package_renames(
         }
 
         // Fix Rust source files: replace `old_ident::` with `new_ident::`
-        let src_dir = pkg_dir.join("src");
+        let src_dir = pkg_dir.join("src"); // source-root: package-src
         if src_dir.exists() {
             fix_rust_idents_recursive(&src_dir, &ident_renames)?;
         }

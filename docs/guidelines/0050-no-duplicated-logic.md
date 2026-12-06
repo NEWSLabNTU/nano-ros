@@ -6,7 +6,8 @@ legacy:
 - I1
 status: active
 source: []
-gate: convention
+gate:
+- workspace-source-root-lookups
 nets: []
 incidents: []
 since: 2026-12

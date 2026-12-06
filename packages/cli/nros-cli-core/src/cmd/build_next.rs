@@ -200,7 +200,7 @@ pub fn cargo_bin_name(manifest_dir: &Path) -> Option<String> {
         .unwrap_or_default();
     match bins.as_slice() {
         [one] => Some((*one).to_string()),
-        [] if manifest_dir.join("src/main.rs").is_file() => doc
+        [] if manifest_dir.join("src/main.rs").is_file() => doc // source-root: package-src
             .get("package")?
             .get("name")?
             .as_str()

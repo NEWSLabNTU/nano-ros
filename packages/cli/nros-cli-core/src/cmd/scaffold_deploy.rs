@@ -161,7 +161,7 @@ fn refuse_components_on_board(doc: &DocumentMut, ws: &std::path::Path, board: &s
     }
     // The workspace's package roots (issue 3121): `src/` and `package_paths`,
     // or the workspace itself when it keeps no `src/`.
-    let src = ws.join("src");
+    let src = ws.join("src"); // source-root: resolver-home
     let home = if src.is_dir() { src.as_path() } else { ws };
     let mut found: Vec<cargo_nano_ros::provider_scan::WorkspacePackage> = Vec::new();
     for root in crate::cmd::ws::package_root_dirs(ws, &[], home)? {

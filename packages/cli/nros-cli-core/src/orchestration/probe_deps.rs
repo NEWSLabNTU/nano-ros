@@ -90,6 +90,7 @@ pub fn workspace_deps(package_dir: &Path) -> Result<Vec<ProbeDep>, String> {
 /// scan as they reach discovery. A package in no workspace keeps its parent.
 fn workspace_package_roots(package_dir: &Path) -> Result<Vec<PathBuf>, String> {
     match nros_orchestration_ir::model_location::workspace_root(package_dir) {
+        // source-root: resolver-home
         Ok(ws) => crate::cmd::ws::package_root_dirs(&ws, &[], &ws.join("src"))
             .map_err(|e| format!("{e:#}")),
         Err(_) => Ok(package_dir
@@ -113,7 +114,7 @@ fn workspace_package_roots(package_dir: &Path) -> Result<Vec<PathBuf>, String> {
 /// package in no workspace keeps its parent, the answer it always had.
 pub fn workspace_src(package_dir: &Path) -> Option<PathBuf> {
     match nros_orchestration_ir::model_location::workspace_root(package_dir) {
-        Ok(ws) => Some(ws.join("src")),
+        Ok(ws) => Some(ws.join("src")), // source-root: interface-search-path
         Err(_) => package_dir.parent().map(Path::to_path_buf),
     }
 }

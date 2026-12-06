@@ -173,7 +173,7 @@ fn classify_bridge_type(
     let src = ws_root
         .join("generated")
         .join(&interface.package)
-        .join("src")
+        .join("src") // source-root: build-output
         .join(namespace)
         .join(format!("{snake}.rs"));
     let Ok(text) = std::fs::read_to_string(&src) else {

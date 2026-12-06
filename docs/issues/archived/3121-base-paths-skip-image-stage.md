@@ -1,11 +1,12 @@
 ---
 id: 3121
 title: "`nros configure --base-paths` reaches the provider search only: the image stage's `<depend>` and `entry` lookups, and sync's layout check, still read `<ws>/src`"
-status: open
+status: resolved
+resolved: 2026-12-07
 type: bug
 severity: low
 area: [cli, configure, build]
-related: [issue-3087]
+related: [issue-3087, issue-3140, issue-3141]
 found: 2026-12-05
 ---
 
@@ -73,3 +74,33 @@ later rather than folded into the lane fix.
   `entry` resolve.
 - A gate holds the package lookups to one source-root set, so a new
   `join("src")` site cannot reopen this.
+
+## Resolution
+
+Fixed in three parts, each based on main after the previous one landed:
+
+- **One resolver.** `ws::source_roots` is the one list of source roots, and
+  `ws::package_roots(workspace, base_paths, home)` reads it for a caller's
+  layout. Sync's layout check (`sync_layout`), the image stage's `<depend>`
+  resolution and its `entry` lookup go through it, and configure forwards
+  `--base-paths` to the image stage.
+- **The class sweep.** Every other lookup of a workspace package or bringup
+  that joined `src` onto the root (build's closures and hand-written entry,
+  sync's bringup edition, `nros fix`, board facts, provider overrides, the
+  metadata probe, materialize, the model gate, `Workspace::discover`,
+  `probe_deps`, `nros new`) now asks the resolver. The remaining gaps closed
+  with it: configure's ament decision scans the base paths; census take,
+  materialize, the image adapter and the implicit configure take the flag;
+  the configure stamp records it for readers that run no configure;
+  `generated_outputs` finds a hand-written entry where the build does; and
+  materialize refuses a `--base-paths` set that would hide the entry it
+  writes. Issue 3140's deferred Cargo walks share the build-output predicate.
+- **The gate.** `just check workspace-source-root-lookups` (GL-0050) refuses
+  a `src` spelling in non-test Rust under `packages/cli` unless it carries
+  `// source-root: <class>` from a closed list (writes, package-src,
+  workspace-recognition, resolver-home, interface-search-path, build-output,
+  message); a lookup routes through the resolver instead.
+
+The interface search path the CLI hands to CMake and west still names one
+root; that is an environment contract other build roads read, and is issue
+3141.

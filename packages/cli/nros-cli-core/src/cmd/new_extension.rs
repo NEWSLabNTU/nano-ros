@@ -97,7 +97,7 @@ fn files(kind: ExtKind, lang: Lang, name: &str) -> Vec<(String, String)> {
         Lang::Rust => {
             out.push(("Cargo.toml".to_string(), cargo_toml(kind, name, &bin)));
             out.push((
-                "src/main.rs".to_string(),
+                "src/main.rs".to_string(), // source-root: writes
                 match kind {
                     ExtKind::Runner => rust_runner(name),
                     ExtKind::Command => rust_command(name),
@@ -107,7 +107,7 @@ fn files(kind: ExtKind, lang: Lang, name: &str) -> Vec<(String, String)> {
         Lang::Cpp => {
             out.push(("CMakeLists.txt".to_string(), cmake_lists(name, &bin)));
             out.push((
-                "src/main.cpp".to_string(),
+                "src/main.cpp".to_string(), // source-root: writes
                 match kind {
                     ExtKind::Runner => cpp_runner(name),
                     ExtKind::Command => cpp_command(name),
@@ -151,6 +151,7 @@ fn cargo_toml(kind: ExtKind, name: &str, bin: &str) -> String {
         ExtKind::Command => "",
     };
     format!(
+        // source-root: writes
         "# A {kind} package. `nros build` builds it for this host into\n\
          # build/nros/host/{name}/, with a target directory of its own.\n\
          #\n\
@@ -435,8 +436,8 @@ fn target_dir(args: &crate::cmd::new::Args, name: &str, cwd: &Path) -> PathBuf {
     // One workspace detector for every `nros new` (phase-531 W4): the node
     // rung and the extension kinds agree on what "inside a workspace" means.
     match crate::cmd::new_workspace::enclosing_workspace(cwd) {
-        Some(ws) if ws == cwd => PathBuf::from("src").join(name),
-        Some(ws) => ws.join("src").join(name),
+        Some(ws) if ws == cwd => PathBuf::from("src").join(name), // source-root: writes
+        Some(ws) => ws.join("src").join(name),                    // source-root: writes
         None => PathBuf::from(name),
     }
 }

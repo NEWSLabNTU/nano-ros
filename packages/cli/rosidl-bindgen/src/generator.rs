@@ -223,7 +223,7 @@ pub fn generate_package(
     let mut all_dependencies = BTreeSet::new();
 
     // Create src/msg directory
-    let src_dir = package_output.join("src");
+    let src_dir = package_output.join("src"); // source-root: writes
     let msg_dir = src_dir.join("msg");
     std::fs::create_dir_all(&msg_dir)?;
 

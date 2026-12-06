@@ -24,7 +24,7 @@ pub fn load(workspace: Option<&Path>) -> Result<AmentIndex> {
         None => std::env::current_dir().wrap_err("resolving cwd")?,
     };
     let mut index = AmentIndex::from_path_string("")?;
-    let src = ws.join("src");
+    let src = ws.join("src"); // source-root: interface-search-path
     for dir in [src.as_path(), ws.as_path()] {
         if dir.is_dir()
             && let Ok(local) = AmentIndex::from_directory(dir)

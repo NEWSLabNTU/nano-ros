@@ -736,7 +736,7 @@ pub fn resolve_cmake(
             rust_node_dirs,
             cargo_nodes,
             zephyr_modules,
-            interface_src: relative_or_err(entry_dir, &workspace.join("src"))?,
+            interface_src: relative_or_err(entry_dir, &workspace.join("src"))?, // source-root: interface-search-path
             features: crate::cmd::build::declared_capabilities_for(bringup_dir, Some(image_id))
                 .into_iter()
                 .map(str::to_string)

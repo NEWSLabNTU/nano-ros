@@ -137,6 +137,7 @@ pub fn check(board: &BoardDescriptor, root: &Path, nano_ros_root: Option<&Path>)
     // `generated/` with fourteen msg packages — was told it had never been
     // synced. Either output is evidence that sync has run.
     let synced = root.join("build/nros").is_dir() || root.join("generated").is_dir();
+    // source-root: workspace-recognition
     if root.join("src").is_dir() && !synced {
         out.push(Missing {
             what: "generated message bindings (this workspace has never been synced)".to_string(),

@@ -568,6 +568,7 @@ impl Selection {
 /// exec's language; until an emitter reads it, look where the sources are.
 #[must_use]
 pub fn holds_cpp_source(dir: &Path) -> bool {
+    // source-root: package-src
     [dir.to_path_buf(), dir.join("src")].iter().any(|d| {
         d.read_dir()
             .map(|rd| {

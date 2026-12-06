@@ -449,7 +449,7 @@ fn rewrite_cargo_toml(
         let default_main = |t: &toml_edit::Table| {
             t.get("path").is_none()
                 && t.get("name").and_then(|n| n.as_str()) == cargo_name.as_deref()
-                && bin_path == "src/main.rs"
+                && bin_path == "src/main.rs" // source-root: package-src
         };
         bins.retain(|t| {
             t.get("path").and_then(|p| p.as_str()) != Some(bin_path) && !default_main(t)
@@ -616,7 +616,7 @@ pub fn plan_with(dir: &Path, west_board_of: &WestBoardOf<'_>) -> Result<Plan> {
         .as_ref()
         .map_or_else(|| outer.clone(), |(_, n)| n.clone());
     let bringup = crate::cmd::new_workspace::bringup_name(&node);
-    let src = dir.join("src");
+    let src = dir.join("src"); // source-root: writes
     let node_dir = src.join(&node);
     let bringup_dir = src.join(&bringup);
     if node_dir.join("package.xml").is_file() || bringup_dir.join("system.toml").is_file() {
@@ -775,7 +775,7 @@ pub fn plan_with(dir: &Path, west_board_of: &WestBoardOf<'_>) -> Result<Plan> {
         for e in std::fs::read_dir(&src)?.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
             let from = e.path();
-            let rel = format!("src/{name}");
+            let rel = format!("src/{name}"); // source-root: writes
             if name == "main.rs" {
                 let text = std::fs::read_to_string(&from).unwrap_or_default();
                 if let Some(panic) = trivial_rust_main(&text) {
@@ -798,6 +798,7 @@ pub fn plan_with(dir: &Path, west_board_of: &WestBoardOf<'_>) -> Result<Plan> {
                     continue;
                 }
                 plan.report.push(format!(
+                    // source-root: message
                     "src/{node}/src/main.rs does more than call `nros::main!`: move its \
                      logic into the node's component and delete it"
                 ));
@@ -811,6 +812,7 @@ pub fn plan_with(dir: &Path, west_board_of: &WestBoardOf<'_>) -> Result<Plan> {
                 && defines_c_main(&std::fs::read_to_string(&from).unwrap_or_default())
             {
                 plan.report.push(format!(
+                    // source-root: message
                     "src/{node}/src/{name} defines `main`: a node package is a component, \
                      so its logic moves into a registered component and the generated \
                      entry boots it"
@@ -818,7 +820,7 @@ pub fn plan_with(dir: &Path, west_board_of: &WestBoardOf<'_>) -> Result<Plan> {
             }
             plan.ops.push(Op::Move {
                 from,
-                to: node_dir.join("src").join(&name),
+                to: node_dir.join("src").join(&name), // source-root: writes
             });
         }
     }
@@ -856,6 +858,7 @@ pub fn plan_with(dir: &Path, west_board_of: &WestBoardOf<'_>) -> Result<Plan> {
     }
     if has_cmake && !is_west && cmake_text.contains("../") {
         plan.report.push(format!(
+            // source-root: message
             "src/{node}/CMakeLists.txt names a relative `../` path; check it from its \
              new location"
         ));
@@ -1167,7 +1170,7 @@ pub fn rewrite_fixture_rows(
                     block.push(format!("rmw = \"{rmw}\""));
                     have_rmw = true;
                 }
-                block.push(format!("bringup = \"src/{bringup}\""));
+                block.push(format!("bringup = \"src/{bringup}\"")); // source-root: writes
                 if row.get("image").is_none() {
                     block.push(format!("image = \"{image}\""));
                 }
