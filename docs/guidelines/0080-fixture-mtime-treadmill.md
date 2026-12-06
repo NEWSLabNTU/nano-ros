@@ -17,7 +17,7 @@ since: 2026-12
 After a pull, a rebase, a `git stash` or a `just format`, rebuild the
 affected fixtures before testing, and do not pull again until the tests are
 read. After a core-crate or `repr(C)` struct change, wipe the workspace build
-directories.
+directories: that is one of GL-0117's two sanctioned wipes.
 
 ## Why
 

@@ -17,14 +17,14 @@ since: 2026-12
 
 ## Rule
 
-Every `#[ignore]` names its reason and a tracked issue, and a QEMU red is
-retested solo before it is called flaky.
+Every `#[ignore]` names its reason and a tracked issue.
 
 ## Why
 
-An unexplained ignore is permanent; a red called flaky without a solo
-retest is often a real failure under load.
+An unexplained ignore is permanent: nobody can tell when it may be lifted.
 
 ## How to apply
+
+Retesting a red before calling it flaky is GL-0114.
 
 Historical instances: issue 0035, phase-226.

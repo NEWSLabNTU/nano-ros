@@ -1,6 +1,6 @@
 ---
 guideline: 6
-title: No cache-variable collisions or scattered `find_program`
+title: CMake cache variables are named so they cannot collide
 category: A
 legacy:
 - A5
@@ -12,15 +12,14 @@ incidents: []
 since: 2026-12
 ---
 
-# GL-0006 — No cache-variable collisions or scattered `find_program`
+# GL-0006 — CMake cache variables are named so they cannot collide
 
 ## Rule
 
 A CMake cache variable is named so it cannot collide with another
-package's, and a tool is found once, not by a `find_program` in each file
-that needs it.
+package's.
 
 ## Why
 
-Global-cache pollution and scattered lookups find different tools in
-different files.
+The cache is global: two packages writing one name read each other's value.
+Finding a tool is GL-0074.

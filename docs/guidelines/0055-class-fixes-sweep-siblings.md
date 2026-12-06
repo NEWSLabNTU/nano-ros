@@ -1,6 +1,6 @@
 ---
 guideline: 55
-title: A class fix sweeps every site, with one shared helper
+title: A class fix sweeps every site
 category: I
 legacy:
 - I6
@@ -20,12 +20,12 @@ incidents:
 since: 2026-12
 ---
 
-# GL-0055 — A class fix sweeps every site, with one shared helper
+# GL-0055 — A class fix sweeps every site
 
 ## Rule
 
-A fix for a grep-able defect class sweeps every sibling site, and adds
-one shared helper rather than a second spelling of the same test.
+A fix for a grep-able defect class sweeps every sibling site, and the
+commit message carries the sweep command so the next person can re-run it.
 
 ## Why
 
@@ -37,4 +37,5 @@ Confirmed instances: the sizes-header mirror lineage
 
 For each issue resolved since the last audit, re-run its characteristic
 grep and compare the hit count at the fix commit against HEAD. The gate half
-of this is category K.
+of this is category K. The fix itself goes through one shared helper
+(GL-0050).
