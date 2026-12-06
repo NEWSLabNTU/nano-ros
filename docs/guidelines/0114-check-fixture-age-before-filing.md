@@ -1,6 +1,6 @@
 ---
 guideline: 114
-title: Before filing from a failing fixture, check its age and rerun it solo
+title: Before filing or calling a red flaky, check the fixture's age and rerun it solo
 category: E
 status: active
 source: []
@@ -14,12 +14,13 @@ incidents:
 since: 2026-12
 ---
 
-# GL-0114 — Before filing from a failing fixture, check its age and rerun it solo
+# GL-0114 — Before filing or calling a red flaky, check the fixture's age and rerun it solo
 
 ## Rule
 
-Before filing an issue from a failing fixture, compare the artifact's mtime
-with the last commit of the code being blamed, and rerun the single test solo.
+Before filing an issue from a failing fixture, or calling a red flaky,
+compare the artifact's mtime with the last commit of the code being blamed, and
+rerun the single test solo. A QEMU red is always retested solo first.
 
 ## Why
 

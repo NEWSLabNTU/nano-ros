@@ -571,7 +571,6 @@ stack-floor-table
 starter-image-context
 staticlib-only-roads
 staticlib-symbols
-std-census
 store-source-readers
 string-conventions
 submodule-commits-reachable

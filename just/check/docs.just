@@ -785,6 +785,7 @@ rfc-phase-tracking:
 phase-item-status:
     @python3 scripts/check-phase-item-status.py
 
+# guideline: GL-0011
 # phase-359 W0 — the `std` census ratchet. Buildless (reads sources), so it
 # belongs in the fast tier next to the other convention gates.
 #

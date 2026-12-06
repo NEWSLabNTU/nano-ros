@@ -4,7 +4,7 @@ title: Test files are not named for a phase or wave
 category: E
 legacy:
 - E9
-status: active
+status: retired
 source: []
 gate: convention
 nets: []
@@ -13,6 +13,8 @@ since: 2026-12
 ---
 
 # GL-0034 — Test files are not named for a phase or wave
+
+Superseded by GL-0027 (file names) and GL-0030 (the file count).
 
 ## Rule
 
