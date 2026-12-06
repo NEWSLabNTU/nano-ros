@@ -506,17 +506,16 @@ and add its parent directory to `NROS_INTERFACE_SEARCH_PATH`.
 ### Finish a Rust application
 
 A Rust application writes `package.xml` and `prj.conf` as above, then swaps
-the C++ API for the Rust one in `prj.conf`. `build.rs` hands the Kconfig
-values, among them the locator and the domain, to the crate:
+the C++ API for the Rust one. `build.rs` hands the Kconfig values, such as
+the locator and domain, to the crate:
 
-```bash probe=47 track=installed variant=west-app-rust
-sed -i -e '/^CONFIG_NROS_CPP_API=y$/d' -e '/^CONFIG_STD_CPP17=y$/d' \
-    apps/my_app/prj.conf
-```
-
-```text probe=47 track=installed variant=west-app-rust append=apps/my_app/prj.conf
-CONFIG_RUST=y
-CONFIG_NROS_RUST_API=y
+```diff probe=47 track=installed variant=west-app-rust edit=apps/my_app/prj.conf
+ CONFIG_NROS=y
+-CONFIG_NROS_CPP_API=y
+-CONFIG_STD_CPP17=y
++CONFIG_RUST=y
++CONFIG_NROS_RUST_API=y
+ CONFIG_NROS_RMW_ZENOH=y
 ```
 
 `nros configure`, run in the application directory, generates the Rust types
@@ -584,11 +583,24 @@ publisher of either kind.
 The board here is ST's Nucleo-F767ZI (Zephyr's `nucleo_f767zi`). Its ST-LINK
 debugger is also a USB serial port, so the talker reaches the router over
 that cable with no network on the board: a zenoh serial link. Provision the
-board and add its HAL, `hal_stm32`, to the west workspace:
+board:
 
 ```bash probe=52 track=installed variant=west-app-flash
 nros setup nucleo-f767zi-zephyr --rmw zenoh
-sed -i 's/net-tools]/net-tools, hal_stm32]/' manifest/west.yml
+```
+
+Add its HAL, `hal_stm32`, to the west workspace:
+
+```diff probe=52 track=installed variant=west-app-flash edit=manifest/west.yml
+       import:
+-        name-allowlist: [cmsis, picolibc, mbedtls, tinycrypt, mcuboot, net-tools]
++        name-allowlist: [cmsis, picolibc, mbedtls, tinycrypt, mcuboot, net-tools, hal_stm32]
+     - name: zephyr-lang-rust
+```
+
+Then fetch it:
+
+```bash probe=52 track=installed variant=west-app-flash
 west update --narrow -o=--depth=1
 nros setup board nucleo-f767zi-zephyr --zephyr-workspace "$PWD"
 ```

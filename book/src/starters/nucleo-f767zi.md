@@ -153,18 +153,16 @@ That wrote a workspace with two packages: `src/nucleo_node/`, the talker,
 and `src/nucleo_node_bringup/`, which says what the talker runs on. The board
 reaches the router on your host through USART3, which Zephyr calls
 `serial@40004800`, at 115200 baud. The scaffold already said so, with a
-`locator` line in the bringup's `system.toml`:
-
-```bash probe=45 track=installed
-grep '^locator' src/nucleo_node_bringup/system.toml
-```
+`locator` line in the `[image.zephyr]` block of
+`src/nucleo_node_bringup/system.toml`:
 
 ```toml
+[image.zephyr]
+board = "nucleo-f767zi-zephyr"
 locator = "serial/serial@40004800#baudrate=115200"
 ```
 
-The line sits in the `[image.zephyr]` block, under the
-`board = "nucleo-f767zi-zephyr"` line. Do not add a second one: TOML refuses
+Do not add a second one: TOML refuses
 a duplicate key, and `nros build` stops with ``duplicate key `locator` ``.
 The board's own configuration already turns Zephyr's IP stack off and gives
 USART3 to zenoh. Its console is USART6.
