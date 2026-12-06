@@ -27,6 +27,7 @@ pub mod cargo_root;
 pub mod cmake_configure;
 pub mod cmake_file_api;
 pub mod cmake_root;
+pub mod configure_report;
 pub mod discover;
 pub mod dist;
 pub mod entry;

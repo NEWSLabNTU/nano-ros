@@ -1,12 +1,13 @@
 ---
 id: 3137
 title: "A toolchain file's FATAL_ERROR is buried under CMake's follow-on errors and the echoed configure line"
-status: open
+status: resolved
 type: bug
 severity: low
 area: [cli, build, ux]
 related: [3138]
 found: 2026-12-06
+resolved: 2026-12-06
 ---
 ## Seen
 
@@ -67,3 +68,21 @@ sees which error came first.
 - A test with a toolchain file that calls `message(FATAL_ERROR ...)`: the
   output holds that message, and neither "CMAKE_C_COMPILER not set" nor the
   `-D` flags appear without `-v`.
+
+## Resolution (2026-12-06)
+
+`nros build`'s configure step runs through `builder::configure_report`,
+which reads the configure's output line by line:
+
+- every line up to and including the first `CMake Error` block prints as it
+  arrives, so a long configure still shows progress;
+- after it, nothing more prints; a failed run writes the whole transcript,
+  headed by the configure command, to `<build dir>/nros-configure.log`;
+- the failure line says "CMake stopped at the error above" and names that log
+  and `-v`, never the command;
+- under `-v` the configure passes straight through, as before.
+
+All three configure attempts (first, the fresh reconfigure after a changed
+compiler, the online retry) use it. Its tests drive the transcript recorded
+above through `sh`: the refusal and its call stack show, while "CMAKE_C_COMPILER
+not set" and the `-D` flags do not.

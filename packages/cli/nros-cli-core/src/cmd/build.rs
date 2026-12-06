@@ -5766,49 +5766,53 @@ fn reconfigure_after_toolchain_change(build_dir: &std::path::Path) -> Result<Opt
 }
 
 fn run_configure_step(cfg: &Handoff) -> Result<()> {
-    let st = cfg
-        .command()
-        .status()
-        .wrap_err_with(|| format!("running `{}`", cfg.display()))?;
-    if st.success() {
+    // Issue 3137 — the configure's output is read, not streamed blind: its
+    // first `CMake Error` block is what the user sees last, its follow-on
+    // errors and the configure command go to a log in the build dir, and the
+    // failure line names that log rather than the command.
+    let verbose = crate::build_notes::verbose();
+    let log_dir = crate::builder::cmake_configure::ConfigureStamp::of(cfg)
+        .map(|s| s.build_dir().to_path_buf());
+    let configure = |h: &Handoff| {
+        crate::builder::configure_report::run(
+            h.command(),
+            &h.display(),
+            log_dir.as_deref(),
+            verbose,
+        )
+        .wrap_err_with(|| format!("running `{}`", h.display()))
+    };
+    let r = configure(cfg)?;
+    if r.status.success() {
         return Ok(());
     }
     // phase-548 W6 — a configure refused for a changed compiler is
     // reconfigured fresh, once, and says so.
-    if let Some(dir) = crate::builder::cmake_configure::ConfigureStamp::of(cfg)
-        .map(|s| s.build_dir().to_path_buf())
-        && let Some(msg) = reconfigure_after_toolchain_change(&dir)?
+    if let Some(dir) = &log_dir
+        && let Some(msg) = reconfigure_after_toolchain_change(dir)?
     {
         eprintln!("{msg}");
-        let st = cfg
-            .command()
-            .status()
-            .wrap_err_with(|| format!("running `{}`", cfg.display()))?;
-        if st.success() {
+        let r = configure(cfg)?;
+        if r.status.success() {
             return Ok(());
         }
         eyre::bail!(
-            "configure failed after a fresh reconfigure: `{}` exited {}",
-            cfg.display(),
-            st
+            "configure failed after a fresh reconfigure: {}",
+            r.failure_reason(verbose)
         );
     }
 
     let Some(online) = cfg.without_offline() else {
-        eyre::bail!("configure failed: `{}` exited {}", cfg.display(), st);
+        eyre::bail!("configure failed: {}", r.failure_reason(verbose));
     };
     eprintln!(
         // See issue 0873.
-        "nros build: warning: `{}` failed against a cold registry cache; \
-         retrying online",
-        cfg.display()
+        "nros build: warning: the configure failed against a cold registry cache; \
+         retrying online"
     );
-    let st = online
-        .command()
-        .status()
-        .wrap_err_with(|| format!("running `{}`", online.display()))?;
-    if !st.success() {
-        eyre::bail!("configure failed: `{}` exited {}", online.display(), st);
+    let r = configure(&online)?;
+    if !r.status.success() {
+        eyre::bail!("configure failed: {}", r.failure_reason(verbose));
     }
     Ok(())
 }
