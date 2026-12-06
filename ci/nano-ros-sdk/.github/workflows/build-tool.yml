@@ -24,6 +24,10 @@ on:
       upstream:
         description: "exact upstream rev from the index [tool.*].upstream (e.g. 13.2.rel1, 14.2.0-3, nano-ros-v11.0.0-patches)"
         required: true
+      publish:
+        description: "publish to the Release; false builds every host as a dry run and uploads nothing"
+        type: boolean
+        default: true
 
 permissions:
   contents: write # publish Releases
@@ -58,6 +62,7 @@ jobs:
           cat "$f.sha256"
 
       - name: Publish to Release
+        if: ${{ inputs.publish }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tool }}-${{ inputs.version }}

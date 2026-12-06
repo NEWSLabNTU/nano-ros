@@ -218,9 +218,12 @@ install = "make -j$(nproc) && make install"
 # has no Linux user mode. nano-ros-sdk's build-qemu.sh reads this table too.
 # Measured 2026-11-29 with this recipe: the board's 1 kHz talker published at
 # 975 Hz under it, against 982 Hz native on a glibc host.
+# `--without-default-features` turns off every auto-detected backend (curl,
+# gnutls, libusb, zstd, docs, tools ...): user mode needs none, and a static
+# link must not pick up whatever `.a` a source-install host carries.
 [tool.qemu.source.extra]
 hosts = ["linux-x86_64"]
-configure = "mkdir -p build-user && cd build-user && ../configure --prefix={prefix} --target-list=aarch64-linux-user --static --disable-docs --disable-tools"
+configure = "mkdir -p build-user && cd build-user && ../configure --prefix={prefix} --target-list=aarch64-linux-user --static --without-default-features"
 install = "cd build-user && make -j$(nproc) && make install"
 
 # issue 0928 — -nros2 bundles ncurses 5 into the x86_64 dist, so the two
