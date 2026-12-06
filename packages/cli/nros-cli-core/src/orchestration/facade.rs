@@ -245,6 +245,8 @@ fn image_backends(image_id: Option<&str>, sys: &SystemToml) -> Vec<String> {
 /// [`RmwIndex`]: the index is the bringup's workspace's (RFC-0071 D14).
 #[allow(clippy::too_many_arguments)]
 pub fn write_facade(
+    workspace: &Path,
+    base_paths: &[PathBuf],
     entry_name: &str,
     entry_dir: &Path,
     entry_manifest: &Path,
@@ -258,6 +260,8 @@ pub fn write_facade(
     let rmws = crate::orchestration::rmw_index::for_dir(bringup_dir)?;
     write_facade_in(
         &rmws,
+        workspace,
+        base_paths,
         entry_name,
         entry_dir,
         entry_manifest,
@@ -278,6 +282,8 @@ pub fn write_facade(
 #[allow(clippy::too_many_arguments)]
 pub fn write_facade_in(
     rmws: &RmwIndex,
+    workspace: &Path,
+    base_paths: &[PathBuf],
     entry_name: &str,
     entry_dir: &Path,
     entry_manifest: &Path,
@@ -400,6 +406,8 @@ pub fn write_facade_in(
     };
     let adapter = AdapterSite {
         rmws,
+        workspace,
+        base_paths,
         entry_name,
         entry_dir,
         manifest: &manifest,
@@ -501,6 +509,10 @@ fn image_module(id: &str) -> String {
 /// What one owned entry's adapter is derived from, before the image is chosen.
 struct AdapterSite<'a> {
     rmws: &'a RmwIndex,
+    /// The workspace and its `--base-paths`: the search path the runtime
+    /// interface refusal asks (issue 3146).
+    workspace: &'a Path,
+    base_paths: &'a [PathBuf],
     entry_name: &'a str,
     entry_dir: &'a Path,
     manifest: &'a toml::Value,
@@ -548,6 +560,8 @@ impl AdapterSite<'_> {
     fn render(&self, image_id: Option<&str>) -> Result<ImageAdapter> {
         let Self {
             rmws,
+            workspace,
+            base_paths,
             entry_name,
             entry_dir,
             manifest,
@@ -571,6 +585,8 @@ impl AdapterSite<'_> {
             backend_features,
         } = derive(
             rmws,
+            workspace,
+            base_paths,
             entry_name,
             &image_sys,
             edition,
@@ -850,18 +866,29 @@ pub struct EntrySelection {
 /// [`rmw_index::for_workspace`]: crate::orchestration::rmw_index::for_workspace
 pub fn entry_selection(
     workspace: &Path,
+    base_paths: &[PathBuf],
     entry_name: &str,
     sys: &SystemToml,
     nano_ros_root: &Path,
     board_dir: Option<&Path>,
 ) -> Result<EntrySelection> {
     let rmws = crate::orchestration::rmw_index::for_workspace(workspace)?;
-    entry_selection_in(&rmws, entry_name, sys, nano_ros_root, board_dir)
+    entry_selection_in(
+        &rmws,
+        workspace,
+        base_paths,
+        entry_name,
+        sys,
+        nano_ros_root,
+        board_dir,
+    )
 }
 
 /// [`entry_selection`] with every RMW name resolved through `rmws`.
 pub fn entry_selection_in(
     rmws: &RmwIndex,
+    workspace: &Path,
+    base_paths: &[PathBuf],
     entry_name: &str,
     sys: &SystemToml,
     nano_ros_root: &Path,
@@ -882,6 +909,8 @@ pub fn entry_selection_in(
         backend_features,
     } = derive(
         rmws,
+        workspace,
+        base_paths,
         entry_name,
         &image_sys,
         edition,
@@ -1063,6 +1092,8 @@ struct Derived {
 #[allow(clippy::too_many_arguments)]
 fn derive(
     rmws: &RmwIndex,
+    workspace: &Path,
+    base_paths: &[PathBuf],
     entry_name: &str,
     sys: &SystemToml,
     edition: rosidl_codegen::RosEdition,
@@ -1108,10 +1139,10 @@ fn derive(
     }
     // Issue 2704 -- and an enabled node interface whose runtime types this
     // backend cannot be given is refused, never booted without its services.
-    let search = std::env::var_os("NROS_INTERFACE_SEARCH_PATH");
-    if let Some(refusal) = backend_link::runtime_interface_types_refusal(&rmw, sys, &|p| {
-        backend_link::interface_package_on_index(search.as_deref(), p)
-    }) {
+    // Issue 3146 -- asked of the workspace's search path (its interface roots,
+    // then the exported value), as the west road asks it.
+    let find_pkg = backend_link::workspace_interface_lookup(workspace, base_paths);
+    if let Some(refusal) = backend_link::runtime_interface_types_refusal(&rmw, sys, &find_pkg) {
         return Err(eyre::eyre!("image `{entry_name}`: {refusal}"));
     }
     // A node that would serve services (the stock parameter services,
@@ -1902,8 +1933,16 @@ mod tests {
         .unwrap();
         let root = cargo_nano_ros::rmw_resolver::test_support::checkout();
         let board = root.join("packages/boards/nros-board-linux");
-        let sel = entry_selection_in(&idx, "linux_acme_entry", &sys, &root, Some(&board))
-            .expect("acme resolves through the scan");
+        let sel = entry_selection_in(
+            &idx,
+            &root,
+            &[],
+            "linux_acme_entry",
+            &sys,
+            &root,
+            Some(&board),
+        )
+        .expect("acme resolves through the scan");
         assert!(
             sel.registration.contains("let _ = ::acme_rmw::register();"),
             "{}",
@@ -1927,7 +1966,16 @@ mod tests {
         );
         // The in-tree answer is unknown to the SDK-only index, and refused.
         assert!(
-            entry_selection_in(&in_tree(), "linux_acme_entry", &sys, &root, Some(&board)).is_err()
+            entry_selection_in(
+                &in_tree(),
+                &root,
+                &[],
+                "linux_acme_entry",
+                &sys,
+                &root,
+                Some(&board)
+            )
+            .is_err()
         );
     }
 
@@ -1948,14 +1996,24 @@ mod tests {
             .unwrap()
         };
         for rmw in ["cyclonedds", "xrce"] {
-            let e = entry_selection_in(&in_tree(), "linux_entry", &sys(rmw), &root, Some(&board))
-                .expect_err("`safety` on an RMW with no CRC carrier must be refused")
-                .to_string();
+            let e = entry_selection_in(
+                &in_tree(),
+                &root,
+                &[],
+                "linux_entry",
+                &sys(rmw),
+                &root,
+                Some(&board),
+            )
+            .expect_err("`safety` on an RMW with no CRC carrier must be refused")
+            .to_string();
             assert!(e.contains("capability `safety`"), "{e}");
             assert!(e.contains(&format!("`{rmw}` RMW")), "{e}");
         }
         let sel = entry_selection_in(
             &in_tree(),
+            &root,
+            &[],
             "linux_entry",
             &sys("zenoh"),
             &root,
@@ -1985,6 +2043,8 @@ mod tests {
         for case in fx::CASES {
             let sel = entry_selection_in(
                 &in_tree(),
+                &root,
+                &[],
                 &format!("{}_entry", case.image),
                 &sys,
                 &root,
@@ -2034,6 +2094,8 @@ mod tests {
         let write = || {
             write_facade_in(
                 &idx,
+                &bringup,
+                &[],
                 "linux_entry",
                 &entry,
                 &entry.join("Cargo.toml"),
@@ -2110,6 +2172,8 @@ mod tests {
         .unwrap();
         let f = write_facade_in(
             &in_tree(),
+            &bringup,
+            &[],
             "linux_entry",
             &entry,
             &entry.join("Cargo.toml"),
@@ -2163,6 +2227,8 @@ mod tests {
         let write = || {
             write_facade_in(
                 &in_tree(),
+                &bringup,
+                &[],
                 "linux_entry",
                 &entry,
                 &entry.join("Cargo.toml"),
@@ -2261,6 +2327,8 @@ mod tests {
         let write = |image: Option<&str>| {
             write_facade_in(
                 &in_tree(),
+                &bringup,
+                &[],
                 "probe",
                 &entry,
                 &entry.join("Cargo.toml"),
@@ -2350,6 +2418,8 @@ mod tests {
         .unwrap();
         let f = write_facade_in(
             &in_tree(),
+            &bringup,
+            &[],
             "probe",
             &entry,
             &entry.join("Cargo.toml"),
@@ -2495,6 +2565,8 @@ mod tests {
         let generated = root.join("generated");
         let write = |name: &str, dir: &Path| {
             write_facade(
+                &bringup,
+                &[],
                 name,
                 dir,
                 &dir.join("Cargo.toml"),

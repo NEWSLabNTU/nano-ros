@@ -488,13 +488,10 @@ pub fn resolve_in(
         // its services. Issue 3146 -- asked of the search path the build
         // itself uses (the workspace's roots, then the exported value), never
         // the process's variable alone, which leaves the workspace out.
-        let search = crate::cmd::configure::interface_search_path_for(workspace, base_paths);
+        let find_pkg =
+            crate::orchestration::backend_link::workspace_interface_lookup(workspace, base_paths);
         if let Some(refusal) = crate::orchestration::backend_link::runtime_interface_types_refusal(
-            &resolved,
-            sys,
-            &|p| {
-                crate::orchestration::backend_link::interface_package_on_index(search.as_deref(), p)
-            },
+            &resolved, sys, &find_pkg,
         ) {
             return Err(format!("image `{image_id}`: {refusal}"));
         }

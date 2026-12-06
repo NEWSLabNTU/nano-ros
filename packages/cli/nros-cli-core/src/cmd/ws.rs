@@ -4099,6 +4099,7 @@ fn launch_resolver_path() -> Option<std::path::PathBuf> {
 /// and a facade would have no input. See phase-315 W3.
 fn generate_facade_crates(
     ws_root: &std::path::Path,
+    base_paths: &[PathBuf],
     scan: &[WsPkg],
     build_root: &std::path::Path,
     sdk_root: Option<&std::path::Path>,
@@ -4179,6 +4180,8 @@ fn generate_facade_crates(
                      root: &std::path::Path| {
             crate::orchestration::facade::write_facade_in(
                 &rmws,
+                ws_root,
+                base_paths,
                 pkg_name,
                 pkg_dir,
                 &cargo_toml,
@@ -4854,6 +4857,7 @@ pub fn run_sync(args: SyncArgs) -> Result<()> {
         crate::orchestration::nano_ros_root::resolve(args.nano_ros_path.clone(), &ws_root);
     generate_facade_crates(
         &ws_root,
+        &base_paths,
         &scan,
         &build_root,
         facade_sdk_root.as_deref(),
@@ -11738,7 +11742,8 @@ mod multi_bringup_facade_tests {
             ],
             &["alpha_entry", "beta_entry"],
         );
-        generate_facade_crates(&w.root, &scan, &w.root.join("generated"), None, false).unwrap();
+        generate_facade_crates(&w.root, &[], &scan, &w.root.join("generated"), None, false)
+            .unwrap();
         let alpha = facade(&w, "alpha_entry");
         let beta = facade(&w, "beta_entry");
         assert!(
@@ -11761,8 +11766,9 @@ mod multi_bringup_facade_tests {
             ],
             &["shared_entry"],
         );
-        let err = generate_facade_crates(&w.root, &scan, &w.root.join("generated"), None, false)
-            .expect_err("two selections for one crate");
+        let err =
+            generate_facade_crates(&w.root, &[], &scan, &w.root.join("generated"), None, false)
+                .expect_err("two selections for one crate");
         let msg = format!("{err:#}");
         for needle in [
             "shared_entry",
@@ -11787,7 +11793,8 @@ mod multi_bringup_facade_tests {
             ],
             &["shared_entry"],
         );
-        generate_facade_crates(&w.root, &scan, &w.root.join("generated"), None, false).unwrap();
+        generate_facade_crates(&w.root, &[], &scan, &w.root.join("generated"), None, false)
+            .unwrap();
         assert!(facade(&w, "shared_entry").contains("param-services"));
         let leftovers: Vec<_> = std::fs::read_dir(w.root.join("generated"))
             .unwrap()
