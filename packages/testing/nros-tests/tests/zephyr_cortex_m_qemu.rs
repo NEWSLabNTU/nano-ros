@@ -69,13 +69,16 @@ use std::{
 /// budget the FreeRTOS MPS2 lane uses on the identical machine and NIC.
 const BOOT_BUDGET: Duration = Duration::from_secs(90);
 
-/// Budget for a cell that waits on the TALKER line rather than the net line.
+/// Budget for a pub/sub cell to show BOTH the net line and its first publish.
 ///
 /// Deliberately far below `BOOT_BUDGET`: the board reaches "Network ready" at
 /// ~2.15 s and the talker's timer period is 500 ms, so a healthy image publishes
-/// within a few seconds. Waiting 90 s for a line a HALTED image will never print
-/// just converts a fast, legible failure into nextest's 60 s per-test timeout,
-/// which reports "TIMEOUT" and hides the fault text in the output.
+/// within a few seconds. Measured in the nros12 pairwise cover on the loaded
+/// tier-2 runner: the three cells took 5.0 s, 5.6 s and 6.1 s end to end, QEMU
+/// start included, so 15 s leaves 2.5x. Waiting 90 s for a line a HALTED image
+/// will never print just converts a fast, legible failure into nextest's 60 s
+/// per-test timeout, which reports "TIMEOUT" and hides the fault text in the
+/// output.
 const PUBLISH_BUDGET: Duration = Duration::from_secs(15);
 
 /// Zephyr's `net_config` announcing the static address from
@@ -96,21 +99,16 @@ fn require_cortex_m_in_lane(what: &str) {
 /// port comes from the matrix allocator rather than a literal, so a future
 /// platform-index change moves the bake and the test together instead of
 /// leaving one of them behind.
-/// `wait_marker` is per-cell because the two log orderings genuinely differ, and
-/// the difference is not cosmetic — it decides when QEMU is killed.
 ///
-/// For C/C++ the talker's first `Publishing:` reaches the stream BEFORE the
-/// boot banner (Zephyr's logging subsystem flushes on its own schedule), so
-/// waiting on the talker line returns at ~0.1 s with `net_config` still
-/// unflushed and the driver assertion then fails a healthy run. Those cells wait
-/// on the NET line, making the accumulated output a superset.
-///
-/// Rust flushes the other way round: `net_config` lands first and the publishes
-/// follow. Waiting on the net line there kills the guest ~immediately after
-/// "Network ready", BEFORE the 500 ms timer has fired — which reads exactly like
-/// issue 0531's dead-clock symptom and is not it. That cell waits on the TALKER
-/// line, so its accumulated output is the superset instead.
-fn run_pubsub_cell(lang: &str, matrix_lang: Lang, wait_marker: &str, budget: Duration) {
+/// The cell waits until BOTH its lines are in the output, in either order: the
+/// net line (the driver ran) and the first `Publishing:` (the talker ran).
+/// Zephyr's logging subsystem flushes on its own schedule, so the console order
+/// of the two is not fixed. Issue 3135: this used to wait on ONE of them
+/// per language and assume the other had already been printed. The C cell
+/// waited on the net line, assuming the first publish always came before it,
+/// and in one run it did not: QEMU was killed right after the net line, with 0
+/// publishes, on a healthy image.
+fn run_pubsub_cell(lang: &str, matrix_lang: Lang) {
     require_cortex_m_in_lane("a Zephyr Cortex-M pubsub cell");
     if !is_qemu_available() {
         nros_tests::unmet!("qemu-system-arm not found");
@@ -153,16 +151,25 @@ fn run_pubsub_cell(lang: &str, matrix_lang: Lang, wait_marker: &str, budget: Dur
     let mut qemu = QemuProcess::start_zephyr_networked(MPS2_AN385_ZEPHYR, &binary)
         .expect("spawn Zephyr Cortex-M zenoh talker");
 
-    // Wait on the DRIVER's line, not the talker's, even though the talker's is
-    // what the cell is nominally about. The console is muxed and Zephyr's
-    // logging subsystem flushes on its own schedule, so the first
-    // `Publishing:` reliably lands in the stream BEFORE the boot banner — a
-    // wait on the talker pattern returns at ~0.1 s with the `net_config` lines
-    // still unflushed, and the driver assertion below then fails on a run that
-    // is in fact perfectly healthy. Waiting for the later-flushed line makes the
-    // accumulated output a superset, so both assertions see what they need.
-    let output = qemu.collect_until(wait_marker, budget);
+    // One wait for both lines, whichever the console prints first. A wait that
+    // ends at either one alone kills the guest before the other may have been
+    // flushed (issue 3135). A missing line panics with the wait's own error,
+    // which names the line and carries the transcript. It must not become the
+    // `output` asserted below: that error text quotes the very markers the
+    // assertions look for, so they would pass on it.
+    let groups = [
+        vec![NET_STACK_READY_MARKER.to_string()],
+        vec![nros_tests::output::TALKER_READY_MARKER.to_string()],
+    ];
+    let waited = qemu.wait_for_output_each(&groups, PUBLISH_BUDGET);
     qemu.kill();
+    let output = waited.unwrap_or_else(|e| {
+        panic!(
+            "Zephyr mps2_an385 {lang} zenoh talker: {e}\n(a missing net line means the \
+             eth_smsc911x driver did not come up; a missing `Publishing:` means the \
+             talker never published)"
+        )
+    });
 
     eprintln!("Zephyr mps2_an385 {lang} zenoh talker output:\n{output}");
 
@@ -180,12 +187,12 @@ fn run_pubsub_cell(lang: &str, matrix_lang: Lang, wait_marker: &str, budget: Dur
 
 #[test]
 fn zephyr_cortex_m_c_zenoh_pubsub_e2e() {
-    run_pubsub_cell("c", Lang::C, NET_STACK_READY_MARKER, BOOT_BUDGET);
+    run_pubsub_cell("c", Lang::C);
 }
 
 #[test]
 fn zephyr_cortex_m_cpp_zenoh_pubsub_e2e() {
-    run_pubsub_cell("cpp", Lang::Cpp, NET_STACK_READY_MARKER, BOOT_BUDGET);
+    run_pubsub_cell("cpp", Lang::Cpp);
 }
 
 /// The Rust cell of this board, which `matrix::CELLS` has declared `Runtime`
@@ -206,12 +213,7 @@ fn zephyr_cortex_m_cpp_zenoh_pubsub_e2e() {
 /// this cell the witness.
 #[test]
 fn zephyr_cortex_m_rust_zenoh_pubsub_e2e() {
-    run_pubsub_cell(
-        "rust",
-        Lang::Rust,
-        nros_tests::output::TALKER_READY_MARKER,
-        PUBLISH_BUDGET,
-    );
+    run_pubsub_cell("rust", Lang::Rust);
 }
 
 /// How long the boot-report cell waits for the record to name the exhaustion.

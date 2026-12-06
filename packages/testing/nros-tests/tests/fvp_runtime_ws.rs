@@ -129,8 +129,17 @@ fn fvp_ws_entry_two_sched_task_publishes() {
         }
     };
 
-    // Both tiers must have published: telem gated the wait; ctrl runs 10x
-    // faster, so its marker must already be in the accumulated output.
+    // Both tiers must have published. Telem gated the wait. Ctrl runs 10x
+    // faster, but its line is not guaranteed to be on the console before
+    // telem's (issue 3135: a cell that killed its guest at one marker and
+    // assumed the other was already printed failed a healthy run), so wait for
+    // it too rather than assume it.
+    let output = if output.contains(CTRL_MARKER) {
+        output
+    } else {
+        let rest = proc.collect_until(CTRL_MARKER, Duration::from_secs(10));
+        format!("{output}{rest}")
+    };
     assert!(
         output.contains(CTRL_MARKER),
         "telem published but ctrl marker `{CTRL_MARKER}` missing — high sched task \

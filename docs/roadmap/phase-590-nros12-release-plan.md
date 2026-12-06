@@ -247,6 +247,14 @@ must print no `REFUSED` line once the 06:00 `run-matrix` finishes, about 10:30 U
    Under RFC-0148 D4 these are flakes: each gets an issue and a fix on `main`, and the failed
    jobs ran once more.
 
+   That re-run could not start: its attempt had been cancelled while it waited in the
+   `run-matrix` concurrency group, so it held no jobs to retry. A fresh dispatch at the same
+   head passed tier 1 and tier 2, and both of those tests passed in its pairwise cover. The
+   pairwise cover had one new real failure instead: the Zephyr Cortex-M C pub/sub cell
+   stopped QEMU at the net line, before the first publish reached the console
+   ([issue 3135](../issues/archived/3135-zephyr-cortex-m-pubsub-cell-kills-guest-at-one-marker.md)).
+   The fix is on `main`, and the failed job ran once more.
+
 ### W4 -- publish (the user's step)
 
 - **Status:** OPEN, the user dispatches it.
