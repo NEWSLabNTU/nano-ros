@@ -14,7 +14,7 @@ The recipe runs `bash scripts/zephyr/patches/${NROS_ZEPHYR_VERSION}.sh
 
 1. Confirm a `zephyr-lang-rust` revision builds against the target Zephyr
    (the support floor is **3.7** — see
-   `docs/roadmap/phase-199-zephyr-version-support-policy.md`).
+   `docs/roadmap/archived/phase-199-zephyr-version-support-policy.md`).
 2. Add `west-<ver>.yml` pinning the `(zephyr × zephyr-lang-rust)` pair and the
    `NROS_ZEPHYR_VERSION == "<ver>"` branch in `just/zephyr.just`'s manifest/
    workspace selectors.

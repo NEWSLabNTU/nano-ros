@@ -8,4 +8,4 @@ is not a Cargo workspace member; sub-crates are added to the root
 workspace `members` list individually as they land.
 
 Populated by Phase 131 Group B. See
-`docs/roadmap/phase-131-examples-tree-revision.md`.
+`docs/roadmap/archived/phase-131-examples-tree-revision.md`.

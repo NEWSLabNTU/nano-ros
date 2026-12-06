@@ -73,4 +73,4 @@ cmake invocation from the repo root once 117.3 lands the project.
 
 Cyclone DDS tag `0.10.5` — matches `ros-humble-cyclonedds` 0.10.5 and
 `ros-humble-rmw-cyclonedds-cpp` 1.3.4 for ROS 2 Humble wire compat.
-See `docs/roadmap/phase-117-cyclonedds-rmw.md`.
+See `docs/roadmap/archived/phase-117-cyclonedds-rmw.md`.

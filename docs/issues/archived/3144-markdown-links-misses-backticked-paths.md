@@ -1,17 +1,18 @@
 ---
 id: 3144
 title: "`check-markdown-links` reads only `[text](path)` links, so a backticked path to a moved or deleted file passes"
-status: open
+status: resolved
 type: tech-debt
 severity: low
 area: [docs, tooling]
 related: [3142, 0196, 1085]
 found: 2026-12-06
+resolved: 2026-12-06
 ---
 ## Seen
 
 The 2026-12-06 `/audit quick H` run
-([findings](../development/audit-findings-2026-12-06.md), finding 6) found
+([findings](../../development/audit-findings-2026-12-06.md), finding 6) found
 `AGENTS.md:167` naming `docs/roadmap/phase-329-test-taxonomy-completion.md`
 in backticks. That doc moved to `docs/roadmap/archived/` long ago, and
 `check-markdown-links` passed throughout. Issue 3142 fixes the line.
@@ -52,3 +53,25 @@ Not decided. One option:
 
 The book is out of scope: its paths are the reader's project, not this
 tree.
+
+## Resolution (2026-12-06)
+
+`scripts/check-markdown-links.py` now has a second pass over inline code
+spans in the same live documents. A span counts as a repo path when it is
+one token, contains `/`, and starts with a tracked top-level directory. A
+trailing `:LINE` is dropped. It resolves from the repo root, or from the
+document's directory or any directory above it, so a package README's
+`tests/x.rs` means its own `tests/`. The `archived/` sibling does not
+count. Placeholders (`NNNN`, `<…>`, `*`, `{…}`, `…`) and gitignored paths
+are skipped.
+
+The first run found 659 unresolved paths, nearly all in dated records:
+RFCs, phase docs, research notes, audit logs, the changelog. Rather than
+an allowlist, `.config/backticked-path-baseline.txt` holds a per-file
+count that may only fall: a file not listed is held to zero, and
+`--write-path-baseline` refuses to raise any count. The moved paths in
+current reference docs and package READMEs were retargeted first, which
+left 614 in 188 files.
+
+The self-test gained 13 cases, including the phase-329 shape and a
+negative control for each skip rule. It runs on the normal path.

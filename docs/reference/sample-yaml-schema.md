@@ -2,8 +2,8 @@
 
 **Status:** Draft (Phase 114.A.1)
 **Audience:** Example authors, `nros run` users, test-harness maintainers.
-**Related:** `docs/roadmap/phase-114-sample-metadata-and-msg-bundles.md`,
-`docs/roadmap/phase-111-ux-cli-and-release-channels.md`.
+**Related:** `docs/roadmap/archived/phase-114-sample-metadata-and-msg-bundles.md`,
+`docs/roadmap/archived/phase-111-ux-cli-and-release-channels.md`.
 
 ---
 

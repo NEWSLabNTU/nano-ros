@@ -73,4 +73,4 @@ The planned K.4.0 to K.4.5 steps are done. What the backend implements today:
   removed. RFC-0011 still describes it; its rewrite is pending in the
   phase-555 design-doc review.
 
-The original plan is kept in [`docs/roadmap/phase-115-runtime-transport-vtable.md` §D.7](../../../../docs/roadmap/archived/phase-115-runtime-transport-vtable.md).
+The original plan is kept in [`docs/roadmap/archived/phase-115-runtime-transport-vtable.md` §D.7](../../../../docs/roadmap/archived/phase-115-runtime-transport-vtable.md).
