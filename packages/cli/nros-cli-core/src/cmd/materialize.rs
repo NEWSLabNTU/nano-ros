@@ -298,7 +298,7 @@ pub fn run_adapter(args: AdapterArgs) -> Result<()> {
     let owned = if image.entry.is_none() && bringup_dir.join("Cargo.toml").is_file() {
         Some(bringup_dir.clone())
     } else {
-        crate::cmd::build::owned_entry_dir(&root, image_id, image)?
+        crate::cmd::build::owned_entry_dir(&root, &[], image_id, image)?
     };
     let Some(dest) = owned else {
         eyre::bail!(

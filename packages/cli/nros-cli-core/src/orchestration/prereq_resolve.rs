@@ -45,7 +45,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 /// How one `<depend>` name resolved.
@@ -217,34 +217,21 @@ pub fn rosdep_fallback(
     ))
 }
 
-/// Every name a workspace's `package.xml` files declare, with where.
+/// Every name the `package.xml` files under `roots` declare, with where. The
+/// roots are the workspace's package roots
+/// (`crate::cmd::ws::package_roots`); a file reached through two overlapping
+/// roots counts once.
 ///
 /// Reads the files directly rather than taking `provider_scan`'s `depends`,
 /// because this needs the DECLARING FILE for the diagnostic — "which
 /// package.xml names this?" is the first question anyone asks — and that scan
 /// keeps only the set.
 #[must_use]
-pub fn declared_depends(ws_root: &Path) -> BTreeMap<String, Vec<String>> {
+pub fn declared_depends(roots: &[PathBuf]) -> BTreeMap<String, Vec<String>> {
     let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut stack = vec![ws_root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for e in rd.flatten() {
-            let p = e.path();
-            let name = e.file_name().to_string_lossy().into_owned();
-            if p.is_dir() {
-                if !is_pruned_dir(&name, &p) {
-                    stack.push(p);
-                }
-            } else if name == "package.xml"
-                && let Ok(text) = std::fs::read_to_string(&p)
-            {
-                for dep in depend_names(&text) {
-                    out.entry(dep).or_default().push(p.display().to_string());
-                }
-            }
+    for (p, text) in package_xml_files(roots) {
+        for dep in depend_names(&text) {
+            out.entry(dep).or_default().push(p.display().to_string());
         }
     }
     out
@@ -406,9 +393,9 @@ pub fn build_type(xml: &str) -> Option<String> {
 /// `examples/workspaces/features`' `custom_msgs` stopped that lane's native
 /// fixtures at `2 <depend> name(s) resolve to nothing`.
 #[must_use]
-pub fn self_satisfied_buildtools(ws_root: &Path) -> BTreeSet<String> {
+pub fn self_satisfied_buildtools(roots: &[PathBuf]) -> BTreeSet<String> {
     let mut implied: BTreeMap<String, (usize, usize)> = BTreeMap::new();
-    for (_path, text) in package_xml_files(ws_root) {
+    for (_path, text) in package_xml_files(roots) {
         let own = build_type(&text).and_then(|bt| buildtool_for_build_type(&bt));
         let interface_pkg = is_interface_package(&text);
         for dep in depend_names(&text) {
@@ -473,10 +460,11 @@ pub fn nano_ros_provided_packages(nano_ros_root: Option<&Path>) -> BTreeSet<Stri
         .collect()
 }
 
-/// Every `package.xml` under a workspace, as (path, text).
-fn package_xml_files(ws_root: &Path) -> Vec<(std::path::PathBuf, String)> {
+/// Every `package.xml` under `roots`, as (path, text), each file once.
+fn package_xml_files(roots: &[PathBuf]) -> Vec<(std::path::PathBuf, String)> {
     let mut out = Vec::new();
-    let mut stack = vec![ws_root.to_path_buf()];
+    let mut seen: BTreeSet<PathBuf> = BTreeSet::new();
+    let mut stack: Vec<PathBuf> = roots.iter().rev().cloned().collect();
     while let Some(dir) = stack.pop() {
         let Ok(rd) = std::fs::read_dir(&dir) else {
             continue;
@@ -489,6 +477,7 @@ fn package_xml_files(ws_root: &Path) -> Vec<(std::path::PathBuf, String)> {
                     stack.push(p);
                 }
             } else if name == "package.xml"
+                && seen.insert(p.canonicalize().unwrap_or_else(|_| p.clone()))
                 && let Ok(text) = std::fs::read_to_string(&p)
             {
                 out.push((p, text));
@@ -552,7 +541,7 @@ mod tests {
             .unwrap();
         }
 
-        let found = package_xml_files(ws);
+        let found = package_xml_files(&[ws.to_path_buf()]);
         assert_eq!(
             found.len(),
             1,
@@ -560,7 +549,7 @@ mod tests {
             found.iter().map(|(p, _)| p).collect::<Vec<_>>()
         );
 
-        let deps = declared_depends(ws);
+        let deps = declared_depends(&[ws.to_path_buf()]);
         assert!(deps.contains_key("rclcpp"));
         assert!(
             !deps.contains_key("ghost_dep"),
@@ -585,7 +574,7 @@ mod tests {
         )
         .unwrap();
 
-        assert!(package_xml_files(ws).is_empty());
+        assert!(package_xml_files(&[ws.to_path_buf()]).is_empty());
     }
 
     fn set(v: &[&str]) -> BTreeSet<String> {
@@ -737,7 +726,7 @@ mod tests {
              <member_of_group>rosidl_interface_packages</member_of_group>\
              <export><build_type>ament_cmake</build_type></export></package>",
         );
-        let got = self_satisfied_buildtools(&dir);
+        let got = self_satisfied_buildtools(std::slice::from_ref(&dir));
         assert!(got.contains("rosidl_default_generators"), "{got:?}");
         assert!(got.contains("rosidl_default_runtime"), "{got:?}");
         // a second declarer that is NOT an interface package
@@ -746,7 +735,7 @@ mod tests {
             "<package><depend>rosidl_default_runtime</depend>\
              <export><build_type>ament_cmake</build_type></export></package>",
         );
-        let got = self_satisfied_buildtools(&dir);
+        let got = self_satisfied_buildtools(std::slice::from_ref(&dir));
         assert!(got.contains("rosidl_default_generators"), "{got:?}");
         assert!(!got.contains("rosidl_default_runtime"), "{got:?}");
     }

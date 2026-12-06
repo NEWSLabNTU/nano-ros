@@ -727,7 +727,7 @@ fn take_census(args: TakeArgs) -> Result<()> {
     // bringup opts in with `[system] entities = "census"`
     // (`owned_entry_census_applies_to`).
     let host = is_host(&image);
-    let owned = crate::cmd::build::owned_entry_dir(&root, &image_id, &image)?
+    let owned = crate::cmd::build::owned_entry_dir(&root, &[], &image_id, &image)?
         .filter(|d| owned_entry_census_applies_to(&bringup_dir, d, host));
     // Issue 2871 -- `runs_nano_ros = false` is a statement about an owned
     // entry's census on a cross board; on any other image it states something

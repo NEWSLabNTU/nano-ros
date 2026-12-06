@@ -75,7 +75,7 @@ fn report_for(root: &Path, repo: &Path) -> DependsReport {
     let members = discover::cargo_members_or_walk(root);
     let found = discover::discover(root, &members)
         .unwrap_or_else(|e| panic!("{}: discover failed: {e}", root.display()));
-    declared_depends_report(root, &found.packages, Some(repo))
+    declared_depends_report(root, &[], &found.packages, Some(repo))
         .unwrap_or_else(|e| panic!("{}: ladder failed: {e:#}", root.display()))
 }
 
@@ -191,7 +191,7 @@ fn report_without_ros(root: &Path, repo: &Path) -> DependsReport {
     let members = discover::cargo_members_or_walk(root);
     let found = discover::discover(root, &members)
         .unwrap_or_else(|e| panic!("{}: discover failed: {e}", root.display()));
-    declared_depends_report_with_ament(root, &found.packages, Some(repo), Default::default())
+    declared_depends_report_with_ament(root, &[], &found.packages, Some(repo), Default::default())
         .unwrap_or_else(|e| panic!("{}: ladder failed: {e:#}", root.display()))
 }
 
@@ -227,6 +227,7 @@ fn a_ros_only_depend_is_refused_without_ros() {
     let found = discover::discover(&ws, &members).unwrap();
     let with_ros = declared_depends_report_with_ament(
         &ws,
+        &[],
         &found.packages,
         Some(&repo),
         ["nros_test_ros_only_pkg".to_string()].into(),
