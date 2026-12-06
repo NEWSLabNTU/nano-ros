@@ -7,7 +7,7 @@ legacy:
 status: active
 source: []
 gate:
-- no-std-stdio
+- std-census
 nets:
 - git grep -n 'use std::' -- 'packages/core/*.rs' 'packages/api/*.rs' ':!*/generated/*'
 incidents:
@@ -30,6 +30,6 @@ new `std::` there is a regression on every embedded target.
 
 ## How to apply
 
-`std::`-qualified stdio in a `#![no_std]` crate is gated separately
-(`no-std-stdio`, issue 0589). Pulling `alloc` where a stack value would do is
+`std-census` freezes the per-crate `std` counts and fails when one rises.
+`std::`-qualified stdio in a `#![no_std]` crate is GL-0131. Pulling `alloc` where a stack value would do is
 a finding too.

@@ -21,4 +21,4 @@ unless the task requires it, and existing worktree changes are preserved.
 
 A local edit to a vendored tree is lost on the next pin bump, and a
 formatter run over it produces a diff nobody can upstream. Generated code is
-GL-0017.
+GL-0017; a submodule's own checkout state is GL-0041.

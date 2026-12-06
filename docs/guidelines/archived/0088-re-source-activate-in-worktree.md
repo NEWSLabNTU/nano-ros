@@ -2,7 +2,7 @@
 guideline: 88
 title: After entering a worktree, re-source `activate.sh` and run `just setup-cli`
 category: L
-status: active
+status: retired
 source: []
 gate: convention
 nets: []
@@ -12,6 +12,8 @@ since: 2026-12
 ---
 
 # GL-0088 — After entering a worktree, re-source `activate.sh` and run `just setup-cli`
+
+Superseded by GL-0064.
 
 ## Rule
 

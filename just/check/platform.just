@@ -1152,7 +1152,7 @@ no-board-init:
 no-direct-kernel-alloc:
     @bash scripts/check-no-direct-kernel-alloc.sh
 
-# guideline: GL-0011, GL-0131
+# guideline: GL-0131
 # Issue 0589 — no `std::`-qualified stdio in a `#![no_std]` crate's `src/`.
 #
 # On Zephyr `native_sim` a Rust `std::eprintln!` does not print, it SIGSEGVs the
