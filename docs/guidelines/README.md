@@ -25,7 +25,7 @@ guideline and run `python3 scripts/guidelines.py --gen-index`.
    gate: [no-vacuous-tests]   # `just check` names, or `test:<path>`; or: convention
    nets:                  # audit detection nets, each one `git grep ...`; [] when none
      - "git grep -n '...' -- packages/testing"
-   incidents: [1758]      # issue ids that taught it
+   incidents: [1758, "#5208"]   # issues that taught it: a pre-migration id, or a GitHub "#N" (quoted: a bare # is a YAML comment)
    since: 2026-12
    ---
 

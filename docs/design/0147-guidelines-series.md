@@ -99,7 +99,7 @@ gate: [preconditions-provisioned, no-vacuous-tests]   # check recipe names
 #  or: gate: convention   # no gate enforces it; the audit reads for it
 nets:                     # audit detection nets; [] when none
   - "git grep -nE 'Command::new\\(\"(cargo|cmake|west)\"' -- packages/testing"
-incidents: [1758, 1314]   # issue ids that taught it
+incidents: [1758, "#5208"]   # issues that taught it: a pre-migration id, or a GitHub "#N"
 since: 2026-12
 ---
 
@@ -219,7 +219,9 @@ first file written.
    - Every `gate` name is a check recipe that exists.
    - Every net runs.
    - Every `source` RFC exists.
-   - Every `incidents` id is a real issue, open or archived.
+   - Every `incidents` entry is a pre-migration id whose file exists, open or
+     archived, or a quoted GitHub issue `"#N"` (RFC-0149 D3; the gate is
+     buildless, so a GitHub number is checked for shape only).
 2. **`guideline-gate-links`, the gate-to-rule direction.**
    - Every check recipe's doc comment carries a line
      `# guideline: GL-0012[, GL-0031]`, or `# guideline: none -- <reason>` for

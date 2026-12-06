@@ -1,6 +1,6 @@
 ---
 guideline: 48
-title: RFC, issue and phase links resolve
+title: RFC, phase and issue references resolve
 category: H
 legacy:
 - H2
@@ -14,13 +14,14 @@ incidents:
 since: 2026-12
 ---
 
-# GL-0048 — RFC, issue and phase links resolve
+# GL-0048 — RFC, phase and issue references resolve
 
 ## Rule
 
-Links between RFCs, issues and phases resolve, no doc is orphaned, and an
-item marked archived is in `archived/`. A repo path written in backticks in a
-current doc names a file that exists.
+Links between RFCs and phases resolve, no doc is orphaned, and an item
+marked archived is in `archived/`. An issue is referenced as GitHub `#N`; a
+link to a frozen `docs/issues/` file still resolves. A repo path written in
+backticks in a current doc names a file that exists.
 
 ## Why
 
@@ -30,6 +31,9 @@ path to a moved file does the same, and a link check that reads only
 
 ## How to apply
 
+- Issues moved to GitHub with the migration (RFC-0149 D3), so a new reference
+  names the GitHub number, never a new `docs/issues/` path. The frozen files
+  stay where they are, so existing links keep resolving.
 - `check-markdown-links` reads both. The backticked-path pass skips
   placeholders, gitignored paths and dated records (an `archived/` path, a
   date in the file name, the changelog).
