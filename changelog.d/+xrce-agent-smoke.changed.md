@@ -1,0 +1,1 @@
+`nros setup` now checks that an installed XRCE Agent runs on linux-x86_64: it runs `MicroXRCEAgent --help` and expects the usage text, so a prebuilt whose bundled libraries do not load fails at install, not at the first XRCE test.

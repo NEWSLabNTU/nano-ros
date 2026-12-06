@@ -735,6 +735,15 @@ dist.macos-arm64 = { url = "https://files.pythonhosted.org/packages/5b/0a/d112ae
 version = "2.4.3-nros2"
 need = "opt-in"
 system = ["libssl3"]
+# `--help` exits 1 and prints the usage banner, and a smoke probe judges the
+# output alone. The banner is printed by `lib/MicroXRCEAgent.real` after the
+# wrapper set LD_LIBRARY_PATH, so it proves the bundled Fast-DDS libs load.
+# Measured 2026-12-06 on the linux-x86_64 prebuilt with LD_LIBRARY_PATH,
+# PYTHONPATH and PYTHONHOME removed. Scoped to that host: the arm64 and macOS
+# dists are not measured yet.
+smoke = [
+    { run = "bin/MicroXRCEAgent --help", expect = "Available arguments", hosts = ["linux-x86_64"] },
+]
 # Our fork's nano-ros-2.4.3 patch line (= source.ref and the
 # third-party/xrce/agent pin): v2.4.3 plus the drop of a relayed DATA
 # submessage the reliable stream cannot count, subheader included (issue 2978).
