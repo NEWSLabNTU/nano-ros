@@ -343,9 +343,11 @@ pub struct CmakeApp {
     /// Zephyr reads the module list: Kconfig is parsed inside find_package,
     /// so a package's own Kconfig symbols can reach the image no other way.
     pub zephyr_modules: Vec<String>,
-    /// The workspace's `src/`, relative to the application: where the
+    /// The workspace's interface roots, relative to the application: its
+    /// `src/` first, then the rest of
+    /// [`crate::cmd::ws::interface_search_roots`] (issue 3141). Where the
     /// configure finds the workspace's own interface packages.
-    pub interface_src: String,
+    pub interface_src: Vec<String>,
 }
 
 /// A cmake `project()` identifier for this image.
@@ -664,6 +666,7 @@ pub fn zephyr_module_dirs(nodes: &[(String, PathBuf)]) -> Result<Vec<PathBuf>, S
 #[allow(clippy::too_many_arguments)]
 pub fn resolve_cmake(
     workspace: &Path,
+    base_paths: &[PathBuf],
     entry_dir: &Path,
     bringup_dir: &Path,
     image_id: &str,
@@ -736,7 +739,12 @@ pub fn resolve_cmake(
             rust_node_dirs,
             cargo_nodes,
             zephyr_modules,
-            interface_src: relative_or_err(entry_dir, &workspace.join("src"))?,
+            interface_src: super::cmake_root::interface_roots_rel(
+                entry_dir,
+                workspace,
+                base_paths,
+                &workspace.join("src"),
+            )?,
             features: crate::cmd::build::declared_capabilities_for(bringup_dir, Some(image_id))
                 .into_iter()
                 .map(str::to_string)
@@ -1745,6 +1753,7 @@ mod tests {
         std::fs::create_dir_all(&entry).unwrap();
         resolve_cmake(
             root,
+            &[],
             &entry,
             &root.join("src/demo_bringup"),
             "zephyr",
@@ -2241,6 +2250,7 @@ mod tests {
         let entry = td.path().join("build/zephyr-zenoh/zephyr_entry");
         let err = resolve_cmake(
             td.path(),
+            &[],
             &entry,
             &td.path().join("src/demo_bringup"),
             "zephyr",
@@ -2272,7 +2282,7 @@ mod tests {
         let td = tempfile::tempdir().unwrap();
         let nodes = cmake_workspace(td.path(), &[("talker_pkg", false, false)]);
         let app = cmake_app(td.path(), &nodes, None);
-        assert_eq!(app.cmake.as_ref().unwrap().interface_src, "../../../src");
+        assert_eq!(app.cmake.as_ref().unwrap().interface_src, ["../../../src"]);
         let s = render_cmakelists(&app);
         let at = |needle: &str| s.find(needle).unwrap_or_else(|| panic!("{needle}: {s}"));
         assert!(

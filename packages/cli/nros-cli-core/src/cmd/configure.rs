@@ -170,7 +170,7 @@ pub fn configure(args: Args) -> Result<Outcome> {
 /// What C1 returns, or a held project lock.
 pub fn bindings_only(mut sync: ws::SyncArgs) -> Result<Outcome> {
     let project = project_root(sync.workspace.as_deref())?;
-    sync.interface_search_path = interface_search_path_for(&project);
+    sync.interface_search_path = interface_search_path_for(&project, &sync.sources.base_paths);
     let _lock = lock_exclusive_path(&configure_stamp::lock_path(&project))?;
     let before = ws::sync_runs();
     ws::run_sync(sync)?;
@@ -440,7 +440,7 @@ fn configure_project(
 ) -> Result<Outcome> {
     // Ruling R45: the interface search path is an ARGUMENT, derived once
     // here, and never read from or written to the process environment.
-    sync.interface_search_path = interface_search_path_for(project);
+    sync.interface_search_path = interface_search_path_for(project, &sync.sources.base_paths);
     let flags = configure_stamp::OutputFlags::of(&sync);
     // Issue 2467 — captured before `run_sync` consumes `sync`.
     let zephyr_workspace = sync.zephyr_workspace.clone();
@@ -743,7 +743,7 @@ pub(crate) fn recorded_env_to_restore_for(
     recorded_env_to_restore_with(
         project,
         &[],
-        interface_search_path_for(project).as_deref(),
+        interface_search_path_for(project, &[]).as_deref(),
         keys,
         ament_set,
         resolver_found,
@@ -878,7 +878,7 @@ pub(crate) fn record_planned(
     plans: &[build::ResolvedBuild],
 ) -> Result<()> {
     let mut sync = default_sync_args();
-    sync.interface_search_path = interface_search_path_for(project);
+    sync.interface_search_path = interface_search_path_for(project, &[]);
     let flags = configure_stamp::OutputFlags::of(&sync);
     let stamp = configure_stamp::stamp_now(project, &flags)?;
     let (coord, resolved_dir) = planned_facts(project, plans);
@@ -1080,15 +1080,20 @@ pub(crate) fn user_interface_search_path() -> Option<&'static std::ffi::OsString
 }
 
 /// THE default `NROS_INTERFACE_SEARCH_PATH` of `project` (Ruling R12): its
-/// interface root. One derivation for the value configure hands sync and for
-/// the configure stamp's digest of an unset variable
-/// (`configure_stamp::input_digest_with`), so the stamp's writer, a configure
-/// that checks it, and a reader that runs no configure (`nros locate
-/// configured`) all digest the same project alike.
-pub(crate) fn default_interface_search_path(project: &Path) -> Option<std::ffi::OsString> {
-    ws::interface_search_root(project)
-        .ok()
-        .map(PathBuf::into_os_string)
+/// interface roots ([`ws::interface_search_roots`], issue 3141), `;`-joined.
+/// One derivation for the value configure hands sync and for the configure
+/// stamp's digest of an unset variable (`configure_stamp::input_digest_with`),
+/// so the stamp's writer, a configure that checks it, and a reader that runs
+/// no configure (`nros locate configured`) all digest the same project alike.
+/// `base_paths` is the configure's `--base-paths` (the stamp's recorded one
+/// for a reader). With one root the value is that root alone, as before.
+pub(crate) fn default_interface_search_path(
+    project: &Path,
+    base_paths: &[PathBuf],
+) -> Option<std::ffi::OsString> {
+    let roots = ws::interface_search_roots(project, base_paths).ok()?;
+    let entries: Vec<String> = roots.iter().map(|r| r.display().to_string()).collect();
+    Some(ws::join_search_path_cmake(&entries).into())
 }
 
 /// The interface search path a configure of `project` runs with, passed as
@@ -1096,36 +1101,99 @@ pub(crate) fn default_interface_search_path(project: &Path) -> Option<std::ffi::
 /// else [`default_interface_search_path`]. RFC-0120 D2: configure computes it
 /// itself, which retires `eval "$(nros dev ws env)"`. Derived per PROJECT
 /// (Ruling R12): a process that configures two projects hands each its own.
-pub(crate) fn interface_search_path_for(project: &Path) -> Option<std::ffi::OsString> {
+pub(crate) fn interface_search_path_for(
+    project: &Path,
+    base_paths: &[PathBuf],
+) -> Option<std::ffi::OsString> {
     user_interface_search_path()
         .cloned()
-        .or_else(|| default_interface_search_path(project))
+        .or_else(|| default_interface_search_path(project, base_paths))
 }
 
 /// Issues 2805 and 2876 -- the `-DNROS_INTERFACE_SEARCH_PATH=` a build of an
-/// OWNED program inside workspace `ws` passes: the workspace's `src/` first,
-/// then the caller's exported value. The layering a generated CMake root and
-/// a generated west application write into their own CMakeLists
+/// OWNED program inside workspace `ws` passes: the workspace's interface
+/// roots first ([`ws::interface_search_roots`], issue 3141), then the
+/// caller's exported value. The layering a generated CMake root and a
+/// generated west application write into their own CMakeLists
 /// (`cmake_root::interface_search_path_cmake`), as one `-D`, for the two
 /// carriers whose CMakeLists `nros build` does not write: the host census
 /// build of an owned program (2805) and an owned west entry's west line
 /// (2876). `None` when `ws` has no interface root.
-pub(crate) fn owned_interface_search_arg(ws: &Path) -> Option<String> {
-    let ws_src = ws::interface_search_root(ws).ok()?;
-    let mut search = ws_src.display().to_string();
+pub(crate) fn owned_interface_search_arg(ws: &Path, base_paths: &[PathBuf]) -> Option<String> {
+    let roots = ws::interface_search_roots(ws, base_paths).ok()?;
+    let mut entries: Vec<String> = roots.iter().map(|r| r.display().to_string()).collect();
     if let Some(user) = user_interface_search_path()
         && !user.is_empty()
     {
-        search.push(';');
-        search.push_str(&user.to_string_lossy());
+        entries.push(user.to_string_lossy().into_owned());
     }
-    Some(format!("-DNROS_INTERFACE_SEARCH_PATH={search}"))
+    Some(format!(
+        "-DNROS_INTERFACE_SEARCH_PATH={}",
+        ws::join_search_path_cmake(&entries)
+    ))
 }
 
 #[cfg(test)]
 mod tests {
 
     use super::*;
+
+    /// Issue 3141 -- with one interface root, the stamp's and sync's default
+    /// search path and the owned `-D` are the texts they always were.
+    #[test]
+    fn one_root_search_path_texts_are_unchanged() {
+        let td = tempfile::tempdir().unwrap();
+        let ws = td.path();
+        crate::cmd::ws::interface_search_roots_test_pkg(&ws.join("src/a_msgs"), "a_msgs", true);
+        let src = std::fs::canonicalize(ws.join("src")).unwrap();
+        assert_eq!(
+            default_interface_search_path(ws, &[]),
+            Some(src.clone().into_os_string())
+        );
+        let mut want = format!("-DNROS_INTERFACE_SEARCH_PATH={}", src.display());
+        if let Some(user) = user_interface_search_path().filter(|u| !u.is_empty()) {
+            want.push(';');
+            want.push_str(&user.to_string_lossy());
+        }
+        assert_eq!(owned_interface_search_arg(ws, &[]), Some(want));
+    }
+
+    /// Issue 3141 -- a message package under a `package_paths` root and one
+    /// under a `--base-paths` root are on the default search path, with
+    /// nothing exported, `;`-joined after the workspace's `src/`.
+    #[test]
+    fn package_paths_and_base_paths_roots_are_on_the_default_search_path() {
+        let td = tempfile::tempdir().unwrap();
+        let ws = td.path().join("ws");
+        let pkg = crate::cmd::ws::interface_search_roots_test_pkg;
+        pkg(&ws.join("src/a_msgs"), "a_msgs", true);
+        pkg(&ws.join("extra/x_msgs"), "x_msgs", true);
+        std::fs::write(
+            ws.join("nros.toml"),
+            "[workspace]\npackage_paths = [\"extra\"]\n",
+        )
+        .unwrap();
+        let other = td.path().join("other");
+        pkg(&other.join("o_msgs"), "o_msgs", true);
+        let c = |p: &Path| std::fs::canonicalize(p).unwrap().display().to_string();
+        assert_eq!(
+            default_interface_search_path(&ws, &[]),
+            Some(format!("{};{}", c(&ws.join("src")), c(&ws.join("extra"))).into())
+        );
+        assert_eq!(
+            default_interface_search_path(&ws, std::slice::from_ref(&other)),
+            Some(format!("{};{}", c(&ws.join("src")), c(&other)).into())
+        );
+        let arg = owned_interface_search_arg(&ws, std::slice::from_ref(&other)).unwrap();
+        assert!(
+            arg.starts_with(&format!(
+                "-DNROS_INTERFACE_SEARCH_PATH={};{}",
+                c(&ws.join("src")),
+                c(&other)
+            )),
+            "{arg}"
+        );
+    }
     use crate::builder::preflight::PreflightRefusal;
 
     fn record_ament(project: &Path, key: &str, ament: Option<&str>, resolver: Option<&Path>) {
@@ -1163,7 +1231,7 @@ mod tests {
         let key = "action_bringup:linux_action_server";
         record_planned(&p, key, &[]).unwrap();
         let mut sync = default_sync_args();
-        sync.interface_search_path = interface_search_path_for(&p);
+        sync.interface_search_path = interface_search_path_for(&p, &[]);
         assert_eq!(
             configure_stamp::is_current(&p, key, false, &configure_stamp::OutputFlags::of(&sync))
                 .unwrap(),

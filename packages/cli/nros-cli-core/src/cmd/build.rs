@@ -1688,6 +1688,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                     };
                     let composed = resolve_coordinate(
                         &root,
+                        base_paths,
                         &id,
                         &coordinate_members(&bringup, &coord),
                         &registered,
@@ -2692,6 +2693,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                     // Issue 2841 -- the `-cfg<hash>` half of the coordinate.
                     images_only: image_config_digest(&image, &bringup_dir).is_some(),
                     workspace: root.clone(),
+                    base_paths: base_paths.to_vec(),
                     system: bringup.clone(),
                     bringup_dir: bringup_dir.clone(),
                     plan: !plans_nothing,
@@ -3445,7 +3447,9 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                     // the search path a generated app writes before its
                     // `find_package(Zephyr)` (issue 2610). An owned entry's
                     // CMakeLists is the user's, so it rides the west line.
-                    resolved_opt.extend(crate::cmd::configure::owned_interface_search_arg(&root));
+                    resolved_opt.extend(crate::cmd::configure::owned_interface_search_arg(
+                        &root, base_paths,
+                    ));
                 }
                 // Issue 3090 -- the store's own west workspace carries the
                 // patch set THIS release ships, applied (and reported) when it
@@ -4602,7 +4606,8 @@ pub fn run(args: Args) -> Result<()> {
     // planning reads it, never compiled stale. The cmake and west roads ask
     // the same question of their own generated trees at configure (`nros
     // codegen --ament-witness`).
-    let search = crate::cmd::configure::interface_search_path_for(&root);
+    let search =
+        crate::cmd::configure::interface_search_path_for(&root, &args.selection.sources.base_paths);
     let regenerated = crate::cmd::ws::refresh_generated(
         &root,
         &args.selection.sources.base_paths,
@@ -6003,6 +6008,7 @@ fn plan_packages(
                 owned_census: None,
                 owned_entries: Vec::new(),
                 workspace: root.to_path_buf(),
+                base_paths: args.selection.sources.base_paths.clone(),
                 system: String::new(),
                 // No bringup, so no generated entry reads it.
                 bringup_dir: PathBuf::new(),
@@ -6598,6 +6604,7 @@ fn generate_entry(
         }
         let mut app = crate::builder::west_app::resolve_cmake(
             root,
+            base_paths,
             &entry_dir_for_deps,
             bringup_dir,
             image_id,
@@ -6645,7 +6652,7 @@ fn generate_entry(
                 &resolved_dir,
                 &probe_codegen,
                 &node_dirs,
-                crate::cmd::configure::interface_search_path_for(root).as_deref(),
+                crate::cmd::configure::interface_search_path_for(root, base_paths).as_deref(),
                 crate::message_bound_knobs::SeedBasis::ClosureAllowed,
             ) {
                 Ok(p) => eprintln!("nros build:   message bounds seeded → {}", p.display()),
@@ -9165,7 +9172,7 @@ fn seed_hand_written_west_bounds(
                 &dirs,
                 &inv.to_cmake(),
                 decl.system.ros_edition.as_deref(),
-                crate::cmd::configure::interface_search_path_for(root).as_deref(),
+                crate::cmd::configure::interface_search_path_for(root, base_paths).as_deref(),
             )
         })();
         match seeded {
@@ -9198,7 +9205,7 @@ fn seed_hand_written_west_bounds(
             resolved_dir,
             &probe_codegen,
             &dirs,
-            crate::cmd::configure::interface_search_path_for(root).as_deref(),
+            crate::cmd::configure::interface_search_path_for(root, base_paths).as_deref(),
             crate::message_bound_knobs::SeedBasis::ClosureAllowed,
         )
     });
@@ -9279,7 +9286,7 @@ fn resolve_rust_west_image(
                 resolved_dir,
                 &[root.join("generated")],
                 &dirs,
-                crate::cmd::configure::interface_search_path_for(root).as_deref(),
+                crate::cmd::configure::interface_search_path_for(root, base_paths).as_deref(),
                 crate::message_bound_knobs::SeedBasis::SubscribedOnly,
             )
         })
@@ -9785,6 +9792,7 @@ fn coordinate_member_model(
 #[allow(clippy::too_many_arguments)]
 fn resolve_coordinate(
     root: &Path,
+    base_paths: &[PathBuf],
     shared: &SharedConfigure,
     members: &[CoordinateMember],
     registered_packages: &std::collections::BTreeMap<String, PathBuf>,
@@ -9900,7 +9908,7 @@ fn resolve_coordinate(
                 &dir,
                 &probe_codegen,
                 &dirs,
-                crate::cmd::configure::interface_search_path_for(root).as_deref(),
+                crate::cmd::configure::interface_search_path_for(root, base_paths).as_deref(),
                 crate::message_bound_knobs::SeedBasis::ClosureAllowed,
             ) {
                 Ok(p) => eprintln!("nros build:   message bounds seeded → {}", p.display()),
@@ -17048,6 +17056,7 @@ mod coordinate_union_tests {
         let compose = |members: &[CoordinateMember]| {
             resolve_coordinate(
                 root,
+                &[],
                 &shared,
                 members,
                 &registered,
@@ -17354,6 +17363,7 @@ mod package_closure_tests {
         std::fs::create_dir_all(&entry_dir).unwrap();
         let app = crate::builder::west_app::resolve_cmake(
             root,
+            &[],
             &entry_dir,
             &root.join("src/demo_bringup"),
             "zephyr",
@@ -17420,6 +17430,7 @@ mod package_closure_tests {
         std::fs::create_dir_all(&entry_dir).unwrap();
         let app = crate::builder::west_app::resolve_cmake(
             root,
+            &[],
             &entry_dir,
             &root.join("src/demo_bringup"),
             "zephyr",
@@ -17430,9 +17441,9 @@ mod package_closure_tests {
             &nodes,
         )
         .expect("resolves");
-        let generated = phys(&entry_dir.join(&app.cmake.as_ref().unwrap().interface_src));
+        let generated = phys(&entry_dir.join(&app.cmake.as_ref().unwrap().interface_src[0]));
 
-        let arg = crate::cmd::configure::owned_interface_search_arg(root).expect("an arg");
+        let arg = crate::cmd::configure::owned_interface_search_arg(root, &[]).expect("an arg");
         let value = arg
             .strip_prefix("-DNROS_INTERFACE_SEARCH_PATH=")
             .expect("the -D");
@@ -17466,7 +17477,7 @@ mod package_closure_tests {
     fn a_directory_with_no_interface_root_gets_no_search_path_arg() {
         let td = tempfile::tempdir().unwrap();
         assert_eq!(
-            crate::cmd::configure::owned_interface_search_arg(td.path()),
+            crate::cmd::configure::owned_interface_search_arg(td.path(), &[]),
             None
         );
     }
