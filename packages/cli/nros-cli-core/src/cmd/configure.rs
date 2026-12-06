@@ -444,6 +444,7 @@ fn configure_project(
     let stamp_keys: Vec<&str> = keys.iter().map(|(k, _)| *k).collect();
     for (var, value) in recorded_env_to_restore_with(
         project,
+        &sync.sources.base_paths,
         sync.interface_search_path.as_deref(),
         &stamp_keys,
         std::env::var_os(configure_stamp::AMENT_VAR).is_some(),
@@ -725,6 +726,7 @@ pub(crate) fn recorded_env_to_restore_for(
 ) -> Result<Vec<(&'static str, std::ffi::OsString)>> {
     recorded_env_to_restore_with(
         project,
+        &[],
         interface_search_path_for(project).as_deref(),
         keys,
         ament_set,
@@ -736,6 +738,7 @@ pub(crate) fn recorded_env_to_restore_for(
 /// [`recorded_env_to_restore`] with the interface search path the run uses.
 pub(crate) fn recorded_env_to_restore_with(
     project: &Path,
+    base_paths: &[PathBuf],
     search: Option<&std::ffi::OsStr>,
     keys: &[&str],
     ament_set: bool,
@@ -749,7 +752,7 @@ pub(crate) fn recorded_env_to_restore_with(
         // Ruling R44: only a C1 with a message package to generate needs
         // ament; a project with none configures on any host. Issue 2850: nor
         // does one whose messages the bundled core interfaces supply.
-        if !ament_set && ws::needs_ament_for_messages(project, search) {
+        if !ament_set && ws::needs_ament_for_messages(project, base_paths, search) {
             // RFC-0120 D2: no record → refuse. Issue 2279: the remedy is a
             // command to retype, the one the reader ran.
             use crate::diag::{Diag, DiagExt};

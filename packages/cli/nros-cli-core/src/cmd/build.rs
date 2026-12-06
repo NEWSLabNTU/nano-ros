@@ -4603,7 +4603,12 @@ pub fn run(args: Args) -> Result<()> {
     // the same question of their own generated trees at configure (`nros
     // codegen --ament-witness`).
     let search = crate::cmd::configure::interface_search_path_for(&root);
-    let regenerated = crate::cmd::ws::refresh_generated(&root, search.as_deref(), args.dry_run)?;
+    let regenerated = crate::cmd::ws::refresh_generated(
+        &root,
+        &args.selection.sources.base_paths,
+        search.as_deref(),
+        args.dry_run,
+    )?;
     if !args.dry_run {
         observe_system(&args, &regenerated);
     }
