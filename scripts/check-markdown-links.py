@@ -208,6 +208,30 @@ def dead_paths(root, files, tracked, dirs, ignored=git_ignored):
     return [c for c in cands if c[2].rstrip("/") not in skip | EXEMPT]
 
 
+DATED_NAME = re.compile(r"(^|[^0-9])\d{4}-\d{2}-\d{2}([^0-9]|$)")
+
+
+def is_dated_record(path):
+    """A document that records the tree as it was, decided by its SHAPE.
+
+    The path pass holds a document to the tree as it is now, which is right
+    for a living RFC or an active phase doc: those claim to be current, so a
+    dead path there is a defect. A record says what was true when it was
+    written, and a file it names may since have been deleted with nothing in
+    its place. Three shapes, none of them a list of directories:
+
+      * an `archived/` segment: archived phases, issues and RFCs;
+      * a date in the file name: `audit-findings-2026-07-28.md`, a dated plan;
+      * the changelog series: `CHANGELOG.md` and `changelog.d/` fragments.
+    """
+    parts = path.split("/")
+    if "archived" in parts[:-1]:
+        return True
+    if DATED_NAME.search(parts[-1]):
+        return True
+    return parts[-1] == "CHANGELOG.md" or "changelog.d" in parts[:-1]
+
+
 def all_dirs(tracked):
     """Every directory that holds a tracked file, at any depth."""
     dirs = set()
@@ -386,8 +410,27 @@ def self_test(quiet=False):
         assert path_ratchet({"f": 1}, {"f": 1}) == []
         assert path_ratchet({"g": 1}, {}) == [("g", 1, 0)]
 
+    # Which documents the path pass holds to the current tree: one case per
+    # dated-record shape, and the living documents that stay in.
+    for path, dated in [
+        ("docs/roadmap/archived/phase-1-a.md", True),
+        ("docs/issues/archived/0001-a.md", True),
+        ("docs/design/archived/embedded-integration.md", True),
+        ("docs/development/audit-findings-2026-07-28.md", True),
+        ("docs/development/audit-findings-2026-10-01-rerun.md", True),
+        ("docs/superpowers/plans/2026-06-04-book-workspace-track.md", True),
+        ("CHANGELOG.md", True),
+        ("changelog.d/+550-w10-nuttx-configure.breaking.md", True),
+        ("docs/design/0050-system-model.md", False),
+        ("docs/roadmap/phase-530-nros-configure-single-pass.md", False),
+        ("docs/research/zephyr-4.4-baseline.md", False),
+        ("docs/reference/archived-doc-policy.md", False),
+        ("docs/design/0104-dependency-pinning-and-project-lock.md", False),
+    ]:
+        assert is_dated_record(path) is dated, f"is_dated_record({path!r}) should be {dated}"
+
     if not quiet:
-        print("check-markdown-links self-test: OK (24 case(s))")
+        print("check-markdown-links self-test: OK (37 case(s))")
     return 0
 
 
@@ -405,9 +448,10 @@ def main(argv):
 
     bad = dead_links(ROOT, live, tracked, dirs)
     arch_bad = dead_links(ROOT, archived, tracked, dirs)
-    # Archived documents are not read for paths: a historical record names the
-    # tree as it was, and the link pass already counts what they hold.
-    path_dead = dead_paths(ROOT, live, tracked, all_dirs(tracked))
+    # A dated record is not read for paths: it names the tree as it was
+    # (`is_dated_record`). The link pass still reads it.
+    path_dead = dead_paths(ROOT, [f for f in live if not is_dated_record(f)],
+                           tracked, all_dirs(tracked))
     path_counts = per_file(path_dead)
     path_base = read_path_baseline(ROOT)
 
@@ -425,7 +469,8 @@ def main(argv):
             fh.write(
                 "# Backticked repo paths in live documents that name nothing in the\n"
                 "# tree, per file (scripts/check-markdown-links.py, issue 3144).\n"
-                "# Mostly dated records: a phase doc or an RFC naming a file as it was.\n"
+                "# Dated records are not read (`is_dated_record`); what is left names a\n"
+                "# file with no single successor, or one deleted on purpose.\n"
                 "# A ratchet: a file's count may only fall, and a file not listed is\n"
                 "# held to zero. Rewrite with --write-path-baseline, which refuses to\n"
                 "# raise a count.\n"
