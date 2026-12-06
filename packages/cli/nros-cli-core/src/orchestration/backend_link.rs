@@ -500,6 +500,20 @@ pub fn interface_package_on_index(search: Option<&std::ffi::OsStr>, name: &str) 
     crate::cmd::ws::interface_index(search).is_some_and(|i| i.find_package(name).is_some())
 }
 
+/// Issue 3146 -- the `find_pkg` every road hands
+/// [`runtime_interface_types_refusal`] for an image of `workspace`: the index
+/// over the search path the build itself uses
+/// (`configure::interface_search_path_for`: the workspace's interface roots,
+/// then the user's exported value), never the process's variable alone, which
+/// leaves the workspace's own packages out.
+pub fn workspace_interface_lookup(
+    workspace: &std::path::Path,
+    base_paths: &[std::path::PathBuf],
+) -> impl Fn(&str) -> bool + use<> {
+    let search = crate::cmd::configure::interface_search_path_for(workspace, base_paths);
+    move |name| interface_package_on_index(search.as_deref(), name)
+}
+
 /// The capability axes whose runtime half creates SERVICES on each node: the
 /// six parameter services, and the five lifecycle services.
 pub const SERVICE_AXES: &[&str] = &["param_services", "lifecycle"];
@@ -1216,5 +1230,57 @@ mod tests {
         assert!(!board_links(&linux, &[], &idx.resolve("acme").unwrap()));
         assert!(!board_links(&mps2, &["serial".into()], &xrce));
         assert!(board_links(&mps2, &["xrce-transport".into()], &xrce));
+    }
+
+    /// Issue 3146 -- the runtime-interface refusal on every road looks a
+    /// package up on the search path the build uses, so a package only the
+    /// workspace holds is found whatever the user exported.
+    #[test]
+    fn the_refusal_lookup_finds_a_package_only_the_workspace_holds() {
+        let td = tempfile::tempdir().unwrap();
+        let ws = td.path();
+        crate::cmd::ws::interface_search_roots_test_pkg(
+            &ws.join("src/w3146_only_here_msgs"),
+            "w3146_only_here_msgs",
+            true,
+        );
+        let find_pkg = workspace_interface_lookup(ws, &[]);
+        assert!(find_pkg("w3146_only_here_msgs"));
+        assert!(!find_pkg("w3146_nowhere_msgs"));
+    }
+
+    /// Issue 3146 -- the CLASS: no reader in this crate takes
+    /// `NROS_INTERFACE_SEARCH_PATH` from the process environment except the
+    /// one edge, `configure::user_interface_search_path`. Every other reader
+    /// asks `configure::interface_search_path_for`, which puts the
+    /// workspace's roots ahead of the exported value; a bare env read drops
+    /// them (the facade and the west refusal both did).
+    #[test]
+    fn only_the_edge_reads_the_exported_search_path() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let needle =
+            regex::Regex::new(r#"env::var(_os)?\(\s*"NROS_INTERFACE_SEARCH_PATH""#).unwrap();
+        let mut stack = vec![src];
+        let mut hits = Vec::new();
+        while let Some(dir) = stack.pop() {
+            for e in std::fs::read_dir(&dir).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    let text = std::fs::read_to_string(&p).unwrap();
+                    for (n, line) in text.lines().enumerate() {
+                        if needle.is_match(line) {
+                            hits.push(format!("{}:{}", p.display(), n + 1));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            hits.is_empty(),
+            "read the search path through configure::interface_search_path_for, not the \
+             process environment: {hits:?}"
+        );
     }
 }

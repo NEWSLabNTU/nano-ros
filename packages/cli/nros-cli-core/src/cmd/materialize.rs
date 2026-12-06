@@ -265,6 +265,8 @@ pub(crate) fn write_adapter(
 ) -> std::result::Result<Option<crate::orchestration::facade::Facade>, String> {
     let (dir, sys) = bringup_system(root, base_paths, qualified)?;
     crate::orchestration::facade::write_facade(
+        root,
+        base_paths,
         pkg,
         dest,
         &dest.join("Cargo.toml"),
