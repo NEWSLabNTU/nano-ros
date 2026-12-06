@@ -37,8 +37,8 @@ on:
 # job at a time, which is what gives its fixture tree one writer;
 # merge-runtime.yml already builds in that tree from outside this group; and
 # every job syncs the tree to its OWN commit first. What a job of another line
-# of history leaves in that tree is issue 3122's, closed by giving each job a
-# tree of its own (no warm tree survives a job; sccache carries the speed).
+# of history leaves in the tree is `fixture-tree.sh sync`'s to reset (issue
+# 3122), so runs of two branches may interleave on a runner.
 concurrency:
   group: run-matrix-${{ github.ref }}
   cancel-in-progress: false
