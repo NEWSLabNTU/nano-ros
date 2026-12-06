@@ -3041,6 +3041,38 @@ mod tests {
         );
     }
 
+    /// Issue 3146 -- the search path configure records (the stamp digests
+    /// it) is the one the build hands codegen: the owned `-D` a west line or
+    /// census configure passes, and the argument the cargo road passes, are
+    /// the same entries in the same order, an exported value included.
+    #[test]
+    fn the_recorded_search_path_is_the_one_codegen_is_handed() {
+        let p = tmp("search-path-one-answer");
+        std::fs::write(p.join("system.toml"), "[system]\n").unwrap();
+        crate::cmd::ws::interface_search_roots_test_pkg(&p.join("src/a_msgs"), "a_msgs", true);
+        let user = std::ffi::OsString::from("/elsewhere");
+        let configured = crate::cmd::configure::interface_search_path_with(&p, &[], Some(&user));
+        let mut sync = crate::cmd::configure::default_sync_args();
+        sync.interface_search_path = configured.clone();
+        let flags = OutputFlags::of(&sync);
+        let recorded = project_env(&p, &flags)
+            .into_iter()
+            .find(|(k, _)| k == "NROS_INTERFACE_SEARCH_PATH")
+            .and_then(|(_, v)| v);
+        let src = std::fs::canonicalize(p.join("src")).unwrap();
+        assert_eq!(
+            recorded.as_deref(),
+            Some(format!("{};/elsewhere", src.display()).as_str()),
+            "the workspace's root, then the exported value"
+        );
+        let arg = crate::cmd::configure::owned_interface_search_arg_with(&p, &[], Some(&user));
+        assert_eq!(
+            arg.as_deref()
+                .and_then(|a| a.strip_prefix("-DNROS_INTERFACE_SEARCH_PATH=")),
+            recorded.as_deref()
+        );
+    }
+
     #[test]
     fn the_recorded_base_paths_are_what_a_flagless_reader_checks() {
         let p = tmp("base-paths-recorded");

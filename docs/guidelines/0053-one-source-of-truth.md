@@ -7,6 +7,7 @@ legacy:
 status: active
 source: []
 gate:
+- codegen-search-path
 - fixture-row-readers
 - fixture-row-rmw
 - guideline-restated

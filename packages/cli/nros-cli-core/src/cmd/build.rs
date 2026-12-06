@@ -6794,6 +6794,7 @@ fn generate_entry(
             crate::orchestration::board_descriptor::EntryKind::ZephyrStaticlib => Some(
                 crate::builder::west_app::resolve(
                     root,
+                    base_paths,
                     &entry_dir_for_deps,
                     nros_root,
                     image_id,
@@ -17455,19 +17456,16 @@ mod package_closure_tests {
         );
         assert_eq!(generated, phys(&root.join("src")));
         let rest: Vec<&str> = roots.collect();
-        match crate::cmd::configure::user_interface_search_path() {
-            Some(user) if !user.is_empty() => {
-                assert_eq!(
-                    rest.join(";"),
-                    user.to_string_lossy(),
-                    "then the exported value"
-                )
-            }
-            _ => assert!(
-                rest.is_empty(),
-                "nothing after src/ when none is exported: {arg}"
-            ),
-        }
+        // Then the exported value's entries not already listed (issue 3146).
+        let src_s = generated.display().to_string();
+        let want: Vec<String> = crate::cmd::configure::merge_search_entries(
+            std::slice::from_ref(&src_s),
+            crate::cmd::configure::user_interface_search_path().map(|u| u.as_os_str()),
+        )
+        .into_iter()
+        .skip(1)
+        .collect();
+        assert_eq!(rest, want, "then the exported value: {arg}");
     }
 
     /// Issue 2876, the control -- a directory with no interface root (no

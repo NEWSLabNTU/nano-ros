@@ -624,12 +624,54 @@ function(nros_message_bounds_files _output_dir _json_var _cmake_var)
     set(${_cmake_var} "${_output_dir}/nros_message_bounds.cmake" PARENT_SCOPE)
 endfunction()
 
+# nros_codegen_search_path(<out_var>)
+#
+# Issue 3146 -- THE interface search path a codegen call runs with, `:`-joined
+# for the CLI's environment: the cmake variable's entries, then each entry of
+# the exported value it does not already hold. The variable already carries the
+# workspace's roots ahead of `$ENV{NROS_INTERFACE_SEARCH_PATH}` when a
+# generated root or a `-D` set it (`cmake_root::interface_search_path_cmake`),
+# so the exported value is appended at most once. The same answer, in the same
+# order, as the CLI's `configure::interface_search_path_for`.
+#
+# With only one of the two set, the value is that one, spelled as before:
+# the variable with `;` turned into `:`, or the exported value verbatim. Both
+# set used to resolve to the exported value ALONE, so a workspace's own
+# message packages were missing from codegen whenever a user exported the
+# variable for something else.
+function(nros_codegen_search_path _out)
+    nros_configure_env_watch(NROS_INTERFACE_SEARCH_PATH)  # issue 2869
+    set(_var "")
+    if(DEFINED NROS_INTERFACE_SEARCH_PATH)
+        set(_var "${NROS_INTERFACE_SEARCH_PATH}")
+    endif()
+    set(_env "")
+    if(DEFINED ENV{NROS_INTERFACE_SEARCH_PATH})
+        set(_env "$ENV{NROS_INTERFACE_SEARCH_PATH}")
+    endif()
+    if(_var STREQUAL "")
+        set(${_out} "${_env}" PARENT_SCOPE)
+        return()
+    endif()
+    string(REPLACE ":" ";" _entries "${_var}")
+    if(NOT _env STREQUAL "")
+        string(REPLACE ":" ";" _env_entries "${_env}")
+        list(APPEND _entries ${_env_entries})
+        list(REMOVE_ITEM _entries "")
+        list(REMOVE_DUPLICATES _entries)
+    endif()
+    string(REPLACE ";" ":" _search "${_entries}")
+    set(${_out} "${_search}" PARENT_SCOPE)
+endfunction()
+
 # nros_codegen_env_prefix(<out_var>)
 #
 # The command prefix every `nros dev codegen` invocation runs under, so a workspace
 # interface search path set as a cmake VARIABLE reaches the CLI, which reads
-# only the ENV (`load_index_with_fallback`). Empty when the env already carries
-# one (an exported value wins, the smart-stub's layering) or there is none.
+# only the ENV (`load_index_with_fallback`). The value is
+# `nros_codegen_search_path`'s: the variable's entries, then the exported
+# value's (issue 3146). Empty when only the env carries one (the CLI reads it
+# as it is) or there is none.
 #
 # It was injected into `resolve-deps` alone (phase 293 / issue #212), so the
 # generation and the ament witness/record (RFC-0104 D5) ran without it: a
@@ -638,12 +680,11 @@ endfunction()
 # nested-type lookup its bounds are derived with. One prefix, every call site.
 function(nros_codegen_env_prefix _out)
     set(_prefix "")
-    nros_configure_env_watch(NROS_INTERFACE_SEARCH_PATH)  # issue 2869
-    if(NOT DEFINED ENV{NROS_INTERFACE_SEARCH_PATH}
-       AND DEFINED NROS_INTERFACE_SEARCH_PATH
-       AND NOT NROS_INTERFACE_SEARCH_PATH STREQUAL "")
-        string(REPLACE ";" ":" _search "${NROS_INTERFACE_SEARCH_PATH}")
+    if(DEFINED NROS_INTERFACE_SEARCH_PATH AND NOT NROS_INTERFACE_SEARCH_PATH STREQUAL "")
+        nros_codegen_search_path(_search)
         set(_prefix "${CMAKE_COMMAND}" -E env "NROS_INTERFACE_SEARCH_PATH=${_search}")
+    else()
+        nros_configure_env_watch(NROS_INTERFACE_SEARCH_PATH)  # issue 2869
     endif()
     set(${_out} ${_prefix} PARENT_SCOPE)
 endfunction()
@@ -693,14 +734,8 @@ function(nros_codegen_ament_stale _stale)
     # recomputes it outside cmake (the Zephyr fixture runner's ninja path):
     # without it a workspace that sets the path as a cmake VARIABLE would hash
     # a different closure there and read as moved on every run.
-    nros_configure_env_watch(NROS_INTERFACE_SEARCH_PATH)  # issue 2869
-    if(DEFINED ENV{NROS_INTERFACE_SEARCH_PATH})
-        set(_w_search "$ENV{NROS_INTERFACE_SEARCH_PATH}")
-    elseif(DEFINED NROS_INTERFACE_SEARCH_PATH)
-        string(REPLACE ";" ":" _w_search "${NROS_INTERFACE_SEARCH_PATH}")
-    else()
-        set(_w_search "")
-    endif()
+    # Issue 3146 -- the value the codegen call itself runs with.
+    nros_codegen_search_path(_w_search)
     set(_w_env_file "${_w_base}.ament.search-path")
     set(_w_env_was "")
     if(EXISTS "${_w_env_file}")
