@@ -1029,7 +1029,7 @@ fn leaf_west_seed(
         &[leaf.to_path_buf()],
         &entity,
         ros_edition,
-        crate::cmd::configure::interface_search_path_for(leaf).as_deref(),
+        crate::cmd::configure::interface_search_path_for(leaf, &[]).as_deref(),
     )
 }
 

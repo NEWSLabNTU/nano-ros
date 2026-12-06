@@ -176,11 +176,19 @@ pub fn render_probe_cmakelists(comps: &[CmakeProbeOptions]) -> String {
     // Derived, not passed: the search root is the component's `<ws>/src`, at
     // any depth below it (`probe_deps::workspace_src`, the same rule the
     // probe's dependency scan uses), and `probe_dir_for_workspace` keys the
-    // project on one workspace, so one root is the whole answer.
+    // project on one workspace, so that workspace's roots are the whole
+    // answer: `<ws>/src`, then its other interface roots (issue 3141).
     let search_root = comps
         .first()
-        .and_then(|c| super::probe_deps::workspace_src(&c.package_dir))
-        .map(|p| p.to_string_lossy().into_owned());
+        .map(|c| super::probe_deps::workspace_interface_roots(&c.package_dir))
+        .filter(|roots| !roots.is_empty())
+        .map(|roots| {
+            let entries: Vec<String> = roots
+                .iter()
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect();
+            crate::cmd::ws::join_search_path_cmake(&entries)
+        });
     if let Some(root) = &search_root {
         // issue 0662; Find-stub emitter from Phase 210.A.2.
         let _ = write!(

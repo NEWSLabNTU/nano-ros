@@ -775,7 +775,7 @@ fn project_env(project: &Path, flags: &OutputFlags) -> Vec<(String, Option<Strin
     let search = flags
         .interface_search_path
         .clone()
-        .or_else(|| crate::cmd::configure::interface_search_path_for(project));
+        .or_else(|| crate::cmd::configure::interface_search_path_for(project, &flags.base_paths));
     ENV_INPUTS
         .iter()
         .map(|v| {
@@ -830,7 +830,7 @@ pub(crate) fn input_digest_with(
         // configured`, asked by every hooked host) digests the same project
         // alike.
         if *var == "NROS_INTERFACE_SEARCH_PATH" && val.is_none() {
-            val = crate::cmd::configure::default_interface_search_path(project)
+            val = crate::cmd::configure::default_interface_search_path(project, &flags.base_paths)
                 .map(|r| r.to_string_lossy().into_owned());
         }
         feed(var, val.unwrap_or_default().as_bytes());
@@ -1286,7 +1286,7 @@ fn real_preflight(
 /// `base_paths` is the stamp's recorded `--base-paths` (issue 3121), so the
 /// scan is the one the configure that wrote it ran.
 fn real_ament_moved(project: &Path, base_paths: &[PathBuf]) -> Result<Vec<String>> {
-    let search = crate::cmd::configure::interface_search_path_for(project);
+    let search = crate::cmd::configure::interface_search_path_for(project, base_paths);
     Ok(
         crate::cmd::ws::ament_moved_packages(project, base_paths, search.as_deref())?
             .into_iter()
@@ -3012,6 +3012,35 @@ mod tests {
     /// flags (`nros locate configured`, the hooked host's question) checks
     /// with the recorded value, so a project configured with the flag is not
     /// stale on every locate; and the ament check scans the recorded roots.
+    /// Issue 3141 -- the stamp digests the search path a configure with its
+    /// `--base-paths` runs with: unset, `NROS_INTERFACE_SEARCH_PATH` digests
+    /// as the default for THOSE roots, which names the `--base-paths` root.
+    #[test]
+    fn an_unset_search_path_digests_the_base_paths_roots() {
+        let p = tmp("search-path-base-paths");
+        std::fs::write(p.join("system.toml"), "[system]\n").unwrap();
+        let pkg = crate::cmd::ws::interface_search_roots_test_pkg;
+        pkg(&p.join("src/a_msgs"), "a_msgs", true);
+        pkg(&p.join("peers/peer_msgs"), "peer_msgs", true);
+        let base = vec![PathBuf::from("peers")];
+        let flags = OutputFlags::defaults_with_base_paths(&base);
+        let value = crate::cmd::configure::default_interface_search_path(&p, &base)
+            .map(|v| v.to_string_lossy().into_owned());
+        let peers = std::fs::canonicalize(p.join("peers")).unwrap();
+        assert!(
+            value
+                .as_deref()
+                .is_some_and(|v| v.split(';').any(|e| Path::new(e) == peers)),
+            "{value:?}"
+        );
+        let var = |v: Option<String>| vec![("NROS_INTERFACE_SEARCH_PATH".to_string(), v)];
+        assert_eq!(
+            input_digest_with(&p, &var(None), &flags).unwrap(),
+            input_digest_with(&p, &var(value), &flags).unwrap(),
+            "an unset variable digests as the base-paths default"
+        );
+    }
+
     #[test]
     fn the_recorded_base_paths_are_what_a_flagless_reader_checks() {
         let p = tmp("base-paths-recorded");

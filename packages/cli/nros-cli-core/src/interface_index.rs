@@ -24,8 +24,21 @@ pub fn load(workspace: Option<&Path>) -> Result<AmentIndex> {
         None => std::env::current_dir().wrap_err("resolving cwd")?,
     };
     let mut index = AmentIndex::from_path_string("")?;
-    let src = ws.join("src"); // source-root: interface-search-path
-    for dir in [src.as_path(), ws.as_path()] {
+    // `src/` and the workspace itself as before, then the rest of the
+    // workspace's interface roots (`package_paths`, and the parents of nested
+    // interface packages -- issue 3141), so `nros interface` sees what a
+    // build's search path names.
+    let mut dirs = vec![ws.join("src"), ws.clone()]; // source-root: interface-search-path
+    for extra in crate::cmd::ws::interface_search_roots(&ws, &[])
+        .unwrap_or_default()
+        .into_iter()
+        .skip(1)
+    {
+        if !dirs.contains(&extra) {
+            dirs.push(extra);
+        }
+    }
+    for dir in &dirs {
         if dir.is_dir()
             && let Ok(local) = AmentIndex::from_directory(dir)
         {
