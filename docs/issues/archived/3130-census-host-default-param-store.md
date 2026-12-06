@@ -1,12 +1,14 @@
 ---
 id: 3130
 title: "The census host build sizes its tables at the crate defaults, so a component declaring more than 32 parameters cannot construct and the census fails"
-status: open
+status: resolved
 type: bug
 severity: high
 area: [cli, census, params, cmake]
 related: [issue-2235, issue-2640, issue-1969, issue-2901]
 found: 2026-12-05
+resolved: 2026-12-05
+resolved_in: "GitHub #5569 (11afbd2283)"
 ---
 
 ## What happens
@@ -99,3 +101,14 @@ Measured on host 175, `nros build seeds_bringup:freertos_posix` in
   `node /seeds_c: parameter server not started: it asks for max_params = 41,
   and the image's parameter store holds 32 (all nodes)`, census exit 250,
   `could not take its census`, build exit 2.
+
+## Resolution
+
+Fixed by GitHub #5569 (`11afbd2283`), as the Fix section above describes: the
+census host build carries the probe's construction floor from one list,
+`census_host_env`. Checked against main (`227b1068b5`), not the PR:
+`census_host_env` is there, and
+`entity_census::tests::every_census_host_build_carries_one_constant_construction_floor`
+passes. The fixture-backed test
+`probe_seeds_workspace::the_census_host_build_holds_every_declared_parameter`
+is on main; its measurement is the PR's (above), not re-run here.
