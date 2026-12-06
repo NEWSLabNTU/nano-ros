@@ -47,7 +47,7 @@
 | 3 | GL-0049 | `book/src/guide/deploy/troubleshoot.md:61` | P3 | `grep` in a diagnostic step, without saying why, as the rule asks | Covered by issue 3143 | new |
 | 4 | GL-0047 | `docs/development/build-ux-audit.md:8`, `:52`, `:53`, `:105`, `:138` | P3 | A dated audit names paths that have since moved: phase docs now archived, `examples/native/…`, the dormant esp32 example | Report only: a dated record | new |
 | 5 | GL-0047 | `docs/development/multi-agent-ci-workflow.md:356`, `:796` | P3 | A 2026-08-28 draft says `just ci` runs `NROS_TEST_SCOPE=linux`, which issue 1900 retired | Report only: the doc says it is a draft | new |
-| 6 | GL-0048 (reach) | `check-markdown-links` | P3 | It reads `[text](path)` links only, so a backticked path to a moved or deleted file is invisible to it (finding 1's phase-329 path) | Consider a contributor-doc path check like this run's script; not filed | new |
+| 6 | GL-0048 (reach) | `check-markdown-links` | P3 | It reads `[text](path)` links only, so a backticked path to a moved or deleted file is invisible to it (finding 1's phase-329 path) | A contributor-doc path check, with placeholders and ignored paths allowed | new, [issue 3144](../issues/3144-markdown-links-misses-backticked-paths.md) |
 
 ## Resolved since last run
 
