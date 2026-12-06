@@ -1281,16 +1281,13 @@ fn write_capabilities(probe_dir: &Path) -> Result<()> {
     let Some(ws_root) = probe_dir.ancestors().nth(3) else {
         return Ok(());
     };
-    let mut systems: Vec<String> = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(ws_root.join("src")) {
-        for e in entries.flatten() {
-            if e.path().join("system.toml").is_file()
-                && let Some(name) = e.file_name().to_str()
-            {
-                systems.push(name.to_string());
-            }
-        }
-    }
+    // The bringups under the workspace's package roots (issue 3121). An
+    // unreadable `nros.toml` is the same "no bringup" as before: best-effort.
+    let mut systems: Vec<String> = crate::cmd::ws::bringup_dirs(ws_root, &[])
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|d| d.file_name()?.to_str().map(str::to_string))
+        .collect();
     systems.sort();
     // Capabilities are per SYSTEM; the probe project is per WORKSPACE
     // (phase-313). With one bringup — every workspace in this tree — that is the

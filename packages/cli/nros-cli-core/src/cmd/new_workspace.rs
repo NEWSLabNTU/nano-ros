@@ -923,21 +923,31 @@ fn image_boards(bringup: &Path) -> Result<Vec<String>> {
         .collect())
 }
 
-/// `--to <bringup>`: a path to the bringup, or its package name under `src/`.
+/// `--to <bringup>`: a path to the bringup, or the package name of one of the
+/// workspace's bringups ([`crate::cmd::ws::bringup_dirs`], `src/*`).
 fn find_bringup(ws: &Path, b: &str) -> Result<PathBuf> {
     let p = PathBuf::from(b);
-    let candidates = [p.clone(), ws.join(&p), ws.join("src").join(&p)];
-    if let Some(dir) = candidates.iter().find(|d| d.join("system.toml").is_file()) {
+    // A path relative to a package root (`src/<a/b>`) still resolves.
+    let roots = crate::cmd::ws::package_root_dirs(ws, &[], &ws.join("src"))?;
+    if let Some(dir) = [p.clone(), ws.join(&p)]
+        .into_iter()
+        .chain(roots.iter().map(|r| r.join(&p)))
+        .find(|d| d.join("system.toml").is_file())
+    {
+        return Ok(dir);
+    }
+    let bringups = crate::cmd::ws::bringup_dirs(ws, &[])?;
+    if let Some(dir) = bringups
+        .iter()
+        .find(|d| d.file_name().is_some_and(|n| n == b))
+    {
         return Ok(dir.clone());
     }
-    let mut have: Vec<String> = std::fs::read_dir(ws.join("src"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.path().join("system.toml").is_file())
-        .map(|e| e.file_name().to_string_lossy().into_owned())
+    let have: Vec<String> = bringups
+        .iter()
+        .filter_map(|d| d.file_name())
+        .map(|n| n.to_string_lossy().into_owned())
         .collect();
-    have.sort();
     bail!(
         "nros new --to {b}: no bringup `{b}` in {} (a bringup is a package holding a \
          system.toml). Bringups here: {}",

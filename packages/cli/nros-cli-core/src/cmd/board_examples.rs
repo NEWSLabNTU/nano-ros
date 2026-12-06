@@ -24,9 +24,15 @@ use crate::orchestration::{
     board_projection,
 };
 
-/// Directories an example's tree may hold that are a build's output, never
-/// its source. Skipped when reading an example and when copying one.
-const BUILD_OUTPUT: [&str; 4] = ["build", "install", "log", "target"];
+/// Whether a directory in an example's tree is a build's output, never its
+/// source: the one predicate in its Cargo-walk form (an example is a Rust
+/// leaf too, and may hold a crate named `metadata`; issue 3140), plus colcon's
+/// `install/` and `log/`. Skipped when reading an example and when copying one.
+fn is_build_output(name: &std::ffi::OsStr) -> bool {
+    name.to_str().is_some_and(|n| {
+        matches!(n, "install" | "log") || crate::build_output::is_cargo_walk_output_dir(n)
+    })
+}
 
 /// One example of a board package.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -92,7 +98,7 @@ fn image_boards(dir: &Path, out: &mut Vec<String>) -> Result<()> {
         let path = e.path();
         let ty = e.file_type()?;
         if ty.is_dir() {
-            if !BUILD_OUTPUT.iter().any(|n| e.file_name() == *n) {
+            if !is_build_output(&e.file_name()) {
                 image_boards(&path, out)?;
             }
         } else if e.file_name() == "system.toml" {
@@ -175,7 +181,7 @@ fn copy_source(src: &Path, dest: &Path) -> std::io::Result<()> {
         let to = dest.join(e.file_name());
         let ty = e.file_type()?;
         if ty.is_dir() {
-            if !BUILD_OUTPUT.iter().any(|n| e.file_name() == *n) {
+            if !is_build_output(&e.file_name()) {
                 copy_source(&e.path(), &to)?;
             }
         } else {

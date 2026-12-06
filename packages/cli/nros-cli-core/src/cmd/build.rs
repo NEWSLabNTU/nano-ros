@@ -1154,7 +1154,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                 .map_err(|e| {
                     // RFC-0129 D7 -- at the image's line, and the board's.
                     crate::fix::framework_refusal(
-                        &crate::fix::workspace_files(&root),
+                        &crate::fix::workspace_files(&root, base_paths),
                         &image_id,
                         board_name,
                         descriptor.source_file(nano_ros_root.as_deref()).as_deref(),
@@ -1823,21 +1823,24 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                 // RFC-0071 D19 — the owned entry `[image.<id>] entry` names,
                 // or `src/<id>_entry`.
                 let owned_dir = owned_entry_dir(&root, base_paths, &image_id, &image)?;
-                let hand_written = owned_dir
-                    .clone()
-                    .unwrap_or_else(|| root.join("src").join(&want_entry));
+                // `None` also covers "no `<id>_entry` under any package root":
+                // `owned_entry_dir` already looked for one (issue 3121).
+                let hand_written = owned_dir.clone();
                 // The name the adapter is keyed on: what the image names, else
                 // the derived `<id>_entry` (which a hand-written entry carries).
                 let owned_name = image.entry.clone().unwrap_or_else(|| want_entry.clone());
                 let lock_is_ours = generated.dir.is_some();
-                let manifest_dir = match &generated.dir {
-                    Some(d) => d.clone(),
-                    None if hand_written.join("Cargo.toml").is_file() => hand_written.clone(),
+                let cargo_hand_written = hand_written
+                    .as_ref()
+                    .filter(|h| h.join("Cargo.toml").is_file());
+                let manifest_dir = match (&generated.dir, cargo_hand_written) {
+                    (Some(d), _) => d.clone(),
+                    (None, Some(h)) => h.clone(),
                     // `--dry-run` answers "what would run" even when the launch
                     // cannot be resolved on this host, so it names the path the
                     // entry WILL be generated at.
-                    None if args.dry_run => image_dir.clone(),
-                    None => eyre::bail!(
+                    (None, None) if args.dry_run => image_dir.clone(),
+                    (None, None) => eyre::bail!(
                         // See RFC-0098 D9.
                         "`{qual}` has no entry package: the generated one could not be \
                          written (see the warning above) and there is no hand-written \
@@ -1853,7 +1856,10 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                 // finds it (the heal the generated entry no longer needs).
                 // Write-if-changed, so an up-to-date adapter costs nothing.
                 let mut owned_features: Vec<String> = Vec::new();
-                if generated.dir.is_none() && manifest_dir == hand_written {
+                if generated.dir.is_none()
+                    && let Some(hand_written) =
+                        hand_written.as_ref().filter(|h| **h == manifest_dir)
+                {
                     let toml_path = bringup_dir.join("system.toml");
                     let raw = nros_system_include::read_to_string(&toml_path)
                         .map_err(|e| eyre::eyre!("reading {}: {e}", toml_path.display()))?;
@@ -1863,7 +1869,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                     .map_err(|e| eyre::eyre!("parsing {}: {e}", toml_path.display()))?;
                     let facade = crate::orchestration::facade::write_facade(
                         &owned_name,
-                        &hand_written,
+                        hand_written,
                         &hand_written.join("Cargo.toml"),
                         &bringup_dir,
                         &sys,
@@ -2401,13 +2407,10 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                     .into_iter()
                     .filter_map(|(_, bd, id, img)| {
                         let name = crate::builder::entry::package_name(&id);
-                        if root
-                            .join("src")
-                            .join(&name)
-                            .join("CMakeLists.txt")
-                            .is_file()
-                        {
-                            return None;
+                        match hand_written_entry_dir(&root, base_paths, &id) {
+                            Ok(Some(d)) if d.join("CMakeLists.txt").is_file() => return None,
+                            Ok(_) => {}
+                            Err(e) => return Some(Err(e)),
                         }
                         // RFC-0071 D19 — an image naming an owned entry builds
                         // that package, which the root already adds as a
@@ -2690,6 +2693,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                     images_only: image_config_digest(&image, &bringup_dir).is_some(),
                     workspace: root.clone(),
                     system: bringup.clone(),
+                    bringup_dir: bringup_dir.clone(),
                     plan: !plans_nothing,
                     platform: platform.clone(),
                     // phase-484 W4d — the board's OWN cmake module, not the
@@ -2925,16 +2929,18 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                     owned_entry,
                     build_dir: manifest_dir.join("cmake"),
                     executable: (!named_owned).then(|| {
-                        if root
-                            .join("src")
-                            .join(&want_entry)
-                            .join("CMakeLists.txt")
-                            .is_file()
-                        {
-                            format!("src/{want_entry}/{want_entry}")
-                        } else {
-                            want_entry.clone()
-                        }
+                        // A hand-written CMake entry is a SUBDIR of the root,
+                        // so its binary sits under its workspace-relative path.
+                        hand_written_entry_dir(&root, base_paths, &image_id)
+                            .ok()
+                            .flatten()
+                            .filter(|d| d.join("CMakeLists.txt").is_file())
+                            .and_then(|d| {
+                                d.strip_prefix(&root)
+                                    .ok()
+                                    .map(|rel| format!("{}/{want_entry}", rel.display()))
+                            })
+                            .unwrap_or_else(|| want_entry.clone())
                     }),
                 });
                 Some(
@@ -2996,6 +3002,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                     if let Some(d) = &resolved_dir {
                         resolve_rust_west_image(
                             &root,
+                            base_paths,
                             d,
                             &bringup_dir,
                             &image_id,
@@ -3152,6 +3159,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                 {
                     seed_hand_written_west_bounds(
                         &root,
+                        base_paths,
                         d,
                         &bringup_dir,
                         &image_id,
@@ -3459,7 +3467,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                     // the same `-D`; a generated app appends its set from its
                     // CMakeLists. One derivation: `owned_entry_zephyr_modules`.
                     let mut owned_modules = if image.entry.is_some() && generated.dir.is_none() {
-                        owned_entry_zephyr_modules(&root, &app)
+                        owned_entry_zephyr_modules(&root, base_paths, &app)
                             .map_err(|e| eyre::eyre!("`{qual}`: {e}"))?
                     } else {
                         Vec::new()
@@ -5986,6 +5994,8 @@ fn plan_packages(
                 owned_entries: Vec::new(),
                 workspace: root.to_path_buf(),
                 system: String::new(),
+                // No bringup, so no generated entry reads it.
+                bringup_dir: PathBuf::new(),
                 plan: true,
                 platform: "posix".to_string(),
                 board: None,
@@ -6540,7 +6550,7 @@ fn generate_entry(
     // number (`report_parameter_store_refused`).
     let launch_seeds_params = plan.nodes.iter().any(|n| !n.params.is_empty());
 
-    let nodes = launch_closure(root, &plan)
+    let nodes = launch_closure(root, base_paths, &plan)
         .map_err(|e| eyre::eyre!("finding the packages of image `{image_id}`: {e}"))?;
 
     // Where the entry will be written — needed to make its dependency paths
@@ -6681,7 +6691,7 @@ fn generate_entry(
         .map_err(|e| {
             // RFC-0129 D7 -- at the image's line, and the board's.
             crate::fix::framework_refusal(
-                &crate::fix::workspace_files(root),
+                &crate::fix::workspace_files(root, base_paths),
                 image_id,
                 &board_name,
                 descriptor.source_file(nano_ros_root).as_deref(),
@@ -7462,7 +7472,7 @@ fn bringup_closure_dirs(
             kept.insert(dir.clone());
             seeds.extend(name_of(dir));
         }
-        match image_launch_node_dirs(root, bd, img, stale) {
+        match image_launch_node_dirs(root, base_paths, bd, img, stale) {
             Ok(dirs) => kept.extend(dirs),
             Err(e) if owned.is_none() || img.launch.is_some() => {
                 return Err(format!("image `{id}`'s launch does not resolve yet: {e}"));
@@ -7477,7 +7487,7 @@ fn bringup_closure_dirs(
         kept.insert(n.dir);
         seeds.push(n.package);
     }
-    for (_, dir) in package_closure(root, seeds.iter().map(String::as_str))? {
+    for (_, dir) in package_closure(root, base_paths, seeds.iter().map(String::as_str))? {
         kept.insert(dir);
     }
     // `package_closure` keys by name and re-discovers; keep its answer in the
@@ -7543,16 +7553,24 @@ fn deploy_names_target(tokens: &[String], board: &str, platform: &str) -> bool {
 /// the generated app's closure, issue 2594) that carry `zephyr/module.yml`
 /// ([`crate::builder::west_app::zephyr_module_dirs`], the ONE module-set
 /// computation). The entry itself is the application, never a module of it.
-fn owned_entry_zephyr_modules(root: &Path, app: &Path) -> Result<Vec<PathBuf>, String> {
-    let closure = owned_entry_closure(root, app)?;
+fn owned_entry_zephyr_modules(
+    root: &Path,
+    base_paths: &[PathBuf],
+    app: &Path,
+) -> Result<Vec<PathBuf>, String> {
+    let closure = owned_entry_closure(root, base_paths, app)?;
     crate::builder::west_app::zephyr_module_dirs(&closure)
 }
 
 /// The workspace packages an OWNED entry `<depend>`s on, transitively
 /// ([`package_closure`] over the entry's own package), the entry itself left
 /// out. Empty when `app` is no workspace package.
-fn owned_entry_closure(root: &Path, app: &Path) -> Result<Vec<(String, PathBuf)>, String> {
-    let found = crate::builder::discover::discover(root, &[])?;
+fn owned_entry_closure(
+    root: &Path,
+    base_paths: &[PathBuf],
+    app: &Path,
+) -> Result<Vec<(String, PathBuf)>, String> {
+    let found = crate::builder::discover::discover_with(root, base_paths, &[])?;
     let app_phys = std::fs::canonicalize(app).unwrap_or_else(|_| app.to_path_buf());
     let Some(entry) = found
         .packages
@@ -7561,7 +7579,7 @@ fn owned_entry_closure(root: &Path, app: &Path) -> Result<Vec<(String, PathBuf)>
     else {
         return Ok(Vec::new());
     };
-    Ok(package_closure(root, [entry.name.as_str()])?
+    Ok(package_closure(root, base_paths, [entry.name.as_str()])?
         .into_iter()
         .filter(|(n, _)| n != &entry.name)
         .collect())
@@ -7569,8 +7587,12 @@ fn owned_entry_closure(root: &Path, app: &Path) -> Result<Vec<(String, PathBuf)>
 
 /// Issue 2862 -- [`owned_entry_closure`]'s directories, for the message-bound
 /// seed of an owned entry with no model.
-fn owned_entry_closure_dirs(root: &Path, app: &Path) -> Result<Vec<PathBuf>, String> {
-    Ok(owned_entry_closure(root, app)?
+fn owned_entry_closure_dirs(
+    root: &Path,
+    base_paths: &[PathBuf],
+    app: &Path,
+) -> Result<Vec<PathBuf>, String> {
+    Ok(owned_entry_closure(root, base_paths, app)?
         .into_iter()
         .map(|(_, d)| d)
         .collect())
@@ -7599,17 +7621,23 @@ fn owned_entry_closure_dirs(root: &Path, app: &Path) -> Result<Vec<PathBuf>, Str
 /// taken.
 fn launch_closure(
     root: &std::path::Path,
+    base_paths: &[PathBuf],
     plan: &crate::codegen::entry::Plan,
 ) -> Result<Vec<(String, std::path::PathBuf)>, String> {
-    package_closure(root, plan.nodes.iter().map(|n| n.pkg.as_str()))
+    package_closure(root, base_paths, plan.nodes.iter().map(|n| n.pkg.as_str()))
 }
 
 /// [`launch_closure`] over the launch-named package names `launched`.
 fn package_closure<'a>(
     root: &std::path::Path,
+    base_paths: &[PathBuf],
     launched: impl IntoIterator<Item = &'a str>,
 ) -> Result<Vec<(String, std::path::PathBuf)>, String> {
-    let found = crate::builder::discover::discover(root, &[])?;
+    let found = crate::builder::discover::discover_with(root, base_paths, &[])?;
+    // A launch-named package `discover` did not list (a cargo-only node, no
+    // `package.xml`) is looked for by directory under the package roots.
+    let package_roots = crate::cmd::ws::package_root_dirs(root, base_paths, &root.join("src"))
+        .map_err(|e| format!("{e:#}"))?;
     let by_name: std::collections::BTreeMap<
         &str,
         &cargo_nano_ros::provider_scan::WorkspacePackage,
@@ -7627,8 +7655,14 @@ fn package_closure<'a>(
         let dir = by_name
             .get(pkg)
             .map(|p| p.dir.clone())
-            .unwrap_or_else(|| root.join("src").join(pkg));
-        if dir.is_dir() {
+            .filter(|d| d.is_dir())
+            .or_else(|| {
+                package_roots
+                    .iter()
+                    .map(|r| r.join(pkg))
+                    .find(|d| d.is_dir())
+            });
+        if let Some(dir) = dir {
             nodes.push((pkg.to_string(), dir));
         }
     }
@@ -7712,6 +7746,7 @@ pub(crate) fn metadata_probe_build_dir(root: &std::path::Path) -> std::path::Pat
 /// the model alone and records no inputs, so the configure recomposes.
 fn registered_population(
     root: &std::path::Path,
+    base_paths: &[PathBuf],
     bringup_dir: &std::path::Path,
     model_path: &std::path::Path,
     board: Option<String>,
@@ -7724,10 +7759,11 @@ fn registered_population(
             // The launch closure only: which packages, never a switch.
             let plan = crate::codegen::entry::plan_from_model(model_path, board, None)
                 .map_err(|e| format!("cannot plan the launch: {e}"))?;
-            let packages: std::collections::BTreeSet<String> = launch_closure(root, &plan)?
-                .into_iter()
-                .map(|(p, _)| p)
-                .collect();
+            let packages: std::collections::BTreeSet<String> =
+                launch_closure(root, base_paths, &plan)?
+                    .into_iter()
+                    .map(|(p, _)| p)
+                    .collect();
             if packages.is_empty() {
                 return Err("the launch plan names no workspace package".into());
             }
@@ -8670,8 +8706,14 @@ fn resolve_image(
         if let Some(scope) = compose_registered
             && EntityInventory::from_model("", &model).is_some()
         {
-            match registered_population(root, bringup_dir, &model_path, image.board.clone(), scope)
-            {
+            match registered_population(
+                root,
+                base_paths,
+                bringup_dir,
+                &model_path,
+                image.board.clone(),
+                scope,
+            ) {
                 Ok(registered) => {
                     crate::cmd::entity_inventory::check_model(&model)
                         .map_err(|e| format!("{e:#}"))?;
@@ -9027,6 +9069,7 @@ fn write_image_descriptor(
 /// composed over. `Err` says why there is none.
 fn image_launch_node_dirs(
     root: &Path,
+    base_paths: &[PathBuf],
     bringup_dir: &Path,
     image: &crate::orchestration::image::ImageBlock,
     stale: StaleModel,
@@ -9040,7 +9083,7 @@ fn image_launch_node_dirs(
     // The launch closure only: which packages, never a switch.
     let plan = crate::codegen::entry::plan_from_model(&model, image.board.clone(), None)
         .map_err(|e| format!("cannot plan the launch: {e}"))?;
-    Ok(launch_closure(root, &plan)?
+    Ok(launch_closure(root, base_paths, &plan)?
         .into_iter()
         .map(|(_, d)| d)
         .collect())
@@ -9069,8 +9112,10 @@ fn qualified_in(bringup_dir: &Path, image_id: &str) -> String {
     plan::qualified(&bringup, image_id)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn seed_hand_written_west_bounds(
     root: &Path,
+    base_paths: &[PathBuf],
     resolved_dir: &Path,
     bringup_dir: &Path,
     image_id: &str,
@@ -9101,8 +9146,8 @@ fn seed_hand_written_west_bounds(
                     "the owned entry's census was not taken".to_string(),
                 )
             })?;
-            let mut dirs =
-                owned_entry_closure_dirs(root, app).map_err(crate::resolve::NotDerived::Failed)?;
+            let mut dirs = owned_entry_closure_dirs(root, base_paths, app)
+                .map_err(crate::resolve::NotDerived::Failed)?;
             dirs.push(app.to_path_buf());
             crate::message_bound_knobs::write_owned_west_seed(
                 resolved_dir,
@@ -9124,9 +9169,9 @@ fn seed_hand_written_west_bounds(
         return Ok(());
     }
     let node_dirs = if without_model {
-        owned_entry_closure_dirs(root, app).map_err(crate::resolve::NotDerived::Failed)
+        owned_entry_closure_dirs(root, base_paths, app).map_err(crate::resolve::NotDerived::Failed)
     } else {
-        image_launch_node_dirs(root, bringup_dir, image, stale)
+        image_launch_node_dirs(root, base_paths, bringup_dir, image, stale)
             .map_err(crate::resolve::NotDerived::from)
     };
     let seeded = node_dirs.and_then(|mut dirs| {
@@ -9204,6 +9249,7 @@ fn hand_written_image_args(app: &Path, bringup_dir: &Path, image_id: &str) -> Ve
 #[allow(clippy::too_many_arguments)]
 fn resolve_rust_west_image(
     root: &Path,
+    base_paths: &[PathBuf],
     resolved_dir: &Path,
     bringup_dir: &Path,
     image_id: &str,
@@ -9215,7 +9261,7 @@ fn resolve_rust_west_image(
     stale: StaleModel,
 ) -> Result<()> {
     // ---- the message-bound seed -------------------------------------------
-    let node_dirs = image_launch_node_dirs(root, bringup_dir, image, stale);
+    let node_dirs = image_launch_node_dirs(root, base_paths, bringup_dir, image, stale);
     match node_dirs
         .map_err(crate::resolve::NotDerived::from)
         .and_then(|dirs| {
@@ -10620,12 +10666,7 @@ pub(crate) fn owned_entry_dir(
 ) -> Result<Option<PathBuf>> {
     let has_build_file =
         |d: &Path| d.join("Cargo.toml").is_file() || d.join("CMakeLists.txt").is_file();
-    let roots: Vec<PathBuf> = crate::cmd::ws::package_roots(root, base_paths, &root.join("src"))?
-        .roots
-        .into_iter()
-        .filter(|r| r.exists)
-        .map(|r| r.path)
-        .collect();
+    let roots = crate::cmd::ws::package_root_dirs(root, base_paths, &root.join("src"))?;
     if let Some(name) = image.entry.as_deref() {
         for r in &roots {
             let direct = r.join(name);
@@ -10651,11 +10692,26 @@ pub(crate) fn owned_entry_dir(
              spelling)",
         );
     }
+    hand_written_entry_dir(root, base_paths, image_id)
+}
+
+/// The hand-written `<image_id>_entry` package (RFC-0065 D13): the first
+/// workspace package root ([`crate::cmd::ws::package_root_dirs`], `<root>/src`
+/// without `--base-paths`) whose `<image_id>_entry` carries a `Cargo.toml` or a
+/// `CMakeLists.txt`. One lookup for every "a hand-written entry suppresses
+/// generation" reader (issue 3121), never `root.join("src")` by hand.
+pub(crate) fn hand_written_entry_dir(
+    root: &Path,
+    base_paths: &[PathBuf],
+    image_id: &str,
+) -> Result<Option<PathBuf>> {
     let entry = crate::builder::entry::package_name(image_id);
-    Ok(roots
-        .iter()
-        .map(|r| r.join(&entry))
-        .find(|d| has_build_file(d)))
+    Ok(
+        crate::cmd::ws::package_root_dirs(root, base_paths, &root.join("src"))?
+            .into_iter()
+            .map(|r| r.join(&entry))
+            .find(|d| d.join("Cargo.toml").is_file() || d.join("CMakeLists.txt").is_file()),
+    )
 }
 
 /// A directory under `dir` (at most `depth` levels down, skipping build
@@ -10668,13 +10724,13 @@ fn find_package_named(dir: &Path, name: &str, depth: usize) -> Option<PathBuf> {
         .map(|e| e.path())
         .filter(|p| p.is_dir())
         .filter(|p| {
-            !matches!(
-                p.file_name().and_then(|n| n.to_str()),
-                Some("build" | "target" | "generated" | "install" | "log") | None
-            ) && !p
-                .file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with('.'))
+            // Build output by the one predicate (Cargo-walk form: an entry
+            // may be a crate named `metadata`), plus colcon's install trees.
+            p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                !(n.starts_with('.')
+                    || matches!(n, "install" | "log")
+                    || crate::build_output::is_cargo_walk_output_dir(n))
+            })
         })
         .collect();
     subdirs.sort();
@@ -11954,12 +12010,7 @@ pub fn declared_depends_report_with_ament(
 
     // The workspace's package roots: the whole workspace and `package_paths`,
     // or exactly the `--base-paths` roots (issue 3121).
-    let roots: Vec<PathBuf> = crate::cmd::ws::package_roots(root, base_paths, root)?
-        .roots
-        .into_iter()
-        .filter(|r| r.exists)
-        .map(|r| r.path)
-        .collect();
+    let roots = crate::cmd::ws::package_root_dirs(root, base_paths, root)?;
     let declared = pr::declared_depends(&roots);
     if declared.is_empty() {
         return Ok(DependsReport::default());
@@ -17128,6 +17179,52 @@ mod package_closure_tests {
         }
     }
 
+    /// Issue 3121 -- `--base-paths` reaches the closure: a launch package's
+    /// `<depend>` on a package in a peer root joins it, and without the flag
+    /// that root is not searched.
+    #[test]
+    fn the_closure_walks_the_base_paths_roots() {
+        let td = tempfile::tempdir().unwrap();
+        let root = td.path().join("ws");
+        let peers = td.path().join("peers");
+        let cmake = [("CMakeLists.txt", "")];
+        pkg(&root, "talker_pkg", &["support_pkg"], &cmake);
+        pkg(&peers, "support_pkg", &[], &cmake);
+        let base = [root.join("src"), peers.join("src")];
+
+        let names = |got: Vec<(String, PathBuf)>| -> Vec<String> {
+            got.into_iter().map(|(n, _)| n).collect()
+        };
+        assert_eq!(
+            names(package_closure(&root, &base, ["talker_pkg"]).expect("closure")),
+            ["support_pkg", "talker_pkg"]
+        );
+        assert_eq!(
+            names(package_closure(&root, &[], ["talker_pkg"]).expect("closure")),
+            ["talker_pkg"]
+        );
+    }
+
+    /// Issue 3121 -- a hand-written `<id>_entry` is looked for under every
+    /// package root, so one in a `--base-paths` root suppresses generation.
+    #[test]
+    fn a_hand_written_entry_is_found_under_the_base_paths_roots() {
+        let td = tempfile::tempdir().unwrap();
+        let root = td.path().join("ws");
+        let peers = td.path().join("peers");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        pkg(&peers, "zephyr_entry", &[], &[("CMakeLists.txt", "")]);
+        let base = [peers.join("src")];
+        assert_eq!(
+            super::hand_written_entry_dir(&root, &base, "zephyr").unwrap(),
+            Some(peers.join("src/zephyr_entry"))
+        );
+        assert_eq!(
+            super::hand_written_entry_dir(&root, &[], "zephyr").unwrap(),
+            None
+        );
+    }
+
     /// Issue 2594 (phase-478 I10/I11) -- an image is built from its launch
     /// packages AND the workspace packages they depend on, transitively. A CMake
     /// support package and a Kconfig-only Zephyr module join; an interface
@@ -17159,7 +17256,7 @@ mod package_closure_tests {
         );
         pkg(root, "unrelated_pkg", &[], &cmake);
 
-        let got = package_closure(root, ["talker_pkg", "talker_pkg"]).expect("closure");
+        let got = package_closure(root, &[], ["talker_pkg", "talker_pkg"]).expect("closure");
         let names: Vec<&str> = got.iter().map(|(n, _)| n.as_str()).collect();
         // Build order: each package after what it depends on, ties by name.
         assert_eq!(
@@ -17210,7 +17307,7 @@ mod package_closure_tests {
 
         let phys = |p: &Path| std::fs::canonicalize(p).unwrap();
         // The generated app's block.
-        let nodes = package_closure(root, ["talker_pkg"]).expect("closure");
+        let nodes = package_closure(root, &[], ["talker_pkg"]).expect("closure");
         let entry_dir = root.join("build/zephyr-zenoh/demo__zephyr_entry");
         std::fs::create_dir_all(&entry_dir).unwrap();
         let app = crate::builder::west_app::resolve_cmake(
@@ -17238,7 +17335,7 @@ mod package_closure_tests {
         // The owned entry's west line.
         let nr = root.join("nano-ros");
         std::fs::create_dir_all(&nr).unwrap();
-        let owned = owned_entry_zephyr_modules(root, &root.join("src/zephyr_entry")).unwrap();
+        let owned = owned_entry_zephyr_modules(root, &[], &root.join("src/zephyr_entry")).unwrap();
         let arg = crate::builder::zephyr::image_module_arg(&nr, &owned);
         let value = arg.strip_prefix("-DZEPHYR_EXTRA_MODULES=").expect("the -D");
         let mut on_line: Vec<PathBuf> = value.split(';').map(PathBuf::from).collect();
@@ -17276,7 +17373,7 @@ mod package_closure_tests {
         );
 
         let phys = |p: &Path| std::fs::canonicalize(p).unwrap();
-        let nodes = package_closure(root, ["talker_pkg"]).expect("closure");
+        let nodes = package_closure(root, &[], ["talker_pkg"]).expect("closure");
         let entry_dir = root.join("build/zephyr-zenoh/demo__zephyr_entry");
         std::fs::create_dir_all(&entry_dir).unwrap();
         let app = crate::builder::west_app::resolve_cmake(
@@ -17352,7 +17449,7 @@ mod package_closure_tests {
         );
         pkg(root, "zeta_lib", &[], &cmake);
 
-        let got = package_closure(root, ["app_pkg"]).expect("closure");
+        let got = package_closure(root, &[], ["app_pkg"]).expect("closure");
         let names: Vec<&str> = got.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names, ["zeta_lib", "mid_pkg", "app_pkg"]);
     }
@@ -17368,7 +17465,7 @@ mod package_closure_tests {
         let cmake = [("CMakeLists.txt", "")];
         pkg(root, "a_pkg", &["b_pkg"], &cmake);
         pkg(root, "b_pkg", &["a_pkg"], &cmake);
-        let err = package_closure(root, ["a_pkg"]).expect_err("a cycle");
+        let err = package_closure(root, &[], ["a_pkg"]).expect_err("a cycle");
         assert!(err.contains("a_pkg") && err.contains("b_pkg"), "{err}");
     }
 

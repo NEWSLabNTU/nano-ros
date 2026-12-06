@@ -159,13 +159,20 @@ fn refuse_components_on_board(doc: &DocumentMut, ws: &std::path::Path, board: &s
     if pkgs.is_empty() {
         return Ok(());
     }
+    // The workspace's package roots (issue 3121): `src/` and `package_paths`,
+    // or the workspace itself when it keeps no `src/`.
     let src = ws.join("src");
-    let (found, _) = cargo_nano_ros::provider_scan::scan_workspace_packages(if src.is_dir() {
-        &src
-    } else {
-        ws
-    })
-    .map_err(|e| eyre!("scan workspace packages under {}: {e:#}", ws.display()))?;
+    let home = if src.is_dir() { src.as_path() } else { ws };
+    let mut found: Vec<cargo_nano_ros::provider_scan::WorkspacePackage> = Vec::new();
+    for root in crate::cmd::ws::package_root_dirs(ws, &[], home)? {
+        let (pkgs, _) = cargo_nano_ros::provider_scan::scan_workspace_packages(&root)
+            .map_err(|e| eyre!("scan workspace packages under {}: {e:#}", root.display()))?;
+        for p in pkgs {
+            if !found.iter().any(|q| q.dir == p.dir) {
+                found.push(p);
+            }
+        }
+    }
     let catalog = crate::cmd::new::load_root_catalog().ok().map(|(_, c)| c);
     let desc = catalog
         .as_ref()

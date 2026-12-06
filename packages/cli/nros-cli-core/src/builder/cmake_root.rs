@@ -186,6 +186,10 @@ pub struct CmakeRootSpec {
     pub workspace: PathBuf,
     /// Bringup package name — `nano_ros_workspace(SYSTEM …)`.
     pub system: String,
+    /// The bringup's directory, as the planner found it under the package
+    /// roots (issue 3121: never `<workspace>/src/<system>` by hand). Read only
+    /// for [`Self::entries`]' `BRINGUP`.
+    pub bringup_dir: PathBuf,
     /// Whether the bringup has a model to plan. `false` for a configure whose
     /// images all build OWNED entries and whose bringup has no launch file
     /// (RFC-0071 D19): the root still names SYSTEM, whose `[system] features`
@@ -845,10 +849,7 @@ pub fn render(
     out.push_str(")\n");
 
     for e in &spec.entries {
-        let bringup_rel = super::paths::relative_or_err(
-            manifest_dir,
-            &spec.workspace.join("src").join(&spec.system),
-        )?;
+        let bringup_rel = super::paths::relative_or_err(manifest_dir, &spec.bringup_dir)?;
         // History: phase-383 W4.b.
         out.push_str("\n# GENERATED entry — the package this replaces was\n");
         out.push_str("# three files, and only this call carried information. `SOURCES` is\n");
@@ -1016,6 +1017,7 @@ mod tests {
             images_only: false,
             workspace: root.to_path_buf(),
             system: "demo_bringup".to_string(),
+            bringup_dir: root.join("src").join("demo_bringup"),
             plan: true,
             owned_identity: None,
             owned_census: None,
@@ -1419,6 +1421,35 @@ mod tests {
         sp.entries = vec![];
         let body = render(&d, &root.join("build/posix"), &sp).expect("renders");
         assert!(!body.contains("IMAGES"), "no entry, no claim: {body}");
+    }
+
+    /// Issue 3121 -- a generated entry's `BRINGUP` is the bringup the planner
+    /// found, which a `--base-paths` root may hold outside `src/`; it was
+    /// `<workspace>/src/<system>` whatever the roots were.
+    #[test]
+    fn a_generated_entry_names_the_bringup_where_it_was_found() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let d = discovered(vec![pkg(root, "talker_pkg", true)]);
+        let mut sp = spec(root);
+        sp.bringup_dir = root.join("peers/demo_bringup");
+        sp.entries = vec![CmakeEntry {
+            name: "linux_entry".to_string(),
+            image: "linux".to_string(),
+            launch: "default".to_string(),
+            args: vec![],
+            lang: Language::C,
+            deploy: "linux".to_string(),
+            panic: None,
+            domain_id: None,
+            locator: None,
+            image_net: None,
+        }];
+        let body = render(&d, &root.join("build/posix"), &sp).expect("renders");
+        assert!(
+            body.contains("BRINGUP \"${CMAKE_CURRENT_SOURCE_DIR}/../../peers/demo_bringup\""),
+            "{body}"
+        );
     }
 
     #[test]

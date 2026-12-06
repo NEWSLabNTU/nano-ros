@@ -772,7 +772,8 @@ fn pick_from(
     Ok((candidates, site, origin))
 }
 
-/// Every `system.toml` in scope: `<ws>/system.toml`, else `<ws>/src/*/system.toml`.
+/// Every `system.toml` in scope: `<ws>/system.toml`, else each bringup's
+/// ([`crate::fix::system_toml_paths`]).
 fn load_system_tomls(
     ws: &Path,
 ) -> Result<
@@ -781,7 +782,7 @@ fn load_system_tomls(
         crate::orchestration::cargo_metadata_schema::SystemToml,
     )>,
 > {
-    let found = crate::fix::system_toml_paths(ws);
+    let found = crate::fix::system_toml_paths(ws, &[])?;
     if found.is_empty() {
         return Err(eyre!(
             "no system.toml at {} or {}/src/*/",
@@ -809,9 +810,7 @@ pub fn run(args: BoardFactsArgs) -> Result<()> {
     let root = crate::orchestration::nano_ros_root::resolve(args.nano_ros_path.clone(), &ws)
         .ok_or_else(|| eyre!("{}", crate::orchestration::nano_ros_root::not_found_help()))?;
 
-    let has_system = ws.join("system.toml").is_file()
-        || std::fs::read_dir(ws.join("src"))
-            .is_ok_and(|d| d.flatten().any(|e| e.path().join("system.toml").is_file()));
+    let has_system = !crate::fix::system_toml_paths(&ws, &[])?.is_empty();
     // Issue 0941 — "this configure has no board facts to carry" is an ANSWER,
     // owned here and stated: exit 0, nothing on stdout, the reason on stderr.
     // Every other way this verb can fail is a nonzero exit, and the cmake arm
@@ -1070,9 +1069,15 @@ pub(crate) fn platforms_dir_entries(env_value: Option<&str>, ws: &Path) -> Vec<S
 /// `install/` hold copies of the very files this is looking for, and a copy
 /// resolving as a platform is worse than not finding one.
 fn workspace_platform_roots(ws: &Path) -> Vec<std::path::PathBuf> {
-    const SKIP: &[&str] = &["build", "install", "log", "target", ".git"];
     let mut out = Vec::new();
-    let mut stack = vec![(ws.to_path_buf(), 0u32)];
+    // The workspace and its `package_paths` (issue 3121's one root set). A
+    // workspace whose `nros.toml` cannot be read is refused by the build's own
+    // discovery; here it holds no platform.
+    let mut stack: Vec<(std::path::PathBuf, u32)> = crate::cmd::ws::package_root_dirs(ws, &[], ws)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| (r, 0u32))
+        .collect();
     while let Some((dir, depth)) = stack.pop() {
         if depth > 3 {
             continue;
@@ -1087,7 +1092,10 @@ fn workspace_platform_roots(ws: &Path) -> Vec<std::path::PathBuf> {
                 continue;
             }
             let name = p.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-            if SKIP.contains(&name) || name.starts_with('.') {
+            if name.starts_with('.')
+                || matches!(name, "install" | "log")
+                || crate::build_output::is_cargo_walk_output_dir(name)
+            {
                 continue;
             }
             if p.join(PLATFORM_CONFIG_FILENAME).is_file() {
