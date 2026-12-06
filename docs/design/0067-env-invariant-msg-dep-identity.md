@@ -336,8 +336,10 @@ Reverted cleanly; no code landed. Implementation is **phase-333**.
   unused-patch warnings appear.
 - The two remaining policy questions (which in-tree leaves commit `generated/`,
   and whether a committed tree over-asserts the ROS edition) moved to
-  [issue 2528](../issues/2528-msg-dep-generated-tree-commit-policy-open.md) when
-  this RFC became Stable (2026-11-14).
+  [issue 2528](../issues/archived/2528-msg-dep-generated-tree-commit-policy-open.md) when
+  this RFC became Stable (2026-11-14), and were answered there by measurement
+  (2026-12-07): no leaf commits a `generated/` tree, and the committed Humble set
+  over-asserts nothing for the types both editions carry.
 
 ## Non-goals
 
