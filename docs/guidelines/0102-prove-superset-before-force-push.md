@@ -22,3 +22,9 @@ tree missing from the new, and each old patch's content present.
 
 "The commits look similar" is not proof, and a force-push without the old
 ref is irreversible.
+
+## How to apply
+
+This is a maintainer-only operation on a vendored fork's patch line (GL-0099).
+It is not about pull-request branches, and an agent never force-pushes a fork
+(GL-0156).
