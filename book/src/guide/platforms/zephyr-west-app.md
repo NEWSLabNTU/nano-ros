@@ -483,17 +483,16 @@ and add its parent directory to `NROS_INTERFACE_SEARCH_PATH`.
 ### Finish a Rust application
 
 A Rust application writes `package.xml` and `prj.conf` as above, then swaps
-the C++ API for the Rust one in `prj.conf`. `build.rs` hands the Kconfig
-values, among them the locator and the domain, to the crate:
+the C++ API for the Rust one. `build.rs` hands the Kconfig values, such as
+the locator and domain, to the crate:
 
-```bash probe=47 track=installed variant=west-app-rust
-sed -i -e '/^CONFIG_NROS_CPP_API=y$/d' -e '/^CONFIG_STD_CPP17=y$/d' \
-    apps/my_app/prj.conf
-```
-
-```text probe=47 track=installed variant=west-app-rust append=apps/my_app/prj.conf
-CONFIG_RUST=y
-CONFIG_NROS_RUST_API=y
+```diff probe=47 track=installed variant=west-app-rust edit=apps/my_app/prj.conf
+ CONFIG_NROS=y
+-CONFIG_NROS_CPP_API=y
+-CONFIG_STD_CPP17=y
++CONFIG_RUST=y
++CONFIG_NROS_RUST_API=y
+ CONFIG_NROS_RMW_ZENOH=y
 ```
 
 `nros configure`, run in the application directory, generates the Rust types

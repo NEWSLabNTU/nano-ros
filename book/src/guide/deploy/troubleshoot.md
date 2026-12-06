@@ -55,7 +55,8 @@ image names at start-up; the knobs are in
 (`_Z_ERR_TRANSPORT_TX_FAILED`), then `-73` (`_Z_ERR_SESSION_CLOSED`).
 
 **Fix:** compare the zenoh on both sides. nano-ros does not pin the router,
-because the router is the one ROS ships:
+because the router is the one ROS ships. The header and the package list
+both run long, so `grep` picks out the one line of each you need:
 
 ```bash
 grep 'define ZENOH_C ' \
