@@ -1185,9 +1185,18 @@ ref = "3817421398db47bdef164aa47fd7cbbd8d82ae3a"
 # native+host RMW links). Same fork pin. Named `cyclonedds-src` so board/rmw
 # package refs to `cyclonedds` keep resolving unambiguously to the tool.
 # Provisioned by `nros setup --source cyclonedds-src`.
+#
+# Issue 2533 -- `interop` marks a pin that is an INTEROP decision: an override
+# that replaces the pinned tree is announced by every build road (a
+# `cargo:warning`, a cmake STATUS line, `nros locate --why`). This is the only
+# row marked. zenoh-pico is pinned for its fork patches, and its wire protocol
+# is stable across 1.x, so any 1.x tree still talks to ROS's zenoh router
+# (issue 0291). The XRCE client talks to OUR agent, not to a ROS peer; PX4 and
+# NuttX are the targets themselves; rosidl only converts .msg files to IDL.
 [source.cyclonedds-src]
 env = "CYCLONEDDS_SOURCE_DIR"
 version = "0.10.5-nros1"
+interop = "an image must speak the Cyclone DDS that ROS 2 ships (rmw_cyclonedds_cpp, 0.10.5)"
 dest = "third-party/dds/cyclonedds"
 submodule = "third-party/dds/cyclonedds"
 git = "https://github.com/NEWSLabNTU/cyclonedds.git"

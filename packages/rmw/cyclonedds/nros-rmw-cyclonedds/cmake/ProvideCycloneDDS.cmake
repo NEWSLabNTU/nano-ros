@@ -114,7 +114,18 @@ macro(nros_provide_cyclonedds)
         endif()
         if(CycloneDDS_FOUND)
             set(NROS_CYCLONEDDS_PROVENANCE "find_package")
-            message(STATUS "nano-ros: CycloneDDS via find_package (${CycloneDDS_DIR})")
+            # Issue 2533 -- when the locate step announced a source tree that
+            # overrides the interop pin (`NanoRosLocate.cmake`), say that tree
+            # is not the one this build links.
+            get_property(_nros_cdds_announced GLOBAL PROPERTY
+                _NROS_LOCATE_INTEROP_SAID_CYCLONEDDS_SRC)
+            if(_nros_cdds_announced)
+                message(STATUS "nano-ros: CycloneDDS via find_package (${CycloneDDS_DIR}); "
+                    "the source tree ${CYCLONEDDS_SOURCE_DIR} is not built")
+            else()
+                message(STATUS "nano-ros: CycloneDDS via find_package (${CycloneDDS_DIR})")
+            endif()
+            unset(_nros_cdds_announced)
         elseif(CYCLONEDDS_SOURCE_DIR AND EXISTS "${CYCLONEDDS_SOURCE_DIR}/CMakeLists.txt")
             # sccache — route the Cyclone C/C++ compiles through sccache so the
             # objects become cache hits across example build trees instead of a

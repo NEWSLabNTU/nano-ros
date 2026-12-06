@@ -212,6 +212,32 @@ fn row_key(name: &str) -> String {
 /// Issue 3029 -- the prefix of a row's watch list in the cmake output.
 pub(crate) const WATCH_PREFIX: &str = "NROS_LOCATE_WATCH_";
 
+/// Issue 2533 -- the prefix of an interop row's facts in the cmake output.
+pub(crate) const INTEROP_PREFIX: &str = "NROS_LOCATE_INTEROP_";
+
+/// Issue 2533 -- what `NanoRosLocate.cmake` needs to judge an override the
+/// ladder never saw (a `-D<VAR>`): why the pin is an interop decision, the pin
+/// as a person reads it, and the trees that ARE the pin. Printed for every
+/// interop row, located or not, so a `-D` over an unprovisioned tree is
+/// judged too.
+fn print_interop_facts(name: &str, row: &Row, ctx: &Ctx, why: &str) {
+    let key = row_key(name);
+    println!("set({INTEROP_PREFIX}{key} \"{why}\")");
+    println!("set({INTEROP_PREFIX}NAME_{key} \"{name}\")");
+    println!(
+        "set({INTEROP_PREFIX}PIN_{key} \"{}\")",
+        locate::pin_label(row)
+    );
+    let pinned: Vec<String> = locate::pinned_trees(row, ctx)
+        .iter()
+        .map(|p| p.display().to_string())
+        .collect();
+    println!("set({INTEROP_PREFIX}PINNED_{key} \"{}\")", pinned.join(";"));
+    if let Some(env) = &row.env {
+        println!("set({INTEROP_PREFIX}ENV_{env} \"{key}\")");
+    }
+}
+
 pub fn run(args: Args) -> Result<()> {
     // Asks nothing of the SDK index: a stamp under the project.
     if args.names.first().map(String::as_str) == Some("configured") {
@@ -272,6 +298,9 @@ pub fn run(args: Args) -> Result<()> {
     // put every submodule root in the index on every configure's rerun edge.
     let mut row_inputs: Vec<(String, Vec<PathBuf>)> = Vec::new();
     for name in &names {
+        // Issue 2533 -- the announcement an interop override earns, when the
+        // ladder's answer is one.
+        let mut interop_note: Option<String> = None;
         let answer: Result<(PathBuf, Vec<locate::Step>), String> = match name.as_str() {
             "store" => Ok((
                 store.clone(),
@@ -327,8 +356,14 @@ pub fn run(args: Args) -> Result<()> {
                     }
                 }
                 row_inputs.push((name.clone(), watched));
+                if let (Format::Cmake, Some(why)) = (args.format, row.interop.as_deref()) {
+                    print_interop_facts(name, &row, &ctx, why);
+                }
                 match locate::resolve(&row, &ctx) {
-                    Ok(a) => Ok((nros_build_paths::canonical(&a.path), a.trace)),
+                    Ok(a) => {
+                        interop_note = locate::interop_override(&row, &ctx, &a);
+                        Ok((nros_build_paths::canonical(&a.path), a.trace))
+                    }
                     Err(r) => Err(r.to_string()),
                 }
             }
@@ -354,6 +389,11 @@ pub fn run(args: Args) -> Result<()> {
                             // NAME, so its inputs are watched when it is asked.
                             println!("set(NROS_LOCATE_ENV_ROW_{env} \"{}\")", row_key(name));
                         }
+                        // Issue 2533 -- printed by `NanoRosLocate.cmake` when
+                        // a configure asks for this row.
+                        if let Some(note) = &interop_note {
+                            println!("set({INTEROP_PREFIX}NOTE_{} \"{note}\")", row_key(name));
+                        }
                     }
                 }
                 if args.why {
@@ -364,6 +404,9 @@ pub fn run(args: Args) -> Result<()> {
                             s.saw,
                             if s.chosen { "        <- chosen" } else { "" }
                         );
+                    }
+                    if let Some(note) = &interop_note {
+                        eprintln!("  {:<10} {note}", "interop");
                     }
                 }
             }

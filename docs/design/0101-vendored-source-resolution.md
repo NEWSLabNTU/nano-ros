@@ -420,7 +420,7 @@ BSP developers"*.
 ## 8. Open questions
 
 Questions 1 and 3 moved to
-[issue 2533](../issues/2533-vendored-source-override-announce-and-unread-links-keys.md)
+[issue 2533](../issues/archived/2533-vendored-source-override-announce-and-unread-links-keys.md)
 when this RFC became Stable (2026-11-14); question 2 was answered by issue
 1560's resolution. The list as it stood:
 
