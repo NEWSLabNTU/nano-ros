@@ -4,7 +4,8 @@ title: Activate the environment after cloning, entering a worktree or switching 
 category: F
 status: active
 source: []
-gate: convention
+gate:
+- activate-shells
 nets: []
 incidents:
 - 466

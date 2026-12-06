@@ -8,6 +8,7 @@ status: active
 source: []
 gate:
 - tier-preconditions
+- submodule-drift
 nets: []
 incidents:
 - 1366

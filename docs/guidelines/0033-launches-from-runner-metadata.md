@@ -7,7 +7,8 @@ legacy:
 status: active
 source:
 - rfc-0065
-gate: convention
+gate:
+- qemu-one-ladder
 nets: []
 incidents:
 - 1525

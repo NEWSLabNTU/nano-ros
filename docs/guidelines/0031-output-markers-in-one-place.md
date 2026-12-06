@@ -6,7 +6,8 @@ legacy:
 - E7
 status: active
 source: []
-gate: convention
+gate:
+- readiness-marker-literals
 nets:
 - git grep -nE '"Received:"|"I heard"|"Publishing:"' -- packages/testing/nros-tests/tests
 incidents: []
