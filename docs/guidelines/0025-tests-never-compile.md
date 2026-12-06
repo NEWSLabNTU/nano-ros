@@ -37,6 +37,8 @@ compile-check fixture cells. For a new fixture resolver, read that it reaches
 the staleness probe (`require_prebuilt_binary` and the
 `*-fixture-stale.sh` class).
 
+A test that cannot find its fixture fails the way GL-0026 says.
+
 A "must it FAIL to compile?" check follows the same rule: a `*-verdict`
 fixture row records the exit code and stderr, and the test asserts them (issue
 1620).

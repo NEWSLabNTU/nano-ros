@@ -14,14 +14,13 @@ How to run an audit, the severity scale and the gate-reach method are in
 
 | Guideline | Legacy | Rule | Gate | Nets |
 | --- | --- | --- | --- | --- |
-| [GL-0002](../guidelines/0002-cmake-no-copy-paste-drift.md) | A1 | CMake logic lives in one file, not copies that diverge | convention | 0 |
 | [GL-0003](../guidelines/0003-cmake-truthiness-not-strequal-empty.md) | A2 | Test a maybe-unset CMake variable for truth, not `STREQUAL ""` | convention | 1 |
 | [GL-0004](../guidelines/0004-cmake-version-floor.md) | A3 | CMake features respect the 3.22 floor | convention | 0 |
 | [GL-0005](../guidelines/0005-cmake-relative-emitted-paths.md) | A4 | Emitted CMake paths are relative | convention | 0 |
-| [GL-0006](../guidelines/0006-cmake-no-cache-pollution.md) | A5 | No cache-variable collisions or scattered `find_program` | convention | 0 |
+| [GL-0006](../guidelines/0006-cmake-no-cache-pollution.md) | A5 | CMake cache variables are named so they cannot collide | convention | 0 |
 | [GL-0071](../guidelines/0071-no-clang-format-on-cmake-templates.md) | — | Never clang-format `cmake/templates/` | convention | 0 |
 | [GL-0073](../guidelines/0073-cmake-dir-capture-cache-internal.md) | — | A CMake module that captures its own directory uses `CACHE INTERNAL` | convention | 0 |
-| [GL-0074](../guidelines/0074-find-program-paths-not-hints.md) | — | Fallback locations for `find_program` go in `PATHS`, not `HINTS` | convention | 0 |
+| [GL-0074](../guidelines/0074-find-program-paths-not-hints.md) | — | A tool is found once, by one `find_program` that searches | `cmake-find-program-shadowed` | 0 |
 | [GL-0075](../guidelines/0075-case-normalize-cmake-enum-args.md) | — | Case-normalize enum-like CMake arguments first | convention | 0 |
 | [GL-0076](../guidelines/0076-sources-keyword-after-multivalue.md) | — | Verbs take an explicit `SOURCES` keyword | convention | 0 |
 | [GL-0077](../guidelines/0077-toolchain-files-never-removed.md) | — | A file under `cmake/toolchain/` is never renamed away or deleted | `toolchain-paths-persist` | 0 |
@@ -39,7 +38,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0008](../guidelines/0008-ffi-boundary-repr-c.md) | B2 | FFI types are `#[repr(C)]`, and symbols are defined once | `ffi-struct-mirrors`, `platform-abi-mirror`, `board-abi-mirror` | 0 |
 | [GL-0009](../guidelines/0009-no-unwrap-on-embedded-runtime.md) | B3 | No `unwrap`, `expect` or `panic!` on embedded runtime paths | convention | 0 |
 | [GL-0010](../guidelines/0010-no-dead-code-sprawl.md) | B4 | Dead code is removed, not allowed | convention | 0 |
-| [GL-0011](../guidelines/0011-core-crates-no-std.md) | B5 | Core crates stay `no_std` | `no-std-stdio` | 1 |
+| [GL-0011](../guidelines/0011-core-crates-no-std.md) | B5 | Core crates stay `no_std` | `std-census` | 1 |
 | [GL-0012](../guidelines/0012-cpp-headers-freestanding.md) | B5 | C and C++ headers stay freestanding-compatible | `cpp-freestanding-includes` | 0 |
 | [GL-0013](../guidelines/0013-no-magic-numbers.md) | B6 | No magic numbers | convention | 1 |
 | [GL-0014](../guidelines/0014-debug-output-is-level-gated.md) | B7 | Debug output is behind a log level | convention | 1 |
@@ -90,7 +89,6 @@ How to run an audit, the severity scale and the gate-reach method are in
 
 | Guideline | Legacy | Rule | Gate | Nets |
 | --- | --- | --- | --- | --- |
-| [GL-0023](../guidelines/0023-codegen-templates-do-not-drift.md) | D1 | Codegen templates do not drift apart | convention | 0 |
 | [GL-0024](../guidelines/0024-per-field-capacity-in-both-generators.md) | D2 | Both generators implement RFC-0033 per-field capacity | convention | 0 |
 
 ## E. Testing
@@ -99,14 +97,13 @@ How to run an audit, the severity scale and the gate-reach method are in
 | --- | --- | --- | --- | --- |
 | [GL-0025](../guidelines/0025-tests-never-compile.md) | E1 | Tests never compile; they resolve prebuilt fixtures and check staleness | convention | 1 |
 | [GL-0026](../guidelines/0026-no-pass-on-unmet-precondition.md) | E2 | A test never passes because a precondition is unmet | `no-vacuous-tests` | 0 |
-| [GL-0027](../guidelines/0027-tests-named-by-behaviour.md) | E3 | Tests are named by behaviour, never by phase | convention | 1 |
+| [GL-0027](../guidelines/0027-tests-named-by-behaviour.md) | E3, E9 | Tests and test files are named by behaviour, never by phase | convention | 1 |
 | [GL-0028](../guidelines/0028-ignored-tests-name-their-issue.md) | E4 | Every ignored test names its reason and issue | convention | 1 |
 | [GL-0029](../guidelines/0029-coverage-matrix-has-a-lane-per-cell.md) | E5 | Every supported RMW × language × platform cell has a runtime lane | convention | 0 |
 | [GL-0030](../guidelines/0030-e2e-lanes-are-matrix-cells.md) | E6 | Runtime e2e lanes are cells of the declared matrix | `test:packages/testing/nros-tests/tests/matrix_fixture_coverage.rs` | 0 |
 | [GL-0031](../guidelines/0031-output-markers-in-one-place.md) | E7 | Output markers live in `output.rs` | convention | 1 |
 | [GL-0032](../guidelines/0032-ports-and-domains-from-the-allocator.md) | E8 | Ports and ROS domains come from the one allocator | convention | 1 |
 | [GL-0033](../guidelines/0033-launches-from-runner-metadata.md) | E9 | Runtime launches come from the framework's runner metadata | convention | 0 |
-| [GL-0034](../guidelines/0034-no-phase-named-test-files.md) | E9 | Test files are not named for a phase or wave | convention | 0 |
 | [GL-0035](../guidelines/0035-every-test-in-a-lane-and-tier.md) | E10 | Every test belongs to a lane, and every lane to a tier | `required-features-reachable`, `tier-has-ci-owner`, `skippable-tests-tolerant` | 0 |
 | [GL-0036](../guidelines/0036-setup-build-test-chain-is-honest.md) | E11 | `setup → build → test` is complete for each scope | `preconditions-provisioned`, `tier-preconditions`, `lane-contracts`, `test-precondition-guards`, `no-vacuous-tests`, `out-of-lane-deselected`, `workflow-doctor-after-setup`, `test:packages/testing/nros-tests/tests/lane_build_covers_run.rs` | 0 |
 | [GL-0070](../guidelines/0070-native-sim-pairs-distinct-seed.md) | — | Give each process of a native_sim pair its own `--seed` | convention | 0 |
@@ -115,7 +112,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0111](../guidelines/0111-no-test-retries.md) | — | No test retries: fix the start race | `nextest-no-retries`, `gate-tests-nextest` | 0 |
 | [GL-0112](../guidelines/0112-west-leaf-names-are-modelled.md) | — | A Zephyr west leaf's build-dir name is one the manifest models | `west-leaf-vocabulary` | 0 |
 | [GL-0113](../guidelines/0113-read-stale-verdict-probe-lines.md) | — | Read a STALE verdict's `probe:` and NOT RUN lines before believing it | `staleness-probe-exemptions` | 0 |
-| [GL-0114](../guidelines/0114-check-fixture-age-before-filing.md) | — | Before filing from a failing fixture, check its age and rerun it solo | convention | 0 |
+| [GL-0114](../guidelines/0114-check-fixture-age-before-filing.md) | — | Before filing or calling a red flaky, check the fixture's age and rerun it solo | convention | 0 |
 | [GL-0115](../guidelines/0115-delete-nextest-override-with-target.md) | — | Delete a test target's nextest override with the target | `nextest-binary-filters` | 0 |
 | [GL-0142](../guidelines/0142-dds-isolation-both-sides.md) | — | Pin both sides of a DDS pair to loopback, or neither | `dds-isolation-symmetry` | 0 |
 | [GL-0143](../guidelines/0143-ros2-queries-without-daemon.md) | — | A graph-reading `ros2` query runs with `--no-daemon` | `ros2-daemon-queries` | 0 |
@@ -130,20 +127,20 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0038](../guidelines/0038-bootstrap-is-idempotent.md) | F2 | Bootstrap is idempotent and never uses `sudo` | convention | 0 |
 | [GL-0039](../guidelines/0039-bootstrap-docs-match-reality.md) | F3 | Setup docs match what the scripts do | convention | 0 |
 | [GL-0040](../guidelines/0040-dependencies-through-package-xml.md) | F4 | Dependencies are declared in `package.xml` and resolved through one list | `prereq-roles`, `rosdep-snapshot`, `dist-runtime-deps`, `workflow-indexed-apt`, `sysdep-remedies` | 1 |
-| [GL-0064](../guidelines/0064-activate-after-clone.md) | — | After cloning, activate the environment | convention | 0 |
+| [GL-0064](../guidelines/0064-activate-after-clone.md) | — | Activate the environment after cloning, entering a worktree or switching branch | convention | 0 |
 | [GL-0065](../guidelines/0065-router-through-the-helpers.md) | — | Find, start and name the zenoh router through the helpers | `zenohd-flag-invocations` | 0 |
 | [GL-0104](../guidelines/0104-launch-resolver-absolute-path.md) | — | Init `play_launch` non-recursively and call the resolver by absolute path | convention | 0 |
 | [GL-0118](../guidelines/0118-pair-a-hand-started-router.md) | — | A router started by hand runs with its own zenoh library | convention | 0 |
 | [GL-0119](../guidelines/0119-dist-floor-is-measured.md) | — | A dist row's floor is measured off the artifact | `dist-floors` | 0 |
 | [GL-0120](../guidelines/0120-zephyr-modules-from-the-index.md) | — | Zephyr modules are edited in the index; the west manifests mirror it | `zephyr-module-allowlist` | 0 |
-| [GL-0138](../guidelines/0138-store-paths-are-constructed.md) | — | SDK store paths are constructed from the pin, never enumerated | `sdk-store-not-enumerated`, `cmake-find-program-shadowed` | 0 |
+| [GL-0138](../guidelines/0138-store-paths-are-constructed.md) | — | SDK store paths are constructed from the pin, never enumerated | `sdk-store-not-enumerated` | 0 |
 | [GL-0154](../guidelines/0154-cli-closure-is-generated.md) | — | The CLI freshness closure is generated, not walked | `cli-source-dirs`, `stale-cli-attribution` | 0 |
 
 ## G. Repo hygiene & self-containment
 
 | Guideline | Legacy | Rule | Gate | Nets |
 | --- | --- | --- | --- | --- |
-| [GL-0041](../guidelines/0041-submodules-clean-and-pinned.md) | G1 | Submodules sit at their pin, unedited | `tier-preconditions` | 0 |
+| [GL-0041](../guidelines/0041-submodules-clean-and-pinned.md) | G1 | A submodule checkout carries no uncommitted edits | `tier-preconditions` | 0 |
 | [GL-0042](../guidelines/0042-count-with-git-not-find.md) | G1 | Count with `git ls-files` or `git grep`, never `find` from the root | `repo-root-walk-scope` | 0 |
 | [GL-0043](../guidelines/0043-no-host-absolute-paths.md) | G2 | No build-host absolute paths in sources | convention | 1 |
 | [GL-0044](../guidelines/0044-packages-are-self-contained.md) | G2 | Packages are self-contained, colcon-style | `template-copy-out`, `example-cargo-dirs` | 3 |
@@ -151,7 +148,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0046](../guidelines/0046-todo-density.md) | G3 | TODO, FIXME and HACK markers name their issue | convention | 1 |
 | [GL-0063](../guidelines/0063-vendored-trees-untouched.md) | — | Vendored trees and build output are not edited | convention | 0 |
 | [GL-0101](../guidelines/0101-submodule-two-shapes.md) | — | A submodule pins an untouched release or tracks our fork's patch branch | convention | 0 |
-| [GL-0103](../guidelines/0103-vendored-pin-is-a-decision.md) | — | A vendored submodule's pin is a decision, not a lag | convention | 0 |
+| [GL-0103](../guidelines/0103-vendored-pin-is-a-decision.md) | — | A vendored submodule's pin moves only with a stated reason | convention | 0 |
 | [GL-0126](../guidelines/0126-reroot-inherited-checkout-paths.md) | — | An inherited path into another checkout is re-rooted here | `inherited-checkout-paths` | 0 |
 | [GL-0127](../guidelines/0127-ask-git-for-its-layout.md) | — | Never model git's layout; ask `rev-parse --git-path` | `git-dir-layout-assumptions` | 0 |
 
@@ -167,12 +164,12 @@ How to run an audit, the severity scale and the gate-reach method are in
 
 | Guideline | Legacy | Rule | Gate | Nets |
 | --- | --- | --- | --- | --- |
-| [GL-0050](../guidelines/0050-no-duplicated-logic.md) | I1 | Logic is shared, not copied between crates | convention | 0 |
+| [GL-0050](../guidelines/0050-no-duplicated-logic.md) | I1, A1, D1 | Logic is written once and shared, never copied | convention | 0 |
 | [GL-0051](../guidelines/0051-code-follows-the-current-design.md) | I2 | Code follows the current design, not a superseded one | convention | 0 |
 | [GL-0052](../guidelines/0052-no-silent-fallbacks.md) | I3 | No silent fallbacks or swallowed errors | convention | 0 |
 | [GL-0053](../guidelines/0053-one-source-of-truth.md) | I4 | One fact, one source, derived everywhere else | `fixture-row-readers`, `fixture-row-rmw`, `guideline-restated` | 0 |
 | [GL-0054](../guidelines/0054-no-ifdef-thickets.md) | I5 | No platform `#ifdef` thickets | convention | 0 |
-| [GL-0055](../guidelines/0055-class-fixes-sweep-siblings.md) | I6 | A class fix sweeps every site, with one shared helper | convention | 0 |
+| [GL-0055](../guidelines/0055-class-fixes-sweep-siblings.md) | I6 | A class fix sweeps every site | convention | 0 |
 
 ## J. Copy-out examples
 
@@ -203,7 +200,6 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0085](../guidelines/0085-resolved-issue-digest-in-archive.md) | — | A resolved issue's digest goes in its archived file | `issue-index` | 0 |
 | [GL-0086](../guidelines/0086-no-git-stash-as-scratch.md) | — | Don't use `git stash` as a scratch buffer | convention | 0 |
 | [GL-0087](../guidelines/0087-no-submodule-deinit-in-worktree.md) | — | Never `git submodule deinit` in a linked worktree | convention | 0 |
-| [GL-0088](../guidelines/0088-re-source-activate-in-worktree.md) | — | After entering a worktree, re-source `activate.sh` and run `just setup-cli` | convention | 0 |
 | [GL-0089](../guidelines/0089-log-background-runs-to-files.md) | — | Write a background run's full log to a file | convention | 0 |
 | [GL-0090](../guidelines/0090-kill-by-pid.md) | — | Kill by PID, not by `pkill -f` on your own command line | convention | 0 |
 | [GL-0091](../guidelines/0091-zsh-glob-and-word-split.md) | — | In agent shells, guard globs and split lists explicitly | convention | 0 |
@@ -224,3 +220,4 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0125](../guidelines/0125-hook-scripts-clear-git-env.md) | — | A script a git hook reaches clears the inherited git environment | `hook-repo-side-effects` | 0 |
 | [GL-0128](../guidelines/0128-triage-a-red-lane-by-step.md) | — | Triage a red lane by the step that failed | `lane-stage-reporting` | 0 |
 | [GL-0129](../guidelines/0129-runner-deps-in-the-image.md) | — | A missing dependency on a self-hosted runner is fixed in its image | convention | 0 |
+| [GL-0156](../guidelines/0156-agent-fork-push-permissions.md) | — | An agent pushes a vendored fork only fast-forward, to its recorded branch | convention | 0 |

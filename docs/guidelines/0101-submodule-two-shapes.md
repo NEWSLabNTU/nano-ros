@@ -6,7 +6,8 @@ status: active
 source: []
 gate: convention
 nets: []
-incidents: []
+incidents:
+- 409
 since: 2026-12
 ---
 
@@ -28,5 +29,9 @@ months stale.
 ## How to apply
 
 A repository we author (`play_launch`, `px4-rs`) has no upstream, so its
-`main` is the line. Resolve a pin's branch by containment (`git merge-base
+`main` is the line, and its pin tracks its latest `main`: a lag there is just
+a lag. After advancing `play_launch`, run `just setup-launch-resolve` and `just
+check submodule-pinned-locks` (issue 0409).
+
+Resolve a pin's branch by containment (`git merge-base
 --is-ancestor <pin> <branch>`), not by matching branch heads.

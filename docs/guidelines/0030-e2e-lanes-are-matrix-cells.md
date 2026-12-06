@@ -31,3 +31,8 @@ Hand-picked fixtures fall out of the coverage accounting.
 Detect a new `tests/*_e2e.rs` that spawns a fixture pair without
 consuming `matrix::CELLS` (baked cells) or `interop::CELLS` (peer and bridge
 cells, phase-324).
+
+The test-file count grows only with new matrix cells. Record the
+`nros-tests/tests/` file count in each findings log; an upward trend with no new
+matrix cells is a finding, since micro-test files multiply without adding
+coverage.

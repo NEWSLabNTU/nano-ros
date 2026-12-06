@@ -1,6 +1,6 @@
 ---
 guideline: 103
-title: A vendored submodule's pin is a decision, not a lag
+title: A vendored submodule's pin moves only with a stated reason
 category: G
 status: active
 source: []
@@ -8,17 +8,16 @@ gate: convention
 nets: []
 incidents:
 - 609
-- 409
 since: 2026-12
 ---
 
-# GL-0103 — A vendored submodule's pin is a decision, not a lag
+# GL-0103 — A vendored submodule's pin moves only with a stated reason
 
 ## Rule
 
 A vendored third-party submodule (cyclonedds, zenoh-pico, the RTOS kernels…)
 is never moved to "latest"; it moves only with a stated reason, after reading the
-index and RMW pin notes. A submodule we author tracks its latest `main`.
+index and RMW pin notes.
 
 ## Why
 
@@ -27,6 +26,4 @@ Cyclone tracks the version ROS ships; moving off it stops interoperating
 
 ## How to apply
 
-Whatever the kind, a submodule BEHIND the recorded pointer is fixed with `git
-submodule update <path>`. After advancing `play_launch`, run `just
-setup-launch-resolve` and `just check submodule-pinned-locks` (issue 0409).
+A submodule we author is the other case (GL-0101).

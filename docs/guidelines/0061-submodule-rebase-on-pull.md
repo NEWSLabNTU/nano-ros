@@ -12,6 +12,9 @@ since: 2026-12
 
 # GL-0061 — Rebase local submodule work when a pull moves its pointer
 
+Superseded by GL-0098 once the CLAUDE.md link moves; it is retired to
+`archived/` in the commit after that.
+
 ## Rule
 
 When a superproject pull advances a submodule pointer and the submodule

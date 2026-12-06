@@ -6,12 +6,10 @@ status: active
 source: []
 gate:
 - sdk-store-not-enumerated
-- cmake-find-program-shadowed
 nets: []
 incidents:
 - 500
 - 1546
-- 726
 since: 2026-12
 ---
 

@@ -726,8 +726,9 @@ Each rule lives in its guideline (`docs/guidelines/`, RFC-0147); the line here i
 - [GL-0058](docs/guidelines/0058-run-the-tier-the-diff-earns.md) before every push, run `just ci quick`; the diff picks the tier
 - [GL-0059](docs/guidelines/0059-rustfmt-is-nightly.md) format Rust with nightly `rustfmt`
 - [GL-0060](docs/guidelines/0060-never-merge-in-git.md) never create a merge commit
-- [GL-0061](docs/guidelines/0061-submodule-rebase-on-pull.md) rebase local submodule work when a pull moves its pointer
+- [GL-0098](docs/guidelines/0098-submodule-pins-move-forward.md) a submodule pin moves forward only; rebase local submodule work onto a moved pointer
 - [GL-0062](docs/guidelines/0062-push-fork-branch-first.md) push a vendored fork's branch before bumping its pointer
+- [GL-0156](docs/guidelines/0156-agent-fork-push-permissions.md) an agent pushes a vendored fork only fast-forward, to its recorded branch
 - [GL-0063](docs/guidelines/0063-vendored-trees-untouched.md) vendored trees and build output are not edited
 - [GL-0017](docs/guidelines/0017-generated-code-is-not-edited.md) generated code is never edited by hand
 - [GL-0044](docs/guidelines/0044-packages-are-self-contained.md) packages are self-contained, colcon-style
@@ -738,7 +739,7 @@ Each rule lives in its guideline (`docs/guidelines/`, RFC-0147); the line here i
 
 ### Platform Pitfalls
 
-- [GL-0064](docs/guidelines/0064-activate-after-clone.md) after cloning, activate the environment
+- [GL-0064](docs/guidelines/0064-activate-after-clone.md) activate the environment after cloning, entering a worktree or switching branch
 - [GL-0065](docs/guidelines/0065-router-through-the-helpers.md) find, start and name the zenoh router through the helpers
 - [GL-0007](docs/guidelines/0007-unsafe-has-safety-comment.md) every `unsafe` block has a `// SAFETY:` rationale
 - [GL-0066](docs/guidelines/0066-rtos-backend-registration-explicit.md) on an RTOS, register backends by an explicit call
@@ -801,7 +802,6 @@ Each rule lives in its guideline (`docs/guidelines/`, RFC-0147); the line here i
 - [GL-0085](docs/guidelines/0085-resolved-issue-digest-in-archive.md) a resolved issue's digest goes in its archived file
 - [GL-0086](docs/guidelines/0086-no-git-stash-as-scratch.md) don't use `git stash` as a scratch buffer
 - [GL-0087](docs/guidelines/0087-no-submodule-deinit-in-worktree.md) never `git submodule deinit` in a linked worktree
-- [GL-0088](docs/guidelines/0088-re-source-activate-in-worktree.md) after entering a worktree, re-source `activate.sh` and run `just setup-cli`
 - [GL-0089](docs/guidelines/0089-log-background-runs-to-files.md) write a background run's full log to a file
 - [GL-0090](docs/guidelines/0090-kill-by-pid.md) kill by PID, not by `pkill -f` on your own command line
 - [GL-0091](docs/guidelines/0091-zsh-glob-and-word-split.md) in agent shells, guard globs and split lists explicitly

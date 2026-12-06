@@ -98,7 +98,7 @@ cmake-reconfigure-remedy:
 cmake-log-level-export:
     @bash scripts/check/check-cmake-log-level-export.sh
 
-# guideline: GL-0138
+# guideline: GL-0074
 # Issue 0726 — `find_program(VAR ...)` is a NO-OP when VAR is already defined,
 # so the "initialise then search" spelling never searches. All three sites in
 # this tree paired it with a quiet fallback (FetchContent clone, "no SDK
