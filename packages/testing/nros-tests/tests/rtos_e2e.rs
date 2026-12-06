@@ -825,21 +825,23 @@ fn boot_budget(platform: Platform) -> Duration {
 /// today; it wants a soak, not a bigger e2e budget.
 const PUBSUB_MIN_SAMPLES: usize = 70;
 
-/// How long the pub/sub cell will wait for [`PUBSUB_MIN_SAMPLES`] samples.
+/// How long the pub/sub cell will wait for the listener's FIRST sample.
 ///
-/// The wait starts when the talker is spawned, so it has to cover that image's
-/// boot, its network wait and its session open BEFORE the first of the 60
-/// seconds of publishing — which is what the old talker window measured at
-/// ">15 s" on QEMU, and NuttX's cold arm-virt boot makes worse. Keyed on
-/// platform for the same reason [`boot_budget`] is: every term in that list is
-/// a property of the emulator and the board, not of the language.
+/// The wait starts when the listener reports ready, so it has to cover the
+/// talker's boot, its network wait and its session open BEFORE the first
+/// sample — which is what the old talker window measured at ">15 s" on QEMU,
+/// and NuttX's cold arm-virt boot makes worse. Keyed on platform for the same
+/// reason [`boot_budget`] is: every term in that list is a property of the
+/// emulator and the board, not of the language.
+///
+/// Until issue 3139 this one deadline also had to hold all
+/// [`PUBSUB_MIN_SAMPLES`] samples, so a slow start was paid for out of the
+/// session-life count: a ThreadX riscv64 pair that first delivered ~55 s late,
+/// then delivered 65 samples with no gap, failed as "delivery stopped
+/// part-way". The count now has its own budget, [`pubsub_span_budget`],
+/// started at the first sample. These values are unchanged, so the start
+/// headroom only grew; the price is wall clock on a cell that never delivers.
 fn pubsub_window(platform: Platform) -> Duration {
-    // Every arm carries +10 s over its pre-1056 value, because this deadline and
-    // `PUBSUB_MIN_SAMPLES` are COUPLED: the wait must cover the talker's boot
-    // plus one second per sample, so raising the count to 70 without raising the
-    // deadline would have spent 10 s of the headroom that absorbs a slow QEMU
-    // boot, and paid for it in flakes rather than in wall clock. Headroom is
-    // unchanged, which is the point.
     match platform {
         // Cold arm-virt boot + slirp; the pre-1013 cell already gave this
         // platform 3x the others.
@@ -848,6 +850,17 @@ fn pubsub_window(platform: Platform) -> Duration {
         Platform::ThreadxLinux => Duration::from_secs(100),
         _ => Duration::from_secs(130),
     }
+}
+
+/// How long the pub/sub cell will wait for [`PUBSUB_MIN_SAMPLES`] samples,
+/// counted from the listener's FIRST sample (issue 3139).
+///
+/// One second per sample (the talkers publish at 1 Hz) plus 30 s of slack for
+/// emulator jitter under a loaded runner. This is the half of the wait that
+/// measures session LIFE, so it is the same on every platform: a lapse or a
+/// drop shows as a shortfall here, and nothing about boot is charged to it.
+fn pubsub_span_budget() -> Duration {
+    Duration::from_secs(PUBSUB_MIN_SAMPLES as u64 + 30)
 }
 
 /// How many sessions the router may open during one pub/sub cell.
@@ -1345,14 +1358,43 @@ fn test_rtos_pubsub_e2e(
     // banner plus one ~40-byte line per second, so a 90 s wait leaves single-
     // digit kilobytes against a 64 KiB pipe buffer. A node that logs per-sample
     // at any real rate would need this drained in slices.
-    let listener_window = pubsub_window(platform);
+    //
+    // Issue 3139: the wait has TWO phases with different budgets. Phase 1 is
+    // "delivery starts" (the talker's boot, network wait and session open, and
+    // the routing that joins the pair), which a loaded runner can slip by tens
+    // of seconds. Phase 2 is "delivery lasts": PUBSUB_MIN_SAMPLES samples at
+    // 1 Hz, counted from the first sample this listener heard.
     let already_heard = count_pattern(&listener_boot, nros_tests::output::LISTENER_LOG_PREFIX);
-    let final_out = listener.collect_until_count(
-        nros_tests::output::LISTENER_LOG_PREFIX,
-        PUBSUB_MIN_SAMPLES.saturating_sub(already_heard),
-        listener_window,
+    let wait_start = std::time::Instant::now();
+    let first_out = if already_heard == 0 {
+        listener.collect_until(
+            nros_tests::output::LISTENER_LOG_PREFIX,
+            pubsub_window(platform),
+        )
+    } else {
+        String::new()
+    };
+    let heard_at_start =
+        already_heard + count_pattern(&first_out, nros_tests::output::LISTENER_LOG_PREFIX);
+    eprintln!(
+        "[{} {}] first sample {:.1?} after the listener was ready",
+        platform,
+        lang,
+        wait_start.elapsed()
     );
-    let full_listener = format!("{}{}", listener_boot, final_out);
+    // Nothing ever delivered: the assertion below says so with the whole
+    // transcript, and a second wait would only add its budget.
+    let final_out = if heard_at_start == 0 {
+        String::new()
+    } else {
+        listener.collect_until_count(
+            nros_tests::output::LISTENER_LOG_PREFIX,
+            PUBSUB_MIN_SAMPLES.saturating_sub(heard_at_start),
+            pubsub_span_budget(),
+        )
+    };
+    let full_listener = format!("{}{}{}", listener_boot, first_out, final_out);
+    let listener_window = wait_start.elapsed();
 
     // The talker has been publishing the whole time; scrape its transcript for
     // the log now that the listener's count is in. Bounded and NON-killing (the
@@ -1405,10 +1447,11 @@ fn test_rtos_pubsub_e2e(
     assert!(
         received >= PUBSUB_MIN_SAMPLES,
         "{} {} pubsub E2E failed — heard {} of the {} samples this cell requires \
-         (talker printed {} publish lines) within {:?}.\n\
-         {} samples at 1 Hz is {} SECONDS of session life: a shortfall means \
-         delivery stopped part-way, which is what a session that expires looks \
-         like from here (issue 0906/1013).\n\
+         (talker printed {} publish lines) in {:?} after the listener was ready.\n\
+         {} samples at 1 Hz is {} SECONDS of session life, counted from the first \
+         sample (issue 3139): a shortfall with delivery under way means it stopped \
+         part-way, which is what a session that expires looks like from here \
+         (issue 0906/1013); zero means it never started.\n\
          Router:   {} (listening on port {})\n\
          Talker:   {}\n\
          Listener: {}\n\
