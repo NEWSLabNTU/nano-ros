@@ -255,6 +255,16 @@ must print no `REFUSED` line once the 06:00 `run-matrix` finishes, about 10:30 U
    ([issue 3135](../issues/archived/3135-zephyr-cortex-m-pubsub-cell-kills-guest-at-one-marker.md)).
    The fix is on `main`, and the failed job ran once more.
 
+   That pairwise re-run had one more real failure, again a different test: the ThreadX
+   riscv64 C pub/sub cell heard 65 of 70 samples. They ran continuously from sample 56;
+   delivery started late, it did not stop early
+   ([issue 3139](../issues/archived/3139-rtos-pubsub-cell-budget-counts-from-spawn.md)).
+   Every test had now passed at least once at this head. The user ruled: no more re-runs.
+   Fix both tests on `main`, and let `release-lanes-green` judge each lane by its own job,
+   so that the pairwise job's red no longer refuses tier 1 and tier 2 from the same
+   dispatch. Then pick the fixes onto the branch and measure every lane once at the new
+   head.
+
 ### W4 -- publish (the user's step)
 
 - **Status:** OPEN, the user dispatches it.
