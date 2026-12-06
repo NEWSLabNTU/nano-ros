@@ -371,6 +371,7 @@ doc-commit-citations:
     printf '%s\n' "$out"
     exit "$rc"
 
+# guideline: GL-0099, GL-0101
 # phase-523 W4 — every fork the tree carries has a generated delta page
 # (docs/reference/forks/) that names the commit the superproject pins. A pin
 # moved without `python3 scripts/gen-fork-deltas.py` (which needs `gh`) is red

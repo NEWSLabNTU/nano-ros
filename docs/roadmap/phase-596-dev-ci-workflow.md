@@ -41,7 +41,7 @@ Measured before R1 and after R4. Each item says which metric it moves.
 - **Issue:** [#5199](https://github.com/NEWSLabNTU/nano-ros/issues/5199)
 - **Owner:** nros 139 (from nros 118, 2026-12-05).
 - `just ci quick [base]` (#5223, merged) is the step before a pull request goes ready: the diff
-  picks `check fast` alone, `check fast` plus clippy and the nextest `rdeps()` of the changed
+  picks (GL-0159) `check fast` alone, `check fast` plus clippy and the nextest `rdeps()` of the changed
   packages, or the full gate. Hosted CI must also be green at the head.
 - AGENTS.md "Agent Practices" and GL-0058 say an agent runs `just ci quick` before a pull request goes ready, and
   that the merge queue's run is the full verdict. A local full gate is described as a debugging

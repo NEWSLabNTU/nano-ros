@@ -1134,6 +1134,7 @@ knob-resolved-once:
 knob-single-reader:
     @python3 scripts/check/check-knob-single-reader.py
 
+# guideline: GL-0067
 [group("main")]
 literal-domain-id:
     @python3 scripts/check-literal-domain-id.py

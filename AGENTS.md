@@ -122,7 +122,7 @@ still is the implementation — it prints a deprecation for one release.
 - `just check`: formatting and clippy checks across Rust, C, C++, and Python surfaces.
 - `just ci quick`: the verb to run before a pull request goes ready
   ([GL-0058](docs/guidelines/0058-run-the-tier-the-diff-earns.md)). The diff
-  picks the tier: `check fast` alone for documentation, `check fast` plus clippy
+  picks the tier ([GL-0159](docs/guidelines/0159-the-diff-picks-the-tier.md)): `check fast` alone for documentation, `check fast` plus clippy
   and the nextest `rdeps()` of the changed packages for a diff inside packages,
   and `just ci gate` for anything else. `python3 scripts/ci/quick-scope.py
   --explain` previews the tier and the packages whose tests run, building
@@ -526,9 +526,10 @@ lanes are post-merge.
 The PR gate no longer compiles, so a compile error in your branch is caught by
 the merge queue, not by your PR, and there it ejects the pull requests batched
 with it. What keeps that rare is the step before ready,
-[GL-0058](docs/guidelines/0058-run-the-tier-the-diff-earns.md): its quick tier
-compiles, lints and unit-tests exactly the packages a diff can reach, and
-escalates to the full lane only for a diff it cannot scope. GL-0058 also says
+[GL-0058](docs/guidelines/0058-run-the-tier-the-diff-earns.md). Its quick tier
+([GL-0159](docs/guidelines/0159-the-diff-picks-the-tier.md)) compiles, lints
+and unit-tests exactly the packages a diff can reach, and escalates to the full
+lane only for a diff it cannot scope. GL-0159 also says
 what the local full gate is for: reproducing a queue red on the merged state
 (below).
 
@@ -723,7 +724,8 @@ Each rule lives in its guideline (`docs/guidelines/`, RFC-0147); the line here i
 
 ### Agent Practices
 
-- [GL-0058](docs/guidelines/0058-run-the-tier-the-diff-earns.md) before every push, run `just ci quick`; the diff picks the tier
+- [GL-0058](docs/guidelines/0058-run-the-tier-the-diff-earns.md) before every push or ready, run `just ci quick` green
+- [GL-0159](docs/guidelines/0159-the-diff-picks-the-tier.md) the diff picks the tier; there is no knob
 - [GL-0059](docs/guidelines/0059-rustfmt-is-nightly.md) format Rust with nightly `rustfmt`
 - [GL-0060](docs/guidelines/0060-never-merge-in-git.md) never create a merge commit
 - [GL-0098](docs/guidelines/0098-submodule-pins-move-forward.md) a submodule pin moves forward only; rebase local submodule work onto a moved pointer
@@ -803,7 +805,9 @@ Each rule lives in its guideline (`docs/guidelines/`, RFC-0147); the line here i
 - [GL-0086](docs/guidelines/0086-no-git-stash-as-scratch.md) don't use `git stash` as a scratch buffer
 - [GL-0087](docs/guidelines/0087-no-submodule-deinit-in-worktree.md) never `git submodule deinit` in a linked worktree
 - [GL-0089](docs/guidelines/0089-log-background-runs-to-files.md) write a background run's full log to a file
-- [GL-0090](docs/guidelines/0090-kill-by-pid.md) kill by PID, not by `pkill -f` on your own command line
+- [GL-0090](docs/guidelines/0090-kill-by-pid.md) kill only PIDs you started, never by pattern
+- [GL-0157](docs/guidelines/0157-scratch-repos-outside-checkout.md) a scratch repository or `TMPDIR` never sits inside a checkout
+- [GL-0158](docs/guidelines/0158-oneshot-scripts-in-scripts-oneshot.md) a one-shot script that is kept lives in `scripts/oneshot/`
 - [GL-0091](docs/guidelines/0091-zsh-glob-and-word-split.md) in agent shells, guard globs and split lists explicitly
 
 ## Editing a justfile recipe or a workflow `run:` block

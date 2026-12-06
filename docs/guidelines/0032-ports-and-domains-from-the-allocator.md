@@ -6,7 +6,8 @@ legacy:
 - E8
 status: active
 source: []
-gate: convention
+gate:
+- test-domain-assignment
 nets:
 - git grep -nE 'tcp/[0-9.]+:(7[0-9]{3}|17[0-9]{3})' -- packages/testing/nros-tests/tests
 incidents: []

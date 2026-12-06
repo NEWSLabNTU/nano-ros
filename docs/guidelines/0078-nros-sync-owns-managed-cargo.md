@@ -4,7 +4,7 @@ title: '`nros configure` owns a leaf''s managed cargo config'
 category: C
 status: active
 source:
-- rfc-0048
+- rfc-0098
 gate:
 - cargo-config-tracked
 nets: []

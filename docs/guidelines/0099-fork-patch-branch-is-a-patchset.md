@@ -4,7 +4,9 @@ title: A fork's patch branch is a patchset, rebased and never squashed
 category: L
 status: active
 source: []
-gate: convention
+gate:
+- fork-deltas
+- third-party-is-submodules
 nets: []
 incidents: []
 since: 2026-12

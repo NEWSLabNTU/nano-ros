@@ -196,6 +196,7 @@ no-vacuous-tests:
     @python3 scripts/check-no-vacuous-tests.py --self-test
     @python3 scripts/check-no-vacuous-tests.py
 
+# guideline: GL-0028
 # An `#[ignore]` in nros-tests names the issue that decides its fate. Nothing
 # runs those tests (`test-ignored` leaves nros-tests out: fixtures), so the
 # reason string is the only tracker. Four had none and could no longer pass.

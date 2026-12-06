@@ -190,7 +190,7 @@ scaffold-builds:
     bash scripts/check-scaffold-builds.sh --self-test
     bash scripts/check-scaffold-builds.sh
 
-# guideline: GL-0110
+# guideline: GL-0157
 # issue 2239 — the rule both build gates above and below use for their scratch
 # trees outside the checkout (`scripts/build/gate-scratch.sh`). A passing tree
 # goes at once. A failing one is kept until the next run of the same gate and
@@ -705,6 +705,7 @@ fixture-require:
 prebuilt-artifact-producers:
     @python3 scripts/check-prebuilt-artifact-producers.py
 
+# guideline: GL-0032
 # Issue 0580 — a test must ASSIGN its ROS domain, never name one: a literal is a
 # shared bus, and two concurrent runs colliding on it presents as WRONG DATA
 # rather than as a collision.

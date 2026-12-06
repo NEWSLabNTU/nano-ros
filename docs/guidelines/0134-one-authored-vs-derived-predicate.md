@@ -1,6 +1,6 @@
 ---
 guideline: 134
-title: Authored-versus-derived placement is decided by one predicate, per fact
+title: A sched task's placement is authored or derived per task, through one predicate
 category: C
 status: active
 source:
@@ -12,7 +12,7 @@ incidents:
 since: 2026-12
 ---
 
-# GL-0134 — Authored-versus-derived placement is decided by one predicate, per fact
+# GL-0134 — A sched task's placement is authored or derived per task, through one predicate
 
 ## Rule
 

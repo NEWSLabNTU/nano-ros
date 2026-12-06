@@ -4,7 +4,10 @@ title: A submodule pins an untouched release or tracks our fork's patch branch
 category: G
 status: active
 source: []
-gate: convention
+gate:
+- fork-deltas
+- third-party-is-submodules
+- submodule-pinned-locks
 nets: []
 incidents:
 - 409

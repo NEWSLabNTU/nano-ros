@@ -7,6 +7,7 @@ source:
 - rfc-0104
 gate:
 - cargo-registry-pins
+- leaf-lockfiles
 nets: []
 incidents: []
 since: 2026-12

@@ -6,7 +6,8 @@ legacy:
 - E4
 status: active
 source: []
-gate: convention
+gate:
+- nros-tests-ignore-reasons
 nets:
 - git grep -n '#\[ignore' -- packages/testing
 incidents: []

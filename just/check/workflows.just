@@ -12,6 +12,7 @@
 # `just/check.just` became the worst conflict surface in the tree at 48 of
 # 300 commits.
 
+# guideline: GL-0064
 # issue 0372 — `activate.sh` / `activate.fish` are SOURCED, so anything that
 # aborts them mid-file silently drops every export below the failure. Two
 # unmatched SDK-store globs did exactly that under zsh (fatal `nomatch`), on
@@ -96,7 +97,7 @@ ci-cli-from-source:
 ci-doc-workflow-refs:
     @python3 scripts/check-ci-doc-workflow-refs.py
 
-# guideline: GL-0058
+# guideline: GL-0159
 # `just ci gate` picks its tier from the diff (user ruling 2026-11-14): a
 # docs-only diff runs `check fast` alone. The classifier's cases include the
 # negative control (docs plus one `.rs` takes the full gate) and the Markdown a
@@ -109,7 +110,7 @@ gate-tier:
     @python3 scripts/ci/gate-tier.py --self-test
     @bash tests/gate-tier-diff-tests.sh
 
-# guideline: GL-0058
+# guideline: GL-0159
 # #5199 — `just ci quick`'s scope: which packages a diff touches, and
 # every case that must take the full gate instead (a script, a workspace-wide
 # input, a submodule pin, a path outside every package). Buildless.

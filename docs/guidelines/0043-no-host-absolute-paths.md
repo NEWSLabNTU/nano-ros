@@ -7,7 +7,8 @@ legacy:
 status: active
 source:
 - rfc-0075
-gate: convention
+gate:
+- absolute-paths
 nets:
 - git grep -nE '/home/|/Users/' -- packages examples cmake zephyr
 incidents: []
