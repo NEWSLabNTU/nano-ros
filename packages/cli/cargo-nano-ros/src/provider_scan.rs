@@ -40,46 +40,17 @@ use std::{
 
 use crate::package_xml::{PackageXml, Provision};
 
-/// Directory names never descended into. Build output and vendored trees, both
-/// of which contain `package.xml` files that are copies or third-party — and
-/// `third-party/` alone is large enough to dominate the walk.
-const PRUNED_DIRS: &[&str] = &[
-    ".git",
-    "target",
-    "build",
-    "install",
-    "log",
-    "third-party",
-    "generated",
-    "node_modules",
-];
-
-/// Build-root name PREFIXES, pruned like [`PRUNED_DIRS`] (issue 0645).
+/// Directory names never descended into besides build output
+/// ([`nros_pkg_index::is_build_output_dir`]): colcon's install and log trees,
+/// and vendored trees, both of which contain `package.xml` files that are
+/// copies or third-party. `third-party/` alone is large enough to dominate the
+/// walk.
 ///
-/// An exact-name list misses this tree's actual build roots, because almost
-/// none of them are called `build` or `target`: a workspace fixture build
-/// writes `build-workspace-fixtures/`, its FreeRTOS sibling
-/// `build-workspace-fixtures-freertos/`, and phase-340's shared cargo groups
-/// write `target-<coord>/`. Those are exactly the trees this list exists to
-/// skip, and the exact match walked straight into them.
-///
-/// Measured on `examples/workspaces/mixed`: the scan descended 7113
-/// directories, 3923 of them build output, paying four `stat`s each
-/// (`COLCON_IGNORE`, `AMENT_IGNORE`, `NROS_IGNORE`, `package.xml`). That is
-/// 34k `statx` calls with 86 % returning ENOENT — after the issue-0641 fix
-/// removed the subprocess cost, this was co-dominant with it.
-///
-/// A staged copy under a build root DOES contain real `package.xml` files, so
-/// the walk found them and they were not junk — they were duplicates of the
-/// source tree it had already scanned.
-///
-/// The cost of the rule: a real package directory may not be named `build-*`
-/// or `target-*`. That is already true by convention here (`build/` and
-/// `target/` are pruned outright, and `examples/**/target-*/` is globally
-/// gitignored), and the alternative — dropping an ignore marker into every
-/// build root as it is created — needs every creator to remember, which is the
-/// failure mode markers already have.
-const PRUNED_DIR_PREFIXES: &[&str] = &["build-", "target-"];
+/// Build output is the shared predicate's, not a list here (issue 0645 was an
+/// exact-name list that missed `build-workspace-fixtures/` and `target-<coord>/`:
+/// measured on `examples/workspaces/mixed`, 3923 of 7113 directories walked
+/// were build output, at four `stat`s each).
+const PRUNED_DIRS: &[&str] = &[".git", "install", "log", "third-party"];
 
 /// phase-581 W16 -- whether a walk of `outer` prunes `inner`: some directory
 /// from `inner` up to, but not including, `outer` holds `.colcon_workspace`,
@@ -99,10 +70,7 @@ pub fn behind_workspace_marker(inner: &Path, outer: &Path) -> bool {
 /// RFC-0064 R5 D2: boards were found by their own walk with its own rules,
 /// which is how a board came to have a descriptor and no announcement.
 pub fn is_pruned_dir(name: &str) -> bool {
-    PRUNED_DIRS.contains(&name)
-        || PRUNED_DIR_PREFIXES
-            .iter()
-            .any(|prefix| name.starts_with(prefix))
+    PRUNED_DIRS.contains(&name) || nros_pkg_index::is_build_output_dir(name)
 }
 
 // The marker list has one home, `nros-pkg-index` (the leaf crate every walk can

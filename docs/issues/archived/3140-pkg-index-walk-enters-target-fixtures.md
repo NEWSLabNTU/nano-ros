@@ -1,7 +1,8 @@
 ---
 id: 3140
 title: "`build_pkg_index` walks into `target-fixtures/`, so a cargo dir vanishing mid-walk fails `nros::main!` — and the error hides the io cause"
-status: open
+status: resolved
+resolved: 2026-12-06
 type: bug
 severity: low
 area: [cli, build]
@@ -91,3 +92,36 @@ rather than as a second edit to the same walk:
 
 Acceptance: a concurrent `just build qemu` of the rust workspace rows cannot
 fail in `build_pkg_index`, and a forced walk error names the path that failed.
+
+## Resolution
+
+Fixed in `nros-pkg-index`:
+
+- **One predicate for build output.** `nros_pkg_index::is_build_output_dir`
+  (exact `target`, `build`, `generated`, `metadata`, `node_modules`, and the
+  `target-` / `build-` prefixes) moved down from `nros-cli-core`, which now
+  re-exports it, into the leaf crate every package walk can reach. The package
+  index walk and the provider scan's prune both ask it, so `target-fixtures/`
+  is no longer walked by either. Neither kept its own exact-name list.
+- **An entry that vanishes mid-walk is skipped.** A walk error whose io kind is
+  `NotFound` below the root, and a `package.xml` gone between the walk and its
+  read, are treated as absent: what is not there holds no package. A missing
+  root is still an error.
+- **The io cause is in the message.** Any other walk error now reads
+  "walk workspace root `<root>` at `<path>`: <io error>", so a caller that
+  prints only the top line still says what failed.
+
+Tests in `nros-pkg-index`: a directory created and one removed by a hook
+during the walk (sorted, so the removal lands after the parent listed it)
+leaves the walk green with the packages still there; a missing root is still
+an error; a `target-fixtures/` tree holding a duplicate `package.xml` is not
+walked; and the predicate's names. Each was checked to fail with its part of
+the fix reverted.
+
+Package walks still outside the predicate, because they look for a Cargo crate
+or Rust sources, and a directory named `metadata` or `generated` can be source
+there (`packages/rmw/metadata` is a crate): `builder/discover.rs`
+`cargo_packages_by_walk`, `builder/knob_roads.rs`, `builder/owned_defines.rs`,
+`builder/paths.rs`, `cmd/board_examples.rs`, `cmd/board_facts.rs` and
+`cmd/build.rs` `find_package_named`. They are part of the source-root sweep
+that follows.
