@@ -405,6 +405,7 @@ pub fn cmakelists_finds_zephyr(dir: &Path) -> bool {
 #[allow(clippy::too_many_arguments)]
 pub fn resolve(
     workspace: &Path,
+    base_paths: &[PathBuf],
     entry_dir: &Path,
     nros_root: &Path,
     image_id: &str,
@@ -419,6 +420,7 @@ pub fn resolve(
     resolve_in(
         &rmws,
         workspace,
+        base_paths,
         entry_dir,
         nros_root,
         image_id,
@@ -435,6 +437,7 @@ pub fn resolve(
 pub fn resolve_in(
     rmws: &crate::orchestration::rmw_index::RmwIndex,
     workspace: &Path,
+    base_paths: &[PathBuf],
     entry_dir: &Path,
     nros_root: &Path,
     image_id: &str,
@@ -482,8 +485,10 @@ pub fn resolve_in(
         }
         // Issue 2704 -- the sibling: an enabled node interface whose runtime
         // types this backend cannot be given is refused, never booted without
-        // its services.
-        let search = std::env::var_os("NROS_INTERFACE_SEARCH_PATH");
+        // its services. Issue 3146 -- asked of the search path the build
+        // itself uses (the workspace's roots, then the exported value), never
+        // the process's variable alone, which leaves the workspace out.
+        let search = crate::cmd::configure::interface_search_path_for(workspace, base_paths);
         if let Some(refusal) = crate::orchestration::backend_link::runtime_interface_types_refusal(
             &resolved,
             sys,
@@ -1435,6 +1440,7 @@ mod tests {
 
         let app = resolve(
             &td.path().join("ws"),
+            &[],
             &entry,
             &nros_root,
             "zephyr",
@@ -1474,6 +1480,7 @@ mod tests {
         let app = resolve_in(
             &acme,
             &ws,
+            &[],
             &entry,
             &nros_root,
             "zephyr",
@@ -1512,6 +1519,7 @@ mod tests {
         let e = resolve_in(
             &acme,
             &ws,
+            &[],
             &entry,
             &nros_root,
             "zephyr",
@@ -1526,6 +1534,7 @@ mod tests {
         let e = resolve_in(
             &cargo_nano_ros::rmw_resolver::test_support::in_tree_index(),
             &ws,
+            &[],
             &entry,
             &nros_root,
             "zephyr",
@@ -1578,6 +1587,7 @@ mod tests {
             let app = resolve_in(
                 &acme,
                 &ws,
+                &[],
                 &entry,
                 &nros_root,
                 "zephyr",
@@ -1635,6 +1645,7 @@ mod tests {
 
         let app = resolve(
             &td.path().join("ws"),
+            &[],
             &entry,
             &nros_root,
             "zephyr",
@@ -1668,6 +1679,7 @@ mod tests {
         let app_for = |rmw: &str| {
             resolve(
                 &td.path().join("ws"),
+                &[],
                 &entry,
                 &nros_root,
                 "zephyr",
