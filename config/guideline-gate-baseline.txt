@@ -477,7 +477,6 @@ retired-store-vars
 retired-submodule-refs
 rfc-phase-tracking
 rmw-agnostic
-rmw-alloc-sites
 rmw-api-comparison
 rmw-backend-list
 rmw-choice
@@ -582,13 +581,11 @@ tiarmclang-image
 toolchain-change-reconfigure
 tracked-generated-codegen-version
 unignored-build-writes
-unsafe-census
 unwind-table
 upstream-edition
 user-surface
 user-surface-ids
 user-text-dev-verbs
-user-text-issue-ids
 vendor-fetch-pinned
 verdict-cli-refusal
 version-lockstep
