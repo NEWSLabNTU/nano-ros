@@ -144,3 +144,15 @@ rust_targets = ["thumbv7em-none-eabi"]
 # The board's RAM budget (issue 2194; the header above says why only this one).
 [knobs.entity]
 max_large_subscribers = 0
+
+# The nano-ros task stacks (`nros_thread_stacks`: the transport's read and
+# lease tasks, 32,896 B in a Rust talker) live in the 128 KiB DTCM, which
+# nothing else on this board uses. In sram0 they left the stock Rust talker
+# template 552 B of RAM, and the main stack its measured floor needs (issue
+# 2790) overflowed it. Stacks are CPU-private, so DTCM is the right tenant:
+# the knob's help has the rule. The main stack itself is the kernel's, and
+# stays in sram0. The sched-task pool follows (its knob defaults to this one).
+# A board rung, so an image may still turn it off (RFC-0049). It was a
+# `prj.conf` line until issue 3145: a registry knob there is refused.
+[knobs.zephyr]
+stacks_in_dtcm = true
