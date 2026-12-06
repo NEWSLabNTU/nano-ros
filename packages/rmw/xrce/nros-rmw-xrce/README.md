@@ -73,7 +73,7 @@ intentionally ships a smaller surface than the Rust impl:
   during read flag `overflow` and the read returns
   `NROS_RMW_RET_MESSAGE_TOO_LARGE` on the next poll.
 
-See `docs/roadmap/phase-115-runtime-transport-vtable.md` Appendix D
+See `docs/roadmap/archived/phase-115-runtime-transport-vtable.md` Appendix D
 §D.4 for the planned per-file split and §D.5 for risks.
 
 ## Building (scaffold)

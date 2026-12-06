@@ -108,4 +108,4 @@ probe-rs run --chip STM32F429ZITx target/thumbv7em-none-eabihf/release/stm32f4-r
 
 - `packages/reference/stm32f4-porting/polling/` - Simpler polling-based example
 - `examples/stm32f4/rust/standalone/smoltcp/` - smoltcp validation without zenoh
-- `docs/reference/embedded-integration.md` - Full embedded integration guide
+- `docs/design/archived/embedded-integration.md` - Full embedded integration guide
