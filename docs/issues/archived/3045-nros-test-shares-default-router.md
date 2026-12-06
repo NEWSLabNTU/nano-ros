@@ -1,16 +1,14 @@
 ---
 id: 3045
 title: "`nros test` joins whatever router is on the image's default locator, so two runs on one host cross-talk"
-status: open
+status: resolved
+resolved: 2026-12-07
 type: bug
 severity: medium
 area: [cli, test, run]
 related: [phase-578, 1009, 2315]
 found: 2026-11-30
 ---
-
-**Remaining (2026-12-06):**
-- Under a QEMU forward, the guest's gateway (`10.0.2.2` on every QEMU board) stays reachable inside the network: the forwarded router answered there. Traffic the gateway routes off-subnet is untested with the host alias moved.
 
 ## What happens
 
@@ -153,3 +151,35 @@ saw its own run's samples only. The bystander saw nothing. A stock
 `ros2 topic echo` received no sample from the nano-ros talker here, though
 `ros2 topic list` showed `/chatter` on the same router. That is the
 measurement's tool, not this issue, and is not investigated here.
+
+## Off-subnet routing under the moved alias (2026-12-06)
+
+The last open question was whether traffic the guest's gateway routes off
+its subnet still works once the run moves the host alias to `10.0.2.254`.
+Measured on `mps2-an385-freertos` (the talker example) with a router and a
+`demo_nodes_cpp listener` on `tcp/172.17.0.1:47613`, an address outside the
+guest's `10.0.2.0/24`, for 30 s:
+
+| `-nic` | listener samples |
+| --- | --- |
+| `user,model=lan9118` (control) | 30 |
+| `user,model=lan9118,host=10.0.2.254` (alias moved, nothing else) | 0 |
+| `user,model=lan9118,host=10.0.2.254,guestfwd=tcp:10.0.2.2:<port>-cmd:nros dev relay ...` (what `own` passes) | 30 |
+
+With the alias moved alone, nothing answers the guest's gateway address
+`10.0.2.2` and the guest reaches nothing off its subnet. The guest forward
+`own` always adds on `10.0.2.2` keeps that address answered, and off-subnet
+traffic then routes as in the control. So the moved alias is safe exactly
+when the forward is present, which is the only shape a run produces; a board
+whose `nic` states its own `net=` or `host=` is left alone.
+
+## Resolution
+
+`nros test` and `nros run --router own` start the run's own router on a
+free port and point the image at it: a host image through its session
+config, an emulated one through a QEMU guest forward of the address it
+dials (see "Host half" and "QEMU half"). A run that cannot be isolated is
+refused when `own` is asked for, and reported as `NOT isolated: <reason>`
+when `nros test` chose it. Two concurrent runs beside a bystander router saw
+only their own samples (Acceptance, 2026-12-06), and off-subnet routing
+under the moved alias works as above.
