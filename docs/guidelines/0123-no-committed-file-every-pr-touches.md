@@ -25,3 +25,10 @@ One shared committed file serializes the merge queue: one merge ejects
 every other entry (issues 0883/0884). A merge driver cannot fix it, because
 GitHub rebases queue entries server-side, where `.gitattributes` drivers do not
 run.
+
+## How to apply
+
+The issue list was the case that taught it. Since the migration it is not a
+file on any pull request's branch: issues are GitHub issues, and `just
+issues` reads a mirror that CI writes to its own `issues-mirror` branch, which
+no pull request touches (RFC-0149 D3).
