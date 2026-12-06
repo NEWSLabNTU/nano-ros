@@ -110,6 +110,7 @@ package-routing:
 # needs — which cfg gates a given `std::` line — and a second spelling of that
 # walk is the antipattern this repo keeps paying for. The counting path is
 # untouched; this is a separate mode, with its own `--self-test`.
+# guideline: GL-0168
 # issue 1236 / phase-450 W5 — the per-crate `unsafe` census, a shrink-only
 # ratchet. `forbid(unsafe_code)` (issue 1221) is a PROPERTY, so it fits the ten
 # crates at literal zero and says nothing about the 60-odd that legitimately
