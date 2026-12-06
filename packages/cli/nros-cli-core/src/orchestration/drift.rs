@@ -181,6 +181,14 @@ pub fn report(drifts: &[Drift]) -> String {
 }
 
 /// The tool kind: each `[tool.*]` the project lock records, against the index.
+///
+/// A recorded sha256 is judged against every dist the index names for the
+/// pinned version, not only this host's. One committed lock serves every host
+/// that builds the project, and it holds one sha256 per tool: the dist of
+/// whichever host last recorded it. An x86_64 sha256 read on an arm64 host
+/// names the same pin, so it is not drift (issue 3136: an arm64 lane was
+/// refused on two tools its build never used). Drift is a sha256 that names no
+/// dist of the pinned version.
 #[must_use]
 pub fn tool_drift(
     lock: &crate::orchestration::sdk_store::SdkLock,
@@ -199,7 +207,10 @@ pub fn tool_drift(
                 pinned: t.version.clone(),
             });
         } else if let (Some(have), Some(d)) = (&e.sha256, t.dist_for(host))
-            && !have.eq_ignore_ascii_case(&d.sha256)
+            && !t
+                .dist
+                .values()
+                .any(|pinned| have.eq_ignore_ascii_case(&pinned.sha256))
         {
             out.push(Drift::Tool {
                 name: name.clone(),
@@ -447,6 +458,51 @@ pub fn realign_or_reseed(dir: &Path, label: &str, pins_file: &Path) -> eyre::Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Issue 3136: one tool, pinned with a dist per host.
+    const TWO_HOST_INDEX: &str = "[tool.qemu]\nversion = \"11.0.0-nros8\"\n\
+         dist.linux-x86_64 = { url = \"https://example/q-x86_64.tar.zst\", sha256 = \"aa\" }\n\
+         dist.linux-arm64 = { url = \"https://example/q-arm64.tar.zst\", sha256 = \"bb\" }\n";
+
+    fn lock_recording(version: &str, sha256: &str) -> crate::orchestration::sdk_store::SdkLock {
+        toml::from_str(&format!(
+            "[tool.qemu]\nversion = \"{version}\"\nprovenance = \"prebuilt\"\n\
+             sha256 = \"{sha256}\"\n"
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_tool_hash_recorded_on_another_host_is_the_same_pin_not_drift() {
+        let index =
+            crate::orchestration::sdk_index::SdkIndex::parse(TWO_HOST_INDEX).expect("index");
+        // Recorded on x86_64, read on arm64 (and the other way round): no drift.
+        let x86 = lock_recording("11.0.0-nros8", "aa");
+        assert!(tool_drift(&x86, &index, "linux-arm64").is_empty());
+        assert!(
+            tool_drift(
+                &lock_recording("11.0.0-nros8", "BB"),
+                &index,
+                "linux-x86_64"
+            )
+            .is_empty()
+        );
+        assert!(tool_drift(&x86, &index, "linux-x86_64").is_empty());
+
+        // A hash that names no dist of the pinned version is still drift, on
+        // every host.
+        let stale = lock_recording("11.0.0-nros8", "cc");
+        for host in ["linux-x86_64", "linux-arm64"] {
+            let d = tool_drift(&stale, &index, host);
+            assert_eq!(d.len(), 1, "{host}: {d:?}");
+            assert!(d[0].to_string().contains("sha256 cc"), "{}", d[0]);
+        }
+        // So is another version.
+        assert_eq!(
+            tool_drift(&lock_recording("10.0.0", "aa"), &index, "linux-arm64").len(),
+            1
+        );
+    }
 
     /// A one-crate lock in cargo's format.
     fn lock_with(name: &str, version: &str) -> String {
