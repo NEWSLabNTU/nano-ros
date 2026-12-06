@@ -1,7 +1,7 @@
 ---
 id: 3134
 title: "check-max-frame no longer matches its own baseline rows on FreeRTOS and bare metal, so main is red with 31 \"new\" frames that did not grow"
-status: open
+status: resolved
 type: bug
 severity: high
 area: [stack-floor, build]
@@ -102,3 +102,44 @@ was removed on a measurement of another image.
 Measured logs: `just check max-frame` output from host 133 (main
 `a7aace07ce`). The per-image table for #5576, which measured the same
 images with that PR merged, is on #5576.
+
+## Resolution
+
+`scripts/check-max-frame.py` now reads a stored row and a measured symbol
+through one key:
+
+- **The instantiating crate always leaves the key.** It names where a copy
+  was made, never what the frame holds. The old rule dropped it only when
+  it was not ours, and a stored row's flattened `B_` there reads as "ours".
+  So the row kept a trailing `B_` that the measured symbol did not.
+- **A node package of an example or test fixture is a user crate.** Such
+  packages (`talker_pkg`, `listener_pkg`, `freertos_entry`, ...) live under
+  `examples/`, `fixtures/` or `bins/` inside `packages/`, so the by-name
+  ownership set counted them as ours, and issue 3072's erasure skipped
+  their instances. Their type and the consts it chose now erase to the
+  family (`install_in_with_launch_paramspKpKp...`). The frames the gate
+  judges as nano-ros's own are unchanged.
+- **The stored rows are re-keyed once at the values they carry.** One row
+  (`param_five_node_b`) could not be read back at all: the old key's
+  back-reference flattening had matched across the identifier `ParamB` and
+  the const `Kj2_`. It is keyed by hand as its family. Rows that now share
+  a family in one image keep the larger size, so every image's largest row
+  is unchanged.
+- **The bare-metal `create_action_client_with_callbacks_for_name` row is
+  restored at 4232 B**, the size measured on main. It was deleted by issue
+  2968's fix on a measurement of another image.
+
+The self-test builds its cases from real rustc v0 symbols:
+
+- A pre-3072 row of `install_in_with_launch_params<Talker, 2, 1, 0>`
+  (`_noise_free` alone, trailing `B_`) keys equal to the instance measured
+  after the consts moved, `<Talker, 1, 1, 0>` (`Kj1_KB1G_Kj0_`).
+- An instance over our own type drops its instantiating crate on the row
+  and on the symbol alike.
+- A fixture's node package erases.
+
+Each new check is red against the old code: the instantiating-crate rule
+alone, and the ownership rule alone.
+
+Not re-measured here: no image was built. Host 133 offered to re-run the
+FreeRTOS and bare-metal measurement on the fix.
