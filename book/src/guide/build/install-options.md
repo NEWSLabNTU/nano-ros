@@ -10,7 +10,6 @@ no network.
 
 A release carries everything a project needs: the `nros` CLI, and the library
 as source in its *SDK root*, which `nros build` compiles into your project.
-There is no prebuilt library, no system-wide install and no nano-ros clone.
 Its `nros-sdk-index.toml` pins every toolchain and SDK version `nros setup`
 provisions, so pinning nano-ros is pinning a release.
 
@@ -205,6 +204,13 @@ nros self update
 nros pin <newer>
 nros setup <board>
 nros build
+```
+
+`nros version`, run in the project, names an installed newer release:
+
+```text
+nros 0.6.0-nros10 (this project's pin, nros-toolchain.toml)
+newer installed: 0.6.0-nros12; adopt it with `nros pin 0.6.0-nros12`
 ```
 
 Take the toolchain versions the release pinned: its cross compilers, the

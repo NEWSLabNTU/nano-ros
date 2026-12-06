@@ -221,6 +221,13 @@ data: 'Hello World: 3'
   own router with `--router tcp/<address>:<port>`, or start none with
   `--router none`. A zenoh router already on the port needs nothing: `nros
   run` reuses it and says so.
+- **The run sees topics from another program's nodes.** `nros run` reused a
+  router that was already on the port. Pass `--router own`: the run then
+  starts a router of its own on a free port and never reuses one. A host
+  image is told that router's address in `NROS_LOCATOR`, and QEMU's user
+  network forwards an emulator's locator to it. An XRCE or serial link cannot
+  be served this way, and `nros run` refuses it with the reason. `nros test`
+  uses `--router own` for every test.
 - **The board boots but nothing arrives.** Check the locator with
   `--dry-run`. `10.0.2.2` means the host only from inside QEMU's user
   network; a board on a real network needs the router host's real address.

@@ -48,8 +48,7 @@ your RTOS yet, [add the platform](add-a-platform.md) first.
    `<nano_ros_provides kind="board" name="my-board"/>` announces that the
    board exists. nano-ros needs both. For a Zephyr board, add
    `--west-board <board>/<soc>/<variant>`; the command then also writes an
-   empty `prj.conf`. Outside a nano-ros source tree, `--workspace` is required
-   even with `--out-of-tree`.
+   empty `prj.conf`.
 
 2. Make the board reachable, and check that nano-ros finds it:
 
@@ -109,6 +108,14 @@ your RTOS yet, [add the platform](add-a-platform.md) first.
      `semihosting`), and for serial its `baud`, plus the `usb` id
      `nros bench scan` matches when the USB bridge is on the board.
 
+   A board nano-ros does not ship has no row in its SDK index, so name the
+   index packages `nros setup my-board` installs for it:
+
+   ```toml
+   [board.provisioning]
+   tools = ["freertos-kernel", "lwip"]
+   ```
+
    A Zephyr board with no MMU leaves `[knobs.memory] heap_bytes` out; see
    [Size the heap on Zephyr](../guide/build/configure-an-image.md#size-the-heap-on-zephyr).
 
@@ -156,9 +163,10 @@ your RTOS yet, [add the platform](add-a-platform.md) first.
    `west build` you run yourself names it with
    `ZEPHYR_EXTRA_MODULES="$(nros locate nano-ros)"`.
 
-6. Build and run an image on the board:
+6. Provision the board, then build and run an image on it:
 
    ```sh
+   nros setup my-board
    nros new sensor_ws --board my-board --template talker
    cd sensor_ws
    nros run sensor_node
@@ -171,8 +179,7 @@ your RTOS yet, [add the platform](add-a-platform.md) first.
 ## Example
 
 An STM32F429 with Ethernet, on bare metal, kept in its own repository. No
-nano-ros lane boots this chip, so its verification is yours: the board stays
-out of tree, and you upgrade nano-ros when you choose.
+nano-ros lane boots this chip, so verifying it is yours.
 
 ```tree
 my-stm32f4-board/
@@ -236,22 +243,20 @@ pub struct Config {
 }
 ```
 
-The cost of this board is the network driver. On an RTOS board, the RTOS
-brings up the NIC and nano-ros asks it for a socket. Here nothing does,
-so the MAC driver is part of your board: budget for it first.
+The cost of this board is the network driver: no RTOS brings up the NIC, so
+the MAC driver is part of your board. Budget for it first.
 
 ## Get your board into this book
 
-A board kept out of tree needs nothing more: it runs from its descriptor,
-with no support status, since nano-ros holds no evidence for it.
+A board kept out of tree runs from its descriptor and needs nothing more. It
+has no support status, since nano-ros holds no evidence for it.
 
-For nano-ros to carry a status for your board, contribute the board package
-and the commands that build, flash and run it, by an issue or a pull request
-on GitHub. The maintainers add the board's row to the board-support registry:
-where its image runs (nowhere, the host, an emulator or hardware)
-and how often. The status word on [Supported boards](../reference/supported-boards.md)
-is derived from those facts and never typed. A board gets a page in this book
-only with an emulator twin or a probe track that replays its chapter;
+For a status, contribute the board package and the commands that build,
+flash and run it, by an issue or a pull request on GitHub. The maintainers
+then add the board's row to the board-support registry, and
+[Supported boards](../reference/supported-boards.md) derives its status
+word from that row. A board gets a page in this book only with an emulator
+twin or a probe track that replays its chapter;
 [Board support levels](../reference/board-support-levels.md) explains each
 word.
 
@@ -268,6 +273,9 @@ owner word `my_stm32f4`: [the format](package-knobs.md).
 - **`no board named my-board`.** `NROS_EXTRA_BOARD_PATH` is unset in this
   shell, or names the package directory itself instead of the directory that
   holds it.
+- **``board `my-board` builds no image``, from `nros check`.** The package
+  has neither a CMake board module nor a board crate yet; `nros board new`
+  listed both under `next:`.
 - **The Zephyr build ignores the board.** `nano_ros_use_board()` ran after
   `find_package(Zephyr)`. Zephyr reads `BOARD` and the fragments during that
   call, so move it above.

@@ -86,12 +86,32 @@ on.
 Tests run one after another, since two can need the same port, router or
 emulator network.
 
-## A test shares the router
+## Each test gets a router of its own
 
-A test on the host or in an emulator uses the router at the image's
-locator, `tcp/127.0.0.1:7447` for a scaffolded image, as `nros run` does. It
-starts one there, or joins the one already listening, and then says it is
-reusing it. So a test run beside your own `zenohd` joins your graph: your
-nodes see the test's topics, and a test can pass on a line another process
-caused. Two `nros test` runs on one host share one router the same way. Stop
-your own router before you run the tests, and run one `nros test` at a time.
+A test never joins a zenoh router it did not start. For each test, `nros test`
+starts one on a free loopback port and stops it when the test ends:
+
+- A host process is told the router's address in `NROS_LOCATOR`.
+- An emulator still dials the address its image was built with. QEMU's user
+  network forwards that address to the test's own router.
+
+So your own `zenohd` can keep running on `7447` during a test run, and two
+`nros test` runs on one host do not see each other's topics.
+
+Some links cannot be isolated this way: an XRCE agent or a serial link, a
+real board, an emulator with no user network to forward, or an image that
+also reaches the host for something other than its router. Such a test uses
+the router at the image's locator, as `nros run` does, and its line and the
+summary say so:
+
+```text
+PASS  xrce_talker_bringup:linux        host                3.4 s
+      NOT isolated: the image's link is an XRCE agent's, and `own` starts a zenoh router only
+```
+
+A test that is NOT isolated can pass on a line another process caused. Stop
+your own router before you run it.
+
+`nros run --router own` asks for the same router by hand. Where `nros test`
+falls back and says NOT isolated, `nros run` refuses instead and names the
+reason.
