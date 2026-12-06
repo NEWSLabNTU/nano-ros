@@ -591,6 +591,8 @@ def self_test() -> None:
             "unknown section": SAMPLE + "\n## Notes\n\nx\n",
             "long rule": SAMPLE.replace("Do the thing.", "word " * (RULE_MAX_WORDS + 1)),
             "missing incident": SAMPLE.replace("incidents: []", "incidents: [9999]"),
+            "malformed GitHub incident": SAMPLE.replace("incidents: []", "incidents: [\"#x12\"]"),
+            "GitHub incident without its #": SAMPLE.replace("incidents: []", "incidents: [\"12a\"]"),
             "missing rfc": SAMPLE.replace("source: []", "source: [rfc-9999]"),
             "bad legacy id": SAMPLE.replace("legacy: [E2]", "legacy: [Z9]"),
             "retired outside archived": SAMPLE.replace("status: active", "status: retired"),
