@@ -4,7 +4,9 @@ title: A fork's patch branch is a patchset, rebased and never squashed
 category: L
 status: active
 source: []
-gate: convention
+gate:
+- fork-deltas
+- third-party-is-submodules
 nets: []
 incidents: []
 since: 2026-12
@@ -14,8 +16,9 @@ since: 2026-12
 
 ## Rule
 
-A vendored fork's patch branch is a readable patchset on a stable version:
-new work rebases onto its tip, and its commits are never squashed. An upstream
+A vendored fork's patch branch is a readable patchset on a stable version,
+with linear history: new work rebases onto its tip, and its commits are never
+squashed. An upstream
 contribution of the same fix is a separate line, cherry-picked onto our branch,
 never held back waiting for upstream.
 

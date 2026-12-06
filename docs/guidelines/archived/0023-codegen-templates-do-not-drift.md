@@ -4,7 +4,7 @@ title: Codegen templates do not drift apart
 category: D
 legacy:
 - D1
-status: active
+status: retired
 source: []
 gate: convention
 nets: []
@@ -13,6 +13,8 @@ since: 2026-12
 ---
 
 # GL-0023 — Codegen templates do not drift apart
+
+Superseded by GL-0050.
 
 ## Rule
 

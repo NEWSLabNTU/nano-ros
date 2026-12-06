@@ -52,6 +52,7 @@ export-f-closure:
 eyre-context-alias:
     @bash scripts/check-eyre-context-alias.sh
 
+# guideline: GL-0031
 # Issue 0481 — a readiness grep naming an AMBIGUOUS literal waits out its whole
 # timeout in silence and still passes. Buildless: reads sources only.
 [private]
@@ -327,6 +328,7 @@ artifact-path-literals:
 cmake-build-dir-literals:
     @python3 scripts/check/check-cmake-build-dir-literals.py
 
+# guideline: GL-0033
 # Issue 1851 — which QEMU binary runs is ONE ladder (QEMU_SYSTEM_<ARCH>,
 # build/qemu, the pinned store copy, PATH): `nros_qemu_bin` in
 # scripts/lib/qemu-bin.sh, `nros_tests::qemu::qemu_system_cmd` in Rust. This

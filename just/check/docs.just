@@ -371,6 +371,7 @@ doc-commit-citations:
     printf '%s\n' "$out"
     exit "$rc"
 
+# guideline: GL-0099, GL-0101
 # phase-523 W4 — every fork the tree carries has a generated delta page
 # (docs/reference/forks/) that names the commit the superproject pins. A pin
 # moved without `python3 scripts/gen-fork-deltas.py` (which needs `gh`) is red
@@ -785,6 +786,7 @@ rfc-phase-tracking:
 phase-item-status:
     @python3 scripts/check-phase-item-status.py
 
+# guideline: GL-0011
 # phase-359 W0 — the `std` census ratchet. Buildless (reads sources), so it
 # belongs in the fast tier next to the other convention gates.
 #

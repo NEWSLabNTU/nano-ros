@@ -49,6 +49,7 @@ cyclone-backend-sources:
 backend-dispatch-declared:
     @python3 scripts/check/check-backend-dispatch-declared.py
 
+# guideline: GL-0067
 # issue 0974 — `CONFIG_NROS_CYCLONEDDS_DOMAIN_ID` defaults to `NROS_DOMAIN_ID` so
 # the two knobs cannot split; pinning a literal breaks that link silently, which
 # is phase-180's split-brain (issue 0161). Both `nros new`'s template and the
@@ -488,6 +489,7 @@ zpico-connect-eintr:
 zenohd-flag-invocations:
     @python3 scripts/check-zenohd-flag-invocations.py
 
+# guideline: GL-0118
 # issue 2344 — the three router launchers (zenohd.sh, nros-tests'
 # zenohd_router.rs, `nros run`'s run_exec.rs) decide "is this ROS prefix
 # sourced?" in three spellings no shared helper reaches. They must all test
