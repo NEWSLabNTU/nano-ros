@@ -41,8 +41,10 @@ export RUSTC_WRAPPER := if NROS_SCCACHE_REAL == "" { "" } else { justfile_direct
 # this every C/C++ object of a cmake fixture compiled cold on every run while
 # only rustc hit the shared cache. An image the stack floor walks clears the
 # launcher on its own targets (cmake/NanoRosStackFloor.cmake, issue 3058).
-# Only for the PINNED store sccache (scripts/build/cmake-sccache-launcher.sh):
-# an older one hung every compile on 241, and this would spread that to C.
+# Exported exactly when NROS_SCCACHE_REAL (above) names an sccache, and the
+# launcher runs that same binary (scripts/build/cmake-sccache-launcher.sh): a
+# stranded store copy off the pin hung every compile on 241, and the resolver
+# never picks one, so C and C++ cannot inherit that hang.
 # Set either variable, even to empty, to override it; empty means uncached.
 _nros_cmake_launcher := `scripts/build/cmake-sccache-launcher.sh`
 export CMAKE_C_COMPILER_LAUNCHER := env_var_or_default("CMAKE_C_COMPILER_LAUNCHER", _nros_cmake_launcher)

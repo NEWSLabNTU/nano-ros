@@ -133,21 +133,37 @@ macro(nros_provide_cyclonedds)
             # direct compile when sccache is absent. Only set when the caller has
             # not already chosen a launcher.
             if(NOT DEFINED CMAKE_C_COMPILER_LAUNCHER)
-                # `find_program` caches, and CMake never revalidates a cached
-                # path. A build dir configured on the host and re-entered from
-                # a container (the ROS distrobox — see
-                # book-internals/src/dev-env/ros2-on-non-ubuntu.md) then keeps the host's
-                # `/usr/bin/sccache` as the compiler launcher, and every Cyclone
-                # TU dies at `Error 127` — `/bin/sh: 1: /usr/bin/sccache: not
-                # found` — which reads as a broken build, not a stale cache.
-                # Drop the entry when it no longer resolves and search again.
-                if(NROS_SCCACHE AND NOT EXISTS "${NROS_SCCACHE}")
-                    message(STATUS
-                        "nano-ros: cached sccache at ${NROS_SCCACHE} is gone "
-                        "(different host or container) — re-detecting")
-                    unset(NROS_SCCACHE CACHE)
+                # Issue 3133 / #5203 — WHICH sccache is the one answer the
+                # justfile resolves (NROS_SCCACHE_REAL: the pinned store copy,
+                # else a host install on PATH, never a store copy off the pin;
+                # set and empty means uncached). Outside just the same shell
+                # helper answers. It used to be `find_program(sccache)`, which
+                # took whatever PATH held first — on one host a stranded older
+                # store copy whose server hung every compile — and CACHED it,
+                # so a build dir re-entered from a container kept the host's
+                # `/usr/bin/sccache` and every Cyclone TU died at `Error 127`.
+                # Resolved per configure now, so there is no cache to go stale.
+                # A consumer outside a nano-ros checkout has no pin to judge a
+                # copy against, and keeps the plain PATH lookup.
+                set(NROS_SCCACHE "")
+                set(_nros_sdk_pin_sh "${CMAKE_CURRENT_LIST_DIR}/../../../../../scripts/lib/sdk-pin.sh")
+                if(DEFINED ENV{NROS_SCCACHE_REAL})
+                    set(NROS_SCCACHE "$ENV{NROS_SCCACHE_REAL}")
+                elseif(EXISTS "${_nros_sdk_pin_sh}")
+                    execute_process(
+                        COMMAND bash -c ". \"$1\" && nros_sdk_tool_bin_or_path sccache" _ "${_nros_sdk_pin_sh}"
+                        OUTPUT_VARIABLE NROS_SCCACHE
+                        OUTPUT_STRIP_TRAILING_WHITESPACE
+                        RESULT_VARIABLE _nros_sccache_rc)
+                    if(NOT _nros_sccache_rc EQUAL 0)
+                        set(NROS_SCCACHE "")
+                    endif()
+                else()
+                    find_program(_nros_sccache_on_path sccache NO_CACHE)
+                    if(_nros_sccache_on_path)
+                        set(NROS_SCCACHE "${_nros_sccache_on_path}")
+                    endif()
                 endif()
-                find_program(NROS_SCCACHE sccache)
                 if(NROS_SCCACHE)
                     # Issue 2284 — through `env -u` the jobserver: a server this
                     # compile starts would otherwise join the caller's make
