@@ -1,12 +1,13 @@
 ---
 id: 3145
 title: "The Nucleo-F767ZI board's `prj.conf` sets `CONFIG_NROS_ZEPHYR_STACKS_IN_DTCM`, a registry knob the configure refuses in a conf file"
-status: open
+status: resolved
 type: bug
 severity: high
 area: [boards, zephyr, build]
 related: [2790]
 found: 2026-12-07
+resolved: 2026-12-07
 ---
 ## Seen
 
@@ -55,3 +56,19 @@ drop the line from `prj.conf`. Then rerun `just probe renode-nucleo`,
 Swept on filing: every tracked `.conf` under `packages/boards/` against the
 Kconfig symbols in `cmake/NanoRosKnobRegistry.cmake`. This line is the only
 one.
+
+## Resolution (2026-12-07)
+
+The board states the knob where RFC-0103 D6 puts a board's knobs:
+`[knobs.zephyr] stacks_in_dtcm = true` in
+`packages/boards/nros-board-nucleo-f767zi-zephyr/nros-board.toml`, which the
+Zephyr road renders as a Kconfig default, so an image may still override
+it. The `prj.conf` line is gone; a comment there points at the board
+descriptor, and the issue 2790 reasoning moved with the setting.
+
+Proof: on 2026-12-07, host 133 ran the installed probe track for
+`renode-nucleo`, `renode-nucleo-rust` and `renode-nucleo-cpp` against main
+`f17ceef4a5` plus this fix plus the book change that edits the Nucleo
+starter page, with a release asset built fresh from that tree. All three
+passed: setup, build and run in Renode, with no nano-ros checkout on the
+host. Before the fix all three stopped at step 50, the west configure.
