@@ -1,7 +1,8 @@
 ---
 id: 3131
 title: "`nros check` called a freshly scaffolded board-run board OK, and no image builds on it"
-status: open
+status: resolved
+resolved: 2026-12-06
 type: bug
 severity: medium
 area: [cli, boards]
@@ -45,3 +46,13 @@ the board crate for Rust and `cmake/nano-ros-board-<module>.cmake` for C/C++.
 file or table each road is missing. `nros board new` names both roads in its
 next steps. Every in-tree board keeps its node languages (test
 `in_tree_boards_keep_their_node_languages`).
+
+## Resolution
+
+Fixed by #5570 (merged 2026-12-05). `nros check` now runs a `build` row
+for a board-run board: one with neither a Rust road (`board_crate` and its
+`Cargo.toml`) nor a C/C++ road (`cmake/nano-ros-board-<module>.cmake`)
+fails and names what each road needs, and one with a road prints the node
+languages it builds. `nros board new` lists the two files a board-run
+scaffold still lacks.
+
