@@ -1501,7 +1501,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
             .is_some();
             for q in take {
                 if !leaf_road && census_taken.insert(q.clone()) {
-                    crate::cmd::entity_census::take_for_build(&root, &q, args.offline);
+                    crate::cmd::entity_census::take_for_build(&root, base_paths, &q, args.offline);
                 }
             }
         }
@@ -4737,6 +4737,7 @@ pub(crate) fn configure_implicitly(
         args.offline,
         verb,
         args.zephyr_workspace.as_deref(),
+        &args.selection.sources.base_paths,
     )?;
     Ok((
         root,

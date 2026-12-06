@@ -1108,6 +1108,7 @@ fn a_generated_cmake_only_entry_materialises_with_its_paths_rebased() {
         workspace: Some(tmp.path().to_path_buf()),
         nano_ros_path: Some(repo_root()),
         force: false,
+        sources: Default::default(),
     })
     .expect("a CMakeLists-only entry materialises");
 
@@ -1160,6 +1161,7 @@ fn a_materialized_entry_keeps_every_path_dependency_resolvable() {
         workspace: Some(tmp.path().to_path_buf()),
         nano_ros_path: Some(repo_root()),
         force: false,
+        sources: Default::default(),
     })
     .expect("materialises");
 
