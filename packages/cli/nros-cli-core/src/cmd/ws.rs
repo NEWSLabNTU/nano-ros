@@ -718,7 +718,7 @@ pub struct ManagedDepsArgs {
 
 fn run_managed_deps(a: ManagedDepsArgs) -> Result<()> {
     let (ws_root, scan, build_root) = scan_for_query(a.workspace.as_deref(), &a.build_dir)?;
-    let search = crate::cmd::configure::interface_search_path_for(&ws_root);
+    let search = crate::cmd::configure::interface_search_path_for(&ws_root, &[]);
     let changed = write_managed_msg_deps(&scan, search.as_deref(), &build_root, a.check)?;
     for m in &changed {
         let verb = if a.check { "would change" } else { "wrote" };
@@ -2211,19 +2211,38 @@ fn render_provider_listing(
 // =============================================================================
 
 fn run_env(args: EnvArgs) -> Result<()> {
-    let abs = resolve_env_root(args.workspace.as_deref())?;
-    let abs_s = abs.display().to_string();
-    match args.shell {
-        Shell::Posix => {
-            println!(
-                "export NROS_INTERFACE_SEARCH_PATH=\"{abs_s}:${{NROS_INTERFACE_SEARCH_PATH:-}}\""
-            );
-        }
+    let roots = resolve_env_roots(args.workspace.as_deref())?;
+    print!("{}", env_line(&roots, args.shell));
+    Ok(())
+}
+
+/// The shell line `nros ws env` prints for `roots`, the user's own value
+/// kept after them. Issue 3141: one root prints exactly what one root always
+/// printed; several are `:`-joined (POSIX) or separate list items (fish).
+fn env_line(roots: &[PathBuf], shell: Shell) -> String {
+    let entries: Vec<String> = roots.iter().map(|r| r.display().to_string()).collect();
+    match shell {
+        Shell::Posix => format!(
+            "export NROS_INTERFACE_SEARCH_PATH=\"{}:${{NROS_INTERFACE_SEARCH_PATH:-}}\"\n",
+            join_search_path_shell(&entries)
+        ),
         Shell::Fish => {
-            println!("set -gx NROS_INTERFACE_SEARCH_PATH \"{abs_s}\" $NROS_INTERFACE_SEARCH_PATH");
+            let items: Vec<String> = entries.iter().map(|e| format!("\"{e}\"")).collect();
+            format!(
+                "set -gx NROS_INTERFACE_SEARCH_PATH {} $NROS_INTERFACE_SEARCH_PATH\n",
+                items.join(" ")
+            )
         }
     }
-    Ok(())
+}
+
+/// [`resolve_env_root`], and with no explicit path the rest of the
+/// directory's interface roots ([`interface_search_roots`], issue 3141).
+fn resolve_env_roots(arg: Option<&Path>) -> Result<Vec<PathBuf>> {
+    if arg.is_some() {
+        return Ok(vec![resolve_env_root(arg)?]);
+    }
+    interface_search_roots(&std::env::current_dir()?, &[])
 }
 
 /// Resolve the dir the cmake-side smart Find-stub will scan as a
@@ -2273,6 +2292,94 @@ pub(crate) fn interface_search_root(cwd: &Path) -> Result<PathBuf> {
             src.display()
         )
     })
+}
+
+/// Issue 3141 -- every directory the interface search path names for `ws`,
+/// in order: the ONE list each writer of `NROS_INTERFACE_SEARCH_PATH` renders
+/// in its own spelling.
+///
+/// 1. [`interface_search_root`] (canonical `<ws>/src`, or a standalone
+///    package's parent), exactly as before;
+/// 2. the other [`package_root_dirs`] (`nros.toml` `package_paths`, or exactly
+///    the `--base-paths` roots), canonical, in resolver order;
+/// 3. the parent directory of every interface package that sits more than one
+///    level below a root, because every reader looks one level down
+///    (`<entry>/*/package.xml`). Derived from the resolver's own walk
+///    ([`scan_workspace`]), never a second one.
+///
+/// The user's exported value is not in it: each writer appends that itself.
+/// Each directory appears once. Same-name packages in two roots are refused
+/// by [`scan_workspace`], as by every lookup; when that walk cannot run (a
+/// refusal, an unreadable root) the list is entries 1 and 2, and the lookup
+/// that matters refuses with the reason.
+///
+/// # Errors
+///
+/// When [`interface_search_root`] finds no interface root, as before.
+pub(crate) fn interface_search_roots(ws: &Path, base_paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
+    let mut out = vec![interface_search_root(ws)?];
+    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    // `package_roots` reads the workspace root as `home`; its `src` is
+    // entry 1's own directory in a colcon layout.
+    // source-root: interface-search-path
+    let home = ws.join("src");
+    let Ok(sources) = package_roots(ws, base_paths, &home) else {
+        return Ok(out);
+    };
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for r in sources
+        .roots
+        .iter()
+        .filter(|r| r.exists && r.origin.is_source())
+    {
+        let c = canon(&r.path);
+        if !roots.contains(&c) {
+            roots.push(c.clone());
+        }
+        if !out.contains(&c) {
+            out.push(c);
+        }
+    }
+    let walked = provider_scan::SearchPath {
+        roots: sources
+            .roots
+            .into_iter()
+            .filter(|r| r.exists && r.origin.is_source())
+            .collect(),
+    };
+    let mut pkgs = Vec::new();
+    if scan_workspace(ws, &walked, &mut pkgs).is_err() {
+        return Ok(out);
+    }
+    for p in pkgs.iter().filter(|p| p.is_msg_pkg) {
+        let Some(parent) = p.dir.parent().map(canon) else {
+            continue;
+        };
+        if !roots.contains(&parent) && !out.contains(&parent) {
+            out.push(parent);
+        }
+    }
+    Ok(out)
+}
+
+/// Issue 3141 -- `NROS_INTERFACE_SEARCH_PATH` entries joined for CMake and a
+/// `-D`: a `;` list. One entry is that entry's text alone.
+pub(crate) fn join_search_path_cmake<S: AsRef<str>>(entries: &[S]) -> String {
+    entries
+        .iter()
+        .map(AsRef::as_ref)
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+/// Issue 3141 -- the same entries joined for a POSIX shell line: `:`, the
+/// separator a user's own exported value uses.
+pub(crate) fn join_search_path_shell<S: AsRef<str>>(entries: &[S]) -> String {
+    entries
+        .iter()
+        .map(AsRef::as_ref)
+        .collect::<Vec<_>>()
+        .join(":")
 }
 
 // =============================================================================
@@ -4492,7 +4599,7 @@ pub fn run_sync(args: SyncArgs) -> Result<()> {
     let search_owned = args
         .interface_search_path
         .clone()
-        .or_else(|| crate::cmd::configure::interface_search_path_for(&ws_root));
+        .or_else(|| crate::cmd::configure::interface_search_path_for(&ws_root, &base_paths));
     let search = search_owned.as_deref();
     // Issue 1304 — the probes' nano-ros path asks the ONE ladder
     // (`orchestration::nano_ros_root`), so an installed toolchain answers out of
@@ -11807,5 +11914,155 @@ mod host_tick_remedy_tests {
             ),
             ""
         );
+    }
+}
+
+/// Issue 3141 -- a package for another module's tests to build a workspace
+/// from.
+#[cfg(test)]
+pub(crate) fn interface_search_roots_test_pkg(dir: &Path, name: &str, msg: bool) {
+    interface_search_roots_tests::pkg(dir, name, msg);
+}
+
+#[cfg(test)]
+mod interface_search_roots_tests {
+    //! Issue 3141 -- the one list of interface roots, and the `nros ws env`
+    //! line rendered from it.
+    use super::*;
+
+    /// A package at `dir` named `name`: an interface package when `msg`.
+    pub(crate) fn pkg(dir: &Path, name: &str, msg: bool) {
+        std::fs::create_dir_all(dir).unwrap();
+        let group = if msg {
+            "<member_of_group>rosidl_interface_packages</member_of_group>"
+        } else {
+            ""
+        };
+        std::fs::write(
+            dir.join("package.xml"),
+            format!(
+                "<?xml version=\"1.0\"?>\n<package format=\"3\"><name>{name}</name>\
+                 <version>0.0.0</version><description>d</description>\
+                 <maintainer email=\"a@b.c\">a</maintainer><license>MIT</license>{group}\
+                 </package>\n"
+            ),
+        )
+        .unwrap();
+        if msg {
+            std::fs::create_dir_all(dir.join("msg")).unwrap();
+            std::fs::write(dir.join("msg/Thing.msg"), "int32 x\n").unwrap();
+        }
+    }
+
+    fn canon(p: &Path) -> PathBuf {
+        std::fs::canonicalize(p).unwrap()
+    }
+
+    #[test]
+    fn a_plain_workspace_lists_its_interface_root_alone() {
+        let td = tempfile::tempdir().unwrap();
+        let ws = td.path();
+        pkg(&ws.join("src/top_msgs"), "top_msgs", true);
+        pkg(&ws.join("src/talker"), "talker", false);
+        let roots = interface_search_roots(ws, &[]).unwrap();
+        assert_eq!(roots, [interface_search_root(ws).unwrap()]);
+        assert_eq!(roots, [canon(&ws.join("src"))]);
+    }
+
+    #[test]
+    fn package_paths_roots_and_nested_parents_follow_in_resolver_order() {
+        let td = tempfile::tempdir().unwrap();
+        let ws = td.path();
+        pkg(&ws.join("src/top_msgs"), "top_msgs", true);
+        pkg(&ws.join("src/grp/nested_msgs"), "nested_msgs", true);
+        // A nested package that is no interface package adds nothing.
+        pkg(&ws.join("src/apps/talker"), "talker", false);
+        pkg(&ws.join("extra/x_msgs"), "x_msgs", true);
+        std::fs::write(
+            ws.join("nros.toml"),
+            "[workspace]\npackage_paths = [\"extra\"]\n",
+        )
+        .unwrap();
+        assert_eq!(
+            interface_search_roots(ws, &[]).unwrap(),
+            [
+                canon(&ws.join("src")),
+                canon(&ws.join("extra")),
+                canon(&ws.join("src/grp")),
+            ]
+        );
+    }
+
+    #[test]
+    fn base_paths_roots_replace_package_paths_after_the_interface_root() {
+        let td = tempfile::tempdir().unwrap();
+        let ws = td.path().join("ws");
+        pkg(&ws.join("src/top_msgs"), "top_msgs", true);
+        pkg(&ws.join("extra/x_msgs"), "x_msgs", true);
+        std::fs::write(
+            ws.join("nros.toml"),
+            "[workspace]\npackage_paths = [\"extra\"]\n",
+        )
+        .unwrap();
+        let other = td.path().join("other");
+        pkg(&other.join("o_msgs"), "o_msgs", true);
+        assert_eq!(
+            interface_search_roots(&ws, std::slice::from_ref(&other)).unwrap(),
+            [canon(&ws.join("src")), canon(&other)]
+        );
+    }
+
+    /// The readers take the first `<entry>/<pkg>` they meet; the resolver
+    /// refuses one name in two places. So the list must never offer a
+    /// reader the choice the resolver refuses.
+    #[test]
+    fn a_name_in_two_roots_is_never_offered_twice() {
+        let td = tempfile::tempdir().unwrap();
+        let ws = td.path();
+        pkg(&ws.join("src/top_msgs"), "top_msgs", true);
+        pkg(&ws.join("src/g1/dup_msgs"), "dup_msgs", true);
+        pkg(&ws.join("extra/g2/dup_msgs"), "dup_msgs", true);
+        std::fs::write(
+            ws.join("nros.toml"),
+            "[workspace]\npackage_paths = [\"extra\"]\n",
+        )
+        .unwrap();
+        let roots = interface_search_roots(ws, &[]).unwrap();
+        let holding_dup = roots
+            .iter()
+            .filter(|r| r.join("dup_msgs/package.xml").is_file())
+            .count();
+        assert!(holding_dup <= 1, "{roots:?}");
+        assert_eq!(roots, [canon(&ws.join("src")), canon(&ws.join("extra"))]);
+    }
+
+    #[test]
+    fn env_line_with_one_root_is_the_text_it_always_was() {
+        let one = [PathBuf::from("/w/src")];
+        assert_eq!(
+            env_line(&one, Shell::Posix),
+            "export NROS_INTERFACE_SEARCH_PATH=\"/w/src:${NROS_INTERFACE_SEARCH_PATH:-}\"\n"
+        );
+        assert_eq!(
+            env_line(&one, Shell::Fish),
+            "set -gx NROS_INTERFACE_SEARCH_PATH \"/w/src\" $NROS_INTERFACE_SEARCH_PATH\n"
+        );
+        let two = [PathBuf::from("/w/src"), PathBuf::from("/w/extra")];
+        assert_eq!(
+            env_line(&two, Shell::Posix),
+            "export NROS_INTERFACE_SEARCH_PATH=\"/w/src:/w/extra:${NROS_INTERFACE_SEARCH_PATH:-}\"\n"
+        );
+        assert_eq!(
+            env_line(&two, Shell::Fish),
+            "set -gx NROS_INTERFACE_SEARCH_PATH \"/w/src\" \"/w/extra\" $NROS_INTERFACE_SEARCH_PATH\n"
+        );
+    }
+
+    #[test]
+    fn the_joins_are_one_list_per_side() {
+        assert_eq!(join_search_path_cmake(&["a"]), "a");
+        assert_eq!(join_search_path_cmake(&["a", "b"]), "a;b");
+        assert_eq!(join_search_path_shell(&["a"]), "a");
+        assert_eq!(join_search_path_shell(&["a", "b"]), "a:b");
     }
 }

@@ -119,6 +119,29 @@ pub fn workspace_src(package_dir: &Path) -> Option<PathBuf> {
     }
 }
 
+/// Issue 3141 -- every interface root the probe of a component at
+/// `package_dir` searches: [`workspace_src`] first, spelled as it always was,
+/// then the workspace's other roots from
+/// [`crate::cmd::ws::interface_search_roots`] (`package_paths`, and the
+/// parents of nested interface packages), in its order. No `--base-paths`:
+/// the probe's workspace is discovered flagless.
+pub fn workspace_interface_roots(package_dir: &Path) -> Vec<PathBuf> {
+    let Some(first) = workspace_src(package_dir) else {
+        return Vec::new();
+    };
+    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let first_canon = canon(&first);
+    let mut out = vec![first];
+    if let Ok(ws) = nros_orchestration_ir::model_location::workspace_root(package_dir) {
+        for root in crate::cmd::ws::interface_search_roots(&ws, &[]).unwrap_or_default() {
+            if root != first_canon && !out.contains(&root) {
+                out.push(root);
+            }
+        }
+    }
+    out
+}
+
 /// `member`'s build-time dependency closure within `pkgs`, filtered to the
 /// packages the probe adds, in dependency order. Pure over the scan, so the
 /// rules are testable without a filesystem walk (the add filter still reads
@@ -451,5 +474,32 @@ mod tests {
 
         package(&src, "node_pkg", "node_pkg", &[], true);
         assert_eq!(key_field(&node).as_deref(), Some(""));
+    }
+
+    /// Issue 3141 -- the probe's search path: `<ws>/src` spelled as before,
+    /// then a `package_paths` root and the parent of a nested interface
+    /// package, so a component's dependency on either is found.
+    #[test]
+    fn the_probe_searches_every_interface_root_of_its_workspace() {
+        let t = tempfile::tempdir().unwrap();
+        let ws = t.path();
+        let pkg = crate::cmd::ws::interface_search_roots_test_pkg;
+        pkg(&ws.join("src/node_pkg"), "node_pkg", false);
+        pkg(&ws.join("src/grp/nested_msgs"), "nested_msgs", true);
+        pkg(&ws.join("vendor/v_msgs"), "v_msgs", true);
+        std::fs::write(
+            ws.join("nros.toml"),
+            "[workspace]\npackage_paths = [\"vendor\"]\n",
+        )
+        .unwrap();
+        let c = |p: &Path| std::fs::canonicalize(p).unwrap();
+        assert_eq!(
+            workspace_interface_roots(&ws.join("src/node_pkg")),
+            [
+                ws.join("src"),
+                c(&ws.join("vendor")),
+                c(&ws.join("src/grp"))
+            ]
+        );
     }
 }

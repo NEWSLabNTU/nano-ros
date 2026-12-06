@@ -746,7 +746,9 @@ fn probe_tables_needed(
         .filter(|d| d.config.language != ComponentLanguage::Rust)
         .map(|d| d.package_root.clone())
         .collect();
-    let search = crate::cmd::configure::interface_search_path_for(ws_root);
+    // No `--base-paths`: the declarations come from `Workspace::discover`,
+    // which walks the flagless root set.
+    let search = crate::cmd::configure::interface_search_path_for(ws_root, &[]);
     crate::message_bound_knobs::interface_closure(&dirs, search.as_deref().and_then(|s| s.to_str()))
         .ok()
 }

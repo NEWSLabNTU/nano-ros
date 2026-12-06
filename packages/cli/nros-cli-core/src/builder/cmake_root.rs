@@ -184,6 +184,9 @@ impl OwnedIdentity {
 pub struct CmakeRootSpec {
     /// Workspace root, so subdir paths can be made relative to the manifest.
     pub workspace: PathBuf,
+    /// The configure's `--base-paths` (issue 3141): which source roots the
+    /// workspace's interface search path names.
+    pub base_paths: Vec<PathBuf>,
     /// Bringup package name — `nano_ros_workspace(SYSTEM …)`.
     pub system: String,
     /// The bringup's directory, as the planner found it under the package
@@ -673,8 +676,14 @@ pub fn render(
     // `nros ws env` (or set it for an out-of-workspace package tree) keeps
     // their entry and its precedence — earlier roots win the shadowing order.
     // History: Issue 1111.
-    let src_rel = super::paths::relative_or_err(manifest_dir, &spec.workspace.join("src"))?; // source-root: interface-search-path
-    out.push_str(&interface_search_path_cmake(&src_rel));
+    // Issue 3141 -- and the workspace's other interface roots after it.
+    let roots = interface_roots_rel(
+        manifest_dir,
+        &spec.workspace,
+        &spec.base_paths,
+        &spec.workspace.join("src"), // source-root: resolver-home
+    )?;
+    out.push_str(&interface_search_path_cmake(&roots));
 
     if spec.images_only {
         // Issue 2841. Before find_package, so every registration sees it.
@@ -894,25 +903,91 @@ pub fn render(
     Ok(out)
 }
 
-/// The lines that put the workspace's own interface packages (`src_rel`,
-/// relative to the generated `CMakeLists.txt`) on `NROS_INTERFACE_SEARCH_PATH`.
-/// Prepended, so an entry the caller already exported keeps its precedence.
-/// ONE rendering for every generated application: the CMake root and the
-/// generated Zephyr west app.
-pub(crate) fn interface_search_path_cmake(src_rel: &str) -> String {
-    format!(
-        "# The workspace's own interface packages. Prepended, so an\n\
-         # entry the caller already exported keeps its precedence.\n\
-         get_filename_component(_nros_ws_src \"{src_rel}\" ABSOLUTE)\n\
-         if(EXISTS \"${{_nros_ws_src}}\")\n\
-         \x20   if(DEFINED ENV{{NROS_INTERFACE_SEARCH_PATH}})\n\
-         \x20       set(NROS_INTERFACE_SEARCH_PATH\n\
-         \x20           \"${{_nros_ws_src}};$ENV{{NROS_INTERFACE_SEARCH_PATH}}\")\n\
-         \x20   else()\n\
-         \x20       set(NROS_INTERFACE_SEARCH_PATH \"${{_nros_ws_src}}\")\n\
-         \x20   endif()\n\
-         endif()\n\n"
-    )
+/// Issue 3141 -- the interface roots a generated CMakeLists names, relative
+/// to `from`: `first` (the writer's own `<ws>/src`, spelled as it always
+/// was), then every other root of [`crate::cmd::ws::interface_search_roots`]
+/// in its order. A root inside the workspace is re-spelled under `workspace`
+/// as given, so a symlinked workspace path relativises like `first` does.
+pub(crate) fn interface_roots_rel(
+    from: &Path,
+    workspace: &Path,
+    base_paths: &[PathBuf],
+    first: &Path,
+) -> Result<Vec<String>, String> {
+    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let mut out = vec![super::paths::relative_or_err(from, first)?];
+    let first_canon = canon(first);
+    let ws_canon = canon(workspace);
+    for root in crate::cmd::ws::interface_search_roots(workspace, base_paths).unwrap_or_default() {
+        if root == first_canon {
+            continue;
+        }
+        let spelled = match root.strip_prefix(&ws_canon) {
+            Ok(rest) => workspace.join(rest),
+            Err(_) => root.clone(),
+        };
+        let rel = super::paths::relative_or_err(from, &spelled)?;
+        if !out.contains(&rel) {
+            out.push(rel);
+        }
+    }
+    Ok(out)
+}
+
+/// The lines that put the workspace's own interface packages (`roots`, each
+/// relative to the generated `CMakeLists.txt`) on
+/// `NROS_INTERFACE_SEARCH_PATH`. Prepended, so an entry the caller already
+/// exported keeps its precedence. ONE rendering for every generated
+/// application: the CMake root and the generated Zephyr west app.
+///
+/// One root renders exactly the text it always has (issue 3141's acceptance:
+/// no build dir re-configures for it). Several get one
+/// `get_filename_component` each, `;`-joined ahead of `$ENV{...}`.
+pub(crate) fn interface_search_path_cmake<S: AsRef<str>>(roots: &[S]) -> String {
+    let header = "# The workspace's own interface packages. Prepended, so an\n\
+                  # entry the caller already exported keeps its precedence.\n";
+    match roots {
+        [] => String::new(),
+        [one] => format!(
+            "{header}\
+             get_filename_component(_nros_ws_src \"{src_rel}\" ABSOLUTE)\n\
+             if(EXISTS \"${{_nros_ws_src}}\")\n\
+             \x20   if(DEFINED ENV{{NROS_INTERFACE_SEARCH_PATH}})\n\
+             \x20       set(NROS_INTERFACE_SEARCH_PATH\n\
+             \x20           \"${{_nros_ws_src}};$ENV{{NROS_INTERFACE_SEARCH_PATH}}\")\n\
+             \x20   else()\n\
+             \x20       set(NROS_INTERFACE_SEARCH_PATH \"${{_nros_ws_src}}\")\n\
+             \x20   endif()\n\
+             endif()\n\n",
+            src_rel = one.as_ref()
+        ),
+        many => {
+            let mut out = header.to_string();
+            let mut vars = Vec::new();
+            for (i, r) in many.iter().enumerate() {
+                let var = if i == 0 {
+                    "_nros_ws_src".to_string()
+                } else {
+                    format!("_nros_ws_src_{i}")
+                };
+                out.push_str(&format!(
+                    "get_filename_component({var} \"{}\" ABSOLUTE)\n",
+                    r.as_ref()
+                ));
+                vars.push(format!("${{{var}}}"));
+            }
+            let list = crate::cmd::ws::join_search_path_cmake(&vars);
+            out.push_str(&format!(
+                "if(DEFINED ENV{{NROS_INTERFACE_SEARCH_PATH}})\n\
+                 \x20   set(NROS_INTERFACE_SEARCH_PATH\n\
+                 \x20       \"{list};$ENV{{NROS_INTERFACE_SEARCH_PATH}}\")\n\
+                 else()\n\
+                 \x20   set(NROS_INTERFACE_SEARCH_PATH \"{list}\")\n\
+                 endif()\n\n"
+            ));
+            out
+        }
+    }
 }
 
 /// A cmake `project()` name: letters, digits and underscores only.
@@ -1016,6 +1091,7 @@ mod tests {
             image_env: false,
             images_only: false,
             workspace: root.to_path_buf(),
+            base_paths: Vec::new(),
             system: "demo_bringup".to_string(),
             bringup_dir: root.join("src").join("demo_bringup"),
             plan: true,
@@ -1943,5 +2019,98 @@ mod tests {
             "{body}"
         );
         assert!(!body.contains("rust_own_pkg::Own"), "explicit wins: {body}");
+    }
+}
+
+#[cfg(test)]
+mod interface_search_path_tests {
+    //! Issue 3141 -- what a generated CMakeLists names as the interface
+    //! search path. One root renders TODAY's text byte for byte.
+    use super::*;
+
+    /// The text every generated root carried before issue 3141, pinned.
+    const ONE_ROOT: &str = "# The workspace's own interface packages. Prepended, so an\n\
+# entry the caller already exported keeps its precedence.\n\
+get_filename_component(_nros_ws_src \"../../src\" ABSOLUTE)\n\
+if(EXISTS \"${_nros_ws_src}\")\n\
+\x20   if(DEFINED ENV{NROS_INTERFACE_SEARCH_PATH})\n\
+\x20       set(NROS_INTERFACE_SEARCH_PATH\n\
+\x20           \"${_nros_ws_src};$ENV{NROS_INTERFACE_SEARCH_PATH}\")\n\
+\x20   else()\n\
+\x20       set(NROS_INTERFACE_SEARCH_PATH \"${_nros_ws_src}\")\n\
+\x20   endif()\n\
+endif()\n\n";
+
+    #[test]
+    fn one_root_renders_the_text_it_always_did() {
+        assert_eq!(interface_search_path_cmake(&["../../src"]), ONE_ROOT);
+    }
+
+    #[test]
+    fn several_roots_render_one_component_each_ahead_of_the_exported_value() {
+        let text = interface_search_path_cmake(&["../../src", "../../extra"]);
+        assert_eq!(
+            text,
+            "# The workspace's own interface packages. Prepended, so an\n\
+# entry the caller already exported keeps its precedence.\n\
+get_filename_component(_nros_ws_src \"../../src\" ABSOLUTE)\n\
+get_filename_component(_nros_ws_src_1 \"../../extra\" ABSOLUTE)\n\
+if(DEFINED ENV{NROS_INTERFACE_SEARCH_PATH})\n\
+\x20   set(NROS_INTERFACE_SEARCH_PATH\n\
+\x20       \"${_nros_ws_src};${_nros_ws_src_1};$ENV{NROS_INTERFACE_SEARCH_PATH}\")\n\
+else()\n\
+\x20   set(NROS_INTERFACE_SEARCH_PATH \"${_nros_ws_src};${_nros_ws_src_1}\")\n\
+endif()\n\n"
+        );
+    }
+
+    fn msg_ws() -> tempfile::TempDir {
+        let td = tempfile::tempdir().unwrap();
+        crate::cmd::ws::interface_search_roots_test_pkg(
+            &td.path().join("src/top_msgs"),
+            "top_msgs",
+            true,
+        );
+        td
+    }
+
+    #[test]
+    fn a_workspace_with_one_root_names_src_alone() {
+        let td = msg_ws();
+        let ws = td.path();
+        let from = ws.join("build/posix-zenoh");
+        let rel = interface_roots_rel(&from, ws, &[], &ws.join("src")).unwrap();
+        assert_eq!(rel, ["../../src"]);
+        assert_eq!(interface_search_path_cmake(&rel), ONE_ROOT);
+    }
+
+    /// A message package under a `package_paths` root, and one under a
+    /// `--base-paths` root, are on the generated search path with nothing
+    /// exported.
+    #[test]
+    fn package_paths_and_base_paths_roots_reach_the_generated_text() {
+        let td = msg_ws();
+        let ws = td.path();
+        let pkg = crate::cmd::ws::interface_search_roots_test_pkg;
+        pkg(&ws.join("extra/x_msgs"), "x_msgs", true);
+        std::fs::write(
+            ws.join("nros.toml"),
+            "[workspace]\npackage_paths = [\"extra\"]\n",
+        )
+        .unwrap();
+        let from = ws.join("build/posix-zenoh");
+        let rel = interface_roots_rel(&from, ws, &[], &ws.join("src")).unwrap();
+        assert_eq!(rel, ["../../src", "../../extra"]);
+        let text = interface_search_path_cmake(&rel);
+        assert!(
+            text.contains("get_filename_component(_nros_ws_src_1 \"../../extra\" ABSOLUTE)"),
+            "{text}"
+        );
+
+        let other = ws.join("vendor");
+        pkg(&other.join("v_msgs"), "v_msgs", true);
+        let rel =
+            interface_roots_rel(&from, ws, std::slice::from_ref(&other), &ws.join("src")).unwrap();
+        assert_eq!(rel, ["../../src", "../../vendor"]);
     }
 }

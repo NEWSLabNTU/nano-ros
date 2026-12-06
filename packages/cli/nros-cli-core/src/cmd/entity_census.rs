@@ -2116,11 +2116,14 @@ fn census_deps_cmake(deps: &[ProbeDep]) -> String {
 /// the program's package ALONE, so without this a `<depend>` on a workspace
 /// message package (one that is not in the ament install) generated nothing
 /// and the program's first `#include` of it failed. The same layering as the
-/// generated root: the workspace's `src/` first, then the caller's exported
-/// value. A program outside any workspace (a standalone leaf) gets nothing.
+/// generated root: the workspace's interface roots first (issue 3141), then
+/// the caller's exported value. A program outside any workspace (a standalone
+/// leaf) gets nothing. No `--base-paths`: the census's own workspace closure
+/// ([`owned_entry_closure`]) walks the flagless root set, so its search path
+/// does too.
 fn census_interface_search_arg(src: &Path) -> Option<String> {
     let ws = crate::cmd::image_facts::workspace_root_from(src)?;
-    crate::cmd::configure::owned_interface_search_arg(&ws)
+    crate::cmd::configure::owned_interface_search_arg(&ws, &[])
 }
 
 /// Issue 1556 item 4 -- `take --leaf`: the census of a standalone C/C++ leaf.
