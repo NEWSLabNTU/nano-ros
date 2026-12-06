@@ -242,7 +242,7 @@ void loop() {
 ```
 
 Key design rules (validated against nano-ros's
-`docs/roadmap/phase-23-arduino-precompiled.md`):
+`docs/roadmap/archived/phase-23-arduino-precompiled.md`):
 
 - **No `main()`** — Arduino owns it. nros-c entry point is `nros::set_*_transport`.
 - **No `<vector>`, no `String`** — heapless on AVR/SAMD. nros-c is already

@@ -181,7 +181,7 @@ set is known (a per-endpoint override).
 A first W1 attempt emitted `@appendable` on every generated struct in
 `nros-msg-to-idl`. It was **reverted**: the `nros-msg-to-idl` emitter is bound
 by a **byte-for-byte parity contract** with ROS 2's own `rosidl_adapter`
-(`tests/parity.rs`, reference `.idl`s captured from **rosidl_adapter Humble**),
+(`packages/cli/nros-msg-to-idl/tests/parity.rs`, reference `.idl`s captured from **rosidl_adapter Humble**),
 and those references carry **NO extensibility annotation** — plain
 `struct Time_ {`. So a blanket `@appendable` diverges from what ROS 2 Humble
 actually produces and breaks parity.

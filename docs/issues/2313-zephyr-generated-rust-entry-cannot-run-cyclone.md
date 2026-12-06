@@ -78,7 +78,7 @@ workspace action server that heartbeat, then retire the leaf.
 
 The Rust Cyclone pairs stay leaves: `examples/zephyr/rust/{listener,
 service-server,service-client,action-server,action-client}` keep their
-`cyclonedds` rows, and `tests/zephyr.rs`'s `resolve_example` reaches them
+`cyclonedds` rows, and `packages/testing/nros-tests/tests/zephyr.rs`'s `resolve_example` reaches them
 through `zephyr-dds-rs-<case>`. Their zenoh and XRCE rows moved to the
 workspace images like every other language's. No coverage moved.
 
@@ -115,7 +115,7 @@ domains 22/25/28 (`alloc::domain_of`, Rust's port index 0), each with its
 leaf's own `prj-cyclonedds.conf`. These are the leaf's file and not the C
 bringup's: the Rust service leaf's pthread counts (256) differ from the C
 service bringup's (2048/1024). Six `[[workspace_fixture]]` rows,
-`workspace-rust-zephyr-<role>-cyclonedds`. `tests/zephyr.rs`'s
+`workspace-rust-zephyr-<role>-cyclonedds`. `packages/testing/nros-tests/tests/zephyr.rs`'s
 `resolve_example` lost its Rust-Cyclone leaf special case.
 
 Measured: `cargo nextest run -p nros-tests --test zephyr -E

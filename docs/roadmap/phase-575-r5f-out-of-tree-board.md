@@ -244,7 +244,7 @@ Steps, in order:
      (`include/nros/rpmsg_link.h`: the board registers `open`/`close`/`send`
      and calls `nros_rpmsg_deliver` from its receive callback or task). The
      fork's RPMsg link shares one framing with IVC (`framed.c`), 496-byte
-     frames. `tests/point_to_point_peer.rs` runs two peers over each link's
+     frames. `packages/rmw/zenoh/nros-rmw-zenoh/tests/point_to_point_peer.rs` runs two peers over each link's
      host mock with no router, with a 1000-byte message that spans several
      frames. The TI RPMessage binding is the board package's, downstream.
 2. **Acceptance on dual-core QEMU.** Two nano-ros peers, one listening and

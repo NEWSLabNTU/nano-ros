@@ -790,7 +790,7 @@ Both are RESOLVED (2026-08-13), so this work inherits neither.
   resolver gap was real and is fixed.
 
   **The severity asserted in this section's first draft was wrong.** It claimed
-  `config/zephyr/nros-platform.toml`'s `[knobs.zenoh.tx] batch = true` — the
+  `packages/platform/nros-platform-zephyr/nros-platform.toml`'s `[knobs.zenoh.tx] batch = true` — the
   phase-290 promotion measured at 15–20× streaming — never applies. It does
   apply: the C lane gets it from `zephyr/Kconfig` defaults forwarded by
   `nros_rmw_zenoh.cmake`, and there is no ABI split either, because

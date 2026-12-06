@@ -794,7 +794,7 @@ blocked and POSIX n/a.
     `empty_bands` in `scripts/lib/priority_plan.py`;
     `scripts/dev/priority-thread-probe.py` exists.
   - `above = "transport"`: `nros-orchestration-ir/src/derive.rs`,
-    `tests/derived_sched_tasks_precedence.rs`. The rust side of the plan is
+    `packages/cli/nros-cli-core/tests/derived_sched_tasks_precedence.rs`. The rust side of the plan is
     `nros-orchestration-ir/src/priority_plan.rs`; gates
     `scripts/check-sched-task-priority-plan{,-image}.py`.
   - `[tasks.*]` is the key in tracked `system.toml` files; `[tiers.*]` is

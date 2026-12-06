@@ -150,7 +150,7 @@ acceptance is W9's silent-until-active cell. The callback half is phase C
 ## Status (2026-11-27): the publisher half is accepted on embedded
 
 The publisher half of defect 3 (phase-554 W6, in code since 2026-11-23) now
-has an embedded cell. `tests/freertos_lifecycle_e2e.rs` boots a managed
+has an embedded cell. `packages/testing/nros-tests/tests/freertos_lifecycle_e2e.rs` boots a managed
 talker on FreeRTOS QEMU over zenoh, in C, C++ and Rust
 (`bins/lifecycle-freertos-mps2`, `[lifecycle] autostart = "none"`). A native
 nano-ros lifecycle client (`bins/lifecycle-driver`) drives `configure`,

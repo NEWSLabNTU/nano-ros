@@ -1113,7 +1113,7 @@ reopened Q1 with a wider scope; this revision answers Q1.
   measures them; the Cyclone and XRCE own reads stay until W15.
 - 2026-11-21: phase-581 W10 DONE. A NuttX task reads `ROS_DOMAIN_ID`
   that NSH's `set` gave it, through `<nros/env.h>` (Decision 9), measured in
-  QEMU by the `nuttx_env_probe` fixture and `tests/nuttx_nsh_env.rs`. A
+  QEMU by the `nuttx_env_probe` fixture and `packages/testing/nros-tests/tests/nuttx_nsh_env.rs`. A
   malformed value is -1 from `nros_env_resolve_u32` and nothing printed: the
   caller words the refusal.
 - 2026-11-21: **phase-581 W11.** G3 is built as

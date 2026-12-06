@@ -80,7 +80,7 @@ it to `RCLC_RET_FULL` and C++ to `NROS_CPP_RET_FULL`, as for any
 Measured with the large-message probe on an image whose stream window
 (8 KiB MTU x 16) is wider than 64 KiB, so only the length check can refuse:
 64 KiB and 70,000-byte publishes return `MessageTooLarge`, three of three,
-and 16 KiB still delivers intact. The cells are in `tests/large_msg.rs`
+and 16 KiB still delivers intact. The cells are in `packages/testing/nros-tests/tests/large_msg.rs`
 (`xrce_sample_over_the_write_data_length_is_refused_at_publish`,
 `large_message_is_delivered_intact_on_the_host::xrce_16k`).
 
@@ -177,7 +177,7 @@ Agent. It now counts the subheader too: a sample or request carries at most
 
 **What changed.**
 - `xrce_write_data_fits` counts the 4-byte subheader; the unit table in
-  `tests/smoke.c` moves with it (65,527-byte body fits, 65,528 does not, and
+  `packages/rmw/xrce/nros-rmw-xrce/tests/smoke.c` moves with it (65,527-byte body fits, 65,528 does not, and
   65,531 is kept as the case that fits the field and still wedges the Agent).
 - The build refuses a receive buffer no sample can fill: a subscriber or
   service-request entry above 65,531 bytes, a reply entry above 65,507, each
@@ -185,7 +185,7 @@ Agent. It now counts the subheader too: a sample or request carries at most
   cargo lane's derivation clamps a declared bound above that to the same
   numbers instead, since a type whose bound is larger still has samples the
   wire carries.
-- `tests/large_msg.rs` has both sides of the boundary on one image:
+- `packages/testing/nros-tests/tests/large_msg.rs` has both sides of the boundary on one image:
   `xrce_largest_sample` delivers a 65,531-byte serialized sample intact, and
   the refusal cells cover 65,532 and 65,533 bytes beside 64 KiB and 70,000.
   The probe image now states `custom_transport_mtu`, which is the MTU the

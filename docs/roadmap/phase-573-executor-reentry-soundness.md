@@ -269,7 +269,7 @@ test that trips it.
 
 ### W5d — A sized C subscription registration refuses an undersized buffer
 
-- **Status:** DONE (2026-11-19, `21dd86d85a`; user ruling 2026-11-19: option B). As built: `message_size`, appended to the generated descriptor with a `_Static_assert` in the C pack; `rclc_executor_add_subscription_sized` and `rclc_executor_add_subscription_with_context_sized`; ledger rows; `tests/run/sized_subscription.c`. The descriptor is cbindgen's, so there is no hand mirror to keep in step.
+- **Status:** DONE (2026-11-19, `21dd86d85a`; user ruling 2026-11-19: option B). As built: `message_size`, appended to the generated descriptor with a `_Static_assert` in the C pack; `rclc_executor_add_subscription_sized` and `rclc_executor_add_subscription_with_context_sized`; ledger rows; `packages/api/nros-c/tests/run/sized_subscription.c`. The descriptor is cbindgen's, so there is no hand mirror to keep in step.
 
 `rclc_executor_add_subscription[_with_context]` take rclc's exact arguments,
 so the executor deserialises into `msg` with no size to check it against.

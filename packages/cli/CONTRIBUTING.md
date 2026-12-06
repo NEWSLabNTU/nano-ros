@@ -355,7 +355,7 @@ The Python package registers three extension points:
 
 ### Version Bumping
 
-1. Update version in `packages/colcon-cargo-ros2/pyproject.toml`
+1. Update version in `packages/cli/colcon-cargo-ros2/pyproject.toml`
 2. Update version in `build-tools/colcon-cargo-ros2/Cargo.toml`
 3. Update `CLAUDE.md` status section
 4. Create git tag: `git tag -a v0.2.0 -m "Release 0.2.0"`

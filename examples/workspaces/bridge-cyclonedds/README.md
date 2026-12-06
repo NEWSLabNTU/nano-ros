@@ -55,7 +55,7 @@ nros build linux                              # links zenoh + cyclonedds
   calls; `run_from_config` stages the Cyclone descriptor from the field schema
   `nros configure` bakes into `nros-bridge.toml` and pins each session's
   domain.
-- **Tests:** gated e2e in `tests/declarative_bridge_zenoh_to_cyclonedds.rs` — Int32
+- **Tests:** gated e2e in `packages/testing/nros-tests/tests/declarative_bridge_zenoh_to_cyclonedds.rs` — Int32
   via the nano cyclone listener (always-on), nested `std_msgs/Header` via
   `ros2 topic echo` (env-gated). Both skip cleanly without the fixtures.
 

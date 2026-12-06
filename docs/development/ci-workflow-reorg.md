@@ -112,7 +112,7 @@ Make ONE source of truth for "what the fast gate runs". Option chosen:
 Open item folded in: `check-no-direct-kernel-alloc` is **hard-by-default and
 correct** (no real bypasses) but red on a false positive — its `\bk_malloc\b`
 regex matches the word inside `why:` doc-strings in
-`tests/zephyr_prjconf_requirements.rs`. Fix = add `packages/testing/` to the
+`packages/testing/nros-tests/tests/zephyr_prjconf_requirements.rs`. Fix = add `packages/testing/` to the
 gate's `EXCLUDE_RE` (tests don't allocate through the funnel). Lands with the
 reconciliation so `just check` / `ci-fast` go green.
 

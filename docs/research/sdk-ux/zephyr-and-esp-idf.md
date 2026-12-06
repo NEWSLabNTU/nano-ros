@@ -267,7 +267,7 @@ Each entry: **problem → reference SDK approach → proposed change → effort 
    *Effort:* M. *Risk:* Low — additive.
 
 9. **Eliminate `nano-ros-workspace` sibling-directory surprise.**
-   *Problem:* `book/src/getting-started/zephyr.md:28-37` documents that `nano-ros-workspace` lives *outside* the repo and is symlinked back in. New users hit this immediately.
+   *Problem:* `book/src/guide/platforms/zephyr.md:28-37` documents that `nano-ros-workspace` lives *outside* the repo and is symlinked back in. New users hit this immediately.
    *Reference:* IDF lives entirely in `$IDF_PATH`; west supports `--manifest-only` workspaces *inside* the project tree.
    *Proposal:* Default to `west init -l . zephyr-workspace/` so the workspace is a (gitignored) subdirectory of nros, not a sibling. Keep the env override.
    *Effort:* S. *Risk:* Low — `zephyr-workspace/` is already gitignored.

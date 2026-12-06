@@ -35,7 +35,7 @@ and those nodes are the only reason the bringup has `[tasks.*]` and
 `attitude` prints one `[attitude] window=` line per 1000 releases, with how
 many release gaps exceeded period plus deadline. `load` prints one
 `[<name>] tick=` line per release, with the CPU it burned, the wall time that
-took, and its longest stretch off the CPU. `tests/rt_sched_levels_e2e.rs`
+took, and its longest stretch off the CPU. `packages/testing/nros-tests/tests/rt_sched_levels_e2e.rs`
 reads both. It runs only on a lane that claims `rt-sched`, because without
 `CAP_SYS_NICE` the kernel refuses every level's priority and budget. The test
 runs each image in a docker container granted it, so no `sudo`; the book's
