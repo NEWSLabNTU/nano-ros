@@ -371,8 +371,6 @@ impl<'s> Executor<'s> {
         sizing: super::storage::ExecutorSizing,
         handoff: H,
     ) -> Result<Self, NodeError> {
-        use nros_rmw::Rmw;
-
         // Phase 128.A.3 / 249 P4b.1 — manifest-driven backend selection.
         //
         // Every linked backend self-registered via its `.init_array`
@@ -410,27 +408,9 @@ impl<'s> Executor<'s> {
             }
         }
 
-        // RFC-0109 D8 — the image's baked session properties (its bringup's
-        // own `rmw/<backend>` file, lowered at build time).
-        let session = super::session_props::with_session_properties(&[], |properties| {
-            let rmw_config = nros_rmw::RmwConfig {
-                locator: config.locator,
-                mode: config.mode,
-                domain_id: config.domain_id,
-                node_name: config.node_name,
-                namespace: config.namespace,
-                properties,
-            };
-            if let Some(name) = selector {
-                // Selector path: route to the specific named backend so
-                // the env-var-disambiguated outcome matches what the
-                // resolver above identified.
-                nros_rmw_cffi::CffiRmw::open_with_rmw(name, &rmw_config)
-            } else {
-                nros_rmw_cffi::CffiRmw.open(&rmw_config)
-            }
-        })
-        .map_err(|e| {
+        // RFC-0109 D8 — the image's baked session properties, opened out of
+        // line (`open_primary_session`).
+        let session = open_primary_session(config, selector).map_err(|e| {
             // Issue 0465 — do not relabel. This used to discard the backend's
             // error and report `ConnectionFailed` for every open failure, so an
             // exhausted session pool (`InvalidConfig`) and a router that is not
@@ -494,6 +474,41 @@ impl<'s> Executor<'s> {
         log_session_open(selector);
         Ok(executor)
     }
+}
+
+/// Issue 3008 -- the session open of [`Executor::open_owning`], out of line.
+/// RFC-0109 D8's baked session properties are collected into a
+/// `MAX_SESSION_PROPERTIES`-row table (256 B on a 32-bit target) for the
+/// call; inlined, that table and the `RmwConfig` sat in `open_owning`'s frame
+/// for the whole open and put it over `max_frame` on FreeRTOS. Here they live
+/// only for the call that needs them.
+#[cfg(feature = "rmw-cffi")]
+#[inline(never)]
+fn open_primary_session(
+    config: &ExecutorConfig<'_>,
+    selector: Option<&str>,
+) -> Result<session::ConcreteSession, TransportError> {
+    use nros_rmw::Rmw;
+    // The image's baked session properties (its bringup's own
+    // `rmw/<backend>` file, lowered at build time).
+    super::session_props::with_session_properties(&[], |properties| {
+        let rmw_config = nros_rmw::RmwConfig {
+            locator: config.locator,
+            mode: config.mode,
+            domain_id: config.domain_id,
+            node_name: config.node_name,
+            namespace: config.namespace,
+            properties,
+        };
+        if let Some(name) = selector {
+            // Selector path: route to the specific named backend so
+            // the env-var-disambiguated outcome matches what the
+            // resolver identified.
+            nros_rmw_cffi::CffiRmw::open_with_rmw(name, &rmw_config)
+        } else {
+            nros_rmw_cffi::CffiRmw.open(&rmw_config)
+        }
+    })
 }
 
 // Issue 3008 -- the open's log lines, out of line: each formats into a
