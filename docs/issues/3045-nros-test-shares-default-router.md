@@ -5,7 +5,7 @@ status: open
 type: bug
 severity: medium
 area: [cli, test, run]
-related: [phase-578, 1009, 2315]
+related: [phase-578, 1009, 2315, phase-589]
 found: 2026-11-30
 ---
 
