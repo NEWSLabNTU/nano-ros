@@ -139,16 +139,20 @@ class _V0Args:
       - each const argument becomes the placeholder const `Kp` -- the user's type
         chose those (the node's entity counts), so they are the user's too;
       - a type argument of OUR crates, and every lifetime, stays.
-    The standard library's crates count as nobody's (`_V0_NEUTRAL`). The
-    instantiating crate after the symbol's path (`...E C17action_client_pkg`)
-    goes when it is neither ours nor the standard library's. Back-references are followed on the raw symbol; one
+    The standard library's crates count as nobody's (`_V0_NEUTRAL`), and a
+    node package of an example or test fixture counts as a user's
+    (`node_package_crates`, issue 3134). The instantiating crate after the
+    symbol's path (`...E C17action_client_pkg`) always goes (issue 3134). Back-references are followed on the raw symbol; one
     that points at an item still being read (a stored key's `B_`, which
     `stable_name` writes) tells nothing, and counts as ours -- so a stored key
     reads as itself."""
 
     def __init__(self, sym: str, crates: set[str]):
         self.s, self.crates = sym, crates
-        self.mine = set(crates) | _V0_NEUTRAL
+        # Issue 3134: a node or entry package of an example or test fixture
+        # (`talker_pkg`, `freertos_entry`) is in `packages/` and so in
+        # `crates`, but it is a USER of our generics, so its types are erased.
+        self.mine = (set(crates) - node_package_crates()) | _V0_NEUTRAL
         self.edits: list[tuple[int, int, str]] = []
         self.active: list[int] = []
 
@@ -320,8 +324,13 @@ class _V0Args:
             return s
         end, top = self.path(2, True)
         if end < len(s) and s[end] in "CB":
-            k, inst = self.path(end, False)
-            if top and top[0] in self.crates and inst and inst[0] not in self.mine:
+            # The instantiating crate goes whatever it is (issue 3134): it
+            # names where a copy was made, never what the frame holds, and a
+            # stored key's flattened `B_` there cannot be read back as a crate,
+            # so keeping "ours" kept it on the row and dropped it on the
+            # measured symbol.
+            k, _ = self.path(end, False)
+            if top and top[0] in self.crates:
                 self.edits.append((end, k, ""))
         for a, b, put in sorted(self.edits, reverse=True):
             s = s[:a] + put + s[b:]
@@ -394,6 +403,30 @@ def owned_crates() -> frozenset[str]:
         if lib:
             crates.add(lib)
     return frozenset(crates)
+
+
+_NODE_PACKAGE_DIRS = ("examples", "fixtures", "bins")
+
+
+@functools.lru_cache(maxsize=1)
+def node_package_crates() -> frozenset[str]:
+    """Crates of `owned_crates` whose every manifest sits under an `examples/`,
+    `fixtures/` or `bins/` directory: a node or entry package of an example or
+    a test, i.e. a user of nano-ros's generics (issue 3134). A name a library
+    manifest also carries is not one."""
+    out = subprocess.run(["git", "-C", str(ROOT), "ls-files", "packages/**/Cargo.toml",
+                          "packages/*/Cargo.toml"], capture_output=True, text=True, check=True)
+    node, library = set(), set()
+    for rel in out.stdout.split():
+        try:
+            doc = tomllib.loads((ROOT / rel).read_text())
+        except (OSError, ValueError):
+            continue
+        names = {n.replace("-", "_") for n in (doc.get("package", {}).get("name"),
+                                                doc.get("lib", {}).get("name")) if n}
+        under = any(part in _NODE_PACKAGE_DIRS for part in Path(rel).parts[:-1])
+        (node if under else library).update(names)
+    return frozenset(node - library)
 
 
 def _ident_at(sym: str, m: re.Match) -> str:
@@ -739,8 +772,11 @@ def baseline_rows(doc: dict) -> dict[tuple[str, str], int]:
     `seen_in` names, which is where its size was measured."""
     out: dict[tuple[str, str], int] = {}
     for r in doc.get("frames", []):
-        # Rows written under an older key keep counting (stable_name is
-        # idempotent); two that now share a key keep the larger size.
+        # A row is read through the same key as a measured symbol. Rows the
+        # pre-3072 key wrote were re-keyed once (issue 3134), because a key
+        # that flattened back-references can corrupt an identifier next to
+        # one, which no reader can undo; stable_name is idempotent on every
+        # row since. Two rows that now share a key keep the larger size.
         k = (stable_name(r["function"]), r.get("image") or r.get("seen_in", ""))
         out[k] = max(out.get(k, 0), int(r["bytes"]))
     return out
@@ -966,10 +1002,38 @@ def self_test(quiet: bool = False) -> int:
     f5, _ = compare(fam, {fk: 7480}, 4096, inst)
     if not f5 or "8ListenerKj2_" not in f5[0]:
         fails.append("a family's growth fails naming the instance that grew")
+    # Issue 3134 -- a row the baseline stored under an older key (back-references
+    # flattened to `B_`, nothing erased: `_noise_free` alone) must key as the
+    # instance it was measured from does today, after a derived count moved
+    # the consts (`Kj2_Kj1_Kj0_` -> `Kj1_KB1G_Kj0_`, real rustc v0, same crates
+    # as above), and with the instantiating crate written as `B18_` on the
+    # symbol and as `B_` on the row.
+    head2 = "_RINvNtCs57YuoYRRu1n_4nros12node_runtime29install_in_with_launch_params"
+    was = head2 + "NtCs19JepvHhwMs_10talker_pkg6TalkerKj2_Kj1_Kj0_EB18_"
+    now = head2 + "NtCs19JepvHhwMs_10talker_pkg6TalkerKj1_KB1G_Kj0_EB18_"
+    row = _noise_free(was)
+    if not row.endswith("EB_") or stable_name(row, ours) != stable_name(now, ours):
+        fails.append("an old-key row (flattened `B_`, unerased consts) keys as its instance "
+                     "measured today, after the consts moved")
+    own_inst = head2 + "NtB2_5AlphaKj2_Kj1_Kj0_EB2_"
+    if stable_name(_noise_free(own_inst), ours) != stable_name(own_inst, ours) \
+            or stable_name(own_inst, ours).endswith("B_"):
+        fails.append("the instantiating crate leaves the key even when it is ours, on the "
+                     "row and on the symbol alike")
+    # A node package of a test fixture shares its name space with ours (it is
+    # under `packages/`), but it is a user of our generics: its type erases.
+    node_pkgs = node_package_crates()
+    if "talker_pkg" not in node_pkgs or "nros" in node_pkgs or "nros_node" in node_pkgs:
+        fails.append("a fixture's node package is a user crate; a library crate is not")
+    with_fixture = {"nros", "talker_pkg"}
+    if stable_name(row, with_fixture) != stable_name(now, with_fixture) \
+            or "talker_pkg" in stable_name(now, with_fixture):
+        fails.append("an instance over a fixture node package's type keys as the family, "
+                     "on the row and on the symbol alike")
     for f in fails:
         print(f"check-max-frame self-test FAIL: {f}", file=sys.stderr)
     if not quiet or fails:
-        print(f"check-max-frame self-test: {len(cases) + 40} checks, {len(fails)} failed")
+        print(f"check-max-frame self-test: {len(cases) + 44} checks, {len(fails)} failed")
     return 1 if fails else 0
 
 
