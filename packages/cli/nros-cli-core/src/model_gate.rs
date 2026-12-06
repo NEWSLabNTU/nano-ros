@@ -671,7 +671,8 @@ pub fn launch_include_names(path: &Path) -> Vec<String> {
 /// Two layouts are known: the retired committed location
 /// `<bringup>/config/<model>`, and the build location
 /// `<root>/build/nros/models/<bringup-dir-name>/<model>` where `<root>` is
-/// the workspace (bringup under `src/<name>` or `<name>`) or the bringup
+/// the workspace (bringup under a package root -- `src/<name>` -- or
+/// `<name>`) or the bringup
 /// itself (a standalone self-bringup, where `nros sync` runs inside it).
 /// `$OUT_DIR/nros/<hash>-<name>/` carries no path back and yields `None`;
 /// the caller then checks the marker and the pin but not the hashes.
@@ -693,7 +694,15 @@ pub fn infer_bringup_dir(model: &Path) -> Option<PathBuf> {
         return None;
     }
     let root = build.parent()?;
-    let mut candidates = vec![root.join("src").join(name), root.join(name)];
+    // The bringup sits under one of the workspace's package roots (`src/`
+    // and `package_paths`, issue 3121), or at the workspace's top.
+    let mut candidates: Vec<PathBuf> =
+        crate::cmd::ws::package_root_dirs(root, &[], &root.join("src"))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|r| r.join(name))
+            .collect();
+    candidates.push(root.join(name));
     if root.file_name() == Some(name) {
         candidates.push(root.to_path_buf());
     }

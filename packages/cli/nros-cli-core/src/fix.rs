@@ -201,32 +201,37 @@ pub fn plan(road: nros_zephyr_build::RetiredRoad, spelling: &str) -> Option<Plan
     None
 }
 
-/// Every `system.toml` a workspace states: `<ws>/system.toml`, else
-/// `<ws>/src/*/system.toml`, sorted. The same rule `nros board facts` reads.
-#[must_use]
-pub fn system_toml_paths(ws: &Path) -> Vec<PathBuf> {
+/// Every `system.toml` a workspace states: `<ws>/system.toml`, else each
+/// bringup's under the package roots ([`crate::cmd::ws::bringup_dirs`]:
+/// `<ws>/src/*` and `package_paths`, or the `--base-paths` roots), sorted. The
+/// same rule `nros board facts` reads.
+///
+/// # Errors
+///
+/// As [`crate::cmd::ws::source_roots`]: an unreadable `nros.toml`, or a
+/// `--base-paths` entry that is not a directory.
+pub fn system_toml_paths(ws: &Path, base_paths: &[PathBuf]) -> eyre::Result<Vec<PathBuf>> {
     let direct = ws.join("system.toml");
     if direct.is_file() {
-        return vec![direct];
+        return Ok(vec![direct]);
     }
-    let mut found: Vec<PathBuf> = std::fs::read_dir(ws.join("src"))
+    Ok(crate::cmd::ws::bringup_dirs(ws, base_paths)?
         .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path().join("system.toml"))
-        .filter(|p| p.is_file())
-        .collect();
-    found.sort();
-    found
+        .map(|d| d.join("system.toml"))
+        .collect())
 }
 
 /// Every configuration file the workspace's `system.toml`s reach: each one,
 /// then each fragment it includes. A file that cannot be expanded is left to
 /// the reader that refuses it with its own words.
+///
+/// A workspace whose source roots cannot be read (an unreadable `nros.toml`)
+/// has no files here: every caller is a build or `nros fix`, whose own
+/// discovery refuses that workspace in its own words.
 #[must_use]
-pub fn workspace_files(ws: &Path) -> Vec<PathBuf> {
+pub fn workspace_files(ws: &Path, base_paths: &[PathBuf]) -> Vec<PathBuf> {
     let mut files = Vec::new();
-    for p in system_toml_paths(ws) {
+    for p in system_toml_paths(ws, base_paths).unwrap_or_default() {
         match nros_system_include::read(&p) {
             Ok(e) => files.extend(e.files),
             Err(_) => files.push(p),
@@ -280,7 +285,7 @@ fn subject(prefix: &[String]) -> String {
 /// Every finding in the workspace's configuration files.
 #[must_use]
 pub fn workspace_findings(ws: &Path) -> Vec<Finding> {
-    workspace_files(ws)
+    workspace_files(ws, &[])
         .iter()
         .filter_map(|p| SourceFile::read(p).ok())
         .flat_map(|f| findings_in(&f, ws))
@@ -1190,7 +1195,7 @@ mod tests {
         )
         .unwrap();
         let r = framework_refusal(
-            &system_toml_paths(td.path()),
+            &system_toml_paths(td.path(), &[]).unwrap(),
             "talker",
             "acme",
             Some(&board),

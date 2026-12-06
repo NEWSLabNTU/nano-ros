@@ -224,8 +224,9 @@ pub(crate) fn write_adapter(
     .map_err(|e| format!("{e:#}"))
 }
 
-/// The bringup a qualified image names (`<bringup>:<image>`), found among
-/// `src/*` by directory or `package.xml` name, and its parsed `system.toml`.
+/// The bringup a qualified image names (`<bringup>:<image>`), found among the
+/// workspace's bringups ([`crate::cmd::ws::bringup_dirs`], `src/*`) by
+/// directory or `package.xml` name, and its parsed `system.toml`.
 fn bringup_system(
     root: &std::path::Path,
     qualified: &str,
@@ -237,12 +238,9 @@ fn bringup_system(
     String,
 > {
     let bringup = qualified.split(':').next().unwrap_or_default();
-    let dir = std::fs::read_dir(root.join("src"))
+    let dir = crate::cmd::ws::bringup_dirs(root, &[])
+        .map_err(|e| format!("{e:#}"))?
         .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|d| d.join("system.toml").is_file())
         .find(|d| {
             d.file_name().is_some_and(|n| n == bringup)
                 || std::fs::read_to_string(d.join("package.xml"))

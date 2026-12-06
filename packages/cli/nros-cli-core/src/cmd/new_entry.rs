@@ -86,26 +86,43 @@ pub fn validate_entry_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-/// The single bringup in a workspace, or an error naming the candidates.
+/// `--bringup <b>`: an absolute path as given; a path under `ws_root` that
+/// holds a `system.toml`; else a bare package name, looked up among the
+/// workspace's bringups ([`crate::cmd::ws::bringup_dirs`]). A name that
+/// matches none is `<ws>/src/<b>`, where the scaffold's own refusal then
+/// names it.
+#[must_use]
+pub fn named_bringup(ws_root: &Path, b: &str) -> PathBuf {
+    let p = PathBuf::from(b);
+    if p.is_absolute() {
+        return p;
+    }
+    if ws_root.join(b).join("system.toml").is_file() {
+        return ws_root.join(b);
+    }
+    // A bare package name is the natural spelling — `--bringup demo_bringup`
+    // rather than `--bringup src/demo_bringup`.
+    crate::cmd::ws::bringup_dirs(ws_root, &[])
+        .unwrap_or_default()
+        .into_iter()
+        .find(|d| d.file_name().is_some_and(|n| n == b))
+        .unwrap_or_else(|| ws_root.join("src").join(b))
+}
+
+/// The single bringup in the workspace at `ws_root`
+/// ([`crate::cmd::ws::bringup_dirs`]: `src/*` and `package_paths`), or an
+/// error naming the candidates.
 ///
 /// Guessing between two bringups would pick which system the entry boots — a
 /// decision that belongs to the user and cannot be inferred from a directory
 /// listing.
-pub fn sole_bringup(src_dir: &Path) -> Result<PathBuf> {
-    let mut found = Vec::new();
-    if let Ok(entries) = fs::read_dir(src_dir) {
-        for e in entries.flatten() {
-            if e.path().join("system.toml").is_file() {
-                found.push(e.path());
-            }
-        }
-    }
-    found.sort();
+pub fn sole_bringup(ws_root: &Path) -> Result<PathBuf> {
+    let mut found = crate::cmd::ws::bringup_dirs(ws_root, &[])?;
     match found.len() {
         0 => bail!(
             "no bringup package under {} (a directory carrying `system.toml`).\n  \
              Create one first: nros new system <name>_bringup --components <pkgs>",
-            src_dir.display()
+            ws_root.join("src").display()
         ),
         1 => Ok(found.remove(0)),
         _ => bail!(

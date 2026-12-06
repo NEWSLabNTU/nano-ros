@@ -98,7 +98,17 @@ impl Discovered {
 /// depends on whether the caller already holds one. Stage 1 should not make
 /// that decision for every caller.
 pub fn discover(root: &Path, cargo_members: &[PathBuf]) -> Result<Discovered, String> {
-    let sources = crate::cmd::ws::source_roots(root, &[]).map_err(|e| format!("{e:#}"))?;
+    discover_with(root, &[], cargo_members)
+}
+
+/// [`discover`] over the caller's `--base-paths` (empty: the default roots),
+/// for a lookup that has them in hand (issue 3121).
+pub fn discover_with(
+    root: &Path,
+    base_paths: &[PathBuf],
+    cargo_members: &[PathBuf],
+) -> Result<Discovered, String> {
+    let sources = crate::cmd::ws::source_roots(root, base_paths).map_err(|e| format!("{e:#}"))?;
     discover_in(root, &sources, cargo_members, None)
 }
 
@@ -453,11 +463,10 @@ pub fn cargo_packages_by_walk(root: &Path) -> Vec<PathBuf> {
                 continue;
             }
             let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if matches!(
-                name,
-                "target" | "build" | ".git" | ".cargo" | "node_modules" | "generated"
-            ) || name.starts_with("build-")
-                || name.starts_with("target-")
+            // The one build-output predicate, in its Cargo-walk form: a crate
+            // may be named `metadata` (issue 3140).
+            if matches!(name, ".git" | ".cargo")
+                || crate::build_output::is_cargo_walk_output_dir(name)
             {
                 continue;
             }

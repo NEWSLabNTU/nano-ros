@@ -1462,6 +1462,62 @@ pub fn package_roots(
     Ok(roots)
 }
 
+/// [`package_roots`] as the directories to walk: the roots that exist, in
+/// order, each once.
+///
+/// # Errors
+///
+/// As [`source_roots`].
+pub fn package_root_dirs(
+    workspace: &Path,
+    base_paths: &[PathBuf],
+    home: &Path,
+) -> Result<Vec<PathBuf>> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for r in package_roots(workspace, base_paths, home)?.roots {
+        if r.exists && !dirs.contains(&r.path) {
+            dirs.push(r.path);
+        }
+    }
+    Ok(dirs)
+}
+
+/// The workspace's bringups: every directory one level below a
+/// [`package_root_dirs`] root (`<ws>/src` and `package_paths`, or exactly the
+/// `--base-paths` roots) that carries a `system.toml`, sorted. Build output
+/// ([`nros_pkg_index::is_build_output_dir`]) is skipped.
+///
+/// The one spelling of "the bringups under `src/`" for every reader that is
+/// not the planner (issue 3121), so `--base-paths` means the same thing to
+/// each of them. A single-package leaf's own root `system.toml` is the
+/// caller's to read first: it is not a bringup UNDER a root.
+///
+/// # Errors
+///
+/// As [`source_roots`].
+pub fn bringup_dirs(workspace: &Path, base_paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
+    let mut found: Vec<PathBuf> = Vec::new();
+    for root in package_root_dirs(workspace, base_paths, &workspace.join("src"))? {
+        let Ok(entries) = std::fs::read_dir(&root) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            let d = e.path();
+            if e.file_name()
+                .to_str()
+                .is_some_and(nros_pkg_index::is_build_output_dir)
+            {
+                continue;
+            }
+            if d.join("system.toml").is_file() && !found.contains(&d) {
+                found.push(d);
+            }
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
 /// How sync and the `ws` queries read a workspace's layout.
 enum SyncLayout {
     /// The root IS the one package (a single-package leaf).
@@ -4605,6 +4661,7 @@ pub fn run_sync(args: SyncArgs) -> Result<()> {
     let edition = resolve_sync_edition(
         args.ros_edition.as_deref(),
         &ws_root,
+        &base_paths,
         single_pkg_mode.then_some(sync_image.as_deref()),
     )?;
 
@@ -5326,6 +5383,7 @@ fn parse_edition(s: &str) -> Result<RosEdition> {
 fn resolve_sync_edition(
     cli: Option<&str>,
     ws_root: &Path,
+    base_paths: &[PathBuf],
     leaf_image: Option<Option<&str>>,
 ) -> Result<RosEdition> {
     if let Some(s) = cli {
@@ -5361,7 +5419,7 @@ fn resolve_sync_edition(
             .wrap_err_with(|| format!("sync: ros_edition in {}", sys_toml.display()));
     }
     if leaf_image.is_none()
-        && let Some(e) = bringup_edition(ws_root)?
+        && let Some(e) = bringup_edition(ws_root, base_paths)?
     {
         return Ok(e);
     }
@@ -5376,9 +5434,22 @@ fn resolve_sync_edition(
 /// published `TypeHashNotSupported` — which a Jazzy graph lists and never
 /// delivers. The bringups are found the way the planner finds them; the
 /// workspace's message crates are shared, so they must agree on one edition.
-fn bringup_edition(ws_root: &Path) -> Result<Option<RosEdition>> {
+///
+/// Searched: the workspace root itself, then each package root
+/// ([`package_root_dirs`]: `src/` and `package_paths`); with `--base-paths`,
+/// exactly those roots (issue 3121).
+fn bringup_edition(ws_root: &Path, base_paths: &[PathBuf]) -> Result<Option<RosEdition>> {
     let mut found: Vec<(PathBuf, RosEdition)> = Vec::new();
-    for dir in [ws_root.to_path_buf(), ws_root.join("src")] {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if base_paths.is_empty() {
+        dirs.push(ws_root.to_path_buf());
+    }
+    for d in package_root_dirs(ws_root, base_paths, &ws_root.join("src"))? {
+        if !dirs.contains(&d) {
+            dirs.push(d);
+        }
+    }
+    for dir in dirs {
         if !dir.is_dir() {
             continue;
         }
@@ -5748,7 +5819,7 @@ pub(crate) fn refresh_generated(
     // differ in edition, and regenerating a moved crate must not switch it.
     let edition = match generated_edition(&build_root) {
         Some(e) => e,
-        None => resolve_sync_edition(None, &ws_root, None)?,
+        None => resolve_sync_edition(None, &ws_root, &[], None)?,
     };
     // Everything already on disk counts as emitted, so the dependency walk
     // below generates only what is MISSING (a dependency an upgraded
@@ -11149,17 +11220,17 @@ mod sync_edition_tests {
         let d = tempfile::tempdir().unwrap();
         bringup(d.path(), "robot_bringup", "jazzy");
         assert_eq!(
-            resolve_sync_edition(None, d.path(), None).unwrap(),
+            resolve_sync_edition(None, d.path(), &[], None).unwrap(),
             RosEdition::Jazzy
         );
         // The flag still wins, and no bringup at all keeps the default.
         assert_eq!(
-            resolve_sync_edition(Some("humble"), d.path(), None).unwrap(),
+            resolve_sync_edition(Some("humble"), d.path(), &[], None).unwrap(),
             RosEdition::Humble
         );
         let empty = tempfile::tempdir().unwrap();
         assert_eq!(
-            resolve_sync_edition(None, empty.path(), None).unwrap(),
+            resolve_sync_edition(None, empty.path(), &[], None).unwrap(),
             RosEdition::Humble
         );
     }
@@ -11174,9 +11245,65 @@ mod sync_edition_tests {
         bringup(d.path(), "b_bringup", "humble");
         let e = format!(
             "{:#}",
-            resolve_sync_edition(None, d.path(), None).unwrap_err()
+            resolve_sync_edition(None, d.path(), &[], None).unwrap_err()
         );
         assert!(e.contains("a_bringup") && e.contains("b_bringup"), "{e}");
+    }
+
+    /// Issue 3121 -- with `--base-paths` the bringups are found under the
+    /// named roots, not `src/`: a workspace keeping its bringup in a peer root
+    /// generated Humble messages for a Jazzy system.
+    #[test]
+    fn a_base_paths_bringup_sets_the_edition() {
+        let d = tempfile::tempdir().unwrap();
+        // The bringup lives in `peers/`, which only `--base-paths` names.
+        bringup(&d.path().join("peers_root"), "robot_bringup", "jazzy");
+        let peers = d.path().join("peers_root/src");
+        assert_eq!(
+            resolve_sync_edition(None, d.path(), &[peers], None).unwrap(),
+            RosEdition::Jazzy
+        );
+        assert_eq!(
+            resolve_sync_edition(None, d.path(), &[], None).unwrap(),
+            RosEdition::Humble
+        );
+    }
+}
+
+#[cfg(test)]
+mod bringup_dirs_tests {
+    use super::bringup_dirs;
+    use std::path::{Path, PathBuf};
+
+    fn bringup(dir: &Path) {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("system.toml"), "[system]\n").unwrap();
+    }
+
+    /// Issue 3121 -- the one bringup lookup: `src/*` and `package_paths` by
+    /// default, exactly the `--base-paths` roots with the flag, build output
+    /// never.
+    #[test]
+    fn bringups_are_found_under_the_package_roots() {
+        let d = tempfile::tempdir().unwrap();
+        let ws = d.path();
+        bringup(&ws.join("src/a_bringup"));
+        bringup(&ws.join("vendor/b_bringup"));
+        bringup(&ws.join("src/build"));
+        bringup(&ws.join("peers/c_bringup"));
+        std::fs::write(
+            ws.join("nros.toml"),
+            "[workspace]\npackage_paths = [\"vendor\"]\n",
+        )
+        .unwrap();
+        assert_eq!(
+            bringup_dirs(ws, &[]).unwrap(),
+            [ws.join("src/a_bringup"), ws.join("vendor/b_bringup")]
+        );
+        assert_eq!(
+            bringup_dirs(ws, &[PathBuf::from("peers")]).unwrap(),
+            [ws.join("peers/c_bringup")]
+        );
     }
 }
 

@@ -240,12 +240,15 @@ impl Workspace {
                 packages.push(pkg);
             }
         }
-        let src = root.join("src");
-        if src.is_dir() {
+        // The packages one level below each package root: `src/` and
+        // `package_paths` (issue 3121's one root set, never `src/` by hand).
+        for src in crate::cmd::ws::package_root_dirs(&root, &[], &root.join("src"))? {
             for entry in fs::read_dir(&src)? {
                 let entry = entry?;
                 let path = entry.path();
-                if path.join("package.xml").is_file() {
+                if path.join("package.xml").is_file()
+                    && !packages.iter().any(|p: &Package| p.root == path)
+                {
                     packages.push(discover_package(&path)?);
                 }
             }
@@ -2371,6 +2374,35 @@ name = "demo"
         );
         let ws = Workspace::discover(ws_root).unwrap();
         assert!(ws.probe_cmake_args().is_err(), "the allowlist applies");
+    }
+
+    /// Issue 3121 -- discovery reads the one root set: a package one level
+    /// below an `nros.toml` `package_paths` root is the workspace's too.
+    #[test]
+    fn a_package_paths_package_is_discovered() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ws_root = tmp.path();
+        for (dir, name) in [("src/app_pkg", "app_pkg"), ("vendor/lib_pkg", "lib_pkg")] {
+            let d = ws_root.join(dir);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(
+                d.join("package.xml"),
+                format!(
+                    "<?xml version=\"1.0\"?>\n<package format=\"3\"><name>{name}</name>\
+                     <version>0.1.0</version><description>d</description>\
+                     <maintainer email=\"a@b.c\">m</maintainer><license>MIT</license></package>\n"
+                ),
+            )
+            .unwrap();
+        }
+        std::fs::write(
+            ws_root.join("nros.toml"),
+            "[workspace]\npackage_paths = [\"vendor\"]\n",
+        )
+        .unwrap();
+        let ws = Workspace::discover(ws_root).unwrap();
+        let names: Vec<&str> = ws.packages.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["app_pkg", "lib_pkg"]);
     }
 
     #[test]

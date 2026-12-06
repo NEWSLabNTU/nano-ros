@@ -52,14 +52,21 @@ pub struct ProbeDep {
 /// The workspace packages the member at `package_dir` needs added, in an order
 /// where each follows the workspace packages it depends on.
 ///
-/// The workspace scanned is the member's whole `<ws>/src/`
-/// ([`workspace_src`]), at any depth. A member the scan does not find has no
-/// workspace dependencies.
+/// The workspace scanned is every package root of the member's workspace
+/// ([`workspace_package_roots`]: `<ws>/src/` and `package_paths`), at any
+/// depth. A member the scan does not find has no workspace dependencies.
 pub fn workspace_deps(package_dir: &Path) -> Result<Vec<ProbeDep>, String> {
-    let Some(root) = workspace_src(package_dir) else {
-        return Ok(Vec::new());
-    };
-    let (pkgs, _) = provider_scan::scan_workspace_packages(&root).map_err(|e| format!("{e:#}"))?;
+    let mut pkgs: Vec<provider_scan::WorkspacePackage> = Vec::new();
+    for root in workspace_package_roots(package_dir)? {
+        let (found, _) =
+            provider_scan::scan_workspace_packages(&root).map_err(|e| format!("{e:#}"))?;
+        for p in found {
+            // Overlapping roots (`a` and `a/b`) find one package twice.
+            if !pkgs.iter().any(|q| q.dir == p.dir) {
+                pkgs.push(p);
+            }
+        }
+    }
     let Some(me) = pkgs.iter().find(|p| same_dir(&p.dir, package_dir)) else {
         return Ok(Vec::new());
     };
@@ -77,9 +84,25 @@ pub fn workspace_deps(package_dir: &Path) -> Result<Vec<ProbeDep>, String> {
     Ok(deps)
 }
 
+/// The package roots of the workspace the package at `package_dir` is in
+/// (issue 3121): [`crate::cmd::ws::package_root_dirs`] with `<ws>/src` as the
+/// workspace's home, so `nros.toml` `package_paths` reach the probe's sibling
+/// scan as they reach discovery. A package in no workspace keeps its parent.
+fn workspace_package_roots(package_dir: &Path) -> Result<Vec<PathBuf>, String> {
+    match nros_orchestration_ir::model_location::workspace_root(package_dir) {
+        Ok(ws) => crate::cmd::ws::package_root_dirs(&ws, &[], &ws.join("src"))
+            .map_err(|e| format!("{e:#}")),
+        Err(_) => Ok(package_dir
+            .parent()
+            .map(Path::to_path_buf)
+            .into_iter()
+            .collect()),
+    }
+}
+
 /// The `src/` directory of the workspace the package at `package_dir` is in:
-/// the directory a probe scans for its sibling packages and points its
-/// interface search path at.
+/// the directory a probe points its interface search path at (its sibling
+/// scan walks [`workspace_package_roots`]).
 ///
 /// The workspace is `model_location::workspace_root`'s, the one rule that
 /// places a package in a workspace (issue 2862), so a package nested below
@@ -270,6 +293,36 @@ mod tests {
         assert_eq!(deps[1].dir, src.join("autoware"));
         assert_eq!(deps[1].needs, ["asi_common"]);
         assert!(deps[0].needs.is_empty());
+    }
+
+    /// Issue 3121 -- the sibling scan walks every package root, so a
+    /// dependency in an `nros.toml` `package_paths` root is added as discovery
+    /// would find it.
+    #[test]
+    fn a_dependency_in_a_package_paths_root_is_found() {
+        let t = tempfile::tempdir().unwrap();
+        let src = t.path().join("src");
+        let node = package(
+            &src,
+            "controller_pkg",
+            "controller_pkg",
+            &[("depend", "vendored_lib")],
+            true,
+        );
+        package(
+            &t.path().join("vendor"),
+            "vendored_lib",
+            "vendored_lib",
+            &[],
+            true,
+        );
+        std::fs::write(
+            t.path().join("nros.toml"),
+            "[workspace]\npackage_paths = [\"vendor\"]\n",
+        )
+        .unwrap();
+        let deps = workspace_deps(&node).unwrap();
+        assert_eq!(names(&deps), ["vendored_lib"]);
     }
 
     /// A package nested below `src/` scans the whole workspace, not its parent:

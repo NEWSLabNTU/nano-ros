@@ -58,18 +58,16 @@ fn has_overrides_table(path: &Path) -> Result<bool> {
 ///
 /// # Errors
 ///
-/// A file that does not parse; `[overrides]` in a `src/*/system.toml`; or a
+/// A file that does not parse; `[overrides]` in a bringup's `system.toml`
+/// (`src/*/system.toml`, [`crate::cmd::ws::bringup_dirs`]); or a
 /// workspace with a `nros.toml` whose root `system.toml` also carries
 /// `[overrides]`.
 pub fn declared(ws: &Path) -> Result<Declarations> {
-    let mut bringups: Vec<PathBuf> = std::fs::read_dir(ws.join("src"))
+    // Every bringup under the workspace's package roots (issue 3121).
+    let bringups: Vec<PathBuf> = crate::cmd::ws::bringup_dirs(ws, &[])?
         .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path().join("system.toml"))
-        .filter(|p| p.is_file())
+        .map(|d| d.join("system.toml"))
         .collect();
-    bringups.sort();
     for path in &bringups {
         if has_overrides_table(path)? {
             return Err(eyre!(

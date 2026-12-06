@@ -580,17 +580,8 @@ pub fn run(mut args: Args) -> Result<()> {
         // exists is a legitimate order to work in, and refusing it would make
         // the scaffolds usable in exactly one sequence.
         let bringup_dir = match args.bringup.as_deref() {
-            Some(b) => {
-                let p = PathBuf::from(b);
-                Some(if p.is_absolute() {
-                    p
-                } else if ws_root.join(b).join("system.toml").is_file() {
-                    ws_root.join(b)
-                } else {
-                    ws_root.join("src").join(b)
-                })
-            }
-            None => crate::cmd::new_entry::sole_bringup(&ws_root.join("src")).ok(),
+            Some(b) => Some(crate::cmd::new_entry::named_bringup(&ws_root, b)),
+            None => crate::cmd::new_entry::sole_bringup(&ws_root).ok(),
         };
 
         let out = crate::cmd::new_node::scaffold_node(&crate::cmd::new_node::NodeScaffold {
@@ -654,19 +645,8 @@ pub fn run(mut args: Args) -> Result<()> {
         let ws_root = args.workspace_root.clone().unwrap_or_else(|| cwd.clone());
         let into = args.into.clone().unwrap_or_else(|| ws_root.join("src"));
         let bringup_dir = match args.bringup.as_deref() {
-            Some(b) => {
-                let p = PathBuf::from(b);
-                if p.is_absolute() {
-                    p
-                } else if ws_root.join(b).join("system.toml").is_file() {
-                    ws_root.join(b)
-                } else {
-                    // A bare package name is the natural spelling — `--bringup
-                    // demo_bringup` rather than `--bringup src/demo_bringup`.
-                    ws_root.join("src").join(b)
-                }
-            }
-            None => crate::cmd::new_entry::sole_bringup(&ws_root.join("src"))?,
+            Some(b) => crate::cmd::new_entry::named_bringup(&ws_root, b),
+            None => crate::cmd::new_entry::sole_bringup(&ws_root)?,
         };
 
         // Issue 1519 — `--board` is the image's `board`, so it is a NANO-ROS id

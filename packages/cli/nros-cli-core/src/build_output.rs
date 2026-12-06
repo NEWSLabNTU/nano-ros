@@ -32,3 +32,13 @@
 // reach (the package index and the provider scan included), so there is one
 // list rather than one per crate.
 pub use nros_pkg_index::is_build_output_dir;
+
+/// [`is_build_output_dir`] for a walk that looks for a CARGO crate or Rust
+/// sources: every name the predicate prunes except `metadata`, which is
+/// build output in a package walk and a crate name in a Cargo one
+/// (`packages/rmw/metadata`). Issue 3140's deferred walks ask this, so the
+/// two walks differ by that one name and not by a second list.
+#[must_use]
+pub fn is_cargo_walk_output_dir(name: &str) -> bool {
+    name != "metadata" && is_build_output_dir(name)
+}
