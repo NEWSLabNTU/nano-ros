@@ -148,7 +148,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0043](../guidelines/0043-no-host-absolute-paths.md) | G2 | No build-host absolute paths in sources | convention | 1 |
 | [GL-0044](../guidelines/0044-packages-are-self-contained.md) | G2 | Packages are self-contained, colcon-style | `template-copy-out`, `example-cargo-dirs` | 3 |
 | [GL-0045](../guidelines/0045-nano-ros-not-found-by-checkout-path.md) | G2 | nano-ros is found by `find_package`, never by a checkout path | `repo-dir-readers` | 1 |
-| [GL-0046](../guidelines/0046-todo-density.md) | G3 | TODO, FIXME and HACK markers name their issue | convention | 1 |
+| [GL-0046](../guidelines/0046-todo-density.md) | G3 | TODO, FIXME and HACK markers name their GitHub issue | convention | 1 |
 | [GL-0063](../guidelines/0063-vendored-trees-untouched.md) | — | Vendored trees and build output are not edited | convention | 0 |
 | [GL-0101](../guidelines/0101-submodule-two-shapes.md) | — | A submodule pins an untouched release or tracks our fork's patch branch | convention | 0 |
 | [GL-0103](../guidelines/0103-vendored-pin-is-a-decision.md) | — | A vendored submodule's pin is a decision, not a lag | convention | 0 |
@@ -160,7 +160,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | Guideline | Legacy | Rule | Gate | Nets |
 | --- | --- | --- | --- | --- |
 | [GL-0047](../guidelines/0047-docs-name-the-command-not-the-number.md) | H1 | Docs name the command that answers, not a version or a count | convention | 0 |
-| [GL-0048](../guidelines/0048-cross-links-resolve.md) | H2 | RFC, issue and phase links resolve | `markdown-links` | 0 |
+| [GL-0048](../guidelines/0048-cross-links-resolve.md) | H2 | RFC, phase and issue references resolve | `markdown-links` | 0 |
 | [GL-0049](../guidelines/0049-book-matches-the-cli.md) | H3 | The book matches the current CLI and API | `config-reference` | 0 |
 
 ## I. Cross-cutting antipatterns

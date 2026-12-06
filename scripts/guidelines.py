@@ -211,12 +211,18 @@ def problems_of(g: Guideline, root: Path, recipes: set[str], seen: dict) -> list
         ):
             p.append(f"{where}: source `{src}` names no RFC")
     for inc in m.get("incidents") or []:
+        # Two spellings (RFC-0149 D3). A bare number is an issue filed before
+        # the migration, and its frozen file must exist. `"#N"` is a GitHub
+        # issue: GitHub numbered it, no file is written for it, and this
+        # buildless gate does not ask the network, so only the shape is checked.
+        if isinstance(inc, str) and GITHUB_ISSUE.match(inc):
+            continue
         n = f"{int(inc):04d}" if str(inc).isdigit() else None
         if n is None or not (
             list((root / "docs/issues").glob(f"{n}-*.md"))
             + list((root / "docs/issues/archived").glob(f"{n}-*.md"))
         ):
-            p.append(f"{where}: incident `{inc}` names no issue")
+            p.append(f"{where}: incident `{inc}` names no issue (a pre-migration id with a file, or a GitHub issue as \"#N\")")
     for s in REQUIRED_SECTIONS:
         if not g.sections.get(s):
             p.append(f"{where}: missing or empty `## {s}`")
@@ -248,6 +254,7 @@ def check_schema(root: Path, recipes: set[str] | None = None) -> list[str]:
 
 RECIPE_HEAD = re.compile(r"^@?([A-Za-z_][A-Za-z0-9_-]*)(?:\s[^:=\n]*)?:(?!=)")
 LINK_LINE = re.compile(r"^#\s*guideline:\s*(.*?)\s*$")
+GITHUB_ISSUE = re.compile(r"^#[1-9]\d*$")
 LINK_IDS = re.compile(r"^GL-\d{4}(?:\s*,\s*GL-\d{4})*$")
 LINK_NONE = re.compile(r"^none\s+--\s+\S")
 
@@ -575,6 +582,8 @@ def self_test() -> None:
             "unknown section": SAMPLE + "\n## Notes\n\nx\n",
             "long rule": SAMPLE.replace("Do the thing.", "word " * (RULE_MAX_WORDS + 1)),
             "missing incident": SAMPLE.replace("incidents: []", "incidents: [9999]"),
+            "malformed GitHub incident": SAMPLE.replace("incidents: []", "incidents: [\"#x12\"]"),
+            "GitHub incident without its #": SAMPLE.replace("incidents: []", "incidents: [\"12a\"]"),
             "missing rfc": SAMPLE.replace("source: []", "source: [rfc-9999]"),
             "bad legacy id": SAMPLE.replace("legacy: [E2]", "legacy: [Z9]"),
             "retired outside archived": SAMPLE.replace("status: active", "status: retired"),
@@ -583,6 +592,9 @@ def self_test() -> None:
         for what, text in cases.items():
             if not probs("0007-sample.md", text):
                 raise SystemExit(f"guidelines self-test: `{what}` was not refused")
+        gh = probs("0007-sample.md", SAMPLE.replace("incidents: []", "incidents: [\"#5509\"]"))
+        if gh:
+            raise SystemExit(f"guidelines self-test: a GitHub incident `#N` was refused: {gh}")
         good_recipe = SAMPLE.replace("gate: convention", "gate: [no-vacuous-tests]")
         if probs("0007-sample.md", good_recipe):
             raise SystemExit("guidelines self-test: a real recipe name was refused")
