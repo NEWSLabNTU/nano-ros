@@ -113,6 +113,13 @@ the newest.
   - `host-tests.yml`;
   - `live-peer.yml`.
 
+  A lane that is one job of a shared run is judged by its own job and its
+  `<lane> — VERDICT` job, never by the other jobs of the run (user ruling
+  2026-12-06). nros12's run-matrix dispatch had tier 1 and tier 2 green beside
+  a red pairwise job, and the whole-run rule refused all three. A skipped,
+  cancelled or absent own job still refuses its lane. A lane that is a whole
+  workflow still needs every job of the run green.
+
   `LANES` stays the one list, so a lane added there joins the bar. The safety
   island's own CI runs against the branch's candidate too: its fresh
   `nros build` and its Zephyr FVP lane, where nros12's B43 and B44 were found.
