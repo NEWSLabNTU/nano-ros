@@ -467,6 +467,7 @@ cli-old-spellings:
     printf '%s\n' "$out"
     exit "$rc"
 
+# guideline: GL-0165
 # Issue 2270 — an internal tracker id never reaches a user. A newcomer's first
 # build printed `(issue 1572)` and `(issue 1352)`, which read as "known bug"
 # and lead nowhere from a terminal. Reads Rust string literals in the CLI and

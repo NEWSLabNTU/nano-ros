@@ -382,6 +382,7 @@ no-silent-sample-drop:
 cffi-swallowed-status:
     @python3 scripts/check-cffi-swallowed-status.py
 
+# guideline: GL-0169
 # issue 0777 — seven ABI deviations were justified by "pools are baked", a claim
 # true of one backend in five. The conclusion held; the reason did not. This is
 # the re-run: every allocation site in a backend, split by whether it is on the

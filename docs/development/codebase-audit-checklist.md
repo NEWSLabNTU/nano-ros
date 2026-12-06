@@ -58,6 +58,8 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0137](../guidelines/0137-fallible-entity-allocation.md) | — | An entity-creation allocation with an error return is fallible | convention | 0 |
 | [GL-0139](../guidelines/0139-one-target-dir-per-workspace-root.md) | — | A cargo `--target-dir` serves one workspace root | convention | 0 |
 | [GL-0152](../guidelines/0152-no-rerun-on-path-env.md) | — | Never `rerun-if-env-changed` on a path variable; watch the content | `path-env-fingerprints` | 0 |
+| [GL-0168](../guidelines/0168-unsafe-sites-only-shrink.md) | — | A crate's count of `unsafe` sites does not rise without a decision | `unsafe-census` | 0 |
+| [GL-0169](../guidelines/0169-steady-state-allocation-declares-reason.md) | — | An RMW backend's steady-state allocation is declared with a reason | `rmw-alloc-sites` | 0 |
 
 ## C. API design & layering
 
@@ -84,6 +86,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0144](../guidelines/0144-abi-headers-are-the-source.md) | — | The C ABI headers are the source; Rust bindings are regenerated | `abi-bindings` | 0 |
 | [GL-0147](../guidelines/0147-ament-inputs-compared-by-content.md) | — | The ament install is a codegen input, compared by content | convention | 0 |
 | [GL-0153](../guidelines/0153-lockfiles-move-only-on-purpose.md) | — | A lockfile moves only when a developer means it | `cargo-registry-pins` | 0 |
+| [GL-0160](../guidelines/0160-one-census-every-road.md) | — | Every image is censused through the one census, whatever its language or road | convention | 2 |
 
 ## D. Codegen / interfaces
 
@@ -118,6 +121,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0143](../guidelines/0143-ros2-queries-without-daemon.md) | — | A graph-reading `ros2` query runs with `--no-daemon` | `ros2-daemon-queries` | 0 |
 | [GL-0145](../guidelines/0145-consumers-name-the-fixture-row.md) | — | A consumer of a lane-built artifact names its fixture row | `fixture-artifact-dir-inputs` | 0 |
 | [GL-0151](../guidelines/0151-builds-have-a-fixture-row.md) | — | A build gets a fixture row, or derives its target dir from one | `example-leaf-target-dirs` | 0 |
+| [GL-0164](../guidelines/0164-test-waits-for-every-marker.md) | — | A test waits for every marker it asserts, in any order, before it stops the guest | convention | 0 |
 
 ## F. CLI / developer UX
 
@@ -135,6 +139,8 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0120](../guidelines/0120-zephyr-modules-from-the-index.md) | — | Zephyr modules are edited in the index; the west manifests mirror it | `zephyr-module-allowlist` | 0 |
 | [GL-0138](../guidelines/0138-store-paths-are-constructed.md) | — | SDK store paths are constructed from the pin, never enumerated | `sdk-store-not-enumerated` | 0 |
 | [GL-0154](../guidelines/0154-cli-closure-is-generated.md) | — | The CLI freshness closure is generated, not walked | `cli-source-dirs`, `stale-cli-attribution` | 0 |
+| [GL-0161](../guidelines/0161-pinned-tool-from-store-pin.md) | — | A recipe runs a pinned tool's store copy, never whatever PATH holds | convention | 1 |
+| [GL-0165](../guidelines/0165-no-tracker-ids-in-user-text.md) | — | An internal tracker id never reaches user-facing text | `user-text-issue-ids` | 0 |
 
 ## G. Repo hygiene & self-containment
 
@@ -185,6 +191,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0001](../guidelines/0001-gate-names-its-rule.md) | — | A gate names the rule it enforces, and a rule names its gate | `guideline-schema`, `guideline-gate-links` | 0 |
 | [GL-0057](../guidelines/0057-gate-can-fail-runs-and-says-not-verified.md) | K1, K2, K3, K4 | A gate can fail on its case, runs in a lane, and says NOT VERIFIED when blind | `default-gates-run-somewhere`, `lane-contracts`, `gate-selftests` | 0 |
 | [GL-0155](../guidelines/0155-mutate-python-through-helper.md) | — | A Python source is mutated only through scripts/mutant.py | `mutation-via-helper` | 0 |
+| [GL-0162](../guidelines/0162-ratchet-one-key-function.md) | — | A ratchet writes and compares its baseline through one key function | convention | 0 |
 
 ## L. Process: sessions, git and CI
 
@@ -224,3 +231,6 @@ How to run an audit, the severity scale and the gate-reach method are in
 | [GL-0157](../guidelines/0157-scratch-repos-outside-checkout.md) | — | A scratch repository or `TMPDIR` never sits inside a checkout | `gate-scratch` | 0 |
 | [GL-0158](../guidelines/0158-oneshot-scripts-in-scripts-oneshot.md) | — | A one-shot script that is kept lives in `scripts/oneshot/` | convention | 0 |
 | [GL-0159](../guidelines/0159-the-diff-picks-the-tier.md) | — | The diff picks the tier; there is no knob | `gate-tier`, `quick-scope` | 0 |
+| [GL-0163](../guidelines/0163-measurement-states-cache-state.md) | — | A timing states its cache state, and both sides of a comparison share it | convention | 0 |
+| [GL-0166](../guidelines/0166-check-ignore-before-deleting-output.md) | — | Delete build output only after `git check-ignore` confirms each path | convention | 0 |
+| [GL-0167](../guidelines/0167-never-edit-a-running-script.md) | — | Never edit a script while it runs | convention | 0 |
