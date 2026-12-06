@@ -1,12 +1,14 @@
 ---
 id: 3107
 title: "A late stock subscriber to a transient-local zenoh publisher intermittently receives the history twice, interleaved"
-status: open
+status: resolved
 type: bug
 severity: medium
 area: [rmw, zenoh, qos, interop]
 related: [issue-1709, issue-2366]
 found: 2026-12-04
+resolved: 2026-12-05
+resolved_in: "GitHub #5504 (00b64e0c02)"
 ---
 
 ## What happens
@@ -80,3 +82,21 @@ Fix direction, for the owner of issue 2366's change:
   answers itself, and the token can stay.
 - Or answer a given querier once. That is weaker: a stock subscriber
   legitimately re-queries after a reconnect.
+
+## Resolution
+
+Fixed by GitHub #5504 (`00b64e0c02`), the first fix direction above: the
+publisher now carries zenoh source info, as a stock advanced publisher does,
+so a stock advanced subscriber drops the repeated history itself and the
+`@adv` token stays.
+
+- The zenoh-pico fork exposes `source_info` on publisher-put and query-reply
+  options under `Z_FEATURE_SOURCE_INFO_OPTIONS`. Every build road sets the
+  flag, so zenoh-pico and the shim agree on the struct layout.
+- A transient-local publisher stamps (zid, eid, sn) on every put under its
+  cache's `@adv` entity id. Each retained sample keeps the sequence number its
+  put carried, and the cache replies with that number.
+
+Measured on host 175: the late-joiner test passed 20 of 20 solo runs (11 of
+20 failed before), and issue 2366's interop cell, nano-ros on both ends,
+passed 3 of 3.
