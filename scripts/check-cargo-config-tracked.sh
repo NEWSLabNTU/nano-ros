@@ -282,7 +282,7 @@ if [ "$orphan_includes" -ne 0 ]; then
         echo "  \`nros-board.toml\` (per-leaf board projection, phase-341) are"
         echo "  generated; an include naming anything else can never be satisfied by any"
         echo "  \`nros configure\` run. Drop the entry, or make sync write the target."
-        echo "  (See docs/issues/0463-*.)"
+        echo "  (See docs/issues/archived/0463-*.)"
     } >&2
     rc=1
 fi
