@@ -52,9 +52,13 @@ jobs:
         with:
           sparse-checkout: scripts/issues
           persist-credentials: true
+      # A failed mint (the installation has not accepted Projects read yet)
+      # must not stop the job: the issues are still exported, without the
+      # board, and the last step turns the run red.
       - name: Mint the board-reading token
         id: board-token
         if: ${{ vars.NROS_BOARD_NUMBER != '' }}
+        continue-on-error: true
         uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510
         with:
           app-id: ${{ secrets.QUEUE_APP_ID }}
@@ -70,8 +74,12 @@ jobs:
         run: |
           set -euo pipefail
           board=()
-          if [ -n "$BOARD_NUMBER" ]; then
+          board_skipped=0
+          if [ -n "$BOARD_NUMBER" ] && [ -n "$BOARD_GH_TOKEN" ]; then
             board=(--board "${{ github.repository_owner }}/$BOARD_NUMBER")
+          elif [ -n "$BOARD_NUMBER" ]; then
+            echo "issues-mirror: no board token was minted; exporting the issues without the board" >&2
+            board_skipped=1
           fi
           # Exit 3: the issues were exported but the BOARD could not be read
           # (board null). Publish them anyway and fail the run afterwards, so
@@ -80,6 +88,7 @@ jobs:
           python3 scripts/issues/mirror-export.py --repo "${{ github.repository }}" \
             --out "$RUNNER_TEMP/issues.jsonl" ${board[@]+"${board[@]}"} || rc=$?
           if [ "$rc" -ne 0 ] && [ "$rc" -ne 3 ]; then exit "$rc"; fi
+          if [ "$board_skipped" = 1 ]; then rc=3; fi
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
       - name: Force-push the mirror as one orphan commit
         env:
