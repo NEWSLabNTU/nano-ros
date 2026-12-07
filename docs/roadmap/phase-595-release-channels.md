@@ -1,5 +1,7 @@
 # Phase 595 — Release channels: nightly and monthly stable
 
+Tracking issue: [#5206](https://github.com/NEWSLabNTU/nano-ros/issues/5206).
+
 **Status (2026-12-02). OPEN: ruled by the user 2026-12-02; nothing built. Starts after nros12
 publishes.** Implements [RFC-0148](../design/0148-release-channels.md).
 **Owner:** nros 243 (release), including W9 and W10; W8 is nros 175's.

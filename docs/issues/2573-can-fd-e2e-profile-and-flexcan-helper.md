@@ -6,6 +6,7 @@ type: enhancement
 area: [rmw, zephyr, boards, safety]
 severity: medium
 found: 2026-11-13
+github: 3761
 related: [phase-560, rfc-0028, 2487, 2488]
 ---
 
