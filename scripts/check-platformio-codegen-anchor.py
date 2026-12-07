@@ -3,7 +3,7 @@
 
 RFC-0090 makes the codegen version the compatibility token. The cmake road
 asks the cached CLI `--codegen-version` and refuses, at configure, a number
-outside the range the tree's `codegen_version.rs` declares
+outside the range the tree's `codegen_version.range` declares
 (`_nros_bootstrap_codegen_assert_accepted`). The PlatformIO hook
 (`integrations/platformio/nros_codegen.py`) bakes with whatever `nros` it
 finds, so it gets the same anchor, with the same contract: a side that cannot
@@ -15,12 +15,14 @@ directly, with a fake `nros` and fake trees:
 
 * in range, and both ends of it, are accepted;
 * below and above are refused, naming the CLI, both numbers and the tree;
-* a CLI that cannot answer `--codegen-version`, a missing or unreadable range,
-  and no tree at all each continue with a note;
+* a CLI that cannot answer `--codegen-version`, an absent range file, and no
+  tree at all each continue with a note; a malformed range file is refused
+  (issue 3148's contract);
 * the installed layouts (a `lib_deps` clone, a toolchain's `share/nano-ros`)
   answer from the same relative path;
-* this checkout's own range reads, and the hook's parse is cmake's (GL-0050:
-  one contract, the same anchoring);
+* this checkout's own range reads, and the hook judges every row of the shared
+  case table (`packages/core/nros-core/tests/codegen_range_cases.tsv`) as the
+  table says (GL-0050: one contract, every reader on one table);
 * the hook asks before it bakes.
 """
 
@@ -38,8 +40,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 HOOK = REPO / "integrations" / "platformio" / "nros_codegen.py"
-CMAKE = REPO / "cmake" / "NanoRosCodegenCore.cmake"
-RS = "packages/core/nros-core/src/codegen_version.rs"
+RS = "packages/core/nros-core/src/codegen_version.range"
+TABLE = REPO / "packages/core/nros-core/tests/codegen_range_cases.tsv"
 
 
 def load_hook():
@@ -57,11 +59,29 @@ def tree(root: Path, body: str | None) -> Path:
     return root
 
 
-RANGE_18_21 = (
-    "pub const NROS_CODEGEN_VERSION: u32 = 21;\n"
-    "// prose: NROS_CODEGEN_VERSION_MIN is 3 here, not a declaration\n"
-    "pub const NROS_CODEGEN_VERSION_MIN: u32 = 18;\n"
-)
+RANGE_18_21 = "18 21\n"
+
+
+def load_table(text: str) -> list[tuple[str, str | None, int | None, str]]:
+    """The shared case table, read with the escapes its header documents."""
+    rows = []
+    for n, line in enumerate(text.splitlines(), 1):
+        if not line or line.startswith("#"):
+            continue
+        cols = line.split("\t")
+        if len(cols) != 4:
+            raise SystemExit(f"{TABLE.relative_to(REPO)}:{n}: want 4 tab-separated columns")
+        name, content, emitted, want = cols
+        if content == "<absent>":
+            body = None
+        elif content == "<empty>":
+            body = ""
+        else:
+            body = (content.replace("\\n", "\n").replace("\\r", "\r")
+                    .replace("\\t", "\t").replace("\\s", " ")
+                    .replace("\\x3b", ";"))
+        rows.append((name, body, None if emitted == "<none>" else int(emitted), want))
+    return rows
 
 
 def fake_cli(dirpath: Path, name: str, script: str) -> str:
@@ -126,29 +146,44 @@ def self_test() -> int:
             expect("not checked" in err and bad in err and "18..21" in err,
                    f"an unanswered `--codegen-version` must be named, printed {err!r}")
 
-        # The range cannot be read: continue, with a note naming the file.
+        # An absent range file: continue, with a note naming the file.
+        res, err = run(hook, cli[22], str(tree(t / "no-range", None)))
+        expect(res is False and "not checked" in err and RS.split("/")[-1] in err,
+               f"an absent range must continue unchecked, named; got {res!r} {err!r}")
+
+        # A malformed or unreadable range file: refused (issue 3148).
         cases = {
-            "missing": tree(t / "no-range", None),
-            "max only": tree(t / "max-only", "pub const NROS_CODEGEN_VERSION: u32 = 21;\n"),
-            # The prefix trap: `NROS_CODEGEN_VERSION` must not match the MIN line.
-            "min only": tree(t / "min-only", "pub const NROS_CODEGEN_VERSION_MIN: u32 = 18;\n"),
-            "indented": tree(t / "indented", "    pub const NROS_CODEGEN_VERSION: u32 = 21;\n"
-                                             "    pub const NROS_CODEGEN_VERSION_MIN: u32 = 18;\n"),
+            "one number": tree(t / "one", "21\n"),
+            "min > max": tree(t / "inverted", "21 18\n"),
+            "non-digit": tree(t / "words", "eighteen 21\n"),
             "not utf-8": t / "binary",
         }
         f = t / "binary" / RS
         f.parent.mkdir(parents=True)
-        f.write_bytes(b"\xff\xfe pub const NROS_CODEGEN_VERSION: u32 = 21;\n")
+        f.write_bytes(b"\xff\xfe 18 21\n")
         if os.geteuid() != 0:
             cases["unreadable"] = tree(t / "unreadable", RANGE_18_21)
             (t / "unreadable" / RS).chmod(0)
         for label, root in cases.items():
-            expect(hook.accepted_range(str(root)) is None,
-                   f"{label}: the range must read as absent, got {hook.accepted_range(str(root))!r}")
-            res, err = run(hook, cli[22], str(root))
-            expect(res is False, f"{label}: an unread range must continue unchecked, got {res!r}")
-            expect("not checked" in err and RS.split("/")[-1] in err,
-                   f"{label}: an unread range must be named, printed {err!r}")
+            expect(hook.accepted_range(str(root)) == ("malformed", None),
+                   f"{label}: the range must read as malformed, got {hook.accepted_range(str(root))!r}")
+            res, err = run(hook, cli[20], str(root))
+            expect(res == "refused" and "malformed" in err,
+                   f"{label}: a malformed range must be refused, got {res!r} {err!r}")
+
+        # Every row of the shared case table, judged by the hook as the table says.
+        for name, body, emitted, want in load_table(TABLE.read_text(encoding="utf-8")):
+            root = tree(t / "table" / name, body)
+            nros = cli.get(emitted) if emitted is not None else old
+            if emitted is not None and nros is None:
+                nros = fake_cli(bins, f"nros-t{emitted}", f"echo {emitted}")
+            res, err = run(hook, nros, str(root))
+            got = {True: "accept", False: None, "refused": None}.get(res)
+            if res is False:
+                got = "unchecked-range" if "is absent" in err else "unchecked-cli"
+            elif res == "refused":
+                got = "malformed" if "malformed" in err else "refuse"
+            expect(got == want, f"table row {name}: the hook says {got}, the table {want}")
 
         # No tree located at all: continue, with a note.
         res, err = run(hook, cli[22], None)
@@ -161,25 +196,16 @@ def self_test() -> int:
             "toolchain share/nano-ros": t / "store" / "nros" / "0.9.0" / "share" / "nano-ros",
         }.items():
             tree(root, RANGE_18_21)
-            expect(hook.accepted_range(str(root)) == (18, 21),
+            expect(hook.accepted_range(str(root)) == ("ok", (18, 21)),
                    f"{label}: range must read 18..21, got {hook.accepted_range(str(root))!r}")
             res, err = run(hook, cli[22], str(root))
             expect(res == "refused" and str(root) in err,
                    f"{label}: a mismatch must be refused naming the tree, got {res!r}")
 
     # This checkout's own declaration reads.
-    real = hook.accepted_range(str(REPO))
-    expect(real is not None and real[0] <= real[1],
-           f"{RS} in this checkout must declare a range, got {real!r}")
-
-    # Same anchoring as cmake's `nros_codegen_accepted_range`, regex for regex.
-    cmake_re = re.findall(r'REGEX "(\^pub const NROS_CODEGEN_VERSION(?:_MIN)?:[^"]*)"',
-                          CMAKE.read_text())
-    cmake_re = [r.replace("\\t", "\t") for r in cmake_re]
-    ours = [p.pattern.replace("\\t", "\t").replace("([0-9]+)", "[0-9]+")
-            for p in (hook._MAX_RE, hook._MIN_RE)]
-    expect(sorted(cmake_re) == sorted(ours) and len(ours) == 2,
-           f"the hook's range parse must be cmake's: cmake {cmake_re!r}, hook {ours!r}")
+    status, real = hook.accepted_range(str(REPO))
+    expect(status == "ok" and real is not None and real[0] <= real[1],
+           f"{RS} in this checkout must declare a range, got {status} {real!r}")
 
     # The anchor runs before the bake.
     # (a CALL inside the PlatformIO block, not the `def` above it).
@@ -197,7 +223,7 @@ def self_test() -> int:
             print(f"  - {f_}", file=sys.stderr)
         return 1
     print(f"check-platformio-codegen-anchor: OK (this tree accepts {real[0]}..{real[1]}; "
-          "in range, below, above, unanswered CLI, unread range, installed layouts)")
+          "in range, below, above, unanswered CLI, absent and malformed range, the shared table, installed layouts)")
     return 0
 
 
