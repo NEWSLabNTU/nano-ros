@@ -734,18 +734,45 @@ fn planning_set(root: &Path) -> Option<(Vec<String>, Vec<String>)> {
 /// `nros planning-stamp` prints it for the sources now (the workspace fixture
 /// signature hashes that, through `codegen-fingerprint.sh`).
 ///
+/// Issue 3149 -- the same blind spot as the source stamp, one stamp over: the
+/// planning set's sources were filtered by the extension rule, so a JSON / TOML
+/// / C file a planning crate embeds (`runtime-interface-types.json` in
+/// `nros-orchestration-ir`, the knob catalog's `config-names.toml`) did not
+/// move it. A file on the generated embedded-file list
+/// ([`cli_embedded_files`]) is a planning input when:
+///
+/// * it lies in the planning set (under a `+` path and no `-` path) -- the same
+///   location test every planning source passes, since an embed sits beside
+///   the crate that reads it; so an embed under an excluded path (a scaffold
+///   template under `examples/templates/`, a fixture in an excluded `tests/`)
+///   stays out, and the stamp does not move for it, as today; or
+/// * it lies outside EVERY closure directory -- the RMW and serdes descriptors
+///   (`packages/rmw/*/nros-rmw.toml`, `package.xml`) that `nros-cli-core`'s and
+///   `cargo-nano-ros`'s build scripts read. Location cannot place those, and
+///   the readers are planning crates, so they are in.
+///
 /// `None` without the set file — never a stamp over a guessed set.
 pub fn planning_stamp(root: &Path) -> Option<String> {
     let (plus, minus) = planning_set(root)?;
+    let embedded = cli_embedded_files(root);
+    let dirs = cli_source_dirs(root);
+    let far: Vec<String> = embedded
+        .iter()
+        .filter(|f| !dirs.iter().any(|d| is_under(f, d)))
+        .cloned()
+        .collect();
     let keep = |p: &str| {
-        is_cli_input(p)
+        (is_watched(p, &embedded)
             && plus.iter().any(|d| is_under(p, d))
-            && !minus.iter().any(|d| is_under(p, d))
+            && !minus.iter().any(|d| is_under(p, d)))
+            || far.iter().any(|f| f == p)
     };
+    let mut specs = plus.clone();
+    specs.extend(far.iter().cloned());
     let over = |args: &[&str]| -> Vec<String> {
         let mut argv: Vec<&str> = args.to_vec();
         argv.push("--");
-        argv.extend(plus.iter().map(String::as_str));
+        argv.extend(specs.iter().map(String::as_str));
         git(root, &argv)
             .map(|o| o.lines().filter(|l| keep(l)).map(str::to_string).collect())
             .unwrap_or_default()
@@ -759,7 +786,7 @@ pub fn planning_stamp(root: &Path) -> Option<String> {
         .into_iter()
         .filter(|p| keep(p))
         .collect();
-    let entries = content_entries(root, &plus, &modified, &untracked, keep)?;
+    let entries = content_entries(root, &specs, &modified, &untracked, keep)?;
     Some(format!(
         "{:016x}",
         fold_entries(fnv1a(b"cli_planning", FNV_OFFSET), &entries)
@@ -1260,6 +1287,72 @@ mod tests {
             source_stamp(root).as_deref(),
             Some(base.as_str()),
             "a codegen range bump must re-stale the CLI"
+        );
+    }
+
+    /// Issue 3149 on the planning stamp: an embedded file the planning set
+    /// covers moves it, as does a listed file outside every closure dir (a
+    /// descriptor a planning crate's build script reads); a listed file under
+    /// an EXCLUDED path, and an unlisted data file, do not.
+    #[test]
+    fn a_listed_embedded_file_moves_the_planning_stamp() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        sh(root, "git init -q -b main .");
+        for f in [
+            "packages/cli/x/src/lib.rs",
+            "packages/core/plan/src/lib.rs",
+            "packages/core/plan/data/table.json",
+            "packages/core/plan/data/unlisted.json",
+            "packages/core/plan/tests/fixture.json",
+            "packages/rmw/far/nros-rmw.toml",
+        ] {
+            std::fs::create_dir_all(root.join(f).parent().unwrap()).unwrap();
+            std::fs::write(root.join(f), "1\n").unwrap();
+        }
+        std::fs::write(root.join(CLI_SOURCE_DIRS_FILE), "# g\npackages/core/plan\n").unwrap();
+        std::fs::write(
+            root.join(CLI_EMBEDDED_FILES_FILE),
+            "# g\npackages/core/plan/data/table.json\npackages/core/plan/tests/fixture.json\n\
+             packages/rmw/far/nros-rmw.toml\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join(CLI_PLANNING_SET_FILE),
+            "+ packages/core/plan\n- packages/core/plan/tests\n",
+        )
+        .unwrap();
+        sh(root, "git add -A && git commit -qm init");
+        let base = planning_stamp(root).expect("planning stamp");
+
+        for f in [
+            "packages/core/plan/tests/fixture.json",
+            "packages/core/plan/data/unlisted.json",
+        ] {
+            std::fs::write(root.join(f), "2\n").unwrap();
+            assert_eq!(
+                planning_stamp(root).as_deref(),
+                Some(base.as_str()),
+                "outside the planning inputs, must not move it: {f}"
+            );
+            std::fs::write(root.join(f), "1\n").unwrap();
+        }
+        for f in [
+            "packages/core/plan/data/table.json",
+            "packages/rmw/far/nros-rmw.toml",
+        ] {
+            std::fs::write(root.join(f), "2\n").unwrap();
+            assert_ne!(
+                planning_stamp(root).as_deref(),
+                Some(base.as_str()),
+                "a planning input must move the planning stamp: {f}"
+            );
+            std::fs::write(root.join(f), "1\n").unwrap();
+        }
+        assert_eq!(
+            planning_stamp(root).as_deref(),
+            Some(base.as_str()),
+            "restored"
         );
     }
 
