@@ -38,12 +38,14 @@ token with `project` scope). The repository's `gh` login has no `project`
 scope, so without the variable `--apply` refuses.
 
     board-create.py                       # dry run: the plan and the checklist
-    board-create.py --apply               # create what is missing
+    board-create.py --apply --create      # first run: create the board, then the rest
+    board-create.py --apply               # create what is missing on an existing board
     board-create.py --verify              # read the board back, probe a no-op write; exit 1 if anything is off
     board-create.py --self-test
     (--owner NEWSLabNTU --repo nano-ros --title "nano-ros work" are the defaults)
 
-After the first `--apply` it prints the board's NUMBER: set it as the
+Creating the board itself takes `--create` too, so a lagging title search
+can never make a second one. The moment it is created it prints the board's NUMBER: set it as the
 repository variable NROS_BOARD_NUMBER, which the issues mirror and the
 Status automation read (W11l, W11k).
 """
@@ -252,6 +254,19 @@ def _state(ids: dict, p: dict) -> tuple[dict, dict]:
     return state, p
 
 
+def create_refusal(acts, flags) -> str | None:
+    """Creating a board takes `--create` as well as `--apply`. Without a
+    stored number, "no board" rests on a title SEARCH, whose index can lag a
+    board a killed run just made; one more word from the operator is the
+    price of never making a second board (133's re-check, 2026-12-07)."""
+    if "--apply" in flags and any(a[0] == "create-board" for a in acts) \
+            and "--create" not in flags:
+        return ("board-create: no board titled as asked is visible to a search, so --apply "
+                "would CREATE one. If a run already created it, set NROS_BOARD_NUMBER to its "
+                "number (the run printed it); otherwise re-run with --apply --create.")
+    return None
+
+
 def options_input(names, have_ids=None):
     have_ids = have_ids or {}
     out = []
@@ -280,6 +295,11 @@ def apply(acts, ids, state, owner, repo, title, pause: float = 1.0):
             ids["project"] = d["createProjectV2"]["projectV2"]["id"]
             ids["number"] = d["createProjectV2"]["projectV2"]["number"]
             created = True
+            # Said at once, before anything else can fail: a run killed after
+            # this line resumes by number instead of searching for the board.
+            print(f"board-create: created board {ids['number']}. Set the repository variable "
+                  f"NROS_BOARD_NUMBER={ids['number']}; every later run reads the board by it.",
+                  flush=True)
             # by the number it was given, never by a search that may not see it yet
             _, state, _ = read(owner, repo, title, number=ids["number"])
         elif kind == "link-repo":
@@ -379,7 +399,25 @@ def _self_test_reads() -> list[tuple[str, bool]]:
         apply_calls = list(calls)
     finally:
         gql = real
+    import io
+    import contextlib
+    buf = io.StringIO()
+    gql = fake
+    calls.clear()
+    try:
+        with contextlib.redirect_stdout(buf):
+            apply([("create-board",), ("link-repo",)], {"owner": "O", "repo": "R"}, None,
+                  "o", "r", TITLE, pause=0)
+    finally:
+        gql = real
     return [
+        ("the new board's number is printed the moment it is created",
+         "NROS_BOARD_NUMBER=9" in buf.getvalue().splitlines()[1]),
+        ("creating a board needs --create as well as --apply; other work does not",
+         create_refusal([("create-board",)], {"--apply"}) is not None
+         and create_refusal([("create-board",)], {"--apply", "--create"}) is None
+         and create_refusal([("create-field", "Phase", "NUMBER", ())], {"--apply"}) is None
+         and create_refusal([("create-board",)], set()) is None),
         ("a board the search index has not caught up with is asked for again, not created",
          st_lag is not None and lag_calls == ["search"] * 3),
         ("with a stored number the board is read exactly, never searched",
@@ -459,7 +497,7 @@ def main(argv: list[str]) -> int:
     for a in it:
         if a in opts:
             opts[a] = next(it, "")
-        elif a in ("--apply", "--verify"):
+        elif a in ("--apply", "--verify", "--create"):
             flags.add(a)
         else:
             print(__doc__, file=sys.stderr)
@@ -473,6 +511,10 @@ def main(argv: list[str]) -> int:
     stored = os.environ.get("NROS_BOARD_NUMBER")
     ids, state, _ = read(owner, repo, title, number=int(stored) if stored else None)
     acts, checklist, problems = plan(state)
+    refusal = create_refusal(acts, flags)
+    if refusal:
+        print(refusal, file=sys.stderr)
+        return 1
     if "--apply" in flags:
         apply(acts, ids, state, owner, repo, title)
         ids, state, _ = read(owner, repo, title, number=ids.get("number"))
