@@ -214,6 +214,24 @@ def migrated(root: str = ROOT) -> dict[str, int]:
     return _MIGRATED[root]
 
 
+# An old issue FILE named by path: `docs/issues/NNNN-slug.md`, its archived
+# twin, or a relative spelling of either (`../issues/NNNN-slug.md`).
+_ISSUE_PATH = re.compile(r"(?:^|/)issues/(?:archived/)?(\d{4})-[^/]*\.md$")
+
+
+def migrated_path(path: str, root: str = ROOT) -> int | None:
+    """The GitHub issue an old issue file's PATH now resolves to, or None.
+
+    phase-596 W11f: the doc-link gates (`check-doc-refs`,
+    `check-markdown-links`) accept a path into `docs/issues/` whose id
+    MIGRATED.jsonl maps, whether or not the file is still in the tree. A
+    MIGRATED row is enough: the mirror is not asked, because a link names
+    the record the migration wrote, not the issue's current state.
+    """
+    m = _ISSUE_PATH.search(path.replace(os.sep, "/"))
+    return migrated(root).get(m.group(1)) if m else None
+
+
 _MIRROR: dict[str, dict[int, str] | None] = {}
 
 
@@ -412,6 +430,15 @@ def self_test() -> list[str]:
             _MIRROR.clear()
             st = lambda n: issue_status(n, root)  # noqa: E731
 
+            # An old issue file's PATH, live, archived or relative (W11f).
+            chk("a migrated issue path resolves to its GitHub issue",
+                migrated_path(os.path.join(d, "0102-moved.md"), root) == 900
+                and migrated_path("../" + os.path.join("issues", "archived", "0103-moved.md"),
+                                  root) == 901)
+            chk("an unmigrated issue path does not resolve",
+                migrated_path(os.path.join(d, "0100-open.md"), root) is None
+                and migrated_path(os.path.join("docs", "design", "0102-moved.md"), root) is None)
+
             # Spellings.
             chk("an int is an old id", canonical(776) == "0776")
             chk("digits are an old id", canonical("776") == "0776")
@@ -505,6 +532,11 @@ def main(argv: list[str]) -> int:
         return 1
     if "--self-test" in argv:
         print("issue-resolver self-test OK")
+        return 0
+    if argv[:1] == ["--migrated-ids"]:
+        # For a shell gate (check-doc-refs): every migrated old id, one a line.
+        for old in sorted(migrated(argv[1] if len(argv) > 1 else ROOT)):
+            print(old)
         return 0
     for ref in argv:
         print(f"{ref}: {issue_status(ref)}")
