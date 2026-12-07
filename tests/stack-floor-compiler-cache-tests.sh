@@ -50,6 +50,13 @@ export SCCACHE_DIR="$TMP/cache"
 export SCCACHE_IDLE_TIMEOUT=0
 export SCCACHE_ERROR_LOG="$TMP/sccache-server.log"
 unset RUSTC_WRAPPER SCCACHE_GHA_ENABLED SCCACHE_BUCKET SCCACHE_REDIS SCCACHE_GCS_BUCKET
+# The justfile exports CMAKE_<LANG>_COMPILER_LAUNCHER (#5203). CMake applies an
+# environment launcher to its own compiler-detection compile too, and a
+# detection compile is the same command every time, so it is a cache hit in
+# every build after the first: counted as the walked build's, it reads as a
+# leak in a build whose image compiles all missed. Each case below names its
+# launchers itself; the environment one has its own case, which counts `.su`.
+unset CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUNCHER
 HOLDER_PID=""
 stop_server() {
     [ -n "${SCCACHE_SERVER_PORT:-}" ] && "$SCCACHE" --stop-server >/dev/null 2>&1 || true
@@ -159,12 +166,14 @@ printf '%s\n' \
 
 hits() { "$SCCACHE" --show-stats 2>/dev/null | awk '/^Cache hits  /{print $NF; exit}'; }
 
-# build <name> <walk 0|1> -> build dir; configure log in <dir>.log
+# build <name> <walk 0|1> [env] -> build dir; configure log in <dir>.log.
+# With `env`, `core`'s launcher comes from the ENVIRONMENT, as under just.
 build() {
-    local d="$TMP/$1"
-    cmake -S "$src" -B "$d" -DNROS_ROOT="$PROJECT_ROOT" -DWALK="$2" \
+    local d="$TMP/$1" launch=(-DCMAKE_C_COMPILER_LAUNCHER="$SCCACHE") envl=()
+    if [ "${3:-}" = env ]; then launch=(); envl=(CMAKE_C_COMPILER_LAUNCHER="$SCCACHE"); fi
+    env ${envl[@]+"${envl[@]}"} cmake -S "$src" -B "$d" -DNROS_ROOT="$PROJECT_ROOT" -DWALK="$2" \
         -DNROS_STACK_FLOOR="$([ "$2" = 1 ] && echo ON || echo OFF)" \
-        -DLAUNCH="$SCCACHE" -DCMAKE_C_COMPILER_LAUNCHER="$SCCACHE" >"$d.log" 2>&1 &&
+        -DLAUNCH="$SCCACHE" ${launch[@]+"${launch[@]}"} >"$d.log" 2>&1 &&
         cmake --build "$d" >>"$d.log" 2>&1 || { log_error "$1: build failed:"; sed 's/^/    /' "$d.log" >&2; return 1; }
 }
 
@@ -209,6 +218,15 @@ case $? in
     0) pass "the configure says the walked image bypasses the cache" ;;
     *) fail "the configure did not say the cache is bypassed" ;;
 esac
+
+# The launcher from the ENVIRONMENT (the justfile's export, #5203): the walk
+# clears it from every target as well. Its own hit count would include CMake's
+# detection compile, so the evidence is the `.su`: a hit writes none, and the
+# cache holds all three files from the controls.
+build walked-env 1 env || exit 1
+we="$(su_count "$TMP/walked-env")"
+[ "$we" = 3 ] && pass "walked build with an environment launcher writes all 3 .su" ||
+    fail "walked build with an environment launcher wrote $we of 3 .su: a compile went through the cache"
 
 # The cargo half of a FreeRTOS cmake image: cc-rs adopts a sccache
 # RUSTC_WRAPPER for the C it compiles (zenoh-pico), and rustc's save-temps
