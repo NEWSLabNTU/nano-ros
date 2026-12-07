@@ -303,9 +303,11 @@ function(nros_codegen_accepted_range _min_var _max_var)
     endif()
     nros_codegen_range_read("${_src}" _status _min _max)
     if(_status STREQUAL "malformed")
+        # issue 3148: the range file is the tree's own declaration, so a
+        # malformed one stops the build on every reader.
         message(FATAL_ERROR
             "nano-ros: ${_src} is malformed. It must hold exactly `<min> <max>`: "
-            "two integers, min <= max (issue 3148).")
+            "two integers, min <= max.")
     endif()
     if(_status STREQUAL "absent")
         get_property(_said GLOBAL PROPERTY _NROS_CODEGEN_RANGE_ABSENT_SAID)
