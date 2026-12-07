@@ -3,7 +3,7 @@
 **Status (2026-12-05). OPEN: approved by the user 2026-12-02. Done: W3 (labels, `/claim`),
 W9 (first-pass review), W10 (axoupdater, not adopted). Landed in part: W1 and W2 (`just ci
 quick`), W4 (disk floor and sweep), W5 (empty workspace per job), W6 (the shared cache), W7
-(the quarantine on every lane), W8 (scheduled-lane triage). The user approved the migration's
+(the quarantine on every lane). Done since: W8 (scheduled-lane triage, 2026-12-08). The user approved the migration's
 dry run 2026-12-05; W11e creates the issues.** Implements
 [RFC-0149](../design/0149-dev-ci-workflow.md). Tracking issue: [#5211](https://github.com/NEWSLabNTU/nano-ros/issues/5211); this doc and
 the RFC are [#5198](https://github.com/NEWSLabNTU/nano-ros/issues/5198).
@@ -281,7 +281,8 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W8 — R4: automatic triage of a red scheduled lane (D8)
 
-- **Status:** OPEN
+- **Status:** DONE (2026-12-08): the drill gave each class the right action, and the
+  audit found every red scheduled run of the last day with an issue (below).
 - **Issue:** [#5205](https://github.com/NEWSLabNTU/nano-ros/issues/5205)
 - **Owner:** nros 142.
 - A `workflow_run` failure workflow classifies by failed step with the triage scripts:
@@ -312,8 +313,17 @@ Measured before R1 and after R4. Each item says which metric it moves.
   `Collect` step copied, which exists only if that run's cells wrote one (issue 1991).
   `NROS_SOLO_RERUN_MAX=20` skips the re-run when more than 20 tests failed: that is a lane-wide
   break, and re-running each alone would outlast the job.
-- **Still to do.** Dispatch the drill twice (`class=infra`, `class=verdict`) on the manager's
-  go, from a `drill/*` branch.
+- **Acceptance met (2026-12-08).** Dispatched from `drill/w8-acceptance` at `main` `7a4c37e808`
+  (after #5653):
+  - `class=infra`: run 47935335350 failed, the triage re-ran it exactly once (attempt 2 failed
+    too), and then filed #5680 (`A-ci`, `A-infra`): "re-run once automatically and went red
+    again ... repair the lane". Triage runs 47935364229 (the re-run) and 47935435983 (the issue).
+  - `class=verdict`: run 47935807275, triage 47935952138. The planted start race is #5682,
+    FLAKE by its solo re-run (red 0.0 s, solo pass 0.5 s), with a drafted quarantine entry
+    carrying `issue = "#5682"`; the planted always-red test is #5681, DEFECT (failed solo too,
+    "never quarantine").
+  - All three `[drill]` issues closed on filing. `lane-triage.py --audit 24` on 2026-12-08: 3 red
+    scheduled runs in the last 24 h, 0 with no issue.
 - **Issue route.** lane-triage files GitHub issues with the workflow's own `GITHUB_TOKEN`
   (`issues: write`, `actions: write`, no `contents: write`, no auto-PR). That is already the
   post-W11e route, so nothing changes for it at W11e (manager ruling, 2026-12-05).
