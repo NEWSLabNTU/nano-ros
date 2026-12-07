@@ -20,8 +20,10 @@ appended to by tools that run when the disk is nearly full.
 """
 from __future__ import annotations
 
+import contextlib
 import datetime as _dt
 import json
+import os
 import sys
 import tempfile
 from collections import Counter, defaultdict
@@ -114,11 +116,12 @@ def report(argv: list[str]) -> int:
     return 0
 
 
-def self_test() -> int:
+def self_test(quiet: bool = False) -> int:
     fails = []
 
     def check(name, ok):
-        print(f"  {'ok  ' if ok else 'FAIL'} {name}")
+        if not (quiet and ok):
+            print(f"  {'ok  ' if ok else 'FAIL'} {name}")
         if not ok:
             fails.append(name)
 
@@ -152,14 +155,22 @@ def self_test() -> int:
         blocker.write_text("x")
         check("an unwritable state file returns False and does not raise",
               di.record("refused", path=blocker / "x.jsonl") is False)
-    print(f"disk-incidents self-test: {'OK' if not fails else 'FAILED'} "
-          f"({len(fails)} failed)")
+    if not (quiet and not fails):
+        print(f"disk-incidents self-test: {'OK' if not fails else 'FAILED'} "
+              f"({len(fails)} failed)")
     return 1 if fails else 0
 
 
 def main(argv: list[str]) -> int:
     if argv[:1] == ["--self-test"]:
         return self_test()
+    # The counting rules' own negative control runs on every report, so a
+    # report can never come from rules that no longer hold.
+    with open(os.devnull, "w") as null, contextlib.redirect_stderr(null):
+        broken = self_test(quiet=True)
+    if broken:
+        print("disk-incidents: the self-test failed; refusing to report", file=sys.stderr)
+        return 1
     return report(argv)
 
 
