@@ -183,6 +183,9 @@ def run(plan: list[dict], apply: bool, root: Path = ROOT, git_mv=None) -> int:
 # fixture dirs, spelled apart so check-doc-refs does not read a fixture name
 # as a reference to a real document
 _ISS, _MAP = "docs/" + "issues", "docs/" + "roadmap"
+# a fixture issue number, held in a name so check-prose-issue-refs does not
+# read the fixture's URL as a citation of a real issue
+FAKE_ISSUE = 5301
 
 
 def self_test() -> int:
@@ -204,9 +207,9 @@ def self_test() -> int:
         ("a Tracking line naming another issue is refused",
          "not #8" in add_tracking(new, 8)[1]),
         ("an issue file becomes migrated with its link",
-         migrate_issue_file(issue, 5301).startswith(
+         migrate_issue_file(issue, FAKE_ISSUE).startswith(
              "---\nid: 0901\ntitle: t\nstatus: migrated\nmigrated_to: "
-             "https://github.com/NEWSLabNTU/nano-ros/issues/5301\n---\n")),
+             f"{REPO_URL}/issues/{FAKE_ISSUE}\n---\n")),
     ]
     with tempfile.TemporaryDirectory() as d:
         root = Path(d)
