@@ -202,11 +202,19 @@ system = ["libselinux1", "libpcre2"]
 upstream = "nano-ros-v11.0.0-patches" # exact upstream rev/branch (SSOT for build-tool.yml)
 dist.linux-x86_64 = { url = "https://github.com/NEWSLabNTU/nano-ros-sdk/releases/download/qemu-11.0.0-nros8/qemu-linux-x86_64.tar.zst", sha256 = "340c22d567a833ab454dd435672548a385d5ba543f73a4bf980e86320c735a25", floor = { glibc = "2.34" } }
 dist.linux-arm64 = { url = "https://github.com/NEWSLabNTU/nano-ros-sdk/releases/download/qemu-11.0.0-nros8/qemu-linux-arm64.tar.zst", sha256 = "cfc45a50018e6e3f09df6d20a74f327b7e0f0ab2a3763cab6dab864ff7a09fbf", floor = { glibc = "2.34" } }
-dist.macos-arm64 = { url = "https://github.com/NEWSLabNTU/nano-ros-sdk/releases/download/qemu-11.0.0-nros8/qemu-macos-arm64.tar.zst", sha256 = "7c033fdedff117ada8745dbee77bdcb20e1ac95ca4c530765a24e910d6715e3e", floor = { macos = "14.0" } }
+# macOS floor 15.0 (user ruling 2026-12-07): the build host is macos-15, and
+# the Homebrew dylibs the dist bundles (glib, pixman, slirp, zstd, ...) are
+# built for 15.0, so a 14.0 floor cannot be met without building them from
+# source. A macOS 14 host gets the source build. This nros8 asset itself runs
+# on 14; the floor is set now so the next build's floor step reads 15.0.
+dist.macos-arm64 = { url = "https://github.com/NEWSLabNTU/nano-ros-sdk/releases/download/qemu-11.0.0-nros8/qemu-macos-arm64.tar.zst", sha256 = "7c033fdedff117ada8745dbee77bdcb20e1ac95ca4c530765a24e910d6715e3e", floor = { macos = "15.0" } }
 [tool.qemu.source]
 git = "https://github.com/NEWSLabNTU/qemu"
 ref = "nano-ros-v11.0.0-patches" # patched fork branch (no tags upstream)
-configure = "./configure --prefix={prefix} --target-list=arm-softmmu,riscv64-softmmu --enable-slirp --disable-docs --disable-tools --disable-gtk --disable-vnc --disable-sdl --disable-spice"
+# No TLS-backed crypto library (gnutls, gcrypt, nettle): QEMU then uses its
+# built-in crypto. Nothing here needs TLS, because VNC, spice, SDL and GTK are
+# already off, and the macOS dist drops eight bundled Homebrew dylibs with it.
+configure = "./configure --prefix={prefix} --target-list=arm-softmmu,riscv64-softmmu --enable-slirp --disable-docs --disable-tools --disable-gtk --disable-vnc --disable-sdl --disable-spice --disable-gnutls --disable-gcrypt --disable-nettle"
 install = "make -j$(nproc) && make install"
 # Issue 2852's follow-up — QEMU USER mode, `qemu-aarch64`, which runs the
 # linux-aarch64-musl board's images on an x86_64 host. The board's runner
