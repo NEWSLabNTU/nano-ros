@@ -33,9 +33,23 @@ the shape migrate-create.py reads; a parent always comes before its children):
   - a finished item with no issue stays a ticked line in its parent's body,
     under "Done before the migration".
 
+NEVER A SECOND COPY (user ruling 2026-12-07). Besides an item's `#N` and a
+phase header's `Tracking issue: [#N]`, two more shapes name an issue that
+already exists, and each is reused, never filed again:
+  - an issue file whose frontmatter has `github: N` (it is on GitHub already)
+    reuses #N: the record carries `reuse: N`, and migrate-create appends the
+    file's body to #N's instead of creating an issue;
+  - an item whose Issue line names an issue FILE in the old-id spelling
+    (`- **Issue:** issue 2428`, or `[issue 2428](...)`) gets its own
+    work-item issue, and that file's record becomes its sub-issue
+    (`parent: {phase, item}`), placed right after the item, filed once.
+No two records may share a GitHub number or an old id; the plan says which.
+
 Reported, never guessed: an area or type with no mapping; an issue named by
 two items; an item whose doc status disagrees with its issue's state in the
-mirror. HAND_ITEMS holds the decisions made by hand for the last two. The
+mirror; a `github:` value that is not a number; an Issue line naming both a
+`#N` and an issue file; an issue file two items name; two records sharing a
+GitHub number or an old id. HAND_ITEMS holds the decisions made by hand for the last two. The
 plan is not complete while the report is non-empty.
 """
 from __future__ import annotations
@@ -179,12 +193,19 @@ def plan_issue(path: str, text: str, rev_sha: str, unmapped: list[str]) -> dict 
             labels.append(label)
     labels = sorted(set(labels))
     old = int(fm["id"])
+    reuse = None
+    gh = fm.get("github", "").strip()
+    if gh:
+        if re.fullmatch(r"\d+", gh):
+            reuse = int(gh)
+        else:
+            unmapped.append(f"{path}: github {gh!r} is not an issue number (`github: 4012`)")
     header = (f"Migrated from [`{path}`]({REPO_URL}/blob/{rev_sha}/{path}) "
               f"(issue {old:04d}).\n\n")
     if fm.get("related"):
         header += f"Related: {', '.join(split_list(fm['related']))}\n\n"
     return {"kind": "issue", "old_id": old, "source": path, "title": fm["title"],
-            "labels": labels, "body": header + absolute_links(body.lstrip("\n"), path, rev_sha)}
+            "reuse": reuse, "labels": labels, "body": header + absolute_links(body.lstrip("\n"), path, rev_sha)}
 
 
 def heading_items(text: str, prefix: str) -> list[dict]:
@@ -196,13 +217,18 @@ def heading_items(text: str, prefix: str) -> list[dict]:
         section = rest[: nxt.start()] if nxt else rest
         st = re.search(r"^- \*\*Status:\*\* ([A-Z]+)\b", section, re.M)
         status = st.group(1) if st else "UNMARKED"
-        iss = re.search(r"\*\*Issue:\*\*\s+\[#(\d+)\]", section)
+        line = re.search(r"^- \*\*Issue:\*\*(.*)$", section, re.M)
+        line = line.group(1) if line else ""
+        iss = re.search(r"^\s+\[#(\d+)\]", line)
+        # the W11f old-id spelling names an issue FILE, never a GitHub number
+        docs = [int(d) for d in re.findall(r"\bissue (\d{4})\b", line)]
         # the item's text for its sub-issue: everything but the Status and
         # Issue lines, which the board and the sub-issue link replace
         body = re.sub(r"^- \*\*(Status|Issue):\*\*.*\n(?:  +\S.*\n)*", "", section, flags=re.M)
         own = re.search(r"^- \*\*Owners?:\*\* (nros \d+)", section, re.M)
         items.append({"id": m.group(1), "title": m.group(2).strip(), "status": status,
-                      "issue": int(iss.group(1)) if iss else None, "text": body.strip("\n"),
+                      "issue": int(iss.group(1)) if iss else None,
+                      "doc_issues": docs, "text": body.strip("\n"),
                       "owner": own.group(1) if own else None})
     return items
 
@@ -221,8 +247,11 @@ def checkbox_items(text: str) -> list[dict]:
     out = []
     for m in re.finditer(r"^- \[([ x])\] ([A-Z]\d+[a-z]?): *(.*(?:\n  +\S.*)*)", text, re.M):
         full = " ".join(m.group(3).split())
+        # an issue file named in the text, `(issue 2882)` (phase-478's spelling)
+        docs = [int(d) for d in re.findall(r"\(issue (\d{4})\)", full)]
         out.append({"id": m.group(2), "title": short_title(full),
                     "status": "DONE" if m.group(1) == "x" else "OPEN", "issue": None,
+                    "doc_issues": docs,
                     "text": full if short_title(full) != full else ""})
     return out
 
@@ -286,10 +315,12 @@ def done_section(lines: list[str]) -> str:
 
 
 def plan_items(track: dict, rev_sha: str, state: dict[int, str] | None,
-               shared: set[int], reports: list[str], used: set) -> list[dict]:
+               shared: set[int], reports: list[str], used: set,
+               open_files: frozenset[int] = frozenset()) -> list[dict]:
     """The sub-issue records of one tracking record, per RFC-0149 D3 (2026-12-05).
     `state` maps issue number -> OPEN/CLOSED from the mirror (None: unavailable);
-    `shared` holds the issue numbers more than one item names."""
+    `shared` holds the issue numbers more than one item names; `open_files`
+    the old ids of the open issue files, which an item's Issue line may name."""
     num, path = track["phase"], track["source"]
     recs: dict[str, dict] = {}
     out: list[dict] = []
@@ -297,7 +328,11 @@ def plan_items(track: dict, rev_sha: str, state: dict[int, str] | None,
         key = (num, it["id"])
         decision = HAND_ITEMS.get(key, (None, ""))[0]
         issue = it["issue"]
+        docs = it.get("doc_issues") or []
         done = it["status"] in ITEM_DONE
+        if issue is not None and docs:
+            reports.append(f"{path}: {it['id']}'s Issue line names both #{issue} and "
+                           f"issue {docs[0]:04d}; keep one")
         if issue is not None and decision == "own_issue":
             used.add(key)
             issue = None
@@ -321,7 +356,7 @@ def plan_items(track: dict, rev_sha: str, state: dict[int, str] | None,
                                    f"is {st}; decide by hand (HAND_ITEMS)")
         base = re.match(r"([A-Z]\d+)[a-z]$", it["id"])
         parent = recs.get(base.group(1)) if base else None
-        if issue is None and done:
+        if issue is None and done and not set(docs) & open_files:
             line = f"- [x] {it['id']}: {it['title']}"
             (parent or track)["done_before"].append(line)
             continue
@@ -340,6 +375,8 @@ def plan_items(track: dict, rev_sha: str, state: dict[int, str] | None,
                "body": intro + ("\n" + text + "\n" if text else "")}
         if reopen:
             rec["reopen"] = True
+        if docs:
+            rec["doc_issues"] = docs
         recs[it["id"]] = rec
         out.append(rec)
     for r in [track, *out]:
@@ -389,16 +426,87 @@ def build(fetch: bool = True) -> tuple[list[dict], list[str]]:
     state, why = mirror_state(fetch)
     if state is None:
         unmapped.append(f"the issues mirror is unavailable ({why}): item issue states unchecked")
-    shared = item_issue_counts(tracks)
     used: set = set()
-    plan: list[dict] = list(issues)
-    for t in tracks:
-        subs = plan_items(t, sha, state, shared, unmapped, used)
-        plan += [t, *subs]
+    plan = assemble(issues, tracks, state, sha, unmapped, used)
     for key in sorted(set(HAND_ITEMS) - used):
         unmapped.append(f"HAND_ITEMS phase-{key[0]} {key[1]}: the case no longer arises; "
                         "drop the entry")
     return plan, unmapped
+
+
+def assemble(issues: list[dict], tracks: list[dict], state: dict[int, str] | None,
+             sha: str, reports: list[str], used: set | None = None) -> list[dict]:
+    """The plan from the issue-file and tracking records: issue files first,
+    then each tracking record with its work items.
+
+    An item whose Issue line names ONE open issue file IS that file (decided
+    2026-12-07: a wrapper issue with one child is a duplicate in all but
+    name): the work-item record takes the file's old id, its `github:` number
+    as `reuse`, its body and labels, and the file's own record is dropped.
+    An item naming SEVERAL files keeps its own issue, and each file moves to
+    right after it as its sub-issue."""
+    shared = item_issue_counts(tracks)
+    used = set() if used is None else used
+    by_old = {r["old_id"]: r for r in issues}
+    open_files = frozenset(by_old)
+    claimed: dict[int, dict] = {}
+    tail: list[dict] = []
+    for t in tracks:
+        tail.append(t)
+        for rec in plan_items(t, sha, state, shared, reports, used, open_files):
+            tail.append(rec)
+            docs = rec.pop("doc_issues", [])
+            mine = []
+            for doc in docs:
+                if doc not in by_old:
+                    continue
+                if doc in claimed:
+                    c = claimed[doc]
+                    reports.append(f"{rec['source']}: {rec['item']} names issue {doc:04d}, "
+                                   f"which phase-{c['phase']} {c['item']} names too; "
+                                   "decide by hand")
+                    continue
+                claimed[doc] = rec
+                mine.append(by_old[doc])
+            if len(docs) == 1 and mine and rec.get("reuse") is None:
+                f = mine[0]
+                rec["old_id"] = f["old_id"]
+                rec["reuse"] = f.get("reuse")
+                rec["labels"] = sorted(set(rec["labels"]) | set(f["labels"]),
+                                       key=lambda x: (x != WORK_ITEM, x))
+                intro = rec["body"].split("\n", 1)[0]
+                rec["body"] = intro + "\n\n" + f["body"]
+                continue
+            for child in mine:
+                child["parent"] = {"phase": rec["phase"], "item": rec["item"]}
+                tail.append(child)
+    plan = [r for r in issues if r["old_id"] not in claimed] + tail
+    reports += collisions(plan)
+    return plan
+
+
+def collisions(plan: list[dict]) -> list[str]:
+    """Two records that would be one GitHub issue: a shared reused number or old id."""
+    from collections import defaultdict
+
+    def name(r: dict) -> str:
+        if r["kind"] == "issue":
+            return f"issue {r['old_id']:04d} ({r['source']})"
+        if r["kind"] == "tracking":
+            return f"phase-{r['phase']} tracking"
+        return f"phase-{r['phase']} {r['item']}"
+    nums: dict[int, list[str]] = defaultdict(list)
+    olds: dict[int, list[str]] = defaultdict(list)
+    for r in plan:
+        if r.get("reuse") is not None:
+            nums[int(r["reuse"])].append(name(r))
+        if r.get("old_id") is not None:
+            olds[int(r["old_id"])].append(name(r))
+    out = [f"#{n} is reused by {len(v)} records: {', '.join(v)}"
+           for n, v in sorted(nums.items()) if len(v) > 1]
+    out += [f"issue {o:04d} is planned {len(v)} times: {', '.join(v)}"
+            for o, v in sorted(olds.items()) if len(v) > 1]
+    return out
 
 
 def self_test() -> None:
@@ -495,7 +603,7 @@ def self_test() -> None:
     t = plan_phase("docs/roadmap/phase-9-thing.md", "# P\n\n### W3a: c\n\nprose\n", sha)
     assert t is not None
     assert t["items"] == [{"id": "W3a", "title": "c", "status": "UNMARKED", "issue": None,
-                           "text": "prose", "owner": None}], t
+                           "doc_issues": [], "text": "prose", "owner": None}], t
     t = plan_phase("docs/roadmap/phase-9-thing.md",
                    "# P\n\n### I1 -- a\n\n- [x] I1: a\n- [ ] T4: b\n", sha)
     assert t is not None and [(i["id"], i["status"]) for i in t["items"]] == \
@@ -515,7 +623,102 @@ def self_test() -> None:
     t = plan_phase("t/roadmap/phase-466-x.md", lanes, sha)
     assert t is not None and [(i["title"], i["status"]) for i in t["items"]] == \
         [("`gate` reports a verdict", "DONE"), ("`nightly` reports a verdict", "OPEN")], t
+    dedupe_self_test(sha)
     print("self-test ok", file=sys.stderr)
+
+
+def dedupe_self_test(sha: str) -> None:
+    """Never a second copy (user ruling 2026-12-07): each shape that names an
+    issue that already exists is reused, and two records never share one."""
+    def issue_file(n: int, extra: str = "") -> str:
+        return (f"---\nid: {n}\ntitle: \"f{n}\"\nstatus: open\ntype: bug\narea: ci\n"
+                f"{extra}---\n\nbody of {n}\n")
+    rep: list[str] = []
+    # (2) `github: N`: reuse #N, carrying the file's body
+    r = plan_issue("docs/issues/2633-x.md", issue_file(2633, "github: 4012\n"), sha, rep)
+    assert r is not None and r["reuse"] == 4012 and "body of 2633" in r["body"] and rep == [], r
+    assert plan_issue("docs/issues/2634-x.md", issue_file(2634), sha, rep)["reuse"] is None
+    plan_issue("docs/issues/2635-x.md", issue_file(2635, "github: \"#4012\"\n"), sha, rep)
+    assert len(rep) == 1 and "not an issue number" in rep[0], rep
+    # (3) a phase header's tracking issue (also covered above)
+    # (1) 142's real shapes (2026-12-07): phase-554 W6 -> 2428; phase-560 W9 ->
+    # 2633, which is #4012 already; a folded item is DROPPED and skipped
+    ph = ("# Phase 9: thing\n\nTracking issue: [#5211](u)\n\n"
+          "### W1 — a\n\n- **Status:** OPEN\n"
+          "- **Issue:** [issue 2428](../issues/2428-x.md)\n- **Owner:** nros 7\n\n"
+          "### W2 — b\n\n- **Status:** DONE\n- **Issue:** [issue 2633](../issues/2633-x.md)\n\n"
+          "### W3 — c\n\n- **Status:** DONE\n- **Issue:** [issue 0099](../issues/0099-x.md)\n\n"
+          "### W4 — d\n\n- **Status:** OPEN\n- **Issue:** [#77](u)\n\n"
+          "### W5 — e\n\n- **Status:** OPEN\n"
+          "- **Issue:** [issue 3001](../issues/3001-x.md), [issue 3002](../issues/3002-x.md)\n\n"
+          "### W6 — f\n\n- **Status:** DROPPED (folded into phase-9 W2, issue 2633)\n")
+    t = plan_phase("docs/roadmap/phase-9-thing.md", ph, sha)
+    assert t is not None and t["reuse"] == 5211
+    files = [plan_issue(f"docs/issues/{n:04d}-x.md", issue_file(n, x), sha, [])
+             for n, x in ((2428, ""), (2633, "github: 4012\n"), (3000, ""),
+                          (3001, ""), (3002, "github: 4100\n"))]
+    rep = []
+    plan = assemble(files, [t], {77: "OPEN", 5211: "OPEN"}, sha, rep)
+    assert rep == [], rep
+    keys = [(r["kind"], r.get("item") or r.get("old_id")) for r in plan]
+    # a 1:1 item IS its file: one record, no separate issue record for it; an
+    # item naming two files keeps its own issue, the files after it as children
+    assert keys == [("issue", 3000), ("tracking", None), ("work-item", "W1"),
+                    ("work-item", "W2"), ("work-item", "W4"), ("work-item", "W5"),
+                    ("issue", 3001), ("issue", 3002)], keys
+    by = {r.get("item") or r.get("old_id"): r for r in plan}
+    w1, w2 = by["W1"], by["W2"]
+    assert (w1["old_id"], w1["reuse"], w1["owner"]) == (2428, None, "nros 7"), w1
+    assert w1["title"] == "phase-9 W1 — a" and w1["parent"] == {"phase": 9}, w1
+    assert "body of 2428" in w1["body"] and w1["body"].startswith("Work item W1 of"), w1
+    assert w1["labels"] == [WORK_ITEM, "A-ci", "C-bug"], w1
+    # a file already on GitHub: the item reuses that number; done stays done
+    assert (w2["old_id"], w2["reuse"], w2["status"]) == (2633, 4012, "Done"), w2
+    assert by[3001]["parent"] == by[3002]["parent"] == {"phase": 9, "item": "W5"}
+    assert by[3002]["reuse"] == 4100 and "old_id" not in by["W5"]
+    assert "parent" not in by[3000] and "W6" not in by
+    # a done item naming a file that is not open stays a ticked line
+    assert "- [x] W3: c" in t["body"], t["body"]
+    # refused, never guessed: two items naming one file; a line naming both shapes
+    files = [plan_issue("docs/issues/2428-x.md", issue_file(2428), sha, [])]
+    t = plan_phase("docs/roadmap/phase-9-thing.md", ph.replace("issue 0099", "issue 2428")
+                   .replace("- **Issue:** [#77](u)", "- **Issue:** [#77](u), issue 3001"), sha)
+    rep = []
+    plan = assemble(files, [t], {77: "OPEN"}, sha, rep)
+    assert any("W3 names issue 2428, which phase-9 W1 names too" in x for x in rep), rep
+    assert any("names both #77 and issue 3001" in x for x in rep), rep
+    assert sum(r.get("old_id") == 2428 for r in plan) == 1, plan
+    # a checklist item names its file in its text (phase-478 I46 -> 2632 =
+    # #4015); one naming an archived file (I50 -> 2899) is not reused
+    t = plan_phase("docs/roadmap/phase-478-x.md",
+                   "# P\n\n- [ ] I46: fix it (issue 2632)\n- [ ] I50: other (issue 2899)\n"
+                   "- [x] I43: done\n", sha)
+    assert t is not None
+    rep = []
+    plan = assemble([plan_issue("docs/issues/2632-x.md", issue_file(2632, "github: 4015\n"),
+                                sha, [])], [t], {}, sha, rep)
+    assert rep == [], rep
+    by = {r.get("item") or r.get("old_id"): r for r in plan}
+    assert (by["I46"]["old_id"], by["I46"]["reuse"]) == (2632, 4015), by["I46"]
+    assert "old_id" not in by["I50"] and 2632 not in by and 2899 not in by, by
+    # the whole plan is checked: a file on GitHub as the phase's tracking issue
+    rep = []
+    t = plan_phase("docs/roadmap/phase-9-thing.md", ph.replace("#5211", "#4012"), sha)
+    assemble([plan_issue("docs/issues/3000-x.md", issue_file(3000, "github: 4012\n"), sha, [])],
+             [t], {77: "OPEN"}, sha, rep)
+    assert any(x.startswith("#4012 is reused by 2 records") for x in rep), rep
+    # no two records share a GitHub number or an old id
+    dup = [{"kind": "issue", "old_id": 1, "source": "a", "reuse": 4012},
+           {"kind": "work-item", "phase": 9, "item": "W1", "reuse": 4012},
+           {"kind": "tracking", "phase": 9, "reuse": None},
+           {"kind": "issue", "old_id": 1, "source": "b", "reuse": None}]
+    c = collisions(dup)
+    assert c == ["#4012 is reused by 2 records: issue 0001 (a), phase-9 W1",
+                 "issue 0001 is planned 2 times: issue 0001 (a), issue 0001 (b)"], c
+    # a work item that IS a file counts as that file
+    c = collisions([{"kind": "issue", "old_id": 7, "source": "a", "reuse": None},
+                    {"kind": "work-item", "phase": 9, "item": "W1", "old_id": 7, "reuse": None}])
+    assert c == ["issue 0007 is planned 2 times: issue 0007 (a), phase-9 W1"], c
 
 
 def summary(plan: list[dict]) -> None:
@@ -526,13 +729,18 @@ def summary(plan: list[dict]) -> None:
     new = [r for r in subs if r["reuse"] is None]
     reused = [r for r in subs if r["reuse"] is not None]
     kept = [t for t in tracks if t["reuse"]]
-    print(f"{len(issues)} issues, {len(tracks)} tracking issues ({len(kept)} kept), "
+    on_gh = [r for r in issues if r.get("reuse") is not None]
+    under = [r for r in issues if r.get("parent")]
+    merged = [r for r in plan if r["kind"] == "work-item" and r.get("old_id") is not None]
+    print(f"{len(issues)} issues ({len(on_gh)} already on GitHub, {len(under)} under a "
+          f"work item; {len(merged)} more are a work item's own), "
+          f"{len(tracks)} tracking issues ({len(kept)} kept), "
           f"{len(subs)} work items ({len(new)} new, {len(reused)} reused: "
           f"{sum(r['status'] == 'Done' for r in reused)} of them done, "
           f"{sum(bool(r.get('reopen')) for r in reused)} to reopen); "
           "dry run, nothing written")
-    print(f"to create: {len(issues) + len(tracks) - len(kept) + len(new)} issues; "
-          f"to rename and attach: {len(reused)}")
+    print(f"to create: {len(issues) - len(on_gh) + len(tracks) - len(kept) + len(new)} "
+          f"issues; to rename and attach: {len(reused) + len(on_gh) + len(kept)}")
     c = Counter(l for r in plan for l in r["labels"])
     print("labels:")
     for l, n in sorted(c.items()):
