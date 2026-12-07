@@ -137,6 +137,11 @@ fn is_cli_input(rel: &str) -> bool {
         // the CLI refuses while touching no `.rs`. Named exactly, like the
         // two lists above: a blanket `.tsv` clause would watch fixture data.
         || rel == KNOB_ROAD_COVERAGE_FILE
+        // Issue 3148 -- `codegen_version.rs` (in the closure through
+        // `rosidl-codegen`'s `include!`) compiles NROS_CODEGEN_VERSION from
+        // this file with `include_str!`, so a version bump edits no `.rs` at
+        // all. Named exactly, for the `.tsv` reason above.
+        || rel == CODEGEN_RANGE_FILE
         // phase-517 W12 — a TEMPLATE TREE is consumed whole by `include_str!`,
         // whatever the file's extension: `nros new`'s role templates
         // (`cargo-nano-ros/templates/roles/*.{rs,c,cpp,hpp}`) and the workspace
@@ -630,6 +635,10 @@ const CLI_PLANNING_SET_FILE: &str = "packages/cli/cli-planning-set.txt";
 const KNOB_ROAD_COVERAGE_FILE: &str =
     "packages/cli/nros-cli-core/src/builder/knob_road_coverage.tsv";
 
+/// The codegen accepted range the emitter's version is compiled from
+/// (`include_str!` in `codegen_version.rs`), watched by name in [`is_cli_input`].
+const CODEGEN_RANGE_FILE: &str = "packages/core/nros-core/src/codegen_version.range";
+
 /// `path` is `prefix` or lies under it (a component boundary, not a string
 /// prefix: `nros-cli` must not cover `nros-cli-core`).
 fn is_under(path: &str, prefix: &str) -> bool {
@@ -824,6 +833,8 @@ mod tests {
             CLI_PLANNING_SET_FILE,
             "packages/cli/nros-cli-core/src/codegen/entry/packs/entry/c/pack.toml",
             "packages/cli/rosidl-codegen/packs/c/pack.toml",
+            // issue 3148 -- the codegen version the emitter is compiled from.
+            "packages/core/nros-core/src/codegen_version.range",
         ] {
             assert!(is_cli_input(watched), "should be a CLI input: {watched}");
         }
@@ -983,6 +994,35 @@ mod tests {
             Some(base.as_str()),
             "a listed dir MUST move the stamp — missing this is how an edit to \
              nros-rmw left `setup-cli` reporting success without rebuilding"
+        );
+    }
+
+    /// Issue 3148 -- the codegen version the emitter is compiled from lives in
+    /// `codegen_version.range`, which no `.rs` edit accompanies on a bump. An
+    /// edit to it must move the stamp, or `setup-cli` keeps a binary that
+    /// emits the old number.
+    #[test]
+    fn a_codegen_range_edit_moves_the_stamp() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        sh(root, "git init -q -b main .");
+        std::fs::create_dir_all(root.join("packages/cli/x/src")).unwrap();
+        std::fs::write(root.join("packages/cli/x/src/lib.rs"), "fn a() {}\n").unwrap();
+        std::fs::create_dir_all(root.join("packages/core/nros-core/src")).unwrap();
+        std::fs::write(root.join(CODEGEN_RANGE_FILE), "18 21\n").unwrap();
+        std::fs::write(
+            root.join(CLI_SOURCE_DIRS_FILE),
+            "# generated\npackages/core/nros-core\n",
+        )
+        .unwrap();
+        sh(root, "git add -A && git commit -qm init");
+
+        let base = source_stamp(root).expect("stamp in a git checkout");
+        std::fs::write(root.join(CODEGEN_RANGE_FILE), "18 22\n").unwrap();
+        assert_ne!(
+            source_stamp(root).as_deref(),
+            Some(base.as_str()),
+            "a codegen range bump must re-stale the CLI"
         );
     }
 

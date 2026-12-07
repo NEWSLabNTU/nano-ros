@@ -25,6 +25,7 @@ include_guard(GLOBAL)
 # Issue 1304 — `nros_rust_tool`, the one spelling of which cargo/rustc an
 # emitted command runs. FILE scope, like its neighbours.
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosRustTool.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCodegenRange.cmake")  # issue 3148
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosKnobEnv.cmake")  # issue 2869
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosMessageBounds.cmake")
 
@@ -239,8 +240,8 @@ endfunction()
 #
 # So ask the artifacts. A generated header STATES the version it was emitted at
 # (`#define NROS_EMITTED_CODEGEN_VERSION <n>`, `_codegen_version.jinja`), and
-# this tree STATES the range it accepts, in the same file the CLI's `abi_guard`
-# parses as text. Comparing the two is a pure function of two files on disk —
+# this tree STATES the range it accepts, in `codegen_version.range`, the same
+# file the CLI's `abi_guard` reads. Comparing the two is a pure function of two files on disk —
 # independent of mtimes, of which binary is cached, and of which checkout
 # provisioned the directory. When it says no, the tree is regenerated (by the
 # lane's own emitter) with the reason logged; never wiped.
@@ -248,7 +249,7 @@ endfunction()
 # WHY THE SOURCE AND NOT `nros --codegen-version`. The authority has to be the
 # RUNTIME this image will link, not the emitter: a stale tool reports a stale
 # version, agrees with the stale tree it emitted, and reports FRESH. Same reason
-# `abi_guard` reads `codegen_version.rs` rather than trusting the binary
+# `abi_guard` reads the tree's range file rather than trusting the binary
 # (`abi_guard.rs`, "Where each side reads its number").
 #
 # WHY NOT the per-build `nros_config_generated.h`, which is what the compiler
@@ -272,55 +273,46 @@ unset(_nros_cgcore_tree)
 # nros_codegen_accepted_range(<min_var> <max_var>)
 #
 # The codegen versions THIS tree's runtime accepts, read out of
-# `packages/core/nros-core/src/codegen_version.rs` — the single declaration, and
-# the same text `abi_guard::accepted_range_in_tree` parses, for the same reason
-# (a consumer cannot compile Rust to ask a question about its build inputs).
+# `packages/core/nros-core/src/codegen_version.range` -- the single declaration,
+# which the Rust constants are compiled from and the CLI's `abi_guard` reads
+# (issue 3148; `nros_codegen_range_read`, NanoRosCodegenRange.cmake).
 #
-# Both out-vars are EMPTY when the range cannot be read: an installed layout
-# with no `packages/`, or a tree predating phase-429. Absence of evidence is not
-# evidence of a mismatch — note-and-continue, exactly `abi_guard`'s contract.
+# Both out-vars are EMPTY when the file is absent (a tree predating the range
+# file): absence of evidence is not evidence of a mismatch, so the caller
+# continues -- and a STATUS line says the check did not run, once per configure,
+# rather than skipping in silence. A PRESENT but malformed file is a FATAL_ERROR:
+# it is this tree's own declaration, so it is a defect, the same on every reader.
 #
 # DELIBERATELY NOT CACHED ACROSS CONFIGURES. The first draft of this function
 # stashed the range in a `CACHE INTERNAL` pair and returned it on every later
-# call — which is issue 1360's own defect one layer up: a persistent build dir
+# call -- which is issue 1360's own defect one layer up: a persistent build dir
 # would then answer with the range of whichever checkout configured it, and a
 # `NROS_CODEGEN_VERSION_MIN` bump would be invisible to the check that exists to
-# notice it. Two `file(STRINGS)` over a 200-line file is not worth a staleness
-# hazard; measured, a re-configure of a 30-header package is still 0.0 s.
+# notice it. Reading one short file is not worth a staleness hazard.
 #
 # It also registers that file as a configure dependency, so a version bump
 # re-runs the configure on its own rather than waiting for a tool rebuild to do
-# it — the same move `nros_codegen_tool_reconfigure()` makes for the binary.
+# it -- the same move `nros_codegen_tool_reconfigure()` makes for the binary.
 function(nros_codegen_accepted_range _min_var _max_var)
-    set(_src "${_NROS_CODEGEN_CORE_TREE}/packages/core/nros-core/src/codegen_version.rs")
+    set(_src "${_NROS_CODEGEN_CORE_TREE}/packages/core/nros-core/src/codegen_version.range")
     if(EXISTS "${_src}")
         get_property(_ncar_deps DIRECTORY PROPERTY CMAKE_CONFIGURE_DEPENDS)
         if(NOT "${_src}" IN_LIST _ncar_deps)
             set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_src}")
         endif()
     endif()
-    set(_min "")
-    set(_max "")
-    if(EXISTS "${_src}")
-        # `NROS_CODEGEN_VERSION` is a PREFIX of `NROS_CODEGEN_VERSION_MIN`, so
-        # the max line is matched with the `:` anchored right after the name —
-        # the same trap `abi_guard`'s `const_u32_in` has a regression test for.
-        file(STRINGS "${_src}" _max_line
-            REGEX "^pub const NROS_CODEGEN_VERSION:[ \t]*u32[ \t]*=[ \t]*[0-9]+")
-        file(STRINGS "${_src}" _min_line
-            REGEX "^pub const NROS_CODEGEN_VERSION_MIN:[ \t]*u32[ \t]*=[ \t]*[0-9]+")
-        if(_max_line AND _min_line)
-            list(GET _max_line 0 _max_line)
-            list(GET _min_line 0 _min_line)
-            # Anchor on the `=`, never a bare `[0-9]+`: the TYPE is spelled
-            # `u32`, so the first run of digits on the line is `32`. Measured —
-            # the first draft of this parse reported the range as `32..32`.
-            if("${_max_line}" MATCHES "=[ \t]*([0-9]+)")
-                set(_max "${CMAKE_MATCH_1}")
-            endif()
-            if("${_min_line}" MATCHES "=[ \t]*([0-9]+)")
-                set(_min "${CMAKE_MATCH_1}")
-            endif()
+    nros_codegen_range_read("${_src}" _status _min _max)
+    if(_status STREQUAL "malformed")
+        message(FATAL_ERROR
+            "nano-ros: ${_src} is malformed. It must hold exactly `<min> <max>`: "
+            "two integers, min <= max (issue 3148).")
+    endif()
+    if(_status STREQUAL "absent")
+        get_property(_said GLOBAL PROPERTY _NROS_CODEGEN_RANGE_ABSENT_SAID)
+        if(NOT _said)
+            set_property(GLOBAL PROPERTY _NROS_CODEGEN_RANGE_ABSENT_SAID TRUE)
+            message(STATUS
+                "nano-ros: codegen version not checked -- ${_src} is absent")
         endif()
     endif()
     set(${_min_var} "${_min}" PARENT_SCOPE)
@@ -389,7 +381,7 @@ function(nros_codegen_version_stale _stale_var)
                 message(STATUS
                     "${_context}: regenerating — ${_f} was emitted at codegen version "
                     "${_emitted}, and this runtime accepts ${_min}..${_max} "
-                    "(${_NROS_CODEGEN_CORE_TREE}/packages/core/nros-core/src/codegen_version.rs)")
+                    "(${_NROS_CODEGEN_CORE_TREE}/packages/core/nros-core/src/codegen_version.range)")
             endif()
         endif()
     endforeach()

@@ -9,6 +9,7 @@ legacy:
 status: active
 source: []
 gate:
+- codegen-range-readers
 - platformio-codegen-anchor
 - workspace-source-root-lookups
 nets: []

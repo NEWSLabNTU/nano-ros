@@ -25,9 +25,11 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-VERSION_RS = ROOT / "packages" / "core" / "nros-core" / "src" / "codegen_version.rs"
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import codegen_range  # noqa: E402  issue 3148 -- the range file, never the .rs
+
+RANGE_FILE = ROOT / codegen_range.RANGE_FILE
 GENERATED = "packages/interfaces/generated"
-CURRENT = re.compile(r"pub const NROS_CODEGEN_VERSION\s*:\s*u32\s*=\s*(\d+)")
 EMITTED = re.compile(r"pub const NROS_EMITTED_CODEGEN_VERSION\s*:\s*u32\s*=\s*(\d+)")
 
 
@@ -57,12 +59,12 @@ def self_test() -> bool:
 def main() -> int:
     if not self_test():
         return 1
-    m = CURRENT.search(VERSION_RS.read_text())
-    if not m:
-        print(f"check-tracked-generated-codegen-version: no NROS_CODEGEN_VERSION in "
-              f"{VERSION_RS.relative_to(ROOT)}", file=sys.stderr)
+    status, rng = codegen_range.read_range(RANGE_FILE)
+    if rng is None:
+        print(f"check-tracked-generated-codegen-version: {RANGE_FILE.relative_to(ROOT)} "
+              f"is {status}; it must hold `<min> <max>`", file=sys.stderr)
         return 1
-    current = int(m.group(1))
+    current = rng[1]
     listed = subprocess.run(
         ["git", "-C", str(ROOT), "ls-files", "-z", "--", f"{GENERATED}/*/*/src/lib.rs"],
         capture_output=True, text=True, check=True,

@@ -37,7 +37,8 @@
 #                verb's own signature calls (distro, prefix paths, the sha1
 #                of every interface file under each prefix's share/).
 #     <codegen>  the three `codegen_version.rs` (emitter, runtime, build
-#                helper). In the PREFIX, so a codegen bump falls back to
+#                helper) and `codegen_version.range`, the numbers all three
+#                are compiled from (issue 3148). In the PREFIX, so a codegen bump falls back to
 #                nothing at all: every `generated/` tree and every fixture
 #                built from one is rebuilt from cold (issue 1360's pair).
 #   key             <restore-prefix><inputs>
@@ -133,9 +134,10 @@ key() {
     codegen_entries="$(git ls-files -s -- \
         packages/cli/rosidl-codegen/src/codegen_version.rs \
         packages/core/nros-core/src/codegen_version.rs \
-        packages/tooling/nros-build-helpers/src/codegen_version.rs)"
-    if [ "$(printf '%s\n' "$codegen_entries" | grep -c .)" -ne 3 ]; then
-        echo "bindings-cache: expected 3 codegen_version.rs in the index, found:" >&2
+        packages/tooling/nros-build-helpers/src/codegen_version.rs \
+        packages/core/nros-core/src/codegen_version.range)"
+    if [ "$(printf '%s\n' "$codegen_entries" | grep -c .)" -ne 4 ]; then
+        echo "bindings-cache: expected 3 codegen_version.rs and codegen_version.range in the index, found:" >&2
         printf '%s\n' "$codegen_entries" >&2
         return 1
     fi

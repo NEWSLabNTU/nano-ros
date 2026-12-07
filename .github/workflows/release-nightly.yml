@@ -146,13 +146,27 @@ jobs:
           # without unpacking a released binary into a CI job.
           # Under `set -e` a failed `git show` inside `x="$(…)"` exits at the
           # assignment, before any message (issue 1249), so it is tested here.
-          if ! src="$(git show "$SHA:packages/core/nros-core/src/codegen_version.rs")"; then
-            echo "::error::could not read codegen_version.rs at $SHA" >&2
+          # Read with the one shell/Python reader (issue 3148): the range file,
+          # `<min> <max>`, whose second number is NROS_CODEGEN_VERSION. A commit
+          # cut before that file existed still has only codegen_version.rs, read
+          # by the reader's labelled legacy path, and the log says so.
+          core=packages/core/nros-core/src
+          if text="$(git show "$SHA:$core/codegen_version.range" 2>/dev/null)"; then
+            if ! range="$(printf '%s\n' "$text" | python3 scripts/lib/codegen_range.py -)"; then
+              echo "::error::$core/codegen_version.range at $SHA is malformed" >&2
+              exit 1
+            fi
+          elif text="$(git show "$SHA:$core/codegen_version.rs")"; then
+            echo "note: $SHA predates codegen_version.range; reading its codegen_version.rs"
+            if ! range="$(printf '%s\n' "$text" | python3 scripts/lib/codegen_range.py --legacy-rs -)"; then
+              echo "::error::could not read NROS_CODEGEN_VERSION from $core/codegen_version.rs at $SHA" >&2
+              exit 1
+            fi
+          else
+            echo "::error::$SHA has neither $core/codegen_version.range nor codegen_version.rs" >&2
             exit 1
           fi
-          codegen="$(printf '%s\n' "$src" \
-              | sed -n 's/^pub const NROS_CODEGEN_VERSION: u32 = \([0-9]\+\);.*/\1/p')"
-          [ -n "$codegen" ] || { echo "::error::could not read NROS_CODEGEN_VERSION" >&2; exit 1; }
+          codegen="${range#* }"
           python3 scripts/lib/release_notes.py --body "$VERSION" "$RUNNER_TEMP/notes.md" \
               --codegen "$codegen" --repo "$GITHUB_REPOSITORY"
           # Both arches or nothing: a dropped arm64 row would otherwise publish

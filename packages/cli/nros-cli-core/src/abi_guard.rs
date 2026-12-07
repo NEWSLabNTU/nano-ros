@@ -38,8 +38,8 @@
 //!   (`rosidl-codegen`) was built against. No I/O; always available; printed
 //!   by `nros --codegen-version`.
 //! * `MIN..=N` is read from the nano-ros RUNTIME TREE the consumer will link,
-//!   located by [`runtime_root`] and parsed by [`accepted_range_in_tree`] out
-//!   of `packages/core/nros-core/src/codegen_version.rs`. Source, not a build
+//!   located by [`runtime_root`] and read by [`accepted_range_in_tree`] out
+//!   of `packages/core/nros-core/src/codegen_version.range`. Source, not a build
 //!   artifact and not a lockfile, so a C-only or C++-only consumer is checked
 //!   on exactly the same terms as a Rust one.
 //!
@@ -48,7 +48,7 @@
 //! [`runtime_root`] can fail — a `nros` with no SDK root of its own (neither a
 //! staged `share/nano-ros` nor a checkout it was built in) invoked by a
 //! consumer with no nano-ros checkout above it. So can the parse, if
-//! the located tree predates phase-429 and has no `codegen_version.rs`. Both
+//! the located tree has no `codegen_version.range` (it predates issue 3148). Both
 //! are note-and-continue, not refusal: a guard that cannot see the runtime has
 //! no evidence of a mismatch, and refusing on absence of evidence is the same
 //! trained-to-bypass failure as (1). Run it from inside the tree (or with an
@@ -89,8 +89,10 @@ pub const SKIP_ENV: &str = "NROS_SKIP_VERSION_CHECK";
 // a private import of a constant only the tests read is a warning.
 pub use nros_launcher::checkout::MONOREPO_MARKER;
 
-/// The runtime's own declaration of what it accepts, relative to the tree root.
-const CODEGEN_VERSION_SRC: &str = "packages/core/nros-core/src/codegen_version.rs";
+/// The runtime's own declaration of what it accepts, relative to the tree root:
+/// one line, `<min> <max>`, read with the same `parse_range` the runtime's
+/// constants are compiled from (issue 3148 -- no reader parses the `.rs`).
+pub const CODEGEN_RANGE_FILE: &str = "packages/core/nros-core/src/codegen_version.range";
 
 /// The codegen version range a runtime accepts: `min..=max`.
 ///
@@ -175,51 +177,81 @@ pub fn runtime_root(start: &Path) -> Option<PathBuf> {
 }
 
 /// Read a runtime tree's accepted codegen-version range out of its own
-/// `codegen_version.rs`.
+/// `codegen_version.range`.
 ///
-/// Returns `Ok(None)` when the file is absent — a tree older than phase-429
-/// declares no range, and "I could not find out" is not "they disagree".
-///
-/// The parse is deliberately line-shaped rather than a Rust parse: the two
-/// constants are the crate's public contract and are written on one line each,
-/// and a source-level dependency on `syn` to read two integers would be a
-/// second mechanism.
+/// `Ok(None)` when the file is absent -- a tree older than issue 3148 states no
+/// range this guard reads, and "I could not find out" is not "they disagree".
+/// `Err` when the file is present but unreadable or malformed: it is the tree's
+/// own declaration, so a malformed one is a defect to refuse, on every reader.
 pub fn accepted_range_in_tree(root: &Path) -> Result<Option<AcceptedRange>> {
-    let src = root.join(CODEGEN_VERSION_SRC);
-    if !src.is_file() {
+    let src = root.join(CODEGEN_RANGE_FILE);
+    if !src.exists() {
         return Ok(None);
     }
     let body = std::fs::read_to_string(&src)
-        .wrap_err_with(|| format!("read codegen version from {}", src.display()))?;
-    let max = const_u32_in(&body, "NROS_CODEGEN_VERSION");
-    let min = const_u32_in(&body, "NROS_CODEGEN_VERSION_MIN");
-    match (min, max) {
-        (Some(min), Some(max)) => Ok(Some(AcceptedRange { min, max })),
-        _ => bail!(
-            "{} exists but does not declare both `NROS_CODEGEN_VERSION_MIN` and \
-             `NROS_CODEGEN_VERSION` as `pub const … : u32 = <n>;` — the guard \
-             cannot read the runtime's accepted range",
+        .wrap_err_with(|| format!("read the accepted codegen range from {}", src.display()))?;
+    match parse_range_text(&body) {
+        Some(range) => Ok(Some(range)),
+        None => bail!(
+            "{} is malformed: it must hold exactly `<min> <max>`, two integers \
+             with min <= max -- the guard cannot read the runtime's accepted range",
             src.display()
         ),
     }
 }
 
-/// Pull `pub const <name>: u32 = <n>;` out of Rust source.
-///
-/// Matches on the whole declaration prefix, so the many prose mentions of
-/// these names in the module's doc comments cannot be mistaken for the
-/// declaration — and `NROS_CODEGEN_VERSION` cannot match the `…_MIN` line,
-/// because the `:` has to follow the name immediately.
-pub(crate) fn const_u32_in(body: &str, name: &str) -> Option<u32> {
-    let decl = format!("pub const {name}: u32 =");
-    for line in body.lines() {
-        let line = line.trim_start();
-        let Some(rest) = line.strip_prefix(&decl) else {
-            continue;
-        };
-        return rest.trim().trim_end_matches(';').trim().parse().ok();
+/// [`AcceptedRange`] from the text of a `codegen_version.range`, through the
+/// `const fn` the runtime's constants are compiled from.
+pub fn parse_range_text(text: &str) -> Option<AcceptedRange> {
+    rosidl_codegen::codegen_version::parse_range(text).map(|(min, max)| AcceptedRange { min, max })
+}
+
+/// What a reader of the range concludes, for one range file and one CLI
+/// answer. The contract every reader implements (cmake, the PlatformIO hook,
+/// this guard), checked against ONE table of cases,
+/// `packages/core/nros-core/tests/codegen_range_cases.tsv`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    /// In range: proceed.
+    Accept,
+    /// Out of range: refuse, naming both sides.
+    Refuse,
+    /// The range file is present but malformed: refuse.
+    Malformed,
+    /// No range file: proceed, saying the check did not run.
+    UncheckedRange,
+    /// The CLI cannot answer `--codegen-version`: proceed, saying so.
+    UncheckedCli,
+}
+
+impl Verdict {
+    /// The table's spelling.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Verdict::Accept => "accept",
+            Verdict::Refuse => "refuse",
+            Verdict::Malformed => "malformed",
+            Verdict::UncheckedRange => "unchecked-range",
+            Verdict::UncheckedCli => "unchecked-cli",
+        }
     }
-    None
+}
+
+/// The verdict for a range file's text (`None`: absent) and a CLI's emitted
+/// version (`None`: the CLI could not answer). The range is judged first, as
+/// cmake does: a malformed range refuses whatever the CLI says.
+pub fn verdict(range_text: Option<&str>, emitted: Option<u32>) -> Verdict {
+    let Some(text) = range_text else {
+        return Verdict::UncheckedRange;
+    };
+    let Some(range) = parse_range_text(text) else {
+        return Verdict::Malformed;
+    };
+    match emitted {
+        None => Verdict::UncheckedCli,
+        Some(e) if range.accepts(e) => Verdict::Accept,
+        Some(_) => Verdict::Refuse,
+    }
 }
 
 /// Run the guard against a single anchor.
@@ -298,13 +330,17 @@ fn warn_no_runtime(start: &Path, verb: Verb) {
     ));
 }
 
+/// Printed always, never gated on a TTY: a tree was FOUND and still could not
+/// be checked, which is exactly the line a build log must carry (issue 3148 --
+/// every reader of the range says "not checked" when the file is absent).
 fn warn_no_range(root: &Path, verb: Verb) {
-    note(format_args!(
-        "note: {} found a nano-ros tree at {} that declares no codegen version \
-         (no {CODEGEN_VERSION_SRC}); skipping the guard.",
+    let _ = writeln!(
+        std::io::stderr(),
+        "note: {}: codegen version not checked -- the nano-ros tree at {} has no \
+         {CODEGEN_RANGE_FILE}",
         verb.as_str(),
         root.display(),
-    ));
+    );
 }
 
 fn mismatch_message(verb: Verb, root: &Path, range: AcceptedRange, emitted: u32) -> String {
@@ -338,7 +374,7 @@ fn mismatch_message(verb: Verb, root: &Path, range: AcceptedRange, emitted: u32)
         min = range.min,
         max = range.max,
         cli = CLI_VERSION,
-        src = CODEGEN_VERSION_SRC,
+        src = CODEGEN_RANGE_FILE,
     )
 }
 
@@ -354,16 +390,7 @@ mod tests {
     fn write_runtime_tree(root: &Path, min: u32, max: u32) {
         std::fs::create_dir_all(root.join("packages/core/nros-core/src")).unwrap();
         std::fs::write(root.join(MONOREPO_MARKER), "# stub\n").unwrap();
-        std::fs::write(
-            root.join(CODEGEN_VERSION_SRC),
-            format!(
-                "//! Mentions `NROS_CODEGEN_VERSION` and `NROS_CODEGEN_VERSION_MIN` \
-                 in prose first.\n\
-                 pub const NROS_CODEGEN_VERSION: u32 = {max};\n\
-                 pub const NROS_CODEGEN_VERSION_MIN: u32 = {min};\n"
-            ),
-        )
-        .unwrap();
+        std::fs::write(root.join(CODEGEN_RANGE_FILE), format!("{min} {max}\n")).unwrap();
     }
 
     #[test]
@@ -389,7 +416,7 @@ mod tests {
         let repo = find_monorepo_root(Path::new(env!("CARGO_MANIFEST_DIR")))
             .expect("the CLI crate is inside the nano-ros tree");
         let range = accepted_range_in_tree(&repo)
-            .expect("parse this tree's codegen_version.rs")
+            .expect("read this tree's codegen_version.range")
             .expect("this tree declares a codegen version");
         assert!(
             range.accepts(EMITTED_VERSION),
@@ -410,14 +437,57 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
+    /// The ONE table every reader of the range is checked against (cmake's
+    /// `cmake -P` driver and the Python gate load the same file).
     #[test]
-    fn the_min_constant_does_not_shadow_the_max_one() {
-        // `NROS_CODEGEN_VERSION` is a prefix of `NROS_CODEGEN_VERSION_MIN`; a
-        // substring match would read MIN into both fields.
-        let body = "pub const NROS_CODEGEN_VERSION_MIN: u32 = 9;\n\
-                    pub const NROS_CODEGEN_VERSION: u32 = 11;\n";
-        assert_eq!(const_u32_in(body, "NROS_CODEGEN_VERSION"), Some(11));
-        assert_eq!(const_u32_in(body, "NROS_CODEGEN_VERSION_MIN"), Some(9));
+    fn the_shared_range_table_holds_for_the_guard() {
+        let table = include_str!("../../../core/nros-core/tests/codegen_range_cases.tsv");
+        let mut rows = 0;
+        for (n, line) in table.lines().enumerate() {
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let cols: Vec<&str> = line.split('\t').collect();
+            assert_eq!(
+                cols.len(),
+                4,
+                "row {}: want 4 tab-separated columns: {line:?}",
+                n + 1
+            );
+            let content = match cols[1] {
+                "<absent>" => None,
+                "<empty>" => Some(String::new()),
+                c => Some(
+                    c.replace("\\n", "\n")
+                        .replace("\\r", "\r")
+                        .replace("\\t", "\t")
+                        .replace("\\s", " ")
+                        .replace("\\x3b", ";"),
+                ),
+            };
+            let emitted = match cols[2] {
+                "<none>" => None,
+                e => Some(
+                    e.parse::<u32>()
+                        .expect("emitted column is a number or <none>"),
+                ),
+            };
+            let got = verdict(content.as_deref(), emitted);
+            assert_eq!(got.as_str(), cols[3], "row {} `{}`", n + 1, cols[0]);
+            rows += 1;
+        }
+        assert!(rows >= 14, "the table lost rows: {rows}");
+    }
+
+    #[test]
+    fn a_malformed_range_file_is_refused_not_skipped() {
+        let tmp = tempdir_path("malformed");
+        std::fs::create_dir_all(tmp.join("packages/core/nros-core/src")).unwrap();
+        std::fs::write(tmp.join(MONOREPO_MARKER), "# stub\n").unwrap();
+        std::fs::write(tmp.join(CODEGEN_RANGE_FILE), "21 18\n").unwrap();
+        let err = accepted_range_in_tree(&tmp).expect_err("min > max must refuse");
+        assert!(format!("{err}").contains("malformed"), "{err}");
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]
