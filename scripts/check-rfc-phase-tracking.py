@@ -216,6 +216,10 @@ def self_test():
     # The only back-link sits in an item status line, which the migration strips.
     phase_status_only = ("# Phase 901\n\n### W1 -- a\n\n"
                          "- **Status:** DONE (2026-12-01, RFC-0901 D2)\n")
+    # Same, under a lettered item that is not `W` (phase-512's `### H2`): the
+    # migration strips every lettered item's status line, so this must fail too.
+    phase_status_only_h = ("# Phase 901\n\n### H2 -- a\n\n"
+                           "- **Status:** DONE (2026-12-01, RFC-0901 D2)\n")
     cases = [
         ("tracked", {RFC_PATH: rfc("implements-tracked-by: [phase-901]\n"),
                      PHASE_PATH: phase_ok}, None),
@@ -227,6 +231,9 @@ def self_test():
          {RFC_PATH: rfc("implements-tracked-by: [phase-901]\n"), ARCHIVED_PATH: phase_mapped}, None),
         ("back-link only in an item status line",
          {RFC_PATH: rfc("implements-tracked-by: [phase-901]\n"), PHASE_PATH: phase_status_only},
+         "does not name RFC-0901 back"),
+        ("back-link only in an H item's status line",
+         {RFC_PATH: rfc("implements-tracked-by: [phase-901]\n"), PHASE_PATH: phase_status_only_h},
          "does not name RFC-0901 back"),
         ("empty list", {RFC_PATH: rfc("implements-tracked-by: []\n")}, "names no phase"),
         ("no field", {RFC_PATH: rfc("")}, "no `implements-tracked-by:`"),
