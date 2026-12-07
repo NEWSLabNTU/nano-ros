@@ -1,7 +1,9 @@
 ---
 id: 3149
 title: "The CLI source stamp watches an extension list, so a file a closure crate embeds outside `packages/cli` does not re-stale the CLI"
-status: open
+status: resolved
+resolved: 2026-12-07
+resolved_in: "the CLI and planning stamps watch a generated list of every in-repo non-Rust file the compiler reads for the release nros binary, taken from its dep-info and gated in the merge-gating cli-tests lane"
 type: bug
 severity: medium
 area: [cli, build]
@@ -50,3 +52,31 @@ and say so.
 - The guard scans every crate in `cli-source-dirs.txt`, not only
   `packages/cli`, and its self-test plants an embedded file outside
   `packages/cli` that an extension filter would miss.
+
+## Resolution (2026-12-07)
+
+The watch set comes from the compiler's own record, generated rather than
+read live, following issue 0627's closure list. A live read would bake
+build N's stamp over build N-1's dep-info, so every cold build and every
+new embed would read STALE right after `setup-cli`.
+
+- `packages/cli/cli-embedded-files.txt` (generated, committed) lists every
+  in-repo non-`.rs` file in the release `nros` binary's merged dep-info,
+  `packages/cli/target/release/nros.d`: lib and bin units plus build-script
+  inputs, nothing only tests read. Paths are repo-relative and normalised.
+- `scripts/gen-cli-embedded-files.py` writes it. Its `--check` prints
+  VERIFIED only against a fresh release binary and fails listing each
+  difference and the regen command; with no dep-info it records NOT
+  VERIFIED. It runs inside `just check cli-tests`, the merge-gating
+  `check-cli-tests` lane, which builds the release CLI, and the CI cache
+  carries `nros.d` beside the binary so a cache hit still verifies.
+- The CLI stamp watches the closure rule or the list. The planning stamp
+  (issue 2441) takes the planning subset of it: listed files inside the
+  planning set, plus the listed files outside every closure directory
+  that the planning crates' build scripts read.
+- `every_embedded_file_is_watched` reads every crate in
+  `cli-source-dirs.txt`, not only `packages/cli`, and its tests plant an
+  embedded file outside `packages/cli`.
+
+Editing each of the four files named above now reads STALE, and restoring
+it reads fresh.
