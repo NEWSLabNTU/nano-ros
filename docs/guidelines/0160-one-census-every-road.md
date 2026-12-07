@@ -49,7 +49,9 @@ time; a downstream CI run caught it.
 - The `NROS_DECLARED_*` carriers that remain are on the roads RFC-0100 lists as
   having no producer, each named there with its issue. A new one needs the
   same.
-- Proposed gate, as a follow-up issue: `census-road-coverage`. For every road
-  in `scripts/nros-build-wiring.py`'s map, build one image per language and
-  assert its descriptor exists and states the counts the image declares, or
-  refuses them naming an issue.
+- Proposed gate: `census-road-coverage` ([issue 3150](../issues/3150-census-road-coverage-gate.md)).
+  For every road in `scripts/nros-build-wiring.py`'s map, one image per
+  language must produce a descriptor that states the counts the image
+  declares, or refuses them naming an issue. A road with no producer and no
+  named refusal fails. The issue lists the current state per road and the
+  fixture rows that can serve as images.
