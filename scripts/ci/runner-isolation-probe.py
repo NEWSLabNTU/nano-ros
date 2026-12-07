@@ -79,7 +79,7 @@ def plant(run_id: str) -> int:
     # owns with mode 0755. On a host that empties `_work` from outside the
     # container, that mode narrows the ACL mask and the host cannot delete the
     # tree, which stopped 241's queue runner on 2026-12-07 after the first real
-    # job (issue 5677). Flat files alone never exercised it, so the probe
+    # job (#5677). Flat files alone never exercised it, so the probe
     # passed while the next real job's container could not start. With this
     # tree, a runner that cannot clean up never starts job 2, and the probe
     # fails instead of passing.

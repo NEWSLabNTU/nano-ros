@@ -176,7 +176,7 @@ Measured before R1 and after R4. Each item says which metric it moves.
     and `SCCACHE_BASEDIRS` naming both build roots. Acceptance passed on both 241 runners, with
     job 2 seeing none of job 1's files on the same runner: heavy in run 47872386939, queue in
     run 47872719661. W5 stays open for 118's runner.
-  - The same day, the queue runner stopped after its first real job (issue 5677). The loop
+  - The same day, the queue runner stopped after its first real job (#5677). The loop
     empties `_work` from the host. A job's checkout makes 0755 directories, which narrow the
     ACL mask, so the host could not delete them, and the next container never started.
     `runner-store.sh` now removes what the host cannot as the container uid, in a throwaway
