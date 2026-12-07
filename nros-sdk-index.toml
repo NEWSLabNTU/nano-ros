@@ -148,7 +148,7 @@ packages = ["cmake", "clang"]
 # phase-431 W5's job, not C2's. Every other entry there is a standing decision;
 # this one is a placeholder that the ratchet must shed the day W5 lands.
 [tool.nros]
-version = "0.6.0-nros11"
+version = "0.6.0-nros12"
 need = "opt-in"
 front = ["bin/nros"]
 # The codegen version the PINNED release emits (its `share/nros/manifest.toml`
@@ -159,13 +159,13 @@ front = ["bin/nros"]
 smoke = [
     { run = "bin/nros --codegen-version", expect = "21" },
 ]
-upstream = "09219edc75c9b9a788590c6ac586a7ba45185eab" # = source.ref
+upstream = "934784fa410f3ec6c51fc76022e0c79e2e37044c" # = source.ref
 [tool.nros.source]
 git = "https://github.com/NEWSLabNTU/nano-ros"
 # A COMMIT, not a branch or a tag — issue 1060. A ref on a server we do not
 # control moves what we build with no local diff and no review; releases here
 # are cut deliberately (phase-431: tag only when asked), so the pin is a sha.
-ref = "09219edc75c9b9a788590c6ac586a7ba45185eab"
+ref = "934784fa410f3ec6c51fc76022e0c79e2e37044c"
 install = "cargo install --path packages/cli/nros-cli --root {prefix} --locked"
 
 # nros2: rebuilt with --enable-slirp (nano-ros QEMU tests use -netdev user;
