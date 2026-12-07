@@ -31,6 +31,10 @@ parent, a status is unknown, or a record carries an unresolved decision.
 `--create-labels` creates the one label W11i needs, C-work-item, and no
 other.
 
+WHO AUTHORS. Issues are created and edited by the operator's own `gh`
+login (repo scope), so that account is the author of every migrated issue;
+only the board stage uses the App token (BOARD_GH_TOKEN).
+
 IDEMPOTENT. Every created body ends with a marker,
 `<!-- nros-migrated: issue 0776 -->` or `<!-- nros-migrated: phase 596 -->`.
 Before creating anything, a run lists every issue in the repository (GraphQL,
@@ -85,7 +89,10 @@ OUT = ROOT / "docs" / "issues" / "MIGRATED.jsonl"
 REPO = "NEWSLabNTU/nano-ros"
 PAUSE_S = 3.0
 BLOB = re.compile(r"/blob/([0-9a-f]{40})/")
-MARK = re.compile(r"<!-- nros-migrated: (issue (\d{4})|phase (\d+)(?: (W[0-9A-Za-z.]+))?) -->")
+# An item id is any letter and number the plan emits (`W11c`, a checklist's
+# `I46`, phase-512's `H2`, phase-466's lanes `L1`), never W alone: a marker
+# this cannot read never reconciles, and a resumed run files that item twice.
+MARK = re.compile(r"<!-- nros-migrated: (issue (\d{4})|phase (\d+)(?: ([A-Z]\d+[a-z]?))?) -->")
 # RFC-0149 D3 (2026-12-05 amendment): the board's starting Status per record.
 STATUSES = ("Todo", "In progress", "Held", "Done")
 # The labels this script may create (`--create-labels`), and nothing else:
@@ -164,13 +171,6 @@ def line_key(line: dict) -> str:
     return f"phase {int(line['phase'])}"
 
 
-def line_of_key(k: str, number: int, title: str) -> dict:
-    parts = k.split()
-    if parts[0] == "issue":
-        return {"old": parts[1], "number": number, "title": title}
-    if len(parts) == 3:
-        return {"phase": int(parts[1]), "item": parts[2], "number": number, "title": title}
-    return {"phase": int(parts[1]), "number": number, "title": title}
 
 
 def read_done(path: Path) -> dict[str, dict]:
@@ -190,14 +190,27 @@ def markers_on_github(repo: str) -> dict[str, tuple[int, str]]:
     spec = importlib.util.spec_from_file_location("mirror_export", ROOT / "scripts/issues/mirror-export.py")
     me = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(me)
-    found = {}
-    for n in me.fetch(repo):
+    return markers_of(me.fetch(repo))
+
+
+def markers_of(nodes) -> dict[str, tuple[int, str]]:
+    """{key: (number, title)} from issue nodes. Two issues carrying one key
+    are a duplicate that already exists: raise, naming every number, rather
+    than record one and hide the other."""
+    found: dict[str, list[tuple[int, str]]] = {}
+    for n in nodes:
         # The LAST marker is the record's: this script appends it, and a body
         # may quote marker syntax above it (phase-596 W11e's own text does).
         ms = list(MARK.finditer(n.get("body") or ""))
         if ms:
-            found[ms[-1].group(1)] = (n["number"], n["title"])
-    return found
+            found.setdefault(ms[-1].group(1), []).append((n["number"], n["title"]))
+    dups = {k: v for k, v in found.items() if len(v) > 1}
+    if dups:
+        raise RuntimeError("issues share a migration marker (a duplicate already exists; close "
+                           "all but one, then re-run): " + "; ".join(
+                               f"{k}: " + ", ".join(f"#{n}" for n, _ in sorted(v))
+                               for k, v in sorted(dups.items())))
+    return {k: v[0] for k, v in found.items()}
 
 
 def repo_labels(repo: str) -> set[str]:
@@ -255,9 +268,11 @@ def reuse(repo: str, rec: dict) -> int:
     An issue FILE already on GitHub (`github: N`), alone or as the work item
     it is, gets the file's body appended above its marker, so #N carries what
     the file said and nothing is filed twice.
+    A work item the plan calls Done is closed if it is open (see settle()).
     """
     n = int(rec["reuse"])
-    body = json.loads(_gh(["issue", "view", str(n), "--repo", repo, "--json", "body"]))["body"]
+    view = json.loads(_gh(["issue", "view", str(n), "--repo", repo, "--json", "body,state"]))
+    body = view["body"]
     extra = rec["body"].rstrip("\n") + "\n\n" if rec.get("old_id") is not None else ""
     args = ["issue", "edit", str(n), "--repo", repo, "--title", rec["title"]]
     for lb in rec.get("labels", []):
@@ -271,11 +286,26 @@ def reuse(repo: str, rec: dict) -> int:
         _gh(args)
     if rec.get("reopen"):
         _gh(["issue", "reopen", str(n), "--repo", repo])
+    elif view.get("state") == "OPEN":
+        settle(repo, rec, n)
     return n
 
 
+def settle(repo: str, rec: dict, n: int) -> None:
+    """Close a work item the plan calls Done. The board's Status sweep
+    (board-status.py) derives Status from the issue's state, so a Done item
+    left OPEN (created open, or reusing an open issue under a follow_doc
+    decision) would be moved back to Todo on the first sweep."""
+    if rec["kind"] == "work-item" and rec.get("status") == "Done":
+        _gh(["issue", "close", str(n), "--repo", repo, "--reason", "completed"])
+
+
 def materialise(repo: str, rec: dict) -> int:
-    return reuse(repo, rec) if rec.get("reuse") is not None else create(repo, rec)
+    if rec.get("reuse") is not None:
+        return reuse(repo, rec)
+    n = create(repo, rec)
+    settle(repo, rec, n)
+    return n
 
 
 ISSUE_NODE = """query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, name: $r) {
@@ -330,7 +360,7 @@ def link_stage(plan: list[dict], done: dict, repo: str, attach_fn, pause: float)
     return 0
 
 
-def board_stage(plan: list[dict], done: dict, repo: str) -> int:
+def board_stage(plan: list[dict], done: dict, repo: str, pause: float = 1.0) -> int:
     """Put every tracking issue and work item on the board, with its Phase,
     and a work item's starting Status and Owner (phase-596 W11j/W11k).
 
@@ -339,7 +369,21 @@ def board_stage(plan: list[dict], done: dict, repo: str) -> int:
     the Status automation may have set it. Needs the board (NROS_BOARD_NUMBER)
     and the App token (BOARD_GH_TOKEN); without them this stage is skipped
     and a later run does it.
+
+    It pauses between items (3-4 GraphQL calls each), since it runs in the
+    same hour as ~300 creations and the attach stage, and a GraphQL error
+    stops it with the resume hint rather than a bare traceback.
     """
+    try:
+        return _board_stage(plan, done, repo, pause)
+    except (RuntimeError, SystemExit) as e:
+        print(f"migrate-create: STOP in the board stage: {e}\n"
+              "  Re-run the same command to resume; items already on the board are skipped.",
+              file=sys.stderr)
+        return 1
+
+
+def _board_stage(plan: list[dict], done: dict, repo: str, pause: float) -> int:
     import importlib.util
     spec = importlib.util.spec_from_file_location("board_status",
                                                   ROOT / "scripts/ci/board-status.py")
@@ -379,6 +423,7 @@ def board_stage(plan: list[dict], done: dict, repo: str) -> int:
                 start["Owner"] = r["owner"]
         bs.write(board["id"], it["id"], fields, start)
         n_set += 1
+        time.sleep(pause)
     print(f"migrate-create: board: {n_set} item(s) on board {number}")
     return 0
 
@@ -480,6 +525,19 @@ def run(plan: list[dict], apply: bool, limit: int | None, repo: str = REPO, out:
             print("migrate-create: STOP, nothing created.", file=sys.stderr)
             return 1
     if not apply:
+        # The two reads --apply makes before writing, so a dry run after a
+        # killed run counts what --apply will do (133's review).
+        miss = [lb for lb in need_labels if lb not in labels_fn(repo)]
+        if miss:
+            print(f"migrate-create: labels missing in {repo}: {', '.join(miss)}")
+        try:
+            found = [k for k in markers_fn(repo) if k not in done and k in set(keys)]
+        except RuntimeError as e:
+            print(f"migrate-create: --apply would STOP: {e}", file=sys.stderr)
+            return 1
+        if found:
+            print(f"migrate-create: {len(found)} would be reconciled from their markers, "
+                  f"not created: {', '.join(found[:5])}{' …' if len(found) > 5 else ''}")
         for r in todo[:3]:
             print(f"\n--- {key(r)}: {r['title']}  [{', '.join(r.get('labels', []))}]")
             print("\n".join(r["body"].splitlines()[:8]))
@@ -495,9 +553,17 @@ def run(plan: list[dict], apply: bool, limit: int | None, repo: str = REPO, out:
               file=sys.stderr)
         return 1
     # Reconcile first: an issue created by a killed run carries its marker.
-    for k, (num, title) in markers_fn(repo).items():
-        if k not in done and k in keys:
-            line = line_of_key(k, num, title)
+    # The line is the PLAN record's (out_line), so a work item that is an
+    # issue file keeps its `old` and migrate-docs still archives that file.
+    by_key = {key(r): r for r in plan}
+    try:
+        markers = markers_fn(repo)
+    except RuntimeError as e:
+        print(f"migrate-create: STOP, {e}", file=sys.stderr)
+        return 1
+    for k, (num, title) in markers.items():
+        if k not in done and k in by_key:
+            line = out_line(by_key[k], num)
             append(out, line)
             done[k] = line
             print(f"migrate-create: reconciled {k} -> #{num} (created by an earlier run)")
@@ -641,7 +707,7 @@ def self_test() -> int:
     if bad:
         print("migrate-create self-test: FAILED: " + "; ".join(bad), file=sys.stderr)
         return 1
-    print("migrate-create self-test: OK (27 checks)")
+    print("migrate-create self-test: OK (31 checks)")
     return 0
 
 
@@ -711,17 +777,51 @@ def _self_test_work_items() -> list[str]:
                            creator=fake, labels_fn=labels, markers_fn=none, pause=0,
                            strays_fn=nostray)
             # reuse() of an issue file appends the file's body above the marker
-            sent = []
+            sent, gh_calls, state = [], [], ["OPEN"]
             global _gh
             real_gh = _gh
-            _gh = lambda args, stdin=None: (sent.append(stdin)  # noqa: E731
-                                            or '{"body": "old text"}')
+
+            def fake_gh(args, stdin=None):
+                gh_calls.append(args[:3])
+                sent.append(stdin)
+                return json.dumps({"body": "old text", "state": state[0]})
+            _gh = fake_gh
             try:
                 reuse("o/r", plan[5])
                 reuse("o/r", plan[4])
                 reuse("o/r", plan[0])
+                n_before = len(gh_calls)
+                reuse("o/r", plan[2])          # W11c, Done, reusing an OPEN issue
+                closed_open = ["issue", "close", "5204"] in gh_calls[n_before:]
+                state[0] = "CLOSED"
+                n_before = len(gh_calls)
+                reuse("o/r", plan[2])          # already closed: left alone
+                closed_twice = ["issue", "close", "5204"] in gh_calls[n_before:]
+                n_before = len(gh_calls)
+                settle("o/r", plan[1], 6002)   # a Todo item is never closed
+                closed_todo = len(gh_calls) > n_before
             finally:
                 _gh = real_gh
+            # a killed run's issues are found by marker, whatever the item letter,
+            # and the line written is the plan's (a file's `old` kept)
+            recI = Path(d) / "ri.jsonl"
+            itemI = wi("I46", {"phase": 596}, old_id=2632)
+            rc_recI = run([plan[0], itemI], True, None, out=recI, creator=lambda r, x: 1 / 0,
+                          labels_fn=labels, pause=0, strays_fn=nostray,
+                          markers_fn=lambda r: markers_of([
+                              {"number": 5211, "title": "T", "body": "<!-- nros-migrated: phase 596 -->"},
+                              {"number": 7046, "title": "I", "body": "x\n<!-- nros-migrated: phase 596 I46 -->"}]),
+                          attach_fn=lambda *a: "already", board_fn=lambda *a: 0)
+            recI_done = read_done(recI)
+            # two issues on one marker: STOP before anything is written
+            dup_nodes = [{"number": 7001, "title": "a", "body": "<!-- nros-migrated: issue 0012 -->"},
+                         {"number": 7002, "title": "b", "body": "<!-- nros-migrated: issue 0012 -->"}]
+
+            def dup_fn(repo):
+                return markers_of(dup_nodes)
+            rc_dupm = run(plan[:2], True, None, out=Path(d) / "dm.jsonl", creator=fake,
+                          labels_fn=labels, pause=0, strays_fn=nostray, markers_fn=dup_fn)
+            dupm_written = (Path(d) / "dm.jsonl").exists()
             rc_decide = run([dict(plan[0], decide=True)], False, None, out=Path(d) / "x.jsonl",
                             creator=fake, labels_fn=labels, markers_fn=none, pause=0,
                             strays_fn=nostray)
@@ -767,7 +867,7 @@ def _self_test_work_items() -> list[str]:
          ("issue 2633", 4012) in calls
          and {"old": "2633", "number": 4012, "title": "f"} in lines),
         ("a reused issue file's body is appended above its marker, the old text kept",
-         [x for x in sent if x] == ["old text\n\nthe file's body\n\n"
+         [x for x in sent if x][:3] == ["old text\n\nthe file's body\n\n"
                                     "<!-- nros-migrated: issue 2633 -->\n",
                                     "old text\n\nthe 2632 body\n\n"
                                     "<!-- nros-migrated: phase 596 W13 -->\n",
@@ -786,6 +886,16 @@ def _self_test_work_items() -> list[str]:
         ("a work item found by its marker is recorded, not created again",
          rc_rec == 0 and rec_done.get("phase 596 W11", {}).get("number") == 6100
          and MARK.search("<!-- nros-migrated: phase 596 W11c -->").group(1) == "phase 596 W11c"),
+        ("a marker on a non-W item (I46, H2, L1) is read, and reconciles",
+         all(MARK.search(f"<!-- nros-migrated: phase 9 {i} -->").group(4) == i
+             for i in ("I46", "H2", "L1", "W11c"))
+         and rc_recI == 0 and recI_done.get("phase 596 I46", {}).get("number") == 7046),
+        ("a reconciled item that is an issue file keeps its old id in MIGRATED.jsonl",
+         recI_done.get("phase 596 I46", {}).get("old") == "2632"),
+        ("two issues on one marker stop the run, naming both, before anything is written",
+         rc_dupm == 1 and not dupm_written),
+        ("a Done item reusing an open issue is closed, once; a Todo item never",
+         closed_open and not closed_twice and not closed_todo),
         ("an Owner assigns the account, a Done item does not",
          assign_account(plan[1]) and not assign_account(plan[2]) and not assign_account(plan[3])),
     ]

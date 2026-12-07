@@ -125,6 +125,7 @@ HAND_ITEMS = {
 
 
 ROOT = Path(__file__).resolve().parents[2]
+MIRROR_MAX_AGE_S = 3600  # the mirror runs every 10 min; an hour is six missed runs
 
 
 def head_sha() -> str:
@@ -399,6 +400,14 @@ def mirror_state(fetch: bool) -> tuple[dict[int, str] | None, str]:
     m = issues_mirror.load(fetch=fetch)
     if not m.ok:
         return None, m.why
+    # The plan's reopen and Done decisions rest on these states, and --apply
+    # does not re-read them, so a copy the fetch could not refresh, or one an
+    # hour old, is refused rather than trusted (133's review, 2026-12-07).
+    if m.stale_fetch:
+        return None, "the fetch failed, so this copy is stale; fetch the issues-mirror branch"
+    if m.age_s is not None and m.age_s > MIRROR_MAX_AGE_S:
+        return None, (f"it is {int(m.age_s // 60)} min old (over {MIRROR_MAX_AGE_S // 60}); "
+                      "dispatch issues-mirror.yml, then fetch")
     return {n: r.get("state", "") for n, r in m.issues.items()}, m.generated_at or ""
 
 
@@ -624,7 +633,31 @@ def self_test() -> None:
     assert t is not None and [(i["title"], i["status"]) for i in t["items"]] == \
         [("`gate` reports a verdict", "DONE"), ("`nightly` reports a verdict", "OPEN")], t
     dedupe_self_test(sha)
+    mirror_self_test()
     print("self-test ok", file=sys.stderr)
+
+
+def mirror_self_test() -> None:
+    """A stale or old mirror is refused; a fresh one gives the states."""
+    import types
+    saved = sys.modules.get("issues_mirror")
+
+    def fake(**kw):
+        return types.SimpleNamespace(ok=True, why="", stale_fetch=kw.get("stale", False),
+                                     age_s=kw.get("age", 60.0), generated_at="g",
+                                     issues={7: {"state": "OPEN"}})
+    try:
+        for kw, want_ok in (({}, True), ({"stale": True}, False), ({"age": 7200.0}, False)):
+            sys.modules["issues_mirror"] = types.SimpleNamespace(load=lambda fetch, kw=kw: fake(**kw))
+            state, why = mirror_state(False)
+            assert (state is not None) == want_ok, (kw, state, why)
+            assert want_ok or why, kw
+        assert state is None and "min old" in why, why
+    finally:
+        if saved is not None:
+            sys.modules["issues_mirror"] = saved
+        else:
+            sys.modules.pop("issues_mirror", None)
 
 
 def dedupe_self_test(sha: str) -> None:
