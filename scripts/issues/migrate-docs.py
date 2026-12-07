@@ -43,7 +43,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent.parent
 REPO_URL = "https://github.com/NEWSLabNTU/nano-ros"
 STATUS_LINE = re.compile(r"^- \*\*Status:\*\* .*\n", re.M)
-ITEM = re.compile(r"^### W\d+[a-z]?\b.*$", re.M)
+# any lettered item the plan reads (`W3`, phase-512's `H2`), not W alone
+ITEM = re.compile(r"^### [A-Z]\d+[a-z]?\b.*$", re.M)
 NEXT = re.compile(r"^#{2,3} ", re.M)
 TRACKING = re.compile(r"^\*\*Tracking:\*\* #(\d+)\s*$", re.M)
 TITLE = re.compile(r"^# .*\n", re.M)
@@ -187,7 +188,8 @@ _ISS, _MAP = "docs/" + "issues", "docs/" + "roadmap"
 def self_test() -> int:
     doc = ("# Phase 901 — x\n\n**Status (2026-12-05).** OPEN.\n\n## Work items\n\n"
            "### W1 — a\n\n- **Status:** DONE (#1)\n- **Owner:** nros 118\n\n"
-           "### W1a — b\n\n- **Status:** OPEN\n\ntext\n\n## Order\n\n- **Status:** kept\n")
+           "### W1a — b\n\n- **Status:** OPEN\n\ntext\n\n"
+           "### H2 — c\n\n- **Status:** BLOCKED (x)\n\n## Order\n\n- **Status:** kept\n")
     issue = "---\nid: 0901\ntitle: t\nstatus: open\n---\n\nbody\n"
     checks = []
     new, how = add_tracking(doc, 7)
@@ -196,7 +198,7 @@ def self_test() -> int:
         ("the Tracking line goes on the line after the title",
          how == "added" and new.startswith("# Phase 901 — x\n\n**Tracking:** #7\n")),
         ("each work item loses its Status line and nothing else",
-         n == 2 and "- **Owner:** nros 118" in new2 and "OPEN.\n" in new2
+         n == 3 and "- **Owner:** nros 118" in new2 and "OPEN.\n" in new2
          and "- **Status:** kept" in new2),
         ("a present Tracking line is left alone", add_tracking(new, 7)[1] == "present"),
         ("a Tracking line naming another issue is refused",
