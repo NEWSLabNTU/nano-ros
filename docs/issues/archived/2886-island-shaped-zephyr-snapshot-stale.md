@@ -96,4 +96,4 @@ floor, with no entity-creation failure. Intended, and it fits, with 3,200 B abov
 ## Acceptance
 
 `island-shaped-zephyr` passes in a scheduled nightly. A release blocker:
-[phase-590](../../roadmap/phase-590-nros12-release-plan.md) W1, blocker B4.
+[phase-590](../../roadmap/archived/phase-590-nros12-release-plan.md) W1, blocker B4.
