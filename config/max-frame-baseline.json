@@ -228,11 +228,6 @@
       "bytes": 8824
     },
     {
-      "function": "_RNvMNtNtC9nros_node8executor4spinNtB_8Executor4pass",
-      "image": "isr_wake_nuttx_qemu_arm_bringup@nuttx (packages/testing/nros-tests/bins/isr-wake-nuttx-qemu-arm/target/nros-stack-floor)",
-      "bytes": 4512
-    },
-    {
       "function": "_RNvMNtNtC9nros_node8executor6actionNtNtB_4spin8Executor26register_action_server_raw",
       "image": "action_bringup@mps2-an385-freertos (examples/workspaces/cpp/build/freertos-zenoh-mps2-an385-freertos-action_bringup/cmake/nros/stack-floor)",
       "bytes": 6096
