@@ -1037,3 +1037,31 @@ jobs:
           else
             python3 scripts/ci/board-status.py --repo "$GITHUB_REPOSITORY" --sweep
           fi
+
+  # phase-405 / check-interlock-visibility: board-status is interlocked on
+  # vars.NROS_BOARD_NUMBER (no board until W11j creates one). Say so in the
+  # run that skipped it, on the same events it would run on, so an
+  # unconfigured board is visible instead of a quiet green.
+  board-status-coverage:
+    name: coverage report (did board-status run?)
+    needs: [board-status]
+    if: >-
+      ${{ always()
+          && (github.event_name == 'issues'
+              || (github.event_name == 'schedule' && github.event.schedule == '*/10 * * * *')
+              || (github.event_name == 'workflow_dispatch' && inputs.job == 'board-status')) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    # The reporter prints and exits; floor 10, as queue.yml's.
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - name: Report whether board-status ran
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/ci/report-interlock-coverage.sh "board-status" "${{ needs.board-status.result }}" "${{ vars.NROS_BOARD_NUMBER }}"
