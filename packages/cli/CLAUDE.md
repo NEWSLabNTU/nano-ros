@@ -6,7 +6,7 @@ workspace). The parent repo's `CLAUDE.md` + `AGENTS.md` practices apply here
 too; this file only adds what is CLI-specific.
 
 > History: this rewrite replaces the retired "colcon-cargo-ros2 Development
-> Guide" that previously lived here (issue #210) — that text described the
+> Guide" that previously lived here (issue 0210) — that text described the
 > archived standalone `nros-cli` repo, not this tree.
 
 ## Build & test
