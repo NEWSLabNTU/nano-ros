@@ -131,8 +131,7 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W5 — R2: ephemeral self-hosted runners (D7)
 
-- **Status:** OPEN (#5427 empties the workspace per job; left: the rollout on each runner host,
-  then the acceptance run)
+- **Status:** OPEN (rolled out and accepted on 241, 2026-12-07; left: 118's runner)
 - **Issue:** [#5203](https://github.com/NEWSLabNTU/nano-ros/issues/5203)
 - **Owner:** nros 241.
 - Self-hosted runners register with `--ephemeral`.
@@ -173,6 +172,16 @@ Measured before R1 and after R4. Each item says which metric it moves.
     after the rollout on 241, as tier-1 build minutes: clean with the rustc-only cache (a
     dispatch on main before this lands), then clean with the C/C++ launcher, against the warm
     baseline of the two weeks before (median 104 min, 26 runs).
+  - 2026-12-07, rolled out on 241: the loop checkout went to fbf5c20839, with a rebuilt image
+    and `SCCACHE_BASEDIRS` naming both build roots. Acceptance passed on both 241 runners, with
+    job 2 seeing none of job 1's files on the same runner: heavy in run 47872386939, queue in
+    run 47872719661. W5 stays open for 118's runner.
+  - The same day, the queue runner stopped after its first real job (issue 5677). The loop
+    empties `_work` from the host. A job's checkout makes 0755 directories, which narrow the
+    ACL mask, so the host could not delete them, and the next container never started.
+    `runner-store.sh` now removes what the host cannot as the container uid, in a throwaway
+    container. The probe now plants such a tree, so a runner that cannot clean up fails it;
+    the first runs above passed because their jobs wrote only flat files.
   - Open: roll this out on 241 (after the nros12 release) and run the probe there, then
     measure the tier-1 cost; 118's rollout is its owner's and the user's call; removing the
     old `nros-runner-work` and `nros-runner-fixtures` volumes deletes data and needs the

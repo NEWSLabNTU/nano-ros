@@ -142,6 +142,28 @@ grant() {
 
 job_vol() { printf 'nros-runner-job-%s\n' "$1"; }
 
+# remove_tree <dir>: remove a directory a runner container wrote into.
+# The host's `rm -rf` is not enough. A job's checkout creates directories owned
+# by the container uid with mode 0755, and that mode narrows the ACL mask to
+# r-x, so the operator's ACL entry (granted rwx by `grant`) becomes effective
+# r-x and the operator cannot unlink anything inside them. On 2026-12-07 that
+# failed `--fresh-job` after the first real job, so the queue runner's next
+# three containers exited 1 and its loop stopped. What the host cannot remove
+# is removed inside a throwaway container AS the container uid: owner bits
+# apply to it, not the mask. No network, no capabilities, only that one
+# directory mounted. Returns non-zero, naming the path, if anything is left
+# (issue 5677).
+remove_tree() {
+    local p="$1" uid
+    [ -e "$p" ] || return 0
+    rm -rf "$p" 2>/dev/null && return 0
+    uid="$(container_uid)"
+    docker run --rm --network none --cap-drop ALL --user "$uid" -v "$p:/w" \
+        --entrypoint /bin/sh "$IMAGE" -c 'find /w -mindepth 1 -delete' >/dev/null 2>&1 || true
+    rm -rf "$p" 2>/dev/null || true
+    [ ! -e "$p" ] || { echo "runner-store: could not remove all of $p (neither as $(id -un) nor as uid $uid)" >&2; return 1; }
+}
+
 # --drop-job <name>: remove a container's `_work` volume and its directory.
 # Idempotent; refuses while a container of that name is running, since that is
 # a live job's checkout.
@@ -154,7 +176,7 @@ drop_job() {
         *$'\n'"$name"$'\n'*) die "container $name is running; its _work is a live job's checkout" ;;
     esac
     docker volume rm -f "$(job_vol "$name")" >/dev/null 2>&1 || true
-    rm -rf "$p"
+    remove_tree "$p"
 }
 
 # --retire [--check]: remove what earlier runner designs left on this host, so
@@ -202,11 +224,21 @@ retire() {
         elif [ ! -d "$p" ]; then
             continue
         fi
-        size="$( [ -d "$p" ] && du -sh "$p" 2>/dev/null | cut -f1 || echo 0)"
+        # Issue 5676: `du` exits non-zero when it cannot read part of a tree
+        # the container wrote, and an `|| echo 0` after the pipeline then
+        # appended a second value. The size is a lower bound in that case.
+        size=0
+        if [ -d "$p" ]; then
+            local out="" whole=1
+            out="$(du -sh "$p" 2>/dev/null)" || whole=0
+            size="${out%%$'\t'*}"
+            [ "$whole" -eq 1 ] || size="at least ${size:-0}"
+        fi
         if [ "$apply" -eq 1 ]; then
             docker volume rm "$v" >/dev/null 2>&1 || true
-            rm -rf "$p" || echo "runner-store: could not remove all of $p" >&2
-            echo "runner-store: retired $s ($size): volume $v and $p removed"
+            if remove_tree "$p"; then
+                echo "runner-store: retired $s ($size): volume $v and $p removed"
+            fi
         else
             echo "runner-store: would retire $s ($size): volume $v and $p"
         fi
