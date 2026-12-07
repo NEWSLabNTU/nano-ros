@@ -11,6 +11,7 @@ source: []
 gate:
 - codegen-range-readers
 - platformio-codegen-anchor
+- sdk-seed-mirrors-live
 - workspace-source-root-lookups
 nets: []
 incidents: []

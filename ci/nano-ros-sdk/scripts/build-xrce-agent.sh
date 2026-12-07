@@ -11,9 +11,16 @@ set -euo pipefail
 
 version="${1:?usage: build-xrce-agent.sh <version> <host-key> <upstream>}"
 host="${2:?usage: build-xrce-agent.sh <version> <host-key> <upstream>}"
-# Upstream tag (e.g. v2.4.3) — SSOT is the index [tool.*].upstream, passed by
-# build-tool.yml.
+# SSOT is the index [tool.*].upstream, passed by build-tool.yml. Either:
+#   * an eProsima release TAG (e.g. v2.4.3) -> cloned from eProsima, as before;
+#   * a full 40-hex COMMIT on our fork NEWSLabNTU/Micro-XRCE-DDS-Agent (the
+#     `nano-ros-<ver>` patch branches, nano-ros's third-party/xrce/agent
+#     submodule) -> fetched by sha, so the build is exactly that commit.
+#     2.4.3-nros2 is the first (d8b4eee: an oversized relayed DATA submessage is
+#     dropped instead of wedging the Agent).
 upstream="${3:?usage: build-xrce-agent.sh <version> <host-key> <upstream>}"
+FORK=https://github.com/NEWSLabNTU/Micro-XRCE-DDS-Agent
+UPSTREAM_REPO=https://github.com/eProsima/Micro-XRCE-DDS-Agent
 
 root="$(pwd)"
 src="$root/xrce-agent-src"
@@ -22,10 +29,18 @@ prefix="$root/out/xrce-agent"
 rm -rf "$src" "$prefix"
 mkdir -p "$prefix" "$root/dist"
 
-git clone --depth 1 --branch "$upstream" \
-    https://github.com/eProsima/Micro-XRCE-DDS-Agent "$src"
+if [[ "$upstream" =~ ^[0-9a-f]{40}$ ]]; then
+    git init -q "$src"
+    git -C "$src" fetch --depth 1 "$FORK" "$upstream"
+    git -C "$src" checkout -q FETCH_HEAD
+    got="$(git -C "$src" rev-parse HEAD)"
+    [ "$got" = "$upstream" ] || { echo "fetched $got, wanted $upstream" >&2; exit 1; }
+    echo "xrce-agent: building $FORK at $upstream"
+else
+    git clone --depth 1 --branch "$upstream" "$UPSTREAM_REPO" "$src"
+    echo "xrce-agent: building $UPSTREAM_REPO tag $upstream"
+fi
 
-# nros-cmake-prefix-exempt: upstream Micro-XRCE-DDS-Agent, no Rust and no Corrosion.
 cmake -S "$src" -B "$build" \
     -DCMAKE_BUILD_TYPE=Release \
     -DUAGENT_BUILD_EXECUTABLE=ON \

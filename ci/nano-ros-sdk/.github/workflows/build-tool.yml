@@ -16,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       tool:
-        description: "tool name (qemu, arm-none-eabi-gcc, riscv-none-elf-gcc, zenohd, openocd)"
+        description: "tool name (qemu, arm-none-eabi-gcc, riscv-none-elf-gcc, openocd, xrce-agent, cyclonedds)"
         required: true
       version:
         description: "version, e.g. 11.0.0-nros2"
@@ -24,8 +24,12 @@ on:
       upstream:
         description: "exact upstream rev from the index [tool.*].upstream (e.g. 13.2.rel1, 14.2.0-3, nano-ros-v11.0.0-patches)"
         required: true
+      only:
+        description: "build just this host key (linux-x86_64, linux-arm64, macos-arm64); empty = all. Completes a partial release without re-uploading the other hosts' assets."
+        required: false
+        default: ""
       publish:
-        description: "publish to the Release; false builds every host as a dry run and uploads nothing"
+        description: "publish to the Release; false builds every selected host as a dry run and uploads nothing"
         type: boolean
         default: true
 
@@ -42,18 +46,74 @@ jobs:
           # later when jazzy support lands.
           - { key: linux-x86_64, runner: ubuntu-22.04 }
           - { key: linux-arm64, runner: ubuntu-22.04-arm }
-          - { key: macos-arm64, runner: macos-14 }
+          # macos-14 was retired by GitHub ("The configuration
+          # 'macos-14-arm64-us-default' is not supported", 2026-12-02), so the
+          # build host is macos-15. The index's `floor = { macos = "14.0" }`
+          # stays true because MACOSX_DEPLOYMENT_TARGET pins it (below), and
+          # the floor step checks every Mach-O in the tarball.
+          - { key: macos-arm64, runner: macos-15 }
     runs-on: ${{ matrix.host.runner }}
+    env:
+      # `only` selects hosts. A job-level `if:` cannot read `matrix`, so each
+      # step below is gated on this instead; an unselected host's job runs
+      # no step and publishes nothing.
+      SELECTED: ${{ inputs.only == '' || inputs.only == matrix.host.key }}
+      # Read by clang for every compile and link, ExternalProject builds
+      # included; ignored on Linux.
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
     steps:
       - uses: actions/checkout@v4
+        if: ${{ env.SELECTED == 'true' }}
 
       - name: Build + package ${{ inputs.tool }} for ${{ matrix.host.key }}
+        if: ${{ env.SELECTED == 'true' }}
         run: |
           chmod +x "scripts/build-${{ inputs.tool }}.sh"
           "./scripts/build-${{ inputs.tool }}.sh" "${{ inputs.version }}" "${{ matrix.host.key }}" "${{ inputs.upstream }}"
           test -f "dist/${{ inputs.tool }}-${{ matrix.host.key }}.tar.zst"
 
+      - name: Every Mach-O runs on the tool's macOS floor (from the index)
+        if: ${{ env.SELECTED == 'true' && startsWith(matrix.host.key, 'macos') }}
+        run: |
+          set -euo pipefail
+          # The floor is the index's `[tool.<tool>].dist.<host>.floor.macos`
+          # on nano-ros main: one home for it, as for the configure flags.
+          # 14.0 (the deployment target) when the row states none.
+          index_url="https://raw.githubusercontent.com/NEWSLabNTU/nano-ros/main/nros-sdk-index.toml"
+          # A line scan, not tomllib: the runner's python3 may predate 3.11.
+          # The index writes each dist row as one `dist.<host> = { .. }` line.
+          floor="$(curl -fsSL "$index_url" | python3 -c '
+          import re, sys
+          tool, host, sect, floor = sys.argv[1], sys.argv[2], None, "14.0"
+          for line in sys.stdin:
+              m = re.match(r"\[([^\]]+)\]\s*$", line.strip())
+              if m:
+                  sect = m.group(1)
+              elif sect == "tool." + tool and line.startswith("dist." + host + " "):
+                  f = re.search(r"floor\s*=\s*\{[^}]*macos\s*=\s*\"([0-9.]+)\"", line)
+                  if f:
+                      floor = f.group(1)
+          print(floor)
+          ' "${{ inputs.tool }}" "${{ matrix.host.key }}")"
+          echo "macOS floor for ${{ inputs.tool }} ${{ matrix.host.key }}: $floor"
+          t="$(mktemp -d)"
+          tar --zstd -xf "dist/${{ inputs.tool }}-${{ matrix.host.key }}.tar.zst" -C "$t" 2>/dev/null \
+            || zstd -dc "dist/${{ inputs.tool }}-${{ matrix.host.key }}.tar.zst" | tar -xf - -C "$t"
+          bad=0; n=0
+          while IFS= read -r f; do
+            file -b "$f" | grep -q 'Mach-O' || continue
+            n=$((n+1))
+            minos="$(otool -l "$f" | awk '/LC_BUILD_VERSION/{b=1} b&&/minos/{print $2; exit}')"
+            [ -n "$minos" ] || minos="$(otool -l "$f" | awk '/LC_VERSION_MIN_MACOSX/{b=1} b&&/version/{print $2; exit}')"
+            echo "$minos  ${f#$t/}"
+            # python3 rather than `sort -V`, which BSD sort does not promise.
+            python3 -c 'import sys; v=lambda x: [int(p) for p in x.split(".")]; sys.exit(v(sys.argv[1]) > v(sys.argv[2]))' "$minos" "$floor" || bad=1
+          done < <(find "$t" -type f)
+          [ "$n" -gt 0 ] || { echo "::error::no Mach-O in the tarball"; exit 1; }
+          [ "$bad" = 0 ] || { echo "::error::a Mach-O needs a macOS newer than the $floor floor"; exit 1; }
+
       - name: sha256
+        if: ${{ env.SELECTED == 'true' }}
         working-directory: dist
         run: |
           f="${{ inputs.tool }}-${{ matrix.host.key }}.tar.zst"
@@ -62,7 +122,7 @@ jobs:
           cat "$f.sha256"
 
       - name: Publish to Release
-        if: ${{ inputs.publish }}
+        if: ${{ env.SELECTED == 'true' && inputs.publish }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tool }}-${{ inputs.version }}
