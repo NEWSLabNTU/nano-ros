@@ -1094,6 +1094,7 @@ that #4137 provisioned the targets for:
 
 - **Status:** OPEN (designed 2026-11-18; issue 2400 Ruling (C), which changes
   W8's drift rule, was ruled by the user on 2026-11-18)
+- **Issue:** [issue 2693](../issues/2693-stack-floor-check-off-on-tiarmclang.md)
 
 **Why.** Four open issues are one defect: the walk takes a number from
 somewhere other than the build it is measuring, so it is right only for the

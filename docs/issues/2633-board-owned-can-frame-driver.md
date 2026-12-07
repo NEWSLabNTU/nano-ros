@@ -7,6 +7,7 @@ severity: medium
 area: [platform, zephyr, freertos, boards]
 related: [rfc-0132, phase-560, 2573, rfc-0109, rfc-0080, phase-478]
 found: 2026-11-16
+github: 4012
 ---
 
 **Remaining (2026-12-05):** the board-owned CAN frame driver itself (RFC-0132 is a draft; 61364bbd78 only gated the wrapper).

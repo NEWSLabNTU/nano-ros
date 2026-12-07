@@ -433,6 +433,7 @@ Acceptance:
 - **Status:** OPEN (landed in code 2026-11-23 in Rust, C and C++, d09f1cead9); acceptance waits on
   W9's cell. Gate: W0 item 1 for the book's wording only, not for the
   behaviour.
+- **Issue:** [issue 2428](../issues/2428-workspace-lifecycle-is-one-machine-per-image.md)
 
 - Every publisher a managed node creates is activated when the node enters
   `active` and deactivated when it leaves, on every distro (Q2).

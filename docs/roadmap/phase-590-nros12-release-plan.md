@@ -204,14 +204,8 @@ must print no `REFUSED` line once the 06:00 `run-matrix` finishes, about 10:30 U
 
 ### W3 -- cut and rehearse
 
-- **Status:** OPEN (re-cut pending): `release/nros12` was cut at `d92c369a14` on 2026-11-26 and its
-  `publish=false` run (release-nros.yml 45768486500) passed, as did B21's upgrade probes in all three
-  languages. The safety-island migration on that candidate found B43, so W2 was measured again at
-  `ebbb3a570d` (lanes dispatched 12:31Z), which the island then found carried B44. Both were ruled
-  blockers by the user. Once #4917 merges, W2 is measured again at one `main` commit containing it,
-  the island's full CI runs at that commit, and `release/nros12` fast-forwards there (no tag exists,
-  so the re-cut is allowed). The cross-bringup census staleness, ruled not a blocker (user, 2026-11-26), is
-  fixed in the release anyway: PR 4902 merged before the re-cut, so it is off the release page.
+- **Status:** DONE (2026-12-07): `release/nros12` cut and tagged `nros-0.6.0-nros12`; the
+  `publish=false` rehearsal passed (release-nros.yml run 47673650233).
 
 1. Create `release/nros12` at the W2 commit. The name may be re-cut from `main` while no
    `nros-0.6.0-nros12` tag exists.
@@ -267,7 +261,8 @@ must print no `REFUSED` line once the 06:00 `run-matrix` finishes, about 10:30 U
 
 ### W4 -- publish (the user's step)
 
-- **Status:** OPEN, the user dispatches it.
+- **Status:** DONE (2026-12-07): published by the user (release-nros.yml run
+  47742612332), tag `nros-0.6.0-nros12`.
 
 Re-dispatch the same ref with `-f publish=true`. This creates the `nros-0.6.0-nros12` tag, the
 GitHub release with its asset, `.sha256`, SBOM and manifest, and pushes the starter images.
@@ -276,7 +271,8 @@ After that the branch is frozen (phase-567 W2): a later fix reaches it only as a
 
 ### W5 -- consumers move
 
-- **Status:** OPEN.
+- **Status:** DROPPED (2026-12-07): one item with phase-478 I42, which carries
+  issue 2882; the consumer move is tracked there. The text below is kept.
 
 Tell the island it can move: `nros-toolchain.toml`, `modules/nros` and `west.yml` move
 together to `0.6.0-nros12`, or to a commit pin (I26), and `nano-ros-next` folds into its

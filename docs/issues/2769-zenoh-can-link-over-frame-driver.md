@@ -7,6 +7,7 @@ severity: low
 area: [rmw-wire, platform, boards]
 related: [rfc-0080, rfc-0083, rfc-0132, 2633, phase-560, phase-478]
 found: 2026-11-20
+github: 4456
 ---
 
 GitHub: NEWSLabNTU/nano-ros#4456

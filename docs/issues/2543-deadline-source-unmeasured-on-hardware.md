@@ -5,7 +5,7 @@ status: open
 type: test-gap
 severity: low
 area: [executor, baremetal, smoltcp, hardware]
-related: [rfc-0106, phase-555]
+related: [rfc-0106, phase-555, phase-512]
 found: 2026-11-14
 ---
 

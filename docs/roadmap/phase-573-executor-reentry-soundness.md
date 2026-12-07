@@ -308,6 +308,7 @@ an empty target dir. The measurements are in the issue.
 ### W6 — Without `alloc`, the owned session is carved from the executor's backing
 
 - **Status:** OPEN
+- **Issue:** [issue 2845](../issues/2845-owned-session-from-executor-backing.md)
 
 [Issue 2845](../issues/2845-owned-session-from-executor-backing.md). W3 left
 an inline owned session that `session_handle` still shares when there is no

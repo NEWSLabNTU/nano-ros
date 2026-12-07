@@ -979,6 +979,8 @@ AN536) stay green.
 
 ### I47 -- the S32Z2 CAN frame driver over the vendor drivers
 
+- **Moved (2026-12-07):** to [phase-560](phase-560-contract-revision-follow.md)
+  W9, which carries issue 2633, so one item owns it. The text below is kept.
 - **Issue:** [2633](../issues/2633-board-owned-can-frame-driver.md) (design
   home [phase-560](phase-560-contract-revision-follow.md) W9): the
   `s32z270-freertos` strong symbols over the RTD CAN driver, and the
@@ -1256,8 +1258,8 @@ island switch.
       2881).
 - [ ] I42: a release past nros11 is published; the island's default branch
       moves to it (issue 2882).
-- [ ] I43: tracked by phase-582 (issue 2883).
-- [ ] I44: tracked by phase-582 (issue 2884); the island's FVP images set a
+- [x] I43: tracked by phase-582 (issue 2883, resolved 2026-11-24).
+- [x] I44: tracked by phase-582 (issue 2884, resolved 2026-11-28); the island's FVP images set a
       non-zero interval once it rules.
 - [x] I45: an image states that its owned entry runs no nano-ros and gets an
       empty census; the island drops `on_missing = "warn"` (2871; island
@@ -1265,13 +1267,16 @@ island switch.
 - [ ] I46: the s32z270-freertos RTD variant has its NETC netif, the port
       patch question answered, and a full link; the island names the variant
       (issue 2632).
-- [ ] I47: the S32Z2 CAN frame driver over the vendor drivers (issue 2633).
+- I47: moved to phase-560 W9 (2026-12-07), which carries issue 2633; the
+  S32Z2 strong symbols over the RTD CAN driver are its W9 work.
 - [ ] I48: the zenoh-pico CAN link rides the frame driver (issue 2769).
-- [ ] I49: issues 0758, 0772 and 2865 resolved against phase-582 with the
+- [x] I49: issues 0758, 0772 and 2865 resolved against phase-582 with the
       island's evidence, or each names its remaining gap. 2865 done
       (archived). 0758 waits on PR #4632 and the island's SNTP-step
       measurement; 0772 waits on issue 2866 (phase-582 owner's verdicts,
       2026-11-23).
+      All three are resolved and archived (0758 and 0772 with phase-582,
+      2026-12-05).
 - [ ] I50: an owned entry's census adds its workspace `<depend>`s; the
       island's FreeRTOS test entries drop the `asi_common` fallback (issue
       2899).

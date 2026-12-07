@@ -7,6 +7,7 @@ severity: medium
 area: [freertos, boards, build]
 related: [phase-524, phase-372, 0772, phase-478]
 found: 2026-11-16
+github: 4015
 ---
 
 **Remaining (2026-12-05):** a licence answer for the RTD/NETC patch, a full-image link on the variant, and the hardware run. Blocker: needs the NXP trees.
