@@ -15,8 +15,8 @@ A red is never re-rolled into a green. The solo re-run that
     filter that matched nothing). No classification; read the log.
 
 This prints a Markdown report, and for every PASSED SOLO test a TOML entry
-ready to paste. The `issue` field is left as `NNNN`, because an issue id is
-reserved on origin by `just issue-new` and never invented here.
+ready to paste. The `issue` field is left as `NNNN`, because an issue number
+comes from GitHub (`gh issue create`) and is never invented here.
 `check-flake-quarantine` refuses the placeholder, so an entry cannot land
 without one.
 
@@ -96,7 +96,7 @@ def report(rows, lane: str, run: str, today: datetime.date) -> str:
         where = f" in {lane}" if lane else ""
         at = f" ({run})" if run else ""
         lines += ["", f"{len(flakes)} FLAKE(S): passed solo. Within the hour, reserve an "
-                  "issue (`just issue-new <slug>`), fill `issue`, and land these entries "
+                  "issue (`gh issue create`), fill `issue`, and land these entries "
                   "in `.config/flake-quarantine.toml`. Then fix the race: the 2026-11-02 "
                   "ruling is to fix it, never re-roll it.", "", "```toml"]
         for cls, name, _, r, s in flakes:

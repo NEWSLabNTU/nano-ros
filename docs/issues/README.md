@@ -2,7 +2,7 @@
 
 > **Frozen: issues are GitHub issues now** (RFC-0149 D3, phase-596 W11e). Each
 > open file here became a GitHub issue, whose body names the file it came from,
-> and `docs/issues/MIGRATED.jsonl` maps each old id to its new number. File a
+> and `MIGRATED.jsonl` beside this file maps each old id to its new number. File a
 > new issue with `gh issue create`, close one with a PR that says `closes #N`,
 > and read them offline with `just issues`. AGENTS.md "Issues and work items
 > live on GitHub" has the flow. Nothing below is written to any more; it

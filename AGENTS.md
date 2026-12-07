@@ -345,6 +345,22 @@ files from before the migration, frozen: never write a new one.
 - **A bug, limitation or tech-debt item** is a GitHub issue: `gh issue create`
   with its `A-` area, `C-` kind and `P-` priority labels. GitHub numbers it
   ([GL-0084](docs/guidelines/0084-reserve-numbers-with-new-recipes.md)).
+- **Never a second copy** (user ruling, 2026-12-07). Before filing, look for
+  the issue that already exists (`just issues <words>`), and reuse it. Three
+  shapes already name one, and each is reused, never filed again:
+  - an item's `- **Issue:** #N`, or a phase header's `**Tracking:** #N`;
+  - an issue file whose frontmatter has `github: N` (a bare integer line): it
+    is GitHub issue #N already, and the migration appends its body there;
+  - an item whose Issue line names an issue FILE by old id, in the linked form
+    `- **Issue:** [issue 2428](../issues/2428-slug.md)` (always four digits),
+    or a checklist item's `(issue 2428)`. An item naming exactly ONE file IS
+    that issue: one GitHub issue, under the item's title, with the file's
+    body. An item naming several files gets its own issue, and each file
+    becomes its sub-issue.
+
+  The creation run enforces the same rule: two issues carrying one migration
+  marker stop it before anything is written, naming both numbers, until all
+  but one are closed.
 - **A phase** keeps its design in `docs/roadmap/`. `just phase-new <slug>`
   reserves the number. Open the phase's `C-tracking` issue and put its
   `**Tracking:** #N` line in the doc before the first item starts.
@@ -358,9 +374,23 @@ files from before the migration, frozen: never write a new one.
 - **Close it** from the PR that does the work: the body says `closes #N`, and
   the merge closes the issue and ticks its parent's progress bar
   ([GL-0085](docs/guidelines/0085-resolved-issue-digest-in-archive.md)).
-- **The board's Status** follows those steps: Todo, then In progress on
-  `/claim`, In review once a closing PR is open, and Done on close. It reads
-  Held while `S-held`, `S-parked` or `S-blocked` is set.
+- **The board** ("nano-ros work", Projects v2) holds every tracking issue and
+  work item, with four fields:
+  - **Status** follows those steps: Todo, then In progress on `/claim`, In
+    review once a closing PR is open, and Done on close. It reads Held while
+    `S-held`, `S-parked` or `S-blocked` is set. A 10-minute sweep recomputes it
+    from the issue's state, so set the state, never the field;
+  - **Phase**, the phase number;
+  - **Release**, from the issue's `R-nrosN` label (the highest, if several);
+  - **Owner**, the session name `/claim <session name>` wrote; `/release`
+    clears it.
+
+  The board is created once, by a maintainer, with
+  `scripts/issues/board-create.py --apply --create`. It prints the board's
+  number at once: set it as the repository variable `NROS_BOARD_NUMBER`, and
+  every later run (`--apply`, `--verify`) reads the board by that number.
+  Without `--create`, `--apply` refuses to create a board, so a title search
+  that has not caught up can never make a second one.
 - **Read it offline** from the issues mirror:
 
   ```

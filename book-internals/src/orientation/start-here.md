@@ -14,7 +14,7 @@ from an installed release, while everything here assumes a checkout.
 | How the tree is built, tested, generated and released | this book |
 | Why a decision was made | an RFC in [`docs/design/`](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/design/README.md) |
 | What is being worked on, and its acceptance | a phase doc in [`docs/roadmap/`](https://github.com/NEWSLabNTU/nano-ros/tree/main/docs/roadmap) |
-| A known bug, limitation or piece of tech debt | an issue in [`docs/issues/`](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/issues/README.md) |
+| A known bug, limitation or piece of tech debt | a [GitHub issue](https://github.com/NEWSLabNTU/nano-ros/issues); [`docs/issues/`](https://github.com/NEWSLabNTU/nano-ros/blob/main/docs/issues/README.md) holds the files from before the migration, frozen |
 
 The three numbered series are **records**. This book is **narrative**: it
 explains how the parts work and links to the record that decided each one,
