@@ -1,0 +1,1 @@
+A `set_parameters` request needs much less stack when it is decoded. Reading a parameter value used to build an empty 8 KB string array as a temporary on some targets before writing it into the parameter store. It is now written in place: on a NuttX Arm image the decoder's frame drops from 8,400 to 88 bytes.
