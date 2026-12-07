@@ -121,7 +121,12 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASELINE = os.path.join(ROOT, ".config", "codegen-version-surface.txt")
-VERSION_RS = os.path.join(ROOT, "packages/core/nros-core/src/codegen_version.rs")
+sys.path.insert(0, os.path.join(ROOT, "scripts", "lib"))
+import codegen_range  # noqa: E402  issue 3148 -- the range file, never the .rs
+
+# Where the version is EDITED: `<min> <max>` (issue 3148). The Rust constants
+# are compiled from it, so a bump there is a bump of NROS_CODEGEN_VERSION.
+VERSION_RS = os.path.join(ROOT, codegen_range.RANGE_FILE)
 
 TEMPLATE_DIRS = [
     "packages/cli/rosidl-codegen/packs",
@@ -780,22 +785,21 @@ def digest(value):
     return hashlib.sha256(value.encode("utf8")).hexdigest()[:16]
 
 
-VERSION_RE = re.compile(
-    r"pub const (NROS_CODEGEN_VERSION(?:_MIN)?)\s*:\s*u32\s*=\s*(\d+)")
-
-
 def read_versions(path=None, errors=None):
+    """(NROS_CODEGEN_VERSION, NROS_CODEGEN_VERSION_MIN) from the range file."""
     path = path or VERSION_RS
-    if not os.path.exists(path):
+    status, rng = codegen_range.read_range(path)
+    if status == "absent":
         (errors if errors is not None else []).append(
-            f"missing {os.path.relpath(path, ROOT)} — phase-429 W1 declares "
-            "NROS_CODEGEN_VERSION there; this gate has nothing to bind without it")
+            f"missing {os.path.relpath(path, ROOT)} — NROS_CODEGEN_VERSION is "
+            "declared there (issue 3148); this gate has nothing to bind without it")
         return None, None
-    with open(path, encoding="utf8") as fh:
-        found = dict(VERSION_RE.findall(sanitize(fh.read(), rust=True)))
-    cur = int(found["NROS_CODEGEN_VERSION"]) if "NROS_CODEGEN_VERSION" in found else None
-    low = int(found["NROS_CODEGEN_VERSION_MIN"]) if "NROS_CODEGEN_VERSION_MIN" in found else None
-    return cur, low
+    if rng is None:
+        (errors if errors is not None else []).append(
+            f"{os.path.relpath(path, ROOT)} is malformed — it must hold exactly "
+            "`<min> <max>`, two integers with min <= max")
+        return None, None
+    return rng[1], rng[0]
 
 
 BASELINE_HEADER = """\
@@ -893,10 +897,10 @@ def compare(surface, base_items, base_version, version, low):
             f"{version}, so a runtime that can no longer run them accepts them "
             "all.\n  what moved (+ added, - removed, ~ changed):\n"
             + "\n".join(listing())
-            + f"\n  Fix: bump NROS_CODEGEN_VERSION in "
-            f"{os.path.relpath(VERSION_RS, ROOT)} (and NROS_CODEGEN_VERSION_MIN "
-            "too, if a tree generated against the old surface can no longer "
-            "run), then rerun with --write-baseline.")
+            + f"\n  Fix: bump NROS_CODEGEN_VERSION, the second number in "
+            f"{os.path.relpath(VERSION_RS, ROOT)} (and NROS_CODEGEN_VERSION_MIN, "
+            "the first, too, if a tree generated against the old surface can no "
+            "longer run), then rerun with --write-baseline.")
     elif moved:
         errors.append(
             f"the version surface moved and NROS_CODEGEN_VERSION was bumped "
@@ -974,8 +978,8 @@ def self_test(quiet=False):
     assert read_baseline(os.path.join(ROOT, "does-not-exist.txt"), errs) == (None, {}) and errs, \
         "a missing baseline must be an error"
     errs = []
-    read_versions(os.path.join(ROOT, "does-not-exist.rs"), errs)
-    assert errs, "a missing codegen_version.rs must be an error, not version None"
+    read_versions(os.path.join(ROOT, "does-not-exist.range"), errs)
+    assert errs, "a missing codegen_version.range must be an error, not version None"
 
     # ── the cry-wolf control ──────────────────────────────────────────────
     # D1 rejects a hash as the TOKEN because a token that moves for a reflowed

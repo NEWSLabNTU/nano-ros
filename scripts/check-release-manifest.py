@@ -29,7 +29,8 @@ So the properties below are gated rather than remembered.
   disagree with the binary's own `abi_guard::EMITTED_VERSION` — it is taken from
   the constant and there is no flag for it.
 * **R3 — the surviving equality is present.** The workflow must read
-  `NROS_CODEGEN_VERSION` out of `packages/core/nros-core/src/codegen_version.rs`
+  `NROS_CODEGEN_VERSION` out of `packages/core/nros-core/src/codegen_version.range`
+  (issue 3148: its second number; the Rust constant is compiled from it)
   and compare it against the number in the manifest it just wrote.
 * **R4 — no OTHER version comparison may block a release.** A fatal paragraph
   that COMPARES two values must be about `codegen`. Stated as a property of the
@@ -96,7 +97,9 @@ WORKFLOW = os.path.join(ROOT, ".github", "workflows", "release-nros.yml")
 READER = os.path.join(
     ROOT, "packages", "cli", "nros-cli-core", "src", "orchestration", "release_manifest.rs"
 )
-CODEGEN_SRC = "packages/core/nros-core/src/codegen_version.rs"
+# Issue 3148 -- the range file, `<min> <max>`; its second number is the tree's
+# NROS_CODEGEN_VERSION (the Rust constant is compiled from it).
+CODEGEN_SRC = "packages/core/nros-core/src/codegen_version.range"
 # R5 — the two Rust files that decide where a build looks for what the asset
 # must carry. Read, never spelled here (R1's reason).
 LAUNCHER = os.path.join(ROOT, "packages", "cli", "nros-launcher", "src", "checkout.rs")
@@ -352,7 +355,8 @@ GOOD = """
           "$nros" dev sdk manifest --store-version "$v" --write "$stage/share/nros/manifest.toml"
           # THE ONE EQUALITY THAT SURVIVES.
           manifest_codegen="$(sed -n 's/^codegen = \\([0-9]\\+\\)$/\\1/p' "$stage/share/nros/manifest.toml")"
-          tree_codegen="$(sed -n 's/.*= \\([0-9]\\+\\);.*/\\1/p' packages/core/nros-core/src/codegen_version.rs)"
+          tree_range="$(python3 scripts/lib/codegen_range.py packages/core/nros-core/src/codegen_version.range)"
+          tree_codegen="${tree_range#* }"
           if [ "$manifest_codegen" != "$tree_codegen" ]; then
               echo "::error::codegen mismatch" >&2
               exit 1
@@ -391,7 +395,7 @@ HAND_WRITTEN = """
       - name: Record
         run: |
           printf 'codegen = %s\\n' "$n" >"$stage/share/nros/manifest.toml"
-          tree_codegen="$(sed -n 'p' packages/core/nros-core/src/codegen_version.rs)"
+          tree_codegen="$(cat packages/core/nros-core/src/codegen_version.range)"
           if [ "$a" != "$tree_codegen" ]; then
               echo "codegen bad"
               exit 1

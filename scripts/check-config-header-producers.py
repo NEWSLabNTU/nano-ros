@@ -37,7 +37,7 @@ AND THE LITERAL ONES MUST AGREE WITH THE RUNTIME
 Three producers substitute the values from `crate::codegen_version`, so they
 cannot drift. The NuttX fallback writes LITERALS, because it is not generated
 by anything. Those are checked against
-`packages/core/nros-core/src/codegen_version.rs` for EXACT equality — exact,
+`packages/core/nros-core/src/codegen_version.range` (issue 3148) for EXACT equality — exact,
 not an upper bound like every size macro in that file, because the range
 belongs to the runtime and a fallback that widened it would accept a tree the
 runtime rejects.
@@ -65,21 +65,22 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
 import per_item  # noqa: E402  phase-472 W6 — every definition, not the first
 import git_grep  # noqa: E402  issue 1816 — a failed search is not "no match"
+import codegen_range  # noqa: E402  issue 3148 -- the range file, never the .rs
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 MARKER = "NROS_EXECUTOR_STORAGE_SIZE"
-RUST_CONSTS = os.path.join("packages", "core", "nros-core", "src", "codegen_version.rs")
+RUST_CONSTS = codegen_range.RANGE_FILE
 
 
 def runtime_range(text):
-    """(NROS_CODEGEN_VERSION, NROS_CODEGEN_VERSION_MIN) from the Rust SSoT."""
-    out = {}
-    for name in ("NROS_CODEGEN_VERSION_MIN", "NROS_CODEGEN_VERSION"):
-        m = re.search(rf"^pub const {name}\s*:\s*u32\s*=\s*(\d+)\s*;", text, re.M)
-        if m:
-            out[name] = int(m.group(1))
-    return out
+    """(NROS_CODEGEN_VERSION, NROS_CODEGEN_VERSION_MIN) from the text of
+    `codegen_version.range`, the file the Rust constants are compiled from
+    (issue 3148). Empty when it is malformed."""
+    rng = codegen_range.parse_range(text)
+    if rng is None:
+        return {}
+    return {"NROS_CODEGEN_VERSION_MIN": rng[0], "NROS_CODEGEN_VERSION": rng[1]}
 
 
 def defined_macros(text, name):
@@ -152,11 +153,11 @@ def self_test():
                          "NROS_CODEGEN_VERSION") == "@CODEGEN_VERSION@"
     assert defined_macro("#define NROS_CODEGEN_VERSION {codegen_version}\n",
                          "NROS_CODEGEN_VERSION") == "{codegen_version}"
-    # The Rust SSoT parser reads both constants and is not fooled by the longer
-    # name matching the shorter pattern.
-    r = runtime_range("pub const NROS_CODEGEN_VERSION: u32 = 7;\n"
-                      "pub const NROS_CODEGEN_VERSION_MIN: u32 = 4;\n")
+    # The range file reads as `<min> <max>`, and a malformed one reads as
+    # nothing, so the gate below refuses rather than comparing against it.
+    r = runtime_range("4 7\n")
     assert r == {"NROS_CODEGEN_VERSION": 7, "NROS_CODEGEN_VERSION_MIN": 4}, r
+    assert runtime_range("7 4\n") == {}, "min > max must read as malformed"
     # Duplicates: refused in a header even when the values agree, and a stale
     # SECOND copy is caught as a value mismatch — the copy the compiler uses.
     rng = {"NROS_CODEGEN_VERSION": 3, "NROS_CODEGEN_VERSION_MIN": 2}

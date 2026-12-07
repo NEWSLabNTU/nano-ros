@@ -175,6 +175,18 @@ mod codegen_version_tests {
         );
     }
 
+    /// Issue 3148 -- the constants ARE the range file: `NROS_CODEGEN_VERSION_MIN`
+    /// is its first number, `NROS_CODEGEN_VERSION` its second. Read back here
+    /// through the same `parse_range`, so a constant wired to the wrong field
+    /// (which the non-empty-range assert cannot see when both read one number)
+    /// fails.
+    #[test]
+    fn the_constants_are_the_range_file() {
+        let file = parse_range(include_str!("codegen_version.range"))
+            .expect("codegen_version.range is well-formed");
+        assert_eq!((NROS_CODEGEN_VERSION_MIN, NROS_CODEGEN_VERSION), file);
+    }
+
     /// Version 0 is reserved for "did not say".
     ///
     /// A generated artifact that carries no version reads as 0 through every

@@ -573,8 +573,14 @@ jobs:
           # (phase-288 D1/D2). Everything else this workflow used to assert has
           # become a printed NOTE below.
           manifest_codegen="$(sed -n 's/^codegen = \([0-9]\+\)$/\1/p' "$stage/share/nros/manifest.toml")"
-          tree_codegen="$(sed -n 's/^pub const NROS_CODEGEN_VERSION: u32 = \([0-9]\+\);.*/\1/p' \
-              packages/core/nros-core/src/codegen_version.rs)"
+          # The tree's range file, `<min> <max>`, read by the one shell/Python
+          # reader (issue 3148): its second number is NROS_CODEGEN_VERSION.
+          if ! tree_range="$(python3 scripts/lib/codegen_range.py \
+              packages/core/nros-core/src/codegen_version.range)"; then
+              echo "::error::could not read packages/core/nros-core/src/codegen_version.range" >&2
+              exit 1
+          fi
+          tree_codegen="${tree_range#* }"
           if [ -z "$manifest_codegen" ] || [ -z "$tree_codegen" ]; then
               echo "::error::could not read the codegen version (manifest '$manifest_codegen', tree '$tree_codegen')" >&2
               exit 1

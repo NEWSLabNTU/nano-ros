@@ -1,0 +1,42 @@
+# The codegen accepted-range contract, ONE table for every reader (issue 3148).
+#
+# Loaded by: nros-cli-core's abi_guard test (Rust), scripts/check/codegen-range-cases.cmake
+# (`cmake -P`, run by `just check codegen-range-readers`) and that gate's Python half
+# (scripts/lib/codegen_range.py). Change the contract here, and all three follow or fail.
+#
+# Columns, TAB-separated:
+#   name     a row id
+#   content  the text of codegen_version.range: `<absent>` (no file), `<empty>` (a
+#            zero-byte file), else the text with \n \r \t \s \x3b escapes (\s is a
+#            space, spelled out so trailing whitespace is visible; \x3b is `;`, which
+#            cmake would otherwise read as a list separator in this very file)
+#   emitted  what the CLI answers to `--codegen-version`, or `<none>` (cannot answer)
+#   expect   accept | refuse | malformed | unchecked-range | unchecked-cli
+#
+# Order of judgement: an absent file is unchecked-range and a malformed one refuses,
+# whatever the CLI says; only then does the CLI's answer matter.
+in-range	18 21\n	20	accept
+lower-end	18 21\n	18	accept
+upper-end	18 21\n	21	accept
+below	18 21\n	17	refuse
+above	18 21\n	22	refuse
+one-version-window	21 21\n	21	accept
+absent	<absent>	20	unchecked-range
+absent-and-cli-cannot-answer	<absent>	<none>	unchecked-range
+empty	<empty>	20	malformed
+only-newlines	\n\n	20	malformed
+one-number	21\n	20	malformed
+three-numbers	18 21 22\n	20	malformed
+non-digit	18 2x\n	20	malformed
+signed	-1 21\n	20	malformed
+min-greater-than-max	21 18\n	20	malformed
+overflows-u32	0 4294967296\n	20	malformed
+crlf	18 21\r\n	20	accept
+lone-cr-separator	18\r21	21	accept
+semicolon-separator	18\x3b21\n	20	malformed
+trailing-whitespace	18 21\s\s\t\n	21	accept
+leading-whitespace-tab-separated	\s18\t21	18	accept
+no-trailing-newline	18 21	19	accept
+leading-zeros	018 0000000000021\n	21	accept
+cli-cannot-answer	18 21\n	<none>	unchecked-cli
+malformed-wins-over-cli	21 18\n	<none>	malformed

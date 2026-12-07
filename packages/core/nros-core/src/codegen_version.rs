@@ -7,7 +7,16 @@
 // `pub mod` in `lib.rs`. Keep this file a dependency-free set of `const`s and
 // `const fn`s: anything else breaks the include.
 //
-// THREE READERS, THREE REASONS — do not "unify" them:
+// THE NUMBERS LIVE IN `codegen_version.range`, beside this file: one line,
+// exactly `<min> <max>`. Rust reads it here, at compile time, through
+// `include_str!` and the `const fn` [`parse_range`]; everything that cannot
+// compile Rust (cmake, the release workflows, the Python gates, the CLI's guard
+// reading a CONSUMER's tree) reads that file and splits it on whitespace --
+// nothing parses this `.rs` as text (issue 3148). `include_str!` resolves
+// relative to THIS file even through an `include!`, and cargo records it in the
+// depfile, so an edit to the range rebuilds every includer.
+//
+// THREE RUST READERS, THREE REASONS -- do not "unify" them:
 //
 //   * `nros-core` itself, directly.
 //   * `nros-build-helpers` (defines the runtime anchors) and `rosidl-codegen`
@@ -15,13 +24,69 @@
 //     `nros-core` dependency edge for a pair of `const`s: the first is host-only
 //     and appears in every tracked leaf lockfile, and the second lives in the
 //     separate `packages/cli` workspace, so the edge would add rows to its
-//     lockfile too. `include!` costs nothing in the graph, and rustc records the
-//     path in the depfile, so editing the constants rebuilds both.
-//   * the CLI's guard, by parsing this file as TEXT. It inspects a CONSUMER's
-//     tree at run time, where compiling is not available. This is the only
-//     parser, and it exists because the other two options do not apply.
+//     lockfile too. `include!` costs nothing in the graph.
+//   * the CLI's guard, which reads a consumer tree's `codegen_version.range` at
+//     run time with the same [`parse_range`] (through `rosidl-codegen`).
 
-/// The codegen version this runtime emits and accepts.
+/// The accepted range as `(min, max)`, read out of the text of a
+/// `codegen_version.range` file, or `None` when it is malformed.
+///
+/// Well-formed is exactly two unsigned decimal integers that fit a `u32`,
+/// separated and optionally surrounded by ASCII spaces, tabs, carriage returns
+/// and newlines (so a CRLF checkout and a trailing newline both read), with
+/// `min <= max`. Anything else -- empty, one number, three, a sign, a letter, an
+/// empty range -- is `None`, and every reader REFUSES on it: the file is this
+/// tree's own declaration, so a malformed one is a defect, not an absence.
+#[must_use]
+pub const fn parse_range(text: &str) -> Option<(u32, u32)> {
+    let b = text.as_bytes();
+    let mut vals = [0u32; 2];
+    let mut count = 0usize;
+    let mut i = 0usize;
+    while i < b.len() {
+        let c = b[i];
+        if c == b' ' || c == b'\t' || c == b'\r' || c == b'\n' {
+            i += 1;
+            continue;
+        }
+        if count == 2 {
+            return None;
+        }
+        let mut v: u32 = 0;
+        while i < b.len() && !(b[i] == b' ' || b[i] == b'\t' || b[i] == b'\r' || b[i] == b'\n') {
+            let d = b[i];
+            if !d.is_ascii_digit() {
+                return None;
+            }
+            v = match v.checked_mul(10) {
+                Some(x) => match x.checked_add((d - b'0') as u32) {
+                    Some(y) => y,
+                    None => return None,
+                },
+                None => return None,
+            };
+            i += 1;
+        }
+        vals[count] = v;
+        count += 1;
+    }
+    if count != 2 || vals[0] > vals[1] {
+        return None;
+    }
+    Some((vals[0], vals[1]))
+}
+
+/// `codegen_version.range`, parsed at compile time. A malformed file is a
+/// compile error here, in every crate that includes this file.
+const CODEGEN_RANGE: (u32, u32) = match parse_range(include_str!("codegen_version.range")) {
+    Some(r) => r,
+    None => panic!(
+        "codegen_version.range must hold exactly `<min> <max>`, two integers with min <= max"
+    ),
+};
+
+/// The codegen version this runtime emits and accepts: the SECOND number in
+/// `codegen_version.range`, which is where it is edited.
 ///
 /// **Bump this deliberately** when the interface between generated code and the
 /// runtime changes: a trait signature generated code implements, a symbol it
@@ -35,9 +100,10 @@
 ///
 /// Gated by `check-codegen-version-surface`, which fails when the surface
 /// generated code names changes and this constant does not.
-pub const NROS_CODEGEN_VERSION: u32 = 21;
+pub const NROS_CODEGEN_VERSION: u32 = CODEGEN_RANGE.1;
 
-/// The oldest codegen version this runtime still accepts.
+/// The oldest codegen version this runtime still accepts: the FIRST number in
+/// `codegen_version.range`, which is where it is edited.
 ///
 /// Equal to [`NROS_CODEGEN_VERSION`] at introduction: no window, because
 /// `generated/` is never committed and regeneration is therefore always
@@ -270,7 +336,7 @@ pub const NROS_CODEGEN_VERSION: u32 = 21;
 /// C and C++ as a SET OF DEFINED SYMBOLS rather than as a comparison — see
 /// `nros-build-helpers`' codegen-version anchor — so there is no range check on
 /// that side that could itself be wrong.
-pub const NROS_CODEGEN_VERSION_MIN: u32 = 18;
+pub const NROS_CODEGEN_VERSION_MIN: u32 = CODEGEN_RANGE.0;
 
 /// Does `emitted` fall in the range this runtime accepts?
 ///

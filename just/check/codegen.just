@@ -124,6 +124,23 @@ codegen-tool-reconfigure:
 platformio-codegen-anchor:
     @python3 scripts/check-platformio-codegen-anchor.py
 
+# guideline: GL-0050
+# issue 3148 -- the codegen accepted range is ONE file,
+# `packages/core/nros-core/src/codegen_version.range` (`<min> <max>`), and every
+# reader follows ONE contract: absent means "not checked", said in a printed
+# line, and continue; malformed (not exactly two integers, or min > max) and out
+# of range refuse; a CLI that cannot answer `--codegen-version` is "not
+# checked", loudly. The case table
+# `packages/core/nros-core/tests/codegen_range_cases.tsv` is run here through
+# the Python reader (`scripts/lib/codegen_range.py`) and the cmake one
+# (`cmake -P`, NanoRosCodegenRange.cmake), and by cli-tests through the Rust
+# guard. No file parses `codegen_version.rs` as text (the dozen regexes that
+# used to, and disagreed), and the `.rs` assigns no literal. Self-test plants
+# each reader shape first.
+[group("checks")]
+codegen-range-readers:
+    @python3 scripts/check-codegen-range-readers.py
+
 # Issue 1857 -- a generator's outputs are its PREDICTED list, never a glob of
 # its output dir: codegen never deletes an output it stopped writing, so a glob
 # compiles every orphan beside its replacement (phase-306, phase-492).

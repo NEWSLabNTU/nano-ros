@@ -4,7 +4,7 @@
 //! Phase 218.E wrote this against a synthetic `Cargo.lock` pinning `nros-core`
 //! at a wrong SemVer. Phase-429 W2 re-tokened the guard, so the fixture is now
 //! a synthetic nano-ros RUNTIME TREE — a `packages/core/nros-core/Cargo.toml`
-//! marker plus a `codegen_version.rs` declaring an accepted range — and there
+//! marker plus a `codegen_version.range` declaring an accepted range — and there
 //! is deliberately **no `Cargo.lock` anywhere in it**. That absence is the
 //! point: a C or C++ consumer has no lock, and under the old token the guard
 //! was silently skipped for exactly those users. `no_cargo_lock_anywhere`
@@ -53,13 +53,10 @@ fn write_runtime_fixture(root: &Path, min: u32, max: u32) {
         "# synthetic runtime-tree marker\n",
     )
     .unwrap();
+    // The range the guard reads: `<min> <max>` (issue 3148).
     fs::write(
-        root.join("packages/core/nros-core/src/codegen_version.rs"),
-        format!(
-            "//! Synthetic. Prose mentions NROS_CODEGEN_VERSION first on purpose.\n\
-             pub const NROS_CODEGEN_VERSION: u32 = {max};\n\
-             pub const NROS_CODEGEN_VERSION_MIN: u32 = {min};\n"
-        ),
+        root.join("packages/core/nros-core/src/codegen_version.range"),
+        format!("{min} {max}\n"),
     )
     .unwrap();
 

@@ -43,7 +43,8 @@ WHAT THIS GATE CHECKS
    blocks keep the bounds self-consistent. A version range has no such slack: a
    fallback that is merely "high enough" would accept a tree the runtime rejects.
    So `NROS_CODEGEN_VERSION` / `NROS_CODEGEN_VERSION_MIN` must equal the
-   constants in `nros-core/src/codegen_version.rs`.
+   range in `nros-core/src/codegen_version.range` (issue 3148), which the Rust
+   constants are compiled from.
 
 3. ONE DEFINITION PER MACRO. A fallback that defines a macro twice compiles
    against the LAST definition, while every reader — this gate's value check
@@ -92,6 +93,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import per_item  # noqa: E402  phase-472 W6 — every definition, not the first
 import git_grep  # noqa: E402  issue 1816 — a failed search is not "no match"
+import codegen_range  # noqa: E402  issue 3148 — the range file, never the .rs
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -111,7 +113,7 @@ FALLBACK_GLOB = "packages/api/nros-*/include/*/detail/*_config_generated_*.h"
 # exists today — would otherwise be a silent blind spot while `packs/` kept
 # yielding the current macros, which is issue 0196's shape.
 PACKS_DIR = REPO / "packages/cli/rosidl-codegen"
-CODEGEN_VERSION_RS = REPO / "packages/core/nros-core/src/codegen_version.rs"
+CODEGEN_RANGE_FILE = REPO / codegen_range.RANGE_FILE
 # issue 1995 -- the ONE site that defines the C++ `NROS_CPP_HAS_*` CAPABILITY
 # macros. A template may test one (the hosted-only pointer aliases test
 # `NROS_CPP_HAS_SHARED_PTR`), and it is NOT a config-header macro: it is
@@ -159,12 +161,12 @@ def macros_read_by(text: str) -> set[str]:
 
 
 def rust_codegen_versions(text: str) -> dict[str, int]:
-    out: dict[str, int] = {}
-    for name in EXACT:
-        m = re.search(rf"pub const {name}:\s*u32\s*=\s*(\d+)\s*;", text)
-        if m:
-            out[name] = int(m.group(1))
-    return out
+    """The pair, out of the text of `codegen_version.range` (issue 3148) -- the
+    file the Rust constants are compiled from. Empty when it is malformed."""
+    rng = codegen_range.parse_range(text)
+    if rng is None:
+        return {}
+    return {"NROS_CODEGEN_VERSION_MIN": rng[0], "NROS_CODEGEN_VERSION": rng[1]}
 
 
 _DIRECTIVE = re.compile(r"^[ \t]*#[ \t]*([a-z]+)\b[ \t]*(.*)$")
@@ -259,7 +261,7 @@ def analyse(
         if name not in expected:
             problems.append(
                 f"  could not read {name} from "
-                f"{CODEGEN_VERSION_RS.relative_to(REPO)}.\n"
+                f"{CODEGEN_RANGE_FILE.relative_to(REPO)}.\n"
                 f"      Without it the value half of this gate is inert."
             )
     for path, text in sorted(reachable.items()):
@@ -365,10 +367,7 @@ def self_test() -> None:
             "#error range\n#endif\n"
         )
     }
-    rs = (
-        "pub const NROS_CODEGEN_VERSION: u32 = 3;\n"
-        "pub const NROS_CODEGEN_VERSION_MIN: u32 = 2;\n"
-    )
+    rs = "2 3\n"  # codegen_version.range: `<min> <max>`
     good = {
         "cfg_x.h": "#define NROS_CODEGEN_VERSION 3\n#define NROS_CODEGEN_VERSION_MIN 2\n"
     }
@@ -474,8 +473,8 @@ def main() -> int:
         for p in sorted(tracked(f"{PACKS_DIR.relative_to(REPO)}/**/*.jinja"))
     }
     codegen_rs = (
-        CODEGEN_VERSION_RS.read_text(encoding="utf-8")
-        if CODEGEN_VERSION_RS.is_file()
+        CODEGEN_RANGE_FILE.read_text(encoding="utf-8")
+        if CODEGEN_RANGE_FILE.is_file()
         else ""
     )
 
