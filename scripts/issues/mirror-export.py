@@ -30,8 +30,10 @@ pass ran:
     reader must not present "no Status" as an answer;
   - header `board` set, issue `fields` null: the issue is not on the board;
   - a field the item has no value for is null.
-A board read that FAILS fails the export: a mirror that silently dropped its
-board fields would read as "everything left the board".
+A board read that FAILS still publishes the ISSUES, with header `board` null
+(so no reader takes "no Status" for an answer), and exits 3 so the workflow
+run goes red. Failing the whole export instead left every reader on an old
+copy of every issue because of one unreadable board (133's review, 2026-12-07).
 
     mirror-export.py --repo owner/name --out issues.jsonl [--board OWNER/NUMBER]
     mirror-export.py --self-test
@@ -264,10 +266,29 @@ def self_test() -> int:
         bad.append("a field without a value is null")
     if gb[4]["fields"] is not None:
         bad.append("another repository's item and an archived item are not this issue's")
+    # a board read that fails still publishes the issues, board null, exit 3
+    import tempfile
+
+    def no_board(owner, number, token):
+        raise SystemExit("board o/1 not found, or the token cannot read it")
+    with tempfile.TemporaryDirectory() as d:
+        out = os.path.join(d, "m.jsonl")
+        saved, sys.stdout, sys.stderr = (sys.stdout, sys.stderr), open(os.devnull, "w"), open(os.devnull, "w")
+        try:
+            rc = export("o/r", out, "o/1", "t", fetch_fn=lambda repo: nodes, board_fn=no_board)
+            rc_ok = export("o/r", out + "2", "o/1", "t", fetch_fn=lambda repo: nodes,
+                           board_fn=lambda o, n, t: ("nano-ros work", items))
+        finally:
+            sys.stdout.close(), sys.stderr.close()
+            sys.stdout, sys.stderr = saved
+        rows = [json.loads(x) for x in open(out, encoding="utf-8")]
+    if not (rc == 3 and rows[0]["board"] is None and len(rows) == 4
+            and all(r["fields"] is None for r in rows[1:]) and rc_ok == 0):
+        bad.append("a failed board read publishes the issues with board null and exits 3")
     if bad:
         print("mirror-export self-test: FAILED: " + ", ".join(bad), file=sys.stderr)
         return 1
-    print("mirror-export self-test: OK (11 checks)")
+    print("mirror-export self-test: OK (12 checks)")
     return 0
 
 
@@ -286,22 +307,40 @@ def main(argv: list[str]) -> int:
     if not opts.get("--repo") or not opts.get("--out"):
         print(__doc__, file=sys.stderr)
         return 2
-    repo, out = opts["--repo"], opts["--out"]
-    board, items = None, None
     if opts.get("--board"):
         owner, _, num = opts["--board"].partition("/")
-        token = os.environ.get("BOARD_GH_TOKEN", "")
-        if not owner or not num.isdigit() or not token:
+        if not owner or not num.isdigit() or not os.environ.get("BOARD_GH_TOKEN"):
             print("mirror-export: --board needs OWNER/NUMBER and BOARD_GH_TOKEN", file=sys.stderr)
             return 2
-        title, items = fetch_board(owner, int(num), token)
-        board = {"owner": owner, "number": int(num), "title": title}
+    return export(opts["--repo"], opts["--out"], opts.get("--board"),
+                  os.environ.get("BOARD_GH_TOKEN", ""))
+
+
+def export(repo: str, out: str, board_arg: str | None, token: str,
+           fetch_fn=None, board_fn=None) -> int:
+    """Write the mirror; 0, or 3 when the board could not be read (the
+    issues are written all the same, with `board` null)."""
+    fetch_fn = fetch_fn or fetch
+    board_fn = board_fn or fetch_board
+    board, items, failed = None, None, ""
+    if board_arg:
+        owner, _, num = board_arg.partition("/")
+        try:
+            title, items = board_fn(owner, int(num), token)
+            board = {"owner": owner, "number": int(num), "title": title}
+        except (SystemExit, RuntimeError) as e:
+            failed = str(e)
+            items = None
     now = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    text = render(repo, fetch(repo), now, board, items)
+    text = render(repo, fetch_fn(repo), now, board, items)
     with open(out, "w", encoding="utf-8") as fh:
         fh.write(text)
     where = f", board {board['title']!r}" if board else ", no board"
     print(f"mirror-export: {text.count(chr(10)) - 1} issue(s) of {repo} at {now}{where}")
+    if failed:
+        print(f"mirror-export: the BOARD could not be read, so the issues were published "
+              f"with board null: {failed}", file=sys.stderr)
+        return 3
     return 0
 
 
