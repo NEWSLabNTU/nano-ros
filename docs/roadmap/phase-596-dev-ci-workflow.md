@@ -461,6 +461,40 @@ Measured before R1 and after R4. Each item says which metric it moves.
   confirms each of them.
 - **Acceptance:** no gate reads a retired path.
 
+#### Scripts that name docs/issues
+
+Confirmed against main at 5b2ef9fb10: every script outside the ported set that names
+`docs/issues`. Classes: PORTED (reads issues through `scripts/lib/issue_status.py`, accepts an
+old id, a migrated id and `issue #N`, and reports NOT VERIFIED without the mirror); EXCLUDE (leaves
+the directory out of a scan; W11e only widens what is left out); TEXT and COMMENT (a path in a
+message or docstring); FIXTURE (a self-test string); TOOL (migration or transitional, not a gate);
+OPEN (still to port).
+
+| Script | Class | Note |
+|---|---|---|
+| `scripts/check-archived-issue-status.py` | PORTED | nros 118, #5661 |
+| `scripts/check-doc-refs.sh`, `scripts/check-markdown-links.py`, `scripts/book-move.py` | PORTED | docs session, #5668 |
+| `scripts/check-prose-issue-refs.py`, `scripts/check/check-changelog-issue-links.py` | PORTED | #5556 |
+| `scripts/check-phase-item-status.py`, `scripts/check-roadmap-status.sh` | PORTED | #5661; the mapped-doc predicate is `scripts/lib/phase_doc.py` |
+| `scripts/check-rfc-phase-tracking.py` | PORTED | reads a phase doc without its item status lines, so its verdict survives the rewrite |
+| `scripts/check-issue-phase-links.py` | PORTED | a migrated id's `issue #N` is a back-link and a citation; its state comes from the mirror |
+| `scripts/gen-issue-index.py`, `scripts/check-issue-index.sh` | PORTED | a mapped id whose file is still live keeps its row, naming its GitHub issue; a moved file leaves the list |
+| `scripts/check-c-executor-remove-coverage.py` | PORTED | an `UNREMOVABLE` row needs an OPEN issue (`why_not_open`); dormant, self-tested |
+| `scripts/guidelines.py` | PORTED | an `incidents` entry names an issue in any state; the exclusion at the guideline scan stays |
+| `scripts/check-cadence-jobs.py` | PORTED | a baseline `issue` is an int old id or a `"#N"` string; dormant, self-tested |
+| scripts/check-roadmap-boxes.py (deleted) | RETIRED | removed with its recipe and baseline; zero findings and an empty baseline when it went |
+| `scripts/check-shim-codegen-target.py` | ported elsewhere | a gap marker's issue is judged through the resolver, `issue #N` included (the W11f references PR) |
+| `scripts/reserve-issue-id.sh` (`just issue-new`) | OPEN | mints old-series ids and advises a file; retires in W11g |
+| `scripts/ci/issue-ids-check.sh` | OPEN | retires in W11g |
+| `scripts/issues.py` | TOOL | `--ledger` reads the files; retires in W11g |
+| `scripts/issues/migrate-create.py`, `scripts/issues/migrate-plan.py`, `scripts/oneshot/sweep-legacy-issue-hash.py` | TOOL | the migration itself, correct by design |
+| `scripts/check-host-platform-vocabulary.py`, `scripts/check-repo-dir-readers.py`, `scripts/check-retired-submodule-refs.sh`, `scripts/check-workflow-setup-spelling.py`, `scripts/check-xrce-agent-invocations.py`, `scripts/check-zenohd-flag-invocations.py`, `scripts/check/check-knob-ends.py` | EXCLUDE | a history prefix or prune; still correct |
+| `scripts/check/check-cli-old-spellings.py`, `scripts/check/check-retired-cmake-names.py`, `scripts/check/check-retired-knob-spellings.py` | EXCLUDE | exempt `archived/` only, so W11e narrows their scan; never a red |
+| `scripts/build/fixture-inventory.py`, `scripts/check-cargo-config-tracked.sh`, `scripts/check-rust-stdio-on-zephyr.py`, `scripts/check-zephyr-fixture-rows.py`, `scripts/check-cxx-standard-floor.py` | TEXT | named a live path for an issue already archived; now name `archived/` |
+| `scripts/build/make-stall-watchdog.py`, `scripts/check-cpp-ffi-error-mapping.py`, `scripts/docs/gen-example-readmes.py` | TEXT | an archived path, which stays |
+| `scripts/api_parity/ledger_files.py`, `scripts/check-cross-toolchain-provenance.py`, `scripts/check-hook-repo-side-effects.sh`, `scripts/lib/issues_mirror.py`, `just/check/tools.just`, `just/check/workflows.just` | COMMENT | history or an explanation; still true |
+| `scripts/changelog-audit.py`, `scripts/check-cyclone-domain-not-pinned.py` | FIXTURE | self-test paths |
+
 ### W11g — Retire `just claim` and `just issue-new` (with nros wtf)
 
 - **Status:** OPEN
