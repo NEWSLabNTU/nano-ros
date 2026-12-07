@@ -211,11 +211,7 @@ def problems_of(g: Guideline, root: Path, recipes: set[str], seen: dict) -> list
         ):
             p.append(f"{where}: source `{src}` names no RFC")
     for inc in m.get("incidents") or []:
-        n = f"{int(inc):04d}" if str(inc).isdigit() else None
-        if n is None or not (
-            list((root / "docs/issues").glob(f"{n}-*.md"))
-            + list((root / "docs/issues/archived").glob(f"{n}-*.md"))
-        ):
+        if not incident_exists(inc, root):
             p.append(f"{where}: incident `{inc}` names no issue")
     for s in REQUIRED_SECTIONS:
         if not g.sections.get(s):
@@ -230,6 +226,26 @@ def problems_of(g: Guideline, root: Path, recipes: set[str], seen: dict) -> list
     if isinstance(num, int) and f"# GL-{num:04d} — " not in title:
         p.append(f"{where}: needs the heading `# GL-{num:04d} — <title>`")
     return p
+
+
+def incident_exists(inc, root: Path) -> bool:
+    """True when an `incidents:` entry names an issue that exists, in any state.
+
+    phase-596 W11f: an incident is an OLD id (`1092`: its file, live or
+    archived; once MIGRATED.jsonl maps it, the GitHub issue it became) or a
+    GitHub issue (`"#N"` or `"issue #N"`; YAML needs the quotes), which
+    exists when the issues mirror has it. An incident is history, so any
+    status will do: `scripts/lib/issue_status` answering at all is the test.
+    With no mirror a GitHub issue is NOT VERIFIED and accepted, never refused.
+    """
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
+    import issue_status
+
+    st = issue_status.issue_status(inc, str(root))
+    if st == issue_status.UNVERIFIED:
+        issue_status.why_not_open(inc, status_of=lambda _r: st)  # NOT VERIFIED, in the ledger
+        return True
+    return st is not None
 
 
 def check_schema(root: Path, recipes: set[str] | None = None) -> list[str]:
@@ -583,6 +599,42 @@ def self_test() -> None:
         for what, text in cases.items():
             if not probs("0007-sample.md", text):
                 raise SystemExit(f"guidelines self-test: `{what}` was not refused")
+        # Incidents (phase-596 W11f): an old id with a file, an old id
+        # MIGRATED.jsonl maps (its file gone), and a GitHub issue in the
+        # mirror, open or closed, all name an issue; a GitHub issue the mirror
+        # lacks does not; with no mirror a GitHub one is NOT VERIFIED.
+        import issue_status
+
+        (t / issue_status.MIGRATED).write_text('{"old": "0043", "number": 900, "title": "a"}\n')
+        mfile = t / "mirror.jsonl"
+        mfile.write_text('{"mirror": 1}\n{"number": 900, "state": "OPEN"}\n'
+                         '{"number": 901, "state": "CLOSED"}\n')
+        saved_mirror = os.environ.get("NROS_ISSUES_MIRROR")
+
+        def incident(spelling: str, mirror: bool = True) -> list[str]:
+            os.environ["NROS_ISSUES_MIRROR"] = str(mfile if mirror else t / "absent.jsonl")
+            issue_status._MIGRATED.clear()
+            issue_status._MIRROR.clear()
+            return probs("0007-sample.md", SAMPLE.replace("incidents: []", f"incidents: [{spelling}]"))
+
+        try:
+            for spelling in ("42", "43", '"#900"', '"issue #901"'):
+                if incident(spelling):
+                    raise SystemExit(f"guidelines self-test: incident {spelling} was refused: "
+                                     f"{incident(spelling)}")
+            for spelling in ('"#999"', "banana"):
+                if not incident(spelling):
+                    raise SystemExit(f"guidelines self-test: incident {spelling} was not refused")
+            issue_status._REPORTED.add("#900")  # keep the ledger out of a hermetic test
+            if incident('"#900"', mirror=False):
+                raise SystemExit("guidelines self-test: with no mirror a GitHub incident was refused")
+        finally:
+            if saved_mirror is None:
+                os.environ.pop("NROS_ISSUES_MIRROR", None)
+            else:
+                os.environ["NROS_ISSUES_MIRROR"] = saved_mirror
+            issue_status._MIGRATED.clear()
+            issue_status._MIRROR.clear()
         good_recipe = SAMPLE.replace("gate: convention", "gate: [no-vacuous-tests]")
         if probs("0007-sample.md", good_recipe):
             raise SystemExit("guidelines self-test: a real recipe name was refused")

@@ -51,9 +51,9 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "scripts" / "lib"))
 from population import require_population  # noqa: E402  phase-472 W4
+import issue_status  # noqa: E402  the ONE issue lookup (phase-596 W11f)
 
 SRC = REPO / "packages" / "api" / "nros-c" / "src"
-ISSUES = REPO / "docs" / "issues"
 GATE = "check-c-executor-remove-coverage"
 
 # `pub unsafe extern "C" fn <name>(executor: *mut rclc_executor_t, ...) -> ...`
@@ -76,7 +76,11 @@ OUT_HANDLE = re.compile(r"^\*mut ([a-z0-9_]+_handle_t)$")
 BY_VALUE_HANDLE = re.compile(r"^([a-z0-9_]+_handle_t)$")
 
 # Entity type -> the OPEN issue that tracks its missing remover. A row is a debt
-# with an owner, not a blessing; it must name an issue that is still open.
+# with an owner, not a blessing; it must name an issue that is still open. The
+# issue is an old id (`"1631"`, answered by its file, or by its GitHub issue
+# once MIGRATED.jsonl maps it) or a GitHub issue (`"#N"`, `"issue #N"`),
+# judged by `issue_status.why_not_open`; with no mirror a GitHub one is NOT
+# VERIFIED, never failed (phase-596 W11f).
 # Empty since issue 1631 added the last four removers; kept, with its stale and
 # closed-issue checks, so a NEW add verb without a remover still has to name
 # its owner here.
@@ -196,18 +200,10 @@ def scan(sources: dict[str, str]) -> tuple[dict[str, list[str]], dict[str, list[
     return adds, removes
 
 
-def open_issue_ids(issues_dir: Path) -> set[str]:
-    return {
-        p.name[:4]
-        for p in issues_dir.glob("[0-9][0-9][0-9][0-9]-*.md")
-        if re.search(r"^status:\s*open\s*$", p.read_text(encoding="utf-8"), re.M)
-    }
-
-
 def problems(
     sources: dict[str, str],
     table: dict[str, str],
-    open_ids: set[str],
+    status_of=None,
     not_an_entry: dict[str, str] | None = None,
     superseded: dict[str, str] | None = None,
 ) -> list[str]:
@@ -239,10 +235,10 @@ def problems(
                 f"      trigger table outlive it (issue 1609). Add the remover, or a\n"
                 f"      row in UNREMOVABLE naming the open issue that tracks it."
             )
-        elif table[ty] not in open_ids:
+        elif (why := issue_status.why_not_open(table[ty], status_of)) is not None:
             out.append(
                 f"  UNREMOVABLE row `{ty}` names issue {table[ty]}, which is not an\n"
-                f"      OPEN issue in docs/issues/. A debt row needs a live owner."
+                f"      OPEN issue: it {why}. A debt row needs a live owner."
             )
     for ty in sorted(table):
         if ty in removes:
@@ -376,34 +372,98 @@ pub unsafe extern "C" fn nros_executor_add_widget_direct(
 """
 
 
+def _with_scratch_issues(fn, mirror=True):
+    """Run `fn(root)` against a scratch tree: issue files 0123/0124 (both
+    `status: open`), MIGRATED.jsonl mapping them to #900/#901, and a mirror in
+    which #900 is open and #901 closed (or no mirror at all)."""
+    import os
+    import tempfile
+
+    saved = os.environ.get("NROS_ISSUES_MIRROR")
+    with tempfile.TemporaryDirectory() as root:
+        d = os.path.join(root, "docs", "issues")
+        os.makedirs(d)
+        for old in ("0123", "0124"):
+            with open(os.path.join(d, f"{old}-x.md"), "w", encoding="utf-8") as fh:
+                fh.write("---\nstatus: open\n---\n")
+        with open(os.path.join(root, issue_status.MIGRATED), "w", encoding="utf-8") as fh:
+            fh.write('{"old": "0123", "number": 900, "title": "a"}\n'
+                     '{"old": "0124", "number": 901, "title": "b"}\n')
+        mfile = os.path.join(root, "mirror.jsonl")
+        with open(mfile, "w", encoding="utf-8") as fh:
+            fh.write('{"mirror": 1}\n{"number": 900, "state": "OPEN"}\n'
+                     '{"number": 901, "state": "CLOSED"}\n')
+        os.environ["NROS_ISSUES_MIRROR"] = mfile if mirror else os.path.join(root, "absent")
+        issue_status._MIGRATED.clear()
+        issue_status._MIRROR.clear()
+        try:
+            return fn(root)
+        finally:
+            if saved is None:
+                os.environ.pop("NROS_ISSUES_MIRROR", None)
+            else:
+                os.environ["NROS_ISSUES_MIRROR"] = saved
+            issue_status._MIGRATED.clear()
+            issue_status._MIRROR.clear()
+
+
 def self_test() -> None:
     """Negative controls, on the normal path — a gate nobody has seen fail is a
     comment."""
+    def opened(*ids):
+        return lambda n: "open" if issue_status.canonical(n) in ids else None
+    OPEN = opened("9999")
+    NONE_OPEN = opened()
     table = {"nros_gadget_t": "9999"}
     knob = {"nros_executor_add_knob": "a setting"}
-    ok = problems({"a.rs": GOOD}, table, {"9999"}, knob, {})
+    ok = problems({"a.rs": GOOD}, table, OPEN, knob, {})
     assert not ok, f"{GATE} selftest: the compliant shape must pass, got {ok}"
 
     # 1. An add with no remover and no row — issue 1609's own starting state.
-    bare = problems({"a.rs": GOOD}, {}, {"9999"}, knob, {})
+    bare = problems({"a.rs": GOOD}, {}, OPEN, knob, {})
     assert any("NO `nros_executor_remove_*`" in p for p in bare), (
         f"{GATE} selftest: an unremovable type with no row must fail, got {bare}"
     )
 
     # 2. A row whose remover has since landed — the table must shrink.
-    stale = problems({"a.rs": GOOD}, {**table, "nros_widget_t": "9999"}, {"9999"}, knob, {})
+    stale = problems({"a.rs": GOOD}, {**table, "nros_widget_t": "9999"}, OPEN, knob, {})
     assert any("is stale" in p for p in stale), (
         f"{GATE} selftest: a row for a removable type must fail, got {stale}"
     )
 
     # 3. A row naming a closed issue — a debt with no owner.
-    closed = problems({"a.rs": GOOD}, table, set(), knob, {})
+    closed = problems({"a.rs": GOOD}, table, NONE_OPEN, knob, {})
     assert any("not an\n      OPEN issue" in p for p in closed), (
         f"{GATE} selftest: a row naming a closed issue must fail, got {closed}"
     )
 
+    # 3b. phase-596 W11f -- the row's issue, through the real resolver, on a
+    #     scratch tree and mirror: a GitHub `issue #N`, and an old id that
+    #     MIGRATED.jsonl maps to a GitHub issue. This gate is dormant
+    #     (UNREMOVABLE is empty), so these are the only time it is exercised.
+    for ref, state, want_fail in (
+        ("issue #900", "OPEN", False),
+        ("#901", "CLOSED", True),
+        ("#999", None, True),          # in no mirror row: names no issue
+        ("0123", "OPEN", False),       # migrated to #900, whatever its file says
+        ("0124", "CLOSED", True),      # migrated to #901: closed, file says open
+    ):
+        got = _with_scratch_issues(lambda root: problems(
+            {"a.rs": GOOD}, {"nros_gadget_t": ref},
+            lambda n: issue_status.issue_status(n, root), knob, {}))
+        assert bool(got) == want_fail, (
+            f"{GATE} selftest: row issue {ref!r} ({state}) want fail={want_fail}, got {got}"
+        )
+    # No mirror: a GitHub issue and a migrated id are NOT VERIFIED, never failed.
+    for ref in ("issue #900", "0123"):
+        issue_status._REPORTED.add(str(ref))  # keep the ledger out of a hermetic test
+        got = _with_scratch_issues(lambda root: problems(
+            {"a.rs": GOOD}, {"nros_gadget_t": ref},
+            lambda n: issue_status.issue_status(n, root), knob, {}), mirror=False)
+        assert not got, f"{GATE} selftest: no mirror must not fail {ref!r}, got {got}"
+
     # 4. A row naming a type nothing registers — the inert-entry shape (0743).
-    ghost = problems({"a.rs": GOOD}, {**table, "nros_ghost_t": "9999"}, {"9999"}, knob, {})
+    ghost = problems({"a.rs": GOOD}, {**table, "nros_ghost_t": "9999"}, OPEN, knob, {})
     assert any("no `*_executor_add_*` registers" in p for p in ghost), (
         f"{GATE} selftest: a row for an unregistered type must fail, got {ghost}"
     )
@@ -416,14 +476,14 @@ def self_test() -> None:
 
     # 6. Issue 1668 — an add keyed by nothing, with no row, fails. This is the
     #    pre-1668 tree's `rclc_executor_add_subscription_raw_with_info`.
-    leak = problems({"a.rs": GOOD + LEAKY}, table, {"9999"}, knob, {})
+    leak = problems({"a.rs": GOOD + LEAKY}, table, OPEN, knob, {})
     assert any("nros_executor_add_widget_direct` takes no entity" in p for p in leak), (
         f"{GATE} selftest: a handle-less add with no row must fail, got {leak}"
     )
 
     # 7. ...and calling it NOT_AN_ENTRY does not launder it: it claims a handle.
     laundered = problems(
-        {"a.rs": GOOD + LEAKY}, table, {"9999"},
+        {"a.rs": GOOD + LEAKY}, table, OPEN,
         {**knob, "nros_executor_add_widget_direct": "x"}, {},
     )
     assert any("touches `handle_count`" in p for p in laundered), (
@@ -432,12 +492,12 @@ def self_test() -> None:
 
     # 8. SUPERSEDED by a removable sibling passes; by a leaky one, fails.
     sup = problems(
-        {"a.rs": GOOD + LEAKY}, table, {"9999"}, knob,
+        {"a.rs": GOOD + LEAKY}, table, OPEN, knob,
         {"nros_executor_add_widget_direct": "nros_executor_add_widget"},
     )
     assert not sup, f"{GATE} selftest: superseded by a removable sibling must pass, got {sup}"
     sup_bad = problems(
-        {"a.rs": GOOD + LEAKY}, table, {"9999"}, knob,
+        {"a.rs": GOOD + LEAKY}, table, OPEN, knob,
         {"nros_executor_add_widget_direct": "nros_executor_add_knob"},
     )
     assert any("not\n      itself removable" in p for p in sup_bad), (
@@ -446,14 +506,14 @@ def self_test() -> None:
 
     # 9. An out-handle whose remover is missing fails.
     no_hook_remover = GOOD.replace("nros_executor_remove_hook", "nros_executor_drop_hook")
-    hook = problems({"a.rs": no_hook_remover}, table, {"9999"}, knob, {})
+    hook = problems({"a.rs": no_hook_remover}, table, OPEN, knob, {})
     assert any("hands back a `nros_hook_handle_t`" in p for p in hook), (
         f"{GATE} selftest: an out-handle with no remover must fail, got {hook}"
     )
 
     # 10. A row naming no verb is stale.
     ghost_verb = problems(
-        {"a.rs": GOOD}, table, {"9999"}, {**knob, "nros_executor_add_ghost": "x"}, {}
+        {"a.rs": GOOD}, table, OPEN, {**knob, "nros_executor_add_ghost": "x"}, {}
     )
     assert any("names a verb no" in p for p in ghost_verb), (
         f"{GATE} selftest: a NOT_AN_ENTRY row for a missing verb must fail, got {ghost_verb}"
@@ -484,7 +544,7 @@ def main() -> int:
     add_verbs = [f for f in parse(sources) if f.verb == "add"]
     if not require_population(len(adds), "registered entity type(s)", gate=GATE):
         return 1
-    found = problems(sources, UNREMOVABLE, open_issue_ids(ISSUES))
+    found = problems(sources, UNREMOVABLE)
     if found:
         print(f"{GATE}: FAIL")
         for p in found:

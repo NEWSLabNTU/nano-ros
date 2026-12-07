@@ -72,6 +72,7 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
 import board_registry  # noqa: E402
+import issue_status  # noqa: E402 -- the ONE issue lookup (phase-596 W11f)
 
 try:
     import tomllib
@@ -388,23 +389,90 @@ def evaluate(rows, workflows, baseline, weekly_tracks, all_workflows=None,
     return errs, reported
 
 
-def load_baseline(path, errs):
+def baseline_issue_exists(ref, root=ROOT):
+    """True when a baseline entry's `issue` names an issue, in any state.
+
+    phase-596 W11f: an integer is an OLD id (its file, live or archived; once
+    MIGRATED.jsonl maps it, the GitHub issue it became); a string `"#N"` or
+    `"issue #N"` is a GitHub issue, which exists when the issues mirror has it.
+    With no mirror a GitHub issue is NOT VERIFIED and accepted, never refused.
+    """
+    st = issue_status.issue_status(ref, str(root))
+    if st == issue_status.UNVERIFIED:
+        issue_status.why_not_open(ref, status_of=lambda _r: st)  # NOT VERIFIED, ledger
+        return True
+    return st is not None
+
+
+def load_baseline(path, errs, root=ROOT):
     if not path.exists():
         return {}
     doc = tomllib.loads(path.read_text())
     out = {}
     for e in doc.get("unserved", []):
         key = e.get("row")
-        if not key or not e.get("cadence") or not e.get("reason") or not isinstance(
-                e.get("issue"), int):
+        issue = e.get("issue")
+        if not key or not e.get("cadence") or not e.get("reason") or not (
+                (isinstance(issue, int) and not isinstance(issue, bool))
+                or isinstance(issue, str)):
             errs.append(f"{path.name}: every [[unserved]] entry needs `row`, `cadence`, "
-                        f"`reason` and an integer `issue` (got {e})")
+                        f"`reason` and an `issue` (an integer old id, or \"#N\" for a "
+                        f"GitHub issue) (got {e})")
             continue
-        issue_files = list((ROOT / "docs" / "issues").glob(f"{e['issue']:04d}-*.md")) + \
-            list((ROOT / "docs" / "issues" / "archived").glob(f"{e['issue']:04d}-*.md"))
-        if not issue_files:
-            errs.append(f"{path.name}: {key}'s `issue` names no file under docs/issues/")
+        if not baseline_issue_exists(issue, root):
+            errs.append(f"{path.name}: {key}'s `issue` names no issue (no file under "
+                        f"docs/issues/, and not in the issues mirror)")
         out[key] = e
+    return out
+
+
+def _baseline_issue_cases():
+    """[(name, ok, errs)]: load_baseline's `issue` through the real resolver,
+    on a scratch tree and mirror (phase-596 W11f). The baseline file is empty
+    today, so this is the only place the check runs."""
+    import os
+    import tempfile
+
+    out = []
+    saved = os.environ.get("NROS_ISSUES_MIRROR")
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        d = root / "docs" / "issues"
+        (d / "archived").mkdir(parents=True)
+        (d / "archived" / ("01" + "23-x.md")).write_text("---\nstatus: resolved\n---\n")
+        (root / issue_status.MIGRATED).write_text('{"old": "0124", "number": 900, "title": "a"}\n')
+        mfile = root / "mirror.jsonl"
+        mfile.write_text('{"mirror": 1}\n{"number": 900, "state": "OPEN"}\n'
+                         '{"number": 901, "state": "CLOSED"}\n')
+        bfile = root / "b.toml"
+        try:
+            for name, issue, mirror, want_err in (
+                ("an old id with an archived file", "123", True, False),
+                ("a migrated old id with no file", "124", True, False),
+                ("a GitHub issue in the mirror", '"#901"', True, False),
+                ("`issue #N` in the mirror", '"issue #900"', True, False),
+                ("an old id with no file", "9999", True, True),
+                ("a GitHub issue the mirror lacks", '"#999"', True, True),
+                ("a string that names no issue", '"banana"', True, True),
+                ("no mirror: a GitHub issue is NOT VERIFIED", '"#900"', False, False),
+            ):
+                os.environ["NROS_ISSUES_MIRROR"] = str(mfile if mirror else root / "absent")
+                issue_status._MIGRATED.clear()
+                issue_status._MIRROR.clear()
+                if not mirror:
+                    issue_status._REPORTED.add("#900")  # keep the ledger out of the test
+                bfile.write_text('[[unserved]]\nrow = "R"\ncadence = "daily"\n'
+                                 f'reason = "r"\nissue = {issue}\n')
+                errs = []
+                load_baseline(bfile, errs, root)
+                out.append((f"a baseline `issue`: {name}", bool(errs) == want_err, errs))
+        finally:
+            if saved is None:
+                os.environ.pop("NROS_ISSUES_MIRROR", None)
+            else:
+                os.environ["NROS_ISSUES_MIRROR"] = saved
+            issue_status._MIGRATED.clear()
+            issue_status._MIRROR.clear()
     return out
 
 
@@ -582,6 +650,7 @@ jobs:
                for r in rows],
          wfs={**wfs, "g.yml": wf_guest, "h.yml": wf_guest.replace(
              "QemuBaremetal:guest-make", "")})
+    cases += _baseline_issue_cases()
     bad = [c for c in cases if not c[1]]
     for name, ok, errs in cases:
         print(f"  {'ok ' if ok else 'BAD'} {name}" + ("" if ok else f": {errs}"))
