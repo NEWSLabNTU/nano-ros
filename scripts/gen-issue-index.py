@@ -27,6 +27,17 @@ prose. An index of 31 open issues does not need 4,000 lines; the detail belongs
 in the issue file, which already has it. So a row is `**#NNNN** (area, opened) —
 title. See NNNN-*.` and nothing more.
 
+Issues moving to GitHub (phase-596 W11e/W11f)
+--------------------------------------------
+`docs/issues/MIGRATED.jsonl` maps an old id to the GitHub issue it became.
+`scripts/issues/migrate-docs.py --apply` then moves the file to `archived/`
+with `status: migrated`, so it leaves this list by the same rule as a
+resolved one (only live `status: open` files are listed). Between the
+creation run and that move, a live file whose id is mapped keeps its row,
+because its file still exists and `check-issue-index` holds rows to files,
+and the row names the GitHub issue that is now the live record. The
+mapping is read through `issue_status.migrated`, never here.
+
 `Recently resolved` is NOT generated. It is genuinely hand-written history and
 the convention says it is pruned per cycle, which is a judgement.
 
@@ -49,6 +60,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts", "lib"))
 from git_hook_env import nros_clear_inherited_git_env  # noqa: E402
 from issue_purpose import PURPOSES, purposes  # noqa: E402
+import issue_status  # noqa: E402 -- the ONE reader of MIGRATED.jsonl (phase-596 W11f)
 
 # Before the first git call, at module scope so no entry path can skip it. The
 # self-test below builds a throwaway repository, and an inherited `GIT_DIR`
@@ -96,7 +108,7 @@ def field(fm, name):
     return val.strip().strip('"').strip("'")
 
 
-def open_issues():
+def open_issues(root=ROOT):
     # `--others --exclude-standard` as well as the cached set: a just-filed
     # issue is UNTRACKED until it is staged, and that is precisely the moment
     # this runs. Listing only tracked files made the generated index stale at
@@ -105,12 +117,13 @@ def open_issues():
     out = subprocess.run(
         ["git", "ls-files", "--cached", "--others", "--exclude-standard",
          ISSUE_PATHSPEC],
-        cwd=ROOT, capture_output=True, text=True, check=True,
+        cwd=root, capture_output=True, text=True, check=True,
     ).stdout.split()
     out = sorted(set(out))
+    moved = issue_status.migrated(root)
     rows = []
     for rel in sorted(out):
-        with open(os.path.join(ROOT, rel), encoding="utf8") as fh:
+        with open(os.path.join(root, rel), encoding="utf8") as fh:
             text = fh.read()
         m = FM.match(text)
         if not m:
@@ -126,6 +139,7 @@ def open_issues():
                 "area": field(fm, "area") or "—",
                 "type": field(fm, "type"),
                 "purposes": purposes(field(fm, "purpose")),
+                "moved_to": moved.get(num),
             }
         )
     return rows
@@ -148,7 +162,11 @@ def render(rows):
         "",
     ]
     for r in rows:
-        lines.append(f"- **#{r['id']}** ({r['area']}) — {r['title']} See `{r['id']}-*`.")
+        # A mapped id whose file has not moved yet: the GitHub issue is the
+        # live record, so the row says where it went (phase-596 W11f).
+        where = (f"Now issue #{r['moved_to']}." if r.get("moved_to")
+                 else f"See `{r['id']}-*`.")
+        lines.append(f"- **#{r['id']}** ({r['area']}) — {r['title']} {where}")
     # RFC-0116 D9 / phase-523 W3 — adoption-probe stops, grouped by the purpose
     # that hit them, so a round's count per purpose is read off this list. A stop
     # several probes hit lists each purpose and counts under each.
@@ -214,6 +232,30 @@ def self_test():
                 assert m and n.startswith(m.group(0) + "-"), n
         if re.match(r"\d+", "10000-e.md").group(0) != "10000":
             print("gen-issue-index --self-test FAILED: id truncated")
+            return 1
+
+        # phase-596 W11f: both shapes. A mapped id whose file is still live
+        # keeps its row and names its GitHub issue; a migrated file moved to
+        # archived/ (`status: migrated`) is not listed at all.
+        arch = os.path.join(d, "archived")
+        os.makedirs(arch)
+        with open(os.path.join(arch, "0998-gone.md"), "w", encoding="utf8") as fh:
+            fh.write("---\nid: 998\nstatus: migrated\n---\n")
+        with open(os.path.join(tmp, issue_status.MIGRATED), "w", encoding="utf8") as fh:
+            fh.write('{"old": "0999", "number": 900, "title": "b"}\n'
+                     '{"old": "0998", "number": 901, "title": "g"}\n'
+                     '{"phase": 596, "number": 5211, "title": "t"}\n')
+        issue_status._MIGRATED.pop(tmp, None)
+        try:
+            block = render(open_issues(tmp))
+        finally:
+            issue_status._MIGRATED.pop(tmp, None)
+        row = [ln for ln in block.splitlines() if ln.startswith("- **#0999**")]
+        if (len(row) != 1 or "Now issue #900." not in row[0]
+                or "- **#0001**" not in block or "See `0001-*`." not in block
+                or "#0998" in block):
+            print("gen-issue-index --self-test FAILED: a migrated issue is listed wrongly")
+            print(block)
             return 1
 
         # The shell checker must enumerate the SAME set, or the two disagree

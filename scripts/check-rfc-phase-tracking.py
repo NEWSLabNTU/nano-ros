@@ -28,6 +28,12 @@ fail. A new RFC is never baselined. A baselined RFC that now passes fails the
 gate until its line is removed (`--update` rewrites the file), so the list can
 only shrink.
 
+A phase doc may be MAPPED (phase-596 W11e: a `**Tracking:** #N` line under
+its title, no item status lines) or not; both count the same. The back-link
+is read with every work item's status line removed (`phase_doc`), because
+the migration strips those lines: a link that lived only there would pass
+today and fail the day the doc is rewritten.
+
 A self-test runs on every invocation, over a synthetic tree.
 
     check-rfc-phase-tracking.py              # the gate
@@ -42,6 +48,8 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "scripts", "lib"))
+import phase_doc  # noqa: E402 -- a mapped phase doc's shape (phase-596 W11f)
 BASELINE = os.path.join(".config", "rfc-phase-tracking-baseline.txt")
 
 FM_RE = re.compile(r"\A---\n(.*?)\n---\n", re.S)
@@ -72,8 +80,9 @@ def phase_index(root):
             if not m:
                 continue
             with open(p, encoding="utf8", errors="replace") as fh:
+                # The prose a mapped doc keeps: status lines are migrated away.
                 idx.setdefault(str(int(m.group(1))), []).append(
-                    (os.path.relpath(p, root), fh.read())
+                    (os.path.relpath(p, root), phase_doc.strip_item_status(fh.read())[0])
                 )
     return idx
 
@@ -201,11 +210,24 @@ def self_test():
 
     phase_ok = "# Phase 901\n\nImplements [RFC-0901](../design/0901-x.md).\n"
     phase_silent = "# Phase 901\n\nNothing about the design.\n"
+    # phase-596 W11e: a mapped doc (Tracking line, no item status lines).
+    phase_mapped = ("# Phase 901\n\n**Tracking:** #7\n\nImplements RFC-0901.\n\n"
+                    "### W1 -- a\n\nwork\n")
+    # The only back-link sits in an item status line, which the migration strips.
+    phase_status_only = ("# Phase 901\n\n### W1 -- a\n\n"
+                         "- **Status:** DONE (2026-12-01, RFC-0901 D2)\n")
     cases = [
         ("tracked", {RFC_PATH: rfc("implements-tracked-by: [phase-901]\n"),
                      PHASE_PATH: phase_ok}, None),
         ("tracked by an archived phase", {RFC_PATH: rfc("implements-tracked-by: [phase-901]\n"),
                      ARCHIVED_PATH: phase_ok}, None),
+        ("tracked by a mapped phase", {RFC_PATH: rfc("implements-tracked-by: [phase-901]\n"),
+                     PHASE_PATH: phase_mapped}, None),
+        ("tracked by an archived mapped phase",
+         {RFC_PATH: rfc("implements-tracked-by: [phase-901]\n"), ARCHIVED_PATH: phase_mapped}, None),
+        ("back-link only in an item status line",
+         {RFC_PATH: rfc("implements-tracked-by: [phase-901]\n"), PHASE_PATH: phase_status_only},
+         "does not name RFC-0901 back"),
         ("empty list", {RFC_PATH: rfc("implements-tracked-by: []\n")}, "names no phase"),
         ("no field", {RFC_PATH: rfc("")}, "no `implements-tracked-by:`"),
         ("missing phase", {RFC_PATH: rfc("implements-tracked-by: [phase-901]\n")}, "does not exist"),

@@ -49,6 +49,13 @@
 #    observed on #0749 within an hour. A duplicate is not merely untidy: the two
 #    rows say different things, and a reader has no way to know which is current.
 #
+# 3. Issues moving to GitHub (phase-596 W11e/W11f). `migrate-docs.py --apply`
+#    moves a migrated issue's file to `archived/` with `status: migrated`, so
+#    the live directory and the generated list both lose it by the rules
+#    above; before that move a mapped file keeps its row, which then names
+#    its GitHub issue (gen-issue-index.py). A LIVE file saying `migrated` is
+#    the move half-done, and is refused with the command that finishes it.
+#
 # Buildless: two `ls`-equivalents and a `grep`. Fast tier.
 set -uo pipefail
 
@@ -327,6 +334,13 @@ if [ -n "$resolved_in_open" ]; then
         f="${entry%%|*}"; st="${entry##*|}"
         id="$(printf '%s' "$f" | sed -E 's#.*/([0-9]+)-.*#\1#')"
         echo "  ${f} — frontmatter says status: ${st}" >&2
+        if [ "$st" = migrated ]; then
+            # phase-596 W11e: the move to GitHub, not a resolution. Its digest
+            # is the GitHub issue; the file goes to archived/ like any other.
+            echo "        a migrated issue lives in archived/; run" >&2
+            echo "        scripts/issues/migrate-docs.py --apply, which moves it." >&2
+            continue
+        fi
         echo "        git mv it to docs/issues/archived/ and convert its row:" >&2
         echo "        Recently resolved (YYYY-MM-DD): **#${id}** — … See \`archived/${id}-*\`." >&2
     done
