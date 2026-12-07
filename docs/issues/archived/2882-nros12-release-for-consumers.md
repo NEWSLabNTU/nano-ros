@@ -1,15 +1,16 @@
 ---
 id: 2882
 title: "No release past nros11: a consumer on the released CLI cannot take any fix since 2026-11-16, and no item tracks the next release"
-status: open
+status: resolved
 type: chore
 severity: medium
 area: [release, cli]
 related: [phase-478, 2645, 2770, 2771, phase-567, phase-590, phase-595]
 found: 2026-11-23
+resolved: 2026-12-07
 ---
 
-**Home:** [phase-478](../roadmap/phase-478-island-developer-experience-findings.md)
+**Home:** [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md)
 I42. Consumer: the safety island (autoware-safety-island fork), branches
 `nano-ros` (release) and `nano-ros-next` (main).
 
@@ -60,15 +61,18 @@ recorded here while it is pending.
 - [x] **A release past nros11 is published with its prebuilt CLI.** `0.6.0-nros12`
   shipped as release `nros-0.6.0-nros12`, with `nros-linux-x86_64`, its `.sha256`
   and SBOM, and the starter images. The lanes, cut and known issues are in
-  [phase-590](../roadmap/phase-590-nros12-release-plan.md).
-- [ ] **The island moves to it.** The island's `nano-ros` line moves to
-  `0.6.0-nros12` (`nros-toolchain.toml`, `modules/nros` and `west.yml` together)
-  by fast-forward after its CI is green; its `main` mirrors upstream and is left
-  alone. Owner: the island's session (asi 175), with a plan the user confirmed
-  on 2026-12-07. This issue closes when the island's `nano-ros` line is on
-  `0.6.0-nros12` with its ASI CI green.
+  [phase-590](../../roadmap/archived/phase-590-nros12-release-plan.md).
+- [x] **The island moves to it.** Done 2026-12-07 (the island's session, asi 175):
+  the island's `nano-ros` line was fast-forwarded `33d861d..c8558bb` onto
+  `0.6.0-nros12`, its `main` left as the upstream mirror, and its CI run
+  47759610489 is green on all three lanes (Zephyr FVP, FreeRTOS POSIX,
+  FreeRTOS AN536), each using the release CLI from the 0.6.0-nros12 SDK.
+
+Its two findings are filed: issue 3154 (an owned test entry's census needed
+`nros setup --source` by hand on the nros12 SDK) and issue 3155 (FVP output
+stamps stale until the first re-sync).
 
 Not part of this issue any more: folding `nano-ros-next` into the island's
 default branch. The nros12 tag lacks features `nano-ros-next` uses, so that fold
 waits for the first release containing them. It is tracked as an nros13 item in
-[phase-595](../roadmap/phase-595-release-channels.md) W7.
+[phase-595](../../roadmap/phase-595-release-channels.md) W7.

@@ -29,7 +29,7 @@ Read the job logs for the build error and the test's own output, then bisect bet
 ## Acceptance
 
 `live-peer` green in a scheduled run. A release blocker:
-[phase-590](../../roadmap/phase-590-nros12-release-plan.md) W1.
+[phase-590](../../roadmap/archived/phase-590-nros12-release-plan.md) W1.
 
 ## Resolution (2026-11-24)
 

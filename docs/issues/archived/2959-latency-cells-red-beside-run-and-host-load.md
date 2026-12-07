@@ -11,7 +11,7 @@ related: [issue-2540, issue-2706, phase-590, phase-591]
 found: 2026-11-24
 ---
 
-**Home:** [phase-590](../../roadmap/phase-590-nros12-release-plan.md), release
+**Home:** [phase-590](../../roadmap/archived/phase-590-nros12-release-plan.md), release
 blocker B31.
 
 ## What happened

@@ -32,7 +32,7 @@ situation would hit this too.
 
 `just probe installed` passes in a scheduled `host-tests` run, and the release rehearsal's
 installed-track probe passes on the candidate asset. A release blocker:
-[phase-590](../../roadmap/phase-590-nros12-release-plan.md) W1.
+[phase-590](../../roadmap/archived/phase-590-nros12-release-plan.md) W1.
 
 ## Resolution
 
