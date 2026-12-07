@@ -87,6 +87,7 @@
 - packages/cli/rosidl-bindgen/tests
 - packages/cli/rosidl-codegen/benches
 - packages/cli/rosidl-codegen/tests
+- packages/core/nros-core/tests
 - packages/core/nros-orchestration-ir/tests
 - packages/core/nros-rmw/tests
 - packages/tooling/nros-platform-config/tests

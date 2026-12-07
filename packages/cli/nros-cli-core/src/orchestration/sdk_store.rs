@@ -3065,25 +3065,6 @@ mod phase365_tool_dir_tests {
         }
     }
 
-    /// phase-431 W3 — the index's `nros` smoke check asserts the CODEGEN
-    /// VERSION, because what a CLI emits is what makes it safe to install, so
-    /// `smoke` runs `bin/nros --codegen-version` rather than `--version`.
-    ///
-    /// The number describes the PINNED release, not this tree. RFC-0097 D7
-    /// decoupled them: a release records its own `codegen`, and the runtime
-    /// accepts a range (`NROS_CODEGEN_VERSION_MIN..=NROS_CODEGEN_VERSION`). This
-    /// test used to bind the row to the codegen the TREE emits, so the tree's
-    /// 14 -> 15 bump (phase-498 W3) was answered by editing the row to 15 while
-    /// it still pinned `0.5.0-nros2`, which emits 14: `nros setup --tool nros`
-    /// then built that release and failed its own smoke check.
-    ///
-    /// Two bindings, both against the row:
-    /// 1. the pinned release's codegen is one this tree's runtime ACCEPTS — a
-    ///    release outside the range could not build against it at all;
-    /// 2. it equals the codegen declared at `[tool.nros.source] ref`, the commit
-    ///    the release was cut from, read with `git show`. A clone without that
-    ///    commit (a shallow CI checkout) cannot answer, and says so; (1) still
-    ///    holds there.
     /// `NROS_CODEGEN_VERSION` at a commit cut before `codegen_version.range`
     /// existed, through `scripts/lib/codegen_range.py --legacy-rs`: the one
     /// reader of an old `codegen_version.rs`. `None` when the commit or the
@@ -3123,6 +3104,25 @@ mod phase365_tool_dir_tests {
         Some(max.parse().expect("a number"))
     }
 
+    /// phase-431 W3 — the index's `nros` smoke check asserts the CODEGEN
+    /// VERSION, because what a CLI emits is what makes it safe to install, so
+    /// `smoke` runs `bin/nros --codegen-version` rather than `--version`.
+    ///
+    /// The number describes the PINNED release, not this tree. RFC-0097 D7
+    /// decoupled them: a release records its own `codegen`, and the runtime
+    /// accepts a range (`NROS_CODEGEN_VERSION_MIN..=NROS_CODEGEN_VERSION`). This
+    /// test used to bind the row to the codegen the TREE emits, so the tree's
+    /// 14 -> 15 bump (phase-498 W3) was answered by editing the row to 15 while
+    /// it still pinned `0.5.0-nros2`, which emits 14: `nros setup --tool nros`
+    /// then built that release and failed its own smoke check.
+    ///
+    /// Two bindings, both against the row:
+    /// 1. the pinned release's codegen is one this tree's runtime ACCEPTS — a
+    ///    release outside the range could not build against it at all;
+    /// 2. it equals the codegen declared at `[tool.nros.source] ref`, the commit
+    ///    the release was cut from, read with `git show`. A clone without that
+    ///    commit (a shallow CI checkout) cannot answer, and says so; (1) still
+    ///    holds there.
     #[test]
     fn the_nros_smoke_check_expects_what_the_pinned_release_emits() {
         const RANGE: &str = crate::abi_guard::CODEGEN_RANGE_FILE;
