@@ -134,7 +134,7 @@ writes down the policy.
 ### W7 — nros13, the first monthly release (D6)
 
 - **Status:** OPEN (after nros12 publishes)
-- nros12 finishes under [phase-590](phase-590-nros12-release-plan.md). nros13's date is
+- nros12 finishes under [phase-590](archived/phase-590-nros12-release-plan.md). nros13's date is
   announced once nros12 publishes, and nros13 is cut under W4 and W5.
 - **Acceptance:** nros13 publishes from a branch that was never re-cut, and its lanes are
   measured on that branch.

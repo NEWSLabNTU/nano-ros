@@ -823,7 +823,7 @@ AN536) stay green.
 | S32Z network: board network file, VLAN, second interface (`network_config.cpp`, the last `PLATFORM_*` reader; the DHCP sleep in `board_network_hook.cpp`) | done: fixed in nano-ros for one interface with its VLAN (2879 resolved; a second interface is an open decision); the island names the file | issue 2879, I39 |
 | S32Z Zephyr module pins (`actuation_module/west.yml`: `cmsis`, `hal_nxp`, `zephyr-lang-rust` by hand) | done: fixed in nano-ros (2880 resolved); the island imports the fragment | issue 2880, I40 |
 | compile-time log floor (`common/logger/logger.hpp`, `CONFIG_LOG_LEVEL`, P4) | done: fixed in nano-ros (2881 resolved); the island dropped its gating | issue 2881, I41 |
-| a release past nros11 (branch `nano-ros` on `0.6.0-nros11`; everything else on `nano-ros-next` with a source CLI) | filed | issue 2882, I42; planned by [phase-590](phase-590-nros12-release-plan.md) |
+| a release past nros11 (branch `nano-ros` on `0.6.0-nros11`; everything else on `nano-ros-next` with a source CLI) | filed | issue 2882, I42; planned by [phase-590](archived/phase-590-nros12-release-plan.md) |
 | `halt` after `platform` on a "none" port is unreachable (island writes `sntp` alone, P5) | 2883 resolved | issue 2883, tracked by [phase-582](archived/phase-582-wall-clock-source.md) |
 | SNTP re-sync paced on guest time (`sntp_resync_interval_ms = 0` on every image, P5) | filed | issue 2884, tracked by [phase-582](archived/phase-582-wall-clock-source.md) |
 | CI long-run mode: start the image, say it is ready, keep it running for a scenario, grade `--forbid` for the whole run, stop it all on SIGTERM (the island polls `console.log` for its ready line by hand; GitHub #5489) | fixed on main: `--ready-expect`, `--ready-file` | issue 3111 (owner nros 175) |
@@ -928,10 +928,10 @@ AN536) stay green.
 
 ### I42 -- a release past nros11
 
-- **Issue:** [2882](../issues/2882-nros12-release-for-consumers.md).
+- **Issue:** [2882](../issues/archived/2882-nros12-release-for-consumers.md).
 - **What:** the next release cut once the release lanes are green. The plan
   (contents, blockers, steps, a recommended window) is
-  [phase-590](phase-590-nros12-release-plan.md), owned by its release
+  [phase-590](archived/phase-590-nros12-release-plan.md), owned by its release
   planner; the user sets the date. This phase supplies its island-shaped
   blocker (phase-590's B4, PR #4688).
 - **Acceptance:** a published release; the island folds `nano-ros-next` into
@@ -1323,7 +1323,7 @@ unowned.
 - [issue 2879](../issues/archived/2879-s32z270-rtu0-zephyr-no-board-network.md): `s32z270-rtu0-zephyr` declares no `[board.net]`, and no VLAN or second interface renders (I39, resolved).
 - [issue 2880](../issues/archived/2880-s32z270-rtu0-zephyr-no-west-downstream.md): `s32z270-rtu0-zephyr` has no `west-downstream.yml` (I40, resolved).
 - [issue 2881](../issues/archived/2881-rclcpp-log-min-severity-missing.md): no compile-time log floor, `RCLCPP_LOG_MIN_SEVERITY` (I41).
-- [issue 2882](../issues/2882-nros12-release-for-consumers.md): no release past nros11 (I42; planned by phase-590).
+- [issue 2882](../issues/archived/2882-nros12-release-for-consumers.md): no release past nros11 (I42; planned by phase-590).
 - [issue 2883](../issues/archived/2883-zephyr-clock-halt-unreachable-after-platform.md): `halt` after `platform` on a "none" port was unreachable and accepted (I43; homed in phase-582; resolved, superseded by RFC-0141 D1's amendment).
 - [issue 2884](../issues/archived/2884-sntp-resync-paced-on-guest-time.md): the SNTP re-sync interval runs on guest time (I44; homed in phase-582).
 - [issue 2871](../issues/archived/2871-census-for-entry-without-nano-ros.md): an owned entry that never starts nano-ros gets no census (I45; resolved by PR #4671).
