@@ -518,6 +518,7 @@ jobs:
       # it. `test` depends on `build-fixtures`, which re-visits the failed row;
       # the same wrapper keeps that rebuild from ending the step before nextest.
       - name: Test / e2e (${{ matrix.board }})
+        id: e2e
         if: ${{ !cancelled() && steps.build.outcome != 'skipped' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.run_e2e)) }}
         run: |
           source ./setup.bash
@@ -591,6 +592,31 @@ jobs:
             target/nros-evidence/*.jsonl
           if-no-files-found: ignore
           retention-days: 7
+
+      # phase-596 W8 (#5205) -- a red e2e step re-runs its failures solo on
+      # this runner, the only place whose fixtures can, and publishes the
+      # triage for lane-triage.py: FLAKE (passed solo) or DEFECT (failed solo
+      # too). After the junit upload, so that artifact stays the red run's.
+      # Classifies; never changes the verdict, which is the red run's.
+      - name: Solo re-run of the e2e failures (flake triage)
+        if: ${{ failure() && steps.e2e.outcome == 'failure' }}
+        continue-on-error: true
+        timeout-minutes: 45
+        env:
+          NROS_TRIAGE_LANE: nightly / ${{ matrix.board }}
+          NROS_TRIAGE_RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          NROS_SOLO_RERUN_MAX: "20"
+        run: |
+          source ./setup.bash
+          source /opt/ros/humble/setup.bash
+          just retest-failures-solo || true
+      - name: Publish the flake triage
+        if: ${{ failure() && steps.e2e.outcome == 'failure' }}
+        continue-on-error: true
+        uses: ./.github/actions/flake-triage
+        with:
+          job: ${{ matrix.board }}
+          report: target/nextest/*/flake-triage.md
 
       # The router logs a cell asked for (`ROUTER_SESSION_LOG_FILTER` makes
       # `ZenohRouter` write `test-logs/fixtures/zenohd-<port>.log`). The

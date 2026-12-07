@@ -3722,6 +3722,10 @@ fixture-cache-coverage:
 # wrote, so nobody has to reconstruct the failing set by hand.
 #
 # Output is the evidence line for a `.config/flake-quarantine.toml` entry.
+#
+# `NROS_SOLO_RERUN_MAX=<n>` (a CI lane sets it) skips the re-run when the red
+# run has more than n real failures: that many reds at once is a lane-wide
+# break, not contention, and re-running each alone would outlast the job.
 [group("test")]
 retest-failures-solo junit="":
     #!/usr/bin/env bash
@@ -3739,6 +3743,14 @@ retest-failures-solo junit="":
     if [ -z "$filter" ]; then
         echo "no real failures in $junit — nothing to re-run solo."
         exit 0
+    fi
+    max="${NROS_SOLO_RERUN_MAX:-}"
+    if [ -n "$max" ]; then
+        n="$(python3 scripts/test/failed-filterset.py "$junit" --names | wc -l)"
+        if [ "$n" -gt "$max" ]; then
+            echo "$n real failures, over NROS_SOLO_RERUN_MAX=$max: a lane-wide red, not a flake. No solo re-run."
+            exit 0
+        fi
     fi
     # #5204 — keep the RED run's junit: the solo run below rewrites the
     # default junit (and its junit-real.xml snapshot), and the triage compares

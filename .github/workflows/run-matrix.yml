@@ -285,6 +285,39 @@ jobs:
           path: ${{ runner.temp }}/nros-run-reports/
           if-no-files-found: ignore
           retention-days: 14
+      # phase-596 W8 (#5205) -- a red cell re-runs its failures solo on this
+      # runner, the only place whose fixtures can, and publishes the triage for
+      # lane-triage.py: FLAKE (passed solo) or DEFECT (failed solo too). After
+      # the upload, so the junit artifact stays the red run's; and it reads the
+      # junit `Collect` copied, which exists only if THIS run's cells wrote one
+      # (issue 1991: the tree keeps an earlier run's). Classifies; never
+      # changes the verdict, which is the red run's.
+      - name: Solo re-run of the failed cells (flake triage)
+        id: solo
+        if: ${{ failure() && steps.cells.outcome == 'failure' }}
+        continue-on-error: true
+        timeout-minutes: 60
+        env:
+          NROS_TRIAGE_LANE: run-matrix / tier 2 (1-wise matrix)
+          NROS_TRIAGE_RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          NROS_SOLO_RERUN_MAX: "20"
+        run: |
+          r="${{ runner.temp }}/nros-run-reports/target/nextest/default"
+          junit="$r/junit-real.xml"
+          [ -f "$junit" ] || junit="$r/junit.xml"
+          if [ ! -f "$junit" ]; then
+            echo "no junit written by this run: the cells never started, so nothing to re-run solo"
+            exit 0
+          fi
+          source ./activate.sh
+          just retest-failures-solo "$junit" || true
+      - name: Publish the flake triage
+        if: ${{ failure() && steps.cells.outcome == 'failure' }}
+        continue-on-error: true
+        uses: ./.github/actions/flake-triage
+        with:
+          job: tier 2 (1-wise matrix)
+          report: ${{ runner.temp }}/nros-run-reports/target/nextest/*/flake-triage.md
       - name: Sweep orphans and disk
         if: always()
         run: ./scripts/ci/runner-sweep.sh --provision || true
@@ -529,6 +562,39 @@ jobs:
           path: ${{ runner.temp }}/nros-run-reports/
           if-no-files-found: ignore
           retention-days: 14
+      # phase-596 W8 (#5205) -- a red cell re-runs its failures solo on this
+      # runner, the only place whose fixtures can, and publishes the triage for
+      # lane-triage.py: FLAKE (passed solo) or DEFECT (failed solo too). After
+      # the upload, so the junit artifact stays the red run's; and it reads the
+      # junit `Collect` copied, which exists only if THIS run's cells wrote one
+      # (issue 1991: the tree keeps an earlier run's). Classifies; never
+      # changes the verdict, which is the red run's.
+      - name: Solo re-run of the failed cells (flake triage)
+        id: solo
+        if: ${{ failure() && steps.cells.outcome == 'failure' }}
+        continue-on-error: true
+        timeout-minutes: 60
+        env:
+          NROS_TRIAGE_LANE: run-matrix / tier 1 (cells)
+          NROS_TRIAGE_RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          NROS_SOLO_RERUN_MAX: "20"
+        run: |
+          r="${{ runner.temp }}/nros-run-reports/target/nextest/default"
+          junit="$r/junit-real.xml"
+          [ -f "$junit" ] || junit="$r/junit.xml"
+          if [ ! -f "$junit" ]; then
+            echo "no junit written by this run: the cells never started, so nothing to re-run solo"
+            exit 0
+          fi
+          source ./activate.sh
+          just retest-failures-solo "$junit" || true
+      - name: Publish the flake triage
+        if: ${{ failure() && steps.cells.outcome == 'failure' }}
+        continue-on-error: true
+        uses: ./.github/actions/flake-triage
+        with:
+          job: tier 1 (cells)
+          report: ${{ runner.temp }}/nros-run-reports/target/nextest/*/flake-triage.md
       - name: Sweep orphans and disk
         if: always()
         run: ./scripts/ci/runner-sweep.sh --provision || true
@@ -775,6 +841,7 @@ jobs:
       # lane sets `final` for the same reason. A `lane_skip!` is a panic too, so
       # its one-line reason prints beside the real failures.
       - name: just ci matrix-nightly
+        id: cells
         if: ${{ !cancelled() && (steps.build.outcome == 'success' || steps.build.outcome == 'failure') }}
         env:
           NROS_TEST_FAILURE_OUTPUT: final
@@ -802,6 +869,39 @@ jobs:
           path: ${{ runner.temp }}/nros-run-reports/
           if-no-files-found: ignore
           retention-days: 14
+      # phase-596 W8 (#5205) -- a red cell re-runs its failures solo on this
+      # runner, the only place whose fixtures can, and publishes the triage for
+      # lane-triage.py: FLAKE (passed solo) or DEFECT (failed solo too). After
+      # the upload, so the junit artifact stays the red run's; and it reads the
+      # junit `Collect` copied, which exists only if THIS run's cells wrote one
+      # (issue 1991: the tree keeps an earlier run's). Classifies; never
+      # changes the verdict, which is the red run's.
+      - name: Solo re-run of the failed cells (flake triage)
+        id: solo
+        if: ${{ failure() && steps.cells.outcome == 'failure' }}
+        continue-on-error: true
+        timeout-minutes: 60
+        env:
+          NROS_TRIAGE_LANE: run-matrix / tier 2 nightly (pairwise cover)
+          NROS_TRIAGE_RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          NROS_SOLO_RERUN_MAX: "20"
+        run: |
+          r="${{ runner.temp }}/nros-run-reports/target/nextest/default"
+          junit="$r/junit-real.xml"
+          [ -f "$junit" ] || junit="$r/junit.xml"
+          if [ ! -f "$junit" ]; then
+            echo "no junit written by this run: the cells never started, so nothing to re-run solo"
+            exit 0
+          fi
+          source ./activate.sh
+          just retest-failures-solo "$junit" || true
+      - name: Publish the flake triage
+        if: ${{ failure() && steps.cells.outcome == 'failure' }}
+        continue-on-error: true
+        uses: ./.github/actions/flake-triage
+        with:
+          job: tier 2 nightly (pairwise cover)
+          report: ${{ runner.temp }}/nros-run-reports/target/nextest/*/flake-triage.md
       - name: Sweep orphans and disk
         if: always()
         run: ./scripts/ci/runner-sweep.sh --provision || true

@@ -238,12 +238,15 @@ Measured before R1 and after R4. Each item says which metric it moves.
     and a DEFECT). Its `[drill]` issues close as soon as they are filed;
   - `lane-triage.py --audit 24` runs after each scheduled triage and lists any red scheduled
     run of the last day that no issue names.
-- **Still to do.** After the release quiet window, a small follow-up PR adds the same solo
-  re-run step to the self-hosted release lanes (`nightly`, `run-matrix`'s cells): one
-  `.github/actions/flake-triage` step per job. It is part of this item's acceptance, since the
-  release lanes' reds must each get an issue that says FLAKE or DEFECT. Then the drill is
-  dispatched twice (`class=infra`, `class=verdict`) on the manager's go, after nros12 is
-  published and this lands.
+- **Release lanes (2026-12-07).** The same solo re-run and `.github/actions/flake-triage`
+  step now follow each red cell job of the release lanes: `nightly`'s per-board e2e job and
+  `run-matrix`'s three cell jobs (tier 1, tier 2, tier 2 nightly). Each runs after its junit
+  upload, so the uploaded junit stays the red run's. In `run-matrix` it reads the junit the
+  `Collect` step copied, which exists only if that run's cells wrote one (issue 1991).
+  `NROS_SOLO_RERUN_MAX=20` skips the re-run when more than 20 tests failed: that is a lane-wide
+  break, and re-running each alone would outlast the job.
+- **Still to do.** Dispatch the drill twice (`class=infra`, `class=verdict`) on the manager's
+  go, from a `drill/*` branch.
 - **Issue route.** lane-triage files GitHub issues with the workflow's own `GITHUB_TOKEN`
   (`issues: write`, `actions: write`, no `contents: write`, no auto-PR). That is already the
   post-W11e route, so nothing changes for it at W11e (manager ruling, 2026-12-05).
