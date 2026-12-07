@@ -304,8 +304,10 @@ def issue_status(num, root: str = ROOT) -> str | None:
 _REPORTED: set[str] = set()
 
 
-def _report_unverified(ref) -> None:
-    """One NOT VERIFIED line per reference per process, in the skip ledger."""
+def report_unverified(ref) -> None:
+    """Record `ref` as NOT VERIFIED (its mirror could not be read): one line
+    per reference per process, in the `nros_check_skip` ledger. A gate that
+    asked `issue_status()` and got `UNVERIFIED` calls this and goes on."""
     key = str(ref)
     if key in _REPORTED:
         return
@@ -336,7 +338,7 @@ def why_not_open(num, status_of=None):
     if st == "open":
         return None
     if st == UNVERIFIED:
-        _report_unverified(num)
+        report_unverified(num)
         return None
     return (
         f"is `{st}`" if st else "names no issue (no docs/issues file, and not in the mirror)"
@@ -497,6 +499,21 @@ def self_test() -> list[str]:
             chk("UNVERIFIED does not refuse",
                 why_not_open("#902", status_of=lambda n: (seen.append(n), UNVERIFIED)[1])
                 is None and seen == ["#902"])
+            # report_unverified writes one ledger line per reference.
+            import check_skip
+            calls: list[str] = []
+            real = check_skip.unverified
+            check_skip.unverified = lambda gate, why: calls.append(why)
+            try:
+                report_unverified("#903")
+                report_unverified("#903")
+                report_unverified("#904")
+            finally:
+                check_skip.unverified = real
+                _REPORTED.discard("#903")
+                _REPORTED.discard("#904")
+            chk("report_unverified records each reference once",
+                len(calls) == 2 and "#903" in calls[0] and "#904" in calls[1])
 
             # Malformed inputs are errors, not silence.
             write(MIGRATED, '{"old": 102, "number": 900}\n')

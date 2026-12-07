@@ -399,7 +399,7 @@ def baseline_issue_exists(ref, root=ROOT):
     """
     st = issue_status.issue_status(ref, str(root))
     if st == issue_status.UNVERIFIED:
-        issue_status.why_not_open(ref, status_of=lambda _r: st)  # NOT VERIFIED, ledger
+        issue_status.report_unverified(ref)
         return True
     return st is not None
 
