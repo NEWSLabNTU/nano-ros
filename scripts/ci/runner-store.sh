@@ -70,6 +70,8 @@ set -euo pipefail
 STORES=(cargo rustup local cmake sccache nros src)
 ROOT="${NROS_RUNNER_STORE_ROOT:-$HOME/nros-runner}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=scripts/lib/grep-q.sh
+. "$REPO_ROOT/scripts/lib/grep-q.sh"
 IMAGE="${NROS_RUNNER_IMAGE:-nano-ros-runner:local}"
 
 die() { echo "runner-store: $*" >&2; exit 1; }
@@ -209,11 +211,14 @@ retire() {
             echo "runner-store: would retire $s ($size): volume $v and $p"
         fi
     done
-    local d name
+    local d name names
     for d in "$ROOT"/jobs/*/; do
         [ -d "$d" ] || continue
         name="$(basename "$d")"
-        docker ps -a --filter "name=^${name}\$" --format '{{.Names}}' 2>/dev/null | grep -qx "$name" && continue
+        names="$(docker ps -a --filter "name=^${name}\$" --format '{{.Names}}' 2>/dev/null)" || names=""
+        # A grep that fails to run stops the script (nros_grep_q), never
+        # reads as "no such container" and drops a live job's dir.
+        if nros_grep_q -x "$name" <<<"$names"; then continue; fi
         if [ "$check" = --check ]; then
             echo "runner-store: would drop the orphaned job dir $d"
         else

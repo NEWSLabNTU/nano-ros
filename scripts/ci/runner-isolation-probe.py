@@ -88,7 +88,7 @@ def find(root: Path, name: str, depth: int = 6) -> list[Path]:
         dev = root.stat().st_dev
     except OSError:
         return hits
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):  # walk-ok: searches for UNTRACKED planted files, which git cannot list
         here = Path(dirpath)
         if len(here.relative_to(root).parts) >= depth:
             dirnames[:] = []
@@ -134,20 +134,22 @@ def check(run_id: str, first_runner: str, first_container: str) -> int:
     return 0
 
 
-def self_test() -> int:
+def self_test(quiet: bool = False) -> int:
     fails = []
 
     def case(label, want, env, argv):
         saved = {k: os.environ.get(k) for k in env}
         os.environ.update(env)
         try:
-            out = sys.stdout
+            out, err = sys.stdout, sys.stderr
             sys.stdout = open(os.devnull, "w")  # noqa: SIM115
+            if quiet:
+                sys.stderr = sys.stdout
             try:
                 rc = check(*argv) if argv[0] != "plant" else plant(argv[1])
             finally:
                 sys.stdout.close()
-                sys.stdout = out
+                sys.stdout, sys.stderr = out, err
         finally:
             for k, v in saved.items():
                 if v is None:
@@ -155,7 +157,8 @@ def self_test() -> int:
                 else:
                     os.environ[k] = v
         ok = rc == want
-        print(f"  {'ok  ' if ok else 'FAIL'} {label} (rc {rc}, wanted {want})")
+        if not (quiet and ok):
+            print(f"  {'ok  ' if ok else 'FAIL'} {label} (rc {rc}, wanted {want})")
         if not ok:
             fails.append(label)
 
@@ -202,7 +205,8 @@ def self_test() -> int:
                      "PROBE_TMP": f"{t}/c4/tmp", "RUNNER_NAME": "r1", "PROBE_CONTAINER": "c4",
                      "NROS_RUNNER_FRESH_WORK": "1"}
         case("an unrelated symlink is not followed", 0, via_other, ["42", "r1", first])
-    print(f"runner-isolation-probe self-test: {'OK' if not fails else 'FAILED'}")
+    if not (quiet and not fails):
+        print(f"runner-isolation-probe self-test: {'OK' if not fails else 'FAILED'}")
     return 1 if fails else 0
 
 
@@ -212,6 +216,12 @@ def main(argv: list[str]) -> int:
     if len(argv) == 2 and argv[0] == "plant":
         return plant(argv[1])
     if len(argv) == 4 and argv[0] == "check":
+        # The verdict's own negative control runs first, every time: a probe
+        # that could no longer see a leak would otherwise report isolation.
+        if self_test(quiet=True):
+            print("FAIL: the probe's self-test failed, so its verdict cannot be trusted",
+                  file=sys.stderr)
+            return 1
         return check(*argv[1:])
     print(__doc__, file=sys.stderr)
     return 2

@@ -367,7 +367,7 @@ self_test() {
 
     # An earlier job's output is removed, ignored or not (#5203: every job
     # starts clean); a tracked edit it left is undone.
-    printf 'build/\n' > "$tree/.git/info/exclude"
+    printf 'build/\n' > "$(git -C "$tree" rev-parse --path-format=absolute --git-path info/exclude)"
     mkdir -p "$tree/build" "$tree/gen"; echo out > "$tree/build/obj"; echo g > "$tree/gen/page.md"
     mkdir -p "$tree/nested" && git init -q "$tree/nested"
     echo junk >> "$tree/a.c"; rm "$tree/b.c"
