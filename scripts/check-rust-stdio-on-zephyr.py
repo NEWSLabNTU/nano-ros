@@ -125,7 +125,7 @@ def main() -> int:
         print(
             "\n  On Zephyr native_sim this does not print — it recurses in `zvfs_write`\n"
             "  until the stack is gone. A diagnostic that can kill the image it is\n"
-            "  diagnosing is worse than no diagnostic. See docs/issues/0589-*.md.\n"
+            "  diagnosing is worse than no diagnostic. See docs/issues/archived/0589-*.md.\n"
             f"  Genuinely unavoidable? mark the line `{ALLOW_MARK}` and say why."
         )
         return 1
