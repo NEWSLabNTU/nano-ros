@@ -42,7 +42,7 @@ issue per cause where the causes differ (CLAUDE.md, "Fix the CLASS").
 ## Acceptance
 
 The tier 2 job is green in a scheduled run. A release blocker:
-[phase-590](../../roadmap/archived/phase-590-nros12-release-plan.md) W1.
+[phase-590](../../roadmap/phase-590-nros12-release-plan.md) W1.
 
 ## Resolution (2026-11-25)
 
@@ -58,6 +58,6 @@ That tier 2 run is not green: it has two other real failures,
 `isr_wake_rtos::a_timer_interrupt_wakes_the_parked_executor_on_baremetal_mps2`,
 both QEMU wall-clock latency shares on baremetal mps2. Neither is one of this
 issue's five, and both are tracked as release blocker B31 in
-[phase-590](../../roadmap/archived/phase-590-nros12-release-plan.md). This issue's
+[phase-590](../../roadmap/phase-590-nros12-release-plan.md). This issue's
 acceptance ("tier 2 green in a scheduled run") moves to B31 with them, by the
 manager's ruling, so that one blocker owns the remaining red.

@@ -1,16 +1,15 @@
 ---
 id: 2882
 title: "No release past nros11: a consumer on the released CLI cannot take any fix since 2026-11-16, and no item tracks the next release"
-status: resolved
+status: open
 type: chore
 severity: medium
 area: [release, cli]
 related: [phase-478, 2645, 2770, 2771, phase-567, phase-590]
 found: 2026-11-23
-resolved: 2026-12-07
 ---
 
-**Home:** [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md)
+**Home:** [phase-478](../roadmap/phase-478-island-developer-experience-findings.md)
 I42. Consumer: the safety island (autoware-safety-island fork), branches
 `nano-ros` (release) and `nano-ros-next` (main).
 
@@ -56,12 +55,14 @@ recorded here while it is pending.
   together (or to a commit pin, I26), folds `nano-ros-next` into its default
   branch, and deletes the source-CLI path's use in CI.
 
-## Resolution (2026-12-07)
+## Progress (2026-12-07)
 
-`0.6.0-nros12` is published: release `nros-0.6.0-nros12` with its prebuilt CLI
-(`nros-linux-x86_64`), its `.sha256` and SBOM, and the starter images. That is the
-first acceptance item, and phase-590 W5 closes this issue on it. The second item
-is the island's own move (`nros-toolchain.toml`, `modules/nros` and `west.yml` to
-`0.6.0-nros12`, then `nano-ros-next` folded into its default branch). The manager routes
-it to the island's owner. The release's lanes, cut and known issues are in
-[phase-590](../../roadmap/archived/phase-590-nros12-release-plan.md).
+- [x] **A release past nros11 is published with its prebuilt CLI.** `0.6.0-nros12`
+  shipped as release `nros-0.6.0-nros12`, with `nros-linux-x86_64`, its `.sha256`
+  and SBOM, and the starter images. The lanes, cut and known issues are in
+  [phase-590](../roadmap/phase-590-nros12-release-plan.md).
+- [ ] **The island moves to it.** `nros-toolchain.toml`, `modules/nros` and
+  `west.yml` to `0.6.0-nros12` together (or a commit pin, I26), `nano-ros-next`
+  folded into the default branch, and the source-CLI path dropped from CI. Owner:
+  the island's session (asi 175), assigned by the manager on 2026-12-07. This issue
+  closes when that lands.

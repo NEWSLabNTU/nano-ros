@@ -37,7 +37,7 @@ Same family as issue 2772 (nucleo parameter-service heap overflowing RAM).
 ## Acceptance
 
 The row links and is walked in a scheduled nightly, or it is retired with a reason. A release
-blocker: [phase-590](../../roadmap/archived/phase-590-nros12-release-plan.md) W1.
+blocker: [phase-590](../../roadmap/phase-590-nros12-release-plan.md) W1.
 
 ## Resolution
 

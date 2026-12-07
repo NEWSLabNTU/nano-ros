@@ -32,7 +32,7 @@ fixed at its readiness edge, never re-rolled.
 ## Acceptance
 
 Green in a scheduled nightly. A release blocker:
-[phase-590](../../roadmap/archived/phase-590-nros12-release-plan.md) W1.
+[phase-590](../../roadmap/phase-590-nros12-release-plan.md) W1.
 
 ## Resolved (2026-11-23): a duplicate of issue 2777
 
