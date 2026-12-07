@@ -152,7 +152,7 @@ job_vol() { printf 'nros-runner-job-%s\n' "$1"; }
 # is removed inside a throwaway container AS the container uid: owner bits
 # apply to it, not the mask. No network, no capabilities, only that one
 # directory mounted. Returns non-zero, naming the path, if anything is left
-# (issue 5677).
+# (#5677).
 remove_tree() {
     local p="$1" uid
     [ -e "$p" ] || return 0
@@ -224,7 +224,7 @@ retire() {
         elif [ ! -d "$p" ]; then
             continue
         fi
-        # Issue 5676: `du` exits non-zero when it cannot read part of a tree
+        # #5676: `du` exits non-zero when it cannot read part of a tree
         # the container wrote, and an `|| echo 0` after the pipeline then
         # appended a second value. The size is a lower bound in that case.
         size=0
