@@ -28,9 +28,7 @@
 2 packages/testing/nros-tests/tests/legacy_files_forbidden.rs
 1 packages/testing/nros-tests/tests/nvidia_ivc_mock_wire_format.rs
 1 packages/testing/nros-tests/tests/px4_xrce.rs
-1 scripts/build/fixture-inventory.py
 1 scripts/check-book-links.py
-1 scripts/check-zephyr-fixture-rows.py
 1 .superpowers/sdd/progress.md
 1 tools/setup.sh
 1 zephyr/cmake/nano_ros_use_board.cmake
