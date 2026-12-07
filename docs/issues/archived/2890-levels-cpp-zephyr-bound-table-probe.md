@@ -35,7 +35,7 @@ C++ image, and why not this one.
 ## Acceptance
 
 The job is green in a scheduled `host-tests` run. A release blocker:
-[phase-590](../../roadmap/archived/phase-590-nros12-release-plan.md) W1.
+[phase-590](../../roadmap/phase-590-nros12-release-plan.md) W1.
 
 ## Resolved (2026-11-23): two causes, two fixes
 

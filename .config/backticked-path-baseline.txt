@@ -67,6 +67,7 @@
 2 docs/issues/2539-board-support-organization-open-questions.md
 1 docs/issues/2632-s32z270-freertos-rtd-variant.md
 2 docs/issues/2837-stock-templates-unbuilt-on-merge.md
+2 docs/issues/2882-nros12-release-for-consumers.md
 12 docs/issues/README.md
 1 docs/reference/retired-board-names.md
 6 docs/reference/sample-yaml-schema.md

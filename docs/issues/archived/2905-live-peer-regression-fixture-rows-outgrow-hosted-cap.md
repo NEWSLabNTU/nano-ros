@@ -31,7 +31,7 @@ barely changes from run to run (`ubuntu22/20261111.360` on both 11-18 and 11-19,
 prepass below, not the runner. The comment above
 `timeout-minutes` ("longest green 177.7 min") is out of date: 11-19 took 282 min end to end.
 A step this close to a fixed cap fails on any slow day, and `release-lanes-green`
-has no flake allowance, so this blocks a release ([phase-590](../../roadmap/archived/phase-590-nros12-release-plan.md) B16).
+has no flake allowance, so this blocks a release ([phase-590](../../roadmap/phase-590-nros12-release-plan.md) B16).
 
 ## Cause
 

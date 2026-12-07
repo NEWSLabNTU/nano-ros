@@ -38,7 +38,7 @@ before fixing.
 ## Acceptance
 
 `just build tier1` and `just build tier2-nightly` pass their linux stage in a scheduled
-`run-matrix` run. A release blocker: [phase-590](../../roadmap/archived/phase-590-nros12-release-plan.md) W1.
+`run-matrix` run. A release blocker: [phase-590](../../roadmap/phase-590-nros12-release-plan.md) W1.
 
 ## Resolution
 

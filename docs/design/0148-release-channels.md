@@ -176,7 +176,7 @@ documents nightly as opt-in. It says what a nightly promises (it passed
 
 ## D6 — nros12 is the last release cut the old way
 
-nros12 finishes under the current process ([phase-590](../roadmap/archived/phase-590-nros12-release-plan.md)).
+nros12 finishes under the current process ([phase-590](../roadmap/phase-590-nros12-release-plan.md)).
 nros13 is the first monthly release. Its date is announced once nros12
 publishes.
 
