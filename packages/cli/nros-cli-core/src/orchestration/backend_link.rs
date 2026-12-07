@@ -1267,7 +1267,8 @@ mod tests {
                 let p = e.unwrap().path();
                 if p.is_dir() {
                     stack.push(p);
-                } else if p.extension().is_some_and(|x| x == "rs") {
+                } else if p.to_string_lossy().ends_with(".rs") {
+                    // This crate's own sources, not a choice among languages.
                     let text = std::fs::read_to_string(&p).unwrap();
                     for (n, line) in text.lines().enumerate() {
                         if needle.is_match(line) {
