@@ -1332,7 +1332,7 @@ fn typed_param_override(
 }
 
 /// [`typed_param_override`], written into `out` IN PLACE — issue 2118.
-/// `false`, with `out` unspecified, where that returns `None`.
+/// `false`, with `out` untouched, where that returns `None`.
 ///
 /// Returning the value cost every caller two: the `Option` the callee builds
 /// and the binding the caller moves it into (17 KiB on Cortex-M3 for one
@@ -1343,55 +1343,82 @@ fn typed_param_override_into(
     declared: &nros_params::ParameterValue,
     out: &mut nros_params::ParameterValue,
 ) -> bool {
-    use nros_params::ParameterValue as V;
-    let boolean = |t: &str| match t {
-        "true" | "True" | "TRUE" => Some(true),
-        "false" | "False" | "FALSE" => Some(false),
-        _ => None,
-    };
-    // Issue 2104 -- the TYPE is decided first and the value built once. A
-    // chain of `Option<ParameterValue>`s (`.map(..).or_else(..)`) is one
-    // ~8 KiB temporary per link, in every caller this inlines into.
-    enum Typed {
-        Bool(bool),
-        Integer(i64),
-        Double(f64),
-        String,
+    match ParamOverride::typed(text, declared.param_type()) {
+        Some(typed) => {
+            typed.write(out);
+            true
+        }
+        None => false,
     }
-    let typed = match declared {
-        V::Bool(_) => match boolean(text) {
-            Some(b) => Typed::Bool(b),
-            None => return false,
-        },
-        V::Integer(_) => match text.parse::<i64>() {
-            Ok(i) => Typed::Integer(i),
-            Err(_) => return false,
-        },
-        V::Double(_) => match text.parse::<f64>() {
-            Ok(d) => Typed::Double(d),
-            Err(_) => return false,
-        },
-        V::String(_) => Typed::String,
-        V::NotSet => {
-            if let Some(b) = boolean(text) {
-                Typed::Bool(b)
-            } else if let Ok(i) = text.parse::<i64>() {
-                Typed::Integer(i)
-            } else if let Ok(d) = text.parse::<f64>() {
-                Typed::Double(d)
-            } else {
-                Typed::String
+}
+
+/// An argv override's text, typed by its declaration -- issue 2104: the
+/// TYPE is decided first and the value built once. A chain of
+/// `Option<ParameterValue>`s (`.map(..).or_else(..)`) is one ~8 KiB
+/// temporary per link, in every caller this inlines into.
+///
+/// Issue 2968 -- deciding is separate from writing, and a string past the
+/// store's bound is refused while deciding, so a refused override leaves the
+/// value it would have replaced untouched. That is what lets an override be
+/// applied to the declared default IN its store slot, with no second value.
+#[cfg(all(feature = "param-store", feature = "alloc"))]
+enum ParamOverride<'t> {
+    Bool(bool),
+    Integer(i64),
+    Double(f64),
+    String(&'t str),
+}
+
+#[cfg(all(feature = "param-store", feature = "alloc"))]
+impl<'t> ParamOverride<'t> {
+    /// `text` typed as `declared`. `None` when it does not parse as that
+    /// type, does not fit the store's string bound, or the type takes no
+    /// override yet (arrays). A `NotSet` declaration has no type to follow,
+    /// so the text decides: `true` / `false`, then an integer, then a double,
+    /// then a string -- the order rcl's YAML reading gives an unquoted scalar.
+    fn typed(text: &'t str, declared: nros_params::ParameterType) -> Option<Self> {
+        use nros_params::ParameterType as T;
+        let boolean = |t: &str| match t {
+            "true" | "True" | "TRUE" => Some(true),
+            "false" | "False" | "FALSE" => Some(false),
+            _ => None,
+        };
+        let string =
+            |t: &'t str| (t.len() <= nros_params::MAX_STRING_VALUE_LEN).then_some(Self::String(t));
+        match declared {
+            T::Bool => boolean(text).map(Self::Bool),
+            T::Integer => text.parse::<i64>().ok().map(Self::Integer),
+            T::Double => text.parse::<f64>().ok().map(Self::Double),
+            T::String => string(text),
+            T::NotSet => {
+                if let Some(b) = boolean(text) {
+                    Some(Self::Bool(b))
+                } else if let Ok(i) = text.parse::<i64>() {
+                    Some(Self::Integer(i))
+                } else if let Ok(d) = text.parse::<f64>() {
+                    Some(Self::Double(d))
+                } else {
+                    string(text)
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Write the typed override into `out`. Infallible: `typed` already
+    /// refused a string the store cannot hold.
+    fn write(self, out: &mut nros_params::ParameterValue) {
+        use nros_params::ParameterValue as V;
+        match self {
+            Self::Bool(b) => *out = V::Bool(b),
+            Self::Integer(i) => *out = V::Integer(i),
+            Self::Double(d) => *out = V::Double(d),
+            Self::String(t) => {
+                let fits = out.assign_string(t);
+                debug_assert!(fits, "ParamOverride::typed checked the string bound");
             }
         }
-        _ => return false,
-    };
-    match typed {
-        Typed::Bool(b) => *out = V::Bool(b),
-        Typed::Integer(i) => *out = V::Integer(i),
-        Typed::Double(d) => *out = V::Double(d),
-        Typed::String => return out.assign_string(text),
     }
-    true
 }
 
 #[cfg(test)]
@@ -16717,33 +16744,48 @@ impl<'s> Executor<'s> {
             .any(|o| o.name == name && o.node.as_deref().is_none_or(|n| n == node_name))
     }
 
-    /// The value the last matching argv override gives a declaration of
-    /// `name` on `node`, typed by `declared` and written into `out`; `false`
-    /// when no override applies and `declared` stands.
+    /// The text of the last argv override that names `name` on `node`, or
+    /// `None` when no override applies and the declared default stands.
     ///
-    /// An override whose text does not parse as the declared type is NOT
-    /// applied: it is logged at error severity, naming the parameter, the text
-    /// and the type, and the declared default stands (RFC-0015 §9.6 — "log +
-    /// ignore, never panic"). An array-typed declaration takes no override yet.
+    /// The caller types it by the declaration and applies it in place
+    /// (`ParamOverride`). One whose text does not parse as the declared type
+    /// is NOT applied: the caller logs it at error severity, naming the
+    /// parameter, the text and the type, and the declared default stands
+    /// (RFC-0015 §9.6 — "log + ignore, never panic"). An array-typed
+    /// declaration takes no override yet.
     ///
-    /// Issue 2104 -- `declared` is borrowed and only the override is
-    /// produced. Taking a clone of it and handing back a `(value, bool)` held
-    /// three ~8 KiB values across two frames (25.5 KiB on Cortex-M3). Issue
-    /// 2118 -- and the override is written into the caller's slot rather than
-    /// returned, which held two (17 KiB).
-    #[cfg(not(feature = "alloc"))]
-    fn argv_param_override(
+    /// Issue 2968 -- the TEXT, cloned, rather than a typed value: the typed
+    /// one was a ~8 KiB `ParameterValue` in the declaring frame (issues
+    /// 2104/2118 had already taken it from three to one), and the clone frees
+    /// the store to be borrowed for the slot the override is written into.
+    #[cfg(feature = "alloc")]
+    fn argv_param_override_text(
         &self,
-        _node: super::node_record::NodeId,
-        _name: &str,
-        _declared: &nros_params::ParameterValue,
-        _out: &mut nros_params::ParameterValue,
-    ) -> bool {
-        // Issue 1812 -- argv overrides are a hosted-edge input installed
-        // through `install_argv_params`, which is `alloc`-only.
-        false
+        node: super::node_record::NodeId,
+        name: &str,
+    ) -> Option<alloc::string::String> {
+        let state = self.params.as_deref()?;
+        if state.argv_overrides.is_empty() {
+            return None;
+        }
+        let node_name = self.node(node).map(|r| r.name.as_str()).unwrap_or("");
+        state
+            .argv_overrides
+            .iter()
+            .rev()
+            .find(|o| o.name == name && o.node.as_deref().is_none_or(|n| n == node_name))
+            .map(|o| o.value.clone())
     }
 
+    /// The argv override of `name` on `node`, typed by `declared` and written
+    /// into `out`; `true` when one applied. For a declaration whose value the
+    /// caller already holds (the descriptor path) — a plain declaration
+    /// applies its override in the store slot instead
+    /// ([`declare_parameter_overridden`](Self::declare_parameter_overridden)).
+    ///
+    /// An override whose text does not parse as the declared type is NOT
+    /// applied: it is logged at error severity and `out` is left untouched,
+    /// so the declared default stands (RFC-0015 §9.6).
     #[cfg(feature = "alloc")]
     fn argv_param_override(
         &self,
@@ -16752,32 +16794,33 @@ impl<'s> Executor<'s> {
         declared: &nros_params::ParameterValue,
         out: &mut nros_params::ParameterValue,
     ) -> bool {
-        let Some(state) = self.params.as_deref() else {
+        let Some(text) = self.argv_param_override_text(node, name) else {
             return false;
         };
-        if state.argv_overrides.is_empty() {
-            return false;
-        }
-        let node_name = self.node(node).map(|r| r.name.as_str()).unwrap_or("");
-        let Some(o) = state
-            .argv_overrides
-            .iter()
-            .rev()
-            .find(|o| o.name == name && o.node.as_deref().is_none_or(|n| n == node_name))
-        else {
-            return false;
-        };
-        let typed = typed_param_override_into(&o.value, declared, out);
+        let typed = typed_param_override_into(&text, declared, out);
         if !typed {
             nros_log::log_error!(
                 nros_log::get_logger("nros"),
                 "parameter override `{}:={}` is not a {:?}; the declared default stands",
                 name,
-                o.value,
+                text,
                 declared.param_type()
             );
         }
         typed
+    }
+
+    /// Issue 1812 -- argv overrides are a hosted-edge input installed
+    /// through `install_argv_params`, which is `alloc`-only.
+    #[cfg(not(feature = "alloc"))]
+    fn argv_param_override(
+        &self,
+        _node: super::node_record::NodeId,
+        _name: &str,
+        _declared: &nros_params::ParameterValue,
+        _out: &mut nros_params::ParameterValue,
+    ) -> bool {
+        false
     }
 
     /// Declare a parameter with a value on the executor's PRIMARY node.
@@ -16896,48 +16939,101 @@ impl<'s> Executor<'s> {
         name: &str,
         value: &nros_params::ParameterValue,
     ) -> bool {
+        self.declare_parameter_on_with(node, name, &mut |slot| slot.assign_from(value))
+    }
+
+    /// [`declare_parameter_on_ref`](Self::declare_parameter_on_ref) with the
+    /// declared value written straight into its store slot by `fill` -- issue
+    /// 2968, and THE declare path the borrowing spelling forwards to.
+    ///
+    /// Even a borrowed value needs a ~8 KiB `ParameterValue` in some caller's
+    /// frame. A declaration whose default the caller can WRITE (the
+    /// declarative runtime's source default, a scalar) holds none: `fill`
+    /// runs once, on the slot, and only when the name is free and a slot is.
+    /// A matching argv override is then applied to that slot in place.
+    #[must_use]
+    pub(crate) fn declare_parameter_on_with(
+        &mut self,
+        node: super::node_record::NodeId,
+        name: &str,
+        fill: &mut dyn FnMut(&mut nros_params::ParameterValue),
+    ) -> bool {
         self.ensure_parameter_store();
         // The argv override is a hosted-edge input and rare; its frame (which
-        // holds the typed override) is entered only when one applies, so the
-        // common path carries no second value.
+        // holds the override's text) is entered only when one applies.
         if self.has_argv_param_override(node, name) {
-            return self.declare_parameter_overridden(node, name, value);
+            return self.declare_parameter_overridden(node, name, fill);
         }
-        self.declare_parameter_resolved(node, name, value)
+        self.declare_parameter_resolved(node, name, fill)
     }
 
     /// Issue 2070 — the override branch of
-    /// [`declare_parameter_on_ref`](Self::declare_parameter_on_ref), in its
+    /// [`declare_parameter_on_with`](Self::declare_parameter_on_with), in its
     /// own frame.
+    ///
+    /// Issue 2968 -- the override is applied to the declared value IN its
+    /// slot, so this frame holds the override's text and no `ParameterValue`
+    /// (it held a second, typed one: 8,376-8,720 B on Cortex-A7/M3). An
+    /// override the declared type refuses leaves the slot as `fill` wrote it
+    /// and is logged, as before; it is decided only when the declaration
+    /// gets a slot, since a refused declaration has nothing to override.
+    #[cfg(feature = "alloc")]
     #[inline(never)]
     fn declare_parameter_overridden(
         &mut self,
         node: super::node_record::NodeId,
         name: &str,
-        declared: &nros_params::ParameterValue,
+        fill: &mut dyn FnMut(&mut nros_params::ParameterValue),
     ) -> bool {
-        // Issue 2118 -- the frame's one value, filled in place.
-        let mut value = nros_params::ParameterValue::NotSet;
-        if self.argv_param_override(node, name, declared, &mut value) {
-            self.declare_parameter_resolved(node, name, &value)
-        } else {
-            self.declare_parameter_resolved(node, name, declared)
+        let Some(text) = self.argv_param_override_text(node, name) else {
+            return self.declare_parameter_resolved(node, name, fill);
+        };
+        let mut refused = None;
+        let accepted = self.declare_parameter_resolved(node, name, &mut |slot| {
+            fill(slot);
+            let declared = slot.param_type();
+            match ParamOverride::typed(&text, declared) {
+                Some(typed) => typed.write(slot),
+                None => refused = Some(declared),
+            }
+        });
+        if let Some(declared) = refused {
+            nros_log::log_error!(
+                nros_log::get_logger("nros"),
+                "parameter override `{}:={}` is not a {:?}; the declared default stands",
+                name,
+                text,
+                declared
+            );
         }
+        accepted
     }
 
-    /// The store write and the reserved-name hook, for a value whose argv
-    /// override has already been applied.
+    /// Without `alloc` there are no argv overrides (issue 1812), so
+    /// `has_argv_param_override` never routes here.
+    #[cfg(not(feature = "alloc"))]
+    fn declare_parameter_overridden(
+        &mut self,
+        node: super::node_record::NodeId,
+        name: &str,
+        fill: &mut dyn FnMut(&mut nros_params::ParameterValue),
+    ) -> bool {
+        self.declare_parameter_resolved(node, name, fill)
+    }
+
+    /// The store write and the reserved-name hook, for a value `fill` writes
+    /// with its argv override (if any) already applied.
     fn declare_parameter_resolved(
         &mut self,
         node: super::node_record::NodeId,
         name: &str,
-        value: &nros_params::ParameterValue,
+        fill: &mut dyn FnMut(&mut nros_params::ParameterValue),
     ) -> bool {
         // phase-430 W2 — an application declaring `use_sim_time` itself wins
         // over the auto-declared default, so the placeholder leaves first.
         let yielded = self.yield_seeded_use_sim_time(node, name);
         let accepted = match &mut self.params {
-            Some(params) => params.server.declare_ref(node.into(), name, value),
+            Some(params) => params.server.declare_with(node.into(), name, fill),
             None => false,
         };
         if yielded && !accepted {

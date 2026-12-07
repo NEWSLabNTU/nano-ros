@@ -34,7 +34,7 @@ then `python3 scripts/check-max-frame.py --write-baseline --merge`.
 | ~~`Executor::register_lifecycle_services_named`~~ | ~~8,120 B~~ → 348 B | Zephyr C lifecycle images (mps2) | FIXED. Not the state machine: on the C backend a service handle is 648 B, the five were live in the frame at once, and passing them to `try_new_boxed` as an array copied them again (3,240 B); the `~/transition_event` publisher added ~600 B. The announcement queue is four small records and was not a factor. | The servers' allocation comes first; each service is created and written into it by an out-of-line helper (`put_lc_srv`, ≤ 1,660 B, called in turn, never nested), and the publisher and runtime state are built out of line too. `LifecycleRuntimeState::try_new_boxed` replaces a `Box::new` that aborted on an exhausted heap; that is now `TransportError::BadAlloc`. Measured on `build-cortex-m-ws-c-lifecycle-pair-xrce`; baseline row deleted. |
 | ~~`ExecutorSink::create_node`~~ | ~~17,856 B~~ → 1,696 B | bare-metal `baremetal-listener-serial` (mps2) | ALREADY FIXED, by issue 2992: the launch-seed loop that parsed each value into a local `ParameterValue` (~8 KiB) left this frame in phase-566 W4, and since then the store parses the text straight into its slot. The row stayed because the baseline is shrink-only and nothing lowers a row on its own. | Measured with `just build qemu` at main: `push {r4-r7, lr}` + `subw sp, #1676`; the row is deleted. The other nine bare-metal rows measure exactly their baseline size. |
 | `node_runtime::install_in_with_launch_params<T>` | 7.4-9.1 KB per node type | every Rust image | one instance per node type; already baselined for the in-tree types, new for `param_five_node`'s five | measure what the instance holds on the stack; likely the same by-value build |
-| ~~`Executor::register_action_client_raw`~~ | ~~6,888 B~~ → 552 B | C action client (FreeRTOS mps2) | FIXED, with the typed path (`create_entity` closure #6 on the Rust baremetal RTIC action client, 6,816 → 976 B). Not the core's buffers (issue 2360 had them in place already): the four endpoint handles (648 B each on the C backend) were created together and handed to the core by value, beside seven 256 B names. | The entry's region comes first; each endpoint is created and written into it in place by its own out-of-line writer (`put_ac_send_goal`, `put_ac_cancel_goal`, `put_ac_get_result`, `put_ac_feedback`, ≤ 1,960 B each, called in turn; one writer with a `match` measured 3,904 B, its arms' locals side by side). A failed endpoint drops the ones written before it and gives the region back (`abandon_pending_entry`), tested at each of the four positions on both paths. Measured on `action_bringup` (`freertos_action_client`, C; `baremetal_action_client_rtic`, Rust); three baseline rows deleted. `_sized`'s 9,424 B row on the Zephyr talker stays: it is expected to shrink the same way, but was not measured on that image, so the nightly confirms it before the row goes. |
+| ~~`Executor::register_action_client_raw`~~ | ~~6,888 B~~ → 552 B | C action client (FreeRTOS mps2) | FIXED, with the typed path (`create_entity` closure #6 on the Rust baremetal RTIC action client, 6,816 → 976 B). Not the core's buffers (issue 2360 had them in place already): the four endpoint handles (648 B each on the C backend) were created together and handed to the core by value, beside seven 256 B names. | The entry's region comes first; each endpoint is created and written into it in place by its own out-of-line writer (`put_ac_send_goal`, `put_ac_cancel_goal`, `put_ac_get_result`, `put_ac_feedback`, ≤ 1,960 B each, called in turn; one writer with a `match` measured 3,904 B, its arms' locals side by side). A failed endpoint drops the ones written before it and gives the region back (`abandon_pending_entry`), tested at each of the four positions on both paths. Measured on `action_bringup` (`freertos_action_client`, C; `baremetal_action_client_rtic`, Rust); three baseline rows deleted. `_sized`'s 9,424 B row on the Zephyr talker was expected to shrink the same way and measured 560 B there on 2026-12-07; its row is deleted (below). |
 | `Executor::pass` | 4,512 B | NuttX isr-wake image | not yet looked at | measure first |
 | FreeRTOS `app_task_entry_runtime` / `_bare` / `_sched_tasks`, mps2 `run_bare` | up to 10,056 B | board entries | generic over the user's app closure, which is inlined, AND the board's own boot bring-up / executor open / `init_hardware` inline beside it, so the frame is part ours, part the user's | call the user closure out of line (`#[inline(never)]` on a small trampoline): then the board's own frame is measurable on its own, and only the closure, which is the user's, needs a `[[frame_allow]]` |
 | `create_entity` closure (`out_of_line<...create_entity...>`) | 5,744 B | Zephyr Rust talker | grew 24 B since the baseline | with the registration-path work above |
@@ -66,6 +66,44 @@ tier2-nightly coordinates built for the freertos and zephyr modules.
 Each new key is a user type wrapped by a nano-ros generic. Issue 3072 stops that
 reading as a new frame. The fixes above shrink these rows with the rest of their
 families.
+
+### Fixed 2026-12-07: a parameter declaration builds its value in place
+
+A `ParameterValue` is about 8 KiB. Declaring a parameter built the default,
+any `--ros-args -p` override and the stored value as separate locals and moved
+them into the store, so the `create_entity` Parameter arm and the declare path
+under it each carried two or three of them.
+
+The declaration now fills the store slot in place.
+`ParameterServer::declare_with(node, name, fill)` hands the slot to a writer.
+`Executor::declare_parameter_on_with` is the entry the node runtime's Parameter
+arm calls. `declare_parameter_overridden` / `declare_parameter_resolved` write
+the override, or else the default, into that slot. An override whose text is
+not the declared type still logs and keeps the default (RFC-0015 §9.6).
+
+Before is the baseline row. After is `llvm-readobj --stack-sizes` over the
+image's `stack-floor/llc` objects, built from this change.
+
+| frame | image | before | after |
+| --- | --- | ---: | ---: |
+| `create_entity` closure s7 (the Parameter arm) | Zephyr Rust talker (`build-cortex-m-rust-talker-serial-zenoh`) | 16,880 B | 496 B |
+| `Executor::declare_parameter_overridden` | NuttX action client (`workspace-rust-nuttx-action-client`) | 8,720 B | 384 B |
+
+Four more rows fell below the cap in the same two builds. This change is not
+what shrank them, and they are deleted because the rule is that a row goes once
+its build measures it under 4,096 B:
+
+| frame | image | before | after | why |
+| --- | --- | ---: | ---: | --- |
+| `register_action_client_raw_sized` | Zephyr Rust talker | 9,424 B | 560 B | The action-client fix above, as that row expected. |
+| `create_entity` closure s6 (the action-client arm, which calls `put_ac_*`) | NuttX action client | 7,048 B | 1,232 B | The same fix. |
+| `Executor::ensure_parameter_store` | Zephyr Rust talker | 8,824 B | 816 B | Not explained. |
+| `parameter_services::read_parameter_value_into` | Zephyr Rust talker | 8,648 B | 80 B | Not explained. |
+
+Neither function's source changed after its row was written (2026-11-22/25),
+so the cause is outside them. Candidates are the stack-floor measurement
+itself or a Kconfig change in the image. A build of main would say which.
+Six baseline rows are deleted in this commit.
 
 ## Acceptance
 

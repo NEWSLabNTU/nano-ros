@@ -8,11 +8,6 @@
       "bytes": 4904
     },
     {
-      "function": "_RINvMNtNtC9nros_node8executor6actionNtNtB_4spin8Executor32register_action_client_raw_sizedKj400_KB_KB_E",
-      "image": "zephyr_talker_node_bringup@mps2-an385-zephyr (<zephyr-builds>/3.7/build-cortex-m-rust-talker-serial-zenoh/nros/stack-floor)",
-      "bytes": 9424
-    },
-    {
       "function": "_RINvMNtNtC9nros_node8executor6actionNtNtB_4spin8Executor32register_action_server_raw_sizedKj400_KB_KB_Kj4_E",
       "image": "action_bringup@mps2-an385-baremetal (examples/workspaces/rust/target-fixtures/baremetal-action-client-rtic/nros-stack-floor)",
       "bytes": 6128
@@ -133,16 +128,6 @@
       "bytes": 4544
     },
     {
-      "function": "_RINvNtC4nros12node_runtime11out_of_lineINtNtC4core6result6ResultuNtNtB_4node13NodeDeclErrorENCNvXB_NtB_12ExecutorSinkNtB_9FrameSink13create_entitys6_0E",
-      "image": "action_bringup@qemu-armv7a-nuttx (examples/workspaces/rust/target-fixtures/nuttx-action-client/nros-stack-floor)",
-      "bytes": 7048
-    },
-    {
-      "function": "_RINvNtC4nros12node_runtime11out_of_lineINtNtC4core6result6ResultuNtNtB_4node13NodeDeclErrorENCNvXB_NtB_12ExecutorSinkNtB_9FrameSink13create_entitys7_0E",
-      "image": "zephyr_talker_node_bringup@mps2-an385-zephyr (<zephyr-builds>/3.7/build-cortex-m-rust-talker-serial-zenoh/nros/stack-floor)",
-      "bytes": 16880
-    },
-    {
       "function": "_RINvNtC4nros12node_runtime29install_in_with_launch_paramspKpKpKpKpKpKpKpE",
       "image": "action_bringup@qemu-armv7a-nuttx (examples/workspaces/rust/target-fixtures/nuttx-action-client/nros-stack-floor)",
       "bytes": 7480
@@ -243,16 +228,6 @@
       "bytes": 4288
     },
     {
-      "function": "_RNvMNtNtC9nros_node8executor4spinNtB_8Executor22ensure_parameter_store",
-      "image": "zephyr_talker_node_bringup@mps2-an385-zephyr (<zephyr-builds>/3.7/build-cortex-m-rust-talker-serial-zenoh/nros/stack-floor)",
-      "bytes": 8824
-    },
-    {
-      "function": "_RNvMNtNtC9nros_node8executor4spinNtB_8Executor28declare_parameter_overridden",
-      "image": "action_bringup@qemu-armv7a-nuttx (examples/workspaces/rust/target-fixtures/nuttx-action-client/nros-stack-floor)",
-      "bytes": 8720
-    },
-    {
       "function": "_RNvMNtNtC9nros_node8executor4spinNtB_8Executor4pass",
       "image": "isr_wake_nuttx_qemu_arm_bringup@nuttx (packages/testing/nros-tests/bins/isr-wake-nuttx-qemu-arm/target/nros-stack-floor)",
       "bytes": 4512
@@ -266,11 +241,6 @@
       "function": "_RNvNtC21nros_board_mps2_an3854node13init_hardware",
       "image": "action_bringup@mps2-an385-baremetal (examples/workspaces/rust/target-fixtures/baremetal-action-client-rtic/nros-stack-floor)",
       "bytes": 6232
-    },
-    {
-      "function": "_RNvNtC9nros_node18parameter_services25read_parameter_value_into",
-      "image": "zephyr_talker_node_bringup@mps2-an385-zephyr (<zephyr-builds>/3.7/build-cortex-m-rust-talker-serial-zenoh/nros/stack-floor)",
-      "bytes": 8648
     },
     {
       "function": "_RNvYNtNtNtC9nros_node8executor4node4NodeNtNtC4nros4node15DeclarativeNode28declare_timer_with_autostart",

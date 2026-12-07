@@ -2312,12 +2312,20 @@ impl crate::node::FrameSink for ExecutorSink<'_> {
                 // the `unwrap_or` fallback kept its own copy in this frame:
                 // 24,960 B of main stack on thumbv7m for one declared
                 // parameter.
-                let mut value = nros_params::ParameterValue::NotSet;
-                param_default_into(metadata.parameter_default.as_ref(), &mut value);
+                //
+                // Issue 2968 -- and now none at all: the default is written
+                // straight into its store slot
+                // (`declare_parameter_on_with`), and every question asked
+                // before that (the contract check, the launch seed) needs only
+                // its TYPE. The ONE value this arm held was 8.3-16.9 KB of
+                // frame across the FreeRTOS, bare-metal and Zephyr images.
+                #[cfg(any(feature = "param-store", feature = "metadata-mode"))]
+                let default = metadata.parameter_default.as_ref();
                 // Issue 1419 — the declaration as the code made it, BEFORE the
                 // store answers and whether or not `param-services` gives this
                 // image a store at all: the census describes the code.
-                crate::census_hooks::on_param_declare(metadata.source_name.as_str(), &value);
+                #[cfg(feature = "metadata-mode")]
+                census_param_declare(metadata.source_name.as_str(), default);
                 // Phase 212.M-F.23 Wave 2 — declarative parameter dispatch on
                 // the single-node runtime. The first declared parameter lazily
                 // stands up the 6 ROS 2 parameter services for this executor's
@@ -2341,6 +2349,7 @@ impl crate::node::FrameSink for ExecutorSink<'_> {
                             .map_err(decl_err_from_node)?;
                     }
                     let name = metadata.source_name.as_str();
+                    let declared_type = param_default_type(default);
                     // phase-446 W6 -- the code must declare what the node's
                     // contract declares: the store was sized from it (W4). A
                     // node whose contract has no `params:` is not checked.
@@ -2348,9 +2357,9 @@ impl crate::node::FrameSink for ExecutorSink<'_> {
                         node_ns.as_str(),
                         node_name.as_str(),
                         name,
-                        value.param_type(),
+                        declared_type,
                     ) {
-                        let passed = nros_params::declared::type_name(value.param_type());
+                        let passed = nros_params::declared::type_name(declared_type);
                         match m.declared {
                             // phase-446 W6
                             None => nros_log::log_error!(
@@ -2388,7 +2397,7 @@ impl crate::node::FrameSink for ExecutorSink<'_> {
                     // Issue 2969 -- a launch seed for this name is adopted by
                     // the one store rule every language shares: kept if it has
                     // the declared type, refused naming the cause if not.
-                    match executor.adopt_launch_seed_on(node, name, value.param_type(), None) {
+                    match executor.adopt_launch_seed_on(node, name, declared_type, None) {
                         Some(Ok(())) => return Ok(()),
                         // Issue 3020 -- the parameter, both types and the fix.
                         Some(Err(nros_params::DeclarationError::LaunchValueTypeMismatch)) => {
@@ -2398,7 +2407,7 @@ impl crate::node::FrameSink for ExecutorSink<'_> {
                                     "{}",
                                     nros_params::LaunchTypeMismatch {
                                         name,
-                                        declared: value.param_type(),
+                                        declared: declared_type,
                                         launch,
                                     }
                                 );
@@ -2414,8 +2423,9 @@ impl crate::node::FrameSink for ExecutorSink<'_> {
                         }
                         None => {}
                     }
-                    if !executor.declare_parameter_on_ref(node, name, &value)
-                        && executor.get_parameter_on(node, name).is_none()
+                    if !executor.declare_parameter_on_with(node, name, &mut |slot| {
+                        param_default_into(default, slot)
+                    }) && executor.get_parameter_on(node, name).is_none()
                     {
                         // GitHub #4018 -- capacity and knob, not only "refused".
                         executor.report_parameter_refused(node, name);
@@ -2455,6 +2465,11 @@ impl crate::node::FrameSink for ExecutorSink<'_> {
 /// in the caller's frame. Writing through `out` keeps exactly one: the
 /// caller's. A string longer than the store's string capacity is `NotSet`, as
 /// before.
+// Issue 2968 -- reached only through a store or the census.
+#[cfg_attr(
+    not(any(feature = "param-store", feature = "metadata-mode")),
+    allow(dead_code)
+)]
 #[inline(never)]
 fn param_default_into(
     default: Option<&crate::node_metadata::ParameterDefault>,
@@ -2486,6 +2501,49 @@ fn param_default_into(
             | ParameterDefault::StringArray,
         ) => *out = ParameterValue::NotSet,
     }
+}
+
+/// The [`nros_params::ParameterType`] [`param_default_into`] writes for
+/// `default`, without building the ~8 KiB value -- issue 2968. Every question
+/// the declarative runtime asks before the store write (the contract check,
+/// the launch seed) needs only the type, and the value itself goes straight
+/// into its slot. Must agree with `param_default_into` on every default,
+/// including a string past the store's bound (`NotSet`); a test pins that.
+#[cfg_attr(not(feature = "param-store"), allow(dead_code))]
+fn param_default_type(
+    default: Option<&crate::node_metadata::ParameterDefault>,
+) -> nros_params::ParameterType {
+    use crate::node_metadata::ParameterDefault;
+    use nros_params::ParameterType;
+    match default {
+        Some(ParameterDefault::Bool(_)) => ParameterType::Bool,
+        Some(ParameterDefault::Integer(_)) => ParameterType::Integer,
+        Some(ParameterDefault::Double(_)) => ParameterType::Double,
+        Some(ParameterDefault::String(s))
+            if s.as_str().len() <= nros_params::MAX_STRING_VALUE_LEN =>
+        {
+            ParameterType::String
+        }
+        Some(
+            ParameterDefault::String(_)
+            | ParameterDefault::BoolArray
+            | ParameterDefault::IntegerArray
+            | ParameterDefault::DoubleArray
+            | ParameterDefault::StringArray,
+        )
+        | None => ParameterType::NotSet,
+    }
+}
+
+/// The census record of a declarative parameter (issue 1419), in its own
+/// frame: the recorder takes a `ParameterValue`, and only a `metadata-mode`
+/// (host) build records one, so no embedded image carries this value.
+#[cfg(feature = "metadata-mode")]
+#[inline(never)]
+fn census_param_declare(name: &str, default: Option<&crate::node_metadata::ParameterDefault>) {
+    let mut value = nros_params::ParameterValue::NotSet;
+    param_default_into(default, &mut value);
+    crate::census_hooks::on_param_declare(name, &value);
 }
 
 fn dispatch_into_cell(cell: &dyn CellView, cb_id: &str, payload: &[u8]) {
@@ -3831,6 +3889,55 @@ mod tests {
             convert(Some(&ParameterDefault::StringArray)),
             shown(&ParameterValue::NotSet)
         );
+    }
+
+    /// Issue 2968 -- the declarative runtime asks the contract and the launch
+    /// seed about the TYPE `param_default_type` names, then has
+    /// `param_default_into` write the value; the two must agree on every
+    /// default, or a parameter is checked as one type and stored as another.
+    #[test]
+    fn a_parameter_default_type_is_the_type_written() {
+        use crate::node_metadata::{MetadataString, ParameterDefault};
+        use nros_params::ParameterValue;
+        let check = |d: &ParameterDefault| {
+            let mut out = ParameterValue::Integer(7);
+            param_default_into(Some(d), &mut out);
+            assert_eq!(
+                param_default_type(Some(d)),
+                out.param_type(),
+                "default {d:?}"
+            );
+        };
+        for d in [
+            ParameterDefault::Bool(false),
+            ParameterDefault::Integer(1),
+            ParameterDefault::BoolArray,
+            ParameterDefault::IntegerArray,
+            ParameterDefault::DoubleArray,
+            ParameterDefault::StringArray,
+        ] {
+            check(&d);
+        }
+        for s in ["2.5", "not a number"] {
+            check(&ParameterDefault::Double(
+                MetadataString::try_from(s).unwrap(),
+            ));
+        }
+        // Up to and past the store's string bound, where the metadata string
+        // can hold it: past it, both answer `NotSet`.
+        let long = [b'x'; nros_params::MAX_STRING_VALUE_LEN + 1];
+        let long = core::str::from_utf8(&long).unwrap();
+        for s in [
+            "",
+            "hello",
+            &long[..nros_params::MAX_STRING_VALUE_LEN],
+            long,
+        ] {
+            if let Ok(t) = MetadataString::try_from(s) {
+                check(&ParameterDefault::String(t));
+            }
+        }
+        assert_eq!(param_default_type(None), nros_params::ParameterType::NotSet);
     }
 
     #[test]
