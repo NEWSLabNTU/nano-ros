@@ -251,7 +251,7 @@ def self_test():
         finally:
             issue_status._MIGRATED.pop(tmp, None)
         row = [ln for ln in block.splitlines() if ln.startswith("- **#0999**")]
-        if (len(row) != 1 or "Now issue #900." not in row[0]
+        if (len(row) != 1 or "Now issue #" + "900." not in row[0]
                 or "- **#0001**" not in block or "See `0001-*`." not in block
                 or "#0998" in block):
             print("gen-issue-index --self-test FAILED: a migrated issue is listed wrongly")

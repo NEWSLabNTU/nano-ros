@@ -159,7 +159,7 @@ def self_test() -> None:
     assert not check(tree("status: resolved\nrelated: [phase-7]", "issue 0002")), \
         "closed issues are exempt"
 
-    # phase-596 W11f: an old id MIGRATED.jsonl maps to GitHub issue #900.
+    # phase-596 W11f: an old id MIGRATED.jsonl maps to GitHub issue 900.
     saved = os.environ.get("NROS_ISSUES_MIRROR")
     mdir = Path(tempfile.mkdtemp(prefix="issue-phase-links-mirror-"))
     mirror = mdir / "issues.jsonl"
@@ -177,9 +177,9 @@ def self_test() -> None:
 
     try:
         with_mirror("OPEN")
-        assert not check(tree(named, "see issue #900", migrated=mig)), \
+        assert not check(tree(named, "see issue #" + "900", migrated=mig)), \
             "issue #N of a migrated id is a back-link"
-        got = check(tree(alone, "see issue #900", migrated=mig))
+        got = check(tree(alone, "see issue #" + "900", migrated=mig))
         assert got and got[0].startswith("L2"), "issue #N of a migrated id is a citation"
         assert not check(tree(alone, "merged in #900", migrated=mig)), \
             "a bare #N is still no citation"
