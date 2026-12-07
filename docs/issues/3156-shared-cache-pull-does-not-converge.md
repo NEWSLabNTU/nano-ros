@@ -1,0 +1,70 @@
+---
+id: 3156
+title: "The shared-cache pull never converges: pulled entries keep the NAS's old mtime, so sccache evicts them first"
+status: open
+type: bug
+severity: high
+area: [build, ci]
+related: [5202]
+found: 2026-12-08
+---
+## Seen
+
+On 175, three pulls about 1.5 h apart, with no interim env, each reported:
+
+    pull: 958766 entries missing in the last 7 days; fetching the newest 20000
+
+The missing count was the same every time. Two pulls ended `PARTIAL` at
+12000/20000 inside the 300 s budget. The third ended `PARTIAL` at
+8000/20000, after chunk 5/10 failed with rc 124 and "rsync receiver write
+error". So "the next pull fetches the rest" did not happen. 175's local
+cache dir was at 31 G, against the 30 G cap.
+
+## Measured
+
+**The NAS side holds every name, so it is not the cause.** On 2026-12-08, a
+read-only listing from 118 found 1,364,481 files (905.4 GiB) and 66 manifests
+from the last 7 days. Those manifests name 960,910 unique entries, and
+**0 are absent** from the NAS. All of the newest 20000 are present (14.9 GiB).
+So `--ignore-missing-args` is not silently skipping absent entries. 175's
+958,766 missing means it held about 2,100 of the 960,910 names locally.
+
+**sccache evicts the pulled entries first.** The pull ran rsync with `-a`,
+so every pulled entry kept its NAS upload time: days older than anything the
+host had built itself. sccache's disk cache is an LRU ordered by mtime, and
+it trims to `SCCACHE_CACHE_SIZE` on its next write. Measured with sccache
+0.17.0 on 118, in a scratch dir:
+- 20 "local" 1 MiB files (mtime now) and 20 "pulled" ones (mtime 3 days
+  ago), cap 30M;
+- starting the server trims nothing;
+- one compile (one write) trims to the cap: **11 pulled files evicted,
+  0 local**.
+
+A host at its cap therefore throws away what it just pulled at its first
+compile. The next pull finds the same newest names missing and fetches
+them again. That is the identical count.
+
+## Fix (this PR)
+
+Pulled entries land with the pull's time (`rsync --no-times` for entries,
+in both the manifest pull and the whole-tree fallback). Manifests keep their
+upload time, because the pull orders and filters by it. A pulled entry now
+ranks as just used, which is what it is. Two tests check that an entry
+uploaded 3 days earlier arrives with the pull's time; removing `--no-times`
+fails them.
+
+## Still open
+
+- **The receiver write error** on 175's third pull points at the local side:
+  disk, the cap, or permissions. It needs 175's `df`/`du` of its cache dir
+  and the full pull log, which have been asked for.
+- **"Missing" will not go to zero, by design.** The 7-day want-set is
+  960,910 entries, 625 GiB, against a 30 GiB local cap. A pull is useful when
+  it fetches what the host is about to build (the newest), and success is
+  the HIT rate, not the missing count. Re-measure after this lands: hits per
+  gate on 175 and 133, and whether a second pull's count now drops by what
+  the first fetched.
+- Fetching 20000 entries (about 15 GiB) into a 30 GiB cache evicts half of
+  the host's own working set, now that pulled entries are fresh. Whether the
+  cap or PULL_MAX should move is a measurement, not a guess. W6's
+  eviction PR (#5678) records the local cap and its basis.
