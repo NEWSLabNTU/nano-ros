@@ -5,7 +5,7 @@ status: open
 type: bug
 severity: medium
 area: [rmw, xrce, release]
-related: [2978]
+related: [2978, phase-595]
 found: 2026-12-07
 ---
 ## What happened
