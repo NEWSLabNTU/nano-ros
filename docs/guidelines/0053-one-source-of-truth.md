@@ -7,6 +7,7 @@ legacy:
 status: active
 source: []
 gate:
+- cli-embedded-files
 - fixture-row-readers
 - fixture-row-rmw
 - guideline-restated
