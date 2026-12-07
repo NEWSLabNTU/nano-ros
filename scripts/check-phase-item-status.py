@@ -58,41 +58,27 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "scripts", "lib"))
+import phase_doc  # noqa: E402 -- the ONE spelling of a mapped doc (phase-596 W11f)
+
 BASELINE = os.path.join(".config", "phase-item-status-baseline.txt")
 
 ITEM_RE = re.compile(r"^### (W\d+[a-z]?)\b.*$", re.M)
-# In a MAPPED doc every lettered item the migration read (phase-512's `H2`,
-# not only `W`) must have lost its status line; migrate-docs strips them all.
-MAPPED_ITEM_RE = re.compile(r"^### ([A-Z]\d+[a-z]?)\b.*$", re.M)
-NEXT_RE = re.compile(r"^#{2,3} ", re.M)
 STATUS_RE = re.compile(r"^- \*\*Status:\*\* ([A-Z]+)\b(.*)$", re.M)
-ANY_STATUS_RE = re.compile(r"^- \*\*Status:\*\*", re.M)
-TRACKING_RE = re.compile(r"^\*\*Tracking:\*\* #(\d+)\s*$", re.M)
-PHASE_RE = re.compile(r"^phase-(\d+)")
-MIGRATED = os.path.join("docs", "issues", "MIGRATED.jsonl")
 WORDS = {"OPEN", "DONE", "BLOCKED", "DROPPED"}
 NEEDS_REASON = {"DONE", "BLOCKED", "DROPPED"}
 
 
 def items(text, rx=ITEM_RE):
     """[(item id, section text)] in document order."""
-    out = []
-    for m in rx.finditer(text):
-        start = m.end()
-        nxt = NEXT_RE.search(text, start)
-        out.append((m.group(1), text[start: nxt.start() if nxt else len(text)]))
-    return out
+    return phase_doc.items(text, rx)
 
 
 def judge_doc(text, archived):
     """(unmarked item ids, hard errors)."""
     unmarked, errors = [], []
-    if TRACKING_RE.search(text):
-        for wid, body in items(text, MAPPED_ITEM_RE):
-            if ANY_STATUS_RE.search(body):
-                errors.append(f"{wid}: a status line in a doc with a Tracking line; the "
-                              f"tracking issue is the live status, so drop the line")
-        return unmarked, errors
+    if phase_doc.is_mapped(text):
+        return unmarked, phase_doc.mapped_item_errors(text)
     for wid, body in items(text):
         lines = STATUS_RE.findall(body)
         if not lines:
@@ -134,76 +120,6 @@ def read_baseline(root):
     return out
 
 
-def read_tracking(root):
-    """{phase: tracking issue number} from MIGRATED.jsonl's phase lines."""
-    out = {}
-    path = os.path.join(root, MIGRATED)
-    if os.path.isfile(path):
-        import json
-        with open(path, encoding="utf8") as fh:
-            for line in fh:
-                if line.strip():
-                    d = json.loads(line)
-                    if "phase" in d and "item" not in d and "old" not in d:
-                        out[int(d["phase"])] = int(d["number"])
-    return out
-
-
-def load_mirror(root):
-    """The last fetched issues mirror, or None (this gate never fetches)."""
-    sys.path.insert(0, os.path.join(ROOT, "scripts", "lib"))
-    try:
-        import issues_mirror
-        m = issues_mirror.load(root, fetch=False)
-    except Exception:  # noqa: BLE001 -- any failure to read is "not verified"
-        return None
-    return m if m.ok else None
-
-
-def judge_tracking(root, docs, mirror):
-    """(errors, notes) for rule 4 over [(name, rel, archived, text)]."""
-    errors, notes = [], []
-    want = read_tracking(root)
-    seen = set()
-    for name, rel, archived, text in docs:
-        got = TRACKING_RE.findall(text)
-        if not got:
-            continue
-        pm = PHASE_RE.match(name)
-        phase = int(pm.group(1)) if pm else None
-        if len(got) > 1:
-            errors.append(f"{rel}: {len(got)} Tracking lines, want one")
-            continue
-        num = int(got[0])
-        if phase not in want:
-            errors.append(f"{rel}: carries `**Tracking:** #{num}`, and MIGRATED.jsonl maps "
-                          f"no tracking issue for phase {phase}")
-            continue
-        if want[phase] != num:
-            errors.append(f"{rel}: carries `**Tracking:** #{num}`, MIGRATED.jsonl says "
-                          f"#{want[phase]}")
-            continue
-        seen.add(phase)
-        if mirror is None:
-            continue
-        row = mirror.get(num)
-        if row is None:
-            errors.append(f"{rel}: its tracking issue #{num} is not in the issues mirror")
-        else:
-            if "C-tracking" not in row.get("labels", []):
-                errors.append(f"{rel}: its tracking issue #{num} lacks the C-tracking label")
-            if archived and row.get("state") == "OPEN":
-                errors.append(f"{rel}: archived, and its tracking issue #{num} is still open")
-    for phase in sorted(set(want) - seen):
-        errors.append(f"MIGRATED.jsonl maps phase {phase} to #{want[phase]}, and no phase-"
-                      f"{phase} doc carries `**Tracking:** #{want[phase]}`")
-    if mirror is None and seen:
-        notes.append("NOT VERIFIED: the tracking issues' C-tracking label and an archived "
-                     "phase's closed issue (no issues mirror fetched here; "
-                     "`git fetch origin issues-mirror`)")
-    return errors, notes
-
-
 def measure(root):
     """name -> (rel, unmarked ids, errors)."""
     return {name: (rel, *judge_doc(text, archived)) for name, rel, archived, text in phase_docs(root)}
@@ -215,8 +131,8 @@ def judge(root, mirror="load"):
         return 1, ["found NO phase docs -- the gate would pass vacuously"]
     base = read_baseline(root)
     lines = []
-    t_errors, t_notes = judge_tracking(root, phase_docs(root),
-                                       load_mirror(root) if mirror == "load" else mirror)
+    t_errors, t_notes = phase_doc.judge_tracking(
+        root, phase_docs(root), phase_doc.load_mirror(root) if mirror == "load" else mirror)
     lines += [f"  {e}" for e in t_errors]
     for name in sorted(m):
         rel, unmarked, errors = m[name]
@@ -241,7 +157,7 @@ def judge(root, mirror="load"):
     total = sum(len(v[1]) for v in m.values())
     slack = sum(max(0, base.get(n, 0) - len(v[1])) for n, v in m.items())
     tail = f"; the baseline is {slack} above the tree (lower it with --update)" if slack else ""
-    mapped = sum(1 for _, _, _, t in phase_docs(root) if TRACKING_RE.search(t))
+    mapped = sum(1 for _, _, _, t in phase_docs(root) if phase_doc.is_mapped(t))
     return 0, [f"OK -- {len(m)} phase doc(s), {mapped} mapped to a tracking issue; "
                f"{total} unmarked item(s) baselined{tail}."] + t_notes
 
