@@ -101,7 +101,7 @@ Each rule lives in its guideline (`docs/guidelines/`, RFC-0147); the line here i
 - [GL-0057](docs/guidelines/0057-gate-can-fail-runs-and-says-not-verified.md) a gate can fail on its case, runs in a lane, and says NOT VERIFIED when blind
 - [GL-0038](docs/guidelines/0038-bootstrap-is-idempotent.md) bootstrap is idempotent and never uses `sudo`
 
-- Tiers: `just check fast` (a docs-only diff needs only this); `just ci gate` = compile + unit, no fixtures; `just ci` = tier 1, host fixtures; `just ci matrix` = tier 2, 1-wise over platform/lang/rmw/kind, when the diff touches `packages/core`, codegen or `cmake/` (`just build-test-fixtures lane=tier2` builds it); `just ci matrix-nightly` = pairwise; `just ci full` = tier 3, pre-release. Which jobs CI runs on a pull request and which on the merge group: AGENTS.md "Where each tier runs".
+- Tiers: `just check fast` (a docs-only diff needs only this); `just ci gate` = compile + unit, no fixtures; `just ci` = tier 1, host fixtures; `just ci matrix` = tier 2, 1-wise over platform/lang/rmw/kind; CI runs it daily, so run it locally to reproduce a tier-2 red (`just build-test-fixtures lane=tier2` builds it); `just ci matrix-nightly` = pairwise; `just ci full` = tier 3, pre-release. Which jobs CI runs on a pull request and which on the merge group: AGENTS.md "Where each tier runs".
 
 ### Code
 
