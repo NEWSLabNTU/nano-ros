@@ -15,10 +15,11 @@ A red is never re-rolled into a green. The solo re-run that
     filter that matched nothing). No classification; read the log.
 
 This prints a Markdown report, and for every PASSED SOLO test a TOML entry
-ready to paste. The `issue` field is left as `NNNN`, because an issue id is
-reserved on origin by `just issue-new` and never invented here.
-`check-flake-quarantine` refuses the placeholder, so an entry cannot land
-without one.
+ready to paste. The `issue` field is left as the placeholder `#N`, because
+the issue is a GitHub issue (the lane triage's, phase-596 W8, or one opened by
+hand) and a number is never invented here. `check-flake-quarantine` refuses
+the placeholder (it takes `#<digits>` or an old 4-digit id), so an entry
+cannot land without a real one.
 
 Usage:
   flake-triage.py RED_JUNIT SOLO_JUNIT [--lane NAME] [--run URL] [--today YYYY-MM-DD]
@@ -95,16 +96,16 @@ def report(rows, lane: str, run: str, today: datetime.date) -> str:
         exp = today + datetime.timedelta(days=EXPIRY_DAYS)
         where = f" in {lane}" if lane else ""
         at = f" ({run})" if run else ""
-        lines += ["", f"{len(flakes)} FLAKE(S): passed solo. Within the hour, reserve an "
-                  "issue (`just issue-new <slug>`), fill `issue`, and land these entries "
-                  "in `.config/flake-quarantine.toml`. Then fix the race: the 2026-11-02 "
+        lines += ["", f"{len(flakes)} FLAKE(S): passed solo. Within the hour, put the "
+                  "GitHub issue's number in `issue` (the lane triage's issue, or open "
+                  "one), and land these entries in `.config/flake-quarantine.toml`. Then fix the race: the 2026-11-02 "
                   "ruling is to fix it, never re-roll it.", "", "```toml"]
         for cls, name, _, r, s in flakes:
             lines += [
                 "[[quarantined]]",
                 f'test = "{name}"',
                 f'binary = "{cls}"',
-                'issue = "NNNN"',
+                'issue = "#N"',
                 f'added = "{today.isoformat()}"',
                 f'expires = "{exp.isoformat()}"',
                 f'evidence = "failed{where}{at} after {_secs(r)}; passed solo '
@@ -144,7 +145,7 @@ def self_test(quiet: bool = False) -> int:
         ("an entry is drafted for the flake only",
          text.count("[[quarantined]]") == 1 and 'test = "flaky"' in text),
         ("the entry carries the issue placeholder, never an invented id",
-         'issue = "NNNN"' in text),
+         'issue = "#N"' in text),
         ("the entry expires 14 days out", 'expires = "2026-12-16"' in text),
         ("the evidence names both timings", "after 61.0 s" in text and "in 3.8 s" in text),
     ]

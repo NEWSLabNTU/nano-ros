@@ -1520,6 +1520,9 @@ cli-tests:
     # build failure is red. Here because this is the merge-gating lane that
     # first depended on it.
     bash tests/gate-nextest-tests.sh
+    # #5204 acceptance -- a planted start race is red in parallel, passes
+    # solo, and the triage drafts the one quarantine entry the gate accepts.
+    bash tests/flake-start-race-acceptance.sh
     # #5204 follow-up -- under nextest with a junit, so a quarantined flake
     # (issue 3080) is demoted here too; doctests run separately, as nextest
     # runs none.
