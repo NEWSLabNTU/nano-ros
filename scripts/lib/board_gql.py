@@ -41,6 +41,11 @@ def permission_problem(errors: list, raw: str = "") -> str | None:
     if not texts and raw:
         texts = [raw]
     for t in texts:
+        # A secondary rate limit is a 403 too ("forbidden"); it is a wait,
+        # not a missing permission, so it must never send the operator to the
+        # App's settings.
+        if "rate limit" in t.lower():
+            continue
         if any(d in t.lower() for d in DENIED):
             return f"{PERMISSION_HINT} (GitHub said: {t.strip()[:200]})"
     return None
@@ -77,6 +82,9 @@ def self_test() -> int:
         ("a denial seen only in gh's stderr is recognised too",
          permission_problem([], "gh: Resource not accessible by integration (HTTP 403)")
          is not None),
+        ("a secondary rate limit (a 403 too) is not called a permission problem",
+         permission_problem([], "gh: You have exceeded a secondary rate limit (HTTP 403 "
+                                "Forbidden)") is None),
         ("an ordinary GraphQL error is not called a permission problem",
          permission_problem([{"type": "NOT_FOUND", "message": "Could not resolve to a node"}])
          is None),

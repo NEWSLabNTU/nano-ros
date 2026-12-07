@@ -997,8 +997,12 @@ jobs:
       contents: read
     concurrency:
       # One writer at a time: a sweep and an event on the same item must not
-      # interleave their reads and writes. Never cancelled: a cut-short run
-      # would leave the board behind until the next.
+      # interleave their reads and writes. A RUNNING job is never cancelled,
+      # but GitHub drops a PENDING one when a newer run queues behind it, so
+      # during a burst of issue events most runs read "cancelled": benign, as
+      # the next run and the 10-minute sweep recompute every Status. (The
+      # claim job's board write is outside this group and may interleave; it
+      # is recomputed the same way.)
       group: board-status
       cancel-in-progress: false
     if: >-
