@@ -47,6 +47,8 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "scripts", "lib"))
+import issue_status  # noqa: E402
 
 # A tracked-but-absent target that is CORRECT for a reader. Each entry needs a
 # reason, because an exemption list is how a gate stops being one.
@@ -127,6 +129,11 @@ def dead_links(root, files, tracked, dirs):
             p = os.path.normpath(os.path.join(os.path.dirname(f), target))
             if p in tracked or p in dirs or p in EXEMPT:
                 continue
+            # phase-596 W11f: an old issue file whose id MIGRATED.jsonl maps
+            # IS that GitHub issue; the link resolves through the migration
+            # record until the sweep that rewrites old ids reaches it.
+            if issue_status.migrated_path(p, root) is not None:
+                continue
             line = text[:m.start()].count("\n") + 1
             out.append((f, line, target, p))
     return out
@@ -200,6 +207,8 @@ def dead_paths(root, files, tracked, dirs, ignored=git_ignored):
             if any(os.path.normpath(os.path.join(b, t)) in tracked
                    or os.path.normpath(os.path.join(b, t)) in dirs for b in bases):
                 continue
+            if issue_status.migrated_path(t, root) is not None:
+                continue  # a migrated issue's old path (phase-596 W11f)
             cands.append((f, text[:off].count("\n") + 1, tok))
     # Ask with the trailing `/` too: a `sdk/` ignore rule matches a directory
     # only when the path says it is one.
@@ -367,6 +376,19 @@ def self_test(quiet=False):
         got = check("[dir](../issues/archived)\n")
         assert got == [], f"a directory link must not fire; got {got}"
 
+        # phase-596 W11f: an issue MIGRATED.jsonl maps resolves through it, the
+        # file moved or gone; an unmapped one still fires (the 1085 shape above).
+        with open(os.path.join(tmp, "docs", "issues", "MIGRATED.jsonl"), "w") as fh:
+            fh.write('{"old": "0836", "number": 5301, "title": "b"}\n')
+        issue_status._MIGRATED.clear()
+        try:
+            got = check("see [#0836](../issues/0836-b.md)\n")
+            assert got == [], f"a link to a migrated issue must resolve; got {got}"
+            got = check("see [#0835](../issues/0835-a.md)\n")
+            assert len(got) == 1, f"an unmigrated moved link must still fire; got {got}"
+        finally:
+            issue_status._MIGRATED.clear()
+
     # The backticked-path pass (issue 3144).
     with tempfile.TemporaryDirectory() as tmp:
         for d in ("docs/roadmap/archived", "packages/a/tests"):
@@ -403,6 +425,18 @@ def self_test(quiet=False):
         ]:
             got = paths(body)
             assert got == [], f"{why} must not fire; got {got}"
+        # phase-596 W11f: a backticked path to a migrated issue resolves.
+        os.makedirs(os.path.join(tmp, "docs", "issues"))
+        with open(os.path.join(tmp, "docs", "issues", "MIGRATED.jsonl"), "w") as fh:
+            fh.write('{"old": "0836", "number": 5301, "title": "b"}\n')
+        issue_status._MIGRATED.clear()
+        try:
+            got = paths("see `" + "/".join(("docs", "issues", "0836-b.md")) + "`\n")
+            assert got == [], f"a backticked migrated issue path must resolve; got {got}"
+            got = paths("see `" + "/".join(("docs", "issues", "0837-c.md")) + "`\n")
+            assert len(got) == 1, f"an unmigrated backticked issue path must fire; got {got}"
+        finally:
+            issue_status._MIGRATED.clear()
         got = paths("see `packages/b/out/`\n", ignored={"packages/b/out/"})
         assert got == [], f"a gitignored path must not fire; got {got}"
         # The ratchet: rising above the baseline fails, at or below passes.
@@ -430,7 +464,7 @@ def self_test(quiet=False):
         assert is_dated_record(path) is dated, f"is_dated_record({path!r}) should be {dated}"
 
     if not quiet:
-        print("check-markdown-links self-test: OK (37 case(s))")
+        print("check-markdown-links self-test: OK (41 case(s))")
     return 0
 
 
