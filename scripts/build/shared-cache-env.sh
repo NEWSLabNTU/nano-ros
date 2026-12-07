@@ -23,6 +23,7 @@
 #   SCCACHE_SERVER_PORT  NROS_SHARED_CACHE_PORT, default 4400 + uid % 1000
 #   SCCACHE_DIR          NROS_SHARED_CACHE_DIR, default ~/.cache/sccache-nano-ros
 #   SCCACHE_BASEDIRS     from the config
+#   SCCACHE_CACHE_SIZE   kept if set, else NROS_SHARED_CACHE_SIZE, default 30G
 # Off: nothing is touched, and builds use whatever sccache setup they had.
 nros_shared_cache_env() {
     local conf="${XDG_CONFIG_HOME:-$HOME/.config}/nano-ros/shared-cache.env"
@@ -47,5 +48,10 @@ nros_shared_cache_env() {
     if [ -z "$uid" ] && command -v id >/dev/null 2>&1; then uid="$(id -u)"; fi
     case "$uid" in ''|*[!0-9]*) uid=0 ;; esac
     export SCCACHE_SERVER_PORT="${NROS_SHARED_CACHE_PORT:-$((4400 + uid % 1000))}"
+    # The local cap, so a server started OUTSIDE `just` (the pull restarts
+    # it) caps where the justfile's does, not at sccache's own 10G default
+    # (issue 3156: 175's env had none, with 31G on disk). An explicit
+    # SCCACHE_CACHE_SIZE wins; NROS_SHARED_CACHE_SIZE sets it per host.
+    export SCCACHE_CACHE_SIZE="${SCCACHE_CACHE_SIZE:-${NROS_SHARED_CACHE_SIZE:-30G}}"
     export NROS_SHARED_CACHE_ON=1
 }

@@ -76,6 +76,10 @@ touch -d '3 days ago' "$t/remote/extra"  # uploaded long ago (issue 3156)
 echo stray >"$t/remote/stray"
 sc "$t/a" pull
 check "pull brings an entry another host's manifest names" '[ -f "$t/a/extra" ]'
+# sccache evicts any old file under SCCACHE_DIR (issue 3156), so the sync's
+# own state (manifests, marker, stamps) lives in a sibling dir, never inside.
+check "the sync's state is beside the cache dir, nothing of it inside (issue 3156)" \
+    '[ -d "$t/a.sync/manifests" ] && [ -z "$(find "$t/a" -name ".nros-shared-cache-*" -o -name "*.list" | head -1)" ]'
 # sccache's LRU is by mtime: a pulled entry carrying the NAS's upload time
 # would be evicted first at the cap (issue 3156). It lands with the pull time.
 check "a pulled entry lands with the pull's time, not the remote's (sccache LRU, issue 3156)" '[ $(( $(date +%s) - $(stat -c %Y "$t/a/extra") )) -lt 600 ]'
@@ -226,6 +230,17 @@ NROS_SHARED_CACHE_PUSH= GITHUB_ACTIONS=true sc "$t/w2" push
 check "a runner job pushes" '[ -f "$t/remote6/u/ours" ]'
 NROS_SHARED_CACHE_PUSH=0 GITHUB_ACTIONS=true sc "$t/w2" push
 check "NROS_SHARED_CACHE_PUSH=0 turns a runner off" 'has "$t/err" "pull-only"'
+
+# A host that synced before the move keeps its marker (issue 3156).
+mkdir -p "$t/mig"; : >"$t/mig/.nros-shared-cache-synced"
+sc "$t/mig" pull
+check "an old in-cache marker moves beside the cache, once" '[ -e "$t/mig.sync/synced" ] && [ ! -e "$t/mig/.nros-shared-cache-synced" ]'
+# The local cap outside `just`: a server the pull restarts caps at 30G, not
+# sccache's own 10G default (issue 3156); an explicit value wins.
+cap="$(env -u SCCACHE_CACHE_SIZE XDG_CONFIG_HOME="$t/cfg" bash -c '. "$1/scripts/build/shared-cache-env.sh"; nros_shared_cache_env; echo "$SCCACHE_CACHE_SIZE"' _ "$here")"
+check "the shared cache sets a local cap by default (30G)" '[ "$cap" = 30G ]'
+cap="$(env SCCACHE_CACHE_SIZE=99G XDG_CONFIG_HOME="$t/cfg" bash -c '. "$1/scripts/build/shared-cache-env.sh"; nros_shared_cache_env; echo "$SCCACHE_CACHE_SIZE"' _ "$here")"
+check "an explicit SCCACHE_CACHE_SIZE wins" '[ "$cap" = 99G ]'
 
 # An inherited setting cannot reach the script under test (see the top).
 leak="$(env NROS_SHARED_CACHE_TIMEOUT=1 NROS_SHARED_CACHE_PULL_TIMEOUT=1 SCCACHE_DIR=/x \
