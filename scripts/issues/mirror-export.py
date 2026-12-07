@@ -285,10 +285,29 @@ def self_test() -> int:
     if not (rc == 3 and rows[0]["board"] is None and len(rows) == 4
             and all(r["fields"] is None for r in rows[1:]) and rc_ok == 0):
         bad.append("a failed board read publishes the issues with board null and exits 3")
+    # the other ways it fails: gh's HTTP error, an answer that is not JSON,
+    # one missing the data asked for
+    def raising(exc):
+        def fn(owner, number, token):
+            raise exc
+        return fn
+    others = [subprocess.CalledProcessError(1, ["gh", "api", "graphql"], "", "HTTP 403"),
+              ValueError("Expecting value"), KeyError("data")]
+    with tempfile.TemporaryDirectory() as d:
+        saved, sys.stdout, sys.stderr = (sys.stdout, sys.stderr), open(os.devnull, "w"), open(os.devnull, "w")
+        try:
+            rcs = [export("o/r", os.path.join(d, f"x{i}"), "o/1", "t",
+                          fetch_fn=lambda repo: nodes, board_fn=raising(e))
+                   for i, e in enumerate(others)]
+        finally:
+            sys.stdout.close(), sys.stderr.close()
+            sys.stdout, sys.stderr = saved
+    if rcs != [3, 3, 3]:
+        bad.append(f"an HTTP error or a bad answer from the board read is exit 3 too (got {rcs})")
     if bad:
         print("mirror-export self-test: FAILED: " + ", ".join(bad), file=sys.stderr)
         return 1
-    print("mirror-export self-test: OK (12 checks)")
+    print("mirror-export self-test: OK (13 checks)")
     return 0
 
 
@@ -328,8 +347,12 @@ def export(repo: str, out: str, board_arg: str | None, token: str,
         try:
             title, items = board_fn(owner, int(num), token)
             board = {"owner": owner, "number": int(num), "title": title}
-        except (SystemExit, RuntimeError) as e:
-            failed = str(e)
+        # Every way a board read fails: no board or no access (SystemExit), an
+        # HTTP 401/403/5xx from `gh api` (CalledProcessError, check=True), an
+        # answer that is not the JSON asked for (ValueError, KeyError, TypeError).
+        except (SystemExit, RuntimeError, subprocess.CalledProcessError, ValueError,
+                KeyError, TypeError) as e:
+            failed = f"{type(e).__name__}: {e}"
             items = None
     now = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     text = render(repo, fetch_fn(repo), now, board, items)
