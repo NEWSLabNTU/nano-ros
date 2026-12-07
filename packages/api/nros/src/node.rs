@@ -489,7 +489,7 @@ pub(crate) trait FrameSink {
     fn create_entity(
         &mut self,
         executor: &mut crate::Executor<'static>,
-        metadata: EntityMetadata,
+        metadata: &mut EntityMetadata,
     ) -> NodeResult<()>;
 
     /// Record one callback effect.
@@ -644,9 +644,11 @@ impl FrameSink for RecordSink<'_> {
     fn create_entity(
         &mut self,
         _executor: &mut crate::Executor<'static>,
-        metadata: EntityMetadata,
+        metadata: &mut EntityMetadata,
     ) -> NodeResult<()> {
-        self.recorder.create_entity(metadata)
+        // The host probe's recorder keeps its own copy; `NodeRuntime` is public
+        // and takes the value.
+        self.recorder.create_entity(metadata.clone())
     }
 
     fn record_callback_effect(
@@ -1016,6 +1018,35 @@ impl Drop for NodeContext<'_> {
     }
 }
 
+/// Build one entity's metadata and declare it, in a frame of its own (issue 2968).
+///
+/// An [`EntityMetadata`] is about 1.8 KiB. Every typed declaration on
+/// [`DeclarativeNode`] is generic, so it inlines into the component's
+/// `register`, and `register` inlines into the install seam. When each site
+/// built its metadata itself and handed it on by value, the install frame
+/// carried two copies of it and its string temporaries (7.5 to 9.1 KB on
+/// 32-bit targets). Here the value is built once, out of line, and travels on
+/// by reference, so the caller's frame holds only the spec.
+///
+/// `fill` sets the fields the site adds after the spec's defaults. `source` is
+/// the declaration's call site: this function is `#[track_caller]`, as every
+/// declaration is, so it names the user's line. It is also stored as the
+/// entity's `source`.
+#[cfg(feature = "rmw-cffi")]
+#[track_caller]
+#[inline(never)]
+fn declare_in_place<N: DeclarativeNode + ?Sized>(
+    node: &mut N,
+    spec: EntityMetadataSpec<'_>,
+    fill: impl FnOnce(&mut EntityMetadata, &SourceLocationMetadata) -> NodeResult<()>,
+) -> NodeResult<()> {
+    let mut metadata = entity_metadata(spec)?;
+    let source = SourceLocationMetadata::caller()?;
+    fill(&mut metadata, &source)?;
+    metadata.source = source;
+    node.__declare_entity(&mut metadata)
+}
+
 /// The DECLARATIVE entity constructors, on the one node type.
 ///
 /// A component's `register` creates its node with
@@ -1044,7 +1075,7 @@ pub trait DeclarativeNode {
 
     /// Hand one entity declaration to the component runtime. Not a user API.
     #[doc(hidden)]
-    fn __declare_entity(&mut self, metadata: EntityMetadata) -> NodeResult<()>;
+    fn __declare_entity(&mut self, metadata: &mut EntityMetadata) -> NodeResult<()>;
 
     /// The executor the node borrows. Not a user API.
     #[doc(hidden)]
@@ -1113,19 +1144,22 @@ pub trait DeclarativeNode {
         qos: QoSProfile,
     ) -> NodeResult<NodePublisher<'entity, M>> {
         register_declared_type::<M>()?;
-        let mut metadata = entity_metadata(EntityMetadataSpec {
-            id,
-            node_id: self.__node_id()?,
-            kind: EntityKind::Publisher,
-            source_name: topic,
-            // issue 0413 — `MessageForRmw` can pull `schema::Message` into scope,
-            // which also has a `TYPE_NAME`; disambiguate to the ROS-facing one.
-            type_name: <M as RosMessage>::TYPE_NAME,
-            type_hash: <M as RosMessage>::TYPE_HASH,
-            qos,
-        })?;
-        metadata.source = SourceLocationMetadata::caller()?;
-        self.__declare_entity(metadata)?;
+        let node_id = self.__node_id()?;
+        declare_in_place(
+            self,
+            EntityMetadataSpec {
+                id,
+                node_id,
+                kind: EntityKind::Publisher,
+                source_name: topic,
+                // issue 0413 — `MessageForRmw` can pull `schema::Message` into scope,
+                // which also has a `TYPE_NAME`; disambiguate to the ROS-facing one.
+                type_name: <M as RosMessage>::TYPE_NAME,
+                type_hash: <M as RosMessage>::TYPE_HASH,
+                qos,
+            },
+            |_, _| Ok(()),
+        )?;
         Ok(NodePublisher::new(id))
     }
 
@@ -1188,24 +1222,29 @@ pub trait DeclarativeNode {
         let callback_id = CallbackId::new(callback_name);
         let id = EntityId::new(callback_id.as_str());
         register_declared_type::<M>()?;
-        let mut metadata = entity_metadata(EntityMetadataSpec {
-            id,
-            node_id: self.__node_id()?,
-            kind: EntityKind::Subscription,
-            source_name: topic,
-            // issue 0413 — `MessageForRmw` can pull `schema::Message` into scope,
-            // which also has a `TYPE_NAME`; disambiguate to the ROS-facing one.
-            type_name: <M as RosMessage>::TYPE_NAME,
-            type_hash: <M as RosMessage>::TYPE_HASH,
-            qos: QoSProfile::default(),
-        })?;
-        metadata.callback_id = Some(copy_str(callback_id.as_str())?);
-        metadata.callback_source = SourceLocationMetadata::caller()?;
-        metadata.source = metadata.callback_source.clone();
-        metadata.safety = true;
-        // Issue 2208 -- the backend's `rx_buffer_hint`, from the type.
-        metadata.rx_bound = <M as RosMessage>::MAX_SERIALIZED_BOUND;
-        self.__declare_entity(metadata)?;
+        let node_id = self.__node_id()?;
+        declare_in_place(
+            self,
+            EntityMetadataSpec {
+                id,
+                node_id,
+                kind: EntityKind::Subscription,
+                source_name: topic,
+                // issue 0413 — `MessageForRmw` can pull `schema::Message` into scope,
+                // which also has a `TYPE_NAME`; disambiguate to the ROS-facing one.
+                type_name: <M as RosMessage>::TYPE_NAME,
+                type_hash: <M as RosMessage>::TYPE_HASH,
+                qos: QoSProfile::default(),
+            },
+            |metadata, source| {
+                metadata.callback_id = Some(copy_str(callback_id.as_str())?);
+                metadata.callback_source = source.clone();
+                metadata.safety = true;
+                // Issue 2208 -- the backend's `rx_buffer_hint`, from the type.
+                metadata.rx_bound = <M as RosMessage>::MAX_SERIALIZED_BOUND;
+                Ok(())
+            },
+        )?;
         Ok(NodeSubscription::new(id))
     }
 
@@ -1227,24 +1266,29 @@ pub trait DeclarativeNode {
         let callback_id = CallbackId::new(callback_name);
         let id = EntityId::new(callback_id.as_str());
         register_declared_type::<M>()?;
-        let mut metadata = entity_metadata(EntityMetadataSpec {
-            id,
-            node_id: self.__node_id()?,
-            kind: EntityKind::Subscription,
-            source_name: topic,
-            // issue 0413 — `MessageForRmw` can pull `schema::Message` into scope,
-            // which also has a `TYPE_NAME`; disambiguate to the ROS-facing one.
-            type_name: <M as RosMessage>::TYPE_NAME,
-            type_hash: <M as RosMessage>::TYPE_HASH,
-            qos: QoSProfile::default(),
-        })?;
-        metadata.callback_id = Some(copy_str(callback_id.as_str())?);
-        metadata.callback_source = SourceLocationMetadata::caller()?;
-        metadata.source = metadata.callback_source.clone();
-        metadata.message_info = true;
-        // Issue 2208 -- the backend's `rx_buffer_hint`, from the type.
-        metadata.rx_bound = <M as RosMessage>::MAX_SERIALIZED_BOUND;
-        self.__declare_entity(metadata)?;
+        let node_id = self.__node_id()?;
+        declare_in_place(
+            self,
+            EntityMetadataSpec {
+                id,
+                node_id,
+                kind: EntityKind::Subscription,
+                source_name: topic,
+                // issue 0413 — `MessageForRmw` can pull `schema::Message` into scope,
+                // which also has a `TYPE_NAME`; disambiguate to the ROS-facing one.
+                type_name: <M as RosMessage>::TYPE_NAME,
+                type_hash: <M as RosMessage>::TYPE_HASH,
+                qos: QoSProfile::default(),
+            },
+            |metadata, source| {
+                metadata.callback_id = Some(copy_str(callback_id.as_str())?);
+                metadata.callback_source = source.clone();
+                metadata.message_info = true;
+                // Issue 2208 -- the backend's `rx_buffer_hint`, from the type.
+                metadata.rx_bound = <M as RosMessage>::MAX_SERIALIZED_BOUND;
+                Ok(())
+            },
+        )?;
         Ok(NodeSubscription::new(id))
     }
 
@@ -1330,25 +1374,30 @@ pub trait DeclarativeNode {
             )
         }
         register_declared_type::<M>()?;
-        let mut metadata = entity_metadata(EntityMetadataSpec {
-            id,
-            node_id: self.__node_id()?,
-            kind: EntityKind::Subscription,
-            source_name: topic,
-            // issue 0413 — `MessageForRmw` can pull `schema::Message` into scope,
-            // which also has a `TYPE_NAME`; disambiguate to the ROS-facing one.
-            type_name: <M as RosMessage>::TYPE_NAME,
-            type_hash: <M as RosMessage>::TYPE_HASH,
-            qos,
-        })?;
-        metadata.callback_id = Some(copy_str(callback_id.as_str())?);
-        metadata.callback_source = SourceLocationMetadata::caller()?;
-        metadata.source = metadata.callback_source.clone();
-        // Issue 2208 -- the backend's `rx_buffer_hint`, from the type. The
-        // runtime registers this subscription type-erased, so this is the
-        // last place `M` is known.
-        metadata.rx_bound = <M as RosMessage>::MAX_SERIALIZED_BOUND;
-        self.__declare_entity(metadata)?;
+        let node_id = self.__node_id()?;
+        declare_in_place(
+            self,
+            EntityMetadataSpec {
+                id,
+                node_id,
+                kind: EntityKind::Subscription,
+                source_name: topic,
+                // issue 0413 — `MessageForRmw` can pull `schema::Message` into scope,
+                // which also has a `TYPE_NAME`; disambiguate to the ROS-facing one.
+                type_name: <M as RosMessage>::TYPE_NAME,
+                type_hash: <M as RosMessage>::TYPE_HASH,
+                qos,
+            },
+            |metadata, source| {
+                metadata.callback_id = Some(copy_str(callback_id.as_str())?);
+                metadata.callback_source = source.clone();
+                // Issue 2208 -- the backend's `rx_buffer_hint`, from the type. The
+                // runtime registers this subscription type-erased, so this is the
+                // last place `M` is known.
+                metadata.rx_bound = <M as RosMessage>::MAX_SERIALIZED_BOUND;
+                Ok(())
+            },
+        )?;
         Ok(NodeSubscription::new(id))
     }
 
@@ -1371,23 +1420,28 @@ pub trait DeclarativeNode {
         let id = EntityId::new(topic);
         let callback_id = CallbackId::new(topic);
         register_declared_type::<M>()?;
-        let mut metadata = entity_metadata(EntityMetadataSpec {
-            id,
-            node_id: self.__node_id()?,
-            kind: EntityKind::Subscription,
-            source_name: topic,
-            // issue 0413 — `MessageForRmw` can pull `schema::Message` into scope,
-            // which also has a `TYPE_NAME`; disambiguate to the ROS-facing one.
-            type_name: <M as RosMessage>::TYPE_NAME,
-            type_hash: <M as RosMessage>::TYPE_HASH,
-            qos: QoSProfile::default(),
-        })?;
-        metadata.callback_id = Some(copy_str(callback_id.as_str())?);
-        metadata.callback_source = SourceLocationMetadata::caller()?;
-        metadata.source = metadata.callback_source.clone();
-        // Issue 2208 -- the backend's `rx_buffer_hint`, from the type.
-        metadata.rx_bound = <M as RosMessage>::MAX_SERIALIZED_BOUND;
-        self.__declare_entity(metadata)?;
+        let node_id = self.__node_id()?;
+        declare_in_place(
+            self,
+            EntityMetadataSpec {
+                id,
+                node_id,
+                kind: EntityKind::Subscription,
+                source_name: topic,
+                // issue 0413 — `MessageForRmw` can pull `schema::Message` into scope,
+                // which also has a `TYPE_NAME`; disambiguate to the ROS-facing one.
+                type_name: <M as RosMessage>::TYPE_NAME,
+                type_hash: <M as RosMessage>::TYPE_HASH,
+                qos: QoSProfile::default(),
+            },
+            |metadata, source| {
+                metadata.callback_id = Some(copy_str(callback_id.as_str())?);
+                metadata.callback_source = source.clone();
+                // Issue 2208 -- the backend's `rx_buffer_hint`, from the type.
+                metadata.rx_bound = <M as RosMessage>::MAX_SERIALIZED_BOUND;
+                Ok(())
+            },
+        )?;
         Ok(SubscriptionTag::new(topic))
     }
 
@@ -1470,23 +1524,28 @@ pub trait DeclarativeNode {
         clock: TimerClockSource,
         autostart: bool,
     ) -> NodeResult<NodeTimer<'entity>> {
-        let mut metadata = entity_metadata(EntityMetadataSpec {
-            id,
-            node_id: self.__node_id()?,
-            kind: EntityKind::Timer,
-            source_name: "",
-            type_name: "",
-            type_hash: "",
-            qos: QoSProfile::default(),
-        })?;
-        metadata.callback_id = Some(copy_str(callback_id.as_str())?);
-        metadata.callback_source = SourceLocationMetadata::caller()?;
-        metadata.source = metadata.callback_source.clone();
-        metadata.period_ms = Some(period.as_millis());
-        metadata.period_us = Some(period.as_micros());
-        metadata.timer_clock = clock;
-        metadata.timer_autostart = autostart;
-        self.__declare_entity(metadata)?;
+        let node_id = self.__node_id()?;
+        declare_in_place(
+            self,
+            EntityMetadataSpec {
+                id,
+                node_id,
+                kind: EntityKind::Timer,
+                source_name: "",
+                type_name: "",
+                type_hash: "",
+                qos: QoSProfile::default(),
+            },
+            |metadata, source| {
+                metadata.callback_id = Some(copy_str(callback_id.as_str())?);
+                metadata.callback_source = source.clone();
+                metadata.period_ms = Some(period.as_millis());
+                metadata.period_us = Some(period.as_micros());
+                metadata.timer_clock = clock;
+                metadata.timer_autostart = autostart;
+                Ok(())
+            },
+        )?;
         Ok(NodeTimer::new(id))
     }
 
@@ -1581,19 +1640,24 @@ pub trait DeclarativeNode {
         service_name: &str,
     ) -> NodeResult<NodeServiceServer<'entity, S>> {
         register_declared_service::<S>()?;
-        let mut metadata = entity_metadata(EntityMetadataSpec {
-            id,
-            node_id: self.__node_id()?,
-            kind: EntityKind::ServiceServer,
-            source_name: service_name,
-            type_name: S::SERVICE_NAME,
-            type_hash: S::SERVICE_HASH,
-            qos: QoSProfile::default(),
-        })?;
-        metadata.callback_id = Some(copy_str(callback_id.as_str())?);
-        metadata.callback_source = SourceLocationMetadata::caller()?;
-        metadata.source = metadata.callback_source.clone();
-        self.__declare_entity(metadata)?;
+        let node_id = self.__node_id()?;
+        declare_in_place(
+            self,
+            EntityMetadataSpec {
+                id,
+                node_id,
+                kind: EntityKind::ServiceServer,
+                source_name: service_name,
+                type_name: S::SERVICE_NAME,
+                type_hash: S::SERVICE_HASH,
+                qos: QoSProfile::default(),
+            },
+            |metadata, source| {
+                metadata.callback_id = Some(copy_str(callback_id.as_str())?);
+                metadata.callback_source = source.clone();
+                Ok(())
+            },
+        )?;
         Ok(NodeServiceServer::new(id))
     }
 
@@ -1670,17 +1734,20 @@ pub trait DeclarativeNode {
         service_name: &str,
     ) -> NodeResult<NodeServiceClient<'entity, S>> {
         register_declared_service::<S>()?;
-        let mut metadata = entity_metadata(EntityMetadataSpec {
-            id,
-            node_id: self.__node_id()?,
-            kind: EntityKind::ServiceClient,
-            source_name: service_name,
-            type_name: S::SERVICE_NAME,
-            type_hash: S::SERVICE_HASH,
-            qos: QoSProfile::default(),
-        })?;
-        metadata.source = SourceLocationMetadata::caller()?;
-        self.__declare_entity(metadata)?;
+        let node_id = self.__node_id()?;
+        declare_in_place(
+            self,
+            EntityMetadataSpec {
+                id,
+                node_id,
+                kind: EntityKind::ServiceClient,
+                source_name: service_name,
+                type_name: S::SERVICE_NAME,
+                type_hash: S::SERVICE_HASH,
+                qos: QoSProfile::default(),
+            },
+            |_, _| Ok(()),
+        )?;
         Ok(NodeServiceClient::new(id))
     }
 
@@ -1757,24 +1824,30 @@ pub trait DeclarativeNode {
         action_name: &str,
     ) -> NodeResult<NodeActionServer<'entity, A>> {
         register_declared_action::<A>()?;
-        let mut metadata = entity_metadata(EntityMetadataSpec {
-            id,
-            node_id: self.__node_id()?,
-            kind: EntityKind::ActionServer,
-            source_name: action_name,
-            type_name: A::ACTION_NAME,
-            type_hash: A::ACTION_HASH,
-            qos: QoSProfile::default(),
-        })?;
-        metadata.action_hashes = Some(nros_node::ActionEndpointHashes::of::<A>());
-        metadata.callback_id = Some(copy_str(goal_callback_id.as_str())?);
-        metadata.callback_source = SourceLocationMetadata::caller()?;
-        metadata.action_cancel_callback_id = Some(copy_str(cancel_callback_id.as_str())?);
-        metadata.action_cancel_source = metadata.callback_source.clone();
-        metadata.action_accepted_callback_id = Some(copy_str(accepted_callback_id.as_str())?);
-        metadata.action_accepted_source = metadata.callback_source.clone();
-        metadata.source = metadata.callback_source.clone();
-        self.__declare_entity(metadata)?;
+        let node_id = self.__node_id()?;
+        declare_in_place(
+            self,
+            EntityMetadataSpec {
+                id,
+                node_id,
+                kind: EntityKind::ActionServer,
+                source_name: action_name,
+                type_name: A::ACTION_NAME,
+                type_hash: A::ACTION_HASH,
+                qos: QoSProfile::default(),
+            },
+            |metadata, source| {
+                metadata.action_hashes = Some(nros_node::ActionEndpointHashes::of::<A>());
+                metadata.callback_id = Some(copy_str(goal_callback_id.as_str())?);
+                metadata.callback_source = source.clone();
+                metadata.action_cancel_callback_id = Some(copy_str(cancel_callback_id.as_str())?);
+                metadata.action_cancel_source = metadata.callback_source.clone();
+                metadata.action_accepted_callback_id =
+                    Some(copy_str(accepted_callback_id.as_str())?);
+                metadata.action_accepted_source = metadata.callback_source.clone();
+                Ok(())
+            },
+        )?;
         Ok(NodeActionServer::new(id))
     }
 
@@ -1887,18 +1960,23 @@ pub trait DeclarativeNode {
         action_name: &str,
     ) -> NodeResult<NodeActionClient<'entity, A>> {
         register_declared_action::<A>()?;
-        let mut metadata = entity_metadata(EntityMetadataSpec {
-            id,
-            node_id: self.__node_id()?,
-            kind: EntityKind::ActionClient,
-            source_name: action_name,
-            type_name: A::ACTION_NAME,
-            type_hash: A::ACTION_HASH,
-            qos: QoSProfile::default(),
-        })?;
-        metadata.action_hashes = Some(nros_node::ActionEndpointHashes::of::<A>());
-        metadata.source = SourceLocationMetadata::caller()?;
-        self.__declare_entity(metadata)?;
+        let node_id = self.__node_id()?;
+        declare_in_place(
+            self,
+            EntityMetadataSpec {
+                id,
+                node_id,
+                kind: EntityKind::ActionClient,
+                source_name: action_name,
+                type_name: A::ACTION_NAME,
+                type_hash: A::ACTION_HASH,
+                qos: QoSProfile::default(),
+            },
+            |metadata, _source| {
+                metadata.action_hashes = Some(nros_node::ActionEndpointHashes::of::<A>());
+                Ok(())
+            },
+        )?;
         Ok(NodeActionClient::new(id))
     }
 
@@ -1955,21 +2033,26 @@ pub trait DeclarativeNode {
         feedback_callback_name: &str,
     ) -> NodeResult<NodeActionClient<'entity, A>> {
         register_declared_action::<A>()?;
-        let mut metadata = entity_metadata(EntityMetadataSpec {
-            id: EntityId::new(name),
-            node_id: self.__node_id()?,
-            kind: EntityKind::ActionClient,
-            source_name: name,
-            type_name: A::ACTION_NAME,
-            type_hash: A::ACTION_HASH,
-            qos: QoSProfile::default(),
-        })?;
-        metadata.action_hashes = Some(nros_node::ActionEndpointHashes::of::<A>());
-        metadata.callback_id = Some(copy_str(result_callback_name)?);
-        metadata.action_accepted_callback_id = Some(copy_str(feedback_callback_name)?);
-        metadata.callback_source = SourceLocationMetadata::caller()?;
-        metadata.source = metadata.callback_source.clone();
-        self.__declare_entity(metadata)?;
+        let node_id = self.__node_id()?;
+        declare_in_place(
+            self,
+            EntityMetadataSpec {
+                id: EntityId::new(name),
+                node_id,
+                kind: EntityKind::ActionClient,
+                source_name: name,
+                type_name: A::ACTION_NAME,
+                type_hash: A::ACTION_HASH,
+                qos: QoSProfile::default(),
+            },
+            |metadata, source| {
+                metadata.action_hashes = Some(nros_node::ActionEndpointHashes::of::<A>());
+                metadata.callback_id = Some(copy_str(result_callback_name)?);
+                metadata.action_accepted_callback_id = Some(copy_str(feedback_callback_name)?);
+                metadata.callback_source = source.clone();
+                Ok(())
+            },
+        )?;
         Ok(NodeActionClient::new(EntityId::new(name)))
     }
 
@@ -1998,19 +2081,24 @@ pub trait DeclarativeNode {
         name: &str,
         default: ParameterDefault,
     ) -> NodeResult<NodeParameter<'entity>> {
-        let mut metadata = entity_metadata(EntityMetadataSpec {
-            id,
-            node_id: self.__node_id()?,
-            kind: EntityKind::Parameter,
-            source_name: name,
-            type_name: "",
-            type_hash: "",
-            qos: QoSProfile::default(),
-        })?;
-        metadata.parameter_type = Some(default.parameter_type());
-        metadata.parameter_default = Some(default);
-        metadata.source = SourceLocationMetadata::caller()?;
-        self.__declare_entity(metadata)?;
+        let node_id = self.__node_id()?;
+        declare_in_place(
+            self,
+            EntityMetadataSpec {
+                id,
+                node_id,
+                kind: EntityKind::Parameter,
+                source_name: name,
+                type_name: "",
+                type_hash: "",
+                qos: QoSProfile::default(),
+            },
+            |metadata, _source| {
+                metadata.parameter_type = Some(default.parameter_type());
+                metadata.parameter_default = Some(default);
+                Ok(())
+            },
+        )?;
         Ok(NodeParameter::new(id))
     }
 
@@ -2061,7 +2149,7 @@ impl DeclarativeNode for crate::Node<'_, 'static> {
         frame_mut(self.__executor())?.stable_id_of(exec_id)
     }
 
-    fn __declare_entity(&mut self, mut metadata: EntityMetadata) -> NodeResult<()> {
+    fn __declare_entity(&mut self, metadata: &mut EntityMetadata) -> NodeResult<()> {
         let exec_id = self.id();
         let executor = self.__executor();
         let frame = frame_mut(executor)?;
