@@ -635,26 +635,26 @@ def dedupe_self_test(sha: str) -> None:
                 f"{extra}---\n\nbody of {n}\n")
     rep: list[str] = []
     # (2) `github: N`: reuse #N, carrying the file's body
-    r = plan_issue("docs/issues/2633-x.md", issue_file(2633, "github: 4012\n"), sha, rep)
+    r = plan_issue("t/issues/2633-x.md", issue_file(2633, "github: 4012\n"), sha, rep)
     assert r is not None and r["reuse"] == 4012 and "body of 2633" in r["body"] and rep == [], r
-    assert plan_issue("docs/issues/2634-x.md", issue_file(2634), sha, rep)["reuse"] is None
-    plan_issue("docs/issues/2635-x.md", issue_file(2635, "github: \"#4012\"\n"), sha, rep)
+    assert plan_issue("t/issues/2634-x.md", issue_file(2634), sha, rep)["reuse"] is None
+    plan_issue("t/issues/2635-x.md", issue_file(2635, "github: \"#4012\"\n"), sha, rep)
     assert len(rep) == 1 and "not an issue number" in rep[0], rep
     # (3) a phase header's tracking issue (also covered above)
     # (1) 142's real shapes (2026-12-07): phase-554 W6 -> 2428; phase-560 W9 ->
     # 2633, which is #4012 already; a folded item is DROPPED and skipped
     ph = ("# Phase 9: thing\n\nTracking issue: [#5211](u)\n\n"
           "### W1 — a\n\n- **Status:** OPEN\n"
-          "- **Issue:** [issue 2428](../issues/2428-x.md)\n- **Owner:** nros 7\n\n"
-          "### W2 — b\n\n- **Status:** DONE\n- **Issue:** [issue 2633](../issues/2633-x.md)\n\n"
-          "### W3 — c\n\n- **Status:** DONE\n- **Issue:** [issue 0099](../issues/0099-x.md)\n\n"
+          "- **Issue:** [issue 2428](../i/2428-x.md)\n- **Owner:** nros 7\n\n"
+          "### W2 — b\n\n- **Status:** DONE\n- **Issue:** [issue 2633](../i/2633-x.md)\n\n"
+          "### W3 — c\n\n- **Status:** DONE\n- **Issue:** [issue 0099](../i/0099-x.md)\n\n"
           "### W4 — d\n\n- **Status:** OPEN\n- **Issue:** [#77](u)\n\n"
           "### W5 — e\n\n- **Status:** OPEN\n"
-          "- **Issue:** [issue 3001](../issues/3001-x.md), [issue 3002](../issues/3002-x.md)\n\n"
+          "- **Issue:** [issue 3001](../i/3001-x.md), [issue 3002](../i/3002-x.md)\n\n"
           "### W6 — f\n\n- **Status:** DROPPED (folded into phase-9 W2, issue 2633)\n")
     t = plan_phase("docs/roadmap/phase-9-thing.md", ph, sha)
     assert t is not None and t["reuse"] == 5211
-    files = [plan_issue(f"docs/issues/{n:04d}-x.md", issue_file(n, x), sha, [])
+    files = [plan_issue(f"t/issues/{n:04d}-x.md", issue_file(n, x), sha, [])
              for n, x in ((2428, ""), (2633, "github: 4012\n"), (3000, ""),
                           (3001, ""), (3002, "github: 4100\n"))]
     rep = []
@@ -680,7 +680,7 @@ def dedupe_self_test(sha: str) -> None:
     # a done item naming a file that is not open stays a ticked line
     assert "- [x] W3: c" in t["body"], t["body"]
     # refused, never guessed: two items naming one file; a line naming both shapes
-    files = [plan_issue("docs/issues/2428-x.md", issue_file(2428), sha, [])]
+    files = [plan_issue("t/issues/2428-x.md", issue_file(2428), sha, [])]
     t = plan_phase("docs/roadmap/phase-9-thing.md", ph.replace("issue 0099", "issue 2428")
                    .replace("- **Issue:** [#77](u)", "- **Issue:** [#77](u), issue 3001"), sha)
     rep = []
@@ -690,12 +690,12 @@ def dedupe_self_test(sha: str) -> None:
     assert sum(r.get("old_id") == 2428 for r in plan) == 1, plan
     # a checklist item names its file in its text (phase-478 I46 -> 2632 =
     # #4015); one naming an archived file (I50 -> 2899) is not reused
-    t = plan_phase("docs/roadmap/phase-478-x.md",
+    t = plan_phase("t/roadmap/phase-478-x.md",
                    "# P\n\n- [ ] I46: fix it (issue 2632)\n- [ ] I50: other (issue 2899)\n"
                    "- [x] I43: done\n", sha)
     assert t is not None
     rep = []
-    plan = assemble([plan_issue("docs/issues/2632-x.md", issue_file(2632, "github: 4015\n"),
+    plan = assemble([plan_issue("t/issues/2632-x.md", issue_file(2632, "github: 4015\n"),
                                 sha, [])], [t], {}, sha, rep)
     assert rep == [], rep
     by = {r.get("item") or r.get("old_id"): r for r in plan}
@@ -704,7 +704,7 @@ def dedupe_self_test(sha: str) -> None:
     # the whole plan is checked: a file on GitHub as the phase's tracking issue
     rep = []
     t = plan_phase("docs/roadmap/phase-9-thing.md", ph.replace("#5211", "#4012"), sha)
-    assemble([plan_issue("docs/issues/3000-x.md", issue_file(3000, "github: 4012\n"), sha, [])],
+    assemble([plan_issue("t/issues/3000-x.md", issue_file(3000, "github: 4012\n"), sha, [])],
              [t], {77: "OPEN"}, sha, rep)
     assert any(x.startswith("#4012 is reused by 2 records") for x in rep), rep
     # no two records share a GitHub number or an old id
