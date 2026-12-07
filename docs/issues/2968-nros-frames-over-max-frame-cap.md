@@ -67,6 +67,23 @@ Each new key is a user type wrapped by a nano-ros generic. Issue 3072 stops that
 reading as a new frame. The fixes above shrink these rows with the rest of their
 families.
 
+### Fixed 2026-12-07: the parameter decoder's empty string array
+
+`parameter_services::read_parameter_value_into` decodes one wire
+`ParameterValue` into the store's staged slot in place. It measured 8,400 B
+on the NuttX isr-wake image (`isr-wake-nuttx-qemu-arm`) and 80 B on the
+Zephyr talker. Its only baseline row was the talker's 8,648 B.
+
+The IR showed one 8,327 B local. The string-array arm took its empty value
+from a `const`, and that build materialised the constant as a zeroed local
+before copying it into the slot. The other array arms wrote
+`heapless::Vec::new()` and compiled to a tag and a length.
+
+The string-array arm now writes `heapless::Vec::new()` too: 8,400 → 88 B on the
+isr-wake image. The function is not generic, so the fix holds on every image,
+and its row is deleted. The doc comment said the constant was the cheaper
+spelling, and it now records the measurement that says otherwise.
+
 ## Acceptance
 
 Each frame shrinks below 4,096 B, or is shown to be inherent and gets a

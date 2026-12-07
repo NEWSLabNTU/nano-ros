@@ -268,11 +268,6 @@
       "bytes": 6232
     },
     {
-      "function": "_RNvNtC9nros_node18parameter_services25read_parameter_value_into",
-      "image": "zephyr_talker_node_bringup@mps2-an385-zephyr (<zephyr-builds>/3.7/build-cortex-m-rust-talker-serial-zenoh/nros/stack-floor)",
-      "bytes": 8648
-    },
-    {
       "function": "_RNvYNtNtNtC9nros_node8executor4node4NodeNtNtC4nros4node15DeclarativeNode28declare_timer_with_autostart",
       "image": "zephyr_talker_node_bringup@mps2-an385-zephyr (<zephyr-builds>/3.7/build-cortex-m-rust-talker-serial-zenoh/nros/stack-floor)",
       "bytes": 5720

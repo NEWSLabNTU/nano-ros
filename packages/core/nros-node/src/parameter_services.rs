@@ -355,7 +355,7 @@ pub fn to_rcl_set_result(result: Result<(), ParameterError>) -> SetParametersRes
 #[cfg(test)]
 use core::mem::MaybeUninit;
 use nros_core::{CdrReader, CdrWriter, DeserError, EncodingVersion, SerError};
-use nros_params::{MAX_STRING_VALUE_LEN, ParameterRange};
+use nros_params::ParameterRange;
 use nros_rmw::TransportError;
 
 // phase-466 / issue 1468 -- the parameter family's message GEOMETRY moved to
@@ -627,9 +627,11 @@ pub(crate) fn write_parameter_value(
 /// its `StringArray` variant), so the decode and the apply each held one on
 /// the stack of whatever task spins the executor. Every write below is an
 /// assignment of a variant to the slot or a push into it: no value-sized
-/// temporary. The empty `StringArray` comes from a `const` for the same
-/// reason — `heapless::Vec::new()` as an operand is itself an ~8 KiB
-/// temporary, a constant is not.
+/// temporary. Every empty array variant is written with `heapless::Vec::new()`,
+/// which leaves the buffer uninitialised, so the assignment is a tag and a
+/// length. Issue 2968: the `StringArray` arm used to take its empty value from
+/// a `const` instead, and on the NuttX Arm build that constant was materialised
+/// as a zeroed 8,327 B local and copied into the slot (8,400 B frame).
 ///
 /// The outer `Result` is a wire/framing failure (the whole request dies, as it
 /// would have during `Deserialize`); the inner one is issue 0323's per-value
@@ -639,12 +641,6 @@ fn read_parameter_value_into(
     reader: &mut CdrReader<'_>,
     staged: &mut InternalValue,
 ) -> Result<Result<(), RmwParameterConversionError>, DeserError> {
-    /// The empty string array, as a constant operand (see above).
-    const EMPTY_STRING_ARRAY: heapless::Vec<
-        heapless::String<MAX_STRING_VALUE_LEN>,
-        { nros_params::MAX_STRING_ARRAY_LEN },
-    > = heapless::Vec::new();
-
     let type_ = reader.read_u8()?;
     let bool_value = reader.read_bool()?;
     let integer_value = reader.read_i64()?;
@@ -675,7 +671,7 @@ fn read_parameter_value_into(
         6 => *staged = InternalValue::BoolArray(heapless::Vec::new()),
         7 => *staged = InternalValue::IntegerArray(heapless::Vec::new()),
         8 => *staged = InternalValue::DoubleArray(heapless::Vec::new()),
-        9 => *staged = InternalValue::StringArray(EMPTY_STRING_ARRAY),
+        9 => *staged = InternalValue::StringArray(heapless::Vec::new()),
         other => {
             err = Some(RmwParameterConversionError::UnknownType(other));
             *staged = InternalValue::NotSet;
@@ -4984,5 +4980,40 @@ mod tests {
         assert!(!list_selects("robot.arm", robot(), 1, false));
         assert!(list_selects("robot.arm", robot(), 2, false));
         assert!(!list_selects("robot.arm.x", robot(), 2, false));
+    }
+
+    /// Issue 2968 -- the string-array arm writes its empty value as a tag and
+    /// a length, not by copying an 8 KiB constant. A decoded array still holds
+    /// every element, in order, whatever the slot held before.
+    #[test]
+    fn a_decoded_string_array_replaces_whatever_the_slot_held() {
+        let mut items: heapless::Vec<
+            heapless::String<{ nros_params::MAX_STRING_VALUE_LEN }>,
+            { nros_params::MAX_STRING_ARRAY_LEN },
+        > = heapless::Vec::new();
+        for s in ["a", "bc", ""] {
+            let mut h = heapless::String::new();
+            h.push_str(s).unwrap();
+            items.push(h).unwrap();
+        }
+        let sent = Box::new(InternalValue::StringArray(items));
+        let mut buf = vec![0u8; 1 << 16];
+        let len = {
+            let mut w = CdrWriter::new_with_header(&mut buf).expect("encapsulation header");
+            write_parameter_value(&mut w, &sent).expect("fits");
+            w.position()
+        };
+
+        let mut staged = Box::new(InternalValue::Integer(7));
+        let mut reader = CdrReader::new_with_header(&buf[..len]).expect("encapsulation header");
+        assert_eq!(
+            read_parameter_value_into(&mut reader, &mut staged),
+            Ok(Ok(()))
+        );
+        let InternalValue::StringArray(got) = &*staged else {
+            panic!("decoded {:?}, not a string array", staged.param_type());
+        };
+        let got: AllocVec<&str> = got.iter().map(|s| s.as_str()).collect();
+        assert_eq!(got, ["a", "bc", ""]);
     }
 }
