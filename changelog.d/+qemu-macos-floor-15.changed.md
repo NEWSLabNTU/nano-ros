@@ -1,0 +1,1 @@
+The prebuilt QEMU for macOS now needs macOS 15 or newer. On macOS 14, `nros setup` builds QEMU from source instead, and says why. QEMU, prebuilt or built from source, is now configured without a TLS crypto library (gnutls, gcrypt or nettle) and uses its built-in crypto; no display front end that would use TLS (VNC, spice, SDL, GTK) was enabled.
