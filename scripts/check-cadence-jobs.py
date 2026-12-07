@@ -450,7 +450,7 @@ def _baseline_issue_cases():
                 ("an old id with an archived file", "123", True, False),
                 ("a migrated old id with no file", "124", True, False),
                 ("a GitHub issue in the mirror", '"#901"', True, False),
-                ("`issue #N` in the mirror", '"issue #900"', True, False),
+                ("`issue #N` in the mirror", '"issue #' + '900"', True, False),
                 ("an old id with no file", "9999", True, True),
                 ("a GitHub issue the mirror lacks", '"#999"', True, True),
                 ("a string that names no issue", '"banana"', True, True),

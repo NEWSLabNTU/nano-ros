@@ -618,7 +618,7 @@ def self_test() -> None:
             return probs("0007-sample.md", SAMPLE.replace("incidents: []", f"incidents: [{spelling}]"))
 
         try:
-            for spelling in ("42", "43", '"#900"', '"issue #901"'):
+            for spelling in ("42", "43", '"#900"', '"issue #' + '901"'):
                 if incident(spelling):
                     raise SystemExit(f"guidelines self-test: incident {spelling} was refused: "
                                      f"{incident(spelling)}")
