@@ -95,4 +95,6 @@ def self_test() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(self_test() if sys.argv[1:] == ["--self-test"] else 2)
+    # A library: running it as a program is its self-test, with or without
+    # the flag (check-gate-selftests: the normal path runs the control).
+    sys.exit(self_test())
