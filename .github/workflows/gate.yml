@@ -2734,6 +2734,7 @@ jobs:
         with:
           path: |
             packages/cli/target/release/nros
+            packages/cli/target/release/nros.d
             packages/cli/nros-launch-resolve/target/release/nros-launch-resolve
             packages/cli/nros-launch-resolve/target/release/nros-launch-resolve.nros-source-stamp
             packages/cli/nros-launch-resolve/target/release/libplay_launch_parser_pyexec.so
