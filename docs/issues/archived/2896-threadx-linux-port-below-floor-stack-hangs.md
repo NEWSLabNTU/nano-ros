@@ -22,7 +22,7 @@ ThreadX Linux error: thread stack of 400 bytes is below PTHREAD_STACK_MIN (16384
 error: recipe `test-c-port` failed with exit code 124
 ```
 
-Release blocker B14 in [phase-590](../../roadmap/phase-590-nros12-release-plan.md).
+Release blocker B14 in [phase-590](../../roadmap/archived/phase-590-nros12-release-plan.md).
 
 ## Cause
 
