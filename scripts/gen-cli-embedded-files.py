@@ -246,6 +246,9 @@ def main() -> int:
                       file=sys.stderr)
             for f in sorted(have_set - want_set):
                 print(f"  - {f}   (listed; the build no longer reads it)", file=sys.stderr)
+            if want_set == have_set:
+                print("  the files agree; the header or the order differs from what the "
+                      "generator writes", file=sys.stderr)
             print("  regenerate: just setup-cli && python3 scripts/gen-cli-embedded-files.py",
                   file=sys.stderr)
             return 1
