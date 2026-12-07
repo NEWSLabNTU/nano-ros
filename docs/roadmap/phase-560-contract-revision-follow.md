@@ -149,6 +149,7 @@ meaning, which shipped in #3745. Size M.
 ### W9 -- The CAN frame driver (RFC-0132)
 
 - **Status:** OPEN (RFC-0132 accepted 2026-11-17)
+- **Issue:** [issue 2633](../issues/2633-board-owned-can-frame-driver.md)
 
 Issue 2633 (GitHub #4012), consumer ASI; the portable layer under issue 2573's
 FlexCAN helper. The items land in this order, each in its own pull request,

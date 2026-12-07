@@ -1,5 +1,7 @@
 # Phase 594 — Guidelines: the project's rules, one per file
 
+Tracking issue: [#5209](https://github.com/NEWSLabNTU/nano-ros/issues/5209).
+
 **Status (2026-12-01). OPEN: W0 done; W1+W2, W3, W4 and W5 built (154 guidelines; the W4 and W5 CLAUDE.md blocks applied on the user's approval), and W6's and W7's gates, in review; W8 open.**
 Implements [RFC-0147](../design/0147-guidelines-series.md). Lands after the
 nros12 cut, unless 243 rules otherwise.
@@ -60,7 +62,7 @@ leaving one-line pointers.
 
 ### W1 — Series tooling
 
-- **Status:** OPEN (built 2026-12-01 with W2; in review, not merged)
+- **Status:** DONE (merged 2026-12-02, 485ada23d9)
 - **Reservation:** a new `guideline-new` recipe plus `scripts/reserve-guideline-id.sh`
   over `scripts/lib/reserve-ref.sh`, with refs in `refs/guideline-ids/`.
 - **Docs:** `docs/guidelines/README.md`, holding the series rules and the
@@ -82,7 +84,7 @@ leaving one-line pointers.
 
 ### W2 — Slice 1: the audit checklist
 
-- **Status:** OPEN (built 2026-12-01; in review, not merged)
+- **Status:** DONE (merged 2026-12-02, 485ada23d9)
 - **Measured:**
   - checklist 551 → 123 lines (now generated);
   - 57 guideline files, 1,795 lines, plus a 146-line README holding the moved
@@ -112,7 +114,7 @@ leaving one-line pointers.
 
 ### W3 — Slice 2: AGENTS.md
 
-- **Status:** OPEN (built 2026-12-01 on top of W1+W2; in review, not merged)
+- **Status:** DONE (merged 2026-12-02, ac9a895c53)
 - **Ruled 2026-12-01 (user):** the tier rule names `just ci gate` plus the
   tier-by-diff rule (the `just ci l1` wording goes); numbers are reserved only
   through the `*-new` recipes (the "check origin's highest id" sentence goes;
@@ -131,7 +133,7 @@ leaving one-line pointers.
 
 ### W4 — Slice 3: CLAUDE.md Practices
 
-- **Status:** OPEN (built 2026-12-01; CLAUDE.md block applied 2026-12-02 on the user's approval; in review)
+- **Status:** DONE (merged 2026-12-02, d99c0056d9)
 - **Ruled 2026-12-01 (manager, citing the maintainer's 2026-11-02 ruling):**
   GL-0062 states that an agent may push a vendored fork to its `.gitmodules`
   branch, fast-forward only. AGENTS.md's "does not push fork remotes" was stale
@@ -148,7 +150,7 @@ leaving one-line pointers.
 
 ### W5 — Slice 4: CLAUDE.md Pitfall index
 
-- **Status:** OPEN (built 2026-12-01; CLAUDE.md block applied 2026-12-02 on the user's approval; in review)
+- **Status:** DONE (merged 2026-12-02, 786eb4a008)
 - **Built:** 37 new guidelines, GL-0118–GL-0154. GL-0008, GL-0042, GL-0056,
   GL-0057, GL-0083 and GL-0116 gained How-to-apply text, and GL-0008, GL-0056,
   GL-0083 and GL-0116 gained the gates that already enforced them.
@@ -168,7 +170,7 @@ leaving one-line pointers.
 
 ### W6 — The gate-to-rule direction
 
-- **Status:** OPEN (built 2026-12-01; in review)
+- **Status:** DONE (merged 2026-12-03, 8b602a1bc3)
 - **Built:** `guideline-gate-links` in `scripts/guidelines.py`, with eight planted
   defects in its self-test. The 84 recipes the guidelines name carry their
   `# guideline:` line, and the 5 lane verbs say `none`. The baseline holds the
@@ -185,7 +187,7 @@ leaving one-line pointers.
 
 ### W7 — Against restatement
 
-- **Status:** OPEN (built 2026-12-02; in review)
+- **Status:** DONE (merged 2026-12-03, eb4a8bc6be)
 - **Measured (2026-12-02):** 0 false positives at the chosen thresholds (6-word
   shingles, code spans stripped, 3 shared or 40%). All 5 hits were real
   restatements:

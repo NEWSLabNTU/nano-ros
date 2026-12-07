@@ -1,13 +1,17 @@
 ---
 id: 3056
 title: "On the MR-CANHUBK344 the stack-floor walk says both default images will overflow their stack, and the C++ one boots"
-status: open
+status: duplicate
+duplicate_of: 2658
 type: bug
 severity: medium
 area: [tooling, stack-floor, zephyr]
 related: [2400, 2658, 2982]
 found: 2026-11-30
 ---
+**Duplicate of [issue 2658](../2658-stack-floor-walk-over-estimates-graph-and-param-images.md)** (2026-12-07): folded there when the issues
+were reconciled before the move to GitHub. The text below is kept as filed.
+
 
 **Found by** NXP 175's hardware run of PR #5130 on an MR-CANHUBK344
 (`mr_canhubk3/s32k344`, Zephyr 3.7.2, an out-of-tree board descriptor). The

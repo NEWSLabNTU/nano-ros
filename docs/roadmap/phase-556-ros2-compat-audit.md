@@ -805,6 +805,7 @@ Done:
 
 - **Status:** OPEN
   ([#5410](https://github.com/NEWSLabNTU/nano-ros/issues/5410))
+- **Issue:** [#5410](https://github.com/NEWSLabNTU/nano-ros/issues/5410)
 
 Found by W16. The Cyclone builds of the rust workspace images (listener,
 service server) create no parameter services, no `/rosout` publisher and no

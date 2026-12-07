@@ -94,6 +94,7 @@ Each piece of hand wiring is a work item below.
   mode (2026-11-25), which is its run acceptance; its stack statement is open.
   The device run is DROPPED (user ruling 2026-11-30: the hardware is no longer
   available, and nothing waits on an aarch64 musl device).
+- **Issue:** [issue 2852](../issues/2852-musl-target-not-first-class.md)
 - **What:** an aarch64 hosted musl board, its target in the SDK index and the
   toolchain, a provisioned C cross compiler with the flags cc-rs needs, the
   stack it states, and a `[board.run]` that deploys to and starts on a device.

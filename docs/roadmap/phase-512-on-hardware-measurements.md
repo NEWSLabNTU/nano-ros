@@ -103,6 +103,7 @@ beside the FVP numbers.
 ### H2 — a platform deadline source winning on a real bare-metal board
 
 - **Status:** BLOCKED (no bare-metal Cortex-M board, and a board crate that registers smoltcp's deadline source; batch C)
+- **Issue:** [issue 2543](../issues/2543-deadline-source-unmeasured-on-hardware.md)
 
 From phase-436 Path B.
 

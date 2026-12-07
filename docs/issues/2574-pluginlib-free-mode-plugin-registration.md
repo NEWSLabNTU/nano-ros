@@ -6,6 +6,7 @@ type: enhancement
 area: [api, cpp]
 severity: medium
 found: 2026-11-13
+github: 3762
 related: [phase-560, rfc-0057]
 ---
 

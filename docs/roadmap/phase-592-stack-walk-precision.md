@@ -232,6 +232,7 @@ RFC-0143 Q3 (2026-11-27) is REVERSED, and option (b) is adopted:
 
 - **Owner:** unassigned.
 - **Status:** BLOCKED (on the shared cycle shrinking; deferred 2026-12-02)
+- **Issue:** [issue 2658](../issues/2658-stack-floor-walk-over-estimates-graph-and-param-images.md)
 - Deferred by the manager session on the measurement below. Its own
   condition, that W2-W4 make the shared edges narrow enough for it to
   matter, is not met.

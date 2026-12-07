@@ -6,6 +6,7 @@ type: enhancement
 area: [codegen, contract, zephyr]
 severity: medium
 found: 2026-11-13
+github: 3760
 related: [phase-560]
 ---
 

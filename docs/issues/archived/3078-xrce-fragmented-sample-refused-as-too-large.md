@@ -70,4 +70,4 @@ In 2 of 26 runs at 65,531 bytes, samples whose publish returned `Ok` were
 never delivered and the window stayed full for the rest of the run. The
 refusals in those runs were correct (the window really was full), so it is
 not this misclassification. It is open as
-[issue 3079](../3079-xrce-large-sample-stall-ok-publish-not-delivered.md).
+[issue 3079](3079-xrce-large-sample-stall-ok-publish-not-delivered.md).

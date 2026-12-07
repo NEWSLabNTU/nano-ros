@@ -47,7 +47,11 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ARCHIVED = os.path.join(ROOT, "docs", "issues", "archived")
 
-OK_STATUS = ("resolved", "wontfix")
+# `duplicate` is archived too: its facts were folded into the issue its
+# `duplicate_of:` names (the reconciliation before the GitHub migration,
+# 2026-12-07), so it must name that survivor.
+OK_STATUS = ("resolved", "wontfix", "duplicate")
+DUPLICATE_OF = re.compile(r"^duplicate_of:\s*(\d{4})\s*$", re.M)
 
 # Files archived before this gate existed whose status nobody has ruled on.
 # A ratchet: it may only SHRINK, and each entry says what is unresolved about
@@ -81,6 +85,8 @@ def verdict(name, text, baseline=None):
         return "frontmatter has no `status:` field"
     if st.group(1) not in OK_STATUS:
         return f"frontmatter says `status: {st.group(1)}` — an archived issue is not open"
+    if st.group(1) == "duplicate" and not DUPLICATE_OF.search(m.group(1)):
+        return "`status: duplicate` with no `duplicate_of: NNNN` naming the issue it folded into"
     return None
 
 
@@ -88,12 +94,16 @@ def self_test():
     good = "---\nid: 1\nstatus: resolved\n---\n\nbody\n"
     wont = "---\nid: 1\nstatus: wontfix\n---\n\nbody\n"
     open_ = "---\nid: 1\nstatus: open\n---\n\nbody\n"
+    dup = "---\nid: 1\nstatus: duplicate\nduplicate_of: 2978\n---\n\nbody\n"
+    dup_bare = "---\nid: 1\nstatus: duplicate\n---\n\nbody\n"
     nofm = "# 0364 — a title\n\n**Status:** Resolved\n"
     nost = "---\nid: 1\ntype: bug\n---\n\nbody\n"
     cases = [
         ("x.md", good, None),
         ("x.md", wont, None),
         ("x.md", open_, "not open"),
+        ("x.md", dup, None),
+        ("x.md", dup_bare, "duplicate_of"),
         ("x.md", nofm, "frontmatter"),
         ("x.md", nost, "status"),
         # A baselined file passes whatever it says — that is what a ratchet
@@ -165,7 +175,7 @@ def main():
             "`archived/` that still reads `open` is the issue-0937 shape: an\n"
             "`R100` rename moved the record unchanged, so the correction the "
             "commit message described never reached the file.\n"
-            "Set `status: resolved` (or `wontfix`) as part of the move, or "
+            "Set `status: resolved` (or `wontfix`, or `duplicate` with `duplicate_of:`) as part of the move, or "
             "leave the file in `docs/issues/`.\n"
         )
         return 1

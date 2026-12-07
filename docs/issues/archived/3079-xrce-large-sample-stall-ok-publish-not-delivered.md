@@ -1,13 +1,17 @@
 ---
 id: 3079
 title: "XRCE samples near 64 KiB sometimes publish Ok and are never delivered, and the reliable window stays full for the rest of the run"
-status: open
+status: duplicate
+duplicate_of: 2978
 type: bug
 severity: high
 area: [rmw-xrce]
 related: [issue-2978, issue-3078, phase-574]
 found: 2026-12-02
 ---
+**Duplicate of [issue 2978](../2978-xrce-sample-over-64k-delivered-truncated.md)** (2026-12-07): folded there when the issues
+were reconciled before the move to GitHub. The text below is kept as filed.
+
 
 ## What happens
 
