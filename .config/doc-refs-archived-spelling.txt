@@ -1,0 +1,38 @@
+# The LIVE spelling of an archived document, per file: `docs/<series>/X.md`
+# where X.md now sits in `docs/<series>/archived/` (scripts/check-doc-refs.sh).
+# It still resolves, so a reader is not lost, but it is stale. A ratchet: a
+# file's count may only fall, and a file not listed is held to zero. Records
+# (archived documents, the changelog) and migrated issues are not counted.
+# Rewrite with: bash scripts/check-doc-refs.sh --write-baseline
+1 book-internals/src/dev-env/versioning.md
+1 book-internals/src/platform/board-cmake-schema.md
+2 book-internals/src/platform/zephyr-version-support.md
+1 book-internals/src/rmw/backend-host-language-policy.md
+1 book-internals/src/testing/test-harness.md
+1 cmake/NanoRosFeatureSet.cmake
+1 .config/backticked-path-baseline.txt
+1 docs/roadmap/book-audit/acc5/SUMMARY.md
+1 docs/superpowers/specs/2026-06-04-cli-monorepo-merge-design.md
+1 docs/superpowers/specs/2026-06-09-per-field-message-capacity-config-design.md
+1 docs/superpowers/specs/2026-06-16-build-profiling-design.md
+1 just/cyclonedds.just
+1 packages/api/nros/Cargo.toml
+1 packages/cli/nros-cli-core/src/cmd/scaffold_deploy.rs
+1 packages/cli/nros-cli-core/src/cmd/ws.rs
+1 packages/cli/nros-cli-core/tests/codegen_system_basic.rs
+1 packages/core/nros-node/Cargo.toml
+1 packages/rmw/cyclonedds/nros-rmw-cyclonedds/nros-rmw.toml
+1 packages/rmw/zenoh/nros-rmw-zenoh/Cargo.toml
+1 packages/rmw/zenoh/nros-rmw-zenoh/src/lib.rs
+1 packages/testing/nros-tests/tests/diagnostic_verbatim.rs
+2 packages/testing/nros-tests/tests/legacy_files_forbidden.rs
+1 packages/testing/nros-tests/tests/nvidia_ivc_mock_wire_format.rs
+1 packages/testing/nros-tests/tests/px4_xrce.rs
+1 scripts/build/fixture-inventory.py
+1 scripts/check-book-links.py
+1 scripts/check-zephyr-fixture-rows.py
+1 .superpowers/sdd/progress.md
+1 tools/setup.sh
+1 zephyr/cmake/nano_ros_use_board.cmake
+1 zephyr/cmake/nros_system_generate.cmake
+1 zephyr/Kconfig

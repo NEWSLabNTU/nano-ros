@@ -24,6 +24,14 @@
 # is at the named path OR in that series' `archived/` directory, which is where
 # the same basename lands.
 #
+# Resolving is not the same as being right, though. The live spelling of an
+# archived document is STALE, and phase-596 W11f made it a rule: each one is
+# counted per file against `.config/doc-refs-archived-spelling.txt`, a ratchet
+# that may only fall (`--write-baseline` refuses to raise it), so a new one is
+# refused. Records (archived documents, the changelog) keep the spelling they
+# were written with, and a migrated issue resolves through MIGRATED.jsonl, so
+# neither is counted.
+#
 # NOT THE SAME CHECK AS `check-prose-issue-refs.py`, AND THE SEAM MATTERS
 #
 # That gate reads the form prose actually uses — a bare id, `see issue 0940`,
@@ -81,10 +89,19 @@ is_migrated_ref() {  # REF -> 0 when it names a migrated issue's file
     [ -n "${migrated[${BASH_REMATCH[1]}]:-}" ]
 }
 
-# scan ROOT: report every dangling reference under ROOT on stderr, print the
-# count on stdout.
+# A RECORD keeps the spelling it was written with: an archived document, the
+# changelog. Its stale spelling is not counted.
+is_record() {  # SRC
+    case "$1" in */archived/*|CHANGELOG.md|changelog.d/*) return 0 ;; esac
+    return 1
+}
+
+# scan ROOT TALLY: report every dangling reference under ROOT on stderr, print
+# the count on stdout, and append to TALLY the source of every LIVE spelling
+# of an archived document (one line per hit), for the ratchet below.
 scan() {
     local broken=0 hit src rest line ref series resolved unarchived _gg=""
+    local tally="$2"
     cd "$1" || exit 2
     load_migrated "$1"
     # `git grep` over tracked files only: the enumeration SSoT, and structurally
@@ -106,11 +123,18 @@ scan() {
         line="${rest%%:*}"
         ref="${hit##*:}"
         [ -f "$ref" ] && continue
-        # Resolved issues / superseded RFCs move to <series>/archived/<same-name>.
-        series="$(dirname "$ref")"
-        [ -f "$series/archived/$(basename "$ref")" ] && continue
         # phase-596 W11f: an issue MIGRATED.jsonl maps resolves to its GitHub issue.
+        # Checked first, so the migration (which archives every one of them) does
+        # not count as a stale spelling: the old-id sweep rewrites those.
         is_migrated_ref "$ref" && continue
+        # Resolved issues / superseded RFCs move to <series>/archived/<same-name>.
+        # That still RESOLVES, so prose stays readable, but the live spelling is
+        # stale: it is counted, and the ratchet refuses a new one.
+        series="$(dirname "$ref")"
+        if [ -f "$series/archived/$(basename "$ref")" ]; then
+            is_record "$src" || printf '%s\n' "$src" >> "$tally"
+            continue
+        fi
         if [ "$broken" -eq 0 ]; then
             echo "check-doc-refs: references to documents that do not exist:" >&2
         fi
@@ -175,6 +199,19 @@ scan() {
     echo "$broken"
 }
 
+# The ratchet on the live spelling of an archived document. BASELINE holds
+# `<count> <file>` lines; a file not listed is held to zero. Prints every file
+# whose count rose, as `<file> <count> <allowed>`.
+BASELINE_REL=".config/doc-refs-archived-spelling.txt"
+
+ratchet_rises() {  # TALLY BASELINE
+    sort "$1" | uniq -c | awk -v base="$2" '
+        BEGIN { while ((getline l < base) > 0) { if (l ~ /^#/ || l == "") continue;
+                split(l, w, " "); allowed[w[2]] = w[1] } }
+        { n = $1; name = $2; a = (name in allowed) ? allowed[name] : 0
+          if (n > a) print name, n, a }'
+}
+
 # The negative control, on every run (check-gate-selftests): a scratch
 # repository whose references name a migrated issue that has no file at all,
 # and one that is neither migrated nor present.
@@ -188,16 +225,41 @@ selftest() (
     iss="docs/issues"
     printf 'see %s and [b](../issues/%s)\n' "$iss/0836-b.md" "0836-b.md" > "$tmp/docs/roadmap/phase-001-a.md"
     git -C "$tmp" add docs || exit 1
-    n="$(scan "$tmp" 2>/dev/null)"
+    n="$(scan "$tmp" "$tmp/tally" 2>/dev/null)"
     if [ "$n" != 0 ]; then
         echo "check-doc-refs self-test: a migrated issue's path must resolve (got $n dangling)" >&2
         exit 1
     fi
     printf 'see %s and [c](../issues/%s)\n' "$iss/0837-c.md" "0837-c.md" > "$tmp/docs/roadmap/phase-002-b.md"
     git -C "$tmp" add docs || exit 1
-    n="$(scan "$tmp" 2>/dev/null)"
+    n="$(scan "$tmp" "$tmp/tally" 2>/dev/null)"
     if [ "$n" != 2 ]; then
         echo "check-doc-refs self-test: an unmigrated missing issue must fire twice (got $n)" >&2
+        exit 1
+    fi
+    # The live spelling of an ARCHIVED, unmigrated issue resolves but is counted;
+    # an archived record citing it is not; a baseline at the count admits it.
+    git -C "$tmp" rm -q -f docs/roadmap/phase-002-b.md || exit 1
+    mkdir -p "$tmp/docs/issues/archived" "$tmp/docs/roadmap/archived"
+    : > "$tmp/docs/issues/archived/0838-d.md"
+    printf 'see %s\n' "$iss/0838-d.md" > "$tmp/docs/roadmap/phase-003-c.md"
+    printf 'see %s\n' "$iss/0838-d.md" > "$tmp/docs/roadmap/archived/phase-004-d.md"
+    git -C "$tmp" add docs || exit 1
+    : > "$tmp/tally"
+    n="$(scan "$tmp" "$tmp/tally" 2>/dev/null)"
+    if [ "$n" != 0 ] || [ "$(cat "$tmp/tally")" != "docs/roadmap/phase-003-c.md" ]; then
+        echo "check-doc-refs self-test: the live spelling of an archived issue must resolve" \
+             "and be counted once, its archived record not (got $n, tally: $(cat "$tmp/tally"))" >&2
+        exit 1
+    fi
+    : > "$tmp/base"
+    if [ -z "$(ratchet_rises "$tmp/tally" "$tmp/base")" ]; then
+        echo "check-doc-refs self-test: a new stale spelling must be refused with no baseline" >&2
+        exit 1
+    fi
+    printf '1 docs/roadmap/phase-003-c.md\n' > "$tmp/base"
+    if [ -n "$(ratchet_rises "$tmp/tally" "$tmp/base")" ]; then
+        echo "check-doc-refs self-test: a stale spelling at its baseline must pass" >&2
         exit 1
     fi
 )
@@ -206,11 +268,34 @@ if ! selftest; then
     exit 1
 fi
 
-broken="$(scan "$lib_root")"
+tally="$(mktemp)"
+trap 'rm -f "$tally"' EXIT
+broken="$(scan "$lib_root" "$tally")"
 cd "$lib_root" || exit 2
 case "$broken" in
     ''|*[!0-9]*) echo "check-doc-refs: the scan did not finish" >&2; exit 2 ;;
 esac
+baseline="$lib_root/$BASELINE_REL"
+
+if [ "${1:-}" = "--write-baseline" ]; then
+    # Only shrinks: a file may fall or leave, never rise or join.
+    if [ -f "$baseline" ] && rose="$(ratchet_rises "$tally" "$baseline")" && [ -n "$rose" ]; then
+        echo "check-doc-refs: refusing to RAISE the baseline:" >&2
+        printf '  %s\n' "$rose" >&2
+        exit 1
+    fi
+    {
+        echo "# The LIVE spelling of an archived document, per file: \`docs/<series>/X.md\`"
+        echo "# where X.md now sits in \`docs/<series>/archived/\` (scripts/check-doc-refs.sh)."
+        echo "# It still resolves, so a reader is not lost, but it is stale. A ratchet: a"
+        echo "# file's count may only fall, and a file not listed is held to zero. Records"
+        echo "# (archived documents, the changelog) and migrated issues are not counted."
+        echo "# Rewrite with: bash scripts/check-doc-refs.sh --write-baseline"
+        sort "$tally" | uniq -c | awk '{ print $1, $2 }'
+    } > "$baseline"
+    echo "check-doc-refs: baseline written ($(wc -l < "$tally") in $(sort -u "$tally" | wc -l) file(s))"
+    exit 0
+fi
 
 if [ "$broken" -ne 0 ]; then
     {
@@ -222,4 +307,26 @@ if [ "$broken" -ne 0 ]; then
     exit 1
 fi
 
-echo "check-doc-refs: OK (every referenced design/issue/roadmap document exists)"
+if [ ! -f "$baseline" ]; then
+    echo "check-doc-refs: no baseline ($BASELINE_REL); run with --write-baseline" >&2
+    exit 1
+fi
+rose="$(ratchet_rises "$tally" "$baseline")"
+if [ -n "$rose" ]; then
+    {
+        echo "check-doc-refs: a live path names a document that now sits in archived/:"
+        while read -r f n a; do
+            grep -nE "docs/(design|issues|roadmap)/(phase-)?[0-9]{3,4}-[a-z0-9.-]+\.md" "$f" \
+                | sed "s|^|  $f:|" | head -n 20
+            echo "  ($f: $n now, baseline $a)"
+        done <<<"$rose"
+        echo
+        echo "  Spell the path where the file is: docs/<series>/archived/<name>.md."
+        echo "  The archived/ fallback keeps an old mention readable; it is not a"
+        echo "  spelling to write. A migrated issue is exempt: MIGRATED.jsonl maps it."
+    } >&2
+    exit 1
+fi
+
+echo "check-doc-refs: OK (every referenced design/issue/roadmap document exists;" \
+     "$(wc -l < "$tally") live spelling(s) of an archived document, within the per-file baseline)"
