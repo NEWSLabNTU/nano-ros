@@ -114,6 +114,10 @@ fn is_cli_input(rel: &str) -> bool {
         // rebuild the binary that bakes it. The `cli-source-dirs.txt`
         // argument, one file over.
         || rel == CLI_PLANNING_SET_FILE
+        // Issue 3149 -- the generated embedded-file list decides which other
+        // files are watched (`is_watched`), the `cli-source-dirs.txt` argument
+        // one file over.
+        || rel == CLI_EMBEDDED_FILES_FILE
         // Issue 2441 — a pack's `pack.toml` is read by a BUILD SCRIPT
         // (`nros-cli-core/build_entry_packs.rs` for the entry packs,
         // `rosidl-codegen/build.rs` for the emitter packs) and compiled in
@@ -132,16 +136,10 @@ fn is_cli_input(rel: &str) -> bool {
         // and a fixture edit would then stale the CLI and force a rebuild for
         // nothing — the cost this predicate exists to avoid.
         || rel.ends_with("askama.toml")
-        // phase-568 W2c — `builder/build_args.rs` embeds the measured knob
-        // road table with `include_str!`, so a table-only edit changes what
-        // the CLI refuses while touching no `.rs`. Named exactly, like the
-        // two lists above: a blanket `.tsv` clause would watch fixture data.
-        || rel == KNOB_ROAD_COVERAGE_FILE
-        // Issue 3148 -- `codegen_version.rs` (in the closure through
-        // `rosidl-codegen`'s `include!`) compiles NROS_CODEGEN_VERSION from
-        // this file with `include_str!`, so a version bump edits no `.rs` at
-        // all. Named exactly, for the `.tsv` reason above.
-        || rel == CODEGEN_RANGE_FILE
+        // Issue 3149 -- an EMBEDDED file of any other type (a `.tsv`, `.json`,
+        // `.toml`, `.c`, the codegen version range...) is not named here any
+        // more: `cli-embedded-files.txt` lists every one the release build
+        // reads, from cargo's own dep-info, and `is_watched` admits them.
         // phase-517 W12 — a TEMPLATE TREE is consumed whole by `include_str!`,
         // whatever the file's extension: `nros new`'s role templates
         // (`cargo-nano-ros/templates/roles/*.{rs,c,cpp,hpp}`) and the workspace
@@ -301,6 +299,62 @@ fn in_git_checkout(root: &Path) -> bool {
 /// Repo-relative location of the generated closure list (issue 0604).
 const CLI_SOURCE_DIRS_FILE: &str = "packages/cli/cli-source-dirs.txt";
 
+/// Repo-relative location of the generated embedded-file list (issue 3149).
+const CLI_EMBEDDED_FILES_FILE: &str = "packages/cli/cli-embedded-files.txt";
+
+/// Every in-repo non-`.rs` file the release `nros` binary is built from --
+/// `include_str!` / `include_bytes!` targets and files build scripts read --
+/// as recorded by cargo's dep-info and written to [`CLI_EMBEDDED_FILES_FILE`]
+/// by `scripts/gen-cli-embedded-files.py` (issue 3149).
+///
+/// # Why a generated list and not a live read of the dep-info
+///
+/// The stamp is BAKED by `build.rs` and RECOMPUTED at run time, and the two
+/// must hash the same set. The dep-info of the build being made does not exist
+/// when `build.rs` runs, so reading it live would bake build N over build N-1's
+/// record and compare it at run time against build N's: STALE after every
+/// cold build and after every build that adds an embed. A committed list is
+/// one set at bake and at run time by construction, and it is checked against
+/// the compiler's record by `check-cli-embedded-files` instead.
+///
+/// # Fallback
+///
+/// With no list file the set is EMPTY and the stamp watches the extension rule
+/// alone ([`is_cli_input`], the rule before this list existed). That
+/// under-watches embedded files, and it is said, not silent: `build.rs` prints
+/// a `cargo:warning` naming the missing list and the command that writes it.
+/// (A checkout always has the list: it is tracked, and `check-cli-embedded-files`
+/// holds it to the dep-info.)
+pub(crate) fn cli_embedded_files(root: &Path) -> BTreeSet<String> {
+    let Ok(body) = std::fs::read_to_string(root.join(CLI_EMBEDDED_FILES_FILE)) else {
+        return BTreeSet::new();
+    };
+    body.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Is `rel` a stamp input: admitted by the rule, or on the embedded list?
+fn is_watched(rel: &str, embedded: &BTreeSet<String>) -> bool {
+    is_cli_input(rel) || embedded.contains(rel)
+}
+
+/// The git pathspecs the stamp reads: the closure's directories, plus every
+/// embedded file that lies outside them (a build script of a closure crate
+/// reads descriptors under `packages/rmw/*`, which no closure dir contains).
+fn cli_watch_specs(root: &Path, embedded: &BTreeSet<String>) -> Vec<String> {
+    let mut specs = cli_source_dirs(root);
+    let extra: Vec<String> = embedded
+        .iter()
+        .filter(|f| !specs.iter().any(|d| is_under(f, d)))
+        .cloned()
+        .collect();
+    specs.extend(extra);
+    specs
+}
+
 /// Directories the CLI is built from: `packages/cli` plus the in-repo crates
 /// the `nros` binary is actually compiled from.
 ///
@@ -384,7 +438,7 @@ fn cli_source_dirs_file_present(root: &Path) -> bool {
 /// exactly what the loops were doing by concatenation — so this is the same
 /// output from 1 process instead of 9, not a change of question.
 fn git_over_closure(root: &Path, args: &[&str]) -> Option<String> {
-    let dirs = cli_source_dirs(root);
+    let dirs = cli_watch_specs(root, &cli_embedded_files(root));
     if dirs.is_empty() {
         return Some(String::new());
     }
@@ -397,12 +451,13 @@ fn git_over_closure(root: &Path, args: &[&str]) -> Option<String> {
 /// Every tracked CLI input, repo-relative. Used by `build.rs` for
 /// `cargo:rerun-if-changed`.
 pub fn cli_input_files(root: &Path) -> Vec<String> {
+    let embedded = cli_embedded_files(root);
     let mut out = Vec::new();
     if let Some(listing) = git_over_closure(root, &["ls-files"]) {
         out.extend(
             listing
                 .lines()
-                .filter(|l| is_cli_input(l))
+                .filter(|l| is_watched(l, &embedded))
                 .map(str::to_string),
         );
     }
@@ -423,24 +478,32 @@ pub fn cli_input_files(root: &Path) -> Vec<String> {
 /// an untracked file in a path-dep crate outside `packages/cli` is somebody
 /// else's work in progress, and staling the CLI on it is the over-watch issue
 /// 0604 measured.
+///
+/// Issue 3149: plus any EMBEDDED file (on [`CLI_EMBEDDED_FILES_FILE`]) that is
+/// not tracked yet, wherever it lies. That is not the 0604 over-watch: the
+/// file is named one by one because the build reads it, not swept up by a
+/// directory.
 pub fn untracked_cli_files(root: &Path) -> Vec<String> {
-    let Some(others) = git(
-        root,
-        &[
-            "ls-files",
-            "--others",
-            "--exclude-standard",
-            "--",
-            "packages/cli",
-        ],
-    ) else {
+    let embedded = cli_embedded_files(root);
+    let mut argv: Vec<&str> = vec![
+        "ls-files",
+        "--others",
+        "--exclude-standard",
+        "--",
+        "packages/cli",
+    ];
+    argv.extend(embedded.iter().map(String::as_str));
+    let Some(others) = git(root, &argv) else {
         return Vec::new();
     };
-    others
+    let mut out: Vec<String> = others
         .lines()
-        .filter(|l| is_cli_input(l))
+        .filter(|l| is_watched(l, &embedded))
         .map(str::to_string)
-        .collect()
+        .collect();
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// The stamp, one hash per [`STAMP_INPUTS`] label, in that order — or `None` in
@@ -477,13 +540,14 @@ pub fn source_stamp_components(root: &Path) -> Option<Vec<(&'static str, String)
     // one the rest of this file uses. Hardcoding `packages/cli` here is what
     // let an edit to `packages/core/nros-orchestration-ir` leave the stamp
     // unchanged.
-    let dirs = cli_source_dirs(root);
+    let embedded = cli_embedded_files(root);
+    let dirs = cli_watch_specs(root, &embedded);
     let entries = content_entries(
         root,
         &dirs,
         &modified_cli_files(root),
         &untracked_cli_files(root),
-        is_cli_input,
+        |p: &str| is_watched(p, &embedded),
     )?;
     let h = fold_entries(fnv1a(b"cli_sources", FNV_OFFSET), &entries);
     out.push(("cli_sources", format!("{h:016x}")));
@@ -630,15 +694,6 @@ pub fn source_stamp(root: &Path) -> Option<String> {
 /// Repo-relative location of the generated planning set (issue 2441).
 const CLI_PLANNING_SET_FILE: &str = "packages/cli/cli-planning-set.txt";
 
-/// The measured knob road table `builder/build_args.rs` embeds
-/// (`include_str!`), watched by name in [`is_cli_input`].
-const KNOB_ROAD_COVERAGE_FILE: &str =
-    "packages/cli/nros-cli-core/src/builder/knob_road_coverage.tsv";
-
-/// The codegen accepted range the emitter's version is compiled from
-/// (`include_str!` in `codegen_version.rs`), watched by name in [`is_cli_input`].
-const CODEGEN_RANGE_FILE: &str = "packages/core/nros-core/src/codegen_version.range";
-
 /// `path` is `prefix` or lies under it (a component boundary, not a string
 /// prefix: `nros-cli` must not cover `nros-cli-core`).
 fn is_under(path: &str, prefix: &str) -> bool {
@@ -748,12 +803,13 @@ pub fn modified_cli_files(root: &Path) -> Vec<String> {
     // out-of-tree path dep changed no component of the stamp and the binary
     // still reported FRESH — the very bug the closure was added to fix,
     // surviving in the other half of the same function.
+    let embedded = cli_embedded_files(root);
     let mut out = Vec::new();
     if let Some(listing) = git_over_closure(root, &["diff", "--name-only"]) {
         out.extend(
             listing
                 .lines()
-                .filter(|l| is_cli_input(l))
+                .filter(|l| is_watched(l, &embedded))
                 .map(str::to_string),
         );
     }
@@ -833,8 +889,8 @@ mod tests {
             CLI_PLANNING_SET_FILE,
             "packages/cli/nros-cli-core/src/codegen/entry/packs/entry/c/pack.toml",
             "packages/cli/rosidl-codegen/packs/c/pack.toml",
-            // issue 3148 -- the codegen version the emitter is compiled from.
-            "packages/core/nros-core/src/codegen_version.range",
+            // issue 3149 -- the list that names every other embedded file.
+            CLI_EMBEDDED_FILES_FILE,
         ] {
             assert!(is_cli_input(watched), "should be a CLI input: {watched}");
         }
@@ -856,38 +912,35 @@ mod tests {
         }
     }
 
-    /// Every file a CLI source embeds with `include_str!` / `include_bytes!`
-    /// is an input — read from the TREE, so a new embedded file the rule does
-    /// not cover fails here rather than reading `fresh` after an edit
-    /// (phase-517 W12). Embeds of test fixtures (`/tests/`) are test-only.
-    #[test]
-    fn every_embedded_file_is_watched() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../..")
-            .canonicalize()
-            .expect("repo root");
-        let Some(listing) = git(&root, &["ls-files", "--", "packages/cli"]) else {
-            panic!(
-                "`git ls-files` failed under {} — this test reads the tracked tree",
-                root.display()
-            )
-        };
+    /// `include_str!` / `include_bytes!` targets of `sources` (repo-relative
+    /// `.rs` files under `root`) that the stamp would not watch, and how many
+    /// embeds were seen. Code after a `#[cfg(test)]` line, and a `src/tests.rs`
+    /// (a test module in its own file), is not part of the binary, so its
+    /// embeds are not inputs; nor is an embedded `.rs`, which the rule already
+    /// watches. Textual, so approximate: the authority is the compiler's
+    /// record, checked by `check-cli-embedded-files`.
+    fn unwatched_embeds(
+        root: &Path,
+        sources: &[String],
+        embedded: &BTreeSet<String>,
+    ) -> (Vec<String>, usize) {
+        let mut bad = Vec::new();
         let mut seen = 0usize;
-        for rel in listing.lines().filter(|l| {
-            l.ends_with(".rs")
-                && l.contains("/src/")
-                && !l.contains("/third-party/")
-                && !l.contains("/testing_workspaces/")
-        }) {
+        for rel in sources {
             let Ok(text) = std::fs::read_to_string(root.join(rel)) else {
                 continue;
             };
+            // A `src/tests.rs` is a `#[cfg(test)] mod tests;` in its own file.
+            if rel.ends_with("/tests.rs") {
+                continue;
+            }
+            let live = text.split("\n#[cfg(test)]").next().unwrap_or("");
             for macro_name in ["include_str!(\"", "include_bytes!(\""] {
-                for chunk in text.split(macro_name).skip(1) {
+                for chunk in live.split(macro_name).skip(1) {
                     let Some(target) = chunk.split('"').next() else {
                         continue;
                     };
-                    if target.ends_with(".rs") || target.contains("/tests/") {
+                    if target.ends_with(".rs") {
                         continue;
                     }
                     let joined = root
@@ -898,20 +951,197 @@ mod tests {
                     let Ok(abs) = joined.canonicalize() else {
                         continue;
                     };
-                    let embedded = abs
-                        .strip_prefix(&root)
-                        .expect("embedded file inside the checkout")
-                        .to_string_lossy()
-                        .into_owned();
-                    assert!(
-                        is_cli_input(&embedded),
-                        "{rel} embeds {embedded}, which the source stamp does not watch"
-                    );
+                    let Ok(inside) = abs.strip_prefix(root) else {
+                        continue;
+                    };
+                    let file = inside.to_string_lossy().into_owned();
+                    if !is_watched(&file, embedded) {
+                        bad.push(format!("{rel} embeds {file}"));
+                    }
                     seen += 1;
                 }
             }
         }
+        (bad, seen)
+    }
+
+    /// Every file a closure crate embeds with `include_str!` /
+    /// `include_bytes!` is a stamp input -- read from the TREE over EVERY crate
+    /// the CLI compiles (`packages/cli` and each `cli-source-dirs.txt` entry),
+    /// issue 3149. It used to read `packages/cli` alone, so the JSON, TOML and
+    /// C files closure crates outside it embed were never checked, and it
+    /// skipped any target under `/tests/`, which wrongly skipped the codegen
+    /// fingerprint corpus the binary is compiled with. The compiler's own
+    /// record is checked by `check-cli-embedded-files`; this is the buildless
+    /// half, so a new embed fails here before anyone regenerates the list.
+    #[test]
+    fn every_embedded_file_is_watched() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../..")
+            .canonicalize()
+            .expect("repo root");
+        let mut argv: Vec<String> = vec!["ls-files".into(), "--".into()];
+        argv.extend(cli_source_dirs(&root));
+        let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+        let Some(listing) = git(&root, &argv) else {
+            panic!(
+                "`git ls-files` failed under {} — this test reads the tracked tree",
+                root.display()
+            )
+        };
+        let sources: Vec<String> = listing
+            .lines()
+            .filter(|l| {
+                l.ends_with(".rs")
+                    && l.contains("/src/")
+                    && !l.contains("/third-party/")
+                    && !l.contains("/testing_workspaces/")
+            })
+            .map(str::to_string)
+            .collect();
+        let (bad, seen) = unwatched_embeds(&root, &sources, &cli_embedded_files(&root));
+        assert!(
+            bad.is_empty(),
+            "embedded files the source stamp does not watch (regenerate: just setup-cli && \
+             python3 scripts/gen-cli-embedded-files.py):\n  {}",
+            bad.join("\n  ")
+        );
         assert!(seen > 0, "no embedded file found — did the scan move?");
+        assert!(
+            sources.iter().any(|s| !s.starts_with("packages/cli/")),
+            "the scan read no crate outside packages/cli -- its reach shrank back"
+        );
+    }
+
+    /// The guard above, on a planted tree: a crate OUTSIDE `packages/cli`
+    /// embeds a `.json` no extension rule admits. Unlisted, it is reported;
+    /// listed, it is watched; an embed inside a `#[cfg(test)]` module is not
+    /// an input either way.
+    #[test]
+    fn the_embed_guard_catches_a_planted_file_outside_packages_cli() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        std::fs::create_dir_all(root.join("packages/core/x/src")).unwrap();
+        std::fs::create_dir_all(root.join("packages/core/x/data")).unwrap();
+        std::fs::write(root.join("packages/core/x/data/table.json"), "{}\n").unwrap();
+        std::fs::write(root.join("packages/core/x/data/fixture.json"), "{}\n").unwrap();
+        std::fs::write(
+            root.join("packages/core/x/src/lib.rs"),
+            "const T: &str = include_str!(\"../data/table.json\");\n\
+             #[cfg(test)]\nmod tests { const F: &str = include_str!(\"../data/fixture.json\"); }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("packages/core/x/src/tests.rs"),
+            "const G: &str = include_str!(\"../data/fixture.json\");\n",
+        )
+        .unwrap();
+        let sources = vec![
+            "packages/core/x/src/lib.rs".to_string(),
+            "packages/core/x/src/tests.rs".to_string(),
+        ];
+
+        let (bad, seen) = unwatched_embeds(&root, &sources, &BTreeSet::new());
+        assert_eq!(seen, 1, "the test-module embeds are not inputs");
+        assert_eq!(
+            bad,
+            vec!["packages/core/x/src/lib.rs embeds packages/core/x/data/table.json".to_string()]
+        );
+
+        let listed: BTreeSet<String> = ["packages/core/x/data/table.json".to_string()].into();
+        let (bad, _) = unwatched_embeds(&root, &sources, &listed);
+        assert!(bad.is_empty(), "a listed embed is watched: {bad:?}");
+    }
+
+    /// Issue 3149's acceptance, on the live tree: each file the issue names is
+    /// on the list, so the stamp hashes it.
+    #[test]
+    fn the_files_issue_3149_names_are_watched() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../..")
+            .canonicalize()
+            .expect("repo root");
+        let embedded = cli_embedded_files(&root);
+        for f in [
+            "packages/core/nros-orchestration-ir/data/runtime-interface-types.json",
+            "packages/tooling/nros-knob-catalog/config-names.toml",
+            "packages/tooling/nros-knob-catalog/config-exemptions.toml",
+            "packages/boards/nros-board-common/c/threadx_hooks.c",
+            "packages/core/nros-core/src/codegen_version.range",
+            "packages/cli/nros-cli-core/src/builder/knob_road_coverage.tsv",
+        ] {
+            assert!(is_watched(f, &embedded), "not a stamp input: {f}");
+            assert!(
+                cli_input_files(&root).iter().any(|w| w == f),
+                "listed but not read by the stamp's git walk: {f}"
+            );
+        }
+    }
+
+    /// An embedded file moves the stamp when it is on the list -- including
+    /// one OUTSIDE every closure directory (a descriptor a build script reads),
+    /// which only `cli_watch_specs` brings into the walk -- and does not when
+    /// it is not.
+    #[test]
+    fn a_listed_embedded_file_moves_the_stamp() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        sh(root, "git init -q -b main .");
+        std::fs::create_dir_all(root.join("packages/cli/x/src")).unwrap();
+        std::fs::write(root.join("packages/cli/x/src/lib.rs"), "fn a() {}\n").unwrap();
+        for f in [
+            "packages/core/listed/data/table.json",
+            "packages/core/listed/data/other.json",
+            "packages/rmw/far/nros-rmw.toml",
+        ] {
+            std::fs::create_dir_all(root.join(f).parent().unwrap()).unwrap();
+            std::fs::write(root.join(f), "1\n").unwrap();
+        }
+        std::fs::write(
+            root.join(CLI_SOURCE_DIRS_FILE),
+            "# generated\npackages/core/listed\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join(CLI_EMBEDDED_FILES_FILE),
+            "# generated\npackages/core/listed/data/table.json\npackages/rmw/far/nros-rmw.toml\n\
+             packages/rmw/far/new.toml\n",
+        )
+        .unwrap();
+        sh(root, "git add -A && git commit -qm init");
+        let base = source_stamp(root).expect("stamp");
+
+        std::fs::write(root.join("packages/core/listed/data/other.json"), "2\n").unwrap();
+        assert_eq!(
+            source_stamp(root).as_deref(),
+            Some(base.as_str()),
+            "an unlisted .json in a closure dir is not an input"
+        );
+        for f in [
+            "packages/core/listed/data/table.json",
+            "packages/rmw/far/nros-rmw.toml",
+        ] {
+            std::fs::write(root.join(f), "2\n").unwrap();
+            assert_ne!(
+                source_stamp(root).as_deref(),
+                Some(base.as_str()),
+                "a listed embedded file must move the stamp: {f}"
+            );
+            std::fs::write(root.join(f), "1\n").unwrap();
+            assert_eq!(
+                source_stamp(root).as_deref(),
+                Some(base.as_str()),
+                "restored: {f}"
+            );
+        }
+        // A listed file that is not tracked yet (a new embed, before `git add`)
+        // is an input too, wherever it lies.
+        std::fs::write(root.join("packages/rmw/far/new.toml"), "1\n").unwrap();
+        assert_ne!(
+            source_stamp(root).as_deref(),
+            Some(base.as_str()),
+            "an untracked listed file must move the stamp"
+        );
     }
 
     /// The literal above would agree with itself forever if the rule changed
@@ -1009,7 +1239,14 @@ mod tests {
         std::fs::create_dir_all(root.join("packages/cli/x/src")).unwrap();
         std::fs::write(root.join("packages/cli/x/src/lib.rs"), "fn a() {}\n").unwrap();
         std::fs::create_dir_all(root.join("packages/core/nros-core/src")).unwrap();
-        std::fs::write(root.join(CODEGEN_RANGE_FILE), "18 21\n").unwrap();
+        const RANGE: &str = "packages/core/nros-core/src/codegen_version.range";
+        std::fs::write(root.join(RANGE), "18 21\n").unwrap();
+        // issue 3149 -- watched because the embedded list names it.
+        std::fs::write(
+            root.join(CLI_EMBEDDED_FILES_FILE),
+            format!("# generated\n{RANGE}\n"),
+        )
+        .unwrap();
         std::fs::write(
             root.join(CLI_SOURCE_DIRS_FILE),
             "# generated\npackages/core/nros-core\n",
@@ -1018,7 +1255,7 @@ mod tests {
         sh(root, "git add -A && git commit -qm init");
 
         let base = source_stamp(root).expect("stamp in a git checkout");
-        std::fs::write(root.join(CODEGEN_RANGE_FILE), "18 22\n").unwrap();
+        std::fs::write(root.join(RANGE), "18 22\n").unwrap();
         assert_ne!(
             source_stamp(root).as_deref(),
             Some(base.as_str()),
