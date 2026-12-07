@@ -145,6 +145,11 @@ def render():
     ver = parse_index_versions()
     channel, targets = rust_toolchain()
     zp_idx = v(ver, "zenoh-pico")
+    # The prebuilt QEMU's macOS floor, read from the index like the Zephyr
+    # SDK's: a host below it gets the source build from `nros setup`.
+    qemu_macos = macos_floor("qemu")
+    qemu_macos_note = (f"; its macOS prebuilt needs macOS {qemu_macos}+ (an older macOS "
+                       "builds it from source)") if qemu_macos else ""
     zsdk_macos = macos_floor("zephyr-sdk")
     if not zsdk_macos:
         sys.exit("gen-support-status: `[tool.zephyr-sdk]` states no macOS dist "
@@ -291,7 +296,7 @@ def render():
         f"| Rust | `{channel}` channel (`rust-toolchain.toml`); pinned cross targets: {', '.join('`'+t+'`' for t in targets)}. `rustfmt` runs on nightly (nightly-only options). |",
         f"| Arm GCC (`arm-none-eabi`) | `{v(ver,'arm-none-eabi-gcc')}` |",
         f"| RISC-V GCC (`riscv-none-elf`) | `{v(ver,'riscv-none-elf-gcc')}` |",
-        f"| QEMU (patched, Arm) | `{v(ver,'qemu')}` |",
+        f"| QEMU (patched, Arm) | `{v(ver,'qemu')}`{qemu_macos_note} |",
         f"| Corrosion (CMake↔Cargo) | `{v(ver,'corrosion')}` (≥ 0.6.0 required — older versions share one build dir across workspace roots and break the `mixed` link) |",
         f"| OpenOCD | `{v(ver,'openocd')}` |",
         f"| sccache | `{v(ver,'sccache')}` |",
