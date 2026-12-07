@@ -49,7 +49,7 @@ anything for a target that sets its own standard:
     set(CMAKE_CXX_STANDARD 17) + CXX_STANDARD_REQUIRED ON
     => FLAGS = -std=c++14 -std=gnu++17          # CMake's flag is LAST, and wins
 
-The six raw-flag sites are enumerated in `docs/issues/1118-*.md` as stale lane
+The six raw-flag sites are enumerated in `docs/issues/archived/1118-*.md` as stale lane
 defaults. They are a legibility defect, not a correctness one, and they live in
 files this change does not own.
 

@@ -636,7 +636,7 @@ def check_hand_authored(repo_root, manifest):
     print(
         "\nThe build migrated and hand_authored_rows() was not told. Delete the "
         "entry from scripts/build/fixture-inventory.py:hand_authored_rows().\n"
-        "See docs/issues/0538-fixture-inventory-is-a-stale-second-answer.md.",
+        "See docs/issues/archived/0538-fixture-inventory-is-a-stale-second-answer.md.",
         file=sys.stderr,
     )
     return 1

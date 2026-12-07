@@ -224,7 +224,7 @@ def main():
         for board, lang, role, rmw in orphan_rows:
             print(f"  {board} {lang}/{role}/{rmw}", file=sys.stderr)
     print("\nThe manifest and scripts/build/zephyr-fixture-leaves.sh describe one matrix. "
-          "See docs/issues/0535-west-fixtures-have-no-coordinate.md.", file=sys.stderr)
+          "See docs/issues/archived/0535-west-fixtures-have-no-coordinate.md.", file=sys.stderr)
     return 1
 
 
