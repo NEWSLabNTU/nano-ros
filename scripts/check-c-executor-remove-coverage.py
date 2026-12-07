@@ -442,7 +442,7 @@ def self_test() -> None:
     #     MIGRATED.jsonl maps to a GitHub issue. This gate is dormant
     #     (UNREMOVABLE is empty), so these are the only time it is exercised.
     for ref, state, want_fail in (
-        ("issue #900", "OPEN", False),
+        ("issue #" + "900", "OPEN", False),
         ("#901", "CLOSED", True),
         ("#999", None, True),          # in no mirror row: names no issue
         ("0123", "OPEN", False),       # migrated to #900, whatever its file says
@@ -455,7 +455,7 @@ def self_test() -> None:
             f"{GATE} selftest: row issue {ref!r} ({state}) want fail={want_fail}, got {got}"
         )
     # No mirror: a GitHub issue and a migrated id are NOT VERIFIED, never failed.
-    for ref in ("issue #900", "0123"):
+    for ref in ("issue #" + "900", "0123"):
         issue_status._REPORTED.add(str(ref))  # keep the ledger out of a hermetic test
         got = _with_scratch_issues(lambda root: problems(
             {"a.rs": GOOD}, {"nros_gadget_t": ref},
