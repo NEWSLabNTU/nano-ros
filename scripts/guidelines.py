@@ -243,7 +243,7 @@ def incident_exists(inc, root: Path) -> bool:
 
     st = issue_status.issue_status(inc, str(root))
     if st == issue_status.UNVERIFIED:
-        issue_status.why_not_open(inc, status_of=lambda _r: st)  # NOT VERIFIED, in the ledger
+        issue_status.report_unverified(inc)
         return True
     return st is not None
 

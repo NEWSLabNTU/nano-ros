@@ -100,7 +100,7 @@ def check(root: Path) -> list[str]:
         # The file's status, or for a migrated id its GitHub issue's.
         st = issue_status.issue_status(n, str(root))
         if st == issue_status.UNVERIFIED:
-            issue_status.why_not_open(n, status_of=lambda _r: st)  # NOT VERIFIED, ledger
+            issue_status.report_unverified(n)
             continue
         if st in CLOSED:
             continue
