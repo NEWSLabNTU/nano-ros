@@ -104,8 +104,10 @@ def key(rec: dict) -> str:
 
 
 def parent_key(rec: dict) -> str | None:
-    """The key of a work item's parent: its tracking issue or numbered item."""
-    if rec["kind"] != "work-item":
+    """The key of a record's parent: a work item's tracking issue or numbered
+    item, or the work item an issue file sits under (migrate-plan.py: an item
+    whose Issue line names the file). A tracking issue has none."""
+    if rec["kind"] == "tracking" or not rec.get("parent"):
         return None
     par = rec["parent"]
     return f"phase {int(par['phase'])}" + (f" {par['item']}" if par.get("item") else "")
@@ -113,17 +115,22 @@ def parent_key(rec: dict) -> str | None:
 
 def plan_problems(plan: list[dict], done: dict) -> list[str]:
     """What makes a plan unsafe to apply, before anything is written."""
-    out, seen = [], set(done)
+    out, seen, nums = [], set(done), {}
     for r in plan:
         k = key(r)
+        if r.get("reuse") is not None:
+            n = int(r["reuse"])
+            if n in nums:
+                out.append(f"{k}: reuses #{n}, which {nums[n]} reuses too")
+            nums.setdefault(n, k)
         if r.get("decide"):
             out.append(f"{k}: carries an unresolved hand decision")
         if r["kind"] == "work-item":
             if r.get("status") not in STATUSES:
                 out.append(f"{k}: status {r.get('status')!r} is not one of {', '.join(STATUSES)}")
-            pk = parent_key(r)
-            if pk not in seen:
-                out.append(f"{k}: its parent {pk} comes later in the plan, or nowhere")
+        pk = parent_key(r)
+        if (r["kind"] == "work-item" or pk) and pk not in seen:
+            out.append(f"{k}: its parent {pk} comes later in the plan, or nowhere")
         if r.get("reopen") and r.get("reuse") is None:
             out.append(f"{k}: `reopen` without an issue to reuse")
         seen.add(k)
@@ -138,16 +145,22 @@ def out_line(rec: dict, number: int) -> dict:
     if rec["kind"] == "issue":
         return {"old": f"{int(rec['old_id']):04d}", "number": number, "title": rec["title"]}
     if rec["kind"] == "work-item":
-        return {"phase": int(rec["phase"]), "item": rec["item"], "number": number,
+        line = {"phase": int(rec["phase"]), "item": rec["item"], "number": number,
                 "title": rec["title"]}
+        if rec.get("old_id") is not None:
+            # a work item that IS an issue file (migrate-plan.py): its old id
+            # resolves to this issue too
+            line["old"] = f"{int(rec['old_id']):04d}"
+        return line
     return {"phase": int(rec["phase"]), "number": number, "title": rec["title"]}
 
 
 def line_key(line: dict) -> str:
-    if "old" in line:
-        return f"issue {line['old']}"
+    # a work item that is an issue file carries both; it is keyed as the item
     if "item" in line:
         return f"phase {int(line['phase'])} {line['item']}"
+    if "old" in line:
+        return f"issue {line['old']}"
     return f"phase {int(line['phase'])}"
 
 
@@ -239,9 +252,13 @@ def reuse(repo: str, rec: dict) -> int:
     An item whose doc already names its issue (`- **Issue:** #N`), and a
     phase whose doc already names its tracking issue, keep that issue (D3).
     Its open or closed state is left alone unless the record says `reopen`.
+    An issue FILE already on GitHub (`github: N`), alone or as the work item
+    it is, gets the file's body appended above its marker, so #N carries what
+    the file said and nothing is filed twice.
     """
     n = int(rec["reuse"])
     body = json.loads(_gh(["issue", "view", str(n), "--repo", repo, "--json", "body"]))["body"]
+    extra = rec["body"].rstrip("\n") + "\n\n" if rec.get("old_id") is not None else ""
     args = ["issue", "edit", str(n), "--repo", repo, "--title", rec["title"]]
     for lb in rec.get("labels", []):
         args += ["--add-label", lb]
@@ -249,7 +266,7 @@ def reuse(repo: str, rec: dict) -> int:
         args += ["--add-assignee", "@me"]
     if marker(rec) not in (body or ""):
         args += ["--body-file", "-"]
-        _gh(args, stdin=(body or "").rstrip("\n") + "\n\n" + marker(rec) + "\n")
+        _gh(args, stdin=(body or "").rstrip("\n") + "\n\n" + extra + marker(rec) + "\n")
     else:
         _gh(args)
     if rec.get("reopen"):
@@ -291,10 +308,11 @@ def attach(repo: str, child: int, parent: int) -> str:
 
 
 def link_stage(plan: list[dict], done: dict, repo: str, attach_fn, pause: float) -> int:
-    """Attach every work item to its parent, in plan order; 0, or 1 on a stop."""
+    """Attach every record that has a parent (each work item, and an issue file
+    an item names) to it, in plan order; 0, or 1 on a stop."""
     n_new = n_old = 0
     for r in plan:
-        if r["kind"] != "work-item":
+        if parent_key(r) is None:
             continue
         k, pk = key(r), parent_key(r)
         try:
@@ -623,7 +641,7 @@ def self_test() -> int:
     if bad:
         print("migrate-create self-test: FAILED: " + "; ".join(bad), file=sys.stderr)
         return 1
-    print("migrate-create self-test: OK (22 checks)")
+    print("migrate-create self-test: OK (27 checks)")
     return 0
 
 
@@ -641,6 +659,11 @@ def _self_test_work_items() -> list[str]:
         wi("W11", {"phase": 596}, status="In progress", owner="nros 241"),
         wi("W11c", {"phase": 596, "item": "W11"}, reuse=5204, status="Done"),
         wi("W12", {"phase": 596}, status="Held", labels=["C-work-item", "S-held"]),
+        # a work item that IS an issue file already on GitHub (`github: 4015`)
+        wi("W13", {"phase": 596}, reuse=4015, old_id=2632, body="the 2632 body"),
+        # an issue file an item names, already on GitHub (`github: 4012`)
+        {"kind": "issue", "old_id": 2633, "reuse": 4012, "parent": {"phase": 596, "item": "W11"},
+         "title": "f", "labels": [], "body": "the file's body"},
     ]
     nostray = lambda: []  # noqa: E731
     none = lambda repo: {}  # noqa: E731
@@ -681,6 +704,24 @@ def _self_test_work_items() -> list[str]:
             rc_status = run([plan[0], dict(plan[1], status="Doing")], False, None,
                             out=Path(d) / "s.jsonl", creator=fake, labels_fn=labels,
                             markers_fn=none, pause=0, strays_fn=nostray)
+            rc_dup = run([plan[0], dict(plan[1], reuse=5211)], False, None,
+                         out=Path(d) / "d.jsonl", creator=fake, labels_fn=labels,
+                         markers_fn=none, pause=0, strays_fn=nostray)
+            rc_early = run([plan[0], plan[5], plan[1]], False, None, out=Path(d) / "e.jsonl",
+                           creator=fake, labels_fn=labels, markers_fn=none, pause=0,
+                           strays_fn=nostray)
+            # reuse() of an issue file appends the file's body above the marker
+            sent = []
+            global _gh
+            real_gh = _gh
+            _gh = lambda args, stdin=None: (sent.append(stdin)  # noqa: E731
+                                            or '{"body": "old text"}')
+            try:
+                reuse("o/r", plan[5])
+                reuse("o/r", plan[4])
+                reuse("o/r", plan[0])
+            finally:
+                _gh = real_gh
             rc_decide = run([dict(plan[0], decide=True)], False, None, out=Path(d) / "x.jsonl",
                             creator=fake, labels_fn=labels, markers_fn=none, pause=0,
                             strays_fn=nostray)
@@ -714,11 +755,28 @@ def _self_test_work_items() -> list[str]:
         ("a work item's MIGRATED line names its phase and item",
          {"phase": 596, "item": "W11c", "number": 5204, "title": "phase-596 W11c — t"} in lines),
         ("a failed attach stops; the rerun attaches, each pair once, in plan order",
-         rc1 == 1 and rc2 == 0 and attached == [(6002, 5211), (5204, 6002), (6004, 5211)]),
-        ("nothing is created twice across the three runs", n_calls == 4),
+         rc1 == 1 and rc2 == 0
+         and attached == [(6002, 5211), (5204, 6002), (6004, 5211), (4015, 5211),
+                          (4012, 6002)]),
+        ("nothing is created twice across the three runs", n_calls == 6),
+        ("a work item that IS a file reuses its number, and its line maps the old id",
+         ("phase 596 W13", 4015) in calls
+         and {"phase": 596, "item": "W13", "number": 4015, "title": "phase-596 W13 — t",
+              "old": "2632"} in lines),
+        ("an issue file on GitHub is reused under its work item, never created",
+         ("issue 2633", 4012) in calls
+         and {"old": "2633", "number": 4012, "title": "f"} in lines),
+        ("a reused issue file's body is appended above its marker, the old text kept",
+         [x for x in sent if x] == ["old text\n\nthe file's body\n\n"
+                                    "<!-- nros-migrated: issue 2633 -->\n",
+                                    "old text\n\nthe 2632 body\n\n"
+                                    "<!-- nros-migrated: phase 596 W13 -->\n",
+                                    "old text\n\n<!-- nros-migrated: phase 596 -->\n"]),
+        ("two records reusing one number are refused", rc_dup == 1),
+        ("an issue file before the item it sits under is refused", rc_early == 1),
 
         ("the board stage runs only with the board and the token",
-         rc3 == 0 and boards == [4]),
+         rc3 == 0 and boards == [6]),
         ("a child before its parent is refused before anything is written",
          rc_order == 1 and not order_written),
         ("an unknown starting status is refused", rc_status == 1),
