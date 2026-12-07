@@ -61,6 +61,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASELINE = os.path.join(".config", "phase-item-status-baseline.txt")
 
 ITEM_RE = re.compile(r"^### (W\d+[a-z]?)\b.*$", re.M)
+# In a MAPPED doc every lettered item the migration read (phase-512's `H2`,
+# not only `W`) must have lost its status line; migrate-docs strips them all.
+MAPPED_ITEM_RE = re.compile(r"^### ([A-Z]\d+[a-z]?)\b.*$", re.M)
 NEXT_RE = re.compile(r"^#{2,3} ", re.M)
 STATUS_RE = re.compile(r"^- \*\*Status:\*\* ([A-Z]+)\b(.*)$", re.M)
 ANY_STATUS_RE = re.compile(r"^- \*\*Status:\*\*", re.M)
@@ -71,10 +74,10 @@ WORDS = {"OPEN", "DONE", "BLOCKED", "DROPPED"}
 NEEDS_REASON = {"DONE", "BLOCKED", "DROPPED"}
 
 
-def items(text):
+def items(text, rx=ITEM_RE):
     """[(item id, section text)] in document order."""
     out = []
-    for m in ITEM_RE.finditer(text):
+    for m in rx.finditer(text):
         start = m.end()
         nxt = NEXT_RE.search(text, start)
         out.append((m.group(1), text[start: nxt.start() if nxt else len(text)]))
@@ -85,7 +88,7 @@ def judge_doc(text, archived):
     """(unmarked item ids, hard errors)."""
     unmarked, errors = [], []
     if TRACKING_RE.search(text):
-        for wid, body in items(text):
+        for wid, body in items(text, MAPPED_ITEM_RE):
             if ANY_STATUS_RE.search(body):
                 errors.append(f"{wid}: a status line in a doc with a Tracking line; the "
                               f"tracking issue is the live status, so drop the line")
@@ -291,6 +294,9 @@ def self_test():
                                                    mig: line7 + item8}, 0),
         ("mapped, an item still carries a status line",
          {active: mapped.format(a=ok), mig: line7}, 1),
+        ("mapped, an H item still carries a status line",
+         {active: mapped.format(a="x").replace("### W2", "### H2") + "\n" + ok + "\n",
+          mig: line7}, 1),
         ("mapped, the Tracking line disagrees", {active: mapped.format(a="x"),
                                                  mig: line7.replace("7,", "9,")}, 1),
         ("mapped, MIGRATED has only the work item's line",
