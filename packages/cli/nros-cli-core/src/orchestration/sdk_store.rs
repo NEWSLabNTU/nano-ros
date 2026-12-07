@@ -3084,9 +3084,48 @@ mod phase365_tool_dir_tests {
     ///    the release was cut from, read with `git show`. A clone without that
     ///    commit (a shallow CI checkout) cannot answer, and says so; (1) still
     ///    holds there.
+    /// `NROS_CODEGEN_VERSION` at a commit cut before `codegen_version.range`
+    /// existed, through `scripts/lib/codegen_range.py --legacy-rs`: the one
+    /// reader of an old `codegen_version.rs`. `None` when the commit or the
+    /// file is not in this clone.
+    fn legacy_codegen_at(repo: &std::path::Path, git_ref: &str) -> Option<u32> {
+        use std::io::Write as _;
+        const LEGACY_RS: &str = "packages/core/nros-core/src/codegen_version.rs";
+        let shown = nros_build_paths::git_env::nros_git_command("git")
+            .arg("-C")
+            .arg(repo)
+            .args(["show", &format!("{git_ref}:{LEGACY_RS}")])
+            .output()
+            .ok()?;
+        if !shown.status.success() {
+            return None;
+        }
+        let mut child = std::process::Command::new("python3")
+            .arg(repo.join("scripts/lib/codegen_range.py"))
+            .args(["--legacy-rs", "-"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn python3 for the legacy codegen reader");
+        child
+            .stdin
+            .take()
+            .expect("stdin")
+            .write_all(&shown.stdout)
+            .expect("feed the legacy reader");
+        let out = child.wait_with_output().expect("legacy reader");
+        assert!(
+            out.status.success(),
+            "the legacy reader could not read {LEGACY_RS} at `{git_ref}`"
+        );
+        let text = String::from_utf8_lossy(&out.stdout);
+        let max = text.split_whitespace().nth(1).expect("`<min> <max>`");
+        Some(max.parse().expect("a number"))
+    }
+
     #[test]
     fn the_nros_smoke_check_expects_what_the_pinned_release_emits() {
-        const CODEGEN_RS: &str = "packages/core/nros-core/src/codegen_version.rs";
+        const RANGE: &str = crate::abi_guard::CODEGEN_RANGE_FILE;
         let index = repo_index();
         let tool = index
             .tool
@@ -3105,15 +3144,14 @@ mod phase365_tool_dir_tests {
         });
 
         let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-        let tree = std::fs::read_to_string(repo.join(CODEGEN_RS)).expect(CODEGEN_RS);
-        let min = crate::abi_guard::const_u32_in(&tree, "NROS_CODEGEN_VERSION_MIN")
-            .expect("the tree declares its accepted minimum");
-        let max = crate::abi_guard::const_u32_in(&tree, "NROS_CODEGEN_VERSION")
-            .expect("the tree declares its emitted version");
+        let crate::abi_guard::AcceptedRange { min, max } =
+            crate::abi_guard::accepted_range_in_tree(&repo)
+                .expect("this tree's codegen_version.range reads")
+                .expect("this tree declares its accepted range");
         assert_eq!(
             max,
             crate::abi_guard::EMITTED_VERSION,
-            "{CODEGEN_RS} vs this binary"
+            "{RANGE} vs this binary"
         );
         assert!(
             (min..=max).contains(&pinned),
@@ -3133,21 +3171,25 @@ mod phase365_tool_dir_tests {
         let shown = nros_build_paths::git_env::nros_git_command("git")
             .arg("-C")
             .arg(&repo)
-            .args(["show", &format!("{git_ref}:{CODEGEN_RS}")])
+            .args(["show", &format!("{git_ref}:{RANGE}")])
             .output()
             .expect("spawn git");
-        if !shown.status.success() {
+        let at_ref = if shown.status.success() {
+            crate::abi_guard::parse_range_text(&String::from_utf8_lossy(&shown.stdout))
+                .expect("the pinned ref's codegen_version.range is well-formed")
+                .max
+        } else if let Some(max) = legacy_codegen_at(&repo, &git_ref) {
+            // A release cut before `codegen_version.range` (issue 3148): read
+            // through the one reader's labelled legacy path, never a second
+            // parse of the `.rs` here.
+            max
+        } else {
             eprintln!(
                 "NOT VERIFIED: `{git_ref}` is not in this clone (shallow?), so the pinned \
                  release's codegen is checked against the accepted range only"
             );
             return;
-        }
-        let at_ref = crate::abi_guard::const_u32_in(
-            &String::from_utf8_lossy(&shown.stdout),
-            "NROS_CODEGEN_VERSION",
-        )
-        .expect("the pinned ref declares its emitted version");
+        };
         assert_eq!(
             pinned, at_ref,
             "`[tool.nros].smoke` expects {pinned}, but `{git_ref}` (the pinned release's \

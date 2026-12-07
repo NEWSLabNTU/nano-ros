@@ -20,6 +20,7 @@ cmake/NanoRosCheckoutRoot.cmake
 cmake/NanoRosCli.cmake
 cmake/NanoRosCliRows.cmake
 cmake/NanoRosCodegenCore.cmake
+cmake/NanoRosCodegenRange.cmake
 cmake/NanoRosComponentLang.cmake
 cmake/NanoRosComponentMain.cmake
 cmake/NanoRosConfigHeaderMirror.cmake
@@ -93,7 +94,7 @@ packages/api/nros-cpp/cmake/nros-serdes-standalone-Cargo.toml
 packages/boards/linux/nros-board.toml
 packages/boards/nros-board-mps2-an385-freertos/nros-board.toml
 packages/boards/zephyr/nros-board.toml
-packages/core/nros-core/src/codegen_version.rs
+packages/core/nros-core/src/codegen_version.range
 packages/platform/nros-platform-freertos/nros-knobs.toml
 packages/platform/nros-platform-threadx/nros-knobs.toml
 packages/platform/nros-platform-zephyr/nros-knobs.toml

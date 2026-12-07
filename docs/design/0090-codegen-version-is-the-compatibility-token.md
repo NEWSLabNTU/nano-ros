@@ -329,13 +329,17 @@ serialization format.
    (recorded 2026-11-14):** configure reads `codegen_version.rs` directly, never
    `nros --codegen-version` (`cmake/NanoRosCodegenCore.cmake`), which is also
    what issue 1360 needed (a stale binary's answer is the wrong one).
+   Since 2026-12-07 (issue 3148) the accepted range lives in
+   `packages/core/nros-core/src/codegen_version.range`, one line `<min> <max>`
+   that the Rust consts, CMake, the CLI guard, the gates and the release
+   workflows all read without parsing Rust source.
 3. ~~Does the ESP-IDF / PlatformIO integration path (`integrations/`) get the
    anchor?~~ **ANSWERED 2026-12-07 (issue
    [2530](../issues/archived/2530-codegen-anchor-for-platformio-unanswered.md)):
    yes, with the cmake bootstrap's contract.** The ESP-IDF half had already gone
    (phase-468 W2, RFC-0065 D3). The PlatformIO hook asks the CLI
    `--codegen-version`, reads the accepted range from its own library tree's
-   `codegen_version.rs` (a `lib_deps` clone carries it, as does a toolchain's
+   `codegen_version.range` (issue 3148) (a `lib_deps` clone carries it, as does a toolchain's
    `share/nano-ros`), and refuses a mismatch before the bake. A side that cannot
    answer continues, as in cmake, but the hook prints which side it could not
    check. Gate: `just check platformio-codegen-anchor`.

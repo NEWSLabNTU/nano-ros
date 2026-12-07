@@ -35,14 +35,14 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 source "$SCRIPT_DIR/lib/common.sh"
 
 MODULE="$PROJECT_ROOT/cmake/NanoRosBootstrapCodegen.cmake"
-VERSION_RS="$PROJECT_ROOT/packages/core/nros-core/src/codegen_version.rs"
+VERSION_RANGE="$PROJECT_ROOT/packages/core/nros-core/src/codegen_version.range"
 
 FAILURES=0
 CHECKS=0
 fail() { log_error "$*"; FAILURES=$((FAILURES + 1)); }
 check() { CHECKS=$((CHECKS + 1)); }
 
-for f in "$MODULE" "$VERSION_RS"; do
+for f in "$MODULE" "$VERSION_RANGE"; do
     [ -f "$f" ] || { fail "missing: $f"; exit 1; }
 done
 if ! command -v cmake >/dev/null 2>&1; then
@@ -50,13 +50,13 @@ if ! command -v cmake >/dev/null 2>&1; then
     exit 1
 fi
 
-# The tree's accepted range, read the way the module reads it.
-max="$(sed -n 's/^pub const NROS_CODEGEN_VERSION: *u32 *= *\([0-9]*\).*/\1/p' "$VERSION_RS")"
-min="$(sed -n 's/^pub const NROS_CODEGEN_VERSION_MIN: *u32 *= *\([0-9]*\).*/\1/p' "$VERSION_RS")"
-if [ -z "$max" ] || [ -z "$min" ]; then
-    fail "cannot read the accepted range from $VERSION_RS"
+# The tree's accepted range, through the one shell/Python reader (issue 3148).
+if ! range="$(python3 "$PROJECT_ROOT/scripts/lib/codegen_range.py" "$VERSION_RANGE")"; then
+    fail "cannot read the accepted range from $VERSION_RANGE"
     exit 1
 fi
+min="${range% *}"
+max="${range#* }"
 
 init_test_tmpdir "nros-codegen-tool-cache"
 trap 'cleanup_test_tmpdir' EXIT
@@ -124,13 +124,52 @@ else
     fail "C: refused, but not with the bootstrap's message"; cat "$T/out"
 fi
 
-# D. a tool that cannot answer `--codegen-version` is not refused.
+# D. a tool that cannot answer `--codegen-version` is not refused -- and the
+#    configure SAYS the check did not run (issue 3148; it used to be silent).
 check
 stub "$T/tool-b" fail
-if configure; then
-    log_success "D: a tool with no codegen-version answer is not refused"
+if ! configure; then
+    fail "D: a tool with no codegen-version answer was refused"; cat "$T/out"
+elif grep -q "codegen version not checked -- $T/tool-b does not answer" "$T/out"; then
+    log_success "D: a tool with no codegen-version answer continues, with a line saying so"
 else
-    fail "D: a silent tool was refused"; cat "$T/out"
+    fail "D: continued, but printed no 'not checked' line"; cat "$T/out"
+fi
+
+# E/F. the tree's range file absent (a STATUS line, continue) and malformed (a
+#      FATAL_ERROR naming it), through the configure's own reader pointed at a
+#      fake tree.
+mkdir -p "$T/range-src" "$T/fake/packages/core/nros-core/src"
+cat >"$T/range-src/CMakeLists.txt" <<EOF
+cmake_minimum_required(VERSION 3.22)
+project(codegen_range_file NONE)
+include("$PROJECT_ROOT/cmake/NanoRosCodegenCore.cmake")
+set(_NROS_CODEGEN_CORE_TREE "$T/fake" CACHE INTERNAL "" FORCE)
+nros_codegen_accepted_range(_lo _hi)
+message(STATUS "RANGE=[\${_lo}..\${_hi}]")
+EOF
+range_configure() {
+    rm -rf "$T/range-build"
+    env -u NROS_CLI cmake -S "$T/range-src" -B "$T/range-build" >"$T/out" 2>&1
+}
+check
+if range_configure \
+    && grep -q "codegen version not checked -- $T/fake/packages/core/nros-core/src/codegen_version.range is absent" "$T/out" \
+    && grep -q 'RANGE=\[\.\.\]' "$T/out"; then
+    log_success "E: an absent range file continues, with a line saying so"
+else
+    fail "E: an absent range file was not reported, or did not continue"; cat "$T/out"
+fi
+check
+printf '21 18\n' >"$T/fake/packages/core/nros-core/src/codegen_version.range"
+if range_configure; then
+    fail "F: a malformed range file (min > max) configured"; cat "$T/out"
+# cmake wraps the message, so the path and the verdict are separate lines.
+elif grep -q "fake/packages/core/nros-core/src/codegen_version.range" "$T/out" \
+    && grep -q "is malformed" "$T/out"; then
+    log_success "F: a malformed range file stops the configure, naming it"
+else
+    fail "F: refused, but not naming the malformed file"; cat "$T/out"
 fi
 
 echo "cmake-codegen-tool-cache: $CHECKS checks, $FAILURES failure(s)"

@@ -167,7 +167,7 @@ How to run an audit, the severity scale and the gate-reach method are in
 
 | Guideline | Legacy | Rule | Gate | Nets |
 | --- | --- | --- | --- | --- |
-| [GL-0050](../guidelines/0050-no-duplicated-logic.md) | I1 | Logic is shared, not copied between crates | `platformio-codegen-anchor`, `workspace-source-root-lookups` | 0 |
+| [GL-0050](../guidelines/0050-no-duplicated-logic.md) | I1 | Logic is shared, not copied between crates | `codegen-range-readers`, `platformio-codegen-anchor`, `workspace-source-root-lookups` | 0 |
 | [GL-0051](../guidelines/0051-code-follows-the-current-design.md) | I2 | Code follows the current design, not a superseded one | convention | 0 |
 | [GL-0052](../guidelines/0052-no-silent-fallbacks.md) | I3 | No silent fallbacks or swallowed errors | convention | 0 |
 | [GL-0053](../guidelines/0053-one-source-of-truth.md) | I4 | One fact, one source, derived everywhere else | `fixture-row-readers`, `fixture-row-rmw`, `guideline-restated` | 0 |

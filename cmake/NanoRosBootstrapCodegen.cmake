@@ -44,9 +44,12 @@ include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCodegenCore.cmake")
 # codegen version it emits and refuse here, naming both sides, when this
 # tree's runtime does not accept it.
 #
-# Silent when either side cannot answer (an installed root with no
-# `codegen_version.rs`, or a binary predating `--codegen-version`): absence of
-# evidence is not a mismatch, the contract `nros_codegen_accepted_range` has.
+# When either side cannot answer -- the tree has no `codegen_version.range`, or
+# the binary predates `--codegen-version` -- the configure continues, because
+# absence of evidence is not a mismatch, and a STATUS line names the side that
+# was not checked (issue 3148; it used to skip in silence). A malformed range
+# file is a FATAL_ERROR, from `nros_codegen_accepted_range`. The decision is
+# `nros_codegen_range_verdict`, the function the shared case table drives.
 # Asked once per configure per tool.
 function(_nros_bootstrap_codegen_assert_accepted _tool)
     if(CMAKE_SCRIPT_MODE_FILE)
@@ -59,6 +62,7 @@ function(_nros_bootstrap_codegen_assert_accepted _tool)
     set_property(GLOBAL APPEND PROPERTY _NROS_CODEGEN_TOOL_VERSION_ASKED "${_tool}")
     nros_codegen_accepted_range(_min _max)
     if(_min STREQUAL "" OR _max STREQUAL "")
+        # Absent: `nros_codegen_accepted_range` has already said so.
         return()
     endif()
     execute_process(
@@ -67,10 +71,17 @@ function(_nros_bootstrap_codegen_assert_accepted _tool)
         ERROR_QUIET
         RESULT_VARIABLE _rc
         OUTPUT_STRIP_TRAILING_WHITESPACE)
-    if(NOT _rc EQUAL 0 OR NOT _emits MATCHES "^[0-9]+$")
+    if(NOT _rc EQUAL 0)
+        set(_emits "")
+    endif()
+    nros_codegen_range_verdict(ok "${_min}" "${_max}" "${_emits}" _verdict)
+    if(_verdict STREQUAL "unchecked-cli")
+        message(STATUS
+            "nano-ros: codegen version not checked -- ${_tool} does not answer "
+            "`--codegen-version` (this tree accepts ${_min}..${_max})")
         return()
     endif()
-    if(_emits LESS _min OR _emits GREATER _max)
+    if(_verdict STREQUAL "refuse")
         message(FATAL_ERROR
             "nano-ros: this build directory is configured with an `nros` CLI "
             "this nano-ros tree cannot use.\n"
