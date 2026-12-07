@@ -115,22 +115,17 @@ proves it. Humans own what gets tested; agents may write the script, but the
 
 ### 5. Issues — record what's broken or missing *(agents draft, human triages)*
 
-A bug, limitation, or tech-debt found anywhere becomes an issue in
-`docs/issues/NNNN-slug.md`. Issues cross-link the RFCs/phases that inform or
-close them.
+A bug, limitation, or tech-debt found anywhere becomes a GitHub issue
+(`gh issue create`, with area, kind and priority labels). GitHub numbers it;
+no file is written for it. Before filing, search for the issue that already
+exists and reuse it: never a second copy. The issue cross-links the RFCs and
+phases that inform or close it, and the pull request that fixes it says
+`closes #N`, so the merge closes it.
 
-```yaml
----
-id: 0
-status: open           # open → resolved | wontfix
-type: bug              # bug | enhancement | tech-debt
-area: codegen          # codegen | rmw | memory | cmake | zephyr | nuttx | …
-related: [rfc-0000, phase-000]
-resolved_in:           # phase or commit, set when resolved
----
-```
-
-Resolved issues set `status` + `resolved_in` and move to `docs/issues/archived/`.
+A project that keeps issues as files instead (`docs/issues/NNNN-slug.md` with
+`status:` frontmatter, resolved ones moved to `archived/`) needs an id
+reservation that cannot race; nano-ros did that until RFC-0149 D3 moved
+its issues to GitHub.
 
 ## Fan-out — many agents per stage
 
