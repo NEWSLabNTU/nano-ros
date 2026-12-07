@@ -1911,7 +1911,7 @@ impl crate::node::FrameSink for ExecutorSink<'_> {
     fn create_entity(
         &mut self,
         executor: &mut Executor<'static>,
-        metadata: EntityMetadata,
+        metadata: &mut EntityMetadata,
     ) -> NodeResult<()> {
         // Phase 228.C tier gate: when this executor runs a specific tier
         // (`active_groups` set by codegen), an entity whose callback group
