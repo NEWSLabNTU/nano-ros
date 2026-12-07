@@ -1,0 +1,1 @@
+Each executor spin needs less stack in an image built with simulated-time support. The code that subscribes to `/clock` when `use_sim_time` is first turned on runs at most once, but it was compiled into every spin. It now sits in a function of its own, so a spin on a NuttX Arm image drops from 4,512 to 2,848 bytes.

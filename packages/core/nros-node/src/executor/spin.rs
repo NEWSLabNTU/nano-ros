@@ -19715,7 +19715,15 @@ impl<'s> Executor<'s> {
 /// per executor: the `use_sim_time` reconciliation creates it at most once
 /// (`sim_time_source`), and the sizing reserves that one whenever the image
 /// carries the `sim_time` capability.
+///
+/// Out of line and cold (issue 2968): `Executor::pass` reaches this through
+/// the `use_sim_time` reconciliation in its prelude, and inlined there it put
+/// the subscription's registration (a 644 B backend handle, moved and dropped
+/// by value, three times over) into the frame of every pass, for a path that
+/// runs at most once per executor. It was 4,512 B on the NuttX isr-wake image.
 #[cfg(all(feature = "sim-time", any(has_rmw, test)))]
+#[cold]
+#[inline(never)]
 fn create_clock_sub(
     exec: &mut Executor<'_>,
     node_id: super::node_record::NodeId,
