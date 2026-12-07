@@ -684,6 +684,14 @@ while IFS=$'\x1f' read -r $west_leaf_vars; do
         # issue 2284 — the launcher drops the jobserver, so a server this compile
         # starts never joins (and drains) the fixture make's token pool.
         extra_cmake_defs="$extra_cmake_defs -DCMAKE_C_COMPILER_LAUNCHER=$script_dir/../bin/sccache-no-jobserver -DCMAKE_CXX_COMPILER_LAUNCHER=$script_dir/../bin/sccache-no-jobserver"
+    else
+        # No sccache: say so to cmake, never stay silent. A `-D` launcher is
+        # CACHED, so a build dir an earlier run configured with sccache keeps
+        # it when this run passes nothing, and every compile then fails with
+        # rc 127 once that sccache is gone (main's run-matrix, 2026-12-07:
+        # the pin moved to a version the runner had not provisioned, and every
+        # incremental Zephyr leaf died on `env: 'sccache': No such file`).
+        extra_cmake_defs="$extra_cmake_defs -DCMAKE_C_COMPILER_LAUNCHER= -DCMAKE_CXX_COMPILER_LAUNCHER="
     fi
 
     target="fixture/$id"
