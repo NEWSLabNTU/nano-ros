@@ -133,6 +133,17 @@ read by `rosidl-codegen/build.rs`), which build scripts compile in through
 `every_embedded_file_is_watched`. A pack edit left both stamps unmoved; it
 now moves them.
 
+**Update (2026-12-07), issue 3149.** The planning stamp had the same blind
+spot as the source stamp: it filtered the planning set's files by the
+extension rule, so a data file a planning crate embeds (for example
+`packages/core/nros-orchestration-ir/data/runtime-interface-types.json`) did
+not move it. Both stamps now also watch `packages/cli/cli-embedded-files.txt`,
+the list of files the compiler embeds or build scripts read, generated from
+the release binary's dep-info. The planning stamp takes the listed files that
+lie in the planning set, plus the listed descriptors outside every closure
+directory that planning crates' build scripts read. A listed file under an
+excluded path still does not move it.
+
 ## Measurements (2026-11-11)
 
 Measurement only, taken before the ruling above.
