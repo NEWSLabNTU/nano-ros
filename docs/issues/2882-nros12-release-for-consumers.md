@@ -5,7 +5,7 @@ status: open
 type: chore
 severity: medium
 area: [release, cli]
-related: [phase-478, 2645, 2770, 2771, phase-567, phase-590]
+related: [phase-478, 2645, 2770, 2771, phase-567, phase-590, phase-595]
 found: 2026-11-23
 ---
 
@@ -61,8 +61,14 @@ recorded here while it is pending.
   shipped as release `nros-0.6.0-nros12`, with `nros-linux-x86_64`, its `.sha256`
   and SBOM, and the starter images. The lanes, cut and known issues are in
   [phase-590](../roadmap/phase-590-nros12-release-plan.md).
-- [ ] **The island moves to it.** `nros-toolchain.toml`, `modules/nros` and
-  `west.yml` to `0.6.0-nros12` together (or a commit pin, I26), `nano-ros-next`
-  folded into the default branch, and the source-CLI path dropped from CI. Owner:
-  the island's session (asi 175), assigned by the manager on 2026-12-07. This issue
-  closes when that lands.
+- [ ] **The island moves to it.** The island's `nano-ros` line moves to
+  `0.6.0-nros12` (`nros-toolchain.toml`, `modules/nros` and `west.yml` together)
+  by fast-forward after its CI is green; its `main` mirrors upstream and is left
+  alone. Owner: the island's session (asi 175), with a plan the user confirmed
+  on 2026-12-07. This issue closes when the island's `nano-ros` line is on
+  `0.6.0-nros12` with its ASI CI green.
+
+Not part of this issue any more: folding `nano-ros-next` into the island's
+default branch. The nros12 tag lacks features `nano-ros-next` uses, so that fold
+waits for the first release containing them. It is tracked as an nros13 item in
+[phase-595](../roadmap/phase-595-release-channels.md) W7.

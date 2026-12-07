@@ -288,12 +288,14 @@ After that the branch is frozen (phase-567 W2): a later fix reaches it only as a
 ### W5 -- consumers move
 
 - **Status:** OPEN. The publish was announced on 2026-12-07, and the manager assigned the
-  island's move to the island's session (asi 175). The book's session moves the index pin.
+  island's move to the island's session (asi 175); the book's session moves the index pin.
 
-Tell the island it can move: `nros-toolchain.toml`, `modules/nros` and `west.yml` move
-together to `0.6.0-nros12`, or to a commit pin (I26), and `nano-ros-next` folds into its
-default branch. Issue 2882 closes when the island has moved, which is its second acceptance
-item; the publish ticked the first.
+The island's `nano-ros` line moves to `0.6.0-nros12` (`nros-toolchain.toml`, `modules/nros`
+and `west.yml` together) by fast-forward after its CI is green, with its `main` left as the
+upstream mirror (plan confirmed by the user, 2026-12-07). Issue 2882 closes when that line is on
+`0.6.0-nros12` with its ASI CI green. Folding `nano-ros-next` into the default branch waits for
+the first release that has the features it uses, so it moved to nros13
+([phase-595](phase-595-release-channels.md) W7).
 
 ## Recommended date window
 

@@ -136,6 +136,9 @@ writes down the policy.
 - **Status:** OPEN (after nros12 publishes)
 - nros12 finishes under [phase-590](phase-590-nros12-release-plan.md). nros13's date is
   announced once nros12 publishes, and nros13 is cut under W4 and W5.
+- The safety island folds its `nano-ros-next` line into its default branch once a release
+  carries the features that line uses; nros12 did not (moved here from phase-590 W5 and
+  [issue 2882](../issues/2882-nros12-release-for-consumers.md), 2026-12-07).
 - **Acceptance:** nros13 publishes from a branch that was never re-cut, and its lanes are
   measured on that branch.
 
