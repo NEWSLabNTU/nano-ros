@@ -16,10 +16,22 @@
 #     build;
 #   * only runner jobs and opted-in same-path hosts push data.
 set -uo pipefail
+# HERMETIC: nothing the caller exported may reach the script under test. A
+# host's own shared-cache settings (175 and 133 set interim
+# NROS_SHARED_CACHE_TIMEOUT=1 / _PULL_TIMEOUT=1) made every push in here hit
+# its deadline, 16 checks red on a correct tree. So every NROS_SHARED_CACHE_*
+# and SCCACHE_* is dropped first; each check sets what it means to test.
+for v in $(compgen -e); do
+    case "$v" in NROS_SHARED_CACHE_*|SCCACHE_*|NROS_SCCACHE_REAL) unset "$v" ;; esac
+done
 # The data-pushing checks run as a pushing host; the pull-only default is
 # checked on its own below.
 export NROS_SHARED_CACHE_PUSH=1
 unset GITHUB_ACTIONS
+if [ "${1:-}" = --env-after-scrub ]; then  # the hermetic check below asks this
+    compgen -e | grep -E '^(NROS_SHARED_CACHE_|SCCACHE_|NROS_SCCACHE_REAL$)' || true
+    exit 0
+fi
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 t="$(mktemp -d)"; trap 'rm -rf "$t"' EXIT
 mkdir -p "$t/cfg/nano-ros" "$t/a" "$t/b" "$t/c" "$t/d" "$t/remote"
@@ -209,5 +221,10 @@ NROS_SHARED_CACHE_PUSH= GITHUB_ACTIONS=true sc "$t/w2" push
 check "a runner job pushes" '[ -f "$t/remote6/u/ours" ]'
 NROS_SHARED_CACHE_PUSH=0 GITHUB_ACTIONS=true sc "$t/w2" push
 check "NROS_SHARED_CACHE_PUSH=0 turns a runner off" 'has "$t/err" "pull-only"'
+
+# An inherited setting cannot reach the script under test (see the top).
+leak="$(env NROS_SHARED_CACHE_TIMEOUT=1 NROS_SHARED_CACHE_PULL_TIMEOUT=1 SCCACHE_DIR=/x \
+    NROS_SHARED_CACHE_REMOTE=/elsewhere bash "${BASH_SOURCE[0]}" --env-after-scrub)"
+check "the caller's shared-cache settings never reach a check (hermetic)" '[ "$leak" = NROS_SHARED_CACHE_PUSH ]'
 
 [ "$fail" -eq 0 ] && echo "shared-cache tests: OK" || { echo "shared-cache tests: FAILED" >&2; exit 1; }
