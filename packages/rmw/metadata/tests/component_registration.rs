@@ -166,6 +166,59 @@ fn component_records_metadata_without_transport() {
     assert_eq!(recorder.callback_effects().len(), 2);
 }
 
+// Issue 2968 -- each declaration builds its metadata in an out-of-line
+// helper. The helper is `#[track_caller]`, so the row still names the
+// component's own line, not the helper's.
+static SOURCE_LINES: std::sync::Mutex<[u32; 2]> = std::sync::Mutex::new([0; 2]);
+
+struct SourceComponent;
+
+impl Component for SourceComponent {
+    const NAME: &'static str = "source_component";
+
+    fn register(context: &mut NodeContext<'_>) -> NodeResult<()> {
+        let mut node =
+            context.create_node_with_id(NodeId::new("node"), NodeOptions::new("source"))?;
+        let pub_line = line!() + 1;
+        let _publisher = node.declare_publisher::<TestMsg>(EntityId::new("pub"), "chatter")?;
+        let sub_line = line!() + 1;
+        let _subscription = node.declare_subscription::<TestMsg>(
+            EntityId::new("sub"),
+            CallbackId::new("on_cmd"),
+            "cmd",
+        )?;
+        *SOURCE_LINES.lock().unwrap() = [pub_line, sub_line];
+        Ok(())
+    }
+}
+
+#[test]
+fn a_declaration_records_the_components_own_line() {
+    let census = census();
+    let mut recorder = MetadataRecorder::<2, 8, 4>::new();
+    record::<SourceComponent>(&mut recorder, &census).unwrap();
+    let [pub_line, sub_line] = *SOURCE_LINES.lock().unwrap();
+
+    let entities = recorder.entities();
+    assert_eq!(entities.len(), 2);
+    for (entity, line) in entities.iter().zip([pub_line, sub_line]) {
+        assert!(
+            entity
+                .source
+                .artifact
+                .as_str()
+                .ends_with("component_registration.rs"),
+            "{:?} names {}",
+            entity.kind,
+            entity.source.artifact.as_str()
+        );
+        assert_eq!(entity.source.line, Some(line), "{:?}", entity.kind);
+    }
+    // The subscription's callback source is the same call site.
+    assert_eq!(entities[1].callback_source, entities[1].source);
+    assert!(entities[0].callback_id.is_none());
+}
+
 // Issue 2650 -- the Rust harness's recording entry hears the parameter prose
 // the component's code sets, into the harness's OWN recorder.
 struct ProseComponent;

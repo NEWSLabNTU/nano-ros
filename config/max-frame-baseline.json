@@ -129,11 +129,6 @@
     },
     {
       "function": "_RINvNtC4nros12node_runtime29install_in_with_launch_paramspKpKpKpKpKpKpKpE",
-      "image": "action_bringup@qemu-armv7a-nuttx (examples/workspaces/rust/target-fixtures/nuttx-action-client/nros-stack-floor)",
-      "bytes": 7480
-    },
-    {
-      "function": "_RINvNtC4nros12node_runtime29install_in_with_launch_paramspKpKpKpKpKpKpKpE",
       "image": "action_bringup@qemu-armv7a-nuttx (examples/workspaces/rust/target-fixtures/nuttx-action-server/nros-stack-floor)",
       "bytes": 7488
     },
