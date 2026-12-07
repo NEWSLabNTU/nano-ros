@@ -13,6 +13,9 @@ copy, naming its age. It never falls back to docs/issues/ by itself.
     scripts/issues.py --id 5211        # one issue: a GitHub number, `#N`, or a
                                        # migrated old id (MIGRATED.jsonl)
     scripts/issues.py --max-age-min 15 # exit 1 if the mirror is older
+    scripts/issues.py --remaining 596  # phase 596's items not Done (W11l)
+    scripts/issues.py --status "In review"   # a board Status, or open|closed
+    scripts/issues.py --phase 596      # every item of phase 596
     scripts/issues.py --ledger ...     # the OLD reader over docs/issues/,
                                        # until W11g retires it
 
@@ -111,6 +114,109 @@ def migrated_number(old_id):
     return None
 
 
+# RFC-0149 D3 (2026-12-05 amendment): the board's Status values, in order.
+BOARD_STATUSES = ("Todo", "In progress", "In review", "Held", "Done")
+PHASE_TITLE = re.compile(r"^phase-(\d+) ")
+
+
+def board_status(value):
+    """The board Status `value` names (case-insensitive), or None."""
+    for st in BOARD_STATUSES:
+        if value.strip().lower() == st.lower():
+            return st
+    return None
+
+
+def phase_of(r):
+    """The phase an issue belongs to: the board's Phase, else its title.
+
+    A work item's title is `phase-NNN Wn — ...` (W11e), so a mirror read
+    without the board still answers --phase; a tracking issue is found by its
+    board Phase only.
+    """
+    ph = (r.get("fields") or {}).get("Phase")
+    if isinstance(ph, (int, float)):
+        return int(ph)
+    m = PHASE_TITLE.match(r["title"])
+    return int(m.group(1)) if m else None
+
+
+def status_of(r, board):
+    """The Status to show: the board's, else the issue's state.
+
+    With no board read, an open issue is `open` and a closed one `closed`:
+    never `Todo` or `Done`, which would claim a board answer nobody read.
+    """
+    if board:
+        st = (r.get("fields") or {}).get("Status")
+        if st:
+            return st
+        if r.get("fields") is None:
+            return "(off board)"
+    return "open" if r["state"] == "OPEN" else "closed"
+
+
+def select(m, a):
+    """(rows, error) for the mirror filters; an error is a usage refusal."""
+    rows = list(m.issues.values())
+    board = m.board is not None
+    if a.id:
+        # `#N` is a GitHub number. Bare digits are an old ledger id when
+        # MIGRATED.jsonl records one, else a GitHub number.
+        ref = a.id.lstrip("#")
+        n = None
+        if not a.id.startswith("#") and ref.isdigit():
+            n = migrated_number(ref)
+        if n is None and ref.isdigit():
+            n = int(ref)
+        rows = [r for r in rows if r["number"] == n]
+    want_board = None
+    if a.status:
+        want_board = board_status(a.status)
+        if want_board is None and a.status.lower() not in ("open", "closed"):
+            return [], (f"--status takes a board Status ({', '.join(BOARD_STATUSES)}) "
+                        f"or an issue state (open, closed); got {a.status!r}")
+        if want_board is not None and not board:
+            return [], (f"--status {want_board!r} is a board Status, and this mirror "
+                        f"carries no board fields (the board is not read yet); "
+                        f"--status open|closed works without it")
+    phase = a.remaining if a.remaining is not None else a.phase
+    if phase is not None:
+        rows = [r for r in rows if phase_of(r) == phase and "C-tracking" not in r["labels"]]
+    if a.remaining is not None:
+        if board:
+            rows = [r for r in rows if (r.get("fields") or {}).get("Status") != "Done"
+                    and not (r.get("fields") is None and r["state"] != "OPEN")]
+        else:
+            rows = [r for r in rows if r["state"] == "OPEN"]
+    if want_board is not None:
+        rows = [r for r in rows if (r.get("fields") or {}).get("Status") == want_board]
+    elif a.status:
+        rows = [r for r in rows if r["state"] == a.status.upper()]
+    elif not a.all and not a.id and a.phase is None and a.remaining is None:
+        rows = [r for r in rows if r["state"] == "OPEN"]
+    if a.area:
+        rows = [r for r in rows if any(lb.startswith("A-") and a.area.lower() in lb.lower()
+                                       for lb in r["labels"])]
+    for term in a.terms:
+        rows = [r for r in rows if term.lower() in r["title"].lower()
+                or term.lower() in (r.get("body") or "").lower()]
+    return sorted(rows, key=lambda r: r["number"]), None
+
+
+def render(rows, board):
+    out = []
+    for r in rows:
+        areas = ",".join(lb for lb in r["labels"] if lb.startswith("A-"))
+        owner = (r.get("fields") or {}).get("Owner") or ""
+        out.append(f"#{r['number']:<5} {status_of(r, board):<11}  {owner[:16]:<16}  "
+                   f"{areas[:22]:<22}  {r['title'][:96]}".rstrip())
+    if not board and rows:
+        out.append("(no board fields in this mirror: the status column is the issue's state)")
+    out.append(f"\n{len(rows)} issue(s).")
+    return out
+
+
 def mirror_main(a):
     import issues_mirror
     m = issues_mirror.load(fetch=not a.no_fetch)
@@ -137,33 +243,94 @@ def mirror_main(a):
     if a.files:
         print("issues: --files lists ledger files; use --ledger --files", file=sys.stderr)
         return 2
-    rows = list(m.issues.values())
-    if a.id:
-        # `#N` is a GitHub number. Bare digits are an old ledger id when
-        # MIGRATED.jsonl records one, else a GitHub number.
-        ref = a.id.lstrip("#")
-        n = None
-        if not a.id.startswith("#") and ref.isdigit():
-            n = migrated_number(ref)
-        if n is None and ref.isdigit():
-            n = int(ref)
-        rows = [r for r in rows if r["number"] == n]
-    st = (a.status or "").upper()
-    if st:
-        rows = [r for r in rows if r["state"] == st]
-    elif not a.all and not a.id:
-        rows = [r for r in rows if r["state"] == "OPEN"]
-    if a.area:
-        rows = [r for r in rows if any(lb.startswith("A-") and a.area.lower() in lb.lower()
-                                       for lb in r["labels"])]
-    for term in a.terms:
-        rows = [r for r in rows if term.lower() in r["title"].lower()
-                or term.lower() in (r.get("body") or "").lower()]
-    for r in sorted(rows, key=lambda r: r["number"]):
-        areas = ",".join(lb for lb in r["labels"] if lb.startswith("A-"))
-        mark = "OPEN" if r["state"] == "OPEN" else "done"
-        print(f"#{r['number']:<5} {mark:<4}  {areas[:22]:<22}  {r['title'][:96]}")
+    rows, err = select(m, a)
+    if err:
+        print(f"issues: {err}", file=sys.stderr)
+        return 2
+    lines = render(rows, board=m.board is not None)
+    for line in lines[:-1]:
+        print(line)
+    print(lines[-1], file=sys.stderr)
+    return 0
     print(f"\n{len(rows)} issue(s).", file=sys.stderr)
+    return 0
+
+
+def self_test(quiet=False):
+    """The mirror filters over a fixture mirror (phase-596 W11l), offline.
+
+    Also run, quietly, before every query (check-gate-selftests): a filter
+    that answers wrong would otherwise answer wrong silently. It costs a
+    few milliseconds and prints only on a failure."""
+    import argparse as _ap
+    import issues_mirror
+    head2 = ('{"board": {"number": 1, "owner": "o", "title": "nano-ros work"}, "count": 6, '
+             '"generatedAt": "2026-12-05T00:00:00Z", "mirror": 2, "repo": "o/r"}')
+    def row(n, title, state="OPEN", labels=(), fields=None, parent=None):
+        import json
+        return json.dumps({"number": n, "title": title, "state": state, "labels": list(labels),
+                           "body": "", "parent": parent,
+                           "subIssues": {"total": 0, "completed": 0}, "fields": fields})
+    rows = [
+        row(5211, "Tracking: migrate", labels=["C-tracking"],
+            fields={"Status": "In progress", "Phase": 596, "Release": None, "Owner": None}),
+        row(5204, "phase-596 W7 — flakes", labels=["C-work-item"], parent=5211,
+            fields={"Status": "In review", "Phase": 596, "Release": None, "Owner": "nros 118"}),
+        row(5300, "phase-596 W11c — The local mirror", labels=["C-work-item"], parent=5208,
+            fields={"Status": "Todo", "Phase": 596, "Release": None, "Owner": None}),
+        row(5210, "phase-596 W9 — review agent", state="CLOSED", labels=["C-work-item"],
+            fields={"Status": "Done", "Phase": 596, "Release": None, "Owner": None}),
+        row(5301, "phase-578 W3 — other", labels=["C-work-item"],
+            fields={"Status": "Held", "Phase": 578, "Release": "nros13", "Owner": "nros 139"}),
+        row(5400, "a bug off the board", labels=["C-bug", "A-ci"]),
+    ]
+    m2 = issues_mirror.parse("\n".join([head2, *rows]) + "\n")
+    m1 = issues_mirror.parse("\n".join([head2.replace('"mirror": 2', '"mirror": 1')
+                                         .replace('"board": {"number": 1, "owner": "o", '
+                                                  '"title": "nano-ros work"}, ', ''), *rows]) + "\n")
+    m1.board = None
+
+    def q(m, **kw):
+        ns = _ap.Namespace(id=None, status=None, phase=None, remaining=None, all=False,
+                           area=None, terms=[])
+        for k, v in kw.items():
+            setattr(ns, k, v)
+        got, err = select(m, ns)
+        return err or [r["number"] for r in got]
+
+    checks = [
+        ("--remaining 596: open items, not Done, no tracking issue",
+         q(m2, remaining=596) == [5204, 5300]),
+        ("--phase 596: every item, Done included", q(m2, phase=596) == [5204, 5210, 5300]),
+        ("--status 'in review' (any case)", q(m2, status="in review") == [5204]),
+        ("--status Held across phases", q(m2, status="Held") == [5301]),
+        ("--status open is the issue state", q(m2, status="open") == [5204, 5211, 5300, 5301, 5400]),
+        ("an unknown --status is refused", isinstance(q(m2, status="Review"), str)),
+        ("a board Status without board fields is refused, not answered empty",
+         isinstance(q(m1, status="Todo"), str)),
+        ("--remaining without the board falls back to open, by title",
+         q(m1, remaining=596) == [5204, 5300]),
+        ("the default is open issues", q(m2) == [5204, 5211, 5300, 5301, 5400]),
+        ("--area still matches A- labels", q(m2, area="ci") == [5400]),
+    ]
+    out2 = "\n".join(render([m2.get(5204), m2.get(5400)], board=True))
+    out1 = "\n".join(render([m1.get(5204)], board=False))
+    checks += [
+        ("the board columns: Status and Owner", "In review" in out2 and "nros 118" in out2),
+        ("an issue not on the board says so", "(off board)" in out2),
+        ("no board: the state is shown and labelled as such",
+         "open" in out1 and "no board fields" in out1 and "In review" not in out1),
+    ]
+    bad = [n for n, ok in checks if not ok]
+    out = sys.stderr if quiet else sys.stdout
+    for n, ok in checks:
+        if not (quiet and ok):
+            print(f"  {'ok  ' if ok else 'FAIL'} {n}", file=out)
+    if bad:
+        print(f"issues self-test: FAILED ({len(bad)})", file=out)
+        return 1
+    if not quiet:
+        print(f"issues self-test: OK ({len(checks)} checks)")
     return 0
 
 
@@ -171,7 +338,12 @@ def main():
     ap = argparse.ArgumentParser(description="Query the issues (the GitHub mirror; --ledger for the old files).")
     ap.add_argument("terms", nargs="*", help="free text over title and body")
     ap.add_argument("--all", action="store_true", help="include archived")
-    ap.add_argument("--status", help="open | resolved | wontfix")
+    ap.add_argument("--status", help="a board Status (Todo, 'In progress', 'In review', Held, "
+                    "Done) or open|closed; with --ledger: open|resolved|wontfix")
+    ap.add_argument("--phase", type=int, help="every item of phase N (the mirror)")
+    ap.add_argument("--remaining", type=int,
+                    help="phase N's items whose Status is not Done (the mirror)")
+    ap.add_argument("--self-test", action="store_true", help="the mirror filters, offline")
     ap.add_argument("--area", help="substring match on area")
     ap.add_argument("--purpose", choices=PURPOSES,
                     help="adoption-probe stops of one purpose (RFC-0116 D9)")
@@ -183,6 +355,14 @@ def main():
     ap.add_argument("--max-age-min", type=float,
                     help="only check the mirror's age: exit 1 if older than this")
     a = ap.parse_args()
+    if a.self_test:
+        return self_test()
+    if self_test(quiet=True):
+        print("issues: the mirror filters fail their own self-test; not answering", file=sys.stderr)
+        return 2
+    if a.ledger and (a.phase is not None or a.remaining is not None):
+        print("issues: --phase/--remaining read the mirror, not the ledger", file=sys.stderr)
+        return 2
     if not a.ledger:
         return mirror_main(a)
 
