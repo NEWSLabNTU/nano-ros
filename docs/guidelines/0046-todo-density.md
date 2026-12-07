@@ -28,6 +28,7 @@ meant.
 ## How to apply
 
 A marker that names a pre-migration id (`issue 1234`) still resolves:
-`docs/issues/MIGRATED.jsonl` maps it to its GitHub number. A new marker names
+the migration record (`MIGRATED.jsonl` in `docs/issues`) maps it to its
+GitHub number. A new marker names
 the GitHub issue. Triage reads the open issues on GitHub, or offline with `just
 issues`.
