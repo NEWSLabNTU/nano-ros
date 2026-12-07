@@ -1,0 +1,1 @@
+Under CMake 4.4, a `-D<NAME>_SOURCE_DIR` given on the command line (for example `-DCYCLONEDDS_SOURCE_DIR`) is honoured again. CMake 4.4 documents such a name as a `project()` variable, and nano-ros mistook the entry for one a board module wrote and dropped it, building against the pinned tree instead without saying so.

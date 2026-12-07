@@ -178,9 +178,12 @@ function(nros_locate_var _var)
     # (`-D<VAR>`, whose help string is CMake's own). One an older board module
     # wrote — from `$ENV{}`, possibly another checkout's (issue 1280) — is
     # dropped, or it would outrank the ladder forever across reconfigures.
+    # CMake's own help for a `-D` entry is not one string (issue 3151): 4.4
+    # gives a `-D<X>_SOURCE_DIR` / `-D<X>_BINARY_DIR` the documentation of
+    # project()'s variable of that shape, so both of CMake's spellings count.
     if(DEFINED CACHE{${_var}})
         get_property(_help CACHE ${_var} PROPERTY HELPSTRING)
-        if(NOT _help MATCHES "specified on the command line")
+        if(NOT _help MATCHES "specified on the command line|^Top-level (source|binary) directory for the named project")
             unset(${_var} CACHE)
         endif()
     endif()
