@@ -129,6 +129,17 @@ fn main() {
         None => {}
     }
 
+    // Issue 3149 -- without the embedded-file list the stamp falls back to the
+    // extension rule, which does not watch the JSON/TOML/C files closure crates
+    // embed. Said, never silent.
+    if !root.join(CLI_EMBEDDED_FILES_FILE).is_file() {
+        println!(
+            "cargo:warning=nros-cli-core: {CLI_EMBEDDED_FILES_FILE} is missing, so the \
+             source stamp watches the extension rule only and an edit to an embedded \
+             non-.rs file will not re-stale the CLI; regenerate it with \
+             `just setup-cli && python3 scripts/gen-cli-embedded-files.py`"
+        );
+    }
     let stamp = source_stamp(&root).unwrap_or_else(|| "unknown".to_string());
     println!("cargo:rustc-env=NROS_CLI_SOURCE_STAMP={stamp}");
 
