@@ -44,20 +44,40 @@ A host at its cap therefore throws away what it just pulled at its first
 compile. The next pull finds the same newest names missing and fetches
 them again. That is the identical count.
 
+**175's own numbers (2026-12-08) agree, and add two more defects.**
+- 52,093 of its 66,898 cache files were written in the last 3 hours: the
+  cache turns over at the rate the pulls fill it.
+- `SCCACHE_CACHE_SIZE` was EMPTY after `nros_shared_cache_env`. The justfile
+  exports 30G, but a server the pull restarts outside `just` got sccache's
+  own 10G default, with 31G on disk.
+- Its local manifest dir, `.nros-shared-cache-manifests`, was empty right
+  after a pull. The sync kept its state INSIDE `SCCACHE_DIR`, and sccache's
+  LRU walks every file there. Measured on 0.17.0: three day-old manifests
+  inside the dir were all evicted by one compile, while 25 fresh entries
+  stayed. The push marker, the stamps and the `local-*` push records sit in
+  the same place.
+- The "receiver write error" is not a disk fault (310 G free, owner and mode
+  right). It reads `rsync: [Receiver] write error: Broken pipe (32)` with
+  rc 124, which is rsync's message when `timeout` kills it at the deadline.
+
 ## Fix (this PR)
 
-Pulled entries land with the pull's time (`rsync --no-times` for entries,
-in both the manifest pull and the whole-tree fallback). Manifests keep their
-upload time, because the pull orders and filters by it. A pulled entry now
-ranks as just used, which is what it is. Two tests check that an entry
-uploaded 3 days earlier arrives with the pull's time; removing `--no-times`
-fails them.
+- Pulled entries land with the pull's time (`rsync --no-times` for entries,
+  in both the manifest pull and the whole-tree fallback). Manifests keep
+  their upload time, because the pull orders and filters by it.
+- The sync's state (manifests, marker, stamps) moves BESIDE the cache dir,
+  to `<SCCACHE_DIR>.sync/`, where sccache never evicts. A marker from before
+  the move is carried over once.
+- `nros_shared_cache_env` sets `SCCACHE_CACHE_SIZE` (an explicit value wins,
+  else `NROS_SHARED_CACHE_SIZE`, else 30G), so every server caps at the same
+  size, whoever starts it.
+
+Tests cover each one, and each was mutation-checked: removing `--no-times`,
+moving the manifests back inside, dropping the marker move, or dropping the
+cap fails the suite.
 
 ## Still open
 
-- **The receiver write error** on 175's third pull points at the local side:
-  disk, the cap, or permissions. It needs 175's `df`/`du` of its cache dir
-  and the full pull log, which have been asked for.
 - **"Missing" will not go to zero, by design.** The 7-day want-set is
   960,910 entries, 625 GiB, against a 30 GiB local cap. A pull is useful when
   it fetches what the host is about to build (the newest), and success is

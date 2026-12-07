@@ -145,13 +145,24 @@ fi
 local_dir="$SCCACHE_DIR"
 mkdir -p "$local_dir"
 remote="${remote%/}/"
-# Entries newer than this were written since the last successful sync. The
-# sync's own files share the prefix and are never sent.
-marker="$local_dir/.nros-shared-cache-synced"
-# The manifests: under the remote, and their local copies. The local copy
-# shares the sync's file prefix, so no push or listing ever sends it.
+# The sync's own state lives BESIDE the cache dir, never in it (issue 3156).
+# sccache's LRU walks every file under SCCACHE_DIR and evicts the oldest at
+# its cap: measured on 0.17.0, three manifests a day old inside the dir were
+# all evicted by one compile, which is why 175's manifest dir was empty after
+# every pull. The marker, the stamps and this host's local-* records would go
+# the same way, and with them the push's progress.
+state_dir="${local_dir%/}.sync"
+mkdir -p "$state_dir"
+# Entries newer than this were written since the last successful sync.
+marker="$state_dir/synced"
+# The manifests: under the remote, and their local copies.
 manifests_remote="${remote}.nros-manifests/"
-manifests_local="$local_dir/.nros-shared-cache-manifests"
+manifests_local="$state_dir/manifests"
+# A host that synced before the move keeps its marker (once); the old
+# manifest copy is simply pulled again.
+if [ ! -e "$marker" ] && [ -e "$local_dir/.nros-shared-cache-synced" ]; then
+    mv -f "$local_dir/.nros-shared-cache-synced" "$marker" 2>/dev/null || true
+fi
 
 ssh_cmd="ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
 # A runner container has no ~/.ssh: its key and the NAS's host key come in
@@ -197,7 +208,7 @@ sync_dir() {  # <label> <rsync args...>; returns rsync's status, never exits
 # A stamp taken BEFORE a push starts becomes the marker only if the push
 # succeeds, so an entry written during a push, or a failed push's entries,
 # are still "new" next time. Only a push moves the marker.
-new_stamp() { mktemp "$local_dir/.nros-shared-cache-stamp.XXXXXX"; }
+new_stamp() { mktemp "$state_dir/stamp.XXXXXX"; }
 keep_stamp() { mv -f "$1" "$marker" 2>/dev/null || rm -f "$1"; }
 
 # Every entry here, one relative path a line, sorted; the sync's own files
