@@ -89,21 +89,31 @@ image's `stack-floor/llc` objects, built from this change.
 | `create_entity` closure s7 (the Parameter arm) | Zephyr Rust talker (`build-cortex-m-rust-talker-serial-zenoh`) | 16,880 B | 496 B |
 | `Executor::declare_parameter_overridden` | NuttX action client (`workspace-rust-nuttx-action-client`) | 8,720 B | 384 B |
 
-Four more rows fell below the cap in the same two builds. This change is not
-what shrank them, and they are deleted because the rule is that a row goes once
-its build measures it under 4,096 B:
+Two more rows fell below the cap in the same two builds and are deleted. This
+change is not what shrank them:
 
 | frame | image | before | after | why |
 | --- | --- | ---: | ---: | --- |
 | `register_action_client_raw_sized` | Zephyr Rust talker | 9,424 B | 560 B | The action-client fix above, as that row expected. |
 | `create_entity` closure s6 (the action-client arm, which calls `put_ac_*`) | NuttX action client | 7,048 B | 1,232 B | The same fix. |
-| `Executor::ensure_parameter_store` | Zephyr Rust talker | 8,824 B | 816 B | Not explained. |
-| `parameter_services::read_parameter_value_into` | Zephyr Rust talker | 8,648 B | 80 B | Not explained. |
 
-Neither function's source changed after its row was written (2026-11-22/25),
-so the cause is outside them. Candidates are the stack-floor measurement
-itself or a Kconfig change in the image. A build of main would say which.
-Six baseline rows are deleted in this commit.
+Two rows on the Zephyr talker also measured under the cap and are KEPT:
+
+| frame | baseline | measured on the talker |
+| --- | ---: | ---: |
+| `Executor::ensure_parameter_store` | 8,824 B | 816 B |
+| `parameter_services::read_parameter_value_into` | 8,648 B | 80 B |
+
+Neither function's source changed after its row was written, so the drop is not
+explained. Each is also the only row its function has. `check-max-frame` bounds
+a function on an image with no row of its own by the function's largest row on
+any image. So deleting the talker's row would fail every other image that
+instantiates the function over 4,096 B, and one does: the NuttX isr-wake image
+(`isr-wake-nuttx-qemu-arm`) measured `read_parameter_value_into` at 8,400 B on
+2026-12-07. Both rows wait for the nightly-report change, which reads every
+image.
+
+Four baseline rows are deleted in this commit.
 
 ## Acceptance
 
