@@ -299,10 +299,31 @@ def issue_body(lane, job, kind, why, run, attempt, release=True, legs=None, solo
     ])
 
 
-def labels_for(kind, why=""):
+# A FLAKE (the job's red tests all passed when re-run solo) is labelled C-flake,
+# so phase-596 W7's flakes-per-week count can read it off the issues; a DEFECT,
+# and a verdict red with no solo report, stay C-bug.
+FLAKE_LABEL = ("C-flake", "c5def5",
+               "Category: flaky test (failed under load, passed when re-run solo)")
+
+
+def labels_for(kind, why="", solo=""):
+    """`solo` is solo_class() of the job's reports: 'flake', 'defect' or ''."""
     if kind == "no-verdict" and not preflight(kind, why):
         return ["A-ci", "A-infra"]
+    if kind == "verdict" and solo == "flake":
+        return ["A-ci", FLAKE_LABEL[0]]
     return ["A-ci", "C-bug"]
+
+
+def ensure_label(repo, label, dry):
+    """Create FLAKE_LABEL on first use; every other label already exists."""
+    if label != FLAKE_LABEL[0] or dry:
+        return
+    have = gh(["label", "list", "--repo", repo, "--search", label, "--json", "name",
+               "--jq", ".[].name"], dry)
+    if label not in have.split():
+        gh(["label", "create", label, "--repo", repo, "--color", FLAKE_LABEL[1],
+            "--description", FLAKE_LABEL[2]], dry, mutate=True)
 
 
 def gh(args, dry, mutate=False):
@@ -457,7 +478,8 @@ def run_live(repo, run_id, dry):
             else:
                 body = issue_body(lane, job, kind, why, run, attempt, release, legs, solo)
                 args = ["issue", "create", "--repo", repo, "--title", title, "--body", body]
-                for lab in labels_for(kind, why):
+                for lab in labels_for(kind, why, solo_class(solo)):
+                    ensure_label(repo, lab, dry)
                     args += ["--label", lab]
                 url = gh(args, dry, mutate=True).strip()
                 print("  " + (url or "(dry run: would create)"))
@@ -618,6 +640,14 @@ def self_test():
         ("W7's `#N` placeholder is filled the same way",
          fill_issue('issue = "#N"\n', 7) == 'issue = "#7"\n'
          and fill_issue('issue = "#5"\n', 7) == 'issue = "#5"\n'),
+        ("a FLAKE is labelled C-flake, not C-bug",
+         labels_for("verdict", "s", solo_class([flake_md])) == ["A-ci", "C-flake"]),
+        ("a DEFECT stays C-bug",
+         labels_for("verdict", "s", solo_class([flake_md, defect_md])) == ["A-ci", "C-bug"]),
+        ("a verdict red with no solo report stays C-bug",
+         labels_for("verdict", "s", solo_class([])) == ["A-ci", "C-bug"]),
+        ("a flake call never relabels an infra red",
+         labels_for("no-verdict", "Set up Zephyr", "flake") == ["A-ci", "A-infra"]),
         ("a defect issue says DEFECT and never asks for quarantine",
          "DEFECT by its solo re-run" in issue_body("x", "j", "verdict", "s", {}, 1,
                                                    solo=[defect_md])),
