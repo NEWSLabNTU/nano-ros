@@ -1,0 +1,1 @@
+A host that pulls from the shared compiler cache keeps what it pulled. Pulled entries used to keep the NAS's upload time, so sccache's size cap evicted them first at the next compile, and every pull fetched the same entries again.

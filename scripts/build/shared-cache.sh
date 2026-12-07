@@ -242,6 +242,14 @@ upload_manifest() {
 #     own rsync with the time left before the deadline. A chunk that runs out
 #     of time ends the pull as PARTIAL, not FAILED: every chunk before it is
 #     on disk, and the next pull starts from what is still missing.
+# A pulled ENTRY lands with the time it lands, never the NAS's (`--no-times`,
+# issue 3156). sccache's disk cache is an LRU ordered by mtime, and it trims to
+# SCCACHE_CACHE_SIZE on the next write: with `-a`'s preserved upload time a
+# pulled entry was older than everything the host had built, so a host at its
+# cap evicted exactly what it had just pulled, first, and the next pull asked
+# for the same newest entries again. Measured on 0.17.0: 20 local + 20
+# "pulled" 1 MiB files three days older, cap 30M, one compile: 11 pulled
+# evicted, 0 local. Manifests keep their upload time; the pull orders by it.
 pull_missing() {
     local days="${NROS_SHARED_CACHE_PULL_DAYS:-7}" max="${NROS_SHARED_CACHE_PULL_MAX:-20000}"
     local size="${NROS_SHARED_CACHE_PULL_CHUNK:-2000}" work have total n c rc left done_n=0 nchunks i=0
@@ -284,7 +292,7 @@ pull_missing() {
         fi
         rc=0
         sync_wall="$left" sync_dir "pull chunk $i/$nchunks ($(wc -l <"$c") entries) $remote -> $local_dir" \
-            --ignore-missing-args --files-from="$c" "$remote" "$local_dir/" || rc=$?
+            --no-times --ignore-missing-args --files-from="$c" "$remote" "$local_dir/" || rc=$?
         if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
             say "pull PARTIAL: $done_n of $n entries in the ${pull_wall} s budget; the next pull fetches the rest"
             rm -rf "$work"; return 0
@@ -364,7 +372,7 @@ case "$verb" in
         elif [ "$mrc" -eq 0 ] || [ "$mrc" -eq 23 ]; then
             # No manifest on the remote yet (rsync's 23: the dir is absent).
             say "pull: no manifests on $remote yet; pulling the whole tree (seed them once: shared-cache.sh seed)"
-            sync_dir "pull $remote -> $local_dir" --exclude=/.nros-manifests/ "$remote" "$local_dir/"
+            sync_dir "pull $remote -> $local_dir" --no-times --exclude=/.nros-manifests/ "$remote" "$local_dir/"
         fi
         unset sync_wall
         # Whether or not the pull succeeded: the fallback is the local
@@ -419,9 +427,9 @@ case "$verb" in
             say "push skipped: could not list $local_dir"
             rm -f "$stamp" "$list"; exit 0
         fi
-        # A pulled entry keeps the mtime it has on the remote, which can be
-        # newer than this host's marker; a manifest already names it, so it
-        # is not sent back (the pull no longer advances the marker).
+        # A pulled entry lands with the time it was pulled (`--no-times`),
+        # so it is newer than this host's marker; a manifest already names
+        # it, so it is not sent back (the pull no longer advances the marker).
         known="$(mktemp)"; known_remote "$known"
         if [ -s "$known" ]; then
             LC_ALL=C sort -u "$list" | LC_ALL=C comm -23 - "$known" >"$list.new" && mv -f "$list.new" "$list"

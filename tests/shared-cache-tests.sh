@@ -72,19 +72,24 @@ sc "$t/a" pull
 check "a push uploads a manifest of what it sent" 'compgen -G "$t/remote/.nros-manifests/*.list" >/dev/null && has "$(ls "$t"/remote/.nros-manifests/*.list | head -1)" "0/1/entry"'
 # Another host's push: an entry plus its manifest.
 echo extra >"$t/remote/extra"; printf 'extra\n' >"$t/remote/.nros-manifests/other-host.list"
+touch -d '3 days ago' "$t/remote/extra"  # uploaded long ago (issue 3156)
 echo stray >"$t/remote/stray"
 sc "$t/a" pull
 check "pull brings an entry another host's manifest names" '[ -f "$t/a/extra" ]'
+# sccache's LRU is by mtime: a pulled entry carrying the NAS's upload time
+# would be evicted first at the cap (issue 3156). It lands with the pull time.
+check "a pulled entry lands with the pull's time, not the remote's (sccache LRU, issue 3156)" '[ $(( $(date +%s) - $(stat -c %Y "$t/a/extra") )) -lt 600 ]'
 check "pull fetches only manifest-listed entries, not the whole tree (#5202)" '[ ! -e "$t/a/stray" ]'
 check "the manifests are never mixed into the cache's entries" '[ ! -e "$t/a/.nros-manifests" ]'
 printf 'gone\n' >"$t/remote/.nros-manifests/gone.list"
 sc "$t/a" pull; rc=$?
 check "a listed name the remote lacks is skipped, not a failed pull" '[ $rc -eq 0 ] && ! has "$t/err" FAILED'
 # A remote with no manifests yet: the whole-tree pull, then `seed` starts them.
-mkdir -p "$t/legacy/9"; echo old >"$t/legacy/9/e"
+mkdir -p "$t/legacy/9"; echo old >"$t/legacy/9/e"; touch -d '3 days ago' "$t/legacy/9/e"
 echo "NROS_SHARED_CACHE_REMOTE=$t/legacy" >"$t/cfg/nano-ros/shared-cache.env"
 sc "$t/c" pull
 check "with no manifests, pull falls back to the whole tree" '[ -f "$t/c/9/e" ] && has "$t/err" "no manifests"'
+check "the whole-tree pull also gives entries the pull's time" '[ $(( $(date +%s) - $(stat -c %Y "$t/c/9/e") )) -lt 600 ]'
 sc "$t/c" seed
 check "seed uploads a manifest of every local entry" 'has "$(ls "$t"/legacy/.nros-manifests/seed-*.list | head -1)" "9/e"'
 sc "$t/d" pull
