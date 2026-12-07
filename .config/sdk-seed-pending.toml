@@ -1,0 +1,11 @@
+# Seed changes reviewed in nano-ros and not yet published to nano-ros-sdk
+# (issue 3153). `check-sdk-seed-mirrors-live` accepts a seed file that differs
+# from the live repo ONLY when an entry here names it with BOTH blob ids
+# exactly; if either side moves, the file fails again. Once the change is
+# published the entry matches nothing and fails too, so delete it then.
+#
+# Blob ids: `git hash-object ci/nano-ros-sdk/<path>` for the seed, and
+# `gh api repos/NEWSLabNTU/nano-ros-sdk/contents/<path> --jq .sha` for live.
+#
+# Empty: every seed change issue 3153 made was published (nano-ros-sdk
+# 652f9ab05c and 405c7f341d).
