@@ -26,6 +26,12 @@ case "$1 $2" in
     "volume rm")
         for a in "${@:3}"; do [ "$a" = -f ] || rm -f "$S/vols/$a"; done ;;
     "volume create") exit 0 ;;
+    "run --rm")
+        # A throwaway container as the container uid: the stub plays that uid
+        # by restoring write permission, then deletes the mounted dir's
+        # contents. STUB_RUN=fail plays a container that removes nothing.
+        [ "${STUB_RUN:-}" = fail ] && exit 0
+        for a in "$@"; do case "$a" in *:/w) d="${a%:/w}"; chmod -R u+w "$d"; find "$d" -mindepth 1 -delete ;; esac; done ;;
     "ps -a"|"ps --filter")
         f=""; for a in "$@"; do case "$a" in volume=*|name=*) f="$a" ;; esac; done
         case "$f" in
@@ -52,7 +58,7 @@ reset() {
     : > "$t/containers/live"
 }
 run() {
-    STUB_STATE="$t" PATH="$t/bin:$PATH" NROS_RUNNER_STORE_ROOT="$root" \
+    STUB_STATE="$t" PATH="$t/bin:$PATH" NROS_RUNNER_STORE_ROOT="$root" NROS_RUNNER_UID=4242 \
         NROS_RUNNER_RETIRE_OK_FILE="$t/retire-ok" bash "$here/scripts/ci/runner-store.sh" --retire "$@" 2>&1
 }
 
@@ -93,5 +99,27 @@ reset; : > "$t/retire-ok"
 run >/dev/null; out="$(run)"
 [[ "$out" != *"retired work "* ]] && [[ "$out" != *"orphaned"* ]] \
     && ok "a second run finds nothing more to remove" || bad "second run: $out"
+
+# 5. A job dir the host user cannot empty (a container-written 0755 tree
+#    narrows the ACL mask; here a read-only directory plays it) is removed
+#    as the container uid instead.
+plant_locked() { mkdir -p "$1/repo/sub"; echo x > "$1/repo/sub/f"; chmod 0555 "$1/repo/sub"; }
+reset; plant_locked "$root/jobs/gone"
+out="$(run)"
+[ ! -e "$root/jobs/gone" ] && [[ "$out" == *"dropped the orphaned job dir"* ]] \
+    && ok "a job dir the host cannot empty is removed as the container uid" || bad "locked job dir: $out"
+reset; plant_locked "$root/jobs/gone"
+out="$(STUB_RUN=fail run)"
+[ -e "$root/jobs/gone" ] && [[ "$out" == *"could not remove all of $root/jobs/gone"* ]] \
+    && ok "a dir neither can remove is reported by path, not passed off as removed" || bad "unremovable job dir: $out"
+chmod -R u+w "$root" 2>/dev/null
+
+# 6. Retiring an earlier store the host cannot empty goes the same way, and a
+#    size that `du` could not read whole is labelled, on one line.
+reset; : > "$t/retire-ok"; plant_locked "$root/work/x"
+out="$(run)"
+[ ! -e "$root/work" ] && [[ "$out" == *"retired work ("*"removed"* ]] \
+    && ok "an earlier store the host cannot empty is retired as the container uid" || bad "locked store: $out"
+chmod -R u+w "$root" 2>/dev/null
 
 [ "$fail" -eq 0 ] && echo "runner-store retire tests: OK" || { echo "runner-store retire tests: FAILED" >&2; exit 1; }

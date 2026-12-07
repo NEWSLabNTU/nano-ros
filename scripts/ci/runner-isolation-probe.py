@@ -75,6 +75,22 @@ def plant(run_id: str) -> int:
         p.mkdir(parents=True, exist_ok=True)
         (p / name).write_text(f"planted by job 1 of run {run_id}\n")
         print(f"planted {p / name}", file=sys.stderr)
+    # A tree shaped like a real job's checkout: directories this job's user
+    # owns with mode 0755. On a host that empties `_work` from outside the
+    # container, that mode narrows the ACL mask and the host cannot delete the
+    # tree, which stopped 241's queue runner on 2026-12-07 after the first real
+    # job (issue 5677). Flat files alone never exercised it, so the probe
+    # passed while the next real job's container could not start. With this
+    # tree, a runner that cannot clean up never starts job 2, and the probe
+    # fails instead of passing.
+    tree = places()[1] / (name + ".tree")
+    leaf = tree / "a" / "b"
+    leaf.mkdir(parents=True, exist_ok=True)
+    (leaf / "f").write_text("x\n")
+    for d in (tree, tree / "a", leaf):
+        d.chmod(0o755)
+    (leaf / "f").chmod(0o644)
+    print(f"planted {tree} (0755 directories)", file=sys.stderr)
     print(f"runner={runner_name()}")
     print(f"container={container_id()}")
     return 0
