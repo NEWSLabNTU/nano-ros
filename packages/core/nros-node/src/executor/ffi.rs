@@ -78,6 +78,15 @@ pub trait ExecutorFfi<'s>: sealed::Sealed + Sized {
         value: &nros_params::ParameterValue,
     ) -> bool;
 
+    /// The FFI entry point; see `Executor::declare_parameter_on_with` in `spin.rs`.
+    #[cfg(feature = "param-store")]
+    fn declare_parameter_on_with(
+        &mut self,
+        node: super::node_record::NodeId,
+        name: &str,
+        fill: &mut dyn FnMut(&mut nros_params::ParameterValue),
+    ) -> bool;
+
     /// The FFI entry point; see `Executor::seed_launch_parameter_on_ref` in `spin.rs`.
     #[cfg(feature = "param-store")]
     fn seed_launch_parameter_on_ref(
@@ -822,6 +831,17 @@ impl<'s> ExecutorFfi<'s> for Executor<'s> {
         value: &nros_params::ParameterValue,
     ) -> bool {
         Executor::declare_parameter_on_ref(self, node, name, value)
+    }
+
+    #[inline]
+    #[cfg(feature = "param-store")]
+    fn declare_parameter_on_with(
+        &mut self,
+        node: super::node_record::NodeId,
+        name: &str,
+        fill: &mut dyn FnMut(&mut nros_params::ParameterValue),
+    ) -> bool {
+        Executor::declare_parameter_on_with(self, node, name, fill)
     }
 
     #[inline]
