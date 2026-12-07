@@ -72,11 +72,12 @@ injects them into the environment's `CPPPATH` + `SRC_FILTER`.
 
 Before the bake the hook asks the CLI `nros --codegen-version` and compares it
 with the range this library's runtime accepts
-(`packages/core/nros-core/src/codegen_version.rs` in the library tree). A
-number outside the range stops the build, naming the CLI, both numbers and the
-remedy. When the CLI cannot answer, or the range cannot be read, the build
-continues and the hook prints a line saying what it did not check -- the same
-contract as the cmake configure. Covered by
+(`packages/core/nros-core/src/codegen_version.range` in the library tree, one
+line `<min> <max>`). A number outside the range stops the build, naming the
+CLI, both numbers and the remedy, and so does a malformed range file. When the
+CLI cannot answer, or the range file is absent, the build continues and the
+hook prints a line saying what it did not check -- the same contract as the
+cmake configure and every other reader of the range. Covered by
 `just check platformio-codegen-anchor`.
 - Optional `NROS_WORKSPACE` — explicit workspace root (default: PROJECT_DIR).
 
