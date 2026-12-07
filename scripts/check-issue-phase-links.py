@@ -27,6 +27,21 @@ L2 does not count a bare `#NNNN`: in a phase doc that is as often a pull
 request, and treating it as an issue citation would demand nonsense links.
 A phase number may carry several docs (26 numbers do), so any active doc with
 that number counts. No allowlist: each finding is one line to add.
+
+ISSUES MOVING TO GITHUB (phase-596 W11e/W11f). Whether an issue is open, and
+which GitHub issue an old id became, is asked of `scripts/lib/issue_status`,
+never read here. Both shapes hold:
+
+  - before `migrate-docs.py --apply`, a live file whose id MIGRATED.jsonl maps
+    to `#N` is still checked, and a phase may name it either way: `issue NNNN`
+    or `issue #N` is a back-link (L1) and a citation (L2). Its open/closed
+    comes from the mirror, as for any GitHub issue; with no mirror it is NOT
+    VERIFIED and skipped, never failed;
+  - after it, the file is in `archived/` with `status: migrated`, so the gate
+    no longer reads it: the GitHub issue's links to its phase are the
+    tracking issue's, not a frontmatter's.
+
+A bare `#N` stays no citation, as before: it may be a pull request.
 """
 from __future__ import annotations
 
@@ -36,21 +51,29 @@ import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-CLOSED = {"resolved", "wontfix", "duplicate", "superseded"}
+sys.path.insert(0, str(REPO / "scripts" / "lib"))
+import issue_status  # noqa: E402 -- the ONE issue lookup (phase-596 W11f)
+
+CLOSED = {"resolved", "wontfix", "duplicate", "superseded", "closed", "migrated"}
 _REL = re.compile(r"^related:\s*\[(.*?)\]", re.M | re.S)
 _STATUS = re.compile(r"^status:\s*(\S+)", re.M)
 _PHASE = re.compile(r"\bphase-(\d+)\b")
 
 
-def _backref(n: str) -> re.Pattern[str]:
+def _gh(gh: int | None) -> str:
+    """`|issue #N` for a migrated id's GitHub issue, else nothing."""
+    return rf"|\bissues?\s+#{gh}\b" if gh else ""
+
+
+def _backref(n: str, gh: int | None = None) -> re.Pattern[str]:
     n = re.escape(n)
     return re.compile(
-        rf"(?:\bissues?[ -]#?{n}\b|#{n}\b|issues/(?:archived/)?{n}-|\[{n}\]\()")
+        rf"(?:\bissues?[ -]#?{n}\b|#{n}\b|issues/(?:archived/)?{n}-|\[{n}\]\({_gh(gh)})")
 
 
-def _citation(n: str) -> re.Pattern[str]:
+def _citation(n: str, gh: int | None = None) -> re.Pattern[str]:
     n = re.escape(n)
-    return re.compile(rf"(?:\bissues?[ -]{n}\b|issues/{n}-)")
+    return re.compile(rf"(?:\bissues?[ -]{n}\b|issues/{n}-{_gh(gh)})")
 
 
 def frontmatter(text: str) -> str:
@@ -69,22 +92,28 @@ def check(root: Path) -> list[str]:
     texts = {d: d.read_text(encoding="utf-8") for ds in active.values() for d in ds}
 
     problems = []
+    moved = issue_status.migrated(str(root))
     for f in sorted((root / "docs" / "issues").glob("[0-9][0-9][0-9][0-9]-*.md")):
         fm = frontmatter(f.read_text(encoding="utf-8"))
-        st = _STATUS.search(fm)
-        if st and st.group(1).strip("\"'") in CLOSED:
-            continue
         n = f.name[:4]
+        gh = moved.get(n)
+        # The file's status, or for a migrated id its GitHub issue's.
+        st = issue_status.issue_status(n, str(root))
+        if st == issue_status.UNVERIFIED:
+            issue_status.why_not_open(n, status_of=lambda _r: st)  # NOT VERIFIED, ledger
+            continue
+        if st in CLOSED:
+            continue
         rel = _REL.search(fm)
         named = list(dict.fromkeys(_PHASE.findall(rel.group(1)) if rel else []))
-        back = _backref(n)
+        back = _backref(n, gh)
         for p in named:
             if p in active and not any(back.search(texts[d]) for d in active[p]):
                 docs = ", ".join(d.name for d in active[p])
                 problems.append(
                     f"L1 {f.name}: names phase-{p}, which never mentions it ({docs}) "
                     f"-- list `issue {n}` there, or drop phase-{p} from `related:`")
-        cite = _citation(n)
+        cite = _citation(n, gh)
         for p, ds in active.items():
             if p in named:
                 continue
@@ -97,7 +126,10 @@ def check(root: Path) -> list[str]:
 
 
 def self_test() -> None:
-    def tree(issue_fm: str, phase_body: str, archived: bool = False) -> Path:
+    import os
+
+    def tree(issue_fm: str, phase_body: str, archived: bool = False,
+             migrated: str = "") -> Path:
         t = Path(tempfile.mkdtemp(prefix="issue-phase-links-"))
         (t / "docs" / "issues").mkdir(parents=True)
         (t / "docs" / "roadmap" / "archived").mkdir(parents=True)
@@ -105,6 +137,8 @@ def self_test() -> None:
             f"---\nid: 0001\n{issue_fm}\n---\nbody\n")
         where = t / "docs" / "roadmap" / ("archived" if archived else "")
         (where / "phase-7-x.md").write_text(f"# P\n\n**Status.** open.\n\n{phase_body}\n")
+        if migrated:
+            (t / issue_status.MIGRATED).write_text(migrated)
         return t
 
     named = "status: open\nrelated: [rfc-1, phase-7]"
@@ -124,6 +158,55 @@ def self_test() -> None:
         "a link is a citation"
     assert not check(tree("status: resolved\nrelated: [phase-7]", "issue 0002")), \
         "closed issues are exempt"
+
+    # phase-596 W11f: an old id MIGRATED.jsonl maps to GitHub issue #900.
+    saved = os.environ.get("NROS_ISSUES_MIRROR")
+    mdir = Path(tempfile.mkdtemp(prefix="issue-phase-links-mirror-"))
+    mirror = mdir / "issues.jsonl"
+    mig = '{"old": "0001", "number": 900, "title": "x"}\n'
+
+    def with_mirror(state: str | None):
+        if state is None:
+            os.environ["NROS_ISSUES_MIRROR"] = str(mdir / "absent.jsonl")
+        else:
+            mirror.write_text('{"mirror": 1}\n'
+                              f'{{"number": 900, "state": "{state}", "title": "x"}}\n')
+            os.environ["NROS_ISSUES_MIRROR"] = str(mirror)
+        issue_status._MIGRATED.clear()
+        issue_status._MIRROR.clear()
+
+    try:
+        with_mirror("OPEN")
+        assert not check(tree(named, "see issue #900", migrated=mig)), \
+            "issue #N of a migrated id is a back-link"
+        got = check(tree(alone, "see issue #900", migrated=mig))
+        assert got and got[0].startswith("L2"), "issue #N of a migrated id is a citation"
+        assert not check(tree(alone, "merged in #900", migrated=mig)), \
+            "a bare #N is still no citation"
+        got = check(tree(named, "nothing", migrated=mig))
+        assert got and got[0].startswith("L1"), "a migrated open issue is still checked"
+        with_mirror("CLOSED")
+        assert not check(tree(named, "nothing", migrated=mig)), \
+            "a migrated id whose GitHub issue closed is exempt, whatever its file says"
+        with_mirror(None)
+        issue_status._REPORTED.add("0001")  # keep the ledger out of a hermetic test
+        assert not check(tree(named, "nothing", migrated=mig)), \
+            "no mirror: a migrated id is NOT VERIFIED, never failed"
+        # After migrate-docs: the file is archived with `status: migrated`.
+        t = tree(named, "nothing", migrated=mig)
+        (t / "docs" / "issues" / "archived").mkdir()
+        (t / "docs" / "issues" / "0001-x.md").rename(
+            t / "docs" / "issues" / "archived" / "0001-x.md")
+        assert not check(t), "a migrated, archived file is not read"
+    finally:
+        if saved is None:
+            os.environ.pop("NROS_ISSUES_MIRROR", None)
+        else:
+            os.environ["NROS_ISSUES_MIRROR"] = saved
+        issue_status._MIGRATED.clear()
+        issue_status._MIRROR.clear()
+        import shutil
+        shutil.rmtree(mdir, ignore_errors=True)
 
 
 def main() -> int:
