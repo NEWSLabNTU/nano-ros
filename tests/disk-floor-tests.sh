@@ -4,6 +4,7 @@
 # pass, and the knob overrides the default.
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$here/scripts/lib/grep-q.sh"
 fail=0
 run() {  # <expect-rc> <name> <env...> -- <args>
     local want="$1" name="$2"; shift 2
@@ -26,7 +27,7 @@ export NROS_DISK_INCIDENTS_FILE="$(dirname "$ev")/others.jsonl"
 run 1 "an impossible floor refuses" NROS_DISK_INCIDENTS_FILE="$ev" -- t "$here" 999999 NROS_T_FLOOR
 case "$LAST" in *"REFUSED"*"999999 GiB floor"*"worktree-prune"*"trim-caches"*"disk-sweep"*) echo "  ok   the refusal names the floor and the remedies";;
     *) echo "  FAIL the refusal text"; fail=1;; esac
-if [ "$(grep -c '"kind": "refused"' "$ev" 2>/dev/null)" = 1 ] && grep -q '"floor_gib": 999999' "$ev"; then
+if [ "$(grep -c '"kind": "refused"' "$ev" 2>/dev/null)" = 1 ] && nros_grep_q '"floor_gib": 999999' "$ev"; then
     echo "  ok   the refusal is recorded once as a 'refused' disk incident"
 else echo "  FAIL the refusal's incident record"; cat "$ev" 2>/dev/null | sed 's/^/       /'; fail=1; fi
 run 0 "a floor of 1 GiB passes" NROS_DISK_INCIDENTS_FILE="$ev" -- t "$here" 1 NROS_T_FLOOR

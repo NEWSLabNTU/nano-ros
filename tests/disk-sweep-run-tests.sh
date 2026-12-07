@@ -8,6 +8,7 @@
 #   * nothing is written to the caller's own incident file.
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$here/scripts/lib/grep-q.sh"
 # shellcheck source=scripts/lib/git-hook-env.sh
 source "$here/scripts/lib/git-hook-env.sh"
 nros_clear_inherited_git_env
@@ -43,19 +44,19 @@ sweep() {  # <events file> [STUB_ALSO_DELETE=...]
 reset
 sweep "$t/ok.jsonl" >"$t/ok.out" 2>&1; rc=$?
 check "a sweep of ignored output only passes" '[ $rc -eq 0 ]'
-check "and prints its proof" 'grep -q "proof: no tracked or unignored file was removed" "$t/ok.out"'
+check "and prints its proof" 'nros_grep_q "proof: no tracked or unignored file was removed" "$t/ok.out"'
 check "the ignored artifact is gone, the tracked file is not" '[ ! -e "$t/wt/target/artifact" ] && [ -e "$t/wt/keep" ]'
 check "one sweep-run is recorded, with no loss" \
-    '[ "$(grep -c "\"kind\": \"sweep-run\"" "$t/ok.jsonl")" = 1 ] && grep -q "\"losses\": 0" "$t/ok.jsonl" && ! grep -q sweep-loss "$t/ok.jsonl"'
+    '[ "$(grep -c "\"kind\": \"sweep-run\"" "$t/ok.jsonl")" = 1 ] && nros_grep_q "\"losses\": 0" "$t/ok.jsonl" && ! nros_grep_q sweep-loss "$t/ok.jsonl"'
 
 reset
 sweep "$t/bad.jsonl" STUB_ALSO_DELETE="$t/wt/keep" >"$t/bad.out" 2>&1; rc=$?
 check "a sweep that removes a tracked file fails" '[ $rc -ne 0 ]'
-check "and names the file" 'grep -q "LOSS: 1 tracked or unignored file(s) are gone after the sweep, e.g. keep" "$t/bad.out"'
+check "and names the file" 'nros_grep_q "LOSS: 1 tracked or unignored file(s) are gone after the sweep, e.g. keep" "$t/bad.out"'
 check "a sweep-loss incident is recorded, and the run says rc 1" \
-    'grep -q "\"kind\": \"sweep-loss\"" "$t/bad.jsonl" && grep -q "\"rc\": 1" "$t/bad.jsonl"'
+    'nros_grep_q "\"kind\": \"sweep-loss\"" "$t/bad.jsonl" && nros_grep_q "\"rc\": 1" "$t/bad.jsonl"'
 check "disk-incidents counts the loss" \
-    'python3 "$here/scripts/maint/disk-incidents.py" --file "$t/bad.jsonl" | grep -q "^1 disk incident"'
+    'out="$(python3 "$here/scripts/maint/disk-incidents.py" --file "$t/bad.jsonl")" && nros_grep_q "^1 disk incident" <<<"$out"'
 check "and lists this host from the sweep runs" \
     '[ "$(python3 "$here/scripts/maint/disk-incidents.py" --hosts --file "$t/ok.jsonl" --file "$t/bad.jsonl" | grep -c "runs 2")" = 1 ]'
 
