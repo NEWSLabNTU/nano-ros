@@ -58,6 +58,7 @@ while [ $# -gt 0 ]; do
     shift
 done
 . "$REPO_ROOT/scripts/lib/runner-name.sh"
+. "$REPO_ROOT/scripts/lib/deadline.sh"
 NAME="$(nros_require_runner_name runner-loop-container)"
 [ -n "$LABELS" ] || { echo "runner-loop-container: need <labels>" >&2; exit 2; }
 LABELS="${LABELS// /,}"
@@ -120,7 +121,7 @@ DISK_LOG="${XDG_STATE_HOME:-$HOME/.local/state}/nano-ros/runner-disk-$NAME.tsv"
 record_disk() {
     local root="${NROS_RUNNER_STORE_ROOT:-$HOME/nros-runner}" used free
     mkdir -p "$(dirname "$DISK_LOG")" 2>/dev/null || return 0
-    used="$(timeout 900 nice -n 19 du -sb "$root" 2>/dev/null | cut -f1)" || used=""
+    used="$("${NROS_DEADLINE[@]}" 900 nice -n 19 du -sb "$root" 2>/dev/null | cut -f1)" || used=""
     free="$(df -B1 --output=avail "$root" 2>/dev/null | tail -1 | tr -d ' ')" || free=""
     [ -s "$DISK_LOG" ] || printf 'time\tjob\tstore_bytes\tfree_bytes\n' > "$DISK_LOG"
     printf '%s\t%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$N" "${used:-?}" "${free:-?}" >> "$DISK_LOG" || true
