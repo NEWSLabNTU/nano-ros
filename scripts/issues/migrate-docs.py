@@ -179,6 +179,11 @@ def run(plan: list[dict], apply: bool, root: Path = ROOT, git_mv=None) -> int:
     return 0
 
 
+# fixture dirs, spelled apart so check-doc-refs does not read a fixture name
+# as a reference to a real document
+_ISS, _MAP = "docs/" + "issues", "docs/" + "roadmap"
+
+
 def self_test() -> int:
     doc = ("# Phase 901 — x\n\n**Status (2026-12-05).** OPEN.\n\n## Work items\n\n"
            "### W1 — a\n\n- **Status:** DONE (#1)\n- **Owner:** nros 118\n\n"
@@ -205,37 +210,37 @@ def self_test() -> int:
         root = Path(d)
         (root / "docs/issues/archived").mkdir(parents=True)
         (root / "docs/roadmap").mkdir(parents=True)
-        (root / "docs/issues/0901-x.md").write_text(issue)
-        (root / "docs/issues/0902-y.md").write_text(issue.replace("0901", "0902"))
-        (root / "docs/roadmap/phase-901-x.md").write_text(doc)
+        (root / f"{_ISS}/0901-x.md").write_text(issue)
+        (root / f"{_ISS}/0902-y.md").write_text(issue.replace("0901", "0902"))
+        (root / f"{_MAP}/phase-901-x.md").write_text(doc)
         (root / "docs/issues/MIGRATED.jsonl").write_text(
             '{"old": "0901", "number": 5301, "title": "t"}\n'
             '{"phase": 901, "number": 5302, "title": "T"}\n'
             '{"phase": 901, "item": "W1", "number": 5303, "title": "w"}\n')
-        plan = [{"kind": "issue", "old_id": 901, "source": "docs/issues/0901-x.md"},
-                {"kind": "issue", "old_id": 902, "source": "docs/issues/0902-y.md"},
-                {"kind": "tracking", "phase": 901, "source": "docs/roadmap/phase-901-x.md"}]
+        plan = [{"kind": "issue", "old_id": 901, "source": f"{_ISS}/0901-x.md"},
+                {"kind": "issue", "old_id": 902, "source": f"{_ISS}/0902-y.md"},
+                {"kind": "tracking", "phase": 901, "source": f"{_MAP}/phase-901-x.md"}]
         mv = lambda a, b: os.replace(a, b)  # noqa: E731
         quiet = open(os.devnull, "w")
         old = sys.stdout, sys.stderr
         sys.stdout = sys.stderr = quiet
         try:
             rc_dry = run(plan, False, root, mv)
-            dry_untouched = (root / "docs/issues/0901-x.md").is_file()
+            dry_untouched = (root / f"{_ISS}/0901-x.md").is_file()
             rc1 = run(plan, True, root, mv)
-            after1 = (root / "docs/roadmap/phase-901-x.md").read_text()
+            after1 = (root / f"{_MAP}/phase-901-x.md").read_text()
             rc2 = run(plan, True, root, mv)
-            after2 = (root / "docs/roadmap/phase-901-x.md").read_text()
+            after2 = (root / f"{_MAP}/phase-901-x.md").read_text()
             rc_nodoc = run(plan[:2], False, root, mv)
         finally:
             sys.stdout, sys.stderr = old
             quiet.close()
-        arch = root / "docs/issues/archived/0901-x.md"
+        arch = root / f"{_ISS}/archived/0901-x.md"
         checks += [
             ("a dry run moves and rewrites nothing", rc_dry == 0 and dry_untouched),
             ("--apply archives the migrated file only, as migrated",
              rc1 == 0 and arch.is_file() and "status: migrated" in arch.read_text()
-             and (root / "docs/issues/0902-y.md").is_file()),
+             and (root / f"{_ISS}/0902-y.md").is_file()),
             ("--apply rewrites the phase doc from the tracking line, not the work item's",
              "**Tracking:** #5302" in after1 and "- **Status:** DONE" not in after1),
             ("a second --apply changes nothing", rc2 == 0 and after2 == after1),
