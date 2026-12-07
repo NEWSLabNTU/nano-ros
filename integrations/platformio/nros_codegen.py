@@ -20,21 +20,42 @@ import subprocess
 import sys
 
 # The runtime's own declaration of the codegen versions it accepts, relative to
-# a nano-ros tree root. The same file `nros_codegen_accepted_range` (cmake) and
-# `abi_guard::accepted_range_in_tree` (the CLI) read. An installed tree carries
-# it too: a `lib_deps` clone is the whole repository, and the toolchain's
-# `share/nano-ros` stages `packages/core` whole.
-CODEGEN_VERSION_SRC = os.path.join(
-    "packages", "core", "nros-core", "src", "codegen_version.rs")
+# a nano-ros tree root: one line, `<min> <max>` (issue 3148). The same file
+# cmake (`NanoRosCodegenRange.cmake`), the CLI guard and the gates read, by the
+# same rule. An installed tree carries it too: a `lib_deps` clone is the whole
+# repository, and the toolchain's `share/nano-ros` stages `packages/core` whole.
+CODEGEN_RANGE_FILE = os.path.join(
+    "packages", "core", "nros-core", "src", "codegen_version.range")
 
-# Anchored exactly as cmake's `nros_codegen_accepted_range` anchors them: the
-# `:` right after the name keeps `NROS_CODEGEN_VERSION` off the `_MIN` line,
-# and the number is taken after the `=`, never the first digits on the line
-# (the type is spelled `u32`).
-_MAX_RE = re.compile(
-    r"^pub const NROS_CODEGEN_VERSION:[ \t]*u32[ \t]*=[ \t]*([0-9]+)", re.M)
-_MIN_RE = re.compile(
-    r"^pub const NROS_CODEGEN_VERSION_MIN:[ \t]*u32[ \t]*=[ \t]*([0-9]+)", re.M)
+_SEPARATORS = " \t\r\n"
+_U32_MAX = 0xFFFFFFFF
+
+
+def parse_range(text):
+    """`(min, max)`, or `None` when malformed: not exactly two unsigned decimal
+    integers that fit a u32, separated by spaces, tabs, CRs and newlines, with
+    min <= max. The rule every reader shares (issue 3148); this hook keeps its
+    own copy because an installed library may not ship `scripts/`, and
+    `just check platformio-codegen-anchor` runs it over the shared case table.
+    """
+    toks, cur = [], ""
+    for ch in text:
+        if ch in _SEPARATORS:
+            if cur:
+                toks.append(cur)
+                cur = ""
+            continue
+        if not ("0" <= ch <= "9"):
+            return None
+        cur += ch
+    if cur:
+        toks.append(cur)
+    if len(toks) != 2:
+        return None
+    lo, hi = int(toks[0]), int(toks[1])
+    if lo > _U32_MAX or hi > _U32_MAX or lo > hi:
+        return None
+    return lo, hi
 
 
 def _note(msg):
@@ -42,21 +63,20 @@ def _note(msg):
 
 
 def accepted_range(tree):
-    """`(min, max)` codegen versions the runtime at `tree` accepts, or `None`
-    when the tree does not say (no file, unreadable, or a declaration missing).
-
-    `None` is cmake's empty range: absence of evidence, never a mismatch.
+    """`("ok", (min, max))`, `("absent", None)` or `("malformed", None)` for the
+    range the runtime at `tree` accepts. Absent is "not checked"; a file that is
+    there but unreadable or not two integers is the tree's own defect, refused.
     """
-    src = os.path.join(tree, CODEGEN_VERSION_SRC)
+    src = os.path.join(tree, CODEGEN_RANGE_FILE)
+    if not os.path.exists(src):
+        return "absent", None
     try:
         with open(src, encoding="utf-8") as f:
             body = f.read()
     except (OSError, UnicodeDecodeError):
-        return None
-    hi, lo = _MAX_RE.search(body), _MIN_RE.search(body)
-    if not hi or not lo:
-        return None
-    return int(lo.group(1)), int(hi.group(1))
+        return "malformed", None
+    rng = parse_range(body)
+    return ("ok", rng) if rng else ("malformed", None)
 
 
 def emitted_version(nros):
@@ -80,19 +100,26 @@ def assert_codegen_accepted(nros, tree):
 
     The contract is cmake's `_nros_bootstrap_codegen_assert_accepted`: a side
     that cannot answer is not a mismatch, so the build continues -- but here it
-    prints which side it could not check (GL-0052). Returns `True` when checked
-    and accepted, `False` when not checked; raises `SystemExit` on a mismatch.
+    prints which side it could not check (GL-0052). A malformed range file is
+    refused (issue 3148). Returns `True` when checked and accepted, `False` when
+    not checked; raises `SystemExit` on a mismatch or a malformed range.
     """
     if tree is None:
         _note("codegen version not checked: could not locate the nano-ros "
               "library this hook belongs to")
         return False
-    rng = accepted_range(tree)
-    if rng is None:
-        _note("codegen version not checked: %s does not declare "
-              "NROS_CODEGEN_VERSION_MIN and NROS_CODEGEN_VERSION"
-              % os.path.join(tree, CODEGEN_VERSION_SRC))
+    status, rng = accepted_range(tree)
+    src = os.path.join(tree, CODEGEN_RANGE_FILE)
+    if status == "absent":
+        _note("codegen version not checked: %s is absent" % src)
         return False
+    if status != "ok":
+        sys.stderr.write(
+            "[nros] %s is malformed: it must hold exactly `<min> <max>`, two "
+            "integers with min <= max. It is this nano-ros library's own "
+            "declaration of the codegen versions it accepts, so the build stops "
+            "rather than guess.\n" % src)
+        raise SystemExit(1)
     lo, hi = rng
     emits = emitted_version(nros)
     if emits is None:
