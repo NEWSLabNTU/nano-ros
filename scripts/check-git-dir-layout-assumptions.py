@@ -122,6 +122,9 @@ SELF = "scripts/check-git-dir-layout-assumptions.py"
 # `abi_hand_decls` `out_of_surface` shape.
 ALLOWED: dict[tuple[str, str], str] = {
     # --- R1: the path literal is the DATA under test, not a path being used.
+    ("scripts/gen-cli-embedded-files.py", '".git/index",'):
+        "plants a dep-info entry under .git in a temp tree, to assert the "
+        "generator drops git-dir paths; the path is the fixture, never resolved",
     ("scripts/check-source-manifest.sh", '"$sandbox/.git/index"'):
         "fabricates a depfile naming a .git path, to assert issue 0635's "
         "exclusion drops it; the path is the fixture, never resolved",

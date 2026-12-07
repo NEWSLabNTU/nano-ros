@@ -1029,8 +1029,8 @@ mod tests {
         let (bad, seen) = unwatched_embeds(&root, &sources, &cli_embedded_files(&root));
         assert!(
             bad.is_empty(),
-            "embedded files the source stamp does not watch (regenerate: just setup-cli && \
-             python3 scripts/gen-cli-embedded-files.py):\n  {}",
+            "embedded files the source stamp does not watch (rebuild the release CLI, then \
+             regenerate the list with python3 scripts/gen-cli-embedded-files.py):\n  {}",
             bad.join("\n  ")
         );
         assert!(seen > 0, "no embedded file found — did the scan move?");

@@ -355,12 +355,13 @@ cli-source-dirs:
 
 # Issue 3149 — `packages/cli/cli-embedded-files.txt` must equal the compiler's
 # record of what the release `nros` reads: every in-repo non-`.rs` file in its
-# dep-info (`packages/cli/target/release/nros.d`) -- `include_str!` /
+# dep-info (`nros.d` beside the release binary) -- `include_str!` /
 # `include_bytes!` targets and build-script inputs. The source stamp hashes
 # each listed file, so a JSON/TOML/C file a closure crate embeds re-stales the
 # CLI. A stale list is a silent wrong stamp. Needs a FRESH release build
 # (`just setup-cli`); without one it reports NOT VERIFIED. The merge-gating
 # `check-cli-tests` job builds it first and runs this inside `cli-tests`.
+# guideline: GL-0053
 [group("ci")]
 cli-embedded-files:
     @python3 scripts/gen-cli-embedded-files.py --check
