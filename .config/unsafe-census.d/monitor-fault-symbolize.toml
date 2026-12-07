@@ -1,0 +1,9 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "fault-report-freertos-mps2"
+kind = "block"
+from = 0
+delta = 1
+reason = "the fault-report test image raises a deliberate UsageFault with one udf instruction, so the monitor has a real fault to symbolize"
