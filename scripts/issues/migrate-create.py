@@ -300,6 +300,16 @@ def settle(repo: str, rec: dict, n: int) -> None:
         _gh(["issue", "close", str(n), "--repo", repo, "--reason", "completed"])
 
 
+def settle_if_open(repo: str, rec: dict, n: int) -> None:
+    """settle(), for an issue whose state is not known here: a reconciled one,
+    created by a run killed between its create and its MIGRATED.jsonl line,
+    which may never have been closed. Idempotent: a closed issue is left."""
+    if rec["kind"] == "work-item" and rec.get("status") == "Done":
+        st = json.loads(_gh(["issue", "view", str(n), "--repo", repo, "--json", "state"]))
+        if st.get("state") == "OPEN":
+            settle(repo, rec, n)
+
+
 def materialise(repo: str, rec: dict) -> int:
     if rec.get("reuse") is not None:
         return reuse(repo, rec)
@@ -486,7 +496,8 @@ def on_origin_main(sha: str) -> bool:
 def run(plan: list[dict], apply: bool, limit: int | None, repo: str = REPO, out: Path = OUT,
         creator=materialise, labels_fn=repo_labels, markers_fn=markers_on_github, pause=PAUSE_S,
         published_fn=on_origin_main, strays_fn=stray_files, attach_fn=attach,
-        board_fn=board_stage, label_maker=create_labels, make_labels=False) -> int:
+        board_fn=board_stage, label_maker=create_labels, make_labels=False,
+        settle_fn=settle_if_open) -> int:
     keys = [key(r) for r in plan]
     if len(set(keys)) != len(keys):
         print("migrate-create: the plan names one issue twice", file=sys.stderr)
@@ -563,6 +574,13 @@ def run(plan: list[dict], apply: bool, limit: int | None, repo: str = REPO, out:
         return 1
     for k, (num, title) in markers.items():
         if k not in done and k in by_key:
+            # settle first: a run killed after create() never closed it
+            try:
+                settle_fn(repo, by_key[k], num)
+            except RuntimeError as e:
+                print(f"migrate-create: STOP settling reconciled {k} (#{num}): {e}\n"
+                      "  Re-run the same command to resume.", file=sys.stderr)
+                return 1
             line = out_line(by_key[k], num)
             append(out, line)
             done[k] = line
@@ -707,7 +725,7 @@ def self_test() -> int:
     if bad:
         print("migrate-create self-test: FAILED: " + "; ".join(bad), file=sys.stderr)
         return 1
-    print("migrate-create self-test: OK (31 checks)")
+    print("migrate-create self-test: OK (33 checks)")
     return 0
 
 
@@ -800,6 +818,13 @@ def _self_test_work_items() -> list[str]:
                 n_before = len(gh_calls)
                 settle("o/r", plan[1], 6002)   # a Todo item is never closed
                 closed_todo = len(gh_calls) > n_before
+                n_before = len(gh_calls)
+                settle_if_open("o/r", plan[2], 5204)   # state CLOSED: left alone
+                sio_closed = ["issue", "close", "5204"] in gh_calls[n_before:]
+                state[0] = "OPEN"
+                n_before = len(gh_calls)
+                settle_if_open("o/r", plan[2], 5204)   # state OPEN: closed
+                sio_open = ["issue", "close", "5204"] in gh_calls[n_before:]
             finally:
                 _gh = real_gh
             # a killed run's issues are found by marker, whatever the item letter,
@@ -813,6 +838,17 @@ def _self_test_work_items() -> list[str]:
                               {"number": 7046, "title": "I", "body": "x\n<!-- nros-migrated: phase 596 I46 -->"}]),
                           attach_fn=lambda *a: "already", board_fn=lambda *a: 0)
             recI_done = read_done(recI)
+            settled = []
+            recD = Path(d) / "rd.jsonl"
+            rc_recD = run([plan[0], plan[1], plan[2]], True, None, out=recD,
+                          creator=lambda r, x: 1 / 0, labels_fn=labels, pause=0,
+                          strays_fn=nostray, attach_fn=lambda *a: "already",
+                          board_fn=lambda *a: 0,
+                          settle_fn=lambda repo, rec, n: settled.append((key(rec), n)),
+                          markers_fn=lambda r: {"phase 596": (5211, "T"),
+                                                "phase 596 W11": (6100, "W"),
+                                                "phase 596 W11c": (5204, "C")})
+            recD_done = read_done(recD)
             # two issues on one marker: STOP before anything is written
             dup_nodes = [{"number": 7001, "title": "a", "body": "<!-- nros-migrated: issue 0012 -->"},
                          {"number": 7002, "title": "b", "body": "<!-- nros-migrated: issue 0012 -->"}]
@@ -892,10 +928,15 @@ def _self_test_work_items() -> list[str]:
          and rc_recI == 0 and recI_done.get("phase 596 I46", {}).get("number") == 7046),
         ("a reconciled item that is an issue file keeps its old id in MIGRATED.jsonl",
          recI_done.get("phase 596 I46", {}).get("old") == "2632"),
+        ("a reconciled item is settled before its line is written (a killed run's Done item)",
+         rc_recD == 0 and ("phase 596 W11c", 5204) in settled
+         and recD_done.get("phase 596 W11c", {}).get("number") == 5204),
         ("two issues on one marker stop the run, naming both, before anything is written",
          rc_dupm == 1 and not dupm_written),
         ("a Done item reusing an open issue is closed, once; a Todo item never",
          closed_open and not closed_twice and not closed_todo),
+        ("a reconciled Done item is closed only if still open",
+         sio_open and not sio_closed),
         ("an Owner assigns the account, a Done item does not",
          assign_account(plan[1]) and not assign_account(plan[2]) and not assign_account(plan[3])),
     ]
