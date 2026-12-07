@@ -12,6 +12,13 @@ an API call, so no session spends the shared API quota to read issues.
     m.issues     -> {number: dict}
     m.age_s, m.generated_at, m.stale_fetch (True: the fetch failed and this is
     the last fetched copy)
+    m.board      -> {"owner", "number", "title"} | None: None when the mirror
+                    carries no board fields (schema 1, or no board read), so
+                    a reader can tell "not on the board" from "not read"
+
+Schemas 1 and 2 both read. A schema-1 row is given schema 2's keys with
+their empty values (`parent` None, `subIssues` 0/0, `fields` None), so every
+caller sees one shape (phase-596 W11l).
 
 It never raises for an absent or unreadable mirror, and it never falls back to
 docs/issues/.
@@ -27,6 +34,7 @@ from dataclasses import dataclass, field
 BRANCH = "issues-mirror"
 FILE = "issues.jsonl"
 REF = f"refs/remotes/origin/{BRANCH}"
+SCHEMAS = (1, 2)
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
@@ -39,6 +47,7 @@ class Mirror:
     age_s: float | None = None
     stale_fetch: bool = False
     fetch_error: str = ""
+    board: dict | None = None
 
     def get(self, number):
         try:
@@ -66,11 +75,17 @@ def parse(text: str, now: dt.datetime | None = None) -> Mirror:
         rows = [json.loads(ln) for ln in lines[1:]]
     except json.JSONDecodeError as e:
         return Mirror(why=f"{FILE} is not JSON lines: {e}")
-    if head.get("mirror") != 1:
-        return Mirror(why=f"{FILE} has no schema-1 header (got {lines[0][:80]!r})")
+    if head.get("mirror") not in SCHEMAS:
+        return Mirror(why=f"{FILE} has no schema {'/'.join(map(str, SCHEMAS))} header "
+                          f"(got {lines[0][:80]!r})")
     if head.get("count") != len(rows):
         return Mirror(why=f"{FILE} header says {head.get('count')} issues, it holds {len(rows)}")
-    m = Mirror(ok=True, issues={r["number"]: r for r in rows}, generated_at=head.get("generatedAt"))
+    for r in rows:
+        r.setdefault("parent", None)
+        r.setdefault("subIssues", {"total": 0, "completed": 0})
+        r.setdefault("fields", None)
+    m = Mirror(ok=True, issues={r["number"]: r for r in rows}, generated_at=head.get("generatedAt"),
+               board=head.get("board"))
     try:
         t = dt.datetime.strptime(m.generated_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc)
         m.age_s = ((now or dt.datetime.now(dt.timezone.utc)) - t).total_seconds()
@@ -125,12 +140,24 @@ def self_test() -> int:
         bad.append("empty or non-JSON is not ok")
     if parse(good.replace('"count": 1', '"count": 2'), now).ok:
         bad.append("a count mismatch is not ok (a truncated file)")
-    if parse(good.replace('"mirror": 1', '"mirror": 2'), now).ok:
+    if parse(good.replace('"mirror": 1', '"mirror": 3'), now).ok:
         bad.append("an unknown schema is not ok")
+    m1 = parse(good, now).get(5)
+    if (m1["parent"], m1["subIssues"], m1["fields"]) != (None, {"total": 0, "completed": 0}, None) \
+            or parse(good, now).board is not None:
+        bad.append("a schema-1 row reads with schema 2's empty keys, and no board")
+    v2 = ('{"board": {"number": 1, "owner": "o", "title": "b"}, "count": 1, '
+          '"generatedAt": "2026-12-02T03:50:00Z", "mirror": 2, "repo": "o/r"}\n'
+          '{"number": 5, "title": "t", "state": "OPEN", "parent": 4, '
+          '"subIssues": {"total": 0, "completed": 0}, "fields": {"Status": "Todo"}}\n')
+    m2 = parse(v2, now)
+    if not (m2.ok and m2.board["number"] == 1 and m2.get(5)["parent"] == 4
+            and m2.get(5)["fields"]["Status"] == "Todo"):
+        bad.append("a schema-2 mirror reads its board, parent and fields")
     if bad:
         print("issues_mirror self-test: FAILED: " + ", ".join(bad))
         return 1
-    print("issues_mirror self-test: OK (5 checks)")
+    print("issues_mirror self-test: OK (7 checks)")
     return 0
 
 

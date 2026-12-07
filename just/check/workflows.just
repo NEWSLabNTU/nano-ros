@@ -1057,10 +1057,13 @@ cadence-jobs:
 # #5208 W11c — the issues mirror's writer and reader agree on one schema:
 # the exporter's and the reader's self-tests (header, order, exact keys, empty
 # connections, age, a truncated or unknown-schema file refused). Buildless.
+# phase-596 W11l — schema 2's parent, sub-issues and board fields, and
+# `just issues --status/--phase/--remaining` over a fixture mirror.
 [group("checks")]
 issues-mirror:
     @python3 scripts/issues/mirror-export.py --self-test
     @python3 scripts/lib/issues_mirror.py
+    @python3 scripts/issues.py --self-test
 
 # phase-489 W6 — the self-hosted fixture lanes build in a persistent tree
 # beside the checkout (`scripts/ci/fixture-tree.sh`). Holds the workflow half

@@ -15,6 +15,14 @@ name: issues-mirror
 #   the issue events make an edit show up within about a minute.
 # - One concurrency group, never cancelled: two events must not race the
 #   branch, and a cancelled run would leave the older copy in place silently.
+# - phase-596 W11l: the board fields (Status, Phase, Release, Owner) are read
+#   from the "nano-ros work" Projects (v2) board, whose number is the
+#   repository variable NROS_BOARD_NUMBER. GITHUB_TOKEN cannot read an
+#   organisation board, so that pass uses a token minted from the merge-queue
+#   App (QUEUE_APP_ID / QUEUE_APP_KEY), which needs Projects: read. With the
+#   variable unset the mirror is written with no board (header `board: null`),
+#   which is what it is until the board exists; with it set, a failed board
+#   read fails the run rather than publishing a mirror with the fields gone.
 
 on:
   schedule:
@@ -44,10 +52,28 @@ jobs:
         with:
           sparse-checkout: scripts/issues
           persist-credentials: true
+      - name: Mint the board-reading token
+        id: board-token
+        if: ${{ vars.NROS_BOARD_NUMBER != '' }}
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510
+        with:
+          app-id: ${{ secrets.QUEUE_APP_ID }}
+          private-key: ${{ secrets.QUEUE_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          permission-organization-projects: read
       - name: Export every issue
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python3 scripts/issues/mirror-export.py --repo "${{ github.repository }}" --out "$RUNNER_TEMP/issues.jsonl"
+          BOARD_GH_TOKEN: ${{ steps.board-token.outputs.token }}
+          BOARD_NUMBER: ${{ vars.NROS_BOARD_NUMBER }}
+        run: |
+          set -euo pipefail
+          board=()
+          if [ -n "$BOARD_NUMBER" ]; then
+            board=(--board "${{ github.repository_owner }}/$BOARD_NUMBER")
+          fi
+          python3 scripts/issues/mirror-export.py --repo "${{ github.repository }}" \
+            --out "$RUNNER_TEMP/issues.jsonl" ${board[@]+"${board[@]}"}
       - name: Force-push the mirror as one orphan commit
         env:
           GIT_AUTHOR_NAME: github-actions[bot]
