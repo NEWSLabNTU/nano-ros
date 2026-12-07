@@ -5,7 +5,7 @@ status: open
 type: bug
 severity: low
 area: [zephyr, platform, clock]
-related: [rfc-0141, 3012, 3013]
+related: [rfc-0141, 3012, 3013, phase-595]
 found: 2026-11-30
 reporter: "the safety island's session (asi 175), nros12 blocker review B57"
 ---

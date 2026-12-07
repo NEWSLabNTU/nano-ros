@@ -5,7 +5,7 @@ status: open
 type: enhancement
 severity: low
 area: [zephyr, platform, clock]
-related: [rfc-0141, issue-3012]
+related: [rfc-0141, issue-3012, phase-595]
 found: 2026-11-27
 reporter: "nros NXP 175 (ASI)"
 ---

@@ -133,14 +133,53 @@ writes down the policy.
 
 ### W7 — nros13, the first monthly release (D6)
 
-- **Status:** OPEN (after nros12 publishes)
-- nros12 finishes under [phase-590](archived/phase-590-nros12-release-plan.md). nros13's date is
-  announced once nros12 publishes, and nros13 is cut under W4 and W5.
-- The safety island folds its `nano-ros-next` line into its default branch once a release
-  carries the features that line uses; nros12 did not (moved here from phase-590 W5 and
-  [issue 2882](../issues/archived/2882-nros12-release-for-consumers.md), 2026-12-07).
+- **Status:** OPEN, date set (user ruling 2026-12-07). nros12 finished under
+  [phase-590](archived/phase-590-nros12-release-plan.md) and published on 2026-12-07.
+- **Cut:** `release/nros13` from `main` on **Tue 2027-01-05 at 07:00 UTC**, after the
+  03:00–07:00 lane crons. **Publish:** **Thu 2027-01-07**, one month after nros12 (D2).
+  Not earlier: the dev-workflow migration's GitHub-issue run lands first, and a cut
+  holds the gate hosts for about a day of lane measurement.
+- **Rules:** measured on the branch (W4); a fix reaches it only as a `git cherry-pick -x`
+  of a `main` commit, and the branch is never re-cut (W5, D3, D4). A reproducible red is a
+  blocker fixed by a pick; a flaky red gets an issue and a fix on `main` and blocks
+  nothing. A red that cannot be fixed on the branch slides the publish day by day, never
+  the cut.
+
+**Must carry** (on `main` before the cut):
+
+1. The XRCE Agent's replier/requester teardown fix: #5648 (Agent pin `0c3dfef`, index
+   `xrce-agent` 2.4.3-nros3). It closes issue 3152. nros12 lists the crash as a known issue.
+2. QEMU `11.0.0-nros9` in the index: #5657 (macOS floor 15.0, no TLS crypto), the
+   nano-ros-sdk build, and the index PR that moves the `[tool.qemu]` rows to it. That
+   build carries the user-mode `qemu-aarch64`.
+3. What the safety island's `nano-ros-next` line uses that nros12 lacks (list from the
+   island, 2026-12-07; every commit is on `main` as of `650d92fbb0`, so a cut at or past
+   it carries all of them):
+   - #5571 (`8d6410530a`): the per-key launch-seed probe;
+   - #5546 (`b427087b41`): `has_parameter()` answers false for an undeclared launch seed;
+   - #5569 (`11afbd2283`): the census host gets the probe's construction floor;
+   - #5487 (`3281e4dfa4`): a nested entry's census and probe scan the whole workspace `src/`;
+   - #5491 (`55a08d3818`): an installed SDK provisions the census host, and its refusals
+     name `nros setup`;
+   - the freertos-kernel fork pin `514e22f31f`: the POSIX port's tick catches up with host
+     time under load.
+
+   With them the island folds `nano-ros-next` into its default branch, moved here from
+   phase-590 W5 and [issue 2882](../issues/archived/2882-nros12-release-for-consumers.md).
+4. Issue 3154's install check, on the branch: a fresh install of the nros13 candidate
+   builds an owned test entry's census with no `nros setup --source` by hand. The island
+   runs it during branch measurement, as it ran nros12's upgrade and migration checks.
+   `nano-ros-next` already passes it on `nightly-2026-12-06`.
+
+**Should carry:** W1, the nightly prerelease publish, so a consumer can take nightlies in
+the weeks before the cut (D1).
+
+**Out of scope:** issue 3013 (rate discipline, deferred by the user) and issue 3155 (the FVP
+boot-stamp offset), unless someone takes it.
+
 - **Acceptance:** nros13 publishes from a branch that was never re-cut, and its lanes are
-  measured on that branch.
+  measured on that branch. The island's `nano-ros-next` checks pass on the candidate: its
+  three lanes, plus the 3154 install check.
 
 ### W8 — `nros self update` (RFC-0148 D7)
 
