@@ -166,7 +166,8 @@ Measured before R1 and after R4. Each item says which metric it moves.
     job 2 fails if it sees one, if it is in the same container, or if the runner has not been
     rolled out. A run whose second job lands on another runner is inconclusive and fails. Its
     logic and self-test are `scripts/ci/runner-isolation-probe.py`, in `just check
-    runner-fresh-workspace`. It is pinned to host 241's runners.
+    runner-fresh-workspace`. A `host` input picks 241 (`heavy`, `queue`) or 118 (`big`), and
+    a hosted first job refuses a pair that names no runner.
   - Runner hosts: 241 (`nros-heavy`, `nros-queue`) and 118. Neither has #5427 rolled out
     yet: on 241 `docker volume ls` still shows `nros-runner-work` and no fixture volume.
   - 2026-12-05, the user's ruling: "the runner should clean up the env before running the
