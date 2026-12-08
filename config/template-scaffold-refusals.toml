@@ -1,0 +1,62 @@
+# Issue 2837 -- stock-template scaffolds that cannot be built, each with why.
+#
+# `scripts/lib/template_scaffolds.py` derives which scaffolds the fixture
+# lanes build (`nros new --template <role> --lang <lang> --rmw <rmw> --board
+# <board>`, then `nros build`): the stack-floor table's template images, every
+# board scaffold a book chapter shows, and every role x language on the host.
+# A scaffold that cannot build is listed here, never skipped quietly; every
+# consumer reports it as not built, naming the reason.
+#
+# Each [[refusal]] states the `scaffold` key (`<role>/<lang>/<rmw>@<board>`),
+# the `reason`, and the `issue` that tracks it. Delete an entry when its
+# scaffold builds.
+
+[[refusal]]
+scaffold = "talker/rust/zenoh@my-board"
+reason = "a book chapter's placeholder for the reader's own board (add-a-board), not a board in the catalog"
+issue = "2837"
+
+[[refusal]]
+scaffold = "talker/c/zenoh@qemu-armv7a-nuttx"
+reason = "no fixture lane builds board `nuttx`: `[board_example_lanes]` in examples/fixtures.toml maps none for it"
+issue = "2837"
+
+[[refusal]]
+scaffold = "talker/c/zenoh@rv-virt-nuttx"
+reason = "no fixture lane builds board `nuttx-riscv`: `[board_example_lanes]` in examples/fixtures.toml maps none for it"
+issue = "2837"
+
+[[refusal]]
+scaffold = "talker/c/zenoh@rv-virt-threadx"
+reason = "no fixture lane builds board `rv-virt-threadx`: `[board_example_lanes]` in examples/fixtures.toml maps none for it"
+issue = "2837"
+
+[[refusal]]
+scaffold = "talker/cpp/zenoh@qemu-armv7a-nuttx"
+reason = "no fixture lane builds board `nuttx`: `[board_example_lanes]` in examples/fixtures.toml maps none for it"
+issue = "2837"
+
+[[refusal]]
+scaffold = "talker/cpp/zenoh@rv-virt-nuttx"
+reason = "no fixture lane builds board `nuttx-riscv`: `[board_example_lanes]` in examples/fixtures.toml maps none for it"
+issue = "2837"
+
+[[refusal]]
+scaffold = "talker/cpp/zenoh@rv-virt-threadx"
+reason = "no fixture lane builds board `rv-virt-threadx`: `[board_example_lanes]` in examples/fixtures.toml maps none for it"
+issue = "2837"
+
+[[refusal]]
+scaffold = "talker/rust/zenoh@qemu-armv7a-nuttx"
+reason = "no fixture lane builds board `nuttx`: `[board_example_lanes]` in examples/fixtures.toml maps none for it"
+issue = "2837"
+
+[[refusal]]
+scaffold = "talker/rust/zenoh@rv-virt-nuttx"
+reason = "no fixture lane builds board `nuttx-riscv`: `[board_example_lanes]` in examples/fixtures.toml maps none for it"
+issue = "2837"
+
+[[refusal]]
+scaffold = "talker/rust/zenoh@rv-virt-threadx"
+reason = "no fixture lane builds board `rv-virt-threadx`: `[board_example_lanes]` in examples/fixtures.toml maps none for it"
+issue = "2837"

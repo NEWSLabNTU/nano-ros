@@ -705,7 +705,14 @@ def selftest():
         fails.append(f"examples/fixtures.toml: attribution unreadable ({e})")
         bringups = {}
     attributed = {b for b in bringups.values() if b is not None}
+    # Issue 2837 -- a stock-template scaffold row's bringup is written by `nros
+    # new` at build time (under the manifest's SCAFFOLD_ROOT), so a tree that
+    # has not built it holds nothing to find; it authors no pin either, so
+    # there is nothing for the attribution to miss.
+    scaffold_root = Path(_manifest_module().SCAFFOLD_ROOT)
     for b in sorted(attributed):
+        if scaffold_root in Path(b).parents:
+            continue
         if not (ROOT / b).is_file():
             fails.append(f"a Zephyr row names bringup {b}, which does not exist")
     pinned = sorted({p[0] for p in scan_pins() if p[2] == "zephyr"})
