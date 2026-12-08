@@ -150,7 +150,11 @@ if [ "$only" != "images" ]; then
             # record it if it failed, and drop it from the running set.
             local rc=0 done_pid="" i
             wait -n -p done_pid "${pids[@]}" || rc=$?
-            if [ -z "$done_pid" ]; then
+            # `wait -p` UNSETS its variable before it assigns (bash manual), so
+            # a wait that reaps nothing leaves it unset, and under `set -u` the
+            # bare `$done_pid` killed the pre-pass with "done_pid: unbound
+            # variable" instead of reaching this diagnostic (issue 3157).
+            if [ -z "${done_pid:-}" ]; then
                 # Nothing was reaped (no such child, or a signal interrupted
                 # the wait): looping would wait forever on the same set.
                 echo "census-prepass: \`wait -n -p\` reaped no take (exit $rc) while ${#pids[@]} ran: ${names[*]}" >&2
