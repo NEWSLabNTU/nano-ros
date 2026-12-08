@@ -1,12 +1,13 @@
 ---
 id: 3152
 title: "The XRCE Agent's replier/requester teardown fix was built but not pinned or indexed, so nros12 shipped without it"
-status: open
+status: resolved
 type: bug
 severity: medium
 area: [rmw, xrce, release]
 related: [2978, phase-595]
 found: 2026-12-07
+resolved: 2026-12-08
 ---
 ## What happened
 
@@ -43,3 +44,10 @@ Closed by #5648: the pin moves `d8b4eee` → `0c3dfef` (a fast-forward on
 `upstream` is `0c3dfef`; nano-ros-sdk's build run 47272009845 built
 `2.4.3-nros3` from `0c3dfef`; and the three sha256s it records match the
 release's `.sha256` files. The fix ships in nros13.
+
+## Resolution (2026-12-08)
+
+#5648 merged on 2026-12-08 (`9897b0dbc1`). On `main`, `third-party/xrce/agent`
+is `0c3dfef`, and `[tool.xrce-agent]` installs `2.4.3-nros3` built from it.
+The fix ships in nros13 ([phase-595](../../roadmap/phase-595-release-channels.md)
+W7, must-carry item 1).
