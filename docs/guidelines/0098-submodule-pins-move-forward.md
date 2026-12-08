@@ -41,4 +41,4 @@ no object store (issue 1043). `just setup-hooks` sets the git builtins that show
 a rewind (`diff.submodule=log`, `status.submoduleSummary`,
 `push.recurseSubmodules=check`).
 
-Absorbs GL-0061, which retires once the CLAUDE.md link to it moves.
+Absorbs GL-0061, now retired.
