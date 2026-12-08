@@ -50,7 +50,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: scripts/issues
+          # mirror-export.py imports scripts/lib/board_gql.py
+          # (check-workflow-sparse-imports).
+          sparse-checkout: |
+            scripts/issues
+            scripts/lib
           persist-credentials: true
       # A failed mint (the installation has not accepted Projects read yet)
       # must not stop the job: the issues are still exported, without the
