@@ -119,8 +119,7 @@ Each rule lives in its guideline (`docs/guidelines/`, RFC-0147); the line here i
 
 - [GL-0060](docs/guidelines/0060-never-merge-in-git.md) never create a merge commit
 - [GL-0097](docs/guidelines/0097-stage-paths-by-name.md) stage paths by name, never `git add -A`
-- [GL-0061](docs/guidelines/0061-submodule-rebase-on-pull.md) rebase local submodule work when a pull moves its pointer
-- [GL-0098](docs/guidelines/0098-submodule-pins-move-forward.md) a submodule pin moves forward only
+- [GL-0098](docs/guidelines/0098-submodule-pins-move-forward.md) a submodule pin moves forward only, and local work rebases onto a moved pointer
 - [GL-0062](docs/guidelines/0062-push-fork-branch-first.md) push a vendored fork's branch before bumping its pointer
 - [GL-0099](docs/guidelines/0099-fork-patch-branch-is-a-patchset.md) a fork's patch branch is a patchset, rebased and never squashed
 - [GL-0100](docs/guidelines/0100-read-fork-remotes-with-ls-remote.md) read a fork's remote with `git ls-remote`
