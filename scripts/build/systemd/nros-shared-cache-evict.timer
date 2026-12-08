@@ -1,0 +1,11 @@
+# #5202 -- daily NAS eviction; see nros-shared-cache-evict.service.
+[Unit]
+Description=nano-ros shared compiler cache: daily NAS eviction
+
+[Timer]
+OnCalendar=*-*-* 04:30
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

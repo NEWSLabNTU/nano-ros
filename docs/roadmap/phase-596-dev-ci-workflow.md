@@ -291,9 +291,24 @@ Measured before R1 and after R4. Each item says which metric it moves.
     `0`–`f` dirs (plus 0.7 GiB `preprocessor/`). That is the runner's own default sccache dir.
     It was still written until 2026-12-06 (61,595 files that day, which job is not yet
     attributed), and not once since the W5 rollout (0 files after 2026-12-08 01:30Z, against
-    102,190 in `nano-ros/`). Nothing caps it while no server runs on it. Removing it needs the
-    user's OK, and it is a cache, so a job that still uses it re-warms. The local cap and PULL_MAX are
+    102,190 in `nano-ros/`). Nothing capped it while no server ran on it; with the user's OK it was
+    deleted the same day (24 GiB), leaving only `nano-ros/`. The local cap and PULL_MAX are
     proposed from the post-#5683 hit-rate measurement (issue 3156).
+- **Eviction (user ruling, 2026-12-05: "The cache should have auto eviction rules").**
+  - Local: sccache evicts its own dir at `SCCACHE_CACHE_SIZE`, which every nano-ros compile
+    gets from `shared-cache-env.sh` (`NROS_SHARED_CACHE_SIZE`, default 30G).
+  - NAS: `shared-cache.sh evict` prunes least recently used first, from ONE host
+    (`NROS_SHARED_CACHE_EVICTOR=1`, a lease on the remote), daily. An entry's last use is the
+    newest of its remote mtime and the newest manifest naming it; a push reports local hits as a
+    `hit-` manifest, because a NAS mtime is the first upload and a hit never refreshes it.
+  - **Measured basis:** the listing and breakdown under "Who pushes" above.
+  - **Chosen: N = 7 days, cap = 512 GiB.** 7 days is the pull window: an entry no manifest of
+    the last 7 days names is never pulled again. 512 GiB is 7 days at ~30 GiB a day (the
+    runners' measured first day, rounded up) with 2.4x headroom, under 3 % of the free space.
+    Re-measure after a week of runner-only pushes.
+  - Dry run on the saved listing (2026-12-05): the cap binds, cutoff 2026-12-04 07:12, **414,956
+    files, 307.4 GiB** would go (the oldest uploads, mostly the pre-manifest and agent ones);
+    822,660 entries stay. The first real prune needs the user's OK.
 
 ### W6b — Rust keys without the checkout path: a carried sccache patch
 

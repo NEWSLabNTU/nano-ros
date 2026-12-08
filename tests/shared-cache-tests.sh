@@ -14,7 +14,11 @@
 #   * pull stops and restarts the server when no compiler runs;
 #   * an unreachable remote is ONE warning line and exit 0: never a failed
 #     build;
-#   * only runner jobs and opted-in same-path hosts push data.
+#   * only runner jobs and opted-in same-path hosts push data;
+#   * eviction: a push reports hits (not pulled entries) as a `hit-`
+#     manifest, a pull mirrors manifests the evictor removed, `evict` is a dry
+#     run by default and refuses --apply off the evictor host, and every
+#     compile gets a local cap.
 set -uo pipefail
 # HERMETIC: nothing the caller exported may reach the script under test. A
 # host's own shared-cache settings (175 and 133 set interim
@@ -221,15 +225,56 @@ check "a runner's key is used, with strict host-key checking" '[ $rc -eq 0 ] && 
 check "the key reaches ssh as a 0600 file with its bytes" '[ "$(cat "$t/ssh-keymode")" = 600 ] && has "$t/ssh-key" "PRIVATE KEY BYTES"'
 check "the key file is removed after the run" '[ -s "$t/ssh-keypath" ] && [ ! -e "$(cat "$t/ssh-keypath")" ]'
 
-# Who pushes (phase-596 W6): not a runner job and not opted in is pull-only.
-mkdir -p "$t/remote6" "$t/w/u" "$t/w2/u"; echo mine >"$t/w/u/mine"; echo ours >"$t/w2/u/ours"
+# Eviction (user ruling 2026-12-05). A hit (sccache refreshed an entry's
+# mtime) goes up as a `hit-` manifest; an entry this host pulled does not.
+mkdir -p "$t/remote5/.nros-manifests" "$t/k" "$t/m"
+printf 'NROS_SHARED_CACHE_REMOTE=%s\n' "$t/remote5" >"$t/cfg/nano-ros/shared-cache.env"
+mkdir -p "$t/k/q"; echo hot >"$t/k/q/hot"
+sc "$t/k" push                                   # sends q/hot, manifest up, marker moves
+mkdir -p "$t/remote5/z"; echo far >"$t/remote5/z/far"; printf 'z/far\n' >"$t/remote5/.nros-manifests/far-host.list"
+sleep 1; sc "$t/k" pull                          # brings z/far with the remote's mtime
+touch "$t/k/q/hot" "$t/k/z/far"                  # a hit on each, as sccache would
+sc "$t/k" push
+hitm="$(ls "$t"/remote5/.nros-manifests/hit-*.list 2>/dev/null | head -1)"
+check "a push reports the entries sccache served as a hit manifest" '[ -n "$hitm" ] && has "$hitm" "q/hot"'
+check "an entry this host pulled is not reported as a hit" '[ -n "$hitm" ] && ! has "$hitm" "z/far"'
+xhitm="$(ls "$t"/remote5/.nros-manifests/xhit-*.list 2>/dev/null | head -1)"
+check "a pulled entry hit since its pull is a CROSS-HOST hit (xhit-)" '[ -n "$xhitm" ] && has "$xhitm" "z/far"'
+check "a push that sent everything clears this host's own records" '! compgen -G "$t/k.sync/manifests/local-*.list" >/dev/null'
+# Not a runner job and not opted in: pull-only. Nothing new goes up, the
+# cross-host hits still do.
+mkdir -p "$t/remote6" "$t/w/u"; echo mine >"$t/w/u/mine"
 printf 'NROS_SHARED_CACHE_REMOTE=%s\n' "$t/remote6" >"$t/cfg/nano-ros/shared-cache.env"
 NROS_SHARED_CACHE_PUSH= sc "$t/w" push
 check "an agent host is pull-only by default: no data goes up" '[ ! -e "$t/remote6/u/mine" ] && has "$t/err" "pull-only"'
+mkdir -p "$t/w2/u"; echo ours >"$t/w2/u/ours"
 NROS_SHARED_CACHE_PUSH= GITHUB_ACTIONS=true sc "$t/w2" push
 check "a runner job pushes" '[ -f "$t/remote6/u/ours" ]'
 NROS_SHARED_CACHE_PUSH=0 GITHUB_ACTIONS=true sc "$t/w2" push
 check "NROS_SHARED_CACHE_PUSH=0 turns a runner off" 'has "$t/err" "pull-only"'
+printf 'NROS_SHARED_CACHE_REMOTE=%s\n' "$t/remote5" >"$t/cfg/nano-ros/shared-cache.env"
+# The evictor removes a manifest; the next pull's copy loses it too, or a
+# push would keep leaving that manifest's entries out.
+echo keep >"$t/k.sync/manifests/local-progress-x.list"
+rm -f "$t/remote5/.nros-manifests/far-host.list"
+sc "$t/k" pull
+check "pull mirrors a manifest the evictor removed" '[ ! -e "$t/k.sync/manifests/far-host.list" ]'
+check "and keeps this host's own records" '[ -f "$t/k.sync/manifests/local-progress-x.list" ]'
+# The evict verb: no sccache needed, a dry run by default, and the rule's own
+# negative controls in its self-test.
+env -u SCCACHE_DIR PATH="$t/idle:$PATH" XDG_CONFIG_HOME="$t/cfg" NROS_SHARED_CACHE_DIR="$t/m" \
+    NROS_SCCACHE_REAL="$t/nonexistent" bash "$here/scripts/build/shared-cache.sh" evict >"$t/out" 2>"$t/err"; rc=$?
+check "evict is a dry run by default and needs no sccache" '[ $rc -eq 0 ] && has "$t/out" "entries" && [ -f "$t/remote5/q/hot" ]'
+env -u SCCACHE_DIR PATH="$t/idle:$PATH" XDG_CONFIG_HOME="$t/cfg" NROS_SHARED_CACHE_DIR="$t/m" \
+    NROS_SCCACHE_REAL="$t/sccache" bash "$here/scripts/build/shared-cache.sh" evict --apply >"$t/out" 2>"$t/err"; rc=$?
+check "evict --apply off the evictor host deletes nothing" '[ -f "$t/remote5/q/hot" ]'
+python3 "$here/scripts/build/shared-cache-evict.py" --self-test >"$t/out" 2>&1; rc=$?
+check "the eviction rule's self-test (age, cap, lease, exact delete set)" '[ $rc -eq 0 ]'
+# The local cap: every nano-ros compile gets one from the environment.
+cap="$(env -u SCCACHE_CACHE_SIZE XDG_CONFIG_HOME="$t/cfg" sh -c ". '$here/scripts/build/shared-cache-env.sh'; nros_shared_cache_env; echo \$SCCACHE_CACHE_SIZE")"
+check "the shared cache sets a local cap by default (30G)" '[ "$cap" = 30G ]'
+cap="$(SCCACHE_CACHE_SIZE=5G XDG_CONFIG_HOME="$t/cfg" sh -c ". '$here/scripts/build/shared-cache-env.sh'; nros_shared_cache_env; echo \$SCCACHE_CACHE_SIZE")"
+check "an explicit SCCACHE_CACHE_SIZE wins" '[ "$cap" = 5G ]'
 
 # A host that synced before the move keeps its marker (issue 3156).
 mkdir -p "$t/mig"; : >"$t/mig/.nros-shared-cache-synced"
