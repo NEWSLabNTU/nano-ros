@@ -260,6 +260,35 @@ scripts/ci/runner-doctor.sh <labels>
 #    `--check` on either script prints the plan and touches nothing.
 ```
 
+**Updating a runner whose loop is live** (the W5 rollout sequence, used on 241
+and 118 in 2026-12). The loop re-reads its scripts and the `:local` image on
+every iteration, so neither may change under it:
+
+1. Back up: `docker tag nano-ros-runner:local nano-ros-runner:pre-<change>`, copy
+   `runner-shared-cache.env` aside, and record the loop checkout's HEAD.
+2. Build into a SEPARATE tag from a SEPARATE checkout:
+   `NROS_RUNNER_IMAGE=nano-ros-runner:next scripts/ci/runner-container.sh <labels> --build`,
+   run in a fresh worktree of `origin/main`, never in the loop's own checkout.
+3. Wait until the runner is idle (`busy=false`, no `Runner.Worker` in the
+   container), then stop the loop's bash process with `kill -TERM`, and
+   `docker stop` the idle container. If idle does not come within your cap,
+   leave the runner unchanged rather than down.
+4. Fast-forward the loop's checkout to the commit the image was built from,
+   and only then retag `:next` as `:local`.
+5. Edit the env file's changed lines only (for #5203, `SCCACHE_BASEDIRS`).
+6. **On a disk-tight host, retire the earlier design's stores before the first
+   job**: `scripts/ci/runner-store.sh --retire --check` lists them with sizes.
+   Deleting them needs the user's one-time OK, recorded as
+   `~/.config/nano-ros/runner-retire-ok`, then `--retire`. Without this, 118's
+   first clean tier-1 job hit the 10 GiB disk floor at 67 GiB of fixtures,
+   with the retired 97 GiB warm tree still on the disk.
+7. Restart the loop with the same environment, and check there is exactly one
+   loop process. The entrypoint's runner-doctor must say OK; then dispatch
+   `runner-isolation-probe.yml` for the host.
+
+Rollback: stop the loop, check out the recorded HEAD, retag `:pre-<change>`
+as `:local`, restore the env file, and restart.
+
 `runner-doctor.sh` reports per label — `[OK]` with the version it found, or
 `[MISSING]` with what it looked for — and the container's entrypoint runs it
 **before** registering, exiting 78 (`EX_CONFIG`) rather than joining the pool
