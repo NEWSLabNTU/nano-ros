@@ -86,18 +86,27 @@ const BACKENDS: &[(&str, &str)] = &[("zenoh", "_z_"), ("cyclonedds", "dds_"), ("
 ///   that NO backend reached it either, which is asserted.
 ///
 /// Derived from the artifact, never listed by row: `examples/linux/rust/logging`
-/// (the `nros-log` sink alone) is the one such row today, and a row that
-/// gains a session gains the layer and is checked like every other.
+/// (the `nros-log` sink alone) and `log-arena-probe` (the `nros-log` arena plus
+/// `nros_node::boot_report`) are such rows today, and a row that gains a
+/// session gains the layer and is checked like every other.
 const RMW_LAYER: &str = "(rmw layer)";
 
-/// The crates whose code IS the RMW layer, as the length-prefixed identifier
-/// both Rust manglings spell them with (legacy and v0 alike prefix the ident;
-/// the selftest has one of each). The digit before it must not be part of a
-/// longer length, or a crate called `nros_rmw_<ten more>` would match.
-const RMW_LAYER_CRATES: &[&str] = &["8nros_rmw", "9nros_node"];
+/// The code that IS the RMW layer, as the length-prefixed identifier path both
+/// Rust manglings spell it with (legacy and v0 alike prefix each ident and
+/// write a path's idents back to back; the selftest has one of each). The
+/// digit before it must not be part of a longer length, or a crate called
+/// `nros_rmw_<ten more>` would match.
+///
+/// `nros-rmw` whole, but of `nros-node` only its `executor` module -- the code
+/// that opens the session. The whole node crate was the key until
+/// `log-arena-probe` reached tier 2: it links `nros-node` for `boot_report`
+/// alone (the boot record its test reads out of the live process), opens no
+/// session, and read as "links the layer and none of its declared zenoh". A
+/// module of the node crate that opens nothing is no evidence of a session.
+const RMW_LAYER_IDENTS: &[&str] = &["8nros_rmw", "9nros_node8executor"];
 
 fn names_rmw_layer_crate(symbol: &str) -> bool {
-    RMW_LAYER_CRATES.iter().any(|ident| {
+    RMW_LAYER_IDENTS.iter().any(|ident| {
         symbol.match_indices(ident).any(|(at, _)| {
             !symbol[..at]
                 .chars()
@@ -242,10 +251,29 @@ fn the_symbol_counter_reads_local_and_global_text_symbols() {
             "text",
         ),
         ("_ZN8nros_log4emit17h0123456789abcdefE", GLOBAL, "text"),
+        (
+            "_ZN9nros_node8executor4spin8Executor4open17h0123456789abcdefE",
+            GLOBAL,
+            "text",
+        ),
+        // The node crate OUTSIDE its executor is not the layer: these are the
+        // `boot_report` symbols `log-arena-probe` links, in both manglings
+        // (the v0 one copied from the built probe), and that probe opens no
+        // session.
+        (
+            "_RNvNtNtCsa1IwDA7CJRC_9nros_node11boot_report7enabled4init",
+            GLOBAL,
+            "text",
+        ),
+        (
+            "_ZN9nros_node11boot_report10checkpoint17h0123456789abcdefE",
+            GLOBAL,
+            "text",
+        ),
     ]);
     assert_eq!(
-        layer[RMW_LAYER], 2,
-        "one legacy + one v0 symbol of the layer"
+        layer[RMW_LAYER], 3,
+        "two legacy + one v0 symbol of the layer, and no `boot_report` symbol"
     );
     assert_eq!(none[RMW_LAYER], 0, "an image without the layer reads zero");
 
@@ -922,6 +950,47 @@ fn row_is_build_only(id: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// The session mode `id`'s row DECLARES this test must run its entry in
+/// (`audit_session_mode = { mode, reason }`), as `$NROS_SESSION_MODE`.
+///
+/// For an image whose stated session mode this build refuses ON PURPOSE: the
+/// connect-facts `<lang>_identity` images state `mode: "peer"` so that the
+/// refusal shows, at boot, which mode was used (`tests/host_connect_facts.rs`).
+/// Run as stated, such an entry never reaches node registration, which is what
+/// this test asks about. The environment's mode is the documented override
+/// (RFC-0140 D9), so with it the entry dials the router this test started and
+/// is held to registering its nodes like every other row -- the row is still
+/// checked, not exempted.
+///
+/// Declared on the row, never inferred from a refusal in the output: an
+/// image that refuses its session by ACCIDENT must stay a red here. A
+/// declaration without a `reason`, or with any other key, is refused.
+fn row_audit_session_mode(id: &str) -> Option<String> {
+    let row = nros_tests::fixtures::baked_locator::resolved_row(&nros_tests::project_root(), id)
+        .unwrap_or_else(|e| panic!("read the manifest row `{id}`: {e}"))?;
+    let decl = row.get("audit_session_mode")?;
+    let table = decl.as_table().unwrap_or_else(|| {
+        panic!("{id}: `audit_session_mode` must be a table `{{ mode, reason }}`, got {decl}")
+    });
+    if let Some(extra) = table
+        .keys()
+        .find(|k| !matches!(k.as_str(), "mode" | "reason"))
+    {
+        panic!("{id}: `audit_session_mode` has unknown key `{extra}` (only `mode`, `reason`)");
+    }
+    let field = |k: &str| {
+        table
+            .get(k)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| panic!("{id}: `audit_session_mode` states no `{k}`"))
+            .to_owned()
+    };
+    let _reason = field("reason");
+    Some(field("mode"))
+}
+
 /// Issue 1310 — a row's entry must actually REGISTER ITS NODES, not merely
 /// link the backend its coordinate names.
 ///
@@ -1072,7 +1141,11 @@ fn a_rows_entry_registers_its_nodes_at_runtime() {
                 zenoh: router.as_ref().map(|r| r.locator()),
                 xrce: agent.as_ref().map(|a| format!("udp/{}", a.addr())),
             };
-            row_peer_env(row, baked.as_deref(), &peers)
+            let mut env = row_peer_env(row, baked.as_deref(), &peers);
+            if let Some(mode) = row_audit_session_mode(&row.id) {
+                env.push(("NROS_SESSION_MODE".to_string(), mode));
+            }
+            env
         })
         .collect();
 
