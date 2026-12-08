@@ -83,6 +83,11 @@
 #   target              optional  --target <triple> (cross)
 #   env                 optional  { KEY = "VAL" } exported for the build
 #   cmake_defs  optional  extra -D<K>=<V> defs; `rmw` still expands to NROS_RMW
+#   # --- run (read by tests, never by the build) ---
+#   audit_session_mode  optional  { mode = "...", reason = "..." } -- the
+#               `$NROS_SESSION_MODE` `rmw_coordinate_truth` runs the entry
+#               under, for an image whose stated mode this build refuses on
+#               purpose; both keys required, no others
 #
 # Workspace fixtures are intentionally listed here but built by a dedicated
 # workspace lane, not by the legacy single-node `fixtures-build.sh` loop. The
@@ -891,6 +896,13 @@ target_dir = "target-fixtures"
 # phase-581 W12 -- the identity rows (RFC-0140 D9, issue 2739): each
 # language's `_identity` image states its node's name and namespace, its
 # backend and its session mode. `tests/host_connect_facts.rs`.
+#
+# The session file (`rmw/peer.json5`) states `mode: "peer"`, which this build
+# refuses ON PURPOSE: the refusal at boot is how host_connect_facts reads which
+# mode was used. `audit_session_mode` is the row's declaration of that, read by
+# `rmw_coordinate_truth`: its run of the entry selects client mode through
+# `$NROS_SESSION_MODE` (the documented override) and still requires the node
+# to register with the router it started.
 [[workspace_fixture]]
 id = "workspace-connect-facts-c-identity"
 platform = "linux"
@@ -900,6 +912,7 @@ dir = "packages/testing/nros-tests/fixtures/connect_facts_ws"
 bringup = "src/c_bringup"
 image = "c_identity"
 codegen_out = "build-workspace-codegen/c_bringup"
+audit_session_mode = { mode = "client", reason = "the image's session file states peer mode on purpose; this build refuses it at boot (host_connect_facts)" }
 
 [[workspace_fixture]]
 id = "workspace-connect-facts-cpp-identity"
@@ -910,6 +923,7 @@ dir = "packages/testing/nros-tests/fixtures/connect_facts_ws"
 bringup = "src/cpp_bringup"
 image = "cpp_identity"
 codegen_out = "build-workspace-codegen/cpp_bringup"
+audit_session_mode = { mode = "client", reason = "the image's session file states peer mode on purpose; this build refuses it at boot (host_connect_facts)" }
 
 [[workspace_fixture]]
 id = "workspace-connect-facts-rust-identity"
@@ -920,6 +934,7 @@ dir = "packages/testing/nros-tests/fixtures/connect_facts_ws"
 bringup = "src/rust_bringup"
 image = "rust_identity"
 target_dir = "target-fixtures"
+audit_session_mode = { mode = "client", reason = "the image's session file states peer mode on purpose; this build refuses it at boot (host_connect_facts)" }
 
 [[workspace_fixture]]
 id = "workspace-out-of-tree-rmw"
