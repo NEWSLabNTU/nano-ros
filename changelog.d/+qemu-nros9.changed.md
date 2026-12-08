@@ -1,1 +1,1 @@
-`nros setup` installs QEMU 11.0.0-nros9. On Linux x86_64 it also ships the user-mode emulator `qemu-aarch64`. The macOS prebuilt needs macOS 15 or newer, and an older macOS builds QEMU from source.
+`nros setup` installs QEMU 11.0.0-nros9. On Linux x86_64 it also ships the user-mode emulator `qemu-aarch64` (static), which runs Linux arm64 test binaries on an x86_64 host. The macOS prebuilt needs macOS 15 or newer, and an older macOS builds QEMU from source.
