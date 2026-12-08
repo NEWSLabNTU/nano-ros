@@ -78,19 +78,42 @@ so the statics shrank by 1,344 B between the two builds.
 - **f9c2bc11f3 (phase-563 W2)**, matched-only wire publish. It is opt-in per
   image, and this image does not opt in, so it is unlikely.
 
+## Measured on 142 (2026-12-08): the configuration and layout did not change
+
+The same image (`nros build nucleo_serial` in `examples/zephyr/c/talker`) was
+built at `7f69fab59b` (the failing run) and at `a0f3e0ee48`, the commit before
+phase-581 W9 and before 601f476186, where the board's `prj.conf` still set
+`CONFIG_NROS_ZEPHYR_STACKS_IN_DTCM=y` and the cell last ran.
+
+- **`.config`:** identical except for retired-spelling guard symbols the new
+  build defines as `-1` (`CONFIG_NROS_ZEPHYR_TASK_STACK_SIZE`,
+  `..._SCHED_TASK_STACK_SIZE`, `..._TIER_STACK_SIZE`, `..._MAX_TIERS`,
+  `..._LEVEL_WORKER_FRAME`, `CONFIG_NROS_CONSOLE_WHOLE_LINES_BUFFER`,
+  `CONFIG_NROS_CYCLONE_*`) and the legacy `CONFIG_NROS_ZEPHYR_TIER_STACKS_IN_DTCM`
+  the old build carried. No C, header or cmake file reads any of them. Both
+  builds have `CONFIG_NROS_ZEPHYR_STACKS_IN_DTCM=y`,
+  `CONFIG_NROS_ZEPHYR_SCHED_TASK_STACKS_IN_DTCM=y`,
+  `CONFIG_NROS_MEMORY_HEAP_REST_OF_RAM=y`, the serial link, and RX/TX rings of
+  1024/2048.
+- **Layout (`size -A`):** `.nros_dtcm_stacks` is 32,896 B at `0x20000000` in
+  both; `datas`, `noinit` and the kernel areas match; `bss` is 1,339 B smaller
+  in the new build, which is the arena's 1,344 B growth.
+
+So 601f476186 builds the image the old `prj.conf` built, and the stack and
+heap placement is unchanged. The cause is in code that changed between
+`a0f3e0ee48` and `7f69fab59b`, not in the board's configuration.
+
 ## Next step
 
 These need a build with the Zephyr workspace, Renode and disk. Host 142 is
 below its disk floor for this work.
 
-1. Rebuild `build-nucleo-f767zi-c-talker-serial` at `7f69fab59b` and keep its
-   Zephyr `.config` (in the leaf's build directory). Diff the `CONFIG_NROS_*`, `CONFIG_UART_*` and
-   `CONFIG_*DTCM*`/`*TCM*` lines against the same leaf built at the last
-   passing commit (2026-12-04).
+1. Done above: the `.config` and the layout match.
 2. Boot it in the twin with the Renode monitor attached, and read the PC, and
    any fault, once the console goes quiet. That tells a hang from a fault.
-3. Rerun with `[image.nucleo_serial.knobs.zephyr] stacks_in_dtcm = false`,
-   which separates 601f476186 from the rest.
+3. Boot the `a0f3e0ee48` image the same way. If it is heard, bisect the
+   boot over `a0f3e0ee48..7f69fab59b` (601f476186 is needed from W9 on for
+   the image to configure, so cherry-pick it onto each W9-or-later step).
 4. Keep the router's serial-side log (`ROUTER_SESSION_LOG_FILTER`) for the
    run, so it is clear whether any frame after the session open reached the
    router.
