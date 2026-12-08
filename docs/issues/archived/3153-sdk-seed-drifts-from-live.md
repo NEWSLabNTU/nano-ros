@@ -1,12 +1,14 @@
 ---
 id: 3153
 title: "The nano-ros-sdk seed and the live repo drifted both ways, and the prebuilt QEMU has no user-mode build"
-status: open
+status: resolved
 type: bug
 severity: high
 area: [sdk, ci, release]
 related: [issue-1249, issue-2852]
 found: 2026-12-07
+resolved: 2026-12-08
+resolved_in: "GitHub #5669 (0e2bad3b10); nano-ros-sdk 652f9ab05c and 405c7f341d; qemu-11.0.0-nros9"
 ---
 ## Seen
 
@@ -70,17 +72,22 @@ mean gating code nano-ros never reviews.
   reads the index to read `.extra` too when the index has one, and says why
   when it fails.
 
-## Remaining
+## Resolution
 
-With the user's OK, the first two seed changes were published to nano-ros-sdk
-as 652f9ab05c (the user-mode QEMU build, and the arm-none-eabi-gcc `set -e`
-fixes). A `publish=false` qemu run of it (nano-ros-sdk Actions run
-47761556476) built and installed `qemu-aarch64` on linux-x86_64; its macOS job
-failed the 14.0 floor on a Homebrew `libp11-kit`, which is a separate fix.
+- GitHub #5669 (0e2bad3b10) made the seed the source of truth, imported the
+  live repo once, and added `sdk-seed-mirrors-live` to `sdk-index`, so a
+  difference in either direction now fails unless it is a listed, exact
+  pending pair.
+- With the user's OK, the seed's own changes were published to nano-ros-sdk
+  as 652f9ab05c (the user-mode QEMU build, and the arm-none-eabi-gcc `set -e`
+  fixes) and 405c7f341d (the pipefail and process-substitution fixes), so the
+  pending list is empty.
+- The macOS 14.0 floor failure the first dry run hit (a Homebrew
+  `libp11-kit`) was fixed separately, with the floor read from the index.
+- qemu-11.0.0-nros9 is published (nano-ros-sdk Actions run 48018703192, all
+  three hosts green, built at 405c7f341d). Its linux-x86_64 asset (sha256
+  checked) contains `bin/qemu-aarch64` beside `qemu-system-arm` and
+  `qemu-system-riscv64`.
 
-Importing the live scripts brought in five sites that nano-ros's gates refuse:
-two `| grep -q` assertions under `pipefail` and two unchecked process
-substitutions (issues 1077 and 2424's classes). They were fixed in the seed
-and, with the user's OK, published as nano-ros-sdk 405c7f341d, so
-`.config/sdk-seed-pending.toml` is empty. Close this when a qemu release
-ships `qemu-aarch64`.
+`nros setup` installs it once the index moves `[tool.qemu]` to 11.0.0-nros9,
+which is a separate change.
