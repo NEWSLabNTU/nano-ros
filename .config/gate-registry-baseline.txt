@@ -340,6 +340,7 @@ workflow-job-timeouts
 workflow-repo-env
 workflow-runner-isolation
 workflow-setup-spelling
+workflow-sparse-imports
 workspace-all
 workspace-build-output
 workspace-features

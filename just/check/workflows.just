@@ -1036,6 +1036,15 @@ workflow-job-timeouts:
 queue-runner-label:
     @python3 scripts/check-queue-runner-label.py
 
+# A job with a `sparse-checkout:` holds every in-repo Python file its scripts
+# run or import. issues-mirror.yml and automation.yml's board-status went red
+# when their scripts began importing scripts/lib/board_gql.py, which neither
+# sparse list held; a whole local checkout never shows it.
+# guideline: none -- a CI job carries what its scripts need; no guideline states it yet
+[private]
+workflow-sparse-imports:
+    @python3 scripts/check-workflow-sparse-imports.py
+
 # Issue 1453 — a gate the maintainers DECIDED must gate the merge queue
 # (`template-copy-out`, 2026-10-17) still runs on `merge_group`, still feeds the
 # required `CI` through a `sibling` line, and is not on `pull_request`.
