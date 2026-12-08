@@ -288,9 +288,11 @@ Measured before R1 and after R4. Each item says which metric it moves.
     run: 959k, 949k, 942k.
   - **118's runner cache volume holds 52 GiB, in two parts** (measured 2026-12-08): the shared
     cache dir `nano-ros/` at 29 GiB, under its 30G cap, and 23 GiB in the volume's top-level
-    `0`–`f` dirs. That 23 GiB is the per-runner cache from before #5392, which no job reads
-    since the runner joined the shared cache, and no server caps it, because none runs on it.
-    Removing it is data deletion and needs the user's OK. The local cap and PULL_MAX are
+    `0`–`f` dirs (plus 0.7 GiB `preprocessor/`). That is the runner's own default sccache dir.
+    It was still written until 2026-12-06 (61,595 files that day, which job is not yet
+    attributed), and not once since the W5 rollout (0 files after 2026-12-08 01:30Z, against
+    102,190 in `nano-ros/`). Nothing caps it while no server runs on it. Removing it needs the
+    user's OK, and it is a cache, so a job that still uses it re-warms. The local cap and PULL_MAX are
     proposed from the post-#5683 hit-rate measurement (issue 3156).
 
 ### W6b — Rust keys without the checkout path: a carried sccache patch
