@@ -1,0 +1,18 @@
+# #5202 -- the NAS shared-cache eviction, on the ONE evictor host (user ruling
+# 2026-12-05). A systemd --user unit; installing it is a deliberate, approved
+# step on that host, never part of provisioning:
+#   cp scripts/build/systemd/nros-shared-cache-evict.* ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now nros-shared-cache-evict.timer
+# The host's ~/.config/nano-ros/shared-cache.env must set
+#   NROS_SHARED_CACHE_EVICTOR=1
+#   NROS_EVICT_CHECKOUT=<a checkout of nano-ros on main>
+# and may set NROS_SHARED_CACHE_EVICT_DAYS / NROS_SHARED_CACHE_EVICT_CAP.
+[Unit]
+Description=nano-ros shared compiler cache: evict old entries on the NAS
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/nano-ros/shared-cache.env
+ExecStart=/bin/bash -c 'exec bash "$NROS_EVICT_CHECKOUT/scripts/build/shared-cache.sh" evict --apply'
+Nice=10
+IOSchedulingClass=idle

@@ -108,7 +108,16 @@
 # NROS_SHARED_CACHE_PUSH=1 because they build at a shared path; every other
 # host pulls only, until W6b gives Rust keys without the checkout path.
 #
-# Usage: shared-cache.sh pull | push | seed | status | zero | stop
+# EVICTION (user ruling, 2026-12-05: "The cache should have auto eviction
+# rules"). Locally, sccache evicts its own dir at SCCACHE_CACHE_SIZE, which
+# scripts/build/shared-cache-env.sh sets for every compile
+# (NROS_SHARED_CACHE_SIZE, default 30G). The NAS is pruned by
+# `shared-cache.sh evict`, from ONE host on a timer: least recently used
+# first, by age and a total cap (scripts/build/shared-cache-evict.py). A push
+# reports the entries sccache served here as `hit-`/`xhit-` manifests, so a
+# hit on any host keeps an entry on the NAS.
+#
+# Usage: shared-cache.sh pull | push | seed | status | zero | stop | evict [--apply|--measure]
 set -uo pipefail
 
 verb="${1:-status}"
@@ -132,7 +141,7 @@ if [ -z "$remote" ]; then
     say "off (no NROS_SHARED_CACHE_REMOTE in $conf)"
     exit 0
 fi
-if [ -z "$sccache" ]; then
+if [ -z "$sccache" ] && [ "$verb" != evict ]; then
     say "off (no sccache on PATH; builds are uncached)"
     exit 0
 fi
@@ -266,7 +275,8 @@ pull_missing() {
     local size="${NROS_SHARED_CACHE_PULL_CHUNK:-2000}" work have total n c rc left done_n=0 nchunks i=0
     work="$(mktemp -d)"
     # Newest first, by the upload time rsync -a carried over from the remote.
-    find "$manifests_local" -maxdepth 1 -name '*.list' -mtime -"$days" -printf '%T@ %p\n' \
+    # Not this host's own records (local-*): what it pushed or pulled is here.
+    find "$manifests_local" -maxdepth 1 -name '*.list' ! -name 'local-*' -mtime -"$days" -printf '%T@ %p\n' \
         | sort -rn | cut -d' ' -f2- >"$work/recent"
     if [ ! -s "$work/recent" ]; then
         say "pull: no manifest from the last $days day(s); nothing to fetch"
@@ -310,6 +320,9 @@ pull_missing() {
         elif [ "$rc" -ne 0 ]; then
             rm -rf "$work"; return "$rc"
         fi
+        # What came in this way keeps its REMOTE mtime, which may be newer than
+        # the push marker; the next push must not report it as a hit.
+        cp "$c" "$manifests_local/local-pulled-$(date -u +%Y%m%dT%H%M%SZ)-$$-$i.list" 2>/dev/null || true
         done_n=$(( done_n + $(wc -l <"$c") ))
     done
     say "pull: fetched $n entries"
@@ -349,6 +362,11 @@ push_chunks() {
     rm -rf "$work"
 }
 
+# After a push that sent everything, the marker covers what the local-*
+# records were for (a partial push's progress, what a pull brought in), and
+# keeping them would hide an entry the NAS has since evicted from every push.
+clear_local_records() { rm -f "$manifests_local"/local-*.list; }
+
 # known_remote <out>: every name a manifest here says the remote holds.
 known_remote() {
     if compgen -G "$manifests_local/*.list" >/dev/null; then
@@ -376,8 +394,13 @@ case "$verb" in
         mkdir -p "$manifests_local"
         # The manifests first: small, and only the ones this host lacks.
         mrc=0
+        # Mirrored WITH deletion: the NAS evictor (shared-cache-evict.py)
+        # removes a manifest together with the entries only it named, and a
+        # push leaves out every name a manifest here lists, so a stale copy
+        # would keep an evicted entry from ever being pushed again. This
+        # host's own records (local-*) are protected.
         sync_dir "pull manifests $manifests_remote -> $manifests_local" \
-            "$manifests_remote" "$manifests_local/" || mrc=$?
+            --delete --filter='P local-*' "$manifests_remote" "$manifests_local/" || mrc=$?
         if [ "$mrc" -eq 0 ] && compgen -G "$manifests_local/*.list" >/dev/null; then
             pull_missing
         elif [ "$mrc" -eq 0 ] || [ "$mrc" -eq 23 ]; then
@@ -410,25 +433,6 @@ case "$verb" in
         ;;
     push)
         stamp="$(new_stamp)" || { say "push skipped: cannot write a stamp in $local_dir"; exit 0; }
-        # WHO PUSHES (phase-596 W6, 2026-12-05). A Rust key carries the
-        # checkout path until W6b, so an entry compiled in an agent worktree
-        # is one nobody else can hit: measured, the two agent hosts that
-        # pushed sent ~250 GiB a day, the runners 26.5 GiB in all. Data goes
-        # up only from a runner job (GITHUB_ACTIONS=true) or a host whose
-        # config opts in because it builds at a shared path
-        # (NROS_SHARED_CACHE_PUSH=1); every other host only pulls.
-        # NROS_SHARED_CACHE_PUSH=0 turns a runner off. The marker still
-        # moves, so a host that opts in later sends only what it builds next.
-        case "${NROS_SHARED_CACHE_PUSH:-}" in
-            1) push_on=1 ;;
-            0) push_on=0 ;;
-            *) [ "${GITHUB_ACTIONS:-}" = true ] && push_on=1 || push_on=0 ;;
-        esac
-        if [ "$push_on" = 0 ]; then
-            say "push: pull-only host (entries from a worktree path hit nowhere else until W6b; NROS_SHARED_CACHE_PUSH=1 opts a same-path host in)"
-            keep_stamp "$stamp"
-            exit 0
-        fi
         mkdir -p "$manifests_local"
         list="$(mktemp)"
         newer=()
@@ -441,17 +445,72 @@ case "$verb" in
         # A pulled entry lands with the time it was pulled (`--no-times`),
         # so it is newer than this host's marker; a manifest already names
         # it, so it is not sent back (the pull no longer advances the marker).
+        #
+        # The rest of what a manifest names are HITS: sccache refreshed their
+        # mtime when it served them. Their names go up as manifests (no data),
+        # the only way the NAS learns an entry is still used, since its own
+        # mtime is the first upload's (scripts/build/shared-cache-evict.py):
+        #   xhit-  an entry this host PULLED and then hit: newer than the
+        #          local-pulled record that brought it in. The cross-host hit,
+        #          and the number the shared cache exists for.
+        #   hit-   any other entry a manifest names and this host hit.
+        # A pulled entry never hit since, and anything a cut-short push sent
+        # (the marker has not moved), is neither.
         known="$(mktemp)"; known_remote "$known"
+        hits="$(mktemp)"; xhits="$(mktemp)"
         if [ -s "$known" ]; then
-            LC_ALL=C sort -u "$list" | LC_ALL=C comm -23 - "$known" >"$list.new" && mv -f "$list.new" "$list"
+            LC_ALL=C sort -u "$list" >"$list.sorted"
+            LC_ALL=C comm -12 "$list.sorted" "$known" >"$hits"
+            if compgen -G "$manifests_local/local-*.list" >/dev/null; then
+                : >"$hits.pulled"
+                for r in "$manifests_local"/local-pulled-*.list; do
+                    [ -f "$r" ] || continue
+                    while IFS= read -r e; do
+                        [ "$local_dir/$e" -nt "$r" ] && printf '%s\n' "$e" >>"$xhits"
+                    done <"$r"
+                    cat "$r" >>"$hits.pulled"
+                done
+                LC_ALL=C sort -u -o "$xhits" "$xhits"
+                LC_ALL=C comm -12 "$hits" "$xhits" >"$xhits.new" && mv -f "$xhits.new" "$xhits"
+                cat "$manifests_local"/local-*.list | LC_ALL=C sort -u \
+                    | LC_ALL=C comm -23 "$hits" - >"$hits.new" && mv -f "$hits.new" "$hits"
+            fi
+            LC_ALL=C comm -23 "$list.sorted" "$known" >"$list"
         fi
-        rm -f "$known" "$list.new"
+        rm -f "$known" "$list.sorted" "$hits.new" "$xhits.new" "$hits.pulled"
+        if [ -s "$xhits" ]; then
+            upload_manifest "$xhits" "xhit-" && say "push: $(wc -l <"$xhits") cross-host hit(s) reported" \
+                || say "push: the cross-host hit manifest did not go up; the NAS sees those entries as older"
+        fi
+        # WHO PUSHES (phase-596 W6, 2026-12-05). A Rust key carries the
+        # checkout path until W6b, so an entry compiled in an agent worktree
+        # is one nobody else can hit: measured, the two agent hosts that
+        # pushed sent ~250 GiB a day, the runners 26.5 GiB in all. Data goes
+        # up only from a runner job (GITHUB_ACTIONS=true) or a host whose
+        # config opts in because it builds at a shared path
+        # (NROS_SHARED_CACHE_PUSH=1); every other host pulls, and reports
+        # its cross-host hits above. NROS_SHARED_CACHE_PUSH=0 turns a runner off.
+        case "${NROS_SHARED_CACHE_PUSH:-}" in
+            1) push_on=1 ;;
+            0) push_on=0 ;;
+            *) [ "${GITHUB_ACTIONS:-}" = true ] && push_on=1 || push_on=0 ;;
+        esac
+        if [ "$push_on" = 0 ]; then
+            say "push: pull-only host (entries from a worktree path hit nowhere else until W6b; NROS_SHARED_CACHE_PUSH=1 opts a same-path host in)"
+            keep_stamp "$stamp"; clear_local_records
+            rm -f "$hits" "$xhits" "$list"
+            exit 0
+        fi
+        if [ -s "$hits" ]; then
+            upload_manifest "$hits" "hit-" || say "push: the hit manifest ($(wc -l <"$hits") names) did not go up; the NAS sees them as older"
+        fi
+        rm -f "$hits" "$xhits"
         n=$(wc -l <"$list")
         if [ "$n" -eq 0 ]; then
             say "push: nothing new since the last sync"
-            keep_stamp "$stamp"
+            keep_stamp "$stamp"; clear_local_records
         elif push_chunks "$list" "$n"; then
-            keep_stamp "$stamp"
+            keep_stamp "$stamp"; clear_local_records
         else
             rm -f "$stamp"
         fi
@@ -470,6 +529,15 @@ case "$verb" in
         fi
         rm -f "$list"
         ;;
+    evict)
+        # NAS eviction (#5202, user ruling 2026-12-05): dry run by default;
+        # `--apply` only on the host whose config sets NROS_SHARED_CACHE_EVICTOR=1.
+        # Rule and safety: scripts/build/shared-cache-evict.py.
+        shift
+        NROS_SHARED_CACHE_RSH="$ssh_cmd" NROS_SHARED_CACHE_REMOTE="$remote" \
+            python3 "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/shared-cache-evict.py" "$@"
+        exit $?
+        ;;
     status)
         say "on: $local_dir <-> $remote (port $SCCACHE_SERVER_PORT, basedirs: ${SCCACHE_BASEDIRS:-unset})"
         stats="$("$sccache" --show-stats 2>/dev/null)" || stats=""
@@ -487,7 +555,7 @@ case "$verb" in
             || say "$verb: no server on port $SCCACHE_SERVER_PORT"
         ;;
     *)
-        echo "usage: shared-cache.sh pull | push | seed | status | zero | stop" >&2
+        echo "usage: shared-cache.sh pull | push | seed | status | zero | stop | evict [--apply|--measure]" >&2
         exit 2
         ;;
 esac
