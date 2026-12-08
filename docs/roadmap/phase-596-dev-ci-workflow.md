@@ -202,8 +202,15 @@ Measured before R1 and after R4. Each item says which metric it moves.
     passed again on both 241 runners: heavy in run 47961650238, queue in run 47961839244.
   - 241's earlier stores were retired with the user's OK, given directly on 2026-12-07:
     `work` (347G) and `work-queue` (21G).
-  - Open: measure the tier-1 cost on 241 (the first clean runs, against the warm median);
-    roll out on 118 (its owner's and the user's call).
+  - 2026-12-08, 118 rolled out the same way (the sequence is now written in
+    multi-agent-ci-workflow.md, "Updating a runner whose loop is live"). Its first clean
+    tier-1 (run 48001059811) stopped at the 10 GiB disk floor with 67 GiB of fixtures built,
+    because the retired warm tree (`work`, 97 GiB) was still on `/`. With the user's OK, the
+    loop's `runner-store.sh --retire` removed `work` and `work-queue`, leaving 201 GiB free.
+    Lesson, now a step in that sequence: on a disk-tight host, retire before the first clean
+    job.
+  - Open: measure the tier-1 cost on 241 and 118 (the first clean runs, against the warm
+    median); run the isolation probe on 118 (#5688 adds its host input).
 
 ### W6 — R3: shared compiler cache synced through the lab NAS (D5)
 
@@ -274,6 +281,17 @@ Measured before R1 and after R4. Each item says which metric it moves.
   - **Push is restricted** to runner jobs (`GITHUB_ACTIONS=true`) and hosts that opt in because
     they build at a shared path (`NROS_SHARED_CACHE_PUSH=1`), until W6b's two-path acceptance
     passes. Every other host pulls and reports its cross-host hits.
+  - **The pull did not converge** (issue 3156): 175's pulls each found the same ~958k entries
+    missing. The pulled entries kept the NAS's old mtimes, so sccache's LRU evicted them
+    first. The sync's own state lived inside `SCCACHE_DIR` and was evicted too. And a server
+    started outside `just` had no cap. #5683 fixes all three. After it, 175's count fell by
+    run: 959k, 949k, 942k.
+  - **118's runner cache volume holds 52 GiB, in two parts** (measured 2026-12-08): the shared
+    cache dir `nano-ros/` at 29 GiB, under its 30G cap, and 23 GiB in the volume's top-level
+    `0`–`f` dirs. That 23 GiB is the per-runner cache from before #5392, which no job reads
+    since the runner joined the shared cache, and no server caps it, because none runs on it.
+    Removing it is data deletion and needs the user's OK. The local cap and PULL_MAX are
+    proposed from the post-#5683 hit-rate measurement (issue 3156).
 
 ### W6b — Rust keys without the checkout path: a carried sccache patch
 

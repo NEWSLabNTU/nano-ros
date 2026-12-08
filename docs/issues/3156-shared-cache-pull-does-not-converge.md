@@ -5,7 +5,7 @@ status: open
 type: bug
 severity: high
 area: [build, ci]
-related: [5202]
+related: [5202, phase-596]
 found: 2026-12-08
 ---
 ## Seen
