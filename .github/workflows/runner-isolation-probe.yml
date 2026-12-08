@@ -15,16 +15,24 @@
 # build output kept between jobs (the user's ruling, 2026-12-05). A runner that
 # still links the tree from a warm volume fails.
 #
-# Host 241 only. 118 is a runner host too; probing it needs its owner's word.
+# Either runner host: 241 (`heavy` or `queue`) or 118 (`big`; it has one
+# runner, rolled out with its owner's and the user's word). Job `labels`
+# refuses a pair that names no runner, rather than leaving the two jobs queued
+# for a runner that never comes.
 name: runner-isolation-probe
 
 on:
   workflow_dispatch:
     inputs:
-      role:
-        description: "Which of host 241's runners: heavy (nros-heavy) or queue (nros-queue)"
+      host:
+        description: "Which runner host: 241 or 118"
         type: choice
-        options: [heavy, queue]
+        options: ["241", "118"]
+        default: "241"
+      role:
+        description: "Which of its runners: 241 heavy (nros-heavy) or queue (nros-queue); 118 big (nros-big)"
+        type: choice
+        options: [heavy, queue, big]
         default: heavy
 
 permissions:
@@ -35,9 +43,30 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  labels:
+    name: the host and role name one runner
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      role: ${{ steps.pick.outputs.role }}
+    steps:
+      - name: Pick the role label
+        id: pick
+        env:
+          HOST: ${{ inputs.host }}
+          ROLE: ${{ inputs.role }}
+        run: |
+          case "$HOST/$ROLE" in
+            241/heavy) echo role=nros-heavy ;;
+            241/queue) echo role=nros-queue ;;
+            118/big)   echo role=nros-big ;;
+            *) echo "::error::host $HOST has no '$ROLE' runner (241: heavy, queue; 118: big)"; exit 1 ;;
+          esac >> "$GITHUB_OUTPUT"
+
   first:
     name: job 1 plants a marker
-    runs-on: [self-hosted, nros-host-241, "${{ inputs.role == 'queue' && 'nros-queue' || 'nros-heavy' }}"]
+    needs: labels
+    runs-on: [self-hosted, "nros-host-${{ inputs.host }}", "${{ needs.labels.outputs.role }}"]
     # A checkout of one file and a few writes.
     timeout-minutes: 15
     outputs:
@@ -71,8 +100,8 @@ jobs:
 
   second:
     name: job 2 sees none of job 1's files
-    needs: first
-    runs-on: [self-hosted, nros-host-241, "${{ inputs.role == 'queue' && 'nros-queue' || 'nros-heavy' }}"]
+    needs: [labels, first]
+    runs-on: [self-hosted, "nros-host-${{ inputs.host }}", "${{ needs.labels.outputs.role }}"]
     timeout-minutes: 15
     steps:
       # #5203 -- a self-hosted job starts in an EMPTY workspace: `_work` is the
