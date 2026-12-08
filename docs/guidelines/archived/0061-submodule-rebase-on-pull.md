@@ -2,7 +2,7 @@
 guideline: 61
 title: Rebase local submodule work when a pull moves its pointer
 category: L
-status: active
+status: retired
 source: []
 gate: convention
 nets: []
@@ -12,8 +12,7 @@ since: 2026-12
 
 # GL-0061 — Rebase local submodule work when a pull moves its pointer
 
-Superseded by GL-0098 once the CLAUDE.md link moves; it is retired to
-`archived/` in the commit after that.
+Superseded by GL-0098.
 
 ## Rule
 

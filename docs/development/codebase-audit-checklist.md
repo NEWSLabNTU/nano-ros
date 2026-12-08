@@ -192,7 +192,6 @@ How to run an audit, the severity scale and the gate-reach method are in
 | --- | --- | --- | --- | --- |
 | [GL-0058](../guidelines/0058-run-the-tier-the-diff-earns.md) | — | Before every push or ready, run `just ci quick` green | convention | 0 |
 | [GL-0060](../guidelines/0060-never-merge-in-git.md) | — | Never create a merge commit | convention | 0 |
-| [GL-0061](../guidelines/0061-submodule-rebase-on-pull.md) | — | Rebase local submodule work when a pull moves its pointer | convention | 0 |
 | [GL-0062](../guidelines/0062-push-fork-branch-first.md) | — | Push a vendored fork's branch before bumping its pointer | `submodule-commits-reachable` | 0 |
 | [GL-0081](../guidelines/0081-bisect-protocol-matches-failure.md) | — | A bisect step reproduces the failing environment's protocol | convention | 0 |
 | [GL-0083](../guidelines/0083-history-reads-through-helpers.md) | — | Old trees are read through the history helpers | `history-object-reads`, `ancestry-truncation` | 0 |
