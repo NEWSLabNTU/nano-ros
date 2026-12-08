@@ -92,12 +92,23 @@ jobs:
       # checkout has no merge base, and the check then printed the inputs'
       # whole-content digest, which main's next input edit voids. On 2026-12-04
       # #5452 and #5473 copied that line and the merge queue rejected both.
-      # Commits only (`tree:0`): the diff fetches the few trees it reads lazily.
+      # Commits and trees, no blobs (`blob:none`); the diff fetches the few
+      # blobs it reads. NOT `tree:0` (issue 3158): from the depth-1 checkout of
+      # a branch tip, a treeless unshallow with git 2.34 never finished on the
+      # runner (45 min, twice), measured 120 s+ and still going in the runner
+      # image, against 31 s for `blob:none`. It went unseen while the runner
+      # kept a warm checkout, where the unshallow failed fast and the fallback
+      # was a no-op; every job is cold since #5203. Bounded, so a stall fails
+      # here rather than at the job's timeout.
       - name: Fetch main's history for the merge base
+        timeout-minutes: 5
         run: |
-          git fetch --no-tags --filter=tree:0 --unshallow origin \
-              "+refs/heads/main:refs/remotes/origin/main" 2>/dev/null \
-            || git fetch --no-tags --filter=tree:0 origin "+refs/heads/main:refs/remotes/origin/main"
+          if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+              git fetch --no-tags --filter=blob:none --unshallow origin \
+                  "+refs/heads/main:refs/remotes/origin/main"
+          else
+              git fetch --no-tags --filter=blob:none origin "+refs/heads/main:refs/remotes/origin/main"
+          fi
           git merge-base HEAD origin/main >/dev/null
 
       - name: Start from a clean tree (self-hosted only)
