@@ -198,10 +198,12 @@ Measured before R1 and after R4. Each item says which metric it moves.
     `runner-store.sh` now removes what the host cannot as the container uid, in a throwaway
     container. The probe now plants such a tree, so a runner that cannot clean up fails it;
     the first runs above passed because their jobs wrote only flat files.
-  - Open: roll this out on 241 (after the nros12 release) and run the probe there, then
-    measure the tier-1 cost; 118's rollout is its owner's and the user's call; removing the
-    old `nros-runner-work` and `nros-runner-fixtures` volumes deletes data and needs the
-    user's OK after a green probe.
+  - 2026-12-08, with that fix (#5679) on main and the probe planting the 0755 tree, acceptance
+    passed again on both 241 runners: heavy in run 47961650238, queue in run 47961839244.
+  - 241's earlier stores were retired with the user's OK, given directly on 2026-12-07:
+    `work` (347G) and `work-queue` (21G).
+  - Open: measure the tier-1 cost on 241 (the first clean runs, against the warm median);
+    roll out on 118 (its owner's and the user's call).
 
 ### W6 — R3: shared compiler cache synced through the lab NAS (D5)
 
