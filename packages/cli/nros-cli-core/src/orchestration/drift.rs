@@ -263,7 +263,7 @@ where
 /// `cargo update -p <name>@<have> --precise <want>` in `dir`, for [`realign`].
 pub fn cargo_precise(dir: &Path) -> impl FnMut(&Realign) -> Result<(), String> + '_ {
     move |m| {
-        let out = std::process::Command::new("cargo")
+        let out = crate::builder::handoff::build_tool_command("cargo")
             .current_dir(dir)
             .args([
                 "update",

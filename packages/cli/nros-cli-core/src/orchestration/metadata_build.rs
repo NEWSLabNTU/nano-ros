@@ -745,7 +745,7 @@ pub fn build_metadata_staged(o: &MetadataBuildOptions) -> Result<PathBuf> {
     // `probe_patch_config`.
     let cwd = probe_cwd(o);
     let patch_config = probe_patch_config(&o.harness_dir, &o.component_dir, &cwd)?;
-    let mut cmd = Command::new("cargo");
+    let mut cmd = crate::builder::handoff::build_tool_command("cargo");
     cmd
         // phase-307 W1 — a Node pkg's generated interface deps
         // (`example_interfaces = { version = "*" }` and friends) exist ONLY as
@@ -884,7 +884,7 @@ pub fn build_metadata_staged(o: &MetadataBuildOptions) -> Result<PathBuf> {
 /// `Some` carries cargo's whole stderr.
 pub fn component_resolution_error(o: &MetadataBuildOptions) -> Option<String> {
     let cwd = probe_cwd(o);
-    let mut cmd = Command::new("cargo");
+    let mut cmd = crate::builder::handoff::build_tool_command("cargo");
     cmd.current_dir(&cwd);
     // Issue 1829 — an unreadable patch config (a missing `include`) is a cargo
     // MANIFEST-PARSE error for the leaf's own build too, so it is the cause,

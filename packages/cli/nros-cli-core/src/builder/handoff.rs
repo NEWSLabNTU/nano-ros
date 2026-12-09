@@ -181,17 +181,46 @@ impl Handoff {
     /// the configure a `--dry-run` prints is the configure that runs.
     #[must_use]
     pub fn command(&self) -> std::process::Command {
-        let mut cmd = std::process::Command::new(&self.program);
-        cmd.args(&self.args);
+        let mut cmd = self.base();
         if let Some(dir) = &self.cwd {
             cmd.current_dir(dir);
         }
+        cmd
+    }
+
+    /// Program, arguments and environment — everything but the working
+    /// directory, which [`Self::command`] sets and [`prepared`] checks first.
+    /// One spelling, so the step that returns and the step that hands over
+    /// can never disagree about the environment the tool sees.
+    fn base(&self) -> std::process::Command {
+        let mut cmd = build_tool_command(&self.program);
+        cmd.args(&self.args);
+        // After the clear, so a handoff that DOES name a git variable keeps it.
         for (k, v) in &self.env {
             cmd.env(k, v);
         }
         apply_jobserver(&mut cmd, &self.jobserver);
         cmd
     }
+}
+
+/// `program` as a `Command` with the caller's repository-local git
+/// environment removed (`nros_clear_inherited_git_env`, issue 1659's helper)
+/// — the spelling for every build tool `nros` spawns, issue 3164.
+///
+/// `cmake`, `west` and `cargo` run `git` underneath (west's manifest import,
+/// a CMake `FetchContent`, a build script's version probe), and `GIT_DIR`
+/// and its family override both a path argument and `git -C`. Under `git
+/// bisect run`, or from a hook in a linked worktree, they arrive set, so the
+/// build's own git calls answered about the CALLER's repository: a Zephyr
+/// build failed with west's "cannot import contents of west.yml", which
+/// names nothing that is wrong. No build means the repository the
+/// environment names, so a build tool never gets it.
+#[must_use]
+pub fn build_tool_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    let mut cmd = std::process::Command::new(program);
+    nros_build_paths::git_env::nros_clear_inherited_git_env(&mut cmd);
+    cmd
 }
 
 /// The `Command` both handovers run, with what must hold BEFORE either one
@@ -202,21 +231,18 @@ impl Handoff {
 /// A second copy is how the two would drift into reporting a missing build
 /// directory differently.
 fn prepared(handoff: &Handoff) -> Result<std::process::Command, String> {
-    let mut cmd = std::process::Command::new(&handoff.program);
-    cmd.args(&handoff.args);
+    if let Some(dir) = &handoff.cwd
+        && !dir.is_dir()
+    {
+        return Err(format!(
+            "build directory {} does not exist — stage 4 should have created it",
+            dir.display()
+        ));
+    }
+    let mut cmd = handoff.base();
     if let Some(dir) = &handoff.cwd {
-        if !dir.is_dir() {
-            return Err(format!(
-                "build directory {} does not exist — stage 4 should have created it",
-                dir.display()
-            ));
-        }
         cmd.current_dir(dir);
     }
-    for (k, v) in &handoff.env {
-        cmd.env(k, v);
-    }
-    apply_jobserver(&mut cmd, &handoff.jobserver);
     Ok(cmd)
 }
 
@@ -1050,5 +1076,113 @@ mod tests {
         want.extend(argv.iter().map(|a| (*a).to_string()));
         assert_eq!(words, want, "{line}");
         assert!(line.starts_with("K='a b' cargo "), "{line}");
+    }
+
+    /// Set in the re-executed test binary that plays a build run under `git
+    /// bisect run` or a hook: it alone carries the inherited git variables, so
+    /// no other test in this process ever sees them.
+    const GIT_ENV_CHILD: &str = "NROS_TEST_GIT_ENV_CHILD";
+    const FOREIGN_GIT_DIR: &str = "/nonexistent-nros-caller/.git";
+    const FOREIGN_WORK_TREE: &str = "/nonexistent-nros-caller";
+    const FOREIGN_INDEX: &str = "/nonexistent-nros-caller/index-file";
+
+    /// What the build tool sees, one line per spawn path, tagged by `TAG`.
+    const PRINT_GIT_ENV: &str =
+        r#"printf '%s:%s|%s|%s\n' "$TAG" "${GIT_DIR-}" "${GIT_WORK_TREE-}" "${GIT_INDEX_FILE-}""#;
+
+    /// A build tool `nros` hands over to never sees the caller's repository
+    /// (issue 3164): not through [`Handoff::command`], not through
+    /// [`run_inherited`], not through the proxy behind [`wait`]. A plain
+    /// `Command` in the same process DOES see it — the negative control that
+    /// proves the variables were really inherited.
+    ///
+    /// The variables are set on a re-executed copy of this test binary, never
+    /// on this process: under libtest every test shares one environment, and
+    /// a `GIT_DIR` there would reach every git another test spawns.
+    #[test]
+    fn a_build_tool_never_sees_the_callers_git_repository() {
+        if std::env::var_os(GIT_ENV_CHILD).is_some() {
+            let _guard = proxy_test_lock();
+            let h = |tag: &str| Handoff::new("sh", ["-c", PRINT_GIT_ENV]).with_env("TAG", tag);
+            let out = h("command").command().output().expect("spawn sh");
+            print!("{}", String::from_utf8_lossy(&out.stdout));
+            use std::io::Write as _;
+            let _ = std::io::stdout().flush();
+            run_inherited(&h("inherited")).expect("run_inherited");
+            let log = tempfile::tempdir().unwrap();
+            wait(&h("waited"), &log.path().join("sh.log")).expect("wait");
+            let control = std::process::Command::new("sh")
+                .args(["-c", PRINT_GIT_ENV])
+                .env("TAG", "control")
+                .output()
+                .expect("spawn sh");
+            print!("{}", String::from_utf8_lossy(&control.stdout));
+            let _ = std::io::stdout().flush();
+            return;
+        }
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "builder::handoff::tests::a_build_tool_never_sees_the_callers_git_repository",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(GIT_ENV_CHILD, "1")
+            .env("GIT_DIR", FOREIGN_GIT_DIR)
+            .env("GIT_WORK_TREE", FOREIGN_WORK_TREE)
+            .env("GIT_INDEX_FILE", FOREIGN_INDEX)
+            .output()
+            .expect("re-run this test binary");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success(),
+            "child run failed: {stdout}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let seen = |tag: &str| {
+            stdout
+                .lines()
+                // libtest prints its own `test … ... ` before the first line.
+                .find_map(|l| l.split_once(&format!("{tag}:")).map(|(_, v)| v))
+                .unwrap_or_else(|| panic!("no `{tag}` line in:\n{stdout}"))
+                .to_string()
+        };
+        assert_eq!(
+            seen("control"),
+            format!("{FOREIGN_GIT_DIR}|{FOREIGN_WORK_TREE}|{FOREIGN_INDEX}"),
+            "negative control: a plain spawn inherits the caller's git variables, \
+             so the test really set them"
+        );
+        for tag in ["command", "inherited", "waited"] {
+            assert_eq!(
+                seen(tag),
+                "||",
+                "`{tag}`: the build tool saw the caller's git repository:\n{stdout}"
+            );
+        }
+    }
+
+    /// The helper every literal build-tool spawn uses removes the variables
+    /// git itself reports as repository-local, and only those.
+    #[test]
+    fn build_tool_command_removes_the_repository_local_git_variables() {
+        let cmd = build_tool_command("cmake");
+        let removed: Vec<_> = cmd
+            .get_envs()
+            .filter(|(_, v)| v.is_none())
+            .map(|(k, _)| k.to_string_lossy().into_owned())
+            .collect();
+        for var in [
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_INDEX_FILE",
+            "GIT_OBJECT_DIRECTORY",
+        ] {
+            assert!(removed.iter().any(|r| r == var), "{var} kept: {removed:?}");
+        }
+        assert!(
+            cmd.get_envs().all(|(_, v)| v.is_none()),
+            "the helper only removes, never sets"
+        );
     }
 }

@@ -1471,7 +1471,7 @@ fn take_model_in_build_with(
         );
     };
     for step in &rec.steps {
-        let mut cmd = Command::new(&step.program);
+        let mut cmd = crate::builder::handoff::build_tool_command(&step.program);
         cmd.args(&step.args);
         if let Some(cwd) = &step.cwd {
             cmd.current_dir(cwd);
@@ -2177,7 +2177,7 @@ const CROSS_COMPILER_ENV: [&str; 3] = ["CC", "CXX", "ASM"];
 /// A `cmake` command for the HOST census build, with the enclosing
 /// configure's compiler variables ([`CROSS_COMPILER_ENV`]) removed.
 fn host_cmake() -> Command {
-    let mut cmd = Command::new("cmake");
+    let mut cmd = crate::builder::handoff::build_tool_command("cmake");
     for var in CROSS_COMPILER_ENV {
         cmd.env_remove(var);
     }

@@ -312,6 +312,56 @@ elif [ "$cli_git_bad" -eq 0 ]; then
 fi
 
 # ---------------------------------------------------------------------------
+# The CLI's BUILD TOOLS clear it too — issue 3164.
+# ---------------------------------------------------------------------------
+#
+# `cmake`, `west` and `cargo` run git underneath (west's manifest import, a
+# CMake `FetchContent`, a build script's version probe), so the 1659 hazard
+# reached them one process further down: under `git bisect run`, or from a
+# hook in a linked worktree, `nros build` handed west the caller's `GIT_DIR`
+# and west failed with "cannot import contents of west.yml". A variable
+# program goes through `Handoff` (`builder/handoff.rs`), which clears; a
+# LITERAL build tool must be spawned as `build_tool_command("<tool>")`, or
+# carry `nros_clear_inherited_git_env` on the same line (a crate without
+# nros-cli-core). Shipped crate sources only (`*/src/`): an integration test is
+# not something `nros` runs.
+CLI_BUILD_TOOL_RE='Command::new\("(cmake|west|cargo|ninja|make|meson|idf\.py|pio)"\)'
+# cli_build_tool_offences — Rust text in, offending lines out (empty = clean).
+cli_build_tool_offences() {
+    grep -nE "$CLI_BUILD_TOOL_RE" \
+        | grep -vE '^[0-9]+:[[:space:]]*//' \
+        | grep -v -- "$CLEAR_FN" || true
+}
+if [ -z "$(printf 'let o = Command::new("west").status();\n' | cli_build_tool_offences)" ] \
+   || [ -n "$(printf 'let c = %s(&mut Command::new("cargo"));\n' "$CLEAR_FN" | cli_build_tool_offences)" ] \
+   || [ -n "$(printf 'let c = build_tool_command("cmake");\n' | cli_build_tool_offences)" ]; then
+    bad "cli_build_tool_offences failed its own negative control — the sweep below proves nothing."
+fi
+echo "check-hook-repo-side-effects: every build tool the CLI spawns clears the inherited environment"
+cli_tool_candidates="$(git ls-files 'packages/cli/*/src/*.rs' 'packages/cli/*/src/**/*.rs' ':!packages/cli/third-party' ':!packages/cli/testing_workspaces' \
+    | scan_existing "$CLI_BUILD_TOOL_RE")" || exit 2
+cli_tool_bad=0
+while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    hits="$(cli_build_tool_offences < "$f")"
+    [ -z "$hits" ] && continue
+    cli_tool_bad=$((cli_tool_bad + 1))
+    bad "$f spawns a build tool with the caller's git environment (issue 3164):
+$(printf '%s\n' "$hits" | sed 's/^/            /')
+        Spawn it as \`crate::builder::handoff::build_tool_command(\"<tool>\")\`, or
+        pass it through \`$CLEAR_FN\` on the same line."
+done <<< "$cli_tool_candidates"
+# The positive count: the helper must actually be what the builder uses, or
+# an empty sweep would read as clean over a CLI that spawns no tool at all.
+cli_tool_uses="$(git grep -c 'build_tool_command(' -- 'packages/cli/nros-cli-core/src' \
+    | awk -F: '{n += $NF} END {print n + 0}')"
+if [ "$cli_tool_uses" -eq 0 ]; then
+    bad "no build_tool_command( in nros-cli-core — the build-tool helper is gone or renamed."
+elif [ "$cli_tool_bad" -eq 0 ]; then
+    ok "$cli_tool_uses build-tool spawn(s) through build_tool_command; no literal tool spawn keeps the caller's git environment"
+fi
+
+# ---------------------------------------------------------------------------
 # The dynamic half: run them, and compare the victim byte for byte.
 # ---------------------------------------------------------------------------
 
