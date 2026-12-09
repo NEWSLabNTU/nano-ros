@@ -286,16 +286,39 @@ pub struct PathArgs {
     #[arg(
         long,
         value_name = "PATH",
-        required_unless_present = "leaf",
-        conflicts_with = "leaf"
+        required_unless_present_any = ["leaf", "image"],
+        conflicts_with_all = ["leaf", "image"]
     )]
     pub model: Option<PathBuf>,
 
     /// Or a standalone leaf directory: the census `take --leaf` writes for it,
     /// which its configure reads.
     // Issue 1556.
-    #[arg(long, value_name = "DIR")]
+    #[arg(long, value_name = "DIR", conflicts_with = "image")]
     pub leaf: Option<PathBuf>,
+
+    /// Or a workspace image, `<bringup>:<image>` (a bare id when one bringup
+    /// declares it): the census that image's build is sized from -- the one
+    /// beside its model, its owned entry's, or its leaf's, whichever its
+    /// build reads. An entry with several programs has one census each, one
+    /// path per line. An image no census sizes is refused, with the reason.
+    // Issue 3150.
+    #[arg(long, value_name = "IMAGE")]
+    pub image: Option<String>,
+
+    /// With `--image`: the workspace root. Defaults to the current directory.
+    #[arg(long, value_name = "DIR", requires = "image")]
+    pub workspace: Option<PathBuf>,
+
+    /// With `--image`: the workspace's source roots, as `nros build` takes
+    /// them.
+    #[command(flatten)]
+    pub sources: crate::cmd::build::BasePathsArgs,
+
+    /// Refuse, naming the path, when the census is not on disk yet. Without
+    /// it the path is printed either way: it is where the build puts it.
+    #[arg(long)]
+    pub must_exist: bool,
 
     /// Print the census's DIGEST file instead: what a host configure that
     /// read the census depends on, and what the census build step
@@ -452,19 +475,7 @@ pub fn run(args: EntityCensusArgs) -> Result<()> {
     match args.command {
         Sub::Run(a) => run_census(a),
         Sub::Check(a) => check_census(a),
-        Sub::Path(a) => {
-            let census = match (&a.model, &a.leaf) {
-                (Some(model), _) => census_path_for_model(model),
-                (None, Some(leaf)) => leaf_census_path(leaf),
-                (None, None) => bail!("`path` needs --model <PATH> or --leaf <DIR>"),
-            };
-            if a.digest {
-                println!("{}", census_digest_path(&census).display());
-            } else {
-                println!("{}", census.display());
-            }
-            Ok(())
-        }
+        Sub::Path(a) => census_path_verb(a),
         Sub::Take(a) => take_census_verb(a),
         Sub::Source(a) => {
             let source = crate::leaf_census::entity_source_of(&a.leaf, a.image.as_deref())?
@@ -626,6 +637,216 @@ fn image_model_rel(
     )
 }
 
+/// An image a census verb names, `<bringup>:<image>`, resolved the way
+/// `nros build` resolves it, with the board catalog that says which boards
+/// are the host. `take --image` and `path --image` both start here.
+struct CensusImage {
+    /// The workspace root, canonical.
+    root: PathBuf,
+    /// Every image of the workspace, as `plan::all_images` lists them.
+    all: Vec<(
+        String,
+        PathBuf,
+        String,
+        crate::orchestration::image::ImageBlock,
+    )>,
+    bringup: String,
+    bringup_dir: PathBuf,
+    image_id: String,
+    image: crate::orchestration::image::ImageBlock,
+    nano_ros_root: PathBuf,
+    catalog: crate::orchestration::board_descriptor::BoardCatalog,
+}
+
+impl CensusImage {
+    fn resolve(workspace: Option<&Path>, base_paths: &[PathBuf], image: &str) -> Result<Self> {
+        use crate::{
+            builder::{discover, plan},
+            orchestration::board_descriptor::BoardCatalog,
+        };
+        let root = match workspace {
+            Some(w) => w.to_path_buf(),
+            None => std::env::current_dir().wrap_err("no current directory")?,
+        };
+        let root = std::fs::canonicalize(&root)
+            .wrap_err_with(|| format!("resolving workspace root {}", root.display()))?;
+
+        let members = discover::cargo_members_or_walk(&root);
+        let found =
+            discover::discover_with(&root, base_paths, &members).map_err(|e| eyre::eyre!("{e}"))?;
+        let bringups = crate::cmd::build::collect_images(&found.packages)?;
+        let asked =
+            plan::resolve(&bringups, &[image.to_string()]).map_err(|e| eyre::eyre!("{e}"))?;
+        let (bringup, bringup_dir, image_id, image_block) = asked
+            .into_iter()
+            .next()
+            .ok_or_else(|| eyre::eyre!("`{image}` resolved to no image"))?;
+
+        let nano_ros_root =
+            crate::orchestration::nano_ros_root::resolve(None, &root).ok_or_else(|| {
+                eyre::eyre!("{}", crate::orchestration::nano_ros_root::not_found_help())
+            })?;
+        let pkg_dirs: Vec<PathBuf> = found.packages.iter().map(|p| p.dir.clone()).collect();
+        let catalog = BoardCatalog::load_with_packages(&nano_ros_root, &pkg_dirs)
+            .map_err(|e| eyre::eyre!("loading board descriptors: {e}"))?;
+        Ok(Self {
+            root,
+            all: plan::all_images(&bringups),
+            bringup,
+            bringup_dir,
+            image_id,
+            image: image_block,
+            nano_ros_root,
+            catalog,
+        })
+    }
+}
+
+/// Whether `img` runs on the host: read off the board descriptor's platform,
+/// never off the image id or the board name (issue 1397).
+fn census_board_is_host(
+    catalog: &crate::orchestration::board_descriptor::BoardCatalog,
+    img: &crate::orchestration::image::ImageBlock,
+) -> bool {
+    use crate::orchestration::board_descriptor::PlatformKind;
+    img.board
+        .as_deref()
+        .and_then(|b| catalog.resolve(b, ""))
+        .is_some_and(|d| d.platform == PlatformKind::Posix)
+}
+
+/// Issue 3150 -- which census a workspace image is sized from: the one
+/// decision `take --image` acts on and `path --image` reports, so the two
+/// cannot disagree about an image.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum CensusRoad {
+    /// The image boots the owned entry in this package, sized by the census
+    /// of its program ([`owned_entry_census_applies_to`]).
+    Owned(PathBuf),
+    /// The image boots an owned entry, from a bringup with no component and
+    /// no launch, that no census sizes: it has no model and no census.
+    NoModel,
+    /// The model road: the census beside the image's SystemModel.
+    Model,
+}
+
+/// [`CensusRoad`] for `image` of the bringup at `bringup_dir`; `host` is
+/// [`census_board_is_host`] of its board.
+pub(crate) fn census_road(
+    root: &Path,
+    base_paths: &[PathBuf],
+    bringup_dir: &Path,
+    image_id: &str,
+    image: &crate::orchestration::image::ImageBlock,
+    host: bool,
+) -> Result<CensusRoad> {
+    let owned = crate::cmd::build::owned_entry_dir(root, base_paths, image_id, image)?
+        .filter(|d| owned_entry_census_applies_to(bringup_dir, d, host));
+    Ok(match owned {
+        Some(pkg) => CensusRoad::Owned(pkg),
+        None if owned_entry_without_model(bringup_dir, image) => CensusRoad::NoModel,
+        None => CensusRoad::Model,
+    })
+}
+
+/// Issue 3150 -- the census files `<bringup>:<image_id>`'s build is sized
+/// from, each placed by the function its taker writes it through: the
+/// standalone leaf's ([`leaf_census_path`], asked first, as the build's
+/// resolve asks [`leaf_sized_without_model`] first), the owned entry's
+/// ([`owned_census_path`], or [`owned_program_census_path`] per program when
+/// its last take ran several), or the model's ([`census_path_for_model`] of
+/// the model `take` resolves). `Ok(Err(reason))` when no census sizes the
+/// image. The files need not exist yet.
+pub(crate) fn image_census_paths(
+    root: &Path,
+    base_paths: &[PathBuf],
+    bringup: &str,
+    bringup_dir: &Path,
+    image_id: &str,
+    image: &crate::orchestration::image::ImageBlock,
+    host: bool,
+) -> Result<std::result::Result<Vec<PathBuf>, String>> {
+    let q = crate::builder::plan::qualified(bringup, image_id);
+    if let Some(leaf) = leaf_sized_without_model(root, bringup_dir, image_id, image) {
+        return Ok(Ok(vec![leaf_census_path(leaf)]));
+    }
+    match census_road(root, base_paths, bringup_dir, image_id, image, host)? {
+        CensusRoad::Owned(_) => Ok(Ok(match owned_programs(root, bringup, image_id) {
+            Some(programs) => programs
+                .iter()
+                .map(|exe| owned_program_census_path(root, bringup, image_id, exe))
+                .collect(),
+            None => vec![owned_census_path(root, bringup, image_id)],
+        })),
+        CensusRoad::NoModel => {
+            let entry = image.entry.as_deref().unwrap_or_default();
+            Ok(Err(if host {
+                format!(
+                    "`{q}` is a host image that boots its owned entry `{entry}`, and a host \
+                     image is sized by what its bringup declares, not by a census: it is the \
+                     census producer. Its bringup opts in with `[system] entities = \"census\"`."
+                )
+            } else {
+                format!(
+                    "`{q}` boots its owned entry `{entry}`, which builds no \
+                     `nano_ros_add_executable` program, from a bringup that declares no \
+                     `[[component]]` and authors no launch: the image has no system model and \
+                     no census sizes it."
+                )
+            }))
+        }
+        CensusRoad::Model => {
+            let model_rel = image_model_rel(bringup_dir, image)
+                .map_err(|e| eyre::eyre!("cannot resolve the launch of `{q}`: {e}"))?;
+            let (model, _) =
+                nros_orchestration_ir::model_location::ensure_model(bringup_dir, &model_rel)
+                    .map_err(|e| eyre::eyre!("cannot resolve the SystemModel of `{q}`: {e}"))?;
+            Ok(Ok(vec![census_path_for_model(&model)]))
+        }
+    }
+}
+
+/// `path`: where a census lives, one path per line.
+fn census_path_verb(a: PathArgs) -> Result<()> {
+    let censuses = match (&a.model, &a.leaf, &a.image) {
+        (Some(model), _, _) => vec![census_path_for_model(model)],
+        (None, Some(leaf), _) => vec![leaf_census_path(leaf)],
+        (None, None, Some(image)) => {
+            let ci = CensusImage::resolve(a.workspace.as_deref(), &a.sources.base_paths, image)?;
+            let host = census_board_is_host(&ci.catalog, &ci.image);
+            image_census_paths(
+                &ci.root,
+                &a.sources.base_paths,
+                &ci.bringup,
+                &ci.bringup_dir,
+                &ci.image_id,
+                &ci.image,
+                host,
+            )?
+            .map_err(|why| eyre::eyre!("entity-census path: {why}"))?
+        }
+        (None, None, None) => {
+            bail!("`path` needs --model <PATH>, --leaf <DIR> or --image <BRINGUP:IMAGE>")
+        }
+    };
+    if a.must_exist
+        && let Some(missing) = censuses.iter().find(|c| !c.is_file())
+    {
+        bail!(
+            "entity-census path: no census at `{}` yet: the build that is sized from it takes it",
+            missing.display()
+        );
+    }
+    for census in &censuses {
+        if a.digest {
+            println!("{}", census_digest_path(census).display());
+        } else {
+            println!("{}", census.display());
+        }
+    }
+    Ok(())
+}
+
 /// `take` typed by a person or a script: configure the project first, the
 /// way `nros build` does (RFC-0120 D3), so the host image is planned from a
 /// current tree. `nros build`'s and `nros configure`'s own take
@@ -656,10 +877,7 @@ fn take_census_verb(args: TakeArgs) -> Result<()> {
 }
 
 fn take_census(args: TakeArgs) -> Result<()> {
-    use crate::{
-        builder::{discover, plan},
-        orchestration::board_descriptor::{BoardCatalog, PlatformKind},
-    };
+    use crate::builder::plan;
 
     if let Some(model) = &args.model {
         let ws = match &args.workspace {
@@ -691,38 +909,20 @@ fn take_census(args: TakeArgs) -> Result<()> {
         .image
         .clone()
         .ok_or_else(|| eyre::eyre!("`take` needs --image <bringup>:<image> or --leaf <dir>"))?;
-
-    let root = match &args.workspace {
-        Some(w) => w.clone(),
-        None => std::env::current_dir().wrap_err("no current directory")?,
-    };
-    let root = std::fs::canonicalize(&root)
-        .wrap_err_with(|| format!("resolving workspace root {}", root.display()))?;
-
-    let members = discover::cargo_members_or_walk(&root);
     let base_paths = &args.sources.base_paths;
-    let found =
-        discover::discover_with(&root, base_paths, &members).map_err(|e| eyre::eyre!("{e}"))?;
-    let bringups = crate::cmd::build::collect_images(&found.packages)?;
-    let asked =
-        plan::resolve(&bringups, std::slice::from_ref(&image)).map_err(|e| eyre::eyre!("{e}"))?;
-    let (bringup, bringup_dir, image_id, image) = asked
-        .into_iter()
-        .next()
-        .ok_or_else(|| eyre::eyre!("`{image}` resolved to no image"))?;
+    let CensusImage {
+        root,
+        all,
+        bringup,
+        bringup_dir,
+        image_id,
+        image,
+        nano_ros_root,
+        catalog,
+    } = CensusImage::resolve(args.workspace.as_deref(), base_paths, &image)?;
     let asked_q = plan::qualified(&bringup, &image_id);
-
-    let nano_ros_root = crate::orchestration::nano_ros_root::resolve(None, &root)
-        .ok_or_else(|| eyre::eyre!("{}", crate::orchestration::nano_ros_root::not_found_help()))?;
-    let pkg_dirs: Vec<PathBuf> = found.packages.iter().map(|p| p.dir.clone()).collect();
-    let catalog = BoardCatalog::load_with_packages(&nano_ros_root, &pkg_dirs)
-        .map_err(|e| eyre::eyre!("loading board descriptors: {e}"))?;
-    let is_host = |img: &crate::orchestration::image::ImageBlock| -> bool {
-        img.board
-            .as_deref()
-            .and_then(|b| catalog.resolve(b, ""))
-            .is_some_and(|d| d.platform == PlatformKind::Posix)
-    };
+    let is_host =
+        |img: &crate::orchestration::image::ImageBlock| census_board_is_host(&catalog, img);
 
     // Issue 2433 -- an image whose program is an OWNED C/C++ entry (RFC-0071
     // D19) has no launch and no model: the census is of THAT entry, a host
@@ -735,8 +935,12 @@ fn take_census(args: TakeArgs) -> Result<()> {
     // bringup opts in with `[system] entities = "census"`
     // (`owned_entry_census_applies_to`).
     let host = is_host(&image);
-    let owned = crate::cmd::build::owned_entry_dir(&root, base_paths, &image_id, &image)?
-        .filter(|d| owned_entry_census_applies_to(&bringup_dir, d, host));
+    // Issue 3150 -- the decision `path --image` reports, made once.
+    let road = census_road(&root, base_paths, &bringup_dir, &image_id, &image, host)?;
+    let owned = match &road {
+        CensusRoad::Owned(pkg) => Some(pkg.clone()),
+        CensusRoad::NoModel | CensusRoad::Model => None,
+    };
     // Issue 2871 -- `runs_nano_ros = false` is a statement about an owned
     // entry's census on a cross board; on any other image it states something
     // false.
@@ -777,7 +981,7 @@ fn take_census(args: TakeArgs) -> Result<()> {
     // has no SystemModel, hence no contract and nothing for a census to
     // reconcile. Asking for the model anyway refused the pre-pass for every
     // such cross image.
-    if owned_entry_without_model(&bringup_dir, &image) {
+    if road == CensusRoad::NoModel {
         crate::build_notes::detail_out(format!(
             "entity-census take {asked_q}: the image boots its owned entry `{}` and the \
              bringup declares no component, so there is no system model -- nothing to take",
@@ -807,7 +1011,6 @@ fn take_census(args: TakeArgs) -> Result<()> {
     // the re-take path, so a bringup whose host twin was removed stayed green
     // on the census the twin left behind, and only a clean build dir said
     // `census missing`.
-    let all = plan::all_images(&bringups);
     let producer = census_producer_for(&all, &bringup, &model_rel, &is_host);
     let producer_q = producer.map(|(_, _, id, _)| plan::qualified(&bringup, id));
     let census_path = census_path_for_model(&model_path);
@@ -2291,15 +2494,21 @@ pub(crate) fn take_leaf_census_with(
     .map(|_| ())
 }
 
-/// Issue 2433 -- where the census of an OWNED entry's image lives: under the
-/// workspace's build directory, keyed by bringup and image, since the owned
-/// package is a source directory and several images may build it.
-pub(crate) fn owned_census_path(root: &Path, bringup: &str, image: &str) -> PathBuf {
+/// The directory every census record of bringup `bringup`'s owned entries
+/// lives in: `<root>/build/nros/census/owned/<bringup>`. The one spelling the
+/// placers below share.
+fn owned_census_dir(root: &Path, bringup: &str) -> PathBuf {
     root.join("build")
         .join(CENSUS_DIR)
         .join("owned")
         .join(bringup)
-        .join(format!("{image}.census.json"))
+}
+
+/// Issue 2433 -- where the census of an OWNED entry's image lives: under the
+/// workspace's build directory, keyed by bringup and image, since the owned
+/// package is a source directory and several images may build it.
+pub(crate) fn owned_census_path(root: &Path, bringup: &str, image: &str) -> PathBuf {
+    owned_census_dir(root, bringup).join(format!("{image}.census.json"))
 }
 
 /// phase-583 (RFC-0071 D20) -- the census of ONE program of an owned entry
@@ -2311,10 +2520,7 @@ pub(crate) fn owned_program_census_path(
     image: &str,
     exe: &str,
 ) -> PathBuf {
-    root.join("build")
-        .join(CENSUS_DIR)
-        .join("owned")
-        .join(bringup)
+    owned_census_dir(root, bringup)
         .join(image)
         .join(format!("{exe}.census.json"))
 }
@@ -2323,22 +2529,14 @@ pub(crate) fn owned_program_census_path(
 /// programs ran, one per line: `owned/<bringup>/<image>.programs`. Absent for
 /// an entry with one program.
 pub(crate) fn owned_programs_path(root: &Path, bringup: &str, image: &str) -> PathBuf {
-    root.join("build")
-        .join(CENSUS_DIR)
-        .join("owned")
-        .join(bringup)
-        .join(format!("{image}.programs"))
+    owned_census_dir(root, bringup).join(format!("{image}.programs"))
 }
 
 /// Issue 2806 -- the record of a census the last take could NOT take, under
 /// `[census] on_missing = "warn"`: `owned/<bringup>/<image>.not-taken`,
 /// holding the take's first error line. A successful take removes it.
 pub(crate) fn owned_census_not_taken_path(root: &Path, bringup: &str, image: &str) -> PathBuf {
-    root.join("build")
-        .join(CENSUS_DIR)
-        .join("owned")
-        .join(bringup)
-        .join(format!("{image}.not-taken"))
+    owned_census_dir(root, bringup).join(format!("{image}.not-taken"))
 }
 
 /// Issue 2806 -- why the last take did not take the census of `image`, or
@@ -6738,5 +6936,160 @@ executable=prog_b=/b/b
         assert_eq!(*ran.borrow(), 2, "the host configure and build ran");
         assert!(!owned_census_path(ws, "bringup", "tx").exists());
         assert!(!owned_census_not_taken_path(ws, "bringup", "tx").exists());
+    }
+}
+
+/// Issue 3150 -- `path --image` names the census each kind of image's build is
+/// sized from, placed by the function that image's taker writes it through.
+/// Every expectation below CALLS that placer; none restates the path.
+#[cfg(test)]
+mod image_census_path_tests {
+    use super::*;
+    use crate::orchestration::image::ImageBlock;
+
+    /// A workspace with bringup `b_bringup` (its `system.toml` is `system`)
+    /// and an owned package `entry_pkg` whose `CMakeLists.txt` is `cmake`.
+    fn workspace(system: &str, cmake: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let pkg = root.join("src/entry_pkg");
+        std::fs::create_dir_all(pkg.join("src")).unwrap();
+        std::fs::write(pkg.join("CMakeLists.txt"), cmake).unwrap();
+        std::fs::write(
+            pkg.join("package.xml"),
+            "<package><name>entry_pkg</name></package>\n",
+        )
+        .unwrap();
+        let bringup_dir = root.join("src/b_bringup");
+        std::fs::create_dir_all(&bringup_dir).unwrap();
+        std::fs::write(bringup_dir.join("system.toml"), system).unwrap();
+        (tmp, root, bringup_dir)
+    }
+
+    const PROGRAM: &str = "project(entry_pkg)\nnano_ros_add_executable(entry_pkg src/main.c)\n";
+
+    fn owned_image() -> ImageBlock {
+        ImageBlock {
+            entry: Some("entry_pkg".to_string()),
+            ..ImageBlock::default()
+        }
+    }
+
+    fn paths(
+        root: &Path,
+        bringup_dir: &Path,
+        image: &ImageBlock,
+        host: bool,
+    ) -> std::result::Result<Vec<PathBuf>, String> {
+        image_census_paths(root, &[], "b_bringup", bringup_dir, "img", image, host).unwrap()
+    }
+
+    #[test]
+    fn an_owned_cross_image_reads_its_owned_census() {
+        let (_t, root, bringup_dir) = workspace("[system]\n", PROGRAM);
+        assert_eq!(
+            census_road(&root, &[], &bringup_dir, "img", &owned_image(), false).unwrap(),
+            CensusRoad::Owned(root.join("src/entry_pkg")),
+        );
+        assert_eq!(
+            paths(&root, &bringup_dir, &owned_image(), false),
+            Ok(vec![owned_census_path(&root, "b_bringup", "img")]),
+        );
+    }
+
+    #[test]
+    fn an_owned_entry_with_several_programs_reads_one_census_each() {
+        let (_t, root, bringup_dir) = workspace("[system]\n", PROGRAM);
+        let list = owned_programs_path(&root, "b_bringup", "img");
+        std::fs::create_dir_all(list.parent().unwrap()).unwrap();
+        std::fs::write(&list, "talker\nlistener\n").unwrap();
+        assert_eq!(
+            paths(&root, &bringup_dir, &owned_image(), false),
+            Ok(vec![
+                owned_program_census_path(&root, "b_bringup", "img", "talker"),
+                owned_program_census_path(&root, "b_bringup", "img", "listener"),
+            ]),
+        );
+    }
+
+    #[test]
+    fn a_host_owned_image_has_no_census_unless_its_bringup_asks() {
+        let (_t, root, bringup_dir) = workspace("[system]\n", PROGRAM);
+        let why = paths(&root, &bringup_dir, &owned_image(), true).unwrap_err();
+        assert!(why.contains("host image"), "{why}");
+        assert!(why.contains("entities = \"census\""), "{why}");
+
+        let (_t, root, bringup_dir) = workspace(
+            "[system]\nname = \"b\"\nrmw = \"zenoh\"\ndomain_id = 0\nentities = \"census\"\n",
+            PROGRAM,
+        );
+        assert_eq!(
+            paths(&root, &bringup_dir, &owned_image(), true),
+            Ok(vec![owned_census_path(&root, "b_bringup", "img")]),
+        );
+    }
+
+    #[test]
+    fn an_owned_entry_that_builds_no_program_has_no_census() {
+        let (_t, root, bringup_dir) = workspace("[system]\n", "project(entry_pkg)\n");
+        assert_eq!(
+            census_road(&root, &[], &bringup_dir, "img", &owned_image(), false).unwrap(),
+            CensusRoad::NoModel,
+        );
+        let why = paths(&root, &bringup_dir, &owned_image(), false).unwrap_err();
+        assert!(why.contains("no system model"), "{why}");
+    }
+
+    #[test]
+    fn a_model_road_image_reads_the_census_beside_its_model() {
+        let (_t, root, bringup_dir) = workspace("[system]\n", PROGRAM);
+        let image = ImageBlock::default();
+        assert_eq!(
+            census_road(&root, &[], &bringup_dir, "img", &image, false).unwrap(),
+            CensusRoad::Model,
+        );
+        // The model the image resolves to, where `nros sync` writes it: the
+        // workspace build candidate `ensure_model` finds a produced model at,
+        // not the bringup-relative path the image names.
+        let rel = image_model_rel(&bringup_dir, &image).unwrap();
+        let model = nros_orchestration_ir::model_location::model_search_paths(&bringup_dir, &rel)
+            .into_iter()
+            .find(|c| c.starts_with(root.join("build")))
+            .expect("a workspace build candidate");
+        std::fs::create_dir_all(model.parent().unwrap()).unwrap();
+        std::fs::write(&model, "").unwrap();
+        for host in [false, true] {
+            assert_eq!(
+                paths(&root, &bringup_dir, &image, host),
+                Ok(vec![census_path_for_model(&model)]),
+                "host = {host}: a host image reads the census of its model too"
+            );
+        }
+    }
+
+    #[test]
+    fn a_census_sized_leaf_reads_its_leaf_census() {
+        let t = tempfile::tempdir().unwrap();
+        let leaf = t.path().canonicalize().unwrap();
+        std::fs::write(
+            leaf.join("package.xml"),
+            "<package><name>p</name></package>\n",
+        )
+        .unwrap();
+        std::fs::write(
+            leaf.join("CMakeLists.txt"),
+            "find_package(Zephyr)\nproject(p)\nnano_ros_add_executable(p src/p.cpp ROS2_MAIN)\n",
+        )
+        .unwrap();
+        std::fs::write(
+            leaf.join("system.toml"),
+            "[system]\nname = \"p\"\n\n[image.zephyr]\nboard = \"mps2-an385-zephyr\"\n",
+        )
+        .unwrap();
+        let image = ImageBlock::default();
+        assert_eq!(
+            image_census_paths(&leaf, &[], "p", &leaf, "zephyr", &image, false).unwrap(),
+            Ok(vec![leaf_census_path(&leaf)]),
+        );
     }
 }
