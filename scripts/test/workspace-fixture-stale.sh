@@ -12,6 +12,8 @@ set -u
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "$script_dir/../.." && pwd)"
 cd "$repo_root" || exit 2
+# shellcheck source=scripts/lib/fixture-road.sh
+source "$repo_root/scripts/lib/fixture-road.sh"
 
 records=()
 while IFS= read -r line; do
@@ -23,13 +25,12 @@ done
 declare -A stamp_of=()
 signable=()
 for line in "${records[@]}"; do
-    IFS=$'\x1f' read -r id lang dir _bringup _entry build_subdir target_dir _codegen_out _defs <<< "$line"
+    IFS=$'\x1f' read -r id lang dir _bringup _entry build_subdir target_dir _codegen_out _defs \
+        _env _cargo _board _conf _image builder <<< "$line"
     [ -n "${id:-}" ] && [ -n "${dir:-}" ] || continue
-    if [ "$lang" = "rust" ]; then
-        stamp_dir="${target_dir:-target}"
-    else
-        stamp_dir="$build_subdir"
-    fi
+    # Issue 3163 -- the ROAD picks the stamp dir, as the build that wrote it
+    # did; choosing by language missed every Rust row on the cmake road.
+    stamp_dir="$(nros_ws_row_stamp_dir "$lang" "${builder:-}" "$build_subdir" "$target_dir")"
     if [ -z "$stamp_dir" ]; then
         echo "$id (missing stamp dir)"
         continue

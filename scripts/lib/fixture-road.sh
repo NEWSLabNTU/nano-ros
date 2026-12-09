@@ -23,3 +23,24 @@ nros_ws_row_road() {
         printf 'cmake\n'
     fi
 }
+
+# The directory a row's `.nros-workspace-fixture.<id>.inputsig` stamp lives in,
+# relative to the row's `dir` (issue 3163). It follows the ROAD, like the
+# artifacts beside it: cargo -> the row's `target_dir` (default `target`),
+# cmake -> its `build_subdir`. The fixture build writes the stamp here and the
+# staleness check reads it here; a reader that chose by LANGUAGE looked in
+# `target/` for a Rust row built on the cmake road and called every such row
+# missing. Its Python twin is `row_artifact_root` in
+# `scripts/build/fixtures-manifest.py` (`<dir>/<this>`), which the test-side
+# resolver reads; `check-workspace-fixture-road` holds the two to each other.
+#
+# Usage: nros_ws_row_stamp_dir <lang> <builder> <build_subdir> <target_dir>
+#        (prints the dir, empty when the row names none)
+nros_ws_row_stamp_dir() {
+    local lang="${1-}" builder="${2-}" build_subdir="${3-}" target_dir="${4-}"
+    if [ "$(nros_ws_row_road "$lang" "$builder")" = cargo ]; then
+        printf '%s\n' "${target_dir:-target}"
+    else
+        printf '%s\n' "$build_subdir"
+    fi
+}

@@ -18,7 +18,16 @@ a shape cannot hide a broken arm. The Rust twin
 (`nros_tests::fixtures::migrated_leaf::road`) has a unit test over that same
 table.
 
-Buildless, about 0.3 s. It self-tests its comparison on every run: a twin that
+Issue 3163 -- the same road also picks where a row's
+`.nros-workspace-fixture.<id>.inputsig` stamp lives (`nros_ws_row_stamp_dir`,
+the same file): the fixture build wrote it by road while
+`workspace-fixture-stale.sh` read it by LANGUAGE, so the six Rust rows on the
+cmake road always read "missing" and stopped the tier-2 nightly at its
+staleness check. So this also checks, for every row, that the stamp dir is the
+row's artifact root (`row_artifact_root` in `fixtures-manifest.py`, what the
+test-side resolver reads) or inside it, over a road x language table as well.
+
+Buildless, about 0.5 s. It self-tests both comparisons on every run: a twin that
 disagrees on one row must be reported.
 """
 from __future__ import annotations
@@ -41,6 +50,20 @@ TABLE = [
     ("cpp", "cargo", "cargo"),
     ("rust", "cmake", "cmake"),
     ("mixed", "cmake", "cmake"),
+]
+
+
+# (lang, builder, build_subdir, target_dir, stamp dir): road x language.
+STAMP_TABLE = [
+    ("rust", "", "b", "t", "t"),
+    ("rust", "", "b", "", "target"),
+    ("rust", "cmake", "b", "t", "b"),
+    ("c", "", "b", "t", "b"),
+    ("c", "cargo", "b", "t", "t"),
+    ("cpp", "cargo", "b", "", "target"),
+    ("cpp", "", "b", "", "b"),
+    ("mixed", "", "b", "t", "b"),
+    ("mixed", "cmake", "b", "t", "b"),
 ]
 
 
@@ -82,6 +105,64 @@ def disagreements(rows, bash, python) -> list[str]:
     return found
 
 
+def bash_stamp_dirs(rows: list[tuple[str, str, str, str]]) -> list[str]:
+    """`nros_ws_row_stamp_dir` over (lang, builder, build_subdir, target_dir), one bash process."""
+    script = (
+        f'source "{ROOT}/scripts/lib/fixture-road.sh"\n'
+        "while IFS=$'\\x1f' read -r l b s t; do "
+        'printf "%s\\n" "$(nros_ws_row_stamp_dir "$l" "$b" "$s" "$t")"; done\n'
+    )
+    stdin = "".join(SEP.join(r) + "\n" for r in rows)
+    out = subprocess.run(
+        ["bash", "-c", script], input=stdin, capture_output=True, text=True, check=True
+    ).stdout.split("\n")[: len(rows)]
+    if len(out) != len(rows):
+        raise RuntimeError(f"bash answered {len(out)} of {len(rows)} stamp rows")
+    return out
+
+
+def stamp_problems(table, rows, roots, stamp) -> list[str]:
+    """table: (lang, builder, build_subdir, target_dir, want). rows: manifest
+    records (fields split). roots: id -> artifact root. One line per problem."""
+    found = []
+    got = stamp([t[:4] for t in table])
+    for t, g in zip(table, got):
+        if g != t[4]:
+            found.append(f"table lang={t[0]!r} builder={t[1]!r}: stamp dir {g!r}, want {t[4]!r}")
+    got = stamp([(f[1], f[14], f[5], f[6]) for f in rows])
+    for f, g in zip(rows, got):
+        root = roots.get(f[0])
+        if root is None:
+            continue
+        where = f"{f[2].rstrip('/')}/{g}" if g else ""
+        if root and (where == root or where.startswith(root + "/")):
+            continue
+        # Issue 2837: a scaffold row's cmake build dir is asked of the CLI only
+        # once the project exists, so before that it names no stamp dir.
+        if not g and f[0].startswith("scaffold-"):
+            continue
+        found.append(f"row {f[0]} (lang {f[1]}, builder {f[14] or '-'}): stamp in "
+                     f"{where or '(none)'}, artifact root {root or '(none)'}")
+    return found
+
+
+def manifest_records() -> list[list[str]]:
+    out = subprocess.run(
+        [sys.executable, str(ROOT / "scripts/build/fixtures-manifest.py"), "list-workspaces", "--for-probe"],
+        capture_output=True, text=True, check=True,
+    ).stdout
+    return [rec.split(SEP) + [""] * 15 for rec in out.splitlines()]
+
+
+def artifact_roots() -> dict[str, str]:
+    out = subprocess.run(
+        [sys.executable, str(ROOT / "scripts/build/fixtures-manifest.py"), "coords"],
+        capture_output=True, text=True, check=True,
+    ).stdout
+    return {f[5]: f[6] for f in (l.split(SEP) for l in out.splitlines())
+            if f[0] == "workspace_fixture" and len(f) > 6}
+
+
 def manifest_rows():
     out = subprocess.run(
         [sys.executable, str(ROOT / "scripts/build/fixtures-manifest.py"), "list-workspaces"],
@@ -111,6 +192,20 @@ def self_test(python) -> int:
     if not disagreements(table, broken, python):
         print("check-workspace-fixture-road --self-test: FAILED — a twin that disagrees was not reported")
         return 1
+    found = stamp_problems(STAMP_TABLE, [], {}, bash_stamp_dirs)
+    if found:
+        print("check-workspace-fixture-road --self-test: the stamp dir disagrees with the table:")
+        for line in found:
+            print(f"  {line}")
+        return 1
+    # Negative control: issue 3163's reader, which chose the stamp dir by
+    # language, must be caught on the table and on a Rust row on the cmake road.
+    def by_lang(rows):
+        return [(t or "target") if lang == "rust" else s for lang, _b, s, t in rows]
+    rust_on_cmake = ["r1", "rust", "ws", "", "", "build-x", "", "", "", "", "", "", "", "", "cmake"]
+    if not stamp_problems(STAMP_TABLE, [rust_on_cmake], {"r1": "ws/build-x"}, by_lang):
+        print("check-workspace-fixture-road --self-test: FAILED — a language-keyed stamp dir was not reported")
+        return 1
     return 0
 
 
@@ -134,9 +229,29 @@ def main() -> int:
             "scripts/build/workspace-fixture-units.py must answer alike."
         )
         return 1
+    # One spelling: the writer and the reader of the stamp both call the helper.
+    users = ["scripts/build/workspace-fixtures-build.sh", "scripts/test/workspace-fixture-stale.sh"]
+    missing = [u for u in users if "nros_ws_row_stamp_dir" not in (ROOT / u).read_text()]
+    if missing:
+        print("check-workspace-fixture-road: these choose a stamp dir without "
+              "`nros_ws_row_stamp_dir` (issue 3163): " + ", ".join(missing))
+        return 1
+    records = manifest_records()
+    found = stamp_problems(STAMP_TABLE, records, artifact_roots(), bash_stamp_dirs)
+    if found:
+        print("check-workspace-fixture-road: a row's stamp dir is not its artifact root:\n")
+        for line in found:
+            print(f"  {line}")
+        print(
+            "\nIssue 3163: the fixture build and the staleness check find the stamp "
+            "through `nros_ws_row_stamp_dir` (scripts/lib/fixture-road.sh), by ROAD, "
+            "and it must land in the root `row_artifact_root` names."
+        )
+        return 1
     print(
         f"check-workspace-fixture-road: OK ({len(rows)} manifest row(s) and "
-        f"{len(TABLE)} table case(s), bash and Python agree)"
+        f"{len(TABLE)} table case(s), bash and Python agree; {len(records)} stamp "
+        f"dir(s) and {len(STAMP_TABLE)} road x language case(s) match the artifact roots)"
     )
     return 0
 

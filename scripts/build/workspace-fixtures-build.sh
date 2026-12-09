@@ -679,12 +679,9 @@ build_workspace() {
             fi
         fi
 
+        # Issue 3163 -- one spelling, shared with workspace-fixture-stale.sh.
         local stamp_dir
-        if [ "$road" = "cargo" ]; then
-            stamp_dir="${target_dir:-target}"
-        else
-            stamp_dir="$build_subdir"
-        fi
+        stamp_dir="$(nros_ws_row_stamp_dir "$lang" "$builder" "$build_subdir" "$target_dir")"
         # Issue 1862 -- a file the build left here unignored is a signature
         # input, so it would re-stale every row built from this dir before
         # this one. Refuse the row rather than stamp it.
