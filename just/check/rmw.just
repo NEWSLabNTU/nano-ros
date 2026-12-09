@@ -762,3 +762,16 @@ rmw-agnostic:
 [group('needs:cmake')]
 px4-uorb-nuttx-compile:
     @python3 scripts/check/check-px4-uorb-nuttx-compile.py
+
+# guideline: none -- issue 3159's regression guard for one driver defect; no guideline states it
+# Issue 3159 — every `uart_fifo_fill(` in the zenoh-pico source nano-ros builds
+# takes its length from `_z_serial_fill_len(...)`, capped at
+# `_Z_ZEPHYR_SERIAL_FIFO_FILL_MAX` (<= 255). Zephyr 3.7's `uart_stm32` counts a
+# fill in a `uint8_t` and loops while TXE stays set with interrupts locked, so
+# a longer chunk never returns where TXE re-asserts at once (Renode's USART):
+# the Nucleo twin locked up in the TX ISR on a 367-byte frame. Scans all of
+# `src/`, fails on a tree with no call at all, and records NOT VERIFIED where
+# the source is not provisioned (the push lane). Buildless; self-tests.
+[private]
+zephyr-uart-fill-cap:
+    @python3 scripts/check/check-zephyr-uart-fill-cap.py

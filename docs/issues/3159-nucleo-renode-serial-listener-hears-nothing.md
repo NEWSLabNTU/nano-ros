@@ -126,9 +126,8 @@ From the tier-2 job logs of every `run-matrix` run from 2026-11-28 to
 - **Not the runner:** `release/nros12` passed this cell on the 241 runner in
   runs 47015632961 (12-03) and 47630446431 (12-06), and that branch forks main at
   `7b81934ce6` (2026-12-01 20:52Z), just after `b489f2b76b`. Every run on both
-  runners resolved the same router path,
-  `/opt/ros/humble/lib/rmw_zenoh_cpp/rmw_zenohd`. The log does not print its
-  package version.
+  runners resolved the same router, the `rmw_zenohd` of the host's ROS
+  Humble install. The log does not print its package version.
 
 So the change is in `b489f2b76b..a0f3e0ee48`.
 
