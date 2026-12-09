@@ -214,7 +214,25 @@ Measured before R1 and after R4. Each item says which metric it moves.
     runner (`big`) in run 48309917417. Both jobs ran on `nano-ros-runner-newslab-118-server`,
     each in its own container, and job 2 saw none of job 1's files, the planted 0755 tree
     included. With 241's two runners, that is the isolation acceptance on every runner.
-  - Open: measure the tier-1 cost on 241 and 118 (a clean sample against the warm median).
+  - **The tier-1 cost, measured** (2026-12-10, nros 118, from the `tier 1 (cells)` job timings
+    of `run-matrix.yml` since 2026-11-20). Since the rollouts, tier 1 has run only on 118's
+    runner (`nros-big`). 241's runners have run no tier-1 job since 2026-12-03, so the clean
+    sample is 118's. The two numbers per job are the `just build tier1` step and the whole
+    job.
+    - **Warm** (118's persistent tree, before its 2026-12-08 rollout; the 7 jobs whose build
+      step finished): build median **34.1 min** (22.2–42.0), job median **47.2 min**.
+    - **Clean, with the shared cache for Rust, C and C++** (after the rollout; C/C++ through
+      af3abe8da3, on main since 2026-12-07): run 48068636267, build **53.1 min**, job 69.7 min;
+      run 48243075482, build **45.1 min**, job 58.8 min.
+    - So a clean tree costs **+11 to +19 min of build (+32 % to +56 %)** against the warm
+      median. That is the price of starting every job clean (the user's 2026-12-05 ruling).
+    - Not measured: clean with the Rust-only cache. 118's first clean job (run 48001059811)
+      stopped at the disk floor at 37.9 min, before the retired tree was removed, and every
+      later job already had the C/C++ launcher.
+    - 241's warm baseline of 104 min (26 runs) was measured on a busier host and is not
+      comparable with 118's 34.1. Each host is set against itself here.
+    - Next lever on that gap: the shared cache's cross-host hits (#5678's `xhit-` manifests)
+      and the registry crates' target-dir key (#6071).
 
 ### W6 — R3: shared compiler cache synced through the lab NAS (D5)
 
