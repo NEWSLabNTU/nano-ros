@@ -10,7 +10,7 @@ found: 2026-11-14
 migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5748
 ---
 
-**Home: [RFC-0073](../design/0073-platform-clock-nanoseconds-and-resolution.md)
+**Home: [RFC-0073](../../design/0073-platform-clock-nanoseconds-and-resolution.md)
 "Open questions"**
 
 ## What is open

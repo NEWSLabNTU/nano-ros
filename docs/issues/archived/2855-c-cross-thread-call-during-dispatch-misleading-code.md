@@ -71,7 +71,7 @@ lock on an `rclc_executor_t`, and no phase plans that API. The executor's
 lock is installed today only by the C++ context
 (`nros_cpp_executor_set_lock`) and by the board level runners: RFC-0108's
 "As built in P10" table of runners, each with its lock and thread identity
-([RFC-0108](../design/0108-executor-preemption-levels.md)). None of those
+([RFC-0108](../../design/0108-executor-preemption-levels.md)). None of those
 reaches an `rclc_executor_t` that the C API opened, so a second thread
 cannot call into a spinning C executor.
 

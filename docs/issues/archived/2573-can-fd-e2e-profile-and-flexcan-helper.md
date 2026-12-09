@@ -13,7 +13,7 @@ migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/3761
 
 GitHub: NEWSLabNTU/nano-ros#3761
 
-**Home: [phase-560](../roadmap/phase-560-contract-revision-follow.md)** W7,
+**Home: [phase-560](../../roadmap/phase-560-contract-revision-follow.md)** W7,
 whose end-to-end protection addition (T7) is the image's to check; the FlexCAN
 helper is board work that rides with it. L4 plan item NR-6 (exit criterion
 FC8). Usable on the K344 now.

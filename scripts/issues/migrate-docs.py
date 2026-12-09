@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import json
 import os
+import posixpath
 import re
 import subprocess
 import sys
@@ -49,6 +50,32 @@ NEXT = re.compile(r"^#{2,3} ", re.M)
 TRACKING = re.compile(r"^\*\*Tracking:\*\* #(\d+)\s*$", re.M)
 TITLE = re.compile(r"^# .*\n", re.M)
 FM_STATUS = re.compile(r"^status:\s*\S+\s*$", re.M)
+
+
+
+# A markdown link target: `](target)` or `](target "title")`.
+LINK = re.compile(r"\]\(([^)\s]+)((?:\s+\"[^\"]*\")?)\)")
+
+
+def relink(text: str, old_dir: str, new_dir: str, moved: dict[str, str]) -> str:
+    """Rebase every RELATIVE link of a file moved from `old_dir` to `new_dir`
+    (repo-relative directories), so each still names what it named. A target
+    that moves in the same run (`moved`: old repo path -> new) follows it.
+    URLs, in-page anchors and absolute paths are left alone. Without this the
+    68 files archived on 2026-12-10 gained 48 dead links (`../roadmap/x.md`
+    from docs/issues/archived/ is docs/issues/roadmap/x.md)."""
+    def fix(m: re.Match) -> str:
+        target, title = m.group(1), m.group(2)
+        if re.match(r"[a-z][a-z0-9+.-]*:", target) or target.startswith(("#", "/")):
+            return m.group(0)
+        path, frag = (target.split("#", 1) + [""])[:2]
+        if not path:
+            return m.group(0)
+        was = posixpath.normpath(posixpath.join(old_dir, path))
+        now = moved.get(was, was)
+        rel = posixpath.relpath(now, new_dir)
+        return f"]({rel}{'#' + frag if frag else ''}{title})"
+    return LINK.sub(fix, text)
 
 
 def read_migrated(path: Path) -> tuple[dict[str, int], dict[int, int]]:
@@ -170,9 +197,13 @@ def run(plan: list[dict], apply: bool, root: Path = ROOT, git_mv=None) -> int:
         return 0
     mv = git_mv or (lambda a, b: subprocess.run(["git", "-C", str(root), "mv", str(a), str(b)],
                                                 check=True))
+    moved = {str((src.parent / src.name).relative_to(root)):
+             str((src.parent / "archived" / src.name).relative_to(root)) for src, _ in moves}
     for src, n in moves:
         dst = src.parent / "archived" / src.name
-        src.write_text(migrate_issue_file(src.read_text(encoding="utf-8"), n), encoding="utf-8")
+        text = migrate_issue_file(src.read_text(encoding="utf-8"), n)
+        text = relink(text, str(src.parent.relative_to(root)), str(dst.parent.relative_to(root)), moved)
+        src.write_text(text, encoding="utf-8")
         mv(src, dst)
     for p, new, _, _ in rewrites:
         p.write_text(new, encoding="utf-8")
@@ -195,6 +226,15 @@ def self_test() -> int:
            "### H2 — c\n\n- **Status:** BLOCKED (x)\n\n## Order\n\n- **Status:** kept\n")
     issue = "---\nid: 0901\ntitle: t\nstatus: open\n---\n\nbody\n"
     checks = []
+    moved_doc = ("[a](../roadmap/phase-1-x.md#w2) [b](archived/y.md) [c](z.md) "
+                 "[d](https://x.org/a.md) [e](#top) [f](../patches/p.patch \"t\")")
+    relinked = relink(moved_doc, "docs/issues", "docs/issues/archived",
+                      {"docs/issues/z.md": "docs/issues/archived/z.md"})
+    checks += [
+        ("a moved file's relative links still name what they named",
+         relinked == "[a](../../roadmap/phase-1-x.md#w2) [b](y.md) [c](z.md) "
+                     "[d](https://x.org/a.md) [e](#top) [f](../../patches/p.patch \"t\")"),
+    ]
     new, how = add_tracking(doc, 7)
     new2, n = strip_item_status(new)
     checks += [

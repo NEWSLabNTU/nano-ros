@@ -66,8 +66,8 @@ when choosing the FreeRTOS port server for phase-575 W5.
 
 ## Related
 
-- [phase-575 W5](../roadmap/phase-575-r5f-out-of-tree-board.md): the FreeRTOS
+- [phase-575 W5](../../roadmap/phase-575-r5f-out-of-tree-board.md): the FreeRTOS
   port's preemptive server, which does not depend on this.
-- [RFC-0052](../design/0052-system-model-rtos-mapper.md): the budget dimension and its common backend.
-- [Issue 0736](archived/0736-realtime-tiers-timer-overrun-red-on-main.md): the earlier fix that stopped charging the inter-spin gap as
+- [RFC-0052](../../design/0052-system-model-rtos-mapper.md): the budget dimension and its common backend.
+- [Issue 0736](0736-realtime-tiers-timer-overrun-red-on-main.md): the earlier fix that stopped charging the inter-spin gap as
   consumption.

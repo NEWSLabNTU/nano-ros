@@ -271,14 +271,14 @@ things the bench showed beside that:
 - **A fitting sample refused as too large.** At 65,527 to 65,531 bytes, about
   1 publish in 15 returned `MessageTooLarge` on the after build. The window
   was only part full, so the refusal was transient: issue
-  [3078](archived/3078-xrce-fragmented-sample-refused-as-too-large.md), which
+  [3078](3078-xrce-fragmented-sample-refused-as-too-large.md), which
   predates this issue (it read `PublishFailed` before 492cd6450d stopped
   nros-node flattening publish errors) and is fixed on this branch: those
   refusals are `WouldBlock` now.
 - **A stall at 65,531 bytes**, 2 of 26 runs: three `Ok` publishes never
   delivered and the window stayed full. It did not recur in 10 runs with the
   Agent at `-v6`. Filed as
-  [issue 3079](archived/3079-xrce-large-sample-stall-ok-publish-not-delivered.md)
+  [issue 3079](3079-xrce-large-sample-stall-ok-publish-not-delivered.md)
   and now folded in below ("Folded in: issue 3079"), which also records one 65,000-byte run that received none of 5 `Ok`
   publishes and did not recur in 15 more.
 

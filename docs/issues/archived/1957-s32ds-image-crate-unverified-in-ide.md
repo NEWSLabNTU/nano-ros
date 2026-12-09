@@ -10,7 +10,7 @@ related: [issue-1297, phase-478]
 migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5734
 ---
 
-**Home: [phase-478](../roadmap/phase-478-island-developer-experience-findings.md)** — rehomed 2026-10-19 when phase-506 was archived; building the island's image in its IDE is that phase's subject. Phase-506 W4c ([archived](../roadmap/archived/phase-506-api-crates-carry-only-the-api.md)) records how it got here.
+**Home: [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md)** — rehomed 2026-10-19 when phase-506 was archived; building the island's image in its IDE is that phase's subject. Phase-506 W4c ([archived](../../roadmap/archived/phase-506-api-crates-carry-only-the-api.md)) records how it got here.
 
 ## What
 

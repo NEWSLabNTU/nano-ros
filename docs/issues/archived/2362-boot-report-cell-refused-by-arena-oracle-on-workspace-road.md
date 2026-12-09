@@ -10,7 +10,7 @@ related: [1036, 0900, phase-531]
 migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5739
 ---
 
-**Home: [phase-531 W6](../roadmap/phase-531-workspace-first-project-layout.md)**, batch 8.
+**Home: [phase-531 W6](../../roadmap/phase-531-workspace-first-project-layout.md)**, batch 8.
 **W6 acceptance (the W2 allowlists empty) is blocked on this decision.**
 
 ## What happened
