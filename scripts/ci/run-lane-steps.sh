@@ -9,6 +9,13 @@
 # `just/ci.just` makes for feedback — and the table at the end names what that
 # withdrew, so a red count is never read as a coverage report (issue 0952).
 #
+# A MEASUREMENT step is the exception: its recipe carries
+# `[metadata("lane-step", "measurement", "<why>")]`, and it runs even after an
+# earlier step went red, reporting its own verdict. The lane still fails at its
+# first red. `check::max-frame` is one: both run-matrix runs the 2968
+# stale-row PR needed (48001059811, 48068636267) stopped at a red `test-all`
+# and so measured no frame at all.
+#
 # WHY THIS EXISTS. `host-tests` ran `just ci tier1` for 75 minutes on
 # 2026-10-04 (run 37176625915) and the ceiling killed it. Its 5 579-line log had
 # no timestamp anywhere, so "where did the time go" was answerable only by
@@ -97,6 +104,20 @@ if [ "$_share_rc" -ne 0 ]; then
 fi
 eval "$_share"
 unset _share _share_rc
+
+# Which steps are MEASUREMENTS, asked of `just` (the recipe's metadata), never
+# parsed out of a justfile. An unreadable answer keeps the old rule, every step
+# stops at the first red, and says so.
+declare -A measure=()
+_lib="$(cd "$(dirname "${BASH_SOURCE[0]}")/../lib" && pwd)"
+if _m="$(just --dump --dump-format json 2>/dev/null \
+        | python3 "$_lib/lane_step_markers.py" measurement "${steps[@]}" 2>/dev/null)"; then
+    for s in $_m; do measure[$s]=1; done
+else
+    printf 'ci %s: could not ask `just` which steps are measurements; every step\n' "$lane" >&2
+    printf '  stops at the first red, as before.\n' >&2
+fi
+unset _lib _m
 declare -a verdict=() took=()
 failed_at=-1
 current=-1
@@ -111,7 +132,7 @@ _lane_stopped() {
 }
 trap _lane_stopped EXIT
 for i in "${!steps[@]}"; do
-    if [ "$failed_at" -ge 0 ]; then
+    if [ "$failed_at" -ge 0 ] && [ -z "${measure[${steps[$i]}]:-}" ]; then
         verdict[$i]="NOT RUN"
         took[$i]="-"
         continue
@@ -124,7 +145,10 @@ for i in "${!steps[@]}"; do
     t0=$(date +%s)
     current=$i
     if NROS_LANE_STEP_TAG="$(printf 'ci %s [%d/%d] %s' "$lane" $((i + 1)) "$n" "${steps[$i]}")" \
-        nros_guard_lane "ci-$lane" just "${steps[$i]}"; then verdict[$i]="ok"; else verdict[$i]="FAILED"; failed_at=$i; fi
+        nros_guard_lane "ci-$lane" just "${steps[$i]}"; then verdict[$i]="ok"; else
+        verdict[$i]="FAILED"
+        [ "$failed_at" -ge 0 ] || failed_at=$i
+    fi
     dt=$(( $(date +%s) - t0 ))
     took[$i]="$(fmt_dur "$dt")"
     mark "$(printf '<== ci %s [%d/%d] %s — %s after %s (at %s)' \
@@ -134,18 +158,26 @@ total=$(( $(date +%s) - lane_start ))
 
 printf '\n==> ci %s: step timings\n' "$lane"
 for i in "${!steps[@]}"; do
-    printf '  %-8s %10s  %s\n' "${verdict[$i]}" "${took[$i]}" "${steps[$i]}"
+    note=""
+    if [ "$failed_at" -ge 0 ] && [ "$i" -gt "$failed_at" ] && [ -n "${measure[${steps[$i]}]:-}" ]; then
+        note="  (measurement: ran after the red)"
+    fi
+    printf '  %-8s %10s  %s%s\n' "${verdict[$i]}" "${took[$i]}" "${steps[$i]}" "$note"
 done
 printf '  %-8s %10s\n' "total" "$(fmt_dur "$total")"
 
 if [ "$failed_at" -lt 0 ]; then
     exit 0
 fi
-skipped=$(( n - failed_at - 1 ))
+skipped=0
+for i in "${!steps[@]}"; do
+    [ "${verdict[$i]}" = "NOT RUN" ] && skipped=$((skipped + 1))
+done
 printf '\nci %s FAILED at step %d of %d (%s).\n' "$lane" $((failed_at + 1)) "$n" "${steps[$failed_at]}"
 if [ "$skipped" -gt 0 ]; then
     printf '  %d step(s) did NOT run. This lane stops at the first failure, so a red\n' "$skipped"
-    printf '  step WITHDRAWS every step after it, and nothing below it was measured.\n'
+    printf '  step WITHDRAWS every step after it but its measurements, and nothing\n'
+    printf '  marked NOT RUN was measured.\n'
     printf '  A red count is not a coverage report (issue 0952).\n'
 fi
 exit 1

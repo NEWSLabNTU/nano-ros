@@ -893,7 +893,11 @@ stack-floor-table:
 # (32-bit ARM images); no report at all FAILS, never OK. Needs built fixtures,
 # so it is a step after the fixture build of `just ci` matrix/nightly/full --
 # tier 1 builds no ARM image.
+# It is a MEASUREMENT (`lane-step`): a lane runs it even after an earlier step
+# went red, because a red `test-all` is when the frame data is wanted most, and
+# run-matrix 48001059811 and 48068636267 both withdrew it that way.
 [metadata("tier", "exempt", "needs built 32-bit ARM fixtures; a step of `just ci` matrix/matrix-nightly/full after the fixture build (issue 2815)")]
+[metadata("lane-step", "measurement", "frame sizes of the images the lane built; read them whatever test-all said")]
 max-frame:
     @python3 scripts/check-max-frame.py
 
