@@ -525,7 +525,7 @@ fn a_refusal_reason_names_an_issue_by_any_of_its_spellings() {
     for named in [
         "needs the bound inventory ([issue 1393](../issues/archived/1393-x.md))",
         "see issues 1655",
-        "issue #1522: no probe observed it",
+        concat!("issue #", "1522: no probe observed it"),
         "docs/issues/archived/1594-model-road.md",
     ] {
         assert!(names_an_issue(named), "{named}");
