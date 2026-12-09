@@ -1,7 +1,9 @@
 ---
 id: 3164
 title: "`nros build` hands its caller's GIT_DIR to cargo, cmake and west, so a Zephyr build under `git bisect run` or a git hook fails in west"
-status: open
+status: resolved
+resolved: 2026-12-09
+resolved_in: "every build-tool spawn in the CLI clears the repository-local git variables through issue 1659's helper, at the handoff and at each literal spawn, and check-hook-repo-side-effects refuses a bare one"
 type: bug
 severity: medium
 area: [build, zephyr]
@@ -82,3 +84,29 @@ siblings is `git grep -n 'Command::new("\(cmake\|west\|cargo\)")'` under
 
 `git bisect run` over a Zephyr `nros build` in a linked worktree configures, and
 a test holds the handoff to clearing the inherited git environment.
+
+## Resolution (2026-12-09)
+
+The one helper, `nros_build_paths::git_env::nros_clear_inherited_git_env`
+(issue 1659's), now runs at every build-tool spawn the CLI makes:
+
+- `builder/handoff.rs` gains `build_tool_command(program)`, `Command::new`
+  plus the clear. `Handoff::command()` and `prepared()` share one base, so
+  `run_inherited`, the wait proxy and every `.command()` caller clear too;
+  the clear runs before the handoff's own env, so a git variable a handoff
+  sets on purpose survives.
+- Every literal cmake, west, cargo, ninja and in-workspace bash spawn in
+  nros-cli-core goes through it (the census, `nros setup`'s west init and
+  update, update, ws, drift, the metadata build and cmake probe, the project
+  lock, the Zephyr patch set), and cargo-nano-ros' `cargo build` clears too.
+  Version probes, `cargo metadata`, built images, `nros` re-invoking itself
+  and user-defined commands are left alone, each for a stated reason.
+- `check-hook-repo-side-effects` refuses a literal build-tool
+  `Command::new` in shipped CLI sources that does not clear on the same
+  line, with a negative control.
+
+Test: `a_build_tool_never_sees_the_callers_git_repository` sets `GIT_DIR`,
+`GIT_WORK_TREE` and `GIT_INDEX_FILE` on a re-run of its own binary and
+spawns through `command()`, `run_inherited` and `wait`: all three see none,
+while a plain `Command` in the same child sees all three. Deleting the clear
+fails it.
