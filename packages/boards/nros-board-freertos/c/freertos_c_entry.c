@@ -111,15 +111,39 @@ static int semihosting_open(const char* path, int mode) {
     return result;
 }
 
-/* Called from app_task_entry before app_main to initialise semihosting I/O. */
-static void semihosting_stdio_init(void) {
-    /* Open ":tt" in write mode (mode=4) for stdout */
+/* ---- The board's stdio and exit (issue #6042) ----
+ *
+ * Three WEAK hooks whose defaults are semihosting, as this file always did, so
+ * QEMU and every board that keeps them are unchanged. A board on silicon
+ * defines them over its own console: with no debugger attached, the first
+ * semihosting call stops the core before `app_main` runs.
+ *
+ *   nros_board_freertos_stdio_init()          before app_main: open stdout
+ *   nros_board_freertos_stdout_write(b, n)    what `_write` (printf) sends
+ *   nros_board_freertos_exit(code)            after app_main returns
+ *
+ * The family's own messages go through `nros_board_freertos_console_write`
+ * (freertos_hooks.c, weak too), so a board that defines all four makes no
+ * semihosting call from reset to app_main and back. */
+void nros_board_freertos_console_write(const char* s);
+
+/* Called from app_task_entry before app_main. Default: open ":tt" in write
+ * mode (mode=4) for stdout. */
+__attribute__((weak)) void nros_board_freertos_stdio_init(void) {
     sh_stdout_handle = semihosting_open(":tt", 4);
 }
 
 /* Provides printf() output on QEMU via ARM semihosting SYS_WRITE (0x05).
  * This overrides the stub in libnosys (which returns -1). */
 int _write(int fd, const char* buf, int count) {
+    (void)fd;
+    extern int nros_board_freertos_stdout_write(const char* buf, int count);
+    return nros_board_freertos_stdout_write(buf, count);
+}
+
+/* Default: SYS_WRITE to the handle `nros_board_freertos_stdio_init` opened,
+ * SYS_WRITE0 before it. Returns the bytes written. */
+__attribute__((weak)) int nros_board_freertos_stdout_write(const char* buf, int count) {
     int sh_fd = sh_stdout_handle;
     if (sh_fd < 0) {
         /* Fallback before init: use SYS_WRITE0 (goes to stderr/debug) */
@@ -137,7 +161,6 @@ int _write(int fd, const char* buf, int count) {
         }
         return count;
     }
-    (void)fd;
     uint32_t args[3] = {(uint32_t)sh_fd, (uint32_t)buf, (uint32_t)count};
     uint32_t result;
     __asm__ volatile("mov r0, #0x05\n"
@@ -146,6 +169,29 @@ int _write(int fd, const char* buf, int count) {
                      : "r"(args)
                      : "r0", "r1", "memory");
     return count - (int)result;
+}
+
+/* Called once app_main has returned, with its status. A board that cannot
+ * report an exit may simply return: the app task then parks.
+ *
+ * Default: semihosting, carrying the app's status (issue 1770).
+ *
+ * `SYS_EXIT_EXTENDED` (0x20), whose argument is a block
+ * `{ reason, subcode }` on every architecture. This was `SYS_EXIT` (0x18)
+ * with that same block — the A64 calling convention. On A32/T32 `SYS_EXIT`
+ * takes the REASON itself in `r1`, so QEMU read the block's ADDRESS as the
+ * reason, found it was not `ADP_Stopped_ApplicationExit`, and exited 1
+ * whatever the app did (QEMU `arm-compat-semi.c`; measured: a C
+ * service-client that completed and printed `Goodbye!` exited QEMU with 1).
+ * With the extended call QEMU exits with the subcode: 0 iff the app
+ * succeeded. */
+__attribute__((weak)) void nros_board_freertos_exit(int code) {
+    uint32_t exit_args[2] = {0x20026, /* ADP_Stopped_ApplicationExit */
+                             (uint32_t)code};
+    __asm__ volatile("mov r0, #0x20\nmov r1, %0\n" NROS_SEMIHOST_TRAP
+                     :
+                     : "r"(exit_args)
+                     : "r0", "r1", "memory");
 }
 
 /* ---- Time and sleep for the hosted C++ library ----
@@ -518,7 +564,7 @@ static void app_task_entry(void* arg) {
     if (nros_freertos_init_network(NROS_APP_CONFIG.network.mac, NROS_APP_CONFIG.network.ip,
                                    NROS_APP_CONFIG.network.netmask,
                                    NROS_APP_CONFIG.network.gateway) != 0) {
-        semihosting_write0("Network init failed\n");
+        nros_board_freertos_console_write("Network init failed\n");
         for (;;) {
         }
     }
@@ -526,7 +572,7 @@ static void app_task_entry(void* arg) {
     /* Wait for tcpip_thread to run and netif to come up */
     vTaskDelay(pdMS_TO_TICKS(2000));
 
-    semihosting_write0("Network ready\n");
+    nros_board_freertos_console_write("Network ready\n");
 
     /* Create poll task. 256 words = 1 KB stack is enough for the
      * `nros_freertos_poll_network` busy loop. */
@@ -557,7 +603,7 @@ static void app_task_entry(void* arg) {
     /* Initialise semihosting stdio so printf() routes to QEMU stdout.
      * Disable buffering so output is visible immediately (important for
      * test harnesses that capture stdout from QEMU processes). */
-    semihosting_stdio_init();
+    nros_board_freertos_stdio_init();
     setvbuf(stdout, NULL, _IONBF, 0);
 
     nros_platform_register_log_writer(board_log_writer, NULL);
@@ -588,25 +634,7 @@ static void app_task_entry(void* arg) {
     report_app_stack_peak();
     report_heap_peak();
 
-    /* Semihosting exit, carrying the app's status (issue 1770).
-     *
-     * `SYS_EXIT_EXTENDED` (0x20), whose argument is a block
-     * `{ reason, subcode }` on every architecture. This was `SYS_EXIT` (0x18)
-     * with that same block — the A64 calling convention. On A32/T32 `SYS_EXIT`
-     * takes the REASON itself in `r1`, so QEMU read the block's ADDRESS as the
-     * reason, found it was not `ADP_Stopped_ApplicationExit`, and exited 1
-     * whatever the app did (QEMU `arm-compat-semi.c`; measured: a C
-     * service-client that completed and printed `Goodbye!` exited QEMU with 1).
-     * With the extended call QEMU exits with the subcode: 0 iff the app
-     * succeeded. */
-    {
-        uint32_t exit_args[2] = {0x20026, /* ADP_Stopped_ApplicationExit */
-                                 (uint32_t)s_app_exit_code};
-        __asm__ volatile("mov r0, #0x20\nmov r1, %0\n" NROS_SEMIHOST_TRAP
-                         :
-                         : "r"(exit_args)
-                         : "r0", "r1", "memory");
-    }
+    nros_board_freertos_exit(s_app_exit_code);
     for (;;) {
     }
 }
