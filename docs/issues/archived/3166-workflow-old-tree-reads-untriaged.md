@@ -1,7 +1,9 @@
 ---
 id: 3166
 title: "check-history-object-reads holds workflows to the fetch rule only: four workflow git reads were never triaged against issue 2442's old-tree rule, and one is a shell-reader false positive"
-status: open
+status: resolved
+resolved: 2026-12-10
+resolved_in: "the shell reader ends a git invocation at an unquoted `;`, `&`, `|` or `)` whatever the spacing; the three justified workflow reads are EXEMPT rows with their reasons; workflows are held to the whole old-tree rule"
 type: tech-debt
 severity: low
 area: [ci, tooling]
@@ -42,3 +44,31 @@ The second is why #5727 holds workflows to the fetch rule only.
    in the same job changes the answer.
 3. **Rule.** `classify_for`'s workflow carve-out goes, so workflows are held to
    the whole rule like scripts and recipes.
+
+## Resolution (2026-12-10)
+
+1. **Parser.** `_sh_command` cuts the invocation at the first `;`, `&`, `|`
+   or `)` that is not quoted and not inside a `$(...)` among the arguments.
+   The old `re.split` wanted whitespace on both sides of the operator, so
+   `git diff --cached --quiet; then` read `then` as a revision. New
+   self-test cases: `; then`, `&&` with no spaces, a read before a bare
+   `;` (still flagged), a quoted `;` in `--format`, and a `$(...)`
+   argument (still flagged). 42 cases.
+2. **Triage.** Re-checked each site against its job's real checkout:
+   - `release-nightly.yml` `show` (lines 154 and 159): the publish job's
+     checkout has no `filter:`, and its own step fetches `$SHA` with
+     `--depth=1` and no `--filter`. `$SHA`'s whole tree is local, so this
+     is an `EXEMPT` row.
+   - `release-nros.yml` `log` (line 560): the build job's checkout is
+     depth 1 with no `filter:`, and no later fetch in the job. That is
+     shallow, not partial, so the walk reads only local objects. This
+     holds on the self-hosted arm64 row too: with no filter, no promisor
+     remote exists to fetch from lazily. `EXEMPT` row.
+   - `publish.yml:616` was the parser's false positive and is gone with
+     item 1.
+3. **Rule.** `classify_for`'s workflow carve-out is removed, so workflows are
+   held to the whole rule.
+
+Negative control: both versions of the gate ran over every tracked file,
+with `EXEMPT` ignored. They differ only in `publish.yml:616` (the false
+positive). No real read stopped being flagged.
