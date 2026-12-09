@@ -1,5 +1,7 @@
 # Phase 570 — every derived value records why it has that value
 
+**Tracking:** #5923
+
 **Status (2026-11-17). OPEN: W1–W4 are open, and nothing is built yet. The
 user approved the design on 2026-11-17.**
 Split out of [phase-569](phase-569-discoverability.md) W3 by the review of
@@ -29,7 +31,6 @@ This phase fills it.
 
 ### W1 — the descriptor carries a reason per value
 
-- **Status:** OPEN
 
 Each derived value in the sizing descriptor gains a `because` entry. It is
 structured, not prose, so the CLI can render it and a test can check it:
@@ -51,7 +52,6 @@ the schema test pins the four forms.
 
 ### W2 — the first wave
 
-- **Status:** OPEN
 
 These producers write a `because` first, in this order: the pthread
 condition-variable and mutex pools, the executor backing, the parameter store
@@ -64,7 +64,6 @@ would name.
 
 ### W3 — the entity pools
 
-- **Status:** OPEN
 
 Then the entity pools: publishers, subscriptions, services, clients, actions
 and timers, for each RMW that sizes them.
@@ -73,7 +72,6 @@ Acceptance: as W2, for every entity pool.
 
 ### W4 — the count only goes down
 
-- **Status:** OPEN
 
 A test counts the derived values that carry no `because`, per platform, and
 fails if the count rises above a committed ratchet. When the count reaches

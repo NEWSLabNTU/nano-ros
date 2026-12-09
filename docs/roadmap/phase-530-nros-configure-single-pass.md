@@ -1,5 +1,7 @@
 # Phase 530 — `nros configure`: one resolver for every road, tight sizing, and no fixed point
 
+**Tracking:** #5828
+
 **Status (2026-11-03). OPEN — W0 done (fallback not taken), W1 landed (with W9 step 1), W2 landed, W3 landed, W4 landed, W5 landed (the NuttX make road is a guest road, Ruling R36), W6 landed (every hooked road re-takes its census in the build, issue 2237 resolved).** Implements
 [RFC-0120](../design/0120-nros-configure-one-resolver.md) D1 to D7, D9 and
 the driven and hooked rows of D8. Meets
@@ -36,7 +38,6 @@ The maintainer's requirements (2026-11-03):
 
 ### W0 — Spike: the census digest as a host-configure dependency (DONE 2026-11-03)
 
-- **Status:** DONE (2026-11-03)
 
 RFC-0120 D7 depends on one behaviour. A build edge writes
 `<build>/nros/census.digest` write-if-changed (`restat = 1`). That file is in
@@ -100,7 +101,6 @@ is therefore moot, and W6 stays the census-step wiring.
 
 ### W1 — `nros configure`, with sync folded in (LANDED 2026-11-03)
 
-- **Status:** DONE (2026-11-03)
 
 - A user-tier verb in the Build group (RFC-0117). It runs C1 (today's sync)
   and C2 to C6 (today's stages 1 to 4), and writes `<build>/nros/configured/`
@@ -192,7 +192,6 @@ to the later items that consume them.
 
 ### W2 — Census by default (RFC-0120 D4) (LANDED 2026-11-03)
 
-- **Status:** DONE (2026-11-03)
 
 This flips an existing opt-in to the default. The hook already takes the
 census for `entities = "census"` (issue 2086), and that spelling keeps working.
@@ -339,7 +338,6 @@ census for `entities = "census"` (issue 2086), and that spelling keeps working.
 
 ### W3 — Resolve gaps: the Rust west entry, and the multi-entry union (LANDED 2026-11-03)
 
-- **Status:** DONE (2026-11-03)
 
 - **Rust west entry (RFC-0120 D6 case 2).** C5 writes the message-bound seed
   and makes the sizing-descriptor decision for a Rust entry.
@@ -470,7 +468,6 @@ round-2 commit after `just setup-cli` and `nros configure --force` (issue
 
 ### W4 — The Zephyr hook calls `nros configure` (cases 1 and 4)
 
-- **Status:** DONE (2026-11-03, f9540e476a)
 
 - `nros_image_kconfig_hook` calls `nros configure` for the leaf or for the
   image owning the entry (RFC-0085 D14's walk-up). It returns at once when the
@@ -621,7 +618,6 @@ against a stand-in CLI.
 
 ### W5 — The CMake and NuttX hooks
 
-- **Status:** DONE (2026-11-04, 354fef120c)
 
 - `find_package(nano_ros)` and `add_subdirectory(nano-ros)` call configure
   before any knob reader.
@@ -710,7 +706,6 @@ before the unseeded fallback in `NanoRosPromise.cmake` can be deleted.
 
 ### W6 — The census step (or W0's fallback)
 
-- **Status:** DONE (2026-11-04, 13f164b3cb; the workspace road 3f62d4d5a5)
 
 - Wire the W0 result into every hooked road: the census step is a build edge
   whose digest is a host-configure dependency.
@@ -847,7 +842,6 @@ census host build is the producer and reads no seed (case H).
 
 ### W7 — Delete the fixed point
 
-- **Status:** DONE (2026-11-04, f11fdfc77d)
 
 - Map the fifth producer first: the Cyclone C++ configure-time facts (issue
   1653; `NanoRosSizingDescriptor.cmake`'s `west-cargo.toml` settle and C++
@@ -1077,7 +1071,6 @@ build asserting 0 `Re-running CMake`), `cmake-sizing-descriptor`,
 
 ### W8 — Vocabulary and docs (RFC-0120 D9) (LANDED 2026-11-10)
 
-- **Status:** DONE (2026-11-10)
 
 - Use "configure" for `nros configure` and "host configure" for CMake's,
   west's or make's own step, consistently across RFC-0094, CLAUDE.md, AGENTS.md
@@ -1108,7 +1101,6 @@ build asserting 0 `Re-running CMake`), `cmake-sizing-descriptor`,
 
 ### W9 — Retire `nros sync` (RFC-0120 D2)
 
-- **Status:** OPEN (step 1 landed with W1 on 2026-11-03, a64f906539; steps 2 and 3 wait on tagged releases)
 
 `nros sync` is a temporary alias, not a permanent one (maintainer decision,
 2026-11-03). It retires in three steps, the way the `ZPICO_*` knob spellings
@@ -1148,7 +1140,6 @@ did (phase-484 W8). Each step is its own change.
 
 ### W10 — The census host build has its own tree (issue 2960)
 
-- **Status:** DONE (2026-11-25, d9fc6ebc11)
 
 User ruling 2026-11-25 (RFC-0120 D1 amended). W2's census host build went into
 the image's own `build/<coord>/cmake`, configured under

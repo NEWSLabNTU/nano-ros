@@ -1,5 +1,7 @@
 # Phase 577 — Board packages: one line switches the board
 
+**Tracking:** #5953
+
 **Status (2026-11-18). OPEN: design in review; no item started. Owner: nros
 241.** Opened by the user's approval on 2026-11-18 of an Arduino-like board
 experience: switch boards with one line, and let a board package carry
@@ -28,7 +30,6 @@ is already a package. What is missing is measured in RFC-0135's Motivation:
 ### W1 — Every board, listed
 
 - **Owner:** nros 133 (claimed 2026-11-27).
-- **Status:** DONE (2026-11-27, with the root column and the key-equality test)
   - Columns since phase-569 W5b (#4527, c80f3de04d): key, crate, platform,
     status, cadence. This change adds ROOT (`in-tree`, an
     `$NROS_EXTRA_BOARD_PATH` root's path, or `workspace`; the JSON gains a
@@ -52,7 +53,6 @@ is already a package. What is missing is measured in RFC-0135's Motivation:
 ### W2 — Discovery through the ament index
 
 - **Owner:** unassigned.
-- **Status:** OPEN
 - RFC-0135 D5:
   - the `nano_ros_boards` resource-index marker, and the install rule that
     writes it;
@@ -68,7 +68,6 @@ is already a package. What is missing is measured in RFC-0135's Motivation:
 ### W3 — Version range
 
 - **Owner:** unassigned.
-- **Status:** OPEN
 - The `<nano_ros_requires nano_ros="…"/>` export tag (RFC-0135 D6): parsed,
   shown in `nros board list`, and enforced through W6. A package without the
   tag warns. In-tree packages are exempt.
@@ -78,7 +77,6 @@ is already a package. What is missing is measured in RFC-0135's Motivation:
 ### W4 — Architecture profiles from a board package
 
 - **Owner:** unassigned.
-- **Status:** OPEN
 - A `nros-platform.toml` in a board package contributes `[arch.*]` profiles
   through the platform search path. A name that collides with one already
   loaded is refused, naming both sources (RFC-0135 D4).
@@ -89,7 +87,6 @@ is already a package. What is missing is measured in RFC-0135's Motivation:
 ### W5 — Flash methods as runner packages
 
 - **Owner:** unassigned.
-- **Status:** OPEN
 - Add the runner packages `nros_runner_openocd`, `nros_runner_probe_rs` and
   `nros_runner_picotool` (RFC-0119 shape). Give each in-tree hardware board
   definition a `[board.flash]` and a `[board.console]`.
@@ -102,7 +99,6 @@ is already a package. What is missing is measured in RFC-0135's Motivation:
 ### W6 — The pre-build compatibility check
 
 - **Owner:** nros 133 (claimed 2026-11-26).
-- **Status:** DONE (2026-11-28). The check landed in #4922 (c675afb8c8,
   2026-11-26), built on phase-578 W4's `RefusalGroup` and framework refusal;
   the exact memory verdict after the link followed with phase-578 W1's
   budget, and the near-match listing below with its own change. What is
@@ -151,7 +147,6 @@ is already a package. What is missing is measured in RFC-0135's Motivation:
 - **Owner:** nros 241 (2026-11-29), with phase-578 W5, whose CLI half
   (`nros board show` lists a board's examples, `nros new --example` copies
   one) is #5088.
-- **Status:** OPEN. Host boards done (2026-11-29): `linux`,
   `linux-aarch64-musl`, `freertos-posix` and `threadx-linux` carry their
   pair, written by `scripts/gen-board-examples.py`, and gate `just check
   board-examples` holds both halves below, with the other 15 keys in its
@@ -289,7 +284,6 @@ each package is mechanical and the gate checks a rule rather than a list):
 ### W8 — First consumer: the out-of-tree TI R5F board package
 
 - **Owner:** nros 118 (phase-575 W2).
-- **Status:** OPEN. The "Until then" column landed in #4186 (a39e750033,
   2026-11-17): fixture `nros-tests/fixtures/out-of-tree-r5f` and gate
   `just check out-of-tree-board-images`, extended by #4706 (b683709323).
   Each row tightens with its item (W2, W3, W5, W6, W7, W10), none of which
@@ -326,7 +320,6 @@ each package is mechanical and the gate checks a rule rather than a list):
 ### W9 — Terminology sweep
 
 - **Owner:** unassigned.
-- **Status:** OPEN
 - Apply RFC-0135 D1 across code identifiers where they are user-reachable, CLI
   help, diagnostics and the book. Measured on 2026-11-18:
   - "board crate": 564 occurrences in `packages/`, 30 in the book;
@@ -344,7 +337,6 @@ each package is mechanical and the gate checks a rule rather than a list):
 ### W10 — `nros setup` through the board catalog
 
 - **Owner:** nros 139 AUO (2026-12-06, the manager's assignment; review by nros 175).
-- **Status:** OPEN (in review: a board with no index row is provisioned from its
   `[board.provisioning] tools`)
 - Found by the AUO J784S4 board's installed-CLI trial (2026-12-06): `nros setup
   j784s4-r5f-freertos` refused with "reaches no index board key", so the store had no
@@ -366,7 +358,6 @@ each package is mechanical and the gate checks a rule rather than a list):
 ### W11 — Installing a board package compiles nothing
 
 - **Owner:** unassigned.
-- **Status:** OPEN
 - For a package that announces `kind="board"`, the `nros_cargo` build type's
   colcon install step copies the package, writes the `nano_ros_boards`
   marker, and does not build the board crate (RFC-0135 D5).
@@ -376,7 +367,6 @@ each package is mechanical and the gate checks a rule rather than a list):
 ### W12 — What a library needs from a board
 
 - **Owner:** unassigned.
-- **Status:** OPEN
 - RFC-0135 D9:
   - a library package declares its needs (hosted C++, heap, threads,
     atomics, minimum RAM) in D8's capability vocabulary;
@@ -390,7 +380,6 @@ each package is mechanical and the gate checks a rule rather than a list):
 
 - **Owner:** nros 139 AUO book (taken over from nros 139 on 2026-11-26, by
   the manager's assignment).
-- **Status:** OPEN. Prose drafted ahead of the CLI; each command is fenced
   with a probe as W2, W6 and W10 land. Builds on #4906's "Add a board"
   step 4.
 - Write RFC-0135's User flow as the book's getting-started page for board
@@ -402,7 +391,6 @@ each package is mechanical and the gate checks a rule rather than a list):
 ### W14 — A project and a board package each start in the right shape
 
 - **Owner:** unassigned.
-- **Status:** OPEN
 - Three changes:
   - `nros new <name> --board <key>` writes the image's `board =`, and the
     scaffold writes nothing platform-specific;

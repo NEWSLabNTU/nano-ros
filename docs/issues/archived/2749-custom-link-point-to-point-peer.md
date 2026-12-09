@@ -1,12 +1,13 @@
 ---
 id: 2749
 title: "The custom link is client-only, so no test can carry a session over it without a router"
-status: open
+status: migrated
 type: limitation
 area: [rmw, zenoh, transport, testing]
 severity: low
 found: 2026-11-20
 related: [issue-2747, RFC-0134]
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5767
 ---
 
 ## What is missing

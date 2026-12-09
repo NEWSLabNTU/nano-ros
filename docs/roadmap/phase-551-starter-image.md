@@ -1,5 +1,7 @@
 # Phase 551 — The starter image
 
+**Tracking:** #5866
+
 **Status (2026-11-18). IN PROGRESS: W0–W7 are done; W8 (arm64, on a
 self-hosted runner per the user's 2026-11-18 ruling) is in progress.** The first release to publish the image is `0.6.0-nros9`
 (W4); `0.6.0-nros10` published `starter` and, on dispatch, `starter-zephyr`
@@ -29,7 +31,6 @@ image that deliberately bakes no store, and two hand-written CI images.
 
 ### W0 — Rule RFC-0127
 
-- **Status:** DONE (2026-11-12, 4e37b1e744)
 
 Status: DONE (2026-11-12). Option B ruled 2026-11-11, the rest 2026-11-12;
 RFC-0127 rewritten from shape to decisions with a ruling recorded per
@@ -42,7 +43,6 @@ Acceptance: RFC-0127 status `Stable`, or a ruling recorded per question.
 
 ### W1 — The generator becomes a shared library
 
-- **Status:** DONE (2026-11-11, 349dd028da)
 
 Status: DONE (349dd028da). `scripts/ci/lib/image-context.sh`; the runner's
 context is held by `check-runner-context-golden`.
@@ -61,7 +61,6 @@ the image.
 
 ### W2 — The `starter` target
 
-- **Status:** DONE (2026-11-11, 12c719a81d)
 
 Status: built and accepted LOCALLY (2026-11-11) against release `0.6.0-nros8`,
 with `scripts/ci/starter-image.sh`: 1.22 GB compressed (budget 2 GB), 4.3 GB
@@ -94,7 +93,6 @@ still removes the caches by hand until it is built from a release with the fix.
 
 ### W3 — The `starter-zephyr` target
 
-- **Status:** DONE (2026-11-15, on 0.6.0-nros10; 714e09668a)
 
 Gate: Q4, ruled 2026-11-12: on dispatch. `starter` plus the Zephyr SDK and the allowlisted workspace.
 
@@ -128,7 +126,6 @@ and it is in the default project list from the next release.
 
 ### W4 — Release job and tags
 
-- **Status:** DONE (2026-11-15, on 0.6.0-nros10; 351064e00b)
 
 Gate: Q1, Q5, ruled 2026-11-12 (`ghcr.io/newslabntu/nano-ros-starter`,
 public, every release). An image job in `release-nros.yml` after the asset; immutable
@@ -173,7 +170,6 @@ moved `latest` to `0.6.0-nros11` on 2026-11-21. Issue 2635 is resolved.
 
 ### W5 — The `image` probe track gates `latest`
 
-- **Status:** DONE (2026-11-12, 6feec1f998)
 
 Gate: Q9, ruled 2026-11-12 (100 Mbit/s shared by 30 seats; the size is the
 gate and the room's pull time is printed, RFC-0127 D7). A new probe track: a timed pull of the released tag on the probe
@@ -207,7 +203,6 @@ daily `host-tests.yml` run.
 
 ### W6 — Audience recipes
 
-- **Status:** DONE (2026-11-12, 6feec1f998)
 
 Gate: Q3, ruled 2026-11-12. Documented in the book:
 
@@ -236,7 +231,6 @@ run).
 
 ### W7 — The customer `FROM` recipe
 
-- **Status:** DONE (2026-11-11, e72ef4971d)
 
 Status: the recipe is `docker/starter-recipe/Dockerfile`, which adds a board
 and a ROS 2 package (`nav_msgs`, which the starter does not ship; the probe
@@ -271,7 +265,6 @@ on top of it.
 
 ### W8 — arm64
 
-- **Status:** OPEN (in progress 2026-11-18). Ruled by the user on 2026-11-18,
   relayed by the nros 241 manager: releases publish `linux/arm64` starter
   images, built and tested on a SELF-HOSTED arm64 runner (not GitHub's hosted
   `ubuntu-24.04-arm`). The user provides and registers that runner; no session

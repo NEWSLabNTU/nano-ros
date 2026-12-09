@@ -1,12 +1,13 @@
 ---
 id: 2534
 title: "Two `platform_aliases.c` bridges remain, and zenoh-pico's `z_clock` still bypasses the platform ABI"
-status: open
+status: migrated
 type: tech-debt
 severity: low
 area: [platform, rmw-zenoh, rmw]
 related: [rfc-0034, phase-230]
 found: 2026-11-14
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5747
 ---
 
 **Home: [RFC-0034](../design/0034-platform-layer-split.md) D3 ("one bridge,

@@ -1,12 +1,13 @@
 ---
 id: 2545
 title: "No phase assigns callbacks to cores or splits an end-to-end deadline across heterogeneous images"
-status: open
+status: migrated
 type: enhancement
 severity: low
 area: [executor, scheduling, smp]
 related: [rfc-0108, phase-555]
 found: 2026-11-14
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5752
 ---
 
 ## What

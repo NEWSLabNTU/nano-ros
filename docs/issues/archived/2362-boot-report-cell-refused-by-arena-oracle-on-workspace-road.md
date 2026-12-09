@@ -1,12 +1,13 @@
 ---
 id: 2362
 title: "The Zephyr boot-report cell cannot exist on the workspace road: the arena oracle refuses its short arena at compile time"
-status: open
+status: migrated
 type: limitation
 area: [testing, zephyr, executor]
 severity: medium
 found: 2026-11-07
 related: [1036, 0900, phase-531]
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5739
 ---
 
 **Home: [phase-531 W6](../roadmap/phase-531-workspace-first-project-layout.md)**, batch 8.

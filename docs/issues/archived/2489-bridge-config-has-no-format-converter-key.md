@@ -1,12 +1,13 @@
 ---
 id: 2489
 title: "`nros-bridge.toml` has no `converter` key and no format field: RFC-0088 D3's cross-image format agreement is a TODO left behind by an archived phase"
-status: open
+status: migrated
 type: tech-debt
 severity: low
 area: [bridge, serdes]
 related: [rfc-0088, rfc-0009, phase-421, 2523, phase-555]
 found: 2026-11-13
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5743
 ---
 
 **Found by** the phase-555 W2 review of RFC-0088, item B17 in

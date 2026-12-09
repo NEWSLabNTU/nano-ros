@@ -1,12 +1,13 @@
 ---
 id: 2708
 title: "A node a component opens on another RMW in its own code is invisible to the configure-time service refusal"
-status: open
+status: migrated
 type: limitation
 severity: low
 area: [orchestration, runtime, rmw]
 related: [phase-556, 2704, 2487]
 found: 2026-11-18
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5765
 ---
 
 **Found by** phase-556 W13, which made the stock node interfaces (the six

@@ -1,13 +1,14 @@
 ---
 id: 2574
 title: "`command_mode_decider` / `command_mode_switcher` load their plugins through pluginlib, which does not exist on an RTOS"
-status: open
+status: migrated
 type: enhancement
 area: [api, cpp]
 severity: medium
 found: 2026-11-13
 github: 3762
 related: [phase-560, rfc-0057]
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/3762
 ---
 
 GitHub: NEWSLabNTU/nano-ros#3762

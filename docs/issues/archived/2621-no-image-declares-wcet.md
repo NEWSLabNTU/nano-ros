@@ -1,12 +1,13 @@
 ---
 id: 2621
 title: "No in-tree image declares a WCET, so no sched task derives a budget and the sporadic-server path never runs"
-status: open
+status: migrated
 type: tech-debt
 severity: low
 area: [orchestration, executor, examples]
 found: 2026-11-15
 related: [2616]
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5759
 ---
 
 **Owner:** unassigned. **Home:** RFC-0079 "Open questions" (bootstrapping), and

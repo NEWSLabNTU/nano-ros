@@ -1,5 +1,7 @@
 # Phase 576 — An RPMsg link for zenoh-rs
 
+**Tracking:** #5945
+
 **Status (2026-11-18). OPEN: no item started; W3 onward waits on phase-575 W4
 step 1. Owner: unassigned.** Opened by the user's ruling of 2026-11-18: "Have
 Zenoh-rs follow-up in a proper phase."
@@ -75,7 +77,6 @@ rebuild. That stays true until upstream accepts the link.
 ### W0 — Design
 
 - **Owner:** unassigned.
-- **Status:** OPEN
 - An RFC for the zenoh-rs half, beside RFC-0081, covering:
   - the endpoint grammar, which must match the zenoh-pico link's;
   - the frame format;
@@ -91,7 +92,6 @@ rebuild. That stays true until upstream accepts the link.
 ### W1 — Frame format and golden frames
 
 - **Owner:** unassigned.
-- **Status:** OPEN
 - `frame.rs` encoding and decoding, with no I/O, unit-tested. Add golden-frame
   tests: byte-exact buffers produced by the zenoh-pico encoder from phase-575
   W4.
@@ -101,7 +101,6 @@ rebuild. That stays true until upstream accepts the link.
 ### W2 — Device binding and link
 
 - **Owner:** unassigned.
-- **Status:** OPEN
 - `sys.rs`, the rpmsg_char binding (`AsyncFd` on the endpoint descriptor), and
   `unicast.rs`, the link and its manager. The device sits behind a trait, so a
   `SOCK_SEQPACKET` socketpair can stand in for it in tests.
@@ -111,7 +110,6 @@ rebuild. That stays true until upstream accepts the link.
 ### W3 — Registration and end to end
 
 - **Owner:** unassigned.
-- **Status:** OPEN (waits on phase-575 W4 step 1)
 - `LinkKind::Rpmsg`, the manager arm, and the `transport_rpmsg` feature through
   `zenoh-link`, `zenoh-transport` and `zenoh`. Then, over the stand-in device:
   - two zenoh-rs sessions exchange pub/sub with a payload well above the MTU;
@@ -122,7 +120,6 @@ rebuild. That stays true until upstream accepts the link.
 ### W4 — ROS 2 delivery
 
 - **Owner:** unassigned.
-- **Status:** OPEN
 - The zenoh-c feature pass-through. Then a ROS 2 application with
   `RMW_IMPLEMENTATION=rmw_zenoh_cpp`, and `rmw_zenohd` listening on an
   `rpmsg/...` endpoint, both on the substituted `libzenohc.so`, exchange
@@ -133,7 +130,6 @@ rebuild. That stays true until upstream accepts the link.
 ### W5 — On a real channel
 
 - **Owner:** unassigned.
-- **Status:** OPEN
 - Run W4 over a real RPMsg channel: an emulator that models Linux plus a remote
   core if one exists by then (the QEMU i.MX 8M Plus Cortex-M7 AMP patch was
   unmerged as of 2026-11), otherwise a board from the user's project.
@@ -145,7 +141,6 @@ rebuild. That stays true until upstream accepts the link.
 ### W6 — Upstream contribution
 
 - **Owner:** unassigned.
-- **Status:** OPEN
 - Offer the link to `eclipse-zenoh/zenoh` as a pull request against upstream
   `main`. This is a separate line from the fork's patch branch, which carries
   the link on the version ROS ships, and the two may differ in shape. Nothing

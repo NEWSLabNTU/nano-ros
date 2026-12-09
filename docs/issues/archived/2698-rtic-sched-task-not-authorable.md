@@ -1,12 +1,13 @@
 ---
 id: 2698
 title: "An RTIC image's levels can only be derived: `system.toml` has no `[tasks.<name>.rtic]` sub-table to author one"
-status: open
+status: migrated
 type: limitation
 severity: low
 area: [executor, boards]
 found: 2026-11-18
 related: [phase-562, rfc-0112, rfc-0079]
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5764
 ---
 
 **Home: [phase-562](../roadmap/phase-562-image-framework-field.md) W10**

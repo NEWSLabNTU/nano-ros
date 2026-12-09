@@ -1,12 +1,13 @@
 ---
 id: 2997
 title: "Three boards read no verdict every night: the collector let one job's lane skip erase another's pass, QemuBaremetal's nightly runs no nros-tests cell, and NuttxRiscv's one cell is out of its own lane"
-status: open
+status: migrated
 type: bug
 severity: high
 area: [ci, testing, boards]
 related: [phase-585, issue-1226]
 found: 2026-11-27
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5780
 ---
 
 **Remaining (2026-12-05):** (2): QemuBaremetal's nightly job still runs only shell checks. Blocker: the derived consumer lanes (cea04c37b0) were reverted for nros12.

@@ -1,5 +1,7 @@
 # Phase 533 — Hardware: the first probe runner and bench cells in the harness
 
+**Tracking:** #5836
+
 **Status (2026-11-04). OPEN — W1 and W2 not started. Both wait on the boards phase-524 W5 puts on the maintainer bench.** Moved from
 [phase-529](archived/phase-529-flash-monitor-bench.md) W5 and W6 (maintainer,
 2026-11-04), so phase-529 could close on what runs without a bench.
@@ -29,7 +31,6 @@ done, or accepted, on a machine with no boards attached.
 
 ### W1 — The first probe runner, chosen by measurement
 
-- **Status:** BLOCKED (waits on the boards phase-524 W5 puts on the maintainer bench)
 
 - Decide between `probe-rs` and `openocd` (and `picotool`/UF2 for the
   RP2040) by the boards phase-524 W1 keeps, and by what `s32z270-freertos`
@@ -47,7 +48,6 @@ with that finding, and no runner is written.
 
 ### W2 — Hardware cells in the harness
 
-- **Status:** BLOCKED (waits on the boards phase-524 W5 puts on the maintainer bench)
 
 - Hardware cells (phase-524 W5) run through `nros flash --monitor --plan`,
   as emulator cells run through `nros run --plan` (phase-528 W5).

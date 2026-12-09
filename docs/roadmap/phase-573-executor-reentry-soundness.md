@@ -1,5 +1,7 @@
 # Phase 573 — a callback that calls back into its executor is sound
 
+**Tracking:** #5928
+
 **Status (2026-11-25). OPEN: W1, W2, W2b, W3, W4 and W5a-W5e are done, which resolves issue 2675; W6 is open.** Fixes
 [issue 2675](../issues/archived/2675-callback-reentry-aliases-executor.md) by amending
 [RFC-0108](../design/0108-executor-preemption-levels.md) ("Re-entry from a
@@ -36,7 +38,6 @@ parameter calls and graph queries out of C and C++ callbacks.
 
 ### W1 — The design, as an RFC-0108 amendment
 
-- **Status:** DONE (2026-11-17, #4150: RFC-0108 D9)
 
 Who holds what across a callback, written down:
 - the dispatch loop holds no reference into the executor across a callback,
@@ -48,7 +49,6 @@ Who holds what across a callback, written down:
 
 ### W2 — The dispatch core is sound
 
-- **Status:** DONE (2026-11-17, the W2 PR: core, entries, timers; gate `miri-executor-reentry`)
 
 `pass` re-derives after every callback and every tick. The owned entry is
 `unsafe fn spin_once_raw(this: *mut Self, ..)`, which `spin_once(&mut self)`
@@ -76,7 +76,6 @@ W2b with the other entry kinds.
 
 ### W2b — No entry holds its own reference across its callback
 
-- **Status:** DONE (2026-11-22)
 
 RFC-0108 D9 rule 4 for every entry kind other than timers. Each
 `*_try_process` in `arena.rs` holds `&mut Entry` across the user callback, and
@@ -106,7 +105,6 @@ a passing case, shown sensitive by a mutation measured and reverted.
 
 ### W3 — One derive helper, and the class sweep
 
-- **Status:** DONE (2026-11-23)
 
 `get_executor`, `get_executor_from_ptr`, `cpp_ctx_checked`, `cpp_ctx_locked`
 and the `CLocked` / `Locked` lookups go through one helper, measured at
@@ -181,7 +179,6 @@ As built:
 
 ### W5a — A guard condition cannot outlive its executor
 
-- **Status:** DONE (2026-11-19)
 
 [Issue 2727](../issues/archived/2727-guard-condition-outlives-executor.md).
 A `GuardCondition` kept past its executor triggered through a freed
@@ -202,7 +199,6 @@ runs: [issue 2728](../issues/archived/2728-no-lane-runs-addresssanitizer.md).
 
 ### W4 — The multi-level and RTIC case
 
-- **Status:** DONE (2026-11-25)
 
 A callback that re-enters, for example with a timer reset, while a
 higher-priority level preempts it. The shared and band passes, and the RTIC
@@ -230,7 +226,6 @@ should check that.
 
 ### W5b — A C entity's fini releases its executor entry
 
-- **Status:** DONE (2026-11-19)
 
 `rcl_subscription_fini` left its arena entry registered, so a fini without
 `rclc_executor_remove_subscription` left the executor deserialising into the
@@ -256,7 +251,6 @@ Acceptance:
 
 ### W5c — The C++ lifetime contract is written where it is used
 
-- **Status:** DONE (2026-11-19, #4338)
 
 `create_wall_timer<C, &C::m>(..., C* self)`, the other `create_timer*`
 forms and `create_guard_condition(..., context)` keep `self` / `context`
@@ -269,7 +263,6 @@ test that trips it.
 
 ### W5d — A sized C subscription registration refuses an undersized buffer
 
-- **Status:** DONE (2026-11-19, `21dd86d85a`; user ruling 2026-11-19: option B). As built: `message_size`, appended to the generated descriptor with a `_Static_assert` in the C pack; `rclc_executor_add_subscription_sized` and `rclc_executor_add_subscription_with_context_sized`; ledger rows; `packages/api/nros-c/tests/run/sized_subscription.c`. The descriptor is cbindgen's, so there is no hand mirror to keep in step.
 
 `rclc_executor_add_subscription[_with_context]` take rclc's exact arguments,
 so the executor deserialises into `msg` with no size to check it against.
@@ -290,7 +283,6 @@ an exact one.
 
 ### W5e — A lane runs AddressSanitizer
 
-- **Status:** DONE (2026-11-20) — [issue 2728](../issues/archived/2728-no-lane-runs-addresssanitizer.md)
 
 W5a's use-after-free showed only under AddressSanitizer, which no lane runs.
 A lane that builds the C run probes and the executor harness with ASan makes
@@ -307,7 +299,6 @@ an empty target dir. The measurements are in the issue.
 
 ### W6 — Without `alloc`, the owned session is carved from the executor's backing
 
-- **Status:** OPEN
 - **Issue:** [issue 2845](../issues/2845-owned-session-from-executor-backing.md)
 
 [Issue 2845](../issues/2845-owned-session-from-executor-backing.md). W3 left

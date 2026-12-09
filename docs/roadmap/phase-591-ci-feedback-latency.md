@@ -1,5 +1,7 @@
 # Phase 591 -- CI feedback latency: a merged fix is proven in hours, not days
 
+**Tracking:** #6008
+
 **Status (2026-11-27). OPEN: W1, W2, W3, W4, W6 and W8 done (W2, W3 and W4 confirmed
 2026-11-27 from the runs named in their sections); W5 and W7 as their sections say.**
 
@@ -41,7 +43,6 @@ The fast path is healthy and is not in scope: `pr-checks` median 8 min, the requ
 
 ### W1 -- keep-going fixture builds (owner: nros 118)
 
-- **Status:** DONE (2026-11-24) -- acceptance met by a REAL failing row, not a planted
   one. Landed in #4742 (keep-going ledger), with #4771 keeping the ledger out of the gates
   the lane build runs. Release dispatch `run-matrix` 45351389552 (main `0d9fa3e470`),
   tier 1: the zephyr stage's west fixtures failed 2 of 10 (the fifo-jobserver make, fixed
@@ -61,7 +62,6 @@ summary names each failed row; the lane is still red.
 
 ### W2 -- evidence from a dispatch, and automatic re-runs (owners: nros 243 rule, nros 118 automation)
 
-- **Status:** DONE (2026-11-27 audit). The next lane fix after #4790 met the
   acceptance's second half: `02e6cfaf68` (issue 2937, `Fixes-Lane: nightly`) reached
   `main` in the push of `d5e7486a9a` at 08:07:53Z on 2026-11-26, outside the
   03:00-07:00 window, so the push run 45780577883 printed "Dispatched nightly.yml on
@@ -123,7 +123,6 @@ Acceptance:
 
 ### W3 -- `live-peer` host job time (owner: nros 118)
 
-- **Status:** DONE (2026-11-27 audit). Two consecutive scheduled runs carry #4781 and
   both are under 120 min: 45545116210 (2026-11-25, 85 min) and 45753606904
   (2026-11-26, 04:11:20-05:36:57Z, 86 min), each green. The history follows.
 - **History:** #4781 merged 2026-11-24 (4d1015b708). The first scheduled
@@ -151,7 +150,6 @@ Acceptance: the host job under 120 min on two consecutive scheduled runs.
 
 ### W4 -- tier 2 in parallel (owner: nros 118)
 
-- **Status:** DONE (2026-11-27 audit), confirmed on the re-cut's scheduled run
   45767321390 (2026-11-26, at `d92c369a14`, all green): tier 2 63.1 min and the
   pairwise cover 67.1 min, in parallel with tier 1 on 241, so tier 2 plus the cover took
   about 2 h 10 min (target under 5 h). The sweep step took 0.9 min (tier 2) and 1.1 min
@@ -178,7 +176,6 @@ Acceptance: tier 2 wall time under 5 h; the sweep step under 10 min.
 
 ### W5 -- nightly platform build time (owner: nros 241)
 
-- **Status:** OPEN
 
 Each hosted nightly platform job spends 103-109 min building and 63-70 min testing
 (ThreadxLinux, FreertosMps2, run 45115997343). Reuse build output across runs (a build cache
@@ -189,7 +186,6 @@ Acceptance: each nightly platform job builds in under 60 min.
 
 ### W6 -- `host-tests` shard balance (owner: nros 142, taken over from nros 118 on 2026-11-24)
 
-- **Status:** DONE (2026-11-25, #4766 at 29baf7ea0b). The acceptance is met on
   scheduled `host-tests` runs: 45538275999 (2026-11-25), whose build shards took
   37-59 min, and 45747295109 (2026-11-26), whose took 41-74 min, all under
   80. #4754 and #4762 closed unmerged, and #4766 is what landed. The original
@@ -212,7 +208,6 @@ Acceptance: each shard under 80 min on a scheduled run.
 
 ### W7 -- local gate capacity (owners: nros 133 disk, nros 241 diagnosis)
 
-- **Status:** OPEN -- 241 diagnosed 2026-11-24; fix chosen, its effect not yet measured.
 
   Measured on 241. Nine full gates on 2026-11-24 took 3,460-5,026 s; 243's
   #4771 took 1,506 s. The causes, largest first:
@@ -248,7 +243,6 @@ a slot.
 
 ### W8 -- lane health watch (owner: nros 142, taken over from nros 118 on 2026-11-24)
 
-- **Status:** DONE (2026-11-24) -- merged in #4766 (`29baf7ea0b`). `automation.yml`'s
   `triage` job runs `scripts/ci/lane-health.py` on every completed `nightly`, i.e. daily.
   Its first runs after the merge (10:21 and 11:03, automation runs 45374084357 and
   45380650150) printed "lane-health: 1 of 10 lane(s) on main produce no signal:
@@ -261,7 +255,6 @@ Acceptance: the report runs daily and names such a lane.
 
 ### W9 -- a test's wait fits its nextest kill (static check)
 
-- **Status:** OPEN (added 2026-11-27, from issue 2825's class half).
 
 A test whose own wait outlasts nextest's kill is killed mid-wait. Issue 2825's
 fix makes such a kill print the fixture output the test had read, so the

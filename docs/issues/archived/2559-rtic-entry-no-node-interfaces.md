@@ -1,12 +1,13 @@
 ---
 id: 2559
 title: "The RTIC entry registers no parameter services and no /rosout writer, so its images opt out of the stock node interfaces"
-status: open
+status: migrated
 type: limitation
 severity: medium
 area: [runtime, entry, rtic]
 related: [phase-556, rfc-0036, rfc-0060, 1766]
 found: 2026-11-14
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5753
 ---
 
 **Found by** phase-556 W13 step 3, which made the stock node interfaces (the

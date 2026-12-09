@@ -1,5 +1,7 @@
 # Phase 535 — Example pairs into the language workspaces, single-node witnesses, and cadence-backed CI
 
+**Tracking:** #5839
+
 **Status (2026-11-12): W8 ruled.** Linux, Zephyr native_sim and ThreadX Linux
 are `cadence = "daily"`; `merge-runtime.yml` is a dispatch-only measurement
 tool. W8 items 1, 6 and the cadence gate have landed, and 2 to 5 are open
@@ -40,7 +42,6 @@ survey.
 
 ### W0 — Can a workspace hold several bringups?
 
-- **Status:** DONE (2026-11-04, answered with issue 2253 fixed on the way, #3106)
 
 - Build a Rust workspace with two bringups on the phase-531 tree and check
   that each bringup's images build with their own selection. Today
@@ -75,7 +76,6 @@ fallback:**
 
 ### W0.b — One program per role (option B)
 
-- **Status:** DONE (2026-11-04, C #3112, C++ #3120, Rust #3124)
 
 Maintainer ruling 2026-11-04, recorded in RFC-0122 D1: the example pairs and
 the workspace node packages were different programs (tutorial `String`
@@ -140,7 +140,6 @@ build its images; no Int32 demo marker is left in a language workspace.
 
 ### W1 — The coverage ratchet and the image-row check
 
-- **Status:** DONE (#3107)
 
 - The D5 gate: derive (platform family, language, build driver, project
   shape, launch origin) per runtime cell from the manifest. Fail when a tuple
@@ -171,7 +170,6 @@ check covers the launch file.
 
 ### W2 — Grouping, the resolver, and the allocator lookup
 
-- **Status:** DONE (2026-11-05, #3125)
 
 - Find out whether the fixture builder groups `[[workspace_fixture]]` rows
   that share (dir, bringup, board, rmw) into one configure. If not, make it.
@@ -220,7 +218,6 @@ check covers the launch file.
 
 ### W3 — Pilot: `mps2-an385-freertos`
 
-- **Status:** DONE (2026-11-06, #3129)
 
 - Move its 18 pair rows into `{rust,c,cpp}/src/{pubsub,service,action}_bringup`
   as `freertos_*` images. Keep `examples/mps2-an385-freertos/<lang>/talker/` as
@@ -310,7 +307,6 @@ starts. Table and caveats:
 
 ### W4 — The merge boards: linux, zephyr native_sim, threadx-linux
 
-- **Status:** DONE (2026-11-07, linux #3211, threadx-linux #3225, zephyr native_sim cf88308afb)
 
 Same move as W3, all three RMWs. `demo_bringup`'s `linux_service_*` and
 `linux_action_*` images move into the behaviour bringups, so each image exists
@@ -390,7 +386,6 @@ One PR per board.
 
 ### W5 — The other platforms
 
-- **Status:** DONE (2026-11-09, threadx-riscv64 fe1cb8ebc4, nuttx arm b5d2596d30, bare metal 2c56053591; nuttx riscv had nothing to move)
 
 nuttx (arm, riscv), threadx-riscv64 (with its cyclonedds rows) and
 mps2-an385 bare metal (its `-rtic` and `-rtic-mixed` variants moved in W6).
@@ -475,7 +470,6 @@ gaining an `rmw` field is a follow-up.
 
 ### W6 — Variants, configurations and feature demos
 
-- **Status:** OPEN (slices landed 2026-11-10 to 2026-11-12, last 10d35dc209; the doc does not record the in-place feature-demo migrations as finished)
 
 - The 22 variants become node packages.
 - The 7 configurations become image rows with knobs.
@@ -748,7 +742,6 @@ never the retired leaf shape.
 
 ### W7 — Retire the old leaves, add `road_witness_e2e`
 
-- **Status:** OPEN
 
 - Delete every pair, variant, configuration and feature leaf moved by W3 to
   W6. Keep the 22 witnesses and `custom-platform`.
@@ -774,7 +767,6 @@ never the retired leaf shape.
 
 ### W8 — CI follows the cadences
 
-- **Status:** OPEN (items 1 and 6 and the cadence gate landed 2026-11-13, #3665; item 4 superseded 2026-11-27; items 2, 3 and 5 open)
 
 **Where the jobs live: [phase-559](phase-559-ci-workflow-organization.md)**
 (user ruling 2026-11-13, "The overall organization is good to me"). Items 3
@@ -920,7 +912,6 @@ templates are not a board row.
 
 ### W9 — Docs
 
-- **Status:** OPEN
 
 - RFC-0122 flips to Stable.
 - The book teaches the generated entry (RFC-0122 D10). Coordinated with
@@ -933,7 +924,6 @@ templates are not a board row.
 
 ### W10 — A lane builds only its own codegen
 
-- **Status:** DONE (2026-11-14, #3756)
 
   Issue 2475 defect 4. Items 1 and 2 are implemented and measured. Item 3's
   revisit is proposed below and waits on the coordinator.

@@ -1,5 +1,7 @@
 # Phase 598 — E2E Data ID and header coverage
 
+**Tracking:** #6036
+
 **Status (2026-12-03). OPEN: the RFC amendment is ruled; no work item started.**
 Implements the "Data ID and header coverage" amendment of
 [RFC-0028](../design/0028-e2e-safety-protocol-integration.md) §7 (2026-12-03).
@@ -33,7 +35,6 @@ the header.
 
 ### W1 — The wire revision
 
-- **Status:** OPEN
 
 - The safety tail becomes `[crc32:4][version:1]`, version 2, and the CRC covers
   `data_id ‖ header ‖ version ‖ payload`, with the Data ID fixed at `0`.
@@ -53,7 +54,6 @@ move on a failing CRC. A two-process check that a version 2 frame still reaches 
 
 ### W2 — Stating the Data ID
 
-- **Status:** OPEN
 
 - `TopicInfo::data_id`, set by the executor from the endpoint.
 - Rust: `.safety().data_id(id)` on the typed subscription and publisher builders.
@@ -68,14 +68,12 @@ path.
 
 ### W3 — The contract's Data ID
 
-- **Status:** OPEN
 
 An endpoint row in the contract may state `data_id`; it is the default for an endpoint
 that states none, as the contract `max_age` is for freshness (phase-597 W2).
 
 ### W4 — Docs and a live check
 
-- **Status:** OPEN
 
 The book's safety page: the Data ID, what `0` does not protect, and that a system moves
 both ends to version 2 together. A two-process check with mismatched Data IDs.

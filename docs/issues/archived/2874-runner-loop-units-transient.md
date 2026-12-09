@@ -1,12 +1,13 @@
 ---
 id: 2874
 title: "Host 241's runner loops run as transient systemd units, so a reboot loses them and their host label"
-status: open
+status: migrated
 type: limitation
 area: ci, runners
 severity: low
 found: 2026-11-23
 related: [issue-2663, phase-489]
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5772
 ---
 ## What
 Host 241's two self-hosted runners are kept alive by two TRANSIENT systemd

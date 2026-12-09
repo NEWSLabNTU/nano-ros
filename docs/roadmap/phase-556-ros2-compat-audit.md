@@ -1,5 +1,7 @@
 # Phase 556 — ROS 2 interface compatibility audit
 
+**Tracking:** #5889
+
 **Status (2026-12-04). IN PROGRESS: W0 to W7, W9 to W12 and W14 to W17
 are done; W8, W13 and W18 are open.** A first by-hand measurement of W2 to W6
 found three gaps (W10 to W12), each held by an expected-failure test; W10,
@@ -66,7 +68,6 @@ merge, and the item says so.
 
 ### W0 — Inventory the interop tests that exist
 
-- **Status:** DONE (2026-11-13, this doc)
 
 Read the interop tests under `packages/testing/nros-tests/tests/`
 (`graph_interop`, `params_per_node_interop`, `c_param_server_interop`,
@@ -174,7 +175,6 @@ Which node publishes them is `ros2 node info`'s answer (W4), not
 
 ### W1 — A paired-node comparison harness
 
-- **Status:** DONE (2026-11-13, this PR)
 
 One helper that starts a nano-ros node and a stock `rclcpp` node declaring the
 same interface on one domain, runs one `ros2` query against each, normalises
@@ -203,7 +203,6 @@ integer range with a step.
 
 ### W2 — Parameter services
 
-- **Status:** DONE (2026-11-19). Plain, in `ros2_cli_parity_interop`:
   `declared_parameters_answer_ros2_param_as_stock_does` (`param list`,
   `list --param-type`, `get`, `describe`, `dump`, an accepted `set` and its
   read-back, on declared parameters),
@@ -257,7 +256,6 @@ Acceptance: one test per query, plain or strict expected-failure.
 
 ### W3 — Service and action names and types
 
-- **Status:** DONE (2026-11-13, this PR). Plain:
   `service_list_with_types_answers_as_stock_does`,
   `action_list_and_info_answer_as_stock_does`,
   `hidden_action_services_and_topics_answer_as_stock_does`. The stock node's
@@ -272,7 +270,6 @@ Acceptance: as W2.
 
 ### W4 — `ros2 node info`
 
-- **Status:** DONE (2026-12-04, closed under W11's ruling). Plain, in
   `ros2_cli_parity_interop`: `node_info_of_a_publisher_answers_as_stock_does`,
   `node_info_of_a_subscriber_answers_as_stock_does`,
   `node_info_of_a_service_server_answers_as_stock_does`,
@@ -297,7 +294,6 @@ Acceptance: as W2.
 
 ### W5 — `ros2 topic list -t`
 
-- **Status:** DONE (2026-11-18). Plain:
   `topic_list_with_types_answers_as_stock_does` (a graph with a node
   publishing `/chatter`, and one with a node subscribing to it) and W3's
   hidden-topic test. `/rosout` and `/parameter_events` are listed on both
@@ -311,7 +307,6 @@ Acceptance: as W2.
 
 ### W6 — QoS as the graph reports it
 
-- **Status:** DONE (2026-11-18). Plain, in `ros2_cli_parity_interop`:
   `default_qos_of_a_published_topic_reads_as_stock_does` and
   `default_qos_of_a_subscription_reads_as_stock_does` (every field but the
   history depth: the publisher examples declare different depths, and a
@@ -343,7 +338,6 @@ Acceptance: as W2.
 
 ### W7 — Lifecycle cross-reference
 
-- **Status:** DONE (2026-11-19). The W0 table's lifecycle row names
   phase-554's W4, W9, W13 and W14.
 
 No new measurement. Record which of phase-554's items answer the lifecycle
@@ -353,7 +347,6 @@ Acceptance: a row in the W0 table pointing at the phase-554 items.
 
 ### W8 — Jazzy type hashes through the docker edition axis
 
-- **Status:** OPEN
 
 Run the W2 to W6 queries that the docker edition axis can carry against a
 Jazzy peer, with attention to the RIHS01 type hashes Jazzy advertises. Record
@@ -364,7 +357,6 @@ in this item.
 
 ### W9 — Decide the DDS and XRCE passes
 
-- **Status:** DONE (2026-12-04). Both need the same queries: W16 (Cyclone DDS)
   and W17 (XRCE-DDS) below.
 
 From W2 to W6's results, decide whether the Cyclone and XRCE pairs need the
@@ -401,7 +393,6 @@ any DDS graph).
 
 ### W16 — The W2 to W6 queries on Cyclone DDS
 
-- **Status:** DONE (2026-12-04, this PR). One gap found, held as W18.
 
 The `ros2_cli_parity_interop` cases on a Cyclone DDS pair: a DDS
 `GraphSide`, the Rust nano-ros fixtures built for Cyclone, the stock peers
@@ -441,7 +432,6 @@ The two-node parameter image, which opens its own executor, has all of them.
 
 ### W17 — The W2 to W6 queries on XRCE-DDS
 
-- **Status:** DONE (2026-12-04, this PR). No gap.
 
 As W16, with the nano-ros side an XRCE image and its own Agent.
 
@@ -484,7 +474,6 @@ the plain check and passes".
 
 ### W10 — The second node of an image misses a parameter service
 
-- **Status:** DONE (2026-11-13, this PR). Plain test:
   `ros2_cli_parity_interop::each_node_of_a_two_node_image_serves_the_parameter_services_as_stock_does`.
   The `/parameter_events` half was a separate design gap (one writer per
   executor), held in expected-failure form until W14 made it the plain check
@@ -507,7 +496,6 @@ and passing.
 
 ### W11 — `use_sim_time` is not declared
 
-- **Status:** DONE (2026-11-18). Plain test:
   `ros2_cli_parity_interop::use_sim_time_answers_ros2_param_as_stock_does`
   (was the expected-failure `use_sim_time_compared_with_stock`).
 
@@ -551,7 +539,6 @@ Acceptance: as W10, comparing `param list` and `param get use_sim_time`.
 
 ### W12 — Replies for undeclared names, and refusal reasons
 
-- **Status:** DONE (2026-11-18). Plain tests in `ros2_cli_parity_interop`:
   `get_parameters_reply_for_an_undeclared_name_answers_as_stock_does`,
   `describe_parameters_reply_for_an_undeclared_name_answers_as_stock_does`,
   `delete_of_a_statically_typed_parameter_is_refused_as_stock_does`,
@@ -570,7 +557,6 @@ Acceptance: as W10, one test per reply shape and refusal reason.
 
 ### W13 — Which interfaces a node has by default
 
-- **Status:** OPEN
 
 A stock node always serves the six parameter services, publishes `/rosout`
 and `/parameter_events`, and subscribes to `/parameter_events`. A nano-ros
@@ -766,7 +752,6 @@ Progress (2026-11-18, the refusal the default needs):
 
 ### W14 — One `/parameter_events` writer per executor
 
-- **Status:** DONE (2026-11-17). Plain test:
   `ros2_cli_parity_interop::each_node_of_a_two_node_image_publishes_parameter_events_as_stock_does`.
 
 [Issue 2493](../issues/archived/2493-parameter-events-one-writer-per-executor.md):
@@ -803,7 +788,6 @@ Done:
 
 ### W18 — A Cyclone workspace image has none of the default node interfaces
 
-- **Status:** OPEN
   ([#5410](https://github.com/NEWSLabNTU/nano-ros/issues/5410))
 - **Issue:** [#5410](https://github.com/NEWSLabNTU/nano-ros/issues/5410)
 
@@ -824,7 +808,6 @@ Acceptance: both tests are flipped to the plain check and pass.
 
 ### W15 — A refused graph token leaves no trace in a hosted image's output
 
-- **Status:** DONE (2026-11-13, #3696; issue 2492 resolved)
 
 [Issue 2492](../issues/archived/2492-hosted-pool-exhaustion-log-lost.md): the
 pool-exhaustion diagnostics that would have explained W10's gap were lost

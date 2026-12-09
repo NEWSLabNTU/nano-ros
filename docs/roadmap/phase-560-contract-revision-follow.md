@@ -1,5 +1,7 @@
 # Phase 560 — Follow the contract revision on the RTOS side
 
+**Tracking:** #5904
+
 **Status (2026-11-13). W1-W5 DONE** (rlm v0.3.15, play_launch v0.32.0,
 #3745); W6 and W7 BLOCKED on releases not yet tagged; W8 DONE (every level
 charged since #3758); W9 (the CAN frame driver, RFC-0132) OPEN, RFC accepted
@@ -32,7 +34,6 @@ have no release.
 
 ### W1 -- Entering a mode
 
-- **Status:** DONE (2026-11-13, #3745)
 
 Follows play_launch 103 D4, after rlm states the meaning.
 `ftti_budget::reaction_path` used to take the entered mode's own `reaction` and,
@@ -45,7 +46,6 @@ observer rows follow it. Tests: `a_mode_reaction_resolves_through_the_fallback`
 
 ### W2 -- The omitted `on:`
 
-- **Status:** DONE (2026-11-13, #3745)
 
 Follows play_launch 103 D5. `ftti_budget::classes` returned nano-ros's own copy
 of the five pre-v0.3.13 classes, rlm's doc said every class, and play_launch's
@@ -55,7 +55,6 @@ as those five. The local copy is deleted, and the budget reads
 
 ### W3 -- Constant predicates
 
-- **Status:** DONE (2026-11-13, #3745: tag bump)
 
 Follows play_launch 103 D1 (rlm model `Constant { constant, value }`). No
 nano-ros code reads `when`, `commands` or a predicate's value. If the image ever
@@ -63,7 +62,6 @@ judges a value, it reads `value`, never the constant's name.
 
 ### W4 -- Criticality through the resolver
 
-- **Status:** DONE (2026-11-13, #3745: submodule bump; no table changes)
 
 Follows play_launch 103 D3: criticality is now derived through the same ladder
 resolution as the reaction walk, so a hazard that enters a mode credits its
@@ -75,7 +73,6 @@ when the first nano-ros contract declares a mode-form hazard.
 
 ### W5 -- Removals
 
-- **Status:** DONE (2026-11-13, #3745: tag bump; `migrate` dry run clean)
 
 Follows play_launch 104 S1. None of the removed keys (`external_topics:`, a
 topic's `max_transport`, `paths.<p>.input`, `exit.on`, a mode in
@@ -93,7 +90,6 @@ bump.
 
 ### W6 -- Renames and relocations
 
-- **Status:** BLOCKED (rlm's rename release R, play_launch 104 S3; not tagged as of rlm v0.3.16)
 
 Tag bump, then `migrate` over the contracts. Rates become `Hz` values (44
 values); `entity_census.rs` messages and fix-its spell `trigger.timer.rate_hz`
@@ -104,7 +100,6 @@ Size M.
 
 ### W7 -- Additions
 
-- **Status:** BLOCKED (each play_launch 104 S4 addition; none released as of rlm v0.3.16)
 
 Each lands when a contract needs it. A new fault class adds one arm to the
 exhaustive match in `ftti_budget.rs`. End-to-end protection (a counter field,
@@ -116,7 +111,6 @@ blocked on a release; it is W9.
 
 ### W8 -- E7, the same answer as play_launch
 
-- **Status:** DONE (2026-11-14, rule `hazard-level-runtime`)
 
 The image reports each level its ladder becomes active on, by index and name.
 
@@ -148,7 +142,6 @@ meaning, which shipped in #3745. Size M.
 
 ### W9 -- The CAN frame driver (RFC-0132)
 
-- **Status:** OPEN (RFC-0132 accepted 2026-11-17)
 - **Issue:** [issue 2633](../issues/2633-board-owned-can-frame-driver.md)
 
 Issue 2633 (GitHub #4012), consumer ASI; the portable layer under issue 2573's

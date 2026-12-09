@@ -1,5 +1,7 @@
 # Phase 581 - One configuration registry: knobs, Kconfig, carriers and environment variables
 
+**Tracking:** #5989
+
 **Status (2026-11-19). Active: design accepted by the user 2026-11-19; W0 done, W1 next.**
 Implements [RFC-0140](../design/0140-configuration-registry.md) as widened on
 2026-11-19: one registry with three row kinds (knob, statement, env) and many
@@ -30,7 +32,6 @@ board and RMW packages are self-contained.
 
 ### W0 - Measure
 
-- **Status:** DONE (2026-11-19)
 - **Result:** M5 green and M6 refusing on Zephyr 3.7 and 4.4; `native_sim`
   has no environment; Humble ignores `ROS_NAMESPACE`; `SERVICE_TIMEOUT_MS`
   is core and `LET_BUFFER_SIZE` has no reader; `NROS_NODE_NAME` is read but
@@ -66,7 +67,6 @@ board and RMW packages are self-contained.
 
 ### W1 - Registry schema: kinds, keys, owners, retired spellings
 
-- **Status:** DONE (knob/statement/env rows with `key`, `transitional` and road-tagged `retired`; cmake and Kconfig views byte-identical, `knob_registry.rs` changed only by `retired_spellings` and the `ENTRY_SPIN_MS` row leaving for `[[env]]`; `nros_cli_core::knob_catalog` builds the merged catalog and configure writes `build/nros/knobs/catalog.toml`)
 - `knobs.toml` gains the `owner` line, an `[owners]` table, `[[statement]]`
   and `[[env]]` tables, and per-row `key` and `retired`. `id`, `toml` and
   `kconfig` become derived; the generator refuses a row that states one. The
@@ -94,7 +94,6 @@ board and RMW packages are self-contained.
 
 ### W2 - Contributors: in-tree packages declare their own rows
 
-- **Status:** DONE (59 knob and 7 env rows moved to six package `nros-knobs.toml` files; every committed view regenerates identical, the render sorts the merged set; C1-C4 and shadowing enforced by the Python reader and by `nros_cli_core::knob_catalog::Catalog::build`, the one Rust loader, with a test holding the provider scan's in-tree set equal to the generated `IN_TREE_PACKAGES`; configure records each package file as a stamp input)
 - One loader (`nros_knob_catalog::load`) merges core `knobs.toml` with every
   `nros-knobs.toml` found beside a descriptor by the existing scans (board
   catalog, platform search path, RMW provider scan), enforcing RFC-0140 D2's
@@ -109,7 +108,6 @@ board and RMW packages are self-contained.
 
 ### W3 - Out-of-tree contributors and per-build views
 
-- **Status:** OPEN (landed: the loader split into `nros-knob-catalog` + `nros-knob-build::emit`, `NROS_KNOB_CATALOG` on the cargo, cmake and Zephyr Rust lanes, the ladder's catalog fallthrough, `registry.cmake`, `Kconfig.packages` + `osource`, `<owner>_env.h`, `nros knob list/show` with package and root, `nros knob render --kconfig`, the unlinked-package refusal, and both fixtures' knob and env row. Superseded: the image's run-row table, because each package sweeps its own `run:` retirements where its session opens (RFC-0140 D11 amendment, W10). Remains: `Knobs::registry` as the descriptors' parsed shape validated against the catalog, and two G6 runs on built images: the native_sim `.config` assertion in `out_of_tree_rmw_zephyr_e2e` and the board fixture's check in `check-out-of-tree-board-images` are written but were not run here. The acme linux image was built with `nros build` and printed `acme rmw: pool_slots = 4`)
 - `nros configure` writes `<build>/nros/knobs/catalog.toml` and names it as
   `NROS_KNOB_CATALOG` (cargo `[env]` `relative = true`, cmake `-D`); the
   ladder `nros_zephyr_build::knob()` falls through to it;
@@ -133,7 +131,6 @@ board and RMW packages are self-contained.
 
 ### W4 - The naming rule and its lint
 
-- **Status:** DONE (`nros_knob_catalog::naming` refuses a row that breaks N1 to N8 at load, in `Catalog::build` and a build script's `parse_own_file`, naming row and rule; the gate `just check config-names` on the fast line over the merged registry, the fixtures' package files and the hand `zephyr/Kconfig` symbols; rule data, unit allowlist (each term with its reason), the five `[[framework]]` Kconfig exemptions and the baseline in `packages/tooling/nros-knob-catalog/config-names.toml`, whose `[[case]]` corpus both implementations run; N8 reads `nros-sdk-index.toml` through the generated `RESOURCE_ENV_VARS`. The baseline is Appendix A's 88 entries (the `locator` statement's Kconfig symbol added to A.2 by the 2026-11-20 ruling), 13 of them judgements held by a presence probe; the gate fails on a new violation, a fixed entry and a count that is not `baseline_entries`. The baseline is 86 since the clock rows retired `CONFIG_NROS_EPOCH_FROM_ZENOH` and its `_INTERVAL_MS` into `clock.source` and `clock.hlc_interval_ms`)
 - N1 to N8 enforced by the loader (so a downstream package with a bad name
   fails to load), and the gate `config-names` (RFC-0140 G1) running it over
   every in-tree contributor, with a baseline equal to RFC-0140 Appendix A
@@ -147,7 +144,6 @@ board and RMW packages are self-contained.
 
 ### W5 - Renames, batch 1: structure and units (registry rows)
 
-- **Status:** DONE (2026-11-21, the `nros fix` table test ran in W15)
 - The table test (`fix::tests::nros_fix_handles_every_retired_spelling_by_its_road`)
   covers every retired entry of the compiled registry, once phase-578 W4
   landed: [data](data/phase-581-w15-measure.md) section 8.
@@ -175,7 +171,6 @@ board and RMW packages are self-contained.
 
 ### W6 - Renames, batch 2: owners, hand Kconfig, run-time and carriers
 
-- **Status:** DONE (2026-11-21; the `nros fix` table test ran in W15, as W5's)
 - The Appendix A.1 rows whose only reason is P or K (the `params` family,
   the smoltcp rows to `net.*`, `zenoh.*` owner words); the 13 hand Kconfig
   symbols of A.2 (`CONFIG_NROS_ZENOH_LOCATOR` among them, retired as a
@@ -197,7 +192,6 @@ board and RMW packages are self-contained.
 
 ### W7 - Renames, batch 3: the demand and pool split
 
-- **Status:** DONE (2026-12-04; the last item, a Zephyr Rust image's pool sizes, measured: the Rust lane's zenoh pools equal the C lane's for the derived and a stated-0 demand, floor included; the `nros fix` table test ran in W15 and passes, as W5's; the config-names baseline is empty)
 - **Result:** the six `entity.max_*` core rows and the zenoh pools as
   carriers with no Kconfig symbol; `transitional` and `KCONFIG_PAIRS`
   deleted; a stated demand reaches its pool through the floor (the module,
@@ -221,7 +215,6 @@ board and RMW packages are self-contained.
 
 ### W8 - The open RMW set
 
-- **Status:** DONE (2026-11-20)
 - **Result:** `[rmw.zephyr] module = "zephyr"` names the package directory
   holding its `module.yml` (refused with `module_backend` beside it, or when
   not a relative `zephyr` directory, or with no `module.yml`). The member set
@@ -262,7 +255,6 @@ board and RMW packages are self-contained.
 
 ### W9 - Fold the hand-kept lists
 
-- **Status:** DONE (2026-11-20, in three parts). Every hand setting of
   `zephyr/Kconfig` outside the exempted structure is generated: the 51 of
   the first part (56 on its first base, before the rebase over the clock
   rows took five; recounted in W16) (core `sntp`, `trace`, `console`, `fault`,
@@ -337,7 +329,6 @@ board and RMW packages are self-contained.
 
 ### W10 - The shared run-time reader, `nros-env`
 
-- **Status:** DONE (2026-11-21)
 - **Result:** every acceptance item ran. The NuttX one is a lasting test:
   fixture row `nuttx_env_probe` builds an NSH-entry NuttX QEMU arm-virt
   kernel on the make road, in the row's own clones of the pinned kernel and
@@ -385,7 +376,6 @@ board and RMW packages are self-contained.
 
 ### W11 - The gate `config-reads-through-registry`
 
-- **Status:** DONE (2026-11-21)
 - **Result:** `just check config-reads-through-registry` on the fast line
   (buildless, `scripts/check/check-config-reads-through-registry.py`). It
   reads every tracked Rust and C/C++ source except `nros-env`, the CLI, the
@@ -414,7 +404,6 @@ board and RMW packages are self-contained.
 
 ### W12 - Batch: the identity rows
 
-- **Status:** DONE (2026-11-21)
 - **Result:** the six rows read through `nros-env`, and `NROS_RMW` and
   `NROS_SESSION_MODE` warn once when they override a stated value (the
   image's `rmw`, the session file's `mode`; `nros_env::resolve_from` names
@@ -464,7 +453,6 @@ board and RMW packages are self-contained.
 
 ### W13 - Batch: the middleware files and the `ZENOH_*` retirement
 
-- **Status:** DONE (2026-11-21)
 - **Result:** the zenoh package reads its own rows through `nros-env`
   (`nros_knob_build::emit_env` renders its `nros-knobs.toml` env rows), in
   the Rust shim both roads link, and sweeps them where its session opens: the
@@ -504,7 +492,6 @@ board and RMW packages are self-contained.
 
 ### W14 - Batch: IGNORE and REFUSE rows, logging
 
-- **Status:** DONE (2026-11-21)
 - **Result:** `nros_env::SWEEP_NOTICES` is on: every set IGNORE row prints
   `<VAR> is set, but nano-ros does not read it: <help>` once per process on
   logger `nros.env` (core's sweep at each hosted resolve, the zenoh
@@ -556,7 +543,6 @@ board and RMW packages are self-contained.
 
 ### W15 - Batch: operational rows and the embedded build note
 
-- **Status:** DONE (2026-11-21)
 - **Result:** every item ran. Each operational row has one reader in
   `nros-env` (`entry_spin` and its siblings, `path`, `is_on`; C:
   `nros_env_entry_spin_ms`, `nros_env_warn_once`), a direct dependency of
@@ -630,7 +616,6 @@ board and RMW packages are self-contained.
 
 ### W16 - Docs
 
-- **Status:** DONE (2026-11-21; CLAUDE.md line proposed, cell moved to W18)
 - The CLAUDE.md line is proposed, awaiting the maintainer; the
   `(FreertosPosix, Rust, Zenoh, Workspace)` cell moved to W18 by ruling of
   2026-11-21.
@@ -753,7 +738,6 @@ board and RMW packages are self-contained.
 
 ### W17 - Follow-up: the names W15 left exempt
 
-- **Status:** DONE (2026-12-04). The two settings came first: issue 2918's
   fix made `NROS_HEAP_SIZE` and `NROS_BAREMETAL_STACK_KB` retired spellings of
   `memory.heap_bytes` and `memory.app_stack_bytes`, refused naming the
   replacement. The resource names were ruled 2026-12-04:
@@ -787,7 +771,6 @@ board and RMW packages are self-contained.
 
 ### W18 - Follow-up: the `freertos-posix` Rust road's lasting test
 
-- **Status:** DONE (2026-12-04). The board-support row was ruled 2026-12-04:
   the board claims a Rust road, runtime-tested. The rust workspace gains
   `[image.freertos_posix]` (locator `port_of(FreertosPosix, Rust,
   EntryPubsub)`), the row `workspace-rust-freertos-posix` builds it, and the

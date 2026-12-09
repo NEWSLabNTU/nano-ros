@@ -1,12 +1,13 @@
 ---
 id: 2616
 title: "A WCET profile's clock_hz is never checked against the clock the part actually runs at"
-status: open
+status: migrated
 type: limitation
 severity: low
 area: [orchestration, platform]
 found: 2026-11-15
 related: [0403, phase-555]
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5755
 ---
 
 **Owner:** unassigned. **Home:** RFC-0078's "Open question this design cannot

@@ -1,12 +1,13 @@
 ---
 id: 2985
 title: "A timer or guard condition Rust code creates through a `Node` method is not counted by the census, so a census-sized image is one callback slot short for each"
-status: open
+status: migrated
 type: bug
 severity: medium
 area: [census, rust-api, executor]
 found: 2026-11-27
 related: [2670, 2681, phase-463]
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5778
 ---
 
 ## What happened

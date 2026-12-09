@@ -1,12 +1,13 @@
 ---
 id: 2982
 title: "A refused stack-floor walk warns of a certain overflow along a path that crosses type-bound indirect calls (194 KB on an S32Z image with a 32 KiB stack)"
-status: open
+status: migrated
 type: bug
 severity: medium
 area: [tooling, stack-floor, zephyr]
 related: [issue-2979, issue-2818, issue-2550]
 found: 2026-11-26
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5777
 ---
 
 Reported by the ASI migration session, on `controller_bringup@s32z270-rtu0-zephyr`.

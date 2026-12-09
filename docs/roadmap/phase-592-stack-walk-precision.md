@@ -1,5 +1,7 @@
 # Phase 592 — Stack-floor walk precision
 
+**Tracking:** #6012
+
 **Status (2026-12-03). OPEN: W1-W4, W3b and W6 are done (W4 under the
 reversed Q3: a sound per-cycle bound, RFC-0143 D3b, ruled 2026-12-02); W5 is
 BLOCKED (deferred on its measurement), and issue 2658 stays open with it.** Implements
@@ -30,7 +32,6 @@ Recorded before W1, so each item's effect is a measured delta:
 ### W1 — Report the SCC
 
 - **Owner:** aeon (session 133).
-- **Status:** DONE (2026-12-02). Each role's report row carries
   `scc: {functions, frame_bytes}` for its walked root, and the walk prints
   the same as one line. It is measured on the two Nucleo rows (issue 2658,
   "`dyn` sites bound to live vtables, measured"), not yet on every
@@ -43,7 +44,6 @@ Recorded before W1, so each item's effect is a measured delta:
 ### W2 — Rust `dyn` sites bind to live vtables (RFC-0143 D1)
 
 - **Owner:** aeon (session 133).
-- **Status:** DONE (2026-12-02). Measured on the two Nucleo rows: the action
   server's walk fell 3.1 %, the C talker's rose 0.6 % (order-dependence,
   issue 2550), and the largest cycle reached is unchanged on both. That
   leaves the cycle to W3 and W4. The figures are in issue 2658. Realtime-c is
@@ -82,7 +82,6 @@ Recorded before W1, so each item's effect is a measured delta:
 ### W3 — C sites bind through their field or parameter (RFC-0143 D2)
 
 - **Owner:** aeon (session 133).
-- **Status:** DONE (2026-12-02).
 - **As built:**
   - After the coarse bind, a caller is rebound to the functions its
     channels hold, plus its direct calls, when every one of its sites
@@ -110,7 +109,6 @@ Recorded before W1, so each item's effect is a measured delta:
 ### W3b — C sites narrowed per site, not per caller (user ruling 2026-12-02)
 
 - **Owner:** aeon (session 133).
-- **Status:** DONE (2026-12-02). Measured; with the user for W4.
 - **As built:**
   - A C caller no longer needs every site resolved. Each site in its
     same-TU closure adds its channel's functions if resolved, and what a C
@@ -181,7 +179,6 @@ RFC-0143 Q3 (2026-11-27) is REVERSED, and option (b) is adopted:
 ### W4 — The exact search under a budget (RFC-0143 D3, D3b)
 
 - **Owner:** aeon (session 133).
-- **Status:** DONE (2026-12-02), under the reversed Q3.
 - **As built:**
   - In bind mode, each walked root's depth is the exact deepest simple path
     when `exact_walk.deepest_simple` finishes within 10 M node expansions.
@@ -231,7 +228,6 @@ RFC-0143 Q3 (2026-11-27) is REVERSED, and option (b) is adopted:
 ### W5 — Per-task roots (issue 2658)
 
 - **Owner:** unassigned.
-- **Status:** BLOCKED (on the shared cycle shrinking; deferred 2026-12-02)
 - **Issue:** [issue 2658](../issues/2658-stack-floor-walk-over-estimates-graph-and-param-images.md)
 - Deferred by the manager session on the measurement below. Its own
   condition, that W2-W4 make the shared edges narrow enough for it to
@@ -260,7 +256,6 @@ RFC-0143 Q3 (2026-11-27) is REVERSED, and option (b) is adopted:
 ### W6 — Wording and rows
 
 - **Owner:** host 133 session.
-- **Status:** DONE (2026-12-03; issue 2658 stays open with W5)
 - Docs, warnings and `report.json` drop "heuristic floor, order-dependent";
   `[[observed]]` rows' `walk_floor` re-measured under W4 (a floor never drops
   only because the walk order changed; it may drop because the walk is now

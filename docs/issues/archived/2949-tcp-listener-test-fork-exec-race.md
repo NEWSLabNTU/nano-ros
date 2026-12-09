@@ -1,12 +1,13 @@
 ---
 id: 2949
 title: "`a_listener_this_process_holds_is_ours...` reads its child between fork and exec, where the child still holds the listener, and fails as `Ours`"
-status: open
+status: migrated
 type: bug
 severity: low
 area: [testing]
 related: []
 found: 2026-11-24
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5773
 ---
 ## What
 `nros-tests` `tcp_listener::tests::a_listener_this_process_holds_is_ours_and_another_pid_does_not_hold_it`

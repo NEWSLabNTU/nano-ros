@@ -1,12 +1,13 @@
 ---
 id: 3147
 title: "cargo-nano-ros resolves nested message types through a process-wide index built from the environment, so a nested type from a workspace package gets no size bound"
-status: open
+status: migrated
 type: bug
 severity: medium
 area: [cli, codegen, sizing]
 related: [issue-3141, issue-3146, issue-2404]
 found: 2026-12-07
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5793
 ---
 
 ## What happens

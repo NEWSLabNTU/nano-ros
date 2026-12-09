@@ -1,5 +1,7 @@
 # Phase 555 -- Design doc review: organize the RFCs and resolve what conflicts
 
+**Tracking:** #5884
+
 **Status (2026-11-26). OPEN: W0 done (the inventory and its candidate pairs);
 W1, W2 and W3 in progress; W4 not started. Audited against main 2026-11-26:
 eight live RFCs written after the review (0059, 0129-0133, 0136, 0137) have
@@ -80,7 +82,6 @@ and 249 in tier 3**. Only tiers 1 and 2 (103 pairs) go to reviewers.
 
 - **Acceptance:** the generator is committed, and its two outputs and the
   counts above reproduce from a clean tree.
-- **Status:** DONE (2026-11-12, the PR that adds this doc)
 
 ### W1 -- Organize: an area for every RFC, a generated index, one status vocabulary
 
@@ -107,7 +108,6 @@ and 249 in tier 3**. Only tiers 1 and 2 (103 pairs) go to reviewers.
 - **Acceptance:** every live RFC has an `area:` and a status in the
   vocabulary; `just check fast` fails on a hand edit of the index or an
   unknown area.
-- **Status:** OPEN (the `area:` drafts are in, for 125 RFCs, to be confirmed
   per slice in W2. The index, the status mapping, the archived numbering and
   the gates are not started.)
 
@@ -148,7 +148,6 @@ brief of RFC-0126 did.
   `docs/roadmap/data/phase-555-w2-<area>.md`, holding the verdict table and
   the area's decision brief. Mechanical fixes are made in the RFCs, in the same
   commit.
-- **Status:** OPEN. Every area's brief was ruled on 2026-11-14 (recorded in
   #3806 at c98d30e687; the four open RFC pairs in #3917 at fce4c9499e). The original
   2026-11-13 note follows. What is left is the RFCs written since the
   review, which have no verdict yet (see the header). test-ci reviewed
@@ -174,7 +173,6 @@ brief of RFC-0126 did.
   pair either with a link (supersedes, amends) or, when no link applies (two
   subjects, or complementary), with an entry in
   `docs/design/reviewed-pairs.toml` naming the ruling.
-- **Status:** OPEN. Ruled 2026-11-14: the user accepted the rest of the
   review. The rulings, the consolidated item list and who applies what are
   in [data/phase-555-w3-rulings.md](data/phase-555-w3-rulings.md). Each
   area's W2 reviewer applies its own items. The five untracked items are
@@ -245,7 +243,6 @@ brief of RFC-0126 did.
   amends or supersedes, or say `none`.
 - **Acceptance:** each rule is a gate on the fast line or a scheduled lane,
   and a new RFC that omits any of them is refused.
-- **Status:** OPEN
 
 ## Order
 

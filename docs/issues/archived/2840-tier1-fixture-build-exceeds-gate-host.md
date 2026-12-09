@@ -1,12 +1,13 @@
 ---
 id: 2840
 title: "A tier-1 fixture build needs more than 127 GB on main, so it does not fit a 150 GB gate host"
-status: open
+status: migrated
 type: limitation
 severity: medium
 area: [ci, fixtures, disk]
 related: [issue-2702, issue-2838]
 found: 2026-11-22
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5770
 ---
 
 **Remaining (2026-12-05):** the class-root sweep area named in "Next step (2026-11-27)".

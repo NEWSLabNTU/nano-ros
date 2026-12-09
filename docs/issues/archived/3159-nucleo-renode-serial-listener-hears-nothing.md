@@ -1,12 +1,13 @@
 ---
 id: 3159
 title: "The Nucleo-F767ZI Renode twin publishes twice and goes quiet: the host listener hears nothing over the serial link"
-status: open
+status: migrated
 type: bug
 severity: high
 area: [zephyr, testing, rmw-zenoh]
 related: [phase-593, issue-3145, issue-2790]
 found: 2026-12-08
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5797
 ---
 
 ## Seen

@@ -1,12 +1,13 @@
 ---
 id: 2202
 title: "An undeclared zenoh C image on a 520 KiB part is ~400 KB of RAM: pool and heap defaults are sized for big-RAM targets"
-status: open
+status: migrated
 type: enhancement
 area: [memory, zephyr, rmw-zenoh]
 severity: medium
 found: 2026-11-01
 related: [2201, 1122, 1125, 1324, 1033, phase-524, phase-530]
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5735
 ---
 
 **Remaining (2026-12-05):** the stack half and the 48 KiB heap tier for images with no action. Blocker: parked behind issue 2360, and the heap tier by the 2026-11-10 ruling.

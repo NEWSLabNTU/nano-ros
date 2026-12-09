@@ -1,5 +1,7 @@
 # Phase 558 -- Nightly verdicts per board, not per platform family
 
+**Tracking:** #5896
+
 **Status (2026-11-17). OPEN: W1 to W6 done; W7 (Zephyr's second board)
 and W8 (a derived `nightly_token`) open.**
 
@@ -41,7 +43,6 @@ said which board it was about.
 
 ### W1 -- A board slice of a module scope
 
-- **Status:** DONE (2026-11-13, branch `ci/nightly-per-board`)
 
 `lane-coords --scope <module> --board <PlatformId>` prints the rows of that
 board's fixture tokens and refuses a board the module does not own.
@@ -55,7 +56,6 @@ writes only `nuttx-riscv` rows; `NROS_SCOPE_BOARD=Bogus` fails naming
 
 ### W2 -- Module stages that belong to one board skip on the other
 
-- **Status:** DONE (2026-11-13, branch `ci/nightly-per-board`)
 
 The coordinate-filtered builders already narrow. The stages that do not go
 through them now ask `nros_lane_wants_platform`, as nuttx's arm/riscv fixture
@@ -78,7 +78,6 @@ and 78 stays for a module the run selects nothing of. Gate `lane-sibling-scope`.
 
 ### W3 -- `nightly.yml` runs one job per board
 
-- **Status:** DONE (2026-11-13, branch `ci/nightly-per-board`)
 
 `changes` emits `boards`; `platform` is `matrix: include:` over it, named
 `${{ matrix.board }}`, with a `Board scope` step that exports
@@ -91,7 +90,6 @@ On the live registry the matrix is 7 jobs where it was 5: `FreertosMps2`,
 
 ### W4 -- Every verdict reader keys on the board
 
-- **Status:** DONE (2026-11-13, branch `ci/nightly-per-board`)
 
 - `check-cadence-jobs`: a daily job is served only when it is named
   `${{ matrix.board }}`, its matrix is `include:` over `boards`, the `changes`
@@ -109,14 +107,12 @@ On the live registry the matrix is 7 jobs where it was 5: `FreertosMps2`,
 
 ### W5 -- RFC wording
 
-- **Status:** DONE (2026-11-13, branch `ci/nightly-per-board`)
 
 RFC-0122 D8's `daily` row and an amendment note; RFC-0114's `nightly_token`
 predicate and its open question.
 
 ### W6 -- The hosted-minute delta, measured
 
-- **Status:** DONE (2026-11-14, runs 43383470982 and 43559931051)
 
 Estimated from the three runs above: each platform job pays a fixed ~6-10
 min before it builds anything (container init ~80 s, CLI build 190-375 s,
@@ -179,7 +175,6 @@ here.
 
 ### W7 -- Zephyr's second board
 
-- **Status:** OPEN
 
 The zephyr-* jobs (05:00 cron) build `native_sim/native/64` only, so they are
 ZephyrNativeSim's. ZephyrQemuCortexM has no daily job at all; that is issue
@@ -189,7 +184,6 @@ This phase only stops the borrowing (W4).
 ### W8 -- `nightly_token` is derived from the board's platform
 
 - **Owner:** unassigned.
-- **Status:** OPEN
 
 User ruling, 2026-11-17 (issue 2536, question 1): the token is derived, not
 authored. Since W4 the nightly verdict is per board, so a row's token names

@@ -1,5 +1,7 @@
 # Phase 574 — Perception data and large messages: feasibility, then the fixes it names
 
+**Tracking:** #5930
+
 **Status (2026-11-26). OPEN: W2 and W3 started. Owner: nros 241 (W2 and W3: nros 175).** Opened by the
 user's ruling of 2026-11-17: "Approve your study and have a phase doc. Be aware
 of the scope. The nano-ros includes a board only if it meets a support
@@ -82,7 +84,6 @@ decides only whether an MCU-class camera node is viable later.
 ### W1 — Requirements, confirmed
 
 - **Owner:** nros 241.
-- **Status:** DONE (2026-11-26). The table is below.
 - Confirm the message-class table from the outputs of one open-source
   visual-inertial odometry node and one detector, with their real field
   counts and rates. Record which message types and sizes each application
@@ -162,7 +163,6 @@ detection model: `class_id`, `class_name` (`"person"`), `score` and `bbox`.
 ### W2 — Capability matrix
 
 - **Owner:** nros 175.
-- **Status:** OPEN
 - For payload sizes of 1, 16, 64 and 256 KB, 1 MB and 4 MB, run publish and
   subscribe on each in-tree RMW (zenoh, XRCE, Cyclone) and each target listed
   under Scope. Cover the `inline` and `view` storage modes where they apply.
@@ -220,7 +220,6 @@ modes (the typed path), which the raw path above does not exercise.
 ### W3 — Memory cost and placement
 
 - **Owner:** nros 175.
-- **Status:** OPEN
 - Measure the RAM each message class costs per configuration in W2 with
   `just mem-report` and the sizing descriptor (RFC-0100). On the Cortex-M7
   proxy, determine whether a medium-class receive pool fits the
@@ -237,7 +236,6 @@ modes (the typed path), which the raw path above does not exercise.
 ### W4 — Timing under load
 
 - **Owner:** unassigned.
-- **Status:** OPEN
 - Deliver a 20 KB detection array at 30 Hz to a nano-ros node while a 1 kHz
   control task runs in a higher tier (RFC-0047 tiers, RFC-0113 wake). Measure
   delivery latency (p50, p99, maximum) and the control task's period jitter,
@@ -250,7 +248,6 @@ modes (the typed path), which the raw path above does not exercise.
 ### W5 — Small-MTU link
 
 - **Owner:** unassigned.
-- **Status:** OPEN
 - An inter-core RPMsg link carries at most 512 B per buffer. Constrain a
   serial or TCP link on the host to a 496 B MTU, then repeat W2's medium
   sizes and W4's measurement over it. This predicts the behaviour of an RPMsg
@@ -261,7 +258,6 @@ modes (the typed path), which the raw path above does not exercise.
 ### W6 — Feasibility verdict
 
 - **Owner:** nros 241.
-- **Status:** OPEN
 - Apply the criteria under Acceptance below to W1–W5. Record the verdict, and
   list each nano-ros defect or limit that blocks the applications as an issue
   homed here, with its measurement.
@@ -298,7 +294,6 @@ criterion and the component.
 ### W7 — Fixes named by W6
 
 - **Owner:** unassigned.
-- **Status:** OPEN
 - One PR per issue filed in W6, in the order W6 ranks them. Each fix is
   within the scope above; a fix that needs a board-side change ships the
   nano-ros hook and documents what the board package supplies.
@@ -308,7 +303,6 @@ criterion and the component.
 ### W8 — GPU perception on the original Jetson Nano, with its latency
 
 - **Owner:** nros 241.
-- **Status:** BLOCKED (deferred until the board is attached) (user ruling 2026-11-26: the Nano is not attached yet). It runs after phase-589 W10, W12 and W11, on the RT kernel W11 builds. About 30 minutes to build the TensorRT engine on the Nano, then about half a day of measurement with a camera attached: stock and RT kernels, idle and under `stress-ng`.
 - **The board:** the Jetson Nano of phase-589 W10, on JetPack 4.6.6 (CUDA
   10.2, TensorRT 8.2, a Maxwell GPU). The Nano runs TensorRT engines in FP16;
   NVIDIA says INT8 is not supported on it. A YOLOv8n engine has been reported

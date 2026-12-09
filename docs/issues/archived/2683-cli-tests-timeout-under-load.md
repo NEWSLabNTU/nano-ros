@@ -1,12 +1,13 @@
 ---
 id: 2683
 title: "`check::build` gates time out at 2400 s together: `cli-tests`, `workspace-probes`, `workspace-all` and others, on dev hosts and on the daily CI shard"
-status: open
+status: migrated
 type: bug
 severity: high
 area: [testing, gates, ci]
 related: [issue-2380]
 found: 2026-11-17
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5763
 ---
 
 **Remaining (2026-12-05):** the items of "Done when" the 2026-11-23 status did not meet.

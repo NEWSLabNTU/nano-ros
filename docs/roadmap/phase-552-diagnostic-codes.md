@@ -1,5 +1,7 @@
 # Phase 552 — Diagnostic codes, defined once in code
 
+**Tracking:** #5868
+
 **Status (2026-11-18). IN PROGRESS: W1, W2, W3 and W4 done; W5 started (six codes on
 the first-build paths); W6 open.** Work for
 [RFC-0129](../design/0129-diagnostic-codes.md).
@@ -54,7 +56,6 @@ written without that code, and the code cannot exist without its explanation
   `explain` lines.
 - `codes.lock` round-trips: running the generator again changes nothing.
 
-- **Status:** DONE (2026-11-14, #3824)
 
 Notes:
 
@@ -119,7 +120,6 @@ Notes:
 - No rendered line carries an issue, phase or RFC id. This is checked with
   `check-user-surface-ids`'s pattern.
 
-- **Status:** DONE (2026-11-14, #3824; build-script conversions are W5)
 
 Notes:
 
@@ -172,7 +172,6 @@ It has a self-test with one planted defect per check.
   test.
 - The book pages build under `just book`.
 
-- **Status:** DONE (2026-11-18). The book view and the gate landed
   2026-11-14 (#3824); the CMake, C header and colcon views on 2026-11-18.
 
 Notes:
@@ -227,7 +226,6 @@ anything else is a plan path, as today.
 - `nros explain <plan>` output is byte-identical to before W4.
 - The CLI reference is regenerated (`scripts/gen-cli-reference.py`).
 
-- **Status:** DONE (2026-11-14, #3824)
 
 A live code prints its title, its
 explanation without the `## Design background` section, and its remedy; a
@@ -255,7 +253,6 @@ regenerated from the built CLI.
 4. **Runtime surface.** Before converting it, measure the flash cost of a code
    prefix on one embedded image, and report it.
 
-- **Status:** OPEN (started 2026-11-14: the six seed codes of W1 convert the
   refusals a first build reaches on the probe-track paths; the ratchet
   `check-refusal-constructors` is not written yet)
 
@@ -268,7 +265,6 @@ regenerated from the built CLI.
 
 ### W6 — Close
 
-- **Status:** OPEN
 
 **Acceptance:**
 
