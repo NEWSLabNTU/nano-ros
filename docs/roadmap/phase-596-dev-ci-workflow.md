@@ -3,7 +3,7 @@
 **Status (2026-12-05). OPEN: approved by the user 2026-12-02. Done: W3 (labels, `/claim`),
 W9 (first-pass review), W10 (axoupdater, not adopted). Landed in part: W1 and W2 (`just ci
 quick`), W4 (disk floor and sweep), W5 (empty workspace per job), W6 (the shared cache), W7
-(the quarantine on every lane). Done since: W8 (scheduled-lane triage, 2026-12-08). The user approved the migration's
+(the quarantine on every lane). Done since: W8 (scheduled-lane triage, 2026-12-08) and W11i (the sub-issue planner, 2026-12-05). The user approved the migration's
 dry run 2026-12-05; W11e creates the issues.** Implements
 [RFC-0149](../design/0149-dev-ci-workflow.md). Tracking issue: [#5211](https://github.com/NEWSLabNTU/nano-ros/issues/5211); this doc and
 the RFC are [#5198](https://github.com/NEWSLabNTU/nano-ros/issues/5198).
@@ -613,7 +613,9 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W11i — Work items as sub-issues: the planner
 
-- **Status:** OPEN
+- **Status:** DONE (2026-12-05, #5544): `migrate-plan.py --summary` exits 0 at main on
+  2026-12-09, and `--self-test` passes, covering a reused issue, a nested item, a finished item
+  and each reported case.
 - **Owner:** the docs session.
 - Starts only after the user approves RFC-0149 D3's 2026-12-05 amendment. Approved
   2026-12-05 (#5529).
