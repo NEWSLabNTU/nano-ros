@@ -1,12 +1,13 @@
 ---
 id: 2488
 title: "The zenoh CAN links (CAN FD multicast, ISO-TP unicast) have never run on CAN hardware, and no phase tracks it"
-status: open
+status: migrated
 type: limitation
 severity: medium
 area: [rmw-zenoh, can, testing]
 related: [rfc-0080, rfc-0081, rfc-0083, phase-377, phase-394, 1822, 2522, phase-555, phase-478]
 found: 2026-11-13
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5742
 ---
 
 **Found by** the phase-555 W2 review of RFC-0080 to RFC-0083, item B13 in

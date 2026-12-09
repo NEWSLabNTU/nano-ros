@@ -1,13 +1,14 @@
 ---
 id: 2573
 title: "The E2E path is zenoh-only: a CAN FD link needs a fixed-length E2E profile and a raw FlexCAN TX/RX helper on Zephyr"
-status: open
+status: migrated
 type: enhancement
 area: [rmw, zephyr, boards, safety]
 severity: medium
 found: 2026-11-13
 github: 3761
 related: [phase-560, rfc-0028, 2487, 2488]
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/3761
 ---
 
 GitHub: NEWSLabNTU/nano-ros#3761

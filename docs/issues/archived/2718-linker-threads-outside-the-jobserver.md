@@ -1,12 +1,13 @@
 ---
 id: 2718
 title: "The host linker runs one thread per CPU outside the gate's token pool"
-status: open
+status: migrated
 type: bug
 area: [ci, testing, build]
 severity: medium
 found: 2026-11-19
 related: [phase-559, 2625, 2683]
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5766
 ---
 
 ## What happens

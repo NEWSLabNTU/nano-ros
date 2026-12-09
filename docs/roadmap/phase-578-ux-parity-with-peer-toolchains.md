@@ -1,5 +1,7 @@
 # Phase 578 — what peer toolchains give a user that nano-ros does not yet
 
+**Tracking:** #5966
+
 **Status (2026-11-18). OPEN: the user approved the phase on 2026-11-18; W1–W11
 are assigned and nothing is built yet.** Filed from a survey the user asked for on 2026-11-18: how Rust/cargo,
 Arduino, PlatformIO, ESP-IDF, Zephyr, Embassy/probe-rs and vendor tools (TI
@@ -56,7 +58,6 @@ at once (RFC-0135, draft).
 
 ### W1 — a size report after every build
 
-- **Status:** DONE (2026-11-29). Both halves of the acceptance are met, below.
   The report itself:
   - `cmd::build_size` reads the linked ELF's allocated sections by the
     `size -B` split, and `nros build` prints flash (text + data) and RAM
@@ -107,7 +108,6 @@ Met:
 
 ### W2 — crash addresses as source lines in `nros monitor`
 
-- **Status:** OPEN — in progress; design accepted 2026-11-26 (user rulings): [RFC-0118](../design/0118-target-execution-model.md) D9
 - **Owner:** nros 241, after its current batch
 - **Needs:** a short design note: which fault formats (Cortex-M HardFault
   frame, Cortex-R abort, Rust panic location, a POSIX backtrace) and where the
@@ -122,7 +122,6 @@ function and line.
 
 ### W3 — JSON Schemas for `system.toml` and `nros-board.toml`
 
-- **Status:** OPEN
 - **Owner:** nros 139 AUO book, after phase-569 W2, which it builds on
 
 Generate a JSON Schema for each file from the sources the CLI already reads:
@@ -137,7 +136,6 @@ schemas equal to their sources.
 
 ### W4 — errors that point at the line, and `nros fix`
 
-- **Status:** OPEN — in progress; design accepted 2026-11-19 (user ruling): [RFC-0129](../design/0129-diagnostic-codes.md) "Amendment (phase-578 W4)" (D7 locations, D8 `nros fix`, D9 gates), with its four drafted answers
 - **Owner:** nros 118, after its current batch
 - **Needs:** a design (an RFC-0129 amendment): the span format, and which
   refusals carry a machine-applicable fix.
@@ -226,7 +224,6 @@ an image without the preflight.
 
 ### W5 — examples per board, from the CLI
 
-- **Status:** OPEN. The CLI half is built (2026-11-29):
   `nros board show <key>` lists the examples, and `nros new <dir> --example
   <name> --board <key>` copies one, minus build output. Both are tested on
   the out-of-tree R5F fixture (`nros-cli/tests/board_examples.rs`), the one
@@ -249,7 +246,6 @@ copies and builds.
 
 ### W6 — `nros test`
 
-- **Status:** OPEN (designed and ruled 2026-11-29:
   [RFC-0146](../design/0146-nros-test.md); being built).
 - **Owner:** nros 175
 - **Work items** (RFC-0146's decisions, in order):
@@ -365,7 +361,6 @@ The run found three small things, all fixed in this follow-up:
 
 ### W7 — a board catalog page a user can filter
 
-- **Status:** OPEN
 - **Owner:** nros 139 AUO book, after phase-569 W2
 
 Generate a page from the board registry, with filters for architecture, RTOS,
@@ -377,7 +372,6 @@ them), and works without a server.
 
 ### W8 — a shorter first build
 
-- **Status:** OPEN — design ruled 2026-11-26: [RFC-0137](../design/0137-prebuilt-board-libraries.md) is Stable (input-digest keys, exact-match use, reproducibility; all four questions ruled as drafted). The items below run in the ruled order.
 - **Owner:** nros 118, after its current batch
 
 Ship prebuilt, per-board libraries in the store, the way the PX4 POSIX
@@ -479,7 +473,6 @@ completes in a stated time, measured by the probe.
 
 ### W9 — an editor integration
 
-- **Status:** OPEN
 - **Owner:** nros 243, after its current batch
 
 First: `compile_commands.json` for every image kind (check which of the
@@ -493,7 +486,6 @@ editor with symbols resolved.
 
 ### W10 — compact logging for small boards
 
-- **Status:** OPEN (RFC-0145 Stable, ruled 2026-11-29; being built).
 - **Owner:** nros 139 (reassigned from nros 142, 2026-11-29)
 - **Design:** [RFC-0145](../design/0145-compact-logging.md). Interned: every
   Rust `log_*!` and C/C++ `RCLC_LOG_*` / `RCLCPP_*` call with a literal format
@@ -517,7 +509,6 @@ path is smaller and prints the same lines in `nros monitor`.
 
 ### W11 — a timeline of tasks and deadlines
 
-- **Status:** OPEN
 - **Owner:** nros 133, after its current batch
 - **After:** phase-575 W5
 - **Design:** RFC-0142, ruled 2026-11-26 (Stable): the existing executor

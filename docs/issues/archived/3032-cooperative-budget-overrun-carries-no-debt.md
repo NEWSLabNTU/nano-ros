@@ -1,12 +1,13 @@
 ---
 id: 3032
 title: "The executor's cooperative budget forgives an overrun, so a callback longer than its budget runs at full rate"
-status: open
+status: migrated
 type: bug
 severity: medium
 area: [executor, scheduling, real-time]
 found: 2026-11-29
 related: [phase-575]
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5786
 ---
 
 ## What happens

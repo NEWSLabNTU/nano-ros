@@ -1,12 +1,13 @@
 ---
 id: 2978
 title: "An XRCE sample of 64 KiB or more publishes without error and is lost, or delivered cut to its size modulo 65536"
-status: open
+status: migrated
 type: bug
 severity: high
 area: [rmw-xrce]
 related: [phase-556, phase-574, phase-590]
 found: 2026-11-26
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5776
 ---
 
 **Remaining (2026-12-05):** the items under "What is still open"; the Agent fork's drop is pinned (18c001fa3d, 9092fb58a4).

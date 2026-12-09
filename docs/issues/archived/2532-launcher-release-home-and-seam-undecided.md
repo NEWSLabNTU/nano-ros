@@ -1,12 +1,13 @@
 ---
 id: 2532
 title: "Release composition: where the launcher is released, and whether the codegen seam is stabilised"
-status: open
+status: migrated
 type: design-question
 severity: low
 area: [release]
 related: [rfc-0097]
 found: 2026-11-14
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5746
 ---
 
 **Moved here from RFC-0097's "Open" section** when the RFC became Stable

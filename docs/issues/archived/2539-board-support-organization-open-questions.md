@@ -1,12 +1,13 @@
 ---
 id: 2539
 title: "RFC-0064's four remaining open questions (vendor-SDK row, mandatory ABI subset, FVP `platform`, a generic-cmake shell)"
-status: open
+status: migrated
 type: enhancement
 severity: low
 area: [boards, platform]
 related: [rfc-0064, rfc-0072, rfc-0076, phase-524]
 found: 2026-11-14
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5750
 ---
 
 **Home: [RFC-0064](../design/0064-board-support-organization.md) "Open

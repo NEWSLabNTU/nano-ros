@@ -1,5 +1,7 @@
 # Phase 575 — what an out-of-tree TI R5F board needs from nano-ros
 
+**Tracking:** #5938
+
 **Status (2026-11-17). OPEN: W1–W7 are open and assigned; nothing is built yet.**
 Owners per item, assigned by the manager on 2026-11-17. Filed from a downstream
 project that runs nano-ros on the Cortex-R5F cores of a TI TDA4VH (J784S4)
@@ -46,7 +48,6 @@ What main had on 2026-11-17 (each checked):
 
 ### W1 — a hard-float Cortex-R5 arch profile and toolchain file
 
-- **Status:** OPEN (the profile, toolchain file and ABI check landed
   2026-11-18; the image acceptance moved to W2)
 - **Owner:** nros 118
 
@@ -81,7 +82,6 @@ W1 closes when W2's images build.
 
 ### W2 — an out-of-tree board with a vendor SDK, end to end
 
-- **Status:** OPEN
 - **Owner:** nros 118, after its current work
 
 Prove, with a fixture board kept outside `packages/boards/`, that a board
@@ -107,7 +107,6 @@ board crate and no CMake board module, so no image builds on it (issue 3131).
 
 ### W3 — linking nano-ros into an image another compiler builds
 
-- **Status:** OPEN, and needed (settled 2026-11-18)
 - **Owner:** nros 118, after its current work
 
 nano-ros's Rust staticlib and C objects must link into an image that TI ARM
@@ -177,7 +176,6 @@ developer has installed TI Arm Clang (`TI_ARM_CLANG_ROOT`).
 
 ### W4 — `zpico-link-rpmsg`, zenoh-pico over RPMsg
 
-- **Status:** OPEN
 - **Owner:** nros 241, paired with its RPMsg vision link
 
 A zenoh-pico link over RPMsg between images on different cores of one SoC,
@@ -260,7 +258,6 @@ phase-576.
 
 ### W5 — budget enforcement and deadline monitors on FreeRTOS
 
-- **Status:** OPEN
 - **Owner:** nros 142, after its RTIC-priorities work item
 
 Enforce the `budget_us` a FreeRTOS sched task already carries: a sporadic
@@ -286,7 +283,6 @@ layout-changing macro splits `StaticTask_t` between the kernel and zenoh-pico.
 
 ### W6 — a time source hook for timestamps
 
-- **Status:** DROPPED (moved to phase-582, 2026-11-19)
 - The design moved to [phase-582](archived/phase-582-wall-clock-source.md) (RFC-0141),
   because it is a new seam on every platform, not this board's own work. The
   text below is the shape as first agreed here.
@@ -309,7 +305,6 @@ libstdc++'s `steady_clock` there.
 
 ### W7 — the book says what is generic and what is the board's
 
-- **Status:** OPEN
 - **Owner:** nros 139 AUO book, after W1, W2 and W5 land
 
 When W1, W2 and W5 land: the book's "Add a board" page names the boundary

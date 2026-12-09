@@ -1,12 +1,13 @@
 ---
 id: 3166
 title: "check-history-object-reads holds workflows to the fetch rule only: four workflow git reads were never triaged against issue 2442's old-tree rule, and one is a shell-reader false positive"
-status: open
+status: migrated
 type: tech-debt
 severity: low
 area: [ci, tooling]
 related: [issue-2442, issue-3158]
 found: 2026-12-09
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5798
 ---
 
 ## Seen

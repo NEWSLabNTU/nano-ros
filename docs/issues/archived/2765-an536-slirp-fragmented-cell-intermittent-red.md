@@ -1,12 +1,13 @@
 ---
 id: 2765
 title: "The AN536 Cyclone fragmented-sample live-peer cell went red twice on 2026-11-11 over slirp, where the NIC cannot drop a fragment; cause unknown"
-status: open
+status: migrated
 type: bug
 severity: low
 area: [rmw, platform, testing]
 related: [issue-0917, issue-0889, issue-2820]
 found: 2026-11-20
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5768
 ---
 
 ## What happened

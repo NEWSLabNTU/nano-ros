@@ -1,5 +1,7 @@
 # Phase 579 — Device ports
 
+**Tracking:** #5977
+
 **Status (2026-11-18). OPEN: design in review; no item started. Owner: nros
 241.** Implements [RFC-0139](../design/0139-device-ports.md): accelerators,
 cameras and other job devices as executor event sources, behind a C port ABI
@@ -22,7 +24,6 @@ device. RFC-0139's Motivation has the measurements and the driver survey.
 ### W1 — Interrupt-safe executor wake
 
 - **Owner:** nros 142.
-- **Status:** DONE (2026-11-18, the issue 2696 fix)
 - Issue 2696's fix: `NodeWake::signal_from_isr`, an interrupt-safe trigger
   path, a real body for the ISR wake callback, and a wake reachable without
   `alloc` + `rmw-cffi` (or the API stating it is observed at the next spin).
@@ -47,7 +48,6 @@ device. RFC-0139's Motivation has the measurements and the driver survey.
 ### W1b — The C and C++ interrupt-safe wake
 
 - **Owner:** nros 142 (with W3a).
-- **Status:** DONE (2026-11-27, the C image `isr-wake-freertos-c-mps2`)
 - W1 gave Rust `GuardCondition::trigger_from_isr`. C and C++ get no method
   on the ROS-mirrored types: `rcl_guard_condition_t` and
   `rclcpp::GuardCondition` stay thread-only, as stock ROS has them (RFC-0139
@@ -67,7 +67,6 @@ device. RFC-0139's Motivation has the measurements and the driver survey.
 ### W2 — The port ABI header
 
 - **Owner:** nros 139 (2026-11-26).
-- **Status:** OPEN (in review). `<nros/device_port.h>` sits beside
   `<nros/rmw_transport.h>` in `nros-rmw-abi`, and its bindings are in the RMW
   surface (`nros-rmw-cffi/src/generated.rs`), which `check-abi-bindings`
   already covers. Every field offset is pinned on both sides, in pointer-size
@@ -87,7 +86,6 @@ device. RFC-0139's Motivation has the measurements and the driver survey.
 ### W3a — The executor hook
 
 - **Owner:** nros 142.
-- **Status:** DONE (2026-11-27, #4936)
 - W3 was split on 2026-11-26 because the slot handle needs a pool with
   per-slot claim and release, and none existed.
 - The `Device` entry kind beside `GuardCondition`, registered before the first
@@ -111,7 +109,6 @@ device. RFC-0139's Motivation has the measurements and the driver survey.
 ### W3p — The large-message pool, with per-slot claim and release
 
 - **Owner:** nros 142.
-- **Status:** OPEN
 - **After:** W3a.
 - The core slot pool [RFC-0038](../design/0038-zero-copy-data-transport.md) D5
   specifies (amended 2026-11-27, because D1's pools are backend-internal and
@@ -129,7 +126,6 @@ device. RFC-0139's Motivation has the measurements and the driver survey.
 ### W3b — Owned slots
 
 - **Owner:** nros 142.
-- **Status:** OPEN
 - **After:** W3p.
 - The owned slot handle over W3p's pool (RFC-0139 D6): `nros_slot_t` with
   `nros_slot_move()`, and the move-only C++ and Rust types, released on drop.
@@ -139,7 +135,6 @@ device. RFC-0139's Motivation has the measurements and the driver survey.
 ### W4 — The companion package, in three languages
 
 - **Owner:** nros 139 (2026-11-26).
-- **Status:** OPEN. Design done: RFC-0139's amendment (the Rust shape, and the
   capture time as a monotonic and wall-clock pair in all three languages) was
   accepted by the user's rulings of 2026-11-26. Split on 2026-11-27, as W3 was,
   because the slot-based parts need W3b's owned slots and the acceptance does
@@ -178,7 +173,6 @@ device. RFC-0139's Motivation has the measurements and the driver survey.
 ### W5 — Queue policies, data age, trace
 
 - **Owner:** unassigned.
-- **Status:** OPEN
 - The per-device priority queue, `KeepLatest` and `Fifo { depth }`, capture
   time carried through every stage, `max_age` drops reported, and the
   four-point stage trace (D5).
@@ -188,7 +182,6 @@ device. RFC-0139's Motivation has the measurements and the driver survey.
 ### W6 — Drivers that can only block
 
 - **Owner:** unassigned.
-- **Status:** OPEN
 - `BlockingWorker` (D8): one task per device at the stage's priority.
 - **Acceptance:** a blocking fake device beside a periodic control callback.
   The control callback's latency stays within its period while the device
@@ -197,7 +190,6 @@ device. RFC-0139's Motivation has the measurements and the driver survey.
 ### W7 — First accelerator: Ethos-U55 on the Corstone-300 FVP
 
 - **Owner:** unassigned.
-- **Status:** OPEN
 - An Ethos-U port adapter in a board package, on the emulator the FVP board
   machinery already runs (Corstone-300 models the Ethos-U55).
 - Measurement: a control callback's latency next to an inference, with the
@@ -208,7 +200,6 @@ device. RFC-0139's Motivation has the measurements and the driver survey.
 ### W8 — Zephyr sources: camera and sensor stream
 
 - **Owner:** unassigned.
-- **Status:** OPEN
 - In-tree Zephyr adapters for the video API (`video_set_signal`, dequeue on
   completion) and RTIO sensor streaming (a watermark batch as one result).
 - **Acceptance:** a source on Zephyr `native_sim` (the emulated camera, and an
@@ -218,7 +209,6 @@ device. RFC-0139's Motivation has the measurements and the driver survey.
 ### W9 — Linux adapters
 
 - **Owner:** unassigned.
-- **Status:** OPEN
 - In-tree: V4L2 (`QBUF`/`DQBUF`, `poll`) and eventfd completion through the
   park. Optional, not built by default: a TensorRT adapter package with
   completion from a CUDA event (D9).
@@ -229,7 +219,6 @@ device. RFC-0139's Motivation has the measurements and the driver survey.
 ### W10 — Contract fields and checker rules
 
 - **Owner:** unassigned, with the launch toolchain's owner.
-- **Status:** OPEN
 - The `devices` and `stages` contract fields and the checker rules (D10):
   utilisation per device, the non-preemptive blocking term, and a published
   suspension-aware chain bound.
@@ -240,7 +229,6 @@ device. RFC-0139's Motivation has the measurements and the driver survey.
 ### W11 — Book pages
 
 - **Owner:** nros 139 AUO book (confirmed 2026-11-26).
-- **Status:** OPEN. Prose drafted ahead of W4; the examples are fenced with
   probes when W4 lands.
 - Two pages: "Use a device from a node" (C, C++, Rust) and "Add device
   support to a board" (an adapter in C, then in Rust).

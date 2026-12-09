@@ -1,12 +1,13 @@
 ---
 id: 2976
 title: "A zenoh publish on mps2/an385 costs 7 % more guest time at main than at bf9fccba83, most of it on the topic the publisher also subscribes to"
-status: open
+status: migrated
 type: bug
 severity: low
 area: [zenoh, rmw, zephyr, qemu]
 related: [issue-2971, phase-590]
 found: 2026-11-26
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5775
 ---
 
 ## What

@@ -1,5 +1,7 @@
 # Phase 595 — Release channels: nightly and monthly stable
 
+**Tracking:** #5206
+
 Tracking issue: [#5206](https://github.com/NEWSLabNTU/nano-ros/issues/5206).
 
 **Status (2026-12-02). OPEN: ruled by the user 2026-12-02; nothing built. Starts after nros12
@@ -22,7 +24,6 @@ writes down the policy.
 
 ### W1 — Nightly prerelease publish (RFC-0148 D1)
 
-- **Status:** OPEN
 - A scheduled job, after `ci gate` and the installed-CLI probe pass on `main` at one commit,
   dispatches `release-nros.yml`. The job publishes a GitHub prerelease tagged
   `nros-nightly-YYYY-MM-DD`.
@@ -41,7 +42,6 @@ writes down the policy.
 
 ### W2 — Opting in: `--channel nightly` and `nightly-<date>` pins (D1, D5)
 
-- **Status:** DONE (2026-12-04, the phase-595 W6 PR). Amended 2026-12-04 (user ruling): the channel verbs are
   `install.sh --channel` and `nros self update --channel`; there is no `nros setup --channel`,
   since `nros setup` provisions boards, not the CLI. Evidence: `tests/nros-installer-tests.sh`
   arm 9 (stable by default and recorded, nightly refused until published then recorded,
@@ -59,7 +59,6 @@ writes down the policy.
 
 ### W3 — Pruning nightlies (D1)
 
-- **Status:** DONE (2026-12-04, phase-595 W3 PR). `scripts/release/prune-nightlies.py`, run daily by
   `.github/workflows/nightly-prune.yml`, which deletes nothing until the repository variable
   `NROS_NIGHTLY_PRUNE_ENABLED=true` is set after a dry run's list is read; until then every
   run, scheduled or dispatched by default, is a dry run. It never deletes
@@ -75,7 +74,6 @@ writes down the policy.
 
 ### W4 — Stable bar measured on the branch (D2)
 
-- **Status:** DONE (2026-12-04, the phase-595 W4 PR). `scripts/release/cut-branch.py` cuts
   `release/<name>` and records `cut/<ver>` in one atomic push. `release-branch-frozen.py`
   measures a branch with a recorded cut against it: it refuses a re-cut (published or not),
   a rewind, a `cut/` tag off main, and any commit that is not a `-x` pick. A branch with no
@@ -104,7 +102,6 @@ writes down the policy.
 
 ### W5 — Patch releases and blocker criteria (D3, D4)
 
-- **Status:** DONE (2026-12-04, the phase-595 W4 PR, docs half). AGENTS.md "Release branches"
   states D3 (three causes, cherry-picks only) and D4 (blocker criteria before the cut, a flaky
   red gets an issue and a fix on main and never forces a re-cut, from nros13 on). The nros13
   phase doc's own criteria are W7's, written before its cut day.
@@ -120,7 +117,6 @@ writes down the policy.
 
 ### W6 — The book documents the channels (D5)
 
-- **Status:** DONE (2026-12-04, the phase-595 W6 PR). `guide/build/release-channels.md`, linked from
   `start/install.md` step 2 (it links back to `install-options.md`): stable is the default, nightly is opt-in, what a nightly
   promises and what it does not, going back to stable, pinning a nightly and the 30-day
   window. Its commands and their output are separate blocks; the output is a real
@@ -135,7 +131,6 @@ writes down the policy.
 
 ### W7 — nros13, the first monthly release (D6)
 
-- **Status:** OPEN, date set (user ruling 2026-12-07). nros12 finished under
   [phase-590](archived/phase-590-nros12-release-plan.md) and published on 2026-12-07.
 - **Cut:** `release/nros13` from `main` on **Tue 2027-01-05 at 07:00 UTC**, after the
   03:00–07:00 lane crons. **Publish:** **Thu 2027-01-07**, one month after nros12 (D2).
@@ -185,7 +180,6 @@ boot-stamp offset), unless someone takes it.
 
 ### W8 — `nros self update` (RFC-0148 D7)
 
-- **Status:** DONE (2026-12-03: #5274, the update; the GitHub #5207 PR, the handshake and `--check`)
 - **Owner:** nros 175, with the interface agreed with nros 243.
 - Ruled 2026-12-02 (user): build it. It is launcher-scoped: it moves the launcher and never a
   project pin (RFC-0095 D7/D8). It honours the channel in `$NROS_HOME/channel` (W2): stable
@@ -221,7 +215,6 @@ boot-stamp offset), unless someone takes it.
 
 ### W9 — The release lanes stay green (RFC-0148 D8)
 
-- **Status:** OPEN
 - **Owner:** nros 243. The CI and flakes session does the daily triage.
 - A red scheduled release lane (`LANES`) gets an issue the same day. Within one working day it
   is fixed or classified: an infrastructure re-run, or a flake with its own issue. Triage is by
@@ -232,7 +225,6 @@ boot-stamp offset), unless someone takes it.
 
 ### W10 — Cheap release checks on pull requests (RFC-0148 D9)
 
-- **Status:** OPEN
 - **Owner:** nros 243.
 - The checks that judge build output and cost minutes also run on a pull request that adds or
   moves an example, a board or a fixture row. Examples are `just check max-frame` and the

@@ -1,5 +1,7 @@
 # Phase 568 — build arguments
 
+**Tracking:** #5917
+
 **Status (2026-11-17). Design approved; W1 done, W2 next.** Implements the
 amendment "build arguments" (D7–D9) of
 [RFC-0117](../design/0117-cli-command-tiers.md). The user approved it as
@@ -31,7 +33,6 @@ stated profile.
 
 ### W1 — one argument model and its allowlist
 
-- **Status:** DONE (2026-11-17, #4115, 7ee3f7fdd6). `builder::owned_defines`
   holds the 35 owned names, plus documented `USER_SET` (`NROS_OVERRIDE_<ID>`)
   and `COMPILER_DEFINES` rows. `every_emitted_define_is_owned` harvests the
   `nros` binary's whole source closure (420 files) and fails closed on a name
@@ -68,7 +69,6 @@ parser. It carries:
 
 ### W2 — the sources: `system.toml`, the command line, `@file`
 
-- **Status:** DONE (2026-11-17), in two PRs:
   - W2a, #4124 (08f2847bea): `--cmake-args=`, `@file`, the space-form
     refusal, `[image.<id>.build] cmake_args`. It also ships
     `builder::knob_roads`, the measured knob-carriage table, and the knob
@@ -85,7 +85,6 @@ parser. It carries:
 ### W2c — the knob refusal
 
 - **Owner:** nros 243 (assigned by the nros 241 manager, 2026-11-18).
-- **Status:** DONE (2026-11-18). One PR, ruled 2026-11-18: every knob is
   either carried on every road, or `n/a` on the roads its platform does not
   use. Every knob is refused as a `-D`.
 - **Rule.** `build_args::knob_refusal_on()` is not a list. It is every row of
@@ -146,7 +145,6 @@ wording that shows the user's arguments rewritten.
 
 ### W3 — built-in routing, and `--` narrowed to west
 
-- **Status:** DONE (2026-11-17, W3a #4131 and W3b)
 
 The `--` refusal moved to W6, ruled that day: the fixture harness passes about
 470 rows' `-D`s and cargo's `--profile`/`--target-dir` after `--`, so refusing
@@ -201,7 +199,6 @@ says so.
 
 ### W4 — profiles
 
-- **Status:** DROPPED (2026-11-17, review): moved to a later amendment with its
   own phase. That amendment starts from the review's three points, recorded in
   RFC-0117's "Deferred: build profiles": rename away from cargo's
   `[profile.*]` and name the file; one locator plan, priced, before any
@@ -209,13 +206,11 @@ says so.
 
 ### W5 — per-profile build dirs
 
-- **Status:** DROPPED (2026-11-17, review): moved with W4. The recorded
   arguments and the `-U` on a change, which are not about profiles, moved into
   W3.
 
 ### W6 — migration and docs
 
-- **Status:** BLOCKED (on W1–W3: it moves callers onto the new flags)
 
 - **First: the fixture harness.** `scripts/check/report-fixture-image-defs.py`
   (report only, no build) classifies each image fixture row's `-D`s after `--`

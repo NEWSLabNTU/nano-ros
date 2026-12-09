@@ -1,5 +1,7 @@
 # Phase 531 — Workspace-first project layout: bringup-only `system.toml`, one build road, the leaf shape retired
 
+**Tracking:** #5830
+
 **Status (2026-11-05). OPEN — W1 (the measurement), W2 (the gates and the
 sync warning), W3 (the generated launch file) and W4 (the workspace scaffold
 and the node rung) done; W5 step 1 (the design: the generated entry drops its
@@ -52,7 +54,6 @@ workspace road reaches it, and the W7 step that deletes it. It also records how
 many tracked `system.toml` sit beside code (223 on 2026-11-03), split by tree
 (`examples/`, `packages/testing/`, templates).
 
-- **Status:** DONE (2026-11-05, PR #3119, measured at `03473878d6`)
 
 The result
 follows.
@@ -198,7 +199,6 @@ Lines are non-test lines. "WS reach" uses the classes defined above.
 `system.toml` beside a `Cargo.toml` fails; removing one allowlisted site
 without deleting its row fails the ratchet).
 
-- **Status:** DONE (2026-11-05, PR #3128)
 
 - `just check system-toml-in-bringup` (`scripts/check-system-toml-in-bringup.py`)
   reads the tracked set.
@@ -247,7 +247,6 @@ same SystemModel as the same workspace with the generated file copied into
 `launch/` (models compared byte for byte); deleting `launch/` returns to
 generation.
 
-- **Status:** DONE (with W4, 2026-11-05, PR #3143)
 
 W4's scaffold needs it: its
 bringup has no `launch/`. `synthesise_bringup_launch` (`cmd/ws.rs`) writes the
@@ -303,7 +302,6 @@ talker && cd sensor_ws && nros run sensor_node --expect 'Publishing: 0'`
 passes on QEMU. A workspace with two bringups naming one node refuses `nros run
 <node>` and lists both.
 
-- **Status:** DONE (2026-11-05, PR #3143)
 
 Follow-up (Zephyr, issue 2290): a scaffolded Zephyr image names no `os_config`
 fragment, so its network stack comes only from the board package. The
@@ -434,7 +432,6 @@ Steps, each its own pull request:
   an RMW or edition change in `system.toml` on its next build;
 - `selection_crate_name` survives only for the leaf road W7 step 3 deletes.
 
-- **Status:** OPEN (step 1 done (PR #3147); step 2 in review (PR #3149, 2026-11-05))
 Step 2 does the following:
 
 - `builder::entry` states `facade::entry_selection` on the entry's own lines.
@@ -569,7 +566,6 @@ from before W6.
 > allowlist (`.config/system-toml-in-bringup-baseline.txt`) holds only template
 > sites, and tier 1 and tier 2 are green with fixture counts unchanged.
 
-- **Status:** OPEN (W6's own leaves are migrated; the allowlist residue belongs to W7 step-3 prep, and issue 2362 blocks acceptance (2026-12-03))
 - Where the allowlist stands (origin/main, 2026-12-03): 17 sites, none of
   them W6's.
   - 9 template sites under `examples/templates/` (`ament-workspace-port`,
@@ -901,7 +897,6 @@ from before W6.
 
 ### W7 — Retirement
 
-- **Status:** OPEN (steps 1 and 2 done 2026-11-07, c01f64b809 and 3b34e42998; step 3 waits on its precondition)
 
 Delete what W1 listed as reachable only from the standalone shape, in this
 order, each step with its own PR and gate run:
@@ -1043,7 +1038,6 @@ replacement.
 
 ### W8 — Book rewrite
 
-- **Status:** OPEN
 
 The book teaches one shape, the workspace, from the first page.
 
@@ -1082,7 +1076,6 @@ code; `just book` builds; every touched page's probe track is green.
 
 ### W9 — Docs and pointers
 
-- **Status:** OPEN
 
 - CLAUDE.md: the lines describing standalone leaves (RFC-0098 single-package
   shapes, the `<pkg>_nros_selection` crate, the leaf `.cargo/config.toml`

@@ -1,12 +1,13 @@
 ---
 id: 2318
 title: "Every CMake leaf recompiles the same host build tooling into its own cargo directory"
-status: open
+status: migrated
 type: tech-debt
 severity: medium
 area: [build, ci, cmake]
 related: [0616, 1353, 2191, phase-489, phase-543, phase-559]
 found: 2026-11-07
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5737
 ---
 
 **Remaining (2026-12-05):** lever 2 (one shared build of the host tooling across CMake leaves). Blocker: parked, waiting on a decision.

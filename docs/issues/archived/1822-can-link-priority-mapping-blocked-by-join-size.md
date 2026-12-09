@@ -1,12 +1,13 @@
 ---
 id: 1822
 title: "The zenoh-rs CAN link's per-message priority mapping is built but cannot be switched on: a QoS `Join` is 99 bytes against a 63-byte CAN FD MTU"
-status: open
+status: migrated
 type: enhancement
 area: [rmw, zenoh]
 severity: low
 found: 2026-10-12
 related: [phase-378, phase-377, rfc-0080, rfc-0081, phase-474, phase-512]
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5733
 ---
 
 **Home: [phase-512](../roadmap/phase-512-on-hardware-measurements.md)** — re-homed 2026-11-05 from phase-474 (archived): the CAN link runs on the island's board; it still waits on upstream.

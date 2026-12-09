@@ -1,12 +1,13 @@
 ---
 id: 2855
 title: "In C, a call from another thread while a callback runs answers NOT_INIT or REENTRANT, which read as the wrong failure"
-status: open
+status: migrated
 type: bug
 severity: low
 area: [c-api, executor]
 related: [phase-573]
 found: 2026-11-23
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5771
 ---
 
 **Remaining (2026-12-05):** finding 2. Blocker: no C lock-install API exists or is planned; finding 1 landed in ddb2f22cd8.

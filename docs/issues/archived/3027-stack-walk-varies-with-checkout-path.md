@@ -1,12 +1,13 @@
 ---
 id: 3027
 title: "One tree's stack walk moved by up to 2.6 KB with the checkout path, because a data word that equals a function's address by chance counted as a pointer"
-status: open
+status: migrated
 type: bug
 severity: medium
 area: [memory, tooling]
 related: [issue-2550, issue-2658, issue-2521, issue-0616, issue-2400, issue-2653]
 found: 2026-11-29
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5783
 ---
 
 ## What happens

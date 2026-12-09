@@ -1,5 +1,7 @@
 # Phase 519 — The RMW daemons: the zenoh router and the XRCE agent
 
+**Tracking:** #5820
+
 **Status (2026-11-01, latest). W3 done (W3a + W3b).** A contract's declared
 ingress now reaches `rmw_subscription_options_t::ingress_rate_mhz` on every
 surface, through the sizing descriptor, and a nano-ros image was measured paced
@@ -49,7 +51,6 @@ phase is that home.
 
 ### W1 — a stated interface for the router rule — DEFERRED
 
-- **Status:** BLOCKED (deferred by the maintainer, 2026-10-26; waits for the first deployment that puts two consumers on one router)
 
 *Moved from phase-516 W1d.* An `[image.<id>]` deployment fact that lowers to
 the `downsampling` item's `interfaces`, so a router that is not an edge router
@@ -83,7 +84,6 @@ another link receiving full rate while the device's link is capped.
 
 ### W2 — upstream: a burst term for zenoh `downsampling` — DEFERRED
 
-- **Status:** BLOCKED (deferred by the maintainer, 2026-10-26; waits for a maintainer to file the feature request with eclipse-zenoh)
 
 *Moved from phase-516 W1e.* zenoh's interceptor enforces a minimum interval
 per keyexpr, so the router half of the ingress budget runs at burst 1
@@ -98,7 +98,6 @@ lowering gains the term, behind a check of the router's zenoh version.
 
 ### W3 — the ingress budget at the XRCE agent — DONE (2026-11-01)
 
-- **Status:** DONE (2026-11-01)
 
 RFC-0074 enforcement point 1 exists only for zenoh. An XRCE subscriber asks
 the agent for data with a `uxrDeliveryControl`, and nano-ros asks for
@@ -191,7 +190,6 @@ missing bound. Issue 2208 fixed it: the same shape now receives 10.34 Hz at
 
 ### W4 — one door for starting the agent — DONE (2026-11-01)
 
-- **Status:** DONE (2026-11-01)
 
 The router has one: `nros_router_exec <locator> [model]`, run by every
 `just <platform>::zenohd`, resolved by `nros_zenohd_bin`, and gated by

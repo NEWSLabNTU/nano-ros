@@ -1,12 +1,13 @@
 ---
 id: 2313
 title: "A generated Rust entry cannot run Cyclone DDS on threadx-riscv64 (\"no RMW backend is registered\"); the Zephyr half is fixed and measured"
-status: open
+status: migrated
 type: bug
 area: [cli, zephyr, rmw-cyclonedds]
 severity: medium
 found: 2026-11-07
 related: [phase-535, 0155, 0163, 1288, phase-548, phase-531]
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5736
 ---
 
 **Remaining (2026-12-05):** the threadx-riscv64 half; the Zephyr half re-measured 5/5 on main (a877dac37d).

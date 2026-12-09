@@ -1,13 +1,14 @@
 ---
 id: 2572
 title: "Subscriber silence has no generated watchdog: a timer-backed one should come from `on_violation.mechanism: timer` and count in `ftti_budget`"
-status: open
+status: migrated
 type: enhancement
 area: [codegen, contract, zephyr]
 severity: medium
 found: 2026-11-13
 github: 3760
 related: [phase-560]
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/3760
 ---
 
 GitHub: NEWSLabNTU/nano-ros#3760

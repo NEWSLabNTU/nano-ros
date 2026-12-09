@@ -1,12 +1,13 @@
 ---
 id: 2649
 title: "Once any string_array is declared, every parameter slot pays the string-length x element-count product"
-status: open
+status: migrated
 type: enhancement
 area: [memory, params]
 severity: low
 found: 2026-11-16
 related: [2647, 2650, 0756, phase-478]
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5760
 ---
 
 **Home:** [phase-478](../roadmap/phase-478-island-developer-experience-findings.md)

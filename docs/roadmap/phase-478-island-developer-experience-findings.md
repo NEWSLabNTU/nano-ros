@@ -1,5 +1,7 @@
 # Phase 478 -- the island's developer-experience findings: borrowed toolchains, silent knobs, derivations without arithmetic
 
+**Tracking:** #5804
+
 **Status (2026-11-23). IN PROGRESS. Owner: the ASI port session ("ASI
 port").** Since 2026-11-23 this is THE island phase: every nano-ros issue and
 missing feature the safety island (autoware-safety-island fork) needs for its
@@ -846,7 +848,6 @@ AN536) stay green.
 - **Acceptance:** 2876's (fixture with no line in its CMakeLists; owned and
   generated carriers held to one search path); the island deletes the three
   `set(NROS_INTERFACE_SEARCH_PATH ...)` lines.
-- **Status:** the nano-ros half is done: `nros build` passes the search path
   on the owned entry's west line (issue 2876, resolved). Done on the
   island: its three `asi_tests` Zephyr CMakeLists set no search path (ASI `nano-ros-next` at f60f0c5 (pin 55d9a6d761, CI run 45337319462)).
   The one `set()` left, in `test/zephyr_app`, is deliberate: it puts that
@@ -859,7 +860,6 @@ AN536) stay green.
   above the store's; the build names the tree it took.
 - **Acceptance:** 2877's; the island's FVP lane runs `nros build` / `nros run`
   with no `--zephyr-workspace`.
-- **Status:** the nano-ros half is done: the ladder takes the project's west
   workspace below `$NROS_ZEPHYR_WORKSPACE` and above the store, and says so
   (issue 2877, resolved). Done on the island: its FVP lane passes no
   `--zephyr-workspace` (ASI `nano-ros-next` at f60f0c5 (pin 55d9a6d761, CI run 45337319462)).
@@ -871,7 +871,6 @@ AN536) stay green.
   documents a consumer's own Zephyr patch over a provisioned tree.
 - **Acceptance:** 2878's; under the first answer the island deletes
   `patches/zephyr/` and `scripts/apply-zephyr-patches.sh`.
-- **Status:** done on the nano-ros side: ruled the first answer. Both patch
   sets (3.7 and 4.4) add `CONFIG_TRACING_BACKEND_CUSTOM(_NAME)`, and
   `just zephyr test-tracing-custom-backend` shows an image's own backend
   receive the CTF stream on both lines (issue 2878, resolved). Done on the
@@ -886,7 +885,6 @@ AN536) stay green.
   under [phase-512](phase-512-on-hardware-measurements.md) or on the
   [phase-524](phase-524-emulator-twins.md) twin (linked, not done here); the
   island deletes `network_config.cpp` and its `PLATFORM_*` defines.
-- **Status:** the nano-ros half is done, unmeasured on hardware:
   `s32z270-rtu0-zephyr` declares `eth0` (`dhcp`, `vlan`), and a board network
   file's `vlan = <tag>` renders `NET_VLAN` and `NROS_NET_VLAN_TAG` beside the
   usual address rows; the module's `net_vlan.c` configures Zephyr's VLAN
@@ -906,7 +904,6 @@ AN536) stay green.
   held in lockstep by a check.
 - **Acceptance:** 2880's; the island imports it and keeps no hand pin but
   `zephyr` and nano-ros.
-- **Status:** the nano-ros half is done: the board ships the fragment
   (`zephyr-lang-rust`, `hal_nxp`, `cmsis`), `just check
   zephyr-west-downstream` holds it to `west.yml` and the Zephyr tree's pins,
   and the module-fixtures job fetches through it (issue 2880, resolved). Done
@@ -920,7 +917,6 @@ AN536) stay green.
 - **What:** `RCLCPP_LOG_MIN_SEVERITY` with upstream's meaning.
 - **Acceptance:** 2881's (`just check cpp`: arguments below the floor are not
   evaluated); the island's `log_*` shim loses its `CONFIG_LOG_LEVEL` gating.
-- **Status:** the nano-ros half is done: `RCLCPP_LOG_MIN_SEVERITY` and its C
   twin `RCLC_LOG_MIN_SEVERITY`, set by a compile definition (issue 2881,
   resolved). Done on the island: its `log_*` macros sit on
   `RCLC_LOG_MIN_SEVERITY`, which `asi_common` sets from the image's
@@ -937,7 +933,6 @@ AN536) stay green.
 - **Acceptance:** a published release; the island folds `nano-ros-next` into
   its default branch on it, then I26's island switch (a commit pin) is
   possible.
-- **Status:** DONE (2026-12-07). `0.6.0-nros12` is published, and the island's
   `nano-ros` line moved to it by fast-forward with its CI green (run
   47759610489). The `nano-ros-next` fold waits for a release carrying the
   features it uses, so it moved to [phase-595](phase-595-release-channels.md)
@@ -1016,7 +1011,6 @@ AN536) stay green.
 ### I50 -- an owned entry's census adds its workspace `<depend>`s
 
 - **Issue:** [2899](../issues/archived/2899-owned-census-omits-entry-workspace-depends.md).
-- **Status:** fixed 2026-11-25; the island's fallback removal is T4.
 - **What:** the owned census host build adds the entry's workspace
   `<depend>` closure, through the helper issue 2680 gave the probe.
 - **Acceptance:** 2899's; the island's FreeRTOS test entries
@@ -1026,7 +1020,6 @@ AN536) stay green.
 ### I51 -- an owned census reads stale when the entry's CMakeLists changes
 
 - **Issue:** [2900](../issues/archived/2900-owned-census-freshness-ignores-entry-cmakelists.md).
-- **Status:** fixed 2026-11-25, with I50.
 - **What:** the entry's `CMakeLists.txt` and `package.xml` are freshness
   inputs of its owned census, by content digest.
 - **Acceptance:** 2900's test. Land with or before I50, so its island
@@ -1038,7 +1031,6 @@ AN536) stay green.
 - **What:** a ruling between (a) seed the agreed keys and leave only the
   disagreeing ones on declaration defaults, and (b) one probe per model;
   then the build.
-- **Status:** nano-ros side fixed with option (a), re-landed 2026-12-05
   (first landed 2026-11-28, reverted for nros12 until issue 3020). The probe
   seeds the agreed keys, and only the disagreeing ones run on their
   defaults. The island's step below is open.

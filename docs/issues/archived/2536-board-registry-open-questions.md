@@ -1,12 +1,13 @@
 ---
 id: 2536
 title: "RFC-0114's three open questions on the board registry are unanswered"
-status: open
+status: migrated
 type: enhancement
 severity: low
 area: [boards, book, tooling]
 related: [rfc-0114, rfc-0115, rfc-0064, phase-522, phase-558]
 found: 2026-11-14
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5749
 ---
 
 **Home: [RFC-0114](../design/0114-board-support-registry-primitives.md)

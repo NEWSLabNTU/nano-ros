@@ -1,5 +1,7 @@
 # Phase 596 — Fast local loop, full verdict in CI
 
+**Tracking:** #5211
+
 **Status (2026-12-05). OPEN: approved by the user 2026-12-02. Done: W3 (labels, `/claim`),
 W9 (first-pass review), W10 (axoupdater, not adopted). Landed in part: W1 and W2 (`just ci
 quick`), W4 (disk floor and sweep), W5 (empty workspace per job), W6 (the shared cache), W7
@@ -37,7 +39,6 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W1 — R1: the push policy (RFC-0149 D1)
 
-- **Status:** OPEN (docs done; the time-to-push measurement is pending)
 - **Issue:** [#5199](https://github.com/NEWSLabNTU/nano-ros/issues/5199)
 - **Owner:** nros 139 (from nros 118, 2026-12-05).
 - `just ci quick [base]` (#5223, merged) is the step before a pull request goes ready: the diff
@@ -65,7 +66,6 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W2 — R1: nextest filtersets for Rust selection (D2)
 
-- **Status:** OPEN (selection and its test landed; the live nextest count is pending)
 - **Issue:** [#5199](https://github.com/NEWSLabNTU/nano-ros/issues/5199)
 - **Owner:** nros 139 (from nros 118, 2026-12-05).
 - Rust tests are selected with `rdeps(<crate>)` over the crates the diff touches.
@@ -97,7 +97,6 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W3 — R1: labels and `/claim` on GitHub (D3)
 
-- **Status:** DONE (2026-12-02, #5229; [#5200](https://github.com/NEWSLabNTU/nano-ros/issues/5200) closed)
 - The label families exist, `/claim` and `/release` landed in #5229, and the mirror and
   `just issues` came with #5208's work.
 - **Issue:** [#5200](https://github.com/NEWSLabNTU/nano-ros/issues/5200)
@@ -120,7 +119,6 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W4 — R2: disk floor and sweep (D6)
 
-- **Status:** OPEN
 - **Issue:** [#5201](https://github.com/NEWSLabNTU/nano-ros/issues/5201)
 - **Owner:** nros 241.
 - The entry points refuse below a free-space floor and name what to clean. A weekly cargo-sweep
@@ -147,7 +145,6 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W5 — R2: ephemeral self-hosted runners (D7)
 
-- **Status:** OPEN (isolation accepted on every runner, 241 2026-12-07/08 and 118 2026-12-09; left: the tier-1 cost measurement)
 - **Issue:** [#5203](https://github.com/NEWSLabNTU/nano-ros/issues/5203)
 - **Owner:** nros 241.
 - Self-hosted runners register with `--ephemeral`.
@@ -218,7 +215,6 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W6 — R3: shared compiler cache synced through the lab NAS (D5)
 
-- **Status:** OPEN
 - **Issue:** [#5202](https://github.com/NEWSLabNTU/nano-ros/issues/5202)
 - **Owners:** the user sets up the NAS folder and its age-cleanup task. nros 118 configures the
   hosts and measures.
@@ -316,9 +312,6 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W6b — Rust keys without the checkout path: a carried sccache patch
 
-- **Status:** DROPPED (measured 2026-12-10: at most 12.1 % of Rust compiles, under 25 %)
-  The patch would buy too little against the bar set for it. Revisit if agent worktrees start
-  building mostly root members, or if cargo's `trim-paths` stabilises.
 - **Owner:** nros 118.
 - **Measured: what the key carries** (118, 2026-12-10, stock sccache 0.17). sccache ignores
   `SCCACHE_BASEDIRS` for Rust: the key hashes the cwd, every `CARGO_*` value and the arguments
@@ -370,7 +363,6 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W7 — R4: flakes classified by the solo re-run (D4)
 
-- **Status:** OPEN
 - **Issue:** [#5204](https://github.com/NEWSLabNTU/nano-ros/issues/5204)
 - **Owner:** nros 118.
 - No retries: `check-nextest-no-retries` and GL-0111 stay as they are. After a red,
@@ -385,7 +377,6 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W8 — R4: automatic triage of a red scheduled lane (D8)
 
-- **Status:** DONE (2026-12-08): the drill gave each class the right action, and the
   audit found every red scheduled run of the last day with an issue (below).
 - **Issue:** [#5205](https://github.com/NEWSLabNTU/nano-ros/issues/5205)
 - **Owner:** nros 142.
@@ -434,7 +425,6 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W9 — R4: first-pass review agent and CODEOWNERS (D9)
 
-- **Status:** DONE (#5227, #5265; [#5210](https://github.com/NEWSLabNTU/nano-ros/issues/5210) closed 2026-12-02)
 - **Issue:** [#5210](https://github.com/NEWSLabNTU/nano-ros/issues/5210)
 - **Owner:** nros 118.
 - Pull requests get a first-pass review from an agent, and `CODEOWNERS` routes review by path.
@@ -444,7 +434,6 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W10 — `nros self update` evaluates axoupdater (D10)
 
-- **Status:** DONE (2026-12-03: not adopted; the evaluation is in phase-595 W8)
 - **Issue:** [#5207](https://github.com/NEWSLabNTU/nano-ros/issues/5207)
 - **Owner:** nros 175, with phase-595 W8.
 - Evaluate cargo-dist's `axoupdater` against RFC-0148's channels and RFC-0095 D7/D8 (never move
@@ -454,7 +443,6 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W11 — The migration to GitHub issues and tracking issues (D3)
 
-- **Status:** OPEN
 - **Issue:** [#5208](https://github.com/NEWSLabNTU/nano-ros/issues/5208)
 - **Owner:** the docs session, with nros 118 on the automation (the export mirror and
   `/claim`, W3).
@@ -478,7 +466,6 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W11a — The label mapping from frontmatter
 
-- **Status:** DONE (2026-12-02, #5234: every frontmatter value maps)
 - **Owner:** the docs session.
 - `scripts/issues/migrate-plan.py` holds the mapping and reports any value it does not map. A
   value is never guessed: the plan is not complete while that report is non-empty.
@@ -510,7 +497,6 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W11b — Phase docs readable as checklists
 
-- **Status:** DONE (2026-12-02, #5236 marked every active item; `migrate-plan.py` exits 0 at main)
 - **Owner:** the docs session, with each phase's owner.
 - Each active phase's tracking issue is built from its `### Wn` items and their
   `- **Status:**` lines, the grammar `check-phase-item-status.py` already holds. A doc with no
@@ -529,7 +515,6 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W11c — The local mirror (nros 118)
 
-- **Status:** OPEN
 - **Owner:** nros 118.
 - A workflow on hosted runners, never self-hosted, writes every issue to `issues.jsonl` on an
   `issues-mirror` branch: one object per line with `number`, `title`, `state`, `labels`,
@@ -554,7 +539,6 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W11d — The dry run, reviewed by the user
 
-- **Status:** OPEN (the 2026-12-02 approval was superseded by D3's 2026-12-05 amendment)
 - **Owner:** the docs session.
 - `migrate-plan.py --summary` and the full JSON plan go to the user, through the manager, with:
   - the number of issues to create, and the effect: each one notifies the repository's watchers;
@@ -570,7 +554,6 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W11e — Create the issues
 
-- **Status:** OPEN
 - **Owner:** nros 118 runs it; the docs session checks the result.
 - It starts only when the manager relays the user's W11d approval to nros 118, naming W11e.
 - From the approved plan, one issue per record, in file-id order; then each phase's tracking
@@ -599,7 +582,6 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W11f — Gates that read `docs/issues/` or the phase docs
 
-- **Status:** OPEN
 - **Owner:** split between three sessions:
   - nros wtf ports `scripts/lib/issue_status.py` once, so every id resolver follows. It accepts
     an old id (through `MIGRATED.jsonl`) and a GitHub `#N` (through the mirror). It also takes
@@ -681,7 +663,6 @@ OPEN (still to port).
 
 ### W11g — Retire `just claim` and `just issue-new` (with nros wtf)
 
-- **Status:** OPEN
 - **Owner:** the docs session, with nros wtf (`/claim`, #5229).
 - `just issue-new` retires: GitHub numbers the issue. `just claim` and its family (`renew`,
   `supervise`, `release`, `steal`, `list`) also claim phase items, such as `phase-392-W3a`. Under
@@ -694,7 +675,6 @@ OPEN (still to port).
 
 ### W11h — Guidelines and agent docs
 
-- **Status:** OPEN
 - **Owner:** the docs session.
 - GL-0084 and GL-0085, AGENTS.md and `docs/issues/README.md` describe the GitHub flow.
 - A new phase: `just phase-new` still reserves the doc's number, and the author opens its
@@ -704,7 +684,6 @@ OPEN (still to port).
 
 ### W11i — Work items as sub-issues: the planner
 
-- **Status:** DONE (2026-12-05, #5544): `migrate-plan.py --summary` exits 0 at main on
   2026-12-09, and `--self-test` passes, covering a reused issue, a nested item, a finished item
   and each reported case.
 - **Owner:** the docs session.
@@ -729,7 +708,6 @@ OPEN (still to port).
 
 ### W11j — The board and its fields
 
-- **Status:** OPEN
 - **Owner:** the docs session specifies it; nros 118 creates it once the credential exists.
 - After nros12 publishes, and after both of the user's approvals.
 - One organisation Projects (v2) board, "nano-ros work", with the fields and views of RFC-0149
@@ -742,7 +720,6 @@ OPEN (still to port).
 
 ### W11k — Status automation
 
-- **Status:** OPEN
 - **Owner:** nros 118.
 - After nros12 publishes, and after W11j.
 - An Action, with a token minted from the App, sets Status at the agents' existing checkpoints:
@@ -755,7 +732,6 @@ OPEN (still to port).
 
 ### W11l — The mirror's board fields and `just issues` filters
 
-- **Status:** OPEN
 - **Owner:** nros 118 (the mirror); the docs session (the recipe's help and the docs).
 - After nros12 publishes, and after W11j.
 - `issues.jsonl` gains `parent` and the board fields Status, Phase, Release and Owner, read

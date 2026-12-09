@@ -1,5 +1,7 @@
 # Phase 512 — Work that needs a real board
 
+**Tracking:** #5816
+
 **Status (2026-11-10, later). H10 done; #2387 resolved and archived.** With nano-ros's fix (the parameter service sets built in place and carved one per declared node, eDMA v3 channels quiesced at boot) and a heap that holds them, the island's image with parameter services on reads VERDICT PASS on the board (`i2387-h2`, heap peak 119,648 B, main 15,164 of 16,384 B) and on the QEMU island (`i2387-q1`); native and native_sim build and boot with them. The board image cannot carry them within its own budgets (heap floor, trace buffer), so the island keeps them off there; H10 has the numbers.
 
 **Status (2026-11-10). Issue 0880 closed; H10 measured and still open.** The island's board image uses both TCMs (ITCM 18,108 B, DTCM 117,984 of 131,072 B) with SRAM at 80.25 %, so 0880 is archived with the numbers. H10's image with parameter services on does not boot on the board or the QEMU island: main overflows at 16 KiB while the services register, and on the board a larger main leaves the session unopened. Filed as #2387; the island keeps the services off.
@@ -86,7 +88,6 @@ attached.
 
 ### H1 — absolute park latency on S32Z silicon
 
-- **Status:** BLOCKED (no S32Z270 board; batch B)
 
 From phase-436 A3.
 
@@ -102,7 +103,6 @@ beside the FVP numbers.
 
 ### H2 — a platform deadline source winning on a real bare-metal board
 
-- **Status:** BLOCKED (no bare-metal Cortex-M board, and a board crate that registers smoltcp's deadline source; batch C)
 - **Issue:** [issue 2543](../issues/2543-deadline-source-unmeasured-on-hardware.md)
 
 From phase-436 Path B.
@@ -119,7 +119,6 @@ The report line fires on the first one, so the run answers within seconds.
 
 ### H3 — an 8-fragment RTPS burst on a free-running, tap-fed QEMU
 
-- **Status:** DONE (2026-11-20, without root; batch D)
 
 From [phase-441](archived/phase-441-rmw-on-target-verification.md) W6, for
 [issue 0917](../issues/archived/0917-an536-fragmented-sample-never-syncs.md).
@@ -149,7 +148,6 @@ Issue 0917 is resolved; its archived text has the table.
 
 ### H4 — Cortex-M3 P99 wake latency on silicon
 
-- **Status:** BLOCKED (no bare-metal Cortex-M board; batch C)
 
 From phase-162 162.C. The items below carry 162.C's 2026-09-06 corrections
 (`wake_alloc.rs` is gone, so the hooks are in `spin.rs`; the crate never had a
@@ -177,7 +175,6 @@ nothing about a silicon P99. The four items, unchanged in substance:
 
 ### H5 — the Orin SPE on a Jetson AGX Orin devkit
 
-- **Status:** DROPPED (2026-11-01: the Orin SPE is not supported for now)
 
 From phase-418 418.5 and 418.7. **CLOSED 2026-11-01, not done:** Orin SPE is
 not supported for now, and phase-418 closed with it, including 418.4, 418.6
@@ -199,7 +196,6 @@ and 418.8.
 
 ### H6 — a deliberate overrun reported through D1's channel on the S32K344
 
-- **Status:** DONE (2026-10-26, batch A; it needed no new run)
 
 From phase-474 T4. The host executor e2e and the native_sim fixture
 (`violation_channel_e2e`) have landed. The QEMU leg stays in phase-474,
@@ -224,7 +220,6 @@ Evidence and the other board halves (phase-474 I6, I8, I9) are recorded in
 
 ### H7 — the boot report's arena-exhaustion record, dumped from silicon
 
-- **Status:** DONE (2026-10-26, batch A)
 
 [Issue 1799](../issues/archived/1799-boot-report-arena-exhaustion-on-mr-canhubk344.md),
 homed here from phase-474. Every other step of the path runs in a lane: the
@@ -242,7 +237,6 @@ archived issue.
 
 ### H8 — action goal completion rate on the MR-CANHUBK344, over serial
 
-- **Status:** DONE (2026-10-26, batch A: not reproduced, 50 of 50 goals succeeded)
 
 [Issue 0902](../issues/archived/0902-action-goal-completion-is-variable.md), moved
 here from phase-474 on 2026-10-24. On a bare-metal serial board inside a real
@@ -269,7 +263,6 @@ TRANSIENT_LOCAL status queryable only; the action queryables declined 0. Issue
 
 ### H9 -- the Rust runner's Zephyr level worker frame on silicon
 
-- **Status:** DONE (2026-10-26, batch A: 51,200 B confirmed)
 
 From [issue 2065](../issues/archived/2065-zephyr-level-worker-frame-is-an-estimate.md)
 (resolved by PR #2682). On the S32K344 the C runner's frame was measured at
@@ -297,7 +290,6 @@ was not read.
 
 ### H10 -- the island's 21 parameters with parameter services, on the board
 
-- **Status:** DONE (2026-11-10, with the fix for #2387)
 
 Moved here 2026-11-05 from [phase-474](archived/phase-474-safety-island-board-findings.md),
 which carried it as 446-W7 from the archived

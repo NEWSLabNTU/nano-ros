@@ -1,12 +1,13 @@
 ---
 id: 3150
 title: "No gate checks that every build road gives an image a sizing descriptor stating its declared counts; proposed gate `census-road-coverage`"
-status: open
+status: migrated
 type: tech-debt
 severity: medium
 area: [sizing, build, testing]
 related: [issue-1378, issue-1407]
 found: 2026-12-07
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5794
 ---
 ## Seen
 

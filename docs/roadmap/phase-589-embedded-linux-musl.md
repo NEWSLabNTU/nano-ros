@@ -1,5 +1,7 @@
 # Phase 589 — Embedded Linux (musl) as a deployment target
 
+**Tracking:** #6002
+
 **Status (2026-11-30). OPEN.** W1 to W4 and W6 to W8 are done; W5's stack
 statement is open; W9 is open; W10 to W12 are blocked on the Nano. No item
 waits on the proof-of-concept board any more: the user no longer has it, and
@@ -47,7 +49,6 @@ Each piece of hand wiring is a work item below.
 
 ### W1 — A musl target builds
 
-- **Status:** DONE (2026-11-23, PR #4643; issue 2844).
 - **What:** the POSIX port takes `PTHREAD_STACK_MIN` from `<limits.h>`, and no
   build script names `-lpthread` / `-lrt` for a musl target
   (`nros_cc_flags::libc_libs`, read from `CARGO_CFG_TARGET_ENV`).
@@ -58,7 +59,6 @@ Each piece of hand wiring is a work item below.
 ### W2 — A board states its type
 
 - **Owner:** nros 175.
-- **Status:** DONE (2026-11-24, issue 2849)
 - **Result:** every in-tree descriptor with a Rust entry states
   `[board.entry] type`, the entry's board crate follows it before the table,
   and the macro's refusal names it. A renamed copy of the Linux descriptor
@@ -70,7 +70,6 @@ Each piece of hand wiring is a work item below.
 ### W3 — A cross build needs no ROS 2 for the core messages
 
 - **Owner:** nros 175.
-- **Status:** DONE (2026-11-24, issue 2850). A dependency the bundled core
   interfaces satisfy no longer counts as a reason to require ament; the
   Linux talker builds with no ROS 2 in the environment. The musl half of the
   acceptance waits on W5's in-tree board (the check is target-independent).
@@ -81,7 +80,6 @@ Each piece of hand wiring is a work item below.
 ### W4 — Setup builds the launch resolver
 
 - **Owner:** nros 175.
-- **Status:** DONE (2026-11-24, issue 2851). `just setup-cli` builds
   `nros-launch-resolve` whenever the play_launch submodule is initialised and
   the resolver is missing or stale, on the no-op path too; with the submodule
   absent it says what to run instead of skipping silently.
@@ -90,7 +88,6 @@ Each piece of hand wiring is a work item below.
 ### W5 — An in-tree musl board
 
 - **Owner:** nros 175 (taken 2026-11-25).
-- **Status:** OPEN (issue 2852). The board builds and runs under QEMU user
   mode (2026-11-25), which is its run acceptance; its stack statement is open.
   The device run is DROPPED (user ruling 2026-11-30: the hardware is no longer
   available, and nothing waits on an aarch64 musl device).
@@ -140,7 +137,6 @@ Each piece of hand wiring is a work item below.
 ### W6 — Large messages without hand-set transport sizes
 
 - **Owner:** nros 175.
-- **Status:** DONE (2026-11-24, issue 2853)
 - **Result:** on a hosted POSIX board the zenoh reassembly ceiling is derived
   from the image's receive class plus a measured header headroom (user
   ruling); embedded boards keep the refusal. A 100 kB message delivers with
@@ -153,7 +149,6 @@ Each piece of hand wiring is a work item below.
 ### W7 — 1 kHz timers
 
 - **Owner:** nros 175.
-- **Status:** DONE (2026-11-30, issue 2854), on QEMU user-mode evidence. The
   board run is DROPPED (user ruling 2026-11-30).
 - **Note:** the musl park fallback to whole milliseconds is fixed
   (2026-11-24). A static aarch64 musl image with a 1 kHz timer keeps
@@ -167,7 +162,6 @@ Each piece of hand wiring is a work item below.
 ### W8 — C and C++ nodes linking a vendor SDK
 
 - **Owner:** nros 175.
-- **Status:** DONE (2026-11-30, W8.f dropped)
 - **Design:** designed, ruled and reviewed 2026-11-29:
   [RFC-0144](../design/0144-cross-linux-vendor-shared-libraries.md). W8.a to
   W8.e are done; W8.f is dropped.
@@ -254,7 +248,6 @@ Each piece of hand wiring is a work item below.
 
 ### W9 — Message stamps from an external capture clock
 
-- **Status:** OPEN (proposed; no issue yet).
 - **What:** a camera stamps frames from its capture clock, not from the
   system clock. Find whether the board clock hook (the wall-clock source work)
   can supply a stamp source per image, and what a node needs to stamp with it.
@@ -264,7 +257,6 @@ Each piece of hand wiring is a work item below.
 ### W10 — An image for the original Jetson Nano
 
 - **Owner:** nros 241.
-- **Status:** BLOCKED (deferred until the board is attached) (user ruling 2026-11-26: the Nano is not attached yet). About 1 hour of board time, with the board on the LAN beside a host that has ROS 2; the image cross-builds on any host and installs nothing on the Nano. Runs first, in one slot with W12.
 - **The board:** the original Jetson Nano Developer Kit (Tegra X1, 4x
   Cortex-A57, 128-core Maxwell GPU). This is not the Orin Nano. Its last
   software release is JetPack 4.6.6, L4T R32.7.6, which is final for JetPack 4:
@@ -286,7 +278,6 @@ Each piece of hand wiring is a work item below.
 ### W11 — A real-time kernel on the Nano, measured
 
 - **Owner:** nros 241.
-- **Status:** BLOCKED (deferred until the board is attached) (user ruling 2026-11-26). About 1 hour of host CPU for the kernel cross-build, then about half a day of board time with console access: flash and boot, then `cyclictest` and the timer jitter, idle and loaded, on both kernels, keeping the stock kernel bootable. Runs after W10 and W12.
 - **Why a kernel:** the Tegra X1 has no real-time co-processor a user can
   program. Its BPMP runs boot and power firmware, and there is no SPE as on
   Xavier and Orin, so the IVC co-processor work does not apply. Real time here
@@ -314,7 +305,6 @@ Each piece of hand wiring is a work item below.
 ### W12 — ROS 2 interop through a router on a host
 
 - **Owner:** nros 241.
-- **Status:** BLOCKED (deferred until the board is attached) (user ruling 2026-11-26). About 1 hour, with the same setup as W10 and in the same slot.
 - **Why a host:** ROS 2 Humble targets Ubuntu 22.04 and ships no 18.04
   packages, so no ROS 2 runs on the Nano. The Nano's nodes run in zenoh client
   mode against `rmw_zenohd` on a host with ROS 2, which is the proof of

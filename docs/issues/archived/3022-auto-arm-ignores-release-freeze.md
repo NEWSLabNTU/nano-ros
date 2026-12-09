@@ -1,11 +1,12 @@
 ---
 id: 3022
 title: "The auto-arm automation arms and enqueues every ready pull request during a release freeze"
-status: open
+status: migrated
 type: bug
 severity: medium
 area: [ci, merge-queue, release]
 found: 2026-11-28
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5782
 ---
 
 ## What happens

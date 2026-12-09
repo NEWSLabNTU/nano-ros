@@ -1,5 +1,7 @@
 # Phase 569 — find what nano-ros offers from the `nros` command
 
+**Tracking:** #5919
+
 **Status (2026-11-26). OPEN: W1, W3 and W7 are done; W2, W4, W5 and W6 are
 largely merged, each with one part open; W8–W10 are open.
 The user approved the design on 2026-11-17; recording a reason per derived
@@ -39,7 +41,6 @@ source already exists (RFC-0133 D2), except W3's `because` field.
 
 ### W1 — `nros rmw list` / `show`
 
-- **Status:** DONE (2026-11-17)
 
 Landed as specified, with three findings:
 - no source stated which boards an RMW runs on except prose in the board
@@ -66,7 +67,6 @@ by the descriptor's own platform list, not by a list in `new.rs`.
 
 ### W2 — the knob catalog
 
-- **Status:** DONE (2026-11-28). W2a and W2b merged in #4267
   (5f8c91ae5e, 2026-11-19); W2c lands with the configuration reference
   below.
 - **W2a, the catalog fields:** done. Each row authors `scope` and `class`
@@ -138,7 +138,6 @@ them).
 
 ### W3 — derived config
 
-- **Status:** DONE (2026-11-24; rebased on main after W7c part 1 merged)
 - **Measured 2026-11-24** on a fresh copy of `examples/linux/rust/talker`:
   - after `nros configure`, `nros image show linux --derived` prints the
     DERIVED / VALUE / REASON table and the descriptor it read;
@@ -183,7 +182,6 @@ without building.
 
 ### W4 — dynamic completion and its registration
 
-- **Status:** DONE (2026-11-28). W4a merged in #4473 (ae294738f5), W4b
   in #4510 (9b2cece484) and W4c in #4561 (f3377cc188), all 2026-11-20/21;
   W4d lands with the interface-type completer below.
 - **W4a, the engine and its registration:** done.
@@ -309,7 +307,6 @@ Acceptance:
 
 ### W5 — the shared frame, and existing verbs adopt it
 
-- **Status:** DONE (2026-11-28). W5a merged in #4443 (c0a964c08e) and
   W5b in #4527 (c80f3de04d), both 2026-11-21; W5c lands with the remaining
   verbs below.
 - **W5a, the frame:** `cmd::frame` renders a `list` table, a `show`'s
@@ -367,7 +364,6 @@ descriptor with a new section is printed by `board show`.
 
 ### W6 — `platform`, `template`, `code`, `runner` lists
 
-- **Status:** OPEN until W8's branch merges. W6a and W6b merged in #4529
   (e1d26b3c2f, 2026-11-21); `nros profile list`/`show` is on branch
   `phase-569-w8-user-tier` with W8.
 - **W6a, `nros code` and `nros template`:**
@@ -447,7 +443,6 @@ and sees it listed, with no CLI edit.
 
 ### W7 — images, and what an image will create
 
-- **Status:** DONE (2026-11-24; the probed Book step 2026-12-03).
 - **W7a, `nros image list` / `show`:**
   - `list` reads each bringup's `[image.*]` declarations (discover,
     `collect_images`, `all_images`) and never plans, so it works before
@@ -548,7 +543,6 @@ built image, and [issue 3098](../issues/archived/3098-image-check-unified-reads-
 
 ### W8 — migration out of `nros dev`
 
-- **Status:** OPEN until W8 merges (branch `phase-569-w8-user-tier`).
 - **User ruling, 2026-11-27 (RFC-0133 D3 amended):** the four `nros dev`
   rows are build plumbing, not old spellings. CMake, colcon and the release
   workflow parse their output, so they keep their spelling with no alias row,
@@ -579,7 +573,6 @@ Acceptance: every row of the D3 table works under both spellings;
 
 ### W9 — `nros search <word>`
 
-- **Status:** DONE (2026-11-28)
 
 Landed as `cmd/search.rs`:
 - **One table.** `SOURCES` holds one `(noun, loader)` row per noun, and each
@@ -615,7 +608,6 @@ code change.
 
 ### W10 — the book
 
-- **Status:** OPEN
 
 A user-guide page, "Find what nano-ros offers", walks through `list`, `show`,
 `search` and completion with real output. The CLI reference is regenerated.

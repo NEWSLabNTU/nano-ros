@@ -1,12 +1,13 @@
 ---
 id: 2400
 title: "Three stack floors are each stated a different way: one is computed from a value size, one is a hand-set 32 KiB, one is a measured FreeRTOS peak. None is derived from the frames the thread actually runs"
-status: open
+status: migrated
 type: tech-debt
 severity: medium
 area: [memory, zephyr, px4, nuttx, freertos, build]
 found: 2026-11-10
 related: [issue-2360, issue-2365, issue-2398, issue-2359, issue-0961, issue-1146, phase-548, phase-557]
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5740
 ---
 
 **Home: [phase-557](../roadmap/phase-557-stack-floor-measured-frames.md)**, which holds

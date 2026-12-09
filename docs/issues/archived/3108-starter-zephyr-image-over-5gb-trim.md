@@ -1,12 +1,13 @@
 ---
 id: 3108
 title: "The Zephyr starter image outgrew its 5 GB compressed budget; the budget was raised to 5.5 GB, and the image should come back under 5"
-status: open
+status: migrated
 type: tech-debt
 severity: medium
 area: [release, ci, docs]
 related: [rfc-0127, phase-590]
 found: 2026-12-04
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5792
 ---
 ## What happened
 The 0.6.0-nros12 release dry run failed one job: `starter image (starter-zephyr)`.

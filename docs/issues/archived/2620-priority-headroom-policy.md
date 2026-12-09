@@ -1,12 +1,13 @@
 ---
 id: 2620
 title: "The priority realizer packs allocations at the urgent end of the pool; no headroom policy was ever chosen"
-status: open
+status: migrated
 type: limitation
 severity: low
 area: [orchestration, platform]
 found: 2026-11-15
 related: [2619]
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5757
 ---
 
 **Owner:** unassigned. **Home:** RFC-0079 "Open questions" (headroom policy).

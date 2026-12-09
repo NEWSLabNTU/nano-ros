@@ -1,13 +1,14 @@
 ---
 id: 3013
 title: "Discipline the image's wall clock by the SNTP server's measured rate, so a fast simulator's stamps stop saw-toothing between re-syncs"
-status: open
+status: migrated
 type: enhancement
 severity: low
 area: [zephyr, platform, clock]
 related: [rfc-0141, issue-3012, phase-595]
 found: 2026-11-27
 reporter: "nros NXP 175 (ASI)"
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5781
 ---
 
 ## Deferred (user ruling, 2026-11-27)

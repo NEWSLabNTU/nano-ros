@@ -1,12 +1,13 @@
 ---
 id: 2517
 title: "The stack walk counts entity kinds an image never declares, such as the 25 KB action-client registration in a talker"
-status: open
+status: migrated
 type: tech-debt
 severity: low
 area: [memory, tooling]
 related: [issue-2402, issue-2400, issue-2516, phase-557]
 found: 2026-11-14
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5744
 ---
 
 ## What

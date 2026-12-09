@@ -1,5 +1,7 @@
 # Phase 547 — Spike: does PX4's NuttX firmware for a shippable Pixhawk boot in an emulator?
 
+**Tracking:** #5854
+
 **Status (2026-11-10). OPEN. W1 done; W2 reaches `nsh>` with the UART DMA
 of the console and two telemetry ports off (one Renode DMA defect); the whole
 spike is now scripted (see "Reproducing the spike"). W3: the `mm_free` fault is
@@ -48,7 +50,6 @@ computer, so the emulated topology matches a real drone.
 
 ### W1 — Build `px4_fmu-v6x_default` from the pinned PX4-Autopilot (S)
 
-- **Status:** DONE (2026-11-07, e55d53507b)
 
 Build stock PX4 (no nano-ros module) with the toolchain PX4 expects. Record the
 toolchain, build time, image size and the ELF's memory map.
@@ -57,7 +58,6 @@ toolchain, build time, image size and the ELF's memory map.
 
 ### W2 — Boot it in stock Renode to `nsh>` (M)
 
-- **Status:** DONE (2026-11-07, e55d53507b; `nsh>` reached with the DMA-backed UARTs off)
 
 A minimal Pixhawk 6X platform description built on Renode's STM32H7 CPU
 description: memory, clocks, the console UART PX4's NuttX config uses, and
@@ -70,7 +70,6 @@ PX4/NuttX code that touches them.
 
 ### W3 — The nano-ros module runs a uORB round trip on the emulated board (M)
 
-- **Status:** DONE (2026-11-10, 78baf6859c; the round trip works both ways since issue 2403's fix)
 
 Only if W2 reaches `nsh>`. Build the firmware with the nano-ros example module
 (`examples/px4/cpp/firmware`) and run a uORB publish/subscribe round trip.
@@ -79,7 +78,6 @@ Only if W2 reaches `nsh>`. Build the firmware with the nano-ros example module
 
 ### W4 — Stretch: Ethernet to a host XRCE Agent (M)
 
-- **Status:** OPEN
 
 Renode's Ethernet bridged to the host, PX4's `uxrce_dds_client` (or the
 nano-ros XRCE path) reaching a host `MicroXRCEAgent`, and `ros2 topic echo`
@@ -89,14 +87,12 @@ seeing the topic.
 
 ### W5 — Fallback: Athrill with `px4_fmu-v6c` (M)
 
-- **Status:** OPEN (a fallback, taken only if Renode needed more model work than the time box; W2 reached `nsh>`)
 
 Only if W2 shows Renode needs more model work than the time box allows. Boot
 PX4 on Athrill's Pixhawk 6C target and answer the same W2/W3 questions.
 
 ### W6 — Findings and recommendation (S)
 
-- **Status:** OPEN (the findings so far are under "Where this leaves the board decision"; no recommendation recorded)
 
 A findings section in this doc: which board and emulator, what works, what
 model work remains and its estimated size, emulation speed (real-time factor),
@@ -114,7 +110,6 @@ RFC amendment (RFC-0039 / RFC-0115) and the implementation phase follow.
 
 ### W1 — stock build (done, 2026-11-07)
 
-- **Status:** DONE (2026-11-07)
 
 `make px4_fmu-v6x_default` at the PX4-Autopilot commit our
 `third-party/px4/PX4-Autopilot` submodule pins (dated 2026-04-24; PX4 1.17.0,
@@ -126,7 +121,6 @@ NuttX 12.12.0), Arm GNU 13.2.1 from the SDK store, PX4's
 
 ### W2 — boot in stock Renode 1.17.0 (`nsh>` reached)
 
-- **Status:** DONE (2026-11-07, e55d53507b)
 
 Booted with `sysbus LoadBinary <app>.bin 0x08020000` and the vector table at
 `0x08020000`, no bootloader. `LoadELF` fails, because it zero-fills `.bss` at
@@ -172,7 +166,6 @@ it is a defect in Renode's DMA model.
 
 ### W3 — the nano-ros uORB module on the emulated 6X (in progress)
 
-- **Status:** DONE (2026-11-10, 78baf6859c)
 
 Nothing in the tree built the module for a flight controller before this
 (phase-542 W8.b deferred it). Reaching a session took the following; each is

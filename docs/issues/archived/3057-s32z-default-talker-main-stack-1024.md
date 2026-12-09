@@ -1,12 +1,13 @@
 ---
 id: 3057
 title: "The default talker does not build for s32z270-rtu0-zephyr: the SoC's 1 KiB main stack outranks the nano-ros floor"
-status: open
+status: migrated
 type: bug
 severity: medium
 area: [boards, zephyr]
 related: [2400, phase-593]
 found: 2026-11-30
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5788
 ---
 
 **Remaining (2026-12-07):** fix on main (2107cfdc3d); acceptance needs the s32z270-rtu0-zephyr build with hal_nxp (default Rust and C++ talkers, no os_config), and no host has it.
