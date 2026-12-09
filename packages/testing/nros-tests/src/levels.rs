@@ -88,6 +88,10 @@ pub struct AttitudeRun {
     pub misses: u64,
     /// The longest gap between two releases, in microseconds.
     pub worst_gap_us: u64,
+    /// The longest one publish took, in microseconds (GitHub report #5440): beside a
+    /// long `worst_gap_us`, it says whether the loop was stuck in its publish
+    /// or was never released. 0 for a console that does not print it.
+    pub worst_pub_us: u64,
 }
 
 /// Sum every `[<node>] window=` line in `console` into an [`AttitudeRun`].
@@ -108,6 +112,9 @@ pub fn attitude_run(console: &str, node: &str) -> AttitudeRun {
         run.ticks += ticks;
         run.misses += misses;
         run.worst_gap_us = run.worst_gap_us.max(gap);
+        run.worst_pub_us = run
+            .worst_pub_us
+            .max(field(line, "worst_pub_us").unwrap_or(0));
     }
     run
 }
@@ -360,6 +367,7 @@ mod tests {
             ticks: 59_000,
             misses,
             worst_gap_us: 0,
+            worst_pub_us: 0,
         }
     }
 
@@ -453,11 +461,21 @@ mod tests {
                 windows: 2,
                 ticks: 2000,
                 misses: 2,
-                worst_gap_us: 2300
+                worst_gap_us: 2300,
+                worst_pub_us: 0,
             }
         );
         assert_eq!(attitude_run(console, "attitude_flat").misses, 9);
         assert_eq!(attitude_run(console, "absent"), AttitudeRun::default());
+    }
+
+    #[test]
+    fn the_worst_publish_is_read_beside_the_worst_gap() {
+        let console = "[attitude] window=0 ticks=1000 misses=0 worst_gap_us=1100 worst_pub_us=7\n\
+                       [attitude] window=1 ticks=1000 misses=1 worst_gap_us=1138355 worst_pub_us=1137000\n";
+        let run = attitude_run(console, "attitude");
+        assert_eq!((run.windows, run.misses), (2, 1));
+        assert_eq!((run.worst_gap_us, run.worst_pub_us), (1_138_355, 1_137_000));
     }
 
     fn tick(tick: u64, wall_us: u64, max_gap_us: u64) -> LoadTick {
