@@ -1,5 +1,7 @@
 # Phase 587 — Several programs from one Zephyr package, one image each
 
+**Tracking:** #5998
+
 **Status (2026-11-22). PROPOSED: not started, no owner.** Implements the part of
 [RFC-0071 D20](../design/0071-rmw-backend-descriptor.md#amendment-2026-11-20-an-owned-entry-with-several-executables-d20)
 that Zephyr does not have yet: an owned entry may build several programs, and
@@ -24,7 +26,6 @@ choosing which ELF to load.
 
 ### W1 — Prototype: two programs, two sysbuild images
 
-- **Status:** OPEN
 - **What:** a two-program owned package on `native_sim`, built as one
   sysbuild child image per executable.
 - **Acceptance:** both ELFs build and boot; measured, what sysbuild changes
@@ -33,7 +34,6 @@ choosing which ELF to load.
 
 ### W2 — The roads take a program per image
 
-- **Status:** OPEN
 - **What:** `nros build`, `nros run --exec`, `flash` and `monitor` resolve a
   program to its child image's ELF. The configure-time refusal
   (`_nros_zephyr_claim_app_program`) is lifted for a sysbuild build.
@@ -42,7 +42,6 @@ choosing which ELF to load.
 
 ### W3 — Book
 
-- **Status:** OPEN
 - **What:** "Several programs in one package" drops its Zephyr limit.
 
 ## Not in this phase

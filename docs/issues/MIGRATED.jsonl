@@ -1,0 +1,326 @@
+{"number": 5733, "old": "1822", "title": "The zenoh-rs CAN link's per-message priority mapping is built but cannot be switched on: a QoS `Join` is 99 bytes against a 63-byte CAN FD MTU"}
+{"number": 5734, "old": "1957", "title": "s32ds builds its nano-ros staticlib through the generated image crate since phase-506 W4a, and nobody has built it in the S32 Design Studio since"}
+{"number": 5735, "old": "2202", "title": "An undeclared zenoh C image on a 520 KiB part is ~400 KB of RAM: pool and heap defaults are sized for big-RAM targets"}
+{"number": 5736, "old": "2313", "title": "A generated Rust entry cannot run Cyclone DDS on threadx-riscv64 (\\\"no RMW backend is registered\\\"); the Zephyr half is fixed and measured"}
+{"number": 5737, "old": "2318", "title": "Every CMake leaf recompiles the same host build tooling into its own cargo directory"}
+{"number": 5738, "old": "2352", "title": "entity_wake's arrival-vs-drain race test hangs to its 60 s timeout when it runs beside the build-tier gates"}
+{"number": 5739, "old": "2362", "title": "The Zephyr boot-report cell cannot exist on the workspace road: the arena oracle refuses its short arena at compile time"}
+{"number": 5740, "old": "2400", "title": "Three stack floors are each stated a different way: one is computed from a value size, one is a hand-set 32 KiB, one is a measured FreeRTOS peak. None is derived from the frames the thread actually runs"}
+{"number": 5741, "old": "2474", "title": "An image has no component container, so `ros2 component list` finds nothing where a stock composed process answers"}
+{"number": 5742, "old": "2488", "title": "The zenoh CAN links (CAN FD multicast, ISO-TP unicast) have never run on CAN hardware, and no phase tracks it"}
+{"number": 5743, "old": "2489", "title": "`nros-bridge.toml` has no `converter` key and no format field: RFC-0088 D3's cross-image format agreement is a TODO left behind by an archived phase"}
+{"number": 5744, "old": "2517", "title": "The stack walk counts entity kinds an image never declares, such as the 25 KB action-client registration in a talker"}
+{"number": 5745, "old": "2529", "title": "Build-cache layout: three questions RFC-0070 left open"}
+{"number": 5746, "old": "2532", "title": "Release composition: where the launcher is released, and whether the codegen seam is stabilised"}
+{"number": 5747, "old": "2534", "title": "Two `platform_aliases.c` bridges remain, and zenoh-pico's `z_clock` still bypasses the platform ABI"}
+{"number": 5748, "old": "2535", "title": "RFC-0073's three open questions on the platform clock are unanswered"}
+{"number": 5749, "old": "2536", "title": "RFC-0114's three open questions on the board registry are unanswered"}
+{"number": 5750, "old": "2539", "title": "RFC-0064's four remaining open questions (vendor-SDK row, mandatory ABI subset, FVP `platform`, a generic-cmake shell)"}
+{"number": 5751, "old": "2544", "title": "Preemption levels: EDF across levels and per-callback preemption thresholds are deferred with a decision point"}
+{"number": 5752, "old": "2545", "title": "No phase assigns callbacks to cores or splits an end-to-end deadline across heterogeneous images"}
+{"number": 5753, "old": "2559", "title": "The RTIC entry registers no parameter services and no /rosout writer, so its images opt out of the stock node interfaces"}
+{"number": 3760, "old": "2572", "title": "Subscriber silence has no generated watchdog: a timer-backed one should come from `on_violation.mechanism: timer` and count in `ftti_budget`"}
+{"number": 3761, "old": "2573", "title": "The E2E path is zenoh-only: a CAN FD link needs a fixed-length E2E profile and a raw FlexCAN TX/RX helper on Zephyr"}
+{"number": 3762, "old": "2574", "title": "`command_mode_decider` / `command_mode_switcher` load their plugins through pluginlib, which does not exist on an RTOS"}
+{"number": 5754, "old": "2606", "title": "On a 4-core host the fixture build's static split gives each stage 1 job, so the last stage runs alone on 1 of 4 cores for hours"}
+{"number": 5755, "old": "2616", "title": "A WCET profile's clock_hz is never checked against the clock the part actually runs at"}
+{"number": 5756, "old": "2619", "title": "A scheduling profile realizes the same way on every port; there is no per-port override"}
+{"number": 5757, "old": "2620", "title": "The priority realizer packs allocations at the urgent end of the pool; no headroom policy was ever chosen"}
+{"number": 5759, "old": "2621", "title": "No in-tree image declares a WCET, so no sched task derives a budget and the sporadic-server path never runs"}
+{"number": 5760, "old": "2649", "title": "Once any string_array is declared, every parameter slot pays the string-length x element-count product"}
+{"number": 5761, "old": "2656", "title": "`packages/cli` inherits the root config's dev profile, `incremental = false`, so its `cargo test` rebuilds take 32 s"}
+{"number": 5762, "old": "2657", "title": "`nros-cli-core` is one 218k-line crate and the critical path of every CLI build"}
+{"number": 5763, "old": "2683", "title": "`check::build` gates time out at 2400 s together: `cli-tests`, `workspace-probes`, `workspace-all` and others, on dev hosts and on the daily CI shard"}
+{"number": 5764, "old": "2698", "title": "An RTIC image's levels can only be derived: `system.toml` has no `[tasks.<name>.rtic]` sub-table to author one"}
+{"number": 5765, "old": "2708", "title": "A node a component opens on another RMW in its own code is invisible to the configure-time service refusal"}
+{"number": 5766, "old": "2718", "title": "The host linker runs one thread per CPU outside the gate's token pool"}
+{"number": 5767, "old": "2749", "title": "The custom link is client-only, so no test can carry a session over it without a router"}
+{"number": 5768, "old": "2765", "title": "The AN536 Cyclone fragmented-sample live-peer cell went red twice on 2026-11-11 over slirp, where the NIC cannot drop a fragment; cause unknown"}
+{"number": 5769, "old": "2837", "title": "No check builds what `nros new` makes for each stock template and board: a stock Rust action-server template on nucleo-f767zi-zephyr fails to link, unseen"}
+{"number": 5770, "old": "2840", "title": "A tier-1 fixture build needs more than 127 GB on main, so it does not fit a 150 GB gate host"}
+{"number": 5771, "old": "2855", "title": "In C, a call from another thread while a callback runs answers NOT_INIT or REENTRANT, which read as the wrong failure"}
+{"number": 5772, "old": "2874", "title": "Host 241's runner loops run as transient systemd units, so a reboot loses them and their host label"}
+{"number": 5773, "old": "2949", "title": "`a_listener_this_process_holds_is_ours...` reads its child between fork and exec, where the child still holds the listener, and fails as `Ours`"}
+{"number": 5774, "old": "2968", "title": "nano-ros frames over the 4 KiB stack-frame cap, held in the max-frame baseline until they shrink"}
+{"number": 5775, "old": "2976", "title": "A zenoh publish on mps2/an385 costs 7 % more guest time at main than at bf9fccba83, most of it on the topic the publisher also subscribes to"}
+{"number": 5776, "old": "2978", "title": "An XRCE sample of 64 KiB or more publishes without error and is lost, or delivered cut to its size modulo 65536"}
+{"number": 5777, "old": "2982", "title": "A refused stack-floor walk warns of a certain overflow along a path that crosses type-bound indirect calls (194 KB on an S32Z image with a 32 KiB stack)"}
+{"number": 5778, "old": "2985", "title": "A timer or guard condition Rust code creates through a `Node` method is not counted by the census, so a census-sized image is one callback slot short for each"}
+{"number": 5779, "old": "2990", "title": "`just ci matrix build` configures no CMake image, so it is not tier 2's build-and-link depth"}
+{"number": 5780, "old": "2997", "title": "Three boards read no verdict every night: the collector let one job's lane skip erase another's pass, QemuBaremetal's nightly runs no nros-tests cell, and NuttxRiscv's one cell is out of its own lane"}
+{"number": 5781, "old": "3013", "title": "Discipline the image's wall clock by the SNTP server's measured rate, so a fast simulator's stamps stop saw-toothing between re-syncs"}
+{"number": 5782, "old": "3022", "title": "The auto-arm automation arms and enqueues every ready pull request during a release freeze"}
+{"number": 5783, "old": "3027", "title": "One tree's stack walk moved by up to 2.6 KB with the checkout path, because a data word that equals a function's address by chance counted as a pointer"}
+{"number": 5784, "old": "3028", "title": "Two stack-floor rows record a static walk about 33 % above what main walks, so the drift check cannot see a rise of up to 35 KB on them"}
+{"number": 5785, "old": "3030", "title": "The host metadata probe builds a C++ node with its device-only vendor libraries, so a node that links one by bare name cannot be synced"}
+{"number": 5786, "old": "3032", "title": "The executor's cooperative budget forgives an overrun, so a callback longer than its budget runs at full rate"}
+{"number": 5787, "old": "3055", "title": "A default Rust image on a 320 KB-RAM Zephyr board does not link: the default heap ignores the board's RAM"}
+{"number": 5788, "old": "3057", "title": "The default talker does not build for s32z270-rtu0-zephyr: the SoC's 1 KiB main stack outranks the nano-ros floor"}
+{"number": 5789, "old": "3093", "title": "A census-only host image makes the host model fail supervised-fit for want of a posix supervision tick"}
+{"number": 5790, "old": "3097", "title": "A zenoh receiver without safety loses the header of every frame from a safety publisher"}
+{"number": 5791, "old": "3101", "title": "No probe track replays the nightly channel: the release-channels page's two install steps are unprobed"}
+{"number": 5792, "old": "3108", "title": "The Zephyr starter image outgrew its 5 GB compressed budget; the budget was raised to 5.5 GB, and the image should come back under 5"}
+{"number": 5793, "old": "3147", "title": "cargo-nano-ros resolves nested message types through a process-wide index built from the environment, so a nested type from a workspace package gets no size bound"}
+{"number": 5794, "old": "3150", "title": "No gate checks that every build road gives an image a sizing descriptor stating its declared counts; proposed gate `census-road-coverage`"}
+{"number": 5795, "old": "3155", "title": "On the FVP tap images, output stamps are 1.1-1.35 s stale from boot until the first re-sync, because the boot SNTP exchange is not delay-compensated"}
+{"number": 5796, "old": "3156", "title": "The shared-cache pull never converges: pulled entries keep the NAS's old mtime, so sccache evicts them first"}
+{"number": 5797, "old": "3159", "title": "The Nucleo-F767ZI Renode twin publishes twice and goes quiet: the host listener hears nothing over the serial link"}
+{"number": 5798, "old": "3166", "title": "check-history-object-reads holds workflows to the fetch rule only: four workflow git reads were never triaged against issue 2442's old-tree rule, and one is a shell-reader false positive"}
+{"number": 5799, "phase": 466, "title": "Tracking: phase-466, phase-466 -- every scheduled lane produces a verdict again"}
+{"item": "L1", "number": 5800, "phase": 466, "title": "phase-466 L1 — `nightly` reports a verdict"}
+{"item": "L2", "number": 5801, "phase": 466, "title": "phase-466 L2 — `live-peer regression` reports a verdict"}
+{"item": "L3", "number": 5802, "phase": 466, "title": "phase-466 L3 — `run-matrix` reports a verdict"}
+{"item": "L6", "number": 5803, "phase": 466, "title": "phase-466 L6 — `probe` reports a verdict"}
+{"number": 5804, "phase": 478, "title": "Tracking: phase-478, Phase 478 -- the island's developer-experience findings: borrowed toolchains, silent knobs, derivations without arithmetic"}
+{"item": "I26", "number": 5805, "phase": 478, "title": "phase-478 I26 — the island pins one nano-ros commit in `nros-toolchain.toml`, with no vendored CLI build and no `NROS_SKIP_STALE_CHECK` …"}
+{"item": "I46", "number": 4015, "old": "2632", "phase": 478, "title": "phase-478 I46 — the s32z270-freertos RTD variant has its NETC netif, the port patch question answered, and a full link; the island …"}
+{"item": "I48", "number": 4456, "old": "2769", "phase": 478, "title": "phase-478 I48 — the zenoh-pico CAN link rides the frame driver (issue 2769)."}
+{"item": "I50", "number": 5806, "phase": 478, "title": "phase-478 I50 — an owned entry's census adds its workspace `<depend>`s; the island's FreeRTOS test entries drop the `asi_common` …"}
+{"item": "I51", "number": 5807, "phase": 478, "title": "phase-478 I51 — an owned census is stale when the entry's `CMakeLists.txt` or `package.xml` changes (issue 2900)."}
+{"item": "I52", "number": 5808, "phase": 478, "title": "phase-478 I52 — the probe seeds the agreed parameters when instances disagree on others, or probes per model; the island drops the …"}
+{"item": "T4", "number": 5809, "phase": 478, "title": "phase-478 T4 — every fixed row of \"The island port's needs\" has its island workaround deleted on `nano-ros-next` with a green CI run."}
+{"item": "T2", "number": 5810, "phase": 478, "title": "phase-478 T2 — the fresh-worktree run passes as stated; `image-facts` on the island re-run and its result recorded. Needs the island …"}
+{"item": "T3", "number": 5811, "phase": 478, "title": "phase-478 T3 — the island image shows the stated-below-derived message and a liveliness composition that sums to the resolved value. …"}
+{"number": 5812, "phase": 489, "title": "Tracking: phase-489, Phase 489 — CI build speed-up: the required gate first, then the build-bound lanes"}
+{"item": "W2", "number": 5813, "phase": 489, "title": "phase-489 W2 — run the gate's heavy siblings on the self-hosted runners"}
+{"item": "W6", "number": 5814, "phase": 489, "title": "phase-489 W6 — a persistent build cache for the fixture lanes"}
+{"item": "W14", "number": 5815, "phase": 489, "title": "phase-489 W14 — re-measure host 241 now that its runners are back"}
+{"number": 5816, "phase": 512, "title": "Tracking: phase-512, Phase 512 — Work that needs a real board"}
+{"item": "H1", "number": 5817, "phase": 512, "title": "phase-512 H1 — absolute park latency on S32Z silicon"}
+{"item": "H2", "number": 5818, "old": "2543", "phase": 512, "title": "phase-512 H2 — a platform deadline source winning on a real bare-metal board"}
+{"item": "H4", "number": 5819, "phase": 512, "title": "phase-512 H4 — Cortex-M3 P99 wake latency on silicon"}
+{"number": 5820, "phase": 519, "title": "Tracking: phase-519, Phase 519 — The RMW daemons: the zenoh router and the XRCE agent"}
+{"item": "W1", "number": 5821, "phase": 519, "title": "phase-519 W1 — a stated interface for the router rule — DEFERRED"}
+{"item": "W2", "number": 5822, "phase": 519, "title": "phase-519 W2 — upstream: a burst term for zenoh `downsampling` — DEFERRED"}
+{"number": 5823, "phase": 524, "title": "Tracking: phase-524, Phase 524 — Emulator twins for the boards adopters hold"}
+{"item": "W0", "number": 5824, "phase": 524, "title": "phase-524 W0 — Purchase"}
+{"item": "W4", "number": 5825, "phase": 524, "title": "phase-524 W4 — Probe tracks and serial-first chapters"}
+{"item": "W5", "number": 5826, "phase": 524, "title": "phase-524 W5 — Hardware runs"}
+{"item": "W6", "number": 5827, "phase": 524, "title": "phase-524 W6 — The SDK index's `platform` field says what it means"}
+{"number": 5828, "phase": 530, "title": "Tracking: phase-530, Phase 530 — `nros configure`: one resolver for every road, tight sizing, and no fixed point"}
+{"item": "W9", "number": 5829, "phase": 530, "title": "phase-530 W9 — Retire `nros sync` (RFC-0120 D2)"}
+{"number": 5830, "phase": 531, "title": "Tracking: phase-531, Phase 531 — Workspace-first project layout: bringup-only `system.toml`, one build road, the leaf shape retired"}
+{"item": "W5", "number": 5831, "phase": 531, "title": "phase-531 W5 — One build road"}
+{"item": "W6", "number": 5832, "phase": 531, "title": "phase-531 W6 — Migrate the tree"}
+{"item": "W7", "number": 5833, "phase": 531, "title": "phase-531 W7 — Retirement"}
+{"item": "W8", "number": 5834, "phase": 531, "title": "phase-531 W8 — Book rewrite"}
+{"item": "W9", "number": 5835, "phase": 531, "title": "phase-531 W9 — Docs and pointers"}
+{"number": 5836, "phase": 533, "title": "Tracking: phase-533, Phase 533 — Hardware: the first probe runner and bench cells in the harness"}
+{"item": "W1", "number": 5837, "phase": 533, "title": "phase-533 W1 — The first probe runner, chosen by measurement"}
+{"item": "W2", "number": 5838, "phase": 533, "title": "phase-533 W2 — Hardware cells in the harness"}
+{"number": 5839, "phase": 535, "title": "Tracking: phase-535, Phase 535 — Example pairs into the language workspaces, single-node witnesses, and cadence-backed CI"}
+{"item": "W6", "number": 5840, "phase": 535, "title": "phase-535 W6 — Variants, configurations and feature demos"}
+{"item": "W7", "number": 5841, "phase": 535, "title": "phase-535 W7 — Retire the old leaves, add `road_witness_e2e`"}
+{"item": "W8", "number": 5842, "phase": 535, "title": "phase-535 W8 — CI follows the cadences"}
+{"item": "W9", "number": 5843, "phase": 535, "title": "phase-535 W9 — Docs"}
+{"number": 5844, "phase": 537, "title": "Tracking: phase-537, Phase 537 — The Book charter: principles, topic levels and a user-guide organization"}
+{"item": "W5", "number": 5845, "phase": 537, "title": "phase-537 W5 — Section 3, the Tutorial (L)"}
+{"item": "W13", "number": 5846, "phase": 537, "title": "phase-537 W13 — Tighten the gates (S)"}
+{"number": 5847, "phase": 542, "title": "Tracking: phase-542, Phase 542 — PX4 becomes a supported platform: registry evidence, a user-tier build, and every PX4 cell in a lane"}
+{"item": "W4", "number": 5848, "phase": 542, "title": "phase-542 W4 — The `px4` probe track replays; the book page earns its place (S)"}
+{"item": "W5", "number": 5849, "phase": 542, "title": "phase-542 W5 — The `px4-sitl` job counts as a `daily` lane (M)"}
+{"item": "W6", "number": 5850, "phase": 542, "title": "phase-542 W6 — A lane for the XRCE companion cell (M)"}
+{"item": "W7", "number": 5851, "phase": 542, "title": "phase-542 W7 — A cell for the bridge's ROS 2 leg (M)"}
+{"item": "W8", "number": 5852, "phase": 542, "title": "phase-542 W8 — Pixhawk hardware (L) — W8.a now, W8.b deferred"}
+{"item": "W9", "number": 5853, "phase": 542, "title": "phase-542 W9 — The two open design questions (S)"}
+{"number": 5854, "phase": 547, "title": "Tracking: phase-547, Phase 547 — Spike: does PX4's NuttX firmware for a shippable Pixhawk boot in an emulator?"}
+{"item": "W4", "number": 5855, "phase": 547, "title": "phase-547 W4 — Stretch: Ethernet to a host XRCE Agent (M)"}
+{"item": "W5", "number": 5856, "phase": 547, "title": "phase-547 W5 — Fallback: Athrill with `px4_fmu-v6c` (M)"}
+{"item": "W6", "number": 5857, "phase": 547, "title": "phase-547 W6 — Findings and recommendation (S)"}
+{"number": 5858, "phase": 549, "title": "Tracking: phase-549, Phase 549 -- PX4 in-firmware modules in Rust and C, not only C++"}
+{"item": "W0", "number": 5859, "phase": 549, "title": "phase-549 W0 — The design question (S)"}
+{"item": "W1", "number": 5860, "phase": 549, "title": "phase-549 W1 — A C module: hand-written entry, then generated (M)"}
+{"item": "W2", "number": 5861, "phase": 549, "title": "phase-549 W2 — A Rust module (M-L, after W0)"}
+{"item": "W3", "number": 5862, "phase": 549, "title": "phase-549 W3 — The bridge in C and Rust (M, after W1/W2)"}
+{"item": "W4", "number": 5863, "phase": 549, "title": "phase-549 W4 — The book and the starter (S)"}
+{"number": 5864, "phase": 550, "title": "Tracking: phase-550, Phase 550 -- NuttX builds on NuttX's own infrastructure"}
+{"item": "W4", "number": 5865, "phase": 550, "title": "phase-550 W4 — One triple (2426 items 3 and 4)"}
+{"number": 5866, "phase": 551, "title": "Tracking: phase-551, Phase 551 — The starter image"}
+{"item": "W8", "number": 5867, "phase": 551, "title": "phase-551 W8 — arm64"}
+{"number": 5868, "phase": 552, "title": "Tracking: phase-552, Phase 552 — Diagnostic codes, defined once in code"}
+{"item": "W5", "number": 5869, "phase": 552, "title": "phase-552 W5 — Convert the user-reachable refusals, surface by surface (RFC-0129 D2, D6)"}
+{"item": "W6", "number": 5870, "phase": 552, "title": "phase-552 W6 — Close"}
+{"number": 5871, "phase": 554, "title": "Tracking: phase-554, Phase 554 — Per-node lifecycle"}
+{"item": "W3", "number": 5872, "phase": 554, "title": "phase-554 W3 — The image announces only its declared nodes (D8)"}
+{"item": "W5", "number": 5873, "phase": 554, "title": "phase-554 W5 — DDS backends and the derived pools (D7)"}
+{"item": "W6", "number": 5874, "old": "2428", "phase": 554, "title": "phase-554 W6 — Managed publishers follow the node's state (D3, Q2)"}
+{"item": "W7", "number": 5875, "phase": 554, "title": "phase-554 W7 — Per-node `autostart` on the first spin pass (D6)"}
+{"item": "W8", "number": 5876, "phase": 554, "title": "phase-554 W8 — The book's lifecycle chapter"}
+{"item": "W9", "number": 5877, "phase": 554, "title": "phase-554 W9 — Phase B acceptance cells and the RAM measurement (D9)"}
+{"item": "W10", "number": 5878, "phase": 554, "title": "phase-554 W10 — Rust `LifecycleComponent` (D4)"}
+{"item": "W11", "number": 5879, "phase": 554, "title": "phase-554 W11 — C: upstream `rclc_lifecycle` (D4)"}
+{"item": "W12", "number": 5880, "phase": 554, "title": "phase-554 W12 — C++: `LifecycleNode` bound per node (D4)"}
+{"item": "W13", "number": 5881, "phase": 554, "title": "phase-554 W13 — State-machine conformance (D5)"}
+{"item": "W14", "number": 5882, "phase": 554, "title": "phase-554 W14 — Phase C cells per language"}
+{"item": "W15", "number": 5883, "phase": 554, "title": "phase-554 W15 — RFC-0128 Stable"}
+{"number": 5884, "phase": 555, "title": "Tracking: phase-555, Phase 555 -- Design doc review: organize the RFCs and resolve what conflicts"}
+{"item": "W1", "number": 5885, "phase": 555, "title": "phase-555 W1 — Organize: an area for every RFC, a generated index, one status vocabulary"}
+{"item": "W2", "number": 5886, "phase": 555, "title": "phase-555 W2 — Review, one slice per area"}
+{"item": "W3", "number": 5887, "phase": 555, "title": "phase-555 W3 — Apply the rulings"}
+{"item": "W4", "number": 5888, "phase": 555, "title": "phase-555 W4 — Keep it organized"}
+{"number": 5889, "phase": 556, "title": "Tracking: phase-556, Phase 556 — ROS 2 interface compatibility audit"}
+{"item": "W8", "number": 5890, "phase": 556, "title": "phase-556 W8 — Jazzy type hashes through the docker edition axis"}
+{"item": "W13", "number": 5891, "phase": 556, "title": "phase-556 W13 — Which interfaces a node has by default"}
+{"item": "W18", "number": 5410, "phase": 556, "title": "phase-556 W18 — A Cyclone workspace image has none of the default node interfaces"}
+{"number": 5892, "phase": 557, "title": "Tracking: phase-557, Phase 557 — Stack floors from measured frames, delivered per build"}
+{"item": "W3b", "number": 5893, "phase": 557, "title": "phase-557 W3b — A NuttX PX4 placer recipe and a lane that builds it"}
+{"item": "W9", "number": 5894, "old": "2693", "phase": 557, "title": "phase-557 W9 — One stack tool for four gaps: frames from the compiler, builtins by toolchain, edges from the objects, and a band (issues 2460, 2550, 2688, 2693)"}
+{"item": "W11", "number": 5895, "phase": 557, "title": "phase-557 W11 — Every stock template is built as `nros new` writes it (issue 2837)"}
+{"number": 5896, "phase": 558, "title": "Tracking: phase-558, Phase 558 -- Nightly verdicts per board, not per platform family"}
+{"item": "W7", "number": 5897, "phase": 558, "title": "phase-558 W7 — Zephyr's second board"}
+{"item": "W8", "number": 5898, "phase": 558, "title": "phase-558 W8 — `nightly_token` is derived from the board's platform"}
+{"number": 5899, "phase": 559, "title": "Tracking: phase-559, Phase 559 — CI workflow organization: 21 files to 13, each split named by a constraint"}
+{"item": "W5", "number": 5900, "phase": 559, "title": "phase-559 W5 — `matrix-nightly` to `run-matrix.yml`; tier 1 to nightly per-board shards"}
+{"item": "W13", "number": 5901, "phase": 559, "title": "phase-559 W13 — The hosted Zephyr shard's BUILD-stage disk margin (low priority)"}
+{"item": "W14", "number": 5902, "phase": 559, "title": "phase-559 W14 — A lane shard's run step runs the lane's cells, not `test-all`"}
+{"item": "W15", "number": 5903, "phase": 559, "title": "phase-559 W15 — A lane shard's census and fixture build cover only its coordinates"}
+{"number": 5904, "phase": 560, "title": "Tracking: phase-560, Phase 560 — Follow the contract revision on the RTOS side"}
+{"item": "W6", "number": 5905, "phase": 560, "title": "phase-560 W6 — Renames and relocations"}
+{"item": "W7", "number": 5906, "phase": 560, "title": "phase-560 W7 — Additions"}
+{"item": "W9", "number": 4012, "old": "2633", "phase": 560, "title": "phase-560 W9 — The CAN frame driver (RFC-0132)"}
+{"number": 5907, "phase": 562, "title": "Tracking: phase-562, Phase 562 — An image's entry framework is its own field"}
+{"item": "W5", "number": 5908, "phase": 562, "title": "phase-562 W5 — Retire the word"}
+{"item": "W6", "number": 5909, "phase": 562, "title": "phase-562 W6 — Tests"}
+{"item": "W7", "number": 5910, "phase": 562, "title": "phase-562 W7 — Proof"}
+{"item": "W9", "number": 5911, "phase": 562, "title": "phase-562 W9 — The dispatch lint covers RTIC images"}
+{"number": 5912, "phase": 563, "title": "Tracking: phase-563, Phase 563 — Topic visibility and locality: an image-internal topic leaves the wire"}
+{"item": "W2", "number": 5913, "phase": 563, "title": "phase-563 W2 — Tier 1: matched-only wire publish, opt-in per image"}
+{"item": "W1", "number": 5914, "phase": 563, "title": "phase-563 W1 — Consume `visibility`, `closed` and `locality()`"}
+{"item": "W3", "number": 5915, "phase": 563, "title": "phase-563 W3 — Tier 2: local-only endpoints"}
+{"item": "W4", "number": 5916, "phase": 563, "title": "phase-563 W4 — `--expose`, the locality report, the refusals"}
+{"number": 5917, "phase": 568, "title": "Tracking: phase-568, Phase 568 — build arguments"}
+{"item": "W6", "number": 5918, "phase": 568, "title": "phase-568 W6 — migration and docs"}
+{"number": 5919, "phase": 569, "title": "Tracking: phase-569, Phase 569 — find what nano-ros offers from the `nros` command"}
+{"item": "W6", "number": 5920, "phase": 569, "title": "phase-569 W6 — `platform`, `template`, `code`, `runner` lists"}
+{"item": "W8", "number": 5921, "phase": 569, "title": "phase-569 W8 — migration out of `nros dev`"}
+{"item": "W10", "number": 5922, "phase": 569, "title": "phase-569 W10 — the book"}
+{"number": 5923, "phase": 570, "title": "Tracking: phase-570, Phase 570 — every derived value records why it has that value"}
+{"item": "W1", "number": 5924, "phase": 570, "title": "phase-570 W1 — the descriptor carries a reason per value"}
+{"item": "W2", "number": 5925, "phase": 570, "title": "phase-570 W2 — the first wave"}
+{"item": "W3", "number": 5926, "phase": 570, "title": "phase-570 W3 — the entity pools"}
+{"item": "W4", "number": 5927, "phase": 570, "title": "phase-570 W4 — the count only goes down"}
+{"number": 5928, "phase": 573, "title": "Tracking: phase-573, Phase 573 — a callback that calls back into its executor is sound"}
+{"item": "W6", "number": 5929, "old": "2845", "phase": 573, "title": "phase-573 W6 — Without `alloc`, the owned session is carved from the executor's backing"}
+{"number": 5930, "phase": 574, "title": "Tracking: phase-574, Phase 574 — Perception data and large messages: feasibility, then the fixes it names"}
+{"item": "W2", "number": 5931, "phase": 574, "title": "phase-574 W2 — Capability matrix"}
+{"item": "W3", "number": 5932, "phase": 574, "title": "phase-574 W3 — Memory cost and placement"}
+{"item": "W4", "number": 5933, "phase": 574, "title": "phase-574 W4 — Timing under load"}
+{"item": "W5", "number": 5934, "phase": 574, "title": "phase-574 W5 — Small-MTU link"}
+{"item": "W6", "number": 5935, "phase": 574, "title": "phase-574 W6 — Feasibility verdict"}
+{"item": "W7", "number": 5936, "phase": 574, "title": "phase-574 W7 — Fixes named by W6"}
+{"item": "W8", "number": 5937, "phase": 574, "title": "phase-574 W8 — GPU perception on the original Jetson Nano, with its latency"}
+{"number": 5938, "phase": 575, "title": "Tracking: phase-575, Phase 575 — what an out-of-tree TI R5F board needs from nano-ros"}
+{"item": "W1", "number": 5939, "phase": 575, "title": "phase-575 W1 — a hard-float Cortex-R5 arch profile and toolchain file"}
+{"item": "W2", "number": 5940, "phase": 575, "title": "phase-575 W2 — an out-of-tree board with a vendor SDK, end to end"}
+{"item": "W3", "number": 5941, "phase": 575, "title": "phase-575 W3 — linking nano-ros into an image another compiler builds"}
+{"item": "W4", "number": 5942, "phase": 575, "title": "phase-575 W4 — `zpico-link-rpmsg`, zenoh-pico over RPMsg"}
+{"item": "W5", "number": 5943, "phase": 575, "title": "phase-575 W5 — budget enforcement and deadline monitors on FreeRTOS"}
+{"item": "W7", "number": 5944, "phase": 575, "title": "phase-575 W7 — the book says what is generic and what is the board's"}
+{"number": 5945, "phase": 576, "title": "Tracking: phase-576, Phase 576 — An RPMsg link for zenoh-rs"}
+{"item": "W0", "number": 5946, "phase": 576, "title": "phase-576 W0 — Design"}
+{"item": "W1", "number": 5947, "phase": 576, "title": "phase-576 W1 — Frame format and golden frames"}
+{"item": "W2", "number": 5948, "phase": 576, "title": "phase-576 W2 — Device binding and link"}
+{"item": "W3", "number": 5949, "phase": 576, "title": "phase-576 W3 — Registration and end to end"}
+{"item": "W4", "number": 5950, "phase": 576, "title": "phase-576 W4 — ROS 2 delivery"}
+{"item": "W5", "number": 5951, "phase": 576, "title": "phase-576 W5 — On a real channel"}
+{"item": "W6", "number": 5952, "phase": 576, "title": "phase-576 W6 — Upstream contribution"}
+{"number": 5953, "phase": 577, "title": "Tracking: phase-577, Phase 577 — Board packages: one line switches the board"}
+{"item": "W2", "number": 5954, "phase": 577, "title": "phase-577 W2 — Discovery through the ament index"}
+{"item": "W3", "number": 5955, "phase": 577, "title": "phase-577 W3 — Version range"}
+{"item": "W4", "number": 5956, "phase": 577, "title": "phase-577 W4 — Architecture profiles from a board package"}
+{"item": "W5", "number": 5957, "phase": 577, "title": "phase-577 W5 — Flash methods as runner packages"}
+{"item": "W7", "number": 5958, "phase": 577, "title": "phase-577 W7 — One example per board key"}
+{"item": "W8", "number": 5959, "phase": 577, "title": "phase-577 W8 — First consumer: the out-of-tree TI R5F board package"}
+{"item": "W9", "number": 5960, "phase": 577, "title": "phase-577 W9 — Terminology sweep"}
+{"item": "W10", "number": 5961, "phase": 577, "title": "phase-577 W10 — `nros setup` through the board catalog"}
+{"item": "W11", "number": 5962, "phase": 577, "title": "phase-577 W11 — Installing a board package compiles nothing"}
+{"item": "W12", "number": 5963, "phase": 577, "title": "phase-577 W12 — What a library needs from a board"}
+{"item": "W13", "number": 5964, "phase": 577, "title": "phase-577 W13 — The book's board pages"}
+{"item": "W14", "number": 5965, "phase": 577, "title": "phase-577 W14 — A project and a board package each start in the right shape"}
+{"number": 5966, "phase": 578, "title": "Tracking: phase-578, Phase 578 — what peer toolchains give a user that nano-ros does not yet"}
+{"item": "W2", "number": 5967, "phase": 578, "title": "phase-578 W2 — crash addresses as source lines in `nros monitor`"}
+{"item": "W3", "number": 5968, "phase": 578, "title": "phase-578 W3 — JSON Schemas for `system.toml` and `nros-board.toml`"}
+{"item": "W4", "number": 5969, "phase": 578, "title": "phase-578 W4 — errors that point at the line, and `nros fix`"}
+{"item": "W5", "number": 5970, "phase": 578, "title": "phase-578 W5 — examples per board, from the CLI"}
+{"item": "W6", "number": 5971, "phase": 578, "title": "phase-578 W6 — `nros test`"}
+{"item": "W7", "number": 5972, "phase": 578, "title": "phase-578 W7 — a board catalog page a user can filter"}
+{"item": "W8", "number": 5973, "phase": 578, "title": "phase-578 W8 — a shorter first build"}
+{"item": "W9", "number": 5974, "phase": 578, "title": "phase-578 W9 — an editor integration"}
+{"item": "W10", "number": 5975, "phase": 578, "title": "phase-578 W10 — compact logging for small boards"}
+{"item": "W11", "number": 5976, "phase": 578, "title": "phase-578 W11 — a timeline of tasks and deadlines"}
+{"number": 5977, "phase": 579, "title": "Tracking: phase-579, Phase 579 — Device ports"}
+{"item": "W2", "number": 5978, "phase": 579, "title": "phase-579 W2 — The port ABI header"}
+{"item": "W3p", "number": 5979, "phase": 579, "title": "phase-579 W3p — The large-message pool, with per-slot claim and release"}
+{"item": "W3b", "number": 5980, "phase": 579, "title": "phase-579 W3b — Owned slots"}
+{"item": "W4", "number": 5981, "phase": 579, "title": "phase-579 W4 — The companion package, in three languages"}
+{"item": "W5", "number": 5982, "phase": 579, "title": "phase-579 W5 — Queue policies, data age, trace"}
+{"item": "W6", "number": 5983, "phase": 579, "title": "phase-579 W6 — Drivers that can only block"}
+{"item": "W7", "number": 5984, "phase": 579, "title": "phase-579 W7 — First accelerator: Ethos-U55 on the Corstone-300 FVP"}
+{"item": "W8", "number": 5985, "phase": 579, "title": "phase-579 W8 — Zephyr sources: camera and sensor stream"}
+{"item": "W9", "number": 5986, "phase": 579, "title": "phase-579 W9 — Linux adapters"}
+{"item": "W10", "number": 5987, "phase": 579, "title": "phase-579 W10 — Contract fields and checker rules"}
+{"item": "W11", "number": 5988, "phase": 579, "title": "phase-579 W11 — Book pages"}
+{"number": 5989, "phase": 581, "title": "Tracking: phase-581, Phase 581 - One configuration registry: knobs, Kconfig, carriers and environment variables"}
+{"item": "W3", "number": 5990, "phase": 581, "title": "phase-581 W3 — Out-of-tree contributors and per-build views"}
+{"number": 5991, "phase": 585, "title": "Tracking: phase-585, Phase 585 — A board's status reports what its CI lane said"}
+{"item": "W3", "number": 5992, "phase": 585, "title": "phase-585 W3 — The derivation, and the typed fields retired"}
+{"item": "W4", "number": 5993, "phase": 585, "title": "phase-585 W4 — The book, rendered at deploy"}
+{"item": "W5", "number": 5994, "phase": 585, "title": "phase-585 W5 — The CLI: `nros board list --status`"}
+{"item": "W6", "number": 5995, "phase": 585, "title": "phase-585 W6 — Manual runs: `nros board report`"}
+{"item": "W7", "number": 5996, "phase": 585, "title": "phase-585 W7 — The consistency gate"}
+{"item": "W8", "number": 5997, "phase": 585, "title": "phase-585 W8 — `host-tests` keeps its junit and ledger"}
+{"number": 5998, "phase": 587, "title": "Tracking: phase-587, Phase 587 — Several programs from one Zephyr package, one image each"}
+{"item": "W1", "number": 5999, "phase": 587, "title": "phase-587 W1 — Prototype: two programs, two sysbuild images"}
+{"item": "W2", "number": 6000, "phase": 587, "title": "phase-587 W2 — The roads take a program per image"}
+{"item": "W3", "number": 6001, "phase": 587, "title": "phase-587 W3 — Book"}
+{"number": 6002, "phase": 589, "title": "Tracking: phase-589, Phase 589 — Embedded Linux (musl) as a deployment target"}
+{"item": "W5", "number": 6003, "old": "2852", "phase": 589, "title": "phase-589 W5 — An in-tree musl board"}
+{"item": "W9", "number": 6004, "phase": 589, "title": "phase-589 W9 — Message stamps from an external capture clock"}
+{"item": "W10", "number": 6005, "phase": 589, "title": "phase-589 W10 — An image for the original Jetson Nano"}
+{"item": "W11", "number": 6006, "phase": 589, "title": "phase-589 W11 — A real-time kernel on the Nano, measured"}
+{"item": "W12", "number": 6007, "phase": 589, "title": "phase-589 W12 — ROS 2 interop through a router on a host"}
+{"number": 6008, "phase": 591, "title": "Tracking: phase-591, Phase 591 -- CI feedback latency: a merged fix is proven in hours, not days"}
+{"item": "W5", "number": 6009, "phase": 591, "title": "phase-591 W5 — nightly platform build time (owner: nros 241)"}
+{"item": "W7", "number": 6010, "phase": 591, "title": "phase-591 W7 — local gate capacity (owners: nros 133 disk, nros 241 diagnosis)"}
+{"item": "W9", "number": 6011, "phase": 591, "title": "phase-591 W9 — a test's wait fits its nextest kill (static check)"}
+{"number": 6012, "phase": 592, "title": "Tracking: phase-592, Phase 592 — Stack-floor walk precision"}
+{"item": "W5", "number": 6013, "old": "2658", "phase": 592, "title": "phase-592 W5 — Per-task roots (issue 2658)"}
+{"number": 5209, "phase": 594, "title": "Tracking: phase-594, Phase 594 — Guidelines: the project's rules, one per file"}
+{"item": "W8", "number": 6014, "phase": 594, "title": "phase-594 W8 — Retire the legacy ids"}
+{"number": 5206, "phase": 595, "title": "Tracking: phase-595, Phase 595 — Release channels: nightly and monthly stable"}
+{"item": "W1", "number": 6015, "phase": 595, "title": "phase-595 W1 — Nightly prerelease publish (RFC-0148 D1)"}
+{"item": "W7", "number": 6017, "phase": 595, "title": "phase-595 W7 — nros13, the first monthly release (D6)"}
+{"item": "W9", "number": 6018, "phase": 595, "title": "phase-595 W9 — The release lanes stay green (RFC-0148 D8)"}
+{"item": "W10", "number": 6019, "phase": 595, "title": "phase-595 W10 — Cheap release checks on pull requests (RFC-0148 D9)"}
+{"number": 5211, "phase": 596, "title": "Tracking: phase-596, Phase 596 — Fast local loop, full verdict in CI"}
+{"item": "W1", "number": 5199, "phase": 596, "title": "phase-596 W1 — R1: the push policy (RFC-0149 D1)"}
+{"item": "W2", "number": 6020, "phase": 596, "title": "phase-596 W2 — R1: nextest filtersets for Rust selection (D2)"}
+{"item": "W3", "number": 5200, "phase": 596, "title": "phase-596 W3 — R1: labels and `/claim` on GitHub (D3)"}
+{"item": "W4", "number": 5201, "phase": 596, "title": "phase-596 W4 — R2: disk floor and sweep (D6)"}
+{"item": "W5", "number": 5203, "phase": 596, "title": "phase-596 W5 — R2: ephemeral self-hosted runners (D7)"}
+{"item": "W6", "number": 5202, "phase": 596, "title": "phase-596 W6 — R3: shared compiler cache synced through the lab NAS (D5)"}
+{"item": "W6b", "number": 6021, "phase": 596, "title": "phase-596 W6b — Rust keys without the checkout path: a carried sccache patch"}
+{"item": "W7", "number": 5204, "phase": 596, "title": "phase-596 W7 — R4: flakes classified by the solo re-run (D4)"}
+{"item": "W8", "number": 5205, "phase": 596, "title": "phase-596 W8 — R4: automatic triage of a red scheduled lane (D8)"}
+{"item": "W9", "number": 5210, "phase": 596, "title": "phase-596 W9 — R4: first-pass review agent and CODEOWNERS (D9)"}
+{"item": "W10", "number": 5207, "phase": 596, "title": "phase-596 W10 — `nros self update` evaluates axoupdater (D10)"}
+{"item": "W11", "number": 5208, "phase": 596, "title": "phase-596 W11 — The migration to GitHub issues and tracking issues (D3)"}
+{"item": "W11c", "number": 6022, "phase": 596, "title": "phase-596 W11c — The local mirror (nros 118)"}
+{"item": "W11d", "number": 6023, "phase": 596, "title": "phase-596 W11d — The dry run, reviewed by the user"}
+{"item": "W11e", "number": 6024, "phase": 596, "title": "phase-596 W11e — Create the issues"}
+{"item": "W11f", "number": 6025, "phase": 596, "title": "phase-596 W11f — Gates that read `docs/issues/` or the phase docs"}
+{"item": "W11g", "number": 6026, "phase": 596, "title": "phase-596 W11g — Retire `just claim` and `just issue-new` (with nros wtf)"}
+{"item": "W11h", "number": 6027, "phase": 596, "title": "phase-596 W11h — Guidelines and agent docs"}
+{"item": "W11j", "number": 6028, "phase": 596, "title": "phase-596 W11j — The board and its fields"}
+{"item": "W11k", "number": 6029, "phase": 596, "title": "phase-596 W11k — Status automation"}
+{"item": "W11l", "number": 6030, "phase": 596, "title": "phase-596 W11l — The mirror's board fields and `just issues` filters"}
+{"number": 6031, "phase": 597, "title": "Tracking: phase-597, Phase 597 — E2E per-frame freshness"}
+{"item": "W1", "number": 6032, "phase": 597, "title": "phase-597 W1 — The age, the verdict and the mirrors"}
+{"item": "W2", "number": 6033, "phase": 597, "title": "phase-597 W2 — Stating the bound"}
+{"item": "W2b", "number": 6034, "phase": 597, "title": "phase-597 W2b — An explicit bound from C and C++"}
+{"item": "W3", "number": 6035, "phase": 597, "title": "phase-597 W3 — Docs and a live check"}
+{"number": 6036, "phase": 598, "title": "Tracking: phase-598, Phase 598 — E2E Data ID and header coverage"}
+{"item": "W1", "number": 6037, "phase": 598, "title": "phase-598 W1 — The wire revision"}
+{"item": "W2", "number": 6038, "phase": 598, "title": "phase-598 W2 — Stating the Data ID"}
+{"item": "W3", "number": 6039, "phase": 598, "title": "phase-598 W3 — The contract's Data ID"}
+{"item": "W4", "number": 6040, "phase": 598, "title": "phase-598 W4 — Docs and a live check"}

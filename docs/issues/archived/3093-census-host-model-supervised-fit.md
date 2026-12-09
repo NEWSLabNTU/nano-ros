@@ -1,12 +1,13 @@
 ---
 id: 3093
 title: "A census-only host image makes the host model fail supervised-fit for want of a posix supervision tick"
-status: open
+status: migrated
 type: bug
 severity: medium
 area: [census, orchestration, launch]
 related: [issue-3084]
 found: 2026-12-03
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5789
 ---
 
 ## What happens

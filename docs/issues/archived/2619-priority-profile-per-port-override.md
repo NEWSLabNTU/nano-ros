@@ -1,12 +1,13 @@
 ---
 id: 2619
 title: "A scheduling profile realizes the same way on every port; there is no per-port override"
-status: open
+status: migrated
 type: limitation
 severity: low
 area: [orchestration, platform]
 found: 2026-11-15
 related: [2620]
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5756
 ---
 
 **Owner:** unassigned. **Home:** RFC-0079 "Open questions" (per-port override).

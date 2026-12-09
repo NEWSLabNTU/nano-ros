@@ -1,12 +1,13 @@
 ---
 id: 3030
 title: "The host metadata probe builds a C++ node with its device-only vendor libraries, so a node that links one by bare name cannot be synced"
-status: open
+status: migrated
 type: bug
 severity: medium
 area: [build, tooling]
 related: [rfc-0144, phase-589]
 found: 2026-11-29
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5785
 ---
 
 ## What happens

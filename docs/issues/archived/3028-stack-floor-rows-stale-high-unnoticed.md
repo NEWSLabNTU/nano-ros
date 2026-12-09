@@ -1,12 +1,13 @@
 ---
 id: 3028
 title: "Two stack-floor rows record a static walk about 33 % above what main walks, so the drift check cannot see a rise of up to 35 KB on them"
-status: open
+status: migrated
 type: bug
 severity: medium
 area: [memory, tooling]
 related: [issue-2400, issue-2402, issue-2550, issue-2783, issue-3027]
 found: 2026-11-29
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5784
 ---
 
 ## What happens

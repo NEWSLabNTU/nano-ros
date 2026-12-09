@@ -1,12 +1,13 @@
 ---
 id: 3055
 title: "A default Rust image on a 320 KB-RAM Zephyr board does not link: the default heap ignores the board's RAM"
-status: open
+status: migrated
 type: bug
 severity: medium
 area: [cli, boards, zephyr, sizing]
 related: [3049, phase-593]
 found: 2026-11-30
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5787
 ---
 
 **Found by** NXP 175's hardware run of PR #5130 on an MR-CANHUBK344

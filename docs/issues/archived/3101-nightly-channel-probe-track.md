@@ -1,12 +1,13 @@
 ---
 id: 3101
 title: "No probe track replays the nightly channel: the release-channels page's two install steps are unprobed"
-status: open
+status: migrated
 type: tech-debt
 severity: low
 area: [book, release, testing]
 related: [phase-595, issue-3073]
 found: 2026-12-04
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5791
 ---
 
 ## What

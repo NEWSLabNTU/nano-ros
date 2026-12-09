@@ -1,5 +1,7 @@
 # phase-466 -- every scheduled lane produces a verdict again
 
+**Tracking:** #5799
+
 **Status (2026-11-15). The latest scheduled runs, read again. Four reds
 have new causes, each now named.**
 

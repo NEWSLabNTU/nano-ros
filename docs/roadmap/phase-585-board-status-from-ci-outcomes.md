@@ -1,5 +1,7 @@
 # Phase 585 — A board's status reports what its CI lane said
 
+**Tracking:** #5991
+
 **Status (2026-11-22). OPEN: design ruled by the user (all four
 [RFC-0114 D13](../design/0114-board-support-registry-primitives.md#amendment-2026-11-22-d13--a-boards-status-is-what-ran-collected-automatically)
 decisions as recommended); W1, W2 done, W3/W5 in progress. Owner: nros 243.** Implements RFC-0114 D13, whose goal
@@ -49,7 +51,6 @@ in the order below.
 
 ### W1 — The evidence ledger, from the resolver
 
-- **Status:** DONE (2026-11-22, #4536)
 - **What:** every `fixtures::lane` attribution entry point (`attribute_path`,
   `attribute_workspace_id`, and the interop `assert_test_bound`) appends one
   JSONL line (test name, row, coordinate) to `$NROS_TEST_EVIDENCE_DIR` when
@@ -65,7 +66,6 @@ in the order below.
 
 ### W2 — The collector, the results file and the job summary
 
-- **Status:** DONE (2026-11-22, #4537)
 - **What:** `scripts/ci/board-results.py` joins the junit with the ledgers,
   maps each coordinate to its registry row (refusing one with none), adds the
   job-level no-verdict signal (nightly-triage's step classifier, moved to
@@ -87,7 +87,6 @@ in the order below.
 
 ### W3 — The derivation, and the typed fields retired
 
-- **Status:** OPEN
 - **What:** `board_registry.status_from_evidence(row, records, today)`: D13.5's
   words and D13.4's observed `runs`, `cadence`, `last_run` and breadth cells,
   with `outcome_window` as a registry value. A shared fixture (histories and
@@ -107,7 +106,6 @@ in the order below.
 
 ### W4 — The book, rendered at deploy
 
-- **Status:** OPEN
 - **What:** marker regions on `support-status.md` (last N runs as marks,
   last red date and why, the labelled claim, the cells that ran) and
   `supported-boards.md` (the word and a "Last run:" line), filled by an mdBook
@@ -123,7 +121,6 @@ in the order below.
 
 ### W5 — The CLI: `nros board list --status`
 
-- **Status:** OPEN. First part merged in #4546 (c9fdd968e0, 2026-11-21): the
   Rust reader `cmd::board_evidence::status_from_evidence`, held to W3's shared
   fixture. Not on main (audited 2026-11-26): nothing calls it from
   `nros board list`/`show` or `nros doctor`; there is no `--status` or
@@ -157,7 +154,6 @@ in the order below.
 
 ### W6 — Manual runs: `nros board report`
 
-- **Status:** OPEN
 - **What:** `nros board report <board>` runs the board's declared cells
   locally through the same resolver and writes a `report`-source results
   file; `--submit` adds it to the `board-evidence` branch. W3 reads it for
@@ -168,7 +164,6 @@ in the order below.
 
 ### W7 — The consistency gate
 
-- **Status:** OPEN
 - **What:** D13.8's static checks on the fast line: every fixture and cell
   platform has a row; every non-infra row has a declared cell; the ledger
   self-test; the collector self-test; the markers on exactly D13.7's pages.
@@ -178,7 +173,6 @@ in the order below.
 
 ### W8 — `host-tests` keeps its junit and ledger
 
-- **Status:** OPEN (approved 2026-11-22, after W2). Built 2026-11-27 (nros
   118, the PR that records this): `rt-sched`, the job that runs the Linux
   cells, points the ledger from `$GITHUB_WORKSPACE`, uploads its junit and
   ledger as `host-tests-rt-sched-junit`, and a `board-results` job collects

@@ -1,12 +1,13 @@
 ---
 id: 2837
 title: "No check builds what `nros new` makes for each stock template and board: a stock Rust action-server template on nucleo-f767zi-zephyr fails to link, unseen"
-status: open
+status: migrated
 type: test-gap
 severity: medium
 area: [ci, templates, cli, zephyr]
 related: [issue-2783, issue-2772, issue-1453, phase-557]
 found: 2026-11-22
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5769
 ---
 
 **Home: [phase-557](../roadmap/phase-557-stack-floor-measured-frames.md)**,

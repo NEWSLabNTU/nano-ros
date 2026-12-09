@@ -1,12 +1,13 @@
 ---
 id: 2474
 title: "An image has no component container, so `ros2 component list` finds nothing where a stock composed process answers"
-status: open
+status: migrated
 type: limitation
 severity: low
 area: [runtime, interop]
 related: [2428, rfc-0128]
 found: 2026-11-12
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5741
 ---
 
 **Optional follow-up to [RFC-0128](../design/0128-per-node-lifecycle.md) D8**

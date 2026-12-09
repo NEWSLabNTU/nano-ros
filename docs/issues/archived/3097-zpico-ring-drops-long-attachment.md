@@ -1,10 +1,11 @@
 ---
 id: 3097
 title: "A zenoh receiver without safety loses the header of every frame from a safety publisher"
-status: open
+status: migrated
 type: bug
 area: rmw-zenoh
 related: [phase-598]
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5790
 ---
 
 ## What happens

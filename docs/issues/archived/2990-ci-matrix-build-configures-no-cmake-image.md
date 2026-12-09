@@ -1,12 +1,13 @@
 ---
 id: 2990
 title: "`just ci matrix build` configures no CMake image, so it is not tier 2's build-and-link depth"
-status: open
+status: migrated
 type: bug
 severity: medium
 area: [ci, testing]
 related: []
 found: 2026-11-27
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5779
 ---
 
 ## What happened

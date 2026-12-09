@@ -1,5 +1,7 @@
 # Phase 549 -- PX4 in-firmware modules in Rust and C, not only C++
 
+**Tracking:** #5858
+
 **Status (2026-11-10). NOT STARTED.** Opened to record the gap the
 three-language ruling leaves on PX4: an in-firmware nano-ros module on PX4 can
 be written only in C++ today. Work items and acceptance only; no design is
@@ -47,7 +49,6 @@ What exists to build on:
 
 ### W0 -- The design question (S)
 
-- **Status:** OPEN
 
 Decide, as an RFC-0039 amendment, for each language:
 
@@ -68,7 +69,6 @@ the C++ road.
 
 ### W1 -- A C module: hand-written entry, then generated (M)
 
-- **Status:** OPEN
 
 - A C PX4 module calls `nros_rmw_uorb_register()`, registers its topics with
   `nros_rmw_uorb_register_topic()`, and runs a C node through `nros-c`.
@@ -82,7 +82,6 @@ module. It has a fixture row and a cell in the `px4-sitl` lane.
 
 ### W2 -- A Rust module (M-L, after W0)
 
-- **Status:** OPEN
 
 - A Rust PX4 module built as a staticlib for the PX4 target: the SITL host
   triple, and `thumbv7em-nuttx-eabihf` for a Pixhawk.
@@ -99,7 +98,6 @@ a cell in the `px4-sitl` lane.
 
 ### W3 -- The bridge in C and Rust (M, after W1/W2)
 
-- **Status:** OPEN
 
 The C++ bridge (`examples/px4/cpp/bridge`, uORB inward and zenoh or XRCE outward)
 gets a C and a Rust twin, or W0 rules that the bridge stays C++ and says why.
@@ -109,7 +107,6 @@ under SITL, or the ruling is recorded.
 
 ### W4 -- The book and the starter (S)
 
-- **Status:** OPEN
 
 The PX4 pages drop "C++ only" for each language W1 to W3 lands. The SITL starter
 gains the Rust and C tabs the three-language ruling asks for, each with its own

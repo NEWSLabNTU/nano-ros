@@ -1,5 +1,7 @@
 # Phase 562 — An image's entry framework is its own field
 
+**Tracking:** #5907
+
 **Status (2026-11-26). OPEN: W1, W2, W3, W4, W8 and W10 done; W5, W6, W7 and
 W9 open (audited against main 2026-11-26). Owner: nros 142.** Opened by
 the user's ruling on phase-555's platform-board-rtos brief (P5 (a), 2026-11-14):
@@ -42,7 +44,6 @@ word does today"). Measured on main on 2026-11-14:
   `entry_types` to the board descriptor schema (RFC-0111 D1, D2).
 - **Acceptance:** both readers accept `framework` and refuse an unknown key;
   a descriptor with no `frameworks` key reads as `["owned-spin"]`.
-- **Status:** DONE (2026-11-15, branch `feat/phase-562-w1-schema`)
 
 Landed: `ImageBlock::framework` (with the `[image_defaults]` overlay; the
 brief's `DeployBlock` is `ImageBlock` now), `LeafSystem::framework`, and
@@ -59,7 +60,6 @@ Nothing reads them yet; W2's resolver is the first consumer. Tests:
   Rewire the macro, `entry_surface_features` and the dispatch lint to ask it.
 - **Acceptance:** `framework_for_board_key` has no definition and no caller;
   every consumer in RFC-0111's table calls `image_framework`.
-- **Status:** DONE (2026-11-15, branch `feat/phase-562-w2-resolver`, with W8)
 
 Landed: `nros_orchestration_ir::image_framework(declared, &BoardBoot)` and
 `BoardBoot { frameworks, entry_shape }`. The CLI builds `BoardBoot` from the
@@ -99,7 +99,6 @@ descriptor's name as well.
   `rtic-mps2-an385` from `names`.
 - **Acceptance:** `board = "mps2-an385-baremetal"` with no `framework` builds
   direct-exec, and with `framework = "rtic"` builds the RTIC entry.
-- **Status:** DONE (2026-11-15, branch `feat/phase-562-w3-mps2-descriptor`)
 
 Landed: the descriptor states `frameworks = ["owned-spin", "rtic"]` and
 `entry_types = { owned-spin = "Mps2An385", rtic = "RticMps2An385" }`. One
@@ -154,7 +153,6 @@ symbol); the added image built the RTIC entry (board feature `rtic`, the
   `NanoRosBareMetalPlatform.cmake` comment.
 - **Acceptance:** `git grep -l rtic-mps2-an385 -- ':!docs/**/archived'`
   lists only the retired-name ledger and the refusal row of W5.
-- **Status:** DONE (2026-11-15, branch `feat/phase-562-w4-migrate`)
 
 Landed: the six `baremetal_<role>_rtic` images of the Rust workspace's
 pubsub, service and action bringups and the `rtic-run-plan-e2e` image say
@@ -205,7 +203,6 @@ line.)
   changelog entry, and the amendment note in RFC-0093 §3.
 - **Acceptance:** `board = "rtic-mps2-an385"` is refused with the two-line
   replacement; `check-board-name-reach` carries the row.
-- **Status:** OPEN
 
 ### W6 — Tests
 
@@ -214,7 +211,6 @@ line.)
   framework on a C image); `nros ws check` accepting a direct-exec image of the
   same board. Each mutation-checked (RFC-0111 step 6).
 - **Acceptance:** each test fails when its refusal is removed.
-- **Status:** OPEN
 
 ### W7 — Proof
 
@@ -223,7 +219,6 @@ line.)
   the RTIC run-plan tests and the RTIC cells (`test_qemu_rtic_*_e2e`) boot
   and deliver (RFC-0111 step 7).
 - **Acceptance:** the runs above, on fixtures built from the merged tree.
-- **Status:** OPEN
 
 ### W8 — `zephyr` leaves the framework vocabulary (RFC-0112 D5)
 
@@ -236,7 +231,6 @@ line.)
   descriptors never both answer.
 - **Acceptance:** `FRAMEWORKS` has no `zephyr`; `framework = "zephyr"` is
   refused saying the board decides it; every Zephyr image still builds.
-- **Status:** DONE (2026-11-15, branch `feat/phase-562-w2-resolver`, with W2)
 
 Landed: `FRAMEWORKS = ["owned-spin", "rtic", "px4"]`; `zephyr` is in
 `ENTRY_SHAPES`, which the board imposes. `image_framework` refuses
@@ -257,7 +251,6 @@ state `framework = "zephyr"` in its metadata: that is the board deciding.
 - **Acceptance:** `nros ws check` refuses an RTIC image whose dispatch the
   matrix rejects, and accepts a direct-exec image of the same board;
   mutation-checked.
-- **Status:** OPEN
 
 ### W10 — RTIC meets Tier 1 criterion 5, and is re-promoted
 
@@ -301,7 +294,6 @@ state `framework = "zephyr"` in its metadata: that is the board deciding.
   deadline + the level-wake ISR + dispatcher entry + the longest
   executor-internal BASEPRI section]. The boot level's state, idle in WFI or
   busy in a long callback, does not enter it.
-- **Status:** DONE (2026-11-18, #4232 at 2d6f8b2e0e). #4232 replaced #4197,
   #4221 and #4226, which closed unmerged.
 - **Done in two changes:**
   - The mechanism (board hooks, mps2 lock and level wake,

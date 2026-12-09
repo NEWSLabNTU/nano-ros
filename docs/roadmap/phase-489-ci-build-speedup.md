@@ -1,5 +1,7 @@
 # Phase 489 — CI build speed-up: the required gate first, then the build-bound lanes
 
+**Tracking:** #5812
+
 **Status (2026-11-17). OPEN on two runner-side items: W2 and W6 are BLOCKED
 on runner capacity and a pinned CI re-run. Every other item is DONE, and W7
 is DROPPED.** The required gate is back under W1's target:
@@ -121,7 +123,6 @@ Ordered by expected payoff on the merge rate.
 
 ### W1 — split the required `check` job into parallel jobs
 
-- **Status:** DONE (2026-10-12)
 
 The seven steps in the table above are independent: fast, lane-contracts,
 workspace-all, cli-tests, test-unit and compile-smoke. Run them as sibling
@@ -156,7 +157,6 @@ is runner queueing, not the gate.
 
 ### W2 — run the gate's heavy siblings on the self-hosted runners
 
-- **Status:** BLOCKED (2026-11-17) on runner capacity, an operator decision
   outside this repo. The routing is in `gate.yml` and switched off
   (`vars.NROS_GATE_SELF_HOSTED` unset). Remaining step: enough runners that
   queue L3 and the siblings do not starve each other, then a green
@@ -304,7 +304,6 @@ turning it back on needs no code change.
 
 ### W3 — make the CLI cache cost seconds, not 3.8 minutes
 
-- **Status:** DONE (2026-10-12)
 
 "Cache CLI build" restores `packages/cli/target` and
 `nros-launch-resolve/target` on every event, in a constant 3.8 min. That is
@@ -337,7 +336,6 @@ merge-group runs, the restore step in `check-fast` took 0–1 s against the
 
 ### W4 — stop regenerating message bindings from cold (19–22 min)
 
-- **Status:** DONE (2026-10-13, PR #2072)
 
 `just generate-bindings` costs 21.7 min in the scheduled `gate` and 18.7 min
 in `host-tests`, every run. Before changing anything, find out which part is
@@ -440,7 +438,6 @@ gets a prefix hit rather than a cold restore.
 
 ### W5 — shorten the slowest fast-line gates
 
-- **Status:** DONE (2026-10-12)
 
 `knob-single-reader` (270 s), `probe-workspace-caps` (257 s) and
 `api-parity` (167–190 s) set the fast line's floor, and the fast line also
@@ -664,7 +661,6 @@ gates cost about 80 + 39 s solo.
 
 ### W6 — a persistent build cache for the fixture lanes
 
-- **Status:** BLOCKED (2026-11-17). Local acceptance is met (both no-change
   re-runs under 10 %, below). The remaining step is the CI half: a NO-CHANGE
   second run of each self-hosted lane on the same runner. `run-matrix` cannot
   pick its runner and main moves between runs, so that needs a
@@ -912,7 +908,6 @@ is W7's slow runner.
 
 ### W7 — find out why `newslab-server-241` is 2–5× slower (moot: runner gone)
 
-- **Status:** DROPPED (2026-11-17). Moot: on 2026-11-03 the runner was not
   registered, so its acceptance could not be measured (below). It is
   registered again on 2026-11-17, as a new host question: measure it against
   the history here before it takes the critical-path job, as a new item if
@@ -940,7 +935,6 @@ two runners'.
 
 ### W8 — take `template-copy-out` off the gate's critical path
 
-- **Status:** DONE (2026-11-05) on its time target (gate `merge_group`
   median 37.1 to 20.1 min). Its second half, "not the longest job in most
   runs", is recorded below as not met and not worth chasing.
 
@@ -1099,7 +1093,6 @@ Why the part nearly doubled since 2026-11-05 was not investigated here.
 
 ### W9 — catch the merge group's late reds on the pull request
 
-- **Status:** DONE (2026-11-14)
 
 User-approved, from the manager, 2026-11-14. The merge group kept failing
 on things a pull request could have caught. Window 2026-11-13 12:00Z to
@@ -1148,7 +1141,6 @@ in the same job as other work) was never this one's.
 
 ### W10 — the queue's L3 cancellations
 
-- **Status:** DONE (2026-11-14): measured, no change
 
 The report: most `queue.yml` merge-group runs are cancelled, which wastes
 self-hosted runner-hours. Over the last 100 runs (2026-11-13 18:44Z to
@@ -1185,7 +1177,6 @@ Re-measure after a day with the queue runner up. Fetch each run's jobs, sum
 
 ### W11 — a push to main does not re-verify what the queue verified
 
-- **Status:** DONE (2026-11-17). After, measured below.
 
 User-accepted, from the manager, 2026-11-14 (HEADGREEN was dropped in favour
 of this). `main` is rebase-merged, so the commit a push brings is the commit
@@ -1259,7 +1250,6 @@ run.
 
 ### W12 — a docs-only batch skips the heavy queue siblings
 
-- **Status:** DONE (2026-11-17). After, measured below.
 
 **Problem.** `changes` did not run on `merge_group`: `dorny/paths-filter` has
 no base ref there, so the job was skipped and every sibling's
@@ -1332,7 +1322,6 @@ batch costs what it did.
 
 ### W13 — one token pool per build run
 
-- **Status:** DONE (2026-11-16, #3960 provision, #4004 pool). APPROVED
   2026-11-15 by the user, relayed by the nros 241 manager, with one addition:
   PROVISION the tools first. All three steps are done and the acceptance is met
   on 48, 20 and 4 (emulated) cores; the measurements are below. A real 4-core
@@ -1509,7 +1498,6 @@ So far:
 
 ### W14 — re-measure host 241 now that its runners are back
 
-- **Status:** OPEN. Measured from job history on 2026-11-17, with no new
   dispatch; the like-for-like dispatch below is not run. It feeds the open decision on running the queue's heavy jobs on
   self-hosted runners. It changes nothing.
 

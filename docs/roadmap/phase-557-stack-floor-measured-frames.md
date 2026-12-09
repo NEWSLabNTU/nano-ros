@@ -1,5 +1,7 @@
 # Phase 557 — Stack floors from measured frames, delivered per build
 
+**Tracking:** #5892
+
 **Status (2026-11-26). OPEN: W1, W2, W2b, W3, W4, W5, W6, W7, W8 and W10
 are done, and so is W5b; W7f is dropped at its checkpoints; W3b and W9 are open.** This phase tracks the implementation of
 [issue 2400](../issues/2400-stack-floor-from-measured-frames.md): one producer
@@ -41,7 +43,6 @@ and [2473](../issues/archived/2473-stack-floor-table-needs-toml-parser.md).
 
 ### W1 — The walker, the allowance table and strict mode
 
-- **Status:** DONE (2026-11-10, #3479; rows re-measured after issue 2401 in #3499)
 
 `scripts/nros-stack-floor.py` walks a role's deepest path from stable
 `-C save-temps` bitcode through the pinned `llc`, GCC `.su` and `.ci` files,
@@ -54,7 +55,6 @@ nros-cpp (15,728 B against 15,788 B), and each nucleo row's static figure.
 
 ### W2 — The cmake road CHECKs the FreeRTOS carrier
 
-- **Status:** DONE (2026-11-11, #3556)
 
 `cmake/NanoRosStackFloor.cmake` measures every Corrosion import and C/C++
 target in the link closure, and checks `app_stack_bytes` post-build.
@@ -64,7 +64,6 @@ its own unit; without the row it only warns.
 
 ### W2b — Raise the stack automatically, opt-in
 
-- **Status:** DONE (2026-11-13, #3728)
 
 **No pre-link edge is possible.** heap_4 hands out the task stack, and
 `configTOTAL_HEAP_SIZE` is fixed at configure, before anything is linked
@@ -115,7 +114,6 @@ allowance row:
 
 ### W3 — PX4
 
-- **Status:** DONE (2026-11-13, #3736). SITL is covered. The NuttX half was
   measured once and has no lane; that is W3b.
 
 The placer runs the walk. `scripts/build/cargo-out-dir-headers.py --stack-floor
@@ -205,7 +203,6 @@ only warns.
 
 ### W3b — A NuttX PX4 placer recipe and a lane that builds it
 
-- **Status:** OPEN (blocked on
   [phase-542](phase-542-px4-supported-platform.md) W8.b)
 
 W3 checks the NuttX threads wherever an archive is placed with
@@ -227,7 +224,6 @@ test allowance row refuses stock STACK_MAIN by the measured floor.
 
 ### W4 — Zephyr CHECKs the main stack; key (c)
 
-- **Status:** DONE (2026-11-12, #3586)
 
 A `zephyr_final` post-build command checks `CONFIG_MAIN_STACK_SIZE`. `nros new`
 stamps the template key and, when the template's floor is above the board
@@ -239,7 +235,6 @@ the action server fails until its `os_config` raises the stack, then holds.
 
 ### W5 — The cargo leaf CHECKs the board's stated stack
 
-- **Status:** DONE (2026-11-13, #3686)
 
 `nros build` of a single-package cargo leaf walks the image after cargo and
 checks the board's stated stack, with the same measured/unmeasured rule.
@@ -337,7 +332,6 @@ variants of each unit. So the walk's flags do not thrash a shared dir.
 
 ### W5b — The other cargo-road platforms state a stack
 
-- **Status:** DONE (2026-11-22). Every cargo-road platform now has a checked
   floor or a stated reason it has none. Bare metal is DONE (2026-11-14,
   #3757); NuttX is DONE (2026-11-21); ThreadX on riscv64 walks (2026-11-21, PR
   #4531, for issue 2514). ThreadX on Linux is reported
@@ -426,7 +420,6 @@ its board's stated stack, with the same measured/unmeasured rule as W5.
 
 ### W6 — The twin lane: a stale allowance is detected
 
-- **Status:** DONE (2026-11-13, #3663)
 
 An allowance is the twin's peak minus the static walk at the time it was
 measured. When a frame on the walk shrinks and the row stays, the floor falls
@@ -470,7 +463,6 @@ lane then reads it exact.
 
 ### W7 — Every indirect call is bound, and peaks are observations (issue 2402)
 
-- **Status:** DONE (2026-11-14, #3788)
 
 **Why.** Booted at its 26 KiB static floor, the mps2 bare-metal talker
 overflowed the board's MPU guard. A gdb watchpoint found the peak path: four
@@ -513,7 +505,6 @@ its peak; `nros new` stamps the bind floor.
 
 ### W7b — The bound walk closes three holes in what it binds
 
-- **Status:** DONE (2026-11-14, #3799)
 
 **Why.** Review of W7's `bind` found three ways a site could reach a target
 the walk never charged it with. Each makes the static walk LOWER than the
@@ -554,7 +545,6 @@ the fixed floor and each nucleo image fits its RAM.
 
 ### W7c — The walk reads only the bitcode the link used (issue 2521)
 
-- **Status:** DONE (2026-11-14, #3808)
 
 **Why.** Two `nros new` C talkers from one template walked 127,852 B and
 127,948 B, and the stamp records one walk, so a project could fail its own
@@ -593,7 +583,6 @@ walk to the same bytes; every `[[observed]]` static is the new walk's.
 
 ### W7d — C call sites are typed, and the walk is a deterministic heuristic (issues 2516, 2550)
 
-- **Status:** DONE (2026-11-14, #3825)
 
 **Why.** A C indirect call went to every function C can hold (issue 2516).
 While measuring the fix, the walk's depth turned out to depend on callee
@@ -655,7 +644,6 @@ pins the case where sorted order under-states (112 vs 121 B); every
 
 ### W7e — zpico.c is typed too, and the SCC step is parked (issue 2550)
 
-- **Status:** DONE (2026-11-15, #3869)
 
 **Why.** W7d left zpico.c's 96 functions untyped, because clang 14 refuses
 GCC's `__atomic_*_n` on an `_Atomic bool`. Untyped functions join every
@@ -695,7 +683,6 @@ static is the new walk's; each nucleo image fits its RAM.
 
 ### W7f — Field- and parameter-sensitive binding (issue 2550 step 3)
 
-- **Status:** DROPPED (2026-11-22), at Checkpoint 2 (see "Checkpoint 2
   result" below). It was first DROPPED (2026-11-16) at checkpoint 1, before
   any solver work, because under half of the indirect sites bound through a
   trusted channel. It reopened on 2026-11-22 as W7f.0-W7f.3 and
@@ -920,7 +907,6 @@ every other site at today's binding. It changes no shipped floor.
 
 ### W8 — A recorded static that drifts is caught, not found by accident
 
-- **Status:** DONE (2026-11-20)
 
 **Why.** The mps2 bare-metal talker's row said 95,420 B while its walk read
 100,660 B. Two board commits on main (phase-553 W6, issue 2555) moved it,
@@ -1092,7 +1078,6 @@ that #4137 provisioned the targets for:
 
 ### W9 — One stack tool for four gaps: frames from the compiler, builtins by toolchain, edges from the objects, and a band (issues 2460, 2550, 2688, 2693)
 
-- **Status:** OPEN (designed 2026-11-18; issue 2400 Ruling (C), which changes
   W8's drift rule, was ruled by the user on 2026-11-18)
 - **Issue:** [issue 2693](../issues/2693-stack-floor-check-off-on-tiarmclang.md)
 
@@ -1438,7 +1423,6 @@ does not link. Placement does not change the code the walk reads.
 
 ### W10 — An unmeasured Rust Zephyr image gets its board's measured floor, not a literal
 
-- **Status:** DONE (2026-11-21, #4572 at ee02c58931). This line read OPEN
   after the merge. Acceptance re-checked on main 2026-11-26:
   - `nros-stack-floor.py --board-floor` gives nucleo-f767zi-zephyr and
     mps2-an385-zephyr 33,368 B from their rows (both boards' largest
@@ -1590,7 +1574,6 @@ floor. `git grep NROS_RUST_MAIN_STACK_FLOOR` finds no number.
 
 ### W11 — Every stock template is built as `nros new` writes it (issue 2837)
 
-- **Status:** OPEN (stage A in review 2026-12-01; stage B, the Zephyr west rows, next)
 
 Nothing built what `nros new` writes for each stock template and board. So the
 floor table's action-server image on nucleo-f767zi-zephyr failed its link, and

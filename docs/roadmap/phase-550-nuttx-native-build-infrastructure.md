@@ -1,5 +1,7 @@
 # Phase 550 -- NuttX builds on NuttX's own infrastructure
 
+**Tracking:** #5864
+
 **Status (2026-11-15). IN PROGRESS: every item is done except W4's upstream
 contribution. W0 to W3, W5 to W13 and W15 are done; W14 moved to phase-561
 (done). W4's code is done; its armv7a branch for nuttx-apps `tools/Rust.mk`
@@ -55,7 +57,6 @@ match (Q1, Q7).
 
 - **Acceptance:** each question has a recorded answer in 2236; every "Gate:"
   line below is either cleared or the item is dropped, in this doc.
-- **Status:** DONE (2026-11-12)
 
 All twenty questions are ruled, in two steps
   (issue 2236, "Ruling"). Every gate below is cleared. W8 and W13 are
@@ -75,7 +76,6 @@ link is not vacuous), and runs `make`.
   green, and the ELF holds `nros_*` text symbols; it is reachable from the
   cadence Q19 picks, and `scripts/check-nuttx-integration-makefile.sh`'s
   "no lane" note is deleted.
-- **Status:** DONE (2026-11-13, PR #3646).
   `just nuttx build-make-road [arm|riscv|all]`
   runs `scripts/nuttx/make-road-build.sh <config>`. It clones its own copy of
   the kernel and apps trees the source ladder locates (`--shared`, at the
@@ -109,7 +109,6 @@ looks`).
 - Gate: none.
 - **Acceptance:** W1's armv7a build passes with `third-party/nuttx/nuttx`
   uninitialised and `NUTTX_DIR` unset in the caller's environment.
-- **Status:** DONE (2026-11-11)
 
 `NROS_CARGO_BUILD` sets
   `NUTTX_DIR=$(TOPDIR)`, `NUTTX_APPS_DIR=$(APPDIR)` and
@@ -151,7 +150,6 @@ looks`).
 - **Acceptance:** W1 green on rv-virt; `git grep` finds `cortex-a7` /
   `neon-vfpv4` / `rv32imac` flag literals only where W3b's ruling allows; a
   gate refuses a new copy.
-- **Status:** DONE (W3a 2026-11-13, W3b 2026-11-14).
   **W3b.** NuttX states its CPU flags once: the export's `scripts/Make.defs`
   `ARCHCPUFLAGS`. One reader, `nros_build_paths::nuttx_export_make_var`.
   - `build-nuttx.sh` writes `<export>/nros-cargo.toml` beside the snapshot,
@@ -216,7 +214,6 @@ looks`).
 - **Acceptance:** W1 links on both arches with the archive found under the
   triple cargo wrote; an arch with no triple is refused at parse time,
   naming `LLVM_ARCHTYPE`.
-- **Status:** OPEN (the code is done, 2026-11-13; the armv7a branch is not
   yet offered upstream).
   - **The one triple.** `integrations/nuttx/RustTriple.mk` resolves
     `NROS_RUST_TRIPLE`: upstream's `RUST_TARGET_TRIPLE` first, then
@@ -265,7 +262,6 @@ image's generated cargo config (`--config`), and drops
   `Makefile:229-231`, `:254` or `:144`; `std` is not compiled (no
   `Compiling std` in the log); a nightly bump moves no line in
   `integrations/nuttx/`.
-- **Status:** DONE (2026-11-13, PR #3685).
   - **The board's cargo settings.** The shell's `context::` recipe runs
     `nros locate nuttx-cargo-config` first. It writes the board's
     `cargo_config` with configure's renderer (`builder::cargo_config`) to
@@ -313,7 +309,6 @@ describe what the road then does.
   `"defaults"`). No make census here; that is a separate issue (Q6).
 - Gate: cleared (Q1 yes, Q2 A2, Q3 B1, Q4 yes, Q6 yes, Q7 yes, ruled 2026-11-12).
 - **Acceptance:** 2236 section 5's acceptance list.
-- **Status:** DONE (2026-11-13, PRs #3685, #3690, #3718 and the W6c PR).
   W6a landed via #3685, W6b in #3690, W6d in #3718, and W6c with this
   change. Split into PRs by the manager (2026-11-13).
   - **W6a, identity.** The shell's Makefile reads `NROS_PROJECTS`:
@@ -466,7 +461,6 @@ measured this way). W6b said so on every build; this item closes the gap
   refuses at the entity facts (W6b), before the fallback runs. Making such
   a package configurable is the question W13 and the make-app census (Q6,
   under user ruling) answer.
-- **Status:** DONE (2026-11-13, PR #3718).
 
 ### W7 -- The image crate is generated in `context::`
 
@@ -476,7 +470,6 @@ measured this way). W6b said so on every build; this item closes the gap
 - Gate: cleared (Q9 yes, ruled 2026-11-12). W6's ordering still applies if a project is named.
 - **Acceptance:** `make olddefconfig` in a staged tree runs no `cmake`; W1
   green.
-- **Status:** DONE (2026-11-13, PR #3685).
   - **What moved.** The Makefile now does nothing while make reads it.
     - The image-crate generator is a `context::` recipe line. It writes
       `<manifest> <features>` to `$(NROS_IMAGE_SPEC)`
@@ -507,7 +500,6 @@ builds it, and only then is it offered again, as new work.
 - Gate: cleared (Q16 b, ruled 2026-11-12).
 - **Acceptance:** `integrations/nuttx/CMakeLists.txt` is gone, and no doc
   offers the flow.
-- **Status:** DONE (2026-11-13). The file is deleted, and so is the book's
   sentence in `nuttx.md`. RFC-0064's sentence that pointed at it and the
   umbrella gate's note about it are rewritten. `integration_nuttx.rs` now
   asserts that the file is absent, so it cannot come back without a lane.
@@ -524,7 +516,6 @@ rustc or to NuttX stays possible later.
 - **Acceptance:** the spec has one home; every road that links with rustc on
   rv-virt still links (`workspace-rust-nuttx-riscv-realtime`); the
   regeneration note names the pinned nightly it was compared with.
-- **Status:** DONE (2026-11-13). The spec's one home is the board's
   `riscv32imac-unknown-nuttx-elf.json`, and its regeneration note in
   `nros-board.toml` names the pinned nightly. `workspace-rust-nuttx-riscv-realtime`
   builds and links on the W10/W11 kernel, and the realtime sched-task
@@ -552,7 +543,6 @@ copying the defconfig and running `olddefconfig` itself.
   asks for the kconfig-frontends tools (`[source.nuttx-kernel] system`) and
   `--sudo` installs them, and a host without them is refused with the install
   line, never configured by hand.
-- **Status:** DONE (2026-11-13). Measured: each board's resolved `.config`
   from its fragment is identical to the one its full defconfig resolved to,
   except `CONFIG_BASE_DEFCONFIG`, on `arm`, `arm-smp` and `riscv`. The kernel
   builds on both arches, and so does the make road, which configures through
@@ -566,7 +556,6 @@ override in `nros-board-nuttx-qemu/src/entry.rs` goes.
 - Gate: cleared (Q18 yes, ruled 2026-11-12).
 - **Acceptance:** every NuttX fixture row boots and passes its test on both
   arches; no symbol named `nsh_main` is defined outside the kernel.
-- **Status:** DONE (2026-11-13). Measured: every NuttX fixture builds on
   both arches, 54 NuttX images define `nros_nuttx_entry` and none defines
   `nsh_main`, and the NuttX tests pass 28 of 28 on QEMU (arm and riscv; Rust,
   C and C++). With an image entry the kernel is no longer linked on its own:
@@ -595,7 +584,6 @@ override in `nros-board-nuttx-qemu/src/entry.rs` goes.
 - **Acceptance:** `git grep external-Kconfig.in` finds only archived docs;
   every renamed path is updated in `nros-board.toml`, the docs and the SDK
   index; `just check fast` green.
-- **Status:** DONE (2026-11-11)
 
 The template is deleted and
   `integrations/nuttx/Kconfig`'s comment names what writes
@@ -633,7 +621,6 @@ build a nano-ros package.
 - **Acceptance:** the support registry (RFC-0114) names the one road and the
   guest road, and each has a lane. No NuttX fixture row builds through a
   road other than RFC-0130 D7's.
-- **Status:** DONE (2026-11-13).
   - **Fixture rows (measured, no move needed).** All 34 NuttX fixture rows,
     on both boards and in Rust, C and C++, are `[[workspace_fixture]]` rows
     with a bringup, built by `nros build`. No standalone-package row is
@@ -665,7 +652,6 @@ unused. Opened as [phase-561](archived/phase-561-nuttx-libc-fork-retire.md)
 - Gate: not this phase's.
 - **Acceptance:** no tracked `[patch.crates-io] libc` row; the SDK index has
   no `nuttx-libc` source; both arches' fixtures pass.
-- **Status:** DROPPED (2026-11-14: moved, not done here) to
   [phase-561](archived/phase-561-nuttx-libc-fork-retire.md).
 
 ### W15 -- Entities have one source per road (Q6 amended)
@@ -697,7 +683,6 @@ Work:
   (refused, naming both values), and guest without a declaration (refused,
   as today). The make road's arm project case builds with its declaration
   removed.
-- **Status:** DONE (2026-11-14). Measured, the roads that combine a
   declaration with a probe are fewer than the work list assumed. Only the
   make road with a named project has both. The leaf, west-leaf and census
   readers of `[[component]] entities` run where no probe runs, so there the

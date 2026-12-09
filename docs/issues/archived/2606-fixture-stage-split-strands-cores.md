@@ -1,12 +1,13 @@
 ---
 id: 2606
 title: "On a 4-core host the fixture build's static split gives each stage 1 job, so the last stage runs alone on 1 of 4 cores for hours"
-status: open
+status: migrated
 type: perf
 severity: medium
 area: [build, testing, ci]
 related: [0393]
 found: 2026-11-15
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5754
 ---
 
 **Found by** `just build-test-fixtures lane=tier1` in the ros2 distrobox,

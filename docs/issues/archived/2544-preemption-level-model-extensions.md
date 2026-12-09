@@ -1,12 +1,13 @@
 ---
 id: 2544
 title: "Preemption levels: EDF across levels and per-callback preemption thresholds are deferred with a decision point"
-status: open
+status: migrated
 type: enhancement
 severity: low
 area: [executor, scheduling]
 related: [rfc-0108, phase-555]
 found: 2026-11-14
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5751
 ---
 
 ## What

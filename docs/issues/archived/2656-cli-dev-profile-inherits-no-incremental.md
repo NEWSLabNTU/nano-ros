@@ -1,12 +1,13 @@
 ---
 id: 2656
 title: "`packages/cli` inherits the root config's dev profile, `incremental = false`, so its `cargo test` rebuilds take 32 s"
-status: open
+status: migrated
 type: perf
 area: [cli, build, testing]
 severity: low
 found: 2026-11-16
 related: [phase-489]
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5761
 ---
 
 **Home: [phase-489](../roadmap/phase-489-ci-build-speedup.md)** (build speed). Measured 2026-11-16 on host 118 (48 cores, load 11–36 from other sessions), `packages/cli` at main `c49aaaaef0`, each build in its own target dir. Raw logs and `--timings` reports: `cli-profile/` in the measuring worktree.

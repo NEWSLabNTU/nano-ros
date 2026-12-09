@@ -1,5 +1,7 @@
 # Phase 563 — Topic visibility and locality: an image-internal topic leaves the wire
 
+**Tracking:** #5912
+
 **Status (2026-12-04). OPEN.** W0 DONE; W2 (Tier 1, opt-in per image) IN
 PROGRESS: zenoh, XRCE and `from_intra_process` done, Cyclone DDS next; W1, W3
 and W4 BLOCKED on the rlm release that ships `visibility`, `closed` and
@@ -24,7 +26,6 @@ for a topic the contract declares closed and local.
 
 ### W0 -- The zenoh mechanism
 
-- **Status:** DONE (2026-11-10, RFC-0125 D2; W0 findings on #3372)
 
 zenoh-pico's publisher write filter (`z_publisher_put`, needs only
 `Z_FEATURE_INTEREST`, on for every target) already skips the wire while
@@ -34,7 +35,6 @@ same-image subscribers itself.
 
 ### W2 -- Tier 1: matched-only wire publish, opt-in per image
 
-- **Status:** OPEN (2026-12-04: zenoh, XRCE and `from_intra_process` done;
   Cyclone DDS open)
 
 `[image.<id>.knobs.rmw] matched_only_wire = true` turns it on for one image
@@ -92,7 +92,6 @@ default.
 
 ### W1 -- Consume `visibility`, `closed` and `locality()`
 
-- **Status:** BLOCKED (the rlm release that ships the visibility grammar; not tagged)
 
 Read the model's `visibility` and `closed`, and call rlm's
 `locality(model, placement, grouping)` with nano-ros's own grouping, the image
@@ -101,7 +100,6 @@ entity inventory.
 
 ### W3 -- Tier 2: local-only endpoints
 
-- **Status:** BLOCKED (W1)
 
 Codegen emits a local-only endpoint for a non-public, closed, local topic: no
 wire declaration, no liveliness token, no pool slot, no wire bound in the
@@ -113,7 +111,6 @@ one still delivers.
 
 ### W4 -- `--expose`, the locality report, the refusals
 
-- **Status:** BLOCKED (W1 and W3)
 
 `nros run --expose <scope>` (RFC-0125 D5), the per-image locality table beside
 the sizing descriptor (D6), and the `nros configure` refusals for

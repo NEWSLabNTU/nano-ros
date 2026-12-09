@@ -1,12 +1,13 @@
 ---
 id: 3156
 title: "The shared-cache pull never converges: pulled entries keep the NAS's old mtime, so sccache evicts them first"
-status: open
+status: migrated
 type: bug
 severity: high
 area: [build, ci]
 related: [5202, phase-596]
 found: 2026-12-08
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5796
 ---
 ## Seen
 

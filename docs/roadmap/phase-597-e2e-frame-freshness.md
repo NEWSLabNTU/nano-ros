@@ -1,5 +1,7 @@
 # Phase 597 — E2E per-frame freshness
 
+**Tracking:** #6031
+
 **Status (2026-12-03). OPEN: W1, W2 and W2b in review; W3 not started.** Implements the
 "Per-frame freshness" amendment of
 [RFC-0028](../design/0028-e2e-safety-protocol-integration.md) §7 (2026-12-03). The first
@@ -28,7 +30,6 @@ RFC-0028 deferred freshness for want of a clock abstraction; the platform wall c
 
 ### W1 — The age, the verdict and the mirrors
 
-- **Status:** OPEN (in review: this PR)
 
 - `nros-rmw`: `frame_age_ms(stamp_ns, now_ns)` and `FRESHNESS_STAMP_FLOOR_NS`
   (2020-01-01T00:00:00Z). `IntegrityStatus` gains `age_ms: Option<u32>` and
@@ -52,7 +53,6 @@ bytes in `nros-rmw-zenoh`; the executor dispatch test checks the C++ callback se
 
 ### W2 — Stating the bound
 
-- **Status:** OPEN (in review)
 
 The executor holds the bound and judges each sample's `age_ms` against it
 (`IntegrityStatus::judged_against`, the one rule `SafetyValidator` uses too). The backend
@@ -71,7 +71,6 @@ overriding it; the contract test fails when the C entry skips the judgement.
 
 ### W2b — An explicit bound from C and C++
 
-- **Status:** OPEN (in review)
 
 C and C++ state the bound in the subscription options, as the typed Rust builder does
 with `.max_age(ms)`. Both options structs gain `max_age_ms` (`uint32_t`, `0` = no bound
@@ -92,7 +91,6 @@ fails when the entry ignores the stated bound); the C and C++ compile probes pin
 
 ### W3 — Docs and a live check
 
-- **Status:** OPEN
 
 - The book's safety page: what `age_ms` and `stale` mean, the clock-sync assumption, and
   the deadline event for arrival timeouts.

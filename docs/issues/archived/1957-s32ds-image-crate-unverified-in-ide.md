@@ -1,12 +1,13 @@
 ---
 id: 1957
 title: "s32ds builds its nano-ros staticlib through the generated image crate since phase-506 W4a, and nobody has built it in the S32 Design Studio since"
-status: open
+status: migrated
 type: limitation
 area: [build, integrations]
 severity: low
 found: 2026-10-18
 related: [issue-1297, phase-478]
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5734
 ---
 
 **Home: [phase-478](../roadmap/phase-478-island-developer-experience-findings.md)** — rehomed 2026-10-19 when phase-506 was archived; building the island's image in its IDE is that phase's subject. Phase-506 W4c ([archived](../roadmap/archived/phase-506-api-crates-carry-only-the-api.md)) records how it got here.

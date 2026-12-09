@@ -1,5 +1,7 @@
 # Phase 559 — CI workflow organization: 21 files to 13, each split named by a constraint
 
+**Tracking:** #5899
+
 **Status (2026-11-18). OPEN: W1-W4, W6-W9, W11 and W12 are DONE; W10 was
 dropped by the user's ruling (2026-11-15). Open: W5b, parked on the user
 registering runner labels (#4098 is a draft), and W13, parked until
@@ -109,7 +111,6 @@ the user ruled; all five stand:
   `check-workflow-job-timeouts` widens from its current scope to every file.
 - **Acceptance:** the gate passes over all workflow files, and its selftest
   refuses a job with no timeout in a file it did not read before.
-- **Status:** DONE (#3719, 2026-11-13). Every job in every workflow states
   a measured timeout; `check-workflow-job-timeouts` reads every file, with
   self-test cases for the hosted (355) and self-hosted (720) ceilings. Two
   values are provisional and say so in place: `matrix-nightly` (sized from a
@@ -123,7 +124,6 @@ the user ruled; all five stand:
   CLI in any workflow), and `provision-gate-lane` and `report-lane-stage` are
   extracted.
 - **Acceptance:** a gate refuses an inline CLI build in a workflow.
-- **Status:** DONE (2026-11-13). `provision-gate-lane` and
   `report-lane-stage` are composite actions (#3725). `check-ci-cli-from-source`
   arm C refuses a CLI build spelled in any workflow's own `run:` text, with or
   without a stamp assertion: `cargo build|install|run` selecting the `nros`
@@ -151,7 +151,6 @@ the user ruled; all five stand:
 ### W3 — The queue's L3 on its dedicated label
 
 - **Owner:** nros 118.
-- **Status:** DONE (2026-11-14). PR-A landed first (#3714, 2026-11-13): the
   `nros-queue` label in the doctor and provisioner, a per-role `_work`
   volume, `just check queue-runner-label`, and `runner-watchdog.yml`. PR-B
   then moved `queue.yml`'s L3 to `[self-hosted, linux, nros-queue]` once a
@@ -180,7 +179,6 @@ the user ruled; all five stand:
   `schedule` entry, and `weekly.yml`'s is a Sunday. No two files duplicate a
   probe track. Every gate that reads a moved name passes and was changed in
   the same PR.
-- **Status:** DONE (#3713, #3726, 2026-11-13) — W4a (`weekly.yml` on
   Sunday, the duplicate probes) in #3713, W4b (`nightly.yml` on one daily
   cron) in #3726.
   The `board-support.toml` linux note naming `probe.yml` did not move in W4b;
@@ -215,7 +213,6 @@ the user ruled; all five stand:
   and `matrix-nightly` runs once a day. W5b: the measurement is recorded
   here; if tier 1 moves, a host witness row's daily binding names the nightly
   per-board shard and `check-cadence-jobs` passes.
-- **Status:** OPEN — W5a DONE (#3727, 2026-11-13). W5b's tool landed in
   #3731: `merge-runtime.yml` (`lane: tier1`). Issue 2475's provisioning
   defects 1-3 are fixed (#3733), defect 4 (tree-wide codegen) is
   [phase-535](phase-535-example-reorg-and-cadence-ci.md) W10, and both
@@ -442,7 +439,6 @@ the user ruled; all five stand:
 - **Acceptance:** `lane-census.yml` and `probe.yml` are gone, and each of their
   jobs runs in `host-tests.yml` under the same `just` verb. `CI` no longer
   lists `check-build`, which moves off `gate.yml` in W7.
-- **Status:** DONE (#3724 2026-11-13, rest with W7 2026-11-15) — the
   census and the three book-probe tracks landed (#3724, 2026-11-13):
   `lane-census.yml` and
   `probe.yml` are deleted and their four jobs run in `host-tests.yml`
@@ -469,7 +465,6 @@ the user ruled; all five stand:
 - **Acceptance:** a merge-group run of the PR is green, with `CI` listing no
   job that no longer exists. `check-default-gates-run-somewhere` and
   `check-merge-group-gates` pass and refuse the old placement.
-- **Status:** DONE (#3946, 2026-11-15). `gate.yml` has no
   `schedule` (push, pull_request, merge_group, workflow_dispatch remain), and
   every `if:`/`sibling` event list in it dropped `schedule` with it.
   `check-build` (three shards, same steps: compile-check fixtures, bindings
@@ -502,7 +497,6 @@ the user ruled; all five stand:
   workflows merge into `automation.yml` (H6: none of them runs PR code).
 - **Acceptance:** 13 files. Every `workflow_run` consumer names the new
   workflow names.
-- **Status:** DONE (2026-11-14). 14 files, not 13: `runner-watchdog.yml`
   stays its own file (below). `publish.yml` holds `docs.yml`'s `deploy` and
   `images.yml`'s `changes`, `ci-base` and `zephyr`, with their names and
   triggers. Its push `paths:` is the union of both lists (H5: a path filter
@@ -561,7 +555,6 @@ the user ruled; all five stand:
     outage never blocks a merge;
   - the first merge-group run after landing links all three, and its L3
     time is recorded here.
-- **Status:** DONE (2026-11-14, #3818). The first L3 run with the links,
   43586752627 (merge group for #3823, on `server-241-queue`), linked all
   three, green: `c/talker` 79 s, `cpp/talker` 68 s, `rust/talker` 43 s,
   3 min 10 s together, in line with the measurement. L3 took 24 min 50 s in
@@ -719,7 +712,6 @@ the user ruled; all five stand:
   Picking the option up later is a one-line change in
   `metadata_probe_cmake.rs` plus a new ruling. The measurements above are
   the case for and against it.
-- **Status:** DROPPED (the user's ruling, 2026-11-15; safety work lands, sharing OFF)
   The sharing itself goes nowhere yet, and the hosted shard's disk moves to
   W12. Issue 2318 stays homed in phase-489; this was its lever 2, scoped to
   the probe.
@@ -765,7 +757,6 @@ the user ruled; all five stand:
   `refuse` holds wherever nobody reads the warning: the three fixture
   builders, every `just` lane, and the release dry run. The warning's last
   line carries the failed count.
-- **Status:** DONE (the PR that lands this line, 2026-11-16).
   `RefreshReport` keeps `failed` (probe build failures, recorded failures, a
   whole-project configure failure, a probe-root mismatch), `degraded` (a
   deploy-bound example's host probe, #0288's designed fallback) and
@@ -880,7 +871,6 @@ the user ruled; all five stand:
     same run and 9 s locally, filed as issue 2613. The run's other red, the
     `threadx_linux` shard's `test_rtos_pubsub_e2e` C cell (`app_main` exits
     156), is on main and is not the zephyr shard's.
-- **Status:** DONE (#3997, 2026-11-15). The acceptance dispatch's verdict
   is above: 27 G freed by `du`, a 10.8 G run-stage low, `verify` passed, and
   B not added. Nothing it found is left without a home: the
   `weak_symbol_audit` timeout is issue 2613, and the build stage's 7.7 G low
@@ -907,7 +897,6 @@ the user ruled; all five stand:
     `zephyr-workspace-builds`' 44 G the later rows reread.
 
   W12's B does not apply: it changes only the run stage's test binaries.
-- **Status:** OPEN (parked until triggered)
 
 ## Acceptance (phase)
 
@@ -966,7 +955,6 @@ an advisory per-merge link in L3 (W9). L3 is not on the queue's critical path
   board, gives the run step's time for each. Every cell the lane selected
   before still runs after (`check-skip-budget`'s counts agree), and no gate
   loses its only lane (`check-default-gates-run-somewhere`).
-- **Status:** OPEN
 
 ### W15 — A lane shard's census and fixture build cover only its coordinates
 
@@ -983,7 +971,6 @@ an advisory per-merge link in L3 (W9). L3 is not on the queue's critical path
   one verbose run.
 - **Acceptance.** Before and after on one nightly dispatch: census and build
   time per shard, and every cell that ran before still finds its fixture.
-- **Status:** OPEN
 
 ## Issues homed here
 

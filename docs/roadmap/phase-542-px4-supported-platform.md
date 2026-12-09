@@ -1,5 +1,7 @@
 # Phase 542 — PX4 becomes a supported platform: registry evidence, a user-tier build, and every PX4 cell in a lane
 
+**Tracking:** #5847
+
 **Status (2026-11-10). OPEN: W0 ruled (user, 2026-11-07); W1 landed with #3169 (2026-11-07); W3 done 2026-11-10 (PR #3410); W4 is unblocked; W5 code side done 2026-11-10 (the uORB cell is Runtime in its own lane), its seven-run acceptance counts from its merge.**
 W0.1 and W0.2 are applied on #3169: host + manual reads "Boots, manual", and
 the `px4-sitl` row states `flavour = "no_std"`, which `check-flavour-lanes`
@@ -73,7 +75,6 @@ each item's owner is the maintainer unless it names another.
 
 ### W0 — The registry questions RFC-0114 D10 leaves open (S) — RULED 2026-11-07
 
-- **Status:** DONE (ruled by the user 2026-11-07, applied on #3169)
 
 **Rulings (user, 2026-11-07), recorded in RFC-0114's decision log:**
 (1) widen "Boots, manual (date)" to `runs = "host"`, no new word;
@@ -110,7 +111,6 @@ amended to match.
 
 ### W1 — The `px4-sitl@Px4` row lands, with the gate rule W0.2 picks (S)
 
-- **Status:** DONE (2026-11-07, #3169)
 
 PR #3169 carries the row and the `px4` probe track. This item plans the
 `check-flavour-lanes` change it is blocked on; the PR's author, or whoever
@@ -128,7 +128,6 @@ rebases it, implements it on the PR.
 
 ### W2 — The release ships the PX4 POSIX archives and their headers — MOVED to phase-541
 
-- **Status:** DROPPED (moved to phase-541, which shipped the archives in #3189)
 
 Issue 2289's option 1, planned here first, is
 [phase-541](archived/phase-541-px4-posix-prebuilt-archives.md) W1–W3 (the maintainer's
@@ -139,7 +138,6 @@ Nothing is left for this item; the number is kept so W4's dependency reads.
 
 ### W3 — The user-tier PX4 configure reaches no dev-tier verb (S) — issue 2289, second gap
 
-- **Status:** DONE (2026-11-10, #3410)
 
 A module that names a `BRINGUP` calls `nros dev image model-path` and `nros dev
 codegen entry` from CMake. Give that path a user-tier verb (or the ones the
@@ -178,7 +176,6 @@ Evidence:
 
 ### W4 — The `px4` probe track replays; the book page earns its place (S)
 
-- **Status:** OPEN (unblocked; no weekly run recorded green without `awaits`)
 
 Depends on W1 and W3. Phase-541 W4 is done: the track replayed green on the
 installed track on 2026-11-06, and its `awaits` on issue 2289 drops in #3169.
@@ -197,7 +194,6 @@ installed track on 2026-11-06, and its `awaits` on issue 2289 drops in #3169.
 
 ### W5 — The `px4-sitl` job counts as a `daily` lane (M)
 
-- **Status:** OPEN (the code side and the flip landed 2026-11-10, 1238f6abb8; the seven-run clock is left)
 
 Depends on issue 2243 being fixed (phase-466) and on W0.3.
 
@@ -263,7 +259,6 @@ reads **Verified on host (daily)**; `domains_valid` green.
 
 ### W6 — A lane for the XRCE companion cell (M)
 
-- **Status:** OPEN
 
 `(Px4, Rust, Xrce, Pubsub)` is Gated because no CI runner carries the PX4
 `.msg` tree. The hosted `px4-sitl` job already provisions it (`nros setup
@@ -276,7 +271,6 @@ job runs the test green on a scheduled run.
 
 ### W7 — A cell for the bridge's ROS 2 leg (M)
 
-- **Status:** OPEN
 
 The bridge tests subscribe with a real ROS 2 node through a `px4_msgs` overlay
 (`just px4 build-px4-msgs-ros humble`, `nros_tests::ros2` `topic_echo_in_overlay`;
@@ -292,7 +286,6 @@ green; one scheduled run of their lane green.
 
 ### W8 — Pixhawk hardware (L) — W8.a now, W8.b deferred
 
-- **Status:** OPEN (W8.b deferred pending a maintainer ruling on hardware)
 
 - **W8.a — the book stops teaching what has no evidence.** `targets/px4.md`
   lines 114–162 build and upload `px4_fmu-v5_default`. Until W8.b lands, the
@@ -318,7 +311,6 @@ green; one scheduled run of their lane green.
 
 ### W9 — The two open design questions (S)
 
-- **Status:** OPEN
 
 - **PX4 multi-component mapping** (one PX4 module per component, or one
   module hosting N), now RFC-0072 §11 question 6 (it was RFC-0003 §7 until
@@ -337,7 +329,6 @@ drops them.
 
 ### W10 — The uORB backend compiles for PX4 NuttX on every pull request (S) — DONE 2026-11-10
 
-- **Status:** DONE (2026-11-10)
 
 Issue 2403's fix reached main with three files that did not compile for a PX4
 NuttX target, and only the phase-547 Renode harness noticed. Gate

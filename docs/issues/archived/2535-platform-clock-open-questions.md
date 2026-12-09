@@ -1,12 +1,13 @@
 ---
 id: 2535
 title: "RFC-0073's three open questions on the platform clock are unanswered"
-status: open
+status: migrated
 type: enhancement
 severity: low
 area: [platform, executor]
 related: [rfc-0073, phase-352]
 found: 2026-11-14
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5748
 ---
 
 **Home: [RFC-0073](../design/0073-platform-clock-nanoseconds-and-resolution.md)

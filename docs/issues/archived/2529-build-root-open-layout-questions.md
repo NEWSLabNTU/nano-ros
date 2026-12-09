@@ -1,12 +1,13 @@
 ---
 id: 2529
 title: "Build-cache layout: three questions RFC-0070 left open"
-status: open
+status: migrated
 type: design-question
 severity: low
 area: [build]
 related: [rfc-0070]
 found: 2026-11-14
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5745
 ---
 
 **Moved here from RFC-0070's "Open" section** when the RFC became Stable
