@@ -585,12 +585,22 @@ impl Clock {
 /// A spin lock, because this crate is `no_std`. Dropping the guard clears the
 /// override, so a test that does not take it sees the documented default.
 /// Never taken outside tests: nothing in an image waits on it.
+///
+/// Only where the target has CAS (`target_has_atomic = "8"`). A spin lock
+/// needs `compare_exchange`, and thumbv6m (Cortex-M0/M0+) and riscv32imc have
+/// atomic load/store only, so an unconditional guard stopped `nros-core`
+/// compiling for both. Every caller is a host test binary, which has CAS; a
+/// load+store "lock" would compile everywhere and lock nothing.
+// GitHub #5518.
+#[cfg(target_has_atomic = "8")]
 #[doc(hidden)]
 pub struct RosTimeOverrideTestGuard(());
 
+#[cfg(target_has_atomic = "8")]
 static ROS_TIME_OVERRIDE_TEST_LOCK: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
 
+#[cfg(target_has_atomic = "8")]
 impl RosTimeOverrideTestGuard {
     /// Wait for, and take, the override's test lock.
     #[doc(hidden)]
@@ -611,6 +621,7 @@ impl RosTimeOverrideTestGuard {
     }
 }
 
+#[cfg(target_has_atomic = "8")]
 impl Drop for RosTimeOverrideTestGuard {
     fn drop(&mut self) {
         Clock::clear_ros_time_override();
