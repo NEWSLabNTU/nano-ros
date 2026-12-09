@@ -335,7 +335,7 @@ jobs:
     # `check-lane-contracts` checks every job separately for exactly that.
     #
     #   check-fast           every event      check fast, submodule-commits-reachable
-    #   check-compile-smoke  PR              compile-smoke, rustdoc-links, rustdoc-workspace
+    #   check-compile-smoke  PR              compile-smoke, no-std, rustdoc-links, rustdoc-workspace
     #   check-cli-tests      PR/MG/nightly   launch-resolve-fresh, cli-tests + node-std-tests (PR/MG),
     #                                        cpp-ffi-tests, built-feature-sets-clippy (MG)
     #   check-workspace-all  PR/MG/nightly   workspace-all
@@ -971,7 +971,7 @@ jobs:
       # (phase-489 W1) and still ONE required status context, `CI`, which does
       # DIFFERENT WORK per event:
       #
-      #   pull_request  ->  check-fast + compile-smoke + cli-tests
+      #   pull_request  ->  check-fast + compile-smoke + no-std + cli-tests
       #                     + workspace-all + test-lane-contracts
       #   merge_group   ->  + test-unit                            per BATCH
       #   (daily)       ->  check-build, no-std — the full tier, in
@@ -1015,6 +1015,19 @@ jobs:
         run: |
           source ./activate.sh
           just check compile-smoke
+
+      # GitHub #5518 -- the CAS-less targets, on a lane a PR runs. `no-std`
+      # checks the no_std crates for thumbv7m, riscv32imc and thumbv6m; the
+      # last two have no compare_exchange. It ran only in host-tests.yml's
+      # daily cron, so a test-only spin lock in nros-core (issue 3066's
+      # guard) stopped nros-core compiling for thumbv6m and riscv32imc and
+      # the release lane sat red for six days before anyone traced it.
+      # `cargo check` only, no SDK, no linker; measured 18 s warm.
+      - name: just check no-std (pull request only)
+        if: ${{ github.event_name == 'pull_request' && !cancelled() }}
+        run: |
+          source ./activate.sh
+          just check no-std
 
       # phase-431 W6 — rustdoc, on a lane a PR actually runs.
       #
