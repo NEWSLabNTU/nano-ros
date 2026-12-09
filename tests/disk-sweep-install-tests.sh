@@ -33,7 +33,8 @@ check "and writes no unit" '[ ! -e "$unit" ]'
 
 install "$t/tools"; rc=$?
 check "the install succeeds with the tools on PATH" '[ $rc -eq 0 ]'
-exec_line="$(sed -n 's/^ExecStart=//p' "$unit")"
+exec_line="$(sed -n 's/^ExecStart=//p' "$unit" | sed -n 1p)"
+measure_line="$(sed -n 's/^ExecStart=//p' "$unit" | sed -n 2p)"
 unit_path="$(sed -n 's/^Environment=PATH=//p' "$unit")"
 check "the unit runs the COPY, not a checkout's script" '[[ "$exec_line" == *"$copy/scripts/maint/disk-sweep.py --apply" ]]'
 check "the unit's PATH holds the tools' directory" '[[ ":$unit_path:" == *":$t/tools:"* ]]'
@@ -42,4 +43,10 @@ script="${exec_line#/usr/bin/env python3 }"; script="${script% --apply}"
 ( cd "$here" && env -i HOME="$t" PATH="$unit_path" python3 "$script" --self-test ) >"$t/self" 2>&1; rc=$?
 check "the installed copy's self-test passes under the unit's PATH alone" '[ $rc -eq 0 ]'
 [ "$rc" -eq 0 ] || sed 's/^/      /' "$t/self"
+# Phase-596 W4: the same unit refreshes the mount sizes the floor's refusal names.
+check "the unit also measures the mount, with the COPY" '[[ "$measure_line" == *"$copy/scripts/maint/disk-reclaim.py --measure-mount" ]]'
+reclaim="${measure_line#/usr/bin/env python3 }"; reclaim="${reclaim% --measure-mount}"
+( cd "$here" && env -i HOME="$t" PATH="$unit_path" python3 "$reclaim" --self-test ) >"$t/self2" 2>&1; rc=$?
+check "the installed disk-reclaim copy's self-test passes under the unit's PATH alone" '[ $rc -eq 0 ]'
+[ "$rc" -eq 0 ] || sed 's/^/      /' "$t/self2"
 [ "$fail" -eq 0 ] && echo "disk-sweep install tests: OK" || { echo "disk-sweep install tests: FAILED" >&2; exit 1; }

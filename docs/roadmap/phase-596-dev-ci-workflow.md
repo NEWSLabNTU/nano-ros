@@ -144,6 +144,25 @@ Measured before R1 and after R4. Each item says which metric it moves.
     real `--apply` against a stub sweep that deletes a tracked file.
   - A host's timer picks this up when `just setup-disk-sweep` is re-run there, after this
     lands.
+  - **Reclaim before a gate** (2026-12-10, after 241's gate died at 9 GiB free on a shared
+    disk and 241, 133 and 175 each trimmed merged worktrees by hand). `just disk-reclaim`
+    (`scripts/maint/disk-reclaim.py`) deletes the build output of the caller's OWN worktrees
+    that are merged at their current HEAD, and keeps the worktrees. Owner is the session's
+    `nros-owner` marker, never the uid, since every session on a host is one unix user. It
+    skips a tree a process runs in. A tree marked `nros-keep-warm` (`--keep <path>`; 241's
+    g-warm) is never deleted from: its cargo target dirs get `cargo sweep --time 7` instead.
+    On 241, g-warm's `build/metadata-probe` had reached 117G. `trim-caches` budgets only
+    `corrosion-cargo` and `sizes-probe` (`.config/cache-budgets.toml`), and its
+    least-recently-used eviction of whole units would leave the probe's one shared
+    `.shared-target` cold. `disk-sweep` globbed `target*` at the top level only, so it
+    missed the probe too. It now finds cargo target dirs by cargo's own marker anywhere
+    under an ignored dir (`scripts/lib/build_output.py`, shared with `disk-reclaim`). It deletes only a directory git reports ignored AND a build tool
+    marked as its output (cargo's `CACHEDIR.TAG`, cmake's `CMakeCache.txt`), re-checked
+    with `git check-ignore`. The same tracked-file proof as the sweep applies. The entry
+    floor runs it with `--apply` when free space is within 20 GiB of the floor
+    (`NROS_DISK_RECLAIM=0` turns that off), only down to floor + 20 GiB. A refusal prints
+    `--report`: every worktree's build output with its owner and merged state, and the
+    mount's top-level dirs by owner, from sizes the weekly timer measures.
 
 ### W5 — R2: ephemeral self-hosted runners (D7)
 

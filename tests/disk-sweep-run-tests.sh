@@ -34,7 +34,7 @@ printf '/target*/\n' >"$t/main/.gitignore"; echo x >"$t/main/keep"
 g "$t/main" add .gitignore keep; g "$t/main" commit -qm init
 g "$t/main" worktree add -q --detach "$t/wt"
 echo me >"$(git -C "$t/wt" rev-parse --absolute-git-dir)/nros-owner"
-reset() { mkdir -p "$t/wt/target"; echo built >"$t/wt/target/artifact"; g "$t/wt" checkout -- keep; }
+reset() { mkdir -p "$t/wt/target"; echo "{}" >"$t/wt/target/.rustc_info.json"; echo built >"$t/wt/target/artifact"; g "$t/wt" checkout -- keep; }
 
 sweep() {  # <events file> [STUB_ALSO_DELETE=...]
     ( cd "$t/main" && env -i HOME="$t" PATH="$t/stub:/usr/bin:/bin" NROS_WORKTREE_OWNER=me \

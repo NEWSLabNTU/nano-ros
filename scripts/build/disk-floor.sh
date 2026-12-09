@@ -15,13 +15,21 @@
 # <min-gib> GiB free. `<knob>=<n>` in the environment overrides <min-gib>;
 # `<knob>=0` turns the floor off (for a host whose operator chose to).
 #
+# Near the floor (within NROS_DISK_RECLAIM_MARGIN_GIB, default 20) it first
+# runs `disk-reclaim.py --apply` on the caller's own merged worktrees (phase-596
+# W4). Below the floor it refuses, and the refusal prints `disk-reclaim.py
+# --report`: every worktree's build output, owner and merged state, and the
+# mount's top-level dirs by owner.
+#
 # The remedy names, in this order:
 #   * this checkout's own gitignored build output and its size;
+#   * `just disk-reclaim --apply`, YOUR merged worktrees' build output;
 #   * `just worktree-prune`, a dry run listing YOUR worktrees whose work is on
 #     main, which `--apply` removes;
 #   * `python3 scripts/build/trim-caches.py --apply`, for the multi-target caches;
 #   * `just disk-sweep`, cargo-sweep over your worktrees' target dirs.
-# It deletes nothing itself: freeing space is the caller's decision.
+# Apart from that reclaim, which deletes only regenerable build output of the
+# caller's own merged worktrees, it deletes nothing.
 
 nros_disk_floor() {
     local who="$1" dir="$2" min="$3" knob="$4" free_kb free_gib
@@ -38,10 +46,31 @@ nros_disk_floor() {
             ;;
     esac
     free_gib=$((free_kb / 1048576))
+    # Phase-596 W4: near the floor, reclaim the build output of the caller's
+    # OWN MERGED worktrees first (scripts/maint/disk-reclaim.py: owner marker,
+    # merged at HEAD, idle, not kept warm, ignored build-tool output only,
+    # with a tracked-file proof). Only when <dir> is in a checkout, so a
+    # TMPDIR floor never reclaims anything; and only down to floor + margin,
+    # so a warm merged tree stays warm while there is room.
+    # NROS_DISK_RECLAIM=0 turns it off; NROS_DISK_RECLAIM_MARGIN_GIB sets the margin.
+    local margin="${NROS_DISK_RECLAIM_MARGIN_GIB:-20}" here
+    here="$(dirname "${BASH_SOURCE[0]}")"
+    if [ "${NROS_DISK_RECLAIM:-1}" != 0 ] && [ "$free_gib" -lt $((min + margin)) ] \
+        && git -C "$dir" rev-parse --show-toplevel >/dev/null 2>&1; then
+        echo "$who: $free_gib GiB free under $dir, within ${margin} GiB of the $min GiB floor;" \
+            "reclaiming your merged worktrees' build output (NROS_DISK_RECLAIM=0 skips)" >&2
+        (cd "$dir" && timeout 900 python3 "$here/../maint/disk-reclaim.py" --apply \
+            --to-gib $((min + margin))) >&2 || true
+        free_kb="$(df -Pk "$dir" 2>/dev/null | awk 'NR==2 {print $4}')"
+        free_gib=$((${free_kb:-0} / 1048576))
+    fi
     [ "$free_gib" -lt "$min" ] || return 0
     {
         echo "$who: REFUSED — $free_gib GiB free under $dir, below the $min GiB floor (#5201)."
-        echo "  Nothing was built. Free space first; the biggest wins, roughly in order:"
+        echo "  Nothing was built. What is using the disk:"
+        (cd "$dir" 2>/dev/null && timeout 120 python3 "$here/../maint/disk-reclaim.py" --report) \
+            || echo "    (the disk report did not finish)"
+        echo "  Free space first; the biggest wins, roughly in order:"
         nros_disk_floor_remedy "$dir" "$knob"
     } >&2
     # Counted (phase-596 W4): one line in this host's disk-incident file. Best
@@ -67,6 +96,7 @@ nros_disk_floor_remedy() {
                 echo "    ${sz:-?}	$d   (gitignored build output of this checkout)"
             done
         fi
+        echo "    just disk-reclaim --apply      # YOUR merged worktrees' build output; the worktrees stay"
         echo "    just worktree-prune            # lists YOUR worktrees whose work is on main; --apply removes them"
         echo "    python3 scripts/build/trim-caches.py --apply   # multi-target caches over their budget"
         echo "    just disk-sweep                # cargo-sweep: artifacts unused for 14 days, in your worktrees"

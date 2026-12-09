@@ -428,10 +428,15 @@ release-branch-frozen:
 # And phase-596 W4's counting: each refusal, stop and sweep run writes one
 # event line, a real `--apply` run proves it removed no tracked or unignored
 # file (and fails, recording a loss, when a stub sweep does), and the reader
-# counts them.
+# counts them. And phase-596 W4's reclaim: the floor runs disk-reclaim near
+# its threshold and prints its --report when it refuses (on a scratch repo,
+# never the caller's worktrees), and disk-reclaim's own negative controls:
+# another owner's, an unmarked, a kept-warm, an unmerged and a busy worktree,
+# an ignored dir with no build marker, a nested repo, a tracked dir.
 [private]
 disk-floor:
     @bash tests/disk-floor-tests.sh
+    @python3 scripts/maint/disk-reclaim.py --self-test
     @python3 scripts/build/disk-guard.py --self-test
     @bash tests/disk-sweep-install-tests.sh
     @bash tests/disk-sweep-run-tests.sh
