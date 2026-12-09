@@ -215,3 +215,45 @@ moved rows are listed for the reviewer who owns the table.
   - an image with no relocations refuses.
 - Every walkable row walks on all three roads with relocations: the table
   above. Its moves are attributed.
+
+## Re-measured on main e4d70e6687 (2026-12-09, newslab-server133)
+
+The fix waited for the nros12 release, and main moved 833 commits under it,
+so it was rebased and every row re-walked before landing. The table above
+records the 2026-11-29 tree, and these numbers replace it.
+
+The comparison is between two runs of the same lane, `just zephyr stack-floor-drift`
+(9 rows), with the pinned toolchains (zephyr-sdk 0.16.9, zephyr v3.7.2,
+arm-none-eabi-gcc 13.2-nros5):
+
+- **main's walk**: nightly run 48285506258, job 148238981752, on main
+  `18279d3991`. Its script has no relocation evidence.
+- **this walk**: this branch on e4d70e6687, newslab-server133.
+
+| row | main's walk | this walk | change |
+| --- | ---: | ---: | ---: |
+| `action-server/rust/zenoh@nucleo-f767zi-zephyr` | 180,824 | 180,832 | +8 |
+| `talker/rust/zenoh@nucleo-f767zi-zephyr` | 181,040 | 181,048 | +8 |
+| `action-server/rust/zenoh@mps2-an385-zephyr` | 187,768 | 187,768 | 0 |
+| `talker/rust/zenoh@mps2-an385-zephyr` | 187,992 | 187,992 | 0 |
+| `qemu_bsp_talker_bringup@mps2-an385-baremetal` | 232,860 | 232,860 | 0 |
+| `pubsub_bringup@zephyr_cortex_m_talker_clock_sntp_resync` | 196,740 | 196,764 | +24 |
+| `smp_sntp_bringup@zephyr_smp_sntp_resync` | 294,336 | 294,336 | 0 |
+| `talker/c/zenoh@nucleo-f767zi-zephyr` | 194,764 | 194,764 | 0 |
+| `talker/c/zenoh@mps2-an385-freertos` | 154,024 | 154,024 | 0 |
+
+- **The moves are small.** Each worst path on main now runs through a
+  type-bound indirect edge (`DeclarativeNode::__declare_entity ->
+  zephyr_thread_wrapper`, `z_impl_zsock_sendto -> _zp_unicast_lease_task_fn`,
+  and similar). It no longer runs through a coincidental word, so dropping
+  those words moves the depth by at most 24 B. The 11-29 bare-metal fall
+  (-3,116 B) came from such a word on that tree's worst path. Main's path
+  has since changed, so this tree has no fall to show.
+- **The evidence is in every report.** Each of the six cmake/west reports
+  under the drift lane's `--out` carries `image_held` with `relocated`,
+  `word_scanned`, `word_scan_sections` and `unbacked`. The `unbacked` counts
+  are 7 to 41 words, kept by name.
+- **The path check, repeated.** `talker/c/zenoh@mps2-an385-freertos` was
+  walked at three project paths: `build/stack-floor-drift`, `build/sfd-b`
+  and `build/sfd-path-longer-ccccccc`. All three walked 154,024 B.
+- **No recorded `static` changes here.** Issue 3028 owns the table.
