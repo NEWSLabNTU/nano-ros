@@ -359,7 +359,14 @@ project-name-matches-package:
 # builds no fixture. This runs every manifest row, plus a fixed table of each
 # shape, through both. Buildless, ~0.4 s; self-tests with a twin that
 # disagrees.
+#
+# Issue 3163 added the stamp-dir half, which compares each row's stamp dir with
+# its artifact root. A generated cmake image's build dir is asked of the CLI,
+# so with no CLI those rows name neither and the gate records NOT VERIFIED.
+# Under the gate harness that is a failure, so the gate needs the CLI and a
+# lane without it (`pristine`) does not run it.
 [private]
+[group('needs:cli')]
 workspace-fixture-road:
     @python3 scripts/check/check-workspace-fixture-road.py
 
