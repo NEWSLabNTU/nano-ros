@@ -557,7 +557,7 @@ def self_test() -> int:
               and "--sync-json" in ws)
         sp = d / "summary.md"
         sp.write_text("before\n")
-        write_work_summary([["  WORK: k OPEN"]], str(sp))
+        write_work_summary([["  WORK: k OPEN"]], str(sp), echo=False)
         check("work summary: appended to $GITHUB_STEP_SUMMARY, never overwriting it",
               sp.read_text().startswith("before\n") and "k OPEN" in sp.read_text())
         # A row is compared with the walk itself; a build whose basis is not
@@ -683,7 +683,7 @@ def work_summary(work: list[list[str]]) -> str:
     if not work:
         return ""
     out = [f"### Stack-floor rows to re-measure ({len(work)})", "",
-           "The walk fell more than `drift_fall_pct` under these rows' recorded max. "
+           "The walk fell more than `drift_fall_pct` under these rows' recorded `static`. "
            "Nothing failed, but until each row is re-measured the drift check cannot "
            "see a rise of up to the gap (issue 3028).", ""]
     for lines in work:
@@ -691,11 +691,12 @@ def work_summary(work: list[list[str]]) -> str:
     return "\n".join(out)
 
 
-def write_work_summary(work: list[list[str]], path: str | None) -> None:
+def write_work_summary(work: list[list[str]], path: str | None, echo: bool = True) -> None:
     text = work_summary(work)
     if not text:
         return
-    print(text, flush=True)
+    if echo:
+        print(text, flush=True)
     if path:
         with open(path, "a", encoding="utf-8") as f:
             f.write(text + "\n")
