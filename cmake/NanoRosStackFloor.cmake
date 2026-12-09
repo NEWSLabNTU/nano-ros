@@ -203,7 +203,10 @@ function(_nros_stack_floor_path_map _rust_out _c_out)
     set(_rust "")
     set(_c "")
     foreach(_p IN LISTS _abs _real)
-        if(_p MATCHES " " OR "--remap-path-prefix=${_p}=/nano-ros" IN_LIST _rust)
+        # `list(FIND)`, not `IN_LIST`: this file is also read by `cmake -P`
+        # scripts, where policy CMP0057 is OLD and `IN_LIST` is not an operator.
+        list(FIND _rust "--remap-path-prefix=${_p}=/nano-ros" _seen)
+        if(_p MATCHES " " OR NOT _seen EQUAL -1)
             continue()
         endif()
         list(APPEND _rust "--remap-path-prefix=${_p}=/nano-ros")
