@@ -44,8 +44,10 @@ The owners are the manager's assignment of 2026-12-10.
 
 ### W3 — S1 and S2 written in full
 
-- **Status:** OPEN (drafted 2026-12-10, in review): RFC-0150 sections 3.1 and 3.2. One proviso for W4 to confirm in the
-  executor: lemma L2.3 assumes group exclusion is checked at dispatch.
+- **Status:** OPEN (drafted 2026-12-10, in review): RFC-0150 sections 3.1 and 3.2. W4 answered the open point: the executor
+  does not check group exclusion at dispatch; it holds only because a group shares one level. S2 now has rule
+  S2.R12 (a group keeps one level and core, or the build refuses) and states that as a precondition of L2.2 and
+  L2.3. Executor defects filed: #6076, #6077.
 - **Owner:** nros 241. **Issue:** [#6054](https://github.com/NEWSLabNTU/nano-ros/issues/6054).
 - The rules of S1 (SystemModel to paths and callbacks with release models, and the path-to-callback map) and
   S2 (callbacks to the dispatch structure and its blocking relations): numbered rules, totality, lemmas,
