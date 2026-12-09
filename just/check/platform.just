@@ -1643,6 +1643,16 @@ platform-port-single-provider:
 build-wiring-roads:
     @python3 scripts/check-build-wiring-roads.py
 
+# Issue 3150 -- every (road, language) pair the wiring map derives (`ROADS` x
+# each road's `languages`) names a fixture row whose built sizing descriptor is
+# checked against what the image declares, or a refusal naming an open issue.
+# The STATIC half: config/census-road-coverage.toml is total over the derived
+# pairs and its rows exist on the road and language they claim. The runtime
+# half is nros-tests' `census_road_coverage`, over the built rows.
+# guideline: none -- GL-0160 states this rule and lands in PR #5693; the later of the two links them
+census-road-coverage:
+    @python3 scripts/check-census-road-coverage.py
+
 # phase-471 W3 — issue 1280's BUILD-SCRIPT half. `check-inherited-checkout-paths`
 # holds the shell exports to the re-root wrapper and names no `build.rs` at all;
 # that reach gap is how issue 1527's five sites drifted with every gate green.

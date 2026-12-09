@@ -1,0 +1,133 @@
+# Issue 3150 -- which built image answers, for each build road and each
+# language that road builds, "does this road give an image a sizing descriptor
+# that states the counts the image declares?" (GL-0160).
+#
+# The PAIRS are not listed here. They are derived: the roads are the keys of
+# `ROADS` in `scripts/nros-build-wiring.py` (tied to the `Driver` enum by
+# `check-build-wiring-roads`), and the languages are each road's `languages`
+# there. `check-census-road-coverage` reads this file against that map in both
+# directions:
+#
+#   * every derived (road, lang) pair has at least one `[[image]]` or exactly
+#     one `[[refusal]]`, never both;
+#   * every entry names a derived pair, a fixture row that exists in
+#     `examples/fixtures.toml`, whose language and road agree with the pair;
+#   * a refusal names an issue whose file exists under `docs/issues/`.
+#
+# The runtime half is `packages/testing/nros-tests/tests/census_road_coverage.rs`.
+# It reads each row's BUILT image (it builds nothing): the descriptor through
+# `nros-sizing-descriptor`, and the image's declared counts from its own plan
+# (`nros image show --nodes`) or, for a standalone leaf, its census.
+#
+# `producer` is RFC-0100 "D4 revised"'s producer, by input, plus RFC-0120 D4's
+# census host build. It is a label for a reader; the gate checks only that it is
+# one of the words below.
+#
+#   [[image]]    road, lang, row, producer
+#   [[refusal]]  road, lang, issue, reason   (no image can answer yet)
+
+# --- Cargo ------------------------------------------------------------------
+
+[[image]]
+road = "Cargo"
+lang = "rust"
+row = "native-rust-talker"
+producer = "leaf"
+
+[[image]]
+road = "Cargo"
+lang = "rust"
+row = "workspace-rust-native"
+producer = "model"
+
+[[image]]
+road = "Cargo"
+lang = "rust"
+row = "nuttx-rust-zenoh-talker"
+producer = "model"
+
+# --- CMake ------------------------------------------------------------------
+
+# Not `linux-c-zenoh-talker` / `linux-cpp-zenoh-talker`: each is a HOST image
+# that runs its own entry package and whose bringup declares no component. Such
+# an image is the census's producer, not its consumer, and is sized only by
+# what its bringup declares (issue 2904), so its build writes no descriptor and
+# takes no census. Measured 2026-12-09 on the built rows: no
+# `<build>/nros/sizing/linux_entry.toml`, no census, and `nros image show
+# --nodes` answers "no launch file plans them".
+
+# A Rust package inside a CMake workspace: the only way the CMake road builds
+# Rust (`driver_for` sends a pure-Rust graph to cargo).
+[[image]]
+road = "CMake"
+lang = "rust"
+row = "workspace-mixed-native"
+producer = "model"
+
+[[image]]
+road = "CMake"
+lang = "c"
+row = "workspace-c-native"
+producer = "model"
+
+[[image]]
+road = "CMake"
+lang = "c"
+row = "nuttx-c-zenoh-talker"
+producer = "model"
+
+# The road PR #5569 fixed: the census host build reads the descriptor.
+[[image]]
+road = "CMake"
+lang = "c"
+row = "workspace-probe-seeds-census"
+producer = "census-host"
+
+[[image]]
+road = "CMake"
+lang = "cpp"
+row = "workspace-cpp-native"
+producer = "model"
+
+[[image]]
+road = "CMake"
+lang = "cpp"
+row = "nuttx-cpp-zenoh-talker"
+producer = "model"
+
+# A standalone CMake leaf (`system.toml` beside `CMakeLists.txt`, no bringup)
+# that states no `entities`, so RFC-0120 D4 counts it by its census through the
+# declaration producer (`--from-leaf`). The C++ census host build, too.
+[[image]]
+road = "CMake"
+lang = "cpp"
+row = "freertos-cpp-port-ament-workspace"
+producer = "declaration"
+
+# --- West -------------------------------------------------------------------
+
+# zephyr-lang-rust builds its own cargo command (issue 0460). Whether its
+# descriptor states the counts was not recorded anywhere before this gate.
+[[image]]
+road = "West"
+lang = "rust"
+row = "zephyr-rust-talker-zenoh"
+producer = "model"
+
+[[image]]
+road = "West"
+lang = "c"
+row = "zephyr-c-talker-zenoh"
+producer = "model"
+
+[[image]]
+road = "West"
+lang = "c"
+row = "zephyr-cortex-m-c-idle-wake-zenoh"
+producer = "census-host"
+
+[[image]]
+road = "West"
+lang = "cpp"
+row = "zephyr-cpp-talker-zenoh"
+producer = "model"

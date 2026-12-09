@@ -56,7 +56,14 @@ import git_grep  # noqa: E402  issue 1816 — a failed search is not "no match"
 ROOT = Path(__file__).resolve().parent.parent
 
 # The one authored structure, and the reason it is authored: a road's CARRIER
-# is a design fact, not something a grep can read off the tree. The road NAMES
+# is a design fact, not something a grep can read off the tree.
+#
+# `languages` is the other design fact a road carries: which package
+# languages it builds. It follows `driver_for` (plan.rs): cargo is chosen only
+# when no package is C or C++, so it builds Rust alone; cmake builds C and C++,
+# and Rust as a package inside a mixed workspace; west builds all three.
+# `check-census-road-coverage` derives its (road, language) pairs from it
+# (issue 3150). The road NAMES
 # are checked against `Driver` (plan.rs) by `check-build-wiring-roads`, so this
 # cannot silently miss a road someone adds.
 ROADS = {
@@ -64,18 +71,21 @@ ROADS = {
         "exec": "cargo build",
         "carrier": "`[env]` rows in the generated `build/<coord>/nros-cargo.toml`, read via `--config`",
         "emits_root": True,
+        "languages": ["rust"],
         "hazard": "issue 0491 — a PATH-valued row has three spellings, so watch the CONTENT, never `rerun-if-env-changed`",
     },
     "CMake": {
         "exec": "cmake --build",
         "carrier": "`corrosion_set_env_vars()` on the target's own cargo command",
         "emits_root": True,
+        "languages": ["rust", "c", "cpp"],
         "hazard": "issue 0460 — `set(ENV{})` touches only the configure process, so it carries NOTHING to a cargo lane",
     },
     "West": {
         "exec": "west build -b <board>",
         "carrier": "`$DOTCONFIG`, read by each build script through `nros_zephyr_build`",
         "emits_root": False,
+        "languages": ["rust", "c", "cpp"],
         "hazard": "issue 0460 — zephyr-lang-rust builds its own cargo command and inherits no environment at all",
     },
 }
@@ -658,6 +668,7 @@ def main() -> int:
         for name, r in ROADS.items():
             print(f"\n  {name}  ({r['exec']})")
             print(f"    stage 4 emits a root: {'yes' if r['emits_root'] else 'no'}")
+            print(f"    builds:  {', '.join(r['languages'])}")
             print(f"    carrier: {r['carrier']}")
             print(f"    hazard:  {r['hazard']}")
         print()
