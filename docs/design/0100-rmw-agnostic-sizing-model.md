@@ -1125,6 +1125,10 @@ stands. What the build path does change is where an input COULD come from:
   NuttX images came out byte-identical to their hand-declared builds. What the
   producer still serves is an authored list on a leaf that keeps one; its
   INPUT, not its road, is what moved.)*
+  *(2026-12-09, [issue 3150](../issues/3150-census-road-coverage-gate.md):
+  it still serves eight leaves, the C++ port templates on FreeRTOS and Zephyr.
+  Each states no `entities`, so it is counted by its census. The road is live,
+  and `census-road-coverage` holds one image on it.)*
 
 ### D4 extended — the closure field `RX_BUF` needs
 

@@ -120,3 +120,62 @@ pass, unless it is refused with a named issue.
    the `Driver` enum. A pair with no row fails, naming the pair.
 3. Change GL-0160's `gate:` from `convention` to `census-road-coverage`, and
    drop its "Proposed gate" item.
+
+## Notes (2026-12-09): the gate, before its first run on built images
+
+Both halves are written. Nothing was built to write them.
+
+- **Static half**: `just check census-road-coverage`
+  (`scripts/check-census-road-coverage.py`). The roads are `ROADS` in
+  `scripts/nros-build-wiring.py`, and each road now states the `languages` it
+  builds there, following `driver_for`. The gate reads
+  `config/census-road-coverage.toml` against those pairs, in both
+  directions. Each pair needs an `[[image]]` row or a `[[refusal]]` that names
+  an open issue. Each row must exist in `examples/fixtures.toml` and be built
+  on the pair's road and in its language. The row's road follows
+  `driver_for`'s three arms, and the gate checks that those arms are still in
+  `plan.rs`. Today the 7 pairs are covered by 14 rows and need no refusal.
+- **Runtime half**: `nros-tests`' `census_road_coverage`. It covers each row
+  in the run's lane and builds nothing. It reads the descriptor through
+  `nros-sizing-descriptor`. For a row with a bringup, it finds the descriptor
+  with `nros image show --derived`. For a standalone leaf, it uses the one
+  file under the leaf's build dir. Each `[image]` entity count must be stated
+  or refused with a reason that names an issue. A count that is absent fails.
+  A stated count must equal what the image declares:
+  - a host image: the census its built program writes when run with
+    `$NROS_CENSUS_OUT`, every count;
+  - a standalone leaf: the census its configure read, every count;
+  - a cross image, which cannot run here: the nodes its plan starts
+    (`nros image show --nodes`).
+
+  The parameter and lifecycle services the entry registers for every node are
+  not counted as declared. The test uses the census reader's own rule, by
+  interface package (`is_infra_interface` in `entity_census.rs`).
+- **First run, 2026-12-09, linux lane (7 rows built).** Five rows were
+  checked and all agreed: `native-rust-talker`, `workspace-rust-native`,
+  `workspace-mixed-native`, `workspace-c-native` and `workspace-cpp-native`.
+  Each compared node, subscription, timer, service and action counts with the
+  program's census. A census has no guard-condition array, so that count is
+  held to stated only. When the declared node count of `workspace-c-native`
+  was made one too high, the test failed.
+- **Host images that run their own entry package are not covering images.**
+  `linux-c-zenoh-talker` and `linux-cpp-zenoh-talker` are host images whose
+  bringup declares no component. Such an image is the census's producer and
+  is sized only by what its bringup declares (issue 2904). Its build wrote no
+  `nros/sizing/linux_entry.toml`, though `nros image show --derived` names
+  that path, and it took no census. Its `nros/entity_inventory.cmake` is
+  still the placeholder ("no entity inventory composed yet"). Both rows are
+  out of the table, and the CMake C and C++ pairs stay covered by the
+  workspace rows. Whether a host image of this kind should get a descriptor
+  is open.
+- **The standalone CMake leaf road still has users.** `fixtures-manifest.py
+  census-leaves` lists 8 C++ port templates (4 FreeRTOS, 4 Zephyr). Each
+  states no `entities`, so RFC-0120 D4 counts it by its census through
+  `--from-leaf`. `freertos-cpp-port-ament-workspace` is the CMake row in the
+  table. The road is not retired. These leaves are also the C++ census host
+  builds the table above did not find. No C standalone leaf was found, and the
+  C pair is covered by model-road rows.
+- GL-0160 is in draft PR #5693, not on main. Whichever of that PR and this
+  change lands second sets its `gate:` to `census-road-coverage` and drops
+  its "Proposed gate" item. It also changes the recipe's `# guideline:` line
+  from `none` to `GL-0160`.

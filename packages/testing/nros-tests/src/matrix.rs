@@ -1274,6 +1274,9 @@ pub const NON_CELL_TESTS: &[(&str, NonCell)] = &[
             "Zephyr native_sim workspace entry boot — answered by zephyr / entry_e2e",
         ),
     ),
+    // Issue 3150 -- each build road's built sizing descriptor against the
+    // image's own plan or census, over the rows config/census-road-coverage.toml names.
+    ("census_road_coverage", NonCell::CompileCheck),
     ("cmake_add_subdirectory", NonCell::CompileCheck),
     ("cmake_node_register_metadata", NonCell::CompileCheck),
     ("cmake_node_register_misuse", NonCell::CompileCheck),
