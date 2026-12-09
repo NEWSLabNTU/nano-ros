@@ -74,6 +74,8 @@ then each exported entry not already listed.
 
 With nothing exported, every rendered text and the stamp are byte-identical
 (issue 3141's pins hold); a user who exports the variable re-configures
-once. `only_the_edge_reads_the_exported_search_path` keeps the class closed,
+once. `just check interface-search-path-readers` keeps the class closed
+across both cargo workspaces (it replaced this issue's nros-cli-core-only
+Rust test in issue 3147),
 and `just check codegen-search-path` (GL-0053) runs real configures against
 a stand-in CLI and checks what codegen saw and the witness recorded.
