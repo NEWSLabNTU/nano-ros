@@ -10,7 +10,7 @@ every session. Design rationale lives in RFCs, operational detail in `AGENTS.md`
   living docs; `Draft`→`Stable`→`Superseded`). Whole-system view = `ARCHITECTURE.md`.
 - **Planned / in-flight work** → a phase doc in [`docs/roadmap/`](docs/roadmap/) (work items +
   acceptance; names the RFC it implements; completed → `archived/`).
-- **Known bug / limitation / tech-debt** → an issue in [`docs/issues/`](docs/issues/README.md)
+- **Known bug / limitation / tech-debt** → a GitHub issue (`gh issue create`, with `A-`/`C-`/`P-` labels); `docs/issues/` is frozen history from before the migration
   (`NNNN-slug.md` + frontmatter; `status: open`→`resolved`/`wontfix`; resolved → `archived/`).
   Issues cross-link the RFCs/phases that inform or close them.
 
@@ -23,7 +23,7 @@ pointer here — never grow CLAUDE.md with design/impl detail.**
 | --- | --- |
 | Finalized whole-system design | [docs/design/ARCHITECTURE.md](docs/design/ARCHITECTURE.md) |
 | A specific design decision (stable vs evolving) | [docs/design/](docs/design/README.md) — numbered RFCs |
-| A known bug / limitation / tech-debt (troubleshooting) | [docs/issues/](docs/issues/README.md) — numbered issues (open) + `archived/`. Query with `just issues [--area X] [--id N] [text]` (~20 ms, offline); the generated list is `open.md`, a GITIGNORED build artifact so concurrent filings never conflict — never `git add` it (issues 0883/0884) |
+| A known bug / limitation / tech-debt (troubleshooting) | GitHub issues, read offline from the issues mirror: `just issues [--area X] [--id N] [text]`; a phase's work with `just issues --phase N` or `--remaining N`. The files from before the migration are in [docs/issues/](docs/issues/README.md), frozen, with `MIGRATED.jsonl` mapping old ids to issue numbers |
 | Build / test / SDK tiers / jobserver / zephyr versions | [AGENTS.md](AGENTS.md) + [docs/development/](docs/development/) + `just/*.just` |
 | Dev utilities (towncrier, clang-format) | `just dev-tools [--install]` — checks the interpreter you chose and installs the repo's OWN tools into it; never creates a venv, never touches build groups (issue 0885) |
 | Long-form practices + pitfalls (cmake, tests, multi-session) | AGENTS.md “Practices & Pitfalls” (this file keeps the one-liners) |
@@ -199,7 +199,7 @@ Each rule lives in its guideline (`docs/guidelines/`, RFC-0147); the line here i
 - [GL-0084](docs/guidelines/0084-reserve-numbers-with-new-recipes.md) numbers are reserved only with the `*-new` recipes
 - [GL-0089](docs/guidelines/0089-log-background-runs-to-files.md) write a background run's full log to a file
 
-- Reserve issue ids with `just issue-new <slug>` and phase numbers with `just phase-new <slug>`; a doc joining an existing phase reuses its number. `docs/issues/open.md` is generated and gitignored (`python3 scripts/gen-issue-index.py`).
+- File issues with `gh issue create` (GitHub numbers them; never write a `docs/issues/` file) and reserve phase numbers with `just phase-new <slug>`; a doc joining an existing phase reuses its number. Take work with `/claim <session name>` on the issue, and close it with `closes #N` in the PR.
 
 ### Rust and C
 
