@@ -316,15 +316,53 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W6b — Rust keys without the checkout path: a carried sccache patch
 
-- **Status:** OPEN
+- **Status:** DROPPED (measured 2026-12-10: at most 12.1 % of Rust compiles, under 25 %)
+  The patch would buy too little against the bar set for it. Revisit if agent worktrees start
+  building mostly root members, or if cargo's `trim-paths` stabilises.
 - **Owner:** nros 118.
-- Teach sccache's Rust hasher the basedirs: strip the configured prefixes from the cwd, the
-  path-valued arguments (`--out-dir`, `-L`, `--extern`, the source path), the path-valued
-  `CARGO_*` environment, and the `-C metadata` of an out-of-root path dependency. It is carried
-  as a patch in our pinned build (`0.17.0-nros1`, `nros-sdk-index.toml`) and offered upstream,
-  like the other vendored forks: a patch branch on our fork, with upstream contribution as a
-  separate line.
-- **Acceptance:**
+- **Measured: what the key carries** (118, 2026-12-10, stock sccache 0.17). sccache ignores
+  `SCCACHE_BASEDIRS` for Rust: the key hashes the cwd, every `CARGO_*` value and the arguments
+  verbatim. Two worktrees of one commit building `nros-node` + `nros`:
+  - absolute target dir: 0/51 hits on the second path;
+  - target dir inside each checkout (or a relative `CARGO_TARGET_DIR`): 25/51, the registry
+    crates only;
+  - same-path control: 51/51.
+
+  With the prefix stripped, all 41 crates' hash inputs are identical, and with
+  `--remap-path-prefix` the rlibs are byte-identical. So a patch fixes ROOT MEMBERS. It cannot
+  fix a crate that depends on an out-of-root path crate: cargo puts that crate's absolute path in
+  `-C metadata`, and it cascades to every dependent before sccache sees the command.
+- **Measured: what the patch would buy** (175's #5724 full gate, 820/820, log-only sccache, each
+  Rust compile classified by `w6b-sort-compiles.py`):
+
+  | class | compiles | share | hits | patch fixes it? |
+  | --- | ---: | ---: | ---: | --- |
+  | root member | 3,035 | 12.2 % | 15 | yes |
+  | other cargo root in the checkout | 108 | 0.4 % | 1 | no (out of root) |
+  | out-of-root path dependency | 4,709 | 18.9 % | 1,529 | no (`-C metadata`) |
+  | registry | 16,894 | 67.9 % | 8,060 | yes, but a relative target dir does too, unpatched (below) |
+  | other (generated under `/tmp`) | 121 | 0.5 % | 0 | no |
+  | **all Rust** | **24,867** | | | |
+
+  What only the patch can win: +3,020 hits (12.1 % of Rust compiles), and only if every
+  root-member miss were a cross-path miss. The registry misses come from the target dir, which a
+  recipe change reaches without a patch. The patch also needs an SDK release (`0.17.0-nros2`)
+  and a remap guard. Below the 25 % bar, so it is not carried.
+- **Follow-up: the registry misses are the bigger lever.** 8,834 of 16,894 registry compiles
+  missed. A registry crate's key holds no checkout path of its own, but an absolute
+  `CARGO_TARGET_DIR` puts one in its arguments and `CARGO_*` environment. The two-worktree A/B
+  above already shows this (0/51 with an absolute target dir against 25/51 with one inside each
+  checkout, the 25 being the registry crates). 175 gates every PR in a new worktree path, so
+  each gate re-keys every registry crate. About 30 recipe sites set an absolute
+  `CARGO_TARGET_DIR` (`nros_scoped_target_dir` and others). Making it relative or path-free
+  could be worth up to ~35 % of Rust compiles. Next: audit those sites, then confirm on a real
+  gate in two worktrees before changing any.
+- The proposal, not carried (see above): teach sccache's Rust hasher the basedirs, stripping
+  the configured prefixes from the cwd, the path-valued arguments (`--out-dir`, `-L`,
+  `--extern`, the source path) and the path-valued `CARGO_*` environment, as a patch in our
+  pinned build (`0.17.0-nros2`, `nros-sdk-index.toml`) offered upstream like the other vendored
+  forks. It cannot reach an out-of-root path dependency's `-C metadata`, which cargo computes.
+- **Acceptance, if it is revisited:**
   - one commit built at two different checkout paths on one host, with the shared dir and
     basedirs configured, shows **over 80%** Rust cache hits on the second build;
   - the same check passes across two hosts after a sync;
