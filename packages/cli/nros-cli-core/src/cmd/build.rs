@@ -1099,6 +1099,9 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
     // Issue 2386 — the images whose census this plan has taken, so a shared
     // cmake configure's members are taken once however many were asked for.
     let mut census_taken: BTreeSet<String> = BTreeSet::new();
+    // Issue #5456 -- the `--all` images left out because their board does not
+    // build on the selected Zephyr line, each with its reason.
+    let mut off_line: Vec<String> = Vec::new();
     for (bringup, bringup_dir, image_id, image) in resolved {
         let qual = plan::qualified(&bringup, &image_id);
         let want_entry = crate::builder::entry::package_name(&image_id);
@@ -1122,6 +1125,23 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
         let descriptor =
             crate::orchestration::image::resolve_image_board(&catalog, &image_id, &image)
                 .map_err(|e| eyre::eyre!("{e}"))?;
+        // Issue #5456 -- `--all` names every image the SELECTED Zephyr line
+        // can build. A board's `[board.zephyr] lines` say which lines it
+        // builds on, so an image whose board does not list an exported
+        // NROS_ZEPHYR_VERSION is not one of them: it is left out, with its
+        // reason, rather than refusing every other image of the workspace
+        // (a 3.7-only board in `examples/workspaces/cpp` stopped every 4.4
+        // setup). An image NAMED on a line its board lacks is still refused
+        // below.
+        if args.all
+            && descriptor.platform.kebab() == "zephyr"
+            && let Err(why) =
+                board_zephyr_line(std::env::var("NROS_ZEPHYR_VERSION").ok(), descriptor)
+        {
+            eprintln!("nros build: --all leaves out `{qual}`: {why}");
+            off_line.push(format!("`{qual}`: {why}"));
+            continue;
+        }
         // RFC-0144 D3 -- a dynamic image's sysroot, from the bringup's
         // `[sources]`, its env, or a refusal naming both. Located once: the
         // link on either road and `nros run`'s loader prefix read this one.
@@ -3730,6 +3750,14 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
             run_tables: crate::cmd::run_plan::ImageTables::from_block(&image, image_net.as_ref()),
             package_depends: None,
         });
+    }
+    // Issue #5456 -- `--all` on a line no image of the workspace builds on
+    // selects nothing, which is a refusal, never an empty success.
+    if out.is_empty() && !off_line.is_empty() {
+        eyre::bail!(
+            "no image of this workspace builds on the selected Zephyr line:\n  {}",
+            off_line.join("\n  ")
+        );
     }
     Ok(out)
 }
