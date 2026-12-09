@@ -275,6 +275,11 @@ endfunction()
 #   * a path upstream does not list, holding a `port.c` (NXP's
 #     `GCC/ARM_CR52_GIC`, or any port of a kernel with no port table), has no
 #     enum: `<out_enum>` is `A_CUSTOM_PORT` and the path is its only spelling.
+#   * an ABSOLUTE path is a vendor port outside the kernel tree (TI's PDK keeps
+#     its R5F port at `ti/kernel/freertos/portable/TI_CGT/r5f`, beside its
+#     `FreeRTOS-Kernel`). Also `A_CUSTOM_PORT`; it must hold a `.c` file, of
+#     any name (TI's is `port_r5f.c`). `<out_path>` is the absolute path, and
+#     `_nros_freertos_port_path` turns either kind into the directory.
 #
 # Unknown: both outputs empty; the caller decides how to fail. The Rust twin
 # is `nros_build_paths::freertos_port`; both read the same table rows.
@@ -283,7 +288,13 @@ function(_nros_freertos_resolve_port freertos_dir port out_enum out_path)
     _nros_freertos_port_table("${freertos_dir}" _enums _paths)
     set(_enum "")
     set(_path "")
-    if(port MATCHES "/")
+    if(IS_ABSOLUTE "${port}")
+        file(GLOB _vendor_c "${port}/*.c")
+        if(IS_DIRECTORY "${port}" AND _vendor_c)
+            set(_enum A_CUSTOM_PORT)
+            set(_path "${port}")
+        endif()
+    elseif(port MATCHES "/")
         list(FIND _paths "${port}" _i)
         if(_i GREATER -1)
             list(GET _enums ${_i} _enum)
@@ -329,9 +340,20 @@ function(nros_freertos_port_dir out_var)
         _nros_freertos_port_refusal("${_NFPD_FREERTOS_DIR}" "${_NFPD_PORT}" _why)
         message(FATAL_ERROR "nros_freertos_port_dir: ${_why}")
     endif()
-    set(${out_var} "${_NFPD_FREERTOS_DIR}/portable/${_path}" PARENT_SCOPE)
+    _nros_freertos_port_path("${_NFPD_FREERTOS_DIR}" "${_path}" _dir)
+    set(${out_var} "${_dir}" PARENT_SCOPE)
     if(_NFPD_OUT_ENUM)
         set(${_NFPD_OUT_ENUM} "${_enum}" PARENT_SCOPE)
+    endif()
+endfunction()
+
+# The directory a resolved `<out_path>` names: under the kernel's `portable/`,
+# or itself when absolute (a vendor port outside the kernel tree).
+function(_nros_freertos_port_path freertos_dir path out_var)
+    if(IS_ABSOLUTE "${path}")
+        set(${out_var} "${path}" PARENT_SCOPE)
+    else()
+        set(${out_var} "${freertos_dir}/portable/${path}" PARENT_SCOPE)
     endif()
 endfunction()
 
@@ -342,7 +364,8 @@ function(_nros_freertos_port_refusal freertos_dir port out_var)
         "portable/ with a port.c.\n"
         "  Upstream's ports are named by its enum (GCC_ARM_CM3, "
         "GCC_ARM_CRX_NOGIC, GCC_POSIX, ...); a vendor port upstream does not "
-        "list is named by its path under portable/.")
+        "list is named by its path under portable/, or by its absolute path "
+        "when it lives outside the kernel tree (then it must hold a .c file).")
     set(${out_var} "${_why}" PARENT_SCOPE)
 endfunction()
 
@@ -432,7 +455,7 @@ function(nros_freertos_build_kernel)
         _nros_freertos_port_refusal("${FREERTOS_DIR}" "${_NFBK_PORT}" _why)
         message(FATAL_ERROR "nros_freertos_build_kernel: ${_why}")
     endif()
-    set(_port_dir "${FREERTOS_DIR}/portable/${_port_path}")
+    _nros_freertos_port_path("${FREERTOS_DIR}" "${_port_path}" _port_dir)
 
     # The A/R-profile ports carry their context switch in assembly
     # (`portASM.S`); without ASM enabled, add_library() drops a `.S` source

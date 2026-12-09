@@ -25,6 +25,12 @@
 //!   path is its only spelling and nothing is deprecated. It must hold a
 //!   `port.c`.
 //!
+//! An ABSOLUTE path names a vendor port that lives outside the kernel tree
+//! (TI's PDK keeps its R5F port at `ti/kernel/freertos/portable/TI_CGT/r5f`,
+//! beside its `FreeRTOS-Kernel`, not under it). It has no enum either, and
+//! its sources need not be called `port.c` (TI's is `port_r5f.c`), so it must
+//! hold at least one `.c` file.
+//!
 //! [`PortDir::deprecated_alias_of`]: crate::freertos_port::PortDir::deprecated_alias_of
 
 use std::path::{Path, PathBuf};
@@ -32,9 +38,9 @@ use std::path::{Path, PathBuf};
 /// One resolved port.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PortDir {
-    /// `<freertos_dir>/portable/<path>`.
+    /// `<freertos_dir>/portable/<path>`, or the absolute path as given.
     pub dir: PathBuf,
-    /// The path under `portable/`.
+    /// The path under `portable/`, or the absolute path as given.
     pub rel: String,
     /// Set when the caller wrote a listed PATH: the enum it stands for.
     pub deprecated_alias_of: Option<String>,
@@ -91,6 +97,13 @@ fn resolve_in(
 ) -> Result<PortDir, String> {
     let port = port.trim();
     let portable = freertos_dir.join("portable");
+    if Path::new(port).is_absolute() {
+        return vendor_dir(Path::new(port)).map(|dir| PortDir {
+            dir,
+            rel: port.to_string(),
+            deprecated_alias_of: None,
+        });
+    }
     if port.contains('/') {
         if portable.join(port).join("port.c").is_file() {
             let alias = table
@@ -130,6 +143,28 @@ fn resolve_in(
          `GCC_ARM_CM3` style; a vendor port is spelled as its path under portable/",
         source.display()
     ))
+}
+
+/// A port directory outside the kernel tree: it exists and holds a `.c`.
+fn vendor_dir(dir: &Path) -> Result<PathBuf, String> {
+    let has_c = std::fs::read_dir(dir)
+        .map(|it| {
+            it.filter_map(Result::ok)
+                .any(|e| e.path().extension().is_some_and(|x| x == "c"))
+        })
+        .map_err(|e| {
+            format!(
+                "FREERTOS_PORT `{}` is an absolute path, and it cannot be read: {e}",
+                dir.display()
+            )
+        })?;
+    if !has_c {
+        return Err(format!(
+            "FREERTOS_PORT `{}` is an absolute path to a vendor port, and it holds no .c file",
+            dir.display()
+        ));
+    }
+    Ok(dir.to_path_buf())
 }
 
 #[cfg(test)]
@@ -197,6 +232,27 @@ target_include_directories(freertos_kernel_port_headers INTERFACE
         let (k, t) = kernel("vendor");
         let r = resolve_in(k.as_path(), "GCC/ARM_CR52_GIC", &t).unwrap();
         assert_eq!(r.deprecated_alias_of, None);
+    }
+
+    #[test]
+    fn an_absolute_vendor_port_outside_the_kernel_is_its_own_directory() {
+        let (k, t) = kernel("outside");
+        let vendor = k.join("../ti-pdk-r5f-port-outside");
+        let vendor = vendor.as_path();
+        std::fs::create_dir_all(vendor).unwrap();
+        std::fs::write(vendor.join("port_r5f.c"), "").unwrap();
+        let spelled = vendor.to_str().unwrap();
+        let r = resolve_in(k.as_path(), spelled, &t).unwrap();
+        assert_eq!(r.dir, vendor);
+        assert_eq!(r.rel, spelled);
+        assert_eq!(r.deprecated_alias_of, None);
+
+        let empty = k.join("../ti-pdk-empty-port-outside");
+        std::fs::create_dir_all(&empty).unwrap();
+        let e = resolve_in(k.as_path(), empty.to_str().unwrap(), &t).unwrap_err();
+        assert!(e.contains("no .c file"), "{e}");
+        let e = resolve_in(k.as_path(), "/nonexistent/nros/port", &t).unwrap_err();
+        assert!(e.contains("cannot be read"), "{e}");
     }
 
     #[test]
