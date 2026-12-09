@@ -2,7 +2,7 @@
 
 Measured 2026-11-21 on branch `phase-581-w13` (the W4 to W12 stack on main),
 inside the `ros2` distrobox (Ubuntu 22.04, ROS 2 Humble), per
-[phase-581 W13](../phase-581-ros-env-vars.md) and
+[phase-581 W13](../archived/phase-581-ros-env-vars.md) and
 [RFC-0140](../../design/0140-configuration-registry.md) D9 and Decision 4.
 Fixtures were built at build stage with
 `scripts/build/workspace-fixtures-build.sh linux <lang> --id <row>`, after

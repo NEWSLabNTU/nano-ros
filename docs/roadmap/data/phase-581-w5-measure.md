@@ -1,7 +1,7 @@
 # Phase-581 W5 - before/after measurements of the batch-1 renames
 
 Measured 2026-11-20 in the `ros2` distrobox (Ubuntu 22.04, ROS 2 Humble), per
-[phase-581 W5](../phase-581-ros-env-vars.md). "Before" is the W4 tip
+[phase-581 W5](../archived/phase-581-ros-env-vars.md). "Before" is the W4 tip
 (the commit that closed W4), checked out as a scratch worktree under `/mnt/wd/nt/` and
 removed afterwards; "after" is the W5 working tree. Each side ran its own
 `just setup-cli` (and, before, `just setup-launch-resolve`), then built the

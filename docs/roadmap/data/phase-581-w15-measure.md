@@ -1,7 +1,7 @@
 # Phase-581 W15 - Operational rows and the embedded build note
 
 Measured 2026-11-21 on branch `phase-581-w15` (the W5 to W14 stack on current
-main), for [phase-581 W15](../phase-581-ros-env-vars.md) and
+main), for [phase-581 W15](../archived/phase-581-ros-env-vars.md) and
 [RFC-0140](../../design/0140-configuration-registry.md) D2, D9, D10 and D11.
 Everything ran in the ros2 distrobox, after `just setup-cli`. Fixtures were
 built at build stage with

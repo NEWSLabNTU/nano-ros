@@ -2,8 +2,8 @@
 
 **Tracking:** #5989
 
-**Status (2026-11-19). Active: design accepted by the user 2026-11-19; W0 done, W1 next.**
-Implements [RFC-0140](../design/0140-configuration-registry.md) as widened on
+**Status (2026-12-10). COMPLETE: W0-W18 are done; W3, the last, closed with its two RFC-0140 G6 runs on built images. Design accepted by the user 2026-11-19.**
+Implements [RFC-0140](../../design/0140-configuration-registry.md) as widened on
 2026-11-19: one registry with three row kinds (knob, statement, env) and many
 contributors; one naming rule with a lint; the 88 settings that break it
 renamed, their old spellings refused on every road; an open RMW set, so a
@@ -36,7 +36,7 @@ board and RMW packages are self-contained.
   has no environment; Humble ignores `ROS_NAMESPACE`; `SERVICE_TIMEOUT_MS`
   is core and `LET_BUFFER_SIZE` has no reader; `NROS_NODE_NAME` is read but
   does not rename a component node (filed as issue 2739). Data:
-  [`data/phase-581-w0-measure.md`](data/phase-581-w0-measure.md); RFC-0140
+  [`data/phase-581-w0-measure.md`](../data/phase-581-w0-measure.md); RFC-0140
   carries the results (D3, D4, D6, D7, D9, D10, Appendix A and B, Decisions
   3, 8, 11). Not measured: Jazzy (no install or image), the `freertos-posix`
   Rust road at run time (no in-tree image), the Cyclone, XRCE and bridge
@@ -146,7 +146,7 @@ board and RMW packages are self-contained.
 
 - The table test (`fix::tests::nros_fix_handles_every_retired_spelling_by_its_road`)
   covers every retired entry of the compiled registry, once phase-578 W4
-  landed: [data](data/phase-581-w15-measure.md) section 8.
+  landed: [data](../data/phase-581-w15-measure.md) section 8.
 - The Appendix A.1 rows whose reasons are S, U or F: the 15 three-segment
   keys flattened (`zenoh.wire.*`, `zenoh.limits.*`, `zenoh.tx.*`), the `_size`
   / `_len` / `_buf_size` / `_kb` / `_u64s` rows to `_bytes`, and the four
@@ -185,7 +185,7 @@ board and RMW packages are self-contained.
   hook's message naming the new symbol; a FreeRTOS fixture build with
   `NROS_DOMAIN_ID` exported is refused naming `[system] domain_id`; a linux
   image built with `NROS_LOCATOR` exported builds, and runs with it.
-- **Fallout:** [issue 2938](../issues/archived/2938-zephyr-fixture-locator-define-rename.md).
+- **Fallout:** [issue 2938](../../issues/archived/2938-zephyr-fixture-locator-define-rename.md).
   The Zephyr fixture leaves' signature recorded the locator's value, not the
   renamed define, so persistent build dirs re-configured without it and every
   native_sim router cell dialled the wrong port.
@@ -199,7 +199,7 @@ board and RMW packages are self-contained.
   refused naming the demand. The config-names baseline shrinks 12 -> 6, not
   to empty: the six left are A.3's invented `ZENOH_*` variables, retired by
   W13, so the file stays until then. Data:
-  [`data/phase-581-w7-measure.md`](data/phase-581-w7-measure.md).
+  [`data/phase-581-w7-measure.md`](../data/phase-581-w7-measure.md).
 - The six demand facts become core `entity.max_*` rows
   (`CONFIG_NROS_ENTITY_MAX_*`, `NROS_ENTITY_MAX_*`), replacing
   `CONFIG_NROS_MAX_*` and the `NROS_MAX_*` cmake carriers; the zenoh pools
@@ -234,7 +234,7 @@ board and RMW packages are self-contained.
   the configure printing `stub_rmw: the stub RMW package's own Zephyr module
   CMake runs (CONFIG_NROS_RMW_STUB=y, ...)`; both refusals fired; acme over
   zenoh built (159 s). Data:
-  [`data/phase-581-w8-measure.md`](data/phase-581-w8-measure.md). Zephyr
+  [`data/phase-581-w8-measure.md`](../data/phase-581-w8-measure.md). Zephyr
   4.4 measured the same on a second host (build green, module added, both
   refusals). Not measured: the stub
   image is configure and build only, with no fixture row or run test (its
@@ -297,7 +297,7 @@ board and RMW packages are self-contained.
   and against each part (457 to 721 assignments each); the third part's
   `.config` files are byte-identical to the second's. `nros knob list`
   prints 175 rows, the folded settings among them. Data:
-  [`data/phase-581-w9-measure.md`](data/phase-581-w9-measure.md). Not
+  [`data/phase-581-w9-measure.md`](../data/phase-581-w9-measure.md). Not
   measured: Zephyr 4.4 (the box's Python is 3.10); the Nucleo serial image
   (its HAL is not in the box's workspace).
 - The 68 hand settings of `zephyr/Kconfig` become rows (rendered through
@@ -343,7 +343,7 @@ board and RMW packages are self-contained.
   it checks is one platform contract (NSH's environment reaching the reader),
   not a matrix workload. How to reproduce it, and a make-road `distclean` gap
   it found (fixed by issue 2781; the fixture now cleans with `make distclean`),
-  are in [data](data/phase-581-w10-measure.md) section 4.
+  are in [data](../data/phase-581-w10-measure.md) section 4.
   Landed: the crate `packages/core/nros-env` with `get`, `resolve`,
   `notice_if_set`, `refuse_if_set`, `refuse_retired`, `sweep`, the
   once-per-row bitset and the C ABI behind `<nros/env.h>`; core's rows
@@ -359,7 +359,7 @@ board and RMW packages are self-contained.
   OFF (`nros_env::SWEEP_NOTICES`; W14 turned them on). Superseded: the
   image's generated run-row table of D5, because each package sweeps its own
   rows where its session opens (ruled 2026-11-21). Measured in
-  [data](data/phase-581-w10-measure.md).
+  [data](../data/phase-581-w10-measure.md).
 - RFC-0140 D11: `get`, `resolve`, `notice_if_set`, `refuse_if_set`, the
   once-per-row bitset, the startup sweep over the image's generated run-row
   table and every `run:` retired spelling, the C ABI and `<nros/env.h>`;
@@ -392,7 +392,7 @@ board and RMW packages are self-contained.
   `ZENOH_*`). The self-test plants a bypassing `getenv`, an unknown
   `rerun-if-env-changed=NROS_X`, a forwarder call and a core file reading
   `NROS_ZENOH_*`, and names each with file and name. Measured in
-  [data](data/phase-581-w11-measure.md).
+  [data](../data/phase-581-w11-measure.md).
 - RFC-0140 G3: run-time reads outside `nros-env` and build-script reads
   (`rerun-if-env-changed=`, build-script `env::var`, `option_env!`) must name
   a registry row, a resource row or a cargo/toolchain variable; hand-written
@@ -433,7 +433,7 @@ board and RMW packages are self-contained.
   `freertos-posix` Rust road was measured once by hand, because a lasting
   fixture there needs a `(FreertosPosix, Rust)` matrix cell from the
   board-support registry (ruled 2026-11-21: W16, with that board-support
-  row). Measured in [data](data/phase-581-w12-measure.md).
+  row). Measured in [data](../data/phase-581-w12-measure.md).
 - Ruled 2026-11-21: `NROS_SESSION_MODE` over the file's `mode` (a
   behaviour change, stated as one), `NROS_RMW` compare-only, and the C
   `main.h` macro are accepted. The same ruling accepted renaming every node;
@@ -479,7 +479,7 @@ board and RMW packages are self-contained.
   unset are accepted; the override's `mode` wins over `NROS_SESSION_MODE`,
   warned once naming both when they disagree (implemented and tested).
   Measured in
-  [data](data/phase-581-w13-measure.md).
+  [data](../data/phase-581-w13-measure.md).
 - `ZENOH_SESSION_CONFIG_URI`, `ZENOH_CONFIG_OVERRIDE` (RESPECT on both roads,
   lowered by the session-file reader), `CYCLONEDDS_URI` (compare and report
   only), the six invented `ZENOH_*` REFUSED naming their
@@ -525,7 +525,7 @@ board and RMW packages are self-contained.
   shell gains no boot line; `{time}` is the wall clock where the platform
   has one; D9's `RMW_IMPLEMENTATION` row says the match is derived.
   Measured in
-  [data](data/phase-581-w14-measure.md).
+  [data](../data/phase-581-w14-measure.md).
 - The notices of RFC-0140 D9 (discovery range, `RMW_IMPLEMENTATION` when it
   maps to another backend, `ROS_NAMESPACE` per W0, `ROS_LOG_DIR`, `ROS_HOME`,
   the two ignored `RCUTILS_*`, loans, `ZENOH_ROUTER_CONFIG_URI`, non-enforced
@@ -574,7 +574,7 @@ board and RMW packages are self-contained.
   range-checked (rebuilt 2026-11-29 over main's phase-578 W4 `MoveKey`,
   which moves an env name too rather than renaming it), and its table test
   over every retired entry passes (133 moved, 88 reported, 13 manual; on the
-  old base, before main's rebuild, 131 rewritten, 95 reported, 6 manual). Measured in [data](data/phase-581-w15-measure.md).
+  old base, before main's rebuild, 131 rewritten, 95 reported, 6 manual). Measured in [data](../data/phase-581-w15-measure.md).
 - `NROS_ENTRY_SPIN_MS` (seven readers to one), `NROS_ENTRY_SPIN_STEP_MS`,
   `NROS_ENTRY_EXPECT_MESSAGE_CALLBACKS`, census, profile, trace, dump,
   `NROS_XRCE_SERIAL_BAUD`, the Cyclone test controls, `RUST_LOG` (Rust road)
@@ -651,7 +651,7 @@ board and RMW packages are self-contained.
   (`clock.source`, `clock.hlc_interval_ms`), and W9's "56 folded" is
   recounted from the registry: 51 on the branch as rebased over the clock
   rows, which had registered five of the first base's 56 (61 with the
-  second part; [data](data/phase-581-w9-measure.md) section 3).
+  second part; [data](../data/phase-581-w9-measure.md) section 3).
   The `cyclonedds.log` sweep: only one hosted image bakes a tracing
   `cyclonedds.xml` (`examples/workspaces/cpp` `linux_cyclonedds`; the
   embedded baseline sends a trace to `stderr`, issue 1634), and only W13's
@@ -784,7 +784,7 @@ board and RMW packages are self-contained.
   `packages/testing/nros-tests/tests/host_connect_facts.rs` checks on `linux`), once the board-support
   row that makes that cell evidence is ruled: `board-support-cells.toml`
   holds the board's C and C++ cells and no Rust one. W12 measured the road
-  by hand ([data](data/phase-581-w12-measure.md) section 6).
+  by hand ([data](../data/phase-581-w12-measure.md) section 6).
 - **Acceptance:** a fixture row at that coordinate, modeled by its
   `matrix::CELLS` cell, and a test that boots it with the environment set
   and unset.
@@ -806,7 +806,7 @@ board and RMW packages are self-contained.
 
 ## Related
 
-- [RFC-0140](../design/0140-configuration-registry.md); RFC-0103 (D2b, D6), RFC-0049,
+- [RFC-0140](../../design/0140-configuration-registry.md); RFC-0103 (D2b, D6), RFC-0049,
   RFC-0071 (D16, D18), RFC-0133 (phase-569 W2), RFC-0135 (phase-577),
   RFC-0045, RFC-0109.
 - Issue 2714 and PR #4285; phase-484 W8 (the retired-spelling pattern).

@@ -2,7 +2,7 @@
 
 Measured 2026-11-19 on branch `phase-581-w0` (based on the commit that accepted RFC-0140), inside the
 `ros2` distrobox (Ubuntu 22.04, ROS 2 Humble), per
-[phase-581 W0](../phase-581-ros-env-vars.md) and
+[phase-581 W0](../archived/phase-581-ros-env-vars.md) and
 [RFC-0140](../../design/0140-configuration-registry.md). Scratch files (drivers,
 probe apps, raw logs) lived under `/mnt/wd/nt/p581w0/`, outside the checkout;
 the trimmed configure logs are committed beside this file:

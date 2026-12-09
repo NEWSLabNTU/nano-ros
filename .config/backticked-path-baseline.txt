@@ -123,7 +123,7 @@
 1 docs/roadmap/phase-560-contract-revision-follow.md
 1 docs/roadmap/phase-569-discoverability.md
 2 docs/roadmap/phase-577-board-packages.md
-2 docs/roadmap/phase-581-ros-env-vars.md
+2 docs/roadmap/archived/phase-581-ros-env-vars.md
 1 docs/roadmap/phase-594-guidelines-series.md
 1 docs/roadmap/phase-596-dev-ci-workflow.md
 1 examples/README.md

@@ -9,7 +9,7 @@ found: 2026-11-19
 related: [2714, phase-581]
 ---
 
-**Home:** [phase-581](../../roadmap/phase-581-ros-env-vars.md) W12 (band 1: a
+**Home:** [phase-581](../../roadmap/archived/phase-581-ros-env-vars.md) W12 (band 1: a
 stated setting silently ignored).
 
 ## What
