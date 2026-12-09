@@ -187,7 +187,7 @@ def classify_for(rel: str, args: list[str]) -> tuple[str, str] | None:
     Workflows were read first for issue 3158's filtered unshallow. The old-tree
     reads they already make (a release job's `git log -- <path>` over a full
     clone, for one) were never triaged against issue 2442's rule, and that is
-    its own change.
+    its own change: issue 3166.
     """
     hit = classify(args)
     if hit and rel.startswith(WORKFLOWS) and hit[0] != "fetch":
