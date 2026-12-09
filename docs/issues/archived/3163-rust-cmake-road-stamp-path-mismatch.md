@@ -1,7 +1,7 @@
 ---
 id: 3163
 title: "A Rust row built on the cmake road is stamped under its build dir, but the staleness check looks under target/, so tier 2 nightly never reaches a cell"
-status: open
+status: resolved
 type: bug
 severity: high
 area: [build, testing, threadx]
@@ -67,3 +67,30 @@ stamp path must be equal. A Rust-on-cmake row is the case that catches it.
 - `fcd3ffb324` (2026-11-12) fix(scripts): a workspace row with no authored
   builder takes its road from its language. This is where the builder began
   keying on the road while the checker kept keying on the language.
+
+## Resolution (2026-12-09)
+
+Both scripts now find the stamp through one helper, `nros_ws_row_stamp_dir` in
+`scripts/lib/fixture-road.sh`, keyed on the road through `nros_ws_row_road`:
+cargo means the row's `target_dir` (default `target`), cmake means its
+`build_subdir`. `workspace-fixtures-build.sh` writes the stamp there and
+`workspace-fixture-stale.sh` reads it there; the stale script now reads the
+record's 15th column, `builder`, which it used to drop.
+
+`check-workspace-fixture-road` (the fast line) now also:
+
+- holds the stamp dir to `row_artifact_root` for every manifest row (487 rows
+  with `list-workspaces --for-probe`), which is where the test-side resolver
+  reads it;
+- checks a road x language table of 9 cases;
+- refuses either script if it stops calling the helper;
+- self-tests that a language-keyed reader, the defect's shape, is reported.
+
+Measured: the old language rule disagreed with the road on exactly seven rows,
+the six `threadx-riscv64-rust-cyclonedds-*` rows and
+`threadx-riscv64-rust-zenoh-talker`. Changing the helper back to the language
+rule fails the gate. Fed this checkout's record for
+`threadx-riscv64-rust-cyclonedds-talker`, the stale script now looks in the
+row's cmake build dir, not `target/`. The tier-2 nightly's first run after
+the merge is the end-to-end check.
+
