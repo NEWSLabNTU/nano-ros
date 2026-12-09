@@ -1,0 +1,251 @@
+outcome: ok
+m1:
+  callbacks:
+  - callback: /n/capped
+    node: /n
+    kind: subscription
+    rule: S1.R2
+    release_rule: S1.R5
+    release: sporadic
+    source: max_rate
+    reason: null
+    period_us: 250000
+    jitter_us: null
+    deadline_us: 30000
+    deadline_stated: true
+    exec_us: null
+    budget_us: null
+    budget_period_us: null
+    inherited_from: []
+  - callback: /n/free
+    node: /n
+    kind: subscription
+    rule: S1.R2
+    release_rule: S1.R6
+    release: unanalysable
+    source: none
+    reason: no release bound on /n/free
+    period_us: null
+    jitter_us: null
+    deadline_us: null
+    deadline_stated: false
+    exec_us: null
+    budget_us: null
+    budget_period_us: null
+    inherited_from: []
+  - callback: /n/load
+    node: /n
+    kind: once
+    rule: S1.R9
+    release_rule: null
+    release: one_shot
+    source: once
+    reason: null
+    period_us: null
+    jitter_us: null
+    deadline_us: null
+    deadline_stated: false
+    exec_us: null
+    budget_us: null
+    budget_period_us: null
+    inherited_from: []
+  - callback: /n/move
+    node: /n
+    kind: action_server
+    rule: S1.R8
+    release_rule: null
+    release: unanalysable
+    source: none
+    reason: no release key for actions
+    period_us: null
+    jitter_us: null
+    deadline_us: null
+    deadline_stated: false
+    exec_us: null
+    budget_us: null
+    budget_period_us: null
+    inherited_from: []
+  - callback: /n/poke
+    node: /n
+    kind: external
+    rule: S1.R10
+    release_rule: null
+    release: unanalysable
+    source: none
+    reason: an aperiodic trigger
+    period_us: null
+    jitter_us: null
+    deadline_us: null
+    deadline_stated: false
+    exec_us: null
+    budget_us: null
+    budget_period_us: null
+    inherited_from: []
+  - callback: /n/served
+    node: /n
+    kind: subscription
+    rule: S1.R2
+    release_rule: S1.R3
+    release: served
+    source: budget
+    reason: null
+    period_us: null
+    jitter_us: null
+    deadline_us: 30000
+    deadline_stated: true
+    exec_us: null
+    budget_us: 2000
+    budget_period_us: 50000
+    inherited_from: []
+  carries:
+  - - /n/capped
+    - /n/fuse
+  - - /n/load
+    - /n/load
+  - - /n/poke
+    - /n/poke
+  - - /n/served
+    - /n/fuse
+m2:
+  dispatch:
+    /n/capped:
+      node: /n
+      group: /n/io
+      group_type: Reentrant
+      task:
+        kind: authored
+        name: io
+      core: 0
+      rules:
+      - S2.R1
+      - S2.R3
+      - S2.R7
+      - S2.R9
+    /n/free:
+      node: /n
+      group: /n/default
+      group_type: MutuallyExclusive
+      task:
+        kind: default
+      core: null
+      rules:
+      - S2.R2
+      - S2.R5
+      - S2.R8
+    /n/load:
+      node: /n
+      group: /n/default
+      group_type: MutuallyExclusive
+      task:
+        kind: default
+      core: null
+      rules:
+      - S2.R2
+      - S2.R5
+      - S2.R8
+    /n/move:
+      node: /n
+      group: /n/default
+      group_type: MutuallyExclusive
+      task:
+        kind: default
+      core: null
+      rules:
+      - S2.R2
+      - S2.R5
+      - S2.R8
+    /n/poke:
+      node: /n
+      group: /n/default
+      group_type: MutuallyExclusive
+      task:
+        kind: default
+      core: null
+      rules:
+      - S2.R2
+      - S2.R5
+      - S2.R8
+    /n/served:
+      node: /n
+      group: /n/io
+      group_type: Reentrant
+      task:
+        kind: authored
+        name: io
+      core: 0
+      rules:
+      - S2.R1
+      - S2.R3
+      - S2.R7
+      - S2.R9
+  excl:
+  - - /n/capped
+    - /n/served
+  - - /n/free
+    - /n/load
+  - - /n/free
+    - /n/move
+  - - /n/free
+    - /n/poke
+  - - /n/load
+    - /n/free
+  - - /n/load
+    - /n/move
+  - - /n/load
+    - /n/poke
+  - - /n/move
+    - /n/free
+  - - /n/move
+    - /n/load
+  - - /n/move
+    - /n/poke
+  - - /n/poke
+    - /n/free
+  - - /n/poke
+    - /n/load
+  - - /n/poke
+    - /n/move
+  - - /n/served
+    - /n/capped
+  degradations:
+  - subject: /n/capped
+    rule: S2.R7
+    dim: placement
+    reason: 'placement not realized: its sched task states core 2, and `freertos` has no core affinity, so it runs on the boot core'
+  - subject: /n/free
+    rule: S2.R5
+    dim: no_task_binding
+    reason: 'no task binding: group `/n/default` names no sched task and the image derives none for it, so it runs on the default sched task'
+  - subject: /n/load
+    rule: S2.R5
+    dim: no_task_binding
+    reason: 'no task binding: group `/n/default` names no sched task and the image derives none for it, so it runs on the default sched task'
+  - subject: /n/move
+    rule: S2.R5
+    dim: no_task_binding
+    reason: 'no task binding: group `/n/default` names no sched task and the image derives none for it, so it runs on the default sched task'
+  - subject: /n/poke
+    rule: S2.R5
+    dim: no_task_binding
+    reason: 'no task binding: group `/n/default` names no sched task and the image derives none for it, so it runs on the default sched task'
+  - subject: /n/served
+    rule: S2.R7
+    dim: placement
+    reason: 'placement not realized: its sched task states core 2, and `freertos` has no core affinity, so it runs on the boot core'
+s1_degradations:
+- subject: /n/free
+  rule: S1.R6
+  dim: unanalysable
+  reason: 'no release bound on /n/free: this subscription has nothing that bounds its arrivals, so it is placed best-effort. To make it analysable, declare `arrival_curve: { min_interarrival: <duration> }` on `nodes.n.sub.free` (or a rate bound, `max_rate` or the topic''s `rate`)'
+- subject: /n/load
+  rule: S1.R9
+  dim: out_of_analysis
+  reason: it runs once, so it is out of the steady-state analysis
+- subject: /n/move
+  rule: S1.R8
+  dim: unanalysable
+  reason: 'no release key for actions: this action server has nothing that bounds its arrivals, so it is placed best-effort. To make it analysable, the contract grammar has no release bound for an action endpoint yet'
+- subject: /n/poke
+  rule: S1.R10
+  dim: unanalysable
+  reason: 'an aperiodic trigger: this externally triggered path has nothing that bounds its arrivals, so it is placed best-effort. To make it analysable, state the path''s trigger (`trigger: { timer: { rate } }` or `trigger: { input: [...] }`) on `nodes.n.paths.poke`'
