@@ -20,7 +20,7 @@ ruled its open questions Q2 to Q11 and reopened Q1 with a wider scope (see
 "Decisions"). This revision answers Q1: environment variables and build knobs
 are designed together, as rows of ONE registry with many contributors and ONE
 naming rule. The first draft's environment-variable design survives as
-Part B. Tracked by [phase-581](../roadmap/phase-581-ros-env-vars.md).
+Part B. Tracked by [phase-581](../roadmap/archived/phase-581-ros-env-vars.md).
 
 Every count below was measured on `origin/main` at `365ad8d9e6` with
 `git grep` / `git show` unless the text says "not measured".

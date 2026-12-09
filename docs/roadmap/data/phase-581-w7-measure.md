@@ -1,7 +1,7 @@
 # Phase-581 W7 - measurements for the demand and pool split
 
 Measured 2026-11-20 in the `ros2` distrobox (Ubuntu 22.04, ROS 2 Humble,
-Zephyr 3.7), per [phase-581 W7](../phase-581-ros-env-vars.md). Both images are
+Zephyr 3.7), per [phase-581 W7](../archived/phase-581-ros-env-vars.md). Both images are
 the C talker (`nros_zephyr_talker_c_bringup:zephyr_zenoh`) on
 `native_sim/native/64`, built with `just zephyr build-one`.
 

@@ -1,7 +1,7 @@
 # Phase-581 W6 - measurements for the batch-2 renames
 
 Measured 2026-11-20 in the `ros2` distrobox (Ubuntu 22.04, ROS 2 Humble), per
-[phase-581 W6](../phase-581-ros-env-vars.md). "Before" is the W5 tip (the
+[phase-581 W6](../archived/phase-581-ros-env-vars.md). "Before" is the W5 tip (the
 commit that closed W5's second change), checked out as a scratch worktree
 under `/mnt/wd/nt/` and removed afterwards; "after" is the W6 working tree.
 Each side ran its own `just setup-cli` (and, before, `just
