@@ -115,6 +115,20 @@ while any bytes arrive, so under steady inbound traffic it never returns
 backend's only two ways to run the session, and both are bounded. The service client (requester) needs `uxr_buffer_request_data` to
 receive replies, same as subscribers and repliers.
 
+**A sample published before the Agent matches its writer is lost** (issue 2978). The Agent, not
+the client, matches each XRCE DataWriter to the DDS readers, and XRCE has no message that tells
+the client when that has happened (which is also why matched-only publishing is refused on XRCE:
+`refuse_matched_only_wire` in `nros-rmw-xrce-cffi/build.rs`). A VOLATILE writer keeps nothing for
+a reader that matches later, so the client is told `Ok`, the Agent acknowledges every fragment,
+and the reader never receives the sample. Load widens the window. Measured with `stress-xrce`
+(65,531-byte samples, one Agent per run, 4-core host): with 500 ms between creating the publisher
+and the first publish, 0 of 80 idle runs lost their samples, but 6 of 32 runs at a 1-minute load
+of 4 to 8 did. With 3 s, 0 of 24 runs did at the same load. A relay trace of a lost run showed
+both samples acknowledged whole and no DATA sent to the listener. This is ordinary DDS VOLATILE
+behaviour, the same as an rclcpp publisher publishing before discovery completes. The bench now
+waits `STARTUP_DELAY_MS` (default 2000) before its first publish. An application that must not
+lose its first samples needs a handshake with its reader, or TRANSIENT_LOCAL durability.
+
 ## Probe-only opaque sizes
 
 `EXECUTOR_OPAQUE_U64S` etc. derive from `nros::sizes::EXECUTOR_SIZE` via the `nros_sizes_build`
