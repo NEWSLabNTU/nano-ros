@@ -15,7 +15,7 @@ superseded-by: null
 
 **Status:** Draft (2026-12-10). The scope, goals and units (sections 0 to 2) are agreed with the user; the
 transport design (section 6) is deferred; the resolutions in section 7 are proposed. The rules of each step
-(section 3) are written step by step under phase-601, starting with S1 and S2.
+(section 3) are written step by step under phase-601; S1 and S2 are written (sections 3.1 and 3.2).
 
 This RFC builds on [RFC-0108](0108-executor-preemption-levels.md) (the callback record and preemption
 levels), [RFC-0079](0079-priority-is-allocated-not-authored.md) (priority is allocated) and
@@ -129,6 +129,163 @@ whose delay and loss come from the backend's real-time profile (section 6).
 | S8 | → assurance plan: the mode for every requirement, its mechanism and its evidence | G6 |
 
 Each step is written in seven parts: input, output, rules, totality, properties, evidence, code.
+
+### 3.1 S1 — From the SystemModel to paths and callbacks
+
+**Input M0.** The resolved SystemModel and the image's execution-time profile:
+
+- nodes N; for each node n its endpoints: publishers, subscriptions, service servers and clients, action servers and clients;
+- for each node its paths P(n). Each path p has an effective trigger τ(p), one of `Timer(f, j)` (rate f, release jitter j, absent j read as 0), `Input(E)` (a set of input endpoints E), `Once`, `Aperiodic` or `Unclassified`; an optional `sync:` policy σ(p) when |E| ≥ 2; its outputs out(p); and its `max_latency` L(p) when stated;
+- for each input endpoint e: its `arrival_curve.min_interarrival`, its `max_rate`, the rate of the topic it reads, and the platform file's reservation `(Q, P)` for it, each when stated; for a service server its `max_response`;
+- the execution-time profile W: a bound C(p) per path boundary `"<node>/<path>"`, when the image has one.
+
+**Output M1.** A set of callbacks K and the relation carries ⊆ K × Π, where Π is the set of all paths. Each callback κ has a node, a kind (timer, subscription, service server, service-client response, action server, action client), a release ρ(κ), a deadline D(κ) and an execution time C(κ):
+
+```
+ρ ::= Periodic(T, J) | Sporadic(Tmin) | Served(Q, P) | Inherited(R) | OneShot | Unanalysable(reason)
+```
+
+**Rules.**
+
+```
+  p ∈ P(n),  τ(p) = Timer(f, j)
+ ───────────────────────────────────────────────────────  [S1.R1]
+  build κ = (n, p, timer),  ρ(κ) = Periodic(1/f, j),  carries(κ, p)
+
+  e an input endpoint of n (subscription or service server)
+ ───────────────────────────────────────────────────────  [S1.R2]
+  build κ = (n, e, kind(e)),  carries(κ, p) for every p ∈ P(n) with τ(p) = Input(E), e ∈ E
+
+  κ from S1.R2,  the platform file reserves (Q, P) for e
+ ───────────────────────────────────────────────────────  [S1.R3]
+  ρ(κ) = Served(Q, P)
+
+  κ from S1.R2,  no reservation,  e.min_interarrival = Tmin
+ ───────────────────────────────────────────────────────  [S1.R4]
+  ρ(κ) = Sporadic(Tmin)
+
+  κ from S1.R2,  no reservation,  no Tmin,  a rate bound r (e.max_rate, else the topic's rate)
+ ───────────────────────────────────────────────────────  [S1.R5]
+  ρ(κ) = Sporadic(1/r)
+
+  κ from S1.R2,  none of S1.R3 to S1.R5
+ ───────────────────────────────────────────────────────  [S1.R6]
+  ρ(κ) = Unanalysable("no release bound on e")       (S3 may refine it: #6066)
+
+  k a service client of n,  I = { κ' : carries(κ', p), k ∈ out(p) }
+ ───────────────────────────────────────────────────────  [S1.R7]
+  build κ = (n, k, client-response),  ρ(κ) = Inherited(I)
+  (its period is the least among I; Unanalysable if any member of I is, or I is empty)
+
+  a an action server or client endpoint of n
+ ───────────────────────────────────────────────────────  [S1.R8]
+  build κ = (n, a, action),  ρ(κ) = Unanalysable("no release key for actions")   (#6069)
+
+  p ∈ P(n),  τ(p) = Once
+ ───────────────────────────────────────────────────────  [S1.R9]
+  build κ = (n, p, once),  ρ(κ) = OneShot,  carries(κ, p)     (out of the steady-state analysis; reported)
+
+  p ∈ P(n),  τ(p) ∈ { Aperiodic, Unclassified }
+ ───────────────────────────────────────────────────────  [S1.R10]
+  degrade: build κ = (n, p, external),  ρ(κ) = Unanalysable(τ(p)),  carries(κ, p)
+```
+
+**The deadline and the cost.** For every callback κ, with carried(κ) = { p : carries(κ, p) }:
+
+```
+  D(κ) = min( { L(p) : p ∈ carried(κ), L(p) stated }  ∪  { max_response(e) } )       when that set is non-empty
+       = T, Tmin or P                                                                 otherwise, for Periodic, Sporadic, Served (an implicit deadline)
+       = undefined                                                                    otherwise
+
+  C(κ) = Σ_{p ∈ carried(κ)} C(p)        when C(p) is known for every p ∈ carried(κ); undefined otherwise
+```
+
+**The refusal.** On a safety image (one whose contract supervises a deadline: a path carrying `supervise:`), a callback with ρ = Unanalysable refuses the build, naming the callback and the keys that would bound it. On any other image it is reported as a degradation.
+
+**Totality and determinism.** Every endpoint and every path matches exactly one of S1.R1, S1.R2, S1.R7, S1.R8, S1.R9 or S1.R10. Every callback from S1.R2 gets exactly one release, because S1.R3 to S1.R6 are tried in order and S1.R6 has no premise beyond the failure of the others. D and C are functions of carried(κ). So M1 is a function of M0 and W.
+
+**Lemmas.**
+
+- **L1.1 Coverage.** Every entity the executor can dispatch yields exactly one callback, and every path whose trigger is `Timer` or `Input` is carried by at least one callback: exactly one for a timer path and for a path with one input, one per input otherwise (RFC-0150 7.2).
+- **L1.2 Release soundness.** Under assumption A2 (every input honours its contract), the releases of κ lie within ρ(κ): consecutive releases of a Periodic callback are T apart with at most J of release jitter; those of a Sporadic one at least Tmin apart; a Served one consumes at most Q per window of P.
+- **L1.3 Deadline tightness.** D(κ) ≤ L(p) for every carried path p that states L(p). A callback is never given a looser deadline than any path it runs.
+- **L1.4 Cost conservatism.** Under assumption A1 (every C(p) bounds the real execution time), C(κ) bounds the work of any single release of κ, because one release runs at most every carried path once.
+
+**Evidence.** L1.1 and determinism: property tests over generated SystemModels (W4), comparing the callback set with the dispatch table the code generator emits. L1.2: the meaning of each key (ros-launch-manifest's contract semantics) plus trace properties on targets (W8). L1.3 and L1.4: immediate from the definitions; property tests check the code computes exactly these.
+
+**Code.** `nros-orchestration-ir::callback_record` (`callback_records`, `check_model`, `unanalysable_degradations`). Today the carry relation is implicit in the D and C computation; W4 makes it an output so the lemmas can be tested directly.
+
+### 3.2 S2 — From callbacks to the dispatch structure
+
+**Input.** M1, the callback groups each node's code declares (with their type, mutually exclusive or reentrant, and their task binding), the model's group-to-task bindings, the authored sched tasks, and the target's capability record (`SchedCaps`).
+
+**Output M2.** For every callback κ: its group g(κ), the group's type, its sched task t(κ) and the task's core c(κ); the exclusion relation excl ⊆ K × K; and the non-preemption relation NP, defined once S5 has assigned levels.
+
+**Rules.**
+
+```
+  κ belongs to a group g that n's code declares for that entity
+ ───────────────────────────────────────────────────────  [S2.R1]
+  g(κ) = g
+
+  κ is in no declared group
+ ───────────────────────────────────────────────────────  [S2.R2]
+  g(κ) = the node's default group (mutually exclusive)
+
+  g bound to an authored sched task t (code declaration or model binding)
+ ───────────────────────────────────────────────────────  [S2.R3]
+  t(κ) = t                          (an authored task is a pin: S5 bands around it)
+
+  g bound to no authored task,  the image derives its schedule
+ ───────────────────────────────────────────────────────  [S2.R4]
+  t(κ) = the derived task of S5
+
+  g bound to no task,  the image does not derive
+ ───────────────────────────────────────────────────────  [S2.R5]
+  degrade: t(κ) = the default task,  reason "no task binding"
+
+  t states core k,  the target supports affinity
+ ───────────────────────────────────────────────────────  [S2.R6]
+  c(κ) = k
+
+  t states core k,  the target does not support affinity
+ ───────────────────────────────────────────────────────  [S2.R7]
+  degrade: c(κ) = the boot core,  reason "placement not realized"      (#6068)
+
+  κ, κ' ∈ the same group g,  g mutually exclusive,  κ ≠ κ'
+ ───────────────────────────────────────────────────────  [S2.R8]
+  excl(κ, κ')
+
+  κ, κ' ∈ the same group g,  g reentrant
+ ───────────────────────────────────────────────────────  [S2.R9]
+  excl(κ, κ')        (conservative: the executor treats every group as mutually exclusive within its task)
+
+  level(κ') = level(κ),  c(κ') = c(κ),  κ' ≠ κ          (levels from S5)
+ ───────────────────────────────────────────────────────  [S2.R10]
+  NP(κ, κ')          (one worker runs a level; a started callback runs to completion)
+
+  excl(κ, κ'),  κ' less urgent than κ
+ ───────────────────────────────────────────────────────  [S2.R11]
+  NP(κ, κ')          (κ cannot start while κ' holds the group)
+```
+
+S2.R10 and S2.R11 give one non-preemption relation for both causes of blocking: sharing a worker, and sharing a mutually exclusive group. Today the code computes the two separately (#6065).
+
+**Totality and determinism.** Every callback reaches exactly one of S2.R1 and S2.R2, exactly one of S2.R3 to S2.R5, and, for a task that states a core, exactly one of S2.R6 and S2.R7. excl and NP are defined by their premises alone.
+
+**Lemmas.**
+
+- **L2.1 One home.** Every callback has exactly one group, one task and one core (the last possibly through a reported degradation).
+- **L2.2 No hidden concurrency.** Two callbacks run at the same time only if they are on different cores, or at different levels on one core with one preempting the other, and they are not related by excl.
+- **L2.3 Single blocking.** Under fixed-priority preemption between levels on one core, a release of κ is blocked by at most one release of a callback κ' with NP(κ, κ') and κ' less urgent, so its blocking is at most B(κ) = max { C(κ') : NP(κ, κ'), κ' less urgent }. This holds provided the executor checks group exclusion when it dispatches (it never starts a callback while a member of its mutually exclusive group runs), which makes a group behave as a resource under the stack resource policy.
+
+**Evidence.** L2.1 and L2.2: property tests over generated group, task and core configurations (W4). L2.3: preemption-threshold scheduling (Wang and Saksena 1999) for the worker part, and the stack resource policy (Baker 1991) for the group part, which bound blocking to one lower-priority critical section; the ROS 2 executor analyses (Casini et al. 2019) for run-to-completion dispatch. The proviso, that group exclusion is checked at dispatch, must be confirmed against the executor code (W4); if it is not, L2.3 is replaced by a sum over the group's members and S7 uses that.
+
+**Code.** Groups and bindings: `nros-orchestration-ir::entry_groups` (one map for the three build roads) and `CallbackGroupDecl`; tasks: `derive` and the sched task table; placement: `rtos_realizer` (`SchedCaps`); the two blocking terms today: `RealizedNode::blocking_us` and `levels::response_time`.
+
+### 3.3 S3 to S8
+
+Written under phase-601: S4 to S6 in W6, S7 in W7, S8 in W9. S3 (arrival propagation, #6066) follows S7.
 
 ## 4. The composition theorem
 
