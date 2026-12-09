@@ -75,7 +75,8 @@
 #     # optional: NROS_SHARED_CACHE_TIMEOUT=900  (seconds for one push)
 #     # optional: NROS_SHARED_CACHE_PULL_TIMEOUT=300  (seconds for one pull)
 #     # optional: NROS_SHARED_CACHE_PULL_DAYS=7  (manifests older than this are not pulled)
-#     # optional: NROS_SHARED_CACHE_PULL_MAX=20000  (entries one pull fetches at most)
+#     # optional: NROS_SHARED_CACHE_PULL_MAX=20000  (entries one pull fetches at most;
+#     #   0 = off; unset on a host that does not push = off, see WHO SYNCS)
 #     # optional: NROS_SHARED_CACHE_PULL_CHUNK=2000  (entries one rsync fetches)
 #     # optional: NROS_SHARED_CACHE_DIR=<local dir>  (default ~/.cache/sccache-nano-ros)
 #
@@ -104,9 +105,10 @@
 # an I/O timeout, and the whole sync has a wall timeout. Any failure prints one
 # line and exits 0, and the build then compiles from the local cache.
 #
-# WHO PUSHES: runner jobs (GITHUB_ACTIONS=true) and hosts that opt in with
-# NROS_SHARED_CACHE_PUSH=1 because they build at a shared path; every other
-# host pulls only, until W6b gives Rust keys without the checkout path.
+# WHO SYNCS: runner jobs (GITHUB_ACTIONS=true) and hosts that opt in with
+# NROS_SHARED_CACHE_PUSH=1 because they build at a shared path push AND pull.
+# Every other host does neither by default, until W6b gives Rust keys without
+# the checkout path (same_path_host; issue 3156 for the pull).
 #
 # EVICTION (user ruling, 2026-12-05: "The cache should have auto eviction
 # rules"). Locally, sccache evicts its own dir at SCCACHE_CACHE_SIZE, which
@@ -136,6 +138,21 @@ pull_wall="${NROS_SHARED_CACHE_PULL_TIMEOUT:-300}"
 sccache="${NROS_SCCACHE_REAL-$(. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/../lib/sdk-pin.sh" && nros_sdk_tool_bin_or_path sccache 2>/dev/null)}"
 
 say() { echo "shared-cache: $*" >&2; }
+
+# same_path_host: does this host build at a path other hosts share? A runner
+# job does (GITHUB_ACTIONS=true: every runner checks out at
+# /home/runner/_work/<repo>/<repo>); any other host only if its config opts in
+# (NROS_SHARED_CACHE_PUSH=1); NROS_SHARED_CACHE_PUSH=0 turns a runner off. A
+# Rust key carries the checkout path until W6b, so this one answer decides
+# both directions: whether what the host compiles is worth uploading, and
+# whether what the others upload is worth pulling.
+same_path_host() {
+    case "${NROS_SHARED_CACHE_PUSH:-}" in
+        1) return 0 ;;
+        0) return 1 ;;
+        *) [ "${GITHUB_ACTIONS:-}" = true ] ;;
+    esac
+}
 
 if [ -z "$remote" ]; then
     say "off (no NROS_SHARED_CACHE_REMOTE in $conf)"
@@ -378,6 +395,26 @@ known_remote() {
 
 case "$verb" in
     pull)
+        # WHO PULLS (issue 3156, measured on 175 on 2026-12-09). Only same-path
+        # hosts push, so every entry on the remote was compiled at the
+        # runners' path, and a Rust key from there hits nothing at a worktree
+        # path (W6: 2/452 across two paths). Pulling 20000 of them (~15 GiB)
+        # into a 30G LRU, fresh since --no-times, evicted the host's OWN
+        # working set: three gates in a row found the same 1,162,457 entries
+        # missing, each after fetching 14-20k, and an A/B of one gate each
+        # read 36.07 % hits pulling against 35.35 % not: ~400 Rust hits for
+        # up to 300 s and ~15 GiB of churn. So a host that does not push
+        # does not pull either, unless it names a NROS_SHARED_CACHE_PULL_MAX
+        # (C/C++ objects, whose keys basedirs does strip, are the one thing it
+        # could still gain). NROS_SHARED_CACHE_PULL_MAX=0 turns any host off.
+        if [ "${NROS_SHARED_CACHE_PULL_MAX:-}" = 0 ]; then
+            say "pull: off (NROS_SHARED_CACHE_PULL_MAX=0)"
+            exit 0
+        fi
+        if ! same_path_host && [ -z "${NROS_SHARED_CACHE_PULL_MAX:-}" ]; then
+            say "pull: off on a worktree-path host (the remote holds runner-path entries, which hit nowhere else until W6b; NROS_SHARED_CACHE_PULL_MAX=<n> pulls anyway)"
+            exit 0
+        fi
         restart=0
         if busy; then
             say "a compiler is running: pulling without restarting the sccache server"
@@ -488,15 +525,12 @@ case "$verb" in
         # pushed sent ~250 GiB a day, the runners 26.5 GiB in all. Data goes
         # up only from a runner job (GITHUB_ACTIONS=true) or a host whose
         # config opts in because it builds at a shared path
-        # (NROS_SHARED_CACHE_PUSH=1); every other host pulls, and reports
-        # its cross-host hits above. NROS_SHARED_CACHE_PUSH=0 turns a runner off.
-        case "${NROS_SHARED_CACHE_PUSH:-}" in
-            1) push_on=1 ;;
-            0) push_on=0 ;;
-            *) [ "${GITHUB_ACTIONS:-}" = true ] && push_on=1 || push_on=0 ;;
-        esac
-        if [ "$push_on" = 0 ]; then
-            say "push: pull-only host (entries from a worktree path hit nowhere else until W6b; NROS_SHARED_CACHE_PUSH=1 opts a same-path host in)"
+        # (NROS_SHARED_CACHE_PUSH=1), the same_path_host test the pull uses;
+        # every other host sends no data, and still reports its hits above
+        # (a cross-host one only if NROS_SHARED_CACHE_PULL_MAX made it pull).
+        # NROS_SHARED_CACHE_PUSH=0 turns a runner off.
+        if ! same_path_host; then
+            say "push: no data from a worktree-path host (entries from a worktree path hit nowhere else until W6b; NROS_SHARED_CACHE_PUSH=1 opts a same-path host in)"
             keep_stamp "$stamp"; clear_local_records
             rm -f "$hits" "$xhits" "$list"
             exit 0
