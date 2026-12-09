@@ -58,9 +58,49 @@ Measured before R1 and after R4. Each item says which metric it moves.
     finds no remaining rule that a code change needs a local full gate.
     CLAUDE.md still carries four such lines. They are left for the user, and
     the pull request quotes them.
-  - Open: local time-to-push, before (`just ci gate`) and after
-    (`just ci quick`), warm, on one host, for a docs-only, a leaf-crate and a
-    core-crate diff.
+- **Progress (2026-12-09, nros 139):** a first half on 139 (docs `ci quick`
+  109 s, docs `ci gate` 304 s, leaf `ci quick` 183 s). 139's host load kept
+  moving under the rest, so the full set below was measured on one quieter
+  host instead.
+  - A core-crate diff needs `just setup-cli` before either command passes:
+    `nros-core` is in the CLI's source closure, so the edit stales the in-tree
+    CLI. `ci gate` then refuses at its `cli-fresh` precondition and runs
+    nothing, and `ci quick`'s `check fast` goes red on the gates that call the
+    CLI. That rebuild is part of a core diff's time-to-push and is timed
+    separately.
+  - A scratch commit under `packages/` without a changelog fragment or a
+    `Changelog: none` trailer is red under both commands
+    (`changelog-required`), as it should be.
+- **Progress (2026-12-10, nros 139 with nros 243):** local time-to-push at
+  f3e2c0f727 on nros 243's host (Ryzen 9950X, 16 cores / 32 threads, 60 GiB),
+  with the shared `sccache` on. Each diff is a one-line comment in a scratch
+  commit. Each timed run follows a warm-up run of the same command on a
+  different comment, so it rebuilds only what the diff touches. Times are
+  seconds, timed [warm-up]; load1 is the host's one-minute load average
+  during the timed run [warm-up].
+
+  | Diff | `just ci quick` | load1 | `just ci gate` | load1 |
+  | --- | --- | --- | --- | --- |
+  | docs only (`docs/roadmap/`) | 118.5 [134.4] | 11.6 [5.8] | 126.3 [126.1] ¹ | 11.8 [13.0] |
+  | leaf crate (`nros-board-linux`) | 120.4 [139.8] | 11.0 [12.2] | 1951.5 [2337.9] | 6.3 [13.4] |
+  | core crate (`nros-core`) ² | 648.1 [599.4] | 5.3 [10.2] | 2215.3 [2240.4] | 8.1 [8.6] |
+
+  1. A docs-only `ci gate` on the dev lane runs `check fast` alone.
+  2. Plus `just setup-cli` first: 17.0 [16.7] s before `ci quick`, 17.5
+     [17.6] s before `ci gate`.
+
+  - `ci quick` on a core diff runs `check fast`, clippy on `nros-core`, and
+    nextest over `rdeps(=nros-core)`: 4,492 tests in 418 s. On a leaf diff it
+    runs 10 tests. `ci gate` runs its 822 steps either way (a docs-only
+    `check fast` is 725), and they take 1,922 s (leaf) and 2,188 s (core).
+  - So a leaf diff reaches push in about 2 min instead of 33 min, and a core
+    diff in about 11 min instead of 37 min.
+  - Other users' jobs held load1 between 5 and 13 throughout, so each number
+    carries its load1. A first set with `sccache` off gave the same shape:
+    `ci gate` 1911.5 s (leaf) and 2781.5 s (core), `ci quick` 120.7 s and
+    626.5 s.
+  - Left for the acceptance: the merge-queue ejection rate over the two weeks
+    after the policy change.
 
 ### W2 — R1: nextest filtersets for Rust selection (D2)
 
@@ -90,8 +130,25 @@ Measured before R1 and after R4. Each item says which metric it moves.
     that reaches it, and two seeds union. Its negative control runs the same
     cases with `package(=x)`, which must fail the core case. A mutant
     `rdeps()` that returns the seeds alone turns the gate red.
-  - Open: the live count, `cargo nextest list -E` for both filters, checked
-    against `--explain`.
+- **Progress (2026-12-09, nros 139):** the live count, at 6e529c9d61, with the
+  flags and exclusions `just ci quick` uses (`cargo nextest list
+  --cargo-profile nros-relwithdebinfo --locked`, without `nros-tests` and the
+  two xrce-cffi shims):
+
+  | Filter | Packages with tests | Tests |
+  | --- | --- | --- |
+  | `all()` | 49 (of 69 listed) | 2,897 |
+  | `rdeps(=nros-board-linux)` | 1 (`nros-board-linux`) | 10 |
+  | `rdeps(=nros-core)` | 25 | 2,328 |
+
+  - Checked against `--explain` at the same commit: the leaf selects 1 of 74
+    members, itself; `nros-core` selects 43, and after the 3 the unit lane
+    excludes, 40, of which 25 have tests. Those 25 are exactly the packages
+    nextest selects, with no difference in either direction.
+  - Listing is cheap next to a run: about 26 s for `all()` warm and about 1 s
+    for each filter.
+  - Both acceptance cases hold: the leaf runs its own tests only, and the core
+    crate runs every dependent that has tests.
 
 ### W3 — R1: labels and `/claim` on GitHub (D3)
 
