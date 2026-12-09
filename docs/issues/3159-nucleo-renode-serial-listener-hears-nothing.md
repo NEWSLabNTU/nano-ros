@@ -83,7 +83,8 @@ so the statics shrank by 1,344 B between the two builds.
 The same image (`nros build nucleo_serial` in `examples/zephyr/c/talker`) was
 built at `7f69fab59b` (the failing run) and at `a0f3e0ee48`, the commit before
 phase-581 W9 and before 601f476186, where the board's `prj.conf` still set
-`CONFIG_NROS_ZEPHYR_STACKS_IN_DTCM=y` and the cell last ran.
+`CONFIG_NROS_ZEPHYR_STACKS_IN_DTCM=y`. (`a0f3e0ee48` was assumed here to be
+the last green; it is not, see "Where the cell last passed" below.)
 
 - **`.config`:** identical except for retired-spelling guard symbols the new
   build defines as `-1` (`CONFIG_NROS_ZEPHYR_TASK_STACK_SIZE`,
@@ -100,8 +101,36 @@ phase-581 W9 and before 601f476186, where the board's `prj.conf` still set
   in the new build, which is the arena's 1,344 B growth.
 
 So 601f476186 builds the image the old `prj.conf` built, and the stack and
-heap placement is unchanged. The cause is in code that changed between
-`a0f3e0ee48` and `7f69fab59b`, not in the board's configuration.
+heap placement is unchanged. The cause is in code, not in the board's
+configuration.
+
+## Where the cell last passed
+
+Measured on 133 (2026-12-09): the image stalls only with a matched subscriber,
+spinning in Zephyr's `uart_stm32` TX fill under zenoh-pico's UART ISR, and
+`a0f3e0ee48` stalls the same way. Reverting `00b64e0c02` does not fix it.
+
+From the tier-2 job logs of every `run-matrix` run from 2026-11-28 to
+2026-12-08:
+
+- **Last pass on main's line:** run 46701731305 at `b489f2b76b`
+  (2026-12-01), in 8.1 s, on the 118 runner. Every earlier main pass was on
+  118 too, in 6.8 to 8.8 s.
+- **No verdict from `b489f2b76b` to the stall:** the 12-02 runs were
+  cancelled, and 12-03 did not run the cell. The 12-04, 12-05 and 12-08
+  dispatch runs failed it in about 1 s, the period with no Zephyr leaf
+  fixtures (its staleness and RAM-budget siblings fail the same way), which is
+  not this stall.
+- **The stall (about 132 s):** `7b9ad3835a` (12-07) and `7f69fab59b`
+  (12-08), both on the 241 runner.
+- **Not the runner:** `release/nros12` passed this cell on the 241 runner in
+  runs 47015632961 (12-03) and 47630446431 (12-06), and that branch forks main at
+  `7b81934ce6` (2026-12-01 20:52Z), just after `b489f2b76b`. Every run on both
+  runners resolved the same router path,
+  `/opt/ros/humble/lib/rmw_zenoh_cpp/rmw_zenohd`. The log does not print its
+  package version.
+
+So the change is in `b489f2b76b..a0f3e0ee48`.
 
 ## Next step
 
@@ -111,9 +140,10 @@ below its disk floor for this work.
 1. Done above: the `.config` and the layout match.
 2. Boot it in the twin with the Renode monitor attached, and read the PC, and
    any fault, once the console goes quiet. That tells a hang from a fault.
-3. Boot the `a0f3e0ee48` image the same way. If it is heard, bisect the
-   boot over `a0f3e0ee48..7f69fab59b` (601f476186 is needed from W9 on for
-   the image to configure, so cherry-pick it onto each W9-or-later step).
+3. Bisect the boot over `b489f2b76b..a0f3e0ee48` (both before phase-581 W9,
+   so no 601f476186 cherry-pick is needed). If `b489f2b76b` also stalls on the
+   bisect host, boot the `release/nros12` tree run 47630446431 passed on, to
+   tell a host difference from a code change.
 4. Keep the router's serial-side log (`ROUTER_SESSION_LOG_FILTER`) for the
    run, so it is clear whether any frame after the session open reached the
    router.
