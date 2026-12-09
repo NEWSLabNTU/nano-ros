@@ -11,6 +11,7 @@
       "walk_basis": "cycle_bound"
     }
   ],
+  "drift_fall_pct": 5,
   "drift_rise_pct": 2,
   "fallback_rust_main_stack": 32768,
   "frame_allow": [

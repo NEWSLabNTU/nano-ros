@@ -4244,6 +4244,18 @@ def drift_rise_pct(doc: dict) -> int:
     return v
 
 
+def drift_fall_pct(doc: dict) -> int:
+    """The table's fall band (issue 3028): a walk more than this percent BELOW
+    a row's recorded max is work to do, reported in the drift lane's job
+    summary, never a failure. Wider than `drift_rise_pct`, because a per-cycle
+    bound re-cuts its cycle a few KB either way."""
+    v = doc.get("drift_fall_pct")
+    if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+        raise SystemExit("nros-stack-floor: config/stack-floors.toml has no "
+                         "`drift_fall_pct` (a non-negative integer percent)")
+    return v
+
+
 _WALK_BASES = ("exact", "cycle_bound")
 
 
@@ -4265,11 +4277,18 @@ def row_walk(row: dict, role: dict) -> tuple[int, list[str]]:
     return depth, []
 
 
-def static_drift(row: dict, walk: int, rise_pct: int) -> tuple[str, list[str]]:
+def static_drift(row: dict, walk: int, rise_pct: int,
+                 fall_pct: int | None = None) -> tuple[str, list[str]]:
     """Compare a fresh walk with an `[[observed]]` or `[[drift]]` row's
-    recorded `static`. Returns ("ok" | "note" | "fail", lines). One rule for
-    every lane that re-walks a row (the nightly drift check, the merge-queue
-    step and the twin lane).
+    recorded `static`. Returns ("ok" | "note" | "work" | "fail", lines). One
+    rule for every lane that re-walks a row (the nightly drift check, the
+    merge-queue step and the twin lane).
+
+    With `fall_pct`, a walk more than that percent BELOW the recorded `static` is
+    "work" (issue 3028): it fails nothing, but the row's recorded max is now
+    far enough above the walk that a real rise of up to the gap passes
+    unseen, so the lane lists it in its job summary to be re-measured.
+    Without it, every fall is a note, as before.
 
     The recorded max is max(static, walk_floor): `walk_floor` is the largest
     walk anyone saw (codegen itself differs by checkout path; the nucleo
@@ -4307,13 +4326,24 @@ def static_drift(row: dict, walk: int, rise_pct: int) -> tuple[str, list[str]]:
                         f"recorded max {basis} B (more than drift_rise_pct = {rise_pct} %). "
                         "A template stamped from the row is below the walk, so a fresh "
                         "project refuses to build"] + how
+    # The fall band is under the recorded `static`, not the recorded max: a
+    # `walk_floor` is a walk somebody saw on another checkout, so a walk below
+    # it but at `static` is the row as recorded.
+    if fall_pct is not None and walk * 100 < rec * (100 - fall_pct):
+        return "work", [f"  WORK: {key}: the walk FELL to {walk} B, {pct:+.1f} % under the "
+                        f"recorded static {rec} B (more than drift_fall_pct = {fall_pct} %). "
+                        "Nothing fails, but until the row is re-measured a rise of up to "
+                        f"{basis - walk} B passes this check unseen (issue 3028)",
+                        "    re-measure: set `static` to the walk (with the date, host and "
+                        "main in `method`), retire a `walk_floor` above it, then"] + how[1:]
     if delta > 0:
         return "note", [f"  note: {key}: the walk rose {delta:+d} B ({pct:+.1f} %): recorded "
                         f"{rec} B, walked {walk} B, within {rise_pct} % of the recorded max "
                         f"{basis} B, which a template's stamped stack carries"]
     return "note", [f"  note: {key}: the walk fell {delta:+d} B ({pct:+.1f} %): recorded "
                     f"{rec} B, walked {walk} B. A fall never fails (the walk re-cuts its "
-                    "call cycle); re-measure the row to reclaim the RAM if the fall is real"]
+                    "call cycle)" + ("" if fall_pct is None else
+                                     f", and this one is within drift_fall_pct = {fall_pct} %")]
 
 
 def validate_table(doc: dict, issue_ids: set[str], root: Path | None = None) -> list[str]:
@@ -4327,6 +4357,14 @@ def validate_table(doc: dict, issue_ids: set[str], root: Path | None = None) -> 
     if isinstance(dr, bool) or not isinstance(dr, int) or dr < 0:
         problems.append("`drift_rise_pct` (a non-negative integer percent: the drift "
                         "check's tolerance, which `nros new`'s stamp carries) is missing")
+    df = doc.get("drift_fall_pct")
+    if isinstance(df, bool) or not isinstance(df, int) or df < 0:
+        problems.append("`drift_fall_pct` (a non-negative integer percent: how far a walk "
+                        "may fall under a row before the drift lane lists the row as work, "
+                        "issue 3028) is missing")
+    elif isinstance(dr, int) and not isinstance(dr, bool) and df <= dr:
+        problems.append(f"`drift_fall_pct` ({df}) must be wider than `drift_rise_pct` ({dr}): "
+                        "a per-cycle bound re-cuts its cycle a few KB either way (issue 3028)")
     mf = doc.get("max_frame")
     if isinstance(mf, bool) or not isinstance(mf, int) or mf <= 0:
         problems.append("`max_frame` (the largest single stack frame our own code may "
@@ -5790,11 +5828,11 @@ def self_test() -> int:
     # issue 2815 -- the frame cap and its allow rows
     check("table: a missing max_frame is a problem",
           any("max_frame" in x for x in validate_table(
-              {"schema": 2, "margin_pct": 10, "drift_rise_pct": 2,
+              {"schema": 2, "margin_pct": 10, "drift_rise_pct": 2, "drift_fall_pct": 5,
                "fallback_rust_main_stack": 32768}, set())))
     check("table: a [[frame_allow]] row without a reason is a problem",
           any("frame_allow" in x for x in validate_table(
-              {"schema": 2, "margin_pct": 10, "drift_rise_pct": 2,
+              {"schema": 2, "margin_pct": 10, "drift_rise_pct": 2, "drift_fall_pct": 5,
                "fallback_rust_main_stack": 32768, "max_frame": 4096,
                "frame_allow": [{"match": "x"}]}, set())))
     gb = Graph(frames={"small": 4096, "big": 65536, "mid": 9000, "dropped": 99999},
@@ -6711,14 +6749,14 @@ def self_test() -> int:
           {"r1", "w1", "r2", "w2"} <= gu.edges.get("slot0", set()))
 
     # issue 2402 — under `bind` a measured peak is an [[observed]] row, never an allowance.
-    vt = {"schema": 2, "margin_pct": 10, "drift_rise_pct": 2, "fallback_rust_main_stack": 32768, "max_frame": 4096, "indirect": {"zenoh": {"mode": "bind"}},
+    vt = {"schema": 2, "margin_pct": 10, "drift_rise_pct": 2, "drift_fall_pct": 5, "fallback_rust_main_stack": 32768, "max_frame": 4096, "indirect": {"zenoh": {"mode": "bind"}},
           "allowance": [{"image": "a@b", "rmw": "zenoh", "target": "t", "role": "OPEN",
                          "bytes": 0, "issue": "2402", "reason": "r",
                          "measured": {"peak": 1, "static": 1, "method": "m", "issue": "2402"},
                          "shape": {"NROS_ENTITY_MAX_PUBLISHERS": 1}}]}
     check("bind: an allowance under a bind rmw is refused",
           any("[[observed]]" in p for p in validate_table(vt, set())))
-    vo = {"schema": 2, "margin_pct": 10, "drift_rise_pct": 2, "fallback_rust_main_stack": 32768, "max_frame": 4096, "indirect": {"zenoh": {"mode": "bind"}},
+    vo = {"schema": 2, "margin_pct": 10, "drift_rise_pct": 2, "drift_fall_pct": 5, "fallback_rust_main_stack": 32768, "max_frame": 4096, "indirect": {"zenoh": {"mode": "bind"}},
           "observed": [{"image": "a@b", "rmw": "zenoh", "target": "t", "role": "OPEN",
                         "peak": 100, "static": 150, "walk_basis": "exact", "method": "m",
                         "issue": "2402", "shape": {"NROS_ENTITY_MAX_PUBLISHERS": 1}}]}
@@ -6742,7 +6780,7 @@ def self_test() -> int:
     check("walk_floor not above static is refused",
           any("must be an integer above" in p for p in validate_table(vo, set())))
     # Issue 2834 -- a host image's row: a peak, no walk.
-    vu = {"schema": 2, "margin_pct": 10, "drift_rise_pct": 2, "fallback_rust_main_stack": 32768, "max_frame": 4096,
+    vu = {"schema": 2, "margin_pct": 10, "drift_rise_pct": 2, "drift_fall_pct": 5, "fallback_rust_main_stack": 32768, "max_frame": 4096,
           "observed": [{"image": "h@threadx-linux", "rmw": "zenoh", "target": "x86_64-unknown-linux-gnu",
                         "role": "OPEN", "peak": 20000, "unwalked": "host libc", "method": "m",
                         "issue": "2834", "shape": {"NROS_ENTITY_MAX_PUBLISHERS": 1}}]}
@@ -6757,7 +6795,7 @@ def self_test() -> int:
     vu["observed"][0]["unwalked"] = "host libc"
 
     # A [[drift]] row: the walk alone, held by the drift check, enforced nowhere.
-    vd = {"schema": 2, "margin_pct": 10, "drift_rise_pct": 2, "fallback_rust_main_stack": 32768, "max_frame": 4096,
+    vd = {"schema": 2, "margin_pct": 10, "drift_rise_pct": 2, "drift_fall_pct": 5, "fallback_rust_main_stack": 32768, "max_frame": 4096,
           "drift": [{"image": "c@d", "rmw": "zenoh", "target": "t", "role": "OPEN",
                      "static": 130, "walk_basis": "cycle_bound", "method": "m", "issue": "2653"}]}
     check("drift: a complete row validates", validate_table(vd, set()) == [])
@@ -7296,7 +7334,7 @@ def self_test() -> int:
     check("no allowance: static + margin", floor_formula(3592, 0, 0) == 3592)
     check("a negative allowance lowers the floor", floor_formula(24312, -12616, 10) == 12872)
     check("the floor never goes below zero", floor_formula(100, -500, 10) == 0)
-    good = {"schema": 2, "margin_pct": 10, "drift_rise_pct": 2, "fallback_rust_main_stack": 32768, "max_frame": 4096,
+    good = {"schema": 2, "margin_pct": 10, "drift_rise_pct": 2, "drift_fall_pct": 5, "fallback_rust_main_stack": 32768, "max_frame": 4096,
             "policy": [{"kind": "cut", "match": "panicking", "reason": "diverges"},
                        {"kind": "external", "match": "3mem6memcpy", "reason": "leaf"}],
             "allowance": [{"image": "img", "rmw": "zenoh", "target": "t", "role": "OPEN",
@@ -7568,6 +7606,28 @@ def self_test() -> int:
           and "101000" in static_drift(wrow, 103020, 2)[1][0])
     check("static drift: a rise past walk_floor + tolerance fails",
           static_drift(wrow, 103021, 2)[0] == "fail")
+    # Issue 3028: with a fall band, a fall beyond it is work, never a failure;
+    # a fall within it is still a note; without one, every fall is a note.
+    for walk, want in ((96000, "note"), (95000, "note"), (94999, "work"), (60000, "work")):
+        check(f"static drift: with a 5 % fall band, walk {walk} B against 100000 B is {want}",
+              static_drift(drow, walk, 2, 5)[0] == want)
+    check("static drift: without a fall band, a deep fall is still a note",
+          static_drift(drow, 60000, 2)[0] == "note")
+    check("static drift: the fall band is under `static`, so a walk_floor above it is no work",
+          static_drift(dict(drow, walk_floor=110000), 96000, 2, 5)[0] == "note")
+    check("static drift: fall work counts the gap to the recorded max, walk_floor included",
+          "20000 B" in static_drift(dict(drow, walk_floor=110000), 90000, 2, 5)[1][0])
+    _, fl = static_drift(drow, 90000, 2, 5)
+    check("static drift: fall work names the row, the gap and the re-measure commands",
+          "t/rust/zenoh@b OPEN" in fl[0] and "10000 B" in fl[0]
+          and any("--sync-json" in x for x in fl))
+    check("static drift: an upper-bound row's fall is work too",
+          static_drift(urow, 90000, 2, 5)[0] == "work")
+    check("static drift: the table must state drift_fall_pct, wider than drift_rise_pct",
+          any("drift_fall_pct" in p_ for p_ in validate_table(
+              {"schema": 2, "margin_pct": 10, "drift_rise_pct": 2}, set()))
+          and any("wider" in p_ for p_ in validate_table(
+              {"schema": 2, "margin_pct": 10, "drift_rise_pct": 2, "drift_fall_pct": 2}, set())))
     check("static drift: the table must state drift_rise_pct",
           any("drift_rise_pct" in p_ for p_ in validate_table(
               {"schema": 2, "margin_pct": 10}, set())))

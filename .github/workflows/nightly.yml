@@ -1226,7 +1226,9 @@ jobs:
   # `nros new` for a template key, the in-tree bringup for a bringup key) and
   # holds the walk to the row: a rise of more than `drift_rise_pct` over the
   # row's recorded max fails, naming the row and the re-measure commands; a
-  # smaller rise, and any fall, is a note. Nightly, not on the
+  # smaller rise, and a fall within `drift_fall_pct`, is a note; a deeper fall
+  # is listed in the job summary as a row to re-measure, without failing
+  # (issue 3028). Nightly, not on the
   # merge lane: four image builds cost minutes, and a day is soon enough.
   stack-floor-drift:
     # No `needs:` — issue 1029; same gate as zephyr-example-matrix.
