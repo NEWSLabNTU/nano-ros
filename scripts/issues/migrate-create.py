@@ -384,10 +384,11 @@ def board_stage(plan: list[dict], done: dict, repo: str, pause: float = 1.0) -> 
     same hour as ~300 creations and the attach stage, and a GraphQL error
     stops it with the resume hint rather than a bare traceback.
     """
+    at = [None]
     try:
-        return _board_stage(plan, done, repo, pause)
+        return _board_stage(plan, done, repo, pause, at)
     except (RuntimeError, SystemExit) as e:
-        print(f"migrate-create: STOP in the board stage: {e}\n"
+        print(f"migrate-create: STOP in the board stage at {at[0] or 'the board read'}: {e}\n"
               "  Re-run the same command to resume; items already on the board are skipped.",
               file=sys.stderr)
         return 1
@@ -402,7 +403,7 @@ VALUES = """ fieldValues(first: 30) { nodes {
               } }"""
 
 
-def _board_stage(plan: list[dict], done: dict, repo: str, pause: float) -> int:
+def _board_stage(plan: list[dict], done: dict, repo: str, pause: float, at: list) -> int:
     import importlib.util
     spec = importlib.util.spec_from_file_location("board_status",
                                                   ROOT / "scripts/ci/board-status.py")
@@ -419,6 +420,7 @@ def _board_stage(plan: list[dict], done: dict, repo: str, pause: float) -> int:
         if r["kind"] not in ("tracking", "work-item"):
             continue
         num = done[key(r)]["number"]
+        at[0] = f"{key(r)} (#{num})"
         # Ask the issue for its item on THIS board first: addProjectV2ItemById
         # refuses an issue already on the board ("Content already exists in
         # this project"), and the board's Auto-add workflow puts every
