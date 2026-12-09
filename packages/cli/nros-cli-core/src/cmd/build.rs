@@ -11930,17 +11930,26 @@ pub(crate) fn collect_images(
         // this point went with the table.
         let sys: crate::orchestration::cargo_metadata_schema::SystemToml =
             toml::from_str(&text).wrap_err_with(|| format!("parsing {}", system_toml.display()))?;
-        out.push((
-            pkg.name.clone(),
-            pkg.dir.clone(),
-            plan::ImageSet {
-                images: effective_images(&sys),
-                defaults: sys.image_defaults.clone(),
-                default_images: sys.system.default_images.clone(),
-            },
-        ));
+        out.push((pkg.name.clone(), pkg.dir.clone(), image_set(&sys)));
     }
     Ok(out)
+}
+
+/// The `[image.*]` half of one parsed `system.toml`: every image with its RMW
+/// resolved ([`effective_images`]), and `[image_defaults]` beside them for
+/// [`plan::all_images`] to fold in. `nros build` reads a bringup's images
+/// through this, and so does `nros setup --workspace`, so the two cannot
+/// disagree about which board an image builds for (issue 3154: setup read
+/// `[image.<id>] board` alone and planned nothing for an image whose board
+/// is `[image_defaults]`'s).
+pub(crate) fn image_set(
+    sys: &crate::orchestration::cargo_metadata_schema::SystemToml,
+) -> plan::ImageSet {
+    plan::ImageSet {
+        images: effective_images(sys),
+        defaults: sys.image_defaults.clone(),
+        default_images: sys.system.default_images.clone(),
+    }
 }
 
 /// phase-398 W3 — resolve every `<depend>` a workspace declares, or fail.
