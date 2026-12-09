@@ -7334,26 +7334,41 @@ mod probe_kind_tests {
     }
 }
 
-/// One deploy target a workspace declares.
 /// phase-517 W4 — the `(index board key, rmw)` pairs a workspace's images
 /// need, through W3's one join, plus one line per image that cannot be planned.
+///
+/// Issue 3154 — over the packages `nros build` discovers (`packages`, the
+/// discovery `run_workspace_install` already runs for its `<depend>` check),
+/// each image read through [`deploy_targets`], i.e. through `nros build`'s own
+/// fold of `[image_defaults]`. Before, an image whose board was
+/// `[image_defaults]`'s (the shape of an owned entry's images, several images
+/// sharing one board) planned nothing, so neither its board's nor the census
+/// host's sources were fetched.
 fn workspace_boards(
     index: &SdkIndex,
-    ws: &std::path::Path,
+    packages: &[cargo_nano_ros::provider_scan::WorkspacePackage],
     sdk_root: Option<&std::path::Path>,
 ) -> (Vec<(String, Option<String>)>, Vec<String>) {
     let catalog =
         sdk_root.and_then(|r| crate::orchestration::board_descriptor::BoardCatalog::load(r).ok());
     let mut boards: Vec<(String, Option<String>)> = Vec::new();
     let mut problems = Vec::new();
-    for f in workspace_package_xmls(ws) {
-        let Some(sys_path) = f.parent().map(|d| d.join("system.toml")) else {
+    for pkg in packages {
+        let sys_path = pkg.dir.join("system.toml");
+        if !sys_path.is_file() {
             continue;
+        }
+        let targets = match nros_system_include::read_to_string(&sys_path)
+            .map_err(|e| e.to_string())
+            .and_then(|sys| deploy_targets(&sys, catalog.as_ref()))
+        {
+            Ok(t) => t,
+            Err(why) => {
+                problems.push(format!("{}: {why}", sys_path.display()));
+                continue;
+            }
         };
-        let Ok(sys) = nros_system_include::read_to_string(&sys_path) else {
-            continue;
-        };
-        for t in deploy_targets(&sys, catalog.as_ref()) {
+        for t in targets {
             let word = t.board.clone().unwrap_or_else(|| t.deploy.clone());
             if word.contains("esp32") {
                 // Dormant (issue 1525): not provisioned, and not a reason to
@@ -7438,7 +7453,7 @@ fn run_workspace_install(
     if args.check {
         return Ok(());
     }
-    let (boards, problems) = workspace_boards(index, ws, root.as_deref());
+    let (boards, problems) = workspace_boards(index, &found.packages, root.as_deref());
     if !problems.is_empty() {
         bail!(
             "nros setup: {} image(s) in {} cannot be provisioned:\n  {}",
@@ -7580,6 +7595,7 @@ fn rust_image_prereqs(
     out
 }
 
+/// One deploy target a workspace declares.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
 struct DeployTarget {
     deploy: String,
@@ -7587,7 +7603,8 @@ struct DeployTarget {
     rmw: Option<String>,
 }
 
-/// The deploy targets a `system.toml` declares: one per `[image.<id>]`.
+/// The deploy targets a `system.toml` declares: one per `[image.<id>]` that
+/// names a board, directly or through `[image_defaults]`.
 ///
 /// phase-445 W3b (RFC-0098 D3/D5) — this read `<nano_ros deploy=".."
 /// board=".." rmw=".."/>` off each package.xml until that tuple was retired. A
@@ -7596,39 +7613,36 @@ struct DeployTarget {
 /// board catalog (`leaf_system::deploy_token`, the same derivation the C/C++
 /// `find_package(nano_ros)` uses), and a board that IS its deploy family
 /// (`linux`, `zephyr`) reports no separate board, as the tuple's
-/// `deploy="native"` did. RMW: `[image] rmw` over `[system] rmw`.
+/// `deploy="native"` did.
+///
+/// Issue 3154 — the images are `nros build`'s (`build::image_set`, folded by
+/// `plan::all_images`): board and RMW each `[image.<id>]` over
+/// `[image_defaults]`, RMW then `[system] rmw`, then the default. This read
+/// `[image.<id>] board` and `rmw` alone, so an image naming only its `entry`
+/// under a shared `[image_defaults] board` planned nothing. A file the schema
+/// refuses is an `Err`, as `nros build` refuses it.
 fn deploy_targets(
     system_toml: &str,
     catalog: Option<&crate::orchestration::board_descriptor::BoardCatalog>,
-) -> Vec<DeployTarget> {
-    let Ok(doc) = system_toml.parse::<toml::Table>() else {
-        return Vec::new();
-    };
-    let sys_rmw = doc
-        .get("system")
-        .and_then(|s| s.get("rmw"))
-        .and_then(|r| r.as_str())
-        .map(str::to_string);
+) -> std::result::Result<Vec<DeployTarget>, String> {
+    let sys: crate::orchestration::cargo_metadata_schema::SystemToml =
+        toml::from_str(system_toml).map_err(|e| e.to_string())?;
+    let set = crate::cmd::build::image_set(&sys);
     let mut out = Vec::new();
-    let Some(images) = doc.get("image").and_then(|i| i.as_table()) else {
-        return out;
-    };
-    for img in images.values() {
-        let Some(board) = img.get("board").and_then(|b| b.as_str()) else {
+    for (_, _, _, img) in
+        crate::builder::plan::all_images(&[(String::new(), std::path::PathBuf::new(), set)])
+    {
+        let Some(board) = img.board else {
             continue;
         };
-        let deploy = crate::cmd::leaf_system::deploy_token(catalog, board);
+        let deploy = crate::cmd::leaf_system::deploy_token(catalog, &board);
         out.push(DeployTarget {
-            board: (board != deploy).then(|| board.to_string()),
+            board: (board != deploy).then(|| board.clone()),
             deploy,
-            rmw: img
-                .get("rmw")
-                .and_then(|r| r.as_str())
-                .map(str::to_string)
-                .or_else(|| sys_rmw.clone()),
+            rmw: img.rmw,
         });
     }
-    out
+    Ok(out)
 }
 
 /// `nros setup --workspace <path>` — provision from what the workspace declares.
@@ -7714,9 +7728,10 @@ fn run_workspace_scan(
         if let Some(sys) = f
             .parent()
             .map(|d| d.join("system.toml"))
-            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|p| nros_system_include::read_to_string(p).ok())
         {
-            for t in deploy_targets(&sys, catalog.as_ref()) {
+            // A refused file is reported by the install below, which stops on it.
+            for t in deploy_targets(&sys, catalog.as_ref()).unwrap_or_default() {
                 *targets.entry(t).or_default() += 1;
             }
         }
@@ -8060,8 +8075,9 @@ mod workspace_scan_tests {
             .nth(3)
             .expect("repo root");
         let index = SdkIndex::load(&root.join("nros-sdk-index.toml")).expect("index");
-        let (boards, problems) =
-            workspace_boards(&index, &root.join("examples/workspaces/c"), Some(root));
+        let found = crate::builder::discover::discover(&root.join("examples/workspaces/c"), &[])
+            .expect("discover");
+        let (boards, problems) = workspace_boards(&index, &found.packages, Some(root));
         assert!(problems.is_empty(), "unplannable images: {problems:?}");
         assert!(!boards.is_empty(), "the C workspace declares images");
         for (key, _) in &boards {
@@ -8112,7 +8128,7 @@ mod workspace_scan_tests {
         let sys = "[system]\nname = \"t\"\nrmw = \"zenoh\"\ndomain_id = 0\n\n\
                    [image.rv-virt-threadx]\nboard = \"rv-virt-threadx\"\n";
         let catalog = shipped_catalog();
-        let got = deploy_targets(sys, Some(&catalog));
+        let got = deploy_targets(sys, Some(&catalog)).unwrap();
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].deploy, "threadx");
         assert_eq!(got[0].board.as_deref(), Some("rv-virt-threadx"));
@@ -8127,7 +8143,7 @@ mod workspace_scan_tests {
         let sys = "[system]\nname = \"t\"\nrmw = \"zenoh\"\ndomain_id = 0\n\n\
                    [image.linux]\nboard = \"linux\"\nrmw = \"cyclonedds\"\n";
         let catalog = shipped_catalog();
-        let got = deploy_targets(sys, Some(&catalog));
+        let got = deploy_targets(sys, Some(&catalog)).unwrap();
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].deploy, "linux");
         assert_eq!(got[0].board, None);
@@ -8138,17 +8154,114 @@ mod workspace_scan_tests {
     /// guessed.
     #[test]
     fn no_catalog_passes_the_board_through() {
-        let got = deploy_targets("[image.x]\nboard = \"my-board\"\n", None);
+        let got =
+            deploy_targets(&format!("{HEADER}[image.x]\nboard = \"my-board\"\n"), None).unwrap();
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].deploy, "my-board");
         assert_eq!(got[0].board, None);
     }
 
-    /// A system.toml with no image contributes nothing rather than a default.
+    /// A system.toml with no image contributes nothing rather than a default,
+    /// and one `nros build` would refuse is refused here too.
     #[test]
     fn no_image_yields_no_target() {
-        assert!(deploy_targets("[system]\nname = \"x\"\n", None).is_empty());
-        assert!(deploy_targets("not toml [", None).is_empty());
+        assert!(deploy_targets(HEADER, None).unwrap().is_empty());
+        assert!(deploy_targets("not toml [", None).is_err());
+        assert!(deploy_targets("[system]\nname = \"x\"\n", None).is_err());
+    }
+
+    /// A `[system]` header the schema accepts.
+    const HEADER: &str = "[system]\nname = \"t\"\nrmw = \"zenoh\"\ndomain_id = 0\n\n";
+
+    /// Issue 3154 -- an image that names only its owned entry takes its board
+    /// and RMW from `[image_defaults]`, as `nros build` folds them.
+    #[test]
+    fn an_image_defaults_board_and_rmw_are_the_images() {
+        let sys = format!(
+            "{HEADER}[image_defaults]\nboard = \"freertos-posix\"\nrmw = \"cyclonedds\"\n\n\
+             [image.unit_test]\nentry = \"asi_unit_test\"\n\n\
+             [image.unit_test_zenoh]\nentry = \"asi_unit_test\"\nrmw = \"zenoh\"\n"
+        );
+        let catalog = shipped_catalog();
+        let got = deploy_targets(&sys, Some(&catalog)).unwrap();
+        let pairs: Vec<_> = got
+            .iter()
+            .map(|t| (t.board.as_deref(), t.rmw.as_deref()))
+            .collect();
+        assert_eq!(
+            pairs,
+            [
+                (Some("freertos-posix"), Some("cyclonedds")),
+                (Some("freertos-posix"), Some("zenoh")),
+            ],
+            "{got:?}"
+        );
+    }
+
+    /// Issue 3154 -- the safety island's shape: a test bringup whose only
+    /// image builds an owned test entry for a cross board, the board stated
+    /// once in `[image_defaults]`, on cyclonedds. `nros build` takes that
+    /// image's census on the host, so `nros setup --workspace` must plan the
+    /// census host's pair, whose packages carry zenoh-pico. Before, the image
+    /// planned nothing at all: no board, so no census host.
+    #[test]
+    fn an_owned_test_entry_under_image_defaults_plans_the_census_host() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(3)
+            .expect("repo root");
+        let index = SdkIndex::load(&root.join("nros-sdk-index.toml")).expect("index");
+        let ws = crate::test_support::scratch_dir("setup-3154-owned-test-entry");
+        let pkg_xml = |name: &str| {
+            format!(
+                "<?xml version=\"1.0\"?>\n<package format=\"3\">\n  <name>{name}</name>\n  \
+                 <version>0.0.0</version>\n  <description>t</description>\n  \
+                 <maintainer email=\"a@b.c\">m</maintainer>\n  <license>Apache-2.0</license>\n  \
+                 <export><build_type>ament_cmake</build_type></export>\n</package>\n"
+            )
+        };
+        let entry = ws.join("src/asi_tests/asi_unit_test");
+        std::fs::create_dir_all(&entry).unwrap();
+        std::fs::write(entry.join("package.xml"), pkg_xml("asi_unit_test")).unwrap();
+        std::fs::write(
+            entry.join("CMakeLists.txt"),
+            "cmake_minimum_required(VERSION 3.22)\nproject(asi_unit_test C)\n",
+        )
+        .unwrap();
+        let bringup = ws.join("src/unit_test_bringup");
+        std::fs::create_dir_all(&bringup).unwrap();
+        std::fs::write(bringup.join("package.xml"), pkg_xml("unit_test_bringup")).unwrap();
+        std::fs::write(
+            bringup.join("system.toml"),
+            "[system]\nname = \"unit_test\"\nrmw = \"cyclonedds\"\ndomain_id = 0\n\n\
+             [image_defaults]\nboard = \"freertos-posix\"\n\n\
+             [image.unit_test]\nentry = \"asi_unit_test\"\n",
+        )
+        .unwrap();
+
+        let found = crate::builder::discover::discover(&ws, &[]).expect("discover");
+        let (boards, problems) = workspace_boards(&index, &found.packages, Some(root));
+        assert!(problems.is_empty(), "unplannable images: {problems:?}");
+        assert_eq!(
+            boards,
+            [("freertos-posix".to_string(), Some("cyclonedds".to_string()))],
+            "the test entry's image plans its board"
+        );
+        let census = census_host_plan(&index, &boards);
+        assert_eq!(
+            census,
+            Some(("linux".to_string(), Some("zenoh".to_string()))),
+            "a cross image's census is taken on the host"
+        );
+        let own = resolve_packages_with_rmw(&index, "freertos-posix", Some("cyclonedds"))
+            .expect("freertos-posix");
+        assert!(
+            !own.contains(&"zenoh-pico"),
+            "the board's own plan does not carry zenoh-pico, so only the census host's can: {own:?}"
+        );
+        let host = resolve_packages_with_rmw(&index, "linux", Some("zenoh")).expect("linux");
+        assert!(host.contains(&"zenoh-pico"), "{host:?}");
+        let _ = std::fs::remove_dir_all(&ws);
     }
 
     /// Issue 1038's `--tool <name> --sudo` must PARSE.
