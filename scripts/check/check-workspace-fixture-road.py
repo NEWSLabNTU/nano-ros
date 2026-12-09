@@ -38,6 +38,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import check_skip  # noqa: E402
+
+GATE = "workspace-fixture-road"
 SEP = "\x1f"
 
 # (lang, builder, road): the shapes every twin must agree on.
@@ -121,9 +125,10 @@ def bash_stamp_dirs(rows: list[tuple[str, str, str, str]]) -> list[str]:
     return out
 
 
-def stamp_problems(table, rows, roots, stamp) -> list[str]:
+def stamp_problems(table, rows, roots, stamp, unresolved=None) -> list[str]:
     """table: (lang, builder, build_subdir, target_dir, want). rows: manifest
-    records (fields split). roots: id -> artifact root. One line per problem."""
+    records (fields split). roots: id -> artifact root. One line per problem.
+    `unresolved`, if given, collects the ids of rows neither side can place here."""
     found = []
     got = stamp([t[:4] for t in table])
     for t, g in zip(table, got):
@@ -140,6 +145,14 @@ def stamp_problems(table, rows, roots, stamp) -> list[str]:
         # Issue 2837: a scaffold row's cmake build dir is asked of the CLI only
         # once the project exists, so before that it names no stamp dir.
         if not g and f[0].startswith("scaffold-"):
+            continue
+        # A generated cmake image's build dir is asked of the CLI. Where the CLI
+        # cannot be asked (a submodule-free clone), the manifest names neither a
+        # build dir nor a root (`BUILD_DIR_UNKNOWN`), so there is nothing to
+        # compare: NOT VERIFIED, never a mismatch and never OK.
+        if not g and not root:
+            if unresolved is not None:
+                unresolved.append(f[0])
             continue
         found.append(f"row {f[0]} (lang {f[1]}, builder {f[14] or '-'}): stamp in "
                      f"{where or '(none)'}, artifact root {root or '(none)'}")
@@ -206,6 +219,17 @@ def self_test(python) -> int:
     if not stamp_problems(STAMP_TABLE, [rust_on_cmake], {"r1": "ws/build-x"}, by_lang):
         print("check-workspace-fixture-road --self-test: FAILED — a language-keyed stamp dir was not reported")
         return 1
+    # A row whose build dir the CLI could not name has no stamp dir and no root:
+    # it is unresolved, not a mismatch. A row with a stamp dir and no root is
+    # still a mismatch.
+    unknown = ["u1", "c", "ws", "", "", "", "", "", "", "", "", "", "", "", ""]
+    stray = ["u2", "c", "ws", "", "", "build-y", "", "", "", "", "", "", "", "", ""]
+    pending: list[str] = []
+    got = stamp_problems([], [unknown, stray], {"u1": "", "u2": ""}, bash_stamp_dirs, pending)
+    if pending != ["u1"] or len(got) != 1 or "row u2 " not in got[0]:
+        print("check-workspace-fixture-road --self-test: FAILED — an unresolvable row was "
+              f"misreported (unresolved {pending}, problems {got})")
+        return 1
     return 0
 
 
@@ -237,7 +261,8 @@ def main() -> int:
               "`nros_ws_row_stamp_dir` (issue 3163): " + ", ".join(missing))
         return 1
     records = manifest_records()
-    found = stamp_problems(STAMP_TABLE, records, artifact_roots(), bash_stamp_dirs)
+    unresolved: list[str] = []
+    found = stamp_problems(STAMP_TABLE, records, artifact_roots(), bash_stamp_dirs, unresolved)
     if found:
         print("check-workspace-fixture-road: a row's stamp dir is not its artifact root:\n")
         for line in found:
@@ -248,6 +273,13 @@ def main() -> int:
             "and it must land in the root `row_artifact_root` names."
         )
         return 1
+    if unresolved:
+        return check_skip.unverified(
+            GATE,
+            f"{len(unresolved)} row(s) have no build dir here (the CLI could not be "
+            f"asked), so their stamp dir cannot be checked: {', '.join(unresolved[:5])}"
+            + (" ..." if len(unresolved) > 5 else ""),
+        )
     print(
         f"check-workspace-fixture-road: OK ({len(rows)} manifest row(s) and "
         f"{len(TABLE)} table case(s), bash and Python agree; {len(records)} stamp "
