@@ -267,19 +267,28 @@ Each step is written in seven parts: input, output, rules, totality, properties,
   excl(κ, κ'),  κ' less urgent than κ
  ───────────────────────────────────────────────────────  [S2.R11]
   NP(κ, κ')          (κ cannot start while κ' holds the group)
+
+  g mutually exclusive,  its members would map to more than one level (S5) or more than one core
+ ───────────────────────────────────────────────────────  [S2.R12]
+  every member of g takes one level, the most urgent rank among them, on one core;
+  refuse the build where a pin (an authored task binding) splits g across levels or cores
 ```
 
 S2.R10 and S2.R11 give one non-preemption relation for both causes of blocking: sharing a worker, and sharing a mutually exclusive group. Today the code computes the two separately (#6065).
 
-**Totality and determinism.** Every callback reaches exactly one of S2.R1 and S2.R2, exactly one of S2.R3 to S2.R5, and, for a task that states a core, exactly one of S2.R6 and S2.R7. excl and NP are defined by their premises alone.
+S2.R12 is how exclusion is enforced. The executor does not check group exclusion when it dispatches. A group is exclusive only because its members share one level, so one worker runs them in turn. Anything that moves one member to another level breaks it silently: a per-handle scheduling-context binding (#6076), and a per-callback rank binding (#6075) if it splits a group. So the derivation keeps a group in one level or refuses the build. It never relies on a dispatch-time check that does not exist.
+
+**Totality and determinism.** Every callback reaches exactly one of S2.R1 and S2.R2, exactly one of S2.R3 to S2.R5, and, for a task that states a core, exactly one of S2.R6 and S2.R7. excl and NP are defined by their premises alone. S2.R12 either merges a group onto one level and core, or refuses.
 
 **Lemmas.**
 
 - **L2.1 One home.** Every callback has exactly one group, one task and one core (the last possibly through a reported degradation).
-- **L2.2 No hidden concurrency.** Two callbacks run at the same time only if they are on different cores, or at different levels on one core with one preempting the other, and they are not related by excl.
-- **L2.3 Single blocking.** Under fixed-priority preemption between levels on one core, a release of κ is blocked by at most one release of a callback κ' with NP(κ, κ') and κ' less urgent, so its blocking is at most B(κ) = max { C(κ') : NP(κ, κ'), κ' less urgent }. This holds provided the executor checks group exclusion when it dispatches (it never starts a callback while a member of its mutually exclusive group runs), which makes a group behave as a resource under the stack resource policy.
+Both lemmas below have two preconditions. **(P-group)** every mutually exclusive group lies in one level on one core (S2.R12). **(P-lock)** an executor-wide lock is held for one callback at a time, never across a whole dispatch pass. Where P-lock fails, blocking is a pass, not one callback (#6077).
 
-**Evidence.** L2.1 and L2.2: property tests over generated group, task and core configurations (W4). L2.3: preemption-threshold scheduling (Wang and Saksena 1999) for the worker part, and the stack resource policy (Baker 1991) for the group part, which bound blocking to one lower-priority critical section; the ROS 2 executor analyses (Casini et al. 2019) for run-to-completion dispatch. The proviso, that group exclusion is checked at dispatch, must be confirmed against the executor code (W4); if it is not, L2.3 is replaced by a sum over the group's members and S7 uses that.
+- **L2.2 No hidden concurrency.** Under P-group, two callbacks run at the same time only if they are on different cores, or at different levels on one core with one preempting the other, and they are not related by excl.
+- **L2.3 Single blocking.** Under P-group and P-lock, and fixed-priority preemption between levels on one core, a release of κ is blocked by at most one release of a callback κ' with NP(κ, κ') and κ' less urgent. So its blocking is at most B(κ) = max { C(κ') : NP(κ, κ'), κ' less urgent }. Under P-group, every excl pair shares a level, so the group part of NP is contained in the worker part, and the bound is preemption-threshold blocking.
+
+**Evidence.** L2.1 and L2.2: property tests over generated group, task and core configurations (W4). L2.3: preemption-threshold scheduling (Wang and Saksena 1999) for the worker part, and the stack resource policy (Baker 1991) for the group part, which bound blocking to one lower-priority critical section; the ROS 2 executor analyses (Casini et al. 2019) for run-to-completion dispatch. W4 confirmed against the executor that exclusion holds only through the shared level, not through a dispatch-time check (#6055). That is why S2.R12 and P-group exist. W4's no-hidden-concurrency property checks that every group's members map to one level. Where P-lock fails (#6077), S7 charges a whole pass as blocking until it is fixed.
 
 **Code.** Groups and bindings: `nros-orchestration-ir::entry_groups` (one map for the three build roads) and `CallbackGroupDecl`; tasks: `derive` and the sched task table; placement: `rtos_realizer` (`SchedCaps`); the two blocking terms today: `RealizedNode::blocking_us` and `levels::response_time`.
 
