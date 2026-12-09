@@ -163,6 +163,21 @@ NROS-0005 E live" "$main_lock" "-" >/dev/null \
     rc=0; out="$(cd "$tmp/work" && check origin 2>&1)" || rc=$?
     [ "$rc" -eq 0 ] \
         || { echo "self-test: a local remote's stale claims refused a claimed code: $out" >&2; return 1; }
+    # TWO local hops, both stale (a clone of a clone of a checkout, the shape
+    # `pristine-checkout` runs the hook in): the walk goes on to the first
+    # repository that is not local, so 0004 is still claimed.
+    git clone -q "$tmp/stale" "$tmp/stale2"
+    git -C "$tmp/stale2" fetch -q origin "+$REF_NS/0003:$REF_NS/0003"
+    git -C "$tmp/work" remote set-url origin "$tmp/stale2"
+    rc=0; out="$(cd "$tmp/work" && check origin 2>&1)" || rc=$?
+    [ "$rc" -eq 0 ] \
+        || { echo "self-test: two stale local hops refused a claimed code: $out" >&2; return 1; }
+    # local repositories naming each other: no remote claims are made on, so
+    # not verified, through.
+    git -C "$tmp/stale" remote set-url origin "$tmp/stale2"
+    rc=0; out="$(cd "$tmp/work" && check origin 2>&1)" || rc=$?
+    [ "$rc" -eq 0 ] && [[ "$out" == *"cycle"* ]] \
+        || { echo "self-test: a cycle of local origins gave rc=$rc: $out" >&2; return 1; }
     git -C "$tmp/work" remote set-url origin "$tmp/remote.git"
     # a remote that holds no claim at all (a local stand-in) cannot judge (b):
     # not verified, through. The clash check (a) still runs against main.
@@ -177,7 +192,37 @@ NROS-0005 E live" "$main_lock" "-" >/dev/null \
     rc=0; out="$(cd "$tmp/work" && check origin 2>&1)" || rc=$?
     [ "$rc" -eq 0 ] && [[ "$out" == *"NOT VERIFIED"* ]] \
         || { echo "self-test: unreachable remote gave rc=$rc: $out" >&2; return 1; }
-    echo "diag-codes-check: self-test OK (clash, unclaimed, founding, claimed, stale local remote, stand-in, unreachable)"
+    echo "diag-codes-check: self-test OK (clash, unclaimed, founding, claimed, stale local remote, two stale local hops, local cycle, stand-in, unreachable)"
+}
+
+# claim_remote_of <remote> — where claims are read for a push to <remote>.
+# Claims are made on the remote everyone pushes to, never in a local
+# repository, so a remote that is a local repository stands in for ITS origin,
+# and so on down the chain: the walk stops at the first URL that is not a
+# local directory (the shared remote), or at a local repository with no
+# origin (a scratch bare remote, which is then asked itself). Bounded, and a
+# repository seen twice is a cycle: either prints the chain and returns 1,
+# because no repository in it is the remote claims are made on.
+claim_remote_of() {
+    local url dir up hops=0 seen="" chain
+    url="$(git remote get-url "$1" 2>/dev/null || printf '%s' "$1")"
+    chain="$url"
+    while :; do
+        dir="${url#file://}"
+        [ -d "$dir" ] || break
+        dir="$(cd "$dir" && pwd -P)"
+        case " $seen " in *" $dir "*) printf 'cycle: %s' "$chain"; return 1 ;; esac
+        seen="$seen $dir"
+        up="$(git -C "$dir" remote get-url origin 2>/dev/null)" || up=""
+        [ -n "$up" ] || { url="$dir"; break; }
+        # A relative origin is relative to the repository that names it.
+        case "$up" in /* | *:*) ;; *) up="$dir/$up" ;; esac
+        hops=$((hops + 1))
+        [ "$hops" -le 8 ] || { printf 'over 8 hops: %s' "$chain"; return 1; }
+        url="$up"
+        chain="$chain -> $url"
+    done
+    printf '%s' "$url"
 }
 
 # check <remote|""> — the real check, in the current directory's repository.
@@ -203,16 +248,15 @@ check() {
         # clone of a checkout, as `check-hook-repo-side-effects` builds),
         # whatever claim refs it happens to hold are a stale SUBSET: a code
         # claimed since its last fetch read as unclaimed and refused a valid
-        # push. So a local repository is asked for ITS origin, one hop, and
-        # the claims are read there. A bare scratch remote has no origin and
-        # is asked itself.
-        local claim_remote="$remote" url up
-        url="$(git remote get-url "$remote" 2>/dev/null || printf '%s' "$remote")"
-        if [ -d "$url" ] && up="$(git -C "$url" remote get-url origin 2>/dev/null)" \
-            && [ -n "$up" ]; then
-            claim_remote="$up"
-        fi
-        if listing="$(GIT_TERMINAL_PROMPT=0 git ls-remote "$claim_remote" "$REF_NS/*" 2>/dev/null)"; then
+        # push. So the claims are read where the chain of local origins ends
+        # (`claim_remote_of`): a clone of a clone of a checkout, which is what
+        # `pristine-checkout` runs this hook in, is two local hops from the
+        # remote, and a one-hop walk read the middle repository's stale
+        # claims. A bare scratch remote has no origin and is asked itself.
+        local claim_remote
+        if ! claim_remote="$(claim_remote_of "$remote")"; then
+            echo "diag-codes-check: NOT VERIFIED (b): '$remote' leads only to local repositories ($claim_remote), so new codes' claims are unchecked" >&2
+        elif listing="$(GIT_TERMINAL_PROMPT=0 git ls-remote "$claim_remote" "$REF_NS/*" 2>/dev/null)"; then
             if [ -z "$listing" ]; then
                 # A remote holding no claim at all is not the remote claims
                 # are made on (origin holds every one since NROS-0001): a
