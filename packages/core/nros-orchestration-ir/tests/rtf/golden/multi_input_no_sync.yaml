@@ -1,0 +1,83 @@
+outcome: ok
+m1:
+  callbacks:
+  - callback: /mux/auto
+    node: /mux
+    kind: subscription
+    rule: S1.R2
+    release_rule: S1.R4
+    release: sporadic
+    source: min_interarrival
+    reason: null
+    period_us: 20000
+    jitter_us: null
+    deadline_us: 10000
+    deadline_stated: true
+    exec_us: 120
+    budget_us: null
+    budget_period_us: null
+    inherited_from: []
+  - callback: /mux/teleop
+    node: /mux
+    kind: subscription
+    rule: S1.R2
+    release_rule: S1.R6
+    release: unanalysable
+    source: none
+    reason: no release bound on /mux/teleop
+    period_us: null
+    jitter_us: null
+    deadline_us: 10000
+    deadline_stated: true
+    exec_us: 120
+    budget_us: null
+    budget_period_us: null
+    inherited_from: []
+  carries:
+  - - /mux/auto
+    - /mux/select
+  - - /mux/teleop
+    - /mux/select
+m2:
+  dispatch:
+    /mux/auto:
+      node: /mux
+      group: /mux/default
+      group_type: MutuallyExclusive
+      task:
+        kind: default
+      core: null
+      rules:
+      - S2.R2
+      - S2.R5
+      - S2.R8
+    /mux/teleop:
+      node: /mux
+      group: /mux/default
+      group_type: MutuallyExclusive
+      task:
+        kind: default
+      core: null
+      rules:
+      - S2.R2
+      - S2.R5
+      - S2.R8
+  excl:
+  - - /mux/auto
+    - /mux/teleop
+  - - /mux/teleop
+    - /mux/auto
+  degradations:
+  - subject: /mux/auto
+    rule: S2.R5
+    dim: no_task_binding
+    reason: 'no task binding: group `/mux/default` names no sched task and the image derives none for it, so it runs on the default sched task'
+  - subject: /mux/teleop
+    rule: S2.R5
+    dim: no_task_binding
+    reason: 'no task binding: group `/mux/default` names no sched task and the image derives none for it, so it runs on the default sched task'
+s1_degradations:
+- subject: /mux/teleop
+  rule: S1.R6
+  dim: unanalysable
+  reason: 'no release bound on /mux/teleop: this subscription has nothing that bounds its arrivals, so it is placed best-effort. To make it analysable, declare `arrival_curve: { min_interarrival: <duration> }` on `nodes.mux.sub.teleop` (or a rate bound, `max_rate` or the topic''s `rate`)'

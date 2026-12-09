@@ -1,0 +1,39 @@
+outcome: ok
+m1:
+  callbacks:
+  - callback: /hub/state
+    node: /hub
+    kind: subscription
+    rule: S1.R2
+    release_rule: S1.R4
+    release: sporadic
+    source: min_interarrival
+    reason: null
+    period_us: 10000
+    jitter_us: null
+    deadline_us: 10000
+    deadline_stated: true
+    exec_us: 600
+    budget_us: null
+    budget_period_us: null
+    inherited_from: []
+  carries:
+  - - /hub/state
+    - /hub/log
+  - - /hub/state
+    - /hub/steer
+m2:
+  dispatch:
+    /hub/state:
+      node: /hub
+      group: /hub/hub
+      group_type: MutuallyExclusive
+      task:
+        kind: derived
+      core: null
+      rules:
+      - S2.R1
+      - S2.R4
+  excl: []
+  degradations: []
+s1_degradations: []

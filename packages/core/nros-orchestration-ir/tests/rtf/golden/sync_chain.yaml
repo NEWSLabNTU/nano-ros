@@ -1,0 +1,99 @@
+outcome: ok
+m1:
+  callbacks:
+  - callback: /ctrl/pose
+    node: /ctrl
+    kind: subscription
+    rule: S1.R2
+    release_rule: S1.R4
+    release: sporadic
+    source: min_interarrival
+    reason: null
+    period_us: 100000
+    jitter_us: null
+    deadline_us: 20000
+    deadline_stated: true
+    exec_us: 700
+    budget_us: null
+    budget_period_us: null
+    inherited_from: []
+  - callback: /fuse/imu
+    node: /fuse
+    kind: subscription
+    rule: S1.R2
+    release_rule: S1.R5
+    release: sporadic
+    source: max_rate
+    reason: null
+    period_us: 10000
+    jitter_us: null
+    deadline_us: 50000
+    deadline_stated: true
+    exec_us: 3000
+    budget_us: null
+    budget_period_us: null
+    inherited_from: []
+  - callback: /fuse/lidar
+    node: /fuse
+    kind: subscription
+    rule: S1.R2
+    release_rule: S1.R5
+    release: sporadic
+    source: topic_rate
+    reason: null
+    period_us: 100000
+    jitter_us: null
+    deadline_us: 50000
+    deadline_stated: true
+    exec_us: 3000
+    budget_us: null
+    budget_period_us: null
+    inherited_from: []
+  carries:
+  - - /ctrl/pose
+    - /ctrl/steer
+  - - /fuse/imu
+    - /fuse/fuse
+  - - /fuse/lidar
+    - /fuse/fuse
+m2:
+  dispatch:
+    /ctrl/pose:
+      node: /ctrl
+      group: /ctrl/loop
+      group_type: MutuallyExclusive
+      task:
+        kind: derived
+      core: null
+      rules:
+      - S2.R1
+      - S2.R4
+    /fuse/imu:
+      node: /fuse
+      group: /fuse/sensors
+      group_type: Reentrant
+      task:
+        kind: derived
+      core: null
+      rules:
+      - S2.R1
+      - S2.R4
+      - S2.R9
+    /fuse/lidar:
+      node: /fuse
+      group: /fuse/sensors
+      group_type: Reentrant
+      task:
+        kind: derived
+      core: null
+      rules:
+      - S2.R1
+      - S2.R4
+      - S2.R9
+  excl:
+  - - /fuse/imu
+    - /fuse/lidar
+  - - /fuse/lidar
+    - /fuse/imu
+  degradations: []
+s1_degradations: []

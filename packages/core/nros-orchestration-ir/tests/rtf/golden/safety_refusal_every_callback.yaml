@@ -1,0 +1,19 @@
+outcome: refused
+supervised:
+- /arm
+refusals:
+- callback: /arm/estop
+  kind: external
+  rule: S1.R10
+  missing_keys:
+  - nodes.arm.paths.estop.trigger
+- callback: /arm/goal
+  kind: subscription
+  rule: S1.R6
+  missing_keys:
+  - nodes.arm.sub.goal.arrival_curve.min_interarrival
+  - nodes.arm.sub.goal.max_rate
+- callback: /arm/move
+  kind: action_server
+  rule: S1.R8
+  missing_keys: []

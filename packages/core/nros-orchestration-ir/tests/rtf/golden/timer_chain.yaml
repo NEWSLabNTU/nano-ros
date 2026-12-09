@@ -1,0 +1,97 @@
+outcome: ok
+m1:
+  callbacks:
+  - callback: /camera/grab
+    node: /camera
+    kind: timer
+    rule: S1.R1
+    release_rule: null
+    release: periodic
+    source: timer_rate
+    reason: null
+    period_us: 33333
+    jitter_us: 2000
+    deadline_us: 10000
+    deadline_stated: true
+    exec_us: 800
+    budget_us: null
+    budget_period_us: null
+    inherited_from: []
+  - callback: /detect/img
+    node: /detect
+    kind: subscription
+    rule: S1.R2
+    release_rule: S1.R4
+    release: sporadic
+    source: min_interarrival
+    reason: null
+    period_us: 33000
+    jitter_us: null
+    deadline_us: 40000
+    deadline_stated: true
+    exec_us: 9000
+    budget_us: null
+    budget_period_us: null
+    inherited_from: []
+  - callback: /plan/det
+    node: /plan
+    kind: subscription
+    rule: S1.R2
+    release_rule: S1.R5
+    release: sporadic
+    source: topic_rate
+    reason: null
+    period_us: 33333
+    jitter_us: null
+    deadline_us: 60000
+    deadline_stated: true
+    exec_us: 4000
+    budget_us: null
+    budget_period_us: null
+    inherited_from: []
+  carries:
+  - - /camera/grab
+    - /camera/grab
+  - - /detect/img
+    - /detect/detect
+  - - /plan/det
+    - /plan/plan
+m2:
+  dispatch:
+    /camera/grab:
+      node: /camera
+      group: /camera/cam
+      group_type: MutuallyExclusive
+      task:
+        kind: derived
+      core: null
+      rules:
+      - S2.R1
+      - S2.R4
+    /detect/img:
+      node: /detect
+      group: /detect/vision
+      group_type: MutuallyExclusive
+      task:
+        kind: derived
+      core: null
+      rules:
+      - S2.R1
+      - S2.R4
+    /plan/det:
+      node: /plan
+      group: /plan/default
+      group_type: MutuallyExclusive
+      task:
+        kind: default
+      core: null
+      rules:
+      - S2.R2
+      - S2.R5
+  excl: []
+  degradations:
+  - subject: /plan/det
+    rule: S2.R5
+    dim: no_task_binding
+    reason: 'no task binding: group `/plan/default` names no sched task and the image derives none for it, so it runs on the default sched task'
+s1_degradations: []
