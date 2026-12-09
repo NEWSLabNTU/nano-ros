@@ -9,7 +9,14 @@
 //! | periodic | T; D = T unless stated | a timer path's `rate`; its `max_latency` |
 //! | sporadic | T_min; D | `arrival_curve.min_interarrival` on the input, or a rate (`max_rate`, the topic's `rate`) |
 //! | served | Q per P; D | `budget` + `budget_period` on the input (deprecated in rlm v0.3.31: a reservation is the platform file's) |
+//! | one-shot | none | a `once` path: out of the steady-state analysis |
 //! | unanalysable | none | an event input with none of these |
+//!
+//! This is the real-time derivation's step S1 ([`s1`](crate::callback_record::s1)): every
+//! record names the rule that built it (`CallbackRecord::rule`) and, for an
+//! input, the rule that gave its release (`CallbackRecord::release_rule`),
+//! and M1 carries the carries relation between callbacks and paths as an
+//! output.
 //!
 //! C (execution time) is the measurement profile's bound at the path boundary
 //! (`"<node>/<path>"`), when the caller has a profile; absent otherwise, and
@@ -52,17 +59,117 @@ use serde::Serialize;
 
 use crate::{rtos_realizer::Degradation, wcet::WcetProfile};
 
+/// A rule of the real-time derivation, as the outputs record it: which rule
+/// built a callback, which gave it its release, and which placed it.
+///
+/// Serialised as the RFC spells it (`S1.R4`), so a record reads back to the
+/// rule text without a table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+pub enum Rule {
+    #[serde(rename = "S1.R1")]
+    S1R1,
+    #[serde(rename = "S1.R2")]
+    S1R2,
+    #[serde(rename = "S1.R3")]
+    S1R3,
+    #[serde(rename = "S1.R4")]
+    S1R4,
+    #[serde(rename = "S1.R5")]
+    S1R5,
+    #[serde(rename = "S1.R6")]
+    S1R6,
+    #[serde(rename = "S1.R7")]
+    S1R7,
+    #[serde(rename = "S1.R8")]
+    S1R8,
+    #[serde(rename = "S1.R9")]
+    S1R9,
+    #[serde(rename = "S1.R10")]
+    S1R10,
+    #[serde(rename = "S2.R1")]
+    S2R1,
+    #[serde(rename = "S2.R2")]
+    S2R2,
+    #[serde(rename = "S2.R3")]
+    S2R3,
+    #[serde(rename = "S2.R4")]
+    S2R4,
+    #[serde(rename = "S2.R5")]
+    S2R5,
+    #[serde(rename = "S2.R6")]
+    S2R6,
+    #[serde(rename = "S2.R7")]
+    S2R7,
+    #[serde(rename = "S2.R8")]
+    S2R8,
+    #[serde(rename = "S2.R9")]
+    S2R9,
+    #[serde(rename = "S2.R10")]
+    S2R10,
+    #[serde(rename = "S2.R11")]
+    S2R11,
+}
+
+impl Rule {
+    /// The RFC's spelling, `"S1.R4"`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Rule::S1R1 => "S1.R1",
+            Rule::S1R2 => "S1.R2",
+            Rule::S1R3 => "S1.R3",
+            Rule::S1R4 => "S1.R4",
+            Rule::S1R5 => "S1.R5",
+            Rule::S1R6 => "S1.R6",
+            Rule::S1R7 => "S1.R7",
+            Rule::S1R8 => "S1.R8",
+            Rule::S1R9 => "S1.R9",
+            Rule::S1R10 => "S1.R10",
+            Rule::S2R1 => "S2.R1",
+            Rule::S2R2 => "S2.R2",
+            Rule::S2R3 => "S2.R3",
+            Rule::S2R4 => "S2.R4",
+            Rule::S2R5 => "S2.R5",
+            Rule::S2R6 => "S2.R6",
+            Rule::S2R7 => "S2.R7",
+            Rule::S2R8 => "S2.R8",
+            Rule::S2R9 => "S2.R9",
+            Rule::S2R10 => "S2.R10",
+            Rule::S2R11 => "S2.R11",
+        }
+    }
+}
+
+/// A degradation a derivation step reports, tagged with the rule that made
+/// it. Serialisable, unlike [`Degradation`], so it can be part of an
+/// [`crate::dispatch::Outcome`].
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct RuleDegradation {
+    /// The callback (or callback group) the degradation is about.
+    pub subject: String,
+    pub rule: Rule,
+    /// A short class: `unanalysable`, `out_of_analysis`, `no_task_binding`,
+    /// `placement`.
+    pub dim: String,
+    pub reason: String,
+}
+
 /// How a callback is released.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReleaseKind {
     /// A timer: period T.
     Periodic,
-    /// An input with a least inter-arrival time T_min.
+    /// An input with a least inter-arrival time T_min. Also a client
+    /// response's inherited release (`Inherited(I)`, S1.R7): the
+    /// least spacing among I, with [`ReleaseSource::Request`] and
+    /// [`CallbackRecord::inherited_from`] naming I.
     Sporadic,
     /// An input with a budget Q per server period P: analysed as a periodic
     /// task (Q, P) behind a server.
     Served,
+    /// A path that fires once (S1.R9): out of the steady-state
+    /// analysis, and reported.
+    OneShot,
     /// An event input with nothing that bounds its arrivals.
     Unanalysable,
 }
@@ -73,6 +180,7 @@ impl ReleaseKind {
             ReleaseKind::Periodic => "periodic",
             ReleaseKind::Sporadic => "sporadic",
             ReleaseKind::Served => "served",
+            ReleaseKind::OneShot => "one_shot",
             ReleaseKind::Unanalysable => "unanalysable",
         }
     }
@@ -89,6 +197,11 @@ pub enum CallbackKind {
     ServiceClient,
     ActionServer,
     ActionClient,
+    /// A path that fires once (S1.R9).
+    Once,
+    /// A path fired by something the model does not name: an `aperiodic` or
+    /// `unclassified` trigger (S1.R10).
+    External,
 }
 
 impl CallbackKind {
@@ -100,6 +213,8 @@ impl CallbackKind {
             CallbackKind::ServiceClient => "service client",
             CallbackKind::ActionServer => "action server",
             CallbackKind::ActionClient => "action client",
+            CallbackKind::Once => "one-shot path",
+            CallbackKind::External => "externally triggered path",
         }
     }
 }
@@ -121,6 +236,8 @@ pub enum ReleaseSource {
     Budget,
     /// A client response: the release of the paths that issue the request.
     Request,
+    /// A `once` trigger.
+    Once,
     /// Nothing: the callback is unanalysable.
     None,
 }
@@ -128,16 +245,27 @@ pub enum ReleaseSource {
 /// One callback's record. Times in microseconds.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct CallbackRecord {
-    /// `"<node FQN>/<path>"` for a timer, the endpoint ref
-    /// `"<node FQN>/<endpoint>"` for every other callback.
+    /// `"<node FQN>/<path>"` for a callback built from a path (timer, once,
+    /// external), the endpoint ref `"<node FQN>/<endpoint>"` for every other
+    /// callback.
     pub callback: String,
     /// The node FQN.
     pub node: String,
     pub kind: CallbackKind,
+    /// The derivation rule that built this callback: S1.R1, R2, R7, R8, R9 or
+    /// R10.
+    pub rule: Rule,
+    /// For an input (S1.R2), the rule that gave it its release: S1.R3 to R6.
+    pub release_rule: Option<Rule>,
     pub release: ReleaseKind,
     pub source: ReleaseSource,
+    /// Why the release is unanalysable, when it is.
+    pub reason: Option<String>,
     /// T (periodic) or T_min (sporadic). `None` for served and unanalysable.
     pub period_us: Option<u64>,
+    /// J: a timer's release jitter (`Periodic(T, J)`), 0 when the trigger
+    /// states none. `None` for every other release.
+    pub jitter_us: Option<u64>,
     /// D: the least `max_latency` of the paths the callback runs (and a
     /// server's `max_response`), else T, T_min or P (an implicit deadline).
     /// `None` when unanalysable and nothing states one.
@@ -151,6 +279,32 @@ pub struct CallbackRecord {
     pub budget_us: Option<u64>,
     /// P (served only).
     pub budget_period_us: Option<u64>,
+    /// A client response's I (S1.R7): the callbacks that carry the paths
+    /// issuing its requests. Empty for every other callback.
+    pub inherited_from: Vec<String>,
+}
+
+/// S1's output, M1: the callbacks, ordered by callback id, and the carries
+/// relation `(callback, "<node>/<path>")`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct M1 {
+    pub callbacks: Vec<CallbackRecord>,
+    pub carries: BTreeSet<(String, String)>,
+}
+
+impl M1 {
+    /// The record of `callback`.
+    pub fn get(&self, callback: &str) -> Option<&CallbackRecord> {
+        self.callbacks.iter().find(|r| r.callback == callback)
+    }
+
+    /// carried(κ): the paths `callback` carries.
+    pub fn carried(&self, callback: &str) -> impl Iterator<Item = &str> {
+        self.carries
+            .iter()
+            .filter(move |(k, _)| k == callback)
+            .map(|(_, p)| p.as_str())
+    }
 }
 
 fn us(ms: f64) -> u64 {
@@ -162,30 +316,40 @@ fn node_of(ep: &str) -> &str {
 }
 
 /// A release, before the deadline and the cost are attached.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Release {
     kind: ReleaseKind,
     source: ReleaseSource,
+    /// The rule that chose it (S1.R3 to R6 for an input).
+    rule: Option<Rule>,
+    reason: Option<String>,
     period_ms: Option<f64>,
+    jitter_ms: Option<f64>,
     budget_ms: Option<f64>,
     budget_period_ms: Option<f64>,
 }
 
 impl Release {
-    const NONE: Release = Release {
-        kind: ReleaseKind::Unanalysable,
-        source: ReleaseSource::None,
-        period_ms: None,
-        budget_ms: None,
-        budget_period_ms: None,
-    };
+    fn unanalysable(rule: Option<Rule>, reason: String) -> Release {
+        Release {
+            kind: ReleaseKind::Unanalysable,
+            source: ReleaseSource::None,
+            rule,
+            reason: Some(reason),
+            period_ms: None,
+            jitter_ms: None,
+            budget_ms: None,
+            budget_period_ms: None,
+        }
+    }
 
-    fn sporadic(source: ReleaseSource, t_ms: f64) -> Release {
+    fn sporadic(rule: Option<Rule>, source: ReleaseSource, t_ms: f64) -> Release {
         Release {
             kind: ReleaseKind::Sporadic,
             source,
+            reason: None,
             period_ms: Some(t_ms),
-            ..Release::NONE
+            ..Release::unanalysable(rule, String::new())
         }
     }
 
@@ -197,44 +361,171 @@ impl Release {
         match self.kind {
             ReleaseKind::Periodic | ReleaseKind::Sporadic => self.period_ms,
             ReleaseKind::Served => self.budget_period_ms,
-            ReleaseKind::Unanalysable => None,
+            ReleaseKind::OneShot | ReleaseKind::Unanalysable => None,
         }
     }
 }
 
-/// An input's release from its contract: a budget first (it decides the
-/// kind), then `min_interarrival`, then a rate bound.
+/// An input's release from its contract, tried in the RFC's order so exactly
+/// one rule fires: a reservation, then `min_interarrival`, then a rate
+/// bound, then nothing.
 fn input_release(
+    ep: &str,
     min_interarrival_ms: Option<f64>,
     budget: Option<(f64, f64)>,
     rate_hz: Option<(ReleaseSource, f64)>,
 ) -> Release {
+    // RFC-0150 S1.R3 - a reservation (Q, P) makes the input served.
+    // RFC-0150 finding: the RFC reads the reservation from the platform
+    // file; the model carries none there yet, so this reads the contract's
+    // (deprecated) `budget` + `budget_period` on the input, as before.
     if let Some((q, p)) = budget {
         return Release {
             kind: ReleaseKind::Served,
             source: ReleaseSource::Budget,
+            rule: Some(Rule::S1R3),
+            reason: None,
             period_ms: None,
+            jitter_ms: None,
             budget_ms: Some(q),
             budget_period_ms: Some(p),
         };
     }
+    // RFC-0150 S1.R4 - `min_interarrival` gives Sporadic(Tmin).
     if let Some(t) = min_interarrival_ms.filter(|t| *t > 0.0) {
-        return Release::sporadic(ReleaseSource::MinInterarrival, t);
+        return Release::sporadic(Some(Rule::S1R4), ReleaseSource::MinInterarrival, t);
     }
+    // RFC-0150 S1.R5 - a rate bound (`max_rate`, else the topic's rate)
+    // gives Sporadic(1/r).
     if let Some((source, hz)) = rate_hz.filter(|(_, hz)| hz.is_finite() && *hz > 0.0) {
-        return Release::sporadic(source, 1000.0 / hz);
+        return Release::sporadic(Some(Rule::S1R5), source, 1000.0 / hz);
     }
-    Release::NONE
+    // RFC-0150 S1.R6 - none of the above: unanalysable.
+    Release::unanalysable(Some(Rule::S1R6), format!("no release bound on {ep}"))
 }
 
-/// The callback record of every callback the model names, sorted by callback.
-/// `wcet` supplies C where it declares a bound; `None` leaves C absent.
-pub fn callback_records(model: &SystemModel, wcet: Option<&WcetProfile>) -> Vec<CallbackRecord> {
+/// One callback before D and C are attached.
+struct Built {
+    kind: CallbackKind,
+    rule: Rule,
+    release: Release,
+    inherited_from: Vec<String>,
+}
+
+/// Step S1: from the SystemModel (and the execution-time profile, when
+/// the image has one) to M1, the callbacks and the carries relation.
+///
+/// Every node path and every dispatchable endpoint reaches exactly one of
+/// S1.R1, R2, R7, R8, R9 and R10; each record names it in
+/// [`CallbackRecord::rule`].
+pub fn s1(model: &SystemModel, wcet: Option<&WcetProfile>) -> M1 {
     let c = &model.contracts;
     let exec_ms = |boundary: &str| wcet.and_then(|w| w.exec_ms(boundary));
 
-    // Input releases (subscriptions and servers), keyed by endpoint ref.
-    let mut inputs: BTreeMap<String, (CallbackKind, Release)> = BTreeMap::new();
+    let mut built: BTreeMap<String, Built> = BTreeMap::new();
+    let mut carries: BTreeSet<(String, String)> = BTreeSet::new();
+    // Input-triggered paths, keyed by the endpoint that releases them.
+    let mut feeds: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+
+    // Paths: R1, R9 and R10 build a callback per path; an `Input` path is
+    // carried by the callbacks of its inputs (R2, and R7/R8 below).
+    for (key, p) in &c.node_paths {
+        match p.effective_trigger() {
+            EffectiveTrigger::Timer { rate_hz } if rate_hz.is_finite() && rate_hz > 0.0 => {
+                // RFC-0150 S1.R1 - a timer path is one periodic callback.
+                let release = Release {
+                    kind: ReleaseKind::Periodic,
+                    source: ReleaseSource::TimerRate,
+                    rule: None,
+                    reason: None,
+                    period_ms: Some(1000.0 / rate_hz),
+                    jitter_ms: Some(p.timer_jitter_ms.unwrap_or(0.0)),
+                    budget_ms: None,
+                    budget_period_ms: None,
+                };
+                built.insert(
+                    key.clone(),
+                    Built {
+                        kind: CallbackKind::Timer,
+                        rule: Rule::S1R1,
+                        release,
+                        inherited_from: Vec::new(),
+                    },
+                );
+                carries.insert((key.clone(), key.clone()));
+            }
+            EffectiveTrigger::Timer { .. } => {
+                // RFC-0150 finding: S1.R1 assumes f > 0. A timer with no
+                // positive rate has no period, so it is degraded here as
+                // S1.R10 would degrade it (unanalysable, carried by itself);
+                // before W4 it built no callback at all.
+                built.insert(
+                    key.clone(),
+                    Built {
+                        kind: CallbackKind::Timer,
+                        rule: Rule::S1R10,
+                        release: Release::unanalysable(
+                            None,
+                            "a timer trigger with no positive rate".to_string(),
+                        ),
+                        inherited_from: Vec::new(),
+                    },
+                );
+                carries.insert((key.clone(), key.clone()));
+            }
+            EffectiveTrigger::Input(_) => {
+                // RFC-0150 S1.R2 / R7 / R8 carry it, below. The endpoints are
+                // the path's `input` refs (`"<node>/<endpoint>"`); the
+                // trigger's own list names them by local name.
+                // RFC-0150 finding: with `sync:` the RFC (section 2, open
+                // question 5) would have one synchronizer callback carry the
+                // path; S1.R2 as written, and this code, have each input
+                // carry it.
+                for ep in &p.input {
+                    feeds.entry(ep.as_str()).or_default().push(key.as_str());
+                }
+            }
+            EffectiveTrigger::Once => {
+                // RFC-0150 S1.R9 - a `once` path: OneShot, carried by itself.
+                built.insert(
+                    key.clone(),
+                    Built {
+                        kind: CallbackKind::Once,
+                        rule: Rule::S1R9,
+                        release: Release {
+                            kind: ReleaseKind::OneShot,
+                            source: ReleaseSource::Once,
+                            reason: None,
+                            ..Release::unanalysable(None, String::new())
+                        },
+                        inherited_from: Vec::new(),
+                    },
+                );
+                carries.insert((key.clone(), key.clone()));
+            }
+            t @ (EffectiveTrigger::Aperiodic | EffectiveTrigger::Unclassified) => {
+                // RFC-0150 S1.R10 - degrade: unanalysable, carried by itself.
+                let what = if matches!(t, EffectiveTrigger::Aperiodic) {
+                    "aperiodic"
+                } else {
+                    "unclassified"
+                };
+                built.insert(
+                    key.clone(),
+                    Built {
+                        kind: CallbackKind::External,
+                        rule: Rule::S1R10,
+                        release: Release::unanalysable(None, format!("an {what} trigger")),
+                        inherited_from: Vec::new(),
+                    },
+                );
+                carries.insert((key.clone(), key.clone()));
+            }
+        }
+    }
+
+    // RFC-0150 S1.R2 - one callback per subscription and service server,
+    // its release by S1.R3 to R6.
     for (topic, w) in &model.structure.topics {
         let topic_rate = c.topics.get(topic).and_then(|t| t.rate_hz);
         for ep in &w.subscribers {
@@ -244,163 +535,278 @@ pub fn callback_records(model: &SystemModel, wcet: Option<&WcetProfile>) -> Vec<
                 .map(|hz| (ReleaseSource::MaxRate, hz))
                 .or(topic_rate.map(|hz| (ReleaseSource::TopicRate, hz)));
             let release = input_release(
+                ep,
                 sc.and_then(|s| s.min_interarrival_ms),
                 sc.and_then(|s| s.budget_ms.zip(s.budget_period_ms)),
                 rate,
             );
-            inputs.insert(ep.clone(), (CallbackKind::Subscription, release));
+            built.insert(
+                ep.clone(),
+                Built {
+                    kind: CallbackKind::Subscription,
+                    rule: Rule::S1R2,
+                    release,
+                    inherited_from: Vec::new(),
+                },
+            );
         }
     }
     for w in model.structure.services.values() {
         for ep in &w.server {
             let sc = c.srv_endpoints.get(ep);
             let release = input_release(
+                ep,
                 sc.and_then(|s| s.min_interarrival_ms),
                 sc.and_then(|s| s.budget_ms.zip(s.budget_period_ms)),
                 None,
             );
-            inputs.insert(ep.clone(), (CallbackKind::ServiceServer, release));
-        }
-    }
-
-    // A path's release: its timer, or the most frequent of its inputs (any
-    // of them fires it). `None` when any input it reads is unbounded.
-    let path_spacing_ms = |p: &ros_launch_manifest_model::PathContract| -> Option<f64> {
-        match p.effective_trigger() {
-            EffectiveTrigger::Timer { rate_hz } if rate_hz > 0.0 => Some(1000.0 / rate_hz),
-            EffectiveTrigger::Input(_) => {
-                let mut least: Option<f64> = None;
-                for ep in &p.input {
-                    let t = inputs.get(ep).and_then(|(_, r)| r.spacing_ms())?;
-                    least = Some(least.map_or(t, |l: f64| l.min(t)));
-                }
-                least
-            }
-            _ => None,
-        }
-    };
-
-    // The paths each endpoint feeds (as an input) or is issued by (as an
-    // output), with their boundary key.
-    let mut feeds: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    let mut issued_by: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for (key, p) in &c.node_paths {
-        for ep in &p.input {
-            feeds.entry(ep.as_str()).or_default().push(key.as_str());
-        }
-        for ep in &p.output {
-            issued_by.entry(ep.as_str()).or_default().push(key.as_str());
-        }
-    }
-    // D and C of a callback that runs `paths`.
-    let stated_deadline_ms = |paths: &[&str]| -> Option<f64> {
-        paths
-            .iter()
-            .filter_map(|k| c.node_paths.get(*k).and_then(|p| p.max_latency_ms))
-            .reduce(f64::min)
-    };
-    let summed_exec_ms = |paths: &[&str]| -> Option<f64> {
-        if paths.is_empty() {
-            return None;
-        }
-        paths.iter().map(|k| exec_ms(k)).sum::<Option<f64>>()
-    };
-
-    let mut out: Vec<CallbackRecord> = Vec::new();
-    let mut push = |callback: String,
-                    kind: CallbackKind,
-                    r: Release,
-                    stated_d: Option<f64>,
-                    exec: Option<f64>| {
-        let implicit = match r.kind {
-            ReleaseKind::Periodic | ReleaseKind::Sporadic => r.period_ms,
-            ReleaseKind::Served => r.budget_period_ms,
-            ReleaseKind::Unanalysable => None,
-        };
-        out.push(CallbackRecord {
-            node: node_of(&callback).to_string(),
-            callback,
-            kind,
-            release: r.kind,
-            source: r.source,
-            period_us: r.period_ms.map(us),
-            deadline_us: stated_d.or(implicit).map(us),
-            deadline_stated: stated_d.is_some(),
-            exec_us: exec.map(us),
-            budget_us: r.budget_ms.map(us),
-            budget_period_us: r.budget_period_ms.map(us),
-        });
-    };
-
-    // Timers.
-    for (key, p) in &c.node_paths {
-        if let EffectiveTrigger::Timer { rate_hz } = p.effective_trigger()
-            && rate_hz > 0.0
-        {
-            let r = Release {
-                kind: ReleaseKind::Periodic,
-                source: ReleaseSource::TimerRate,
-                period_ms: Some(1000.0 / rate_hz),
-                ..Release::NONE
-            };
-            push(
-                key.clone(),
-                CallbackKind::Timer,
-                r,
-                p.max_latency_ms,
-                exec_ms(key),
-            );
-        }
-    }
-    // Subscriptions and servers.
-    for (ep, (kind, r)) in &inputs {
-        let paths: &[&str] = feeds.get(ep.as_str()).map(Vec::as_slice).unwrap_or(&[]);
-        let mut d = stated_deadline_ms(paths);
-        if *kind == CallbackKind::ServiceServer
-            && let Some(resp) = c.srv_endpoints.get(ep).and_then(|s| s.max_response_ms)
-        {
-            d = Some(d.map_or(resp, |d| d.min(resp)));
-        }
-        push(ep.clone(), *kind, *r, d, summed_exec_ms(paths));
-    }
-    // Service clients: the response inherits the issuing paths' release.
-    for w in model.structure.services.values() {
-        for ep in &w.client {
-            let issuers: &[&str] = issued_by.get(ep.as_str()).map(Vec::as_slice).unwrap_or(&[]);
-            let spacing = if issuers.is_empty() {
-                None
-            } else {
-                issuers
-                    .iter()
-                    .map(|k| c.node_paths.get(*k).and_then(path_spacing_ms))
-                    .collect::<Option<Vec<f64>>>()
-                    .and_then(|ts| ts.into_iter().reduce(f64::min))
-            };
-            let r = spacing.map_or(Release::NONE, |t| {
-                Release::sporadic(ReleaseSource::Request, t)
-            });
-            let paths: &[&str] = feeds.get(ep.as_str()).map(Vec::as_slice).unwrap_or(&[]);
-            push(
+            built.insert(
                 ep.clone(),
-                CallbackKind::ServiceClient,
-                r,
-                stated_deadline_ms(paths),
-                summed_exec_ms(paths),
+                Built {
+                    kind: CallbackKind::ServiceServer,
+                    rule: Rule::S1R2,
+                    release,
+                    inherited_from: Vec::new(),
+                },
             );
         }
     }
-    // Actions: no release key in the grammar.
+    // RFC-0150 S1.R8 - an action endpoint: no release key in the grammar.
     for w in model.structure.actions.values() {
         for (eps, kind) in [
             (&w.server, CallbackKind::ActionServer),
             (&w.client, CallbackKind::ActionClient),
         ] {
             for ep in eps {
-                push(ep.clone(), kind, Release::NONE, None, None);
+                built.insert(
+                    ep.clone(),
+                    Built {
+                        kind,
+                        rule: Rule::S1R8,
+                        release: Release::unanalysable(
+                            None,
+                            "no release key for actions".to_string(),
+                        ),
+                        inherited_from: Vec::new(),
+                    },
+                );
             }
         }
     }
-    out.sort_by(|a, b| a.callback.cmp(&b.callback));
+    // The carries relation of every endpoint callback built so far: the
+    // Input paths it releases.
+    for (ep, b) in &built {
+        if b.rule == Rule::S1R2 || b.rule == Rule::S1R8 {
+            for p in feeds.get(ep.as_str()).into_iter().flatten() {
+                carries.insert((ep.clone(), (*p).to_string()));
+            }
+        }
+    }
+
+    // RFC-0150 S1.R7 - a service client's response inherits the release of
+    // I, the callbacks that carry the paths issuing its requests: the least
+    // spacing among them, unanalysable if I is empty or any member is.
+    let mut issued_by: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for (key, p) in &c.node_paths {
+        for ep in &p.output {
+            issued_by.entry(ep.as_str()).or_default().push(key.as_str());
+        }
+    }
+    let mut clients: Vec<(String, Built)> = Vec::new();
+    for w in model.structure.services.values() {
+        for ep in &w.client {
+            let issuers = issued_by.get(ep.as_str()).map(Vec::as_slice).unwrap_or(&[]);
+            let members: BTreeSet<String> = carries
+                .iter()
+                .filter(|(_, p)| issuers.contains(&p.as_str()))
+                .map(|(k, _)| k.clone())
+                .collect();
+            // An issuing path no built callback carries (its trigger names a
+            // client response, or an endpoint the model does not wire) has
+            // no bounded release, so the client inherits nothing bounded.
+            let all_carried = issuers.iter().all(|p| carries.iter().any(|(_, q)| q == p));
+            let spacing = if members.is_empty() || !all_carried {
+                None
+            } else {
+                members
+                    .iter()
+                    .map(|k| built.get(k).and_then(|b| b.release.spacing_ms()))
+                    .collect::<Option<Vec<f64>>>()
+                    .and_then(|ts| ts.into_iter().reduce(f64::min))
+            };
+            let release = match spacing {
+                Some(t) => Release::sporadic(None, ReleaseSource::Request, t),
+                None if issuers.is_empty() => {
+                    Release::unanalysable(None, "no path issues its requests".to_string())
+                }
+                None => Release::unanalysable(
+                    None,
+                    "a path issuing its requests has no bounded release".to_string(),
+                ),
+            };
+            clients.push((
+                ep.clone(),
+                Built {
+                    kind: CallbackKind::ServiceClient,
+                    rule: Rule::S1R7,
+                    release,
+                    inherited_from: members.into_iter().collect(),
+                },
+            ));
+        }
+    }
+    for (ep, b) in clients {
+        // RFC-0150 finding: S1.R7 does not say what a client response
+        // carries; a path triggered by the response (`Input` naming the
+        // client) is carried by it, as the code did before W4, so that L1.1
+        // coverage holds for such a path.
+        for p in feeds.get(ep.as_str()).into_iter().flatten() {
+            carries.insert((ep.clone(), (*p).to_string()));
+        }
+        built.insert(ep, b);
+    }
+
+    // D and C are functions of carried(κ) (RFC-0150 S1, "the deadline and
+    // the cost").
+    let mut callbacks = Vec::with_capacity(built.len());
+    for (callback, b) in built {
+        let carried: Vec<&str> = carries
+            .iter()
+            .filter(|(k, _)| *k == callback)
+            .map(|(_, p)| p.as_str())
+            .collect();
+        let mut stated_d = carried
+            .iter()
+            .filter_map(|k| c.node_paths.get(*k).and_then(|p| p.max_latency_ms))
+            .reduce(f64::min);
+        if b.kind == CallbackKind::ServiceServer
+            && let Some(resp) = c
+                .srv_endpoints
+                .get(&callback)
+                .and_then(|s| s.max_response_ms)
+        {
+            stated_d = Some(stated_d.map_or(resp, |d| d.min(resp)));
+        }
+        let implicit = match b.release.kind {
+            ReleaseKind::Periodic | ReleaseKind::Sporadic => b.release.period_ms,
+            ReleaseKind::Served => b.release.budget_period_ms,
+            ReleaseKind::OneShot | ReleaseKind::Unanalysable => None,
+        };
+        let exec = if carried.is_empty() {
+            None
+        } else {
+            carried.iter().map(|k| exec_ms(k)).sum::<Option<f64>>()
+        };
+        let r = b.release;
+        callbacks.push(CallbackRecord {
+            node: node_of(&callback).to_string(),
+            callback,
+            kind: b.kind,
+            rule: b.rule,
+            release_rule: r.rule,
+            release: r.kind,
+            source: r.source,
+            reason: r.reason,
+            period_us: r.period_ms.map(us),
+            jitter_us: r.jitter_ms.map(us),
+            deadline_us: stated_d.or(implicit).map(us),
+            deadline_stated: stated_d.is_some(),
+            exec_us: exec.map(us),
+            budget_us: r.budget_ms.map(us),
+            budget_period_us: r.budget_period_ms.map(us),
+            inherited_from: b.inherited_from,
+        });
+    }
+    // `built` is a BTreeMap, so this is already in callback order.
+    M1 { callbacks, carries }
+}
+
+/// The callback record of every callback the model names, sorted by callback.
+/// `wcet` supplies C where it declares a bound; `None` leaves C absent.
+///
+/// A thin wrapper over [`s1`]: the callbacks of S1.R1, R2, R7 and R8, the
+/// set the derived schedule has always read. The S1.R9 and R10 callbacks
+/// (`once`, `aperiodic` and `unclassified` paths) are left out here so the
+/// derived schedule's degradations and refusals do not change under it;
+/// [`crate::dispatch::outcome`] reads the whole of M1.
+pub fn callback_records(model: &SystemModel, wcet: Option<&WcetProfile>) -> Vec<CallbackRecord> {
+    s1(model, wcet)
+        .callbacks
+        .into_iter()
+        .filter(|r| matches!(r.rule, Rule::S1R1 | Rule::S1R2 | Rule::S1R7 | Rule::S1R8))
+        .collect()
+}
+
+/// The contract keys that would bound an unanalysable callback, as
+/// `nodes.<node>.<section>.<entity>.<key>` paths, for its refusal. A client
+/// names the keys of the unanalysable members of its I; an action names none,
+/// because the grammar has no such key yet.
+pub fn missing_keys(m1: &M1, t: &CallbackRecord) -> Vec<String> {
+    let local = t
+        .callback
+        .rsplit_once('/')
+        .map(|(_, e)| e)
+        .unwrap_or(&t.callback);
+    let node = t.node.rsplit('/').next().unwrap_or(&t.node);
+    match t.kind {
+        CallbackKind::Subscription => vec![
+            format!("nodes.{node}.sub.{local}.arrival_curve.min_interarrival"),
+            format!("nodes.{node}.sub.{local}.max_rate"),
+        ],
+        CallbackKind::ServiceServer => {
+            vec![format!(
+                "nodes.{node}.srv.{local}.arrival_curve.min_interarrival"
+            )]
+        }
+        CallbackKind::ServiceClient => {
+            let mut keys: Vec<String> = t
+                .inherited_from
+                .iter()
+                .filter_map(|k| m1.get(k))
+                .filter(|r| r.release == ReleaseKind::Unanalysable)
+                .flat_map(|r| missing_keys(m1, r))
+                .collect();
+            if keys.is_empty() {
+                keys.push(format!("nodes.{node}.paths.<path>.output: [{local}]"));
+            }
+            keys.sort();
+            keys.dedup();
+            keys
+        }
+        CallbackKind::Timer => vec![format!("nodes.{node}.paths.{local}.trigger.timer.rate")],
+        CallbackKind::External => vec![format!("nodes.{node}.paths.{local}.trigger")],
+        CallbackKind::ActionServer | CallbackKind::ActionClient | CallbackKind::Once => Vec::new(),
+    }
+}
+
+/// S1's reports as rule-tagged degradations: one per unanalysable callback
+/// (S1.R6, R7, R8, R10), and one per one-shot callback (S1.R9: out of the
+/// steady-state analysis).
+pub fn s1_degradations(m1: &M1) -> Vec<RuleDegradation> {
+    let mut out: Vec<RuleDegradation> = Vec::new();
+    for t in &m1.callbacks {
+        match t.release {
+            ReleaseKind::Unanalysable => out.push(RuleDegradation {
+                subject: t.callback.clone(),
+                rule: t.release_rule.unwrap_or(t.rule),
+                dim: "unanalysable".to_string(),
+                reason: format!(
+                    "{}: this {} has nothing that bounds its arrivals, so it is placed \
+                     best-effort. To make it analysable, {}",
+                    t.reason.as_deref().unwrap_or("unanalysable"),
+                    t.kind.as_str(),
+                    fix_for(t)
+                ),
+            }),
+            ReleaseKind::OneShot => out.push(RuleDegradation {
+                subject: t.callback.clone(),
+                rule: t.rule,
+                dim: "out_of_analysis".to_string(),
+                reason: "it runs once, so it is out of the steady-state analysis".to_string(),
+            }),
+            _ => {}
+        }
+    }
     out
 }
 
@@ -430,7 +836,12 @@ fn fix_for(t: &CallbackRecord) -> String {
         CallbackKind::ActionServer | CallbackKind::ActionClient => {
             "the contract grammar has no release bound for an action endpoint yet".to_string()
         }
-        CallbackKind::Timer => unreachable!("a timer is always periodic"),
+        CallbackKind::Timer => "state a positive `rate` on the timer trigger".to_string(),
+        CallbackKind::External => format!(
+            "state the path's trigger (`trigger: {{ timer: {{ rate }} }}` or \
+             `trigger: {{ input: [...] }}`) on `nodes.{node}.paths.{ep}`"
+        ),
+        CallbackKind::Once => unreachable!("a one-shot path is never unanalysable"),
     }
 }
 

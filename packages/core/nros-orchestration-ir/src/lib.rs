@@ -128,6 +128,9 @@ pub mod sidecar_slots;
 /// The callback record per callback, and the
 /// refusal of an unanalysable input on a safety image.
 pub mod callback_record;
+// RFC-0150 S2: callbacks to groups, sched tasks and cores, and the
+// exclusion and non-preemption relations.
+pub mod dispatch;
 pub mod spin_period;
 // phase-462 W2 - the contract's `on_violation` and a sched task's `deadline_policy`
 // are two statements about one fact, in `qos_agreement`'s shape. Here for the

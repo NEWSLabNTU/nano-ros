@@ -1,0 +1,434 @@
+//! Step S2 of the real-time derivation: from callbacks to the dispatch structure.
+//!
+//! [`s2`] takes M1 ([`crate::callback_record::s1`]) to M2: for every callback
+//! its callback group, the group's type, its sched task and the task's core,
+//! each with the rule that decided it, plus the exclusion relation `excl`
+//! and the degradations. [`np`] adds the non-preemption relation once S5 has
+//! assigned levels. [`outcome`] runs S1 then S2 and makes the safety refusal
+//! an output rather than an error.
+//!
+//! # Where a callback's group comes from
+//!
+//! The SystemModel binds GROUPS to sched tasks (`execution.bindings`,
+//! `"<node>/<group>" -> task`), but it does not say which callback is in which
+//! group: that is a fact of the node's code. So S2 takes it as an input,
+//! [`CodeGroups`], keyed by node, each declared group naming its members. A
+//! road that has no member list (the cmake `CALLBACK_GROUPS` keyword and the
+//! source-metadata sidecar carry group ids only) passes the groups with empty
+//! member sets, and every callback then reaches S2.R2, the node's default
+//! group.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use ros_launch_manifest_model::SystemModel;
+use serde::Serialize;
+
+use crate::{
+    CallbackGroupDecl, DEFAULT_SCHED_TASK,
+    callback_record::{CallbackKind, M1, ReleaseKind, Rule, RuleDegradation},
+    rtos_realizer::{SchedCaps, sched_caps_for},
+    wcet::WcetProfile,
+};
+
+/// The target S2 places on: its sched-task key (`zephyr`, `freertos`, ...)
+/// and its capability record.
+#[derive(Clone, Debug)]
+pub struct DispatchTarget {
+    pub rtos: String,
+    pub caps: SchedCaps,
+}
+
+impl DispatchTarget {
+    /// The target with its platform's capability record
+    /// ([`sched_caps_for`]).
+    pub fn for_rtos(rtos: &str) -> Self {
+        DispatchTarget {
+            rtos: rtos.to_string(),
+            caps: sched_caps_for(rtos),
+        }
+    }
+}
+
+/// The callback groups each node's code declares, with their members.
+#[derive(Clone, Debug, Default)]
+pub struct CodeGroups {
+    /// Node FQN -> its declared groups, in declaration order.
+    pub nodes: BTreeMap<String, Vec<DeclaredGroup>>,
+}
+
+/// One declared callback group.
+#[derive(Clone, Debug)]
+pub struct DeclaredGroup {
+    pub decl: CallbackGroupDecl,
+    /// The callbacks in it, by local name (the endpoint or path name, without
+    /// the node prefix).
+    pub members: BTreeSet<String>,
+}
+
+/// A callback group's type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub enum GroupType {
+    MutuallyExclusive,
+    Reentrant,
+}
+
+/// The sched task a callback runs on.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(tag = "kind", content = "name", rename_all = "snake_case")]
+pub enum TaskRef {
+    /// An authored sched task, a pin (S2.R3).
+    Authored(String),
+    /// The derived task S5 assigns (S2.R4); its name is S5's.
+    Derived,
+    /// The default sched task, by degradation (S2.R5).
+    Default,
+}
+
+/// One callback's place in the dispatch structure.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Dispatch {
+    pub node: String,
+    /// `"<node FQN>/<group id>"`; the node's default group is
+    /// `"<node FQN>/default"`.
+    pub group: String,
+    pub group_type: GroupType,
+    pub task: TaskRef,
+    /// The core, when the task states one; `None` is unpinned.
+    pub core: Option<u32>,
+    /// The S2 rules that fired for this callback, in rule order.
+    pub rules: Vec<Rule>,
+}
+
+/// S2's output, M2.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct M2 {
+    /// Callback -> its dispatch.
+    pub dispatch: BTreeMap<String, Dispatch>,
+    /// excl(κ, κ'), both orders of every pair (the relation is symmetric).
+    pub excl: BTreeSet<(String, String)>,
+    pub degradations: Vec<RuleDegradation>,
+}
+
+/// The id of a node's default group, the group a callback in no declared
+/// group belongs to. It is the id a bare `"<node>"` model binding binds
+/// ([`crate::entry_groups::node_group_bindings`]).
+pub const DEFAULT_GROUP: &str = DEFAULT_SCHED_TASK;
+
+fn local(callback: &str) -> &str {
+    callback
+        .rsplit_once('/')
+        .map(|(_, l)| l)
+        .unwrap_or(callback)
+}
+
+fn group_type(decl: &CallbackGroupDecl) -> GroupType {
+    if decl.r#type == "Reentrant" {
+        GroupType::Reentrant
+    } else {
+        GroupType::MutuallyExclusive
+    }
+}
+
+/// The derivation's callback-group map, the shape every road feeds
+/// [`crate::entry_groups::declined`]: bare node name -> its rows.
+fn derivation_groups(
+    model: &SystemModel,
+    m1: &M1,
+    groups: &CodeGroups,
+) -> BTreeMap<String, Vec<CallbackGroupDecl>> {
+    let nodes: BTreeSet<&str> = model
+        .structure
+        .nodes
+        .keys()
+        .map(String::as_str)
+        .chain(m1.callbacks.iter().map(|c| c.node.as_str()))
+        .collect();
+    let mut out = BTreeMap::new();
+    for fqn in nodes {
+        let declared: Vec<String> = groups
+            .nodes
+            .get(fqn)
+            .into_iter()
+            .flatten()
+            .map(|g| g.decl.id.clone())
+            .collect();
+        let rows = crate::entry_groups::node_callback_groups(
+            &declared,
+            &crate::entry_groups::node_group_bindings(model, fqn),
+        );
+        if !rows.is_empty() {
+            out.insert(local(fqn).to_string(), rows);
+        }
+    }
+    out
+}
+
+/// Step S2 with no declared groups: every callback in its node's default
+/// group (S2.R2).
+pub fn s2(m1: &M1, model: &SystemModel, target: &DispatchTarget) -> M2 {
+    s2_with_groups(m1, model, target, &CodeGroups::default())
+}
+
+/// Step S2: M1, the groups the code declares, the model's bindings and
+/// sched tasks, and the target's capabilities, to M2.
+pub fn s2_with_groups(
+    m1: &M1,
+    model: &SystemModel,
+    target: &DispatchTarget,
+    groups: &CodeGroups,
+) -> M2 {
+    let derivation = derivation_groups(model, m1, groups);
+    // "The image derives its schedule": the shared predicate every road asks.
+    let derives = crate::entry_groups::declined(model, &target.rtos, &derivation).is_none();
+
+    let mut out = M2::default();
+    let mut members: BTreeMap<String, (GroupType, Vec<String>)> = BTreeMap::new();
+
+    for cb in &m1.callbacks {
+        let node = cb.node.as_str();
+        let mut rules = Vec::new();
+        let declared = groups.nodes.get(node).into_iter().flatten();
+        // RFC-0150 S2.R1 - a group the node's code declares for the entity.
+        // A callback named by two declared groups takes the first.
+        let found = declared
+            .clone()
+            .find(|g| g.members.contains(local(&cb.callback)));
+        let (group_id, gtype, code_task) = match found {
+            Some(g) => {
+                rules.push(Rule::S2R1);
+                (
+                    g.decl.id.clone(),
+                    group_type(&g.decl),
+                    Some(g.decl.sched_task.clone()),
+                )
+            }
+            None => {
+                // RFC-0150 S2.R2 - the node's default group, mutually
+                // exclusive. Also where every callback lands when the code's
+                // groups carry no member list: the model alone cannot
+                // attribute a callback to a group.
+                rules.push(Rule::S2R2);
+                (
+                    DEFAULT_GROUP.to_string(),
+                    GroupType::MutuallyExclusive,
+                    None,
+                )
+            }
+        };
+
+        // The group's task binding: the model's, else the code's own.
+        let bound = crate::entry_groups::node_group_bindings(model, node)
+            .get(&group_id)
+            .cloned()
+            .or(code_task)
+            .filter(|t| t != DEFAULT_SCHED_TASK);
+        let in_derivation = derivation
+            .get(local(node))
+            .is_some_and(|rows| rows.iter().any(|r| r.id == group_id));
+        let (task, task_def) = match bound
+            .as_ref()
+            .and_then(|t| model.execution.tasks.get(t).map(|d| (t, d)))
+        {
+            Some((name, def)) => {
+                // RFC-0150 S2.R3 - an authored sched task: a pin.
+                rules.push(Rule::S2R3);
+                (TaskRef::Authored(name.clone()), Some(def))
+            }
+            // A binding naming no `[tasks.*]` entry is refused before this
+            // runs (`apply_model_execution`); here it reads as unbound.
+            None if derives && in_derivation => {
+                // RFC-0150 S2.R4 - the derived task of S5.
+                rules.push(Rule::S2R4);
+                (TaskRef::Derived, None)
+            }
+            None => {
+                // RFC-0150 S2.R5 - degrade to the default task.
+                rules.push(Rule::S2R5);
+                out.degradations.push(RuleDegradation {
+                    subject: cb.callback.clone(),
+                    rule: Rule::S2R5,
+                    dim: "no_task_binding".to_string(),
+                    reason: format!(
+                        "no task binding: group `{node}/{group_id}` names no sched task and \
+                         the image derives none for it, so it runs on the default sched task"
+                    ),
+                });
+                (TaskRef::Default, None)
+            }
+        };
+
+        // The core: only a task that states one reaches S2.R6/R7. A derived
+        // task is unpinned until the realizer places it (it places nothing
+        // while `SchedCaps::n_cores` is unknown).
+        let stated_core = task_def
+            .and_then(|d| d.platform(&target.rtos))
+            .and_then(|p| p.core);
+        let core = match stated_core {
+            Some(k) if target.caps.affinity => {
+                // RFC-0150 S2.R6 - the stated core.
+                rules.push(Rule::S2R6);
+                Some(k)
+            }
+            Some(k) => {
+                // RFC-0150 S2.R7 - degrade to the boot core.
+                rules.push(Rule::S2R7);
+                out.degradations.push(RuleDegradation {
+                    subject: cb.callback.clone(),
+                    rule: Rule::S2R7,
+                    dim: "placement".to_string(),
+                    reason: format!(
+                        "placement not realized: its sched task states core {k}, and \
+                         `{}` has no core affinity, so it runs on the boot core",
+                        target.rtos
+                    ),
+                });
+                Some(0)
+            }
+            None => None,
+        };
+
+        let group = format!("{node}/{group_id}");
+        members
+            .entry(group.clone())
+            .or_insert((gtype, Vec::new()))
+            .1
+            .push(cb.callback.clone());
+        out.dispatch.insert(
+            cb.callback.clone(),
+            Dispatch {
+                node: node.to_string(),
+                group,
+                group_type: gtype,
+                task,
+                core,
+                rules,
+            },
+        );
+    }
+
+    for (gtype, cbs) in members.values() {
+        if cbs.len() < 2 {
+            continue;
+        }
+        let rule = match gtype {
+            // RFC-0150 S2.R8 - a mutually exclusive group excludes its
+            // members pairwise.
+            GroupType::MutuallyExclusive => Rule::S2R8,
+            // RFC-0150 S2.R9 - so does a reentrant one, conservatively: the
+            // executor treats every group as mutually exclusive within its
+            // task.
+            GroupType::Reentrant => Rule::S2R9,
+        };
+        for a in cbs {
+            for b in cbs {
+                if a != b {
+                    out.excl.insert((a.clone(), b.clone()));
+                }
+            }
+            if let Some(d) = out.dispatch.get_mut(a) {
+                d.rules.push(rule);
+            }
+        }
+    }
+    out
+}
+
+/// The non-preemption relation NP, once S5 has assigned levels
+/// (`callback -> level`, 0 the most urgent).
+///
+/// A callback with no level is in no pair: its urgency is not known yet.
+pub fn np(m2: &M2, levels: &BTreeMap<String, u8>) -> BTreeSet<(String, String)> {
+    let mut out = BTreeSet::new();
+    for (a, da) in &m2.dispatch {
+        let Some(la) = levels.get(a) else { continue };
+        for (b, db) in &m2.dispatch {
+            if a == b {
+                continue;
+            }
+            let Some(lb) = levels.get(b) else { continue };
+            // RFC-0150 S2.R10 - one worker runs a level on a core; a started
+            // callback runs to completion.
+            if la == lb && da.core == db.core {
+                out.insert((a.clone(), b.clone()));
+            }
+            // RFC-0150 S2.R11 - a less urgent member of κ's exclusive group
+            // holds the group.
+            if lb > la && m2.excl.contains(&(a.clone(), b.clone())) {
+                out.insert((a.clone(), b.clone()));
+            }
+        }
+    }
+    out
+}
+
+/// One callback a safety image refuses, with the contract keys that would
+/// bound it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Refusal {
+    pub callback: String,
+    pub kind: CallbackKind,
+    /// The rule that left it unanalysable (S1.R6, R7, R8 or R10).
+    pub rule: Rule,
+    pub missing_keys: Vec<String>,
+}
+
+/// The outcome of S1 then S2: a refusal is an output, not an error.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum Outcome {
+    /// A safety image (a path carries `supervise:`) with an unanalysable
+    /// callback.
+    Refused {
+        /// The nodes whose contract supervises a deadline.
+        supervised: BTreeSet<String>,
+        refusals: Vec<Refusal>,
+    },
+    Ok {
+        m1: M1,
+        m2: M2,
+        /// S1's reports ([`crate::callback_record::s1_degradations`]); S2's
+        /// are in `m2`.
+        s1_degradations: Vec<RuleDegradation>,
+    },
+}
+
+/// Steps S1 then S2, with the safety refusal as an output.
+///
+/// On a safety image every unanalysable callback is refused, naming the keys
+/// that would bound it; on any other image it is one of
+/// `s1_degradations`.
+pub fn outcome(
+    model: &SystemModel,
+    wcet: Option<&WcetProfile>,
+    target: &DispatchTarget,
+    groups: &CodeGroups,
+) -> Outcome {
+    let m1 = crate::callback_record::s1(model, wcet);
+    let supervised = crate::derive::supervised_nodes(model);
+    if !supervised.is_empty() {
+        let refusals: Vec<Refusal> = m1
+            .callbacks
+            .iter()
+            .filter(|r| r.release == ReleaseKind::Unanalysable)
+            .map(|r| Refusal {
+                callback: r.callback.clone(),
+                kind: r.kind,
+                rule: r.release_rule.unwrap_or(r.rule),
+                missing_keys: crate::callback_record::missing_keys(&m1, r),
+            })
+            .collect();
+        if !refusals.is_empty() {
+            return Outcome::Refused {
+                supervised,
+                refusals,
+            };
+        }
+    }
+    let m2 = s2_with_groups(&m1, model, target, groups);
+    let s1_degradations = crate::callback_record::s1_degradations(&m1);
+    Outcome::Ok {
+        m1,
+        m2,
+        s1_degradations,
+    }
+}

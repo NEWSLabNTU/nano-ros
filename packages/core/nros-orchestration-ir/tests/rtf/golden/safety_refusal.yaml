@@ -1,0 +1,10 @@
+outcome: refused
+supervised:
+- /guard
+refusals:
+- callback: /guard/cmd
+  kind: subscription
+  rule: S1.R6
+  missing_keys:
+  - nodes.guard.sub.cmd.arrival_curve.min_interarrival
+  - nodes.guard.sub.cmd.max_rate

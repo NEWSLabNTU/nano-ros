@@ -260,7 +260,9 @@ fn job_of(t: &CallbackRecord, rank: usize) -> Option<Job> {
         ReleaseKind::Periodic | ReleaseKind::Sporadic => (t.exec_us?, t.period_us?),
         // A served callback is the periodic task (Q, P) to the analysis.
         ReleaseKind::Served => (t.budget_us?, t.budget_period_us?),
-        ReleaseKind::Unanalysable => return None,
+        // A one-shot callback is out of the steady-state analysis (RFC-0150
+        // S1.R9).
+        ReleaseKind::OneShot | ReleaseKind::Unanalysable => return None,
     };
     if period == 0 {
         return None;
@@ -834,14 +836,19 @@ mod tests {
             callback: format!("{node}/tick"),
             node: node.to_string(),
             kind: CallbackKind::Timer,
+            rule: crate::callback_record::Rule::S1R1,
+            release_rule: None,
             release: ReleaseKind::Periodic,
             source: ReleaseSource::TimerRate,
+            reason: None,
             period_us: Some(t),
+            jitter_us: Some(0),
             deadline_us: Some(t),
             deadline_stated: false,
             exec_us: c,
             budget_us: None,
             budget_period_us: None,
+            inherited_from: Vec::new(),
         }
     }
 

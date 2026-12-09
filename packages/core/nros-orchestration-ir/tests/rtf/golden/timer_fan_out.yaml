@@ -1,0 +1,170 @@
+outcome: ok
+m1:
+  callbacks:
+  - callback: /filter/in
+    node: /filter
+    kind: subscription
+    rule: S1.R2
+    release_rule: S1.R4
+    release: sporadic
+    source: min_interarrival
+    reason: null
+    period_us: 100000
+    jitter_us: null
+    deadline_us: 20000
+    deadline_stated: true
+    exec_us: 1200
+    budget_us: null
+    budget_period_us: null
+    inherited_from: []
+  - callback: /logger/calibrate
+    node: /logger
+    kind: service_server
+    rule: S1.R2
+    release_rule: S1.R4
+    release: sporadic
+    source: min_interarrival
+    reason: null
+    period_us: 500000
+    jitter_us: null
+    deadline_us: 5000
+    deadline_stated: true
+    exec_us: null
+    budget_us: null
+    budget_period_us: null
+    inherited_from: []
+  - callback: /logger/log
+    node: /logger
+    kind: subscription
+    rule: S1.R2
+    release_rule: S1.R5
+    release: sporadic
+    source: topic_rate
+    reason: null
+    period_us: 50000
+    jitter_us: null
+    deadline_us: 50000
+    deadline_stated: false
+    exec_us: 50
+    budget_us: null
+    budget_period_us: null
+    inherited_from: []
+  - callback: /sensor/ask
+    node: /sensor
+    kind: service_client
+    rule: S1.R7
+    release_rule: null
+    release: sporadic
+    source: request
+    reason: null
+    period_us: 100000
+    jitter_us: null
+    deadline_us: 100000
+    deadline_stated: false
+    exec_us: null
+    budget_us: null
+    budget_period_us: null
+    inherited_from:
+    - /sensor/tick
+  - callback: /sensor/tick
+    node: /sensor
+    kind: timer
+    rule: S1.R1
+    release_rule: null
+    release: periodic
+    source: timer_rate
+    reason: null
+    period_us: 100000
+    jitter_us: 1000
+    deadline_us: 100000
+    deadline_stated: false
+    exec_us: 300
+    budget_us: null
+    budget_period_us: null
+    inherited_from: []
+  carries:
+  - - /filter/in
+    - /filter/filter
+  - - /logger/calibrate
+    - /logger/answer
+  - - /logger/log
+    - /logger/record
+  - - /sensor/tick
+    - /sensor/tick
+m2:
+  dispatch:
+    /filter/in:
+      node: /filter
+      group: /filter/ctrl
+      group_type: MutuallyExclusive
+      task:
+        kind: authored
+        name: ctrl
+      core: 1
+      rules:
+      - S2.R1
+      - S2.R3
+      - S2.R6
+    /logger/calibrate:
+      node: /logger
+      group: /logger/io
+      group_type: MutuallyExclusive
+      task:
+        kind: derived
+      core: null
+      rules:
+      - S2.R1
+      - S2.R4
+      - S2.R8
+    /logger/log:
+      node: /logger
+      group: /logger/io
+      group_type: MutuallyExclusive
+      task:
+        kind: derived
+      core: null
+      rules:
+      - S2.R1
+      - S2.R4
+      - S2.R8
+    /sensor/ask:
+      node: /sensor
+      group: /sensor/default
+      group_type: MutuallyExclusive
+      task:
+        kind: default
+      core: null
+      rules:
+      - S2.R2
+      - S2.R5
+      - S2.R8
+    /sensor/tick:
+      node: /sensor
+      group: /sensor/default
+      group_type: MutuallyExclusive
+      task:
+        kind: default
+      core: null
+      rules:
+      - S2.R2
+      - S2.R5
+      - S2.R8
+  excl:
+  - - /logger/calibrate
+    - /logger/log
+  - - /logger/log
+    - /logger/calibrate
+  - - /sensor/ask
+    - /sensor/tick
+  - - /sensor/tick
+    - /sensor/ask
+  degradations:
+  - subject: /sensor/ask
+    rule: S2.R5
+    dim: no_task_binding
+    reason: 'no task binding: group `/sensor/default` names no sched task and the image derives none for it, so it runs on the default sched task'
+  - subject: /sensor/tick
+    rule: S2.R5
+    dim: no_task_binding
+    reason: 'no task binding: group `/sensor/default` names no sched task and the image derives none for it, so it runs on the default sched task'
+s1_degradations: []
