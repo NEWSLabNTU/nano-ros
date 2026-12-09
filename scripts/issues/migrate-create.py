@@ -393,6 +393,15 @@ def board_stage(plan: list[dict], done: dict, repo: str, pause: float = 1.0) -> 
         return 1
 
 
+# An item's field values, as the board stage reads them (a field a value names
+# is one /claim or the Status automation may already have set).
+VALUES = """ fieldValues(first: 30) { nodes {
+              ... on ProjectV2ItemFieldSingleSelectValue { name field { ... on ProjectV2FieldCommon { name } } }
+              ... on ProjectV2ItemFieldNumberValue { number field { ... on ProjectV2FieldCommon { name } } }
+              ... on ProjectV2ItemFieldTextValue { text field { ... on ProjectV2FieldCommon { name } } }
+              } }"""
+
+
 def _board_stage(plan: list[dict], done: dict, repo: str, pause: float) -> int:
     import importlib.util
     spec = importlib.util.spec_from_file_location("board_status",
@@ -410,16 +419,24 @@ def _board_stage(plan: list[dict], done: dict, repo: str, pause: float) -> int:
         if r["kind"] not in ("tracking", "work-item"):
             continue
         num = done[key(r)]["number"]
+        # Ask the issue for its item on THIS board first: addProjectV2ItemById
+        # refuses an issue already on the board ("Content already exists in
+        # this project"), and the board's Auto-add workflow puts every
+        # C-tracking/C-work-item issue there on its own (2026-12-10: 96 items
+        # before this stage ran).
         node = bs.gql("""query($o: String!, $r: String!, $n: Int!) { repository(owner: $o,
-              name: $r) { issue(number: $n) { id } } }""", o=o, r=name, n=num)
-        item = bs.gql("""mutation($p: ID!, $c: ID!) { addProjectV2ItemById(input:
-              {projectId: $p, contentId: $c}) { item { id fieldValues(first: 30) { nodes {
-              ... on ProjectV2ItemFieldSingleSelectValue { name field { ... on ProjectV2FieldCommon { name } } }
-              ... on ProjectV2ItemFieldNumberValue { number field { ... on ProjectV2FieldCommon { name } } }
-              ... on ProjectV2ItemFieldTextValue { text field { ... on ProjectV2FieldCommon { name } } }
-              } } } } }""", p=board["id"], c=node["repository"]["issue"]["id"])
-        it = item["addProjectV2ItemById"]["item"]
-        have = {((v or {}).get("field") or {}).get("name") for v in it["fieldValues"]["nodes"]}
+              name: $r) { issue(number: $n) { id projectItems(first: 20) { nodes {
+              id project { id }""" + VALUES + """ } } } } }""", o=o, r=name, n=num)
+        issue = node["repository"]["issue"]
+        it = next((x for x in issue["projectItems"]["nodes"]
+                   if x["project"]["id"] == board["id"]), None)
+        if it is None:
+            item = bs.gql("""mutation($p: ID!, $c: ID!) { addProjectV2ItemById(input:
+                  {projectId: $p, contentId: $c}) { item { id""" + VALUES + """ } } }""",
+                          p=board["id"], c=issue["id"])
+            it = item["addProjectV2ItemById"]["item"]
+        have = {((v or {}).get("field") or {}).get("name"): (v.get("name") or v.get("text") or v.get("number"))
+                for v in it["fieldValues"]["nodes"] if v}
         if "Phase" not in have:
             bs.gql("""mutation($p: ID!, $i: ID!, $f: ID!, $v: Float!) {
                   updateProjectV2ItemFieldValue(input: {projectId: $p, itemId: $i, fieldId: $f,
@@ -427,7 +444,10 @@ def _board_stage(plan: list[dict], done: dict, repo: str, pause: float) -> int:
                    p=board["id"], i=it["id"], f=fields["Phase"]["id"], v=float(r["phase"]))
         start = {}
         if r["kind"] == "work-item":
-            if "Status" not in have:
+            # Todo is what the board's "Item added" workflow sets, not a
+            # choice anybody made: the plan's status replaces it. Any other
+            # value (set by /claim or the automation) stays.
+            if have.get("Status") in (None, "Todo") and r["status"] != have.get("Status"):
                 start["Status"] = r["status"]
             if "Owner" not in have and r.get("owner"):
                 start["Owner"] = r["owner"]
@@ -617,7 +637,23 @@ def run(plan: list[dict], apply: bool, limit: int | None, repo: str = REPO, out:
     return 0
 
 
+# The board stage's switch is the environment, so a self-test run in a shell
+# that holds NROS_BOARD_NUMBER and BOARD_GH_TOKEN reached the REAL board stage
+# with the fake plan (2026-12-10: it failed on the fake issue numbers, so
+# nothing was written, and the real run never started). The self-test owns
+# its environment: both are unset for its duration and restored after.
+BOARD_ENV = ("NROS_BOARD_NUMBER", "BOARD_GH_TOKEN")
+
+
 def self_test() -> int:
+    saved = {k: os.environ.pop(k) for k in BOARD_ENV if k in os.environ}
+    try:
+        return _self_test()
+    finally:
+        os.environ.update(saved)
+
+
+def _self_test() -> int:
     plan = [
         {"kind": "issue", "old_id": 776, "title": "a", "labels": ["A-ci"], "body": "x"},
         {"kind": "tracking", "phase": 596, "title": "t", "labels": ["C-tracking"], "body": "y"},
