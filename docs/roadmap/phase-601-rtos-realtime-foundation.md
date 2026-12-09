@@ -79,6 +79,17 @@ The owners are the manager's assignment of 2026-12-10.
   nodes (#6064) and the realizer's missing dimensions (#6068).
 - **Acceptance:** S4 to S6 written; callbacks ranked from their own paths; rule ids and tests as in W4.
 
+### W6b — Bind a rank per callback at run time
+
+- **Status:** OPEN (after W4)
+- **Owner:** nros wtf. **Issue:** [#6075](https://github.com/NEWSLabNTU/nano-ros/issues/6075).
+- The executor dispatches one rank per node today (`Executor::bind_node_rank`). Bind the per-callback urgency
+  u(κ) from S4 instead, through the executor's ready set, the code generator that seeds ranks and the C and C++
+  packs. Until this lands, S5 and S7 analyse each callback at its runtime-bound rank (the least u over its node),
+  never at u(κ), so the analysis models what runs (S4.R6, from the W6 review on #6074).
+- **Acceptance:** each callback dispatches at its own u(κ); a test shows two callbacks of one node at different
+  ranks; S5 and S7 switch from the bound rank to u(κ) in the same change.
+
 ### W7 — S7: response-time analysis for RTOS dispatch
 
 - **Status:** OPEN (after W6)
