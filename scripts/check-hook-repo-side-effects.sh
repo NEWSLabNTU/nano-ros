@@ -353,8 +353,8 @@ $(printf '%s\n' "$hits" | sed 's/^/            /')
 done <<< "$cli_tool_candidates"
 # The positive count: the helper must actually be what the builder uses, or
 # an empty sweep would read as clean over a CLI that spawns no tool at all.
-cli_tool_uses="$(git grep -c 'build_tool_command(' -- 'packages/cli/nros-cli-core/src' \
-    | awk -F: '{n += $NF} END {print n + 0}')"
+nros_git_grep cli_tool_counts -c 'build_tool_command(' -- 'packages/cli/nros-cli-core/src'
+cli_tool_uses="$(awk -F: '{n += $NF} END {print n + 0}' <<<"$cli_tool_counts")"
 if [ "$cli_tool_uses" -eq 0 ]; then
     bad "no build_tool_command( in nros-cli-core — the build-tool helper is gone or renamed."
 elif [ "$cli_tool_bad" -eq 0 ]; then
