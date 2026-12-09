@@ -1,7 +1,9 @@
 ---
 id: 3148
 title: "The codegen accepted range is parsed out of Rust source by about eleven readers, which disagree on edge cases, and the CMake check skips silently"
-status: open
+status: resolved
+resolved: 2026-12-09
+resolved_in: "#5665: the accepted range is one data file, codegen_version.range, read through one rule by every reader, with a shared case table and a reader gate"
 type: bug
 severity: medium
 area: [codegen, cmake, cli, build]
@@ -99,3 +101,24 @@ bindings cache) run with no CLI at all.
 - Measured before the sweep: `include_str!` inside `codegen_version.rs`
   resolves when the file is `include!`d by rosidl-codegen and
   nros-build-helpers.
+
+## Resolution (2026-12-09)
+
+Landed in #5665:
+
+- The range is one data file, `packages/core/nros-core/src/codegen_version.range`,
+  which `codegen_version.rs` reads with `include_str!`. Every reader splits it by
+  one rule: Rust through `codegen_version.rs`, CMake through
+  `cmake/NanoRosCodegenRange.cmake`, Python through `scripts/lib/codegen_range.py`,
+  and the PlatformIO hook through its own `parse_range`, which refuses a
+  malformed file.
+- `packages/core/nros-core/tests/codegen_range_cases.tsv` is the shared case
+  table, loaded by a Rust test, `scripts/check/codegen-range-cases.cmake` and
+  the Python gate.
+- `check-codegen-range-readers` refuses a reader that parses
+  `codegen_version.rs` as text.
+- The CMake check prints a line when it cannot check, instead of skipping
+  silently.
+- `release-nightly.yml` reads the `.range` file at the commit it builds, and
+  falls back to that commit's `codegen_version.rs` when the commit predates
+  the file. nros12's frozen branch is untouched.
