@@ -89,3 +89,32 @@ cap fails the suite.
   the host's own working set, now that pulled entries are fresh. Whether the
   cap or PULL_MAX should move is a measurement, not a guess. W6's
   eviction PR (#5678) records the local cap and its basis.
+
+## Re-measured after the fix (2026-12-09)
+
+On 175, over 11 runs after #5683:
+- The missing count grew, from 959k to 1.17M, as the runners kept pushing.
+- Three gates in a row found exactly 1,162,457 entries missing, each after fetching 14-20k.
+- The local cache sat at its 30 GiB max.
+
+Since 2026-12-07 only runner jobs push, so every entry on the remote was compiled at the runners' path. A Rust key carries the checkout path, so those entries hit nothing at a worktree path (W6's two-path measurement: 0.44 %). And #5683 made pulled entries fresh, so a pull now evicts the host's own working set instead of itself.
+
+The A/B on 175, one gate each, with the server zeroed at the gate's start:
+
+| gate | pull | requests | hits | misses | hit rate | Rust | C/C++ |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| #5664 | on (20000) | 50,325 | 11,181 | 19,820 | 36.07 % | 39.01 % | 22.10 % |
+| #5707 | off (`PULL_MAX=0`) | 49,575 | 10,779 | 19,713 | 35.35 % | 38.20 % | 22.10 % |
+
+The pull bought 0.7 points, about 400 Rust hits, for up to 300 s and about 15 GiB of churn a gate. That is roughly 2 % of the 20000 entries it fetched. The two captures may not be at the same point in their gates: #5664's is its final one, and the request counts differ by 750. So 0.7 points is an upper estimate, not a precise one. 133, with 12 GiB free on its cache disk, pulled the same 20000 into a quick check that never built.
+
+## Fix, part two
+
+`same_path_host` in `shared-cache.sh` now decides both directions:
+- A runner job (`GITHUB_ACTIONS=true`) or a host with `NROS_SHARED_CACHE_PUSH=1` pushes and pulls.
+- Every other host does neither by default.
+- `NROS_SHARED_CACHE_PULL_MAX=<n>` opts a host into the pull, and `0` turns off any host's pull.
+
+The local cap stays 30G, which a worktree host now spends on its own working set.
+
+The runners keep `PULL_MAX=20000` and 30G. Their cross-host hit count is read from #5678's `xhit-` manifests (phase-596 W6). When W6b gives Rust keys without the checkout path, worktree hosts rejoin both directions.
