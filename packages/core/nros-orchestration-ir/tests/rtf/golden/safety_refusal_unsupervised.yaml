@@ -1,0 +1,83 @@
+outcome: ok
+m1:
+  callbacks:
+  - callback: /guard/cmd
+    node: /guard
+    kind: subscription
+    rule: S1.R2
+    release_rule: S1.R6
+    release: unanalysable
+    source: none
+    reason: no release bound on /guard/cmd
+    period_us: null
+    jitter_us: null
+    deadline_us: null
+    deadline_stated: false
+    exec_us: null
+    budget_us: null
+    budget_period_us: null
+    inherited_from: []
+  - callback: /guard/watch
+    node: /guard
+    kind: timer
+    rule: S1.R1
+    release_rule: null
+    release: periodic
+    source: timer_rate
+    reason: null
+    period_us: 20000
+    jitter_us: 0
+    deadline_us: 15000
+    deadline_stated: true
+    exec_us: null
+    budget_us: null
+    budget_period_us: null
+    inherited_from: []
+  carries:
+  - - /guard/cmd
+    - /guard/apply
+  - - /guard/watch
+    - /guard/watch
+m2:
+  dispatch:
+    /guard/cmd:
+      node: /guard
+      group: /guard/default
+      group_type: MutuallyExclusive
+      task:
+        kind: default
+      core: null
+      rules:
+      - S2.R2
+      - S2.R5
+      - S2.R8
+    /guard/watch:
+      node: /guard
+      group: /guard/default
+      group_type: MutuallyExclusive
+      task:
+        kind: default
+      core: null
+      rules:
+      - S2.R2
+      - S2.R5
+      - S2.R8
+  excl:
+  - - /guard/cmd
+    - /guard/watch
+  - - /guard/watch
+    - /guard/cmd
+  degradations:
+  - subject: /guard/cmd
+    rule: S2.R5
+    dim: no_task_binding
+    reason: 'no task binding: group `/guard/default` names no sched task and the image derives none for it, so it runs on the default sched task'
+  - subject: /guard/watch
+    rule: S2.R5
+    dim: no_task_binding
+    reason: 'no task binding: group `/guard/default` names no sched task and the image derives none for it, so it runs on the default sched task'
+s1_degradations:
+- subject: /guard/cmd
+  rule: S1.R6
+  dim: unanalysable
+  reason: 'no release bound on /guard/cmd: this subscription has nothing that bounds its arrivals, so it is placed best-effort. To make it analysable, declare `arrival_curve: { min_interarrival: <duration> }` on `nodes.guard.sub.cmd` (or a rate bound, `max_rate` or the topic''s `rate`)'

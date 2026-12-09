@@ -1,0 +1,98 @@
+outcome: ok
+m1:
+  callbacks:
+  - callback: /mission/ask
+    node: /mission
+    kind: service_client
+    rule: S1.R7
+    release_rule: null
+    release: sporadic
+    source: request
+    reason: null
+    period_us: 200000
+    jitter_us: null
+    deadline_us: 200000
+    deadline_stated: false
+    exec_us: null
+    budget_us: null
+    budget_period_us: null
+    inherited_from:
+    - /mission/tick
+  - callback: /mission/tick
+    node: /mission
+    kind: timer
+    rule: S1.R1
+    release_rule: null
+    release: periodic
+    source: timer_rate
+    reason: null
+    period_us: 200000
+    jitter_us: 0
+    deadline_us: 200000
+    deadline_stated: false
+    exec_us: 150
+    budget_us: null
+    budget_period_us: null
+    inherited_from: []
+  - callback: /router/route
+    node: /router
+    kind: service_server
+    rule: S1.R2
+    release_rule: S1.R4
+    release: sporadic
+    source: min_interarrival
+    reason: null
+    period_us: 200000
+    jitter_us: null
+    deadline_us: 25000
+    deadline_stated: true
+    exec_us: 6000
+    budget_us: null
+    budget_period_us: null
+    inherited_from: []
+  carries:
+  - - /mission/tick
+    - /mission/tick
+  - - /router/route
+    - /router/answer
+m2:
+  dispatch:
+    /mission/ask:
+      node: /mission
+      group: /mission/mission
+      group_type: MutuallyExclusive
+      task:
+        kind: derived
+      core: null
+      rules:
+      - S2.R1
+      - S2.R4
+      - S2.R8
+    /mission/tick:
+      node: /mission
+      group: /mission/mission
+      group_type: MutuallyExclusive
+      task:
+        kind: derived
+      core: null
+      rules:
+      - S2.R1
+      - S2.R4
+      - S2.R8
+    /router/route:
+      node: /router
+      group: /router/srv
+      group_type: MutuallyExclusive
+      task:
+        kind: derived
+      core: null
+      rules:
+      - S2.R1
+      - S2.R4
+  excl:
+  - - /mission/ask
+    - /mission/tick
+  - - /mission/tick
+    - /mission/ask
+  degradations: []
+s1_degradations: []

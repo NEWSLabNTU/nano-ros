@@ -1,0 +1,81 @@
+outcome: ok
+m1:
+  callbacks:
+  - callback: /probe/ping
+    node: /probe
+    kind: service_client
+    rule: S1.R7
+    release_rule: null
+    release: unanalysable
+    source: none
+    reason: no path issues its requests
+    period_us: null
+    jitter_us: null
+    deadline_us: null
+    deadline_stated: false
+    exec_us: null
+    budget_us: null
+    budget_period_us: null
+    inherited_from: []
+  - callback: /probe/tick
+    node: /probe
+    kind: timer
+    rule: S1.R1
+    release_rule: null
+    release: periodic
+    source: timer_rate
+    reason: null
+    period_us: 1000000
+    jitter_us: 0
+    deadline_us: 1000000
+    deadline_stated: false
+    exec_us: null
+    budget_us: null
+    budget_period_us: null
+    inherited_from: []
+  carries:
+  - - /probe/tick
+    - /probe/tick
+m2:
+  dispatch:
+    /probe/ping:
+      node: /probe
+      group: /probe/default
+      group_type: MutuallyExclusive
+      task:
+        kind: default
+      core: null
+      rules:
+      - S2.R2
+      - S2.R5
+      - S2.R8
+    /probe/tick:
+      node: /probe
+      group: /probe/default
+      group_type: MutuallyExclusive
+      task:
+        kind: default
+      core: null
+      rules:
+      - S2.R2
+      - S2.R5
+      - S2.R8
+  excl:
+  - - /probe/ping
+    - /probe/tick
+  - - /probe/tick
+    - /probe/ping
+  degradations:
+  - subject: /probe/ping
+    rule: S2.R5
+    dim: no_task_binding
+    reason: 'no task binding: group `/probe/default` names no sched task and the image derives none for it, so it runs on the default sched task'
+  - subject: /probe/tick
+    rule: S2.R5
+    dim: no_task_binding
+    reason: 'no task binding: group `/probe/default` names no sched task and the image derives none for it, so it runs on the default sched task'
+s1_degradations:
+- subject: /probe/ping
+  rule: S1.R7
+  dim: unanalysable
+  reason: 'no path issues its requests: this service client has nothing that bounds its arrivals, so it is placed best-effort. To make it analysable, its responses follow its requests: bound the paths that issue them (`output: [ping]`), each released by a timer or by inputs that declare `arrival_curve: { min_interarrival }`'
