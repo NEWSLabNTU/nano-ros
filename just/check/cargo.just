@@ -362,8 +362,11 @@ cli-source-dirs:
 # CLI. A stale list is a silent wrong stamp. Needs a FRESH release build
 # (`just setup-cli`); without one it reports NOT VERIFIED. The merge-gating
 # `check-cli-tests` job builds it first and runs this inside `cli-tests`.
+# Not on the fast line: that line may use only what it builds, and a pristine
+# checkout has no release `nros` to compare against.
 # guideline: GL-0053
 [group("ci")]
+[metadata("tier", "exempt", "needs a fresh release `nros` and its dep-info; `cli-tests` runs it after `setup-nros-cli` builds them, on every event that lane does, and a pristine fast-line checkout builds neither")]
 cli-embedded-files:
     @python3 scripts/gen-cli-embedded-files.py --check
 
