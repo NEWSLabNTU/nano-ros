@@ -573,10 +573,6 @@ node_exec_ms
 pub_contract
 rt_priority_band
 
-# git
-GIT_INDEX_FILE
-GIT_OBJECT_DIRECTORY
-
 # The ELF specification (System V gABI)
 SHN_ABS
 SHN_COMMON
