@@ -1527,7 +1527,7 @@ cli-tests:
     # dep-info. The `check-cli-tests` job runs `setup-nros-cli` first (which
     # caches `nros.d` beside the binary), so it says VERIFIED there; a local
     # run without a fresh release build records NOT VERIFIED in the ledger.
-    python3 scripts/gen-cli-embedded-files.py --check
+    just check cli-embedded-files
     # #5204 follow-up -- under nextest with a junit, so a quarantined flake
     # (issue 3080) is demoted here too; doctests run separately, as nextest
     # runs none.

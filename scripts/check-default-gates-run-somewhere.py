@@ -172,6 +172,8 @@ EXEMPT_NO_PLACEMENT: "dict[str, tuple]" = {
     "board-runner-resolves": ("caller", "its test is in `cli-tests`' `--workspace` run",
                               "just/check/lanes.just",
                               "gate-nextest.sh cli-tests-cli --manifest-path packages/cli/Cargo.toml --workspace"),
+    "cli-embedded-files": ("caller", "needs a fresh release `nros` and its dep-info; `cli-tests` runs it after the CLI is built",
+                           "just/check/lanes.just", "just check cli-embedded-files"),
     "tier-preconditions": ("caller", "a precondition reporter at the head of `just ci`",
                            "just/ci.just", "steps=(check::tier-preconditions)"),
     "deny": ("by-hand", "developer lane (RFC-0104 D8): needs cargo-deny and the network"),
