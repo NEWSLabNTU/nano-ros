@@ -32,6 +32,12 @@ margin_pct = 10
 # recorded max PLUS this percent, then the margin, so every rise the check
 # tolerates still fits a fresh project. Both sides read this one key.
 drift_rise_pct = 2
+# The fall band (issue 3028, user ruling 2026-11-29): a re-walk more than this
+# percent BELOW a row's recorded max fails nothing, but the drift lane lists the
+# row in its job summary as work, because until it is re-measured a real rise
+# of up to the gap passes unseen. Wider than the rise band: a per-cycle bound
+# re-cuts its cycle a few KB either way (issue 3027 measured under 4 %).
+drift_fall_pct = 5
 # The main stack an UNMEASURED Rust Zephyr image is held to on a board with
 # no measured Rust template row (user ruling 2026-11-21, phase-557 W10). A
 # board with rows is held to its largest template peak plus `margin_pct`
