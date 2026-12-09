@@ -1,0 +1,84 @@
+---
+id: 3164
+title: "`nros build` hands its caller's GIT_DIR to cargo, cmake and west, so a Zephyr build under `git bisect run` or a git hook fails in west"
+status: open
+type: bug
+severity: medium
+area: [build, zephyr]
+related: [issue-1659, issue-0986, issue-0988, issue-3159]
+found: 2026-12-09
+---
+
+## Seen
+
+Bisecting issue 3159 from a linked worktree, every step of
+`git bisect run <script>` whose script ran
+`nros build nucleo_serial --workspace examples/zephyr/c/talker` failed to
+configure, at every commit tried (90 of 90, all marked skip):
+
+```
+CMake Error at …/zephyr/cmake/modules/zephyr_module.cmake:73 (message):
+  ERROR: project zephyr (zephyr): cannot import contents of west.yml; do you
+  need to run "west update"?
+```
+
+The same `nros build`, run by hand in the same worktree at the same commit,
+configured and built. The shared Zephyr workspace was intact: its
+`.west/config`, the zephyr project's `manifest-rev` and its HEAD reflog had not
+moved since 2026-11-21.
+
+## Cause (measured)
+
+`git bisect run` exports `GIT_DIR`. Printed from inside a step:
+
+```
+GIT_DIR=/home/aeon/repos/nano-ros/.git/worktrees/r3159-good
+GIT_PREFIX=
+GIT_EDITOR=true
+```
+
+`nros build` passes its whole environment to the native build tool, so
+`GIT_DIR` reaches cmake, then west. West imports the zephyr project's
+`west.yml` with a `git show manifest-rev:west.yml` run in the Zephyr workspace;
+`GIT_DIR` overrides that working directory, so the `git` reads the nano-ros
+repository, finds no `manifest-rev`, and west reports a manifest problem that
+does not exist. Clearing the variables `git rev-parse --local-env-vars` names
+in the bisect step script made every step configure.
+
+This is issue 1659's class one process further down. 1659 made every `git` the
+CLI spawns ITSELF clear the inherited git environment
+(`nros_build_paths::git_env::nros_clear_inherited_git_env`), but the build
+tools the CLI hands over to are not `git`, so they still receive it, and every
+`git` THEY spawn (west's, or a cmake `execute_process(git …)`) answers about
+the caller's repository. The same environment comes
+from any git hook in a linked worktree (CLAUDE.md, issues 0986/0988: a push
+from a linked worktree sets `GIT_DIR`).
+
+The error is the costly part: it names west and a manifest, not the
+environment, so it reads as a broken shared workspace. It was first taken for
+one here.
+
+## Fix direction
+
+Clear the inherited git environment at the process boundary where `nros build`
+starts a build tool, with the existing helper, never a new spelling:
+
+- `packages/cli/nros-cli-core/src/builder/handoff.rs`: `Handoff::command()`
+  and `prepared()` build every cargo/cmake/west child the builder runs (both
+  `exec` and `wait` go through `prepared()`). Each already applies one rule to
+  every child (`apply_jobserver`); `nros_clear_inherited_git_env` belongs
+  beside it.
+- The other direct `Command::new("cmake")` sites in
+  `nros-cli-core/src/orchestration/` (`backend_link.rs`,
+  `metadata_probe_cmake.rs`) start the same tools outside the handoff and need
+  the same call, or a shared constructor.
+
+A Rust test that runs a handed-off child with `GIT_DIR` set to a scratch repo
+and asserts the child does not see it covers the boundary; the sweep for
+siblings is `git grep -n 'Command::new("\(cmake\|west\|cargo\)")'` under
+`packages/cli`.
+
+## Acceptance
+
+`git bisect run` over a Zephyr `nros build` in a linked worktree configures, and
+a test holds the handoff to clearing the inherited git environment.
