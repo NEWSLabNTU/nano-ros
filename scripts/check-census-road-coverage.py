@@ -55,6 +55,8 @@ except ModuleNotFoundError:  # pragma: no cover - 3.10 hosts (the ros2 box)
     import tomli as tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts/lib"))
+import fixture_rows as manifest_rows  # noqa: E402  the manifest with its derived rows
 TABLE = ROOT / "config/census-road-coverage.toml"
 WIRING = ROOT / "scripts/nros-build-wiring.py"
 FIXTURES = ROOT / "examples/fixtures.toml"
@@ -282,7 +284,7 @@ def main() -> int:
         fail = 1
 
     table = tomllib.loads(TABLE.read_text(encoding="utf-8"))
-    rows = fixture_rows(tomllib.loads(FIXTURES.read_text(encoding="utf-8")))
+    rows = fixture_rows(manifest_rows.load_manifest(FIXTURES))
     found = problems(roads, table, rows, issue_numbers(ISSUES),
                      issue_numbers(ISSUES / "archived"))
     for p in found:
