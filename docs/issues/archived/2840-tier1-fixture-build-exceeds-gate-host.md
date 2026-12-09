@@ -12,7 +12,7 @@ migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5770
 
 **Remaining (2026-12-05):** the class-root sweep area named in "Next step (2026-11-27)".
 
-**Home:** [phase-489](../roadmap/phase-489-ci-build-speedup.md), the CI build
+**Home:** [phase-489](../../roadmap/phase-489-ci-build-speedup.md), the CI build
 cost, alongside its runner-side items.
 
 ## What happened
