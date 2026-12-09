@@ -482,3 +482,47 @@ configure, so a warm-up there would buy nothing.
   it.
 - One more sibling of the 2026-11-20 `--offline` fix was found: the
   `dev bindings` test still pruned online. Issue 2627 (archived) has it.
+
+## A disk bound for step 8 (2026-12-01, host 118)
+
+**The CI side has held since 11-23.** Every `check / build tier + no-std`
+shard (six since the split) of the `host-tests` runs from 11-27 to 12-01 took
+31-65 min against the 240 min job limit. The two red shards in that window
+(6/6 in runs 46040592953 and 46030525197, 11-27) are compile errors in
+`nros-log` under the `no-std` recipe, not timeouts. What is left of "Done
+when" is the dev-host half.
+
+**What the sampled reds say.** In every red step 8 sampled above, the lane was
+mostly idle (runnable p50 1-3, the token pool often empty), and the gates
+that hit 2400 s waited on the disk: `cli-tests` 49,350 and 85,065
+thread-seconds of disk wait against 945 and 1,245 running. The reds coincide
+with other tenants' disk-heavy work, and the gates time out TOGETHER. So the
+cost is shared, and it is the disk, not CPU, a lock or the jobserver. A cpu
+weight (issue 2625) bounds builders against the CPUs; nothing bounded how many
+cold parallel builds write to one disk at once.
+
+**The bound.** Ten gates already share `root-target` (max 2 threads, so one
+weight-2 gate at a time; `workspace-all`, `workspace-features`,
+`required-features-tests` and `node-std-tests` among them) and two
+`scratch-tree`. The other 25 build-tier gates that run a parallel build, `cli-tests` and `workspace-probes` among them,
+were bounded by nothing but `--test-threads`. They now hold a new resource,
+`disk-build` (`.config/gate-lanes.toml`, 8 threads), and the set is DERIVED,
+not listed: `gate_resource` in `scripts/check/check-gate-lists.py` puts every
+build-tier gate with a weight above 1 and no other resource in it. A new
+parallel gate is bounded without anyone tagging it. The one exception is
+`[metadata("disk-basis", "light", "<how measured>")]`, which the gate list
+check refuses with no text, on a gate holding another resource, or on a
+weight-1 gate. nextest counts a group in threads, so 8 admits `cli-tests` (4)
+beside two weight-2 gates and refuses the four W9.d lost together
+(4+2+2+2 = 10). A 4-slot CI runner never reaches the bound.
+
+The 8 is a stated start, not a measured knee. Acceptance is an A/B on a gate
+host, main against this branch, `NROS_GATE_WAITS=1 just ci gate` each time:
+once on a quiet host (what the bound costs step 8 when nothing competes) and
+once under the usual load (whether step 8 stays under 2400 s per gate, and
+whether the disk-wait thread-seconds fall).
+
+Seen while reading the generator, not changed here: `scratch-tree`'s
+`cpus = 8` sizes its `max-threads` as a count of HOLDERS (CPUs over 8), but
+nextest counts threads, and each of its units declares `cpu:2`, so the group
+admits half the units its comment intends.
