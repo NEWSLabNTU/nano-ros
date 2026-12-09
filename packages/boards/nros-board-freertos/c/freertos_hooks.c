@@ -45,19 +45,22 @@ void semihosting_write0(const char *s) {
                      : "r0", "r1", "memory");
 }
 
-static void semihosting_write_int(int val) {
+/* The family console (below); the helpers here write through it. */
+void nros_board_freertos_console_write(const char *s);
+
+static void console_write_int(int val) {
     char buf[12];
     char *p = buf + sizeof(buf) - 1;
     *p = '\0';
-    if (val < 0) { semihosting_write0("-"); val = -val; }
-    if (val == 0) { semihosting_write0("0"); return; }
+    if (val < 0) { nros_board_freertos_console_write("-"); val = -val; }
+    if (val == 0) { nros_board_freertos_console_write("0"); return; }
     while (val > 0) { *--p = '0' + (val % 10); val /= 10; }
-    semihosting_write0(p);
+    nros_board_freertos_console_write(p);
 }
 
 /* Phase 121.3.freertos-parity — alias used by hook callers. */
 static void semihost_write0(const char *s) {
-    semihosting_write0(s);
+    nros_board_freertos_console_write(s);
 }
 
 /* phase-370 — the family console hook `freertos_run_sched_tasks.c` reports through.
@@ -65,9 +68,13 @@ static void semihost_write0(const char *s) {
  * That TU used to call `semihosting_write0` directly, which tied a file about
  * FreeRTOS sched tasks to one board family's debug transport. On a Cortex-M board
  * under QEMU the console IS semihosting, so this is a one-line forward; the
- * POSIX simulator board defines the same symbol over `stderr`. Exactly one
- * strong definition per image, because exactly one board TU is compiled. */
-void nros_board_freertos_console_write(const char *s) {
+ * POSIX simulator board defines the same symbol over `stderr`.
+ *
+ * Issue #6042 — WEAK, so a board on silicon routes it elsewhere (a UART): a
+ * semihosting call with no debugger attached stops the core. Semihosting stays
+ * the default, so QEMU and every board that keeps it are unchanged. The
+ * assert, malloc-failed and stack-overflow hooks below report through it too. */
+__attribute__((weak)) void nros_board_freertos_console_write(const char *s) {
     semihosting_write0(s);
 }
 
@@ -117,11 +124,11 @@ void nros_board_freertos_run_init_array(void) {
 
 /* ---- FreeRTOS assert ---- */
 void freertos_assert_failed(const char *file, int line) {
-    semihosting_write0("FreeRTOS ASSERT FAILED: ");
-    semihosting_write0(file);
-    semihosting_write0(":");
-    semihosting_write_int(line);
-    semihosting_write0("\n");
+    nros_board_freertos_console_write("FreeRTOS ASSERT FAILED: ");
+    nros_board_freertos_console_write(file);
+    nros_board_freertos_console_write(":");
+    console_write_int(line);
+    nros_board_freertos_console_write("\n");
     __asm__ volatile("bkpt #0");
     for (;;) {}
 }
