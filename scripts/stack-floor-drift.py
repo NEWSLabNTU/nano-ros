@@ -38,8 +38,12 @@ for the row's key in it. A report anywhere else reads as missing.
 Verdict, per row (`static_drift` in `scripts/nros-stack-floor.py`, the rule
 the twin lane applies too, issue 2400 Ruling (C)): a walk more than the
 table's `drift_rise_pct` above the row's recorded max FAILS; a smaller rise,
-and any fall, is a note. A row whose image cannot be built FAILS:
-this check exists to notice, so it never skips silently.
+and a fall within `drift_fall_pct`, is a note. A fall beyond `drift_fall_pct`
+is WORK (issue 3028): it fails nothing, and the check lists the row in the job
+summary (`$GITHUB_STEP_SUMMARY`, when set) with the re-measure commands,
+because a row recorded far above its walk hides a real rise of up to the gap.
+A row whose image cannot be built FAILS: this check exists to notice, so it
+never skips silently.
 
 Run: `just zephyr stack-floor-drift` (`source ./activate.sh` first; the
 nucleo rows need the Zephyr SDK). `--self-test` needs neither, and runs
@@ -542,6 +546,20 @@ def self_test() -> int:
               verdict(dict(drow, static=900), r2, sd, "drift")[0] == "fail")
         check("verdict: a drift row whose walk fell is a note, never a failure",
               verdict(dict(drow, static=1100), r2, sd, "drift")[0] == "note")
+        sdf = functools.partial(w.static_drift, rise_pct=2, fall_pct=5)
+        check("verdict: a walk far under its row is work, never a failure (issue 3028)",
+              verdict(dict(drow, static=2000), r2, sdf, "drift")[0] == "work")
+        check("work summary: empty with no work, so a clean run writes nothing",
+              work_summary([]) == "")
+        ws = work_summary([["  WORK: k OPEN: the walk FELL", "    python3 x --sync-json t"]])
+        check("work summary: a heading, the row and its commands",
+              ws.startswith("### Stack-floor rows to re-measure (1)") and "k OPEN" in ws
+              and "--sync-json" in ws)
+        sp = d / "summary.md"
+        sp.write_text("before\n")
+        write_work_summary([["  WORK: k OPEN"]], str(sp))
+        check("work summary: appended to $GITHUB_STEP_SUMMARY, never overwriting it",
+              sp.read_text().startswith("before\n") and "k OPEN" in sp.read_text())
         # A row is compared with the walk itself; a build whose basis is not
         # the row's says so in a note.
         r4 = d / "x" / "nros" / "stack-floor" / "report-b.json"
@@ -658,6 +676,31 @@ def self_test() -> int:
     return 1 if bad else 0
 
 
+def work_summary(work: list[list[str]]) -> str:
+    """The job-summary section for rows whose walk fell beyond the band
+    (issue 3028): one entry per row, the verdict and its re-measure commands.
+    Empty when there is no such row, so a clean run adds nothing."""
+    if not work:
+        return ""
+    out = [f"### Stack-floor rows to re-measure ({len(work)})", "",
+           "The walk fell more than `drift_fall_pct` under these rows' recorded max. "
+           "Nothing failed, but until each row is re-measured the drift check cannot "
+           "see a rise of up to the gap (issue 3028).", ""]
+    for lines in work:
+        out += ["```", *(x.strip() for x in lines), "```", ""]
+    return "\n".join(out)
+
+
+def write_work_summary(work: list[list[str]], path: str | None) -> None:
+    text = work_summary(work)
+    if not text:
+        return
+    print(text, flush=True)
+    if path:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(text + "\n")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     ap.add_argument("--table", default=str(TABLE))
@@ -674,7 +717,8 @@ def main() -> int:
     w = _walker()
     twin = _twin()
     doc = w.load_table(Path(args.table))
-    drift = functools.partial(w.static_drift, rise_pct=w.drift_rise_pct(doc))
+    drift = functools.partial(w.static_drift, rise_pct=w.drift_rise_pct(doc),
+                              fall_pct=w.drift_fall_pct(doc))
     nros = shutil.which("nros")
     if not nros:
         raise SystemExit("stack-floor-drift: no `nros` on PATH; `source ./activate.sh` first")
@@ -686,6 +730,7 @@ def main() -> int:
     manifests = {line: manifest_revision(m) for line, m in WEST_MANIFESTS.items()}
     failed = notes = unverified = 0
     results: list[tuple[str, str]] = []
+    work: list[list[str]] = []
     for table, row in rows:
         print(f"== {row['image']} {row['role']} (recorded static {row['static']} B, "
               f"[[{table}]])", flush=True)
@@ -728,8 +773,12 @@ def main() -> int:
         results.append((family_of(row["image"]),
                         "unverified" if kind == "unverified" else "verified"))
         failed += kind == "fail"
-        notes += kind == "note"
+        notes += kind in ("note", "work")
+        if kind == "work":
+            work.append([x for x in lines if x.lstrip().startswith(("WORK:", "re-measure", "python3",
+                                                                       "and update"))])
         print("\n".join(lines + [f"  ({report}, {time.time() - start:.0f} s)"]), flush=True)
+    write_work_summary(work, os.environ.get("GITHUB_STEP_SUMMARY"))
     fam_lines, failing = family_summary(results)
     print("stack-floor-drift: per family")
     print("\n".join(fam_lines))

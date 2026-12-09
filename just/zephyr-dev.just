@@ -756,7 +756,9 @@ stack-floor-twin *ARGS:
 # <bringup>:<image>` of the in-tree example for a bringup key) and hold the
 # walk to the row's `static`: a rise of more than `drift_rise_pct` over the
 # row's recorded max fails, naming the row and the re-measure commands; a
-# smaller rise, and any fall, is a note. Runs nightly
+# smaller rise, and a fall within `drift_fall_pct`, is a note; a deeper fall
+# goes to the job summary as a row to re-measure, never a failure (issue
+# 3028). Runs nightly
 # (`stack-floor-drift` in nightly.yml). Needs the Zephyr SDK for the nucleo
 # rows; source ./activate.sh first. ARGS: --only <key>, --out <dir>.
 # Re-walk every observed and drift stack-floor row; fails when a recorded static drifted.
