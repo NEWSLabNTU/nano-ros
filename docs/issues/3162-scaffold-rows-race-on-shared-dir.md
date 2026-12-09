@@ -49,7 +49,7 @@ in a row. Each workspace group runs the scaffold pass over the same rows, so
 several groups write and `nros configure` the same `build/scaffolds/<row>/`
 directory at the same time.
 
-## Why it fails (PLAUSIBLE, not reproduced)
+## Why it fails (reproduced in miniature)
 
 `scaffold()` in `scripts/build/scaffold-fixtures.py` holds no lock on
 `build/scaffolds/<row>/`. It copies template files in place with
@@ -60,9 +60,12 @@ one row together, a reader in one group can see a file the other group has
 truncated but not yet finished writing. That explains an empty `system.toml`,
 a `package.xml` with no `<name>`, and a missing generated crate.
 
-Not yet reproduced: the cause is inferred from the log. To confirm, run the
-scaffold pass for one row from two processes at once and check whether
-either reads a short file.
+Reproduced in miniature (2026-12-09). A self-test runs 8 concurrent
+scaffolds of one row next to an unlocked reader. Without a lock it failed 3
+runs out of 3, with 2 to 4 torn reads each run. The self-test is
+`scaffold-fixtures.py --self-test`, on branch `fix/3162-scaffold-row-lock`,
+and it lands with the fix below. It reproduces the race in one script; the
+full lane failure has not been re-run.
 
 ## Fix direction
 
