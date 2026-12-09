@@ -15,9 +15,17 @@
 # Quarantine registry gate — every entry has an open issue and an unexpired
 # review date. Expiry is a HARD failure on purpose: quarantine without expiry is
 # deletion with extra steps.
+# phase-596 W7: the solo-re-run classification end to end on a REAL planted
+# start race (tests/data/flake-race, recorded with nextest, never compiled
+# here): FLAKE and a drafted entry, refused with the `#N` placeholder or a
+# closed issue and accepted with an open one, demoted from the run; a solo
+# failure is a defect with no entry; an entry missing evidence, expiry or issue
+# is refused. And `just flakes`'s per-week count on a scratch history.
 [private]
 flake-quarantine:
     @python3 scripts/test/quarantine.py --check
+    @bash tests/flake-classify-tests.sh
+    @python3 scripts/test/flake-count.py --self-test
 
 # guideline: GL-0111
 # #5204 follow-up (issue 3080) -- a gate's test run goes through

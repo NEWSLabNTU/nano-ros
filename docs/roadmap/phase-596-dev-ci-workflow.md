@@ -441,6 +441,26 @@ Measured before R1 and after R4. Each item says which metric it moves.
   - a planted start-race test is red in the lane and passes solo, and gets its quarantine entry;
   - a quarantine entry without evidence, an expiry or an issue is refused;
   - flakes per week are counted.
+- **Progress (2026-12-10, nros 118):** all three acceptance items hold.
+  - **The pieces were already on main (#5224):** `just retest-failures-solo`, `flake-triage.py`
+    (FLAKE / DEFECT / not re-run, with a drafted entry), and `quarantine.py --check`. The check
+    refuses an entry missing a field, an expired entry, and an issue that is closed or names
+    nothing.
+  - **The planted start race:** two tests in a crate of their own race for one lock file.
+    `cargo nextest run -j2` fails `racer_b` in 0.003 s (the other test holds the lock).
+    Alone, `-j1 -E 'test(=tests::racer_b)'`, it passes in 1.003 s. Both junit files are
+    `tests/data/flake-race/`, with the crate's source beside them. Nothing compiles it,
+    because a test may not.
+  - **The end-to-end check:** `tests/flake-classify-tests.sh`, in `just check
+    flake-quarantine`, runs the pipeline on that recorded race. It must classify FLAKE and
+    draft an entry. The entry is refused with the `#N` placeholder or a closed issue, and
+    accepted with an open one, against a mirror the test writes. `--demote` must take the
+    failure out of the run. The same failure failing solo must be a defect, with no entry.
+    An entry missing its evidence, expiry or issue must be refused.
+  - **Flakes per week:** `just flakes` (`scripts/test/flake-count.py`) reads the quarantine
+    file's git history. An entry added is a new flake, counted in its ISO week, and an entry
+    removed is unquarantined. There is no second, hand-kept log. At 2026-12-10: W49 1 added,
+    W42 1 unquarantined, W35 1 added; 1 quarantined now.
 
 ### W8 — R4: automatic triage of a red scheduled lane (D8)
 

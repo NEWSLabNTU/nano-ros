@@ -1,0 +1,37 @@
+# The planted start race whose two runs are lane-junit.xml and solo-junit.xml
+# (phase-596 W7, recorded 2026-12-10 on 118). A crate of its own:
+#   Cargo.toml: [package] name = "w7-race", edition = "2021"; [workspace]
+#   .config/nextest.toml: [profile.default.junit] path = "junit.xml"
+#   lane: cargo nextest run -j2                               (racer_b FAIL in 0.003 s)
+#   solo: cargo nextest run -j1 -E 'test(=tests::racer_b)'   (racer_b PASS in 1.003 s)
+# It is test DATA: nothing here compiles it (CLAUDE.md: no compilation inside tests).
+
+//! phase-596 W7: a planted START RACE. Both tests take one lock file with
+//! create_new, hold it 1 s, then release it. Run together (nextest -j2) the
+//! second one finds the lock taken and fails; run alone, each passes.
+#[cfg(test)]
+mod tests {
+    use std::{fs, path::PathBuf, thread, time::Duration};
+
+    fn lock() -> PathBuf {
+        std::env::temp_dir().join("w7-race.lock")
+    }
+
+    fn hold() {
+        let p = lock();
+        let f = fs::OpenOptions::new().write(true).create_new(true).open(&p);
+        assert!(f.is_ok(), "start race: {} is already held by the other test", p.display());
+        thread::sleep(Duration::from_secs(1));
+        fs::remove_file(&p).unwrap();
+    }
+
+    #[test]
+    fn racer_a() {
+        hold();
+    }
+
+    #[test]
+    fn racer_b() {
+        hold();
+    }
+}
