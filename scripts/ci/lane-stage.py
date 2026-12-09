@@ -946,6 +946,31 @@ def _runner_marker_contract(chk):
         got = lane_step_markers.reached_cells(_read_or_empty(record))
         chk("#5258: a cell step that fails in its own preconditions ran NO cell",
             got.cells_ran is False and got.failed_step == "test-all")
+
+        # A MEASUREMENT step runs after a red; an ordinary one after it does
+        # not, and the lane still fails at its FIRST red. The stub answers
+        # `just --dump` with one recipe marked `lane-step measurement`.
+        dump = json.dumps({"recipes": {"measure-x": {"attributes": [
+            {"metadata": ["lane-step", "measurement", "why"]}]}}, "modules": {}})
+        stub2 = os.path.join(tmp, "m", "just")
+        os.makedirs(os.path.dirname(stub2))
+        with open(stub2, "w", encoding="utf-8") as fh:
+            fh.write("#!/bin/sh\n"
+                     f"[ \"$1\" = --dump ] && {{ printf '%s' '{dump}'; exit 0; }}\n"
+                     'case "$1" in red-x) exit 1;; esac\nexit 0\n')
+        os.chmod(stub2, 0o755)
+        os.remove(record)
+        env2 = dict(env, PATH=os.path.dirname(stub2) + os.pathsep + env["PATH"])
+        r = subprocess.run(["bash", runner, "tier2", "red-x", "measure-x", "after-x"],
+                           env=env2, capture_output=True, text=True)
+        rec = _read_or_empty(record)
+        chk("a measurement step runs after a red and reports its own verdict",
+            "measure-x — ok after" in rec)
+        chk("an ordinary step after the red is NOT RUN",
+            "after-x" not in rec and re.search(r"NOT RUN\s+-\s+after-x", r.stdout))
+        chk("the lane still fails at its FIRST red",
+            r.returncode == 1 and "FAILED at step 1 of 3 (red-x)" in r.stdout
+            and lane_step_markers.reached_cells(rec).failed_step == "red-x")
     return []
 
 

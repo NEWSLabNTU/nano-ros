@@ -89,3 +89,53 @@ def reached_cells(text):
     # A cell step that started and never ended or said its cells began is a
     # killed or truncated log: nobody said.
     return Reached(None, first_failed, started)
+
+
+# A MEASUREMENT step still runs after an earlier step went red (the 2968
+# stale-row PR found that run-matrix 48001059811 and 48068636267 both stopped
+# at a red `test-all`, so `check::max-frame` never reported, and the frame
+# data was missing exactly when it was wanted). The property lives on the
+# recipe, `[metadata("lane-step", "measurement", "<why>")]`, so every lane
+# that names the step gets it and no `steps=(…)` array changes spelling.
+MEASUREMENT = ("lane-step", "measurement")
+
+
+def _recipe(dump, step):
+    """The recipe `step` (`a::b::c`) in a `just --dump-format json` dump."""
+    *mods, name = step.split("::")
+    node = dump
+    for m in mods:
+        node = (node.get("modules") or {}).get(m)
+        if node is None:
+            return None
+    return (node.get("recipes") or {}).get(name)
+
+
+def measurement_steps(dump, steps):
+    """The `steps` whose recipe carries `[metadata("lane-step", "measurement", …)]`."""
+    out = []
+    for step in steps:
+        recipe = _recipe(dump, step) or {}
+        for attr in recipe.get("attributes") or []:
+            md = attr.get("metadata") if isinstance(attr, dict) else None
+            if md and tuple(md[:2]) == MEASUREMENT:
+                out.append(step)
+                break
+    return out
+
+
+if __name__ == "__main__":
+    # `just --dump --dump-format json | lane_step_markers.py measurement <step>…`
+    # prints the measurement steps, one per line; an unreadable dump is exit 1,
+    # which the runner reports and treats as "none".
+    import json
+    import sys
+
+    if len(sys.argv) < 2 or sys.argv[1] != "measurement":
+        sys.exit("usage: lane_step_markers.py measurement <step>... < just-dump.json")
+    try:
+        _dump = json.load(sys.stdin)
+    except ValueError as e:
+        sys.exit(f"lane_step_markers: unreadable `just --dump` ({e})")
+    for _s in measurement_steps(_dump, sys.argv[2:]):
+        print(_s)
