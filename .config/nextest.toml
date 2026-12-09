@@ -1375,7 +1375,13 @@ test-group = "domain-probe-host-ports"
 #   two_sessions_arrival_wakes_only_its_own_session
 #       need NROS_ZENOH_MAX_SESSIONS=2 — `just test-zpico-multisession`, whose
 #       `two_sessions` name filter selects both (issues 0393, 1704, 1929)
+#   matched_only_wire_publishes_locally_until_a_remote_subscriber_matches
+#       needs NROS_ZENOH_MAX_SESSIONS=2 AND NROS_RMW_MATCHED_ONLY_WIRE=1 —
+#       `just test-zpico-multisession`'s `matched_only` lane. In the default
+#       build its second session is refused (InvalidConfig), which is right.
+# Every test ignored by `cfg_attr(not(<build-script cfg>), ignore)` is owned
+# by such a lane and belongs here.
 # A test belongs here only if an owning recipe exists; an ignore with no owner
 # runs in `test-ignored`, which is what keeps it from rotting unseen.
 [profile.ignored]
-default-filter = "not (test(the_scaling_this_replaced_was_short_of_the_declared_model) or test(two_sessions_deliver_cross_session_through_router) or test(two_sessions_arrival_wakes_only_its_own_session))"
+default-filter = "not (test(the_scaling_this_replaced_was_short_of_the_declared_model) or test(two_sessions_deliver_cross_session_through_router) or test(two_sessions_arrival_wakes_only_its_own_session) or test(matched_only_wire_publishes_locally_until_a_remote_subscriber_matches))"
