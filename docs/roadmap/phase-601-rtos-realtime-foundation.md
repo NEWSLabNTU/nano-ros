@@ -1,6 +1,6 @@
 # Phase 601 — RTOS real-time foundation
 
-**Status (2026-12-10). OPEN: the RFC is drafted (W1); W2 and W3 are next, and W4 to W6 start once W3 is reviewed.**
+**Status (2026-12-10). OPEN: the RFC is drafted (W1), the code inventory is done (W2) and S1 and S2 are written (W3, in review); W4 to W6 start once W3 is reviewed.**
 Implements [RFC-0150](../design/0150-rtos-realtime-foundation.md). Tracking issue:
 [#6051](https://github.com/NEWSLabNTU/nano-ros/issues/6051); each work item below is a sub-issue of it.
 
@@ -35,7 +35,7 @@ The owners are the manager's assignment of 2026-12-10.
 
 ### W2 — Code inventory against the steps
 
-- **Status:** OPEN
+- **Status:** DONE (2026-12-10): the table under "Code inventory" below; six gaps filed as #6064 to #6069.
 - **Owner:** nros 241. **Issue:** [#6053](https://github.com/NEWSLabNTU/nano-ros/issues/6053).
 - For each step, which code implements it today (`nros-orchestration-ir`: `callback_record`, `derive`,
   `mapper_input`, `levels`, `rtos_realizer`; the codegen `priority_record`; the executor), where it differs
@@ -44,7 +44,8 @@ The owners are the manager's assignment of 2026-12-10.
 
 ### W3 — S1 and S2 written in full
 
-- **Status:** OPEN
+- **Status:** IN REVIEW (2026-12-10): RFC-0150 sections 3.1 and 3.2. One proviso for W4 to confirm in the
+  executor: lemma L2.3 assumes group exclusion is checked at dispatch.
 - **Owner:** nros 241. **Issue:** [#6054](https://github.com/NEWSLabNTU/nano-ros/issues/6054).
 - The rules of S1 (SystemModel to paths and callbacks with release models, and the path-to-callback map) and
   S2 (callbacks to the dispatch structure and its blocking relations): numbered rules, totality, lemmas,
@@ -73,9 +74,10 @@ The owners are the manager's assignment of 2026-12-10.
 - **Status:** OPEN (starts after W3)
 - **Owner:** nros 139. **Issue:** [#6058](https://github.com/NEWSLabNTU/nano-ros/issues/6058).
 - S4 (path ranking to callback urgency and deadline), S5 (preemption levels and budgets), S6 (realization per
-  RTOS: native, backfilled or degraded). `nros-orchestration-ir`'s own `mapper_input` is replaced by
-  ros-launch-manifest's `derive`, so nano-ros and play_launch rank from the same facts.
-- **Acceptance:** S4 to S6 written; one ranking input shared with play_launch; rule ids and tests as in W4.
+  RTOS: native, backfilled or degraded). The ranking input is already shared with play_launch (`mapper_input`
+  calls ros-launch-manifest's `derive`); the work is the projection from paths to callbacks instead of to
+  nodes (#6064) and the realizer's missing dimensions (#6068).
+- **Acceptance:** S4 to S6 written; callbacks ranked from their own paths; rule ids and tests as in W4.
 
 ### W7 — S7: response-time analysis for RTOS dispatch
 
@@ -111,6 +113,23 @@ The owners are the manager's assignment of 2026-12-10.
   coverage, and run as a test oracle against the Rust code.
 - **Acceptance:** the proofs build in their own CI, and the oracle agrees with the Rust code on the generated
   corpus.
+
+## Code inventory (W2, 2026-12-10)
+
+Read on `main` at the time of writing. Paths are under `packages/core/nros-orchestration-ir/src/` unless named.
+
+| Step | What implements it today | Matches the intended rule? | Gap |
+|---|---|---|---|
+| S1 callbacks and releases | `callback_record.rs`: one record per timer, subscription, service server, client response and action endpoint; release periodic / sporadic / served / unanalysable with its source; D = least `max_latency` of the paths the callback runs; C = sum of their bounds; refusal of unanalysable inputs on a safety image (`check_model`) | Mostly. The path-to-callback map is implicit (inside the D and C computation), not an output | Action endpoints always unanalysable: no release key in the grammar ([#6069](https://github.com/NEWSLabNTU/nano-ros/issues/6069)) |
+| S2 dispatch structure | callback groups from code plus model bindings (`entry_groups.rs`, one map for all three build roads); blocking per node in `rtos_realizer.rs` (`blocking_us`, exclusive siblings) and per band in `levels.rs` (run-to-completion) | No single model of callback, group, executor, level, task and core | Two blocking terms, not composed ([#6065](https://github.com/NEWSLabNTU/nano-ros/issues/6065)) |
+| S3 arrival models | none beyond the keys on each input | No | No propagation along topics ([#6066](https://github.com/NEWSLabNTU/nano-ros/issues/6066)) |
+| S4 ranking to callbacks | `mapper_input.rs` is now an adapter around ros-launch-manifest's `derive`, the same derivation play_launch uses; `rtos_realizer::dense_node_ranks` and `levels::node_ranks` project the ranking per **node** | Partly: one ranking input is already shared; the projection is per node, not per callback | Callbacks of one node share one rank ([#6064](https://github.com/NEWSLabNTU/nano-ros/issues/6064)) |
+| S5 levels and budgets | `levels.rs`: one band per rank, merged with execution times by a dynamic program over band boundaries, capped by `max_levels`, pins for authored tasks, equal priorities merged on time-slicing kernels | Yes, over node ranks | Inherits S4's node granularity |
+| S6 realization | `rtos_realizer.rs`: `SchedCaps` per target; urgency, activation, deadline and budget realized as native, backfilled or degraded | Partly | No non-preemptive scope and no placement requested ([#6068](https://github.com/NEWSLabNTU/nano-ros/issues/6068)) |
+| S7 analysis | `levels::response_time`: fixed-priority preemption-threshold response time (Wang and Saksena 1999) over the level-i busy period | Partly: used only to decide band merges | No per-callback verdict, no RTOS-side chain bound, transport not counted ([#6067](https://github.com/NEWSLabNTU/nano-ros/issues/6067)) |
+| S8 assurance plan | only the safety-image refusal of unanalysable inputs | No | W9 |
+
+Correction to W6's scope: replacing `mapper_input` with ros-launch-manifest's `derive` is already done (the module's own header says so); W6 keeps S4 to S6, centred on #6064.
 
 ## Acceptance for the phase
 
