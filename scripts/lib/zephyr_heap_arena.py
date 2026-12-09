@@ -108,7 +108,7 @@ def read_elf(path: str) -> ElfFacts:
             else:
                 name, value, size, _info, _other, shndx = e
             n = cstr(strtab + name)
-            if n in START_SYMBOLS:
+            if n in START_SYMBOLS or n in CXX_SYMBOLS:
                 symbols[n] = value
             elif n == FLOOR_SYMBOL and size and 0 < shndx < len(raw):
                 sec = raw[shndx]
@@ -116,6 +116,13 @@ def read_elf(path: str) -> ElfFacts:
                 floor = int.from_bytes(data[off:off + size],
                                        "little" if end == "<" else "big")
     return ElfFacts(sections, symbols, floor)
+
+
+# #5701 -- the global `operator new` (ILP32 and LP64 manglings) and the marker
+# `zephyr/nros_cxx_heap.cpp` links with nano-ros's own operators.
+CXX_NEW_SYMBOLS = ("_Znwj", "_Znwm")
+CXX_ON_NROS_HEAP = "nros_cxx_operators_on_nros_heap"
+CXX_SYMBOLS = frozenset(CXX_NEW_SYMBOLS + (CXX_ON_NROS_HEAP,))
 
 
 _KCONFIG = re.compile(r"^(CONFIG_[A-Z0-9_]+)=(.*)$", re.M)

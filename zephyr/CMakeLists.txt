@@ -216,6 +216,16 @@ zephyr_library_named(nros)
 # sys_rand_get, getaddrinfo) that nros-platform-zephyr needs to call via FFI.
 zephyr_library_sources(${CMAKE_CURRENT_LIST_DIR}/nros_platform_zephyr_shims.c)
 
+# #5701 -- on the rest-of-RAM heap libc keeps a fixed 4 KiB arena
+# (COMMON_LIBC_MALLOC_ARENA_SIZE, zephyr/Kconfig), which application C++
+# (`new`, every standard container) runs dry at boot. The global allocation
+# operators go to the nros heap instead. Not on Cyclone DDS: it keeps its own
+# 256 KiB libc arena and nothrow operators. `check-zephyr-cxx-heap` keeps this
+# condition beside the Kconfig default it answers.
+if(CONFIG_CPP AND CONFIG_NROS_MEMORY_HEAP_REST_OF_RAM AND NOT CONFIG_NROS_RMW_CYCLONEDDS)
+    zephyr_library_sources(${CMAKE_CURRENT_LIST_DIR}/nros_cxx_heap.cpp)
+endif()
+
 # Issue 2206 -- ARMv6-M (Cortex-M0/M0+) has no LDREX/STREX, so GCC lowers C11
 # atomic read-modify-write to `__atomic_*_4` libcalls nothing in the SDK
 # provides. The file answers them over Zephyr's own `atomic_*` API (which

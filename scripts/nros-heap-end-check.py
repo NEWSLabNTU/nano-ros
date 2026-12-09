@@ -31,6 +31,38 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib
 import zephyr_heap_arena as arena  # noqa: E402  the one spelling of the arena's span
 from zephyr_heap_arena import SHF_ALLOC, Section, arena_start  # noqa: E402
 
+# #5701 -- libc's fixed arena on a rest-of-RAM image (zephyr/Kconfig). At or
+# below it, a C++ `operator new` that still allocates from libc runs dry.
+LIBC_ARENA_FIXED_MAX = 4096
+
+
+def cxx_refusal(kconfig: dict[str, str] | None, symbols: dict[str, int]) -> str | None:
+    """Why a C++ image's `operator new` would allocate from libc's tiny arena.
+
+    None when the image has no C++, is not on the rest-of-RAM heap, gives libc
+    more than the fixed arena, links no `operator new`, or links nano-ros's own
+    operators (`zephyr/nros_cxx_heap.cpp`, which leaves its marker)."""
+    if not kconfig or kconfig.get("CONFIG_CPP") != "y":
+        return None
+    if kconfig.get("CONFIG_NROS_MEMORY_HEAP_REST_OF_RAM") != "y":
+        return None
+    try:
+        libc = int(kconfig.get("CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE", ""), 0)
+    except ValueError:
+        return None
+    if libc < 0 or libc > LIBC_ARENA_FIXED_MAX:
+        return None
+    if not any(n in symbols for n in arena.CXX_NEW_SYMBOLS):
+        return None
+    if arena.CXX_ON_NROS_HEAP in symbols:
+        return None
+    return (f"this C++ image links a global `operator new` that allocates from libc, "
+            f"whose arena here is {libc} bytes (CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE), "
+            f"because the nros heap takes the rest of RAM. Application C++ runs that "
+            f"dry at boot and aborts. nano-ros's operators "
+            f"(zephyr/nros_cxx_heap.cpp) put C++ allocations on the nros heap; they "
+            f"are not linked here")
+
 
 def refusals(sections: list[Section], symbols: dict[str, int], sram_base: int,
              sram_size: int) -> list[str]:
@@ -63,7 +95,26 @@ def self_test(quiet: bool = False) -> int:
         ("a section past the SRAM end is not this check's",
          ok + [Section(".ext", 0x30000000, 0x100, SHF_ALLOC)], syms, 0),
     ]
+    kc = {"CONFIG_CPP": "y", "CONFIG_NROS_MEMORY_HEAP_REST_OF_RAM": "y",
+          "CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE": "4096"}
+    newsym = {"_Znwj": 0x1000}
+    cxx_cases = [
+        ("a C++ image with libc's operator new and a 4 KiB arena is refused", kc, newsym, True),
+        ("nano-ros's operators linked: passes", kc,
+         {**newsym, arena.CXX_ON_NROS_HEAP: 0x2000}, False),
+        ("no operator new linked: passes", kc, {}, False),
+        ("a larger libc arena (Cyclone's 256 KiB): passes",
+         {**kc, "CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE": "262144"}, newsym, False),
+        ("no C++: passes", {**kc, "CONFIG_CPP": "n"}, newsym, False),
+        ("a stated heap (not rest of RAM): passes",
+         {k: v for k, v in kc.items() if k != "CONFIG_NROS_MEMORY_HEAP_REST_OF_RAM"},
+         newsym, False),
+    ]
     bad = 0
+    for name, kconf, sy, want in cxx_cases:
+        if (cxx_refusal(kconf, sy) is not None) != want:
+            print(f"self-test FAIL: {name}", file=sys.stderr)
+            bad += 1
     for name, secs, sy, want in cases:
         got = len(refusals(secs, sy, base, size))
         if got != want:
@@ -72,7 +123,7 @@ def self_test(quiet: bool = False) -> int:
     if bad:
         return 1
     if not quiet:
-        print(f"nros-heap-end-check: self-test {len(cases)} case(s) OK")
+        print(f"nros-heap-end-check: self-test {len(cases) + len(cxx_cases)} case(s) OK")
     return 0
 
 
@@ -101,6 +152,10 @@ def main() -> int:
         print(f"nros: {a.elf} has no `_end` symbol, so where the heap starts on "
               f"{a.board} cannot be checked", file=sys.stderr)
         return 2
+    cxx = cxx_refusal(arena.read_kconfig(a.elf), symbols)
+    if cxx:
+        print(f"nros: on {a.board}, {cxx}.", file=sys.stderr)
+        return 1
     found = refusals(sections, symbols, a.sram_base, a.sram_size_kib * 1024)
     if not found:
         return 0
