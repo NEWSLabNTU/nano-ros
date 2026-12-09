@@ -18,6 +18,7 @@ Kinds:
   stopped     the guard stopped a run that crossed its floor
   sweep-run   one run of disk-sweep (the host list is built from these)
   sweep-loss  a sweep run after which a tracked or unignored file was gone
+  disk-reclaim  one --apply run of disk-reclaim (merged worktrees' build output)
 
 Recording is best effort and NEVER fails its caller: a disk too full to take
 one more line is the very situation being recorded, and the refusal or the
@@ -37,7 +38,7 @@ import socket
 import sys
 from pathlib import Path
 
-KINDS = ("refused", "stopped", "sweep-run", "sweep-loss")
+KINDS = ("refused", "stopped", "sweep-run", "sweep-loss", "disk-reclaim")
 # What a host reaching its floor looks like. A sweep run is not an incident.
 INCIDENT_KINDS = ("refused", "stopped", "sweep-loss")
 
