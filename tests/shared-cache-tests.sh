@@ -14,7 +14,8 @@
 #   * pull stops and restarts the server when no compiler runs;
 #   * an unreachable remote is ONE warning line and exit 0: never a failed
 #     build;
-#   * only runner jobs and opted-in same-path hosts push data;
+#   * only runner jobs and opted-in same-path hosts push data, and only
+#     they pull by default (issue 3156);
 #   * eviction: a push reports hits (not pulled entries) as a `hit-`
 #     manifest, a pull mirrors manifests the evictor removed, `evict` is a dry
 #     run by default and refuses --apply off the evictor host, and every
@@ -28,7 +29,7 @@ set -uo pipefail
 for v in $(compgen -e); do
     case "$v" in NROS_SHARED_CACHE_*|SCCACHE_*|NROS_SCCACHE_REAL) unset "$v" ;; esac
 done
-# The data-pushing checks run as a pushing host; the pull-only default is
+# The data-pushing checks run as a pushing host; the no-data default is
 # checked on its own below.
 export NROS_SHARED_CACHE_PUSH=1
 unset GITHUB_ACTIONS
@@ -241,17 +242,17 @@ check "an entry this host pulled is not reported as a hit" '[ -n "$hitm" ] && ! 
 xhitm="$(ls "$t"/remote5/.nros-manifests/xhit-*.list 2>/dev/null | head -1)"
 check "a pulled entry hit since its pull is a CROSS-HOST hit (xhit-)" '[ -n "$xhitm" ] && has "$xhitm" "z/far"'
 check "a push that sent everything clears this host's own records" '! compgen -G "$t/k.sync/manifests/local-*.list" >/dev/null'
-# Not a runner job and not opted in: pull-only. Nothing new goes up, the
-# cross-host hits still do.
+# Not a runner job and not opted in: no data goes up, but the hit manifests
+# still do.
 mkdir -p "$t/remote6" "$t/w/u"; echo mine >"$t/w/u/mine"
 printf 'NROS_SHARED_CACHE_REMOTE=%s\n' "$t/remote6" >"$t/cfg/nano-ros/shared-cache.env"
 NROS_SHARED_CACHE_PUSH= sc "$t/w" push
-check "an agent host is pull-only by default: no data goes up" '[ ! -e "$t/remote6/u/mine" ] && has "$t/err" "pull-only"'
+check "an agent host sends no data by default" '[ ! -e "$t/remote6/u/mine" ] && has "$t/err" "no data from a worktree-path host"'
 mkdir -p "$t/w2/u"; echo ours >"$t/w2/u/ours"
 NROS_SHARED_CACHE_PUSH= GITHUB_ACTIONS=true sc "$t/w2" push
 check "a runner job pushes" '[ -f "$t/remote6/u/ours" ]'
 NROS_SHARED_CACHE_PUSH=0 GITHUB_ACTIONS=true sc "$t/w2" push
-check "NROS_SHARED_CACHE_PUSH=0 turns a runner off" 'has "$t/err" "pull-only"'
+check "NROS_SHARED_CACHE_PUSH=0 turns a runner off" 'has "$t/err" "no data from a worktree-path host"'
 printf 'NROS_SHARED_CACHE_REMOTE=%s\n' "$t/remote5" >"$t/cfg/nano-ros/shared-cache.env"
 # The evictor removes a manifest; the next pull's copy loses it too, or a
 # push would keep leaving that manifest's entries out.
@@ -275,6 +276,21 @@ cap="$(env -u SCCACHE_CACHE_SIZE XDG_CONFIG_HOME="$t/cfg" sh -c ". '$here/script
 check "the shared cache sets a local cap by default (30G)" '[ "$cap" = 30G ]'
 cap="$(SCCACHE_CACHE_SIZE=5G XDG_CONFIG_HOME="$t/cfg" sh -c ". '$here/scripts/build/shared-cache-env.sh'; nros_shared_cache_env; echo \$SCCACHE_CACHE_SIZE")"
 check "an explicit SCCACHE_CACHE_SIZE wins" '[ "$cap" = 5G ]'
+
+# Who pulls (issue 3156): the same answer. A host that does not push does not
+# pull, unless it names a cap; a runner job pulls; a cap of 0 is off anywhere.
+mkdir -p "$t/remote7/.nros-manifests" "$t/remote7/p"; echo p >"$t/remote7/p/e"
+printf 'p/e\n' >"$t/remote7/.nros-manifests/runner.list"
+printf 'NROS_SHARED_CACHE_REMOTE=%s\n' "$t/remote7" >"$t/cfg/nano-ros/shared-cache.env"
+: >"$t/calls"; NROS_SHARED_CACHE_PUSH= sc "$t/p1" pull
+check "an agent host does not pull by default" '[ ! -e "$t/p1/p/e" ] && has "$t/err" "pull: off on a worktree-path host"'
+check "...and leaves the sccache server alone" '! has "$t/calls" "stop-server"'
+NROS_SHARED_CACHE_PUSH= NROS_SHARED_CACHE_PULL_MAX=5 sc "$t/p2" pull
+check "an agent host that names a cap pulls" '[ -f "$t/p2/p/e" ]'
+NROS_SHARED_CACHE_PUSH= GITHUB_ACTIONS=true sc "$t/p3" pull
+check "a runner job pulls" '[ -f "$t/p3/p/e" ]'
+NROS_SHARED_CACHE_PULL_MAX=0 sc "$t/p4" pull
+check "NROS_SHARED_CACHE_PULL_MAX=0 turns a pushing host's pull off" '[ ! -e "$t/p4/p/e" ] && has "$t/err" "pull: off (NROS_SHARED_CACHE_PULL_MAX=0)"'
 
 # A host that synced before the move keeps its marker (issue 3156).
 mkdir -p "$t/mig"; : >"$t/mig/.nros-shared-cache-synced"
