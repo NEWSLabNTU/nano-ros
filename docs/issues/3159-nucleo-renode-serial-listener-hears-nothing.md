@@ -132,21 +132,74 @@ From the tier-2 job logs of every `run-matrix` run from 2026-11-28 to
 
 So the change is in `b489f2b76b..a0f3e0ee48`.
 
+## Cause (measured on 133, 2026-12-09)
+
+**First bad commit: `056bdab115`** (perf(zenoh, issue 2956), "the runtime's
+always-held writers are on-demand puts"). The boot was bisected over
+`b489f2b76b..a0f3e0ee48`, each step building `nros build nucleo_serial` and
+booting the twin with the router on its serial pty and the native
+`linux_listener` fixture as the matched peer. Confirmed 3/3 bad at
+`056bdab115` and 3/3 good at its parent `c48aa6ec9f`. The same image with the
+router alone and no subscriber runs fine (130+ publishes in 15 s), which is
+why only the pub/sub cell sees it.
+
+The Renode monitor, once the console goes quiet: the CPU is NOT halted
+(instructions keep retiring), the PC sits in `LL_USART_TransmitData8` /
+`fifo_fill_with_u8` / `uart_stm32_fifo_fill`, and the exception number is
+USART3's, the zenoh link. Read off the stalled image's RAM:
+
+| | value |
+| --- | --- |
+| TX ring `get_head - get_tail` | `0x16F` = a 367-byte claim outstanding |
+| `_z_zephyr_serial_tx_stats.max_frame` | 367 |
+| `_z_zephyr_serial_tx_stats.irq_bytes` | frozen across 4 s of samples |
+
+Zephyr 3.7's `uart_stm32_fifo_fill_visitor` counts the bytes it writes in a
+`uint8_t num_tx` and loops `while ((size - num_tx > 0) && TXE)` under
+`irq_lock()`. A `size` over 255 wraps `num_tx` and the loop never ends wherever
+TXE re-asserts at once, which Renode's USART does. Real silicon hides it,
+because TXE drops for a byte time after each write. zenoh-pico's TX ISR
+(`uart_zephyr.c`, `_z_serial_isr_body`) handed the driver a whole contiguous
+ring claim in one call. `056bdab115` makes `/rosout`, `/parameter_events` and
+`~/transition_event` undeclared `zpico_put`s that carry the full key
+expression, so the image now queues a frame over 255 bytes, and the first one
+locks the ISR.
+
+Two things the bisect had to get past, kept here for the next one on a Zephyr
+target:
+
+- **`git bisect run` exports `GIT_DIR`**, and `nros build` passes it through to
+  cmake and west, so west's `git show manifest-rev:west.yml` inside the Zephyr
+  workspace read the nano-ros repository and every step failed to configure
+  ("project zephyr: cannot import contents of west.yml"). Clear the git
+  environment (`git rev-parse --local-env-vars`) in the step script.
+- **A Zephyr build compiles zenoh-pico from the provisioned source store**
+  (`~/.nros/sources/zenoh-pico/<version>+<pin>`) when the locate index names
+  one, not from the submodule, so an edit in the submodule never reaches the
+  image until the store moves.
+
+## Fix
+
+- **zenoh-pico fork** (`nano-ros-1.10.1`): every `uart_fifo_fill` call takes
+  its length from `_z_serial_fill_len`, capped at
+  `_Z_ZEPHYR_SERIAL_FIFO_FILL_MAX` (255, static-asserted); the ISR's refill
+  loop sends the rest of a claim on its next pass. With only that change,
+  `056bdab115` and current main are both 3/3 green (the listener hears 155
+  samples in each run).
+- **Gate:** `just check zephyr-uart-fill-cap` scans the whole zenoh-pico
+  `src/` tree that nano-ros builds and fails on any `uart_fifo_fill` whose
+  length does not go through `_z_serial_fill_len`, on a cap over 255, or on a
+  tree with no call at all. Measured against the unfixed source, it names
+  `uart_zephyr.c:470`.
+- **Upstream-reportable, not carried:** the `uint8_t num_tx` wrap is a Zephyr
+  3.7 driver defect in its own right (`drivers/serial/uart_stm32.c`). It is
+  not patched in `scripts/zephyr/patches`: the cap above guards our only
+  caller, and a patch-set entry would edit every host's shared workspace.
+
 ## Next step
 
-These need a build with the Zephyr workspace, Renode and disk. Host 142 is
-below its disk floor for this work.
-
-1. Done above: the `.config` and the layout match.
-2. Boot it in the twin with the Renode monitor attached, and read the PC, and
-   any fault, once the console goes quiet. That tells a hang from a fault.
-3. Bisect the boot over `b489f2b76b..a0f3e0ee48` (both before phase-581 W9,
-   so no 601f476186 cherry-pick is needed). If `b489f2b76b` also stalls on the
-   bisect host, boot the `release/nros12` tree run 47630446431 passed on, to
-   tell a host difference from a code change.
-4. Keep the router's serial-side log (`ROUTER_SESSION_LOG_FILTER`) for the
-   run, so it is clear whether any frame after the session open reached the
-   router.
+Confirm the cell in tier 2 after the fix merges, then resolve and archive this
+issue.
 
 ## Acceptance
 
