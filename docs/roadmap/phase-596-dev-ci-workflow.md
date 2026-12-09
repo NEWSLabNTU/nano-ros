@@ -147,7 +147,7 @@ Measured before R1 and after R4. Each item says which metric it moves.
 
 ### W5 — R2: ephemeral self-hosted runners (D7)
 
-- **Status:** OPEN (rolled out and accepted on 241, 2026-12-07; left: 118's runner)
+- **Status:** OPEN (isolation accepted on every runner, 241 2026-12-07/08 and 118 2026-12-09; left: the tier-1 cost measurement)
 - **Issue:** [#5203](https://github.com/NEWSLabNTU/nano-ros/issues/5203)
 - **Owner:** nros 241.
 - Self-hosted runners register with `--ephemeral`.
@@ -210,8 +210,11 @@ Measured before R1 and after R4. Each item says which metric it moves.
     loop's `runner-store.sh --retire` removed `work` and `work-queue`, leaving 201 GiB free.
     Lesson, now a step in that sequence: on a disk-tight host, retire before the first clean
     job.
-  - Open: measure the tier-1 cost on 241 and 118 (the first clean runs, against the warm
-    median); run the isolation probe on 118 (#5688 adds its host input).
+  - 2026-12-09, with #5688 (the probe's `host` input) on main, acceptance passed on 118's
+    runner (`big`) in run 48309917417. Both jobs ran on `nano-ros-runner-newslab-118-server`,
+    each in its own container, and job 2 saw none of job 1's files, the planted 0755 tree
+    included. With 241's two runners, that is the isolation acceptance on every runner.
+  - Open: measure the tier-1 cost on 241 and 118 (a clean sample against the warm median).
 
 ### W6 — R3: shared compiler cache synced through the lab NAS (D5)
 
