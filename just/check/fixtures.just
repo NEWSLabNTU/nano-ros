@@ -588,6 +588,16 @@ interop-verdict-ledger:
 nextest-binary-filters:
     @python3 scripts/check-nextest-binary-filters.py
 
+# guideline: none -- a build-variant-owned ignore is excluded from test-ignored; no guideline states it yet
+# Issue #5517 — `just test-ignored` runs every ignored test in the DEFAULT
+# build, so a test ignored on a build-script cfg (`cfg_attr(not(<cfg>),
+# ignore)`) runs where it cannot pass unless `[profile.ignored]` excludes it.
+# That exclusion is authored; this derives the set from the sources and
+# requires each name in it. Static, with a self-test negative control.
+[group("ci")]
+ignored-build-variant-owned:
+    @python3 scripts/check-ignored-build-variant-owned.py
+
 # guideline: GL-0111
 # Maintainer ruling 2026-11-02 — no `retries` anywhere in .config/nextest.toml.
 # A test that passes only on a second attempt has a start race; fix the edge or
