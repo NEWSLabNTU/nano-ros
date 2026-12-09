@@ -1,12 +1,14 @@
 ---
 id: 3162
 title: "Stock-template scaffold rows are written and configured from several parallel workspace groups at once, and one reads another's half-written files"
-status: open
+status: resolved
 type: bug
 severity: high
 area: [build, testing]
 related: [issue-1671]
 found: 2026-12-09
+resolved: 2026-12-09
+resolved_in: "the change that archives this issue"
 ---
 
 ## Seen
@@ -87,3 +89,24 @@ Either of these, and the first one is enough:
 The scaffold rows are not new, so whether two groups collide may depend on
 timing and group layout. That would explain why tier 2 on 12-07 passed this
 stage.
+
+## Resolution
+
+Reproduced and fixed in `scripts/build/scaffold-fixtures.py`, with both fix
+directions above:
+
+- Each row is scaffolded under an exclusive `flock` on `.<name>.lock`, which
+  sits beside the row's dir, so the build never sees it. The lock is held
+  across the copy, the record and `nros configure`. A second group waits for
+  it, then finds the record current, changes nothing, and its `nros configure`
+  rewrites nothing.
+- Every copied file, and the record, lands by `os.replace` from a temp file in
+  the same directory. A reader holding no lock, such as a build in another
+  group, sees the old file or the new one, never part of one.
+
+`scaffold-fixtures.py --self-test` reproduces the race in miniature. Eight
+processes scaffold one row against a fake `nros` that writes 2 MiB files, while
+an unlocked reader re-reads them. The test asserts that no read is torn, that
+the row ends whole, and that the record names every file. With the lock and the
+atomic write removed, it fails 3 of 3 runs, with 2 to 4 torn reads each. It
+runs in `just check template-scaffolds`.
