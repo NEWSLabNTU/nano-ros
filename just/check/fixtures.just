@@ -856,8 +856,11 @@ fixture-row-rmw:
 # build has a lane or a refusal with its reason, and every refusal names a
 # scaffold the set still derives. The set's one reader is
 # scripts/lib/template_scaffolds.py (floor table, book chapters, host role x
-# language); its self-test runs first. Buildless, ~0.2 s.
+# language); its self-test runs first. Then the scaffold step's own self-test:
+# eight processes write one row at once and no unlocked reader sees a torn
+# file (issue 3162). Buildless, ~0.6 s.
 # guideline: none -- every stock-template scaffold is built or refused; no guideline states it yet
 [private]
 template-scaffolds:
     @python3 scripts/lib/template_scaffolds.py --check
+    @python3 scripts/build/scaffold-fixtures.py --self-test
