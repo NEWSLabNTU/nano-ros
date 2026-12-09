@@ -28,7 +28,7 @@ The real-time work is split by what each repository owns:
 
 | Repository | Owns | Document |
 |---|---|---|
-| ros-launch-manifest (rlm) | Runtime-agnostic contract design and theory: the grammar, the meaning of each key, the composition theory, the derivation of chains and the path ranking | `docs/design/grammar-schema.md` and `docs/design/contract-semantics.md`, in review on the rlm branch `docs/grammar-schema-and-semantics` |
+| ros-launch-manifest (rlm) | Runtime-agnostic contract design and theory: the grammar, the meaning of each key, the composition theory, the derivation of chains and the path ranking | its grammar-schema and contract-semantics design documents, in review on the [ros-launch-manifest branch docs/grammar-schema-and-semantics](https://github.com/NEWSLabNTU/ros-launch-manifest/tree/docs/grammar-schema-and-semantics/docs/design) |
 | play_launch | The Linux runtime: PREEMPT_RT, `SCHED_FIFO`/`RR`/`DEADLINE`, cgroup v2, the Linux realizer | its own foundation document |
 | **nano-ros** | **The RTOS ports: Zephyr, FreeRTOS, ThreadX, NuttX, the POSIX host port, the executor, and the RTOS realizer** | **this document** |
 

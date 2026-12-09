@@ -27,7 +27,7 @@ The owners are the manager's assignment of 2026-12-10.
 
 ### W1 — The RFC and this phase doc
 
-- **Status:** IN PROGRESS
+- **Status:** OPEN (in progress: drafted 2026-12-10, in review)
 - **Owner:** nros 241. **Issue:** [#6052](https://github.com/NEWSLabNTU/nano-ros/issues/6052).
 - RFC-0150: scope, goals G1 to G6, properties P1 to P5, the unit structure (paths ranked, callbacks
   dispatched), the steps S1 to S8, the composition theorem's shape and the evidence plan.
@@ -44,7 +44,7 @@ The owners are the manager's assignment of 2026-12-10.
 
 ### W3 — S1 and S2 written in full
 
-- **Status:** IN REVIEW (2026-12-10): RFC-0150 sections 3.1 and 3.2. One proviso for W4 to confirm in the
+- **Status:** OPEN (drafted 2026-12-10, in review): RFC-0150 sections 3.1 and 3.2. One proviso for W4 to confirm in the
   executor: lemma L2.3 assumes group exclusion is checked at dispatch.
 - **Owner:** nros 241. **Issue:** [#6054](https://github.com/NEWSLabNTU/nano-ros/issues/6054).
 - The rules of S1 (SystemModel to paths and callbacks with release models, and the path-to-callback map) and
@@ -107,7 +107,7 @@ The owners are the manager's assignment of 2026-12-10.
 
 ### W10 — Lean oracle for S1 and S2
 
-- **Status:** PARKED (until W4 lands; unassigned)
+- **Status:** BLOCKED (on W4; parked and unassigned until it lands)
 - **Issue:** [#6062](https://github.com/NEWSLabNTU/nano-ros/issues/6062).
 - A small Lean model of S1 and S2 in a separate directory with its own CI, proving totality, determinism and
   coverage, and run as a test oracle against the Rust code.
