@@ -109,7 +109,19 @@ fn run_talker() {
 
     // Stabilize connection
     executor.spin_once(core::time::Duration::from_millis(500));
-    std::thread::sleep(std::time::Duration::from_millis(500));
+    // How long to wait after creating the publisher before the first
+    // publish. The Agent matches this writer to the listener's reader inside
+    // its DDS stack, and a VOLATILE writer keeps nothing for a reader that
+    // matches later, so a sample written before the match is lost. XRCE gives
+    // the client no match status to wait on. Under load the match took longer
+    // than the old fixed 500 ms: 6 of 32 loaded runs lost their samples, and 0
+    // of 24 with a 3 s wait (issue 2978). 2000 ms keeps this bench measuring
+    // the transport, not discovery.
+    let startup_delay_ms: u64 = std::env::var("STARTUP_DELAY_MS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(2000);
+    std::thread::sleep(std::time::Duration::from_millis(startup_delay_ms));
     println!("Publishing...");
 
     let mut buf = vec![0u8; actual_size];
