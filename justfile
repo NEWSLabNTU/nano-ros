@@ -3731,6 +3731,14 @@ fixture-cache-shadow-sweep:
 fixture-cache-coverage:
     cargo run -q -p nros-tests --bin fixture-cache-shadow -- coverage
 
+# Phase-596 W7 — flakes per ISO week, from `.config/flake-quarantine.toml`'s
+# git history: an entry added is a new flake (a lane red that passed solo),
+# an entry removed is unquarantined. `--since YYYY-MM-DD` narrows it.
+# Count flakes per week from the quarantine's history
+[group("maintenance")]
+flakes *flags:
+    @python3 scripts/test/flake-count.py {{flags}}
+
 # Re-run the failures from the last run ALONE, which is the evidence that
 # separates a flake from a defect — phase-395 W5.
 #

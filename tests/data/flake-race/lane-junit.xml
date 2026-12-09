@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="nextest-run" tests="2" failures="1" errors="0" uuid="1683c029-9819-4ff6-85a2-27f68d348956" timestamp="2026-12-10T07:34:24.087+08:00" time="1.004">
+    <testsuite name="w7-race" tests="2" disabled="0" errors="0" failures="1">
+        <testcase name="tests::racer_b" classname="w7-race" timestamp="2026-12-10T07:34:24.087+08:00" time="0.003">
+            <failure type="test failure with exit code 101"/>
+            <system-out>
+running 1 test
+test tests::racer_b ... FAILED
+
+failures:
+
+failures:
+    tests::racer_b
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+</system-out>
+            <system-err>
+thread &apos;tests::racer_b&apos; (1144537) panicked at src/lib.rs:15:9:
+start race: /tmp/w7-race.lock is already held by the other test
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+</system-err>
+        </testcase>
+        <testcase name="tests::racer_a" classname="w7-race" timestamp="2026-12-10T07:34:24.087+08:00" time="1.004">
+        </testcase>
+    </testsuite>
+</testsuites>

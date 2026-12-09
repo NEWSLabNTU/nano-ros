@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="nextest-run" tests="1" failures="0" errors="0" uuid="b7032b61-318a-419d-a750-47dde4e69ef2" timestamp="2026-12-10T07:34:29.509+08:00" time="1.004">
+    <testsuite name="w7-race" tests="1" disabled="0" errors="0" failures="0">
+        <testcase name="tests::racer_b" classname="w7-race" timestamp="2026-12-10T07:34:29.509+08:00" time="1.003">
+        </testcase>
+    </testsuite>
+</testsuites>
