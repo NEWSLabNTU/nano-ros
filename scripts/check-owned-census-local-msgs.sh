@@ -105,7 +105,10 @@ fi
 tmp_root="${TMPDIR:-/tmp}"
 ws="$(mktemp -d "$tmp_root/owned-census-local-msgs.XXXXXX")"
 cp -R "$src_ws/src" "$src_ws/.colcon_workspace" "$ws/"
-census="$ws/build/nros/census/owned/owned_census_bringup/threadx-linux.census.json"
+# Where the image's census lands is the CLI's rule, asked, never spelled here.
+if ! census="$("$nros" dev image entity-census path --image "$image" --workspace "$ws")"; then
+    fail "\`nros dev image entity-census path --image $image\` failed"
+fi
 log="$ws/build/census-take.log"
 mkdir -p "$ws/build"
 echo "check-owned-census-local-msgs: taking the census of $image"
