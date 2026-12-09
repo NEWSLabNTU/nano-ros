@@ -115,7 +115,7 @@ Met:
 
 `nros monitor` recognises a fault dump or panic line in the console, looks
 the addresses up in the image's ELF, and prints function, file and line under
-it.
+it. The design is [RFC-0118](../design/0118-target-execution-model.md) D9.
 
 Acceptance: an injected fault on the FreeRTOS QEMU board prints the faulting
 function and line.
