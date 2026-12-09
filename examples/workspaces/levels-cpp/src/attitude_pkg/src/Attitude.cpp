@@ -9,7 +9,11 @@
 // At start it prints its work and its miss gap (period plus deadline),
 //   [attitude] work_us=300 miss_gap_us=2000
 // and every 1000 releases, under the node's launch name,
-//   [attitude] window=W ticks=1000 misses=M worst_gap_us=G
+//   [attitude] window=W ticks=1000 misses=M worst_gap_us=G worst_pub_us=P
+//
+// `worst_pub_us` is the longest one publish took in the window (GitHub report #5440).
+// A loop gap far past the miss gap is either a release that never came or a
+// callback stuck in its publish; with P beside G the console says which.
 // which the test sums over the run (phase-162 W2).
 
 #include "attitude_pkg/Attitude.hpp"
@@ -43,15 +47,22 @@ void Attitude::on_timer() {
     }
     std_msgs::msg::Int32 msg;
     msg.data = count_;
+    const uint64_t pub_start = nros_cpp_time_ns();
     (void)pub_.publish(msg);
+    const uint64_t pub_ns = nros_cpp_time_ns() - pub_start;
+    if (pub_ns > worst_pub_ns_) {
+        worst_pub_ns_ = pub_ns;
+    }
     count_++;
     if (count_ % kWindow == 0) {
-        std::printf("[%s] window=%d ticks=%d misses=%u worst_gap_us=%llu\n", get_name(), window_,
-                    kWindow, static_cast<unsigned>(misses_),
-                    static_cast<unsigned long long>(worst_gap_ns_ / 1000u));
+        std::printf("[%s] window=%d ticks=%d misses=%u worst_gap_us=%llu worst_pub_us=%llu\n",
+                    get_name(), window_, kWindow, static_cast<unsigned>(misses_),
+                    static_cast<unsigned long long>(worst_gap_ns_ / 1000u),
+                    static_cast<unsigned long long>(worst_pub_ns_ / 1000u));
         window_++;
         misses_ = 0;
         worst_gap_ns_ = 0;
+        worst_pub_ns_ = 0;
     }
 }
 

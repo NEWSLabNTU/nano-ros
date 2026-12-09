@@ -43,7 +43,7 @@ test = "s1_critical_loop_meets_every_deadline_on_its_own_level"
 binary = "nros-tests::rt_sched_levels_e2e"
 issue = "#5440"
 added = "2026-12-04"
-expires = "2026-12-18"
+expires = "2027-01-15"
 evidence = """
 Red in host-tests run 47257401685 attempt 1 (scheduled, 2026-12-04, commit
 02c4ffd873, hosted ubuntu-22.04): one 1,138,355 us gap in window 54 of 58;
@@ -54,10 +54,24 @@ re-run of that job alone (attempt 2, job 144896014236) passed: 60 windows,
 runs had this job green, and nothing between them touched the executor, the
 posix platform or the test."""
 reason = """
-A single 1.1 s stall of the critical loop on a shared hosted VM, consistent
-with the hypervisor descheduling the vCPU, not with a priority inversion. The
-attitude loop and the posix waits keep time on CLOCK_MONOTONIC, so a wall-clock
-step is ruled out. #5440 owns the decision: either make the S1 verdict tell a
-host stall from telemetry in front of the loop, or run the lane on a host with
-an isolated CPU."""
+2026-12-04: a single 1.1 s stall of the critical loop on a shared hosted VM,
+read as the hypervisor descheduling the vCPU. The attitude loop and the posix
+waits keep time on CLOCK_MONOTONIC, so a wall-clock step is ruled out.
+
+2026-12-09, re-decided and extended (#5440). A uniform host stall does NOT
+explain the red, so the verdict is left exactly as it is. The console's two
+timer-overrun warnings put telemetry's release at 1130.556 s and the loop's at
+1130.663 s: both threads stopped together, and the loop stayed blocked 107 ms
+after telemetry resumed. That window is the only reason telemetry could run
+5000 us unpreempted. Not reproduced locally, on a host at load 35:
+- freezing the whole image (docker pause) for 0.3 to 1.2 s, in 15 trials at
+  random offsets, reproduces the 1.14 s gap and the overrun warnings every
+  time, but both levels resume within 18 us and telemetry stays preempted
+  (max run 708 us), so the verdict passes;
+- stopping the router for 1.5 s, and for 25 s, blocks no publish (0 misses).
+12 green hosted runs show 0 misses, a 1.0 to 2.0 ms worst gap, and telemetry
+max runs of about 690 us. The loop's window line now prints `worst_pub_us`,
+the longest single publish, so the next red says whether the loop was stuck
+in its publish or was never released. Re-decide on the next red or at expiry;
+the expiry spans about 35 daily runs, against one red in the previous 25."""
 
