@@ -3,7 +3,7 @@ id: 3154
 title: "On the nros12 SDK, building an owned test entry on a census host stops at \"zenoh-pico source not provisioned\" until the sources are fetched by hand"
 status: resolved
 resolved: 2026-12-09
-resolved_in: "nros setup --workspace reads images through the same [image_defaults] fold nros build uses, so an owned test entry's board reaches the plan and census_host_plan provides zenoh-pico"
+resolved_in: "issue 3109 (#5491) for the reported case; #5721 for images that take their board from [image_defaults] under nros setup --workspace"
 type: bug
 severity: medium
 area: [setup, sdk, census, cli]
@@ -62,32 +62,35 @@ refusal names the exact `nros setup --source` line.
 
 ## Resolution (2026-12-09)
 
-The premise needed one correction. An owned test entry is not a separate
-kind of target: it IS an image, `[image.<id>] entry = "<pkg>"` (RFC-0071 D19),
-and `nros build` takes the census only for images. What it usually does not
-state is its board: the shape every in-tree linux bringup uses names only the
-entry and puts `board` (often `rmw` too) in `[image_defaults]`.
+**The island's own failure is issue 3109's.** Asked after the fix below was
+written, the reporter confirmed that their test-entry images state `board`
+directly (`[image.freertos-posix] board = "freertos-posix"` and the like, each
+with its own `entry`), that their CI never ran `nros setup --workspace`, and
+that the failure was the census host build, which links zenoh whatever the
+image's RMW. That is what issue 3109 fixed (after the nros12 cut, so nros13
+carries it). A nightly cut after 3109 passes for them with
+`nros setup <board> --rmw <rmw>` plus `nros setup linux --rmw zenoh` and no
+`--source`. mbedtls was never needed: it was copied from an earlier fetch
+list, and nothing on the island links it.
 
-`nros setup --workspace`'s `deploy_targets` read `board` and `rmw` off each
-`[image.*]` raw and never folded `[image_defaults]`, so such a workspace
-planned nothing. With no cross board in the plan, issue 3109's
-`census_host_plan` never fired, and the census build stopped at
-`zenoh-pico source not provisioned`.
+**The adjacent gap #5721 closes.** An owned test entry is an image,
+`[image.<id>] entry = "<pkg>"` (RFC-0071 D19), and the shape every in-tree
+linux bringup uses states only the entry and puts `board` (often `rmw` too)
+in `[image_defaults]`. `nros setup --workspace`'s `deploy_targets` read `board`
+and `rmw` off each `[image.*]` raw and never folded `[image_defaults]`, so such
+a workspace planned nothing, issue 3109's `census_host_plan` never fired, and
+the census build would have stopped at the same `zenoh-pico source not
+provisioned`. The planner now reads images through the constructor
+`nros build` uses (`build::image_set` + `plan::all_images`); a schema-refused
+system.toml is a named problem, not a skipped workspace; and the board walk
+uses the packages `nros build` discovers. A test plans a workspace whose only
+image is an owned test entry under `[image_defaults] board = "freertos-posix"`
+and asserts the census host's plan carries zenoh-pico; dropping the fold fails
+it.
 
-Fix: the planner reads images through the same constructor `nros build` uses
-(`build::image_set` + `plan::all_images`), so board and RMW come out folded;
-a schema-refused system.toml is now a named problem rather than a skipped
-workspace; and the board walk uses the packages `nros build` discovers. A
-test plans a workspace whose only image is an owned test entry under
-`[image_defaults] board = "freertos-posix"` and asserts the census host's
-plan carries zenoh-pico; dropping the fold fails it.
+On sources: the linux census host takes mbedtls from pkg-config (the vendored
+source is read only under `link-tls`), so the census needs zenoh-pico alone;
+the plan still fetches mbedtls because `[rmw.zenoh]` lists it.
 
-On the other sources the report named: the linux census host takes mbedtls
-from pkg-config (the vendored source is read only under `link-tls`), so the
-census needs zenoh-pico alone; the plan still fetches mbedtls because
-`[rmw.zenoh]` lists it. Cyclone DDS is planned only for an image that picks
-it, now including one whose RMW comes from `[image_defaults]`.
-
-Not measured here: the island's own workspace on an installed SDK. If its
-images state `board` directly, issue 3109 already covered it; if they take it
-from `[image_defaults]`, this fix does.
+**What confirms it:** the island's install check against the nros13
+candidate, run with no `nros setup --source`.
