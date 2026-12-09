@@ -125,19 +125,14 @@ claim_submodules() {
 # full unshallow (issue 1476). The base branch only, never a bare `origin`: with
 # checkout's `+refs/heads/*` refspec that pulled every branch and ran 85
 # minutes, twice. A worktree of a full clone is not shallow: nothing to do.
+# The fetch is `nros_fetch_base_history` (issue 3158), which fetches the base
+# tip FIRST: without it, git 2.34's treeless unshallow from a branch tip
+# fetches trees one at a time and stalls (measured past 120 s; with it, 9 s).
 claim_git_history() {
     local base="${GITHUB_BASE_REF:-main}"
-    if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
-        # The depth-1 base fetch FIRST is load-bearing: without the base tip
-        # present, git 2.34's treeless unshallow fetches trees one at a time
-        # and stalls (measured: past a 240 s cap; with it, 5 s).
-        git fetch --no-tags --quiet --depth=1 origin \
-            "+refs/heads/$base:refs/remotes/origin/$base"
-        # shellcheck disable=SC1091
-        . scripts/lib/deadline.sh
-        "${NROS_DEADLINE[@]}" 300 git fetch --no-tags --quiet --filter=tree:0 --unshallow \
-            origin "+refs/heads/$base:refs/remotes/origin/$base"
-    fi
+    # shellcheck source=scripts/lib/git-history.sh
+    . scripts/lib/git-history.sh
+    nros_fetch_base_history "$base" tree:0 300
     test "$(git rev-parse --is-shallow-repository)" = false
     echo "  [OK]      history: $(git rev-list --count HEAD) commits"
 }

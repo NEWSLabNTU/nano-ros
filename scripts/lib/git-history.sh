@@ -111,6 +111,60 @@ nros_git_history_run() {
         "${NROS_DEADLINE[@]}" "$t" git "$@" </dev/null
 }
 
+# ---------------------------------------------------------------------------
+# Fetching a base branch's history into a SHALLOW checkout (issue 3158).
+#
+#   nros_fetch_base_history <base> <tree:0|blob:none> <timeout-s>
+#
+# The one spelling of a filtered `--unshallow`. A depth-1 checkout of a branch
+# tip (actions/checkout's default) has no merge base with <base>, so a caller
+# that needs one unshallows. With git 2.34, a treeless (`tree:0`) unshallow
+# from a tip that is NOT on the fetched ref, with <base>'s own tip absent,
+# fetches trees one round trip at a time and does not finish. Measured
+# 2026-12-09 on newslab-server133 (git 2.34.1, the runner image's version),
+# from a depth-1 checkout of a branch tip:
+#
+#   tree:0 unshallow, base tip absent            killed at 120 s, still going
+#   tree:0 unshallow, base tip fetched first     2 s + 7 s, merge base found
+#   blob:none unshallow, base tip absent         41 s, merge base found
+#
+# island-snapshot-check hung for 45 min twice that way (runs 48021557204 and
+# 48029302307). So the base tip is fetched FIRST, whatever the filter, then
+# the unshallow. Both are bounded and keep stderr, so a stall fails here, by
+# name, and not at a job's timeout.
+#
+# `tree:0` is for commit-only questions (merge-base, ancestry). `blob:none` is
+# for a caller that diffs old trees, which a treeless clone would fetch one
+# object at a time (issue 2442). A checkout that is not shallow is left
+# alone: rc 0, nothing fetched. Returns git's status, or 124 when a deadline
+# hit.
+nros_fetch_base_history() {
+    local base="${1:?nros_fetch_base_history: <base>}"
+    local filter="${2:?nros_fetch_base_history: <tree:0|blob:none>}"
+    local t="${3:?nros_fetch_base_history: <timeout-s>}"
+    case "$filter" in
+        tree:0 | blob:none) ;;
+        *)
+            echo "nros_fetch_base_history: the filter is tree:0 or blob:none, not '$filter'" >&2
+            return 2
+            ;;
+    esac
+    nros_git_history_truncated || return 0
+    local ref="+refs/heads/$base:refs/remotes/origin/$base" rc=0
+    GIT_TERMINAL_PROMPT=0 "${NROS_DEADLINE[@]}" "$t" \
+        git fetch --no-tags --quiet --depth=1 origin "$ref" </dev/null || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        echo "nros_fetch_base_history: fetching $base's tip failed (rc $rc; 124 is the ${t} s deadline)" >&2
+        return "$rc"
+    fi
+    GIT_TERMINAL_PROMPT=0 "${NROS_DEADLINE[@]}" "$t" \
+        git fetch --no-tags --quiet --filter="$filter" --unshallow origin "$ref" </dev/null || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        echo "nros_fetch_base_history: the $filter unshallow of $base failed (rc $rc; 124 is the ${t} s deadline)" >&2
+    fi
+    return "$rc"
+}
+
 # Self-test: the same full / shallow / partial negative control as the Python
 # twin, against throwaway repos under $TMPDIR. Run:
 #   bash -c '. scripts/lib/git-history.sh && nros_git_history_self_test'
@@ -148,6 +202,22 @@ nros_git_history_self_test() (
     # depends on how fast this host runs git: a 1 ms deadline on a real
     # `git log` lost the race in CI whenever git won it.
     t "a timeout is rc 124" eval 'nros_git_history_run 1 -C "$tmp/src" -c "alias.hang=!sleep 5" hang >/dev/null 2>&1; [ $? -eq 124 ]'
+    # nros_fetch_base_history (issue 3158): a depth-1 checkout of a branch tip
+    # that is NOT on the base, the shape that hung, gets a merge base. A local
+    # remote cannot reproduce the stall itself; this pins the contract.
+    git -C "$tmp/src" branch -M main || exit 1
+    git -C "$tmp/src" checkout -q -b side HEAD~1 || exit 1
+    echo s > "$tmp/src/side" && git -C "$tmp/src" add side && git -C "$tmp/src" commit -qm side || exit 1
+    git -C "$tmp/src" checkout -q main || exit 1
+    git clone -q --depth 1 --branch side "file://$tmp/src" "$tmp/tip" </dev/null || exit 1
+    for f in tree:0 blob:none; do
+        rm -rf "$tmp/tip-$f" && cp -a "$tmp/tip" "$tmp/tip-$f"
+        t "base history ($f): fetched" eval '(cd "$tmp/tip-'"$f"'" && nros_fetch_base_history main '"$f"' 30)'
+        t "base history ($f): no longer shallow" eval '! nros_git_history_truncated -C "$tmp/tip-'"$f"'"'
+        t "base history ($f): merge base found" eval 'git -C "$tmp/tip-'"$f"'" merge-base HEAD origin/main >/dev/null'
+    done
+    t "base history: an unknown filter refuses" eval '(cd "$tmp/tip" && nros_fetch_base_history main blob:limit=1k 30 2>/dev/null); [ $? -eq 2 ]'
+    t "base history: a full clone fetches nothing" eval '(cd "$tmp/src" && nros_fetch_base_history no-such-branch tree:0 30)'
     [ "$bad" -eq 0 ] || exit 1
-    echo "git-history.sh self-test: OK (full, shallow, partial)"
+    echo "git-history.sh self-test: OK (full, shallow, partial, base history)"
 )

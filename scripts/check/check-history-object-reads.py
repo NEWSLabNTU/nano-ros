@@ -17,7 +17,9 @@ not this gate's business.
 # What is checked
 
 Every git invocation in a tracked `scripts/**` `.py`/`.sh` file, a
-`just/**/*.just` recipe or the root `justfile` whose arguments make it read an old tree or blob:
+`just/**/*.just` recipe or the root `justfile` whose arguments make it read an old tree or blob
+(and, in those files and in `.github/workflows/*.yml`, a filtered
+`fetch --unshallow`, which goes through `nros_fetch_base_history`, issue 3158):
 
   * `log` / `whatchanged` with a pathspec (`--`) or a diff output
     (`--name-status`, `--name-only`, `--stat`, `-p`, `--follow`,
@@ -142,6 +144,14 @@ def classify(args: list[str]) -> tuple[str, str] | None:
         if "-p" in rest or "blob" in rest or "tree" in rest:
             return verb, "prints an object that may be an old tree or blob"
         return None
+    if verb == "fetch":
+        # Issue 3158: a filtered `--unshallow` from a branch tip whose base tip
+        # is absent stalls with git 2.34, so it goes through
+        # `nros_fetch_base_history`, which fetches the tip first and bounds both.
+        if "--unshallow" in rest and any(a.startswith("--filter") for a in rest):
+            return verb, ("a filtered unshallow (from a branch tip with the base "
+                          "tip absent, git 2.34 stalls; issue 3158)")
+        return None
     ops = _operands(rest)
     if verb in ("ls-tree", "archive"):
         if ops and not HEADISH.match(ops[0]):
@@ -166,6 +176,23 @@ def classify(args: list[str]) -> tuple[str, str] | None:
         bad = [o for o in ops if REVLIKE.match(o) and not HEADISH.match(o)]
         return (verb, f"searches the tree of `{bad[0]}`") if bad else None
     return None
+
+
+WORKFLOWS = ".github/workflows/"
+
+
+def classify_for(rel: str, args: list[str]) -> tuple[str, str] | None:
+    """`classify`, except that a workflow is held to the fetch rule only.
+
+    Workflows were read first for issue 3158's filtered unshallow. The old-tree
+    reads they already make (a release job's `git log -- <path>` over a full
+    clone, for one) were never triaged against issue 2442's rule, and that is
+    its own change.
+    """
+    hit = classify(args)
+    if hit and rel.startswith(WORKFLOWS) and hit[0] != "fetch":
+        return None
+    return hit
 
 
 # --- Python: through ast -----------------------------------------------------
@@ -216,7 +243,13 @@ def python_calls(text: str) -> list[tuple[int, list[str]]]:
 # --- shell: per line, command position only -----------------------------------
 
 SH_GIT = re.compile(r"(?:^|\$\(|<\(|\||;|&&|\|\||\bthen\b|\bdo\b|\bif\b|!|\()\s*"
-                    r"(?:[A-Z_][A-Z0-9_]*=\S*\s+)*git\s+(.*)")
+                    r"(?:[A-Z_][A-Z0-9_]*=\S*\s+)*"
+                    # A deadline in front still leaves `git` in command
+                    # position: `"${NROS_DEADLINE[@]}" 300 git ...` (issue
+                    # 3158's site). It is the only shell deadline spelling;
+                    # `check-process-deadline` refuses a bare `timeout`.
+                    r"(?:\"\$\{NROS_DEADLINE\[@\]\}\"\s+\S+\s+)?"
+                    r"git\s+(.*)")
 
 
 def _sh_tokens(rest: str) -> list[str]:
@@ -252,7 +285,7 @@ def offenders(rel: str, text: str) -> list[tuple[int, str, str]]:
     calls = python_calls(text) if rel.endswith(".py") else shell_calls(text)
     bad = []
     for line, args in calls:
-        hit = classify(args)
+        hit = classify_for(rel, args)
         if hit and (rel, hit[0]) not in EXEMPT:
             bad.append((line, hit[0], hit[1]))
     return bad
@@ -260,7 +293,8 @@ def offenders(rel: str, text: str) -> list[tuple[int, str, str]]:
 
 def tracked() -> list[str]:
     r = subprocess.run(["git", "-C", str(ROOT), "ls-files", "--", "scripts/*.py",
-                        "scripts/*.sh", "just/*.just", "justfile"],
+                        "scripts/*.sh", "just/*.just", "justfile",
+                        ".github/workflows/*.yml"],
                        capture_output=True, text=True, check=True)
     return [p for p in r.stdout.splitlines() if p and p not in HELPERS]
 
@@ -280,6 +314,7 @@ def self_test() -> int:
         ("rev-parse a commit", 'git("rev-parse", "--verify", "--quiet", f"{base}^{{commit}}")', False),
         ("prose names it", 'x = f"restore it (`git log -p -- {rel}`)"', False),
         ("helper call", 'history_git(REPO, "log", "--name-status", "--", D)', False),
+        ("filtered unshallow", 'git("fetch", "--filter=blob:none", "--unshallow", "origin")', True),
     ]
     sh = [
         ("bare path walk", 'git log --name-status -- cmake/', True),
@@ -295,9 +330,20 @@ def self_test() -> int:
         ("log subject", 'git --git-dir="$s" log -1 --format=%s "$old"', False),
         ("end of a substitution", 'echo "$(git -C "$s" rev-parse --short HEAD): x"', False),
         ("helper call", 'nros_git_history_run 60 log --name-status -- x', False),
+        ("treeless unshallow", 'git fetch --no-tags --quiet --filter=tree:0 --unshallow \\', True),
+        ("blob-less unshallow", '    git fetch --no-tags --filter=blob:none --unshallow origin "$r"', True),
+        ("plain unshallow", 'git -C "$path" fetch --no-tags --quiet --unshallow 2>/dev/null', False),
+        ("filtered fetch, not unshallow", 'git -C "$p" fetch --quiet --filter=tree:0 "$url" "$sha"', False),
+        ("base history helper", 'nros_fetch_base_history main tree:0 300', False),
+        ("behind a deadline", '        "${NROS_DEADLINE[@]}" 300 git fetch --no-tags --quiet --filter=tree:0 --unshallow \\', True),
+    ]
+    wf = [
+        ("workflow: filtered unshallow", '          git fetch --no-tags --filter=blob:none --unshallow origin \\', True),
+        ("workflow: helper", '              nros_fetch_base_history main blob:none 240', False),
+        ("workflow: a path walk is not this rule here", '          git log --format=%H -- docs/', False),
     ]
     bad = 0
-    for kind, cases in (("x.py", py), ("x.sh", sh)):
+    for kind, cases in (("x.py", py), ("x.sh", sh), (WORKFLOWS + "x.yml", wf)):
         for name, text, want in cases:
             got = bool(offenders(kind, text))
             if got != want:
@@ -306,7 +352,7 @@ def self_test() -> int:
                 bad += 1
     if bad:
         return 1
-    print(f"check-history-object-reads self-test: OK ({len(py) + len(sh)} case(s))",
+    print(f"check-history-object-reads self-test: OK ({len(py) + len(sh) + len(wf)} case(s))",
           file=sys.stderr)
     return 0
 
@@ -345,7 +391,7 @@ def main() -> int:
         calls = python_calls(text) if rel.endswith(".py") else shell_calls(text)
         found += len(calls)
         for line, args in calls:
-            hit = classify(args)
+            hit = classify_for(rel, args)
             if not hit:
                 continue
             if (rel, hit[0]) in EXEMPT:
@@ -379,6 +425,12 @@ and can run for longer than the lane's cap (issue 2442). Use the one spelling:
 
 and report an unreadable clone or a timeout as NOT VERIFIED. If the read is
 provably safe (HEAD's tree, a commit object), add it to EXEMPT WITH the reason.
+
+A filtered `fetch --unshallow` has its own helper (issue 3158), which fetches
+the base tip first and bounds both fetches:
+
+    shell:   . scripts/lib/git-history.sh
+             nros_fetch_base_history <base> <tree:0|blob:none> <timeout-s>
 """)
         return 1
     print(f"check-history-object-reads: OK ({len(files)} file(s), {found} git "
