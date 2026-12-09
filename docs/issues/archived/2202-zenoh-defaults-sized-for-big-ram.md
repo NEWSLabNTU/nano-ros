@@ -12,7 +12,7 @@ migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5735
 
 **Remaining (2026-12-05):** the stack half and the 48 KiB heap tier for images with no action. Blocker: parked behind issue 2360, and the heap tier by the 2026-11-10 ruling.
 
-**Home:** [phase-524](../roadmap/phase-524-emulator-twins.md)
+**Home:** [phase-524](../../roadmap/phase-524-emulator-twins.md)
 — W3. These are the RAM defaults every small adopter board falls back to; issue 2194 (resolved) added the board rung that overrides them.
 
 ## Problem
@@ -218,7 +218,7 @@ What this shows:
     is why `g_sessions` is 82,752 B over TCP on mps2 but 17,176 B on the
     serial Nucleo, which derives `NROS_ZENOH_GRAPH_DISCOVERY=0`.
 * **C++ leaf, census road:** `TL_SLOTS` stays at two slots (2,688 B), where
-  the C census and the workspace C++ image get one. Filed as issue 2388, which re-measured it on 2026-11-16: it no longer reproduces, and every image here links one slot ([archived](archived/2388-zephyr-cpp-leaf-census-tl-slots-two.md)).
+  the C census and the workspace C++ image get one. Filed as issue 2388, which re-measured it on 2026-11-16: it no longer reproduces, and every image here links one slot ([archived](2388-zephyr-cpp-leaf-census-tl-slots-two.md)).
 
 Model road (direction item 6's other half): the workspace images
 `pubsub_bringup:zephyr_talker{,_xrce,_cyclonedds}` in `examples/workspaces/{c,cpp}`.

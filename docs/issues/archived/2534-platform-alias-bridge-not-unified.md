@@ -10,7 +10,7 @@ found: 2026-11-14
 migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5747
 ---
 
-**Home: [RFC-0034](../design/0034-platform-layer-split.md) D3 ("one bridge,
+**Home: [RFC-0034](../../design/0034-platform-layer-split.md) D3 ("one bridge,
 platform-owned, category-gated")**
 
 ## What is open

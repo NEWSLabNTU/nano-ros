@@ -10,7 +10,7 @@ found: 2026-11-22
 migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5769
 ---
 
-**Home: [phase-557](../roadmap/phase-557-stack-floor-measured-frames.md)**,
+**Home: [phase-557](../../roadmap/phase-557-stack-floor-measured-frames.md)**,
 whose `config/stack-floors.toml` names the template × board images and whose
 copy-out shard is the merge-queue check this extends.
 

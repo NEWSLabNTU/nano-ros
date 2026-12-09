@@ -10,10 +10,10 @@ related: [issue-2360, issue-2365, issue-2398, issue-2359, issue-0961, issue-1146
 migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5740
 ---
 
-**Home: [phase-557](../roadmap/phase-557-stack-floor-measured-frames.md)**, which holds
+**Home: [phase-557](../../roadmap/phase-557-stack-floor-measured-frames.md)**, which holds
 the work items and their status, beside issue 2360, whose measurements are this
 issue's main input. Rehomed 2026-11-15 from
-[phase-548](../roadmap/archived/phase-548-three-languages-every-board.md) (archived).
+[phase-548](../../roadmap/archived/phase-548-three-languages-every-board.md) (archived).
 
 ## What
 
@@ -263,7 +263,7 @@ mode = "bind"`, issue 2402).
   These are HEURISTIC floors: under call cycles the walk's depth depends on
   callee order (issue 2550).
 
-The detail is in [phase-557](../roadmap/phase-557-stack-floor-measured-frames.md) W7, W7b, W7c, W7d and W7e.
+The detail is in [phase-557](../../roadmap/phase-557-stack-floor-measured-frames.md) W7, W7b, W7c, W7d and W7e.
 
 ### Ruling (C): inputs come from the build, and the walk is a band (2026-11-18)
 
@@ -499,7 +499,7 @@ Its first run confirmed both Rust rows exact. It found the C talker's peak
 180 B above its row (11,876 against 11,696 B) with the walk unchanged at
 16,112 B: the unsafe drift this wave was for. The row is now −4,236 B, floor
 13,064 B. The verdict table and the item status are in
-[phase-557](../roadmap/phase-557-stack-floor-measured-frames.md) W6.
+[phase-557](../../roadmap/phase-557-stack-floor-measured-frames.md) W6.
 
 ### W2b: an opted-in image is raised to its floor (2026-11-13)
 
@@ -515,7 +515,7 @@ cannot exist, because heap_4 sizes the heap at configure.
   the cmake road there is no such line yet (issue 2496).
 
 The detail is in
-[phase-557](../roadmap/phase-557-stack-floor-measured-frames.md) W2b.
+[phase-557](../../roadmap/phase-557-stack-floor-measured-frames.md) W2b.
 
 ### W3: PX4 checks its threads against the walked floors (2026-11-13)
 
@@ -533,7 +533,7 @@ executor's minimum always holds.
 At `opt-level="z"` the walk conflated callers through the machine outliner's
 bodies, which every module numbers from 0 (issue 2506, fixed: an outlined body
 is walked per object). The detail is in
-[phase-557](../roadmap/phase-557-stack-floor-measured-frames.md) W3.
+[phase-557](../../roadmap/phase-557-stack-floor-measured-frames.md) W3.
 
 ### W5: the cargo leaf CHECKs the board's stated stack (2026-11-13)
 
@@ -556,7 +556,7 @@ links.
   fails with "Raise it: NROS_FREERTOS_APP_STACK_KB=26".
 
 The detail is in
-[phase-557](../roadmap/phase-557-stack-floor-measured-frames.md) W5.
+[phase-557](../../roadmap/phase-557-stack-floor-measured-frames.md) W5.
 
 ### W5b: bare metal joins the cargo-leaf check (2026-11-13)
 
@@ -568,7 +568,7 @@ guard. The guard bisects the real peak to between 31 and 32 KiB, so the walk is
 about 8 KB short (issue 2402's RMW vtable gap). The example now has a measured
 row (allowance 8,800 B, floor 36,048 B), and a 26 KiB build fails with
 `NROS_BAREMETAL_STACK_KB=36`. Superseded by ruling (B) the next day: the walk now binds every indirect call and reads 96,680 B (51,240 B before phase-557 W7b closed three binding holes, 90,200 B before W7d took the deepest of 8 callee orders, 96,680 B before W7e, 95,420 B before the board changes of phase-553 W6 and issue 2555, 100,660 B before main moved under it, 97,064 B before phase-557 W8 masked the project's name out of the walk's callee order, 99,340 B before that order was read from inlined v0 back-references, which had moved it with the checkout path), it now reads 103,252 B, the row is an `[[observed]]` row, and a 26 KiB build fails with `NROS_BAREMETAL_STACK_KB=111`. ThreadX and NuttX remain. The detail is in
-[phase-557](../roadmap/phase-557-stack-floor-measured-frames.md) W5b.
+[phase-557](../../roadmap/phase-557-stack-floor-measured-frames.md) W5b.
 
 ## What is left (2026-11-17)
 
@@ -600,7 +600,7 @@ inputs.
   0 failed).
 - **W5b:** ThreadX on riscv64 walks (issue 2514). ThreadX on Linux is
   reported not checked, with its reason: the port runs each thread on a host
-  pthread stack ([issue 2800](archived/2800-threadx-linux-threads-run-on-host-pthread-stacks.md)).
+  pthread stack ([issue 2800](2800-threadx-linux-threads-run-on-host-pthread-stacks.md)).
 - **The 32 KiB literal: ruled.** An unmeasured Rust Zephyr image gets a
   PER-BOARD MEASURED floor: the largest measured template peak on its board,
   plus the table's margin. A board with no twin keeps a fallback, named in

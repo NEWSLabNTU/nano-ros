@@ -91,7 +91,7 @@ borrowed and no tick is invented. A host image the user declares and runs
 keeps today's checks, and its census stays byte-identical.
 
 Ruling 2026-12-05: parked. It is a design-level change, an amendment to
-[RFC-0120](../design/0120-nros-configure-one-resolver.md#d1--three-layers-one-direction)
+[RFC-0120](../../design/0120-nros-configure-one-resolver.md#d1--three-layers-one-direction)
 (the census host build in D1), not an issue fix. No consumer needs a
 board-only census today: L4 declares its host image.
 

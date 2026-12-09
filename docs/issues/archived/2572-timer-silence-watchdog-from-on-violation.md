@@ -13,7 +13,7 @@ migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/3760
 
 GitHub: NEWSLabNTU/nano-ros#3760
 
-**Home: [phase-560](../roadmap/phase-560-contract-revision-follow.md)** W7
+**Home: [phase-560](../../roadmap/phase-560-contract-revision-follow.md)** W7
 (additions land when a contract needs one). L4 plan item NR-12 (gap G21).
 BLOCKED on NEWSLabNTU/ros-launch-manifest#8 (`sub.<e>.on_violation.mechanism:
 timer` in rlm).

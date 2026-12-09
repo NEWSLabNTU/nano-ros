@@ -13,7 +13,7 @@ migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/3762
 
 GitHub: NEWSLabNTU/nano-ros#3762
 
-**Home: [phase-560](../roadmap/phase-560-contract-revision-follow.md)**, with
+**Home: [phase-560](../../roadmap/phase-560-contract-revision-follow.md)**, with
 the other L4 plan items (NR-15, NR-19, NR-12, NR-6). The fit is loose: this
 is a component-registration question (RFC-0057's ament-parity registration),
 not a contract one, and it moves if a registration phase opens. L4 plan item

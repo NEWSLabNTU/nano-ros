@@ -94,6 +94,11 @@ EXEMPT_FILES = {
     # bodies VERBATIM (old spelling included): they are what that gate exists
     # to have caught.
     "scripts/check-shim-codegen-target.py",
+    # The W11e migration's record (phase-596): each line holds an issue's
+    # title AS GITHUB HAS IT, one of them a phase-530 item named "Retire
+    # `nros sync`". It is a log of what was created, written by
+    # migrate-create.py, never text anybody follows.
+    "docs/issues/MIGRATED.jsonl",
 }
 AMBIGUOUS = {"codegen", "profile", "metadata", "init", "generate"}
 TOOL_NAME = re.compile(r"nros|cli|tool|bin", re.I)

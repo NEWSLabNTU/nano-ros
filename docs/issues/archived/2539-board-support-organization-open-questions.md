@@ -10,7 +10,7 @@ found: 2026-11-14
 migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5750
 ---
 
-**Home: [RFC-0064](../design/0064-board-support-organization.md) "Open
+**Home: [RFC-0064](../../design/0064-board-support-organization.md) "Open
 questions"**
 
 ## What is open
@@ -62,7 +62,7 @@ are recorded in RFC-0064's "Open questions".
    single OS owns. So the row's `platform` means "what to install", not
    "which OS". The rename (or a split into two fields) is a schema touch to
    `nros-sdk-index.toml` and its readers. The work is
-   [phase-524](../roadmap/phase-524-emulator-twins.md) W6.
+   [phase-524](../../roadmap/phase-524-emulator-twins.md) W6.
 4. **No `integrations/generic-cmake/` shell until an RTOS is waiting for
    one.** There are five shells today (FreeRTOS, NuttX, PlatformIO, PX4,
    S32DS), and none is generic. Closed.

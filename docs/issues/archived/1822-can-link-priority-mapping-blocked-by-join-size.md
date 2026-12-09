@@ -10,11 +10,11 @@ related: [phase-378, phase-377, rfc-0080, rfc-0081, phase-474, phase-512]
 migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5733
 ---
 
-**Home: [phase-512](../roadmap/phase-512-on-hardware-measurements.md)** — re-homed 2026-11-05 from phase-474 (archived): the CAN link runs on the island's board; it still waits on upstream.
+**Home: [phase-512](../../roadmap/phase-512-on-hardware-measurements.md)** — re-homed 2026-11-05 from phase-474 (archived): the CAN link runs on the island's board; it still waits on upstream.
 
 ## What is left
 
-[phase-378](../roadmap/archived/phase-378-can-link-for-zenoh-rs.md) delivered a
+[phase-378](../../roadmap/archived/phase-378-can-link-for-zenoh-rs.md) delivered a
 CAN link for zenoh-rs (W0-W6) and was archived on 2026-10-12 with W7 open. W7
 is the only remainder, and it is not phase work any more: it waits on a change
 upstream of this repository.
@@ -99,7 +99,7 @@ other's every `Join` and never meet. The SN masking already uses the configured
 resolution; only the advertisement is wrong.
 
 **Fixed on a local fork commit, not pushed** (fork policy: the maintainer
-pushes). [`docs/patches/1822-multicast-join-advertises-resolution.patch`](../patches/1822-multicast-join-advertises-resolution.patch)
+pushes). [`docs/patches/1822-multicast-join-advertises-resolution.patch`](../../patches/1822-multicast-join-advertises-resolution.patch)
 is `git format-patch` of it, on top of `jerry73204/zenoh` `feat/can-link-ros`
 `7645252b`: the Join advertises `manager.config.resolution`, carried in
 `TransportLinkMulticastConfigUniversal`. Tests in the patch, run against

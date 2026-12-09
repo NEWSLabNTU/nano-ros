@@ -10,7 +10,7 @@ found: 2026-11-14
 migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5749
 ---
 
-**Home: [RFC-0114](../design/0114-board-support-registry-primitives.md)
+**Home: [RFC-0114](../../design/0114-board-support-registry-primitives.md)
 "Open questions"**
 
 ## What is open
@@ -48,7 +48,7 @@ decision log.
    (`nros-board-mps3-an536-freertos`) names no `matrix_platform`, so there
    is nothing to derive from, and it keeps an authored value. The field
    stays legal only on a row with no `matrix_platform`. The work is
-   [phase-558](../roadmap/phase-558-nightly-per-board-verdicts.md) W8.
+   [phase-558](../../roadmap/phase-558-nightly-per-board-verdicts.md) W8.
 2. **The evidence page links to the probe's numbers, once the probe records
    them.** Measured: the setup probe (`scripts/probe/`) records no timings
    today, so there is nothing to link. Until it does, the page shows no

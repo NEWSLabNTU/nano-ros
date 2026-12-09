@@ -10,7 +10,7 @@ found: 2026-11-12
 migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5741
 ---
 
-**Optional follow-up to [RFC-0128](../design/0128-per-node-lifecycle.md) D8**
+**Optional follow-up to [RFC-0128](../../design/0128-per-node-lifecycle.md) D8**
 (user ruling 2026-11-12: the read-only container is an optional follow-up, not
 part of that RFC).
 

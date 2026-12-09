@@ -12,7 +12,7 @@ migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5775
 
 ## What
 
-Measured while resolving [issue 2971](archived/2971-qemu-violation-dispatch-cost-unexplained.md).
+Measured while resolving [issue 2971](2971-qemu-violation-dispatch-cost-unexplained.md).
 The violation-cpp `zephyr_mps2` image was built fresh at bf9fccba83 (2026-11-09)
 and at d92c369a14 (main, 2026-11-26). Both ran 10 times solo under QEMU
 `-icount shift=5,sleep=off`, which makes the guest clock count instructions, so
