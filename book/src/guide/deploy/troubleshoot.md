@@ -129,6 +129,24 @@ entities again. The loop is in
 How soon the node asks is `XRCE_SESSION_PROBE_MS` (override it with `-D`), in the
 [compile-time XRCE table](../../reference/environment-variables.md#compile-time-only-not-environment-variables).
 
+## An XRCE node's first messages never arrive
+
+**Symptom:** a node on XRCE-DDS publishes right after it starts. Every publish
+returns success, but subscribers never receive the first messages. It happens
+more often on a busy host.
+
+**Cause:** the micro-ROS Agent connects the node's publisher to the
+subscribers inside its own DDS stack, and that takes time. A publisher with
+the default VOLATILE durability keeps nothing for a subscriber that connects
+later, so messages published before then are dropped. XRCE gives the node no
+way to ask whether that has happened yet. A ROS 2 publisher that publishes
+before discovery completes loses messages in the same way.
+
+**Fix:** wait before the first publish (on a loaded 4-core host, 3 s was
+enough where 500 ms was not), or have the subscriber announce itself before
+you publish. If late subscribers must still get the last message, use
+TRANSIENT_LOCAL durability on both sides.
+
 ## Message too large or truncated
 
 **Symptom:** `TransportError::MessageTooLarge`, payloads that arrive
