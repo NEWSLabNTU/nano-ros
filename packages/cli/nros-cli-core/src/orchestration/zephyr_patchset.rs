@@ -142,7 +142,7 @@ pub fn write_record(ws: &Path, record: &Record) -> Result<()> {
 pub fn apply(root: &Path, ws: &Path, line: &str, release: &str) -> Result<Record> {
     let digest = digest(root, line)?;
     let script = script(root, line);
-    let status = std::process::Command::new("bash")
+    let status = crate::builder::handoff::build_tool_command("bash")
         .arg(&script)
         .arg(ws)
         .status()

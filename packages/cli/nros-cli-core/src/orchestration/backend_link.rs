@@ -646,7 +646,7 @@ mod tests {
         let bundled = root.join("packages/cli/interfaces");
         let script = root.join("scripts/check/runtime-interface-bundle-resolution.cmake");
         let run = |opt_in: bool| {
-            let mut c = std::process::Command::new("cmake");
+            let mut c = crate::builder::handoff::build_tool_command("cmake");
             c.arg("-P").arg(&script).env_remove("AMENT_PREFIX_PATH");
             if opt_in {
                 c.env("NROS_INTERFACE_SEARCH_PATH", &bundled);
@@ -1017,7 +1017,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("dispatch rows carry no {k}"))
         };
         let script = test_support::checkout().join("scripts/check/capability-refusal-parity.cmake");
-        let out = std::process::Command::new("cmake")
+        let out = crate::builder::handoff::build_tool_command("cmake")
             .arg(format!("-DRMW={}", r.declared))
             .arg(format!("-DCAPS={}", caps.join(";")))
             .arg(format!(

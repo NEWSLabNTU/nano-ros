@@ -732,7 +732,7 @@ mod discard_tests {
 
 /// Build every probe target in ONE parallel `cmake --build`.
 fn build_all(build_dir: &Path, targets: &[String], nano_ros: &Path) -> Result<()> {
-    let mut cmd = Command::new("cmake");
+    let mut cmd = crate::builder::handoff::build_tool_command("cmake");
     cmd.arg("--build").arg(build_dir).arg("--parallel");
     pin_probe_env(&mut cmd, nano_ros);
     // Multiple `--target` arguments in one invocation: CMake >= 3.15, and this
@@ -746,7 +746,7 @@ fn build_all(build_dir: &Path, targets: &[String], nano_ros: &Path) -> Result<()
 }
 
 fn build_and_run_one(build_dir: &Path, c: &CmakeProbeOptions, target: &str) -> Result<()> {
-    let mut cmd = Command::new("cmake");
+    let mut cmd = crate::builder::handoff::build_tool_command("cmake");
     cmd.arg("--build")
         .arg(build_dir)
         .arg("--target")
@@ -982,7 +982,7 @@ fn configure_project(probe_dir: &Path, build_dir: &Path, nano_ros: &Path, rmw: &
         &read_args(&build_dir.join(PROBE_ARGS_USED)),
         &probe_args,
     );
-    let mut cmd = Command::new("cmake");
+    let mut cmd = crate::builder::handoff::build_tool_command("cmake");
     cmd.arg("-S")
         .arg(probe_dir)
         .arg("-B")
@@ -1526,7 +1526,7 @@ mod tests {
     /// refused with `ExecutorFull`.
     #[test]
     fn the_probe_executor_is_sized_at_the_ready_set_ceiling() {
-        let mut cmd = Command::new("cmake");
+        let mut cmd = crate::builder::handoff::build_tool_command("cmake");
         pin_probe_env(&mut cmd, Path::new("/nano-ros"));
         let cbs = cmd
             .get_envs()
@@ -1545,7 +1545,7 @@ mod tests {
     /// probed on values the image never has, or not at all.
     #[test]
     fn the_probe_parameter_store_never_fills() {
-        let mut cmd = Command::new("cmake");
+        let mut cmd = crate::builder::handoff::build_tool_command("cmake");
         // The caller's environment does not shrink it.
         cmd.env("NROS_PARAMS_MAX_PARAMETERS", "32");
         pin_probe_env(&mut cmd, Path::new("/nano-ros"));
@@ -2131,7 +2131,7 @@ mod host_intent_tests {
     /// detects the host compiler whoever started it.
     #[test]
     fn the_probe_inherits_no_compiler_from_its_caller() {
-        let mut cmd = Command::new("cmake");
+        let mut cmd = crate::builder::handoff::build_tool_command("cmake");
         pin_probe_env(&mut cmd, Path::new("/nano-ros"));
         for var in INHERITED_TOOLCHAIN_ENV {
             let entry = cmd.get_envs().find(|(k, _)| *k == var);

@@ -533,7 +533,9 @@ impl WorkflowContext {
             eprintln!("Step 4: Invoking cargo build...");
         }
 
-        let status = Command::new("cargo")
+        // Issue 3164: the build's own git calls answer about the project, never
+        // about a repository an inherited `GIT_DIR` names.
+        let status = crate::scaffold::nros_clear_inherited_git_env(&mut Command::new("cargo"))
             .arg("build")
             .current_dir(&self.project_root)
             .status()

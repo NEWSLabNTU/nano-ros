@@ -25,7 +25,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
-    process::Command,
 };
 
 use serde::{Deserialize, Serialize};
@@ -173,7 +172,7 @@ fn zephyr_modules(path: &Path, out: &mut BTreeSet<PathBuf>) {
 
 /// `ninja -t deps`: every header and source a compile edge recorded.
 fn ninja_deps(dir: &Path, out: &mut BTreeSet<PathBuf>) {
-    let Ok(o) = Command::new("ninja")
+    let Ok(o) = crate::builder::handoff::build_tool_command("ninja")
         .arg("-C")
         .arg(dir)
         .args(["-t", "deps"])

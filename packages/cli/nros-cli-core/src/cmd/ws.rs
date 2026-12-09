@@ -750,7 +750,7 @@ fn run_seed_lock(a: SeedLockArgs) -> Result<()> {
     // workspace member is never read, and would sit there reading as if it
     // were. Ask cargo which root the manifest belongs to.
     let manifest = a.dir.join("Cargo.toml");
-    let out = std::process::Command::new("cargo")
+    let out = crate::builder::handoff::build_tool_command("cargo")
         .args(["locate-project", "--workspace", "--message-format", "plain"])
         .arg("--manifest-path")
         .arg(&manifest)

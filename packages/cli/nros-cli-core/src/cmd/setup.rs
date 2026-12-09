@@ -1447,11 +1447,12 @@ fn run_init_step(cmd: &mut std::process::Command, what: &str) -> Result<()> {
 /// the pins have one source. Returns whether `zephyr/` is there afterwards
 /// (`false` only on a dry run that would have fetched it).
 fn init_zephyr_workspace(root: &Path, ws: &Path, zephyr_line: &str, dry_run: bool) -> Result<bool> {
-    use std::process::Command;
     let (plan, manifest) = zephyr_ws_init_plan(ws, zephyr_line)?;
     let update = || {
         run_init_step(
-            Command::new("west").arg("update").current_dir(ws),
+            crate::builder::handoff::build_tool_command("west")
+                .arg("update")
+                .current_dir(ws),
             "west update",
         )
     };
@@ -1506,11 +1507,14 @@ fn init_zephyr_workspace(root: &Path, ws: &Path, zephyr_line: &str, dry_run: boo
             // The line's host preconditions (the 4.4 line's Python 3.12 venv)
             // need nothing from the fetch, so they are checked before it.
             run_init_step(
-                Command::new("bash").arg(&preflight).arg(manifest).arg(ws),
+                crate::builder::handoff::build_tool_command("bash")
+                    .arg(&preflight)
+                    .arg(manifest)
+                    .arg(ws),
                 &format!("bash {} {manifest} {}", preflight.display(), ws.display()),
             )?;
             run_init_step(
-                Command::new("west")
+                crate::builder::handoff::build_tool_command("west")
                     .args(["init", "-l", "--mf", manifest])
                     .arg(&project)
                     .current_dir(ws),

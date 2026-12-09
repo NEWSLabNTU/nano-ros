@@ -1196,7 +1196,7 @@ mod tests {
             );
         }
         std::fs::write(dir.path().join("CMakeLists.txt"), text).unwrap();
-        let out = std::process::Command::new("cmake")
+        let out = crate::builder::handoff::build_tool_command("cmake")
             .arg("-S")
             .arg(dir.path())
             .arg("-B")
@@ -1242,7 +1242,7 @@ mod tests {
                  set_property(TARGET img PROPERTY LINK_DEPENDS \"$<TARGET_FILE:core>\")\n\
                  _nros_stack_floor_closure(img c)\nmessage(STATUS \"CL=${c}\")\n";
         std::fs::write(dir.path().join("CMakeLists.txt"), text).unwrap();
-        let out = std::process::Command::new("cmake")
+        let out = crate::builder::handoff::build_tool_command("cmake")
             .arg("-S")
             .arg(dir.path())
             .arg("-B")
@@ -1281,7 +1281,7 @@ mod tests {
         .unwrap();
         let build = dir.path().join("b");
         let configure = |env: Option<&str>, d: Option<&str>| -> String {
-            let mut c = std::process::Command::new("cmake");
+            let mut c = crate::builder::handoff::build_tool_command("cmake");
             c.arg("-S").arg(dir.path()).arg("-B").arg(&build);
             if let Some(d) = d {
                 c.arg(format!("-DNROS_STACK_FLOOR={d}"));
