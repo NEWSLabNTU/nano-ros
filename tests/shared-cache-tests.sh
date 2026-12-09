@@ -14,7 +14,8 @@
 #   * pull stops and restarts the server when no compiler runs;
 #   * an unreachable remote is ONE warning line and exit 0: never a failed
 #     build;
-#   * only runner jobs and opted-in same-path hosts push data.
+#   * only runner jobs and opted-in same-path hosts push data, and only
+#     they pull by default (issue 3156).
 set -uo pipefail
 # HERMETIC: nothing the caller exported may reach the script under test. A
 # host's own shared-cache settings (175 and 133 set interim
@@ -230,6 +231,21 @@ NROS_SHARED_CACHE_PUSH= GITHUB_ACTIONS=true sc "$t/w2" push
 check "a runner job pushes" '[ -f "$t/remote6/u/ours" ]'
 NROS_SHARED_CACHE_PUSH=0 GITHUB_ACTIONS=true sc "$t/w2" push
 check "NROS_SHARED_CACHE_PUSH=0 turns a runner off" 'has "$t/err" "pull-only"'
+
+# Who pulls (issue 3156): the same answer. A host that does not push does not
+# pull, unless it names a cap; a runner job pulls; a cap of 0 is off anywhere.
+mkdir -p "$t/remote7/.nros-manifests" "$t/remote7/p"; echo p >"$t/remote7/p/e"
+printf 'p/e\n' >"$t/remote7/.nros-manifests/runner.list"
+printf 'NROS_SHARED_CACHE_REMOTE=%s\n' "$t/remote7" >"$t/cfg/nano-ros/shared-cache.env"
+: >"$t/calls"; NROS_SHARED_CACHE_PUSH= sc "$t/p1" pull
+check "an agent host does not pull by default" '[ ! -e "$t/p1/p/e" ] && has "$t/err" "pull: off on a worktree-path host"'
+check "...and leaves the sccache server alone" '! has "$t/calls" "stop-server"'
+NROS_SHARED_CACHE_PUSH= NROS_SHARED_CACHE_PULL_MAX=5 sc "$t/p2" pull
+check "an agent host that names a cap pulls" '[ -f "$t/p2/p/e" ]'
+NROS_SHARED_CACHE_PUSH= GITHUB_ACTIONS=true sc "$t/p3" pull
+check "a runner job pulls" '[ -f "$t/p3/p/e" ]'
+NROS_SHARED_CACHE_PULL_MAX=0 sc "$t/p4" pull
+check "NROS_SHARED_CACHE_PULL_MAX=0 turns a pushing host's pull off" '[ ! -e "$t/p4/p/e" ] && has "$t/err" "pull: off (NROS_SHARED_CACHE_PULL_MAX=0)"'
 
 # A host that synced before the move keeps its marker (issue 3156).
 mkdir -p "$t/mig"; : >"$t/mig/.nros-shared-cache-synced"

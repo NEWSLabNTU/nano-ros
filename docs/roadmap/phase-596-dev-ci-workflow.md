@@ -288,16 +288,28 @@ Measured before R1 and after R4. Each item says which metric it moves.
   - **The pull did not converge** (issue 3156): 175's pulls each found the same ~958k entries
     missing. The pulled entries kept the NAS's old mtimes, so sccache's LRU evicted them
     first. The sync's own state lived inside `SCCACHE_DIR` and was evicted too. And a server
-    started outside `just` had no cap. #5683 fixes all three. After it, 175's count fell by
-    run: 959k, 949k, 942k.
+    started outside `just` had no cap. #5683 fixes all three.
+  - **After #5683 the pull still did not pay on a worktree host** (issue 3156, measured on 175
+    over 11 runs, 2026-12-08/09). Its missing count grew from 959k to 1.17M as the runners kept
+    pushing, and three gates in a row found exactly 1,162,457 missing after fetching 14–20k
+    each. One gate (#5664, stats zeroed at its start): 30.8 % hits (Rust 33.4 %, C/C++
+    11.7 %), with the cache at its 30 GiB max. Only same-path hosts push, so every remote
+    entry is keyed at the runners' path and hits nothing at a worktree path, and since #5683
+    the ~15 GiB a pull brings is fresh, so it evicts the host's own entries. 133 (12 GiB free on
+    its cache disk) pulled the same 20000 into a quick check that never built. So a host that
+    does not push does not pull by default either (`same_path_host` in `shared-cache.sh`);
+    `NROS_SHARED_CACHE_PULL_MAX=<n>` opts one in, and `0` turns any host off. The cap stays
+    30G, which a worktree host now spends on its own working set; the runners keep 20000 and
+    30G until #5678's `xhit-` manifests give their cross-host hit count. A/B on 175, one gate each, server zeroed at the gate's start: #5664 pulling, 11,181 hits of
+    50,325 requests (36.07 %); #5707 with the pull off, 10,779 of 49,575 (35.35 %). The pull bought
+    about 400 Rust hits (0.7 points) for up to 300 s and ~15 GiB of churn a gate.
   - **118's runner cache volume holds 52 GiB, in two parts** (measured 2026-12-08): the shared
     cache dir `nano-ros/` at 29 GiB, under its 30G cap, and 23 GiB in the volume's top-level
     `0`–`f` dirs (plus 0.7 GiB `preprocessor/`). That is the runner's own default sccache dir.
     It was still written until 2026-12-06 (61,595 files that day, which job is not yet
     attributed), and not once since the W5 rollout (0 files after 2026-12-08 01:30Z, against
     102,190 in `nano-ros/`). Nothing caps it while no server runs on it. Removing it needs the
-    user's OK, and it is a cache, so a job that still uses it re-warms. The local cap and PULL_MAX are
-    proposed from the post-#5683 hit-rate measurement (issue 3156).
+    user's OK, and it is a cache, so a job that still uses it re-warms.
 
 ### W6b — Rust keys without the checkout path: a carried sccache patch
 
