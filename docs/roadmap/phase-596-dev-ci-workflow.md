@@ -1,9 +1,9 @@
 # Phase 596 — Fast local loop, full verdict in CI
 
 **Status (2026-12-05). OPEN: approved by the user 2026-12-02. Done: W3 (labels, `/claim`),
-W9 (first-pass review), W10 (axoupdater, not adopted). Landed in part: W1 and W2 (`just ci
+W9 (first-pass review), W10 (axoupdater, not adopted). Landed in part: W1 (`just ci
 quick`), W4 (disk floor and sweep), W5 (empty workspace per job), W6 (the shared cache), W7
-(the quarantine on every lane). Done since: W8 (scheduled-lane triage, 2026-12-08) and W11i (the sub-issue planner, 2026-12-05). The user approved the migration's
+(the quarantine on every lane). Done since: W8 (scheduled-lane triage, 2026-12-08), W11i (the sub-issue planner, 2026-12-05) and W2 (`rdeps()` selection, counted live, 2026-12-09). The user approved the migration's
 dry run 2026-12-05; W11e creates the issues.** Implements
 [RFC-0149](../design/0149-dev-ci-workflow.md). Tracking issue: [#5211](https://github.com/NEWSLabNTU/nano-ros/issues/5211); this doc and
 the RFC are [#5198](https://github.com/NEWSLabNTU/nano-ros/issues/5198).
@@ -59,13 +59,35 @@ Measured before R1 and after R4. Each item says which metric it moves.
     finds no remaining rule that a code change needs a local full gate.
     CLAUDE.md still carries four such lines. They are left for the user, and
     the pull request quotes them.
-  - Open: local time-to-push, before (`just ci gate`) and after
-    (`just ci quick`), warm, on one host, for a docs-only, a leaf-crate and a
-    core-crate diff.
+  - Open: the leaf-crate `just ci gate` and both core-crate runs (below).
+- **Progress (2026-12-09, nros 139):** local time-to-push, warm, on 139, at
+  6e529c9d61. Each diff is a one-line comment in a local scratch commit, and
+  each timed run follows a warm-up run of the same command on a different
+  comment, so the timed run rebuilds only what the diff touches.
+
+  | Diff | `just ci quick` | `just ci gate` |
+  | --- | --- | --- |
+  | docs only (`docs/roadmap/`) | 109 s | 304 s |
+  | leaf crate (`nros-board-linux`) | 183 s | pending |
+  | core crate (`nros-core`) | pending | pending |
+
+  - The warm-up runs took 309 s (docs) and 530 s (leaf) under `ci quick`, so
+    the first quick run after a switch costs about what a warm gate does.
+  - A core-crate diff needs `just setup-cli` before either command passes:
+    `nros-core` is in the CLI's source closure, so the edit stales the in-tree
+    CLI. `ci gate` then refuses at its `cli-fresh` precondition and runs
+    nothing, and `ci quick`'s `check fast` goes red on the gates that call the
+    CLI. That rebuild is part of a core diff's time-to-push and is timed
+    separately.
+  - A scratch commit under `packages/` without a changelog fragment or a
+    `Changelog: none` trailer is red under both commands
+    (`changelog-required`), as it should be. The first attempt hit this, so
+    its leaf and core numbers are discarded.
+  - The rest waits for the host's heavy-work hold to lift.
 
 ### W2 — R1: nextest filtersets for Rust selection (D2)
 
-- **Status:** OPEN (selection and its test landed; the live nextest count is pending)
+- **Status:** DONE (2026-12-09, PR pending)
 - **Issue:** [#5199](https://github.com/NEWSLabNTU/nano-ros/issues/5199)
 - **Owner:** nros 139 (from nros 118, 2026-12-05).
 - Rust tests are selected with `rdeps(<crate>)` over the crates the diff touches.
@@ -92,8 +114,25 @@ Measured before R1 and after R4. Each item says which metric it moves.
     that reaches it, and two seeds union. Its negative control runs the same
     cases with `package(=x)`, which must fail the core case. A mutant
     `rdeps()` that returns the seeds alone turns the gate red.
-  - Open: the live count, `cargo nextest list -E` for both filters, checked
-    against `--explain`.
+- **Progress (2026-12-09, nros 139):** the live count, at 6e529c9d61, with the
+  flags and exclusions `just ci quick` uses (`cargo nextest list
+  --cargo-profile nros-relwithdebinfo --locked`, without `nros-tests` and the
+  two xrce-cffi shims):
+
+  | Filter | Packages with tests | Tests |
+  | --- | --- | --- |
+  | `all()` | 49 (of 69 listed) | 2,897 |
+  | `rdeps(=nros-board-linux)` | 1 (`nros-board-linux`) | 10 |
+  | `rdeps(=nros-core)` | 25 | 2,328 |
+
+  - Checked against `--explain` at the same commit: the leaf selects 1 of 74
+    members, itself; `nros-core` selects 43, and after the 3 the unit lane
+    excludes, 40, of which 25 have tests. Those 25 are exactly the packages
+    nextest selects, with no difference in either direction.
+  - Listing is cheap next to a run: about 26 s for `all()` warm and about 1 s
+    for each filter.
+  - Both acceptance cases hold: the leaf runs its own tests only, and the core
+    crate runs every dependent that has tests.
 
 ### W3 — R1: labels and `/claim` on GitHub (D3)
 
