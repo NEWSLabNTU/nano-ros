@@ -1,0 +1,1 @@
+`FREERTOS_PORT` can name a vendor FreeRTOS port outside the kernel tree by its absolute path (TI's R5F port in the Processor SDK RTOS, which sits beside TI's kernel and whose port file is `port_r5f.c`). Both resolvers, CMake's and the Rust one zenoh-pico's build uses, accept it; such a directory must hold a `.c` file.
