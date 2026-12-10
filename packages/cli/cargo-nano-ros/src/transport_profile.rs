@@ -19,8 +19,11 @@
 //   approximated (with its semantics stated) or unsupported, per QoS policy
 //   and link class. A backend not yet profiled says `status = "unprofiled"`,
 //   which the check reports as a finding, never as conformance.
-// - A link is point-to-point, or `shared` naming a bus facts table (§6.5;
-//   the table itself is phase-601 W13).
+// - A link is point-to-point, or `shared` naming the KIND of bus facts table
+//   (§6.5); the deployment picks the instance (phase-601 W13).
+// - A component, or a protocol control flow, may be present only under a
+//   condition (`when`, over facts including `knob.<key>`); an unstated fact
+//   counts it for δmax and demand and not for δmin.
 //
 // Unlike its sibling `rmw_descriptor.rs`, this module is NOT `include!`d by
 // `build.rs`: nothing at build-script time reads it, so it uses `toml` and
@@ -56,6 +59,9 @@ pub const POLICIES: &[&str] = &[
 /// link's per-frame overhead is written over `frame.payload`, because the
 /// link adds its header and check to every fragment, not once per message.
 pub const FACT_SCOPES: &[&str] = &[
+    // `knob.<registry key>`: the knob's value on this build (a bool is 1 or
+    // 0), for a stage or a flow a knob switches (`knob.zenoh.tx_batch`).
+    "knob",
     "queue",
     "server",
     "link",
@@ -184,12 +190,22 @@ pub enum Evidence {
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Component {
     Queue {
+        /// Present only while this condition holds (#6133 review, 133: a
+        /// stage a knob switches, e.g. zenoh-pico's `tx_batch`). Absent:
+        /// always present.
+        #[serde(default, deserialize_with = "de_opt_expr")]
+        when: Option<Expr>,
         depth: Param,
         #[serde(default)]
         slot: Option<Param>,
         on_full: OnFull,
     },
     Server {
+        /// Present only while this condition holds (#6133 review, 133: a
+        /// stage a knob switches, e.g. zenoh-pico's `tx_batch`). Absent:
+        /// always present.
+        #[serde(default, deserialize_with = "de_opt_expr")]
+        when: Option<Expr>,
         drive: Drive,
         /// The task row that drains it, for `drive = "task"`.
         #[serde(default)]
@@ -199,8 +215,19 @@ pub enum Component {
         cost: Option<Param>,
     },
     /// The image's link: its facts come from the link profile.
-    Link {},
+    Link {
+        /// Present only while this condition holds (#6133 review, 133: a
+        /// stage a knob switches, e.g. zenoh-pico's `tx_batch`). Absent:
+        /// always present.
+        #[serde(default, deserialize_with = "de_opt_expr")]
+        when: Option<Expr>,
+    },
     Retransmit {
+        /// Present only while this condition holds (#6133 review, 133: a
+        /// stage a knob switches, e.g. zenoh-pico's `tx_batch`). Absent:
+        /// always present.
+        #[serde(default, deserialize_with = "de_opt_expr")]
+        when: Option<Expr>,
         period: Param,
         /// Absent: retries WITHOUT LIMIT (XRCE's reliable stream). Nothing is
         /// lost then, and what is unbounded is latency: a hop's delay is
@@ -212,15 +239,30 @@ pub enum Component {
         rounds: Option<Param>,
     },
     Fragment {
+        /// Present only while this condition holds (#6133 review, 133: a
+        /// stage a knob switches, e.g. zenoh-pico's `tx_batch`). Absent:
+        /// always present.
+        #[serde(default, deserialize_with = "de_opt_expr")]
+        when: Option<Expr>,
         mtu: Param,
     },
     Relay {
+        /// Present only while this condition holds (#6133 review, 133: a
+        /// stage a knob switches, e.g. zenoh-pico's `tx_batch`). Absent:
+        /// always present.
+        #[serde(default, deserialize_with = "de_opt_expr")]
+        when: Option<Expr>,
         name: String,
         /// Absent: unbounded (§6.5).
         #[serde(default)]
         turnaround: Option<Param>,
     },
     BlackBox {
+        /// Present only while this condition holds (#6133 review, 133: a
+        /// stage a knob switches, e.g. zenoh-pico's `tx_batch`). Absent:
+        /// always present.
+        #[serde(default, deserialize_with = "de_opt_expr")]
+        when: Option<Expr>,
         #[serde(default)]
         delay_min: Option<Param>,
         #[serde(default)]
@@ -233,7 +275,7 @@ impl Component {
         match self {
             Component::Queue { .. } => "queue",
             Component::Server { .. } => "server",
-            Component::Link {} => "link",
+            Component::Link { .. } => "link",
             Component::Retransmit { .. } => "retransmit",
             Component::Fragment { .. } => "fragment",
             Component::Relay { .. } => "relay",
@@ -242,6 +284,23 @@ impl Component {
     }
 
     /// Every parameter, with the field it fills.
+    /// The condition this component is present under; `None`: always.
+    ///
+    /// The check reads an UNSTATED fact here as "either": the component is
+    /// counted for δmax and a task's demand, and not for δmin, so neither bound
+    /// is optimistic (RFC-0150 P2).
+    pub fn when(&self) -> Option<&Expr> {
+        match self {
+            Component::Queue { when, .. }
+            | Component::Server { when, .. }
+            | Component::Link { when }
+            | Component::Retransmit { when, .. }
+            | Component::Fragment { when, .. }
+            | Component::Relay { when, .. }
+            | Component::BlackBox { when, .. } => when.as_ref(),
+        }
+    }
+
     pub fn params(&self) -> Vec<(&'static str, &Param)> {
         let mut v = Vec::new();
         match self {
@@ -256,14 +315,14 @@ impl Component {
                     v.push(("cost", c));
                 }
             }
-            Component::Link {} => {}
-            Component::Retransmit { period, rounds } => {
+            Component::Link { .. } => {}
+            Component::Retransmit { period, rounds, .. } => {
                 v.push(("period", period));
                 if let Some(r) = rounds {
                     v.push(("rounds", r));
                 }
             }
-            Component::Fragment { mtu } => v.push(("mtu", mtu)),
+            Component::Fragment { mtu, .. } => v.push(("mtu", mtu)),
             Component::Relay { turnaround, .. } => {
                 if let Some(t) = turnaround {
                     v.push(("turnaround", t));
@@ -294,6 +353,24 @@ pub struct TaskRow {
     pub priority: Option<Param>,
     #[serde(default)]
     pub stack: Option<Param>,
+}
+
+/// A flow the PROTOCOL itself puts on the link, per session, whatever the
+/// application publishes: zenoh's JOIN and KEEPALIVE frames, a heartbeat.
+/// A shared-bus analysis counts it beside the application's flows, or its
+/// bound is optimistic (#6133 review, 133).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ControlRow {
+    pub name: String,
+    /// The least time between two of these frames.
+    pub period: Param,
+    /// The most bytes one carries, as the link's payload (the link adds its
+    /// per-frame overhead).
+    pub bytes: Param,
+    /// Present only while this condition holds; see [`Component::when`].
+    #[serde(default, deserialize_with = "de_opt_expr")]
+    pub when: Option<Expr>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -356,6 +433,9 @@ pub struct RealtimeProfile {
     pub tasks: Vec<TaskRow>,
     #[serde(default)]
     pub locks: Vec<LockRow>,
+    /// The protocol's own traffic per session.
+    #[serde(default)]
+    pub control: Vec<ControlRow>,
     /// `<policy key>` -> `<link class>` -> row.
     #[serde(default)]
     pub lowering: BTreeMap<String, BTreeMap<String, LoweringRow>>,
@@ -398,7 +478,12 @@ pub struct Overhead {
 pub struct LinkProfile {
     pub class: String,
     pub medium: Medium,
-    /// For `medium = "shared"`: the bus facts table (phase-601 W13).
+    /// For `medium = "shared"`: the KIND of bus facts table it is analysed
+    /// with (`can`), never an instance. The profile is written once beside
+    /// its driver and serves every deployment, so WHICH bus a hop is on is
+    /// the deployment's: the hop's locator (`can/can0#...`) or the board's
+    /// interface picks the `[bus.<name>]` table of that kind (phase-601 W13,
+    /// #6133 review with 133).
     #[serde(default)]
     pub bus: Option<String>,
     #[serde(default)]
@@ -503,6 +588,7 @@ pub fn realtime_claims(p: &RealtimeProfile) -> Vec<String> {
                 Component::BlackBox {
                     delay_min,
                     delay_max,
+                    ..
                 } => delay_min
                     .iter()
                     .map(|_| "delay_min")
@@ -601,6 +687,27 @@ fn validate_realtime(p: &RealtimeProfile) -> Result<(), String> {
                         .map_err(|m| format!("{dir}[{i}].{field}: {m}"))?;
                 }
             }
+            if let Some(e) = c.when() {
+                e.check_scopes()
+                    .map_err(|m| format!("{dir}[{i}].when: {m}"))?;
+            }
+        }
+    }
+    let mut seen = Vec::new();
+    for c in &p.control {
+        if seen.contains(&c.name.as_str()) {
+            return Err(format!("control: {:?} is stated twice", c.name));
+        }
+        seen.push(c.name.as_str());
+        for (field, param) in [("period", &c.period), ("bytes", &c.bytes)] {
+            if let Param::Expr(e) = param {
+                e.check_scopes()
+                    .map_err(|m| format!("control.{}.{field}: {m}", c.name))?;
+            }
+        }
+        if let Some(e) = &c.when {
+            e.check_scopes()
+                .map_err(|m| format!("control.{}.when: {m}", c.name))?;
         }
     }
     for (policy, rows) in &p.lowering {
@@ -661,6 +768,13 @@ pub fn knob_refs(p: &RealtimeProfile) -> Vec<(String, String)> {
                 if let Param::Knob(k) = param {
                     out.push((k.clone(), format!("{dir}[{i}].{field}")));
                 }
+            }
+        }
+    }
+    for c in &p.control {
+        for (field, param) in [("period", &c.period), ("bytes", &c.bytes)] {
+            if let Param::Knob(k) = param {
+                out.push((k.clone(), format!("control.{}.{field}", c.name)));
             }
         }
     }
@@ -1193,6 +1307,58 @@ serial = { status = "approximated", semantics = "KEEP_LAST(pool size) under stat
             let err = link(bad).unwrap_err();
             assert!(err.contains("dotted key"), "{bad}: {err}");
         }
+    }
+
+    #[test]
+    fn a_stage_a_knob_switches_states_its_condition() {
+        let base = "[rmw.realtime]\nstatus = \"profiled\"\n";
+        let p = parse_rmw_realtime(
+            &format!(
+                "{base}[[rmw.realtime.tx]]\nkind = \"queue\"\ndepth = {{ knob = \"zenoh.tx_batch_depth\" }}\non_full = \"refuse-write\"\nwhen = \"knob.zenoh.tx_batch\"\n[[rmw.realtime.tx]]\nkind = \"link\"\n"
+            ),
+            "x",
+        )
+        .unwrap()
+        .unwrap();
+        let w = p.tx[0].when().expect("the queue's condition");
+        assert_eq!(
+            w.holds(&|f| (f == "knob.zenoh.tx_batch").then_some(1.0)),
+            Ok(true)
+        );
+        assert_eq!(
+            w.holds(&|f| (f == "knob.zenoh.tx_batch").then_some(0.0)),
+            Ok(false)
+        );
+        assert!(w.holds(&|_| None).is_err(), "unstated is neither");
+        assert!(p.tx[1].when().is_none());
+        refused(
+            &format!("{base}[[rmw.realtime.tx]]\nkind = \"link\"\nwhen = \"zenoh.tx_batch\"\n"),
+            "tx[0].when",
+        );
+    }
+
+    #[test]
+    fn the_protocol_states_its_own_traffic() {
+        let base = "[rmw.realtime]\nstatus = \"profiled\"\n";
+        let join = "[[rmw.realtime.control]]\nname = \"join\"\nperiod = { knob = \"zenoh.lease_ms\" }\nbytes = { expr = \"32\" }\n";
+        let p = parse_rmw_realtime(&format!("{base}{join}"), "x")
+            .unwrap()
+            .unwrap();
+        assert_eq!(p.control[0].name, "join");
+        assert_eq!(
+            knob_refs(&p),
+            [(
+                "zenoh.lease_ms".to_string(),
+                "control.join.period".to_string()
+            )]
+        );
+        refused(&format!("{base}{join}{join}"), "stated twice");
+        refused(
+            &format!(
+                "{base}[[rmw.realtime.control]]\nname = \"k\"\nperiod = 100\nbytes = {{ expr = \"8\" }}\n"
+            ),
+            "",
+        );
     }
 
     #[test]
