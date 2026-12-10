@@ -1283,6 +1283,12 @@ pub unsafe extern "C" fn rclc_polling_action_client_init(
 
         // RESOLVED name on the wire — see the resolution above.
         let action_str = _resolved_name.as_str();
+        // The name as written, staged for a recording backend while the five
+        // channels below are created under names derived from the resolved one.
+        let _written = nros_node::names::WrittenNameScope::enter(
+            core::str::from_utf8_unchecked(&name_buf[..name_len]),
+            action_str,
+        );
         let type_str = core::str::from_utf8_unchecked(&type_buf[..type_len]);
         let type_hash_str = core::str::from_utf8_unchecked(&hash_buf[..hash_len]);
         // Issue 1913 — each endpoint on its own hash.

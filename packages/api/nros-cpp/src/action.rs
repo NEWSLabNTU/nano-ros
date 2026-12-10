@@ -380,6 +380,9 @@ pub unsafe extern "C" fn nros_cpp_action_server_register(
         Ok(r) => r,
         Err(()) => return NROS_CPP_RET_INVALID_ARGUMENT,
     };
+    // The name as written, staged for a recording backend while the
+    // registration creates the endpoint under its resolved name.
+    let _written = nros_node::names::WrittenNameScope::enter(act_str, resolved_act.as_str());
     let act_str = resolved_act.as_str();
 
     // Phase 104.C.9.b — `spec.node_id` routes registration through the
@@ -1291,6 +1294,9 @@ pub unsafe extern "C" fn nros_cpp_action_client_create(
         Ok(r) => r,
         Err(()) => return NROS_CPP_RET_INVALID_ARGUMENT,
     };
+    // The name as written, staged for a recording backend while the
+    // registration creates the endpoint under its resolved name.
+    let _written = nros_node::names::WrittenNameScope::enter(act_str, resolved_act.as_str());
     let act_str = resolved_act.as_str();
 
     // Register with executor — creates the ONLY ActionClientCore in the arena.
@@ -2823,6 +2829,9 @@ pub unsafe extern "C" fn nros_cpp_action_server_init_polling(
         Ok(r) => r,
         Err(()) => return NROS_CPP_RET_INVALID_ARGUMENT,
     };
+    // The name as written, staged for a recording backend while the
+    // registration creates the endpoint under its resolved name.
+    let _written = nros_node::names::WrittenNameScope::enter(action_str, resolved_act.as_str());
 
     use nros_node::{ActionInfo, QoSProfile, ServiceInfo, Session, TopicInfo};
     let action_info =
@@ -3298,6 +3307,9 @@ pub unsafe extern "C" fn nros_cpp_action_client_init_polling(
         Ok(r) => r,
         Err(()) => return NROS_CPP_RET_INVALID_ARGUMENT,
     };
+    // The name as written, staged for a recording backend while the
+    // registration creates the endpoint under its resolved name.
+    let _written = nros_node::names::WrittenNameScope::enter(action_str, resolved_act.as_str());
 
     use nros_node::{ActionInfo, QoSProfile, ServiceInfo, Session, TopicInfo};
     let action_info =

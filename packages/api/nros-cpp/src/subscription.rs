@@ -167,7 +167,10 @@ pub unsafe extern "C" fn nros_cpp_subscription_create(
 
     let topic_info = TopicInfo::new(resolved_topic.as_str(), type_str, hash_str)
         .with_domain(ctx.domain_id)
-        .with_namespace(ns_str);
+        .with_namespace(ns_str)
+        // The name as written, for a recording backend; the wire name is the
+        // resolved one.
+        .with_source_name(topic_str);
     let topic_info = match node_name_str {
         Some(name) if !name.is_empty() => topic_info.with_node_name(name),
         _ => topic_info,
@@ -416,6 +419,9 @@ unsafe fn subscription_register_impl(
         Ok(r) => r,
         Err(()) => return NROS_CPP_RET_INVALID_ARGUMENT,
     };
+    // The name as written, staged for a recording backend while the
+    // registration creates the endpoint under its resolved name.
+    let _written = nros_node::names::WrittenNameScope::enter(topic_str, resolved_topic.as_str());
     let topic_str = resolved_topic.as_str();
 
     use nros_node::config::DEFAULT_RX_BUF_SIZE as BUF;
@@ -653,6 +659,9 @@ pub unsafe extern "C" fn nros_cpp_subscription_register_with_info(
         Ok(r) => r,
         Err(()) => return NROS_CPP_RET_INVALID_ARGUMENT,
     };
+    // The name as written, staged for a recording backend while the
+    // registration creates the endpoint under its resolved name.
+    let _written = nros_node::names::WrittenNameScope::enter(topic_str, resolved_topic.as_str());
     let topic_str = resolved_topic.as_str();
 
     use nros_node::config::DEFAULT_RX_BUF_SIZE as BUF;
@@ -828,6 +837,9 @@ pub unsafe extern "C" fn nros_cpp_subscription_register_message_info(
         Ok(r) => r,
         Err(()) => return NROS_CPP_RET_INVALID_ARGUMENT,
     };
+    // The name as written, staged for a recording backend while the
+    // registration creates the endpoint under its resolved name.
+    let _written = nros_node::names::WrittenNameScope::enter(topic_str, resolved_topic.as_str());
     let node_id = crate::node_id_opt(node_ref);
     let result = ctx.executor.add_arena_subscription_msg_info_closure(
         node_id,
@@ -941,6 +953,9 @@ pub unsafe extern "C" fn nros_cpp_subscription_register_capturing_message_info(
         Ok(r) => r,
         Err(()) => return NROS_CPP_RET_INVALID_ARGUMENT,
     };
+    // The name as written, staged for a recording backend while the
+    // registration creates the endpoint under its resolved name.
+    let _written = nros_node::names::WrittenNameScope::enter(topic_str, resolved_topic.as_str());
     let node_id = crate::node_id_opt(node_ref);
     let result = ctx
         .executor
@@ -1099,6 +1114,9 @@ pub unsafe extern "C" fn nros_cpp_subscription_register_validated(
         Ok(r) => r,
         Err(()) => return NROS_CPP_RET_INVALID_ARGUMENT,
     };
+    // The name as written, staged for a recording backend while the
+    // registration creates the endpoint under its resolved name.
+    let _written = nros_node::names::WrittenNameScope::enter(topic_str, resolved_topic.as_str());
     let topic_str = resolved_topic.as_str();
 
     use nros_node::config::DEFAULT_RX_BUF_SIZE as BUF;

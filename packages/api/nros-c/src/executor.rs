@@ -2350,6 +2350,9 @@ unsafe fn register_subscription_entry(
         Ok(r) => r,
         Err(()) => return RCL_RET_INVALID_ARGUMENT,
     };
+    // The name as written, staged for a recording backend while the
+    // registration creates the endpoint under its resolved name.
+    let _written = nros_node::names::WrittenNameScope::enter(topic_str, __resolved_name.as_str());
     let topic_str = __resolved_name.as_str();
 
     // Phase 104.C.8.b — a Node created via `rclc_executor_node_init` routes
@@ -2908,6 +2911,10 @@ pub unsafe extern "C" fn rclc_executor_add_subscription_raw_with_info(
             Ok(r) => r,
             Err(()) => return RCL_RET_INVALID_ARGUMENT,
         };
+        // The name as written, staged for a recording backend while the
+        // registration creates the endpoint under its resolved name.
+        let _written =
+            nros_node::names::WrittenNameScope::enter(topic_str, __resolved_name.as_str());
         let topic_str = __resolved_name.as_str();
         let node_id = match refuse_unbound(
             registration_node_id_of(node.as_ref()),
@@ -3331,6 +3338,10 @@ pub unsafe extern "C" fn rclc_executor_add_subscription_in_group(
             Ok(r) => r,
             Err(()) => return RCL_RET_INVALID_ARGUMENT,
         };
+        // The name as written, staged for a recording backend while the
+        // registration creates the endpoint under its resolved name.
+        let _written =
+            nros_node::names::WrittenNameScope::enter(topic_str, __resolved_name.as_str());
         let topic_str = __resolved_name.as_str();
 
         let node_id = match refuse_unbound(
@@ -4017,6 +4028,10 @@ unsafe fn add_service_raw(
             Ok(r) => r,
             Err(()) => return RCL_RET_INVALID_ARGUMENT,
         };
+        // The name as written, staged for a recording backend while the
+        // registration creates the endpoint under its resolved name.
+        let _written =
+            nros_node::names::WrittenNameScope::enter(service_name, __resolved_name.as_str());
         let service_name = __resolved_name.as_str();
 
         // Phase 104.C.8.b — route multi-Node services through the
@@ -4206,6 +4221,10 @@ unsafe fn attach_client_with(
             Ok(r) => r,
             Err(()) => return RCL_RET_INVALID_ARGUMENT,
         };
+        // The name as written, staged for a recording backend while the
+        // registration creates the endpoint under its resolved name.
+        let _written =
+            nros_node::names::WrittenNameScope::enter(service_name, __resolved_name.as_str());
         let service_name = __resolved_name.as_str();
 
         // Phase 104.C.8.b — service-client multi-Node dispatch.
@@ -4369,6 +4388,10 @@ pub unsafe extern "C" fn rclc_executor_attach_action_server(
             Ok(r) => r,
             Err(()) => return RCL_RET_INVALID_ARGUMENT,
         };
+        // The name as written, staged for a recording backend while the
+        // registration creates the endpoint under its resolved name.
+        let _written =
+            nros_node::names::WrittenNameScope::enter(action_name, __resolved_name.as_str());
         let action_name = __resolved_name.as_str();
 
         // Phase 104.C.8.b — action-server multi-Node dispatch.
@@ -4523,6 +4546,10 @@ pub unsafe extern "C" fn rclc_executor_attach_action_client(
             Ok(r) => r,
             Err(()) => return RCL_RET_INVALID_ARGUMENT,
         };
+        // The name as written, staged for a recording backend while the
+        // registration creates the endpoint under its resolved name.
+        let _written =
+            nros_node::names::WrittenNameScope::enter(action_name, __resolved_name.as_str());
         let action_name = __resolved_name.as_str();
 
         // Phase 104.C.8.b — action-client multi-Node dispatch.

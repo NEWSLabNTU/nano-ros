@@ -480,7 +480,10 @@ pub(crate) unsafe fn publisher_init(
         let topic_info = TopicInfo::new(_resolved_topic.as_str(), type_str, type_hash_str)
             .with_domain(domain_id)
             .with_node_name(node_name_str)
-            .with_namespace(namespace_str);
+            .with_namespace(namespace_str)
+            // The name as written, for a recording backend; the wire name is
+            // the resolved one.
+            .with_source_name(topic_str);
 
         // Issue 2920 -- the runtime's own profile is fitted to the backend
         // before anything a person wrote (overrides, the contract) is folded

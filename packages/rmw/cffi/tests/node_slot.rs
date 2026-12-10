@@ -240,6 +240,7 @@ fn topic_on<'a>(node: &'a str, name: &'a str) -> TopicInfo<'a> {
         tx_express: false,
         on_demand: false,
         runtime_created: false,
+        source_name: None,
     }
 }
 
