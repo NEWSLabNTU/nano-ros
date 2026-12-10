@@ -181,6 +181,10 @@ reserved.foreign = [0, 2]
 # level a `hazard-level-runtime` report names (`Violation::level`, a `&str`),
 # which grows the violation ring by 8 words (`executor_backing_claims`
 # measured 11,084 on the 64-bit host).
+# 11,085 since 2026-12-10: each callback slot's tag records its callback
+# group, so a rebind that would split a group can be refused (`SlotTag`,
+# 6 -> 8 B per slot), 4 slots x 2 B = 8 B = 1 word (`executor_backing_claims`
+# measured 11,085 on the 64-bit host).
 #
 # A FLOOR since the stock node interfaces went on by default (2026-11-17): a
 # unit's default now grows with its features and its image's entities, and the
@@ -191,9 +195,9 @@ reserved.foreign = [0, 2]
 # `executor_backing_claims` still holds the rung at or above the unnarrowed
 # default, which keeps the plain image exact.
 # The knob is in BYTES since the 0.7 rename (`backing_u64s` was words):
-# 11,084 words x 8 = 88,672.
+# 11,085 words x 8 = 88,680.
 [knobs.executor]
-backing_bytes = 88672
+backing_bytes = 88680
 
 # phase-479 W5 (RFC-0102 D5) — the runtime-logger arenas. MEASURED as a host board: no
 # `target` is stated (`toolchain = "stable"` builds for the host triple) —
