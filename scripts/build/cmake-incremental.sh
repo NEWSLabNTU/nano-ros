@@ -102,6 +102,12 @@ nros_cmake_configure_if_needed() {
     local build_dir="$2"
     shift 2
 
+    # #5672 — pass the exported compiler launcher explicitly (empty too), so a
+    # cache configured under an older launcher follows the environment; it is
+    # part of the argument stamp below, so a change reconfigures.
+    nros_cmake_launcher_defs "$@"
+    set -- "${NROS_CMAKE_LAUNCHER_DEFS[@]}" "$@"
+
     # Prefer Ninja when available (clean incremental behaviour, fifo-jobserver
     # fit); otherwise CMake's default generator.
     local gen=()

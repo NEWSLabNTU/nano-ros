@@ -34,6 +34,12 @@ nros_cmake_fixture_build() {
     # changed recipe args trigger a CMake reconfigure, not a build-dir wipe.
     shift 3
 
+    # #5672 — pass the exported compiler launcher explicitly (empty too), so a
+    # cache configured under an older launcher follows the environment; it is
+    # part of the argument stamp below, so a change reconfigures.
+    nros_cmake_launcher_defs "$@"
+    set -- "${NROS_CMAKE_LAUNCHER_DEFS[@]}" "$@"
+
     # Prefer Ninja when available; fall back to CMake's default generator.
     local gen=()
     local want_gen="default"

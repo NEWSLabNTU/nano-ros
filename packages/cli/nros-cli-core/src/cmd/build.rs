@@ -5791,6 +5791,9 @@ fn run_configure(cfg: &Handoff) -> Result<()> {
     // `cmake -S -B` re-runs the whole configure on every call (20 of 20 rows of
     // a no-change C workspace re-run did), and `cmake --build`, which follows,
     // re-runs it itself when a registered input moved. See `cmake_configure`.
+    // #5672 — the exported compiler launcher, empty too, as an explicit `-D`:
+    // the environment alone never moves a launcher a cache already holds.
+    let cfg = &crate::builder::cmake_configure::with_explicit_launchers(cfg, std::env::vars_os());
     let stamp = crate::builder::cmake_configure::ConfigureStamp::of(cfg);
     if let Some(s) = &stamp {
         if s.is_current() {

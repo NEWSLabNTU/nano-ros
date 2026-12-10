@@ -651,11 +651,14 @@ workspace-exclude-list:
 # `libnros_cpp.a`). Drives the `scripts/bin/rustc-wrapper/sccache` shim with
 # fakes, and requires every RUSTC_WRAPPER producer to name it. Plus #5203's
 # C/C++ launcher: exported only for the PINNED store sccache, never an older
-# one (one hung every compile on 241). Buildless.
+# one (one hung every compile on 241). Buildless. And #5672: a launcher the
+# environment empties is passed as an explicit -D, so a cached one cannot
+# outlive the sccache it runs (one real cmake configure per case).
 [private]
 rustc-wrapper-staticlib:
     @python3 scripts/check-rustc-wrapper-staticlib.py
     @bash tests/cmake-sccache-launcher-tests.sh
+    @bash tests/cmake-stale-launcher-tests.sh
 
 # issue 2407 -- every road asks cargo for the image's STATICLIB ONLY: cargo
 # passes no `-C lto` to a crate that also emits an rlib (nros-cpp's `lib`, every
