@@ -73,6 +73,8 @@ nros-rmw = { workspace = true, default-features = false }
 [dev-dependencies]
 # Issue 2638 -- the baked-text round trip is tested against the device reader.
 nros-params = { workspace = true }
+# The RFC-0150 property tests (tests/rtf/props.rs) generate SystemModels.
+proptest = "1.5"
 
 [lints]
 workspace = true
