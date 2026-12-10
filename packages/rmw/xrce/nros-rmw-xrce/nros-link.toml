@@ -1,0 +1,27 @@
+# phase-601 W13 (RFC-0150 §6.3): the link an XRCE session runs over a serial
+# line -- a custom transport with micro-XRCE-DDS-Client's stream framing on
+# (`UCLIENT_PROFILE_STREAM_FRAMING`, `framing = true`). Read against the client
+# at `describes.pin`.
+#
+# Framing (`uxr_write_framed_msg`, `stream_framing_protocol.c`): a BEGIN flag,
+# then the source and remote address (1 + 1), the length (2), the XRCE message
+# and a CRC-16 (2). `uxr_add_next_octet` escapes every one of those bytes that
+# equals the BEGIN or ESC flag as two bytes; the BEGIN flag itself is not
+# escaped. The XRCE message is the fragment's payload plus its 8 bytes of
+# message header and FRAGMENT subheader, counted here because every frame
+# carries them (the fragment stage's `mtu` leaves room for them), so
+# for a frame carrying `frame.payload` bytes of a sample:
+#
+#   worst   = 1 + 2 * (1 + 1 + 2 + (frame.payload + 8) + 2) = 2 * frame.payload + 29
+#   typical = 1 + (1 + 1 + 2 + (frame.payload + 8) + 2)     = frame.payload + 15
+#
+# A delay uses `worst` only (§6.3). The line's loss is the deployment's fact,
+# so `max_consecutive_loss` is not stated here, and a reliable hop over it is
+# unbounded in time until it is.
+[link]
+class = "serial"
+medium = "point-to-point"
+describes = { submodule = "packages/rmw/xrce/xrce-sys/micro-xrce-dds-client", pin = "bdfa28090efc8c0e89aa5c95cdf0878c8289a18b" }
+bandwidth = { board = "serial.baudrate" }
+mtu = { knob = "xrce.custom_transport_mtu" }
+overhead = { worst = { expr = "2 * frame.payload + 29" }, typical = { expr = "frame.payload + 15" } }
