@@ -1264,6 +1264,13 @@ was = ["extending/custom-board.md"]
 note = "Add a board (W12): one how-to, with the other extending/ board pages merged in"
 
 [[page]]
+book = "user"
+path = "extending/board-on-a-vendor-sdk.md"
+action = "new issue-6044"
+batch = "i6044-vendor-sdk"
+note = "Build a board on a vendor SDK: split out of Add a board for the how-to word budget (Principle 15) when #6044 added `${env:NAME}`; #6045/#6046, #6047 and #6050 add the SDK headers, the bring-up hook and the older-kernel sections"
+
+[[page]]
 old = "porting/vendor-overlay.md"
 book = "user"
 path = "extending/add-a-board.md"

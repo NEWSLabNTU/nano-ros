@@ -78,14 +78,8 @@ your RTOS yet, [add the platform](add-a-platform.md) first.
 
    - `board_crate`, the crate that holds the board's code, and
      `cargo_config`, the target triple and link flags its images build with.
-     A path in `cargo_config` can start from `${board_dir}` (the board
-     package's own directory) or from `${env:NAME}`, an environment
-     variable the user sets, such as the root of a vendor SDK they
-     installed (`FREERTOS_DIR = "${env:TI_PSDK_RTOS_ROOT}/..."`). Write the
-     token inside double quotes. If the variable is unset, the build stops
-     and names it. (A project's `[board_config.<board>]` block in
-     `system.toml` writes the same thing as `{env:VAR}`. Each file keeps
-     its own spelling.)
+     On a vendor SDK, see
+     [Build a board on a vendor SDK](board-on-a-vendor-sdk.md).
    - `chip`, and `supported_netstacks`: who brings up the network. An empty
      list is a statement, not an omission: an image that names a network
      stack the board does not list is refused.
@@ -127,8 +121,8 @@ your RTOS yet, [add the platform](add-a-platform.md) first.
    A Zephyr board with no MMU leaves `[knobs.memory] heap_bytes` out; see
    [Size the heap on Zephyr](../guide/build/configure-an-image.md#size-the-heap-on-zephyr).
 
-   Rerun `nros board info my-board` after each edit. An unknown key fails the
-   load and names the key, the file and every key that is allowed.
+   Rerun `nros board info my-board` after each edit. An unknown key fails,
+   naming the key, the file and the allowed keys.
 
 4. Write the board crate (every platform but Zephyr). A board is a marker type
    that implements four traits from `nros_platform`:
