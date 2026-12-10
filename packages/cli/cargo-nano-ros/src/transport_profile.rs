@@ -51,7 +51,10 @@ pub const POLICIES: &[&str] = &[
 ];
 
 /// Where a fact in a condition comes from: a component of the hop (by kind),
-/// the link, or the endpoint being checked.
+/// the link, the endpoint being checked, or one link FRAME (`frame.payload`:
+/// at most `fragment.mtu`, or the whole message when nothing fragments). A
+/// link's per-frame overhead is written over `frame.payload`, because the
+/// link adds its header and check to every fragment, not once per message.
 pub const FACT_SCOPES: &[&str] = &[
     "queue",
     "server",
@@ -60,6 +63,7 @@ pub const FACT_SCOPES: &[&str] = &[
     "fragment",
     "relay",
     "endpoint",
+    "frame",
 ];
 
 // ------------------------------------------------------------ parameters
@@ -72,7 +76,7 @@ pub enum Param {
     /// A fact of the board descriptor, by key.
     Board(String),
     /// An expression over facts and protocol constants, e.g.
-    /// `2 * endpoint.max_message + 4`.
+    /// `2 * frame.payload + 4`.
     Expr(Expr),
 }
 
@@ -165,8 +169,12 @@ pub enum Component {
     Link {},
     Retransmit {
         period: Param,
-        /// Absent: unbounded unless the link states its most consecutive
-        /// losses (§6.5).
+        /// Absent: retries WITHOUT LIMIT (XRCE's reliable stream). Nothing is
+        /// lost then, and what is unbounded is latency: a hop's delay is
+        /// bounded only when the link states `max_consecutive_loss`, and adds
+        /// up to that many `period`s. Stated: the backend gives up after this
+        /// many rounds, so no-loss needs `link.max_consecutive_loss <=
+        /// retransmit.rounds`.
         #[serde(default)]
         rounds: Option<Param>,
     },
@@ -851,7 +859,7 @@ kind = "relay"
 name = "xrce-agent"
 
 [rmw.realtime.lowering."reliability.reliable"]
-serial = { status = "conditional", when = "link.max_consecutive_loss <= retransmit.rounds and ceil(endpoint.max_message / fragment.mtu) <= queue.depth" }
+serial = { status = "conditional", when = "ceil(endpoint.max_message / fragment.mtu) <= queue.depth" }
 frame = { status = "unsupported" }
 
 [rmw.realtime.lowering."history.keep_all"]
@@ -1011,7 +1019,7 @@ serial = { status = "approximated", semantics = "KEEP_LAST(pool size) under stat
 
     #[test]
     fn link_profiles() {
-        let serial = "[link]\nclass = \"serial\"\nmedium = \"point-to-point\"\nbandwidth = { board = \"serial.baud\" }\noverhead = { worst = { expr = \"2 * endpoint.max_message + 4\" } }\n";
+        let serial = "[link]\nclass = \"serial\"\nmedium = \"point-to-point\"\nbandwidth = { board = \"serial.baud\" }\noverhead = { worst = { expr = \"2 * frame.payload + 4\" } }\n";
         let l = parse_link_profile(serial, "x").unwrap();
         assert_eq!(l.class, "serial");
         assert!(l.max_consecutive_loss.is_none());
