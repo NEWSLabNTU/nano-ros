@@ -50,6 +50,15 @@ struct {{ message_name }} {
 {%- if not has_fields %}
     uint8_t _dummy; // Empty struct placeholder
 {%- endif %}
+{%- if has_fields %}
+
+    // rosidl's member type aliases (`Msg::_<field>_type`), which ported code
+    // names directly (#5497). `decltype` of the member, so the alias is the
+    // exact storage type this header declares, fixed arrays included.
+{%- for field in fields %}
+    using _{{ field.name }}_type = decltype({{ field.name }});
+{%- endfor %}
+{%- endif %}
 
     // rosidl's field-wise equality (phase-488).
 {%- if has_fields %}
