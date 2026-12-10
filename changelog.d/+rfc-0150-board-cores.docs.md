@@ -1,1 +1,1 @@
-The real-time design now states where the scheduling core count comes from: the board descriptor and the kernel configuration, with the build value winning and an over-count refused.
+The real-time design now states where the scheduling core count comes from (the board descriptor and the kernel configuration, the build value winning and an over-count refused), and its transport design is accepted: the component model, shared media, relays, loss and evidence levels.
