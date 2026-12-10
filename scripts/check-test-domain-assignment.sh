@@ -139,7 +139,7 @@ for f in packages/testing/nros-tests/src/lib.rs \
     # language is invisible to the next.
     if ! nros_grep_q -F 'nros-test-domain-claims' <<<"$code"; then
         echo "ERROR: $f does not claim its domain in the shared" >&2
-        echo "  \${TMPDIR:-/tmp}/nros-test-domain-claims/ directory (issue 1762)." >&2
+        echo "  \${NROS_HOST_TMPDIR:-\${TMPDIR:-/tmp}}/nros-test-domain-claims/ directory (issue 1762)." >&2
         echo "  A busy probe cannot separate two callers that probe before either" >&2
         echo "  has bound: they step onto the same domain." >&2
         fail=1

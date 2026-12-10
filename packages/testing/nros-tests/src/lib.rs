@@ -1457,6 +1457,101 @@ pub fn pinned_nightly() -> String {
 
 #[cfg(test)]
 mod tests {
+    // ---- shared domain claims across private TMPDIRs ------------------------
+
+    /// The child half of `two_processes_with_private_tmpdirs_take_different_domains`.
+    /// Run by itself it checks where the claim dir lives; run as that test's
+    /// child (`NROS_CLAIM_CHILD` set) it also takes a domain, prints it, and
+    /// holds the claim until the parent kills it.
+    #[cfg(unix)]
+    #[test]
+    fn claim_child_holds_one_domain() {
+        assert!(super::domain_claim_dir().ends_with("nros-test-domain-claims"));
+        if std::env::var_os("NROS_CLAIM_CHILD").is_none() {
+            return;
+        }
+        let domain = super::unique_ros_domain_id();
+        println!("DOMAIN={domain}");
+        use std::io::Write;
+        let _ = std::io::stdout().flush();
+        std::thread::sleep(std::time::Duration::from_secs(60));
+    }
+
+    /// The gate harness gives every gate its own empty TMPDIR. Two processes
+    /// that each have a private TMPDIR but name the same NROS_HOST_TMPDIR
+    /// must still see each other's claims and take DIFFERENT domains. The
+    /// control runs the same pair without NROS_HOST_TMPDIR: their claims are
+    /// then invisible to each other and they take the SAME domain, which is
+    /// what shows this test can see the failure.
+    #[cfg(unix)]
+    #[test]
+    fn two_processes_with_private_tmpdirs_take_different_domains() {
+        use std::{
+            io::{BufRead, BufReader},
+            process::{Child, Command, Stdio},
+        };
+
+        let base = std::env::temp_dir().join(format!("nros-claim-share-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let host = base.join("host");
+        std::fs::create_dir_all(&host).expect("host dir");
+        let spawn = |tmp: &str, host: Option<&std::path::Path>| -> (Child, String) {
+            let t = base.join(tmp);
+            std::fs::create_dir_all(&t).expect("private TMPDIR");
+            let mut cmd = Command::new(std::env::current_exe().expect("test binary"));
+            cmd.args([
+                "tests::claim_child_holds_one_domain",
+                "--exact",
+                "--nocapture",
+            ])
+            .args(["--test-threads", "1"])
+            .env("NROS_CLAIM_CHILD", "1")
+            .env("TMPDIR", &t)
+            // One slot for both, so both start from the same first choice.
+            .env("NEXTEST_TEST_GLOBAL_SLOT", "0")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+            match host {
+                Some(h) => cmd.env("NROS_HOST_TMPDIR", h),
+                None => cmd.env_remove("NROS_HOST_TMPDIR"),
+            };
+            let mut child = cmd.spawn().expect("spawn the claim child");
+            let out = child.stdout.take().expect("child stdout");
+            let domain = BufReader::new(out)
+                .lines()
+                .map_while(Result::ok)
+                // libtest prints `test <name> ... ` before the test's own
+                // output, on the same line, so the marker is not at the start.
+                .find_map(|l| l.split_once("DOMAIN=").map(|(_, d)| d.trim().to_owned()))
+                .expect("the child printed no domain");
+            (child, domain)
+        };
+        let stop = |mut c: Child| {
+            let _ = c.kill();
+            let _ = c.wait();
+        };
+
+        let (a, da) = spawn("a", Some(&host));
+        let (b, db) = spawn("b", Some(&host));
+        stop(a);
+        stop(b);
+        let (c, dc) = spawn("c", None);
+        let (d, dd) = spawn("d", None);
+        stop(c);
+        stop(d);
+        let _ = std::fs::remove_dir_all(&base);
+
+        assert_ne!(
+            da, db,
+            "two processes sharing NROS_HOST_TMPDIR took one domain"
+        );
+        assert_eq!(
+            dc, dd,
+            "control: without a shared claim dir the pair should collide; if it does not, \
+             this test cannot see the failure it exists for"
+        );
+    }
+
     // ---- issue 0707: the domain assigner steps around an occupied bus -------
 
     /// Issue 2757 -- a UNICAST-ONLY participant (`AllowMulticast=false`, as
