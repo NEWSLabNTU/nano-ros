@@ -51,6 +51,12 @@ zephyr_line = "3.7"
 rust_targets = ["armv7r-none-eabihf"]
 rmw_source = "cyclonedds-src"
 
+# The cores one image's kernel schedules, for the schedule derivation.
+# RTU0 runs one image on one core (no CONFIG_SMP); the cluster's other cores
+# are other images, not this one's.
+[board.sched]
+cores = 1
+
 [board.capabilities]
 heap = true
 atomics = true

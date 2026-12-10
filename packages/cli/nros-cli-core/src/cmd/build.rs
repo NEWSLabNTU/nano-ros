@@ -5471,6 +5471,8 @@ fn perform_plan(
     }
     // RFC-0144 D2 -- the linked ELF against the image's `link` statement.
     crate::cmd::link_check::after_build(p)?;
+    // A Zephyr image built for more CPUs than its board states is refused.
+    crate::cmd::core_count::after_build(p)?;
     // Issue 2400 W2b — an image that opted in to a stack raise is rebuilt once
     // at its measured floor when its walk asked for one.
     crate::cmd::stack_floor_raise::after_build(p, &run_configure, handover)

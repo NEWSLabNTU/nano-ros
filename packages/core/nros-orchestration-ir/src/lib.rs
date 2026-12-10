@@ -46,6 +46,8 @@ pub mod runtime_interface_types;
 pub mod contract_monitors;
 // phase-446 W6 -- the parameters each node's contract declares, in the one
 // shape the C++ header renderer and the `nros::main!` expansion both read.
+/// How many cores one image's kernel schedules.
+pub mod cores;
 pub mod declared_params;
 pub mod derive;
 // issue 0257 — model-derived executor callback-table sizing, shared by the
