@@ -81,6 +81,35 @@ uses the compiler and archiver your board's CMake toolchain file sets, so
 an SDK compiler such as TI Arm Clang builds the whole image and the board
 does not restate it.
 
+## Build a vendor kernel older than V11
+
+On FreeRTOS, the board's CMake module (`cmake/nano-ros-board-my-board.cmake`)
+usually builds the kernel with `nros_freertos_build_kernel(PORT <port>)`.
+That call uses the kernel's own CMake and needs FreeRTOS-Kernel V11 or
+later, for its `freertos_config` target and its `A_CUSTOM_PORT` hook. A
+vendor SDK that ships an older kernel (V10.5.x asks for
+`FREERTOS_CONFIG_FILE_DIRECTORY` instead) is refused with a message that
+says so.
+
+On such an SDK, build the kernel and its port in the board module yourself,
+as a library target named `freertos_kernel`, with a `freertos_config`
+INTERFACE target carrying the `FreeRTOSConfig.h` directory, and leave
+`nros_freertos_build_kernel` out. The platform links whatever
+`freertos_kernel` the board declares.
+
+## Run the vendor's bring-up before the scheduler
+
+On FreeRTOS, a C or C++ image's `main()` calls
+`void nros_board_freertos_early_init(void)` before it creates the first
+task and starts the scheduler. The default is empty and weak. Define it for
+the driver bring-up a vendor SDK expects at that point, such as TI's
+`Board_init()` and `OS_init()`. The scheduler is not running yet, so the
+hook may create kernel objects but must not block or delay.
+
+Put the definition in a source file the image already links, for example
+the file with your network hooks. A definition alone in a static library is
+not pulled in to replace the weak default.
+
 ## Check it worked
 
 `nros build` for an image on your board finishes, with the SDK read only
