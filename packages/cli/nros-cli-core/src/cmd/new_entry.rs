@@ -617,7 +617,7 @@ CONFIG_NROS_RMW_ZENOH=y
 # would pin them below the next entity.
 "#
         .to_string(),
-        // phase-405 W1 — this emitted `CONFIG_NROS_XRCE_AGENT_LOCATOR`, which
+        // phase-405 W1 — this emitted ~~`CONFIG_NROS_XRCE_AGENT_LOCATOR`~~, which
         // `zephyr/Kconfig` does not declare. Zephyr discards unknown symbols
         // silently, so every XRCE scaffold shipped an inert line that LOOKED
         // like it set the agent endpoint. The real pair is ADDR + PORT
