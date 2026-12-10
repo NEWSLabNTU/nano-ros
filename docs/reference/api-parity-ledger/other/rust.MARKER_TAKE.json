@@ -1,0 +1,5 @@
+{
+  "key": "rust:MARKER_TAKE",
+  "verdict": "extension",
+  "why": "the executor trace marker id for one sample taken by a subscription (handle and take sequence), published so the trace decoder reads the id from one place. rclrs has no executor trace markers."
+}

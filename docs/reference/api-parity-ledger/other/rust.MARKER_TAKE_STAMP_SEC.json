@@ -1,0 +1,5 @@
+{
+  "key": "rust:MARKER_TAKE_STAMP_SEC",
+  "verdict": "extension",
+  "why": "the executor trace marker id carrying a taken sample's stamp seconds, published so the trace decoder reads the id from one place. rclrs has no executor trace markers."
+}
