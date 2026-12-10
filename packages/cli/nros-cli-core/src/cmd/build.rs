@@ -2053,7 +2053,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                     &target,
                     args.nano_ros_path.clone(),
                     generated.spawned_task_stacks,
-                ) {
+                )? {
                     // phase-454 W6.c — the four Cyclone facts a
                     // `cc::Build` cannot read from a file. All four are
                     // refused on this road today (they are `[types]`
@@ -9042,6 +9042,10 @@ fn resolve_image(
 /// west road's Rust lane through the resolve directory's decision file
 /// (phase-530 W3, [`RESOLVED_SIZING_DECISION_NAME`]). The `bool` is whether
 /// it was composed over wiring (the Cyclone facts ride only that one).
+///
+/// `Err` only for the contract join's verdict: the probe was read and the
+/// endpoints the code creates do not match the contract. That one is fatal on
+/// every road, the leaf road's [`crate::contract_join::Joined::check`] rule.
 fn write_image_descriptor(
     root: &Path,
     resolved: Option<&ResolvedImage>,
@@ -9051,6 +9055,29 @@ fn write_image_descriptor(
     // Issue 2732 -- the stacks the image's entry spawns, when this road
     // resolved its table.
     task_stacks: Option<crate::sizing_descriptor::SpawnedSchedTaskStacks>,
+) -> Result<Option<(crate::sizing_descriptor::WrittenDescriptor, bool)>> {
+    let mut join_verdict = Ok(());
+    let written = compose_image_descriptor(
+        root,
+        resolved,
+        image_id,
+        target,
+        nano_ros_path,
+        task_stacks,
+        &mut join_verdict,
+    );
+    join_verdict?;
+    Ok(written)
+}
+
+fn compose_image_descriptor(
+    root: &Path,
+    resolved: Option<&ResolvedImage>,
+    image_id: &str,
+    target: &DescriptorTarget<'_>,
+    nano_ros_path: Option<PathBuf>,
+    task_stacks: Option<crate::sizing_descriptor::SpawnedSchedTaskStacks>,
+    join_verdict: &mut Result<()>,
 ) -> Option<(crate::sizing_descriptor::WrittenDescriptor, bool)> {
     let image_for = |wiring| crate::sizing_descriptor::ModelImage {
         build_dir: target.build_dir,
@@ -9078,17 +9105,24 @@ fn write_image_descriptor(
             root,
             nano_ros_path,
         ) {
-            Ok((observed, _, notes)) => {
+            Ok(o) => {
                 // A skipped sidecar names its remedy, so it always prints; the
                 // closing tally (always last, see
                 // `observe_workspace_registrations`) is detail.
-                if let Some((tally, skipped)) = notes.split_last() {
+                if let Some((tally, skipped)) = o.notes.split_last() {
                     for n in skipped {
                         eprintln!("nros build:   {n}");
                     }
                     crate::build_notes::detail(format!("nros build:   {tally}"));
                 }
-                observed
+                // The probe WAS read, so a mismatch with the contract is a
+                // verdict, not a missing observation: fatal, as on the leaf
+                // road, and nothing is written for an image it refuses.
+                if let Err(e) = o.check() {
+                    *join_verdict = Err(e);
+                    return None;
+                }
+                o.inventory
             }
             Err(e) => {
                 eprintln!(
@@ -9420,7 +9454,7 @@ fn resolve_rust_west_image(
         nano_ros_root.map(Path::to_path_buf),
         // The Zephyr west road: its Rust lane runs no ThreadX pool.
         None,
-    );
+    )?;
     if let Err(e) = write_sizing_decision(
         resolved_dir,
         written.as_ref().map(|(w, _)| w.path.as_path()),

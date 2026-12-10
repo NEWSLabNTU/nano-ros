@@ -439,11 +439,14 @@ fn write_from_model(args: &SizingDescriptorArgs, model_path: &std::path::Path) -
             match crate::contract_join::observe_workspace_registrations(
                 &inventory, &model, ws, None,
             ) {
-                Ok((inv, read, notes)) => {
-                    for n in notes {
+                Ok(o) => {
+                    for n in &o.notes {
                         eprintln!("nros dev image sizing-descriptor: {n}");
                     }
-                    (inv, read)
+                    // The probe WAS read: a mismatch with the contract is a
+                    // verdict, fatal as on the leaf road.
+                    o.check()?;
+                    (o.inventory, o.read)
                 }
                 Err(e) => {
                     eprintln!(
