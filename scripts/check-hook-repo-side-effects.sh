@@ -972,6 +972,11 @@ probe_args() {
         # budget on the hosted fast job, where a filtered clone fetches each
         # commit's tree lazily. Its only `git init` is the self-test's.
         scripts/test/flake-count.py) echo "--self-test" ;;
+        # Phase-596 W4's reclaim. Its normal path (a dry run) sizes every one
+        # of the caller's worktrees' build dirs, which on a 48-worktree gate
+        # host was killed at the 120 s budget in both shapes. Its only
+        # `git init` is the self-test's.
+        scripts/maint/disk-reclaim.py) echo "--self-test" ;;
         *) echo "" ;;
     esac
 }
