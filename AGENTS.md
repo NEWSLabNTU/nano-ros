@@ -388,8 +388,10 @@ files from before the migration, frozen: never write a new one.
   work item, with four fields:
   - **Status** follows those steps: Todo, then In progress on `/claim`, In
     review once a closing PR is open, and Done on close. It reads Held while
-    `S-held`, `S-parked` or `S-blocked` is set. A 10-minute sweep recomputes it
-    from the issue's state, so set the state, never the field;
+    a `held` label is set (`S-held`, `S-parked`, `S-deferred`,
+    `S-needs-ruling` or `S-blocked`; `scripts/lib/issue_roles.py`). A
+    10-minute sweep recomputes it from the issue's state, so set the state,
+    never the field;
   - **Phase**, the phase number, kept for the work filed under a phase
     document; new work leaves it empty and is found through its tracking
     issue;
