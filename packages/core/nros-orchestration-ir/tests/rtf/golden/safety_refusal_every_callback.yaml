@@ -5,15 +5,18 @@ refusals:
 - callback: /arm/estop
   kind: external
   rule: S1.R10
+  reason: no release bound on /arm/estop (an aperiodic trigger)
   missing_keys:
   - nodes.arm.paths.estop.trigger
 - callback: /arm/goal
   kind: subscription
   rule: S1.R6
+  reason: no release bound on /arm/goal
   missing_keys:
   - nodes.arm.sub.goal.arrival_curve.min_interarrival
   - nodes.arm.sub.goal.max_rate
 - callback: /arm/move
   kind: action_server
   rule: S1.R8
+  reason: no release key for actions
   missing_keys: []
