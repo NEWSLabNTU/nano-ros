@@ -90,8 +90,16 @@ def report(rows, lane: str, run: str, today: datetime.date) -> str:
         lines.append(f"| `{cls}` `{name}` | **{v}** | {_secs(r)} | {_secs(s)} |")
     flakes = [x for x in rows if x[2] == "FLAKE"]
     defects = [x for x in rows if x[2] == "DEFECT"]
+    unrun = [x for x in rows if x[2] == "NOT RE-RUN"]
     if defects:
         lines += ["", f"{len(defects)} DEFECT(S): failed solo too. Fix them; never quarantine."]
+    # #6196 -- the closing verdict comes from these rows, never from the solo
+    # run's exit code: a re-run that failed to BUILD exits non-zero too, and
+    # its tests were never run, so calling them defects was false.
+    if unrun:
+        lines += ["", f"{len(unrun)} NOT RE-RUN: the solo run has no result for them (it "
+                  "failed to build, or matched nothing). Neither flake nor defect: read "
+                  "the solo run's log above."]
     if flakes:
         exp = today + datetime.timedelta(days=EXPIRY_DAYS)
         where = f" in {lane}" if lane else ""
@@ -113,7 +121,9 @@ def report(rows, lane: str, run: str, today: datetime.date) -> str:
                 'reason = "start race or load flake: passes solo, fails under load"',
                 "",
             ]
-        lines.append("```")
+        lines += ["```", "", "Record the MARGIN (solo duration against the lane's timeout) "
+                  "in each entry's `evidence`: a 16x margin means starved, a 1.2x margin "
+                  "means the budget is too tight and quarantine is the wrong fix."]
     return "\n".join(lines) + "\n"
 
 
@@ -148,6 +158,11 @@ def self_test(quiet: bool = False) -> int:
          'issue = "#N"' in text),
         ("the entry expires 14 days out", 'expires = "2026-12-16"' in text),
         ("the evidence names both timings", "after 61.0 s" in text and "in 3.8 s" in text),
+        ("a test with no solo result is reported as not re-run",
+         "1 NOT RE-RUN" in text),
+        ("a run where nothing was re-run claims no defect",
+         "DEFECT" not in report([("c", "unbuilt", "NOT RE-RUN", None, None)], "", "",
+                                datetime.date(2026, 12, 2))),
     ]
     bad = [n for n, ok in checks if not ok]
     for n, ok in checks:
