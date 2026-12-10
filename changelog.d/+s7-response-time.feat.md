@@ -1,0 +1,1 @@
+The real-time analysis now computes a response-time verdict for every callback on a core: preemption between levels, run to completion inside one, release jitter, kernel and backend work, and both kinds of budget server, with a missing number reported rather than assumed.

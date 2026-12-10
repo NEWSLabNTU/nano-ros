@@ -73,8 +73,11 @@ pub mod leaf_system;
 /// Preemption levels derived from the ranks,
 /// the callback records and the image's cap; the response-time analysis.
 pub mod levels;
+// RFC-0150 S7 (phase-601 W7): response-time analysis for one core, a
+// verdict per callback.
 pub mod link_mode;
 pub mod mapper_input;
+pub mod rta;
 // phase-462 W4 -- a contract mode lowered to a variant of the monitor tables.
 pub mod mode_variants;
 // phase-330 W3.b — the ONE place that decides where a SystemModel is read

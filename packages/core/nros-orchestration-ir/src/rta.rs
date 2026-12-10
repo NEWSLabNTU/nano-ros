@@ -1,0 +1,776 @@
+// RFC-0150 S7 (phase-601 W7): S7.R1, S7.R2, S7.R2b (#6155), S7.R3's
+// placeholder, S7.R4 and S7.R5. The chain rules (S7.R6, S7.R7), the miss and
+// drop rules (S7.R8, S7.R9) and the fixed point with S3 build on this.
+
+//! Response-time analysis for one core: a verdict per callback.
+//!
+//! The scheduling model: levels are scheduled by fixed priority with
+//! preemption between them; inside a level, one worker runs its callbacks to
+//! completion in rank order. That is fixed-priority scheduling with
+//! preemption thresholds (Wang and Saksena 1999). Every job of the level-i
+//! busy period is examined, not only the first, because the first-job-only
+//! analysis of non-preemptive work is optimistic (Davis, Burns, Bril and
+//! Lukkien 2007).
+//!
+//! A callback's interference:
+//!
+//! - **blocking**: one callback that cannot be preempted by it and is less
+//!   urgent (a less urgent member of its own level, or one the caller names
+//!   as non-preemptive with it), already started;
+//! - **before its job starts**: every job released so far of every callback
+//!   of a more urgent level, and of its own level at an equal or more urgent
+//!   rank (run to completion, first in, first out at equal rank);
+//! - **once it runs**: only callbacks of more urgent levels;
+//! - **backend tasks** of the RMW above its level, like any more urgent
+//!   callback;
+//! - **kernel overhead** per release, added to every release counted.
+//!
+//! A releasing callback's arrivals in a window of length `t` are at most
+//! `⌈(t + J) / T⌉`. A callback behind the kernel's own server is the
+//! periodic task (Q, P) to the others. A callback behind the executor's
+//! cooperative server is (Q, P) plus one carried-in job of its full C,
+//! because the server lets the one dispatch that crosses the budget finish
+//! and repays it as debt.
+//!
+//! No bound is computed from an absent number: a missing C, release or
+//! deadline makes the verdict unanalysable, and an unstated backend or
+//! kernel overhead is reported on the verdict as a gap.
+
+use serde::Serialize;
+
+/// How much a stated execution time can be trusted, weakest first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub enum Evidence {
+    /// The author states it.
+    Declared,
+    /// A conformance test passes on an emulator.
+    Tested,
+    /// Checked on the target board.
+    Measured,
+}
+
+/// A release: at most `⌈(t + jitter) / period⌉` releases in any window `t`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Arrival {
+    pub period_us: u64,
+    pub jitter_us: u64,
+}
+
+impl Arrival {
+    /// η(t): the most releases in any window of length `t`.
+    pub fn eta(&self, t: u64) -> u64 {
+        (t + self.jitter_us).div_ceil(self.period_us)
+    }
+
+    /// The releases at or before `t` of a busy period that starts with one:
+    /// `⌊(t + J) / T⌋ + 1`.
+    fn released_by(&self, t: u64) -> u64 {
+        (t + self.jitter_us) / self.period_us + 1
+    }
+}
+
+/// What serves a callback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Service {
+    /// It runs on each release.
+    Direct,
+    /// The kernel's own server, budget `q` per period `p` (realized Native).
+    KernelServer { q: u64, p: u64 },
+    /// The executor's cooperative server, budget `q` per period `p`
+    /// (realized Backfill): an overrun becomes debt repaid from later
+    /// periods.
+    ExecutorServer { q: u64, p: u64 },
+}
+
+/// How a level dispatches its ready callbacks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum LevelOrder {
+    /// By rank, first in first out at equal rank.
+    FixedPriority,
+    /// By absolute deadline.
+    Edf,
+}
+
+/// One callback on the core, every parameter resolved. `None` is a fact
+/// nobody stated.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Task {
+    pub name: String,
+    /// Its level, 0 the most urgent.
+    pub level: usize,
+    /// Its rank inside the level, 0 the most urgent; equal ranks are FIFO.
+    pub rank: usize,
+    /// C, the worst-case execution time.
+    pub c_us: Option<u64>,
+    pub evidence: Evidence,
+    /// Its release; `None` when unanalysable (the reason is `unanalysable`).
+    pub arrival: Option<Arrival>,
+    /// D, relative to the release.
+    pub d_us: Option<u64>,
+    pub service: Service,
+    /// Why its release is unanalysable, when it is.
+    pub unanalysable: Option<String>,
+    /// Less urgent callbacks of OTHER levels it cannot preempt (S2's NP
+    /// relation, from exclusive groups). Members of its own level are always
+    /// non-preemptive with it.
+    pub np_with: Vec<String>,
+    /// An arrival cannot join the pass it arrives in (an XRCE or uORB slot, a
+    /// logical-execution-time step, a narrow trigger, a slot already run, a
+    /// gated slot), so it waits one more pass of its level.
+    pub extra_pass: bool,
+}
+
+/// Work of the RMW backend on this core, at a level's priority.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct BackendTask {
+    pub name: String,
+    /// The level it runs at or above, 0 the most urgent: it interferes with
+    /// every callback of a level numbered at or after it.
+    pub level: usize,
+    pub c_us: u64,
+    pub evidence: Evidence,
+    pub arrival: Arrival,
+}
+
+/// One core's work, resolved.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Core {
+    pub tasks: Vec<Task>,
+    /// The order of each level, by index; a level not listed is
+    /// fixed-priority.
+    pub level_order: Vec<LevelOrder>,
+    /// The backend's tasks; `None` when the RMW has no profile yet (a gap).
+    pub backend: Option<Vec<BackendTask>>,
+    /// The kernel's cost per release (tick, context switch); `None` when the
+    /// board states none (a gap).
+    pub os_per_release_us: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub enum Outcome {
+    /// R ≤ D (S7.R4).
+    Meets { r_us: u64 },
+    /// R > D, or no bound because the work at or above it never lets up
+    /// (`r_us = None`).
+    Misses { r_us: Option<u64>, why: String },
+    /// No bound from an absent number (S7.R5).
+    Unanalysable { reason: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Verdict {
+    pub callback: String,
+    /// The rule that gave the bound.
+    pub rule: &'static str,
+    pub outcome: Outcome,
+    /// The weakest evidence among the execution times the bound used.
+    pub evidence: Evidence,
+    /// Facts the bound left out because nobody stated them.
+    pub gaps: Vec<String>,
+}
+
+/// Most jobs of one busy period examined before the analysis calls it
+/// unbounded.
+const MAX_JOBS: u64 = 100_000;
+/// The largest window the analysis iterates in, in µs (one hour).
+const HORIZON_US: u64 = 3_600_000_000;
+
+/// An interfering stream: `c` per release of `arrival`, plus `carry_in`
+/// once (an executor server's carried-in job).
+#[derive(Clone, Debug)]
+struct Load {
+    c: u64,
+    arrival: Arrival,
+    carry_in: u64,
+}
+
+impl Load {
+    fn in_window(&self, t: u64) -> u64 {
+        self.arrival.eta(t) * self.c + self.carry_in
+    }
+    fn released_by(&self, t: u64) -> u64 {
+        self.arrival.released_by(t) * self.c + self.carry_in
+    }
+}
+
+/// What a task costs the others, with the kernel's overhead per release.
+fn load_of(t: &Task, os: u64) -> Option<Load> {
+    let c = t.c_us?;
+    match t.service {
+        Service::Direct => Some(Load {
+            c: c + os,
+            arrival: t.arrival?,
+            carry_in: 0,
+        }),
+        Service::KernelServer { q, p } => Some(Load {
+            c: q + os,
+            arrival: Arrival {
+                period_us: p,
+                jitter_us: 0,
+            },
+            carry_in: 0,
+        }),
+        // S7.R2b: in any k periods at most k·Q + C.
+        Service::ExecutorServer { q, p } => Some(Load {
+            c: q + os,
+            arrival: Arrival {
+                period_us: p,
+                jitter_us: 0,
+            },
+            carry_in: c,
+        }),
+    }
+}
+
+/// The analysis of every callback on one core.
+pub fn analyse(core: &Core) -> Vec<Verdict> {
+    core.tasks.iter().map(|t| verdict_of(core, t)).collect()
+}
+
+fn verdict_of(core: &Core, me: &Task) -> Verdict {
+    let mut gaps = Vec::new();
+    let os = match core.os_per_release_us {
+        Some(o) => o,
+        None => {
+            gaps.push("the board states no kernel overhead per release".to_string());
+            0
+        }
+    };
+    let backend: &[BackendTask] = match &core.backend {
+        Some(b) => b,
+        None => {
+            gaps.push("the RMW backend's own work is not stated".to_string());
+            &[]
+        }
+    };
+    let order = core
+        .level_order
+        .get(me.level)
+        .copied()
+        .unwrap_or(LevelOrder::FixedPriority);
+    let unanalysable = |reason: String, rule: &'static str, gaps: Vec<String>| Verdict {
+        callback: me.name.clone(),
+        rule,
+        outcome: Outcome::Unanalysable { reason },
+        evidence: me.evidence,
+        gaps,
+    };
+    if order == LevelOrder::Edf {
+        return unanalysable("EDF level analysis not implemented".into(), "S7.R3", gaps);
+    }
+    if let Some(r) = &me.unanalysable {
+        return unanalysable(r.clone(), "S7.R5", gaps);
+    }
+    let (Some(c), Some(d)) = (me.c_us, me.d_us) else {
+        let missing = if me.c_us.is_none() { "C" } else { "D" };
+        return unanalysable(format!("{missing} is not stated"), "S7.R5", gaps);
+    };
+    if me.arrival.is_none() && me.service == Service::Direct {
+        return unanalysable("its release is not stated".into(), "S7.R5", gaps);
+    }
+
+    // Every other callback's load, by its relation to `me`.
+    let mut evidence = me.evidence;
+    let mut before = Vec::new(); // interferes before `me` starts
+    let mut preempt = Vec::new(); // and after it starts
+    let mut blocking = 0u64;
+    for o in core.tasks.iter().filter(|o| o.name != me.name) {
+        let more_urgent_level = o.level < me.level;
+        let same_level = o.level == me.level;
+        let ahead = more_urgent_level || (same_level && o.rank <= me.rank);
+        let blocks = (same_level && o.rank > me.rank)
+            || (me.np_with.contains(&o.name) && o.level > me.level);
+        if !ahead && !blocks {
+            continue;
+        }
+        let Some(load) = load_of(o, os) else {
+            let reason = format!("`{}` interferes and states no C or release", o.name);
+            return unanalysable(reason, "S7.R5", gaps);
+        };
+        evidence = evidence.min(o.evidence);
+        if blocks {
+            // One started job, of at most its full C (a served one too).
+            blocking = blocking.max(o.c_us.unwrap_or(0) + os);
+        } else {
+            before.push(load.clone());
+            if more_urgent_level {
+                preempt.push(load);
+            }
+        }
+    }
+    for b in backend.iter().filter(|b| b.level <= me.level) {
+        evidence = evidence.min(b.evidence);
+        let load = Load {
+            c: b.c_us + os,
+            arrival: b.arrival,
+            carry_in: 0,
+        };
+        before.push(load.clone());
+        preempt.push(load);
+    }
+
+    let (rule, outcome) = match me.service {
+        Service::Direct => (
+            "S7.R1",
+            busy_period_response(me.arrival.unwrap(), c + os, d, blocking, &before, &preempt),
+        ),
+        Service::KernelServer { q, p } => (
+            "S7.R2",
+            kernel_server(c, d, q, p, os, blocking, &before, &preempt),
+        ),
+        Service::ExecutorServer { q, p } => {
+            ("S7.R2b", executor_server(c, d, q, p, blocking, &preempt))
+        }
+    };
+    let outcome = match (outcome, me.extra_pass) {
+        // One more pass of its level: every member once.
+        (Outcome::Meets { r_us }, true)
+        | (
+            Outcome::Misses {
+                r_us: Some(r_us), ..
+            },
+            true,
+        ) => {
+            let pass: u64 = core
+                .tasks
+                .iter()
+                .filter(|o| o.level == me.level)
+                .map(|o| o.c_us.unwrap_or(0) + os)
+                .sum();
+            settle(r_us + pass, d)
+        }
+        (o, _) => o,
+    };
+    Verdict {
+        callback: me.name.clone(),
+        rule,
+        outcome,
+        evidence,
+        gaps,
+    }
+}
+
+fn settle(r: u64, d: u64) -> Outcome {
+    if r <= d {
+        Outcome::Meets { r_us: r }
+    } else {
+        Outcome::Misses {
+            r_us: Some(r),
+            why: format!("R = {r} µs exceeds D = {d} µs"),
+        }
+    }
+}
+
+fn never_lets_up() -> Outcome {
+    Outcome::Misses {
+        r_us: None,
+        why: "the work at or above its priority never lets up within the analysis horizon".into(),
+    }
+}
+
+/// S7.R1: the worst response over every job of the level-i busy period.
+/// `c` includes the kernel overhead.
+fn busy_period_response(
+    me: Arrival,
+    c: u64,
+    d: u64,
+    blocking: u64,
+    before: &[Load],
+    preempt: &[Load],
+) -> Outcome {
+    if me.period_us == 0 {
+        return Outcome::Unanalysable {
+            reason: "its period is zero".into(),
+        };
+    }
+    let util = c as f64 / me.period_us as f64
+        + before
+            .iter()
+            .map(|l| l.c as f64 / l.arrival.period_us.max(1) as f64)
+            .sum::<f64>();
+    if util > 1.0 {
+        return never_lets_up();
+    }
+    // The level-i busy period.
+    let mut len = blocking + c + before.iter().map(|l| l.c + l.carry_in).sum::<u64>();
+    loop {
+        let next =
+            blocking + me.eta(len) * c + before.iter().map(|l| l.in_window(len)).sum::<u64>();
+        if next == len {
+            break;
+        }
+        if next > HORIZON_US {
+            return never_lets_up();
+        }
+        len = next;
+    }
+    let jobs = me.eta(len).max(1);
+    if jobs > MAX_JOBS {
+        return never_lets_up();
+    }
+    let mut worst = 0u64;
+    for q in 0..jobs {
+        // Its start: everything ahead of it released by then.
+        let mut s = blocking + q * c + before.iter().map(|l| l.c + l.carry_in).sum::<u64>();
+        loop {
+            let next = blocking + q * c + before.iter().map(|l| l.released_by(s)).sum::<u64>();
+            if next == s {
+                break;
+            }
+            if next > HORIZON_US {
+                return never_lets_up();
+            }
+            s = next;
+        }
+        // Its finish: only more urgent levels preempt it once it runs.
+        let mut f = s + c;
+        loop {
+            let next = s
+                + c
+                + preempt
+                    .iter()
+                    .map(|l| l.arrival.eta(f).saturating_sub(l.arrival.released_by(s)) * l.c)
+                    .sum::<u64>();
+            if next == f {
+                break;
+            }
+            if next > HORIZON_US {
+                return never_lets_up();
+            }
+            f = next;
+        }
+        // Job q is released at q·T at the latest, J before at the earliest.
+        let r = (f + me.jitter_us).saturating_sub(q * me.period_us);
+        worst = worst.max(r);
+    }
+    settle(worst, d)
+}
+
+/// S7.R2: a callback alone behind the kernel's server. The server itself
+/// must be schedulable as the periodic task (Q, P) with D = P; then
+/// R = 2(P − Q) + ⌈C/Q⌉·P (its worst supply delay plus its service).
+#[allow(clippy::too_many_arguments)]
+fn kernel_server(
+    c: u64,
+    d: u64,
+    q: u64,
+    p: u64,
+    os: u64,
+    blocking: u64,
+    before: &[Load],
+    preempt: &[Load],
+) -> Outcome {
+    if q == 0 || p == 0 || q > p {
+        return Outcome::Unanalysable {
+            reason: format!("the server's budget {q} µs per {p} µs is not a budget"),
+        };
+    }
+    let server = Arrival {
+        period_us: p,
+        jitter_us: 0,
+    };
+    match busy_period_response(server, q + os, p, blocking, before, preempt) {
+        Outcome::Meets { .. } => settle(2 * (p - q) + c.div_ceil(q) * p, d),
+        Outcome::Misses { why, .. } => Outcome::Misses {
+            r_us: None,
+            why: format!("its server (Q = {q} µs, P = {p} µs) is not schedulable: {why}"),
+        },
+        u => u,
+    }
+}
+
+/// S7.R2b: a callback alone behind the executor's cooperative server.
+/// R ≤ P + ⌈C/Q⌉·P + C (up to one period to the next refill, the repayment
+/// of a previous job's debt, then its own run), plus one blocking job and
+/// the interference of more urgent levels while it waits and runs.
+fn executor_server(c: u64, d: u64, q: u64, p: u64, blocking: u64, preempt: &[Load]) -> Outcome {
+    if q == 0 || p == 0 || q > p {
+        return Outcome::Unanalysable {
+            reason: format!("the server's budget {q} µs per {p} µs is not a budget"),
+        };
+    }
+    let base = p + c.div_ceil(q) * p + c + blocking;
+    let mut r = base + preempt.iter().map(|l| l.c + l.carry_in).sum::<u64>();
+    loop {
+        let next = base + preempt.iter().map(|l| l.in_window(r)).sum::<u64>();
+        if next == r {
+            break;
+        }
+        if next > HORIZON_US {
+            return never_lets_up();
+        }
+        r = next;
+    }
+    settle(r, d)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn task(name: &str, level: usize, rank: usize, c: u64, t: u64, d: u64) -> Task {
+        Task {
+            name: name.into(),
+            level,
+            rank,
+            c_us: Some(c),
+            evidence: Evidence::Measured,
+            arrival: Some(Arrival {
+                period_us: t,
+                jitter_us: 0,
+            }),
+            d_us: Some(d),
+            service: Service::Direct,
+            unanalysable: None,
+            np_with: vec![],
+            extra_pass: false,
+        }
+    }
+
+    fn core(tasks: Vec<Task>) -> Core {
+        Core {
+            tasks,
+            level_order: vec![],
+            backend: Some(vec![]),
+            os_per_release_us: Some(0),
+        }
+    }
+
+    fn r_of(v: &[Verdict], name: &str) -> Outcome {
+        v.iter()
+            .find(|x| x.callback == name)
+            .unwrap()
+            .outcome
+            .clone()
+    }
+
+    // Golden, by hand: three callbacks, one per level, fully preemptive.
+    // A (C 1, T 4), B (C 2, T 6), C (C 3, T 12). Classic RTA:
+    // R_A = 1; R_B = 2 + ⌈R/4⌉·1 → 3; R_C = 3 + ⌈R/4⌉ + 2⌈R/6⌉ → 3+1+2=6,
+    // 3+2+2=7, 3+2+4=9, 3+3+4=10, 3+3+4=10 → 10. Busy period at C's level:
+    // 12 (U = 1/4 + 1/3 + 1/4 = 5/6), so one job of C.
+    #[test]
+    fn golden_one_callback_per_level_is_classic_rta() {
+        let v = analyse(&core(vec![
+            task("A", 0, 0, 1, 4, 4),
+            task("B", 1, 0, 2, 6, 6),
+            task("C", 2, 0, 3, 12, 12),
+        ]));
+        assert_eq!(r_of(&v, "A"), Outcome::Meets { r_us: 1 });
+        assert_eq!(r_of(&v, "B"), Outcome::Meets { r_us: 3 });
+        assert_eq!(r_of(&v, "C"), Outcome::Meets { r_us: 10 });
+    }
+
+    // Golden: the same three in ONE level, rank order A < B < C. A is
+    // blocked by one started job of the longest less urgent member, C (3):
+    // start s = 3, R = 3 + 1 = 4 ≤ 4. B: blocked by C (3), A ahead:
+    // s = 3 + 1 = 4, then A's second release at 4 joins: s = 3 + 2 = 5,
+    // R = 7 > 6: misses.
+    #[test]
+    fn golden_one_level_runs_to_completion() {
+        let v = analyse(&core(vec![
+            task("A", 0, 0, 1, 4, 4),
+            task("B", 0, 1, 2, 6, 6),
+            task("C", 0, 2, 3, 12, 12),
+        ]));
+        assert_eq!(r_of(&v, "A"), Outcome::Meets { r_us: 4 });
+        assert!(matches!(
+            r_of(&v, "B"),
+            Outcome::Misses { r_us: Some(7), .. }
+        ));
+    }
+
+    // The new analysis agrees with `levels::response_time` wherever both
+    // apply (no jitter, no overhead, direct service).
+    #[test]
+    fn agrees_with_the_band_merging_analysis() {
+        use crate::levels::{Job, response_time};
+        let specs = [(1, 4, 4), (2, 6, 6), (3, 12, 12), (1, 20, 20)];
+        // Bands: {0}, {1, 2}, {3}.
+        let bands = [(0, 0), (1, 2), (1, 2), (3, 3)];
+        let jobs: Vec<Job> = specs
+            .iter()
+            .enumerate()
+            .map(|(i, (c, t, d))| Job {
+                callback: format!("j{i}"),
+                rank: i,
+                c: *c,
+                t: *t,
+                d: *d,
+            })
+            .collect();
+        let level = [0, 1, 1, 2];
+        let tasks: Vec<Task> = specs
+            .iter()
+            .enumerate()
+            .map(|(i, (c, t, d))| task(&format!("j{i}"), level[i], i, *c, *t, *d))
+            .collect();
+        let v = analyse(&core(tasks));
+        let mut bounded = 0;
+        for (i, (top, bottom)) in bands.iter().enumerate() {
+            let old = response_time(&jobs, i, *top, *bottom);
+            let new = match r_of(&v, &format!("j{i}")) {
+                Outcome::Meets { r_us } => Some(r_us),
+                _ => None,
+            };
+            assert_eq!(old, new, "job {i}");
+            bounded += usize::from(new.is_some());
+        }
+        assert!(bounded >= 2, "the comparison is not vacuous");
+    }
+
+    // Jitter: a 2 µs release jitter on A lets two of its releases land in
+    // B's window where one did before. B (C 2, T 6): ⌈(R + 2)/4⌉ releases of
+    // A: R = 2 + 1 = 3 → ⌈5/4⌉ = 2 → R = 4 → ⌈6/4⌉ = 2 → 4.
+    #[test]
+    fn jitter_adds_releases_and_its_own_jitter_to_r() {
+        let mut a = task("A", 0, 0, 1, 4, 4);
+        a.arrival = Some(Arrival {
+            period_us: 4,
+            jitter_us: 2,
+        });
+        let v = analyse(&core(vec![a, task("B", 1, 0, 2, 6, 6)]));
+        assert_eq!(r_of(&v, "B"), Outcome::Meets { r_us: 4 });
+        // A's own jitter is part of its response from its nominal release.
+        assert_eq!(r_of(&v, "A"), Outcome::Meets { r_us: 3 });
+    }
+
+    // S7.R2b, the case that motivated the debt rule: an 80 ms callback on a
+    // 2 ms per 10 ms executor server. To a 1 ms callback per 100 ms below it,
+    // it costs ⌈t/10⌉·2 + 80 in a window t, not ⌈t/10⌉·2.
+    // R = 1 + 82 → 83 → 1 + 9·2 + 80 = 99 → 1 + 10·2 + 80 = 101 → 101 + ...:
+    // ⌈101/10⌉ = 11 → 1 + 22 + 80 = 103 → 11 → 103.
+    #[test]
+    fn golden_an_executor_server_carries_in_one_job() {
+        let mut s = task("served", 0, 0, 80_000, 10_000, 1_000_000);
+        s.service = Service::ExecutorServer {
+            q: 2_000,
+            p: 10_000,
+        };
+        s.arrival = None;
+        let v = analyse(&core(vec![s, task("low", 1, 0, 1_000, 100_000, 200_000)]));
+        assert_eq!(r_of(&v, "low"), Outcome::Meets { r_us: 103_000 });
+        // Its own bound: P + ⌈80/2⌉·P + C = 10 + 400 + 80 = 490 ms.
+        assert_eq!(r_of(&v, "served"), Outcome::Meets { r_us: 490_000 });
+        // A kernel server would cost only (Q, P): ⌈t/10⌉·2 + 1 → R = 3 ms.
+        let mut k = task("served", 0, 0, 80_000, 10_000, 1_000_000);
+        k.service = Service::KernelServer {
+            q: 2_000,
+            p: 10_000,
+        };
+        let v = analyse(&core(vec![k, task("low", 1, 0, 1_000, 100_000, 200_000)]));
+        assert_eq!(r_of(&v, "low"), Outcome::Meets { r_us: 3_000 });
+        // S7.R2: 2(P − Q) + ⌈C/Q⌉·P = 16 + 400 = 416 ms.
+        assert_eq!(r_of(&v, "served"), Outcome::Meets { r_us: 416_000 });
+    }
+
+    #[test]
+    fn an_absent_number_is_unanalysable_never_zero() {
+        let mut a = task("A", 0, 0, 1, 4, 4);
+        a.c_us = None;
+        let v = analyse(&core(vec![a, task("B", 1, 0, 2, 6, 6)]));
+        assert!(matches!(r_of(&v, "A"), Outcome::Unanalysable { .. }));
+        assert!(
+            matches!(r_of(&v, "B"), Outcome::Unanalysable { reason } if reason.contains("`A`"))
+        );
+    }
+
+    #[test]
+    fn an_unstated_backend_or_overhead_is_a_gap_on_the_verdict() {
+        let mut c = core(vec![task("A", 0, 0, 1, 4, 4)]);
+        c.backend = None;
+        c.os_per_release_us = None;
+        let v = analyse(&c);
+        assert_eq!(v[0].gaps.len(), 2);
+        assert_eq!(v[0].outcome, Outcome::Meets { r_us: 1 });
+    }
+
+    #[test]
+    fn kernel_overhead_and_backend_tasks_interfere() {
+        let mut c = core(vec![task("A", 1, 0, 2, 10, 10)]);
+        c.os_per_release_us = Some(1);
+        c.backend = Some(vec![BackendTask {
+            name: "zenoh-read".into(),
+            level: 0,
+            c_us: 1,
+            evidence: Evidence::Declared,
+            arrival: Arrival {
+                period_us: 5,
+                jitter_us: 0,
+            },
+        }]);
+        // A: 2 + 1 overhead; the read task 1 + 1 per release.
+        // R = 3 + 2 = 5 → ⌈5/5⌉ = 1 → 5.
+        let v = analyse(&c);
+        assert_eq!(v[0].outcome, Outcome::Meets { r_us: 5 });
+        assert_eq!(v[0].evidence, Evidence::Declared, "the weakest C used");
+    }
+
+    #[test]
+    fn an_edf_level_is_unanalysable_until_its_test_exists() {
+        let mut c = core(vec![task("A", 0, 0, 1, 4, 4)]);
+        c.level_order = vec![LevelOrder::Edf];
+        assert!(matches!(
+            analyse(&c)[0].outcome,
+            Outcome::Unanalysable { ref reason } if reason.contains("EDF")
+        ));
+    }
+
+    #[test]
+    fn a_step_that_cannot_join_the_pass_waits_one_more_pass() {
+        let mut b = task("B", 0, 1, 2, 12, 12);
+        b.extra_pass = true;
+        // Without: blocked by nothing, A ahead: R = 1 + 2 = 3. With one more
+        // pass of the level (1 + 2): 6.
+        let v = analyse(&core(vec![task("A", 0, 0, 1, 12, 12), b]));
+        assert_eq!(r_of(&v, "B"), Outcome::Meets { r_us: 6 });
+    }
+
+    #[test]
+    fn overload_never_lets_up() {
+        let v = analyse(&core(vec![
+            task("A", 0, 0, 3, 4, 4),
+            task("B", 1, 0, 2, 4, 4),
+        ]));
+        assert!(matches!(r_of(&v, "B"), Outcome::Misses { r_us: None, .. }));
+    }
+
+    // L7.2 sustainability: a shorter C or a longer period never raises any
+    // response time (small exhaustive sweep).
+    #[test]
+    fn shorter_work_never_raises_a_bound() {
+        let base = [(1, 5, 5, 0), (2, 8, 8, 1), (1, 9, 9, 1), (2, 20, 20, 2)];
+        let build = |s: &[(u64, u64, u64, usize)]| {
+            core(
+                s.iter()
+                    .enumerate()
+                    .map(|(i, (c, t, d, l))| task(&format!("t{i}"), *l, i, *c, *t, *d))
+                    .collect(),
+            )
+        };
+        let r = |o: &Outcome| match o {
+            Outcome::Meets { r_us } => *r_us,
+            Outcome::Misses { r_us: Some(r), .. } => *r,
+            _ => u64::MAX,
+        };
+        let before = analyse(&build(&base));
+        for i in 0..base.len() {
+            for shorter in [true, false] {
+                let mut s = base;
+                if shorter {
+                    s[i].0 = s[i].0.saturating_sub(1).max(1);
+                } else {
+                    s[i].1 += 3;
+                }
+                let after = analyse(&build(&s));
+                for (b, a) in before.iter().zip(&after) {
+                    assert!(
+                        r(&a.outcome) <= r(&b.outcome),
+                        "{} after changing t{i}",
+                        a.callback
+                    );
+                }
+            }
+        }
+    }
+}
