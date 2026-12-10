@@ -771,7 +771,10 @@ px4-uorb-nuttx-compile:
 # a longer chunk never returns where TXE re-asserts at once (Renode's USART):
 # the Nucleo twin locked up in the TX ISR on a 367-byte frame. Scans all of
 # `src/`, fails on a tree with no call at all, and records NOT VERIFIED where
-# the source is not provisioned (the push lane). Buildless; self-tests.
+# the source is not provisioned. `needs:submodules`: a submodule-free clone
+# (pristine-checkout) has no zenoh-pico source, so the gate's lane must
+# provide it. Buildless; self-tests.
 [private]
+[group('needs:submodules')]
 zephyr-uart-fill-cap:
     @python3 scripts/check/check-zephyr-uart-fill-cap.py
