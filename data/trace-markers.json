@@ -1,0 +1,354 @@
+{
+  "schema": 1,
+  "event": {
+    "words": ["marker_id", "arg"],
+    "word_bits": 32,
+    "meaning": "Every trace event is two 32-bit words, the marker id and one argument, delivered to the installed trace sink in emission order on the emitting thread."
+  },
+  "reserved_ids": [
+    {
+      "first": 0,
+      "last": 0,
+      "owner": "none",
+      "meaning": "What a zeroed id reads as. Never emitted."
+    },
+    {
+      "first": 1,
+      "last": 15,
+      "owner": "application",
+      "meaning": "The application's own markers. The executor never emits these ids, and an application call with any other id is refused."
+    },
+    {
+      "first": 16,
+      "last": 4294967295,
+      "owner": "executor",
+      "meaning": "The executor's markers, listed in `markers`. Ids not listed there are reserved for future executor events."
+    }
+  ],
+  "fqn_hash": {
+    "algorithm": "fnv1a-32",
+    "offset_basis": 2166136261,
+    "prime": 16777619,
+    "input": "the UTF-8 bytes of the violation's endpoint ref, or of the rule's stand-in string"
+  },
+  "markers": [
+    {
+      "name": "MARKER_REGISTER",
+      "id": 16,
+      "status": "emitted",
+      "event": "callback-register",
+      "meaning": "A callback was added to the executor. Emitted once per callback, at registration, followed by its name chunks.",
+      "binds_to": null,
+      "binding": null,
+      "arg": "handle << 8 | kind",
+      "fields": [
+        {"name": "handle", "shift": 8, "bits": 24, "unit": null, "meaning": "the callback's executor slot index, the handle every later event of it carries"},
+        {"name": "kind", "shift": 0, "bits": 8, "unit": null, "meaning": "the entry kind code, see `entry_kinds`"}
+      ]
+    },
+    {
+      "name": "MARKER_NAME_LEGACY",
+      "id": 17,
+      "status": "retired",
+      "event": "callback-name-untagged",
+      "meaning": "Never emitted any more; kept so a capture taken by an older release still decodes. Four name bytes, NUL-padded, bound to the register event it follows.",
+      "binds_to": "MARKER_REGISTER",
+      "binding": "follows",
+      "arg": "b3 << 24 | b2 << 16 | b1 << 8 | b0",
+      "fields": [
+        {"name": "b0", "shift": 0, "bits": 8, "unit": null, "meaning": "name byte"},
+        {"name": "b1", "shift": 8, "bits": 8, "unit": null, "meaning": "name byte"},
+        {"name": "b2", "shift": 16, "bits": 8, "unit": null, "meaning": "name byte"},
+        {"name": "b3", "shift": 24, "bits": 8, "unit": null, "meaning": "name byte"}
+      ]
+    },
+    {
+      "name": "MARKER_START",
+      "id": 18,
+      "status": "emitted",
+      "event": "callback-start",
+      "meaning": "Immediately before a callback is invoked.",
+      "binds_to": "MARKER_REGISTER",
+      "binding": "handle",
+      "arg": "handle",
+      "fields": [
+        {"name": "handle", "shift": 0, "bits": 32, "unit": null, "meaning": "the callback's executor slot index"}
+      ]
+    },
+    {
+      "name": "MARKER_END",
+      "id": 19,
+      "status": "emitted",
+      "event": "callback-end",
+      "meaning": "Immediately after a callback returns.",
+      "binds_to": "MARKER_REGISTER",
+      "binding": "handle",
+      "arg": "handle",
+      "fields": [
+        {"name": "handle", "shift": 0, "bits": 32, "unit": null, "meaning": "the callback's executor slot index"}
+      ]
+    },
+    {
+      "name": "MARKER_NAME",
+      "id": 20,
+      "status": "emitted",
+      "event": "callback-name",
+      "meaning": "Three bytes of a callback's name, tagged with its handle. Chunks repeat until the name is spent, NUL-padded; a name is truncated at 64 bytes.",
+      "binds_to": "MARKER_REGISTER",
+      "binding": "handle",
+      "arg": "handle << 24 | b2 << 16 | b1 << 8 | b0",
+      "fields": [
+        {"name": "handle", "shift": 24, "bits": 8, "unit": null, "meaning": "the callback's executor slot index, low 8 bits"},
+        {"name": "b0", "shift": 0, "bits": 8, "unit": null, "meaning": "name byte"},
+        {"name": "b1", "shift": 8, "bits": 8, "unit": null, "meaning": "name byte"},
+        {"name": "b2", "shift": 16, "bits": 8, "unit": null, "meaning": "name byte"}
+      ]
+    },
+    {
+      "name": "MARKER_VIOLATION",
+      "id": 21,
+      "status": "emitted",
+      "event": "violation",
+      "meaning": "A contract violation, emitted at detection. Always followed by MARKER_VIOLATION_FQN, MARKER_VIOLATION_MEASURED and MARKER_VIOLATION_DECLARED, in that order, on the same thread.",
+      "binds_to": null,
+      "binding": null,
+      "arg": "seq << 8 | rule code",
+      "fields": [
+        {"name": "seq", "shift": 8, "bits": 24, "unit": null, "meaning": "the executor's violation sequence number, low 24 bits; the number the violation log line prints"},
+        {"name": "rule_code", "shift": 0, "bits": 8, "unit": null, "meaning": "the rule's `code` in `rules`"}
+      ]
+    },
+    {
+      "name": "MARKER_VIOLATION_FQN",
+      "id": 22,
+      "status": "emitted",
+      "event": "violation-fqn",
+      "meaning": "The violation's endpoint ref, hashed. A decoder that sees it without its MARKER_VIOLATION drops it.",
+      "binds_to": "MARKER_VIOLATION",
+      "binding": "follows",
+      "arg": "fqn_hash",
+      "fields": [
+        {"name": "fqn_hash", "shift": 0, "bits": 32, "unit": null, "meaning": "`fqn_hash` of the endpoint ref, see each rule's `endpoint` and `stand_in`"}
+      ]
+    },
+    {
+      "name": "MARKER_VIOLATION_MEASURED",
+      "id": 23,
+      "status": "emitted",
+      "event": "violation-measured",
+      "meaning": "The measured value of the violation.",
+      "binds_to": "MARKER_VIOLATION",
+      "binding": "follows",
+      "arg": "measured",
+      "fields": [
+        {"name": "measured", "shift": 0, "bits": 32, "unit": "per-rule", "meaning": "the rule's `measured`"}
+      ]
+    },
+    {
+      "name": "MARKER_VIOLATION_DECLARED",
+      "id": 24,
+      "status": "emitted",
+      "event": "violation-declared",
+      "meaning": "The declared bound the measured value broke.",
+      "binds_to": "MARKER_VIOLATION",
+      "binding": "follows",
+      "arg": "declared",
+      "fields": [
+        {"name": "declared", "shift": 0, "bits": 32, "unit": "per-rule", "meaning": "the rule's `declared`"}
+      ]
+    },
+    {
+      "name": "MARKER_TAKE",
+      "id": 25,
+      "status": "emitted",
+      "event": "take",
+      "meaning": "One sample taken for a subscription that has take tracing on, emitted before its callback's start.",
+      "binds_to": "MARKER_REGISTER",
+      "binding": "handle",
+      "arg": "handle << 24 | take seq",
+      "fields": [
+        {"name": "handle", "shift": 24, "bits": 8, "unit": null, "meaning": "the subscription's executor slot index"},
+        {"name": "seq", "shift": 0, "bits": 24, "unit": null, "meaning": "the image-wide take sequence number, low 24 bits"}
+      ]
+    },
+    {
+      "name": "MARKER_TAKE_STAMP_SEC",
+      "id": 26,
+      "status": "emitted",
+      "event": "take-stamp-sec",
+      "meaning": "The taken sample's source stamp, seconds. Emitted only when the stamp's place in the message is known.",
+      "binds_to": "MARKER_TAKE",
+      "binding": "follows",
+      "arg": "stamp.sec",
+      "fields": [
+        {"name": "sec", "shift": 0, "bits": 32, "unit": "s", "meaning": "the sample's `stamp.sec`, the bits of the signed 32-bit field"}
+      ]
+    },
+    {
+      "name": "MARKER_TAKE_STAMP_NSEC",
+      "id": 27,
+      "status": "emitted",
+      "event": "take-stamp-nsec",
+      "meaning": "The taken sample's source stamp, nanoseconds. Follows MARKER_TAKE_STAMP_SEC.",
+      "binds_to": "MARKER_TAKE",
+      "binding": "follows",
+      "arg": "stamp.nanosec",
+      "fields": [
+        {"name": "nanosec", "shift": 0, "bits": 32, "unit": "ns", "meaning": "the sample's `stamp.nanosec`"}
+      ]
+    }
+  ],
+  "entry_kinds": [
+    {"code": 0, "kinds": ["timer"]},
+    {"code": 1, "kinds": ["subscription"]},
+    {"code": 2, "kinds": ["service", "service-client"]},
+    {"code": 3, "kinds": ["action-server", "action-client"]},
+    {"code": 4, "kinds": ["guard-condition"]},
+    {"code": 5, "kinds": ["device"]}
+  ],
+  "endpoints": [
+    {"endpoint": "publisher", "meaning": "the contract key of the publisher endpoint the rule watches, `<node FQN>/<endpoint>`"},
+    {"endpoint": "subscription", "meaning": "the contract key of the subscription endpoint the rule watches, `<node FQN>/<endpoint>`"},
+    {"endpoint": "hazard", "meaning": "the hazard's key"},
+    {"endpoint": "mode-reaction", "meaning": "the key of the reaction path of the mode being entered; empty when the mode names none"},
+    {"endpoint": "stand-in", "meaning": "no endpoint: the fixed string in `stand_in` is the endpoint ref, and its `fqn_hash` is what the trace carries"}
+  ],
+  "rules": [
+    {
+      "id": "rate-hierarchy-runtime",
+      "code": 1,
+      "endpoint": "publisher",
+      "stand_in": null,
+      "measured": {"unit": "mHz", "meaning": "the publish rate over the check window (about 5 s)"},
+      "declared": {"unit": "mHz", "meaning": "the declared minimum rate"}
+    },
+    {
+      "id": "max-age-runtime",
+      "code": 2,
+      "endpoint": "subscription",
+      "stand_in": null,
+      "measured": {"unit": "ms", "meaning": "the largest take age in the check window: the receive wall clock minus the message's stamp"},
+      "declared": {"unit": "ms", "meaning": "the declared maximum age"}
+    },
+    {
+      "id": "max-latency-runtime",
+      "code": 3,
+      "endpoint": "publisher",
+      "stand_in": null,
+      "measured": {"unit": "ms", "meaning": "the longest dispatch that published on this endpoint in the check window, an upper bound on take to publish"},
+      "declared": {"unit": "ms", "meaning": "the node path's declared maximum latency"}
+    },
+    {
+      "id": "deadline-miss-runtime",
+      "code": 4,
+      "endpoint": "stand-in",
+      "stand_in": "sched-context",
+      "measured": {"unit": "us", "meaning": "how long the callback ran"},
+      "declared": {"unit": "us", "meaning": "its sched context's deadline"}
+    },
+    {
+      "id": "stack-headroom-runtime",
+      "code": 5,
+      "endpoint": "stand-in",
+      "stand_in": "stack",
+      "measured": {"unit": "bytes", "meaning": "the spin thread's unused stack"},
+      "declared": {"unit": "bytes", "meaning": "the declared minimum headroom"}
+    },
+    {
+      "id": "alive-supervision-runtime",
+      "code": 6,
+      "endpoint": "stand-in",
+      "stand_in": "sched-context",
+      "measured": {"unit": "count", "meaning": "activations of the sched context in the check window (always 0 when reported)"},
+      "declared": {"unit": "count", "meaning": "whole periods the check window spans"}
+    },
+    {
+      "id": "silence-runtime",
+      "code": 7,
+      "endpoint": "subscription",
+      "stand_in": null,
+      "measured": {"unit": "count", "meaning": "takes in the window (always 0 when reported)"},
+      "declared": {"unit": "ms", "meaning": "the window: the declared maximum age, or the declared deadline when it is shorter"}
+    },
+    {
+      "id": "timer-overrun-runtime",
+      "code": 8,
+      "endpoint": "stand-in",
+      "stand_in": "timer",
+      "measured": {"unit": "count", "meaning": "timer activations dropped since the previous check"},
+      "declared": {"unit": "count", "meaning": "activations tolerated per check"}
+    },
+    {
+      "id": "release-jitter-runtime",
+      "code": 9,
+      "endpoint": "stand-in",
+      "stand_in": "spin",
+      "measured": {"unit": "us", "meaning": "the worst release lateness of the spin loop since the previous report"},
+      "declared": {"unit": "us", "meaning": "the spin period"}
+    },
+    {
+      "id": "route-latency-runtime",
+      "code": 10,
+      "endpoint": "publisher",
+      "stand_in": null,
+      "measured": {"unit": "ms", "meaning": "from the take of the route's trigger input to the end of the dispatch that published this output"},
+      "declared": {"unit": "ms", "meaning": "the route's declared maximum latency"}
+    },
+    {
+      "id": "route-deadline-runtime",
+      "code": 11,
+      "endpoint": "publisher",
+      "stand_in": null,
+      "measured": {"unit": "ms", "meaning": "from the take of the route's trigger input to the check that found it overdue, or to the output that ended it"},
+      "declared": {"unit": "ms", "meaning": "the route's supervised deadline"}
+    },
+    {
+      "id": "hazard-detected",
+      "code": 12,
+      "endpoint": "hazard",
+      "stand_in": null,
+      "measured": {"unit": "ms", "meaning": "time since the fault began"},
+      "declared": {"unit": "ms", "meaning": "the hazard's fault tolerant time interval"}
+    },
+    {
+      "id": "hazard-reaction",
+      "code": 13,
+      "endpoint": "hazard",
+      "stand_in": null,
+      "measured": {"unit": "ms", "meaning": "fault to the safe-state publish, plus the declared settle time"},
+      "declared": {"unit": "ms", "meaning": "the hazard's fault tolerant time interval"}
+    },
+    {
+      "id": "hazard-recovered",
+      "code": 14,
+      "endpoint": "hazard",
+      "stand_in": null,
+      "measured": {"unit": "ms", "meaning": "how long the hazard lasted"},
+      "declared": {"unit": "ms", "meaning": "the hazard's fault tolerant time interval"}
+    },
+    {
+      "id": "mode-switch-runtime",
+      "code": 15,
+      "endpoint": "mode-reaction",
+      "stand_in": null,
+      "measured": {"unit": "ms", "meaning": "how long the mode request could have waited, an upper bound on the switch"},
+      "declared": {"unit": "ms", "meaning": "the mode's switch budget"}
+    },
+    {
+      "id": "hazard-route-runtime",
+      "code": 16,
+      "endpoint": "hazard",
+      "stand_in": null,
+      "measured": {"unit": "ms", "meaning": "from the active fallback level's route start to its first output, or to the check that found none"},
+      "declared": {"unit": "ms", "meaning": "that level's route budget"}
+    },
+    {
+      "id": "hazard-level-runtime",
+      "code": 17,
+      "endpoint": "hazard",
+      "stand_in": null,
+      "measured": {"unit": "index", "meaning": "the fallback level the hazard is now on, 0-based"},
+      "declared": {"unit": "count", "meaning": "the number of levels in the hazard's ladder"}
+    }
+  ]
+}

@@ -155,6 +155,10 @@ A default that depends on the board is not a number in the list. Add
 `--platform <platform>` to `nros knob list` to see each value resolved for
 that platform, with where it came from.
 
+A tool that maps a knob to its Kconfig symbol or its environment spelling
+reads `nros knob list --all --json`, or the same table as a file,
+`data/knobs.json` under the SDK root that `nros locate nano-ros` prints.
+
 ### See the build profiles
 
 ```bash probe=3165 track=installed

@@ -12,9 +12,12 @@
 //! - the values: the Kconfig type, range and names;
 //! - the words: the row's `prompt` and `help`.
 //!
-//! Neither verb prints an env spelling, a Kconfig symbol or a `-D` define:
-//! those carry a decision between build layers and are never where a user
-//! makes it (RFC-0133, "one field says which spellings are user surface").
+//! Neither verb's TEXT prints an env spelling, a Kconfig symbol or a `-D`
+//! define: those carry a decision between build layers and are never where a
+//! user makes it (RFC-0133, "one field says which spellings are user surface").
+//! Their `--json` carries the env spelling and the Kconfig symbol anyway, for a
+//! TOOL that maps a knob to the symbol a build defines; the SDK root's
+//! `data/knobs.json` is the same mapping as a file, generated with the registry.
 //!
 //! phase-581 W3 (RFC-0140 D5): both verbs read the MERGED catalog of the
 //! workspace (`--workspace`, default the current directory): core's rows and
@@ -28,7 +31,9 @@ use std::path::PathBuf;
 
 use clap::{Args as ClapArgs, Subcommand};
 use eyre::{Result, eyre};
-use nros_zephyr_build::{KNOBS, KnobClass, KnobDefault, KnobRow, KnobScope, KnobValues};
+use nros_zephyr_build::{
+    KNOBS, KnobClass, KnobDefault, KnobRow, KnobScope, KnobValues, RetiredRoad,
+};
 
 use crate::knob_catalog::{Catalog, Origin, Row, RowKind};
 use serde::Serialize;
@@ -88,6 +93,10 @@ pub struct ListArgs {
     /// `--platform`, its platform packages). Default: the current directory
     #[arg(long, value_name = "DIR")]
     pub workspace: Option<PathBuf>,
+    /// Every knob, not only the ones a project states: also those a build
+    /// derives or carries, and the retired ones
+    #[arg(long)]
+    pub all: bool,
 }
 
 #[derive(Debug, ClapArgs)]
@@ -109,6 +118,20 @@ pub struct ShowArgs {
 pub struct KnobItem {
     /// `<group>.<name>`, the key under `[image.<id>.knobs]`.
     pub name: String,
+    /// The `<group>` of [`Self::name`]: the table under `[image.<id>.knobs]`.
+    pub table: String,
+    /// The `<name>` of [`Self::name`]: the field in that table.
+    pub field: String,
+    /// The registry id, `name` upper-cased with `.` read as `_`.
+    pub id: String,
+    /// The environment variable a build reads it from.
+    pub env: Option<String>,
+    /// The Zephyr Kconfig symbol, for a knob the Zephyr module defines.
+    pub kconfig: Option<String>,
+    /// The Kconfig type (`bool`, `int`, `hex`, `string`, `enum`,
+    /// `enum_list`); `None` for a knob with no Kconfig definition.
+    #[serde(rename = "type")]
+    pub ty: Option<String>,
     /// `image`, `board` or `platform`: what the value describes.
     pub scope: &'static str,
     /// `public`, `carrier`, `internal` or `retired`.
@@ -203,10 +226,15 @@ pub fn workspace_catalog(workspace: Option<&std::path::Path>) -> Result<Catalog>
 
 /// The knobs of out-of-tree packages a user states, as items, sorted by name.
 pub fn package_items(cat: &Catalog) -> Vec<KnobItem> {
+    package_items_of(cat, false)
+}
+
+/// [`package_items`], or with `all` every knob row the packages declare.
+fn package_items_of(cat: &Catalog, all: bool) -> Vec<KnobItem> {
     let mut items: Vec<KnobItem> = cat
         .package_rows()
         .filter(|r| r.kind == RowKind::Knob)
-        .filter(|r| matches!(r.meta.class.as_deref(), None | Some("public")))
+        .filter(|r| all || matches!(r.meta.class.as_deref(), None | Some("public")))
         .map(package_item)
         .collect();
     items.sort_by(|a, b| a.name.cmp(&b.name));
@@ -257,14 +285,32 @@ pub fn package_item(r: &Row) -> KnobItem {
         ),
         Origin::Core => (None, None),
     };
+    let spelling = |road: RetiredRoad| {
+        r.spellings
+            .iter()
+            .find(|(rd, _)| *rd == road)
+            .map(|(_, s)| s.clone())
+    };
+    let ty = r.meta.ty.clone();
     KnobItem {
         name: r.name.clone(),
+        table: group.to_string(),
+        field: name.to_string(),
+        id: crate::knob_catalog::derive_id(&r.name),
+        env: spelling(RetiredRoad::Env),
+        kconfig: ty.as_ref().and(spelling(RetiredRoad::Kconfig)),
+        ty,
         scope: match r.meta.scope.as_deref() {
             Some("board") => "board",
             Some("platform") => "platform",
             _ => "image",
         },
-        class: "public",
+        class: match r.meta.class.as_deref() {
+            Some("carrier") => "carrier",
+            Some("internal") => "internal",
+            Some("retired") => "retired",
+            _ => "public",
+        },
         surface: Some(format!("[image.<id>.knobs.{group}] {name}")),
         board_key: None,
         values,
@@ -343,9 +389,22 @@ pub(crate) fn collect(
     ladder: Option<&Ladder>,
     workspace: Option<&std::path::Path>,
 ) -> Result<Vec<KnobItem>> {
-    let mut items = public_items(ladder);
+    collect_of(ladder, workspace, false)
+}
+
+/// [`collect`], or with `all` every knob: also those a project does not state.
+fn collect_of(
+    ladder: Option<&Ladder>,
+    workspace: Option<&std::path::Path>,
+    all: bool,
+) -> Result<Vec<KnobItem>> {
+    let mut items: Vec<KnobItem> = if all {
+        KNOBS.iter().map(|r| item(r, ladder)).collect()
+    } else {
+        public_items(ladder)
+    };
     let cat = workspace_catalog(workspace)?;
-    items.extend(package_items(&cat));
+    items.extend(package_items_of(&cat, all));
     items.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(items)
 }
@@ -368,13 +427,16 @@ fn list(args: ListArgs) -> Result<()> {
 /// is this verb's older spelling (RFC-0133 D2) and reaches it here, with a
 /// ladder it resolved itself (it also takes `--platforms-dir`).
 pub fn list_resolved(args: &ListArgs, ladder: Option<Ladder>) -> Result<()> {
-    let items = collect(ladder.as_ref(), args.workspace.as_deref())?;
+    let items = collect_of(ladder.as_ref(), args.workspace.as_deref(), args.all)?;
     if args.json {
         return frame::print_json(
             LIST_SCHEMA,
             "items",
             &items,
-            &[("platform", serde_json::json!(args.platform))],
+            &[
+                ("platform", serde_json::json!(args.platform)),
+                ("all", serde_json::json!(args.all)),
+            ],
         );
     }
     print!("{}", render_list(&items, ladder.is_some()));
@@ -463,8 +525,17 @@ pub fn item(r: &KnobRow, ladder: Option<&Ladder>) -> KnobItem {
             set_by: v.source,
         })
     });
+    let (table, field) = r.image_group_name();
     KnobItem {
         name: r.image_key.to_string(),
+        table: table.to_string(),
+        field: field.to_string(),
+        id: r.id.to_string(),
+        env: Some(r.env.to_string()),
+        // `kconfig` is derived for every row; the Zephyr module defines a
+        // symbol only for a row with a Kconfig type.
+        kconfig: r.ty.map(|_| r.kconfig.to_string()),
+        ty: r.ty.map(str::to_string),
         scope: scope_word(r.scope),
         class: class_word(r.class),
         surface: r.surface.map(str::to_string),
@@ -819,14 +890,58 @@ mod tests {
         }
     }
 
-    /// No knob's text, in any form, leaks a carrier spelling of ITSELF.
+    /// No knob's TEXT leaks a carrier spelling of ITSELF. Its `--json` names
+    /// them in their own keys, for a tool, and nowhere else.
     #[test]
     fn no_item_prints_its_own_carrier_spelling() {
         for r in nros_zephyr_build::public_knobs() {
             let i = item(r, None);
-            let text = render_show(&i) + &serde_json::to_string(&i).unwrap();
+            let text = render_show(&i);
             assert!(!text.contains(r.env), "{}: env spelling shown", r.id);
             assert!(!text.contains(r.kconfig), "{}: Kconfig symbol shown", r.id);
+            let mut j = serde_json::to_value(&i).unwrap();
+            assert_eq!(j["env"], r.env, "{}", r.id);
+            if r.ty.is_some() {
+                assert_eq!(j["kconfig"], r.kconfig, "{}", r.id);
+            }
+            for k in ["env", "kconfig", "id"] {
+                j.as_object_mut().unwrap().remove(k);
+            }
+            let rest = j.to_string();
+            assert!(
+                !rest.contains(r.env),
+                "{}: env spelling outside `env`",
+                r.id
+            );
+            assert!(
+                !rest.contains(r.kconfig),
+                "{}: Kconfig symbol outside `kconfig`",
+                r.id
+            );
+        }
+    }
+
+    /// `nros knob list --all --json` and the SDK root's `data/knobs.json`
+    /// (generated with the registry) give every knob the same spellings, so
+    /// a tool may read either.
+    #[test]
+    fn the_json_spellings_are_the_shipped_tables() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../data/knobs.json");
+        let file: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(file["schema"], 1);
+        let rows = file["knobs"].as_array().unwrap();
+        assert_eq!(rows.len(), KNOBS.len());
+        for r in KNOBS {
+            let i = serde_json::to_value(item(r, None)).unwrap();
+            let row = rows
+                .iter()
+                .find(|k| k["id"] == r.id)
+                .unwrap_or_else(|| panic!("{} is not in data/knobs.json", r.id));
+            for k in ["id", "name", "table", "field", "env", "kconfig", "type"] {
+                assert_eq!(i[k], row[k], "{}: `{k}`", r.id);
+            }
         }
     }
 

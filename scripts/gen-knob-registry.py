@@ -20,6 +20,8 @@ Output: packages/tooling/nros-zephyr-build/src/knob_registry.rs
         cmake/NanoRosKnobRegistry.cmake   (the retired spellings, for the cmake lanes)
         zephyr/Kconfig                    (the knob section, between its markers)
         zephyr/Kconfig.knob-prompts       (a guest's prompts, phase-484 W5b)
+        data/knobs.json                   (every knob's spellings as data, shipped
+                                          in the SDK root for user tools; #6097)
 
 The schema is RFC-0140 D1-D4 (phase-581 W1): a knob row authors `key`, and
 `id`, `toml` and `kconfig` are derived from it, with no per-row override (the
@@ -72,6 +74,7 @@ build script, a configure and the CLI alike. It carries no Kconfig definition,
 so a prj.conf that still assigns the symbol fails Zephyr's own undefined-symbol
 check. The row stays for good as the error table, like its retired spellings.
 """
+import json
 import re
 import sys
 from pathlib import Path
@@ -92,6 +95,13 @@ ENV_ROWS_OUT = REPO / "packages/core/nros-env/src/rows.rs"
 CORE_FILE = "packages/tooling/nros-zephyr-build/knobs.toml"
 PACKAGES_OUT = REPO / "packages/tooling/nros-zephyr-build/src/registry_packages.rs"
 TENANTS_OUT = REPO / "packages/tooling/nros-platform-config/src/tenants.rs"
+# #6097 -- every knob's spellings as DATA, for a project that maps a knob to its
+# Kconfig symbol without reading a cmake or Rust view. Shipped in the SDK root
+# (scripts/stage-sdk-root.sh stages `data/`). `schema` is an integer a reader
+# refuses when unknown: adding a key keeps it, removing or renaming one is a
+# new number.
+KNOBS_JSON_OUT = REPO / "data/knobs.json"
+KNOBS_JSON_SCHEMA = 1
 # Where the module hook writes the generated file, as Kconfig spells it
 # (`KCONFIG_BINARY_DIR` is `<build>/Kconfig` on 3.7 and 4.4; D2b).
 KCONFIG_GENERATED = "$(KCONFIG_BINARY_DIR)/../nros/Kconfig.from-system-toml"
@@ -1170,6 +1180,61 @@ def render_cmake(rows, reg=None):
     return "\n".join(out)
 
 
+def render_knobs_json(rows, reg):
+    """`data/knobs.json` (#6097): one object per knob, sorted by id, with every
+    spelling a project or a build meets it under. The same derivations the
+    cmake and Rust views use (`image_key`, `kconfig_symbol`,
+    `kconfig_defaults`), so the three cannot disagree."""
+    owners = {}
+    for p in reg["packages"]:
+        rel = knob_registry._rel(p["file"])
+        for k in reg["knob"]:
+            if k.get("file") == rel:
+                owners[k["id"]] = p["package"]
+    knobs = []
+    for r in sorted(rows, key=lambda r: r["id"]):
+        key = image_key(r)
+        table, _, field = key.rpartition(".") if key else (None, None, None)
+        typed = bool(r.get("type"))
+        if default_kind(r) == "KCONFIG":
+            default = {"from": "kconfig", "choices": [
+                {"value": v, "when": c} for v, c in kconfig_defaults(r)]}
+        elif default_kind(r) == "LADDER":
+            default = {"from": "ladder"}
+        else:
+            default = {"from": "build"}
+        rng = int_range(r)
+        knobs.append({
+            "id": r["id"],
+            "name": key,
+            "table": table,
+            "field": field,
+            "surface": surface(r),
+            "env": "NROS_" + r["id"],
+            "kconfig": "CONFIG_" + kconfig_symbol(r) if typed else None,
+            "cmake_override": "NROS_OVERRIDE_" + r["id"] if typed else None,
+            "board_key": r.get("toml"),
+            "type": r.get("type"),
+            "range": list(rng) if rng else None,
+            "choices": list(r.get("choices", [])),
+            "default": default,
+            "scope": r.get("scope", "image"),
+            "class": r.get("class", "public"),
+            "package": owners.get(r["id"]),
+            "retired": r.get("retired"),
+            "retired_spellings": sorted(
+                e["road"] + ":" + e["name"] for e in r.get("retired_entries", [])),
+            "prompt": r.get("prompt"),
+        })
+    doc = {
+        "schema": KNOBS_JSON_SCHEMA,
+        "generated_from": "packages/tooling/nros-zephyr-build/knobs.toml and the in-tree "
+                          "packages' nros-knobs.toml (scripts/gen-knob-registry.py)",
+        "knobs": knobs,
+    }
+    return json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
+
+
 def cmake_str(s):
     """A double-quoted cmake argument holding `s` literally."""
     return '"' + s.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$").replace(";", "\\;") + '"'
@@ -1841,7 +1906,8 @@ def main():
     outputs = [(OUT, render(rows)), (CMAKE_OUT, render_cmake(rows, reg)),
                (ROWS_OUT, render_rows(reg)), (RETIRED_ENV_OUT, render_retired_env(reg)),
                (PACKAGES_OUT, render_packages(reg)), (TENANTS_OUT, render_tenants(rows)),
-               (ENV_ROWS_OUT, render_env_rows(reg))] + package_env_outputs(reg)
+               (ENV_ROWS_OUT, render_env_rows(reg)),
+               (KNOBS_JSON_OUT, render_knobs_json(rows, reg))] + package_env_outputs(reg)
     if "--check-kconfig" in sys.argv:
         problems = kconfig_problems(KCONFIG_OUT.read_text(), rows)
         problems += statement_problems(KCONFIG_OUT.read_text(), reg["statement"])

@@ -77,6 +77,7 @@ pub const GROUPS: &[(&str, &[&str])] = &[
             "interface",
             "template",
             "code",
+            "trace",
         ],
     ),
     ("Inspect", &["doctor", "config", "plan", "check", "explain"]),
@@ -114,6 +115,7 @@ pub fn lower(cmd: Cmd) -> Cmd {
                 platform: Some(a.platform),
                 board_toml: a.board_toml,
                 workspace: a.workspace,
+                all: false,
             }))
         }
         Cmd::Toolchain(toolchain::Args { command }) => match command {
