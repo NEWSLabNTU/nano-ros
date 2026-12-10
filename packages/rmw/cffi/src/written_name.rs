@@ -44,8 +44,8 @@
 //! declares from one thread (`nros::metadata_mode`), so it never meets the
 //! contended case; the flag is what makes that invariant checked rather than
 //! assumed. A per-thread slot would avoid the question, but the probe images
-//! are `no_std` and have no thread-local storage to put it in. Off Unix the
-//! owner is not known, and the slot relies on the invariant alone.
+//! are `no_std` and have no thread-local storage to put it in. Off Linux and
+//! macOS the owner is not known, and the slot relies on the invariant alone.
 
 #[cfg(feature = "recorder-slot")]
 mod slot {
@@ -179,7 +179,19 @@ impl Drop for WrittenNameScope {
 }
 
 /// The calling thread, as the C library names it. Only compared for equality.
-#[cfg(all(feature = "recorder-slot", unix))]
+///
+/// Declared as `usize` only where `pthread_t` IS an integer or a pointer
+/// (Linux: `unsigned long`; macOS: a pointer), so `==` is a faithful
+/// `pthread_equal`. POSIX leaves `pthread_t` opaque elsewhere, and those
+/// targets take the invariant-only arm below.
+///
+/// A thread id can be reused after its thread exits, but not while it holds
+/// the slot: the slot is held only while the owner's scope is alive on that
+/// thread's stack, so an owner cannot exit mid-hold.
+#[cfg(all(
+    feature = "recorder-slot",
+    any(target_os = "linux", target_os = "macos")
+))]
 fn current_thread() -> usize {
     unsafe extern "C" {
         fn pthread_self() -> usize;
@@ -189,9 +201,13 @@ fn current_thread() -> usize {
     unsafe { pthread_self() }
 }
 
-/// Off Unix the owner is unknown; every caller looks like the owner and the
-/// single-threaded-probe invariant stands alone (module doc).
-#[cfg(all(feature = "recorder-slot", not(unix)))]
+/// Where `pthread_t` is not known to be an integer or a pointer, the owner is
+/// unknown; every caller looks like the owner and the single-threaded-probe
+/// invariant stands alone (module doc).
+#[cfg(all(
+    feature = "recorder-slot",
+    not(any(target_os = "linux", target_os = "macos"))
+))]
 fn current_thread() -> usize {
     0
 }
