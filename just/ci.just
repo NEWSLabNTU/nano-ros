@@ -560,8 +560,10 @@ l3:
 # `just ci matrix` runs at RUN depth; `just ci matrix build` at BUILD depth.
 #
 # CI is BREADTH x DEPTH (RFC-0061, amended by phase-410) and only depth is
-# expensive: measured 2026-08-31, build depth is 46 s against 20+ minutes for
-# run depth over the same tree. The argument is POSITIONAL because `just` does
+# expensive. Measured 2026-08-31: `l3` takes 46 s against 20+ minutes for run
+# depth. The two are NOT the same tree: run depth goes through tier 2's
+# fixture build, and `l3` is the cargo road alone. Build depth is `l3` plus the
+# CMake-road smoke since #5779 (`cmake-smoke` below, its cost stated there). The argument is POSITIONAL because `just` does
 # not parse `name=value` for a MODULE recipe — `just ci matrix depth=build`
 # sets depth to the literal string `depth=build`, measured.
 #
@@ -708,13 +710,51 @@ _matrix-run:
 # opposite verdicts; the latter was deleted on 2026-10-03, the queue's L3
 # job having carried the lane per merge group since).
 #
-# It IS `l3` — build depth means build, link, AND verify the link, which is the
-# ELF symbol interrogation plus the heap-free gate that `l3` already does.
-# Defining it as `rust-rtos-link-check` alone would have been build-without-
-# verify, and would also have invalidated the 46 s measurement this lane's
-# per-merge placement rests on.
+# It is `l3` — build depth means build, link, AND verify the link, which is the
+# ELF symbol interrogation plus the heap-free gate that `l3` already does —
+# PLUS the CMake-road smoke (#5779, issue 2990's ruling of 2026-11-27). `l3` is
+# the cargo road only: it configures no CMake image, so before the smoke a
+# green here said nothing about `cmake/`, which is the change the docs send to
+# this depth (#4928 was gated green with none of its six toolchain files
+# touched). The merge queue runs `l3` ALONE, not this recipe, so its per-merge
+# cost is unchanged; the smoke runs in this local depth and in `run-matrix`'s
+# scheduled tier-2 job (manager ruling 2026-12-10, option c).
 [private]
-_matrix-build: l3
+_matrix-build: l3 cmake-smoke
+
+# #5779 — the CMake-road smoke: one cheap C or C++ image per cross toolchain
+# file under cmake/toolchain/, configured, built and linked through the same
+# `workspace-fixtures-build.sh --id` road the fixture build uses, plus the
+# `just check` recipes that cover a toolchain with no board row. The file set
+# is derived and the mapping is `.config/cmake-toolchain-smoke.toml`, held
+# complete by `check cmake-toolchain-smoke`. Each smoke is a separate command,
+# and every one runs even after a red, so the summary names every toolchain
+# file that failed rather than the first.
+[group("ci")]
+cmake-smoke:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    python3 scripts/ci/cmake-toolchain-smoke.py --check
+    plan="$(python3 scripts/ci/cmake-toolchain-smoke.py --plan)"
+    mapfile -t cmds <<< "$plan"
+    failed=()
+    for cmd in "${cmds[@]}"; do
+        [ -n "$cmd" ] || continue
+        echo "== cmake-smoke: $cmd =="
+        t0=$SECONDS
+        if bash -c "$cmd"; then
+            echo "== cmake-smoke: ok in $((SECONDS - t0)) s: $cmd =="
+        else
+            echo "== cmake-smoke: FAILED in $((SECONDS - t0)) s: $cmd ==" >&2
+            failed+=("$cmd")
+        fi
+    done
+    if [ "${#failed[@]}" -gt 0 ]; then
+        printf 'cmake-smoke: %d of %d smoke(s) failed:\n' "${#failed[@]}" "${#cmds[@]}" >&2
+        printf '  %s\n' "${failed[@]}" >&2
+        exit 1
+    fi
+    echo "cmake-smoke: all ${#cmds[@]} smoke(s) built"
 
 [group("ci")]
 matrix-nightly:

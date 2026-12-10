@@ -51,17 +51,17 @@ body() {
     else
         printf 'No other pull request was in this build.\n\n'
     fi
-    printf 'Reproduce: `just ci matrix build` on `main` with your change (the step L3 runs).\n\n'
+    printf 'Reproduce: `just ci l3` on `main` with your change (the step L3 runs).\n\n'
     printf '<sub>Posted by `queue-notify` (phase-567 W5b), once per run.</sub>\n'
 }
 
 selftest() {
     local bad=0 out
-    out="$(body 42 https://r 7 "7 5 3" "just ci matrix build")"
+    out="$(body 42 https://r 7 "7 5 3" "just ci l3")"
     case "$out" in *"<!-- queue-l3-advisory run=42 -->"*) ;; *) echo "FAIL: no per-run marker"; bad=1 ;; esac
     case "$out" in *"not an ejection"*) ;; *) echo "FAIL: does not say it is advisory"; bad=1 ;; esac
     case "$out" in *"contained: #5 #3."*) ;; *) echo "FAIL: other batch PRs not named"; bad=1 ;; esac
-    case "$out" in *"- just ci matrix build"*) ;; *) echo "FAIL: failed step not listed"; bad=1 ;; esac
+    case "$out" in *"- just ci l3"*) ;; *) echo "FAIL: failed step not listed"; bad=1 ;; esac
     case "$out" in *"contained:"*"#7"*) echo "FAIL: names its own PR as another"; bad=1 ;; esac
     case "$out" in *"most likely **not**"*) echo "FAIL: infra note without an INFRA verdict"; bad=1 ;; esac
     out="$(body 42 https://r 7 "7 5" "x" INFRA)"
