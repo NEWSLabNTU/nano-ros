@@ -2,7 +2,9 @@
 
 **Tracking:** #5836
 
-**Status (2026-11-04). OPEN — W1 and W2 not started. Both wait on the boards phase-524 W5 puts on the maintainer bench.** Moved from
+Progress: see the tracking issue #5836
+
+Moved from
 [phase-529](archived/phase-529-flash-monitor-bench.md) W5 and W6 (maintainer,
 2026-11-04), so phase-529 could close on what runs without a bench.
 Implements the probe-runner row of

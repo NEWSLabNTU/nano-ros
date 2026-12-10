@@ -2,12 +2,12 @@
 
 **Tracking:** #6002
 
-**Status (2026-11-30). OPEN.** W1 to W4 and W6 to W8 are done; W5's stack
-statement is open; W9 is open; W10 to W12 are blocked on the Nano. No item
-waits on the proof-of-concept board any more: the user no longer has it, and
-its device runs are dropped (user ruling 2026-11-30). W10
-to W12 (the original Jetson Nano) are owned by nros 241; W2 to W9 by nros 175
-(manager assignment 2026-11-24). Makes a hosted Linux image for an embedded SoC running musl a
+Progress: see the tracking issue #6002
+
+History (2026-11-30): the proof-of-concept board's device runs are dropped,
+because the user no longer has it (user ruling 2026-11-30).
+
+Makes a hosted Linux image for an embedded SoC running musl a
 supported target: provisioned, built from an in-tree board, and run on the
 device, with no hand wiring.
 

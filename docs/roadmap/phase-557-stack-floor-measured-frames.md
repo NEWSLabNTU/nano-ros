@@ -2,8 +2,9 @@
 
 **Tracking:** #5892
 
-**Status (2026-11-26). OPEN: W1, W2, W2b, W3, W4, W5, W6, W7, W8 and W10
-are done, and so is W5b; W7f is dropped at its checkpoints; W3b and W9 are open.** This phase tracks the implementation of
+Progress: see the tracking issue #5892
+
+This phase tracks the implementation of
 [issue 2400](../issues/2400-stack-floor-from-measured-frames.md): one producer
 per target computes the floor of a thread's stack from the frames that thread
 runs, and every gate reads that producer instead of holding its own number.

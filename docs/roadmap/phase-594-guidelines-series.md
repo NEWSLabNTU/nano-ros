@@ -4,7 +4,8 @@
 
 Tracking issue: [#5209](https://github.com/NEWSLabNTU/nano-ros/issues/5209).
 
-**Status (2026-12-01). OPEN: W0 done; W1+W2, W3, W4 and W5 built (154 guidelines; the W4 and W5 CLAUDE.md blocks applied on the user's approval), and W6's and W7's gates, in review; W8 open.**
+Progress: see the tracking issue #5209
+
 Implements [RFC-0147](../design/0147-guidelines-series.md). Lands after the
 nros12 cut, unless 243 rules otherwise.
 

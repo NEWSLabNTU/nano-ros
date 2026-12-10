@@ -2,7 +2,9 @@
 
 **Tracking:** #5917
 
-**Status (2026-11-17). Design approved; W1 done, W2 next.** Implements the
+Progress: see the tracking issue #5917
+
+Implements the
 amendment "build arguments" (D7–D9) of
 [RFC-0117](../design/0117-cli-command-tiers.md). The user approved it as
 revised after review on 2026-11-17. The review kept D7–D9 and moved build

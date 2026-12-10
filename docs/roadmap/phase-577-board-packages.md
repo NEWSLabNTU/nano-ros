@@ -2,8 +2,9 @@
 
 **Tracking:** #5953
 
-**Status (2026-11-18). OPEN: design in review; no item started. Owner: nros
-241.** Opened by the user's approval on 2026-11-18 of an Arduino-like board
+Progress: see the tracking issue #5953
+
+Opened by the user's approval on 2026-11-18 of an Arduino-like board
 experience: switch boards with one line, and let a board package carry
 everything needed to build, link, configure, flash, run and monitor. Implements
 [RFC-0135](../design/0135-board-packages.md).

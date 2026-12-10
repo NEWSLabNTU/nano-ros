@@ -74,6 +74,36 @@ def mapped_item_errors(text):
     return errors
 
 
+# A mapped doc's doc-level pointer (manager ruling 2026-12-10, extending the
+# user's 2026-12-02 ruling): ONE fixed line under the Tracking line, and no
+# prose status anywhere, bold (`**Status (...)...**`, `**Status**: ...`) or
+# plain (`Status: ...`, `Status (...), kept for history: ...`). A dated status
+# paragraph is a live status that goes stale; a decision it recorded is kept
+# as `History (<date>): ...`. `scripts/issues/strip-doc-status.py` does the
+# rewrite.
+PROGRESS_LINE = "Progress: see the tracking issue #{n}"
+PROGRESS_RE = re.compile(r"^Progress: see the tracking issue #(\d+)\s*$", re.M)
+PROSE_STATUS_RE = re.compile(r"^(?:\*\*)?Status\b.*$", re.M)
+
+
+def mapped_doc_errors(text):
+    """Errors for a MAPPED doc's prose: a status paragraph, or a Progress line
+    that is missing or names another issue than the Tracking line."""
+    errors = []
+    for m in PROSE_STATUS_RE.finditer(text):
+        line = text.count("\n", 0, m.start()) + 1
+        errors.append(f"line {line}: a prose status (`{m.group(0)[:40]}`) in a doc with a "
+                      f"Tracking line; the tracking issue is the live status, so replace it "
+                      f"(a decision it records stays as `History (<date>): ...`; "
+                      f"scripts/issues/strip-doc-status.py does the rewrite)")
+    want = tracking(text)
+    have = [int(n) for n in PROGRESS_RE.findall(text)]
+    if want and have != want[:1]:
+        errors.append(f"wants exactly one line `{PROGRESS_LINE.format(n=want[0])}`, "
+                      f"has {len(have)}" + (f" naming #{', #'.join(map(str, have))}" if have else ""))
+    return errors
+
+
 def strip_item_status(text):
     """(text with every work item's `- **Status:**` line removed, how many).
 

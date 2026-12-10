@@ -2,7 +2,8 @@
 
 **Tracking:** #5989
 
-**Status (2026-12-10). COMPLETE: W0-W18 are done; W3, the last, closed with its two RFC-0140 G6 runs on built images. Design accepted by the user 2026-11-19.**
+Progress: see the tracking issue #5989
+
 Implements [RFC-0140](../../design/0140-configuration-registry.md) as widened on
 2026-11-19: one registry with three row kinds (knob, statement, env) and many
 contributors; one naming rule with a lint; the 88 settings that break it

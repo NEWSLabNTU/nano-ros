@@ -2,32 +2,17 @@
 
 **Tracking:** #5804
 
-**Status (2026-11-23). IN PROGRESS. Owner: the ASI port session ("ASI
-port").** Since 2026-11-23 this is THE island phase: every nano-ros issue and
+Progress: see the tracking issue #5804
+
+Since 2026-11-23 this is THE island phase: every nano-ros issue and
 missing feature the safety island (autoware-safety-island fork) needs for its
 migration to nano-ros is a row of
 [The island port's needs](#the-island-ports-needs-2026-11-23) below, either a
-work item here (I36-I52, T4) or a "tracked by" line naming where it lives.
-I45 landed on the island (2026-11-23). The open items, in order: I50, I51,
-I52, I36, I37, I38, I41, I49, I43, I44, I40, I39, I46, I47, I48; I42 and
-then I26's island switch; T4 after each. T2, T3 and D4's on-board check below are older and stay open. Done
-means the island's branch `nano-ros-next` drops the workaround each row
-names. Items are claimed with a `/claim` comment on their work-item issue.
+work item here or a "tracked by" line naming where it lives. Done means the
+island's branch `nano-ros-next` drops the workaround each row names. Items are
+claimed with a `/claim` comment on their work-item issue.
 
-Before that, **Status (2026-10-24). IN PROGRESS -- D1-D4 decided, I1-I8 landed; T2 and
-T3 wait on the island's board.** Refreshed 2026-10-24: D2/I3 and the first half
-of I8 had already landed under phase-474 I5 and issue 1534's configure warning,
-and most issues the 2026-10-05 text cited as open are resolved (T1). What is
-left needs the S32K344 and the island tree: the fresh-worktree and island
-`image-facts` re-run (T2), the stated-below-derived build of the island image
-(T3), and on-board confirmation of D4's epoch. I8 is complete (2026-11-20):
-phase-474 T3 closed issue 1534 with a configure refusal instead of a new
-default, so the help text is where the pair stays. I9-I11 were added 2026-11-15, from the island's GitHub reports:
-the CMake road's image `profile` (I9), then a generated Zephyr app's package
-closure and its workspace Zephyr modules (I10 and I11, issue 2594, option A,
-done).
-
-Originally (2026-10-05, PROPOSED). Records the
+This phase records the
 nano-ros half of the developer-experience gaps the Autoware safety island
 (simple-autoware-safety-island) met while building, flashing and running its
 RTSS@Work 2026 demo on an NXP S32K344. The runtime findings of the same demo
@@ -509,7 +494,7 @@ planned is therefore not built, and the help text carries the pair for good:
 
 ### I9 -- an image's `profile` reaches the CMake road
 
-**Status: DONE (2026-11-15).** [Issue 2593](../issues/archived/2593-cmake-road-drops-image-profile.md),
+[Issue 2593](../issues/archived/2593-cmake-road-drops-image-profile.md),
 GitHub #3899. `[image.<id>] profile` is read only on the cargo road, and
 `nros build` configures every non-posix CMake image as Release. The profile is
 read through the CMake road's image facts. It maps to `CMAKE_BUILD_TYPE` and
@@ -519,7 +504,7 @@ coordinate. A value that maps to neither is refused, naming
 
 ### I10 -- a generated Zephyr app adds the image's whole package closure
 
-**Status: DONE (2026-11-15).** [Issue 2594](../issues/archived/2594-zephyr-generated-app-no-workspace-kconfig.md),
+[Issue 2594](../issues/archived/2594-zephyr-generated-app-no-workspace-kconfig.md),
 GitHub #3906, ruled option A on 2026-11-15, and this item is its
 prerequisite. `builder/west_app.rs` `add_subdirectory`'d only the node
 packages the launch file names. `launch_closure` in `cmd/build.rs` now returns
@@ -532,7 +517,7 @@ seed read the same closure.
 
 ### I11 -- a workspace package that is a Zephyr module brings its Kconfig
 
-**Status: DONE (2026-11-15).** Issue 2594, option A. `builder/west_app.rs`
+Issue 2594, option A. `builder/west_app.rs`
 reads each closure package's `zephyr/module.yml` and appends the package to
 `ZEPHYR_EXTRA_MODULES` before `find_package(Zephyr)`; a module whose CMake is
 the package's own is not added twice. The ruling: a package in the image's closure (I10)
@@ -547,7 +532,7 @@ Zephyr module).
 
 ### I12 -- configure and the model gate agree on a stale model
 
-**Status: DONE (2026-11-15).** [Issue 2598](../issues/archived/2598-launch-param-file-not-a-model-input.md),
+[Issue 2598](../issues/archived/2598-launch-param-file-not-a-model-input.md),
 GitHub #3923. `nros configure` decided a model was current by its own stamp,
 while every consumer asked the model gate, so a model the gate refused as
 stale was never re-resolved and only `rm -rf build` cleared it. The configure
@@ -558,7 +543,7 @@ It is fixed in play_launch `191d949f`, pinned here in dd571ca75f.
 
 ### I13 -- a Rust package in a mixed image needs no registration of its own
 
-**Status: DONE (2026-11-15), option A.** [Issue 2599](../issues/archived/2599-mixed-image-rust-package-needs-cmake-registration.md),
+[Issue 2599](../issues/archived/2599-mixed-image-rust-package-needs-cmake-registration.md),
 GitHub #3857. The CMake registration a Rust package needed in a mixed image
 restated its `[[component]]` row. It is now derived from the row
 (`builder/cargo_node.rs`, one rule for the native CMake root and the Zephyr
@@ -568,7 +553,7 @@ longer writes the shim.
 
 ### I14 -- each model is resolved for the target its images run on
 
-**Status: DONE (2026-11-15).** [Issue 2601](../issues/archived/2601-resolve-ignores-image-target-platform-file.md).
+[Issue 2601](../issues/archived/2601-resolve-ignores-image-target-platform-file.md).
 `nros configure` resolved every model for the resolver's default `posix`, so
 a Zephyr image's `<stem>.system.zephyr.yaml` was never read. rlm v0.3.22 moved
 the supervision terms into that file, so this had a deadline: the island kept
@@ -579,7 +564,7 @@ warning.
 
 ### I15 -- a generated Zephyr app keeps its workspace modules
 
-**Status: DONE (2026-11-15).** [Issue 2609](../issues/archived/2609-zephyr-app-workspace-module-lost-to-cache.md),
+[Issue 2609](../issues/archived/2609-zephyr-app-workspace-module-lost-to-cache.md),
 GitHub #3948. I11's modules were appended to a normal variable, and Zephyr
 reads the `-DZEPHYR_EXTRA_MODULES` cache entry `nros build` passes before it,
 so a workspace module never reached Kconfig. The app now adds its modules to
@@ -587,7 +572,7 @@ that cache entry.
 
 ### I16 -- a generated Zephyr app finds the workspace's message packages
 
-**Status: DONE (2026-11-15).** [Issue 2610](../issues/archived/2610-zephyr-app-misses-workspace-msg-packages.md),
+[Issue 2610](../issues/archived/2610-zephyr-app-misses-workspace-msg-packages.md),
 GitHub #3952. The CMake root puts the workspace's `src/` on
 `NROS_INTERFACE_SEARCH_PATH`; the generated Zephyr app did not, so its
 configure missed the workspace's message packages. Both generators now emit
@@ -595,7 +580,7 @@ one block (`cmake_root::interface_search_path_cmake`).
 
 ### I17 -- a sibling package's param file does not make the model unusable
 
-**Status: DONE (2026-11-15).** [Issue 2615](../issues/archived/2615-model-gate-refuses-sibling-param-file.md).
+[Issue 2615](../issues/archived/2615-model-gate-refuses-sibling-param-file.md).
 I12 made a `<param from>` file a model input. A file in a sibling package can
 only be recorded as an absolute path, and the model check refused every
 absolute path, so the island stopped building. Only an absolute path under the
@@ -603,7 +588,7 @@ bringup is the legacy non-portable shape now; a sibling input is hash-checked.
 
 ### I18 -- the knob delivery check refuses a build after link
 
-**Status: DONE (2026-11-16).** [Issue 2618](../issues/archived/2618-knob-delivery-check-false-mismatch-after-link.md).
+[Issue 2618](../issues/archived/2618-knob-delivery-check-false-mismatch-after-link.md).
 The check now compares both sides in one spelling and leaves a stated value
 to configure, which already reports it against the derivation. The island's
 `board-build` rerun advice is the island's to fix.
@@ -613,7 +598,7 @@ is flagged. The ELF is still produced.
 
 ### I19 -- a declaration past the parameter store's capacity stops the boot
 
-**Status: DONE (2026-11-16).** [Issue 2634](../issues/archived/2634-param-store-full-declare-silently-uses-default.md),
+[Issue 2634](../issues/archived/2634-param-store-full-declare-silently-uses-default.md),
 GitHub #4018. `rclcpp::Node::declare_parameter<T>` returned the code default
 when the store was full, so a launch value was lost in silence and the
 island's controller (149 parameters) depended on a hand-counted
@@ -625,7 +610,7 @@ deriving it from the census is not done.
 
 ### I20 -- a list parameter from a param file arrives as an array
 
-**Status: DONE (2026-11-16).** [Issue 2638](../issues/archived/2638-launch-list-param-flattened-to-string.md).
+[Issue 2638](../issues/archived/2638-launch-list-param-flattened-to-string.md).
 The bake wrote a list as `a,b,c` and the image read it as one string, so the
 island's MPC rate-limit lists reached the controller as strings. A list is now
 baked as YAML flow text and seeded as an array of its element type; a list
@@ -633,7 +618,7 @@ ROS refuses is refused, and `[]` seeds nothing.
 
 ### I21 -- `RCLCPP_*_THROTTLE` on the clock argument, and `_ONCE` / `_SKIPFIRST`
 
-**Status: DONE (2026-11-16).** [Issue 2636](../issues/archived/2636-rclcpp-throttle-once.md),
+[Issue 2636](../issues/archived/2636-rclcpp-throttle-once.md),
 GitHub #4010. The island's vendored controller files log through
 `RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), ms, ...)`, which was refused,
 and use `_ONCE`, which did not exist. The throttle now reads the `clock`
@@ -645,7 +630,7 @@ per-site static state. The island's own `std::map` throttle can go.
 
 ### I22 -- `ros2 param list` and `ros2 param dump` see every parameter
 
-**Status: DONE (2026-11-16).** [Issue 2639](../issues/archived/2639-list-parameters-silently-caps-at-64.md).
+[Issue 2639](../issues/archived/2639-list-parameters-silently-caps-at-64.md).
 `list_parameters` stopped at the generated message's 64 names and said
 nothing, so the island's controller listed 64 of its 149 parameters, and
 `get_parameters` refused the request `dump` sends for all of them. Both now
@@ -657,7 +642,7 @@ node, not `/alpha`, whose list the ros2_cli parity cases compare with stock
 
 ### I23 -- board-facts resolves a workspace board as `nros build` does
 
-**Status: DONE (2026-11-16).** [Issue 2637](../issues/archived/2637-board-facts-misses-workspace-boards.md).
+[Issue 2637](../issues/archived/2637-board-facts-misses-workspace-boards.md).
 `nros dev image board-facts` loaded the checkout's board catalog alone, so a
 board package the workspace carries resolved for `nros build` and failed in
 the west configure it spawns; the island exported `NROS_EXTRA_BOARD_PATH` to
@@ -665,7 +650,7 @@ get past it. Every verb now asks one lookup, `cmd::board::catalog_for_dir`.
 
 ### I24 -- a build dir follows the `nros` that builds it
 
-**Status: DONE (2026-11-16).** [Issue 2652](../issues/archived/2652-codegen-tool-cache-outlives-invoker.md)
+[Issue 2652](../issues/archived/2652-codegen-tool-cache-outlives-invoker.md)
 (GitHub #4067). A build dir configured once by the in-tree CLI kept that
 binary as `_NANO_ROS_CODEGEN_TOOL` after a release `nros build` ran into it,
 and the configure failed "in-tree nros CLI is STALE"; the island passed
@@ -676,7 +661,7 @@ tool whose `--codegen-version` the tree does not accept.
 
 ### I25 -- a PATH change does not rebuild the launch resolver
 
-**Status: DONE (2026-11-17).** [Issue 2660](../issues/archived/2660-pyo3-rebuilds-on-path-change.md).
+[Issue 2660](../issues/archived/2660-pyo3-rebuilds-on-path-change.md).
 With `PYO3_PYTHON` unset, pyo3-build-config registers PATH as a rebuild
 trigger, so `just setup-launch-resolve` rebuilt pyo3-ffi and the resolver
 (about 30 s on CI) whenever PATH differed, as it does for a consumer that puts
@@ -687,7 +672,6 @@ pyo3-ffi.
 
 ### I26 -- a toolchain pin can name a commit or a checkout
 
-**Status: DONE in nano-ros (2026-11-20); the island's switch is its own.**
 [Issue 2645](../issues/archived/2645-toolchain-pin-cannot-name-a-commit.md)
 (GitHub #4006). `nros-toolchain.toml` pins a release only, so the island,
 which tracks main, vendors nano-ros, builds the CLI itself and sets
@@ -702,7 +686,7 @@ pin the island drops both its CLI build and the skip.
 
 ### I27 -- an SDK Eigen 3.4 that builds on arm-none-eabi
 
-**Status: WONTFIX (user ruling 2026-11-17).** [Issue 2646](../issues/archived/2646-sdk-eigen-for-arm-none-eabi.md)
+[Issue 2646](../issues/archived/2646-sdk-eigen-for-arm-none-eabi.md)
 (GitHub #4013). Eigen 3.4's `psincos` does not compile where newlib's
 `int32_t` is `long`; the island patches a copy of the host's Eigen. nano-ros
 does not ship patched general-purpose C++ libraries: a user brings and
@@ -716,7 +700,7 @@ FreeRTOS toolchain, held by `just check hosted-cxx-opt-in`.
 
 ### I28 -- a string array's element count is its own bound
 
-**Status: DONE (2026-11-17).** [Issue 2647](../issues/archived/2647-param-slot-sized-by-string-array.md).
+[Issue 2647](../issues/archived/2647-param-slot-sized-by-string-array.md).
 A store slot is as large as its largest value, the string array, and that was
 the product of the string length and the ARRAY length. So an image with a
 `string` and a `double_array`, and no string array, paid 32 x 256 B in every
@@ -727,7 +711,7 @@ arena) and 2650 (the per-slot description).
 
 ### I29 -- an application trace marker through the installed sink
 
-**Status: DONE (2026-11-16).** [Issue 2641](../issues/archived/2641-app-trace-marker.md),
+[Issue 2641](../issues/archived/2641-app-trace-marker.md),
 GitHub #4009. `rclc_trace_marker(id, arg)`, `rclcpp::trace_marker` and
 `nros::trace_marker::emit_app_marker` emit an application event through the
 installed callback trace sink, on the executor events' path. Application ids
@@ -737,7 +721,7 @@ ThreadX need a sink the application installs.
 
 ### I30 -- a board build's executable that is not an image
 
-**Status: DONE (2026-11-17).** [Issue 2678](../issues/archived/2678-plain-executable-opt-out-on-a-board.md),
+[Issue 2678](../issues/archived/2678-plain-executable-opt-out-on-a-board.md),
 GitHub #4016. On a board every `add_executable` is an image (phase-518), so
 the island's SocketCAN test driver set the private
 `_NROS_IN_IMAGE_ADD_EXECUTABLE` to keep the builtin.
@@ -746,7 +730,7 @@ builtin on every platform, marked `NROS_PLAIN_EXECUTABLE`.
 
 ### I31 -- a board network file on a Zephyr image
 
-**Status: DONE (2026-11-17).** [Issue 2679](../issues/archived/2679-zephyr-board-network-file-net-config.md),
+[Issue 2679](../issues/archived/2679-zephyr-board-network-file-net-config.md),
 GitHub #4011. A board network file was refused on Zephyr, so the island stated
 its address in its own Kconfig symbols and waited for DHCP by hand. A Zephyr
 board now declares its interface in `[board.net]` (`fvp-aemv8r-smp`,
@@ -759,7 +743,7 @@ DDS image is not refused.
 
 ### I32 -- variants of one host may share a static address
 
-**Status: DONE (2026-11-22).** [Issue 2690](../issues/archived/2690-image-alternatives.md),
+[Issue 2690](../issues/archived/2690-image-alternatives.md),
 [RFC-0136](../design/0136-image-alternatives.md), built in
 [phase-586](phase-586-image-alternatives.md). The island builds its TAP
 image four ways (`fvp-tap`, `-stats`, `-trace`, `-trace-ring`), all at

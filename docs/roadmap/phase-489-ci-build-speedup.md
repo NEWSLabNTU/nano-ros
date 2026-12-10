@@ -2,43 +2,9 @@
 
 **Tracking:** #5812
 
-**Status (2026-11-17). OPEN on two runner-side items: W2 and W6 are BLOCKED
-on runner capacity and a pinned CI re-run. Every other item is DONE, and W7
-is DROPPED.** The required gate is back under W1's target:
-`gate.yml` on `merge_group` has a median of 20.1 min (range 16.1–37.5) over
-the 20 successful runs after W8's last part landed (41874153706 …
-41931428840, 2026-11-04/05), against 37.1 min before W8. Measured as below:
-`createdAt` to `updatedAt` per run, jobs from `gh run view <id> --json jobs`.
-The critical path is now split between two jobs of about the same length,
-`check / template-copy-out [zephyr]` (median 19.5 min, longest in 14 of 20)
-and `check / cli-tests + node-std-tests + launch-resolve-fresh` (19.1 min,
-longest in the other 6). W1, W3 and W8's time target are met; W8's
-"not the longest job in most runs" half is not, and is not worth chasing
-(see W8). W4 met its acceptance on a hit and halved the miss path. W5's CI
-acceptance is still not met: `check / fast` has a merge-group median of
-12.1 min against the 6-min target. W2 is OFF (`NROS_GATE_SELF_HOSTED`
-unset), and only one self-hosted runner is registered
-(`nano-ros-runner-newslab-118-server`), so it stays off. W6 met its acceptance
-locally; its CI no-change number is still unmeasured. W7 is moot because its
-runner is no longer registered. Issues 2219, 2223, 2239, 2240 and 2254
-are resolved.**
+Progress: see the tracking issue #5812
 
-Status (2026-11-03), kept for history: the required gate had regressed to a
-37.1 min `merge_group` median (range 24.4–41.5, runs 41381715200 …
-41496872163, 2026-11-02), with `check / template-copy-out` the critical path
-in every run (job median 36.9 min). It had joined the merge queue on
-2026-10-17 (eda59e4126, issue 1453), after this phase's last measurement. W8
-was opened for it.
-
-Status (2026-10-15), kept for history: W1 and W3 met their acceptance; W4 met
-it on a hit and cut the miss path by half; W5 landed, CI acceptance NOT met (PR
-hit rate measured, 93.7 %; main's warm job was being cancelled, fixed in PR
-#2200); W2 landed and was switched OFF again after a three-hour trial starved
-the merge queue (PR #2177 since routed `check-cli-tests` and added its image
-row, still off); W6 met its acceptance locally (869 s / 875 s no-change
-re-runs, 9.2 % of 9479 s cold; PRs #2170 and #2248), the CI second-run number
-pending on free runners; W7 handed to the runner operators.
-Each item's own section has the post-merge numbers. The numbers below were measured from the GitHub Actions API over 2026-10-09 to 2026-10-10. They are
+The numbers below were measured from the GitHub Actions API over 2026-10-09 to 2026-10-10. They are
 the baseline every work item is judged against. Implements no new RFC
 decision. It continues the cost work of
 [phase-353](archived/phase-353-build-and-fixture-cost.md),

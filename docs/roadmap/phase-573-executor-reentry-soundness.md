@@ -2,7 +2,9 @@
 
 **Tracking:** #5928
 
-**Status (2026-11-25). OPEN: W1, W2, W2b, W3, W4 and W5a-W5e are done, which resolves issue 2675; W6 is open.** Fixes
+Progress: see the tracking issue #5928
+
+Fixes
 [issue 2675](../issues/archived/2675-callback-reentry-aliases-executor.md) by amending
 [RFC-0108](../design/0108-executor-preemption-levels.md) ("Re-entry from a
 callback"). Ahead of [phase-572](archived/phase-572-rust-component-graph-query.md),

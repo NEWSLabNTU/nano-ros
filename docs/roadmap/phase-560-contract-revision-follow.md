@@ -2,10 +2,9 @@
 
 **Tracking:** #5904
 
-**Status (2026-11-13). W1-W5 DONE** (rlm v0.3.15, play_launch v0.32.0,
-#3745); W6 and W7 BLOCKED on releases not yet tagged; W8 DONE (every level
-charged since #3758); W9 (the CAN frame driver, RFC-0132) OPEN, RFC accepted
-2026-11-17, W9.a, W9.b, W9.c, W9.d and W9.e DONE. nano-ros's
+Progress: see the tracking issue #5904
+
+nano-ros's
 share of two play_launch phases: phase 103 (defects the contract grammar review found in shipped
 behaviour) and phase 104 (the grammar revision itself). The design of
 record is rlm `docs/design/grammar-revision/` (an overview and one file per

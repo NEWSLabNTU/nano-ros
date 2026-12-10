@@ -2,10 +2,8 @@
 
 **Tracking:** #5919
 
-**Status (2026-11-26). OPEN: W1, W3 and W7 are done; W2, W4, W5 and W6 are
-largely merged, each with one part open; W8–W10 are open.
-The user approved the design on 2026-11-17; recording a reason per derived
-value is [phase-570](phase-570-derived-value-reasons.md).**
+Progress: see the tracking issue #5919
+
 Implements [RFC-0133](../design/0133-discoverability.md). The request came
 from the user through the manager on 2026-11-17: a discoverability campaign
 in the style of `ros2 pkg list` and `ros2 interface list`, plus dynamic

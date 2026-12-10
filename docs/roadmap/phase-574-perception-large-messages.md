@@ -2,7 +2,9 @@
 
 **Tracking:** #5930
 
-**Status (2026-11-26). OPEN: W2 and W3 started. Owner: nros 241 (W2 and W3: nros 175).** Opened by the
+Progress: see the tracking issue #5930
+
+Opened by the
 user's ruling of 2026-11-17: "Approve your study and have a phase doc. Be aware
 of the scope. The nano-ros includes a board only if it meets a support
 criteria. We may place board support package in the user project. My idea is

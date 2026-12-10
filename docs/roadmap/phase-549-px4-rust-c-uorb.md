@@ -2,7 +2,9 @@
 
 **Tracking:** #5858
 
-**Status (2026-11-10). NOT STARTED.** Opened to record the gap the
+Progress: see the tracking issue #5858
+
+Opened to record the gap the
 three-language ruling leaves on PX4: an in-firmware nano-ros module on PX4 can
 be written only in C++ today. Work items and acceptance only; no design is
 chosen and no work is claimed. Each work item is claimed with

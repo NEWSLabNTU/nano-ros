@@ -2,14 +2,12 @@
 
 **Tracking:** #5866
 
-**Status (2026-11-18). IN PROGRESS: W0–W7 are done; W8 (arm64, on a
-self-hosted runner per the user's 2026-11-18 ruling) is in progress.** The first release to publish the image is `0.6.0-nros9`
-(W4); `0.6.0-nros10` published `starter` and, on dispatch, `starter-zephyr`
-(W3), and a second publish of `0.6.0-nros10` was refused (W4). Work for
+Progress: see the tracking issue #5866
+
+Work for
 [RFC-0127](../design/0127-starter-image.md): option B (D1's structure, D4,
 D5's recipe) ruled 2026-11-11, and every remaining question on 2026-11-12
-("Take your advice on RFC-0127"), each recommendation taken. W0, W1, W2 and W7
-are done. The first push to `ghcr.io/newslabntu/nano-ros-starter` and the
+("Take your advice on RFC-0127"), each recommendation taken. The first push to `ghcr.io/newslabntu/nano-ros-starter` and the
 first tag go through the release flow (W4), never by hand from a session.
 Supersedes [phase-523](phase-523-education-labs-adoption-probes.md) W2 (the
 instructor image and the semester pin): the instructor image is now one
@@ -32,7 +30,7 @@ image that deliberately bakes no store, and two hand-written CI images.
 ### W0 — Rule RFC-0127
 
 
-Status: DONE (2026-11-12). Option B ruled 2026-11-11, the rest 2026-11-12;
+Option B ruled 2026-11-11, the rest 2026-11-12;
 RFC-0127 rewritten from shape to decisions with a ruling recorded per
 question, D7's budget derived from Q9's link, and the PROVISIONAL marks
 dropped from the generator.
@@ -44,7 +42,7 @@ Acceptance: RFC-0127 status `Stable`, or a ruling recorded per question.
 ### W1 — The generator becomes a shared library
 
 
-Status: DONE (349dd028da). `scripts/ci/lib/image-context.sh`; the runner's
+`scripts/ci/lib/image-context.sh`; the runner's
 context is held by `check-runner-context-golden`.
 
 Gate: none (Q7 ruled by B). Split `scripts/ci/runner-container.sh` into a library that writes
@@ -62,7 +60,7 @@ the image.
 ### W2 — The `starter` target
 
 
-Status: built and accepted LOCALLY (2026-11-11) against release `0.6.0-nros8`,
+Measured (2026-11-11) against release `0.6.0-nros8`,
 with `scripts/ci/starter-image.sh`: 1.22 GB compressed (budget 2 GB), 4.3 GB
 raw. The image's last step rebuilds the Linux Rust and FreeRTOS C first
 projects with networking removed, so a finished build has shown the offline
@@ -99,7 +97,7 @@ Gate: Q4, ruled 2026-11-12: on dispatch. `starter` plus the Zephyr SDK and the a
 Acceptance: built on dispatch; a Zephyr native_sim talker builds offline in
 it; compressed size printed and under 5 GB.
 
-Status: written (2026-11-12). The stage's Zephyr steps are the `probe=`
+The stage's Zephyr steps are the `probe=`
 blocks 30/32/34/36 of `book/src/starters/zephyr-native-sim.md`, extracted
 when the context is written (`_nros_starter_zephyr_steps`, each rewrite
 exact-once), so the image cannot drift from the page. It warms the native_sim
@@ -136,7 +134,6 @@ Acceptance: a dispatch release publishes `<ver>`; a second publish of the
 same `<ver>` is refused (immutability, RFC-0127 D5 guarantee 1); `latest`
 does not move until W5 passes.
 
-Status: written (2026-11-12), first run at the next release.
 `.github/workflows/starter-image.yml`, called by `release-nros.yml` after a
 published release, builds `starter` from the release's own tag and pushes
 the immutable `<ver>`; `starter-zephyr` (`<ver>-zephyr`) and a semester
@@ -179,7 +176,6 @@ built and run offline. Over the time or size budget is red.
 Acceptance: the track is `probe=`-tagged, runs in `host-tests.yml` (was `probe.yml`), prints the
 pull time and the compressed size, and `latest` moves only on its green.
 
-Status: written (2026-11-12), first run at the next release.
 `just probe image <ref> [pull=1]` (`scripts/probe/verify-starter-image.sh`):
 the compressed size against the budget (the registry's layer sizes with
 `pull=1`) with the room's pull time for Q9's link printed beside it, the
@@ -216,7 +212,7 @@ Gate: Q3, ruled 2026-11-12. Documented in the book:
 
 Acceptance: each recipe is a probe-tagged book block that a probe runs.
 
-Status: written (2026-11-12). `book/src/start/starter-image.md` ("Use the
+`book/src/start/starter-image.md` ("Use the
 starter image", after Install): newcomer, course (devcontainer.json by
 digest, pull before the session), no network (`docker save`/`load`), and the
 derived image with the four guarantees. `nros doctor` gains a `container`
@@ -232,7 +228,7 @@ run).
 ### W7 — The customer `FROM` recipe
 
 
-Status: the recipe is `docker/starter-recipe/Dockerfile`, which adds a board
+The recipe is `docker/starter-recipe/Dockerfile`, which adds a board
 and a ROS 2 package (`nav_msgs`, which the starter does not ship; the probe
 refuses a package the starter already has, since installing it proves
 nothing). The recipe lives outside `ci/docker/`, because it is a customer

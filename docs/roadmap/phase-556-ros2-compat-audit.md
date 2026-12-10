@@ -2,25 +2,12 @@
 
 **Tracking:** #5889
 
-**Status (2026-12-04). IN PROGRESS: W0 to W7, W9 to W12 and W14 to W17
-are done; W8, W13 and W18 are open.** A first by-hand measurement of W2 to W6
-found three gaps (W10 to W12), each held by an expected-failure test; W10,
-W11 and W12 are fixed and their tests are the plain check now. A second
-measurement (W4 to W6, 2026-11-18) found one more gap, the unstated deadline,
-lifespan and liveliness of the zenoh graph token, fixed in W6. W13's question
-was ruled by the user on 2026-11-13 (option (c)); what it still owes is the
-step 5 RAM measurement. W4 closed on 2026-12-04 under W11's ruling: its last
-difference is by design.
-**Update (2026-12-04): W16 and W17 are done.** The W2 to W6 queries run on
-Cyclone DDS and XRCE-DDS (`ros2_cli_parity_dds_interop`). XRCE answers as
-stock does. Cyclone does too, except that its workspace images have none of
-the default node interfaces (W18, held by expected-failure tests).
-**Update (2026-11-19): W2 and W7 are done.** W2's last queries (a set of an
-undeclared name and of the wrong type, `/parameter_events` content,
-`ros2 param load`, C and C++ nodes) are tests. By user ruling the same day,
-every parameter refusal reason follows rclcpp's wording, and the reason tests
-compare against an rclcpp node; that closed the one new gap,
-[issue 2731](../issues/archived/2731-param-set-undeclared-reason.md).
+Progress: see the tracking issue #5889
+
+History (2026-11-13): the user ruled W13's question, option (c).
+
+History (2026-11-19): by user ruling, every parameter refusal reason follows
+rclcpp's wording, and the reason tests compare against an rclcpp node.
 
 The user's goal is to "ensure the interface compatibility among nano-ros and
 stock ROS 2". This phase measures it: a nano-ros node and a stock `rclcpp`

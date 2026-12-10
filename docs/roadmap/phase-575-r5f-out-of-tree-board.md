@@ -2,7 +2,8 @@
 
 **Tracking:** #5938
 
-**Status (2026-11-17). OPEN: W1–W7 are open and assigned; nothing is built yet.**
+Progress: see the tracking issue #5938
+
 Owners per item, assigned by the manager on 2026-11-17. Filed from a downstream
 project that runs nano-ros on the Cortex-R5F cores of a TI TDA4VH (J784S4)
 EVM, under FreeRTOS, with lwIP over TI's Enet LLD.

@@ -2,8 +2,9 @@
 
 **Tracking:** #5907
 
-**Status (2026-11-26). OPEN: W1, W2, W3, W4, W8 and W10 done; W5, W6, W7 and
-W9 open (audited against main 2026-11-26). Owner: nros 142.** Opened by
+Progress: see the tracking issue #5907
+
+Opened by
 the user's ruling on phase-555's platform-board-rtos brief (P5 (a), 2026-11-14):
 "open a phase for [RFC-0111](../design/0111-image-framework-axis.md)'s seven
 steps, with [RFC-0112](../design/0112-framework-support-tiers.md) D5 as one of

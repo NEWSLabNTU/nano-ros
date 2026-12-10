@@ -2,8 +2,7 @@
 
 **Tracking:** #6008
 
-**Status (2026-11-27). OPEN: W1, W2, W3, W4, W6 and W8 done (W2, W3 and W4 confirmed
-2026-11-27 from the runs named in their sections); W5 and W7 as their sections say.**
+Progress: see the tracking issue #6008
 
 ## Why
 

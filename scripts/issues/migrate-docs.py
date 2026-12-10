@@ -118,7 +118,11 @@ def add_tracking(text: str, number: int) -> tuple[str, str]:
     m = TITLE.search(text)
     if not m:
         return text, "has no `# ` title line to put the Tracking line under"
-    return text[:m.end()] + f"\n**Tracking:** #{number}\n" + text[m.end():], "added"
+    # The Tracking line and the doc-level pointer the gate wants beside it
+    # (phase_doc.PROGRESS_LINE); a prose status the doc still carries is left
+    # to scripts/issues/strip-doc-status.py, which keeps a decision as History.
+    return (text[:m.end()] + f"\n**Tracking:** #{number}\n\n"
+            + f"Progress: see the tracking issue #{number}\n" + text[m.end():]), "added"
 
 
 def migrate_issue_file(text: str, number: int, repo_url: str = REPO_URL) -> str:

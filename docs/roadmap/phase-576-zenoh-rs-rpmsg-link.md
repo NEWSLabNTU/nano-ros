@@ -2,8 +2,9 @@
 
 **Tracking:** #5945
 
-**Status (2026-11-18). OPEN: no item started; W3 onward waits on phase-575 W4
-step 1. Owner: unassigned.** Opened by the user's ruling of 2026-11-18: "Have
+Progress: see the tracking issue #5945
+
+Opened by the user's ruling of 2026-11-18: "Have
 Zenoh-rs follow-up in a proper phase."
 
 Each item is one PR, claimed with a `/claim` comment on its work-item issue before it starts.

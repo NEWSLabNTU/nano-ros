@@ -2,11 +2,9 @@
 
 **Tracking:** #5211
 
-**Status (2026-12-05). OPEN: approved by the user 2026-12-02. Done: W3 (labels, `/claim`),
-W9 (first-pass review), W10 (axoupdater, not adopted). Landed in part: W1 and W2 (`just ci
-quick`), W4 (disk floor and sweep), W5 (empty workspace per job), W6 (the shared cache), W7
-(the quarantine on every lane). Done since: W8 (scheduled-lane triage, 2026-12-08) and W11i (the sub-issue planner, 2026-12-05). The user approved the migration's
-dry run 2026-12-05; W11e creates the issues.** Implements
+Progress: see the tracking issue #5211
+
+Implements
 [RFC-0149](../design/0149-dev-ci-workflow.md). Tracking issue: [#5211](https://github.com/NEWSLabNTU/nano-ros/issues/5211); this doc and
 the RFC are [#5198](https://github.com/NEWSLabNTU/nano-ros/issues/5198).
 **Owners:** nros 118 (CI) leads; nros 139, nros 142, nros 175, nros 241 and nros 243 own the

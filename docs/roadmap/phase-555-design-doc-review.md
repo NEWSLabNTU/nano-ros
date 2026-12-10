@@ -2,10 +2,7 @@
 
 **Tracking:** #5884
 
-**Status (2026-11-26). OPEN: W0 done (the inventory and its candidate pairs);
-W1, W2 and W3 in progress; W4 not started. Audited against main 2026-11-26:
-eight live RFCs written after the review (0059, 0129-0133, 0136, 0137) have
-no `area:`, and two still read `Accepted`, so W1's acceptance is not met.**
+Progress: see the tracking issue #5884
 
 User request, 2026-11-12, verbatim: "Have a design doc review campaign. I
 would make them organized. Some design docs may be old and could conflict
