@@ -26,6 +26,7 @@ cmake/NanoRosComponentMain.cmake
 cmake/NanoRosConfigHeaderMirror.cmake
 cmake/NanoRosConfigureHook.cmake
 cmake/NanoRosCorrosionEnv.cmake
+cmake/NanoRosCrossCc.cmake
 cmake/NanoRosDeviceLibraries.cmake
 cmake/NanoRosDiagnostics.cmake
 cmake/NanoRosDiagnostics.generated.cmake
