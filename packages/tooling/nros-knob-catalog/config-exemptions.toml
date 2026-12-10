@@ -542,6 +542,11 @@ reason = "a resource location (RFC-0103 D6), not a setting: the nano-ros store r
 
 [[exempt]]
 list = "read"
+name = "NROS_HOST_TMPDIR"
+reason = "build plumbing: the host's shared temp dir, set by the gate harness when it gives each gate a private TMPDIR, so a cross-process lockfile stays shared; a location, never stated by a user"
+
+[[exempt]]
+list = "read"
 name = "NROS_IMAGE"
 reason = "build plumbing, not a setting: which image of a leaf this build is (`-DNROS_IMAGE=<id>`, `leaf_system::IMAGE_ENV`), computed by `nros` or cmake and handed to a build script, never stated by a user"
 
