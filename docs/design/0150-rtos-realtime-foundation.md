@@ -586,10 +586,11 @@ o ::= Native(construct) | Backfill(mechanism) | Degrade(reason) | NotRequested
 **Rules.**
 
 ```
-  prio(λ) allocated Exact in the application pool
+  no other level on λ's core has prio(λ)
  ───────────────────────────────────────────────────────  [S6.R1]  urgency
   Native(kernel priority)
-  — allocated Compressed: Degrade("levels share a kernel priority");   Refused: no derived task (the pool is empty)
+  — another level on λ's core has prio(λ) (a Compressed allocation, or fewer kernel priorities than levels):
+    Degrade("levels share a kernel priority");   allocation Refused: no derived task (the pool is empty)
 
   λ's members are timer callbacks
  ───────────────────────────────────────────────────────  [S6.R2]  activation
