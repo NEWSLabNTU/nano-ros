@@ -639,9 +639,19 @@ static void app_task_entry(void* arg) {
     }
 }
 
+/* #6047 -- the board's hook before the first task is created and the scheduler
+ * starts. A vendor SDK's drivers often need their own bring-up there (TI's
+ * `Board_init()` for pin mux, module clocks and the UART console, then
+ * `OS_init()`, as TI's FreeRTOS examples do). A board defines this strongly;
+ * the default does nothing. The scheduler is not running yet: the hook may
+ * create kernel objects, and must not block or delay. */
+__attribute__((weak)) void nros_board_freertos_early_init(void) {
+}
+
 /* The board's `Reset_Handler` jumps here (the Rust lane's `main` is the Rust
  * entry point instead — same symbol, one board file). */
 int main(void) {
+    nros_board_freertos_early_init();
     /* App stack is in WORDS (4 bytes on Cortex-M). The byte count comes from
      * NROS_APP_CONFIG, tuned per use case. */
     const uint32_t app_stack_words = NROS_APP_CONFIG.scheduling.app_stack_bytes / 4;

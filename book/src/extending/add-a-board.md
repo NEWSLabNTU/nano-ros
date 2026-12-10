@@ -157,6 +157,16 @@ your RTOS yet, [add the platform](add-a-platform.md) first.
    `FreeRTOSConfig.h` directory), and leave `nros_freertos_build_kernel` out.
    The platform links whatever `freertos_kernel` the board declares.
 
+   On FreeRTOS, a C or C++ image's `main()` calls
+   `void nros_board_freertos_early_init(void)` before it creates the first
+   task and starts the scheduler. The default is empty and weak. Define it
+   for driver bring-up a vendor SDK expects at that point, such as TI's
+   `Board_init()` and `OS_init()`. The scheduler is not running yet, so the
+   hook may create kernel objects but must not block or delay. Put the
+   definition in a source file the image already links (for example the
+   file with your netif hooks): a definition alone in a static library is
+   not pulled in to replace the weak default.
+
    A board that knows the time of day can be the image's wall clock on
    Linux, FreeRTOS and bare metal: define `nros_board_wall_clock_ns` and
    select it with `[knobs.clock] source = "board"`. See
