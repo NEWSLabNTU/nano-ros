@@ -148,6 +148,33 @@ and one re-delivered sample per live DDS participant on the link; an
 image that never reads the graph pays nothing.
 '''
 
+# phase-601 W13 (RFC-0150 §6.6) -- the reliable stream's heartbeat period, the
+# retransmit period a transport profile names. It was a fixed value in
+# xrce-config.txt, which a profile could only restate.
+[[knob]]
+key = "xrce.heartbeat_ms"
+scope = "image"
+class = "public"
+type = "int"
+prompt = "Reliable stream heartbeat period (ms)"
+kconfig_if = "NROS_RMW_XRCE"
+kconfig_attrs = [
+    "default 100",
+    "range 1 60000",
+]
+help = '''
+How long the reliable output stream waits before it repeats a heartbeat
+while anything it sent is unacknowledged, in milliseconds. It is the
+retransmit period: a lost message is resent after the agent's ACKNACK
+answers a heartbeat, so a hop's worst delay grows by about this much
+for each consecutive loss on the link.
+Maps to UCLIENT_MIN_HEARTBEAT_TIME_INTERVAL.
+
+100 is what every XRCE image has compiled; the value moved from a
+fixed line in xrce-config.txt to this knob so the transport profile
+can reference it rather than restate it.
+'''
+
 [[knob]]
 key = "xrce.max_service_clients"
 scope = "image"

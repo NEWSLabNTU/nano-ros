@@ -1818,6 +1818,10 @@ function(nros_resolve_knobs)
         _nros_resolve_knob(NROS_XRCE_BUFFER_BYTES "${CONFIG_NROS_XRCE_BUFFER_BYTES}")
         _nros_resolve_knob(NROS_XRCE_STREAM_HISTORY
             "${CONFIG_NROS_XRCE_STREAM_HISTORY}")
+        # phase-601 W13 -- the reliable stream's heartbeat (retransmit) period,
+        # which a transport profile names rather than restates.
+        _nros_resolve_knob(NROS_XRCE_HEARTBEAT_MS
+            "${CONFIG_NROS_XRCE_HEARTBEAT_MS}")
         # Issue 2970 -- the graph reader's re-sync period.
         _nros_resolve_knob(NROS_XRCE_GRAPH_RESYNC_MS
             "${CONFIG_NROS_XRCE_GRAPH_RESYNC_MS}")

@@ -17,7 +17,7 @@ A knob has other spellings inside the build, such as an environment
 variable or a Kconfig symbol. Those carry the value between build
 layers. They are not places to set it, so this page does not list them.
 
-179 knobs in 29 groups.
+180 knobs in 29 groups.
 
 ## `action`
 
@@ -2527,6 +2527,7 @@ whose log does.
 | [`xrce.builtin_service_servers`](#xrcebuiltin_service_servers) | image | chosen by the build | (no description yet) |
 | [`xrce.custom_transport_mtu`](#xrcecustom_transport_mtu) | board | `CONFIG_NROS_XRCE_TRANSPORT_MTU` | XRCE custom-transport MTU |
 | [`xrce.graph_resync_ms`](#xrcegraph_resync_ms) | image | `5000` | Graph re-sync period (ms) |
+| [`xrce.heartbeat_ms`](#xrceheartbeat_ms) | image | `100` | Reliable stream heartbeat period (ms) |
 | [`xrce.max_service_clients`](#xrcemax_service_clients) | image | `-1` | Maximum concurrent service clients |
 | [`xrce.max_service_servers`](#xrcemax_service_servers) | image | `-1` | Maximum concurrent service servers |
 | [`xrce.max_subscribers`](#xrcemax_subscribers) | image | `-1` | Maximum concurrent subscribers |
@@ -2655,6 +2656,27 @@ It runs only once the session reads the graph (a node-name query or
 a graph-change registration). Each period costs one reader re-create
 and one re-delivered sample per live DDS participant on the link; an
 image that never reads the graph pays nothing.
+
+### `xrce.heartbeat_ms`
+
+Reliable stream heartbeat period (ms)
+
+- **Set it in:** `system.toml`, `[image.<id>.knobs.xrce] heartbeat_ms`
+- **Scope:** image
+- **Package:** `nros_rmw_xrce`
+- **Values:** an integer from 1 to 60000
+- **Default:** `100`
+
+How long the reliable output stream waits before it repeats a heartbeat
+while anything it sent is unacknowledged, in milliseconds. It is the
+retransmit period: a lost message is resent after the agent's ACKNACK
+answers a heartbeat, so a hop's worst delay grows by about this much
+for each consecutive loss on the link.
+Maps to UCLIENT_MIN_HEARTBEAT_TIME_INTERVAL.
+
+100 is what every XRCE image has compiled; the value moved from a
+fixed line in xrce-config.txt to this knob so the transport profile
+can reference it rather than restate it.
 
 ### `xrce.max_service_clients`
 

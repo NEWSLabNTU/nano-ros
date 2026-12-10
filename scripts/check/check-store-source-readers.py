@@ -86,6 +86,11 @@ ALLOWED = {
     "tests/fixtures/knob-delivery/island-shaped-zephyr/inputs.txt": "generated configure-input list",
     "just/check/lanes.just": "skip text naming the submodule",
     "packages/rmw/xrce/nros-rmw-xrce-cffi/build.rs": "error text naming the submodule",
+    # phase-601 W13 -- a transport profile's `describes` names the gitlink it
+    # was read against, which `check-transport-profile-pins` compares with the
+    # index. Nothing reads a tree through it.
+    "packages/rmw/xrce/nros-rmw-xrce/nros-rmw.toml": "describes: the gitlink a profile was read against",
+    "packages/rmw/xrce/nros-rmw-xrce/nros-link.toml": "describes: the gitlink a profile was read against",
     "packages/cli/nros-cli-core/src/orchestration/metadata_build.rs": "test fixture: a build-script panic text",
     "packages/cli/nros-cli-core/src/orchestration/metadata_refresh.rs": "test fixture: a build-script panic text (issue 2097)",
     "scripts/check-c-array-guard-probe.py": "skip text naming the submodule",

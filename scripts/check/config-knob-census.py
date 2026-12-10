@@ -277,6 +277,10 @@ KNOB_CLASS = {
         "infra",
         "issue 2970: how often an XRCE session re-reads the ROS 2 graph; a period, not a size",
     ),
+    "NROS_XRCE_HEARTBEAT_MS": (
+        "infra",
+        "phase-601 W13: the XRCE reliable stream's heartbeat (retransmit) period; a period, not a size",
+    ),
     "NROS_CLOCK_FALLBACK_SETTLE_MS": (
         "infra",
         "how long each wall-clock source (here `board`) gets to answer; a time, not a size. The posix and freertos ports' builds read it to define their resolution policy (RFC-0141 D2, phase-582 W1d)",
