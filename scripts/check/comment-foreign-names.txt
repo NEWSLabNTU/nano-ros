@@ -584,3 +584,7 @@ NodeStrategy
 # Linux kernel / libc (Unix socket ioctls and fields)
 SIOCOUTQ
 sun_path
+
+# TI Processor SDK RTOS (J784S4 board bring-up)
+Board_init
+OS_init
