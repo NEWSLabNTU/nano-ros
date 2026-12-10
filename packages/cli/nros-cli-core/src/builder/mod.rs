@@ -52,9 +52,24 @@ pub mod zephyr;
 /// exports `nano_ros_ROOT`, so every road that configures a project naming
 /// `find_package(nano_ros)` passes this. One spelling, because the west road
 /// was the one that did not (issue 1998).
+///
+/// GitHub #6168 -- and `nano_ros_DIR` with it, always. `find_package` caches
+/// `nano_ros_DIR` on a build dir's FIRST configure and consults `<pkg>_ROOT`
+/// only while that entry is unset, so after `nros pin` moved a project to a
+/// newer SDK the cached build dir kept loading the OLD SDK's
+/// `nano_rosConfig.cmake` -- whose cache re-root (`NanoRosCheckoutRoot.cmake`)
+/// then saw the new `nano_ros_ROOT` as "another nano-ros root" and moved it
+/// back onto the old one. The image built and ran the previous nightly's
+/// runtime while `nros build` named the new toolchain. Passing both overwrites
+/// the cached entry in place: a reconfigure, never a wipe (the metadata probe's
+/// issue 1593 fix, on every road).
 #[must_use]
-pub fn nano_ros_root_arg(nano_ros_root: &std::path::Path) -> String {
-    format!("-Dnano_ros_ROOT={}", nano_ros_root.display())
+pub fn nano_ros_root_args(nano_ros_root: &std::path::Path) -> [String; 2] {
+    [
+        format!("-Dnano_ros_ROOT={}", nano_ros_root.display()),
+        // `nano_rosConfig.cmake` sits at the SDK root.
+        format!("-Dnano_ros_DIR={}", nano_ros_root.display()),
+    ]
 }
 
 /// The configure argument that names THIS `nros` as the build's codegen tool
@@ -107,4 +122,18 @@ pub fn knob_catalog_arg(workspace_root: &std::path::Path) -> Option<String> {
     catalog
         .is_file()
         .then(|| format!("-DNROS_KNOB_CATALOG={}", catalog.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    /// GitHub #6168 -- the root and the config dir travel together, so a
+    /// cached `nano_ros_DIR` from an earlier SDK can never pick which
+    /// `nano_rosConfig.cmake` a reconfigure loads.
+    #[test]
+    fn the_root_argument_also_pins_the_package_config_dir() {
+        let root = std::path::Path::new("/sdk/nros/nightly-2026-12-10/share/nano-ros");
+        let args = super::nano_ros_root_args(root);
+        assert!(args.contains(&format!("-Dnano_ros_ROOT={}", root.display())));
+        assert!(args.contains(&format!("-Dnano_ros_DIR={}", root.display())));
+    }
 }

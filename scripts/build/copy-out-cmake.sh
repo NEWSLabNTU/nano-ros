@@ -52,5 +52,8 @@ nros_copy_out_cmake_configure() {
         echo "copy-out-cmake: $_nros_copy_out_cmake_lib is in no nano-ros checkout" >&2
         return 2
     fi
-    env -u nano_ros_ROOT -u NROS_REPO_DIR cmake "$@" "-Dnano_ros_ROOT=$root"
+    # GitHub #6168 -- and `nano_ros_DIR` with it: a reused build dir caches
+    # where find_package found the config, and `nano_ros_ROOT` is read only
+    # while that entry is unset.
+    env -u nano_ros_ROOT -u NROS_REPO_DIR cmake "$@" "-Dnano_ros_ROOT=$root" "-Dnano_ros_DIR=$root"
 }
