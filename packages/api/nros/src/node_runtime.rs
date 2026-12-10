@@ -1103,7 +1103,17 @@ impl ExecutorNodeRuntime {
             self.executor_mut()
                 .register_time_triggered_dispatcher(frame_us);
         }
-        self.executor_mut().set_default_sched_context(sc);
+        // Boards call this before creating any entity, so no group exists
+        // yet and the split guard cannot refuse; if a caller ever applies a
+        // policy later and it would split a callback group, the default
+        // context is kept and the refusal is logged.
+        if let Err(e) = self.executor_mut().set_default_sched_context(sc) {
+            nros_log::log_error!(
+                nros_log::get_logger("nros"),
+                "sched task policy not applied: {:?}",
+                e
+            );
+        }
     }
 
     /// Lower a LEVEL's policy onto its own

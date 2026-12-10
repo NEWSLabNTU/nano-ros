@@ -6421,7 +6421,19 @@ impl<'s> Executor<'s> {
     /// Sporadic-class SCs get the same sibling `SporadicState` the
     /// `create_sched_context` path builds, so budget refill/exhaustion
     /// applies to the default queue too.
-    pub fn set_default_sched_context(&mut self, sc: super::sched_context::SchedContext) {
+    ///
+    /// The new context's priority moves every callback bound to the default
+    /// context at once. A callback group that has members on the default
+    /// context AND on another context of the same level would be split
+    /// across two levels by that move, so it is refused with
+    /// [`NodeError::CallbackGroupSplit`] and nothing changes (the same rule
+    /// as the per-callback binds). A move that takes every member of each
+    /// group along is accepted.
+    pub fn set_default_sched_context(
+        &mut self,
+        sc: super::sched_context::SchedContext,
+    ) -> Result<(), NodeError> {
+        self.context_change_split_guard(super::sched_context::SchedContextId(0), sc.priority)?;
         self.sched_contexts[0] = Some(sc);
         if matches!(sc.class, super::sched_context::SchedClass::Sporadic) {
             let budget = sc.budget_us.get().map(|nz| nz.get()).unwrap_or(u32::MAX);
@@ -6431,6 +6443,44 @@ impl<'s> Executor<'s> {
         } else {
             self.sporadic_states[0] = None;
         }
+        Ok(())
+    }
+
+    // RFC-0150 S2.R12, the in-place half of `group_split_guard`: changing
+    // context `sc`'s priority moves every slot bound to it, and only those.
+    // That guard compares levels, not context ids, so two members of one
+    // group may sit on two different contexts of one level (an EDF deadline
+    // apart); moving one of those contexts alone would split them. Refused
+    // when, after the change, any two live members of one group would be on
+    // different levels; a change that moves each group whole is allowed.
+    fn context_change_split_guard(
+        &self,
+        sc: super::sched_context::SchedContextId,
+        to: super::sched_context::Priority,
+    ) -> Result<(), NodeError> {
+        let level_after = |i: usize| {
+            if self.sched_context_bindings[i] == sc {
+                to.dispatch_level(self.slot_tags[i].rank)
+            } else {
+                self.slot_level(i)
+            }
+        };
+        let n = self.entries.len().min(self.slot_tags.len());
+        for i in 0..n {
+            let (group_node, group) = (self.slot_tags[i].group_node, self.slot_tags[i].group);
+            if !self.same_group(i, group_node, group) {
+                continue;
+            }
+            let level = level_after(i);
+            for j in (i + 1)..n {
+                if self.same_group(j, group_node, group) && level_after(j) != level {
+                    return Err(NodeError::CallbackGroupSplit {
+                        group: self.group_name(group),
+                    });
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Bind a registered callback to a scheduling context. The next
