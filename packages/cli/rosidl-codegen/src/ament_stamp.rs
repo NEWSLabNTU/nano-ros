@@ -37,6 +37,14 @@
 //! old pin's output as current. `emitter` is [`crate::codegen_fingerprint`],
 //! the hash of every byte this build of the emitters produces for the corpus,
 //! so any emitted-byte change regenerates and nothing else does.
+//!
+//! **The capacity config is an input too** (#6220). A `nros-codegen.toml`
+//! (RFC-0033) decides each unbounded field's storage, so editing one changes
+//! the generated types as surely as editing a `.msg`. `config` hashes the
+//! files the generator's resolver read, in merge order: the caller passes the
+//! same list it built the resolver from
+//! ([`crate::CapacityResolver::discover_files`] and friends), so the record
+//! covers exactly the chain generation used.
 
 use sha2::{Digest, Sha256};
 use std::{
@@ -201,6 +209,26 @@ pub struct Stamp {
     /// 1825). EMPTY in a record written before the field existed, which never
     /// equals a current stamp, so such a tree regenerates once.
     pub emitter: String,
+    /// [`config_digest`] of the `nros-codegen.toml` chain generation read
+    /// (#6220). EMPTY in a record written before the field existed, which
+    /// never equals a current stamp, so such a tree regenerates once.
+    pub config: String,
+}
+
+/// The digest of a codegen config chain: each file's bytes in merge order.
+/// Location-independent, like [`fingerprint`]: the same files in the same
+/// order hash the same wherever the tree sits. An empty chain (built-in
+/// defaults) has a digest of its own.
+pub fn config_digest(files: &[PathBuf]) -> io::Result<String> {
+    let mut h = Sha256::new();
+    h.update(b"nros-codegen-config/1\0");
+    for f in files {
+        let bytes = std::fs::read(f)?;
+        h.update((bytes.len() as u64).to_le_bytes());
+        h.update(&bytes);
+    }
+    let hex: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    Ok(format!("sha256:{hex}"))
 }
 
 /// [`crate::codegen_fingerprint`], computed once per process: it renders the
@@ -229,10 +257,13 @@ impl Freshness {
 }
 
 impl Stamp {
-    /// The stamp `name` at `share_dir` would be generated with NOW.
+    /// The stamp `name` at `share_dir` would be generated with NOW, under
+    /// the codegen config chain `config_files` (the files its resolver reads,
+    /// in merge order).
     pub fn current(
         name: &str,
         share_dir: &Path,
+        config_files: &[PathBuf],
         lookup: &dyn Fn(&str) -> Option<PathBuf>,
     ) -> io::Result<Self> {
         Ok(Self {
@@ -240,6 +271,7 @@ impl Stamp {
             ament: fingerprint(name, share_dir, lookup)?,
             codegen: crate::EMITTED_CODEGEN_VERSION,
             emitter: emitter_fingerprint(),
+            config: config_digest(config_files)?,
         })
     }
 
@@ -253,6 +285,7 @@ impl Stamp {
         inner.insert("ament".into(), toml::Value::String(self.ament.clone()));
         inner.insert("codegen".into(), toml::Value::Integer(self.codegen.into()));
         inner.insert("emitter".into(), toml::Value::String(self.emitter.clone()));
+        inner.insert("config".into(), toml::Value::String(self.config.clone()));
         let mut pkgs = toml::Table::new();
         pkgs.insert(self.package.clone(), toml::Value::Table(inner));
         let mut doc = toml::Table::new();
@@ -282,6 +315,10 @@ impl Stamp {
             ament: inner.get("ament")?.as_str()?.to_string(),
             codegen: u32::try_from(inner.get("codegen")?.as_integer()?).ok()?,
             emitter: match inner.get("emitter") {
+                None => String::new(),
+                Some(v) => v.as_str()?.to_string(),
+            },
+            config: match inner.get("config") {
                 None => String::new(),
                 Some(v) => v.as_str()?.to_string(),
             },
@@ -351,6 +388,25 @@ impl Stamp {
                 short(&self.emitter),
                 self.codegen
             ),
+            Freshness::Moved { recorded }
+                if recorded.ament == self.ament && recorded.config != self.config =>
+            {
+                if recorded.config.is_empty() {
+                    format!(
+                        "{}'s record predates the codegen config digest, so nothing says \
+                         which nros-codegen.toml it was generated under",
+                        self.package
+                    )
+                } else {
+                    format!(
+                        "{}'s codegen config (nros-codegen.toml) changed since it was generated \
+                         (recorded {}, now {})",
+                        self.package,
+                        short(&recorded.config),
+                        short(&self.config)
+                    )
+                }
+            }
             Freshness::Moved { recorded } => format!(
                 "{}'s ament inputs moved since it was generated (recorded {}, now {})",
                 self.package,
@@ -500,7 +556,7 @@ mod tests {
         let none = |_: &str| None;
         let path = Stamp::path_in(&out);
 
-        let s = Stamp::current("std_msgs", &share, &none).unwrap();
+        let s = Stamp::current("std_msgs", &share, &[], &none).unwrap();
         assert_eq!(s.freshness_against(&path), Freshness::Unrecorded);
         assert!(s.write(&path).unwrap());
         // Write-if-changed: an identical record is not rewritten.
@@ -513,7 +569,7 @@ mod tests {
             "string data\nint32 m2_extra\n",
         )
         .unwrap();
-        let now = Stamp::current("std_msgs", &share, &none).unwrap();
+        let now = Stamp::current("std_msgs", &share, &[], &none).unwrap();
         let f = now.freshness_against(&path);
         assert_eq!(
             f,
@@ -548,7 +604,7 @@ mod tests {
         let path = Stamp::path_in(&t.path().join("generated/std_msgs"));
         let none = |_: &str| None;
 
-        let now = Stamp::current("std_msgs", &share, &none).unwrap();
+        let now = Stamp::current("std_msgs", &share, &[], &none).unwrap();
         assert_eq!(
             now.emitter,
             crate::codegen_fingerprint(),
@@ -589,7 +645,7 @@ mod tests {
             &[("String.msg", "string data\n")],
         );
         let path = Stamp::path_in(&t.path().join("generated/std_msgs"));
-        let now = Stamp::current("std_msgs", &share, &|_: &str| None).unwrap();
+        let now = Stamp::current("std_msgs", &share, &[], &|_: &str| None).unwrap();
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(
             &path,
@@ -620,5 +676,60 @@ mod tests {
             ),
             None
         );
+    }
+    /// #6220 — the capacity config is an input: the same ament inputs under an
+    /// edited `nros-codegen.toml` are a move, and the reason names the config.
+    #[test]
+    fn an_edited_codegen_config_is_a_move() {
+        let t = tempfile::tempdir().unwrap();
+        let share = pkg(
+            &t.path().join("share"),
+            "std_msgs",
+            &[],
+            &[("String.msg", "string data\n")],
+        );
+        let path = Stamp::path_in(&t.path().join("generated/std_msgs"));
+        let none = |_: &str| None;
+        let cfg = t.path().join("nros-codegen.toml");
+        std::fs::write(&cfg, "[defaults]\nstring = 64\n").unwrap();
+        let files = vec![cfg.clone()];
+
+        let then = Stamp::current("std_msgs", &share, &files, &none).unwrap();
+        then.write(&path).unwrap();
+        assert!(then.freshness_against(&path).is_fresh());
+
+        std::fs::write(&cfg, "[defaults]\nstring = 128\n").unwrap();
+        let now = Stamp::current("std_msgs", &share, &files, &none).unwrap();
+        let f = now.freshness_against(&path);
+        assert!(!f.is_fresh());
+        assert!(
+            now.moved_reason(&f).contains("nros-codegen.toml"),
+            "{}",
+            now.moved_reason(&f)
+        );
+
+        // Adding a config where there was none moves it too.
+        let bare = Stamp::current("std_msgs", &share, &[], &none).unwrap();
+        assert_ne!(bare.config, now.config);
+    }
+
+    #[test]
+    fn a_record_without_a_config_digest_reads_as_moved() {
+        let t = tempfile::tempdir().unwrap();
+        let share = pkg(
+            &t.path().join("share"),
+            "std_msgs",
+            &[],
+            &[("S.msg", "int32 x\n")],
+        );
+        let path = Stamp::path_in(&t.path().join("generated/std_msgs"));
+        let now = Stamp::current("std_msgs", &share, &[], &|_: &str| None).unwrap();
+        let old = Stamp {
+            config: String::new(),
+            ..now.clone()
+        };
+        old.write(&path).unwrap();
+        let f = now.freshness_against(&path);
+        assert!(now.moved_reason(&f).contains("predates the codegen config"));
     }
 }

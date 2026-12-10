@@ -5669,7 +5669,8 @@ fn codegen_workspace_pkg(
     let package = Package::from_share_dir(pkg.dir.clone())
         .wrap_err_with(|| format!("sync: read pkg {}", pkg.dir.display()))?;
     // Per-field capacity config (RFC-0033), discovered from the pkg source dir.
-    let resolver = rosidl_codegen::CapacityResolver::discover(&pkg.dir, None)?;
+    let resolver =
+        rosidl_codegen::CapacityResolver::from_files(&generation_config_files(&pkg.dir))?;
     let msg_resolve = ament_msg_resolver(search);
     rosidl_bindgen::generator::generate_package(
         &package,
@@ -5712,11 +5713,20 @@ fn codegen_ament_pkg(
     } else {
         println!("sync: codegen {}", amented.name);
     }
-    let resolver = rosidl_codegen::CapacityResolver::discover(&amented.share_dir, None)?;
+    let resolver =
+        rosidl_codegen::CapacityResolver::from_files(&generation_config_files(&amented.share_dir))?;
     let msg_resolve = ament_msg_resolver(search);
     rosidl_bindgen::generator::generate_package(amented, out_dir, edition, &resolver, &msg_resolve)
         .wrap_err_with(|| format!("sync: generate_package failed for {}", amented.name))?;
     record_generated_stamp(amented, out_dir, scan, search)
+}
+
+/// The `nros-codegen.toml` chain sync generates a package under, in merge
+/// order: the walk up from the directory it is generated from. Generation
+/// builds its resolver from this list and the package's record hashes it
+/// (#6220), so a config edit moves the record and `nros build` regenerates.
+fn generation_config_files(pkg_dir: &Path) -> Vec<PathBuf> {
+    rosidl_codegen::CapacityResolver::discover_files(pkg_dir, None)
 }
 
 // RFC-0104 D5 — where an interface package's inputs live, by name, resolved the
@@ -5746,9 +5756,13 @@ fn record_generated_stamp(
     search: Option<&std::ffi::OsStr>,
 ) -> Result<()> {
     let lookup = ament_lookup(scan, search);
-    let stamp =
-        rosidl_codegen::ament_stamp::Stamp::current(&package.name, &package.share_dir, &lookup)
-            .wrap_err_with(|| format!("sync: fingerprint the ament inputs of {}", package.name))?;
+    let stamp = rosidl_codegen::ament_stamp::Stamp::current(
+        &package.name,
+        &package.share_dir,
+        &generation_config_files(&package.share_dir),
+        &lookup,
+    )
+    .wrap_err_with(|| format!("sync: fingerprint the ament inputs of {}", package.name))?;
     let path = rosidl_codegen::ament_stamp::Stamp::path_in(&build_root.join(&package.name));
     stamp
         .write(&path)
@@ -5816,14 +5830,19 @@ fn moved_generated(
             unresolved.push(name);
             continue;
         };
-        let current = rosidl_codegen::ament_stamp::Stamp::current(&name, &share, &lookup)
-            .wrap_err_with(|| {
-                format!(
-                    "fingerprint the ament inputs of {} (for {})",
-                    name,
-                    ws_root.display()
-                )
-            })?;
+        let current = rosidl_codegen::ament_stamp::Stamp::current(
+            &name,
+            &share,
+            &generation_config_files(&share),
+            &lookup,
+        )
+        .wrap_err_with(|| {
+            format!(
+                "fingerprint the ament inputs of {} (for {})",
+                name,
+                ws_root.display()
+            )
+        })?;
         let f = current.freshness_against(&rosidl_codegen::ament_stamp::Stamp::path_in(&dir));
         if !f.is_fresh() {
             moved.push(MovedGenerated {
@@ -10767,7 +10786,7 @@ mod generated_freshness_tests {
         let (_, scan, _) = scan_for_query(Some(root), Path::new("generated")).unwrap();
         {
             let lookup = ament_lookup(&scan, None);
-            Stamp::current("my_msgs", &pkg, &lookup)
+            Stamp::current("my_msgs", &pkg, &generation_config_files(&pkg), &lookup)
                 .unwrap()
                 .write(&Stamp::path_in(&out))
                 .unwrap();
@@ -10921,6 +10940,42 @@ mod generated_freshness_tests {
             ["my_msgs"]
         );
         assert_eq!(fs::read_to_string(&record).unwrap(), before);
+    }
+
+    /// #6220 — a `nros-codegen.toml` decides the generated types' storage, so
+    /// adding one at the workspace root, or editing the package's own, moves
+    /// the crate and `nros build` regenerates it, naming the config.
+    #[test]
+    fn a_codegen_config_edit_is_reported_as_moved() {
+        let t = tempfile::tempdir().unwrap();
+        let scan = synced_workspace(t.path());
+        fs::write(
+            t.path().join("nros-codegen.toml"),
+            "[defaults]\nstring = 64\n",
+        )
+        .unwrap();
+        let (moved, _) = moved_in(t.path(), &scan);
+        let names: Vec<&str> = moved.iter().map(|m| m.package.as_str()).collect();
+        assert_eq!(names, ["my_msgs"], "{moved:?}");
+        assert!(
+            moved[0].reason.contains("nros-codegen.toml"),
+            "{}",
+            moved[0].reason
+        );
+
+        // Regenerated under the new chain, it is current again; then an edit
+        // to the package's own file moves it once more.
+        let pkg = t.path().join("src/my_msgs");
+        {
+            let lookup = ament_lookup(&scan, None);
+            Stamp::current("my_msgs", &pkg, &generation_config_files(&pkg), &lookup)
+                .unwrap()
+                .write(&Stamp::path_in(&t.path().join("generated/my_msgs")))
+                .unwrap();
+        }
+        assert!(moved_in(t.path(), &scan).0.is_empty());
+        fs::write(pkg.join("nros-codegen.toml"), "[defaults]\nstring = 8\n").unwrap();
+        assert_eq!(moved_in(t.path(), &scan).0.len(), 1);
     }
 }
 

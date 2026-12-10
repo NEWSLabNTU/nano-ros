@@ -1171,7 +1171,7 @@ fn args_ament_stamp(args: &GenerateCArgs) -> Result<Option<rosidl_codegen::ament
     else {
         return Ok(None);
     };
-    package_ament_stamp(&args.package_name, &root).map(Some)
+    package_ament_stamp(&args.package_name, &root, &caps_files_for_args(args)).map(Some)
 }
 
 /// The stamp for package `name` rooted at `root`, its dependency closure
@@ -1181,6 +1181,7 @@ fn args_ament_stamp(args: &GenerateCArgs) -> Result<Option<rosidl_codegen::ament
 fn package_ament_stamp(
     name: &str,
     root: &std::path::Path,
+    config_files: &[PathBuf],
 ) -> Result<rosidl_codegen::ament_stamp::Stamp> {
     let index = shared_interface_index();
     let (own, own_root) = (name.to_string(), root.to_path_buf());
@@ -1193,7 +1194,7 @@ fn package_ament_stamp(
                 .map(|p| p.share_dir.clone())
         }
     };
-    rosidl_codegen::ament_stamp::Stamp::current(name, root, &lookup)
+    rosidl_codegen::ament_stamp::Stamp::current(name, root, config_files, &lookup)
         .wrap_err_with(|| format!("fingerprint the ament inputs of {name}"))
 }
 
@@ -1286,14 +1287,18 @@ struct GenerateCArgs {
 /// then the explicit `CODEGEN_CONFIG`. Later merges win, so the app file beats
 /// the workspace file and an explicit path beats both.
 fn resolve_caps_for_args(args: &GenerateCArgs) -> Result<rosidl_codegen::CapacityResolver> {
-    let mut resolver = rosidl_codegen::CapacityResolver::discover(&args.output_dir, None)?;
-    for path in &args.codegen_config_chain {
-        resolver = resolver.merged_with(rosidl_codegen::CapacityResolver::from_file(path)?);
-    }
-    if let Some(path) = &args.codegen_config {
-        resolver = resolver.merged_with(rosidl_codegen::CapacityResolver::from_file(path)?);
-    }
-    Ok(resolver)
+    Ok(rosidl_codegen::CapacityResolver::from_files(
+        &caps_files_for_args(args),
+    )?)
+}
+
+/// The files [`resolve_caps_for_args`] merges, in order. The package's record
+/// hashes this same list (#6220), so the witness moves when one is edited.
+fn caps_files_for_args(args: &GenerateCArgs) -> Vec<PathBuf> {
+    let mut files = rosidl_codegen::CapacityResolver::discover_files(&args.output_dir, None);
+    files.extend(args.codegen_config_chain.iter().cloned());
+    files.extend(args.codegen_config.iter().cloned());
+    files
 }
 
 fn default_ros_edition() -> String {
@@ -1757,7 +1762,11 @@ pub fn generate_c_from_package_xml(config: GenerateCStandaloneConfig) -> Result<
         write_bound_inventory(&pkg_output, &inventory)?;
         // RFC-0104 D5 — and what they came from, as the args-file road records.
         write_ament_record(
-            &package_ament_stamp(pkg_name, &package.share_dir)?,
+            &package_ament_stamp(
+                pkg_name,
+                &package.share_dir,
+                &standalone_caps_files(&config),
+            )?,
             &pkg_output,
         )?;
 
@@ -1781,16 +1790,23 @@ pub fn generate_c_from_package_xml(config: GenerateCStandaloneConfig) -> Result<
 fn standalone_capacity_resolver(
     config: &GenerateCStandaloneConfig,
 ) -> Result<rosidl_codegen::CapacityResolver> {
+    Ok(rosidl_codegen::CapacityResolver::from_files(
+        &standalone_caps_files(config),
+    )?)
+}
+
+/// The files [`standalone_capacity_resolver`] merges, in order; the record
+/// hashes the same list (#6220).
+fn standalone_caps_files(config: &GenerateCStandaloneConfig) -> Vec<PathBuf> {
     let manifest_dir = config
         .manifest_path
         .parent()
         .unwrap_or_else(|| std::path::Path::new("."));
-    let resolver = rosidl_codegen::CapacityResolver::resolve_for(
+    rosidl_codegen::CapacityResolver::resolve_for_files(
         config.codegen_config.as_deref(),
         manifest_dir,
         None,
-    )?;
-    Ok(resolver)
+    )
 }
 
 /// The interface packages a `package.xml` reaches, transitively, resolved
