@@ -111,7 +111,14 @@ fn main() -> ! {
         // SAFETY: `EXEC_BACKING` is a program-lifetime static; `run`'s closure
         // executes once, so this executor is its sole `'static` borrower.
         let backing = unsafe { &mut *core::ptr::addr_of_mut!(EXEC_BACKING) };
-        let mut executor = unsafe { Executor::open_in(&exec_config, backing, EXEC_SIZING)? };
+        // The executor is used where `open_in` returned it, inside its
+        // `Result`. `open_in(..)?` would move it out into a second local, and
+        // this closure's frame held both copies of a ~2 KB value (#5929).
+        let mut opened = unsafe { Executor::open_in(&exec_config, backing, EXEC_SIZING) };
+        let executor = match opened.as_mut() {
+            Ok(executor) => executor,
+            Err(e) => return Err(e.clone()),
+        };
         let mut node = executor.create_node("large_msg_test")?;
 
         println!("Large message publish test");
