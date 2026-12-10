@@ -4921,8 +4921,10 @@ pub fn run_sync(args: SyncArgs) -> Result<()> {
             &pkg.deps,
             &scan,
             search,
-            &build_root,
-            &ws_root,
+            CodegenDest {
+                build_root: &build_root,
+                ws_root: &ws_root,
+            },
             edition,
             &mut emitted,
             args.verbose,
@@ -4933,8 +4935,10 @@ pub fn run_sync(args: SyncArgs) -> Result<()> {
                 pkg,
                 &scan,
                 search,
-                &build_root,
-                &ws_root,
+                CodegenDest {
+                    build_root: &build_root,
+                    ws_root: &ws_root,
+                },
                 edition,
                 args.verbose,
             )?;
@@ -4948,8 +4952,10 @@ pub fn run_sync(args: SyncArgs) -> Result<()> {
             &c.deps,
             &scan,
             search,
-            &build_root,
-            &ws_root,
+            CodegenDest {
+                build_root: &build_root,
+                ws_root: &ws_root,
+            },
             edition,
             &mut emitted,
             args.verbose,
@@ -5786,6 +5792,15 @@ fn ament_msg_resolver(
     }
 }
 
+/// Where `nros sync` writes generated crates, and the workspace whose
+/// `nros-codegen.toml` chain caps them (#6208). Passed together because every
+/// codegen step needs both.
+#[derive(Clone, Copy)]
+struct CodegenDest<'a> {
+    build_root: &'a Path,
+    ws_root: &'a Path,
+}
+
 // RFC-0033 capacity config for generating ONE package on the cargo road
 // (#6208). Every package, wherever it was resolved from, gets the WORKSPACE's
 // `nros-codegen.toml` chain, the same file the cmake road reads from the
@@ -5810,11 +5825,14 @@ fn codegen_workspace_pkg(
     pkg: &WsPkg,
     scan: &[WsPkg],
     search: Option<&std::ffi::OsStr>,
-    build_root: &Path,
-    ws_root: &Path,
+    dest: CodegenDest<'_>,
     edition: RosEdition,
     verbose: bool,
 ) -> Result<()> {
+    let CodegenDest {
+        build_root,
+        ws_root,
+    } = dest;
     let out_dir = build_root;
     std::fs::create_dir_all(out_dir)
         .wrap_err_with(|| format!("sync: mkdir {}", out_dir.display()))?;
@@ -5858,11 +5876,14 @@ fn codegen_ament_pkg(
     amented: &Package,
     scan: &[WsPkg],
     search: Option<&std::ffi::OsStr>,
-    build_root: &Path,
-    ws_root: &Path,
+    dest: CodegenDest<'_>,
     edition: RosEdition,
     verbose: bool,
 ) -> Result<()> {
+    let CodegenDest {
+        build_root,
+        ws_root,
+    } = dest;
     let out_dir = build_root;
     std::fs::create_dir_all(out_dir)?;
     if verbose {
@@ -6113,7 +6134,17 @@ pub(crate) fn refresh_generated(
         .unwrap_or_default();
     for name in &names {
         let deps = if let Some(pkg) = scan.iter().find(|p| p.is_msg_pkg && &p.name == name) {
-            codegen_workspace_pkg(pkg, &scan, search, &build_root, &ws_root, edition, false)?;
+            codegen_workspace_pkg(
+                pkg,
+                &scan,
+                search,
+                CodegenDest {
+                    build_root: &build_root,
+                    ws_root: &ws_root,
+                },
+                edition,
+                false,
+            )?;
             pkg.deps.clone()
         } else {
             let Some(amented) = interface_index(search).and_then(|i| i.find_package(name)) else {
@@ -6128,8 +6159,10 @@ pub(crate) fn refresh_generated(
                 amented,
                 &scan,
                 search,
-                &build_root,
-                &ws_root,
+                CodegenDest {
+                    build_root: &build_root,
+                    ws_root: &ws_root,
+                },
                 edition,
                 false,
             )?;
@@ -6141,8 +6174,10 @@ pub(crate) fn refresh_generated(
             &deps,
             &scan,
             search,
-            &build_root,
-            &ws_root,
+            CodegenDest {
+                build_root: &build_root,
+                ws_root: &ws_root,
+            },
             edition,
             &mut emitted,
             false,
@@ -6162,8 +6197,7 @@ fn codegen_ament_deps_for(
     deps: &[String],
     scan: &[WsPkg],
     search: Option<&std::ffi::OsStr>,
-    build_root: &Path,
-    ws_root: &Path,
+    dest: CodegenDest<'_>,
     edition: RosEdition,
     emitted: &mut HashSet<String>,
     verbose: bool,
@@ -6192,9 +6226,7 @@ fn codegen_ament_deps_for(
             // AMENT doesn't know — silently skip (smart-stub semantics).
             continue;
         };
-        codegen_ament_pkg(
-            &amented, scan, search, build_root, ws_root, edition, verbose,
-        )?;
+        codegen_ament_pkg(&amented, scan, search, dest, edition, verbose)?;
         emitted.insert(amented.name.clone());
         // Queue this pkg's own deps (parse its package.xml).
         let pxml = amented.share_dir.join("package.xml");
@@ -12368,7 +12400,18 @@ mod ament_codegen_caps_tests {
 
     fn generate(ws: &Path, share: &Path, out: &Path) -> String {
         let package = Package::from_share_dir(share.to_path_buf()).unwrap();
-        codegen_ament_pkg(&package, &[], None, out, ws, RosEdition::Humble, false).unwrap();
+        codegen_ament_pkg(
+            &package,
+            &[],
+            None,
+            CodegenDest {
+                build_root: out,
+                ws_root: ws,
+            },
+            RosEdition::Humble,
+            false,
+        )
+        .unwrap();
         let mut text = String::new();
         // Every generated file, manifests included: the assertions name Rust
         // types, which only the sources carry.
