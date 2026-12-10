@@ -494,11 +494,11 @@ mod tests {
     fn the_public_argument_helpers_pass_only_owned_names() {
         let p = Path::new("/x");
         let mut args = vec![
-            crate::builder::nano_ros_root_arg(p),
             crate::builder::codegen_tool_arg_for(p),
             crate::builder::workspace_root_arg(p),
             crate::builder::zephyr::module_arg(p),
         ];
+        args.extend(crate::builder::nano_ros_root_args(p));
         args.extend(crate::builder::zephyr::west_args(
             &crate::builder::zephyr::ZephyrOverlays {
                 application_config_dir: Some(p.into()),

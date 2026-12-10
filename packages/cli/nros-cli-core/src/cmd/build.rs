@@ -2867,7 +2867,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                 // Before `native_args` so a caller's own `-Dnano_ros_ROOT` still
                 // wins: cmake takes the last definition on the line.
                 if let Some(nr) = &nano_ros_root {
-                    a.push(crate::builder::nano_ros_root_arg(nr));
+                    a.extend(crate::builder::nano_ros_root_args(nr));
                 }
                 // phase-478 I24 -- this `nros` is the codegen tool, whatever
                 // the build dir cached. Before `cmake_args`, so a caller's own
@@ -3521,7 +3521,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                     // "Could not find a package configuration file provided by
                     // nano_ros". Before `cmake_extra`, so a caller's own
                     // `-Dnano_ros_ROOT` still wins.
-                    resolved_opt.push(crate::builder::nano_ros_root_arg(nr));
+                    resolved_opt.extend(crate::builder::nano_ros_root_args(nr));
                 }
                 // phase-478 I24 -- this `nros` is the codegen tool, whatever
                 // the build dir cached (the Zephyr lane adopts it into
@@ -4443,7 +4443,7 @@ fn plan_single_package_cmake(
         Some(&nros_root),
     ));
     a.extend(board_rx_configure_args(descriptor));
-    a.push(crate::builder::nano_ros_root_arg(&nros_root));
+    a.extend(crate::builder::nano_ros_root_args(&nros_root));
     // phase-478 I24 -- this `nros` is the codegen tool.
     a.extend(crate::builder::codegen_tool_arg());
     a.extend(image_build_type_args(
@@ -6062,7 +6062,7 @@ fn plan_packages(
             ];
             // Issue 1304 — same seam as the workspace lane above; `nros_root` is
             // the root this arm already refuses to proceed without.
-            a.push(crate::builder::nano_ros_root_arg(nros_root));
+            a.extend(crate::builder::nano_ros_root_args(nros_root));
             // phase-478 I24 -- this `nros` is the codegen tool.
             a.extend(crate::builder::codegen_tool_arg());
             a.extend(args.cmake_args.iter().cloned());

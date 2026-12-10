@@ -256,6 +256,16 @@ cmake-second-staticlib:
     fi
     ./tests/cmake-second-staticlib-tests.sh
 
+# GitHub #6168 -- after `nros pin`, a reused build dir must load the NEW SDK's
+# `nano_rosConfig.cmake`: find_package caches `nano_ros_DIR` and reads
+# `nano_ros_ROOT` only while that is unset, so every configure site names both.
+# Two fake SDK roots configured twice (with a root-only negative control), plus
+# a sweep that refuses the next site naming the root alone. cmake only, ~1 s.
+# guideline: none -- a CMake package-cache rule of find_package; no guideline states it yet
+[group('needs:cmake')]
+pinned-root-reconfigure:
+    ./tests/pinned-root-reconfigure-tests.sh
+
 # Check C++ formatting only (clang-format) — BUILDLESS, source-free → push lane.
 [private]
 cpp-fmt:
