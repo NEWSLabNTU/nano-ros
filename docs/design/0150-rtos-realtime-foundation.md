@@ -792,7 +792,7 @@ Each white-box kind of 6.3 has one rule from a message of b bytes arriving as η
 | relay | 0 | its stated turnaround under load | (∞, turnaround) | the turnaround is unstated |
 | black box | stated δmin | stated δmax | (∞, δmax) | δmax is unstated |
 
-The link's curve charges the framing per message, so a burst of several messages is never served faster than the wire carries it. A reliable endpoint on a hop with no retransmit stage is a finding, and its loss is the link's, as for best effort. δmin must be a lower bound, because S3.R3 turns δmax − δmin into jitter, so a link states its least framing (`overhead.min`) for it. The hop's δmax is the stages' sum (S3); S3.R8 composes their curves when every stage states one.
+Each stage counts its arrivals as the stages before it deliver them: the hop's jitter plus every earlier stage's δmax − δmin (S3.R3's rule, applied inside the hop), and unbounded after an unbounded stage. The link's curve charges the framing per message, so a burst of several messages is never served faster than the wire carries it. A reliable endpoint on a hop with no retransmit stage is a finding, and its loss is the link's, as for best effort. δmin must be a lower bound, because S3.R3 turns δmax − δmin into jitter, so a link states its least framing (`overhead.min`) for it. The hop's δmax is the stages' sum (S3); S3.R8 composes their curves when every stage states one.
 
 ### 6.8 How the derivation uses it
 
