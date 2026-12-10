@@ -1,0 +1,1 @@
+A Rust component in a CMake-built image can now depend on any nano-ros crate by version, such as `nros-log`, `nros-node` or a `nros-board-*` crate. Before, the generated runtime crate's patch table listed only `nros`, `nros-core` and `nros-serdes`, so any other crate was looked up on crates.io and the build failed with "no matching package named `nros-log` found".

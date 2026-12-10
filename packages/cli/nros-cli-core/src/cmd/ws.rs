@@ -6916,6 +6916,19 @@ pub struct CentralPatchArgs {
     /// current directory, then the checkout this `nros` was built in.
     #[arg(long)]
     pub nano_ros_path: Option<PathBuf>,
+
+    /// A cargo package the caller builds as members of its OWN generated root
+    /// (the CMake runtime umbrella). Repeatable. With `--out`, the table also
+    /// carries a row for every nano-ros crate these manifests name by version.
+    // #6231.
+    #[arg(long = "member", requires = "out")]
+    pub members: Vec<PathBuf>,
+
+    /// Write the central table plus the members' rows here instead of
+    /// printing only the central file's path. The central file is still
+    /// written.
+    #[arg(long)]
+    pub out: Option<PathBuf>,
 }
 
 /// issue 1038 — write the central patch file, with no workspace and no codegen.
@@ -6927,8 +6940,96 @@ fn run_central_patch(args: CentralPatchArgs) -> Result<()> {
         nros_launcher::checkout::own_checkout(),
     )?;
     let dst = write_central_patch_file(&root)?;
-    println!("{}", dst.display());
+    if let Some(out) = args.out {
+        let body = umbrella_patch_body(&root, &args.members)?;
+        if let Some(dir) = out.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        crate::atomic_file::atomic_write(&out, &body)?;
+        println!("{}", out.display());
+    } else {
+        println!("{}", dst.display());
+    }
     Ok(())
+}
+
+/// #6231 -- the `[patch.crates-io]` table for a generated cargo root whose
+/// members are the caller's own packages: the CMake runtime umbrella
+/// (`nros_ws_runtime`) and the census image's copy of it.
+///
+/// Such a root is built in a directory no leaf `.cargo/config.toml` covers, so
+/// the central table was all it had. That table is the universal trio
+/// ([`CENTRAL_PATCH_CRATES`]) by design: it is shared by every leaf, and a row a
+/// graph never uses draws cargo's "patch was not used" warning. A member that
+/// names any OTHER nano-ros crate by version (`nros-log = "*"`, `nros-node`,
+/// a `nros-board-*`) then resolved it from crates.io. This table is the trio
+/// plus a row for every managed crate the members name registry-style, found
+/// by the same reader the leaf writer uses
+/// ([`extract_consumer_registry_nros_deps`]), and followed through the
+/// members' own path dependencies outside the nano-ros tree, since cargo needs
+/// a patch for a registry name anywhere in the graph. Absolute paths, like the
+/// central file: the root lives in a build directory.
+pub(crate) fn umbrella_patch_body(nano_ros_path: &Path, members: &[PathBuf]) -> Result<String> {
+    let nrp = nano_ros_path
+        .canonicalize()
+        .unwrap_or_else(|_| nano_ros_path.to_path_buf());
+    let mut body = central_patch_body(&nrp);
+    let mut wanted: Vec<String> = Vec::new();
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+    let mut stack: Vec<PathBuf> = members.to_vec();
+    while let Some(dir) = stack.pop() {
+        let dir = dir.canonicalize().unwrap_or(dir);
+        if dir.starts_with(&nrp) || !seen.insert(dir.clone()) {
+            continue;
+        }
+        let Ok(manifest) = std::fs::read_to_string(dir.join("Cargo.toml")) else {
+            continue;
+        };
+        for name in extract_consumer_registry_nros_deps(&manifest) {
+            if !CENTRAL_PATCH_CRATES.contains(&name.as_str()) && !wanted.contains(&name) {
+                wanted.push(name);
+            }
+        }
+        stack.extend(cargo_path_dependency_dirs(&manifest, &dir));
+    }
+    wanted.sort();
+    for name in &wanted {
+        let Some(sub) = nros_crate_subpath(name) else {
+            continue;
+        };
+        let crate_root = nrp.join(&sub);
+        if crate_root.join("Cargo.toml").is_file() {
+            body.push_str(&format!(
+                "{name} = {{ path = \"{}\" }}\n",
+                crate_root.display()
+            ));
+        }
+    }
+    Ok(body)
+}
+
+/// The directories a manifest reaches by `path =` dependency, resolved against
+/// the manifest's own directory (#6231).
+fn cargo_path_dependency_dirs(cargo_body: &str, dir: &Path) -> Vec<PathBuf> {
+    let Ok(doc) = cargo_body.parse::<toml_edit::DocumentMut>() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for table in ["dependencies", "build-dependencies"] {
+        let Some(t) = doc.get(table).and_then(|i| i.as_table_like()) else {
+            continue;
+        };
+        for (_, item) in t.iter() {
+            let path = item
+                .as_table_like()
+                .and_then(|tl| tl.get("path"))
+                .and_then(|p| p.as_str());
+            if let Some(p) = path {
+                out.push(dir.join(p));
+            }
+        }
+    }
+    out
 }
 
 /// Which checkout `nros ws central-patch` may WRITE into — issue 1641.
@@ -6974,6 +7075,17 @@ pub(crate) fn write_central_patch_file(nano_ros_path: &Path) -> Result<PathBuf> 
     let nrp = nano_ros_path
         .canonicalize()
         .unwrap_or_else(|_| nano_ros_path.to_path_buf());
+    let body = central_patch_body(&nrp);
+    let dst = nrp.join(CENTRAL_PATCH_FILE);
+    // issue 0562 — the shared helper is both halves (skip-if-identical +
+    // atomic rename); this used to be a third private copy.
+    crate::atomic_file::atomic_write(&dst, &body)?;
+    Ok(dst)
+}
+
+/// The central file's text for the canonical checkout `nrp`: ONE rendering,
+/// for the file and for [`umbrella_patch_body`] (#6231).
+fn central_patch_body(nrp: &Path) -> String {
     let mut body = String::from(
         "# Generated by `nros configure` — do not edit, do not commit (gitignored).\n\
          # The central [patch.crates-io] every\n\
@@ -6994,11 +7106,7 @@ pub(crate) fn write_central_patch_file(nano_ros_path: &Path) -> Result<PathBuf> 
             crate_root.display()
         ));
     }
-    let dst = nrp.join(CENTRAL_PATCH_FILE);
-    // issue 0562 — the shared helper is both halves (skip-if-identical +
-    // atomic rename); this used to be a third private copy.
-    crate::atomic_file::atomic_write(&dst, &body)?;
-    Ok(dst)
+    body
 }
 
 /// phase-327 W5 (issue 0368 F4 / the issue-0363 shape, leaf-local) — the
@@ -10935,6 +11043,89 @@ mod retire_generated_root_tests {
 // =============================================================================
 // RFC-0104 D5 / issue 1780 — the generated-crate record and `nros build`'s check
 // =============================================================================
+
+// =============================================================================
+// #6231 — the CMake runtime umbrella's patch table names its members' crates
+// =============================================================================
+
+#[cfg(test)]
+mod umbrella_patch_tests {
+    use super::*;
+    use std::fs;
+
+    fn krate(root: &Path, sub: &str, name: &str) {
+        let d = root.join(sub);
+        fs::create_dir_all(&d).unwrap();
+        fs::write(
+            d.join("Cargo.toml"),
+            format!("[package]\nname = \"{name}\"\nversion = \"0.0.0\"\n"),
+        )
+        .unwrap();
+    }
+
+    /// A checkout holding the trio plus the crates a member may name.
+    fn checkout(root: &Path) -> PathBuf {
+        let nrp = root.join("nano-ros");
+        krate(&nrp, "packages/api/nros", "nros");
+        krate(&nrp, "packages/core/nros-core", "nros-core");
+        krate(&nrp, "packages/core/nros-serdes", "nros-serdes");
+        krate(&nrp, "packages/core/nros-log", "nros-log");
+        krate(&nrp, "packages/core/nros-node", "nros-node");
+        krate(&nrp, "packages/boards/nros-board-demo", "nros-board-demo");
+        nrp
+    }
+
+    #[test]
+    fn the_umbrella_table_names_every_nano_ros_crate_its_members_name() {
+        let t = tempfile::tempdir().unwrap();
+        let nrp = checkout(t.path());
+        let ws = t.path().join("ws/src");
+        // The member names nros-log and a board by version, and reaches a
+        // workspace library by path that names nros-node by version.
+        fs::create_dir_all(ws.join("node")).unwrap();
+        fs::write(
+            ws.join("node/Cargo.toml"),
+            "[package]\nname = \"node\"\nversion = \"0.1.0\"\n[dependencies]\n\
+             nros = { version = \"*\" }\nnros-log = { version = \"*\" }\n\
+             nros-board-demo = \"*\"\nhelper = { path = \"../helper\" }\n",
+        )
+        .unwrap();
+        fs::create_dir_all(ws.join("helper")).unwrap();
+        fs::write(
+            ws.join("helper/Cargo.toml"),
+            "[package]\nname = \"helper\"\nversion = \"0.1.0\"\n[dependencies]\n\
+             nros-node = { version = \"*\" }\n",
+        )
+        .unwrap();
+        let body = umbrella_patch_body(&nrp, &[ws.join("node")]).unwrap();
+        let nrp_c = nrp.canonicalize().unwrap();
+        for (name, sub) in [
+            ("nros", "packages/api/nros"),
+            ("nros-core", "packages/core/nros-core"),
+            ("nros-serdes", "packages/core/nros-serdes"),
+            ("nros-log", "packages/core/nros-log"),
+            ("nros-node", "packages/core/nros-node"),
+            ("nros-board-demo", "packages/boards/nros-board-demo"),
+        ] {
+            let row = format!("{name} = {{ path = \"{}\" }}", nrp_c.join(sub).display());
+            assert!(body.contains(&row), "missing `{row}`:\n{body}");
+        }
+        // One row per crate: the trio is not repeated.
+        assert_eq!(body.matches("\nnros = ").count(), 1, "{body}");
+    }
+
+    #[test]
+    fn with_no_members_the_umbrella_table_is_the_central_one() {
+        // Negative control: nothing named, nothing added.
+        let t = tempfile::tempdir().unwrap();
+        let nrp = checkout(t.path());
+        let nrp_c = nrp.canonicalize().unwrap();
+        assert_eq!(
+            umbrella_patch_body(&nrp, &[]).unwrap(),
+            central_patch_body(&nrp_c)
+        );
+    }
+}
 
 #[cfg(test)]
 mod generated_freshness_tests {
