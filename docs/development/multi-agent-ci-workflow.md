@@ -614,10 +614,11 @@ exports its scope (`NROS_TEST_COORDS`, `NROS_TEST_UNCLAIMED`, ...) inside its
 own recipe, and a later CI step sees none of it, so an un-narrowed re-run read
 an out-of-lane fixture as UNMET and called the test a DEFECT. The runner now
 records the scope beside its junit as `junit.scope` (`nros_nextest_scope_record`,
-called by the junit reset), and the re-run restores it. The report says which
-scope it re-ran under. When none was recorded, for example from a platform
-recipe that calls `cargo nextest run` itself, it says so and warns that a
-DEFECT may be a fixture the lane never built.
+from `_rewrite-skipped-junit`), and the re-run restores it. The report says
+which scope it re-ran under. When none was recorded, for example from a
+platform recipe that calls `cargo nextest run` itself, or the file is older
+than the junit (an earlier run's), it says so and warns that a DEFECT may be a
+fixture the lane never built.
 
 **Quarantine is the normal path for a flake, and it is fast** (#5204,
 dev-workflow migration 2026-12-02). Nothing here re-rolls a red: nextest has no

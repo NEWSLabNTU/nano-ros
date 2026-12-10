@@ -54,9 +54,7 @@ nros_nextest_junit_candidates() {
 nros_nextest_junit_reset() {
     local candidate
     while IFS= read -r candidate; do
-        [ -n "$candidate" ] || continue
-        rm -f "$candidate"
-        nros_nextest_scope_record "$candidate"
+        [ -n "$candidate" ] && rm -f "$candidate" "$(nros_nextest_scope_path "$candidate")"
     done < <(nros_nextest_junit_candidates)
 }
 
@@ -76,15 +74,15 @@ nros_nextest_scope_path() {
 }
 
 # nros_nextest_scope_record <junit> -- write the current scope beside <junit>.
-# Called by `nros_nextest_junit_reset`, i.e. before the run, beside every
-# candidate path: the junit's own path is only known after nextest writes it,
-# and the scope is the same at the start as at the end. A runner that skips the
-# reset (a platform recipe calling `cargo nextest run` itself) leaves no scope,
-# and the re-run says it ran unscoped rather than guessing.
+# Called by `_rewrite-skipped-junit`, the post-run step every junit-reading
+# runner shares, after the junit exists. A runner that skips it (a platform
+# recipe calling `cargo nextest run` itself) leaves no scope, and the re-run
+# says it ran unscoped rather than guessing; a scope left by an EARLIER run is
+# older than the new junit, and the re-run ignores it.
 nros_nextest_scope_record() {
     local junit="$1" v out
+    [ -f "$junit" ] || return 0
     out="$(nros_nextest_scope_path "$junit")"
-    mkdir -p "$(dirname "$out")" 2>/dev/null || return 0
     {
         for v in "${NROS_RUN_SCOPE_VARS[@]}"; do
             if [ -n "${!v+x}" ]; then
