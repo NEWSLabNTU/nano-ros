@@ -621,7 +621,7 @@ o ::= Native(construct) | Backfill(mechanism) | Degrade(reason) | NotRequested
   Native(the shared level, S2.R12) when P-group and P-lock hold;
   else Degrade("group exclusion not kept: blocking is a pass")
 
-  λ's task states core k (S2.R6, S2.R7),  or the derivation places λ (S2.R13)
+  λ's task states core k (S2.R6, S2.R7),  or the derivation places λ (S2.R13, section 9.15)
  ───────────────────────────────────────────────────────  [S6.R7]  placement
   caps.affinity,  n_cores known,  k < n_cores:   Native(affinity mask)
   caps.affinity,  n_cores unknown:               Degrade("core count unknown")
@@ -1111,7 +1111,7 @@ Each of these is a loss of optimality, never of soundness: the design refuses or
 
 ### 9.15 Adopted refinements (ruled 2026-12-10)
 
-Three of the weaknesses in 9.14 have a better design that costs little, and the user adopted them. Each is a rule of its step. S5.R12 joins section 3.5 when W6 writes S4 to S6 there.
+Three of the weaknesses in 9.14 have a better design that costs little, and the user adopted them. Each is a rule of its step. S5.R12 is also written in section 3.5, in its place among the S5 rules.
 
 #### S5.R12 — Search for a feasible level order when the chain-aware order fails
 
