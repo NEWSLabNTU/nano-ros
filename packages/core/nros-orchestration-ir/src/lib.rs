@@ -137,6 +137,8 @@ pub mod callback_rank;
 pub mod callback_record;
 // phase-601 W13 (RFC-0150 §6.5): a CAN bus as one shared resource.
 pub mod can_bus;
+/// How each preemption level is realized on the port (S6).
+pub mod realization;
 // RFC-0150 S2: callbacks to groups, sched tasks and cores, and the
 // exclusion and non-preemption relations.
 pub mod dispatch;

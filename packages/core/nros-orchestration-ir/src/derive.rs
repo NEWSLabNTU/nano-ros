@@ -95,6 +95,10 @@ pub struct DerivedSchedule {
     /// holds one node, `derived-level-<k>` or `derived-core<c>-level-<k>` when
     /// it holds several) until the level runners run levels.
     pub levels: Vec<crate::levels::LevelPlan>,
+    /// How each level is realized on the port: one outcome per scheduling
+    /// dimension, and the safety refusals (S6). Report only: the caller
+    /// surfaces `realization.refusals` and `realization.reports`.
+    pub realization: crate::realization::Realization,
 }
 
 /// The node FQNs whose contract supervises a deadline: a node path
@@ -822,6 +826,28 @@ fn derive_sched_tasks_with_caps(
             }
         }
         out.levels.push(levels);
+    }
+
+    // RFC-0150 S6 - every level's outcome per dimension. A safety refusal
+    // also goes into the degradations, which every road prints.
+    let protected = crate::budget_request::protected_callbacks(&m1, model);
+    let facts = crate::realization::level_facts(&out.levels, &m1, &out.budget_requests, &protected);
+    out.realization = crate::realization::realize(&facts, caps, !supervised.is_empty());
+    for r in &out.realization.refusals {
+        out.degradations.push(Degradation {
+            node: match r.core {
+                Some(c) => format!("[core {c} level {}]", r.level),
+                None => format!("[level {}]", r.level),
+            },
+            dim: "realization",
+            reason: format!(
+                "{} is not realized as asked ({}), and this core runs protected \
+                 callbacks whose bound depends on it: {}",
+                r.dim.as_str(),
+                r.reason,
+                r.protected.join(", ")
+            ),
+        });
     }
 
     // issue 1426 rule 2 — one priority per NAMED, unplaced sched task.
@@ -1577,6 +1603,37 @@ mod tests {
         };
         assert_eq!(bound("derived-core0-level-0"), ["a", "d"]);
         assert_eq!(bound("derived-core1-level-0"), ["b", "c"]);
+
+        // RFC-0150 S6 - one realization per derived level, each answering
+        // every dimension; each level is placed on its own core.
+        use crate::realization::{Dim, Outcome};
+        let r = &d.realization;
+        assert_eq!(
+            r.levels
+                .iter()
+                .map(|l| (l.core, l.level))
+                .collect::<Vec<_>>(),
+            [(Some(0), 0), (Some(1), 0)]
+        );
+        for l in &r.levels {
+            assert_eq!(l.outcomes.len(), Dim::ALL.len());
+            let k = l.core.expect("placed");
+            assert_eq!(
+                l.outcomes[&Dim::Placement],
+                Outcome::Native {
+                    construct: format!("affinity mask, core {k}")
+                }
+            );
+            assert!(matches!(
+                l.outcomes[&Dim::NonPreemptScope],
+                Outcome::Native { .. }
+            ));
+            assert!(matches!(
+                l.outcomes[&Dim::Activation],
+                Outcome::Native { .. }
+            ));
+        }
+        assert!(r.refusals.is_empty(), "{:?}", r.refusals);
     }
 
     /// phase-509 P5 (RFC-0108 D4) - with no sched task authored, the three ranks

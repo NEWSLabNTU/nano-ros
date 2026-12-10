@@ -9,6 +9,7 @@
 
 use ros_launch_manifest_model::SystemModel;
 use serde::Serialize;
+use std::collections::BTreeSet;
 
 use crate::callback_record::{M1, ReleaseKind};
 
@@ -38,6 +39,32 @@ pub struct CallbackBudget {
 /// contract supervises (`supervise:`): the same two reasons the capped
 /// level merge will not add blocking to it.
 pub fn budget_requests(m1: &M1, model: &SystemModel) -> Vec<CallbackBudget> {
+    let protected = protected_callbacks(m1, model);
+    m1.callbacks
+        .iter()
+        .map(|r| {
+            let request = match (r.release, r.budget_us, r.budget_period_us, r.exec_us) {
+                (ReleaseKind::Served, Some(q_us), Some(p_us), _) => {
+                    BudgetRequest::Reserve { q_us, p_us }
+                }
+                (ReleaseKind::Periodic | ReleaseKind::Sporadic, _, _, Some(c_us))
+                    if protected.contains(&r.callback) =>
+                {
+                    BudgetRequest::Enforce { c_us }
+                }
+                _ => BudgetRequest::None,
+            };
+            CallbackBudget {
+                callback: r.callback.clone(),
+                request,
+            }
+        })
+        .collect()
+}
+
+/// The protected callbacks of M1: each states its deadline, or runs a path
+/// the contract supervises (`supervise:`).
+pub fn protected_callbacks(m1: &M1, model: &SystemModel) -> BTreeSet<String> {
     let supervised = |callback: &str| {
         m1.carried(callback).any(|p| {
             model
@@ -49,23 +76,8 @@ pub fn budget_requests(m1: &M1, model: &SystemModel) -> Vec<CallbackBudget> {
     };
     m1.callbacks
         .iter()
-        .map(|r| {
-            let request = match (r.release, r.budget_us, r.budget_period_us, r.exec_us) {
-                (ReleaseKind::Served, Some(q_us), Some(p_us), _) => {
-                    BudgetRequest::Reserve { q_us, p_us }
-                }
-                (ReleaseKind::Periodic | ReleaseKind::Sporadic, _, _, Some(c_us))
-                    if r.deadline_stated || supervised(&r.callback) =>
-                {
-                    BudgetRequest::Enforce { c_us }
-                }
-                _ => BudgetRequest::None,
-            };
-            CallbackBudget {
-                callback: r.callback.clone(),
-                request,
-            }
-        })
+        .filter(|r| r.deadline_stated || supervised(&r.callback))
+        .map(|r| r.callback.clone())
         .collect()
 }
 
