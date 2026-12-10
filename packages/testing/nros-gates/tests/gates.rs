@@ -205,6 +205,11 @@ fn run(root: &Path, name: &str, target: &str, unit: Option<&str>) -> ExitCode {
         // the gate (`leftovers`): a scratch dir nobody removes is a leak that
         // repeats on every push on every host.
         .env("TMPDIR", &tmp)
+        // State that must be SHARED across concurrent processes (the test
+        // domain claims, the build-guard locks) cannot live in a private
+        // TMPDIR, or two gates would each see an empty claim dir and pick
+        // the same domain. Those sites read the host's temp dir from here.
+        .env("NROS_HOST_TMPDIR", host_tmpdir())
         .env_remove("NROS_GATE_LIST_UNITS")
         .env("NROS_GATE_SKIP_LEDGER", &ledger)
         // The ledger and strict mode belong to THIS checkout's gates; a gate's
@@ -261,6 +266,15 @@ fn run(root: &Path, name: &str, target: &str, unit: Option<&str>) -> ExitCode {
     }
 }
 
+/// The temp dir this harness inherited, which every concurrent process
+/// shares: `NROS_HOST_TMPDIR` if a caller already set it, else `temp_dir()`.
+fn host_tmpdir() -> PathBuf {
+    std::env::var_os("NROS_HOST_TMPDIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+}
+
 /// This gate's private TMPDIR, created empty. It sits under the TMPDIR the
 /// harness itself was given, so it lands on the same filesystem the gate
 /// would have used. nextest runs one gate per process, so the pid alone is
@@ -268,7 +282,7 @@ fn run(root: &Path, name: &str, target: &str, unit: Option<&str>) -> ExitCode {
 /// its own output for a word (`cmake-retired-names` refuses "retired") then
 /// finds it in every path it prints.
 fn gate_tmpdir() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("nros-gate-tmp-{}", std::process::id()));
+    let dir = host_tmpdir().join(format!("nros-gate-tmp-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::create_dir_all(&dir);
     dir
@@ -291,15 +305,19 @@ fn leftovers(root: &Path, tmp: &Path) -> Vec<String> {
         .collect()
 }
 
-/// The source line that spells this entry's name prefix: the longest prefix,
-/// cut at a `-`, `_` or `.`, that `git grep` finds in at most three places.
+/// The source line that spells this entry's name prefix: the whole name, or
+/// else the longest prefix cut at a `-`, `_` or `.`, that `git grep` finds in
+/// at most three places.
 /// A bare `tmp.XXXX` from `mktemp -d` has no prefix to trace and says so.
 fn creator(root: &Path, entry: &str) -> String {
-    let cuts: Vec<usize> = entry
+    // The whole name first: a fixed name (`nros-test-domain-claims`) has no
+    // separator after it to cut at.
+    let mut cuts: Vec<usize> = entry
         .char_indices()
         .filter(|(_, c)| matches!(c, '-' | '_' | '.'))
         .map(|(i, _)| i + 1)
         .collect();
+    cuts.push(entry.len());
     for &end in cuts.iter().rev() {
         let prefix = &entry[..end];
         if prefix.len() < 6 {

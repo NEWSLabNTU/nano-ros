@@ -3345,8 +3345,7 @@ mod tests {
         // RFC-0135 D8: switching boards is where a misspelled key happens, so
         // the refusal leads with the likely fix and says where it looked.
         let root = repo_root_for_tests();
-        let extra = std::env::temp_dir().join("nros-near-match-extra-root");
-        std::fs::create_dir_all(&extra).unwrap();
+        let extra = crate::test_support::scratch_dir("nros-near-match-extra-root");
         let cat = BoardCatalog::load_with_extra(&root, std::slice::from_ref(&extra)).expect("load");
         let text = cat
             .unknown_board(
