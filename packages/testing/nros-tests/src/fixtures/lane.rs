@@ -493,24 +493,57 @@ pub fn off_line_reason(
 /// a cell that ran and failed. The floor is `check-west-leaf-vocabulary.py`.
 pub fn require_west_leaf_in_lane(build_name: &str, label: &str) -> TestResult<()> {
     refuse_build_only_leaf(build_name, west_leaves())?;
+    if let Some(reason) = west_leaf_out_of_lane(build_name, label) {
+        crate::lane_skip!("{reason}");
+    }
+    // In lane (or unmodelled, which runs): the resolution is evidence of its
+    // board (RFC-0114 D13.1), as a west leaf, named by its build dir.
+    if let Some(leaf) = west_leaves().iter().find(|l| l.build_name == build_name) {
+        super::evidence::record_coord_if_enabled(build_name, "west_leaf", &leaf.coord);
+    }
+    Ok(())
+}
+
+/// Why the west leaf built into `build_name` is outside this run's lane, or
+/// `None` when it is in (or the manifest does not model it: fail closed, run).
+///
+/// The decision behind [`require_west_leaf_in_lane`], without the skip, for a
+/// test that AUDITS rows (issue 6225): one out-of-lane row must not skip the
+/// whole loop, and a loop that scoped a west row through [`manifest_rows`],
+/// which drops west rows, read every unbuilt leaf as an UNMET red. Keyed on the
+/// LINE and the COORDINATE only, never on whether an artifact exists, so an
+/// in-lane leaf that is missing still fails (issue 1620's rule).
+pub fn west_leaf_out_of_lane(build_name: &str, label: &str) -> Option<String> {
+    west_leaf_out_of_lane_within(
+        build_name,
+        label,
+        &crate::zephyr::zephyr_line(),
+        west_leaf_lines(),
+        west_leaves(),
+        run_coords(),
+    )
+}
+
+/// [`west_leaf_out_of_lane`] with the run's line, tables and lane supplied
+/// rather than read, so both arms are testable without the environment.
+pub fn west_leaf_out_of_lane_within(
+    build_name: &str,
+    label: &str,
+    line: &str,
+    lines: &BTreeMap<String, Vec<String>>,
+    leaves: &[WestLeaf],
+    coords: Option<&BTreeSet<Coord>>,
+) -> Option<String> {
     // Issue 2804 — the LINE first, and whatever the coordinate scope: the line
     // is a property of the run (`NROS_ZEPHYR_VERSION`), and a leaf whose board
     // is not on it has no fixture to find, so probing for one turned a board
     // the line does not support into an UNMET red.
-    if let Some(reason) =
-        off_line_reason(build_name, &crate::zephyr::zephyr_line(), west_leaf_lines())
-    {
-        crate::lane_skip!("{label}: {reason}");
+    if let Some(reason) = off_line_reason(build_name, line, lines) {
+        return Some(format!("{label}: {reason}"));
     }
-    if run_coords().is_none() && !super::evidence::enabled() {
-        return Ok(());
-    }
-    let Some(leaf) = west_leaves().iter().find(|l| l.build_name == build_name) else {
-        return Ok(());
-    };
-    // The evidence is recorded by the coordinate check below (RFC-0114 D13.1),
-    // as a west leaf, named by its build dir.
-    require_coord_evidenced_in_lane(&leaf.coord, label, build_name, "west_leaf", run_coords())
+    let coords = coords?;
+    let leaf = leaves.iter().find(|l| l.build_name == build_name)?;
+    skip_reason_for_coord(&leaf.coord, label, coords)
 }
 
 /// Parse a lane-coords file body. Same format and same refusals as
@@ -1241,6 +1274,50 @@ mod tests {
         assert!(off_line_reason("build-nucleo", "3.7", &t).is_none());
         assert!(off_line_reason("build-both", "4.4", &t).is_none());
         assert!(off_line_reason("build-unmodelled", "4.4", &t).is_none());
+    }
+
+    /// Issue 6225: the non-skipping west-leaf scope answers by LINE and by
+    /// COORDINATE, and by nothing else. An unscoped run, an in-lane leaf and
+    /// an unmodelled leaf all run (`None`), so an in-lane leaf whose build is
+    /// missing still reaches the caller's unmet/fail path.
+    #[test]
+    fn a_west_leaf_is_out_of_lane_by_its_line_or_its_coordinate_only() {
+        let leaf = |name: &str, platform: &str| WestLeaf {
+            build_name: name.to_string(),
+            coord: (platform.to_string(), "c".to_string(), "zenoh".to_string()),
+            dir: "examples/zephyr/c/talker".to_string(),
+            build_only: false,
+        };
+        let leaves = [
+            leaf("build-c", "zephyr"),
+            leaf("build-m", "zephyr-cortex-m"),
+        ];
+        let lines: BTreeMap<String, Vec<String>> =
+            [("build-m".to_string(), vec!["3.7".to_string()])]
+                .into_iter()
+                .collect();
+        let lane: BTreeSet<Coord> = [("zephyr".to_string(), "c".to_string(), "zenoh".to_string())]
+            .into_iter()
+            .collect();
+        let ask = |name: &str, line: &str, coords: Option<&BTreeSet<Coord>>| {
+            west_leaf_out_of_lane_within(name, "row", line, &lines, &leaves, coords)
+        };
+        assert!(ask("build-c", "4.4", Some(&lane)).is_none(), "in lane");
+        let out = ask("build-m", "3.7", Some(&lane)).expect("coordinate not selected");
+        assert!(
+            out.starts_with("out of lane: row is at coordinate zephyr-cortex-m,c,zenoh"),
+            "{out}"
+        );
+        let off = ask("build-m", "4.4", None).expect("off the line, even unscoped");
+        assert!(off.contains("Zephyr 3.7 only"), "{off}");
+        assert!(
+            ask("build-m", "3.7", None).is_none(),
+            "an unscoped run selects every coordinate"
+        );
+        assert!(
+            ask("build-unmodelled", "4.4", Some(&lane)).is_none(),
+            "unmodelled fails closed"
+        );
     }
 
     /// The live table names the one 3.7-only leaf this tree has, so the

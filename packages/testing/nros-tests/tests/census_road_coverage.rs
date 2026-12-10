@@ -344,6 +344,7 @@ fn check_leaf_row(cli: &Path, dir: &Path, build: &Path) -> Verdict {
         cli,
         &[
             "dev",
+            "image",
             "entity-census",
             "path",
             "--leaf",
@@ -398,6 +399,14 @@ fn read_and_check(path: &Path, declared: &Declared) -> Verdict {
 }
 
 fn check_row(cli: Option<&Path>, e: &Entry, fixture: &toml::Value) -> Verdict {
+    // A west row is scoped by its build dir, the way every west resolver is:
+    // `manifest_rows()` drops west rows, so the check below would find none and
+    // fail closed, and a leaf the lane never built read as UNMET (issue 6225).
+    if let Some(build_name) = fixture.get("west_build_name").and_then(toml::Value::as_str)
+        && let Some(why) = fixtures::lane::west_leaf_out_of_lane(build_name, &e.row)
+    {
+        return Verdict::OutOfLane(why.lines().next().unwrap_or(&why).to_string());
+    }
     let lane_row = fixtures::lane::manifest_rows()
         .iter()
         .find(|r| r.id == e.row);
