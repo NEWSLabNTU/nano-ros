@@ -900,7 +900,7 @@ fn discover_cmake_node_metadata(root: &Path, package_name: &str) -> Result<Vec<C
     let stripped = strip_cmake_comments(&text);
     // A target the package names as `${PROJECT_NAME}` (the ament idiom) is that
     // name only inside the package's own project. Copied verbatim into the probe,
-    // it named the PROBE's project instead (issue 5498).
+    // it named the PROBE's project instead (#5498).
     let project = cmake_project_name(&stripped).unwrap_or_else(|| package_name.to_string());
     let mut out = Vec::new();
     for call in extract_cmake_calls(&stripped, VERB_NODE_REGISTER) {
@@ -3566,7 +3566,7 @@ type = "std_msgs/msg/Int32"
 
     #[test]
     fn a_project_name_target_is_resolved_before_the_probe_links_it() {
-        // Issue 5498: the ament idiom names the library `${PROJECT_NAME}`. The
+        // #5498: the ament idiom names the library `${PROJECT_NAME}`. The
         // metadata probe is a project of its own, so a target copied verbatim
         // linked the probe to itself. It is resolved to the package's project.
         let s = Scratch::new("i5498");

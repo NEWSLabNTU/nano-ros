@@ -1,0 +1,1 @@
+A C++ component whose library is named `${PROJECT_NAME}`, the usual ament spelling, now syncs: the metadata probe links the package's real library instead of a literal `${PROJECT_NAME}`, which named the probe itself.
