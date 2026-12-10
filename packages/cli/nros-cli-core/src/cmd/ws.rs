@@ -4790,13 +4790,22 @@ pub fn run_sync(args: SyncArgs) -> Result<()> {
             &scan,
             search,
             &build_root,
+            &ws_root,
             edition,
             &mut emitted,
             args.verbose,
         )?;
         // Now generate the workspace pkg itself directly from its dir.
         if !emitted.contains(name) {
-            codegen_workspace_pkg(pkg, &scan, search, &build_root, edition, args.verbose)?;
+            codegen_workspace_pkg(
+                pkg,
+                &scan,
+                search,
+                &build_root,
+                &ws_root,
+                edition,
+                args.verbose,
+            )?;
             emitted.insert(name.clone());
         }
     }
@@ -4808,6 +4817,7 @@ pub fn run_sync(args: SyncArgs) -> Result<()> {
             &scan,
             search,
             &build_root,
+            &ws_root,
             edition,
             &mut emitted,
             args.verbose,
@@ -5644,6 +5654,24 @@ fn ament_msg_resolver(
     }
 }
 
+// RFC-0033 capacity config for generating ONE package on the cargo road
+// (#6208). Every package, wherever it was resolved from, gets the WORKSPACE's
+// `nros-codegen.toml` chain, the same file the cmake road reads from the
+// consumer's source dir. A package outside the workspace (an ament share dir
+// such as `/opt/ros/<distro>/share/<pkg>`, or a search-path root elsewhere)
+// keeps its own chain underneath, and the workspace's wins on identical keys:
+// the image being built is what decides how much room a field gets.
+fn codegen_capacity_resolver(
+    pkg_dir: &Path,
+    ws_root: &Path,
+) -> Result<rosidl_codegen::CapacityResolver> {
+    let own = rosidl_codegen::CapacityResolver::discover(pkg_dir, None)?;
+    if pkg_dir.starts_with(ws_root) {
+        return Ok(own);
+    }
+    Ok(own.merged_with(rosidl_codegen::CapacityResolver::discover(ws_root, None)?))
+}
+
 // Generate the workspace pkg directly (using its dir as a synthetic share_dir
 // — `Package::from_share_dir` reads `package.xml` + scans msg/srv/action).
 fn codegen_workspace_pkg(
@@ -5651,6 +5679,7 @@ fn codegen_workspace_pkg(
     scan: &[WsPkg],
     search: Option<&std::ffi::OsStr>,
     build_root: &Path,
+    ws_root: &Path,
     edition: RosEdition,
     verbose: bool,
 ) -> Result<()> {
@@ -5669,7 +5698,7 @@ fn codegen_workspace_pkg(
     let package = Package::from_share_dir(pkg.dir.clone())
         .wrap_err_with(|| format!("sync: read pkg {}", pkg.dir.display()))?;
     // Per-field capacity config (RFC-0033), discovered from the pkg source dir.
-    let resolver = rosidl_codegen::CapacityResolver::discover(&pkg.dir, None)?;
+    let resolver = codegen_capacity_resolver(&pkg.dir, ws_root)?;
     let msg_resolve = ament_msg_resolver(search);
     rosidl_bindgen::generator::generate_package(
         &package,
@@ -5698,6 +5727,7 @@ fn codegen_ament_pkg(
     scan: &[WsPkg],
     search: Option<&std::ffi::OsStr>,
     build_root: &Path,
+    ws_root: &Path,
     edition: RosEdition,
     verbose: bool,
 ) -> Result<()> {
@@ -5712,7 +5742,7 @@ fn codegen_ament_pkg(
     } else {
         println!("sync: codegen {}", amented.name);
     }
-    let resolver = rosidl_codegen::CapacityResolver::discover(&amented.share_dir, None)?;
+    let resolver = codegen_capacity_resolver(&amented.share_dir, ws_root)?;
     let msg_resolve = ament_msg_resolver(search);
     rosidl_bindgen::generator::generate_package(amented, out_dir, edition, &resolver, &msg_resolve)
         .wrap_err_with(|| format!("sync: generate_package failed for {}", amented.name))?;
@@ -5951,7 +5981,7 @@ pub(crate) fn refresh_generated(
         .unwrap_or_default();
     for name in &names {
         let deps = if let Some(pkg) = scan.iter().find(|p| p.is_msg_pkg && &p.name == name) {
-            codegen_workspace_pkg(pkg, &scan, search, &build_root, edition, false)?;
+            codegen_workspace_pkg(pkg, &scan, search, &build_root, &ws_root, edition, false)?;
             pkg.deps.clone()
         } else {
             let Some(amented) = interface_index(search).and_then(|i| i.find_package(name)) else {
@@ -5962,7 +5992,15 @@ pub(crate) fn refresh_generated(
                     ws_root.display()
                 );
             };
-            codegen_ament_pkg(amented, &scan, search, &build_root, edition, false)?;
+            codegen_ament_pkg(
+                amented,
+                &scan,
+                search,
+                &build_root,
+                &ws_root,
+                edition,
+                false,
+            )?;
             std::fs::read_to_string(amented.share_dir.join("package.xml"))
                 .map(|b| extract_pkg_deps(&b))
                 .unwrap_or_default()
@@ -5972,6 +6010,7 @@ pub(crate) fn refresh_generated(
             &scan,
             search,
             &build_root,
+            &ws_root,
             edition,
             &mut emitted,
             false,
@@ -5992,6 +6031,7 @@ fn codegen_ament_deps_for(
     scan: &[WsPkg],
     search: Option<&std::ffi::OsStr>,
     build_root: &Path,
+    ws_root: &Path,
     edition: RosEdition,
     emitted: &mut HashSet<String>,
     verbose: bool,
@@ -6020,7 +6060,9 @@ fn codegen_ament_deps_for(
             // AMENT doesn't know — silently skip (smart-stub semantics).
             continue;
         };
-        codegen_ament_pkg(&amented, scan, search, build_root, edition, verbose)?;
+        codegen_ament_pkg(
+            &amented, scan, search, build_root, ws_root, edition, verbose,
+        )?;
         emitted.insert(amented.name.clone());
         // Queue this pkg's own deps (parse its package.xml).
         let pxml = amented.share_dir.join("package.xml");
@@ -12071,5 +12113,107 @@ mod interface_search_roots_tests {
         assert_eq!(join_search_path_cmake(&["a", "b"]), "a;b");
         assert_eq!(join_search_path_shell(&["a"]), "a");
         assert_eq!(join_search_path_shell(&["a", "b"]), "a:b");
+    }
+}
+
+// =============================================================================
+// #6208 — a workspace's RFC-0033 caps reach a package resolved from outside it
+// =============================================================================
+
+#[cfg(test)]
+mod ament_codegen_caps_tests {
+    use super::*;
+    use std::fs;
+
+    /// An interface package OUTSIDE the workspace, the shape of an ament share
+    /// dir (`/opt/ros/<distro>/share/ext_msgs`) or a search-path root elsewhere:
+    /// a nested type, an unbounded string, and an unbounded sequence of the
+    /// nested type, all three named by the workspace's `nros-codegen.toml`.
+    fn external_pkg(root: &Path) -> PathBuf {
+        let pkg = root.join("share/ext_msgs");
+        fs::create_dir_all(pkg.join("msg")).unwrap();
+        fs::write(
+            pkg.join("package.xml"),
+            "<package format=\"3\"><name>ext_msgs</name><version>1.0.0</version>\
+             <member_of_group>rosidl_interface_packages</member_of_group></package>\n",
+        )
+        .unwrap();
+        fs::write(pkg.join("msg/KeyValue.msg"), "string key\nstring value\n").unwrap();
+        fs::write(
+            pkg.join("msg/Status.msg"),
+            "string message\nKeyValue[] values\n",
+        )
+        .unwrap();
+        pkg
+    }
+
+    fn generate(ws: &Path, share: &Path, out: &Path) -> String {
+        let package = Package::from_share_dir(share.to_path_buf()).unwrap();
+        codegen_ament_pkg(&package, &[], None, out, ws, RosEdition::Humble, false).unwrap();
+        let mut text = String::new();
+        // Every generated file, manifests included: the assertions name Rust
+        // types, which only the sources carry.
+        for entry in walkdir_files(&out.join("ext_msgs")) {
+            text.push_str(&fs::read_to_string(&entry).unwrap_or_default());
+        }
+        text
+    }
+
+    fn walkdir_files(dir: &Path) -> Vec<PathBuf> {
+        let mut files = Vec::new();
+        let mut stack = vec![dir.to_path_buf()];
+        while let Some(d) = stack.pop() {
+            for e in fs::read_dir(&d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else {
+                    files.push(p);
+                }
+            }
+        }
+        files
+    }
+
+    #[test]
+    fn a_workspace_cap_reaches_a_package_resolved_from_outside_it() {
+        let t = tempfile::tempdir().unwrap();
+        let ws = t.path().join("ws");
+        fs::create_dir_all(&ws).unwrap();
+        fs::write(
+            ws.join("nros-codegen.toml"),
+            "[fields]\n\
+             \"ext_msgs/Status.message\" = { cap = 128, mode = \"inline\" }\n\
+             \"ext_msgs/Status.values\" = 8\n\
+             \"ext_msgs/KeyValue.value\" = 32\n",
+        )
+        .unwrap();
+        let share = external_pkg(t.path());
+        let rust = generate(&ws, &share, &t.path().join("out"));
+        assert!(
+            rust.contains("heapless::String<128>"),
+            "Status.message cap lost:\n{rust}"
+        );
+        assert!(
+            rust.contains("heapless::String<32>"),
+            "KeyValue.value cap lost:\n{rust}"
+        );
+        assert!(
+            rust.lines()
+                .any(|l| l.contains("values") && l.contains(", 8>")),
+            "Status.values cap lost:\n{rust}"
+        );
+    }
+
+    #[test]
+    fn without_a_workspace_config_the_defaults_apply() {
+        // Negative control: the same package, a workspace with no config.
+        let t = tempfile::tempdir().unwrap();
+        let ws = t.path().join("ws");
+        fs::create_dir_all(&ws).unwrap();
+        let share = external_pkg(t.path());
+        let rust = generate(&ws, &share, &t.path().join("out"));
+        assert!(!rust.contains("heapless::String<128>"), "{rust}");
+        assert!(rust.contains("heapless::String<256>"), "{rust}");
     }
 }
