@@ -61,10 +61,10 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
-from issue_roles import NO_CLAIM  # noqa: E402
+from issue_roles import ROLES  # noqa: E402
 
 # RFC-0149 D3's `no_claim` role (scripts/lib/issue_roles.py, #6210).
-HOLD_LABELS = NO_CLAIM
+HOLD_LABELS = ROLES.no_claim
 # The comment's `author_association` values that may claim. Anything else,
 # including an absent value, refuses: the rule fails closed.
 CLAIM_ASSOCIATIONS = ("OWNER", "MEMBER", "COLLABORATOR")

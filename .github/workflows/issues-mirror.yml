@@ -67,7 +67,8 @@ jobs:
         with:
           app-id: ${{ secrets.QUEUE_APP_ID }}
           private-key: ${{ secrets.QUEUE_APP_KEY }}
-          owner: ${{ github.repository_owner }}
+          # #6210: the board's owner, which may be another account.
+          owner: ${{ vars.NROS_BOARD_OWNER || github.repository_owner }}
           permission-organization-projects: read
       - name: Export every issue
         id: export
@@ -75,12 +76,13 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BOARD_GH_TOKEN: ${{ steps.board-token.outputs.token }}
           BOARD_NUMBER: ${{ vars.NROS_BOARD_NUMBER }}
+          BOARD_OWNER: ${{ vars.NROS_BOARD_OWNER || github.repository_owner }}
         run: |
           set -euo pipefail
           board=()
           board_skipped=0
           if [ -n "$BOARD_NUMBER" ] && [ -n "$BOARD_GH_TOKEN" ]; then
-            board=(--board "${{ github.repository_owner }}/$BOARD_NUMBER")
+            board=(--board "$BOARD_OWNER/$BOARD_NUMBER")
           elif [ -n "$BOARD_NUMBER" ]; then
             echo "issues-mirror: no board token was minted; exporting the issues without the board" >&2
             board_skipped=1

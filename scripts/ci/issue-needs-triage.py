@@ -23,8 +23,12 @@ import argparse
 import json
 import subprocess
 import sys
+from pathlib import Path
 
-LABEL = "needs-triage"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+from issue_roles import ROLES  # noqa: E402
+
+LABEL = ROLES.triage
 # GitHub's author_association values for people with write access here.
 MAINTAINERS = {"OWNER", "MEMBER", "COLLABORATOR"}
 
@@ -41,10 +45,11 @@ def wants_label(issue: dict) -> tuple[bool, str]:
     assoc = issue.get("author_association", "NONE")
     if assoc in MAINTAINERS:
         return False, f"opened by a maintainer ({assoc})"
-    triaged = [lb for lb in labels if lb.startswith(("A-", "C-"))]
+    triaged = [lb for lb in labels if ROLES.is_area(lb) or ROLES.is_class(lb)]
     if triaged:
         return False, f"already has {', '.join(triaged)}"
-    return True, f"opened by {assoc.lower()} with no A-/C- label"
+    return True, (f"opened by {assoc.lower()} with no {ROLES.area_prefix}/"
+                  f"{ROLES.class_prefix} label")
 
 
 def self_test() -> int:
