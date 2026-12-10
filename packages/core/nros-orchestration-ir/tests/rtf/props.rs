@@ -307,6 +307,29 @@ proptest! {
                         prop_assert_eq!(da.core, db.core, "{} {}: one core", a, b);
                     }
                 }
+                // Checks that do not restate group_levels' formula, so a
+                // misreading of the rule cannot pass both sides: a pin is
+                // honoured as written, and every member is at least as urgent
+                // as each member's own level request, its pin or else its rank
+                // (lower is more urgent).
+                for (cb, pin) in &levels.pins {
+                    if m2.dispatch.contains_key(cb) {
+                        prop_assert_eq!(got.get(cb), Some(pin), "{}: pinned level kept", cb);
+                    }
+                }
+                for members in groups.values() {
+                    for a in members {
+                        for b in members {
+                            if let Some(ob) = levels.pins.get(*b).or(levels.ranks.get(*b)) {
+                                prop_assert!(
+                                    got.get(*a).is_some_and(|la| la <= ob),
+                                    "{}: level {:?} is less urgent than member {} at {}",
+                                    a, got.get(*a), b, ob
+                                );
+                            }
+                        }
+                    }
+                }
             }
             Err(refusals) => {
                 prop_assert!(!split.is_empty(), "refused with no split: {:?}", refusals);
