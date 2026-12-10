@@ -215,7 +215,8 @@ mod board_c_tests {
     /// #6046 -- a define whose value holds `:` and `;` survives the list.
     #[test]
     fn a_define_holding_colon_and_semicolon_survives() {
-        let raw = ["BUILD_MCU2_0", r#"VER="1:2;3""#, "SOC=j784s4"].join(&BOARD_C_LIST_SEP.to_string());
+        let raw =
+            ["BUILD_MCU2_0", r#"VER="1:2;3""#, "SOC=j784s4"].join(&BOARD_C_LIST_SEP.to_string());
         assert_eq!(
             parse_board_c_defines(&raw),
             vec![
