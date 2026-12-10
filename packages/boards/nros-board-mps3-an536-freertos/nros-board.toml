@@ -91,6 +91,9 @@ nic_model = "lan9118"
 kind = "semihosting"
 
 [board.entry]
+# The marker type `nros::main!` names (RFC-0135 D2). `nros build` hands it
+# to the entry; a board copied from this file carries it.
+type = "::nros_board_mps3_an536_freertos::Mps3An536"
 
 # RFC-0135 D8 -- the memory an image may use, in bytes, read from this
 # board's linker script (config/an536.ld). `nros build` compares the
