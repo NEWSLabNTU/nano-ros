@@ -71,15 +71,31 @@ include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCli.cmake")  # nros_codegen_tool_recon
 # "no matching package named `nros` found". The table comes from the ONE
 # writer `nros configure` uses (`nros dev lock central-patch`), never restated here, so the
 # two cannot resolve against different crates.
+#
+# #6231 — the trio alone is not enough for THIS root: its members are the
+# workspace's own Rust packages, and one that names any other nano-ros crate by
+# version (`nros-log = "*"`, `nros-node`, a `nros-board-*`) found it only on
+# crates.io. With a tool, the table is the central trio PLUS a row for every
+# nano-ros crate the MEMBERS (and their path deps) name registry-style, written
+# by the same CLI reader the leaf writer uses, into a file beside the crate.
+# `MEMBERS` are the member package dirs; `OUT_FILE` is where that table goes.
 function(_nros_central_patch_table out)
+    cmake_parse_arguments(_CP "" "OUT_FILE" "MEMBERS" ${ARGN})
     set(_file "${NROS_REPO_DIR}/nros-patch.toml")
+    set(_member_args "")
+    if(_CP_OUT_FILE)
+        foreach(_m IN LISTS _CP_MEMBERS)
+            list(APPEND _member_args --member "${_m}")
+        endforeach()
+        list(APPEND _member_args --out "${_CP_OUT_FILE}")
+    endif()
     if(_NANO_ROS_CODEGEN_TOOL)
         # Issue 1018 — a configure-time emitter carries its tool as a configure
         # dependency, so rebuilding `nros` re-runs this.
         nros_codegen_tool_reconfigure("${_NANO_ROS_CODEGEN_TOOL}")
         execute_process(
             COMMAND "${_NANO_ROS_CODEGEN_TOOL}" dev lock central-patch
-                    --nano-ros-path "${NROS_REPO_DIR}"
+                    --nano-ros-path "${NROS_REPO_DIR}" ${_member_args}
             RESULT_VARIABLE _rc
             OUTPUT_QUIET
             ERROR_VARIABLE _err)
@@ -88,6 +104,16 @@ function(_nros_central_patch_table out)
             message(FATAL_ERROR
                 "nano-ros: `nros dev lock central-patch` failed (${_rc}); the runtime "
                 "umbrella needs its [patch.crates-io] table.\n${_err}")
+        endif()
+        if(_CP_OUT_FILE)
+            set(_file "${_CP_OUT_FILE}")
+            # A member manifest's deps are this table's input (#6231).
+            foreach(_m IN LISTS _CP_MEMBERS)
+                if(EXISTS "${_m}/Cargo.toml")
+                    set_property(DIRECTORY APPEND PROPERTY
+                        CMAKE_CONFIGURE_DEPENDS "${_m}/Cargo.toml")
+                endif()
+            endforeach()
         endif()
     endif()
     if(EXISTS "${_file}")
@@ -166,7 +192,9 @@ function(nros_write_runtime_umbrella_crate)
     # `--profile release` build got cargo's `panic = "unwind"` (issue 1953).
     # Copied from the root manifest, not restated.
     nros_root_cargo_profiles(_profiles REPO "${NROS_REPO_DIR}")
-    _nros_central_patch_table(_patch)
+    _nros_central_patch_table(_patch
+        MEMBERS ${_W_NODE_DIRS}
+        OUT_FILE "${_W_OUT_DIR}/nros-patch.toml")
     set(_feat_toml "")
     foreach(_f IN LISTS _cpp_feats)
         if(NOT _f MATCHES "/")
