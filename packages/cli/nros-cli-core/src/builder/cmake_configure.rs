@@ -202,7 +202,11 @@ impl ConfigureStamp {
 }
 
 /// The compiler launchers a configure states explicitly (#5672).
-const LAUNCHER_VARS: &[&str] = &["CMAKE_C_COMPILER_LAUNCHER", "CMAKE_CXX_COMPILER_LAUNCHER"];
+/// The C launcher variable. A `const` per name, so the owned-defines harvest
+/// reads each `-D` this file emits (`owned_defines::USER_SET`).
+const C_LAUNCHER_VAR: &str = "CMAKE_C_COMPILER_LAUNCHER";
+/// The C++ launcher variable.
+const CXX_LAUNCHER_VAR: &str = "CMAKE_CXX_COMPILER_LAUNCHER";
 
 /// `cfg` with each `CMAKE_<LANG>_COMPILER_LAUNCHER` the environment SETS (empty
 /// included) passed as an explicit `-D`, unless `cfg` already defines it.
@@ -230,7 +234,11 @@ where
         return out;
     }
     let process: Vec<(OsString, OsString)> = env.into_iter().collect();
-    for var in LAUNCHER_VARS {
+    let launchers = [
+        (C_LAUNCHER_VAR, format!("-D{C_LAUNCHER_VAR}=")),
+        (CXX_LAUNCHER_VAR, format!("-D{CXX_LAUNCHER_VAR}=")),
+    ];
+    for (var, prefix) in launchers {
         let given = cfg.args.iter().any(|a| {
             a.to_str().is_some_and(|a| {
                 a.strip_prefix("-D")
@@ -249,7 +257,7 @@ where
             .find(|(k, _)| k == var)
             .map(|(_, v)| v);
         if let Some(v) = value {
-            let mut def = OsString::from(format!("-D{var}="));
+            let mut def = OsString::from(prefix);
             def.push(v);
             out.args.push(def);
         }

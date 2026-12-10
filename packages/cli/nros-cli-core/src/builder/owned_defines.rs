@@ -143,12 +143,27 @@ pub const OWNED: &[OwnedDefine] = &[
 
 /// Names a user sets and nano-ros READS, so they are deliberately NOT owned.
 /// Refusing them would break the feature they exist for.
-pub const USER_SET: &[OwnedDefine] = &[OwnedDefine {
-    name: "NROS_OVERRIDE_",
-    matches: Match::Prefix,
-    why: "`-DNROS_OVERRIDE_<ID>=<v>`, a one-build override of a Kconfig knob that \
-          `leaf_kconfig` reads; the build never emits it",
-}];
+pub const USER_SET: &[OwnedDefine] = &[
+    // GitHub #5672: the launcher forward (`cmake_configure::with_explicit_launchers`).
+    exact(
+        "CMAKE_CXX_COMPILER_LAUNCHER",
+        "the user's compiler launcher: `nros build` forwards the environment's \
+         value as a `-D` only when the user passed none, so the user's \
+         own `-D` must still be accepted",
+    ),
+    exact(
+        "CMAKE_C_COMPILER_LAUNCHER",
+        "the user's compiler launcher: `nros build` forwards the environment's \
+         value as a `-D` only when the user passed none, so the user's \
+         own `-D` must still be accepted",
+    ),
+    OwnedDefine {
+        name: "NROS_OVERRIDE_",
+        matches: Match::Prefix,
+        why: "`-DNROS_OVERRIDE_<ID>=<v>`, a one-build override of a Kconfig knob that \
+              `leaf_kconfig` reads; the build never emits it",
+    },
+];
 
 /// `-D` flags the harvest finds that are not CMake arguments at all: C
 /// preprocessor defines a build helper passes straight to a compiler. They are
