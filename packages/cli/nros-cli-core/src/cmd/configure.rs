@@ -323,6 +323,9 @@ fn migrate(project: &Path) -> Result<()> {
                 shown.display()
             );
         }
+        for m in &f.moved {
+            eprintln!("nros configure --migrate: {}: {m}", shown.display());
+        }
     }
     // On an installed SDK the project's `nros-sdk.lock` still pins what the
     // release that last built it had, and a build refuses a source or tool
