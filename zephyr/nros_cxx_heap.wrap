@@ -1,0 +1,13 @@
+# The operators Zephyr's minimal C++ library defines (lib/cpp/minimal/cpp_new.cpp,
+# 3.7 and 4.4) that nano-ros redirects to the nros heap with `-Wl,--wrap`,
+# as Itanium manglings with SZ standing for this target's size_t ('j' or 'm').
+# One source for zephyr/CMakeLists.txt and scripts/zephyr/cxx-heap-link-probe.sh;
+# zephyr/nros_cxx_heap.cpp defines a `__wrap_` function for each line.
+_ZnwSZ
+_ZnaSZ
+_ZnwSZRKSt9nothrow_t
+_ZnaSZRKSt9nothrow_t
+_ZdlPv
+_ZdaPv
+_ZdlPvSZ
+_ZdaPvSZ

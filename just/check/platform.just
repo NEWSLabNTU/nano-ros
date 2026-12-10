@@ -189,6 +189,19 @@ zephyr-heap-param-floor:
 zephyr-heap-end-of-ram:
     @python3 scripts/nros-heap-end-check.py --self-test
 
+# The global C++ operators (`zephyr/nros_cxx_heap.cpp`) put every C++
+# allocation on the nros heap. Under Zephyr's minimal C++ library (the 3.7
+# default) the library defines them too, in `libzephyr.a`, linked whole, so a
+# second definition fails every Zephyr C++ link; ours are reached with
+# `--wrap` instead (`zephyr/nros_cxx_heap.wrap`). The only lane that caught
+# the collision was an advisory cross-build, so this links the same way on the
+# host, under both libraries, with a stand-in for Zephyr's definitions, and
+# counts allocations reaching the nros heap. ~1 s.
+# guideline: none -- a link-compatibility probe for one file (#5705's regression), not a general rule
+[group('needs:cc')]
+zephyr-cxx-heap-link:
+    @bash scripts/zephyr/cxx-heap-link-probe.sh
+
 # RFC-0135 D2 (phase-577 W8) -- a board KEY reaches its family through ONE
 # CLI function, `orchestration::board_key::board_family`: nano-ros's
 # compiled-in table first, then the board catalog, so a board package outside
