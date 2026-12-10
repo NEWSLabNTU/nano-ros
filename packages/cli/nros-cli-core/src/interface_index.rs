@@ -29,12 +29,15 @@ pub fn load(workspace: Option<&Path>) -> Result<AmentIndex> {
     // interface packages -- issue 3141), so `nros interface` sees what a
     // build's search path names.
     let mut dirs = vec![ws.join("src"), ws.clone()]; // source-root: interface-search-path
-    for extra in crate::cmd::ws::interface_search_roots(&ws, &[])
-        .unwrap_or_default()
-        .into_iter()
-        .skip(1)
-    {
-        if !dirs.contains(&extra) {
+    // The list's first entry is `src/` when there is one, canonical; compare
+    // canonically so it is not read twice, and never skip it blind: with no
+    // `src/` the first entry is a `package_paths` root (#6219).
+    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let mut seen: Vec<std::path::PathBuf> = dirs.iter().map(|d| canon(d)).collect();
+    for extra in crate::cmd::ws::interface_search_roots(&ws, &[]).unwrap_or_default() {
+        let c = canon(&extra);
+        if !seen.contains(&c) {
+            seen.push(c);
             dirs.push(extra);
         }
     }
@@ -87,6 +90,33 @@ mod tests {
         assert_eq!(
             type_names(&index),
             ["a/msg/Inner", "a/srv/Ask", "b/action/Go"]
+        );
+    }
+    /// A workspace whose interface packages are reached only through
+    /// `nros.toml [workspace] package_paths`, with no `src/`: the verbs see
+    /// what `nros sync` and `nros build` find there.
+    #[test]
+    fn package_paths_reach_the_interface_verbs_without_a_src_dir() {
+        let ws = tempfile::tempdir().unwrap();
+        std::fs::write(
+            ws.path().join("nros.toml"),
+            "[workspace]\npackage_paths = [\"msgs\"]\n",
+        )
+        .unwrap();
+        let pkg = ws.path().join("msgs/my_msgs");
+        crate::cmd::ws::interface_search_roots_test_pkg(&pkg, "my_msgs", true);
+        std::fs::create_dir_all(pkg.join("msg")).unwrap();
+        std::fs::write(pkg.join("msg/Ping.msg"), "int32 seq\n").unwrap();
+        assert!(!ws.path().join("src").exists());
+
+        let index = load(Some(ws.path())).unwrap();
+        assert!(
+            type_names(&index).contains(&"my_msgs/msg/Ping".to_string()),
+            "{:?}",
+            type_names(&index)
+                .iter()
+                .filter(|t| t.starts_with("my_"))
+                .collect::<Vec<_>>()
         );
     }
 }

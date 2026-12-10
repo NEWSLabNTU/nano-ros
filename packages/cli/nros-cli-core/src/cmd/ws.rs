@@ -2344,11 +2344,31 @@ pub(crate) fn interface_search_root(cwd: &Path) -> Result<PathBuf> {
 /// refusal, an unreadable root) the list is entries 1 and 2, and the lookup
 /// that matters refuses with the reason.
 ///
+/// Entry 1 is absent when the workspace has no `src/` and is not itself a
+/// package: a workspace configured only through `package_paths` still gets
+/// those (#6219).
+///
 /// # Errors
 ///
-/// When [`interface_search_root`] finds no interface root, as before.
+/// When there is no interface root at all: [`interface_search_root`]'s
+/// error, as before.
 pub(crate) fn interface_search_roots(ws: &Path, base_paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
-    let mut out = vec![interface_search_root(ws)?];
+    let first = interface_search_root(ws);
+    let out = interface_search_roots_after(ws, base_paths, first.as_ref().ok().cloned())?;
+    match first {
+        Err(e) if out.is_empty() => Err(e),
+        _ => Ok(out),
+    }
+}
+
+/// [`interface_search_roots`] after entry 1, which is `first` when there is
+/// one.
+fn interface_search_roots_after(
+    ws: &Path,
+    base_paths: &[PathBuf],
+    first: Option<PathBuf>,
+) -> Result<Vec<PathBuf>> {
+    let mut out: Vec<PathBuf> = first.into_iter().collect();
     let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     // `package_roots` reads the workspace root as `home`; its `src` is
     // entry 1's own directory in a colcon layout.
