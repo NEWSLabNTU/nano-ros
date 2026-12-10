@@ -154,9 +154,27 @@ if [ "$only" != "images" ]; then
             # a wait that reaps nothing leaves it unset, and under `set -u` the
             # bare `$done_pid` killed the pre-pass with "done_pid: unbound
             # variable" instead of reaching this diagnostic (issue 3157).
+            if [ -z "${done_pid:-}" ] && [ "$rc" -eq 127 ]; then
+                # GitHub #6090: bash 5.1's `wait -n` can lose a take that has
+                # already ended, and return 127 ("no such child") without
+                # assigning. Measured: 1 in about 2,400 rounds of 2-3
+                # short children with a command substitution between
+                # launches, at 8-way load. A plain `wait <pid>` still has
+                # its status (bash keeps it in the saved background
+                # statuses), so ask each take that is no longer running.
+                for i in "${!pids[@]}"; do
+                    if ! kill -0 "${pids[$i]}" 2>/dev/null; then
+                        rc=0
+                        wait "${pids[$i]}" || rc=$?
+                        done_pid="${pids[$i]}"
+                        break
+                    fi
+                done
+            fi
             if [ -z "${done_pid:-}" ]; then
-                # Nothing was reaped (no such child, or a signal interrupted
-                # the wait): looping would wait forever on the same set.
+                # Nothing was reaped and every take still runs (a signal
+                # interrupted the wait): looping would wait forever on the
+                # same set.
                 echo "census-prepass: \`wait -n -p\` reaped no take (exit $rc) while ${#pids[@]} ran: ${names[*]}" >&2
                 exit 1
             fi
