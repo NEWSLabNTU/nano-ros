@@ -475,7 +475,7 @@ pub fn digest(table: Option<&toml::Value>) -> String {
     if let toml::Value::Table(m) = &mut t {
         m.remove("evidence");
     }
-    // serde_json's Map is ordered by key (no `preserve_order`), so this is
+    // serde_json's Map is ordered by key (its order-preserving feature is off), so this is
     // canonical whatever order the file wrote the keys in.
     let canon = serde_json::to_string(&t).unwrap_or_default();
     Sha256::digest(canon.as_bytes())
