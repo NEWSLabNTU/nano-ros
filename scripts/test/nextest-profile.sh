@@ -54,8 +54,46 @@ nros_nextest_junit_candidates() {
 nros_nextest_junit_reset() {
     local candidate
     while IFS= read -r candidate; do
-        [ -n "$candidate" ] && rm -f "$candidate"
+        [ -n "$candidate" ] || continue
+        rm -f "$candidate"
+        nros_nextest_scope_record "$candidate"
     done < <(nros_nextest_junit_candidates)
+}
+
+# #6226 -- the SCOPE a run was narrowed by, recorded beside its junit as
+# `<junit>.scope`, so a later re-run of its failures (`retest-failures-solo`)
+# runs under the same scope instead of re-deriving it. A lane exports these in
+# its own recipe body (`just ci tier2`, a platform scope, ...), and a CI step
+# after it sees none of them: the solo re-run ran un-narrowed, where an
+# out-of-lane fixture is an UNMET red, so its DEFECT verdict was measured on a
+# different run than the red one. These are the variables the test crate reads
+# to decide what is in scope; a variable the run did not set is recorded as
+# unset, so the re-run cannot inherit one from its own environment.
+NROS_RUN_SCOPE_VARS=(NROS_FIXTURE_LANE NROS_TEST_COORDS NROS_TEST_UNCLAIMED NROS_TEST_SCOPE NROS_ZEPHYR_VERSION)
+
+nros_nextest_scope_path() {
+    printf '%s.scope\n' "${1%.xml}"
+}
+
+# nros_nextest_scope_record <junit> -- write the current scope beside <junit>.
+# Called by `nros_nextest_junit_reset`, i.e. before the run, beside every
+# candidate path: the junit's own path is only known after nextest writes it,
+# and the scope is the same at the start as at the end. A runner that skips the
+# reset (a platform recipe calling `cargo nextest run` itself) leaves no scope,
+# and the re-run says it ran unscoped rather than guessing.
+nros_nextest_scope_record() {
+    local junit="$1" v out
+    out="$(nros_nextest_scope_path "$junit")"
+    mkdir -p "$(dirname "$out")" 2>/dev/null || return 0
+    {
+        for v in "${NROS_RUN_SCOPE_VARS[@]}"; do
+            if [ -n "${!v+x}" ]; then
+                printf 'export %s=%q\n' "$v" "${!v}"
+            else
+                printf 'unset %s\n' "$v"
+            fi
+        done
+    } >"$out" 2>/dev/null || true
 }
 
 # The junit nextest actually wrote, or — when none exists yet — the first

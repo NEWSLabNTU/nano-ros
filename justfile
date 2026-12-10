@@ -3779,6 +3779,28 @@ retest-failures-solo junit="":
     # the two.
     red="$(dirname "$junit")/junit-red.xml"
     [ "$junit" -ef "$red" ] || cp -f "$junit" "$red"
+    # #6226 -- re-run under the RED run's scope. A lane exports its scope in
+    # its own recipe body, so a later step (CI's solo re-run) sees none of it,
+    # and an un-narrowed re-run reads an out-of-lane fixture as UNMET: a
+    # DEFECT measured on a different run. The runner recorded the scope beside
+    # its junit (`nros_nextest_scope_record`); the CI copy of a junit may be
+    # junit-real.xml, whose scope is the run's junit.scope.
+    scope="${junit%.xml}.scope"
+    [ -f "$scope" ] || scope="$(dirname "$junit")/junit.scope"
+    red_scope="$(dirname "$red")/junit-red.scope"
+    if [ -f "$scope" ]; then
+        [ "$scope" -ef "$red_scope" ] || cp -f "$scope" "$red_scope"
+        echo "re-run scope: the red run's, from $scope:"
+        sed 's/^/    /' "$red_scope"
+        # shellcheck source=/dev/null
+        source "$red_scope"
+        lane_line="$(grep '^export NROS_FIXTURE_LANE=' "$red_scope" | sed 's/^export //' || true)"
+        scope_note="the red run's${lane_line:+ ($lane_line)}"
+    else
+        echo "re-run scope: NONE recorded beside $junit, so the re-run claims every coordinate"
+        scope_note="unscoped: the red run recorded no scope beside its junit"
+    fi
+    echo
     echo "re-running solo (--test-threads=1), one at a time:"
     python3 scripts/test/failed-filterset.py "$red" --names | sed 's/^/    /'
     echo
@@ -3803,6 +3825,7 @@ retest-failures-solo junit="":
     solo="$(nros_nextest_junit_path)"
     python3 scripts/test/flake-triage.py "$red" "$solo" \
         --lane "${NROS_TRIAGE_LANE:-local}" --run "${NROS_TRIAGE_RUN:-}" \
+        --scope "$scope_note" \
         | tee "$(dirname "$red")/flake-triage.md"
     # #6196 -- no banner keyed on $rc here: the report's verdict lines come
     # from each test's solo result, and a re-run that failed to build exits
