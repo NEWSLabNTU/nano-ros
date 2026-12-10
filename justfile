@@ -1772,6 +1772,10 @@ _rewrite-skipped-junit junit="target/nextest/default/junit.xml":
     # that knew which failures were real. `junit-real.xml` is written only here.
     if [ -f "{{junit}}" ]; then
         cp -f "{{junit}}" "$(dirname "{{junit}}")/junit-real.xml" || true
+        # #6226 -- the scope this run was narrowed by, beside its junit, for a
+        # later solo re-run. Written AFTER the snapshot, so a scope is never
+        # older than the junit it describes: a re-run refuses one that is.
+        source scripts/test/nextest-profile.sh && nros_nextest_scope_record "{{junit}}"
     fi
 
 # Count real (non-[SKIPPED]) test failures from the latest junit.xml.
@@ -3788,7 +3792,11 @@ retest-failures-solo junit="":
     scope="${junit%.xml}.scope"
     [ -f "$scope" ] || scope="$(dirname "$junit")/junit.scope"
     red_scope="$(dirname "$red")/junit-red.scope"
-    if [ -f "$scope" ]; then
+    if [ -f "$scope" ] && [ "$junit" -nt "$scope" ]; then
+        echo "re-run scope: $scope is older than $junit, so it is an earlier run's; ignored"
+        scope=""
+    fi
+    if [ -n "$scope" ] && [ -f "$scope" ]; then
         [ "$scope" -ef "$red_scope" ] || cp -f "$scope" "$red_scope"
         echo "re-run scope: the red run's, from $scope:"
         sed 's/^/    /' "$red_scope"
