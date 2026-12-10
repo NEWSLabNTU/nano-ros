@@ -75,7 +75,12 @@ The owners are the manager's assignment of 2026-12-10.
   RTOS: native, backfilled or degraded). The ranking input is already shared with play_launch (`mapper_input`
   calls ros-launch-manifest's `derive`); the work is the projection from paths to callbacks instead of to
   nodes (#6064) and the realizer's missing dimensions (#6068).
-- **Acceptance:** S4 to S6 written; callbacks ranked from their own paths; rule ids and tests as in W4.
+- S2.R13 (RFC-0150 9.15), [#6153](https://github.com/NEWSLabNTU/nano-ros/issues/6153): core placement on multicore targets by an analysis-gated heuristic,
+  replacing the realizer's worst-fit packing by utilisation. Units are placed most urgent first, ties by
+  largest C/T, onto the least-utilised core where the levels analysis still passes; an exclusive group is one
+  unit. It needs the board's core count in `SchedCaps.n_cores`, which no road sets today.
+- **Acceptance:** S4 to S6 written; callbacks ranked from their own paths; rule ids and tests as in W4; a
+  placement test where utilisation-only packing is unschedulable and the analysis-gated rule is not.
 
 ### W6b — Bind a rank per callback at run time
 
@@ -99,7 +104,15 @@ The owners are the manager's assignment of 2026-12-10.
 - Two executor facts W4 confirmed (#6055): a level joins attributed arrivals mid-pass under the defaults, so S7 adds
   a pass only for the listed cases (XRCE/uORB slots, LET semantics or a narrow trigger, a slot already run, a gated
   slot); and every shipped runner holds the lock per callback, so P-lock holds (#6077 is for out-of-tree runners).
-- **Acceptance:** the analysis is implemented with its lemmas cited and tested, and its verdicts carry evidence.
+- S5.R12 (RFC-0150 9.15), [#6152](https://github.com/NEWSLabNTU/nano-ros/issues/6152): when the chain-aware level order misses, search for a feasible order with
+  Audsley's assignment in the infeasible arm of `derive_levels`, then merge bands again on the new order. It
+  sits here because its trigger is an S7 miss.
+- S7.R2b, [#6155](https://github.com/NEWSLabNTU/nano-ros/issues/6155): an executor-served callback interferes as (Q, P) plus one carried-in job, matching the
+  overrun debt the executor's server now carries ([#5786](https://github.com/NEWSLabNTU/nano-ros/issues/5786)). A kernel-served one stays (Q, P).
+- An EDF level gets its verdict from the non-preemptive EDF processor-demand test inside the supply the more
+  urgent levels leave (S7.R3; the one weak point of 9.14 without a rule yet).
+- **Acceptance:** the analysis is implemented with its lemmas cited and tested, and its verdicts carry evidence;
+  the order search finds an order exactly when a brute-force search does, for up to 6 levels.
 
 ### W8 — Predictions validated on targets
 
@@ -146,8 +159,11 @@ The owners are the manager's assignment of 2026-12-10.
 - **Issue:** [#6114](https://github.com/NEWSLabNTU/nano-ros/issues/6114). **Owner:** nros 133, after W5.
 - XRCE-DDS over serial first (polled by the executor, the simplest), then zenoh-pico over CAN (fragmentation
   and the shared-medium analysis).
+- S3.R8 (RFC-0150 9.15), [#6154](https://github.com/NEWSLabNTU/nano-ros/issues/6154): where every stage of a hop states a rate-latency service curve, the hop's
+  delay is bounded on the stages composed first, so the message burst is paid once; a stage with no curve keeps
+  the per-stage sum. The curves are a profile field (W11), filled here.
 - **Acceptance:** both pass the conformance kit at least at the tested level; golden hop and shared-bus bounds
-  match the derivation.
+  match the derivation, and the composed hop bound never exceeds the per-stage sum.
 
 ### W14 — Contract keys the transport needs
 
@@ -155,6 +171,20 @@ The owners are the manager's assignment of 2026-12-10.
 - Proposals to ros-launch-manifest: a link's most consecutive losses, a relay's facts, and background traffic
   on a shared medium.
 - **Acceptance:** filed on ros-launch-manifest, outcome recorded here.
+
+## Designed options and deferred work
+
+RFC-0150 9.16 designs three options that cost an executor mechanism. None is a work item: each becomes one when
+its trigger fires, and [#6156](https://github.com/NEWSLabNTU/nano-ros/issues/6156) tracks them with the adopted rules above.
+
+| Option | Trigger | Where it would land |
+|---|---|---|
+| A: a ceiling protocol for exclusive groups | a worked example (W5) or trace (W8) where S2.R12's promotion causes a miss | the executor lock (`exec_lock.rs`) and the blocking term of `levels::response_time` |
+| B: logical execution time per chain | a data-age requirement or a stated need for determinism on a safety image | per-level semantics and an output buffer released at release plus Λ; `ExecutorSemantics::LogicalExecutionTime` today only pre-samples inputs, executor-wide; a contract key via W14 |
+| C: mixed criticality | a safety case needing the by-construction verdict to survive an execution time above its measured bound | C_LO and C_HI in the callback record, a mode switch reusing the executor's per-SC dispatch suppression, adaptive mixed-criticality analysis |
+
+Offset-aware chain analysis is deferred (RFC-0150 9.17) until a worked example shows the holistic bound refusing
+a chain that offsets would admit.
 
 ## Code inventory (W2, 2026-12-10)
 
