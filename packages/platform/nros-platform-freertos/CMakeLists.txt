@@ -144,6 +144,15 @@ if(DEFINED IDF_TARGET)
 else()
     target_compile_options(nros_platform_freertos PRIVATE
         -Wall -Wextra -Wpedantic -Werror)
+    # #6049 -- a port may spell a kernel macro with a compiler extension (TI's
+    # R5F port writes `portDISABLE_INTERRUPTS()` with `__asm`). Clang reports
+    # the extension at the macro's EXPANSION, which is in our own file, even
+    # though the kernel headers arrive as -isystem; so `taskDISABLE_INTERRUPTS()`
+    # in platform.c failed the build under -Wpedantic -Werror. The kernel's
+    # macros are the port's business, not ours. GCC has no such diagnostic for
+    # `__asm`, so the flag is for the Clang family only.
+    target_compile_options(nros_platform_freertos PRIVATE
+        $<$<C_COMPILER_ID:Clang,AppleClang,ARMClang,TIClang>:-Wno-language-extension-token>)
 endif()
 
 # Pull FreeRTOS headers + FreeRTOSConfig from the parent build's
