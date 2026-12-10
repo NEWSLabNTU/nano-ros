@@ -308,7 +308,9 @@ collect_reports() {
             stale=$((stale + 1))
         fi
     done < <(cd "$tree" && {
-        [ ! -d target/nextest ] || find target/nextest -type f -name 'junit*.xml' -print0
+        # #6226 -- `junit*.scope` is the scope the run was narrowed by, which
+        # the solo re-run restores; without it the re-run runs un-narrowed.
+        [ ! -d target/nextest ] || find target/nextest -type f \( -name 'junit*.xml' -o -name 'junit*.scope' \) -print0
         [ ! -d build ] || find build -type f -name '*.log' -print0
         [ ! -d tmp ] || find tmp -mindepth 1 -maxdepth 1 -type d -name 'build-test-fixtures-*' \
             -exec find {} -type f \( -name '*.log' -o -name '*.joblog' \) -print0 \;
@@ -436,12 +438,14 @@ self_test() {
         && pass "a run that wrote no report uploads none, not the last run's junit" \
         || fail "stale reports: said '$said', copied: $(find "$rep" -type f)"
     echo new > "$tree/target/nextest/default/junit.xml"
+    echo 'export NROS_FIXTURE_LANE=tier2' > "$tree/target/nextest/default/junit.scope"
     echo b > "$tree/tmp/build-test-fixtures-1/x/zephyr.log"
     echo j > "$tree/tmp/build-test-fixtures-1/run.joblog"
     collect_reports "$tree" "$rep" >/dev/null
     [ "$(cat "$rep/target/nextest/default/junit.xml" 2>/dev/null)" = new ] \
         && [ -f "$rep/tmp/build-test-fixtures-1/x/zephyr.log" ] && [ -f "$rep/tmp/build-test-fixtures-1/run.joblog" ] \
-        && pass "reports this run wrote are copied at their tree-relative paths" \
+        && [ -f "$rep/target/nextest/default/junit.scope" ] \
+        && pass "reports this run wrote are copied at their tree-relative paths, the run's scope with its junit" \
         || fail "fresh reports not copied: $(cd "$rep" && find . -type f)"
     rm -f "$(git -C "$tree" rev-parse --path-format=absolute --git-path "$RUN_MARK")"
     if (collect_reports "$tree" "$t/reports2") >/dev/null 2>&1; then

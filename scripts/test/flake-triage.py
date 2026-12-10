@@ -23,6 +23,7 @@ cannot land without a real one.
 
 Usage:
   flake-triage.py RED_JUNIT SOLO_JUNIT [--lane NAME] [--run URL] [--today YYYY-MM-DD]
+                  [--scope TEXT]   (what the re-run was scoped by; #6226)
   flake-triage.py --self-test
 Exits 0. The verdict belongs to the red run, not to this report.
 """
@@ -81,11 +82,23 @@ def classify(red: str, solo: str):
     return out
 
 
-def report(rows, lane: str, run: str, today: datetime.date) -> str:
+UNSCOPED = "unscoped"
+
+
+def report(rows, lane: str, run: str, today: datetime.date, scope: str = "") -> str:
     if not rows:
         return "### Flake triage\n\nNo real failures in the red run's junit.\n"
-    lines = ["### Flake triage (solo re-run; the red verdict stands)", "",
-             "| test | verdict | red | solo |", "| --- | --- | --- | --- |"]
+    lines = ["### Flake triage (solo re-run; the red verdict stands)", ""]
+    # #6226 -- a solo verdict is only about the red run if both ran under one
+    # scope. Say which, and say it louder when the re-run had none: there an
+    # out-of-lane fixture is an UNMET red, which reads as a DEFECT.
+    if scope:
+        lines += [f"Re-run scope: {scope}.", ""]
+        if scope.startswith(UNSCOPED):
+            lines += ["The red run recorded no scope, so the re-run claimed every coordinate: "
+                      "a DEFECT below may be a fixture its lane never built. Read its message "
+                      "before filing.", ""]
+    lines += ["| test | verdict | red | solo |", "| --- | --- | --- | --- |"]
     for cls, name, v, r, s in rows:
         lines.append(f"| `{cls}` `{name}` | **{v}** | {_secs(r)} | {_secs(s)} |")
     flakes = [x for x in rows if x[2] == "FLAKE"]
@@ -145,8 +158,9 @@ def self_test(quiet: bool = False) -> int:
         red, solo = os.path.join(d, "red.xml"), os.path.join(d, "solo.xml")
         open(red, "w").write(RED)
         open(solo, "w").write(SOLO)
-        got = {n: v for _, n, v, _, _ in classify(red, solo)}
-        text = report(classify(red, solo), "queue", "", datetime.date(2026, 12, 2))
+        rows = classify(red, solo)
+        got = {n: v for _, n, v, _, _ in rows}
+        text = report(rows, "queue", "", datetime.date(2026, 12, 2))
     want = {"flaky": "FLAKE", "broken": "DEFECT", "unbuilt": "NOT RE-RUN"}
     checks = [
         ("solo pass is a flake, solo fail a defect, no result not re-run", got == want),
@@ -160,6 +174,17 @@ def self_test(quiet: bool = False) -> int:
         ("the evidence names both timings", "after 61.0 s" in text and "in 3.8 s" in text),
         ("a test with no solo result is reported as not re-run",
          "1 NOT RE-RUN" in text),
+        ("the re-run's scope is stated",
+         "Re-run scope: the red run's (NROS_FIXTURE_LANE=tier2)." in
+         report(rows, "", "", datetime.date(2026, 12, 2),
+                "the red run's (NROS_FIXTURE_LANE=tier2)")),
+        ("an unscoped re-run warns that a defect may be out of lane",
+         "may be a fixture its lane never built" in
+         report(rows, "", "", datetime.date(2026, 12, 2),
+                UNSCOPED + ": no scope was recorded")),
+        ("a scoped re-run does not warn",
+         "never built" not in report(rows, "", "", datetime.date(2026, 12, 2),
+                                     "the red run's")),
         ("a run where nothing was re-run claims no defect",
          "DEFECT" not in report([("c", "unbuilt", "NOT RE-RUN", None, None)], "", "",
                                 datetime.date(2026, 12, 2))),
@@ -186,7 +211,7 @@ def main(argv: list[str]) -> int:
         return 0
     pos, opts, it = [], {}, iter(argv)
     for a in it:
-        if a in ("--lane", "--run", "--today"):
+        if a in ("--lane", "--run", "--today", "--scope"):
             opts[a] = next(it, "")
         else:
             pos.append(a)
@@ -196,7 +221,7 @@ def main(argv: list[str]) -> int:
     today = datetime.date.fromisoformat(opts["--today"]) if "--today" in opts \
         else datetime.date.today()
     sys.stdout.write(report(classify(pos[0], pos[1]), opts.get("--lane", ""),
-                            opts.get("--run", ""), today))
+                            opts.get("--run", ""), today, opts.get("--scope", "")))
     return 0
 
 

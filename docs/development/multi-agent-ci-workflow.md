@@ -609,6 +609,16 @@ run's failures with `--test-threads=1`, since the hypothesis under test is
 contention. If they fail solo too, that is a defect and must not be
 quarantined.
 
+The re-run uses the red run's SCOPE as well as its failures (#6226). A lane
+exports its scope (`NROS_TEST_COORDS`, `NROS_TEST_UNCLAIMED`, ...) inside its
+own recipe, and a later CI step sees none of it, so an un-narrowed re-run read
+an out-of-lane fixture as UNMET and called the test a DEFECT. The runner now
+records the scope beside its junit as `junit.scope` (`nros_nextest_scope_record`,
+called by the junit reset), and the re-run restores it. The report says which
+scope it re-ran under. When none was recorded, for example from a platform
+recipe that calls `cargo nextest run` itself, it says so and warns that a
+DEFECT may be a fixture the lane never built.
+
 **Quarantine is the normal path for a flake, and it is fast** (#5204,
 dev-workflow migration 2026-12-02). Nothing here re-rolls a red: nextest has no
 `retries` (the 2026-11-02 ruling, `check-nextest-no-retries`), and the red
