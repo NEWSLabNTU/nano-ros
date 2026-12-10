@@ -18,7 +18,7 @@
 #include "rclcpp/detail/serialization_format.hpp"
 #include "rclcpp/detail/message_equality.hpp" // phase-488 — rosidl's operator==
 #include "rclcpp/detail/std_detect.hpp" // issue 1995 — NROS_CPP_HAS_SHARED_PTR for the pointer aliases
-#include "msg/fingerprint_corpus_msg_shapes.hpp"
+#include "fingerprint_corpus_msg_shapes.hpp"
 
 #include <rclc/detail/nros_config_generated.h>
 

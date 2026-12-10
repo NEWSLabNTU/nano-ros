@@ -1627,6 +1627,36 @@ mod tests {
         assert!(!pkg.ffi.combined().contains("data: [u8; 64]"));
     }
 
+    /// A same-package type is included relative to the including header's own
+    /// directory, so it resolves with no `-I <out>/<pkg>` on the path: from a
+    /// message (in `msg/`) by bare name, from a service or action (in `srv/`,
+    /// `action/`) through `../msg/`. A `"msg/<header>"` spelling broke every
+    /// C++ metadata probe that reached such a package without its target.
+    #[test]
+    fn test_cpp_same_package_include_is_relative_to_the_header() {
+        let empty = crate::config::CapacityResolver::empty();
+        let msg = parse_message("test_msgs/Inner inner\nInner[] more\n").unwrap();
+        let pkg = generate_cpp_message_package("test_msgs", "Outer", &msg, "h", &empty).unwrap();
+        assert!(
+            pkg.header.contains("#include \"test_msgs_msg_inner.hpp\""),
+            "message include not relative to msg/:\n{}",
+            pkg.header
+        );
+        assert!(!pkg.header.contains("#include \"msg/"), "{}", pkg.header);
+
+        let srv = parse_service("Inner request\n---\nInner reply\n").unwrap();
+        let pkg =
+            generate_cpp_service_package("test_msgs", "Ask", &srv, "TypeHashNotSupported", &empty)
+                .unwrap();
+        assert!(
+            pkg.header
+                .contains("#include \"../msg/test_msgs_msg_inner.hpp\""),
+            "service include not relative to srv/:\n{}",
+            pkg.header
+        );
+        assert!(!pkg.header.contains("#include \"msg/"), "{}", pkg.header);
+    }
+
     #[test]
     fn test_cpp_simple_service_generation() {
         let srv = parse_service("int32 a\nint32 b\n---\nint32 sum\n").unwrap();

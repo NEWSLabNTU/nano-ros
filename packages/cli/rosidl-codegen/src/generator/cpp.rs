@@ -156,13 +156,27 @@ fn collect_field_type_cross_pkg_deps(ft: &FieldType, deps: &mut Vec<String>) {
 
 /// Helper: extract includes for same-package (intra-package) type dependencies.
 /// These must be included individually to avoid ordering issues in the umbrella header.
+///
+/// `from` is the directory the including header is written to (`msg`, `srv` or
+/// `action`). Each include is spelled relative to that header's own directory,
+/// so it resolves through the compiler's search of the includer's directory,
+/// whatever `-I` paths the consumer has. A `msg/<header>` spelling resolved
+/// only through `-I <out>/<pkg>`, which a consumer that never defined that
+/// package's target (the metadata probe) did not have.
 fn extract_intra_package_includes(
     fields: &[rosidl_parser::Field],
     package_name: &str,
+    from: &str,
 ) -> Vec<String> {
+    let prefix = if from == "msg" { "" } else { "../msg/" };
     let mut includes = Vec::new();
     for field in fields {
-        collect_field_type_intra_pkg_includes(&field.field_type, package_name, &mut includes);
+        collect_field_type_intra_pkg_includes(
+            &field.field_type,
+            package_name,
+            prefix,
+            &mut includes,
+        );
     }
     includes.sort();
     includes
@@ -171,6 +185,7 @@ fn extract_intra_package_includes(
 fn collect_field_type_intra_pkg_includes(
     ft: &FieldType,
     package_name: &str,
+    prefix: &str,
     includes: &mut Vec<String>,
 ) {
     match ft {
@@ -183,7 +198,7 @@ fn collect_field_type_intra_pkg_includes(
             if package.as_deref().is_none_or(|pkg| pkg == package_name) =>
         {
             let path = format!(
-                "msg/{}",
+                "{prefix}{}",
                 artifact_names(Surface::Cpp, Kind::Msg, package_name, name).header
             );
             if !includes.contains(&path) {
@@ -193,7 +208,7 @@ fn collect_field_type_intra_pkg_includes(
         FieldType::Array { element_type, .. }
         | FieldType::Sequence { element_type }
         | FieldType::BoundedSequence { element_type, .. } => {
-            collect_field_type_intra_pkg_includes(element_type, package_name, includes);
+            collect_field_type_intra_pkg_includes(element_type, package_name, prefix, includes);
         }
         _ => {}
     }
@@ -364,7 +379,8 @@ pub fn generate_cpp_message_package_with_lookup(
     )?;
     let constants = build_constants(&message.constants);
     let dependencies = extract_deps(&message.fields);
-    let intra_package_includes = extract_intra_package_includes(&message.fields, package_name);
+    let intra_package_includes =
+        extract_intra_package_includes(&message.fields, package_name, "msg");
     let has_fields = !cpp_fields.is_empty();
     let has_view = cpp_fields.iter().any(|f| f.is_view);
     let serialized_size_max = compute_serialized_size_max(&ffi_fields);
@@ -518,8 +534,8 @@ pub fn generate_cpp_service_package(
         deps
     };
     let intra_package_includes = {
-        let mut incs = extract_intra_package_includes(&service.request.fields, package_name);
-        for i in extract_intra_package_includes(&service.response.fields, package_name) {
+        let mut incs = extract_intra_package_includes(&service.request.fields, package_name, "srv");
+        for i in extract_intra_package_includes(&service.response.fields, package_name, "srv") {
             if !incs.contains(&i) {
                 incs.push(i);
             }
@@ -703,13 +719,17 @@ pub fn generate_cpp_action_package(
         deps
     };
     let intra_package_includes = {
-        let mut incs = extract_intra_package_includes(&action.spec.goal.fields, package_name);
-        for i in extract_intra_package_includes(&action.spec.result.fields, package_name) {
+        let mut incs =
+            extract_intra_package_includes(&action.spec.goal.fields, package_name, "action");
+        for i in extract_intra_package_includes(&action.spec.result.fields, package_name, "action")
+        {
             if !incs.contains(&i) {
                 incs.push(i);
             }
         }
-        for i in extract_intra_package_includes(&action.spec.feedback.fields, package_name) {
+        for i in
+            extract_intra_package_includes(&action.spec.feedback.fields, package_name, "action")
+        {
             if !incs.contains(&i) {
                 incs.push(i);
             }
