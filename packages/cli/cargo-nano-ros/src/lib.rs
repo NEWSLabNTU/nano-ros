@@ -106,19 +106,38 @@ fn write_if_changed<P: AsRef<Path>, C: AsRef<[u8]>>(path: P, contents: C) -> std
 /// These are shipped with nros so codegen works without a ROS 2 environment.
 const BUNDLED_INTERFACES_DIR: &str = "interfaces";
 
-/// The interface index, loaded once per process.
+/// The interface index for `search_path`, loaded once per path per process.
 ///
-/// `load_index_with_fallback` scans `NROS_INTERFACE_SEARCH_PATH`, the ament env
-/// index and the bundled `interfaces/` tree. Every C/C++ generation entry point
-/// needs it now (phase-403 W6 resolves nested types through it), and each one is
-/// invoked per PACKAGE, so a per-call scan would be paid once per interface
-/// package in the closure. `nros-cli-core`'s `ws` module already caches it the
-/// same way.
-fn shared_interface_index() -> Option<&'static AmentIndex> {
-    static INDEX: std::sync::OnceLock<Option<AmentIndex>> = std::sync::OnceLock::new();
-    INDEX
-        .get_or_init(|| load_index_with_fallback(false).ok())
-        .as_ref()
+/// Every C/C++ generation entry point needs it (phase-403 W6 resolves nested
+/// types through it), and each one is invoked per PACKAGE, so a per-call scan
+/// would be paid once per interface package in the closure.
+///
+/// `None` is the codegen subprocess's form: `load_index_with_fallback` reads
+/// `NROS_INTERFACE_SEARCH_PATH` from the environment, which there IS the
+/// merged path CMake forwards. `Some` is a caller that knows its workspace
+/// (`nros-cli-core`'s message-bound seed, in process): its path, never the
+/// environment's (#5793). Before this the cache held ONE index per process,
+/// built from the environment, so the seed's nested-type lookup missed the
+/// workspace's own message packages whatever path it handed in.
+fn interface_index_for(search_path: Option<&str>) -> Option<&'static AmentIndex> {
+    static FROM_ENV: std::sync::OnceLock<Option<AmentIndex>> = std::sync::OnceLock::new();
+    static BY_PATH: std::sync::Mutex<
+        std::collections::BTreeMap<String, Option<&'static AmentIndex>>,
+    > = std::sync::Mutex::new(std::collections::BTreeMap::new());
+    let Some(path) = search_path else {
+        return FROM_ENV
+            .get_or_init(|| load_index_with_fallback(false).ok())
+            .as_ref();
+    };
+    let mut cache = BY_PATH
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *cache.entry(path.to_string()).or_insert_with(|| {
+        // Leaked once per distinct path: a process sees a handful.
+        load_index_with_search_path(Some(path), false)
+            .ok()
+            .map(|i| &*Box::leak(Box::new(i)))
+    })
 }
 
 /// phase-403 W6 — the ONE nested-type lookup the C and C++ generation paths use.
@@ -139,8 +158,10 @@ fn shared_interface_index() -> Option<&'static AmentIndex> {
 fn nested_msg_lookup(
     package_name: &str,
     local_dirs: Vec<PathBuf>,
+    search_path: Option<&str>,
 ) -> impl Fn(&str) -> Option<rosidl_parser::Message> + use<> {
     let package_name = package_name.to_string();
+    let search_path = search_path.map(str::to_string);
     move |fqn: &str| -> Option<rosidl_parser::Message> {
         let mut parts = fqn.split('/');
         let first = parts.next()?;
@@ -162,7 +183,7 @@ fn nested_msg_lookup(
                 return None;
             }
         }
-        let idx = shared_interface_index()?;
+        let idx = interface_index_for(search_path.as_deref())?;
         let package = idx.packages().get(first)?;
         let body = std::fs::read_to_string(package.get_message_path(name)).ok()?;
         rosidl_parser::parse_message(&body).ok()
@@ -885,6 +906,9 @@ pub fn bundled_interface_packages() -> std::collections::BTreeSet<String> {
 /// Public: `nros sync` (nros-cli-core) resolves external msg deps through
 /// this too, so a host without ROS 2 still generates std_msgs (#204).
 pub fn load_index_with_fallback(verbose: bool) -> Result<AmentIndex> {
+    // search-path-edge: the codegen subprocess's form; its environment is the
+    // merged path CMake forwards. A caller that knows its workspace passes the
+    // path ([`load_index_with_search_path`]).
     let search_path = std::env::var("NROS_INTERFACE_SEARCH_PATH").ok();
     load_index_with_search_path(search_path.as_deref(), verbose)
 }
@@ -1168,6 +1192,18 @@ pub fn generate_bindings(config: BindgenConfig) -> Result<()> {
 /// codegen resolves nested types through, so the closure fingerprinted is the
 /// closure generated from. `None` for a package with no interface files.
 fn args_ament_stamp(args: &GenerateCArgs) -> Result<Option<rosidl_codegen::ament_stamp::Stamp>> {
+    args_ament_stamp_with(args, &caps_files_for_args(args), None)
+}
+
+/// [`args_ament_stamp`] for a generation whose capacity config and interface
+/// search path are not the args file's own: the `package.xml` C++ road hands
+/// [`generate_cpp_with`] the manifest dir's chain and the caller's search
+/// path, and its record must name those, not the CMake road's.
+fn args_ament_stamp_with(
+    args: &GenerateCArgs,
+    config_files: &[PathBuf],
+    search_path: Option<&str>,
+) -> Result<Option<rosidl_codegen::ament_stamp::Stamp>> {
     let Some(root) = args
         .interface_files
         .iter()
@@ -1175,7 +1211,7 @@ fn args_ament_stamp(args: &GenerateCArgs) -> Result<Option<rosidl_codegen::ament
     else {
         return Ok(None);
     };
-    package_ament_stamp(&args.package_name, &root, &caps_files_for_args(args)).map(Some)
+    package_ament_stamp(&args.package_name, &root, config_files, search_path).map(Some)
 }
 
 /// The stamp for package `name` rooted at `root`, its dependency closure
@@ -1186,8 +1222,9 @@ fn package_ament_stamp(
     name: &str,
     root: &std::path::Path,
     config_files: &[PathBuf],
+    search_path: Option<&str>,
 ) -> Result<rosidl_codegen::ament_stamp::Stamp> {
-    let index = shared_interface_index();
+    let index = interface_index_for(search_path);
     let (own, own_root) = (name.to_string(), root.to_path_buf());
     let lookup = move |n: &str| {
         if n == own {
@@ -1366,7 +1403,7 @@ pub fn generate_c_from_args_file(config: GenerateCConfig) -> Result<()> {
         .iter()
         .filter_map(|p| p.parent().map(PathBuf::from))
         .collect();
-    let nested_lookup = nested_msg_lookup(&args.package_name, msg_dirs);
+    let nested_lookup = nested_msg_lookup(&args.package_name, msg_dirs, None);
     // phase-403 W6 — the inventory is built from the SAME lookup and the SAME
     // rule as the header constants above it, so the exported fact and the
     // emitted `#define` can never disagree.
@@ -1633,7 +1670,8 @@ pub fn generate_c_from_package_xml(config: GenerateCStandaloneConfig) -> Result<
             .iter()
             .filter_map(|p| p.parent().map(PathBuf::from))
             .collect();
-        let nested_lookup = nested_msg_lookup(pkg_name, msg_dirs);
+        let nested_lookup =
+            nested_msg_lookup(pkg_name, msg_dirs, config.interface_search_path.as_deref());
         let mut inventory = rosidl_codegen::BoundInventory::new(pkg_name);
 
         for file_path in &interface_files {
@@ -1755,6 +1793,7 @@ pub fn generate_c_from_package_xml(config: GenerateCStandaloneConfig) -> Result<
                 pkg_name,
                 &package.share_dir,
                 &standalone_caps_files(&config),
+                config.interface_search_path.as_deref(),
             )?,
             &pkg_output,
         )?;
@@ -1865,7 +1904,8 @@ fn standalone_package_deps(
 pub fn generate_cpp_from_package_xml(config: GenerateCStandaloneConfig) -> Result<()> {
     // Validate the edition before resolving anything, as the C front door does.
     parse_ros_edition(&config.ros_edition)?;
-    let resolver = standalone_capacity_resolver(&config)?;
+    let caps_files = standalone_caps_files(&config);
+    let resolver = rosidl_codegen::CapacityResolver::from_files(&caps_files)?;
     let interface_packages = standalone_interface_packages(&config)?;
 
     if interface_packages.is_empty() {
@@ -1900,7 +1940,13 @@ pub fn generate_cpp_from_package_xml(config: GenerateCStandaloneConfig) -> Resul
             codegen_config: config.codegen_config.clone(),
             codegen_config_chain: Vec::new(),
         };
-        generate_cpp_with(&args, &resolver, config.verbose)?;
+        generate_cpp_with(
+            &args,
+            &resolver,
+            &caps_files,
+            config.interface_search_path.as_deref(),
+            config.verbose,
+        )?;
     }
 
     println!(
@@ -1989,6 +2035,8 @@ pub fn collect_interface_files(share_dir: &Path) -> Result<Vec<PathBuf>> {
 /// `nros_find_interfaces()` will reach. Same index, same transitive walk, same
 /// filter as [`resolve_deps_from_package_xml`]; only the output differs.
 pub fn resolve_interface_package_names(package_xml: &Path) -> Result<Vec<String>> {
+    // search-path-edge: the environment form; a caller with a workspace uses
+    // [`resolve_interface_package_names_in`].
     let search_path = std::env::var("NROS_INTERFACE_SEARCH_PATH").ok();
     resolve_interface_package_names_in(package_xml, search_path.as_deref())
 }
@@ -2176,18 +2224,24 @@ pub fn generate_cpp_from_args_file(config: GenerateCppConfig) -> Result<()> {
         .wrap_err_with(|| format!("Failed to parse args file: {}", config.args_file.display()))?;
 
     // Per-field capacity config (RFC-0033) — one spelling for both languages.
-    let resolver = resolve_caps_for_args(&args)?;
-    generate_cpp_with(&args, &resolver, config.verbose)
+    let caps_files = caps_files_for_args(&args);
+    let resolver = rosidl_codegen::CapacityResolver::from_files(&caps_files)?;
+    // The codegen subprocess: its environment is the merged search path.
+    generate_cpp_with(&args, &resolver, &caps_files, None, config.verbose)
 }
 
 /// The C++ emitter for ONE interface package: headers, split FFI glue, the
 /// umbrella `.hpp`, `mod.rs` and the bound inventory. Both front doors reach it —
 /// the CMake args file ([`generate_cpp_from_args_file`]) and `package.xml`
 /// ([`generate_cpp_from_package_xml`]) — and each supplies the capacity
-/// resolver its own discovery rule produces.
+/// resolver its own discovery rule produces, the config files it was built
+/// from, and the interface search path; the package's record hashes those same
+/// files and resolves its closure on that same path.
 fn generate_cpp_with(
     args: &GenerateCArgs,
     resolver: &rosidl_codegen::CapacityResolver,
+    caps_files: &[PathBuf],
+    search_path: Option<&str>,
     verbose: bool,
 ) -> Result<()> {
     let edition = parse_ros_edition(&args.ros_edition)?;
@@ -2230,7 +2284,7 @@ fn generate_cpp_with(
         .iter()
         .filter_map(|p| p.parent().map(PathBuf::from))
         .collect();
-    let nested_lookup = nested_msg_lookup(&args.package_name, msg_dirs);
+    let nested_lookup = nested_msg_lookup(&args.package_name, msg_dirs, search_path);
     let mut inventory = rosidl_codegen::BoundInventory::new(&args.package_name);
 
     // Process each interface file
@@ -2459,8 +2513,11 @@ fn generate_cpp_with(
     // phase-403 W6 — the derived bounds leave codegen here.
     write_bound_inventory(&args.output_dir, &inventory)?;
     // RFC-0104 D5 — and what they were generated FROM. Here, in the emitter
-    // both C++ front doors share, so the two roads write the same file set.
-    record_ament_stamp(args)?;
+    // both C++ front doors share, so the two roads write the same file set,
+    // each from the inputs its own generation read.
+    if let Some(stamp) = args_ament_stamp_with(args, caps_files, search_path)? {
+        write_ament_record(&stamp, &args.output_dir)?;
+    }
 
     if verbose {
         println!("  Generated umbrella header: {}.hpp", args.package_name);

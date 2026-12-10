@@ -1249,18 +1249,55 @@ mod tests {
         assert!(!find_pkg("w3146_nowhere_msgs"));
     }
 
-    /// Issue 3146 -- the CLASS: no reader in this crate takes
-    /// `NROS_INTERFACE_SEARCH_PATH` from the process environment except the
-    /// one edge, `configure::user_interface_search_path`. Every other reader
-    /// asks `configure::interface_search_path_for`, which puts the
-    /// workspace's roots ahead of the exported value; a bare env read drops
-    /// them (the facade and the west refusal both did).
-    #[test]
-    fn only_the_edge_reads_the_exported_search_path() {
-        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    /// The lines of `text` that read `NROS_INTERFACE_SEARCH_PATH` from the
+    /// process environment without a `search-path-edge:` marker on the line
+    /// or in the comment block right above it. 1-based.
+    fn unmarked_search_path_env_reads(text: &str) -> Vec<usize> {
         let needle =
             regex::Regex::new(r#"env::var(_os)?\(\s*"NROS_INTERFACE_SEARCH_PATH""#).unwrap();
-        let mut stack = vec![src];
+        let lines: Vec<&str> = text.lines().collect();
+        let marked = |n: usize| {
+            if lines[n].contains("search-path-edge:") {
+                return true;
+            }
+            lines[..n]
+                .iter()
+                .rev()
+                .take_while(|l| l.trim_start().starts_with("//"))
+                .any(|l| l.contains("search-path-edge:"))
+        };
+        (0..lines.len())
+            .filter(|&n| needle.is_match(lines[n]) && !marked(n))
+            .map(|n| n + 1)
+            .collect()
+    }
+
+    /// Issue 3146 / #5793 -- the CLASS: no reader takes
+    /// `NROS_INTERFACE_SEARCH_PATH` from the process environment except a
+    /// marked edge. In this crate the edge is
+    /// `configure::user_interface_search_path`; every other reader asks
+    /// `configure::interface_search_path_for`, which puts the workspace's
+    /// roots ahead of the exported value, and a bare env read drops them (the
+    /// facade and the west refusal both did). The reach is EVERY crate of the
+    /// CLI workspace, not this one alone: #5793 was cargo-nano-ros's nested
+    /// type lookup reading a process-wide index built from the environment,
+    /// which this guard could not see. There the edges are the codegen
+    /// subprocess's environment form, each marked `search-path-edge:`.
+    #[test]
+    fn only_the_edge_reads_the_exported_search_path() {
+        let cli = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        let mut stack: Vec<std::path::PathBuf> = std::fs::read_dir(&cli)
+            .unwrap()
+            .map(|e| e.unwrap().path().join("src"))
+            .filter(|src| src.parent().unwrap().join("Cargo.toml").is_file() && src.is_dir())
+            .collect();
+        assert!(
+            stack.iter().any(|s| s.ends_with("cargo-nano-ros/src")),
+            "the reach includes cargo-nano-ros: {stack:?}"
+        );
         let mut hits = Vec::new();
         while let Some(dir) = stack.pop() {
             for e in std::fs::read_dir(&dir).unwrap() {
@@ -1268,20 +1305,35 @@ mod tests {
                 if p.is_dir() {
                     stack.push(p);
                 } else if p.to_string_lossy().ends_with(".rs") {
-                    // This crate's own sources, not a choice among languages.
                     let text = std::fs::read_to_string(&p).unwrap();
-                    for (n, line) in text.lines().enumerate() {
-                        if needle.is_match(line) {
-                            hits.push(format!("{}:{}", p.display(), n + 1));
-                        }
+                    for n in unmarked_search_path_env_reads(&text) {
+                        hits.push(format!("{}:{n}", p.display()));
                     }
                 }
             }
         }
         assert!(
             hits.is_empty(),
-            "read the search path through configure::interface_search_path_for, not the \
-             process environment: {hits:?}"
+            "read the search path through configure::interface_search_path_for (or take it \
+             as an argument), not the process environment; a genuine edge says so with a \
+             `search-path-edge:` comment: {hits:?}"
         );
+    }
+
+    /// #5793 -- the guard's negative control: the shape cargo-nano-ros had (a
+    /// nested-type lookup reading the environment) is caught, and the same
+    /// read under a marker is not.
+    #[test]
+    fn the_search_path_guard_catches_a_planted_environment_read() {
+        let planted = "fn nested_lookup() {\n    \
+            let p = std::env::var(\"NROS_INTERFACE_SEARCH_PATH\").ok();\n}\n";
+        assert_eq!(unmarked_search_path_env_reads(planted), [2]);
+        let marked = "fn load() {\n    // search-path-edge: the subprocess's form.\n    \
+            let p = std::env::var(\"NROS_INTERFACE_SEARCH_PATH\").ok();\n}\n";
+        assert!(unmarked_search_path_env_reads(marked).is_empty());
+        // A marker belongs to its own comment block: code in between ends it.
+        let stale = "// search-path-edge: something else\nlet a = 1;\n\
+            let p = std::env::var_os(\"NROS_INTERFACE_SEARCH_PATH\");\n";
+        assert_eq!(unmarked_search_path_env_reads(stale), [3]);
     }
 }
