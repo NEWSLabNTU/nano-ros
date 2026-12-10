@@ -148,6 +148,7 @@
 # Extending nano-ros
 
 - [Add a board](./extending/add-a-board.md)
+- [Build a board on a vendor SDK](./extending/board-on-a-vendor-sdk.md)
 - [Add a platform](./extending/add-a-platform.md)
 - [Add a transport](./extending/add-a-transport.md)
 - [Write a custom RMW backend](./extending/custom-rmw.md)
