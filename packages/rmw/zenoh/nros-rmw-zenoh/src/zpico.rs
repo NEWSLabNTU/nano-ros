@@ -368,8 +368,9 @@ fn declare_error(code: i32, pool: EntityPool) -> ZpicoError {
 /// declare, both buffers sat in that declare's frame, under every call the
 /// declare makes. Out of line, they sit beside those calls instead, on the
 /// path that is refusing anyway.
-// #6132: inlined, they added about 344 B to the static stack walk of
-// talker/c/zenoh@mps2-an385-freertos.
+// #6132: this does not shrink the static stack walk. On
+// talker/c/zenoh@mps2-an385-freertos it measured 154,336 B with the cold
+// frame against 154,368 B without it.
 #[cold]
 #[inline(never)]
 fn report_full_pool(pool: EntityPool) {
