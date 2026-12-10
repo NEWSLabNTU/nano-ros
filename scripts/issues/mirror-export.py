@@ -48,7 +48,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
-from board_gql import PERMISSION_HINT, board_gql  # noqa: E402
+from board_gql import board_gql, owner_project, project_of  # noqa: E402
 
 SCHEMA = 2
 FIELDS = ("Status", "Phase", "Release", "Owner")
@@ -77,8 +77,9 @@ query($owner: String!, $name: String!, $cursor: String) {
 # by its FIELD NAME, so a renamed field reads as absent rather than as another.
 BOARD_QUERY = """
 query($owner: String!, $number: Int!, $cursor: String) {
-  organization(login: $owner) {
-    projectV2(number: $number) {
+  %s
+}
+""" % owner_project("""
       title
       items(first: 100, after: $cursor) {
         pageInfo { hasNextPage endCursor }
@@ -94,10 +95,7 @@ query($owner: String!, $number: Int!, $cursor: String) {
           }
         }
       }
-    }
-  }
-}
-"""
+""")
 
 
 def row(n: dict) -> dict:
@@ -194,10 +192,8 @@ def fetch_board(owner: str, number: int, token: str) -> tuple[str, list[dict]]:
         v = {"owner": owner, "number": number}
         if cursor:
             v["cursor"] = cursor
-        proj = board_gql("mirror-export", BOARD_QUERY, token, **v)["organization"]["projectV2"]
-        if proj is None:
-            raise SystemExit(f"mirror-export: board {owner}/{number} not found. If it "
-                             f"exists, {PERMISSION_HINT}")
+        proj = project_of("mirror-export", board_gql("mirror-export", BOARD_QUERY, token, **v),
+                          owner, number)
         title = proj["title"]
         items += proj["items"]["nodes"]
         if not proj["items"]["pageInfo"]["hasNextPage"]:

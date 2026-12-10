@@ -953,7 +953,9 @@ jobs:
         with:
           app-id: ${{ secrets.QUEUE_APP_ID }}
           private-key: ${{ secrets.QUEUE_APP_KEY }}
-          owner: ${{ github.repository_owner }}
+          # #6210: the board's owner, which may be another account than the
+          # repository's (repository variable NROS_BOARD_OWNER).
+          owner: ${{ vars.NROS_BOARD_OWNER || github.repository_owner }}
           permission-organization-projects: write
           permission-issues: read
           permission-pull-requests: read
@@ -962,6 +964,7 @@ jobs:
         env:
           BOARD_GH_TOKEN: ${{ steps.board-token.outputs.token }}
           NROS_BOARD_NUMBER: ${{ vars.NROS_BOARD_NUMBER }}
+          NROS_BOARD_OWNER: ${{ vars.NROS_BOARD_OWNER }}
           ISSUE: ${{ github.event.issue.number }}
           OWNER_NAME: ${{ steps.claim.outputs.owner }}
           OUTCOME: ${{ steps.claim.outputs.outcome }}
@@ -1018,17 +1021,23 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          # board-status.py imports scripts/lib/board_gql.py (check-workflow-sparse-imports).
+          # board-status.py imports scripts/lib/board_gql.py and issue_roles.py
+          # (check-workflow-sparse-imports), which reads a label map from
+          # .github/issue-labels.toml when the repository has one (a directory
+          # entry: sparse-checkout's cone mode takes directories).
           sparse-checkout: |
             scripts/ci
             scripts/lib
+            .github
       - name: Mint the board-writing token
         id: board-token
         uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510
         with:
           app-id: ${{ secrets.QUEUE_APP_ID }}
           private-key: ${{ secrets.QUEUE_APP_KEY }}
-          owner: ${{ github.repository_owner }}
+          # #6210: the board's owner, which may be another account than the
+          # repository's (repository variable NROS_BOARD_OWNER).
+          owner: ${{ vars.NROS_BOARD_OWNER || github.repository_owner }}
           permission-organization-projects: write
           permission-issues: read
           permission-pull-requests: read
@@ -1036,6 +1045,7 @@ jobs:
         env:
           BOARD_GH_TOKEN: ${{ steps.board-token.outputs.token }}
           NROS_BOARD_NUMBER: ${{ vars.NROS_BOARD_NUMBER }}
+          NROS_BOARD_OWNER: ${{ vars.NROS_BOARD_OWNER }}
           ISSUE: ${{ github.event.issue.number }}
           EVENT: ${{ github.event_name }}
         run: |
@@ -1061,8 +1071,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          # issue-needs-triage.py imports scripts/lib/issue_roles.py; the
+          # label map, when a repository has one, is .github/issue-labels.toml
+          # (a directory entry: sparse-checkout's cone mode takes directories).
           sparse-checkout: |
             scripts/ci
+            scripts/lib
+            .github
       - name: Label an untriaged issue
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

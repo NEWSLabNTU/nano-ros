@@ -1,6 +1,7 @@
 """phase-596 W11 -- ONE GraphQL call for every tool that reads or writes the
 "nano-ros work" Projects v2 board with the merge-queue App's token
-(board-create, board-status, mirror-export --board).
+(board-create, board-status, mirror-export --board), and the ONE spelling of
+which account owns that board (`board_owner`, `owner_project`).
 
     from board_gql import board_gql, permission_problem, PERMISSION_HINT
     data = board_gql("board-status", QUERY, token, owner="NEWSLabNTU", number=3)
@@ -31,7 +32,43 @@ PERMISSION_HINT = (
     "organization owner accepts the request (organization Settings > GitHub Apps > "
     "nano-ros-merge-queue > Configure > review the permission request); a token "
     "minted before that carries the old set, so mint a new one after accepting. "
-    "Needed: organization Projects read and write, Issues read and write.")
+    "Needed: organization Projects read and write, Issues read and write. "
+    "A board owned by a USER account is out of any App's reach: its token is a "
+    "classic personal token with the `project` scope.")
+
+# #6210 -- the board's owner is its own setting. It defaults to the
+# repository's owner (nano-ros's case), and may be another account: a
+# repository in an organization whose Projects it cannot use keeps its board
+# under a user or another organization. `repositoryOwner` resolves either kind,
+# and both implement ProjectV2Owner.
+OWNER_ENV = "NROS_BOARD_OWNER"
+
+
+def board_owner(repo: str, env: dict | None = None) -> str:
+    """The board owner's login: `$NROS_BOARD_OWNER`, else the owner of `repo`."""
+    env = os.environ if env is None else env
+    return env.get(OWNER_ENV) or repo.split("/", 1)[0]
+
+
+def owner_project(body: str) -> str:
+    """`body` (the selection inside projectV2) wrapped for either owner kind.
+    The query takes `$owner: String!` and `$number: Int!`; read the result
+    with `project_of`."""
+    return ("repositoryOwner(login: $owner) { id ... on ProjectV2Owner { "
+            "projectV2(number: $number) { %s } } }" % body)
+
+
+def project_of(prog: str, data: dict, owner: str, number: int) -> dict:
+    """The projectV2 an `owner_project` query returned; SystemExit when there is none."""
+    ro = data.get("repositoryOwner")
+    if ro is None:
+        raise SystemExit(f"{prog}: no account `{owner}` (NROS_BOARD_OWNER, or the "
+                         f"repository's owner)")
+    proj = ro.get("projectV2")
+    if proj is None:
+        raise SystemExit(f"{prog}: `{owner}` has no board number {number}, or the token "
+                         f"cannot see it. If it exists, {PERMISSION_HINT}")
+    return proj
 
 
 def permission_problem(errors: list, raw: str = "") -> str | None:
@@ -95,6 +132,23 @@ def self_test() -> int:
     except SystemExit as e:
         no_token = "no board token" in str(e)
     checks.append(("no token is refused before any call", no_token))
+    checks += [
+        ("the board owner defaults to the repository's owner",
+         board_owner("NEWSLabNTU/nano-ros", {}) == "NEWSLabNTU"),
+        ("NROS_BOARD_OWNER names another account",
+         board_owner("autowarefoundation/x", {OWNER_ENV: "someone"}) == "someone"),
+        ("the owner query serves a user and an organization alike",
+         "repositoryOwner(login: $owner)" in owner_project("id")
+         and "... on ProjectV2Owner" in owner_project("id")),
+    ]
+    for data, want in (({"repositoryOwner": None}, "no account"),
+                       ({"repositoryOwner": {"id": "x", "projectV2": None}}, "no board number")):
+        try:
+            project_of("t", data, "o", 3)
+            said = ""
+        except SystemExit as e:
+            said = str(e)
+        checks.append((f"a missing board says `{want}`", want in said))
     bad = [n for n, ok in checks if not ok]
     for n, ok in checks:
         print(f"  {'ok  ' if ok else 'FAIL'} {n}")

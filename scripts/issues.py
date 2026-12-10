@@ -49,6 +49,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts", "lib"))
 from issue_purpose import PURPOSES, purposes  # noqa: E402
+from issue_roles import ROLES  # noqa: E402
 
 DIRS = [os.path.join(ROOT, "docs", "issues"),
         os.path.join(ROOT, "docs", "issues", "archived")]
@@ -159,7 +160,7 @@ def status_of(r, board):
 
 # Applied by the issue forms and by issue-triage.yml (phase-596 W12); a
 # maintainer's triage removes it.
-TRIAGE_LABEL = "needs-triage"
+TRIAGE_LABEL = ROLES.triage
 
 
 def select(m, a):
@@ -188,7 +189,7 @@ def select(m, a):
                         f"--status open|closed works without it")
     phase = a.remaining if a.remaining is not None else a.phase
     if phase is not None:
-        rows = [r for r in rows if phase_of(r) == phase and "C-tracking" not in r["labels"]]
+        rows = [r for r in rows if phase_of(r) == phase and ROLES.tracking not in r["labels"]]
     if a.remaining is not None:
         if board:
             rows = [r for r in rows if (r.get("fields") or {}).get("Status") != "Done"
@@ -207,7 +208,7 @@ def select(m, a):
         # needs no first reply.
         rows = [r for r in rows if r["state"] == "OPEN" and TRIAGE_LABEL in r["labels"]]
     if a.area:
-        rows = [r for r in rows if any(lb.startswith("A-") and a.area.lower() in lb.lower()
+        rows = [r for r in rows if any(ROLES.is_area(lb) and a.area.lower() in lb.lower()
                                        for lb in r["labels"])]
     for term in a.terms:
         rows = [r for r in rows if term.lower() in r["title"].lower()
@@ -218,7 +219,7 @@ def select(m, a):
 def render(rows, board):
     out = []
     for r in rows:
-        areas = ",".join(lb for lb in r["labels"] if lb.startswith("A-"))
+        areas = ",".join(lb for lb in r["labels"] if ROLES.is_area(lb))
         owner = (r.get("fields") or {}).get("Owner") or ""
         out.append(f"#{r['number']:<5} {status_of(r, board):<11}  {owner[:16]:<16}  "
                    f"{areas[:22]:<22}  {r['title'][:96]}".rstrip())
