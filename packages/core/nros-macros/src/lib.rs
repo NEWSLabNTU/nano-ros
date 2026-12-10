@@ -16,6 +16,8 @@ use syn::{DeriveInput, Fields, LitByteStr, LitStr, Path, parse_macro_input};
 mod entry_parity;
 mod main_macro;
 mod source_metadata_sidecars;
+#[cfg(test)]
+mod test_scratch;
 
 /// One-line `fn main()` for Entry pkgs:
 ///

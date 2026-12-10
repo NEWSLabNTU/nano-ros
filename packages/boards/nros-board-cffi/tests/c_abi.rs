@@ -9,9 +9,9 @@ fn c_consumer_compiles_against_board_header() {
     let manifest = env!("CARGO_MANIFEST_DIR");
     let include = format!("{manifest}/include");
     let src = format!("{manifest}/tests/board_consumer.c");
-    let out =
-        std::env::var("OUT_DIR").unwrap_or_else(|_| std::env::temp_dir().display().to_string());
-    let obj = format!("{out}/board_consumer.o");
+    // Cargo's per-package scratch for integration tests, under the target
+    // dir: the object is build output, and the temp dir would keep it.
+    let obj = format!("{}/board_consumer.o", env!("CARGO_TARGET_TMPDIR"));
 
     let cc = std::env::var("CC").unwrap_or_else(|_| "cc".to_string());
     let status = std::process::Command::new(&cc)

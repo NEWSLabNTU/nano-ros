@@ -1483,17 +1483,9 @@ mod tests {
         );
     }
 
-    /// A fresh per-test directory under the temp dir (this crate carries no
-    /// `tempfile` dev-dependency, and adding one would move the lockfile).
-    fn scratch_dir(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!(
-            "nros-orch-ir-{tag}-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
+    /// A fresh per-test directory under the temp dir, removed when dropped.
+    fn scratch_dir(tag: &str) -> crate::test_scratch::Scratch {
+        crate::test_scratch::Scratch::new(tag)
     }
 
     // Issue 1651 — an unwritable per-user cache must not fail the resolve. A
@@ -1520,8 +1512,12 @@ mod tests {
             "expected the temp-dir rung, got {}",
             got.display()
         );
-        let _ = std::fs::remove_dir_all(&td);
         let _ = std::fs::remove_dir_all(&got);
+        // The rung made `nano-ros/models/` above it too. Remove each only if
+        // it is now empty: another process on this host may be using it.
+        for up in got.ancestors().skip(1).take(2) {
+            let _ = std::fs::remove_dir(up);
+        }
     }
 
     // ...but a location the BUILD chose is the only candidate: writing
