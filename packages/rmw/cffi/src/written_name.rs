@@ -30,18 +30,22 @@
 //! written name, so a borrowed spelling can attach a depth to the wrong
 //! endpoint and under-size it.
 //!
-//! So that case fails CLOSED. On one thread, nesting only ever re-stages the
-//! pair already held (a binding's scope around the executor, whose session
-//! stages the same names), or stages nothing. An attempt to stage a
-//! DIFFERENT pair while the slot is held can therefore only be a concurrent
-//! registration, and it marks the slot contended for the rest of the
-//! process: [`contended`] answers true, and the adapter refuses every
-//! endpoint it creates from then on, so the census fails loudly instead of
-//! recording a spelling that may belong to another endpoint. A probe declares
-//! from one thread (`nros::metadata_mode`), so it never meets this; the flag
-//! is what makes that invariant checked rather than assumed. A per-thread
-//! slot would avoid the question, but the probe images are `no_std` and have
-//! no thread-local storage to put it in.
+//! So that case fails CLOSED. A stage records the thread that made it (the C
+//! library's `pthread_self`: the recorder only runs in a host probe, which
+//! always links one). Any [`WrittenNameScope::enter`] or [`lookup`] from
+//! ANOTHER thread while the slot is held marks the slot contended for the
+//! rest of the process, whether or not that caller staged anything:
+//! [`contended`] answers true, a lookup answers nothing, and the adapter
+//! refuses every endpoint it creates from then on, so the census fails
+//! loudly instead of recording a spelling that may belong to another
+//! endpoint. On the owning thread, a nested `enter` (a binding's scope around
+//! the executor, whose session stages again; an action's endpoints under the
+//! action's name) is simply refused and the outer stage answers. A probe
+//! declares from one thread (`nros::metadata_mode`), so it never meets the
+//! contended case; the flag is what makes that invariant checked rather than
+//! assumed. A per-thread slot would avoid the question, but the probe images
+//! are `no_std` and have no thread-local storage to put it in. Off Unix the
+//! owner is not known, and the slot relies on the invariant alone.
 
 #[cfg(feature = "recorder-slot")]
 mod slot {
@@ -53,6 +57,8 @@ mod slot {
 
     pub(super) struct Slot {
         pub occupied: bool,
+        /// The thread that staged the held pair (see [`super::current_thread`]).
+        pub owner: usize,
         /// Set, never cleared, when a different pair was offered while the
         /// slot was held; see the module doc.
         pub contended: bool,
@@ -64,6 +70,7 @@ mod slot {
 
     static SLOT: Mutex<Slot> = Mutex::new(Slot {
         occupied: false,
+        owner: 0,
         contended: false,
         written: [0; LEN],
         written_len: 0,
@@ -113,15 +120,18 @@ impl WrittenNameScope {
             if w.len() > slot::LEN || r.len() > slot::LEN {
                 return Self { owns: false };
             }
+            let me = current_thread();
             let owns = slot::with(|s| {
                 if s.occupied {
-                    // The same pair is a same-thread nesting; anything else
-                    // can only be another thread (module doc).
-                    if s.written[..s.written_len] != *w || s.resolved[..s.resolved_len] != *r {
+                    // A nested stage on the owning thread is refused and the
+                    // outer one answers; from any other thread it is
+                    // contention (module doc).
+                    if s.owner != me {
                         s.contended = true;
                     }
                     return false;
                 }
+                s.owner = me;
                 s.written[..w.len()].copy_from_slice(w);
                 s.written_len = w.len();
                 s.resolved[..r.len()].copy_from_slice(r);
@@ -168,8 +178,25 @@ impl Drop for WrittenNameScope {
     }
 }
 
-/// Whether two registrations ever staged different names at once in this
-/// process. Once true it stays true, and the adapter refuses every endpoint it
+/// The calling thread, as the C library names it. Only compared for equality.
+#[cfg(all(feature = "recorder-slot", unix))]
+fn current_thread() -> usize {
+    unsafe extern "C" {
+        fn pthread_self() -> usize;
+    }
+    // SAFETY: `pthread_self` takes no arguments, cannot fail, and returns an
+    // opaque handle that is only compared, never dereferenced.
+    unsafe { pthread_self() }
+}
+
+/// Off Unix the owner is unknown; every caller looks like the owner and the
+/// single-threaded-probe invariant stands alone (module doc).
+#[cfg(all(feature = "recorder-slot", not(unix)))]
+fn current_thread() -> usize {
+    0
+}
+
+/// Whether two threads ever met at the slot in this process. Once true it stays true, and the adapter refuses every endpoint it
 /// creates; see the module doc. Always false without the recorder.
 pub fn contended() -> bool {
     #[cfg(feature = "recorder-slot")]
@@ -195,8 +222,15 @@ pub fn contended() -> bool {
 pub fn lookup<'b>(resolved: &str, out: &'b mut [u8; LOOKUP_LEN]) -> Option<&'b str> {
     #[cfg(feature = "recorder-slot")]
     {
+        let me = current_thread();
         let len = slot::with(|s| {
             if !s.occupied {
+                return None;
+            }
+            // A read from a thread that does not own the stage may be asking
+            // about a different endpoint with the same resolved name.
+            if s.owner != me {
+                s.contended = true;
                 return None;
             }
             let staged = core::str::from_utf8(&s.resolved[..s.resolved_len]).ok()?;
