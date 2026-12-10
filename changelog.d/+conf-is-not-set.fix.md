@@ -1,0 +1,1 @@
+A Zephyr conf file line `# CONFIG_NROS_<X> is not set` for a nano-ros knob is now refused at configure time, with the same message as `CONFIG_NROS_<X>=n`. The message names the file, the line, and the system.toml key that sets the knob. Before, Zephyr failed later with a Kconfig "no prompt" error that did not name the knob.

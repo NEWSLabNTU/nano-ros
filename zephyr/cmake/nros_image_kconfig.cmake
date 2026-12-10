@@ -1266,18 +1266,29 @@ function(_nros_image_kconfig_refuse_conf_knobs files system image)
         if(NOT EXISTS "${_f}" OR IS_DIRECTORY "${_f}")
             continue()
         endif()
-        file(STRINGS "${_f}" _lines REGEX "^[ \t]*CONFIG_[A-Za-z0-9_]+[ \t]*=")
+        # Issue #6101 -- `# CONFIG_X is not set` is Kconfig's own spelling of
+        # `CONFIG_X=n`, so it is an assignment too, refused the same way.
+        file(STRINGS "${_f}" _lines REGEX
+            "^[ \t]*(CONFIG_[A-Za-z0-9_]+[ \t]*=|#[ \t]*CONFIG_[A-Za-z0-9_]+[ \t]+is[ \t]+not[ \t]+set[ \t]*$)")
         foreach(_l IN LISTS _lines)
+            set(_sym "")
             if(_l MATCHES "^[ \t]*CONFIG_([A-Za-z0-9_]+)[ \t]*=[ \t]*(.*)$")
                 set(_sym "${CMAKE_MATCH_1}")
                 set(_val "${CMAKE_MATCH_2}")
+                set(_as "CONFIG_${_sym}=${_val}")
+            elseif(_l MATCHES "^[ \t]*#[ \t]*CONFIG_([A-Za-z0-9_]+)[ \t]+is[ \t]+not[ \t]+set[ \t]*$")
+                set(_sym "${CMAKE_MATCH_1}")
+                set(_val "n")
+                set(_as "# CONFIG_${_sym} is not set")
+            endif()
+            if(NOT _sym STREQUAL "")
                 # Issue 2786 first: a node-interface capability is also a
                 # registry row (phase-581 W9), and `node_interfaces` is what owns it.
                 if(_sym IN_LIST _node_interface_syms)
                     string(REGEX REPLACE "^NROS_CAPABILITY_" "" _axis "${_sym}")
                     string(TOLOWER "${_axis}" _axis)
                     string(APPEND _found
-                        "\n  ${_f}: CONFIG_${_sym}=${_val}  ->  `node_interfaces` in "
+                        "\n  ${_f}: ${_as}  ->  `node_interfaces` in "
                         "system.toml owns it ([image.${image}] node_interfaces = "
                         "\"stock\" | \"none\"; the stock set is param_services, rosout "
                         "and sim_time), with the `${_axis}` entry of `features`; the build "
@@ -1286,7 +1297,7 @@ function(_nros_image_kconfig_refuse_conf_knobs files system image)
                     set(_id "${_id_of_${_sym}}")
                     _nros_image_knob_spelling(_spell "${image}" "${_id}" "${_val}")
                     string(APPEND _found
-                        "\n  ${_f}: CONFIG_${_sym}=${_val}  ->  ${_spell} in system.toml, "
+                        "\n  ${_f}: ${_as}  ->  ${_spell} in system.toml, "
                         "or -DNROS_OVERRIDE_${_id}=${_val} for one build")
                 endif()
             endif()

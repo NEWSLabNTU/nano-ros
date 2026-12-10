@@ -20,6 +20,10 @@
 #      spelling (the gate it joins is untouched)
 #   E  the module's symbol list matches
 #      `nros_orchestration_ir::node_interfaces::STOCK`
+#   F  issue #6101 -- Kconfig's `# CONFIG_X is not set` form is an assignment
+#      too: refused for a registry knob and a capability with the same remedy
+#      text as `CONFIG_X=n`; a `# CONFIG_X is not set` for a Zephyr-native
+#      symbol and a plain comment naming a knob still configure
 #
 # A probe project that includes the module file, so seconds; no Zephyr
 # workspace. PRECONDITIONS ARE HARD FAILURES (issue 1758): no cmake, red.
@@ -88,6 +92,27 @@ if out="$(configure 'CONFIG_NROS_ACTION_INBOX_DEPTH=4')"; then
     fail "D: a registry knob in a fragment configured"
 elif [[ "$(printf '%s' "$out" | tr -s ' \n' ' ')" != *'in system.toml, or -DNROS_OVERRIDE_ACTION_INBOX_DEPTH=4'* ]]; then
     fail "D: the registry-knob refusal lost its spelling: $out"
+fi
+
+if out="$(configure '# CONFIG_NROS_BOOT_REPORT is not set')"; then
+    fail "F: '# CONFIG_NROS_BOOT_REPORT is not set' configured"
+else
+    flat="$(printf '%s' "$out" | tr -s ' \n' ' ')"
+    case "$flat" in
+        *'frag.conf: # CONFIG_NROS_BOOT_REPORT is not set -> '*'= false` in system.toml, or -DNROS_OVERRIDE_BOOT_REPORT=n for one build'*) ;;
+        *) fail "F: the is-not-set registry refusal lost its remedy: $flat" ;;
+    esac
+fi
+if out="$(configure '  #CONFIG_NROS_CAPABILITY_ROSOUT is not set')"; then
+    fail "F: '#CONFIG_NROS_CAPABILITY_ROSOUT is not set' configured"
+elif [[ "$(printf '%s' "$out" | tr -s ' \n' ' ')" != *'# CONFIG_NROS_CAPABILITY_ROSOUT is not set -> `node_interfaces` in system.toml owns it'* ]]; then
+    fail "F: the is-not-set capability refusal lost its remedy: $out"
+fi
+if ! out="$(configure '# CONFIG_NET_IPV6 is not set
+# CONFIG_NROS_BOOT_REPORT stays at its default here')"; then
+    fail "F: a native is-not-set line or a plain comment was refused: $out"
+elif [[ "$out" != *PROBE_CONFIGURED* ]]; then
+    fail "F: the native is-not-set configure did not finish: $out"
 fi
 
 stock="$(sed -n 's/^pub const STOCK: &\[&str\] = &\[\(.*\)\];$/\1/p' "$STOCK_SRC" |
