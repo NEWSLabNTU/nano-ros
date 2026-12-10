@@ -14,7 +14,7 @@
 #      message (`BASH_VERSINFO` is read-only, so the script reads its version
 #      through `NROS_CENSUS_PREPASS_FAKE_BASH`, a test seam, when set);
 #   4. all leaves pass -> exit 0;
-#   6. a `wait -n -p` that reaps nothing (issue 3157) -> the takes are reaped
+#   6. a `wait -n -p` that reaps nothing (#6090) -> the takes are reaped
 #      from bash's job table, each with its real status;
 #   7. ... and if every take still runs, 50 such returns -> a refusal.
 set -euo pipefail
@@ -95,7 +95,7 @@ expect 5 "2 leaf census(es) FAILED"
 [ "$(grep -c '^census-prepass leaf: ' "$ledger")" = 2 ] \
     || { echo "FAIL [5]: ledger does not hold both failed leaves:"; sed 's/^/    /' "$ledger"; fail=1; }
 
-# 6. issue 3157 -- `wait -n -p` returns without reaping, EVERY time
+# 6. #6090 -- `wait -n -p` returns without reaping, EVERY time
 #    (`NROS_CENSUS_PREPASS_FAKE_EMPTY_WAITS`, a test seam): the takes are
 #    reaped from bash's own job table instead, each with its real status, so
 #    the failing ones are still named with theirs. Without that fallback all
