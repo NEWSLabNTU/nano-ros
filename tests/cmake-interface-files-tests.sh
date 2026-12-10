@@ -72,6 +72,7 @@ check "2. a flat package reads as before" \
     "$([ "$rc" -eq 0 ] && grep -q -- '-- FILES=msg/Point.msg;srv/Get.srv;action/Go.action$' <<<"$out"; echo $?)"
 
 p="$tmp/node_pkg"
+put "$p/package.xml" '<package format="3"/>'
 put "$p/msg/versioned/Old.msg" 'uint8 a'
 put "$p/src/msg/mod.rs" ''
 run "$p"
@@ -80,6 +81,7 @@ check "3. the kind is the immediate parent only; not an interface package" \
         && grep -q -- '-- HAS=FALSE$' <<<"$out"; echo $?)"
 
 p="$tmp/nested"
+put "$p/package.xml" '<package format="3"/>'
 put "$p/msg/Foo.msg" 'uint8 a'
 put "$p/inner/package.xml" '<package/>'
 put "$p/inner/msg/Foo.msg" 'uint8 b'
@@ -92,7 +94,16 @@ run "$p"
 check "4. nested packages, build output, hidden and ignored folders are not entered" \
     "$([ "$rc" -eq 0 ] && grep -q -- '-- FILES=msg/Foo.msg$' <<<"$out"; echo $?)"
 
+p="$tmp/not_a_pkg"
+put "$p/msg/Flat.msg" 'uint8 a'
+put "$p/deep/tree/msg/Hidden.msg" 'uint8 b'
+run "$p"
+# #6218: a directory with no package.xml is read flat only, never walked.
+check "6. a directory that is not a package is read flat, never walked" \
+    "$([ "$rc" -eq 0 ] && grep -q -- '-- FILES=msg/Flat.msg$' <<<"$out"; echo $?)"
+
 p="$tmp/dup"
+put "$p/package.xml" '<package format="3"/>'
 put "$p/a/msg/Foo.msg" 'uint8 a'
 put "$p/b/msg/Foo.msg" 'uint8 b'
 run "$p"
