@@ -183,7 +183,7 @@ shared_with_callbacks = true
 # Serial only for now: the other link classes this backend runs on (UDP, TCP)
 # have no rows yet, so an endpoint over them is still a finding.
 [rmw.realtime.lowering."reliability.reliable"]
-serial = { status = "conditional", when = "ceil(endpoint.max_message / (fragment.mtu - fragment.header)) <= queue.depth" }
+serial = { status = "conditional", when = "ceil(endpoint.max_message / fragment.payload) <= queue.depth" }
 
 [rmw.realtime.lowering."reliability.best_effort"]
 serial = { status = "approximated", semantics = "sent on the session's reliable stream like every sample, so the serial hop retries it; BEST_EFFORT reaches only the agent's DDS entity" }
