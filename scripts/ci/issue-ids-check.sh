@@ -48,7 +48,7 @@ if [ -n "$design_dups" ]; then
     echo >&2
     echo "  Renumber the LATER filing to the next free id, update its \`# RFC-NNNN\`" >&2
     echo "  heading, self-references, the docs/design/README.md row, and any doc" >&2
-    echo "  pointing at it. Reserve ids with \`just issue-new\` where possible." >&2
+    echo "  pointing at it. Reserve RFC ids with \`just rfc-new\`." >&2
 fi
 
 # --- 1. duplicate ids ------------------------------------------------------
