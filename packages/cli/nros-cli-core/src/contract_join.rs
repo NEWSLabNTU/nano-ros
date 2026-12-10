@@ -984,12 +984,17 @@ fn why_unobserved(
 /// Returns the observed inventory, the sidecars consulted (configure inputs,
 /// stale ones included -- issue 2361), and the notes to print — one per skipped
 /// sidecar plus a one-line tally.
+///
+/// `Ok` with an inventory means the probe was READ. Whether what it read
+/// agrees with the contract is a separate question, answered by
+/// [`WorkspaceObservation::check`]: an `Err` here stays the soft "nothing
+/// observed" path at every caller, so a join refusal must never travel as one.
 pub fn observe_workspace_registrations(
     target: &EntityInventory,
     model: &nros_orchestration_ir::overlay::LoadedModel,
     ws_root: &std::path::Path,
     nano_ros_path: Option<std::path::PathBuf>,
-) -> eyre::Result<(EntityInventory, Vec<std::path::PathBuf>, Vec<String>)> {
+) -> eyre::Result<WorkspaceObservation> {
     // Ruling R45: the root sync stamped the sidecars against.
     let nano_ros =
         crate::orchestration::metadata_refresh::probe_nano_ros_root(ws_root, nano_ros_path);
@@ -998,16 +1003,48 @@ pub fn observe_workspace_registrations(
         nano_ros.as_deref(),
     )?;
     let observed = observe_registrations(target, &probe, model);
-    for r in &observed.refusals {
-        notes.push(format!("the contract join refuses: {r}"));
-    }
     notes.push(format!(
         "registration observed for {} of {} subscription row(s), from {} fresh probe sidecar(s)",
         observed.observed,
         observed.observed + observed.unobserved,
         probe.components().len()
     ));
-    Ok((observed.inventory, read, notes))
+    Ok(WorkspaceObservation {
+        inventory: observed.inventory,
+        read,
+        notes,
+        refusals: observed.refusals,
+    })
+}
+
+/// What [`observe_workspace_registrations`] read, and what the join refused.
+pub struct WorkspaceObservation {
+    /// The inventory with each attributed row's observation lent to it.
+    pub inventory: EntityInventory,
+    /// The sidecars consulted (configure inputs).
+    pub read: Vec<std::path::PathBuf>,
+    /// One note per skipped sidecar, then a one-line tally (always last).
+    pub notes: Vec<String>,
+    /// The join's refusals: an endpoint the code creates that the contract
+    /// does not declare, a declared one created a different number of times,
+    /// or a QoS the declaration would refuse at run time.
+    pub refusals: Vec<String>,
+}
+
+impl WorkspaceObservation {
+    /// Fails when the join refused anything: the same rule the leaf road
+    /// applies through [`Joined::check`], so a workspace image and a leaf
+    /// image with the same contract and code get the same answer.
+    pub fn check(&self) -> eyre::Result<()> {
+        if self.refusals.is_empty() {
+            return Ok(());
+        }
+        eyre::bail!(
+            "the endpoints the code creates do not match the contract ({} refusal(s)):\n  - {}",
+            self.refusals.len(),
+            self.refusals.join("\n  - ")
+        )
+    }
 }
 
 #[cfg(test)]
@@ -1552,6 +1589,24 @@ mod tests {
 
     /// A contract that lists one `(kind, type, topic)` twice for one node is
     /// refused when it is read: a resolved row must match at most one entry.
+    #[test]
+    fn a_workspace_observation_with_a_refusal_fails_like_the_leaf_road() {
+        let empty = |refusals: Vec<String>| WorkspaceObservation {
+            inventory: EntityInventory::default(),
+            read: Vec::new(),
+            notes: Vec::new(),
+            refusals,
+        };
+        assert!(empty(Vec::new()).check().is_ok());
+        let err = empty(vec!["node `/a` creates publisher `/x`".into()])
+            .check()
+            .expect_err("a refusal must fail the workspace road too");
+        assert!(
+            format!("{err}").contains("node `/a` creates publisher `/x`"),
+            "{err}"
+        );
+    }
+
     #[test]
     fn a_duplicate_contract_entry_refuses() {
         let text = "meta:\n\
