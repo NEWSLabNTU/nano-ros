@@ -1184,6 +1184,24 @@ pub(crate) mod tests {
         )
     }
 
+    /// Wait until the console log holds `want`: both pieces of a split line
+    /// are written and graded, so the events `watch` reads are already
+    /// queued. GitHub #6183 -- a test of the JOIN must not race the
+    /// `LINE_FINISH` bound against the shell forking between the pieces
+    /// (0.88 s under gate load). This bounds setup only, so it is long.
+    fn wait_for_log(dir: &tempfile::TempDir, want: &str) {
+        let path = dir.path().join("console.log");
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let log = std::fs::read_to_string(&path).unwrap_or_default();
+            if log.contains(want) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "never logged {want:?}: {log:?}");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     /// A runner that starts `chain` as a group of its own (`setsid`, as the
     /// lifetime guard leads its own) and names it with a chain line, then
     /// waits. Returns the group and the chain's group id.
@@ -1366,15 +1384,16 @@ pub(crate) mod tests {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         // The NuttX C++ talker's shape: the match is in the first piece.
-        // The gap between the pieces is far inside `LINE_FINISH` on purpose:
-        // the shell forks `sleep` and the second `printf`, and on a loaded
-        // host that costs a few hundred ms on top of the sleep. At 200 ms the
-        // second piece missed the 500 ms bound and the test graded the first
-        // piece alone. What is tested here is the join, not the bound.
+        // What is tested here is the join, not the bound, so `watch` starts
+        // only once both pieces are in: the shell forks `sleep` and the
+        // second `printf` between them, and on a loaded host that has cost
+        // more than `LINE_FINISH` (0.88 s), which graded the first piece
+        // alone. The pieces are still two writes.
         let (mut s, rx, dir) = start(
             "printf \"Publishing: 'Hello\"; sleep 0.02; printf \" World: 1'\\n\"; sleep 30",
             Some(Expect::substring("Publishing:")),
         );
+        wait_for_log(&dir, "Publishing: 'Hello World: 1'\n");
         let o = s.watch(&rx, Instant::now(), |_, _| Ok(()));
         assert_eq!(o, Outcome::Matched("Publishing: 'Hello World: 1'".into()));
         // Logged (and echoed: the tee writes both before grading) while the
@@ -1391,13 +1410,14 @@ pub(crate) mod tests {
         let _g = FLAG
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // The second piece lands far inside the bound (see the test above),
-        // and the line still never ends: the session grades it once
+        // Both pieces are in before `watch` starts (see the test above), and
+        // the line still never ends: the session grades it once
         // `LINE_FINISH` has passed, with both pieces.
-        let (mut s, rx, _d) = start(
+        let (mut s, rx, dir) = start(
             "printf 'Publishing: x'; sleep 0.02; printf 'y'; sleep 30",
             Some(Expect::substring("Publishing:")),
         );
+        wait_for_log(&dir, "Publishing: xy");
         let t = Instant::now();
         let o = s.watch(&rx, t, |_, _| Ok(()));
         assert_eq!(o, Outcome::Matched("Publishing: xy".into()));
