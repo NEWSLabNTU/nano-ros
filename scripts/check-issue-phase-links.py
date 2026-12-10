@@ -128,9 +128,13 @@ def check(root: Path) -> list[str]:
 def self_test() -> None:
     import os
 
+    # One scratch root for every tree below, removed when it is collected
+    # (or at exit, if an assertion ends the run first).
+    scratch = tempfile.TemporaryDirectory(prefix="issue-phase-links-")
+
     def tree(issue_fm: str, phase_body: str, archived: bool = False,
              migrated: str = "") -> Path:
-        t = Path(tempfile.mkdtemp(prefix="issue-phase-links-"))
+        t = Path(tempfile.mkdtemp(dir=scratch.name))
         (t / "docs" / "issues").mkdir(parents=True)
         (t / "docs" / "roadmap" / "archived").mkdir(parents=True)
         (t / "docs" / "issues" / "0001-x.md").write_text(

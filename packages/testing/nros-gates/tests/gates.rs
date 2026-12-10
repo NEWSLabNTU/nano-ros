@@ -133,6 +133,19 @@ fn self_test() -> ExitCode {
     if red(precondition_in(n, t, Some(dir.clone().into()))) {
         bad.push("a recorded 0 failed");
     }
+    // The TMPDIR guard: an empty dir is clean, and a leftover is reported with
+    // the line that spells its prefix.
+    let tmp = dir.join("tmp");
+    let _ = std::fs::create_dir_all(&tmp);
+    let root = repo_root();
+    if !leftovers(&root, &tmp).is_empty() {
+        bad.push("an empty TMPDIR reported a leftover");
+    }
+    let _ = std::fs::create_dir_all(tmp.join("phase-status-selftest-k3j9q"));
+    let left = leftovers(&root, &tmp);
+    if left.len() != 1 || !left[0].contains("scripts/check-phase-item-status.py:") {
+        bad.push("a leftover was not reported with the line that made it");
+    }
     let _ = std::fs::remove_dir_all(&dir);
     if bad.is_empty() {
         ExitCode::SUCCESS
@@ -184,9 +197,14 @@ fn run(root: &Path, name: &str, target: &str, unit: Option<&str>) -> ExitCode {
         name.replace([':', '/', '#', '@'], "_")
     ));
     let _ = std::fs::remove_file(&ledger);
+    let tmp = gate_tmpdir();
     let mut cmd = Command::new("just");
     cmd.arg(target)
         .current_dir(root)
+        // Every gate gets its own empty TMPDIR, and anything left in it fails
+        // the gate (`leftovers`): a scratch dir nobody removes is a leak that
+        // repeats on every push on every host.
+        .env("TMPDIR", &tmp)
         .env_remove("NROS_GATE_LIST_UNITS")
         .env("NROS_GATE_SKIP_LEDGER", &ledger)
         // The ledger and strict mode belong to THIS checkout's gates; a gate's
@@ -210,6 +228,8 @@ fn run(root: &Path, name: &str, target: &str, unit: Option<&str>) -> ExitCode {
         cmd.env_remove(k);
     }
     let status = cmd.status();
+    let left = leftovers(root, &tmp);
+    let _ = std::fs::remove_dir_all(&tmp);
     let skipped = std::fs::read_to_string(&ledger).unwrap_or_default();
     let _ = std::fs::remove_file(&ledger);
     if !skipped.trim().is_empty() {
@@ -222,9 +242,92 @@ fn run(root: &Path, name: &str, target: &str, unit: Option<&str>) -> ExitCode {
         ));
     }
     match status {
-        Ok(s) if s.success() => ExitCode::SUCCESS,
-        Ok(s) => fail(format_args!("gate `{target}` failed: {s}")),
+        Ok(s) if s.success() && left.is_empty() => ExitCode::SUCCESS,
+        Ok(s) if s.success() => fail(format_args!(
+            "gate `{target}` passed and left {} entr{} in its TMPDIR:\n{}\n  A scratch \
+             directory must be removed by whoever made it: a `TemporaryDirectory` or a \
+             `trap ... EXIT`, or for a per-process root in a Rust test binary \
+             `nros_launcher::test_support::remove_at_exit`. One host collected 44,920 \
+             of these and ran out of filesystem metadata.",
+            left.len(),
+            if left.len() == 1 { "y" } else { "ies" },
+            left.join("\n")
+        )),
+        Ok(s) => fail(format_args!(
+            "gate `{target}` failed: {s}{}",
+            leak_note(&left)
+        )),
         Err(e) => fail(format_args!("cannot run `just {target}`: {e}")),
+    }
+}
+
+/// This gate's private TMPDIR, created empty. It sits under the TMPDIR the
+/// harness itself was given, so it lands on the same filesystem the gate
+/// would have used. nextest runs one gate per process, so the pid alone is
+/// unique; the gate's name stays OUT of the path, because a gate that greps
+/// its own output for a word (`cmake-retired-names` refuses "retired") then
+/// finds it in every path it prints.
+fn gate_tmpdir() -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("nros-gate-tmp-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+/// One line per entry the gate left in its TMPDIR, each naming the code that
+/// made it when its name carries a prefix the tree spells literally.
+fn leftovers(root: &Path, tmp: &Path) -> Vec<String> {
+    let Ok(rd) = std::fs::read_dir(tmp) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = rd
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+        .iter()
+        .map(|n| format!("    {n}  <- {}", creator(root, n)))
+        .collect()
+}
+
+/// The source line that spells this entry's name prefix: the longest prefix,
+/// cut at a `-`, `_` or `.`, that `git grep` finds in at most three places.
+/// A bare `tmp.XXXX` from `mktemp -d` has no prefix to trace and says so.
+fn creator(root: &Path, entry: &str) -> String {
+    let cuts: Vec<usize> = entry
+        .char_indices()
+        .filter(|(_, c)| matches!(c, '-' | '_' | '.'))
+        .map(|(i, _)| i + 1)
+        .collect();
+    for &end in cuts.iter().rev() {
+        let prefix = &entry[..end];
+        if prefix.len() < 6 {
+            break;
+        }
+        let out = Command::new("git")
+            .args([
+                "grep", "-n", "-F", "-e", prefix, "--", "*.rs", "*.py", "*.sh", "*.just",
+            ])
+            .current_dir(root)
+            .output();
+        let Ok(out) = out else { break };
+        let hits: Vec<String> = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(|l| l.splitn(3, ':').take(2).collect::<Vec<_>>().join(":"))
+            .collect();
+        if !hits.is_empty() && hits.len() <= 3 {
+            return hits.join(", ");
+        }
+    }
+    "no prefix the tree spells (a bare `mktemp -d` or `mkdtemp()`?)".to_string()
+}
+
+fn leak_note(left: &[String]) -> String {
+    if left.is_empty() {
+        String::new()
+    } else {
+        format!("; it also left in its TMPDIR:\n{}", left.join("\n"))
     }
 }
 

@@ -24,7 +24,7 @@ fn fixture_root() -> PathBuf {
 fn temp_root(tag: &str) -> PathBuf {
     let stamp = common::unique_stamp();
     let dir =
-        std::env::temp_dir().join(format!("phase-212-o6-{tag}-{}-{stamp}", std::process::id()));
+        common::scratch_base().join(format!("phase-212-o6-{tag}-{}-{stamp}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir

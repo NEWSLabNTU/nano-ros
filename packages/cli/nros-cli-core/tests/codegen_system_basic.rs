@@ -16,7 +16,7 @@ mod common;
 fn temp_root(tag: &str) -> PathBuf {
     common::isolate_model_discovery();
     let stamp = common::unique_stamp();
-    let dir = std::env::temp_dir().join(format!(
+    let dir = common::scratch_base().join(format!(
         "codegen-system-{tag}-{}-{stamp}",
         std::process::id()
     ));

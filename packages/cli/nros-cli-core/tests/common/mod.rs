@@ -33,6 +33,19 @@ pub fn unique_stamp() -> String {
     format!("{nanos}-{}", NEXT.fetch_add(1, Ordering::Relaxed))
 }
 
+/// This test PROCESS's scratch base: every scratch directory an integration
+/// test makes goes under it, and the whole base is removed when the process
+/// exits. Scratch named straight under `temp_dir()` with a pid and a stamp
+/// was never removed by anyone, because a test cannot know it is the last
+/// reader; on one host these runs left thousands of directories a day.
+pub fn scratch_base() -> PathBuf {
+    use std::sync::Once;
+    let base = std::env::temp_dir().join(format!("nros-cli-core-it-{}", std::process::id()));
+    static REGISTER: Once = Once::new();
+    REGISTER.call_once(|| nros_launcher::test_support::remove_at_exit(base.clone()));
+    base
+}
+
 /// The nano-ros checkout this test binary was compiled from.
 fn repo_root() -> PathBuf {
     // CARGO_MANIFEST_DIR is `packages/cli/nros-cli-core`.
@@ -99,8 +112,7 @@ pub fn isolate_model_discovery() {
     use std::sync::Once;
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
-        let dir =
-            std::env::temp_dir().join(format!("nros-cli-core-it-outdir-{}", std::process::id()));
+        let dir = scratch_base().join("outdir");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("scratch OUT_DIR");
         // SAFETY: once, before any test body reads the environment; every

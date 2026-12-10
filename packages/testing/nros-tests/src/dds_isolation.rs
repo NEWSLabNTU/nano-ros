@@ -65,8 +65,26 @@ fn profile_dir() -> &'static Path {
     DIR.get_or_init(|| {
         let dir = std::env::temp_dir().join(format!("nros-dds-loopback-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
+        // SAFETY: `atexit` is the C library's; `remove_profile_dir` takes no
+        // arguments and never unwinds.
+        unsafe {
+            atexit(remove_profile_dir);
+        }
         dir
     })
+}
+
+/// Remove the profiles when this process exits. Keyed on the pid, the
+/// directory otherwise outlives every run that wrote it, and one host held
+/// hundreds of them. The peers that read a profile were spawned by this
+/// process and are gone (or orphaned and past reading it) by then.
+extern "C" fn remove_profile_dir() {
+    let dir = std::env::temp_dir().join(format!("nros-dds-loopback-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+unsafe extern "C" {
+    fn atexit(cb: extern "C" fn()) -> core::ffi::c_int;
 }
 
 /// Write `content` to `<profile_dir>/<name>` once, atomically, and return it.
