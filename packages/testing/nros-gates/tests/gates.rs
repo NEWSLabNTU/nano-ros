@@ -118,6 +118,12 @@ fn self_test() -> ExitCode {
     let n = "precondition::check::p";
     let t = "check::p";
     let red = |c: ExitCode| c != ExitCode::SUCCESS;
+    let unread = shared_state_sites_without_host_tmpdir(&repo_root());
+    let unread_msg = format!(
+        "a shared-state dir is spelled where NROS_HOST_TMPDIR is never read, so \
+         under a per-gate TMPDIR it stops being shared: {}",
+        unread.join(", ")
+    );
     let mut bad = Vec::new();
     if !red(precondition_in(n, t, None)) {
         bad.push("no NROS_GATE_PRECONDITIONS passed");
@@ -141,10 +147,15 @@ fn self_test() -> ExitCode {
     if !leftovers(&root, &tmp).is_empty() {
         bad.push("an empty TMPDIR reported a leftover");
     }
-    let _ = std::fs::create_dir_all(tmp.join("phase-status-selftest-k3j9q"));
+    // Split so this file does not spell the whole name: the guard tries the
+    // whole name first, and would then credit this line instead.
+    let _ = std::fs::create_dir_all(tmp.join(concat!("phase-status-", "selftest-k3j9q")));
     let left = leftovers(&root, &tmp);
     if left.len() != 1 || !left[0].contains("scripts/check-phase-item-status.py:") {
         bad.push("a leftover was not reported with the line that made it");
+    }
+    if !unread.is_empty() {
+        bad.push(unread_msg.as_str());
     }
     let _ = std::fs::remove_dir_all(&dir);
     if bad.is_empty() {
@@ -264,6 +275,38 @@ fn run(root: &Path, name: &str, target: &str, unit: Option<&str>) -> ExitCode {
         )),
         Err(e) => fail(format_args!("cannot run `just {target}`: {e}")),
     }
+}
+
+/// Directories that concurrent processes must SHARE under the host's temp
+/// dir: the test domain claims and the build-guard locks. Every file that
+/// spells one must also read `NROS_HOST_TMPDIR`, or a gate's private TMPDIR
+/// would give it a private copy. Add a name here when a new one appears.
+const SHARED_STATE_DIRS: &[&str] = &["nros-test-domain-claims", "nros-build-guards"];
+
+/// Files that spell a [`SHARED_STATE_DIRS`] name and never mention
+/// `NROS_HOST_TMPDIR`.
+fn shared_state_sites_without_host_tmpdir(root: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    for name in SHARED_STATE_DIRS {
+        let Ok(o) = Command::new("git")
+            .args(["grep", "-l", "-F", "-e", name, "--"])
+            .args([
+                "*.rs", "*.sh", "*.h", "*.hpp", "*.c", "*.cpp", "*.py", "*.just",
+            ])
+            .current_dir(root)
+            .output()
+        else {
+            out.push(format!("(git grep failed for {name})"));
+            continue;
+        };
+        for f in String::from_utf8_lossy(&o.stdout).lines() {
+            let text = std::fs::read_to_string(root.join(f)).unwrap_or_default();
+            if !text.contains("NROS_HOST_TMPDIR") && !out.iter().any(|x| x == f) {
+                out.push(f.to_string());
+            }
+        }
+    }
+    out
 }
 
 /// The temp dir this harness inherited, which every concurrent process
