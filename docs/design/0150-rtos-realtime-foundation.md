@@ -292,17 +292,209 @@ Both lemmas below have two preconditions. **(P-group)** every mutually exclusive
 
 **Code.** Groups and bindings: `nros-orchestration-ir::entry_groups` (one map for the three build roads) and `CallbackGroupDecl`; tasks: `derive` and the sched task table; placement: `rtos_realizer` (`SchedCaps`); the two blocking terms today: `RealizedNode::blocking_us` and `levels::response_time`.
 
-### 3.3 S3 to S8
+### 3.3 S3 — Arrival models along topics, and the hop model
 
-Written under phase-601: S4 to S6 in W6, S7 in W7, S8 in W9. S3 (arrival propagation, #6066) follows S7.
+**Input.** M1. The topic graph: for every topic, its publishers (output endpoints named in `out(p)` of some path) and subscribers (S1.R2 callbacks). The QoS of each endpoint (history, depth, reliability). For each hop (publisher endpoint to subscriber endpoint), a transport delay fact: the backend real-time profile when section 6 lands; until then the link's `max_transport` when the contract states one. The response-time bounds R(κ), and the best-case bounds Rmin(κ) (0 when unknown), from S7.
+
+**Output M3.** For every subscription callback κ, an arrival model: an arrival curve η_κ(Δ), the largest number of releases in any window of length Δ, written as a period and a jitter, η(Δ) = ⌈(Δ + J)/T⌉. For every hop h, a delay interval [δmin(h), δmax(h)] (or "unbounded"), and a loss condition.
+
+**Rules.**
+
+```
+  o an output endpoint,  P(o) = { κ : carries(κ, p), o ∈ out(p) }
+ ───────────────────────────────────────────────────────  [S3.R1]
+  the publications on o are bounded by Σ_{κ ∈ P(o)} η_κ^out,   where
+  η_κ^out has κ's period and the output jitter J + R(κ) − Rmin(κ)        (one publication per release per path)
+
+  topic t with publishers o1 … om inside the image
+ ───────────────────────────────────────────────────────  [S3.R2]
+  η_t = Σ_i η_{o_i}                                                       (superposition)
+
+  κ subscribes to t over hop h,  δmax(h) bounded
+ ───────────────────────────────────────────────────────  [S3.R3]
+  η_κ(Δ) = η_t(Δ + δmax(h) − δmin(h))                                    (the hop adds its delay variation as jitter)
+
+  κ subscribes to t,  t has no publisher in the image
+ ───────────────────────────────────────────────────────  [S3.R4]
+  η_κ from the input's own keys (S1.R3 to S1.R6)                          (an external input: only the contract bounds it)
+
+  κ has both a propagated η_κ and a stated min_interarrival,  they disagree
+ ───────────────────────────────────────────────────────  [S3.R5]
+  use the propagated model;  report the stated key as a finding          (P2: the stated key is a fact the image contradicts)
+
+  any hop on the route into κ has δmax unbounded
+ ───────────────────────────────────────────────────────  [S3.R6]
+  degrade: η_κ from S3.R4's keys if stated, else Unanalysable;  tag "transport delay unbounded"
+
+  κ reads t with KEEP_LAST(d)
+ ───────────────────────────────────────────────────────  [S3.R7]
+  no queue-overwrite loss iff η_κ(R(κ)) ≤ d                               (at most d samples arrive while one is being served)
+```
+
+S3.R1 refines S1's release of a subscription callback when the contract states no key on it (#6066): the subscriber of a 10 Hz timer path is sporadic with T = 100 ms and the publisher's response-time jitter, not unanalysable.
+
+**S3 and S7 form one fixed point.** S3.R1 needs R from S7, and S7 needs η from S3: the jitter of an output depends on the response time of the callback that produces it. This is holistic analysis (Tindell and Clark 1994). Iterate: start with every output jitter at the publisher's own release jitter, compute S7, recompute S3, repeat. Every term is monotone non-decreasing in the jitters, so the iteration converges to the least fixed point or passes a bound. The bound is a callback whose R exceeds its D, or whose jitter exceeds a stated horizon; then the iteration stops, the affected callbacks get the verdict "misses" (S7.R2), and nothing downstream of them is reported as meeting.
+
+**Totality.** Every subscription callback reaches exactly one of S3.R3, S3.R4 or S3.R6. S3.R5 and S3.R7 add findings and loss conditions and never remove a model.
+
+**Lemmas.**
+- **L3.1 Arrival soundness.** Under A1 (C bounds the real execution time) and A2 (every external input honours its keys), and with every δ a true bound, the releases of every subscription callback in any window of length Δ are at most η_κ(Δ).
+- **L3.2 The fixed point is sound.** The least fixed point of S3 and S7 upper-bounds every response time and jitter; stopping early at the bound refuses or degrades, and never reports a bound that was not reached.
+- **L3.3 Overwrite loss.** Under L3.1, a KEEP_LAST(d) queue on a callback that meets S3.R7 never overwrites an unread sample.
+
+**Evidence.** L3.1 and L3.2: holistic analysis (Tindell and Clark 1994) and arrival curves from real-time calculus (Thiele, Chakraborty and Naedele 2000). L3.3 is direct from L3.1. Property tests over generated topic graphs, including cycles (W4). Golden examples with a publisher, a subscriber and a hop, computed by hand (W5).
+
+**Code.** None yet. The subscriber release is in `callback_record` (S1.R2 to S1.R6). A new `arrival` module in `nros-orchestration-ir` holds S3 and its fixed point with S7.
+
+### 3.4 to 3.6 — S4 to S6
+
+Written by phase-601 W6 (S4: path ranking to callback urgency; S5: preemption levels and budgets; S6: realization on the port). The draft was reviewed on #6074. S7 uses its outputs: the urgency u(κ), with the runtime-bound rank used until W6b lands; the levels λ with their kernel priority prio(λ) and threshold thr(λ); each callback's budget request β(κ); and each level's realization outcome per dimension.
+
+### 3.7 S7 — Response-time analysis and composition
+
+**Input.** M2 (groups, tasks, cores, NP), M3 (arrival models and hop delays), M5 (levels, priorities, thresholds, budgets), M6 (realization outcomes), C(κ) and D(κ). The RMW backend's own work: its tasks with their cost and period, or its polling cost per executor pass (section 6; until then, a stated fact or a gap). The kernel overhead per release (tick, context switch), from the board's facts when stated.
+
+**Output M7.** For every callback with a deadline, a verdict: Meets(R), Misses(R) or Unanalysable(reason). For every chain with a latency requirement, a bound or the reason there is none. For every loss or miss requirement, a decision. Every verdict carries its evidence tag (P3).
+
+**The scheduling model.** Callbacks are partitioned onto cores (S2), and each core is analysed alone. On one core, levels are scheduled by fixed priority with preemption between levels; inside a level, one worker runs callbacks to completion. That is fixed-priority scheduling with preemption thresholds (Wang and Saksena 1999): a callback runs at its level's priority, and once started it can be preempted only by a more urgent level.
+
+**Rules.**
+
+```
+  κ on core c,  ρ(κ) analysable,  C(κ), D(κ) defined,  its level FIFO or fixed-priority,  P-group and P-lock hold
+ ───────────────────────────────────────────────────────  [S7.R1]
+  R(κ) = the worst response over every job of κ's level-i busy period, with:
+         B(κ)    = max { C(κ') : NP(κ, κ'), κ' less urgent }               (S2 L2.3)
+         I_hp(t) = Σ_{κ' at a more urgent level on c} η_κ'(t) · C(κ')        (interference before start and after)
+         I_eq    = the jobs of equal or more urgent rank released before κ's job starts   (run to completion)
+         I_tr(t) = Σ_{backend task above κ's level} η_tr(t) · C_tr          (section 6; a gap until stated)
+         I_os(t) = the kernel overhead per release, for every release counted above
+  examining every job of the busy period, not only the first                (non-preemptive work is not sustainable otherwise)
+
+  κ served alone by a server:  ρ(κ) = Served(Q, P),  realized (S6 Native or Backfill)
+ ───────────────────────────────────────────────────────  [S7.R2]
+  R(κ) = 2(P − Q) + ⌈C(κ)/Q⌉ · P                                            (the server's worst supply delay plus its service)
+  and, to every other callback, κ is the periodic task (Q, P)
+
+  κ at a level dispatched by EDF (Native or Backfill deadline order)
+ ───────────────────────────────────────────────────────  [S7.R3]
+  R(κ) by non-preemptive EDF analysis of the level, inside the supply the more urgent levels leave;
+  until implemented: Unanalysable("EDF level analysis not implemented")    (a FIFO bound is not sound under EDF)
+
+  R(κ) computed
+ ───────────────────────────────────────────────────────  [S7.R4]
+  Meets(R) if R ≤ D(κ),  Misses(R) otherwise
+
+  ρ(κ) Unanalysable,  or C(κ) undefined,  or P-lock fails without a bound on a pass
+ ───────────────────────────────────────────────────────  [S7.R5]
+  Unanalysable(the missing fact)                                           (never a bound from an absent number)
+
+  a chain ⟨p1 … pn⟩ with a latency requirement
+ ───────────────────────────────────────────────────────  [S7.R6]
+  give rlm's chain composition, per step:  R of the callback that runs p_i,  δmax of the hop into p_{i+1},
+  and for a timer-triggered p_{i+1} its period and release jitter (the sampling delay);
+  rlm composes reaction time, and data age where the contract states it
+
+  any step of the chain has no R or no δ
+ ───────────────────────────────────────────────────────  [S7.R7]
+  the chain is unbounded,  naming the step and the missing fact
+
+  a miss requirement (at most m in any K) on κ
+ ───────────────────────────────────────────────────────  [S7.R8]
+  Meets(R) ⇒ 0 misses: the requirement holds;
+  Misses(R) ⇒ not shown here; S8 looks for run-time enforcement (deadline_policy) or monitoring
+
+  a drop requirement on a subscription κ
+ ───────────────────────────────────────────────────────  [S7.R9]
+  holds by construction iff S3.R7 holds for κ and the backend profile bounds transport loss within the requirement;
+  otherwise passed to S8
+```
+
+S7.R6 is the line between this document and rlm. rlm owns the composition of a chain: how reaction time and data age add up over input-triggered and timer-triggered steps (for timer boundaries the standard result is a period plus a response time per step: Davare et al. 2007; Dürr et al. 2019). nano-ros supplies only the per-step facts, measured on the RTOS. Becker et al. 2016 give the same terms for data age.
+
+**Executor read points.** A message that arrives just after a level's worker has collected its ready work waits for the next collection. If the nano-ros executor collects ready work once per pass, as the rclcpp executor does, then each step adds up to one pass of that level (Casini et al. 2019; Tang et al. 2020). Which semantics the executor has is a fact W4 confirms in the executor, the same way it answered the group-exclusion question. Until then S7.R1 assumes the pessimistic one and adds the pass.
+
+**Totality.** Every callback with a deadline reaches exactly one of S7.R1 to S7.R3 or S7.R5, then S7.R4 if a bound was computed. Every chain reaches S7.R6 or S7.R7. Every miss and drop requirement reaches S7.R8 or S7.R9.
+
+**Lemmas.**
+- **L7.1 Per-callback soundness.** Under A1 to A3, P-group, P-lock and L3.1, every job of κ completes within R(κ) of its release. Preemption-threshold analysis (Wang and Saksena 1999) with the full busy period (Davis, Burns, Bril and Lukkien 2007, who showed the first-job-only analysis of non-preemptive work is optimistic); the periodic resource model for served callbacks (Shin and Lee 2003); ROS 2 executor processing windows (Casini et al. 2019).
+- **L7.2 Sustainability.** If a real execution time is shorter than C, or a real inter-arrival longer than T, no response time exceeds the bound (Baruah and Burns 2006). This is why the analysis needs every job of the busy period: with the first job only, non-preemptive work is not sustainable.
+- **L7.3 No bound from an absent number.** Every verdict that states a bound computed it from stated facts only. A missing C, release, δ or kernel overhead makes the verdict unanalysable or tags the bound with the gap. It never enters as zero.
+- **L7.4 Chain soundness.** If every step's R and δ are sound, the chain bound rlm composes is sound (rlm's composition lemma, which this lemma instantiates).
+
+**Evidence.** L7.1 and L7.2: the cited analyses. The limited-preemptive fixed-priority analysis has a mechanised counterpart in Prosa (Bozhko and Brandenburg 2020), which is the reference implementation for golden values. Golden examples (W5) give R by hand for each rule. On QEMU (W8), the largest observed response time of every callback stays at or below R, and a callback built to miss misses. `levels::response_time` keeps its unit tests (levels.rs) as the seed.
+
+**Code.** `levels::response_time` already computes S7.R1's core for band merging. W7 extends it with arrival curves, the backend and kernel terms, and served and EDF levels; adds a per-callback verdict; and hands each chain's step facts to rlm's chain composition.
+
+### 3.8 S8 — The assurance plan
+
+**Input.** Every requirement in the image: callback deadlines, chain latencies, miss and drop requirements, budgets, `supervise:` entries and FTTI hazards. M7's verdicts. M6's realization outcomes. The run-time mechanisms the image has: budget gates (`SchedClass::Sporadic`, kernel sporadic servers), `deadline_policy`, input admission, monitor rows (`contract_monitors`), `fault_reaction`. The safety profile's required modes per integrity level, when one is stated (section 7.3).
+
+**Output M8.** For every requirement, a set of assurance modes, each with its mechanism and its evidence, or a finding. Written once per image as a build artifact a reviewer can read.
+
+**Rules.**
+
+```
+  M7 says Meets,  every construct the verdict relies on is Native or Backfill (S6),  every C it used was measured
+ ───────────────────────────────────────────────────────  [S8.R1]
+  mode Construction;  evidence: the verdict, the C sources, the S6 outcomes
+
+  a run-time mechanism is realized that bounds the violation:
+    a budget gate (β Enforce or Reserve, realized) for overrun of the callback itself,
+    deadline_policy skip_next or abort for its deadline,  admission at min_interarrival for an input
+ ───────────────────────────────────────────────────────  [S8.R2]
+  mode Runtime;  name what the mechanism sacrifices (a skipped or aborted job counts against the miss requirement)
+
+  a monitor is realized for the requirement (a contract monitor row, or supervise: with a timer or executor mechanism),
+  with a fault_reaction
+ ───────────────────────────────────────────────────────  [S8.R3]
+  mode Monitored;  detection time = the monitor's period + its own response time (S7, for an executor-run monitor)
+
+  a monitor run by the executor
+ ───────────────────────────────────────────────────────  [S8.R4]
+  its own deadline becomes a requirement and enters S7 and S8;  a monitor may not supervise itself (refuse a cycle)
+
+  a hazard with an FTTI
+ ───────────────────────────────────────────────────────  [S8.R5]
+  detection time (S8.R3) + reaction path latency (S7) + the reaction's release delay ≤ FTTI,  else refuse  (`ftti_budget`)
+
+  the safety profile requires modes M for the requirement's integrity level,  the achieved modes do not include M
+ ───────────────────────────────────────────────────────  [S8.R6]
+  finding
+
+  no mode
+ ───────────────────────────────────────────────────────  [S8.R7]
+  finding:  refuse on a safety image,  report otherwise                   (G6)
+```
+
+**Totality.** Every requirement is tried against S8.R1 to S8.R3 independently, and gets every mode it qualifies for, or S8.R7. S8.R4 adds requirements, and terminates because S8.R4 refuses cycles, so the set of monitors is well-founded. S8.R5 and S8.R6 add findings.
+
+**Lemmas.**
+- **L8.1 Coverage (G6).** Every requirement in the image has at least one mode, or a finding that refuses a safety image and is reported on any other.
+- **L8.2 Mode soundness.** A requirement in mode Construction holds on the running image under A1 to A3 (L7.1, L7.4). One in mode Runtime holds up to the stated sacrifice. One in mode Monitored has each violation detected within its detection time, provided the monitor's own requirement is met (S8.R4).
+- **L8.3 FTTI.** If S8.R5 passes, a fault is detected and its reaction completes within the hazard's FTTI, under the same assumptions as its terms.
+
+**Evidence.** L8.1 by construction plus a property test that no requirement is left without a mode or a finding (W4). L8.2 from L7.1 and the mechanisms' tests. On QEMU (W8): inject an overrun, a burst and a missed deadline, and observe the enforcement and the detection within the stated times.
+
+**Code.** The pieces exist and are not joined: `contract_monitors` (the monitor rows), `ftti_budget` (S8.R5, already a build error), `callback_record::check_model` (the refusal of unanalysable inputs on a safety image), and the budget gates and `deadline_policy` in the executor. W9 adds the plan itself as one artifact per image, written by `nros configure` beside the sizing descriptor, and the coverage check.
 
 ## 4. The composition theorem
 
-Stated in full once S7 is written. Its shape:
+**Assumptions.**
+- **A1.** Every execution time C used bounds the real one (measured, from a tool, or stated; a missing C is never assumed).
+- **A2.** Every external input honours its release keys (`min_interarrival`, `max_rate`, a reservation), and every transport delay δ used bounds the real one.
+- **A3.** Every construct S6 relies on is Native or Backfill, and behaves as its row in G5 says.
+- **P-group and P-lock** (section 3.2): every mutually exclusive group lies in one level on one core, and the executor lock is held for one callback at a time.
 
-> If every step satisfies its lemmas, and (A1) every execution time used bounds the real one, (A2) every input honours its release model, and (A3) every construct S6 relies on is native or backfilled, then every requirement enforced by construction holds on the running image; every requirement enforced at run time holds up to the enforcement action; and every monitored requirement has each violation detected within its detection time.
+**Theorem.** If S1 to S8 satisfy their lemmas, and A1 to A3, P-group and P-lock hold, then on the running image:
+1. every callback with verdict Meets(R) completes every job within R ≤ D of its release (L7.1);
+2. every chain whose bound rlm composes from S7's step facts meets that bound (L7.4);
+3. every requirement in mode Construction holds; every requirement in mode Runtime holds up to the sacrifice its mechanism names; and every requirement in mode Monitored has each violation detected within its detection time (L8.2);
+4. every requirement has at least one mode, or the build was refused (safety image) or the finding reported (L8.1).
 
-Each degradation names which of A1 to A3 it weakens.
+**Proof sketch.** By induction along the steps. S1 and S2 are total and sound in their releases and blocking (L1.1, L1.2, L2.2, L2.3). S3 and S7 together reach a sound fixed point (L3.1, L3.2, L7.1). The chain composition is rlm's and is sound given sound steps (L7.4). S8 assigns modes only where the premises of L8.2 hold. Each timing lemma instantiates a published analysis (cited in its evidence), so the induction adds no new timing argument; what this document adds is that every premise those analyses need is produced by a named rule, or refused.
+
+Each degradation names which of A1 to A3, P-group or P-lock it weakens, and every verdict that rests on a weakened assumption carries that tag (P3).
 
 ## 5. Evidence plan
 
