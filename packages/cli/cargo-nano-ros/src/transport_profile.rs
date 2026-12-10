@@ -245,6 +245,14 @@ pub enum Component {
         #[serde(default, deserialize_with = "de_opt_expr")]
         when: Option<Expr>,
         mtu: Param,
+        /// The most bytes the protocol adds to each MESSAGE before cutting
+        /// it (zenoh's PUSH header, key expression, encoding, the rmw_zenoh
+        /// attachment, length z-ints). So a message takes
+        /// `ceil((endpoint.max_message + envelope) / mtu)` frames. Per-FRAME
+        /// bytes are the link's overhead instead (XRCE's FRAGMENT
+        /// subheader). Absent: 0.
+        #[serde(default)]
+        envelope: Option<Param>,
     },
     Relay {
         /// Present only while this condition holds (#6133 review, 133: a
@@ -283,7 +291,6 @@ impl Component {
         }
     }
 
-    /// Every parameter, with the field it fills.
     /// The condition this component is present under; `None`: always.
     ///
     /// The check reads an UNSTATED fact here as "either": the component is
@@ -301,6 +308,7 @@ impl Component {
         }
     }
 
+    /// Every parameter, with the field it fills.
     pub fn params(&self) -> Vec<(&'static str, &Param)> {
         let mut v = Vec::new();
         match self {
@@ -322,7 +330,12 @@ impl Component {
                     v.push(("rounds", r));
                 }
             }
-            Component::Fragment { mtu, .. } => v.push(("mtu", mtu)),
+            Component::Fragment { mtu, envelope, .. } => {
+                v.push(("mtu", mtu));
+                if let Some(e) = envelope {
+                    v.push(("envelope", e));
+                }
+            }
             Component::Relay { turnaround, .. } => {
                 if let Some(t) = turnaround {
                     v.push(("turnaround", t));
@@ -572,7 +585,8 @@ pub fn digest(table: Option<&toml::Value>) -> String {
 /// The claim ids of a `[rmw.realtime]` profile, RELATIVE to it (a kit
 /// record prefixes `rmw/<rmw>/`): `<dir>/<i>.<kind>.<field>` for each STATED
 /// timing claim of a component in hop order (`tx/0.server.cost`,
-/// `rx/5.relay.turnaround`, `tx/2.black-box.delay_max`), and
+/// `rx/5.relay.turnaround`, `tx/2.black-box.delay_max`,
+/// `tx/1.fragment.envelope`), and
 /// `lowering/<policy>/<class>` for each lowering row. The kind is part of the
 /// id so a reorder that swaps two components fails to resolve instead of
 /// pointing a level at the other one.
@@ -582,6 +596,10 @@ pub fn realtime_claims(p: &RealtimeProfile) -> Vec<String> {
         for (i, c) in list.iter().enumerate() {
             let stated: Vec<&str> = match c {
                 Component::Server { cost, .. } => cost.iter().map(|_| "cost").collect(),
+                // A protocol fact the kit can measure, unlike `mtu` (configuration).
+                Component::Fragment { envelope, .. } => {
+                    envelope.iter().map(|_| "envelope").collect()
+                }
                 Component::Relay { turnaround, .. } => {
                     turnaround.iter().map(|_| "turnaround").collect()
                 }
@@ -1334,6 +1352,26 @@ serial = { status = "approximated", semantics = "KEEP_LAST(pool size) under stat
         refused(
             &format!("{base}[[rmw.realtime.tx]]\nkind = \"link\"\nwhen = \"zenoh.tx_batch\"\n"),
             "tx[0].when",
+        );
+    }
+
+    #[test]
+    fn a_fragment_states_what_the_protocol_adds_to_each_message() {
+        let base = "[rmw.realtime]\nstatus = \"profiled\"\n[[rmw.realtime.tx]]\nkind = \"fragment\"\nmtu = { knob = \"zenoh.frag_mtu\" }\n";
+        let p = parse_rmw_realtime(
+            &format!("{base}envelope = {{ expr = \"40\" }}\n[rmw.realtime.evidence]\n\"tx/0.fragment.envelope\" = \"tested\"\n"),
+            "x",
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(realtime_claims(&p), ["tx/0.fragment.envelope"]);
+        assert_eq!(p.evidence["tx/0.fragment.envelope"], Evidence::Tested);
+        // Absent (XRCE): nothing to claim, so no level may be stated for it.
+        let x = parse_rmw_realtime(base, "x").unwrap().unwrap();
+        assert!(realtime_claims(&x).is_empty());
+        refused(
+            &format!("{base}[rmw.realtime.evidence]\n\"tx/0.fragment.envelope\" = \"tested\"\n"),
+            "names no claim",
         );
     }
 
