@@ -132,6 +132,8 @@ pub mod callback_rank;
 /// The callback record per callback, and the
 /// refusal of an unanalysable input on a safety image.
 pub mod callback_record;
+/// How each preemption level is realized on the port (S6).
+pub mod realization;
 // RFC-0150 S2: callbacks to groups, sched tasks and cores, and the
 // exclusion and non-preemption relations.
 pub mod dispatch;
