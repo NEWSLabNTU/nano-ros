@@ -99,8 +99,9 @@ impl<'de> Deserialize<'de> for Param {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         use serde::de::Error;
         match RawParam::deserialize(d)? {
+            // RFC-0150 §6.6: below-QoS values belong to the build.
             RawParam::Literal(v) => Err(D::Error::custom(format!(
-                "a parameter is a reference, never a value (RFC-0150 §6.6): `{v}` restates \
+                "a parameter is a reference, never a value: `{v}` restates \
                  what the build sets. Write {{ knob = \"<registry name>\" }}, \
                  {{ board = \"<key>\" }} or {{ expr = \"...\" }}"
             ))),
