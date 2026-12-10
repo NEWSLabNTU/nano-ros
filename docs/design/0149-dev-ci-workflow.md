@@ -105,14 +105,21 @@ repository, tracking issues and bug reports on GitHub.
 - **Labels come in five families:**
   - `A-` area;
   - `C-` category: `C-bug`, `C-limitation`, `C-tech-debt`, `C-tracking`;
-  - `S-` status: `S-held`, `S-parked`, `S-blocked`, `S-needs-ruling`;
+  - `S-` status: `S-held`, `S-parked`, `S-deferred`, `S-blocked`,
+    `S-needs-ruling`. Two roles read them, spelled once in
+    `scripts/lib/issue_roles.py` (user ruling 2026-12-10, #6210):
+    - `no_claim` (`/claim` refuses it): `S-held`, `S-parked`, `S-deferred`,
+      `S-needs-ruling`;
+    - `held` (the board's Status reads Held): the `no_claim` labels and
+      `S-blocked`. A blocked item may still have an owner, who waits on the
+      blocker, so `S-blocked` does not refuse a claim;
   - `P-` priority;
   - `R-` release: `R-blocker`, `R-nrosN`.
 - **The claim is the GitHub assignee**, set by a `/claim` command, run by a bot
   or an Action (#5229):
   - it takes a claim only from an OWNER, MEMBER or COLLABORATOR;
   - it assigns only an open, unassigned issue;
-  - it refuses an issue carrying `S-held` or `S-parked`, and one with an open
+  - it refuses an issue carrying a `no_claim` label, and one with an open
     linked PR. A linked PR is only GitHub's own link: a closing keyword in the
     PR, or the Development sidebar. A passing mention does not count.
 
@@ -189,7 +196,7 @@ shows one phase in this format.
   | the item is added to the board | Todo |
   | `/claim` assigns it | In progress |
   | a PR that closes it is opened, draft or not | In review |
-  | `S-held`, `S-parked` or `S-blocked` is added | Held |
+  | a `held` label is added | Held |
   | that label is removed | In progress if assigned, otherwise Todo |
   | the issue closes (a merged `closes #N` PR, or by hand) | Done |
 

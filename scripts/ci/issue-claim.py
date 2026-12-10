@@ -57,9 +57,14 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 from typing import Any
 
-HOLD_LABELS = ("S-held", "S-parked", "S-deferred", "S-needs-ruling")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+from issue_roles import NO_CLAIM  # noqa: E402
+
+# RFC-0149 D3's `no_claim` role (scripts/lib/issue_roles.py, #6210).
+HOLD_LABELS = NO_CLAIM
 # The comment's `author_association` values that may claim. Anything else,
 # including an absent value, refuses: the rule fails closed.
 CLAIM_ASSOCIATIONS = ("OWNER", "MEMBER", "COLLABORATOR")
