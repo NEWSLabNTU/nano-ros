@@ -457,7 +457,8 @@ S3.R1 refines S1's release of a subscription callback when the contract states n
   n a node,  U(n) = { u(κ) : κ of n,  not background } ≠ ∅
  ───────────────────────────────────────────────────────  [S4.R5]
   ub(n) = min U(n), renumbered densely across nodes;   every κ of n runs at ub(n)
-  (until the runtime binds a rank per callback, #6075; a node with U(n) = ∅ has no ub and no derived task)
+  (until the runtime binds a rank per callback, #6075.  A node with U(n) = ∅ has no ub and no derived task:
+   its callbacks run on the default task, below every derived level (S2.R5), so L2.1 still holds)
 ```
 
 S4.R2 exists because rlm ranks no path that states only a server's `max_response`. It applies rlm's own non-chain rule (criticality, then budget, the deadline-monotonic order extended over timers and inputs), so the local rank and rlm's agree on everything rlm does rank. It is retired when rlm ranks service paths, and S4.R1 then covers the case. An implicit deadline (T, Tmin or P) does not reach S4.R2: rlm leaves an input path without a stated latency unranked on purpose, and S4 does not overrule it.
@@ -491,69 +492,81 @@ S4.R5 is what S5 and S7 use while the runtime binds one rank per node. Analysing
 **Rules.** They restate RFC-0108 D4 rules 1 to 8 over callbacks instead of nodes, and the code keeps each D4 number in its comments. Until S4.R5 is retired, "the rank of κ" below is ub of κ's node.
 
 ```
-  the derived callbacks on core c (S2.R4)
- ───────────────────────────────────────────────────────  [S5.R1]   (D4 rule 1)
+  a mutually exclusive group g (S2.R12)
+ ───────────────────────────────────────────────────────  [S5.R1]
+  g enters the banding as one unit, at the rank of its most urgent member      (before any band is chosen)
+
+  the derived analysable callbacks on core c (S2.R4),  groups as units (S5.R1)
+ ───────────────────────────────────────────────────────  [S5.R2]   (D4 rule 1)
   start: one band per distinct rank
 
   no pin on c,  every derived callback on c analysable with C and D,  no floating interference
- ───────────────────────────────────────────────────────  [S5.R2]   (D4 rule 2)
+ ───────────────────────────────────────────────────────  [S5.R3]   (D4 rule 2)
   bands = the fewest contiguous bands in which every member meets its S7.R1 bound R(κ) ≤ D(κ)
-          (ties: the largest least slack (D − R) / D);  none feasible ⇒ keep S5.R1, report each miss
+          (ties: the largest least slack (D − R) / D);  none feasible ⇒ S5.R12
 
   |bands| > max_levels
- ───────────────────────────────────────────────────────  [S5.R3]   (D4 rule 3)
+ ───────────────────────────────────────────────────────  [S5.R4]   (D4 rule 3)
   merge the least urgent adjacent pair whose more urgent band is unprotected
   (protected: a member states a deadline or runs a supervised path);  none unprotected ⇒ a forced merge, reported
 
   an authored task t on c (S2.R3)
- ───────────────────────────────────────────────────────  [S5.R4]   (D4 rules 4 and 6)
+ ───────────────────────────────────────────────────────  [S5.R5]   (D4 rules 4 and 6)
   t is a level of its own at its authored priority;  no derived band spans it
 
   the kernel time-slices equal priorities,  two levels map to one kernel priority
- ───────────────────────────────────────────────────────  [S5.R5]   (D4 rule 8)
+ ───────────────────────────────────────────────────────  [S5.R6]   (D4 rule 8)
   merge them
-
-  a mutually exclusive group g (S2.R12)
- ───────────────────────────────────────────────────────  [S5.R6]
-  every member of g is in the level of g's most urgent member
 
   κ ∈ λ,  its rank ≠ top(λ)
  ───────────────────────────────────────────────────────  [S5.R7]   (D4 rule 5)
   report: κ dispatched at top(λ)'s priority, ordered inside λ by the executor
 
-  ρ(κ) = Unanalysable
+  ρ(κ) = Unanalysable,  derived
  ───────────────────────────────────────────────────────  [S5.R8]
-  κ joins its band's level as best effort, after every analysable member
+  κ goes to one level of the unanalysable callbacks on its core, below every analysable level:
+  there it only receives interference, and no analysable member is blocked by its unknown C
 
   every level λ
  ───────────────────────────────────────────────────────  [S5.R9]
   prio(λ) = the kernel priority allocated to top(λ) (RFC-0079),  thr(λ) = top(λ)
 
+  S7 reports a miss with the chain-aware level order
+ ───────────────────────────────────────────────────────  [S5.R12]
+  order the levels by Audsley's assignment, lowest priority first:
+    at each position, among the unplaced levels whose members all meet their deadlines
+    with every other unplaced level above them, place the one the chain-aware order ranks least urgent;
+  if some position has no candidate, the set is unschedulable for these levels: S7's misses stand
+
   ρ(κ) = Served(Q, P)
- ───────────────────────────────────────────────────────  [S5.R10]
+ ───────────────────────────────────────────────────────  [S5.R13]
   β(κ) = Reserve(Q, P)
 
   ρ(κ) ∈ { Periodic, Sporadic },  C(κ) defined,  κ protected
- ───────────────────────────────────────────────────────  [S5.R11]
+ ───────────────────────────────────────────────────────  [S5.R14]
   β(κ) = Enforce(C(κ))                (an overrun of C is detectable per release; S8 picks enforce or monitor)
 
   otherwise
- ───────────────────────────────────────────────────────  [S5.R12]
+ ───────────────────────────────────────────────────────  [S5.R15]
   β(κ) = None
 ```
 
-The blocking S5.R2 charges is S2's single term, B(κ) = max { C(κ') : NP(κ, κ'), κ' less urgent }, for both causes (a shared worker and a shared group), in place of the two terms the code keeps today (#6065). Before it starts, κ suffers interference from every callback on its core of equal or more urgent rank; once it runs, only from levels more urgent than thr(λ).
+S5.R10 and S5.R11 are not used: the ids keep S5.R12's number, which section 9.15 adopted and other documents cite. S5.R12 is optimal for the given level membership, and it reproduces the chain-aware order whenever that order is feasible (section 9.15). When it reorders, S5.R3 to S5.R6 run once more on the new order; merging only removes levels, so the result stays feasible.
 
-**Totality and determinism.** S5.R1 always applies. S5.R2 to S5.R6 apply once each, in order, and each is a function of the bands it is given. Every callback reaches exactly one of S5.R10 to S5.R12. So M5 is a function of M2, M4, C and the platform facts.
+S5.R1 comes first because a promotion after banding would add interference to bands S5.R3 already proved. While S4.R5 binds per node, a group sits inside one node and the rule changes nothing; it matters once the runtime binds a rank per callback.
+
+The blocking S5.R3 charges is S2's single term, B(κ) = max { C(κ') : NP(κ, κ'), κ' less urgent }, for both causes (a shared worker and a shared group), in place of the two terms the code keeps today (#6065). Before it starts, κ suffers interference from every callback on its core of equal or more urgent rank; once it runs, only from levels more urgent than thr(λ).
+
+**Totality and determinism.** S5.R1 and S5.R2 always apply. S5.R3 to S5.R6 apply once each, in order, and each is a function of the bands it is given; S5.R12 runs only on a miss, and is deterministic because it breaks ties by the chain-aware order. Every callback reaches exactly one of S5.R13 to S5.R15. So M5 is a function of M2, M4, C and the platform facts.
 
 **Lemmas.**
 
 - **L5.1 Order is kept.** If κ is more urgent than κ' on one core, its level is at least as urgent as the level of κ'.
 - **L5.2 The cap.** A core runs at most max_levels derived levels, unless only a merge of a protected band would meet the cap; that merge is reported.
-- **L5.3 The analysed merge is sound.** When S5.R2 applies, every analysable member meets its deadline under A1 and A2 and the provisos of L2.3.
+- **L5.3 The analysed merge is sound.** When S5.R3 applies, every analysable member meets its deadline under A1 and A2 and the provisos of L2.3. No unanalysable callback shares its level (S5.R8), so no member's blocking includes an unknown C.
 - **L5.4 One budget meaning.** β is the only per-callback budget. The report about the level count is named `level-cap`, not `level-budget`, and the node-level `budget_us` (the largest path cost) and `blocking_us` (the longest sibling) are retired in favour of β(κ) and B(κ).
 
-**Evidence.** L5.1 and L5.2: property tests over generated configurations. L5.3: the existing exact-value test of the analysed merge, and a property test that every band S5.R2 returns passes the S7.R1 bound. The analysis is Wang and Saksena (1999).
+**Evidence.** L5.1 and L5.2: property tests over generated configurations. L5.3: the existing exact-value test of the analysed merge, and a property test that every band S5.R3 returns passes the S7.R1 bound. The analysis is Wang and Saksena (1999); S5.R12 is Audsley's assignment (Audsley 2001; Davis and Burns 2011), section 9.15.
 
 **Code.** `levels::derive_levels` (D4 rules 1 to 8, banding today by node; per callback once S4.R5 is retired), `levels::response_time` (B from NP), `derive::level_sched_task`. The rename to `level-cap` and the retirement of `budget_us` and `blocking_us` land with S5's code; until then those names are what the code reports.
 
@@ -580,13 +593,17 @@ o ::= Native(construct) | Backfill(mechanism) | Degrade(reason) | NotRequested
   Native(kernel or executor timer)
   — a Sporadic member: Degrade("minimum inter-arrival monitored, not enforced")
 
-  a member of λ has D,  caps.edf
+  a member of λ has D
  ───────────────────────────────────────────────────────  [S6.R3]  deadline
-  Native(EDF);   ¬caps.edf: Degrade("deadline-monotonic priority");   no D: NotRequested
+  λ asks for no deadline order inside itself:   Native(fixed priority, checked by S7)      (section 9.4)
+  λ asks for deadline order (S7.R3),  caps.edf:  Native(EDF)
+  λ asks for deadline order,  ¬caps.edf:         Degrade("deadline order not realized")
+  no member has D:                               NotRequested
 
   a member has β = Reserve(Q, P)
  ───────────────────────────────────────────────────────  [S6.R4]  budget
-  caps.reservation: Native(kernel reservation);   ¬caps.reservation: Backfill(executor budget accounting)
+  caps.reservation: Native(kernel reservation, analysed as (Q, P) by S7.R2);
+  ¬caps.reservation: Backfill(executor budget accounting, analysed by S7.R2b: (Q, P) plus one carried-in job)
   — β = Enforce(C) only: Backfill(per-release overrun check);   every β = None: NotRequested
 
   λ has two or more members (S2.R10)
@@ -606,6 +623,7 @@ o ::= Native(construct) | Backfill(mechanism) | Degrade(reason) | NotRequested
   caps.affinity,  n_cores unknown:               Degrade("core count unknown")
   ¬caps.affinity:                                Degrade("placement not realized"),  c = the boot core
   no core stated and nothing placed:             NotRequested
+  (S7 analyses the REALIZED core: under a Degrade, every level of the image on the boot core)
 
   a safety image,  κ protected,  κ' on κ's core,  o(level(κ'), d) = Degrade for d ∈ { urgency, deadline, budget }
  ───────────────────────────────────────────────────────  [S6.R8]
@@ -619,7 +637,7 @@ S6.R8's scope is the core: a degraded urgency, deadline or budget on a level tha
 **Lemmas.**
 
 - **L6.1 Every request is answered.** No dimension of any level is left without an outcome. Today `non_preempt_scope` has no field and placement is NotRequested on every build; #6068 is the absence of S6.R5 to S6.R7.
-- **L6.2 A3 is checkable.** The composition theorem's A3 holds exactly when M6 has no Degrade, on a dimension S7 uses, for a level on the core of a protected callback. S6.R8 turns that into a build-time refusal on safety images.
+- **L6.2 A3 is checkable.** The composition theorem's A3 holds exactly when M6 has no Degrade, on a dimension S7 uses, for a level on the core of a protected callback, where the core is the one the level is realized on. S6.R8 turns that into a build-time refusal on safety images. A deadline met by fixed priority and checked by S7 is Native (S6.R3), so a non-EDF port refuses nothing on its account.
 - **L6.3 One ranking, many ports.** For two targets M5 differs only through max_levels and time slicing, and M6 carries the rest. The existing test that one ranking realizes differently per platform is the seed.
 
 **Evidence.** A table test of M6 over every port's `SchedCaps` row and every dimension. Trace properties on targets (W8) for Native EDF, Native affinity and run-to-completion per level.
