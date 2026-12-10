@@ -222,8 +222,23 @@ zephyr_library_sources(${CMAKE_CURRENT_LIST_DIR}/nros_platform_zephyr_shims.c)
 # operators go to the nros heap instead. Not on Cyclone DDS: it keeps its own
 # 256 KiB libc arena and nothrow operators. `check-zephyr-cxx-heap` keeps this
 # condition beside the Kconfig default it answers.
+#
+# Under Zephyr's minimal C++ library the operators are already in
+# `libzephyr.a`, linked whole, so ours cannot be second definitions: the
+# linker redirects every reference to them to `__wrap_<name>` instead, which
+# `nros_cxx_heap.cpp` defines. The list is `nros_cxx_heap.wrap`; both `size_t`
+# manglings are wrapped, and the one the target does not use matches nothing.
 if(CONFIG_CPP AND CONFIG_NROS_MEMORY_HEAP_REST_OF_RAM AND NOT CONFIG_NROS_RMW_CYCLONEDDS)
     zephyr_library_sources(${CMAKE_CURRENT_LIST_DIR}/nros_cxx_heap.cpp)
+    if(CONFIG_MINIMAL_LIBCPP)
+        file(STRINGS ${CMAKE_CURRENT_LIST_DIR}/nros_cxx_heap.wrap _nros_cxx_wrap REGEX "^_Z")
+        foreach(_nros_sz j m)
+            foreach(_nros_op ${_nros_cxx_wrap})
+                string(REPLACE "SZ" "${_nros_sz}" _nros_op "${_nros_op}")
+                zephyr_ld_options(-Wl,--wrap=${_nros_op})
+            endforeach()
+        endforeach()
+    endif()
 endif()
 
 # Issue 2206 -- ARMv6-M (Cortex-M0/M0+) has no LDREX/STREX, so GCC lowers C11

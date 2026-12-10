@@ -21,6 +21,16 @@
  * 256 KiB libc arena and its nothrow operators (cyclonedds-zephyr). The gate
  * `check-zephyr-cxx-heap` keeps this condition and the Kconfig default
  * together.
+ *
+ * Two libraries, two ways in. Under the full libstdc++ (`GLIBCXX_LIBCPP`) its
+ * operators live in an archive member the linker pulls only for an undefined
+ * reference, so defining them here replaces them. Under Zephyr's minimal
+ * library (`MINIMAL_LIBCPP`, the default) the operators are compiled into
+ * `libzephyr.a` (`lib/cpp/minimal/cpp_new.cpp`), which Zephyr links whole, so
+ * a second definition is a "multiple definition" link error on every C++
+ * image. There Zephyr's definitions stay, and the linker redirects every
+ * reference to them to ours (`--wrap`, `zephyr/CMakeLists.txt`), so ours carry
+ * the `__wrap_` names.
  */
 #include <cstddef>
 #include <cstdlib>
@@ -66,14 +76,103 @@ void nros_cxx_free(void* p) noexcept {
 
 } // namespace
 
-void* operator new(std::size_t size) { return nros_cxx_alloc_or_abort(size); }
-void* operator new[](std::size_t size) { return nros_cxx_alloc_or_abort(size); }
-void* operator new(std::size_t size, const std::nothrow_t&) noexcept { return nros_cxx_alloc(size); }
-void* operator new[](std::size_t size, const std::nothrow_t&) noexcept { return nros_cxx_alloc(size); }
+#if defined(CONFIG_MINIMAL_LIBCPP)
 
-void operator delete(void* p) noexcept { nros_cxx_free(p); }
-void operator delete[](void* p) noexcept { nros_cxx_free(p); }
-void operator delete(void* p, std::size_t) noexcept { nros_cxx_free(p); }
-void operator delete[](void* p, std::size_t) noexcept { nros_cxx_free(p); }
-void operator delete(void* p, const std::nothrow_t&) noexcept { nros_cxx_free(p); }
-void operator delete[](void* p, const std::nothrow_t&) noexcept { nros_cxx_free(p); }
+#include <type_traits>
+
+/* The Itanium manglings of the operators Zephyr's minimal library defines,
+ * for this target's `size_t`. The `--wrap` list in zephyr/CMakeLists.txt names
+ * both widths; the one this target does not use matches no reference. */
+#if __SIZEOF_SIZE_T__ == 4
+static_assert(std::is_same<std::size_t, unsigned int>::value,
+              "size_t mangles as 'j' only when it is unsigned int");
+#define NROS_CXX_SZ "j"
+#elif __SIZEOF_SIZE_T__ == 8
+static_assert(std::is_same<std::size_t, unsigned long>::value,
+              "size_t mangles as 'm' only when it is unsigned long");
+#define NROS_CXX_SZ "m"
+#else
+#error "nros_cxx_heap.cpp: no mangling for this size_t"
+#endif
+#define NROS_CXX_WRAP(name) __asm__("__wrap_" name)
+
+void* nros_new(std::size_t size) NROS_CXX_WRAP("_Znw" NROS_CXX_SZ);
+void* nros_new_arr(std::size_t size) NROS_CXX_WRAP("_Zna" NROS_CXX_SZ);
+void* nros_new_nt(std::size_t size, const std::nothrow_t&) noexcept
+    NROS_CXX_WRAP("_Znw" NROS_CXX_SZ "RKSt9nothrow_t");
+void* nros_new_arr_nt(std::size_t size, const std::nothrow_t&) noexcept
+    NROS_CXX_WRAP("_Zna" NROS_CXX_SZ "RKSt9nothrow_t");
+void nros_delete(void* p) noexcept NROS_CXX_WRAP("_ZdlPv");
+void nros_delete_arr(void* p) noexcept NROS_CXX_WRAP("_ZdaPv");
+void nros_delete_sz(void* p, std::size_t) noexcept NROS_CXX_WRAP("_ZdlPv" NROS_CXX_SZ);
+void nros_delete_arr_sz(void* p, std::size_t) noexcept NROS_CXX_WRAP("_ZdaPv" NROS_CXX_SZ);
+
+void* nros_new(std::size_t size) {
+    return nros_cxx_alloc_or_abort(size);
+}
+void* nros_new_arr(std::size_t size) {
+    return nros_cxx_alloc_or_abort(size);
+}
+void* nros_new_nt(std::size_t size, const std::nothrow_t&) noexcept {
+    return nros_cxx_alloc(size);
+}
+void* nros_new_arr_nt(std::size_t size, const std::nothrow_t&) noexcept {
+    return nros_cxx_alloc(size);
+}
+void nros_delete(void* p) noexcept {
+    nros_cxx_free(p);
+}
+void nros_delete_arr(void* p) noexcept {
+    nros_cxx_free(p);
+}
+void nros_delete_sz(void* p, std::size_t) noexcept {
+    nros_cxx_free(p);
+}
+void nros_delete_arr_sz(void* p, std::size_t) noexcept {
+    nros_cxx_free(p);
+}
+
+/* The minimal library defines no nothrow delete, so these are plain
+ * definitions in both modes. */
+void operator delete(void* p, const std::nothrow_t&) noexcept {
+    nros_cxx_free(p);
+}
+void operator delete[](void* p, const std::nothrow_t&) noexcept {
+    nros_cxx_free(p);
+}
+
+#else /* the full libstdc++: replace its operators */
+
+void* operator new(std::size_t size) {
+    return nros_cxx_alloc_or_abort(size);
+}
+void* operator new[](std::size_t size) {
+    return nros_cxx_alloc_or_abort(size);
+}
+void* operator new(std::size_t size, const std::nothrow_t&) noexcept {
+    return nros_cxx_alloc(size);
+}
+void* operator new[](std::size_t size, const std::nothrow_t&) noexcept {
+    return nros_cxx_alloc(size);
+}
+
+void operator delete(void* p) noexcept {
+    nros_cxx_free(p);
+}
+void operator delete[](void* p) noexcept {
+    nros_cxx_free(p);
+}
+void operator delete(void* p, std::size_t) noexcept {
+    nros_cxx_free(p);
+}
+void operator delete[](void* p, std::size_t) noexcept {
+    nros_cxx_free(p);
+}
+void operator delete(void* p, const std::nothrow_t&) noexcept {
+    nros_cxx_free(p);
+}
+void operator delete[](void* p, const std::nothrow_t&) noexcept {
+    nros_cxx_free(p);
+}
+
+#endif
