@@ -192,7 +192,7 @@ pub fn scaffold_board(name: &str, platform: &str, into: &Path) -> Result<()> {
         bail!(
             "a Zephyr board needs its Zephyr board id. Scaffold it with\n  \
              nros board new {name} --platform zephyr --west-board <board>/<soc>/<variant> \
-             --out-of-tree {}",
+             --line <line> --out-of-tree {}",
             into.display()
         );
     }
@@ -200,6 +200,7 @@ pub fn scaffold_board(name: &str, platform: &str, into: &Path) -> Result<()> {
         name: name.to_string(),
         platform: platform.to_string(),
         west_board: None,
+        lines: Vec::new(),
         out_of_tree: Some(into.to_path_buf()),
         workspace: None,
         dry_run: false,

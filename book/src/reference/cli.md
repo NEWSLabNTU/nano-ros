@@ -1442,6 +1442,7 @@ Arguments:
 Options:
       --platform <PLATFORM>        Platform this board runs on (`zephyr`, `freertos`, `nuttx`, `threadx`, `bare-metal`, `posix`, `esp32`)
       --west-board <WEST_BOARD>    Zephyr board id (`<board>/<soc>/<variant>`). Required for, and only meaningful on, `--platform zephyr`
+      --line <LINE>                A Zephyr line this board builds on (`3.7`, `4.4`); repeat for more. Only with `--platform zephyr`. Without it the descriptor carries an unset `lines = []` that `nros check` refuses until it is filled in
       --out-of-tree <OUT_OF_TREE>  Write the package outside the nano-ros tree. The board is then reached through `$NROS_EXTRA_BOARD_PATH`, which this prints
       --workspace <WORKSPACE>      nano-ros checkout to write the in-tree board into (auto-detected from cwd if omitted). Not read with `--out-of-tree`, which needs no checkout
       --dry-run                    Print what would be written and write nothing
