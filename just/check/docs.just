@@ -379,6 +379,15 @@ doc-commit-citations:
 fork-deltas:
     @python3 scripts/check/check-fork-deltas.py
 
+# guideline: none -- RFC-0150 §6.3: a profile that restates submodule code is re-read when the pin moves
+# phase-601 W13 — a white-box transport profile (`[rmw.realtime]`,
+# `nros-link.toml`) that restates code living in a submodule names that
+# submodule and the commit it was read against (`describes`). A pin move that
+# does not re-read the profile and move its `pin` is red here. Offline and
+# buildless: it reads tracked files and the index only.
+transport-profile-pins:
+    @python3 scripts/check/check-transport-profile-pins.py
+
 # Issue 2978 -- the ROS-paired XRCE Agent is built from a patch-line BRANCH
 # of our fork, so its build stamp names the branch's COMMIT: keyed on the
 # branch name, a fix pushed to it never reached an existing build. The

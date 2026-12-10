@@ -1719,6 +1719,24 @@ config NROS_XRCE_GRAPH_RESYNC_MS
       image that never reads the graph pays nothing.
 
 
+# prompt: Reliable stream heartbeat period (ms)
+config NROS_XRCE_HEARTBEAT_MS
+    int
+    default 100
+    range 1 60000
+    help
+      How long the reliable output stream waits before it repeats a heartbeat
+      while anything it sent is unacknowledged, in milliseconds. It is the
+      retransmit period: a lost message is resent after the agent's ACKNACK
+      answers a heartbeat, so a hop's worst delay grows by about this much
+      for each consecutive loss on the link.
+      Maps to UCLIENT_MIN_HEARTBEAT_TIME_INTERVAL.
+
+      100 is what every XRCE image has compiled; the value moved from a
+      fixed line in xrce-config.txt to this knob so the transport profile
+      can reference it rather than restate it.
+
+
 # prompt: Maximum concurrent service clients
 config NROS_XRCE_MAX_SERVICE_CLIENTS
     int

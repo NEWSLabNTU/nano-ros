@@ -142,7 +142,10 @@ value  uxr  UCLIENT_MAX_INPUT_BEST_EFFORT_STREAMS    1
 value  uxr  UCLIENT_MAX_INPUT_RELIABLE_STREAMS       1
 value  uxr  UCLIENT_MAX_SESSION_CONNECTION_ATTEMPTS  10
 value  uxr  UCLIENT_MIN_SESSION_CONNECTION_INTERVAL  1000
-value  uxr  UCLIENT_MIN_HEARTBEAT_TIME_INTERVAL      100
+# phase-601 W13 -- the reliable stream's retransmit period: a transport
+# profile names it (RFC-0150 §6.6), so it is a knob, not a literal. Floor 1:
+# at 0 the stream would re-arm its heartbeat on every session run and spin.
+knob   uxr  UCLIENT_MIN_HEARTBEAT_TIME_INTERVAL  NROS_XRCE_HEARTBEAT_MS  100  1
 
 # Only substituted inside `#ifdef UCLIENT_PROFILE_SHARED_MEMORY` /
 # `#ifdef UCLIENT_HARD_LIVELINESS_CHECK`, both of which are `never` below. Kept

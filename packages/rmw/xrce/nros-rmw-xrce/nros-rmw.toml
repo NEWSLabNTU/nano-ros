@@ -111,9 +111,103 @@ needs_cxx_linker = false
 [rmw.facts]
 request_source_timestamp = false
 
-# phase-601 W11 (RFC-0150 §6.3, §6.4): how this backend realizes each QoS
-# policy per link class, and the components a hop runs. Not written yet, so
-# the build-time QoS conformance check reports every endpoint on this backend
-# as a finding, never as conforming. The tables are phase-601 W13 (#6114).
+# phase-601 W13 (RFC-0150 §6.3, §6.4): what a hop over this backend runs, in
+# hop order, and how each QoS policy lowers onto each link class. Every
+# parameter names the knob the build sets (§6.6), never a value.
+#
+# Read against micro-XRCE-DDS-Client at `describes.pin` and this package's C:
+#
+# - TX. `publish` writes the sample into the session's RELIABLE output stream
+#   (every topic, whatever its reliability; `xrce_write_topic`), and flushes it
+#   from the caller's own context (`xrce_session_flush(st, 0)`), so no task of
+#   ours sits between the call and the link. The stream holds
+#   `xrce.stream_history` slots of `xrce.custom_transport_mtu` bytes and
+#   refuses a write when the window is full (WOULD_BLOCK, issue 2576). A sample
+#   larger than one slot is split across slots by the client
+#   (`uxr_prepare_reliable_buffer_to_write`): each frame spends 8 bytes on the
+#   message header (4: session 0x81 has no client key) and a FRAGMENT
+#   subheader (4). Unacknowledged slots are repeated each heartbeat period,
+#   without limit (`uxr_update_output_stream_heartbeat_timestamp`), and the
+#   heartbeat is sent from `drive_io` on the executor's spin. The agent is a
+#   relay: the far side of this hop.
+# - RX. `drive_io` (the executor's spin, never a task of ours) reads the link
+#   and runs the input stream; each sample lands in its subscriber's ring of
+#   `xrce.subscriber_ring_depth` entries, which drops the NEWEST when full
+#   (`subscriber.c`).
+# - The session lock is taken by `publish` (an application callback) and by
+#   `drive_io`, so it is a blocking term between them.
 [rmw.realtime]
-status = "unprofiled"
+status = "profiled"
+describes = { submodule = "packages/rmw/xrce/xrce-sys/micro-xrce-dds-client", pin = "bdfa28090efc8c0e89aa5c95cdf0878c8289a18b" }
+
+[[rmw.realtime.tx]]
+kind = "queue"
+depth = { knob = "xrce.stream_history" }
+slot = { knob = "xrce.custom_transport_mtu" }
+on_full = "refuse-write"
+
+[[rmw.realtime.tx]]
+kind = "fragment"
+mtu = { knob = "xrce.custom_transport_mtu" }
+header = { expr = "8" }
+
+[[rmw.realtime.tx]]
+kind = "retransmit"
+period = { knob = "xrce.heartbeat_ms" }
+
+[[rmw.realtime.tx]]
+kind = "link"
+
+[[rmw.realtime.tx]]
+kind = "relay"
+name = "xrce-agent"
+
+[[rmw.realtime.rx]]
+kind = "link"
+
+[[rmw.realtime.rx]]
+kind = "server"
+drive = "executor-polled"
+cost = { board = "xrce.drive_io_cost" }
+
+[[rmw.realtime.rx]]
+kind = "queue"
+depth = { knob = "xrce.subscriber_ring_depth" }
+slot = { knob = "xrce.subscriber_buffer_bytes" }
+on_full = "refuse-write"
+
+[[rmw.realtime.locks]]
+name = "xrce-session"
+shared_with_callbacks = true
+
+# Serial only for now: the other link classes this backend runs on (UDP, TCP)
+# have no rows yet, so an endpoint over them is still a finding.
+[rmw.realtime.lowering."reliability.reliable"]
+serial = { status = "conditional", when = "ceil(endpoint.max_message / (fragment.mtu - fragment.header)) <= queue.depth" }
+
+[rmw.realtime.lowering."reliability.best_effort"]
+serial = { status = "approximated", semantics = "sent on the session's reliable stream like every sample, so the serial hop retries it; BEST_EFFORT reaches only the agent's DDS entity" }
+
+[rmw.realtime.lowering."durability.volatile"]
+serial = { status = "native" }
+
+[rmw.realtime.lowering."durability.transient_local"]
+serial = { status = "native" }
+
+[rmw.realtime.lowering."history.keep_last"]
+serial = { status = "approximated", semantics = "the requested depth goes to the agent's DDS entity; on the image the receive ring holds xrce.subscriber_ring_depth samples and drops the newest when full" }
+
+[rmw.realtime.lowering."history.keep_all"]
+serial = { status = "approximated", semantics = "the agent's DDS entity keeps all; on the image the receive ring holds xrce.subscriber_ring_depth samples and drops the newest when full" }
+
+[rmw.realtime.lowering."deadline"]
+serial = { status = "approximated", semantics = "missed deadlines are detected on the image by the executor (issue 2108); the agent's entity has an infinite deadline" }
+
+[rmw.realtime.lowering."lifespan"]
+serial = { status = "unsupported" }
+
+[rmw.realtime.lowering."liveliness.automatic"]
+serial = { status = "approximated", semantics = "the agent's entity is AUTOMATIC with an infinite lease" }
+
+[rmw.realtime.lowering."liveliness.manual_by_topic"]
+serial = { status = "unsupported" }
