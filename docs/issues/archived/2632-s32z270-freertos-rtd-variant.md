@@ -1,23 +1,24 @@
 ---
 id: 2632
 title: "s32z270-freertos hardware needs the NXP RTD port and NETC glue from consumer env; it should be a board variant"
-status: open
+status: migrated
 type: enhancement
 severity: medium
 area: [freertos, boards, build]
 related: [phase-524, phase-372, 0772, phase-478]
 found: 2026-11-16
 github: 4015
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/4015
 ---
 
 **Remaining (2026-12-05):** a licence answer for the RTD/NETC patch, a full-image link on the variant, and the hardware run. Blocker: needs the NXP trees.
 
 GitHub: NEWSLabNTU/nano-ros#4015
 
-**Home: [phase-524](../roadmap/phase-524-emulator-twins.md) W3** (board
+**Home: [phase-524](../../roadmap/phase-524-emulator-twins.md) W3** (board
 descriptors). Consumer: ASI's FreeRTOS lane on S32Z270 hardware.
 
-**Tracked by:** [phase-478](../roadmap/phase-478-island-developer-experience-findings.md) I46, owner the ASI port session (claimed 2026-11-23).
+**Tracked by:** [phase-478](../../roadmap/phase-478-island-developer-experience-findings.md) I46, owner the ASI port session (claimed 2026-11-23).
 
 ## What happens
 

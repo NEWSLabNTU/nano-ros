@@ -324,3 +324,20 @@
 {"item": "W2", "number": 6038, "phase": 598, "title": "phase-598 W2 — Stating the Data ID"}
 {"item": "W3", "number": 6039, "phase": 598, "title": "phase-598 W3 — The contract's Data ID"}
 {"item": "W4", "number": 6040, "phase": 598, "title": "phase-598 W4 — Docs and a live check"}
+{"number": 6051, "phase": 601, "title": "Tracking: phase-601, Phase 601 — RTOS real-time foundation"}
+{"item": "W1", "number": 6052, "phase": 601, "title": "phase-601 W1 — The RFC and its phase doc"}
+{"item": "W2", "number": 6053, "phase": 601, "title": "phase-601 W2 — Code inventory against the steps"}
+{"item": "W3", "number": 6054, "phase": 601, "title": "phase-601 W3 — Write S1 and S2 in full"}
+{"item": "W4", "number": 6055, "phase": 601, "title": "phase-601 W4 — Rule ids in code and property tests for S1/S2"}
+{"item": "W5", "number": 6056, "phase": 601, "title": "phase-601 W5 — Golden worked examples"}
+{"item": "W6", "number": 6058, "phase": 601, "title": "phase-601 W6 — S4 to S6 rules and tests"}
+{"item": "W7", "number": 6059, "phase": 601, "title": "phase-601 W7 — S7: response-time analysis for RTOS dispatch"}
+{"item": "W8", "number": 6060, "phase": 601, "title": "phase-601 W8 — Validate predictions on targets"}
+{"item": "W9", "number": 6061, "phase": 601, "title": "phase-601 W9 — S8: the assurance plan"}
+{"item": "W10", "number": 6062, "phase": 601, "title": "phase-601 W10 — Lean oracle for S1/S2"}
+{"item": "W6b", "number": 6075, "phase": 601, "title": "phase-601 W6b — Bind a rank per callback at run time"}
+{"number": 6090, "old": "3157", "title": "census-prepass: `wait -n -p` reaped no take once under load, and `set -u` hid the diagnostic"}
+{"item": "W11", "number": 6112, "phase": 601, "title": "phase-601 W11 — Transport profile schema, the QoS lowering table and the build-time conformance check"}
+{"item": "W12", "number": 6113, "phase": 601, "title": "phase-601 W12 — Transport conformance kit: evidence for shipped and user transports"}
+{"item": "W13", "number": 6114, "phase": 601, "title": "phase-601 W13 — First transport profiles: XRCE-DDS over serial, then zenoh-pico over CAN"}
+{"item": "W14", "number": 6115, "phase": 601, "title": "phase-601 W14 — Contract keys the transport needs, proposed to ros-launch-manifest"}
