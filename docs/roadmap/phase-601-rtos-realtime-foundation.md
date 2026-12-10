@@ -1,6 +1,6 @@
 # Phase 601 — RTOS real-time foundation
 
-**Status (2026-12-10). OPEN: the RFC is on main (W1), the code inventory is done (W2), and the rules of every step except S4 to S6 are written (S1, S2, S3, S7, S8, and the composition theorem). S4 to S6 are drafted and reviewed (W6). No step is implemented against its rules yet: W4 to W9 do that.**
+**Status (2026-12-10). OPEN: the RFC is on main (W1), the code inventory is done (W2), and the rules of every step except S4 to S6 are written (S1, S2, S3, S7, S8, and the composition theorem). S4 to S6 are drafted and reviewed (W6). The transport design (RFC-0150 section 6) is ruled in its three central points, with W11 to W14 to build it. No step is implemented against its rules yet: W4 to W9 and W11 to W13 do that.**
 Implements [RFC-0150](../design/0150-rtos-realtime-foundation.md). Tracking issue:
 [#6051](https://github.com/NEWSLabNTU/nano-ros/issues/6051); each work item below is a sub-issue of it.
 
@@ -132,6 +132,42 @@ The owners are the manager's assignment of 2026-12-10.
   coverage, and run as a test oracle against the Rust code.
 - **Acceptance:** the proofs build in their own CI, and the oracle agrees with the Rust code on the generated
   corpus.
+
+### W11 — Transport profile schema, the QoS lowering table and the build-time conformance check
+
+- **Status:** OPEN
+- **Issue:** [#6112](https://github.com/NEWSLabNTU/nano-ros/issues/6112). Owner to be assigned.
+- `[rmw.realtime]` in `nros-rmw.toml` and a link profile beside each link driver and the custom-transport
+  vtable (RFC-0150 6.3, 6.4): component kinds, the lowering table per QoS policy and link class, tasks and
+  locks, and knob references read from the build (6.6). The build-time check of every endpoint's requested QoS
+  against the image's RMW and link.
+- **Acceptance:** the schema validates for the four in-tree RMWs; a deliberately unsupported policy is a
+  build-time finding naming node, policy, RMW and link; no knob value is restated in a profile.
+
+### W12 — Transport conformance kit
+
+- **Status:** OPEN
+- **Issue:** [#6113](https://github.com/NEWSLabNTU/nano-ros/issues/6113). Owner to be assigned.
+- One harness that drives any transport component through its interface and records evidence per claim
+  (declared, tested, measured; RFC-0150 6.7).
+- **Acceptance:** it runs against one shipped RMW and one custom transport on the vtable.
+
+### W13 — First transport profiles
+
+- **Status:** OPEN (after W11 and W12)
+- **Issue:** [#6114](https://github.com/NEWSLabNTU/nano-ros/issues/6114). Owner to be assigned.
+- XRCE-DDS over serial first (polled by the executor, the simplest), then zenoh-pico over CAN (fragmentation
+  and the shared-medium analysis).
+- **Acceptance:** both pass the conformance kit at least at the tested level; golden hop and shared-bus bounds
+  match the derivation.
+
+### W14 — Contract keys the transport needs
+
+- **Status:** OPEN
+- **Issue:** [#6115](https://github.com/NEWSLabNTU/nano-ros/issues/6115). Owner to be assigned.
+- Proposals to ros-launch-manifest: a link's most consecutive losses, a relay's facts, and background traffic
+  on a shared medium.
+- **Acceptance:** filed on ros-launch-manifest, outcome recorded here.
 
 ## Code inventory (W2, 2026-12-10)
 

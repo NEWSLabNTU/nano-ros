@@ -14,8 +14,9 @@ superseded-by: null
 # RFC-0150 — The RTOS real-time foundation
 
 **Status:** Draft (2026-12-10). The scope, goals and units (sections 0 to 2) are agreed with the user; the
-transport design (section 6) is deferred; the resolutions in section 7 are proposed. The rules of each step
-(section 3) are written step by step under phase-601; S1 and S2 are written (sections 3.1 and 3.2).
+transport design (section 6) is ruled in its three central points and proposed in the rest; the resolutions in
+section 7 are proposed. The rules of S1, S2, S3, S7 and S8 are written (section 3); S4 to S6 are written under
+phase-601 W6.
 
 This RFC builds on [RFC-0108](0108-executor-preemption-levels.md) (the callback record and preemption
 levels), [RFC-0079](0079-priority-is-allocated-not-authored.md) (priority is allocated) and
@@ -38,7 +39,7 @@ This document takes from rlm, and does not redefine: the meaning of every contra
 
 ### 1.1 What the foundation must achieve
 
-**G1. Per-callback bounds.** For every callback with a deadline, derive an upper bound on its response time (release to completion) on the target RTOS and decide whether it meets the deadline. The bound counts the callback's own execution, interference from higher-priority work, blocking from non-preemptive work (run-to-completion dispatch, mutual exclusion, preemption thresholds), and the RMW backend's own work (its tasks, or its polling inside the executor) that shares the processor, as the backend states it (section 6).
+**G1. Per-callback bounds.** For every callback with a deadline, derive an upper bound on its response time (release to completion) on the target RTOS and decide whether it meets the deadline. The bound counts the callback's own execution, interference from higher-priority work, blocking from non-preemptive work (run-to-completion dispatch, mutual exclusion, preemption thresholds), and the RMW backend's own work (its tasks, or its polling inside the executor) that shares the processor, as its transport profile states it (section 6).
 
 **G2. End-to-end bounds.** For every event chain with a latency requirement, derive an upper bound by composing G1's per-callback bounds with the sampling delay at each timer boundary and the transport delay on each hop, using rlm's composition rules. Reaction time is the default meaning of a chain's `max_latency`; data age is bounded wherever a contract states it.
 
@@ -113,7 +114,7 @@ with each arrow a rule set in section 3. Between two paths on a chain, a hop run
 path (publisher callback) ─▶ backend write queue ─▶ backend task or poll ─▶ link ─▶ backend read queue ─▶ path (subscriber callback)
 ```
 
-whose delay and loss come from the backend's real-time profile (section 6).
+whose delay and loss come from the realization of that hop: the RMW's and the link's components on this board (section 6).
 
 ## 3. The steps
 
@@ -121,7 +122,7 @@ whose delay and loss come from the backend's real-time profile (section 6).
 |---|---|---|
 | S1 | SystemModel → paths and callbacks, each callback with its release model, and the path-to-callback map | G1, G5 |
 | S2 | callbacks → dispatch structure (group, executor level, task, core) and the blocking relations | G1, G5 |
-| S3 | triggers, topology and the backend profile → arrival models propagated along topics, and the delay and loss model of every hop (section 6) | G1, G2, G3 |
+| S3 | triggers, topology and the hop realizations (section 6) → arrival models propagated along topics, and the delay and loss model of every hop (section 6) | G1, G2, G3 |
 | S4 | rlm's path ranking and chains → callback urgency and deadline (the section 2 projection) | G1, G2 |
 | S5 | → preemption levels and budgets (RFC-0108 D4) | G1, G5 |
 | S6 | → realization on the port: each parameter bound to a construct, native, backfilled or degraded (`SchedCaps`) | G5 |
@@ -294,7 +295,7 @@ Both lemmas below have two preconditions. **(P-group)** every mutually exclusive
 
 ### 3.3 S3 — Arrival models along topics, and the hop model
 
-**Input.** M1. The topic graph: for every topic, its publishers (output endpoints named in `out(p)` of some path) and subscribers (S1.R2 callbacks). The QoS of each endpoint (history, depth, reliability). For each hop (publisher endpoint to subscriber endpoint), a transport delay fact: the backend real-time profile when section 6 lands; until then the link's `max_transport` when the contract states one. The response-time bounds R(κ), and the best-case bounds Rmin(κ) (0 when unknown), from S7.
+**Input.** M1. The topic graph: for every topic, its publishers (output endpoints named in `out(p)` of some path) and subscribers (S1.R2 callbacks). The QoS of each endpoint (history, depth, reliability). For each hop (publisher endpoint to subscriber endpoint), its realization (section 6): the chain of components the RMW and the link run, each with its delay interval and loss. Until an RMW and its link have profiles, the link's `max_transport` when the contract states one. The response-time bounds R(κ), and the best-case bounds Rmin(κ) (0 when unknown), from S7.
 
 **Output M3.** For every subscription callback κ, an arrival model: an arrival curve η_κ(Δ), the largest number of releases in any window of length Δ, written as a period and a jitter, η(Δ) = ⌈(Δ + J)/T⌉. For every hop h, a delay interval [δmin(h), δmax(h)] (or "unbounded"), and a loss condition.
 
@@ -352,7 +353,7 @@ Written by phase-601 W6 (S4: path ranking to callback urgency; S5: preemption le
 
 ### 3.7 S7 — Response-time analysis and composition
 
-**Input.** M2 (groups, tasks, cores, NP), M3 (arrival models and hop delays), M5 (levels, priorities, thresholds, budgets), M6 (realization outcomes), C(κ) and D(κ). The RMW backend's own work: its tasks with their cost and period, or its polling cost per executor pass (section 6; until then, a stated fact or a gap). The kernel overhead per release (tick, context switch), from the board's facts when stated.
+**Input.** M2 (groups, tasks, cores, NP), M3 (arrival models and hop delays), M5 (levels, priorities, thresholds, budgets), M6 (realization outcomes), C(κ) and D(κ). The RMW backend's own work: its tasks with their cost and period, or its polling cost per executor pass (the demands of its components, section 6.3; a gap until the RMW has a profile). The kernel overhead per release (tick, context switch), from the board's facts when stated.
 
 **Output M7.** For every callback with a deadline, a verdict: Meets(R), Misses(R) or Unanalysable(reason). For every chain with a latency requirement, a bound or the reason there is none. For every loss or miss requirement, a decision. Every verdict carries its evidence tag (P3).
 
@@ -367,7 +368,7 @@ Written by phase-601 W6 (S4: path ranking to callback urgency; S5: preemption le
          B(κ)    = max { C(κ') : NP(κ, κ'), κ' less urgent }               (S2 L2.3)
          I_hp(t) = Σ_{κ' at a more urgent level on c} η_κ'(t) · C(κ')        (interference before start and after)
          I_eq    = the jobs of equal or more urgent rank released before κ's job starts   (run to completion)
-         I_tr(t) = Σ_{backend task above κ's level} η_tr(t) · C_tr          (section 6; a gap until stated)
+         I_tr(t) = Σ_{backend task above κ's level} η_tr(t) · C_tr          (section 6.3; a gap until stated)
          I_os(t) = the kernel overhead per release, for every release counted above
   examining every job of the busy period, not only the first                (non-preemptive work is not sustainable otherwise)
 
@@ -509,80 +510,96 @@ Each degradation names which of A1 to A3, P-group or P-lock it weakens, and ever
 - Lemmas about the construction (totality, determinism, coverage, no hidden concurrency, the projection never lowers urgency) get property tests first. Once S1 and S2 are stable, a small Lean model proves them and runs as a test oracle against the Rust code, in a separate directory with its own CI.
 - Lemmas about timing cite the published analyses they instantiate (ROS 2 executor response-time analysis, chain-aware priority, cause-effect chain latency), and Prosa where it has a mechanised version. A step is mechanised here only if a safety argument needs it.
 
-## 6. Transport: the RMW backend as a first-class real-time component (deferred)
+## 6. Transport: what the system guarantees end to end, over any RMW and link
 
-> **Deferred (2026-12-10, user):** the transport design below is recorded for later and is not ruled. Until it is, the RMW backend's work enters the analysis only through the reserved transport band (RFC-0079), and every verdict that a backend's tasks or hop delay could change is tagged as resting on that gap (P3).
+> **Ruled (2026-12-10, user):** three views, with guarantees resting only on the realization (6.2); a conformance status per QoS policy and link class, checked at build time (6.4); and every RMW parameter below QoS treated as system configuration, read from the build now (6.6). The component model, the treatment of shared media, relays and loss, and the evidence levels (6.3, 6.5, 6.7) are proposed and not yet ruled.
 
-### 6.1 Why the transport cannot stay opaque
+### 6.1 The problem
 
-nano-ros swaps its RMW: zenoh-pico, XRCE-DDS, Cyclone DDS and uORB today, and a backend declares itself (RFC-0071). The backend sits on every hop of every chain. What it does decides three things the goals depend on:
+ROS nodes are written to be portable: the same node runs over zenoh-pico, XRCE-DDS, Cyclone DDS, uORB or a user's own RMW, and over TCP, UDP, serial, CAN, IVC, RPMsg or a user's own link. A node states its needs as ROS QoS. But ROS QoS is a coarse feature set that an RMW is expected to implement: it says "reliable", not how many retransmission rounds, at what timeout, over which medium. And an RMW may implement a policy fully, partly, or not at all, and the answer can depend on the link: reliable delivery over TCP is a different thing from reliable delivery over a lossy serial line, and may not exist on a datagram-only CAN link.
 
-- **It runs work.** zenoh-pico runs its own read, lease and poll tasks; Cyclone runs receive, timed-event and housekeeping threads; XRCE runs its session from the executor's `drive_io`. That work interferes with callbacks (G1).
-- **It adds delay on every hop.** Queueing in the backend, the period of the task that drains it, retransmission on a reliable stream and the link itself all add to a hop's latency (G2).
-- **It decides loss.** Whether a message can be lost, and how many in a row, is a property of the backend, the QoS it was given and the link (G3).
+nano-ros's aim is that the system guarantees things end to end. So the guarantee cannot come from the QoS a node asked for. It has to come from what the chosen RMW actually does on the chosen link and board.
 
-A reserved priority band (RFC-0079) fixes where the transport tasks sit but says nothing about what they cost or what they guarantee. So the backend becomes a real-time component with stated facts, like a board.
+### 6.2 Three views
 
-### 6.2 Three layers
-
-| Layer | Who states it | What it says | Where it lives |
+| View | Written by | What it says | Portable |
 |---|---|---|---|
-| **Interface: ROS QoS** | The application, as in ROS | reliability, durability, history, depth, deadline, lifespan, liveliness, lease duration | the endpoint's QoS (and the contract's `qos:`) |
-| **Requirement: contract extensions to ROS** | The integrator, in the contract | what QoS cannot say: `max_age`, `drop: { max, in, max_consecutive }`, `arrival_curve`, a link's `max_transport` | the contract (rlm owns the meaning) |
-| **Fact: the backend's real-time profile** | The backend, shipped with it | what it promises for each QoS setting, what it cannot provide, the tasks it runs, and the quantities that must be measured per board | the backend descriptor (`nros-rmw.toml`) plus a reference document per backend |
+| **Node** | the node author, in code | ROS QoS: reliability, history and depth, durability, deadline, lifespan, liveliness | yes: the same node on any RMW and link |
+| **System** | the integrator, in the contract | end-to-end requirements: a chain's `max_latency`, `max_age`, and `drop` and `miss` | yes: they state outcomes, not mechanisms |
+| **Realization** | derived, from the RMW profile, the link profile and the board's facts | for every hop, the components that actually run: queues, the tasks that drain them, retransmission, fragmentation, relays, the medium | no, by design: it is per deployment |
 
-The application keeps the ROS interface: the same QoS means the same thing on every backend, or the backend refuses it. The precise numbers that ROS QoS cannot express go into the contract. The backend's profile is the ground the derivation checks both against.
+Neither the node author nor the integrator writes the realization. The derivation builds it, and **every guarantee rests only on the realization**. QoS shapes the realization (a depth becomes a queue size, "reliable" selects a retransmission stage) but is not itself a guarantee.
 
-Part of the fact layer already exists: every backend states the QoS policies it honours (`supported_qos_policies`, a `QoSPolicyMask`), and one it does not honour is refused at endpoint creation (`IncompatibleQos`) instead of silently downgraded. The profile extends that from "which policies" to "what each policy guarantees, and at what cost".
+The same node, asking for `RELIABLE, KEEP_LAST(5)`, is realized differently on three deployments:
 
-### 6.3 The backend real-time profile
-
-Each backend states four things.
-
-**1. Promises per QoS setting.** For each combination the backend supports, what it guarantees. For example:
-
-| QoS | Promise (illustrative; each backend states its own) |
+| Deployment | Realization (illustrative) |
 |---|---|
-| reliable, keep-last N | no loss while the link delivers within the retransmission window and the reader keeps up; under overflow the oldest is overwritten; delivery in order |
-| reliable, keep-all | no loss while buffers last; the writer blocks or fails when they do (which one is stated) |
-| best effort | no retransmission; loss is whatever the link loses |
-| deadline D | the backend detects a missed deadline within D + its detection delay, or states that it cannot |
-| liveliness with lease L | loss of the peer is detected within L + its detection delay |
+| zenoh-pico over TCP | queue(5), the publishing call, TCP retransmission (bounded only with a link loss fact), the router as a relay, the read task, queue(5) |
+| XRCE-DDS over serial | queue(5), stream history, heartbeat rounds, the serial FIFO, the agent as a relay |
+| zenoh-pico over CAN | fragmentation into k frames, arbitration on the shared bus, and reliability as its profile states it, possibly unsupported |
 
-**2. What it cannot provide.** An explicit list, because an absence is a fact the derivation needs: for example "no bound on retransmission latency", "deadline not detected; delegated to the executor monitor", "ordering not kept across two publishers", "no admission control on a subscriber".
+The application code and the contract are the same in all three. The verdicts differ, and that is correct.
 
-**3. The tasks it runs.** Each with its release model, its placement and its cost:
+### 6.3 Components: one interface for every RMW and link (proposed)
 
-| Field | Meaning |
+Every element on a hop, whether a stage of a shipped backend, a link, a relay, a user's RMW or a user's link, is a component with one timing interface, in the sense of compositional performance analysis (Henia et al. 2005; Richter et al. 2002) and real-time calculus (Thiele et al. 2000):
+
+| Part | Content |
 |---|---|
-| name | `zenoh.read`, `zenoh.lease`, `cyclone.recv`, … |
-| release | periodic (period), sporadic (per datagram, bounded by the link's packet rate), or executor-polled (runs inside `drive_io`) |
-| placement | the reserved transport band, a priority within it, or the executor |
-| cost | C per release, measured per board (a fact the image supplies, like the callbacks' C) |
-| blocking | locks shared with callbacks (the session lock), and their longest hold |
+| **Assumes** | the input event model (an arrival curve η), the largest message, and preconditions such as "at most N outstanding" |
+| **Guarantees** | a delay interval [δmin, δmax], loss as (m, K) (at most m lost in any K), and the output event model |
+| **Demands** | the tasks or polls it runs (release, placement, cost) and the locks it shares with callbacks |
+| **Evidence** | declared, tested or measured, per claim (6.7) |
 
-An executor-polled backend has no task of its own; its work becomes an `io` pseudo-callback in the executor, with the release of the spin loop and the cost of `drive_io`.
+Two components compose only where the first's guarantee meets the second's assumption, as in assume–guarantee contracts. An XRCE reliable stream, for example, assumes no more messages in flight than its history; S3's arrival curve shows whether that holds, so a broken assumption is a finding, not a silent loss.
 
-**4. The per-hop delay model.** How a message's delay through the backend is built from the facts above: the writer-side queue, the draining task's period or poll, retransmission rounds on a reliable stream, the link's delay (`links.<n>` facts), and the reader-side queue. The model is a formula over facts, not a number, so the same backend gives different bounds on different boards and links.
+A component is described in one of two ways:
 
-### 6.4 How the derivation uses it
+- **White box**, from a fixed set of kinds, each with one proven rule from an arrival curve in to a delay, a loss and an arrival curve out: `queue` (depth, policy), `server` (the task or poll that drains a queue), `link` (a medium), `retransmit` (timeout, rounds), `fragment` (one message into k frames), `relay` (a broker or agent). Shipped backends use this, so a reviewer can check the stated topology against the code.
+- **Black box**: a user's transport states only the interface, with evidence. The derivation treats it conservatively (its output jitter is the input jitter plus δmax − δmin). A claim that is not stated is unbounded, never zero (P2).
 
-- **G1:** the backend's tasks enter the response-time analysis as real tasks, with their release and cost, at their placement. An executor-polled backend enters as the `io` pseudo-callback. Shared locks enter as blocking terms.
-- **G2:** each hop's delay is the backend's delay model evaluated with the image's facts, added to the chain by rlm's composition rules.
-- **G3:** a `drop` requirement on a topic is checked against the backend's promise for that topic's QoS and the link's loss facts. Reliable with a bounded retransmission window over a link within its stated loss: the requirement can be enforced by construction. Best effort: monitored at most, and a deterministic `drop` bound over a lossy link is a feasibility finding naming the link.
-- **QoS honesty:** a requirement whose QoS the backend refuses never reaches analysis, because the endpoint is refused at creation.
-- **Assurance (G6):** the profile says which mode each transport-borne requirement can have on that backend. A deadline QoS the backend detects is monitored by the backend; one it cannot detect falls to the executor monitor; one neither can detect has no mode and is a finding.
+Components come in two reusable layers. A **protocol** component (an RMW, shipped or custom) states its stages, its lowering of QoS (6.4) and the link classes it can run on. A **link** component (a shipped driver or the custom-transport vtable) states the medium: frame time or bandwidth, MTU, arbitration, loss model and any driver tasks. A CAN link profile is written once and serves zenoh over CAN and any custom RMW over CAN. The custom-transport vtable gets its profile beside its `abi_version`. Shipped and user transports use the same schema; nothing is privileged.
 
-### 6.5 Options considered
+### 6.4 The RMW profile is a lowering table, and QoS conformance is checked at build time (ruled)
 
-| Option | Cost | What it misses |
+For each QoS policy and each link class, an RMW's profile states how the policy is realized, with one of four statuses:
+
+| Status | Meaning | Example |
 |---|---|---|
-| Reserved band only (today) | none | interference, hop delay and loss are all unmodelled |
-| Band plus a utilization bound | one number per backend | hop delay and loss; a utilization bound does not bound response time without the release model |
-| Transport as a blocking term only | small | correct only for executor-polled backends; wrong for backends with their own tasks |
-| **Backend real-time profile (proposed)** | a descriptor section and a reference document per backend; per-board measurement of task cost | nothing structural; precision depends on how well each backend states its delay model |
+| **Native** | implemented, with its components stated | reliable over TCP: a retransmit stage |
+| **Conditional** | implemented only under a stated link or board fact | XRCE reliable over serial: bounded only if the link states its most consecutive losses |
+| **Approximated** | implemented with different semantics, which the profile states | KEEP_ALL under static pools becomes KEEP_LAST(pool size); a deadline detected by the executor monitor instead of the RMW |
+| **Unsupported** | not implemented on this link class | reliable on a datagram-only CAN link with no stream mode |
 
-The proposal is the profile. It is also how the user's requirement on swappable RMWs is met: switching the backend changes the facts, the derivation re-checks every requirement against the new facts, and a requirement the new backend cannot assure is reported, not silently weakened.
+This extends what exists: each backend already states the policies it honours (`supported_qos_policies`), and refuses an endpoint whose QoS it cannot honour (`IncompatibleQos`). That refusal happens at run time, when a node creates the endpoint, which is too late for a portable node. The derivation now checks every endpoint's requested QoS against the RMW and link the image uses, at build time:
+
+- Native, or Conditional with its condition met: conforms.
+- Conditional with its condition unmet, Approximated or Unsupported: a build-time finding naming the node, the policy, the RMW and the link, so the integrator learns before deploying, not when a node fails to start.
+
+**Two checks, deliberately separate.** QoS conformance protects the node author's expectation that the policy they asked for holds. The end-to-end check (S3, S7, S8) protects the system's requirements, and depends only on the realization, not on whether QoS was honoured literally: a `drop` requirement can hold over a link the integrator states is loss-free even with best-effort QoS, and fail over a lossy link even with reliable QoS.
+
+### 6.5 Shared media, relays and loss (proposed)
+
+- **A shared medium is one resource.** A CAN bus or an Ethernet segment carries many hops, some from other images, and their frames interfere. The link component takes its kind's arbitration analysis (for CAN, response-time analysis over every frame identifier, Davis, Burns, Bril and Lukkien 2007; for switched Ethernet, network calculus) over every flow the system declares on that medium, plus background traffic the integrator states as an arrival curve. With no statement of background traffic, the medium is unbounded. So transport analysis runs at system scope, across images, which the system build already resolves.
+- **Relays are unbounded unless stated.** The zenoh router and the XRCE agent are outside the analysis; a hop through one is bounded only when the deployment states the relay's facts.
+- **Loss is (m, K) everywhere**, so lost messages and deadline misses compose by one rule (weakly-hard constraints, Bernat, Burns and Llamosí 2001; a lost packet is a miss in networked control). A reliable stage gives zero loss only when the link states its most consecutive losses and that is within the retransmission rounds; its delay then grows by up to that many timeouts. Without that fact, "reliable" means eventually delivered, not delivered in time, and the profile says so. The delivered rate of a topic is at least the publisher's rate times 1 − m/K, composed over the hops.
+
+### 6.6 Below QoS: system configuration, read from the build (ruled)
+
+What lies below QoS (heartbeat period, retransmission rounds, batching, history sizes, socket timeouts, a backend task's placement in the transport band) is RMW configuration that belongs to the system, not to the node. The derivation reads it from the image's resolved build configuration, never from a copy in the profile: the profile names the knob, and the value comes from the build. For example, zenoh-pico's socket timeout sets the drain period of its single-threaded mode, so a restated value could only drift. A later step may let the derivation choose these values to meet the end-to-end requirements (synthesis); for now they are facts.
+
+### 6.7 Evidence and conformance tests (proposed)
+
+Every claim in a profile carries its evidence: **declared** (the author states it), **tested** (a conformance test passes on QEMU) or **measured** (checked on the target board). One generic harness drives any component through its interface: it measures the largest delay under load, the loss under injected link loss, and each task's cost. User transports earn evidence the same way shipped ones do. A safety image accepts only tested or measured claims; elsewhere a declared claim is used and every verdict resting on it is tagged (P3).
+
+### 6.8 How the derivation uses it
+
+- **S3:** walks each hop's chain of components, transforming arrival curves and producing δ and (m, K). A pipeline's delay is the sum of its components' delays (simple and sound); network calculus's "pay bursts only once" can tighten it later (Le Boudec and Thiran 2001).
+- **S7:** adds each component's demand as tasks at their placement; an RMW polled by the executor becomes an `io` pseudo-callback; shared locks become blocking terms in S2; shared media are analysed as resources.
+- **S8:** gives each transport-borne requirement its assurance mode, by the evidence its claims carry.
+- **QoS conformance** (6.4) runs beside them, at build time.
+
+Related work: compositional performance analysis and SymTA/S (Henia et al. 2005; Richter et al. 2002) for components and their event-model interfaces; real-time calculus and modular performance analysis (Thiele et al. 2000; Wandeler et al. 2006); ROS 2 chains with communication delay (Casini et al. 2019; Kronauer et al. 2021, who measured that the delay between the middleware signalling new data and the client library taking it dominates for small messages, which is why the `server` stage is modelled); weakly-hard constraints (Bernat et al. 2001); AUTOSAR's timing extensions, which state timing constraints over event chains separately from their implementation.
 
 ## 7. Proposed resolutions of the other open questions
 
@@ -608,11 +625,12 @@ The proposal is the profile. It is also how the user's requirement on swappable 
 
 **Proposed:**
 - This document becomes a nano-ros RFC, with a phase doc tracking S1 to S8 and the evidence plan, per the repository's convention that every RFC lands with a phase doc.
-- The backend real-time profile (section 6) is an amendment to RFC-0071: a `[realtime]` section in `nros-rmw.toml` (promises, cannot-provide, tasks, delay model), plus one reference document per backend that lists its promises and limits in prose, measured on the boards it supports.
-- Contract extensions needed by section 6, if any are missing (for example a transport-delay requirement per topic), are proposals to rlm, not keys nano-ros invents.
+- The transport profile (section 6) is an amendment to RFC-0071: a `[realtime]` section in `nros-rmw.toml` (the RMW's components, its lowering table per QoS policy and link class, its tasks), a link profile beside each link driver and beside the custom-transport vtable, and one reference document per RMW that states its lowering in prose.
+- Contract extensions needed by section 6 (a link's most consecutive losses, a relay's facts, background traffic on a shared medium) are proposals to rlm, not keys nano-ros invents.
 
 ## 8. Still open
 
-1. The exact `[realtime]` schema in `nros-rmw.toml`, and how a backend's delay model is written so the derivation can evaluate it (a small expression over named facts, or one of a fixed set of shapes).
-2. Which contract key states a per-topic transport-delay requirement, if `links.<n>.max_transport` is not enough. That is a proposal to rlm.
-3. How task costs for the backend are measured and recorded per board, alongside the callbacks' C (the same `[wcet]` profile, or the backend's own).
+1. The exact schema of `[realtime]` in `nros-rmw.toml` and of a link profile: the component kinds' fields, the lowering table, and how a profile names a build knob.
+2. Contract keys the transport needs that rlm does not have yet: a link's most consecutive losses, a relay's facts, and background traffic on a shared medium. These are proposals to rlm.
+3. How task and component costs are measured and recorded per board, beside the callbacks' C (the same `[wcet]` profile, or one per component).
+4. The analysis of each medium kind beyond CAN and switched Ethernet (serial, IVC, RPMsg), and of a medium shared with traffic outside the system.
