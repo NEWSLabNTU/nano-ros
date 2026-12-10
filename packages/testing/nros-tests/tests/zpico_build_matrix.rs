@@ -7,7 +7,7 @@
 //! `build_zenoh_pico_unified` produces them from manifest data.
 //! Symbol-set drift = regression.
 //!
-//! E2E.7 — `cargo tree -p zpico-sys | grep cmake` returns no rows.
+//! E2E.7 — `cmake` is not in `zpico-sys`'s closure in `Cargo.lock`.
 //! Phase 136.3 deleted the `cmake = "0.1"` dep; this guards against
 //! it sneaking back in via a transitive dep or revert.
 //!
@@ -19,51 +19,120 @@
 //! those builds inside nextest would double CI wall-clock for no extra
 //! coverage.
 
-use std::{
-    path::PathBuf,
-    process::{Command, Stdio},
-};
+use std::{path::PathBuf, process::Command};
 
 /// E2E.7 — assert `cmake = "0.1"` is gone from `zpico-sys`'s dep
-/// graph. `cargo tree --invert cmake -p zpico-sys` is the cleanest
-/// shape; a non-empty result means cmake came back. We run the
-/// inverted lookup so the test's stdout names the offending crate
-/// directly on failure (instead of just "cmake appears in tree").
+/// graph, and name the path that brought it back if it returns.
+///
+/// Read from the root `Cargo.lock`, never from `cargo tree` (#6270):
+/// resolution takes cargo's package-cache lock, so at test time the
+/// answer waited on whichever concurrent cargo build held it — 60 s
+/// against 0.067 s solo in a gate. The lock records every package's
+/// resolved dependencies under ALL features, so this closure is a
+/// superset of `cargo tree`'s default-feature graph: stricter, and a
+/// file read.
 #[test]
 fn zpico_sys_has_no_cmake_dep() {
-    let root = nros_tests::project_root();
-    let output = Command::new("cargo")
-        .args(["tree", "-p", "zpico-sys", "--prefix=none", "--no-dedupe"])
-        .current_dir(&root)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .expect("cargo tree failed to spawn");
-
-    if !output.status.success() {
-        panic!(
-            "cargo tree -p zpico-sys exited non-zero. Stderr:\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let cmake_lines: Vec<&str> = stdout
-        .lines()
-        .filter(|line| {
-            // Match the `cmake` crate exactly, not e.g. `cmake-rs`
-            // or cmake_macros. cargo tree formats deps as
-            // `<name> v<ver>` so we anchor on a trailing space + 'v'.
-            let trimmed = line.trim_start();
-            trimmed.starts_with("cmake v") || trimmed == "cmake"
-        })
-        .collect();
-
+    let lock_path = nros_tests::project_root().join("Cargo.lock");
+    let text = std::fs::read_to_string(&lock_path)
+        .unwrap_or_else(|e| panic!("cannot read {}: {e}", lock_path.display()));
+    let path = lock_dep_path(&text, "zpico-sys", "cmake")
+        .unwrap_or_else(|e| panic!("{}: {e}", lock_path.display()));
     assert!(
-        cmake_lines.is_empty(),
+        path.is_none(),
         "Phase 136.3 deleted the `cmake = \"0.1\"` build-dep from \
-         zpico-sys. It came back via:\n{}",
-        cmake_lines.join("\n")
+         zpico-sys. It came back via: {}",
+        path.unwrap_or_default().join(" -> ")
     );
+}
+
+/// The first dependency path from `from` to `to` in a `Cargo.lock`, or
+/// `None` when `to` is not in `from`'s closure. A lock entry spells a
+/// dependency `name` or `name version [source]`; the name is the first word.
+fn lock_dep_path(lock: &str, from: &str, to: &str) -> Result<Option<Vec<String>>, String> {
+    let doc: toml::Table = lock.parse().map_err(|e| format!("not TOML: {e}"))?;
+    let packages = doc
+        .get("package")
+        .and_then(|p| p.as_array())
+        .ok_or("no [[package]] array")?;
+    let mut deps: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    for pkg in packages {
+        let name = pkg
+            .get("name")
+            .and_then(|n| n.as_str())
+            .ok_or("a [[package]] without a name")?;
+        let entry = deps.entry(name.to_string()).or_default();
+        for dep in pkg
+            .get("dependencies")
+            .and_then(|d| d.as_array())
+            .into_iter()
+            .flatten()
+        {
+            if let Some(word) = dep.as_str().and_then(|d| d.split_whitespace().next()) {
+                entry.push(word.to_string());
+            }
+        }
+    }
+    if !deps.contains_key(from) {
+        return Err(format!("`{from}` is not in the lock"));
+    }
+    let mut parent: std::collections::BTreeMap<String, String> = Default::default();
+    let mut queue = std::collections::VecDeque::from([from.to_string()]);
+    let mut seen = std::collections::BTreeSet::from([from.to_string()]);
+    while let Some(name) = queue.pop_front() {
+        if name == to {
+            let mut path = vec![name.clone()];
+            let mut at = name;
+            while let Some(up) = parent.get(&at) {
+                path.push(up.clone());
+                at = up.clone();
+            }
+            path.reverse();
+            return Ok(Some(path));
+        }
+        for dep in deps.get(&name).into_iter().flatten() {
+            if seen.insert(dep.clone()) {
+                parent.insert(dep.clone(), name.clone());
+                queue.push_back(dep.clone());
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Negative control: the walk finds a transitive `cmake` and names the
+/// path, so a green `zpico_sys_has_no_cmake_dep` is a finding, not a
+/// walk that can never match.
+#[test]
+fn lock_dep_path_names_a_transitive_cmake() {
+    let lock = r#"
+version = 4
+
+[[package]]
+name = "zpico-sys"
+version = "0.6.0"
+dependencies = ["cc", "helper 0.1.0"]
+
+[[package]]
+name = "helper"
+version = "0.1.0"
+dependencies = ["cmake 0.1.54 (registry+https://github.com/rust-lang/crates.io-index)"]
+
+[[package]]
+name = "cmake"
+version = "0.1.54"
+
+[[package]]
+name = "cc"
+version = "1.0.0"
+"#;
+    assert_eq!(
+        lock_dep_path(lock, "zpico-sys", "cmake").unwrap(),
+        Some(vec!["zpico-sys".into(), "helper".into(), "cmake".into()])
+    );
+    let without = lock.replace(r#"dependencies = ["cmake 0.1.54 (registry+https://github.com/rust-lang/crates.io-index)"]"#, "");
+    assert_eq!(lock_dep_path(&without, "zpico-sys", "cmake").unwrap(), None);
+    assert!(lock_dep_path(lock, "nope", "cmake").is_err());
 }
 
 fn prebuilt_posix_archive() -> PathBuf {
