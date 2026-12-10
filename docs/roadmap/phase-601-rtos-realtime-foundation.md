@@ -2,7 +2,10 @@
 
 **Tracking:** #6051
 
-**Status (2026-12-10). OPEN: the RFC is on main (W1), the code inventory is done (W2), and the rules of every step except S4 to S6 are written (S1, S2, S3, S7, S8, and the composition theorem). S4 to S6 are drafted and reviewed (W6). The transport design (RFC-0150 section 6) is ruled in its three central points, with W11 to W14 to build it. No step is implemented against its rules yet: W4 to W9 and W11 to W13 do that.**
+Progress: see the tracking issue #6051
+
+History (2026-12-10): the user ruled the transport design (RFC-0150 section 6) in its three central points: node QoS, system requirements and the derived realization are separate views, and guarantees rest only on the realization.
+
 Implements [RFC-0150](../design/0150-rtos-realtime-foundation.md). Tracking issue:
 [#6051](https://github.com/NEWSLabNTU/nano-ros/issues/6051); each work item below is a sub-issue of it.
 
