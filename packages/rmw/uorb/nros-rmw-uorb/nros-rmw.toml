@@ -78,3 +78,10 @@ needs_cxx_linker = true             # C++ port
 # parameter services, lifecycle) instead of booting it without them.
 [rmw.facts]
 services = false
+
+# phase-601 W11 (RFC-0150 §6.3, §6.4): how this backend realizes each QoS
+# policy per link class, and the components a hop runs. Not written yet, so
+# the build-time QoS conformance check reports every endpoint on this backend
+# as a finding, never as conforming. The tables are phase-601 W13 (#6114).
+[rmw.realtime]
+status = "unprofiled"

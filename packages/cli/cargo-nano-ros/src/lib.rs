@@ -76,6 +76,7 @@ pub mod scaffold;
 pub mod serdes_descriptor;
 pub mod serdes_resolver;
 pub mod single_package;
+pub mod transport_profile;
 pub mod workflow;
 pub mod workspace_scaffold;
 
