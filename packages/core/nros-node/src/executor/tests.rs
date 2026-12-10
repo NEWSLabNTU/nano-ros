@@ -2576,21 +2576,27 @@ fn test_bucketed_priority_dispatch_order() {
         .node_builder("test_bucketed_priority_dispatch_order")
         .build()
         .unwrap();
+    // Each in its own callback group: two callbacks of one group share one
+    // level, so binding them to two buckets would be refused.
     // Registered first (lower DescIdx) — bound to BestEffort.
-    let h_be = executor
-        .node_mut(nid)
-        .create_subscription::<TestMsg, _>("/be", move |msg: &TestMsg| {
+    let h_be = {
+        let mut node = executor.node_mut(nid);
+        let g = node.create_callback_group("be");
+        node.create_subscription_in_group::<TestMsg, _>(&g, "/be", move |msg: &TestMsg| {
             o_be.lock().unwrap().push(msg.data);
         })
-        .unwrap();
+        .unwrap()
+    };
     // Registered second — bound to Critical so the bucket promotion
     // beats registration order.
-    let h_crit = executor
-        .node_mut(nid)
-        .create_subscription::<TestMsg, _>("/crit", move |msg: &TestMsg| {
+    let h_crit = {
+        let mut node = executor.node_mut(nid);
+        let g = node.create_callback_group("crit");
+        node.create_subscription_in_group::<TestMsg, _>(&g, "/crit", move |msg: &TestMsg| {
             o_crit.lock().unwrap().push(msg.data);
         })
-        .unwrap();
+        .unwrap()
+    };
 
     let sc_be = executor
         .create_sched_context(SchedContext {
@@ -11133,6 +11139,305 @@ fn test_callback_group_unmapped_group_falls_back_to_node_default() {
 }
 
 // ====================================================================
+// Per-callback ranks and the callback-group level rule
+// ====================================================================
+
+/// Two callbacks of ONE node, each in its own callback group, bound to two
+/// different ranks: they dispatch in rank order, not registration order, and
+/// sit on two dispatch levels (so a band worker per level would run them on
+/// two workers).
+#[test]
+fn callbacks_of_one_node_in_different_groups_dispatch_in_rank_order() {
+    use crate::executor::scheduler::Band;
+
+    let mut executor: Executor = executor_with_clock(MockSession::new());
+    let order = alloc::sync::Arc::new(std::sync::Mutex::new(alloc::vec::Vec::<i32>::new()));
+    let (o_slow, o_fast) = (order.clone(), order.clone());
+    let nid = executor.node_builder("n").build().unwrap();
+    // Registered first, so it would run first on registration order alone.
+    let h_slow = {
+        let mut node = executor.node_mut(nid);
+        let g = node.create_callback_group("slow");
+        node.create_subscription_in_group::<TestMsg, _>(&g, "/slow", move |m: &TestMsg| {
+            o_slow.lock().unwrap().push(m.data);
+        })
+        .unwrap()
+    };
+    let h_fast = {
+        let mut node = executor.node_mut(nid);
+        let g = node.create_callback_group("fast");
+        node.create_subscription_in_group::<TestMsg, _>(&g, "/fast", move |m: &TestMsg| {
+            o_fast.lock().unwrap().push(m.data);
+        })
+        .unwrap()
+    };
+    // Each is alone in its group, so each takes any rank.
+    executor.bind_callback_rank(h_slow, 3).unwrap();
+    executor.bind_callback_rank(h_fast, 0).unwrap();
+
+    let (slow, fast) = (h_slow.slot(), h_fast.slot());
+    let (l_slow, l_fast) = (executor.slot_level(slow), executor.slot_level(fast));
+    assert_eq!((l_fast, l_slow), (1, 4), "Normal bucket: level is 1 + rank");
+    let fast_band = Band::new(l_fast, l_fast).unwrap();
+    assert!(fast_band.contains(l_fast) && !fast_band.contains(l_slow));
+
+    let arena_ptr = executor.arena.as_ptr() as *const u8;
+    for (slot, data) in [(slow, 1), (fast, 2)] {
+        let (d, n) = encode_test_msg(data);
+        let off = executor.entries[slot].as_ref().unwrap().offset;
+        unsafe { &*(arena_ptr.add(off) as *const MockSubscriber) }.load(d, n);
+    }
+    let result = executor.spin_once(core::time::Duration::from_millis(0));
+    assert_eq!(result.subscriptions_processed, 2);
+    assert_eq!(
+        *order.lock().unwrap(),
+        alloc::vec![2, 1],
+        "rank 0 before rank 3"
+    );
+}
+
+/// A group's seeded rank reaches every callback it registers, ahead of its
+/// node's rank; the node's default group keeps the node's.
+#[test]
+fn a_seeded_group_rank_outranks_its_nodes_rank() {
+    let mut executor: Executor = executor_with_clock(MockSession::new());
+    executor.bind_node_rank("n", "/", 4).unwrap();
+    executor.bind_group_rank("n", "/", "ctrl", 1).unwrap();
+    let nid = executor.node_builder("n").build().unwrap();
+    let (a, b, loose) = {
+        let mut node = executor.node_mut(nid);
+        let g = node.create_callback_group("ctrl");
+        let a = node
+            .create_timer_in_group(&g, TimerDuration::from_millis(50), || {})
+            .unwrap();
+        let b = node
+            .create_timer_in_group(&g, TimerDuration::from_millis(50), || {})
+            .unwrap();
+        let loose = node
+            .create_timer_repeating(TimerDuration::from_millis(50), || {})
+            .unwrap();
+        (a, b, loose)
+    };
+    assert_eq!(executor.slot_tags[a.slot()].rank, 1);
+    assert_eq!(executor.slot_tags[b.slot()].rank, 1);
+    assert_eq!(executor.slot_tags[loose.slot()].rank, 4);
+}
+
+/// Two callbacks of one group, and one in the node's default group alone:
+/// re-ranking ONE member of the pair is refused, names the group and changes
+/// nothing; re-ranking the whole group is accepted; the lone default-group
+/// callback takes any rank. Two callbacks created without a group are one
+/// group too.
+#[test]
+fn a_rank_that_splits_a_callback_group_is_refused() {
+    let mut executor: Executor = executor_with_clock(MockSession::new());
+    executor.bind_node_rank("n", "/", 2).unwrap();
+    let nid = executor.node_builder("n").build().unwrap();
+    let (a, b) = {
+        let mut node = executor.node_mut(nid);
+        let g = node.create_callback_group("ctrl");
+        (
+            node.create_timer_in_group(&g, TimerDuration::from_millis(50), || {})
+                .unwrap(),
+            node.create_timer_in_group(&g, TimerDuration::from_millis(50), || {})
+                .unwrap(),
+        )
+    };
+    let lone = executor
+        .node_mut(nid)
+        .create_timer_repeating(TimerDuration::from_millis(50), || {})
+        .unwrap();
+
+    let err = executor.bind_callback_rank(a, 0).unwrap_err();
+    assert_eq!(
+        err,
+        NodeError::CallbackGroupSplit {
+            group: heapless::String::try_from("ctrl").unwrap()
+        }
+    );
+    assert!(alloc::format!("{err}").contains("`ctrl`"), "{err}");
+    assert_eq!(
+        executor.slot_tags[a.slot()].rank,
+        2,
+        "the refusal changed nothing"
+    );
+    // Its own rank again is no split.
+    executor.bind_callback_rank(a, 2).unwrap();
+
+    // The whole group moves together.
+    executor.bind_group_rank("n", "/", "ctrl", 0).unwrap();
+    assert_eq!(executor.slot_tags[a.slot()].rank, 0);
+    assert_eq!(executor.slot_tags[b.slot()].rank, 0);
+
+    // Alone in the node's default group: any rank.
+    executor.bind_callback_rank(lone, 7).unwrap();
+    assert_eq!(executor.slot_tags[lone.slot()].rank, 7);
+    // A second default-group callback joins that group's level, and from
+    // then on the pair is a group like any other.
+    let second = executor
+        .node_mut(nid)
+        .create_timer_repeating(TimerDuration::from_millis(50), || {})
+        .unwrap();
+    assert_eq!(
+        executor.slot_tags[second.slot()].rank,
+        2,
+        "the newcomer's rank 2 is more urgent than 7, so the group takes it"
+    );
+    assert_eq!(executor.slot_tags[lone.slot()].rank, 2);
+    let err = executor.bind_callback_rank(lone, 5).unwrap_err();
+    assert_eq!(
+        err,
+        NodeError::CallbackGroupSplit {
+            group: heapless::String::new()
+        },
+        "the node's default group is named by an empty name"
+    );
+    assert!(
+        alloc::format!("{err}").contains("default callback group"),
+        "{err}"
+    );
+
+    // A handle that names no live callback.
+    let gone = crate::executor::HandleId::from_raw(usize::MAX);
+    assert_eq!(
+        executor.bind_callback_rank(gone, 0),
+        Err(NodeError::InvalidSchedContextBinding)
+    );
+}
+
+/// Binding ONE member of a group to a sched context of another priority is
+/// refused and changes nothing; another context of the same priority is
+/// accepted; moving the whole group (`bind_group_sched` after registration)
+/// moves every member together.
+#[test]
+fn a_sched_context_that_splits_a_callback_group_is_refused() {
+    use crate::executor::sched_context::{
+        OptUs, Priority, SchedClass, SchedContext, SchedContextId,
+    };
+
+    let mut executor: Executor = executor_with_clock(MockSession::new());
+    let critical = executor
+        .create_sched_context(SchedContext {
+            class: SchedClass::Fifo,
+            priority: Priority::Critical,
+            ..Default::default()
+        })
+        .unwrap();
+    let edf = executor
+        .create_sched_context(SchedContext {
+            class: SchedClass::Edf,
+            deadline_us: OptUs::from_us(100),
+            ..Default::default()
+        })
+        .unwrap();
+    let nid = executor.node_builder("n").build().unwrap();
+    let (a, b) = {
+        let mut node = executor.node_mut(nid);
+        let g = node.create_callback_group("ctrl");
+        (
+            node.create_timer_in_group(&g, TimerDuration::from_millis(50), || {})
+                .unwrap(),
+            node.create_timer_in_group(&g, TimerDuration::from_millis(50), || {})
+                .unwrap(),
+        )
+    };
+    let (sa, sb) = (a.slot(), b.slot());
+
+    assert!(matches!(
+        executor.bind_handle_to_sched_context(a, critical),
+        Err(NodeError::CallbackGroupSplit { .. })
+    ));
+    assert_eq!(executor.sched_context_bindings[sa], SchedContextId(0));
+    assert_eq!(executor.slot_level(sa), executor.slot_level(sb));
+
+    // Same bucket (Normal), another class: still one level, accepted.
+    executor.bind_handle_to_sched_context(a, edf).unwrap();
+    assert_eq!(executor.sched_context_bindings[sa], edf);
+
+    // The whole group moves.
+    executor
+        .bind_group_sched("n", "/", "ctrl", critical)
+        .unwrap();
+    assert_eq!(executor.sched_context_bindings[sa], critical);
+    assert_eq!(executor.sched_context_bindings[sb], critical);
+    assert_eq!(executor.slot_level(sa), 0);
+    assert_eq!(executor.slot_level(sb), 0);
+
+    // Two callbacks created without a group are one group: the same refusal.
+    let (c, _d) = {
+        let mut node = executor.node_mut(nid);
+        (
+            node.create_timer_repeating(TimerDuration::from_millis(50), || {})
+                .unwrap(),
+            node.create_timer_repeating(TimerDuration::from_millis(50), || {})
+                .unwrap(),
+        )
+    };
+    assert!(matches!(
+        executor.bind_handle_to_sched_context(c, critical),
+        Err(NodeError::CallbackGroupSplit { .. })
+    ));
+}
+
+/// A member registering into a group takes the more urgent of its own seed
+/// and the group's, and the group follows: no order of registration splits a
+/// group, and none pins it at its first member's level.
+#[test]
+fn a_registering_member_joins_its_groups_most_urgent_level() {
+    use crate::executor::sched_context::{Priority, SchedClass, SchedContext};
+
+    // A fresh executor per case: each case is one group of two.
+    let fresh = || {
+        let mut executor: Executor = executor_with_clock(MockSession::new());
+        executor.bind_node_rank("n", "/", 3).unwrap();
+        let nid = executor.node_builder("n").build().unwrap();
+        (executor, nid)
+    };
+    let timer_in = |executor: &mut Executor, nid| {
+        let mut node = executor.node_mut(nid);
+        let g = node.create_callback_group("g");
+        node.create_timer_in_group(&g, TimerDuration::from_millis(50), || {})
+            .unwrap()
+    };
+
+    // The group's first member was raised, alone, to rank 0: a later member
+    // (seed: the node's 3) adopts it.
+    let (mut executor, nid) = fresh();
+    let first = timer_in(&mut executor, nid);
+    executor.bind_callback_rank(first, 0).unwrap();
+    let later = timer_in(&mut executor, nid);
+    assert_eq!(executor.slot_tags[later.slot()].rank, 0);
+    assert_eq!(executor.slot_tags[first.slot()].rank, 0);
+
+    // The first member was lowered, alone, to rank 6: a later member at the
+    // node's 3 is more urgent, so the whole group rises to 3.
+    let (mut executor, nid) = fresh();
+    let first = timer_in(&mut executor, nid);
+    executor.bind_callback_rank(first, 6).unwrap();
+    let later = timer_in(&mut executor, nid);
+    assert_eq!(executor.slot_tags[later.slot()].rank, 3);
+    assert_eq!(executor.slot_tags[first.slot()].rank, 3);
+
+    // Same for the level: a first member alone on a Critical context pulls a
+    // later member onto it.
+    let (mut executor, nid) = fresh();
+    let critical = executor
+        .create_sched_context(SchedContext {
+            class: SchedClass::Fifo,
+            priority: Priority::Critical,
+            ..Default::default()
+        })
+        .unwrap();
+    let first = timer_in(&mut executor, nid);
+    executor
+        .bind_handle_to_sched_context(first, critical)
+        .unwrap();
+    let later = timer_in(&mut executor, nid);
+    assert_eq!(executor.sched_context_bindings[later.slot()], critical);
+    assert_eq!(executor.slot_level(later.slot()), 0);
+}
+
+// ====================================================================
 // RFC-0052 / phase-296 W3b.5 — deadline-miss actions
 // ====================================================================
 
@@ -19567,6 +19872,121 @@ mod p9b_windows {
             "the signal ended it: {took:?}"
         );
         drop(executor);
+    }
+
+    /// Two 1 ms timers on one node (its default callback group, mutually
+    /// exclusive) at level 1: `a` logs its entry and exit; `b`, the first time
+    /// it runs, spins `inner` -- a worker of level 0 only, on another thread --
+    /// for 20 passes inside its own window. Before any spin, `a` is bound to a
+    /// Critical sched context, which would move it to level 0, the inner
+    /// worker's band. Then the level-1 worker spins until both have run.
+    /// Returns what the bind answered and the log.
+    fn group_move_refused_pair_log() -> (Result<(), NodeError>, Vec<&'static str>) {
+        use crate::executor::sched_context::{Priority, SchedClass, SchedContext};
+
+        let mut executor = executor_with_clock(MockSession::new());
+        install_lock(&mut executor);
+        let log = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+        let shared = Shared(&mut executor);
+        let inner_band = Band::new(0, 0).unwrap();
+        executor.bind_node_rank("n", "/", 0).unwrap(); // level 1
+        let nid = executor.node_builder("n").build().unwrap();
+        let l = log.clone();
+        let a = executor
+            .node_mut(nid)
+            .create_timer_with_info(
+                TimerDuration::from_millis(1),
+                crate::executor::TimerClockSource::Steady,
+                true,
+                move |_| {
+                    l.lock().unwrap().push("a-enter");
+                    std::thread::sleep(std::time::Duration::from_micros(200));
+                    l.lock().unwrap().push("a-exit");
+                },
+            )
+            .unwrap();
+        let l = log.clone();
+        let nested = Arc::new(AtomicUsize::new(0));
+        let n = nested.clone();
+        executor
+            .node_mut(nid)
+            .create_timer_with_info(
+                TimerDuration::from_millis(1),
+                crate::executor::TimerClockSource::Steady,
+                true,
+                move |_| {
+                    l.lock().unwrap().push("b-enter");
+                    if n.fetch_add(1, Ordering::SeqCst) == 0 {
+                        std::thread::scope(|sc| {
+                            sc.spawn(move || {
+                                let mut inner = BandWorker::new(0, inner_band);
+                                for _ in 0..20 {
+                                    shared.spin_band(&mut inner);
+                                    std::thread::sleep(std::time::Duration::from_micros(300));
+                                }
+                            });
+                        });
+                    }
+                    l.lock().unwrap().push("b-exit");
+                },
+            )
+            .unwrap();
+        let sc = executor
+            .create_sched_context(SchedContext {
+                class: SchedClass::Fifo,
+                priority: Priority::Critical,
+                ..Default::default()
+            })
+            .unwrap();
+        let bound = executor.bind_handle_to_sched_context(a, sc);
+        let mut outer = BandWorker::new(1, Band::new(1, 31).unwrap());
+        for _ in 0..200 {
+            shared.spin_band(&mut outer);
+            {
+                let got = log.lock().unwrap();
+                if got.contains(&"b-exit") && got.contains(&"a-exit") {
+                    break;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_micros(1_500));
+        }
+        let got = log.lock().unwrap().clone();
+        drop(executor);
+        (bound, got)
+    }
+
+    /// Moving one member of a mutually exclusive group to another band's
+    /// sched context is refused, so the member stays on its group's level and
+    /// the other band's worker never starts it while its sibling runs.
+    #[test]
+    fn a_group_member_refused_another_level_never_overlaps_its_sibling() {
+        let (bound, log) = group_move_refused_pair_log();
+        assert!(
+            matches!(bound, Err(NodeError::CallbackGroupSplit { .. })),
+            "the bind that would split the group is refused: {bound:?}"
+        );
+        assert!(log.contains(&"b-exit"), "b ran: {log:?}");
+        assert!(
+            log.contains(&"a-exit"),
+            "a ran, on its group's level: {log:?}"
+        );
+        let mut a_open = false;
+        let mut b_open = false;
+        for e in &log {
+            match *e {
+                "a-enter" => {
+                    assert!(!a_open && !b_open, "a started inside a run: {log:?}");
+                    a_open = true;
+                }
+                "a-exit" => a_open = false,
+                "b-enter" => {
+                    assert!(!a_open && !b_open, "b started inside a run: {log:?}");
+                    b_open = true;
+                }
+                "b-exit" => b_open = false,
+                _ => {}
+            }
+        }
     }
 
     /// A band filter is not a slot filter by registration: with no lock, an

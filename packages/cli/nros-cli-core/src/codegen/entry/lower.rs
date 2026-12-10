@@ -224,6 +224,7 @@ fn lower_node(n: &PlanNode) -> LoweredNode {
         // Set by `lower_image` from `LowerOptions::node_ranks`; the plan
         // carries no rank.
         rank: None,
+        group_ranks: Vec::new(),
         // Set by `lower_image` from `Plan::managed_nodes` (RFC-0128 D2).
         lifecycle_code: None,
     }
@@ -317,6 +318,15 @@ pub fn lower_image(plan: &Plan, opts: &LowerOptions<'_>) -> Result<LoweredEntry,
             .iter()
             .find(|(f, _)| *f == fqn)
             .map(|(_, r)| *r);
+        // Each declared callback group's rank. Every callback of a group runs
+        // on one level (RFC-0150 S2.R12), so this is where a per-callback
+        // urgency is seeded: the most urgent u(k) among the group's callbacks
+        // (#6126). Until that derivation lands it is the node's rank, so the
+        // dispatch order is unchanged.
+        lowered.group_ranks = match lowered.rank {
+            Some(r) => n.callback_groups.iter().map(|g| (g.clone(), r)).collect(),
+            None => Vec::new(),
+        };
     }
     e.family = Some(family);
     e.boot_shape = Some(family.boot_shape());

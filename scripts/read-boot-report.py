@@ -195,6 +195,7 @@ ERR_CLASS = {
     19: "DeclaredQosMismatch",
     20: "LifecycleAlreadyRegistered",
     21: "LifecycleNodeUnnamed",
+    22: "CallbackGroupSplit",
 }
 
 # Assigned by `transport_error_class` in the same file.

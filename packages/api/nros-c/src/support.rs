@@ -79,6 +79,8 @@ pub(crate) fn node_error_to_ret(err: nros_node::NodeError) -> rcl_ret_t {
         E::LifecycleAlreadyRegistered => RCLC_RET_ALREADY_EXISTS,
         // RFC-0128 D8 (issue 2429) -- no declared node to name the machine.
         E::LifecycleNodeUnnamed => RCL_RET_INVALID_ARGUMENT,
+        // A per-callback binding that would split a callback group.
+        E::CallbackGroupSplit { .. } => RCL_RET_INVALID_ARGUMENT,
     }
 }
 

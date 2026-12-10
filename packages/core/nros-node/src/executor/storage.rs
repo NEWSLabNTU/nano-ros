@@ -57,11 +57,17 @@ pub(crate) type NodeSchedEntry = (
     u8,
 );
 /// phase-273 — [`NodeSchedEntry`] plus the callback-group name that narrows it.
+///
+/// `(node name, namespace, group, sched context, rank)`. The table is also
+/// where a registered entity's group name is interned (a slot's
+/// `SlotTag::group` indexes it), so an entry may carry neither binding: `None`
+/// sched context and `None` rank mean "not seeded, fall back to the node's".
 pub(crate) type GroupSchedEntry = (
     heapless::String<64>,
     heapless::String<64>,
     heapless::String<32>,
-    SchedContextId,
+    Option<SchedContextId>,
+    Option<u8>,
 );
 /// Issue 0436 — `(rmw name, locator)` for one extra session.
 pub(crate) type ExtraSessionId = (heapless::String<32>, heapless::String<128>);
@@ -1579,11 +1585,22 @@ mod tests {
             assert!(s.params.is_empty());
             assert_eq!(s.entries.len(), cbs);
         }
+        // The region placed right before the parameters is the per-slot tags,
+        // so whether this sweep reaches a misaligned offset is a property of
+        // the tag's size. A 6-byte tag reached one; since the tag carries its
+        // callback group it is 8 bytes, a multiple of the slot's alignment,
+        // and on this target no count can misalign the region any more. The
+        // empty-region carve itself is covered directly by
+        // `an_empty_region_at_a_misaligned_offset_carves_to_an_empty_slice`;
+        // what this asserts is that the premise is gone for the stated reason
+        // rather than silently.
+        let tag = size_of::<super::super::types::SlotTag>();
         assert!(
-            misaligned > 0,
+            misaligned > 0 || tag.is_multiple_of(align),
             "no swept layout leaves the empty parameter region misaligned for \
-             ParameterSlot (align {align}) — widen the sweep, or this test no \
-             longer covers issue 1771"
+             ParameterSlot (align {align}) although the {tag}-byte slot tag \
+             could misalign it — widen the sweep, or this test no longer covers \
+             issue 1771"
         );
     }
 

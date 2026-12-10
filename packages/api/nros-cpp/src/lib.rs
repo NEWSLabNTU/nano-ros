@@ -1859,6 +1859,8 @@ fn node_error_class(err: &nros_node::NodeError) -> u32 {
         E::LifecycleAlreadyRegistered => 20,
         // RFC-0128 D8 (issue 2429). APPENDED.
         E::LifecycleNodeUnnamed => 21,
+        // RFC-0150 S2.R12. APPENDED.
+        E::CallbackGroupSplit { .. } => 22,
     }
 }
 
@@ -2007,6 +2009,9 @@ pub(crate) fn node_error_to_cpp_ret(err: nros_node::NodeError) -> nros_cpp_ret_t
         E::LifecycleAlreadyRegistered => NROS_CPP_RET_ALREADY_EXISTS,
         // RFC-0128 D8 (issue 2429) -- no declared node to name the machine.
         E::LifecycleNodeUnnamed => NROS_CPP_RET_INVALID_ARGUMENT,
+        // RFC-0150 S2.R12 -- a per-callback binding that would
+        // split a callback group; the diagnostic above names the group.
+        E::CallbackGroupSplit { .. } => NROS_CPP_RET_INVALID_ARGUMENT,
         // NO wildcard. Every `NodeError` variant is named above, and rustc
         // rejects a `_` arm here as unreachable — which is the property worth
         // keeping: adding a variant to `NodeError` now fails to compile until
@@ -5526,7 +5531,10 @@ pub unsafe extern "C" fn nros_cpp_bind_handle_to_sched_context(
     let id = nros_node::executor::sched_context::SchedContextId(sc_id);
     match ctx.executor.bind_handle_to_sched_context(h, id) {
         Ok(()) => NROS_CPP_RET_OK,
-        Err(_) => NROS_CPP_RET_INVALID_ARGUMENT,
+        // An unknown handle or context, or a context that would split the
+        // callback's group: `NROS_CPP_RET_INVALID_ARGUMENT` either way, and the
+        // diagnostic names which (and the group).
+        Err(e) => node_error_to_cpp_ret(e),
     }
 }
 
@@ -5622,6 +5630,92 @@ pub unsafe extern "C" fn nros_cpp_bind_node_rank(
         }
     };
     match ctx.executor.bind_node_rank(name_str, ns_str, rank) {
+        Ok(()) => NROS_CPP_RET_OK,
+        Err(e) => bind_err_to_ret(e),
+    }
+}
+
+/// Bind the contract rank of one registered callback (0 is the most urgent):
+/// it then dispatches at `rank` inside its sched context's priority bucket.
+/// `callback_handle` is the handle a previous `add_*` / register call
+/// returned.
+///
+/// Every callback of one callback group shares one rank, so the group runs on
+/// one level and its callbacks never run at the same time. A rank that differs
+/// from the rest of the callback's group is refused with
+/// `NROS_CPP_RET_INVALID_ARGUMENT` and changes nothing (the diagnostic names
+/// the group); move the whole group with `nros_cpp_bind_group_rank`.
+/// `NROS_CPP_RET_INVALID_ARGUMENT` too for a handle that names no live
+/// callback.
+///
+/// # Safety
+/// `handle` must be a context returned by `nros_cpp_init`.
+#[cfg(feature = "rmw-cffi")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nros_cpp_bind_callback_rank(
+    handle: *mut c_void,
+    callback_handle: usize,
+    rank: u8,
+) -> nros_cpp_ret_t {
+    let Some(mut ctx) = (unsafe { cpp_ctx_checked(handle) }) else {
+        return NROS_CPP_RET_INVALID_ARGUMENT;
+    };
+    let h = nros_node::executor::HandleId::from_raw(callback_handle);
+    match ctx.executor.bind_callback_rank(h, rank) {
+        Ok(()) => NROS_CPP_RET_OK,
+        Err(e) => node_error_to_cpp_ret(e),
+    }
+}
+
+/// Seed the contract rank of callback group `group` of the node
+/// `(name, namespace)`: every callback the group registers dispatches at
+/// `rank` (0 is the most urgent). A group with no call takes its node's rank
+/// (`nros_cpp_bind_node_rank`). The entry codegen emits one call per declared
+/// group, before the node is created.
+///
+/// Called after some of the group's callbacks registered, it moves all of them
+/// together.
+///
+/// # Safety
+/// `handle` must be a context returned by `nros_cpp_init`.
+/// `name` and `group` must be valid null-terminated UTF-8 strings.
+/// `namespace_` may be NULL (defaults to `"/"`), otherwise must be a valid
+/// null-terminated UTF-8 string.
+#[cfg(feature = "rmw-cffi")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nros_cpp_bind_group_rank(
+    handle: *mut c_void,
+    name: *const c_char,
+    namespace_: *const c_char,
+    group: *const c_char,
+    rank: u8,
+) -> nros_cpp_ret_t {
+    if name.is_null() || group.is_null() {
+        return NROS_CPP_RET_INVALID_ARGUMENT;
+    }
+    let Some(mut ctx) = (unsafe { cpp_ctx_checked(handle) }) else {
+        return NROS_CPP_RET_INVALID_ARGUMENT;
+    };
+    let name_str = match unsafe { cstr_to_str(name) } {
+        Some(s) => s,
+        None => return NROS_CPP_RET_INVALID_ARGUMENT,
+    };
+    let ns_str = if namespace_.is_null() {
+        "/"
+    } else {
+        match unsafe { cstr_to_str(namespace_) } {
+            Some(s) => s,
+            None => return NROS_CPP_RET_INVALID_ARGUMENT,
+        }
+    };
+    let group_str = match unsafe { cstr_to_str(group) } {
+        Some(s) => s,
+        None => return NROS_CPP_RET_INVALID_ARGUMENT,
+    };
+    match ctx
+        .executor
+        .bind_group_rank(name_str, ns_str, group_str, rank)
+    {
         Ok(()) => NROS_CPP_RET_OK,
         Err(e) => bind_err_to_ret(e),
     }
@@ -12048,5 +12142,51 @@ mod rmw_mutex_is_a_lock_in_tests {
         M.with(|v| *v += 1);
         holder.join().expect("the holding thread");
         assert_eq!(M.with(|v| *v), 2, "nros-cpp: both increments landed");
+    }
+}
+
+#[cfg(all(test, feature = "rmw-cffi"))]
+mod callback_rank_ffi_tests {
+    use super::*;
+
+    /// A refusal to split a callback group reaches C++ as
+    /// `NROS_CPP_RET_INVALID_ARGUMENT`, like every other bad binding.
+    #[test]
+    fn a_group_split_refusal_is_an_invalid_argument() {
+        let err = nros_node::NodeError::CallbackGroupSplit {
+            group: "ctrl".try_into().unwrap(),
+        };
+        assert_eq!(node_error_to_cpp_ret(err), NROS_CPP_RET_INVALID_ARGUMENT);
+    }
+
+    /// Both rank entry points refuse a handle that is not an executor context
+    /// and a missing name, before touching anything.
+    #[test]
+    fn the_rank_entry_points_refuse_bad_arguments() {
+        // SAFETY: a null handle is refused by the context check.
+        let rc = unsafe { nros_cpp_bind_callback_rank(core::ptr::null_mut(), 0, 1) };
+        assert_eq!(rc, NROS_CPP_RET_INVALID_ARGUMENT);
+        // SAFETY: the null name is refused before the handle is read.
+        let rc = unsafe {
+            nros_cpp_bind_group_rank(
+                core::ptr::null_mut(),
+                core::ptr::null(),
+                core::ptr::null(),
+                c"ctrl".as_ptr(),
+                1,
+            )
+        };
+        assert_eq!(rc, NROS_CPP_RET_INVALID_ARGUMENT);
+        // SAFETY: a null handle is refused by the context check.
+        let rc = unsafe {
+            nros_cpp_bind_group_rank(
+                core::ptr::null_mut(),
+                c"n".as_ptr(),
+                core::ptr::null(),
+                c"ctrl".as_ptr(),
+                1,
+            )
+        };
+        assert_eq!(rc, NROS_CPP_RET_INVALID_ARGUMENT);
     }
 }

@@ -138,6 +138,16 @@ pub struct LoweredNode {
     /// nothing: the node holds rank 0, which is today's order.
     #[serde(default)]
     pub rank: Option<u8>,
+    /// The contract rank of each of the node's declared callback groups,
+    /// `(group, rank)`, normalised like [`rank`](Self::rank). A C-ABI pack
+    /// seeds each (`nros_cpp_bind_group_rank`) before the node is created, so
+    /// a callback dispatches at its group's rank rather than its node's: a
+    /// mutually exclusive group runs on one level, so the group is the unit a
+    /// per-callback rank is bound at (the most urgent among its callbacks).
+    /// Today every group carries the node's rank; empty when the node has no
+    /// rank or declares no group.
+    #[serde(default)]
+    pub group_ranks: Vec<(String, u8)>,
     /// RFC-0128 D2 (phase-554 W2) -- `Some` when the resolved model marks this
     /// node MANAGED: the C-ABI packs register its own lifecycle machine right
     /// after building it and drive it to this boot autostart (0 none,

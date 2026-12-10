@@ -6114,7 +6114,10 @@ pub unsafe extern "C" fn rclc_executor_create_sched_context(
 /// auto-created default Fifo SC).
 ///
 /// Returns `RCL_RET_INVALID_ARGUMENT` for an out-of-range handle, an
-/// empty entry slot, or an unknown `sc_id`.
+/// empty entry slot, or an unknown `sc_id`, and for a context whose
+/// priority would move the callback to another level than the rest of its
+/// callback group (a group's callbacks share one level, which is what keeps
+/// them from running at the same time). The log line names the reason.
 ///
 /// # Safety
 /// `executor` must be a valid pointer to an initialized executor.
@@ -6135,7 +6138,17 @@ pub unsafe extern "C" fn rclc_executor_bind_handle_to_sched_context(
     let id = nros_node::executor::sched_context::SchedContextId(sc_id);
     match rust_exec.bind_handle_to_sched_context(h, id) {
         Ok(()) => RCL_RET_OK,
-        Err(_) => RCL_RET_INVALID_ARGUMENT,
+        // An unknown handle or context, or a context that would move the
+        // callback to another priority than the rest of its callback group:
+        // `RCL_RET_INVALID_ARGUMENT` either way; the log line says which.
+        Err(e) => {
+            nros_log::log_error!(
+                nros_log::get_logger("nros-c"),
+                "rclc_executor_bind_handle_to_sched_context: {}",
+                e
+            );
+            RCL_RET_INVALID_ARGUMENT
+        }
     }
 }
 
