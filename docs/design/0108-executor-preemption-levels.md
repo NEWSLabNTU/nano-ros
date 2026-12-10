@@ -410,7 +410,7 @@ so it is reproducible and reviewable at codegen time.
    independent cap (RFC-0079 already compresses past it). A byte budget per
    memory region was rejected as the input: bytes are known only after a
    target compile, so the derivation would depend on build order.
-5. **Report:** one `level-budget` degradation per member that loses its rank,
+5. **Report:** one `level-cap` degradation per member that loses its rank,
    naming the cap, the rank it would have had, and the band it shares. This
    also replaces rule 2's first-member-only report (section 2).
 6. **Authored still wins.** An authored sched task (rules 1-3) is a pin: its members
@@ -456,7 +456,7 @@ left open:
   image's `.config`; without one, the D6 default. No `system.toml` knob yet.
 - **Rule 6:** pins count toward the cap; a free band never spans a pin's
   priority, so the pins can force more levels than the cap, which one
-  `level-budget` line reports.
+  `level-cap` line reports.
 - **Rule 8** applies on FreeRTOS only. A derived band at an authored sched task's
   priority joins it (its groups bind to that sched task); two authored sched tasks at
   one priority are one level in the record, two threads until P9.
@@ -1286,7 +1286,7 @@ do not depend on RFC-0107 steps 4-6; P6 onward do.
    fixture contract; an undeclared event input is reported by name, and
    refused by name when the contract supervises a deadline.
 5. **P5. Level derivation and budget.** Rule 4 becomes D4: per-rank default,
-   the C-based merge, the capped merge, `level-budget` degradations, the
+   the C-based merge, the capped merge, `level-cap` degradations, the
    Kconfig knob, and the priority record's new `levels` field. Tests: two
    equal-rank nodes and one other give 2 levels; cap 2 over 3 ranks merges
    the least urgent pair; a protected band is skipped; cap 1 reports every

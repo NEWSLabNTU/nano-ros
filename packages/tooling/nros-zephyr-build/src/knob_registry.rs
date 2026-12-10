@@ -1411,7 +1411,7 @@ pub const KNOBS: &[KnobRow] = &[
         class: crate::KnobClass::Public,
         carries: None,
         prompt: Some("nano-ros executor preemption levels per core"),
-        help: Some("The image's cap on preemption levels. The sched_task derivation reads it from this image's\n.config (the entry codegen, and nros::main! through DOTCONFIG): one level per distinct contract rank, merged from the\nleast urgent end until the count fits, every member that loses its\nrank reported as a `level-budget` degradation in\nnros_priority_plan.json. Authored sched_tasks are pins and count toward\nthe cap. The Zephyr runner spawns one worker thread per level, so this also bounds the image's level threads."),
+        help: Some("The image's cap on preemption levels. The sched_task derivation reads it from this image's\n.config (the entry codegen, and nros::main! through DOTCONFIG): one level per distinct contract rank, merged from the\nleast urgent end until the count fits, every member that loses its\nrank reported as a `level-cap` degradation in\nnros_priority_plan.json. Authored sched_tasks are pins and count toward\nthe cap. The Zephyr runner spawns one worker thread per level, so this also bounds the image's level threads."),
         default: crate::KnobDefault::Kconfig(&[
             crate::KconfigDefault { value: "8", when: None },
         ]),
