@@ -318,11 +318,51 @@ fn s1_refusal_on_a_safety_image_names_the_missing_keys() {
     assert_eq!(refusals.len(), 1);
     assert_eq!(refusals[0].callback, "/n/free");
     assert_eq!(refusals[0].rule, Rule::S1R6);
+    assert_eq!(refusals[0].reason, "no release bound on /n/free");
     assert_eq!(
         refusals[0].missing_keys,
         [
             "nodes.n.sub.free.arrival_curve.min_interarrival",
             "nodes.n.sub.free.max_rate"
+        ]
+    );
+}
+
+/// Every refusal says why: an action has no release key, an external path
+/// has no release bound.
+#[test]
+fn s1_refusal_reasons_name_what_is_missing() {
+    let spec = ModelSpec::new().node(
+        NodeSpec::new("/n")
+            .action("go", "/go", true)
+            .path(PathSpec::new("poke", Trigger::Aperiodic))
+            .path(PathSpec::timer("watch", 10.0).supervise(20.0)),
+    );
+    let out = outcome(&spec.model(), None, &spec.dispatch_target(), &spec.groups());
+    let Outcome::Refused { refusals, .. } = out else {
+        panic!("a safety image refuses: {out:#?}")
+    };
+    let by: Vec<(&str, Rule, &str, usize)> = refusals
+        .iter()
+        .map(|r| {
+            (
+                r.callback.as_str(),
+                r.rule,
+                r.reason.as_str(),
+                r.missing_keys.len(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        by,
+        [
+            ("/n/go", Rule::S1R8, "no release key for actions", 0),
+            (
+                "/n/poke",
+                Rule::S1R10,
+                "no release bound on /n/poke (an aperiodic trigger)",
+                1
+            ),
         ]
     );
 }

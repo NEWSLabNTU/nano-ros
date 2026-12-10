@@ -4,8 +4,10 @@
 //! its callback group, the group's type, its sched task and the task's core,
 //! each with the rule that decided it, plus the exclusion relation `excl`
 //! and the degradations. [`np`] adds the non-preemption relation once S5 has
-//! assigned levels. [`outcome`] runs S1 then S2 and makes the safety refusal
-//! an output rather than an error.
+//! assigned levels. [`group_levels`] gives every member of a mutually
+//! exclusive group one level and refuses a pin that would split the group.
+//! [`outcome`] runs S1 then S2 and makes the safety refusal an output rather
+//! than an error; [`outcome_with_levels`] adds the group-level step.
 //!
 //! # Where a callback's group comes from
 //!
@@ -25,7 +27,7 @@ use serde::Serialize;
 
 use crate::{
     CallbackGroupDecl, DEFAULT_SCHED_TASK,
-    callback_record::{CallbackKind, M1, ReleaseKind, Rule, RuleDegradation},
+    callback_record::{CallbackKind, CallbackRecord, M1, ReleaseKind, Rule, RuleDegradation},
     rtos_realizer::{SchedCaps, sched_caps_for},
     wcet::WcetProfile,
 };
@@ -361,15 +363,149 @@ pub fn np(m2: &M2, levels: &BTreeMap<String, u8>) -> BTreeSet<(String, String)> 
     out
 }
 
-/// One callback a safety image refuses, with the contract keys that would
-/// bound it.
+/// One callback the build refuses: an unanalysable callback on a safety
+/// image, or a member of a mutually exclusive group a pin would split.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Refusal {
     pub callback: String,
     pub kind: CallbackKind,
-    /// The rule that left it unanalysable (S1.R6, R7, R8 or R10).
+    /// The rule that refused it: S1.R6, R7, R8 or R10 (unanalysable), or
+    /// S2.R12 (a split group).
     pub rule: Rule,
+    /// Why, in one line.
+    pub reason: String,
+    /// The contract keys that would bound it; empty when no key can (an
+    /// action, a split group).
     pub missing_keys: Vec<String>,
+}
+
+/// The reason an unanalysable callback is refused on a safety image.
+fn unanalysable_reason(r: &CallbackRecord) -> String {
+    match r.release_rule.unwrap_or(r.rule) {
+        // The contract grammar has no release key for an action yet (#6069).
+        Rule::S1R8 => "no release key for actions".to_string(),
+        Rule::S1R10 => match r.reason.as_deref() {
+            Some(why) => format!("no release bound on {} ({why})", r.callback),
+            None => format!("no release bound on {}", r.callback),
+        },
+        Rule::S1R6 => format!("no release bound on {}", r.callback),
+        _ => r
+            .reason
+            .clone()
+            .unwrap_or_else(|| format!("no release bound on {}", r.callback)),
+    }
+}
+
+/// What S2.R12 reads: the levels S5 ranks the callbacks at, and the levels
+/// an authored binding pins some of them to. Both keyed by callback, 0 the
+/// most urgent.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LevelInputs {
+    /// A callback's rank, when the derivation has one for it.
+    pub ranks: BTreeMap<String, u8>,
+    /// A callback's authored level (an authored task or level binding).
+    /// A pin stands in place of the callback's rank.
+    pub pins: BTreeMap<String, u8>,
+}
+
+/// Every callback's level once the mutually exclusive groups are kept
+/// whole: a member of such a group takes the group's level, the most
+/// urgent among its members' pins and ranks; any other callback keeps its
+/// own pin or rank. A callback with neither gets no level, unless its
+/// group has one.
+///
+/// Refused, one [`Refusal`] per member of each group it would split, when a
+/// pin names a level other than its group's, or when the group's members
+/// sit on different cores. `m2` is [`s2_with_groups`]'s output over `m1`;
+/// a dispatch entry with no callback in `m1` is not read.
+pub fn group_levels(
+    m1: &M1,
+    m2: &M2,
+    levels: &LevelInputs,
+) -> Result<BTreeMap<String, u8>, Vec<Refusal>> {
+    let own = |cb: &str| levels.pins.get(cb).or(levels.ranks.get(cb)).copied();
+    let mut out = BTreeMap::new();
+    let mut exclusive: BTreeMap<&str, Vec<(&CallbackRecord, &Dispatch)>> = BTreeMap::new();
+    for r in &m1.callbacks {
+        let Some(d) = m2.dispatch.get(&r.callback) else {
+            continue;
+        };
+        if d.group_type == GroupType::MutuallyExclusive {
+            exclusive.entry(d.group.as_str()).or_default().push((r, d));
+        } else if let Some(l) = own(&r.callback) {
+            out.insert(r.callback.clone(), l);
+        }
+    }
+
+    let mut refusals = Vec::new();
+    for (group, members) in exclusive {
+        // RFC-0150 S2.R12 - a mutually exclusive group takes ONE level, the
+        // most urgent among its members, and one core. The executor does not
+        // check the group when it dispatches; sharing one level and one core
+        // (one worker) is what keeps its members apart, so a pin that would
+        // move one member elsewhere is refused, never applied.
+        let level = members.iter().filter_map(|(r, _)| own(&r.callback)).min();
+        let moved: Vec<String> = members
+            .iter()
+            .filter_map(|(r, _)| {
+                let pin = *levels.pins.get(&r.callback)?;
+                (Some(pin) != level).then(|| format!("{} pinned to level {pin}", r.callback))
+            })
+            .collect();
+        let cores: BTreeSet<Option<u32>> = members.iter().map(|(_, d)| d.core).collect();
+        let mut why = Vec::new();
+        if !moved.is_empty() {
+            why.push(format!(
+                "the group runs at level {}, and {}",
+                level.map_or("-".to_string(), |l| l.to_string()),
+                moved.join(", ")
+            ));
+        }
+        if cores.len() > 1 {
+            why.push(format!(
+                "its members sit on {}",
+                members
+                    .iter()
+                    .map(|(r, d)| format!(
+                        "{} on core {}",
+                        r.callback,
+                        d.core.map_or("unpinned".to_string(), |c| c.to_string())
+                    ))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+        if why.is_empty() {
+            if let Some(l) = level {
+                for (r, _) in &members {
+                    out.insert(r.callback.clone(), l);
+                }
+            }
+            continue;
+        }
+        let names: Vec<&str> = members.iter().map(|(r, _)| r.callback.as_str()).collect();
+        let reason = format!(
+            "mutually exclusive group `{group}` ({}) would be split across levels or cores: \
+             {}; its members must share one level and one core",
+            names.join(", "),
+            why.join("; ")
+        );
+        for (r, _) in &members {
+            refusals.push(Refusal {
+                callback: r.callback.clone(),
+                kind: r.kind,
+                rule: Rule::S2R12,
+                reason: reason.clone(),
+                missing_keys: Vec::new(),
+            });
+        }
+    }
+    if refusals.is_empty() {
+        Ok(out)
+    } else {
+        refusals.sort_by(|a, b| a.callback.cmp(&b.callback));
+        Err(refusals)
+    }
 }
 
 /// The outcome of S1 then S2: a refusal is an output, not an error.
@@ -389,6 +525,10 @@ pub enum Outcome {
         /// S1's reports ([`crate::callback_record::s1_degradations`]); S2's
         /// are in `m2`.
         s1_degradations: Vec<RuleDegradation>,
+        /// Every callback's level after [`group_levels`], when the caller
+        /// gave levels ([`outcome_with_levels`]).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        levels: Option<BTreeMap<String, u8>>,
     },
 }
 
@@ -403,6 +543,18 @@ pub fn outcome(
     target: &DispatchTarget,
     groups: &CodeGroups,
 ) -> Outcome {
+    outcome_with_levels(model, wcet, target, groups, None)
+}
+
+/// [`outcome`], then, when `levels` is given, [`group_levels`]: a pin that
+/// would split a mutually exclusive group refuses the build on any image.
+pub fn outcome_with_levels(
+    model: &SystemModel,
+    wcet: Option<&WcetProfile>,
+    target: &DispatchTarget,
+    groups: &CodeGroups,
+    levels: Option<&LevelInputs>,
+) -> Outcome {
     let m1 = crate::callback_record::s1(model, wcet);
     let supervised = crate::derive::supervised_nodes(model);
     if !supervised.is_empty() {
@@ -414,6 +566,7 @@ pub fn outcome(
                 callback: r.callback.clone(),
                 kind: r.kind,
                 rule: r.release_rule.unwrap_or(r.rule),
+                reason: unanalysable_reason(r),
                 missing_keys: crate::callback_record::missing_keys(&m1, r),
             })
             .collect();
@@ -425,10 +578,20 @@ pub fn outcome(
         }
     }
     let m2 = s2_with_groups(&m1, model, target, groups);
+    let levels = match levels.map(|l| group_levels(&m1, &m2, l)).transpose() {
+        Ok(levels) => levels,
+        Err(refusals) => {
+            return Outcome::Refused {
+                supervised,
+                refusals,
+            };
+        }
+    };
     let s1_degradations = crate::callback_record::s1_degradations(&m1);
     Outcome::Ok {
         m1,
         m2,
         s1_degradations,
+        levels,
     }
 }
