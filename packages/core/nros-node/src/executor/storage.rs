@@ -693,24 +693,6 @@ impl ExecutorSizing {
     }
 }
 
-/// The exact `#[repr(C)]` byte layout the C/C++ FFI's inline executor buffer must
-/// hold: an [`Executor`](super::spin::Executor)`<'static>` header immediately
-/// followed by a default-sized ([`ExecutorSizing::DEFAULT`]) storage backing.
-///
-/// The FFI keeps the executor inline (heap-free — matching the Rust no-alloc
-/// requirement) and carves its per-entry tables from the SAME buffer's
-/// [`backing`](Self::backing) tail. Because that buffer is **pinned** — the C
-/// caller allocates it, it is initialised in place, and it is only ever reached
-/// through a stable `rclc_executor_t*` (never moved after init) — the resulting
-/// self-borrow (the header's slices pointing into the same struct's tail) is
-/// sound. The FFI probes `size_of` of THIS type (not bare `Executor`) to size
-/// its `_opaque` array, and reinterprets `_opaque` as `*mut ExecutorInlineStorage`
-/// (the executor stays at offset 0, so existing offset-0 accessors are unchanged).
-///
-/// Moving the last nine tables into the backing moves bytes from
-/// `exec` to `backing` and leaves this total roughly where it was; what changes
-/// is the STACK, because the header is what `open_in` builds and returns by
-/// value.
 /// An owning executor's session slot kept OUTSIDE its backing: the C++
 /// context's, whose executor's backing is the C executor's `_opaque` and does
 /// not grow for it. Uninitialised until the owning open writes the session.
@@ -730,6 +712,24 @@ impl OwnedSessionSlot {
     }
 }
 
+/// The exact `#[repr(C)]` byte layout the C/C++ FFI's inline executor buffer must
+/// hold: an [`Executor`](super::spin::Executor)`<'static>` header immediately
+/// followed by a default-sized ([`ExecutorSizing::DEFAULT`]) storage backing.
+///
+/// The FFI keeps the executor inline (heap-free — matching the Rust no-alloc
+/// requirement) and carves its per-entry tables from the SAME buffer's
+/// [`backing`](Self::backing) tail. Because that buffer is **pinned** — the C
+/// caller allocates it, it is initialised in place, and it is only ever reached
+/// through a stable `rclc_executor_t*` (never moved after init) — the resulting
+/// self-borrow (the header's slices pointing into the same struct's tail) is
+/// sound. The FFI probes `size_of` of THIS type (not bare `Executor`) to size
+/// its `_opaque` array, and reinterprets `_opaque` as `*mut ExecutorInlineStorage`
+/// (the executor stays at offset 0, so existing offset-0 accessors are unchanged).
+///
+/// Moving the last nine tables into the backing moves bytes from
+/// `exec` to `backing` and leaves this total roughly where it was; what changes
+/// is the STACK, because the header is what `open_in` builds and returns by
+/// value.
 #[repr(C)]
 pub struct ExecutorInlineStorage {
     /// The executor, written in place (offset 0) by `from_session_ptr_in`.
