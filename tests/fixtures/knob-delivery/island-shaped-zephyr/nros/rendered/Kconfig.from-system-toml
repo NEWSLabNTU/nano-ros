@@ -301,6 +301,10 @@ config NROS_XRCE_CUSTOM_TRANSPORT_MTU
 config NROS_XRCE_GRAPH_RESYNC_MS
     int
 
+# XRCE_HEARTBEAT_MS not stated: the module default (`knobs xrce.heartbeat_ms`, `-DNROS_OVERRIDE_XRCE_HEARTBEAT_MS`)
+config NROS_XRCE_HEARTBEAT_MS
+    int
+
 # XRCE_MAX_SERVICE_CLIENTS not stated: the module default (`knobs xrce.max_service_clients`, `-DNROS_OVERRIDE_XRCE_MAX_SERVICE_CLIENTS`)
 config NROS_XRCE_MAX_SERVICE_CLIENTS
     int
