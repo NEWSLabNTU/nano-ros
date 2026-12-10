@@ -517,8 +517,13 @@ mod tests {
         v
     }
 
-    fn write(name: &str, bytes: &[u8]) -> PathBuf {
-        let p = std::env::temp_dir().join(format!("nros-nuttx-arch-{name}"));
+    /// Each test's scratch: a `TempDir` the test holds, removed on drop.
+    fn scratch() -> tempfile::TempDir {
+        tempfile::tempdir().expect("scratch dir")
+    }
+
+    fn write(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
+        let p = dir.join(format!("nros-nuttx-arch-{name}"));
         std::fs::write(&p, bytes).expect("write fixture");
         p
     }
@@ -529,8 +534,9 @@ mod tests {
     /// positive case is pinned here rather than left to a lane.
     #[test]
     fn elf_machine_distinguishes_arm_from_riscv() {
-        let arm = write("arm", &elf_header(1, 0x28));
-        let riscv = write("riscv", &elf_header(1, 0xF3));
+        let td = scratch();
+        let arm = write(td.path(), "arm", &elf_header(1, 0x28));
+        let riscv = write(td.path(), "riscv", &elf_header(1, 0xF3));
         assert_eq!(elf_machine(&arm), Some(NuttxArch::Arm.elf_machine()));
         assert_eq!(elf_machine(&riscv), Some(NuttxArch::RiscV.elf_machine()));
         assert_eq!(NuttxArch::from_elf_machine(0x28), Some(NuttxArch::Arm));
@@ -540,7 +546,8 @@ mod tests {
 
     #[test]
     fn elf_machine_reads_big_endian_headers() {
-        let be = write("be", &elf_header(2, 0x28));
+        let td = scratch();
+        let be = write(td.path(), "be", &elf_header(2, 0x28));
         assert_eq!(
             elf_machine(&be),
             Some(0x28),
@@ -551,8 +558,8 @@ mod tests {
 
     /// A snapshot dir for issue 1007's tests: `libs/` plus an optional
     /// `startup/crt0.o` of a chosen machine.
-    fn snapshot(name: &str, libs: bool, crt0: Option<u16>) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("nros-nuttx-snapshot-test-{name}"));
+    fn snapshot(dir: &Path, name: &str, libs: bool, crt0: Option<u16>) -> PathBuf {
+        let root = dir.join(format!("nros-nuttx-snapshot-test-{name}"));
         let _ = std::fs::remove_dir_all(&root);
         if libs {
             std::fs::create_dir_all(root.join("libs")).expect("libs");
@@ -572,15 +579,17 @@ mod tests {
     /// the command that had just short-circuited.
     #[test]
     fn a_present_export_satisfies_its_own_arch() {
-        let arm = snapshot("arm-ok", true, Some(0x28));
+        let td = scratch();
+        let arm = snapshot(td.path(), "arm-ok", true, Some(0x28));
         assert!(snapshot_for_arch(&arm, NuttxArch::Arm).is_ok());
-        let riscv = snapshot("riscv-ok", true, Some(0xF3));
+        let riscv = snapshot(td.path(), "riscv-ok", true, Some(0xF3));
         assert!(snapshot_for_arch(&riscv, NuttxArch::RiscV).is_ok());
     }
 
     #[test]
     fn a_missing_export_names_the_export_not_the_tree() {
-        let none = snapshot("absent", false, None);
+        let td = scratch();
+        let none = snapshot(td.path(), "absent", false, None);
         let why = snapshot_for_arch(&none, NuttxArch::Arm).expect_err("no libs ⇒ no export");
         assert!(
             why.contains("kernel export") && why.contains("libs"),
@@ -591,7 +600,8 @@ mod tests {
 
     #[test]
     fn a_wrong_arch_export_is_still_caught() {
-        let mismatched = snapshot("arm-holding-riscv", true, Some(0xF3));
+        let td = scratch();
+        let mismatched = snapshot(td.path(), "arm-holding-riscv", true, Some(0xF3));
         let why = snapshot_for_arch(&mismatched, NuttxArch::Arm).expect_err("riscv crt0 in arm/");
         assert!(why.contains("RiscV"), "must name what it found: {why}");
     }
@@ -601,7 +611,8 @@ mod tests {
     /// ambiguity left, and failing here would fail a host whose export is fine.
     #[test]
     fn an_export_without_a_startup_probe_is_accepted() {
-        let no_probe = snapshot("no-crt0", true, None);
+        let td = scratch();
+        let no_probe = snapshot(td.path(), "no-crt0", true, None);
         assert!(snapshot_for_arch(&no_probe, NuttxArch::Arm).is_ok());
     }
 
@@ -609,7 +620,8 @@ mod tests {
     /// silent when it agrees, so the common failure stays one line.
     #[test]
     fn the_shared_tree_note_fires_only_on_a_mismatch() {
-        let tree = std::env::temp_dir().join("nros-nuttx-shared-tree-note");
+        let td = scratch();
+        let tree = td.path().join("nros-nuttx-shared-tree-note");
         std::fs::create_dir_all(&tree).expect("tree");
         std::fs::write(tree.join("nuttx"), elf_header(1, 0xF3)).expect("kernel");
         let dir = tree.to_str().expect("utf8");
@@ -619,9 +631,10 @@ mod tests {
 
     #[test]
     fn a_non_elf_is_not_a_kernel() {
-        let junk = write("junk", b"#!/bin/sh\necho not a kernel\n");
+        let td = scratch();
+        let junk = write(td.path(), "junk", b"#!/bin/sh\necho not a kernel\n");
         assert_eq!(elf_machine(&junk), None);
-        let short = write("short", b"\x7fELF");
+        let short = write(td.path(), "short", b"\x7fELF");
         assert_eq!(
             elf_machine(&short),
             None,

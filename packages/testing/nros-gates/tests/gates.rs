@@ -277,13 +277,18 @@ fn run(root: &Path, name: &str, target: &str, unit: Option<&str>) -> ExitCode {
     }
 }
 
-/// Directories that concurrent processes must SHARE under the host's temp
-/// dir: the test domain claims and the build-guard locks. Every file that
-/// spells one must also read `NROS_HOST_TMPDIR`, or a gate's private TMPDIR
-/// would give it a private copy. Add a name here when a new one appears.
-const SHARED_STATE_DIRS: &[&str] = &["nros-test-domain-claims", "nros-build-guards"];
+/// Names (or name prefixes) of what concurrent processes must SHARE under
+/// the host's temp dir: the test domain claims, the build-guard locks and
+/// the header-regeneration lockfiles. Every file that spells one must also
+/// read `NROS_HOST_TMPDIR`, or a gate's private TMPDIR would give it a
+/// private copy. Add a name here when a new one appears.
+const SHARED_STATE_DIRS: &[&str] = &[
+    "nros-test-domain-claims",
+    "nros-build-guards",
+    "nros-cbindgen-header-",
+];
 
-/// Files that spell a [`SHARED_STATE_DIRS`] name and never mention
+/// Files that spell a [`SHARED_STATE_DIRS`] name or prefix and never mention
 /// `NROS_HOST_TMPDIR`.
 fn shared_state_sites_without_host_tmpdir(root: &Path) -> Vec<String> {
     let mut out = Vec::new();

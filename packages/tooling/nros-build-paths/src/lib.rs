@@ -16,6 +16,9 @@
 
 use std::path::PathBuf;
 
+#[cfg(test)]
+mod test_scratch;
+
 /// Walk up from `CARGO_MANIFEST_DIR` until `nros-sdk-index.toml` is
 /// found. Panics if no such ancestor exists (out-of-tree consumer
 /// without a vendored nano-ros checkout — they must set the relevant
@@ -310,36 +313,7 @@ mod checkout_scope_tests {
         );
     }
 
-    struct Scratch(PathBuf);
-
-    impl Scratch {
-        fn new(tag: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!(
-                "nros-1921-{tag}-{}-{:?}",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
-            ));
-            std::fs::create_dir_all(&dir).unwrap();
-            Self(dir.canonicalize().unwrap())
-        }
-
-        fn checkout(&self, name: &str) -> PathBuf {
-            let root = self.0.join(name);
-            let marker = root.join(CHECKOUT_MARKER);
-            std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
-            std::fs::write(&marker, "[package]\nname = \"nros-core\"\n").unwrap();
-            root
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
+    use crate::test_scratch::Scratch;
 
     /// The SHELL half, run for real: `nros_checkout_scoped_root` from this
     /// checkout's `scripts/lib/checkout-paths.sh`. Never skipped: these tests
@@ -2098,11 +2072,8 @@ version = \"humble-5621b26\"
 location = \"store\"
 ";
 
-        fn tmp(tag: &str) -> PathBuf {
-            let d = std::env::temp_dir().join(format!("nros-locate-{tag}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&d);
-            std::fs::create_dir_all(&d).unwrap();
-            d
+        fn tmp(tag: &str) -> crate::test_scratch::Scratch {
+            crate::test_scratch::Scratch::new(&format!("locate-{tag}"))
         }
 
         fn fill(p: &Path) {
@@ -2665,7 +2636,7 @@ mod riscv64_tests {
 
     #[test]
     fn an_install_root_is_searched_over_every_triple() {
-        let root = std::env::temp_dir().join(format!("nros-w17-rv-{}", std::process::id()));
+        let root = crate::test_scratch::Scratch::new("w17-rv");
         let bin = root.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         assert_eq!(in_root(&root, "gcc"), None);
@@ -2677,7 +2648,6 @@ mod riscv64_tests {
         // The pinned triple wins when both are there.
         std::fs::write(bin.join("riscv-none-elf-gcc"), "").unwrap();
         assert_eq!(in_root(&root, "gcc"), Some(bin.join("riscv-none-elf-gcc")));
-        std::fs::remove_dir_all(&root).unwrap();
     }
 }
 
@@ -2695,37 +2665,7 @@ mod reroot_tests {
     use super::*;
     use std::path::Path;
 
-    struct Scratch(PathBuf);
-
-    impl Scratch {
-        fn new(tag: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!(
-                "nros-1280-{tag}-{}-{:?}",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
-            ));
-            std::fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-
-        /// A directory that answers "yes" to [`checkout_root_of`].
-        fn checkout(&self, name: &str) -> PathBuf {
-            let root = self.0.join(name);
-            let marker = root.join(CHECKOUT_MARKER);
-            std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
-            std::fs::write(&marker, "[package]\nname = \"nros-core\"\n").unwrap();
-            root
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
+    use crate::test_scratch::Scratch;
 
     /// The bug: an inherited SDK path from ANOTHER checkout is re-rooted here,
     /// sub-path intact. This is the FreeRTOS-source case from the issue's
@@ -3061,15 +3001,8 @@ pub mod link_script {
 
         use super::write_into;
 
-        fn scratch(tag: &str) -> std::path::PathBuf {
-            let dir = std::env::temp_dir().join(format!(
-                "nros-link-script-{tag}-{}-{:?}",
-                std::process::id(),
-                std::thread::current().id()
-            ));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
-            dir
+        fn scratch(tag: &str) -> crate::test_scratch::Scratch {
+            crate::test_scratch::Scratch::new(&format!("link-script-{tag}"))
         }
 
         /// The bytes reach `OUT_DIR` under the name the LINKER wants, which is

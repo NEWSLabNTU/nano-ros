@@ -166,8 +166,8 @@ target_include_directories(freertos_kernel_port_headers INTERFACE
         );
     }
 
-    fn kernel(tag: &str) -> (PathBuf, Vec<(String, String)>) {
-        let dir = std::env::temp_dir().join(format!("nros-port-{tag}-{}", std::process::id()));
+    fn kernel(tag: &str) -> (crate::test_scratch::Scratch, Vec<(String, String)>) {
+        let dir = crate::test_scratch::Scratch::new(&format!("port-{tag}"));
         for p in ["GCC/ARM_CM3", "GCC/ARM_CR52_GIC"] {
             let d = dir.join("portable").join(p);
             std::fs::create_dir_all(&d).unwrap();

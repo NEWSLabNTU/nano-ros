@@ -130,9 +130,8 @@ fn read_value(path: &Path) -> Option<serde_json::Value> {
 mod tests {
     use super::*;
 
-    fn ws(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("nros-sidecars-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+    fn ws(tag: &str) -> crate::test_scratch::Scratch {
+        let dir = crate::test_scratch::Scratch::new(&format!("sidecars-{tag}"));
         std::fs::create_dir_all(dir.join("src/talker_pkg/metadata")).unwrap();
         std::fs::create_dir_all(dir.join("src/linux_entry/src")).unwrap();
         std::fs::write(dir.join("src/talker_pkg/package.xml"), "<package/>").unwrap();
