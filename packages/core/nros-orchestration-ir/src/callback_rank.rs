@@ -3,8 +3,8 @@
 //! rlm ranks PATHS (`chain_aware_rank`), because a path is the causal unit
 //! a chain drains toward its sink. The executor dispatches CALLBACKS. This
 //! module is the projection between them: a callback is as urgent as the
-//! most urgent path it runs ([`callback_ranks`]), and its node is bound at
-//! its most urgent callback's rank ([`runtime_bound_ranks`]) until the
+//! most urgent path it runs ([`crate::callback_rank::callback_ranks`]), and its node is bound at
+//! its most urgent callback's rank ([`crate::callback_rank::runtime_bound_ranks`]) until the
 //! runtime binds a rank per callback.
 //!
 //! The rules, by id:
@@ -15,7 +15,7 @@
 //! - **S4.R2** a callback with no ranked path but a STATED deadline (a
 //!   server whose only timing key is `max_response`, which rlm does not
 //!   rank) is ranked locally by rlm's own non-chain order — criticality,
-//!   then the deadline as the budget — and tagged [`RankSource::Local`];
+//!   then the deadline as the budget — and tagged [`crate::callback_rank::RankSource::Local`];
 //! - **S4.R3** anything else is background, after every ranked callback;
 //! - **S4.R4** the ranks are renumbered densely, 0 the most urgent, equal
 //!   values one rank. This is the one normalisation: the realizer's node
@@ -57,7 +57,7 @@ impl RankSource {
 /// One callback's urgency.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct CallbackRank {
-    /// The callback id, as [`CallbackRecord::callback`].
+    /// The callback id, as [`crate::callback_record::CallbackRecord::callback`].
     pub callback: String,
     /// The node FQN.
     pub node: String,
