@@ -1480,6 +1480,59 @@ mod tests {
         );
     }
 
+    /// RFC-0150 S6.R8 - an authored sched task pinned at the priority the
+    /// derivation gives the most urgent level puts two levels of one core on
+    /// one kernel priority, so urgency is degraded there. On an image that
+    /// supervises nothing that is a report; on a safety image, whose core
+    /// runs the protected callbacks, each such level refuses the build.
+    #[test]
+    fn a_shared_priority_on_a_safety_core_refuses_the_build() {
+        let mut m = contract_model();
+        m.execution.tasks.insert(
+            "pin".into(),
+            serde_json::from_value(serde_json::json!({"zephyr": {"priority": 5}})).unwrap(),
+        );
+        let mut g = groups();
+        g.insert("telem_node".into(), vec![cbg("main", "pin")]);
+
+        let plain = derive_sched_tasks_in_plan(&m, "zephyr", &g, &island_plan());
+        assert!(plain.refusals.is_empty(), "{:?}", plain.refusals);
+        assert!(
+            plain
+                .realization
+                .reports
+                .iter()
+                .any(|r| r.dim == crate::realization::Dim::Urgency),
+            "the shared priority is still reported: {:?}",
+            plain.realization.reports
+        );
+
+        supervise(&mut m, "/control_node/loop");
+        let safety = derive_sched_tasks_in_plan(&m, "zephyr", &g, &island_plan());
+        let levels: Vec<(usize, i64)> = safety.levels[0]
+            .levels
+            .iter()
+            .map(|l| (l.index, l.priority))
+            .collect();
+        assert_eq!(levels, [(0, 5), (1, 5)], "the shape this test is about");
+        let subjects: Vec<&str> = safety.refusals.iter().map(|r| r.subject.as_str()).collect();
+        assert_eq!(subjects, ["level 0", "level 1"], "{:?}", safety.refusals);
+        for r in &safety.refusals {
+            assert_eq!(r.kind, RefusalKind::UnrealizedBound);
+            assert!(
+                r.reason.contains("levels share a kernel priority")
+                    && r.reason.contains("/control_node/loop"),
+                "{}",
+                r.reason
+            );
+        }
+        let msg = refusal_message("codegen entry", &safety.refusals);
+        assert!(
+            msg.contains("- level 0 [unrealized bound]: its urgency is not realized"),
+            "{msg}"
+        );
+    }
+
     /// RFC-0150 S1/S2 - on a safety image an unanalysable callback refuses
     /// the build; on an image that supervises nothing it does not.
     #[test]
