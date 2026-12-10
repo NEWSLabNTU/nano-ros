@@ -50,10 +50,11 @@ use nros_rmw::{
 };
 
 use crate::{
-    EMPTY_VTABLE, MAX_SESSION_PROPERTIES, NROS_RMW_RET_BAD_ALLOC, NROS_RMW_RET_INVALID_ARGUMENT,
-    NROS_RMW_RET_OK, NROS_RMW_RET_UNSUPPORTED, NrosRmwClient, NrosRmwEventCallback,
-    NrosRmwEventKind, NrosRmwGid, NrosRmwNode, NrosRmwPublisher, NrosRmwQos, NrosRmwRet,
-    NrosRmwService, NrosRmwSession, NrosRmwSessionOptions, NrosRmwSubscription, NrosRmwVtable,
+    EMPTY_VTABLE, MAX_SESSION_PROPERTIES, NROS_RMW_RET_BAD_ALLOC, NROS_RMW_RET_ERROR,
+    NROS_RMW_RET_INVALID_ARGUMENT, NROS_RMW_RET_OK, NROS_RMW_RET_UNSUPPORTED, NrosRmwClient,
+    NrosRmwEventCallback, NrosRmwEventKind, NrosRmwGid, NrosRmwNode, NrosRmwPublisher, NrosRmwQos,
+    NrosRmwRet, NrosRmwService, NrosRmwSession, NrosRmwSessionOptions, NrosRmwSubscription,
+    NrosRmwVtable,
     entity_wake::{EntityWakeCb, Hosted},
     event_kind_from_c, ret_from_error, rmw_publisher_options_t, rmw_subscription_options_t,
 };
@@ -907,6 +908,11 @@ unsafe extern "C" fn create_publisher_trampoline<R: RustBackend>(
     let node_name = unsafe { node_name_of(node) };
     let namespace = unsafe { node_namespace_of(node) };
     let name = unsafe { cstr_to_str(topic_name) };
+    // Two registrations staged different names at once: a spelling read now
+    // may belong to another endpoint, so refuse rather than record it.
+    if crate::written_name::contended() {
+        return NROS_RMW_RET_ERROR;
+    }
     let mut written_buf = [0u8; crate::written_name::LOOKUP_LEN];
     let topic = TopicInfo {
         name,
@@ -1124,6 +1130,11 @@ unsafe extern "C" fn create_subscription_trampoline<R: RustBackend>(
     // The NULLable options struct, read once for both of its fields.
     let opts = unsafe { options.as_ref() };
     let name = unsafe { cstr_to_str(topic_name) };
+    // Two registrations staged different names at once: a spelling read now
+    // may belong to another endpoint, so refuse rather than record it.
+    if crate::written_name::contended() {
+        return NROS_RMW_RET_ERROR;
+    }
     let mut written_buf = [0u8; crate::written_name::LOOKUP_LEN];
     let topic = TopicInfo {
         name,
@@ -1416,6 +1427,11 @@ unsafe extern "C" fn create_service_trampoline<R: RustBackend>(
     let node_name = unsafe { node_name_of(node) };
     let namespace = unsafe { node_namespace_of(node) };
     let name = unsafe { cstr_to_str(service_name) };
+    // Two registrations staged different names at once: a spelling read now
+    // may belong to another endpoint, so refuse rather than record it.
+    if crate::written_name::contended() {
+        return NROS_RMW_RET_ERROR;
+    }
     let mut written_buf = [0u8; crate::written_name::LOOKUP_LEN];
     let info = nros_rmw::ServiceInfo {
         name,
@@ -1596,6 +1612,11 @@ unsafe extern "C" fn create_client_trampoline<R: RustBackend>(
     let node_name = unsafe { node_name_of(node) };
     let namespace = unsafe { node_namespace_of(node) };
     let name = unsafe { cstr_to_str(service_name) };
+    // Two registrations staged different names at once: a spelling read now
+    // may belong to another endpoint, so refuse rather than record it.
+    if crate::written_name::contended() {
+        return NROS_RMW_RET_ERROR;
+    }
     let mut written_buf = [0u8; crate::written_name::LOOKUP_LEN];
     let info = nros_rmw::ServiceInfo {
         name,

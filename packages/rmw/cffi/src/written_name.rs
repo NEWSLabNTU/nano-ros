@@ -23,10 +23,25 @@
 //! transport build pays nothing and can never be handed a spelling.
 //!
 //! A lookup answers only for the exact resolved name that was staged. One slot
-//! serves the process: a second thread that stages while the slot is held gets
-//! nothing staged, and its entity is recorded under its resolved name, which
-//! is what every entity was recorded under before this existed. A probe
-//! declares from one thread, so it never meets that case.
+//! serves the process, and a lookup cannot tell which thread staged it: a
+//! second thread registering an endpoint with the SAME resolved name while
+//! the slot is held would read the first thread's spelling. That is the
+//! dangerous direction, because the contract join attributes a row by its
+//! written name, so a borrowed spelling can attach a depth to the wrong
+//! endpoint and under-size it.
+//!
+//! So that case fails CLOSED. On one thread, nesting only ever re-stages the
+//! pair already held (a binding's scope around the executor, whose session
+//! stages the same names), or stages nothing. An attempt to stage a
+//! DIFFERENT pair while the slot is held can therefore only be a concurrent
+//! registration, and it marks the slot contended for the rest of the
+//! process: [`contended`] answers true, and the adapter refuses every
+//! endpoint it creates from then on, so the census fails loudly instead of
+//! recording a spelling that may belong to another endpoint. A probe declares
+//! from one thread (`nros::metadata_mode`), so it never meets this; the flag
+//! is what makes that invariant checked rather than assumed. A per-thread
+//! slot would avoid the question, but the probe images are `no_std` and have
+//! no thread-local storage to put it in.
 
 #[cfg(feature = "recorder-slot")]
 mod slot {
@@ -38,6 +53,9 @@ mod slot {
 
     pub(super) struct Slot {
         pub occupied: bool,
+        /// Set, never cleared, when a different pair was offered while the
+        /// slot was held; see the module doc.
+        pub contended: bool,
         pub written: [u8; LEN],
         pub written_len: usize,
         pub resolved: [u8; LEN],
@@ -46,6 +64,7 @@ mod slot {
 
     static SLOT: Mutex<Slot> = Mutex::new(Slot {
         occupied: false,
+        contended: false,
         written: [0; LEN],
         written_len: 0,
         resolved: [0; LEN],
@@ -96,6 +115,11 @@ impl WrittenNameScope {
             }
             let owns = slot::with(|s| {
                 if s.occupied {
+                    // The same pair is a same-thread nesting; anything else
+                    // can only be another thread (module doc).
+                    if s.written[..s.written_len] != *w || s.resolved[..s.resolved_len] != *r {
+                        s.contended = true;
+                    }
                     return false;
                 }
                 s.written[..w.len()].copy_from_slice(w);
@@ -141,6 +165,20 @@ impl Drop for WrittenNameScope {
                 s.resolved_len = 0;
             });
         }
+    }
+}
+
+/// Whether two registrations ever staged different names at once in this
+/// process. Once true it stays true, and the adapter refuses every endpoint it
+/// creates; see the module doc. Always false without the recorder.
+pub fn contended() -> bool {
+    #[cfg(feature = "recorder-slot")]
+    {
+        slot::with(|s| s.contended)
+    }
+    #[cfg(not(feature = "recorder-slot"))]
+    {
+        false
     }
 }
 
