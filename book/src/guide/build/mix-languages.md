@@ -37,7 +37,10 @@ does not change with the language, and neither does `system.toml`.
 2. Write the C node as a typed component. It has no `main()`: it defines a
    state struct and a `configure` function, and exports them with
    `RCLC_C_COMPONENT`. `configure` receives the entry's own node and
-   executor, so a C and a C++ component in one image share both:
+   executor, so a C and a C++ component in one image share both.
+   `RCLC_C_COMPONENT` names what it exports after the package, so a
+   package holds one C component; put a second one in its own package
+   (configure refuses a package with two). The component:
 
    ```c
    #include <stdint.h>
