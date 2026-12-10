@@ -30,6 +30,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+#[cfg(test)]
+mod test_scratch;
+
 // phase-296 W5.13 follow-up — the RTOS realizer + its model→MapperInput adapter
 // moved here from `nros-cli-core` so BOTH consumers (the CLI's codegen-system
 // AND the `nros::main!` proc-macro) can DERIVE a schedule from the contract

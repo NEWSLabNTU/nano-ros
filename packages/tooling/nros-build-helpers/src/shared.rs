@@ -329,24 +329,9 @@ impl HeaderLock {
     fn acquire(output_path: &Path) -> Self {
         #[cfg(unix)]
         {
-            use std::{
-                collections::hash_map::DefaultHasher,
-                hash::{Hash, Hasher},
-                os::unix::io::AsRawFd,
-            };
+            use std::os::unix::io::AsRawFd;
 
-            // Key the lock on the absolute output path so all concurrent
-            // regenerators of the same header agree on one lockfile,
-            // regardless of their (differing) cargo target dirs.
-            let abs =
-                std::fs::canonicalize(output_path).unwrap_or_else(|_| output_path.to_path_buf());
-            let mut hasher = DefaultHasher::new();
-            abs.hash(&mut hasher);
-            let lock_path = env::temp_dir().join(format!(
-                "nros-cbindgen-header-{:016x}.lock",
-                hasher.finish()
-            ));
-
+            let lock_path = Self::path(output_path);
             let file = match std::fs::OpenOptions::new()
                 .create(true)
                 .read(true)
@@ -385,6 +370,33 @@ impl HeaderLock {
             let _ = output_path;
             HeaderLock {}
         }
+    }
+
+    /// The lockfile every regenerator of `output_path` agrees on.
+    ///
+    /// Keyed on the absolute output path, so concurrent regenerators of one
+    /// header share one lockfile whatever their cargo target dirs. It lives
+    /// in the HOST's temp dir (`NROS_HOST_TMPDIR`, else the temp dir): a lock
+    /// is state concurrent processes must share, and a caller that hands
+    /// each process its own TMPDIR (the gate harness does) would otherwise
+    /// give each one a private lock that excludes nobody.
+    #[cfg(unix)]
+    fn path(output_path: &Path) -> PathBuf {
+        use std::{
+            collections::hash_map::DefaultHasher,
+            hash::{Hash, Hasher},
+        };
+        let abs = std::fs::canonicalize(output_path).unwrap_or_else(|_| output_path.to_path_buf());
+        let mut hasher = DefaultHasher::new();
+        abs.hash(&mut hasher);
+        env::var_os("NROS_HOST_TMPDIR")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(env::temp_dir)
+            .join(format!(
+                "nros-cbindgen-header-{:016x}.lock",
+                hasher.finish()
+            ))
     }
 
     /// Whether a real exclusive advisory lock is held (false when the lock
@@ -1026,5 +1038,7 @@ mod tests {
         );
 
         let _ = std::fs::remove_file(&key);
+        // The key is unique to this run, so no other process holds its lock.
+        let _ = std::fs::remove_file(HeaderLock::path(&key));
     }
 }
