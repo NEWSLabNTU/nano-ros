@@ -27,19 +27,15 @@ WHAT THIS REFUSES
 -----------------
 1. An executor-side entry point whose body does not call its hook, in EVERY
    node API (the hooks live once, in `nros::census_hooks`):
-   C++ -- `nros_cpp_timer_create*` -> `on_timer_create`,
-   `nros_cpp_guard_condition_create` -> `on_guard_condition_create`,
-   `nros_cpp_node_declare_param_*` -> `on_param_declare`,
+   C++ -- `nros_cpp_node_declare_param_*` -> `on_param_declare`,
    `nros_cpp_node_create` / `_ex` -> `on_node_create` (the cursor every other
    record attributes to);
    C -- `rclc_executor_node_init` / `rclc_node_init_ex` -> `on_node_create`,
-   `rclc_executor_add_timer` / `rclc_executor_add_timer_in_group` ->
-   `on_timer_create`, `rclc_node_create_guard_condition` ->
-   `on_guard_condition_create`, the rclc parameter server's `declare`
+   the rclc parameter server's `declare`
    (every `rclc_add_parameter` / `rclc_parameter_declare_*` funnels through it,
    phase-491) -> `on_param_declare`;
    Rust -- `ExecutorSink::create_node` -> `on_node_create`,
-   `ExecutorSink::create_entity` -> `on_timer_create` and `on_param_declare`;
+   `ExecutorSink::create_entity` -> `on_param_declare`;
    and the imperative Rust declaration routes in `nros-node`, which sit below
    `nros` and so report through `observe_code_parameter_declare` (the observer
    `nros::metadata_mode` installs) -- `Executor::declare_parameter`,
@@ -48,12 +44,15 @@ WHAT THIS REFUSES
    (issue 2670). Those are matched by EXACT name: the `_on` forms they forward
    to are shared with the C/C++ shims, which record through their own hook,
    and must not record twice.
-   And, DERIVED rather than listed (issue 2985, after the listed rows missed
-   every Rust `Node` timer and guard method): every `pub fn` in `nros-node`'s
-   `node.rs` that calls a timer or guard primitive must call
-   `observe_callback_slot`; every executor `register_timer*` /
-   `register_guard_condition*` primitive must be in SHARED_SLOT_PRIMITIVES,
-   naming the callers that record for it.
+   And timers and guard conditions, DERIVED rather than listed (#5778): a
+   callback slot the RMW never sees is counted where it is WRITTEN, not where
+   a route asks for it. Every `nros-node` function that writes a
+   `kind: EntryKind::Timer` / `EntryKind::GuardCondition` slot must call
+   `observe_callback_slot`, nothing else may call it, and no node API records
+   a timer or guard itself -- so each route (C, C++, declarative and imperative
+   Rust, a Rust caller of the public `Executor::register_*` forms) is counted
+   once. Issue 2985's per-route rows had missed every Rust `Node` method, and
+   then a direct caller of the primitives.
 2. An RMW seam in `nros-rmw-metadata` that does not record, or records without
    the QoS it was handed (a `_qos` parameter is the 2026-09 defect verbatim).
 3. A hook whose `metadata-mode` body no longer reaches the recorder.
@@ -81,6 +80,7 @@ Run: python3 scripts/check-census-hooks-complete.py
 from __future__ import annotations
 
 import re
+import subprocess
 import sys
 from pathlib import Path
 import sys as _w3_sys  # noqa: E402
@@ -107,6 +107,7 @@ C_PARAMS = "packages/api/nros-c/src/parameter.rs"
 RUST_SINK = "packages/api/nros/src/node_runtime.rs"
 NODE_SPIN = "packages/core/nros-node/src/executor/spin.rs"
 NODE_NODE = "packages/core/nros-node/src/executor/node.rs"
+NODE_SRC = "packages/core/nros-node/src"
 
 SUBJECTS = (
     HOOKS,
@@ -130,21 +131,15 @@ SUBJECTS = (
 # entry or an eighth declare variant is held to the rule the day it is added.
 ENTRY_HOOKS: tuple[tuple[str, str, str], ...] = (
     # C++ (`nros-cpp`).
-    (TIMER, "nros_cpp_timer_create", "census_hooks::on_timer_create("),
-    (GUARD, "nros_cpp_guard_condition_create", "census_hooks::on_guard_condition_create("),
     (PARAMS, "nros_cpp_node_declare_param_", "census_hooks::on_param_declare("),
     (NODE, "nros_cpp_node_create", "census_hooks::on_node_create("),
     # C (`nros-c`) -- issue 1556 item 1.
     (C_NODE, "rclc_node_init_ex", "census_hooks::on_node_create("),
     (C_EXEC, "rclc_executor_node_init", "census_hooks::on_node_create("),
-    (C_EXEC, "rclc_executor_add_timer", "census_hooks::on_timer_create("),
-    (C_EXEC, "rclc_executor_add_timer_in_group", "census_hooks::on_timer_create("),
-    (C_GUARD, "rclc_node_create_guard_condition", "census_hooks::on_guard_condition_create("),
     (C_PARAMS, "declare", "census_hooks::on_param_declare("),
     # Rust (`nros::node_runtime`, the install path `nros::main!` takes) --
     # issue 1419's Rust item.
     (RUST_SINK, "create_node", "census_hooks::on_node_create("),
-    (RUST_SINK, "create_entity", "census_hooks::on_timer_create("),
     (RUST_SINK, "create_entity", "census_hooks::on_param_declare("),
     # Rust imperative declarations (`nros-node`) -- issue 2670. A trailing `$`
     # matches the name EXACTLY.
@@ -154,38 +149,20 @@ ENTRY_HOOKS: tuple[tuple[str, str, str], ...] = (
     (NODE_NODE, "declare_parameter_with_descriptor$", "observe_code_parameter_declare("),
 )
 
-# Issue 2985 -- the Rust slot routes are DERIVED, not listed. A timer or a
-# guard condition is a callback slot the RMW never sees, so it is counted only
-# when its route reports it. Rule 5 finds the routes itself:
-#
-# * every `pub fn` in `nros-node`'s `node.rs` whose body calls a slot
-#   primitive (`.register_timer*` / `.register_guard_condition*`) must call
-#   `observe_callback_slot(` -- the Rust `Node` methods, which sit below
-#   `nros` and so cannot call the hooks. A new `create_timer_*` is held to it
-#   the day it is added; the authored rows above missed the whole family;
-# * every `pub fn register_timer*` / `register_guard_condition*` on the
-#   executor is a PRIMITIVE the C and C++ shims, the declarative sink and those
-#   `Node` methods share. Each records at its CALLER (observing in the
-#   primitive would count those callers twice), so each must be listed here
-#   with the callers that record for it. A new primitive fails until someone
-#   decides who records for it, and a listed one that is gone fails too.
-SLOT_PRIMITIVE_CALL = re.compile(r"\.\s*register_(?:timer|guard_condition)\w*\s*(?:::<[^>]*>\s*)?\(")
-SLOT_PRIMITIVE_DEF = re.compile(r"\bpub\s+fn\s+(register_(?:timer|guard_condition)\w*)\s*[<(]")
+# #5778 -- timer and guard-condition slots, DERIVED. Such a slot never reaches
+# the RMW, so it is counted only when something reports it, and it is reported
+# where it is WRITTEN: an `nros-node` function building a `CallbackMeta` of
+# `kind: EntryKind::Timer` / `EntryKind::GuardCondition`. Every route reaches
+# one of those writers, so a writer that reports counts every route once; a
+# route that ALSO recorded would count its slots twice. Rule 5 finds the
+# writers itself, so a new one is held to it the day it is written.
+SLOT_WRITER = re.compile(r"\bkind\s*:\s*EntryKind::(?:Timer|GuardCondition)\b")
 SLOT_OBSERVER = "observe_callback_slot("
-SHARED_SLOT_PRIMITIVES: dict[str, str] = {
-    "register_timer": "nros-cpp `nros_cpp_timer_create` records (`on_timer_create`)",
-    "register_timer_on_clock": "nros-cpp `nros_cpp_timer_create_on_clock` records",
-    "register_timer_oneshot": "nros-cpp `nros_cpp_timer_create_oneshot` records",
-    "register_timer_with_info": "the declarative sink `create_entity` records",
-    "register_timer_with_info_on": (
-        "nros-c `rclc_executor_add_timer*` and `Node::create_timer_with_info` record"
-    ),
-    "register_timer_on": "nros-cpp's group timer and `Node::create_timer_in_group` record",
-    "register_guard_condition": "nros-cpp `nros_cpp_guard_condition_create` records",
-    "register_guard_condition_on": (
-        "nros-c `rclc_node_create_guard_condition` and `Node::create_guard_condition` record"
-    ),
-}
+SLOT_OBSERVER_CALL = re.compile(r"(?<!fn )\bobserve_callback_slot\s*\(")
+# The hook the observer is routed to, and the per-route hooks it retired. Only
+# `nros::metadata_mode`'s observer sink may call the first; nothing the others.
+SLOT_HOOK = "on_callback_slot("
+RETIRED_SLOT_HOOKS = ("on_timer_create(", "on_guard_condition_create(")
 
 # The RMW seams: each must record, and must pass the profile it received.
 RMW_SEAMS = ("create_publisher", "create_subscription", "create_service", "create_client")
@@ -195,8 +172,7 @@ RMW_SEAMS = ("create_publisher", "create_subscription", "create_service", "creat
 # held to `metadata_mode::record(` itself.
 HOOK_BODIES = {
     "on_node_create": "metadata_mode::begin_node(",
-    "on_timer_create": "record(",
-    "on_guard_condition_create": "record(",
+    "on_callback_slot": "record(",
     "on_param_declare": "metadata_mode::record_parameter(",
     "record": "metadata_mode::record(",
 }
@@ -230,6 +206,17 @@ def load_subjects() -> dict[str, str]:
         if not p.is_file():
             raise Fail(f"{rel} is missing; the census seam moved and this gate did not follow")
         files[rel] = p.read_text(encoding="utf-8")
+    # #5778 -- every tracked `nros-node` source, so a slot writer is found
+    # wherever it is.
+    listed = subprocess.run(
+        ["git", "-C", str(ROOT), "ls-files", "--", f"{NODE_SRC}/*.rs"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split()
+    for rel in sorted(listed):
+        if rel not in files and not rel.endswith("/tests.rs") and "/tests/" not in rel:
+            files[rel] = (ROOT / rel).read_text(encoding="utf-8")
     return files
 
 
@@ -458,37 +445,49 @@ def check(files: dict[str, str]) -> tuple[list[str], dict[str, int]]:
                 )
                 break
 
-    # 5. Issue 2985 -- the Rust slot routes, derived (see SHARED_SLOT_PRIMITIVES).
-    node_code = stripped[NODE_NODE]
-    node_pub = set(re.findall(r"\bpub\s+fn\s+([A-Za-z_][A-Za-z0-9_]*)\s*[<(]", node_code))
-    routes = sorted(
-        n for n, body in bodies[NODE_NODE].items() if n in node_pub and SLOT_PRIMITIVE_CALL.search(body)
-    )
-    if not routes:
+    # 5. #5778 -- timer and guard slots are counted where they are written.
+    node_files = sorted(rel for rel in stripped if rel.startswith(NODE_SRC + "/"))
+    writers = [
+        (rel, name)
+        for rel in node_files
+        for name, body in bodies[rel].items()
+        if SLOT_WRITER.search(body)
+    ]
+    if len(writers) < 2:
         errs.append(
-            f"{NODE_NODE}: no `pub fn` calls a timer or guard primitive -- the Rust `Node` "
-            "methods moved and this gate did not follow, which is the vacuous-gate class"
+            f"{NODE_SRC}: found {len(writers)} function(s) writing a timer or guard slot, "
+            "expected at least the timer and the guard primitive -- the slot writers moved "
+            "and this gate did not follow, which is the vacuous-gate class"
         )
-    for name in routes:
+    for rel, name in writers:
         stats["entry_points"] += 1
-        if SLOT_OBSERVER not in bodies[NODE_NODE][name]:
+        if not SLOT_OBSERVER_CALL.search(bodies[rel][name]):
             errs.append(
-                f"{NODE_NODE}:{line_of(node_code, f'fn {name}')}: `{name}` creates a timer or "
-                f"guard condition and never calls `{SLOT_OBSERVER})` -- the census would be "
-                "one callback slot short for it"
+                f"{rel}:{line_of(stripped[rel], f'fn {name}')}: `{name}` writes a timer or "
+                f"guard-condition slot and never calls `{SLOT_OBSERVER})` -- the census would "
+                "be one callback slot short for every route that reaches it"
             )
-    defined = set(SLOT_PRIMITIVE_DEF.findall(stripped[NODE_SPIN]))
-    for name in sorted(defined - SHARED_SLOT_PRIMITIVES.keys()):
-        errs.append(
-            f"{NODE_SPIN}:{line_of(stripped[NODE_SPIN], f'fn {name}')}: `{name}` is a new timer "
-            "or guard primitive, and nothing says who records its slot -- record at its "
-            "callers and list it in SHARED_SLOT_PRIMITIVES with them"
-        )
-    for name in sorted(SHARED_SLOT_PRIMITIVES.keys() - defined):
-        errs.append(
-            f"{NODE_SPIN}: `pub fn {name}` is listed in SHARED_SLOT_PRIMITIVES and no longer "
-            "exists -- drop the row"
-        )
+    writer_set = set(writers)
+    for rel in node_files:
+        for name, body in bodies[rel].items():
+            if (rel, name) not in writer_set and SLOT_OBSERVER_CALL.search(body):
+                errs.append(
+                    f"{rel}:{line_of(stripped[rel], f'fn {name}')}: `{name}` calls "
+                    f"`{SLOT_OBSERVER})` and writes no slot -- the slot it reaches is "
+                    "reported where it is written, so this counts it twice"
+                )
+    for rel, code in stripped.items():
+        if rel.startswith(NODE_SRC + "/"):
+            continue
+        for hook in RETIRED_SLOT_HOOKS + (SLOT_HOOK,):
+            for m in re.finditer(r"(?<!fn )\b" + re.escape(hook), code):
+                if rel == HOOKS and hook == SLOT_HOOK:
+                    continue  # its own definition's module may name it
+                errs.append(
+                    f"{rel}:{code.count(chr(10), 0, m.start()) + 1}: `{hook})` records a "
+                    "timer or guard slot at a route -- the executor primitive that writes "
+                    "the slot reports it already, so this counts it twice"
+                )
 
     return errs, stats
 
@@ -518,10 +517,16 @@ def self_test(files: dict[str, str]) -> None:
     if errs:
         raise Fail("selftest: the tree is not green, so the mutations prove nothing:\n  " + "\n  ".join(errs))
 
-    # 1. The guard-condition entry point stops calling its hook.
+    # 1. #5778 -- a shim records its guard condition itself again.
     m = dict(files)
-    drop_once(GUARD, m, "nros::census_hooks::on_guard_condition_create();")
-    red("guard hook call deleted", m, "nros_cpp_guard_condition_create")
+    drop_once(
+        GUARD,
+        m,
+        "match ctx.executor.register_guard_condition(wrapper) {",
+        "nros::census_hooks::on_guard_condition_create();\n    "
+        "match ctx.executor.register_guard_condition(wrapper) {",
+    )
+    red("C++ guard recorded at the route", m, "counts it twice")
 
     # 2. One of the seven declare variants stops calling the parameter hook.
     m = dict(files)
@@ -544,17 +549,6 @@ def self_test(files: dict[str, str]) -> None:
     arm_body = m[PARAMS].find("{\n", arm) + 2
     m[PARAMS] = m[PARAMS][:arm_body] + stmt + m[PARAMS][arm_body:]
     red("declare hook gated on the store", m, "only inside a feature-gated arm")
-
-    # 3. The one-shot timer entry stops calling its hook -- commented out, to
-    #    prove a comment is not a call.
-    m = dict(files)
-    drop_once(
-        TIMER,
-        m,
-        "nros::census_hooks::on_timer_create(nros::node_metadata::TimerKind::Oneshot, delay_ms);",
-        "// nros::census_hooks::on_timer_create(nros::node_metadata::TimerKind::Oneshot, delay_ms);",
-    )
-    red("oneshot hook commented out", m, "nros_cpp_timer_create_oneshot")
 
     # 4. The backend drops the QoS again -- the 2026-09 defect verbatim.
     m = dict(files)
@@ -594,13 +588,13 @@ def self_test(files: dict[str, str]) -> None:
     )
     red("recorder type named in the hooks", m, "MetadataRecorder")
 
-    # 7. A C entry point loses its hook: the group timer -- issue 1556 item 1.
+    # 7. #5778 -- the timer primitive stops reporting, with the call commented
+    #    out, to prove a comment is not a call.
     m = dict(files)
-    body_start = m[C_EXEC].find("fn rclc_executor_add_timer_in_group(")
-    call = m[C_EXEC].find("nros::census_hooks::on_timer_create(", body_start)
-    call_end = m[C_EXEC].find(";", call) + 1
-    m[C_EXEC] = m[C_EXEC][:call] + m[C_EXEC][call_end:]
-    red("C group timer unhooked", m, "rclc_executor_add_timer_in_group")
+    body_start = m[NODE_SPIN].find("fn register_timer_entry_with<")
+    call = m[NODE_SPIN].find("super::registration_observer::observe_callback_slot(", body_start)
+    m[NODE_SPIN] = m[NODE_SPIN][:call] + "// " + m[NODE_SPIN][call:]
+    red("timer primitive unobserved", m, "`register_timer_entry_with`")
 
     # 8. The C parameter server's one declare path loses its hook -- phase-491
     #    funnels every rclc declaration through it.
@@ -628,24 +622,38 @@ def self_test(files: dict[str, str]) -> None:
     red("Rust typed parameter builder unobserved", m, "`parameter_on`")
 
 
-    # 11. Issue 2985 -- a Rust `Node` guard method stops reporting its slot.
+    # 11. #5778 -- the guard primitive stops reporting.
     m = dict(files)
-    body_start = m[NODE_NODE].find("pub fn create_guard_condition<")
-    call = m[NODE_NODE].find("crate::executor::registration_observer::observe_callback_slot(", body_start)
-    call_end = m[NODE_NODE].find(");", call) + 2
-    m[NODE_NODE] = m[NODE_NODE][:call] + m[NODE_NODE][call_end:]
-    red("Rust guard condition unobserved", m, "`create_guard_condition`")
+    body_start = m[NODE_SPIN].find("pub fn register_guard_condition_on<")
+    call = m[NODE_SPIN].find("super::registration_observer::observe_callback_slot(", body_start)
+    call_end = m[NODE_SPIN].find(");", call) + 2
+    m[NODE_SPIN] = m[NODE_SPIN][:call] + m[NODE_SPIN][call_end:]
+    red("guard primitive unobserved", m, "`register_guard_condition_on`")
 
-    # 12. A new timer primitive appears on the executor with nobody recording
-    #     its slot.
+    # 12. A Rust `Node` method reports its slot again, as issue 2985 had it:
+    #     the primitive it calls reports it too.
     m = dict(files)
     drop_once(
-        NODE_SPIN,
+        NODE_NODE,
         m,
-        "    pub fn register_timer_oneshot<F>(",
-        "    pub fn register_timer_burst<F>(&mut self) {}\n    pub fn register_timer_oneshot<F>(",
+        "pub fn create_guard_condition<F>(",
+        "pub fn create_guard_condition<F>(",
     )
-    red("unlisted timer primitive", m, "`register_timer_burst`")
+    body_start = m[NODE_NODE].find("pub fn create_guard_condition<F>(")
+    open_at = m[NODE_NODE].find("{\n", body_start) + 2
+    m[NODE_NODE] = (
+        m[NODE_NODE][:open_at]
+        + "        crate::executor::registration_observer::observe_callback_slot(x);\n"
+        + m[NODE_NODE][open_at:]
+    )
+    red("Node guard method observes again", m, "counts it twice")
+
+    # 13. A new slot writer appears in `nros-node` with nobody reporting it.
+    m = dict(files)
+    m[NODE_NODE] += (
+        "\nfn register_timer_burst() { let _ = CallbackMeta { kind: EntryKind::Timer }; }\n"
+    )
+    red("unreported slot writer", m, "`register_timer_burst`")
 
 
 def main() -> int:

@@ -9,10 +9,11 @@
 //! carries no node — by that layer the owning node is resolved away — so a
 //! backend alone yields a census whose entities belong to no node.
 //!
-//! Four hooks close that: [`on_node_create`] opens a node and makes it current
+//! These close that: [`on_node_create`] opens a node and makes it current
 //! (`configure()` / `register()` declares one node's entities at a time, so a
-//! cursor is exact, not a guess); [`on_timer_create`] and
-//! [`on_guard_condition_create`] record a callback slot the backend never sees;
+//! cursor is exact, not a guess); a timer or guard condition, a callback slot
+//! the backend never sees, is reported by the executor primitive that writes
+//! the slot and recorded by `on_callback_slot`;
 //! [`on_param_declare`] records a parameter as the code declared it.
 //!
 //! # Why the hooks live HERE
@@ -153,60 +154,38 @@ pub fn on_node_create(_name: &str, _namespace: &str, _domain_id: u32) {
     }
 }
 
-/// A timer was registered on the executor.
+/// A timer or guard condition took a callback slot: one `timers[]` row.
+///
+/// Not called by any node API (#5778). The two `nros-node` executor primitives
+/// that write a timer or guard-condition slot report it through
+/// `registration_observer::observe_callback_slot`, and
+/// [`metadata_mode::listen_for_registrations`](crate::metadata_mode::listen_for_registrations)
+/// routes that report here, so the C, C++, declarative and imperative Rust
+/// routes, and a Rust caller of the public `Executor::register_*` forms, are
+/// counted once, in one place.
 ///
 /// Timers carry no name at the C and C++ ABIs (they are bound by function
-/// identity — `bind_timer<T, &T::method>`), so the recorded id is synthetic.
-/// That is fine: the count is what the executor sizing reads.
-///
-/// `kind` names the entry point (wall / clock / oneshot / in-group) so the
-/// census can tell a repeating timer from a one-shot delay; the period is
-/// recorded as the code passed it.
-#[inline]
-pub fn on_timer_create(_kind: crate::node_metadata::TimerKind, _period_ms: u64) {
-    #[cfg(any(
-        feature = "metadata-mode",
-        all(feature = "profile-mode", feature = "rmw-cffi")
-    ))]
-    {
-        let id = synthetic_id("timer");
-        #[cfg(feature = "metadata-mode")]
-        record(
-            crate::node_metadata::EntityKind::Timer,
-            _kind,
-            &id,
-            Some(_period_ms),
-        );
-        #[cfg(all(feature = "profile-mode", feature = "rmw-cffi"))]
-        profile::label_last(&id);
-    }
-}
-
-/// A guard condition was registered on the executor. One callback slot, same
-/// as a timer.
-///
-/// Recorded as `TimerKind::GuardCondition`: still a `timers[]` row (one slot
-/// each, which is what the sizing consumers count) but with
-/// `kind: "guard_condition"`, so the census does not read a guard as a timer of
-/// period 0.
-#[inline]
-pub fn on_guard_condition_create() {
-    #[cfg(any(
-        feature = "metadata-mode",
-        all(feature = "profile-mode", feature = "rmw-cffi")
-    ))]
-    {
-        let id = synthetic_id("guard");
-        #[cfg(feature = "metadata-mode")]
-        record(
-            crate::node_metadata::EntityKind::Timer,
-            crate::node_metadata::TimerKind::GuardCondition,
-            &id,
-            None,
-        );
-        #[cfg(all(feature = "profile-mode", feature = "rmw-cffi"))]
-        profile::label_last(&id);
-    }
+/// identity), so the row id is synthetic: `timer<seq>` / `guard<seq>`, from the
+/// executor's slot sequence, which the host profile labels its row with too.
+/// A guard condition is `TimerKind::GuardCondition`, so the census does not
+/// read it as a timer of period 0.
+#[cfg(feature = "metadata-mode")]
+pub(crate) fn on_callback_slot(
+    kind: crate::node_metadata::TimerKind,
+    seq: usize,
+    period_ms: Option<u64>,
+) {
+    let prefix = if matches!(kind, crate::node_metadata::TimerKind::GuardCondition) {
+        "guard"
+    } else {
+        "timer"
+    };
+    record(
+        crate::node_metadata::EntityKind::Timer,
+        kind,
+        &alloc::format!("{prefix}{seq}"),
+        period_ms,
+    );
 }
 
 /// A device event source was registered on the executor. One callback slot,
@@ -290,9 +269,10 @@ fn ensure_scope() {
     }
 }
 
-/// The synthetic id of an executor-side entity (`timer<n>`, `guard<n>`): ONE
-/// sequence shared by the census and the profile, so a profile run and a census
-/// run of the same image name every timer identically (phase-463 W7).
+/// The synthetic id of a device event source (`device<n>`): ONE sequence shared
+/// by the census and the profile, so a profile run and a census run of the same
+/// image name every device identically (phase-463 W7). A timer or guard
+/// condition takes its id from the executor's slot sequence instead (#5778).
 #[cfg(any(
     feature = "metadata-mode",
     all(feature = "profile-mode", feature = "rmw-cffi")

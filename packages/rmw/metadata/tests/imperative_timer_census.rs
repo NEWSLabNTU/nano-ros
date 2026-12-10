@@ -1,23 +1,25 @@
-//! Issue 2985: a timer or guard condition Rust code creates through a `Node`
-//! method reaches the census.
+//! Issues 2985 and #5778: a timer or guard condition Rust code creates reaches
+//! the census, whichever route created it.
 //!
 //! Timers and guard conditions never touch the RMW, so the census counts a
-//! callback slot for one only when a hook reports it. The C, C++ and
-//! declarative Rust routes call `census_hooks::on_timer_create` /
-//! `on_guard_condition_create`. The imperative Rust routes
-//! (`Node::create_guard_condition` and the `Node::create_timer_*` family) live
-//! in `nros-node`, below those hooks, and recorded nothing, so a census of
-//! Rust code that created one that way was a slot short: `ExecutorFull` at
-//! boot on an image sized from it.
+//! callback slot for one only when something reports it. The two executor
+//! primitives that write such a slot (`register_timer_entry_with`,
+//! `register_guard_condition_on`) report it, and nothing else does, so every
+//! route -- the C, C++ and declarative shims, the Rust `Node` methods and a Rust
+//! caller of the public `Executor::register_*` forms -- is counted once.
 //!
-//! This drives every one of those `Node` methods on an executor opened over
-//! the transport-free `metadata` backend and reads the sidecar the census is
-//! built from: each is one `timers[]` row, of its own kind, recorded once.
+//! These drive every `Node` method, and every public primitive called
+//! directly, on an executor opened over the transport-free `metadata` backend,
+//! and read the sidecar the census is built from: one `timers[]` row each, of
+//! its own kind.
 
 use nros::{TimerClockSource, TimerDuration};
 
 // The posix C port DEFINES the `nros_platform_*` symbols the executor calls.
 extern crate nros_platform_cffi as _;
+
+/// The recorder is process-global, so the tests here take turns.
+static RECORDER: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// The `"kind"` of every row of every node's `"timers"` array, in order.
 fn timer_kinds(json: &str) -> Vec<String> {
@@ -55,6 +57,7 @@ fn timer_kinds(json: &str) -> Vec<String> {
 
 #[test]
 fn imperative_rust_timers_and_guards_reach_the_census() {
+    let _turn = RECORDER.lock().unwrap_or_else(|e| e.into_inner());
     let _ = nros_rmw_metadata::nros_rmw_metadata_register();
     nros::metadata_mode::reset();
     // What `begin_node` does on a census run's first node; this test has no
@@ -106,12 +109,14 @@ fn imperative_rust_timers_and_guards_reach_the_census() {
 
     let mut kinds = timer_kinds(&json);
     kinds.sort();
+    // A kind is derived from what the primitive was handed: one-shot, then a
+    // group, then the clock (`Steady` is the wall).
     let mut want = vec![
-        "clock",
-        "clock",
         "guard_condition",
         "in_group",
+        "in_group",
         "oneshot",
+        "wall",
         "wall",
         "wall",
         "wall",
@@ -120,5 +125,44 @@ fn imperative_rust_timers_and_guards_reach_the_census() {
     assert_eq!(
         kinds, want,
         "one row per Rust timer and guard condition, each of its own kind: {json}"
+    );
+}
+
+/// #5778 -- a Rust caller of the public primitives, not a `Node` method, is
+/// counted too: before, only the routes that recorded at their own call site
+/// were, so this image's census was four slots short.
+#[test]
+fn a_rust_caller_of_the_executor_primitives_reaches_the_census() {
+    let _turn = RECORDER.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = nros_rmw_metadata::nros_rmw_metadata_register();
+    nros::metadata_mode::reset();
+    nros::metadata_mode::listen_for_registrations();
+
+    let config = nros::ExecutorConfig::new("").rmw("metadata");
+    let ms = TimerDuration::from_millis;
+    let mut executor = nros::Executor::open(&config).expect("the metadata backend must open");
+    let _ = executor
+        .node_builder("direct")
+        .build()
+        .expect("node direct registers");
+    executor.register_timer(ms(10), || {}).expect("timer");
+    executor
+        .register_timer_on_clock(ms(20), TimerClockSource::Ros, || {})
+        .expect("timer on a clock");
+    executor
+        .register_timer_oneshot(ms(30), || {})
+        .expect("oneshot");
+    let _ = executor.register_guard_condition(|| {}).expect("guard");
+
+    let export = nros::node_metadata::SourceMetadataExport::new("fixture_pkg", "direct")
+        .executable("direct")
+        .language("rust");
+    let json = nros::metadata_mode::to_json(&export).expect("serialize");
+    let mut kinds = timer_kinds(&json);
+    kinds.sort();
+    assert_eq!(
+        kinds,
+        vec!["clock", "guard_condition", "oneshot", "wall"],
+        "one row per primitive call, counted once: {json}"
     );
 }
