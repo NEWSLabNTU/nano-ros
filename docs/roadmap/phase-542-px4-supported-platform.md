@@ -2,10 +2,11 @@
 
 **Tracking:** #5847
 
-**Status (2026-11-10). OPEN: W0 ruled (user, 2026-11-07); W1 landed with #3169 (2026-11-07); W3 done 2026-11-10 (PR #3410); W4 is unblocked; W5 code side done 2026-11-10 (the uORB cell is Runtime in its own lane), its seven-run acceptance counts from its merge.**
-W0.1 and W0.2 are applied on #3169: host + manual reads "Boots, manual", and
-the `px4-sitl` row states `flavour = "no_std"`, which `check-flavour-lanes`
-checks. W0.3 (a real Runtime cell, so the DDS domain window narrows) is W5's. Implements the 2026-11-06 revision of
+Progress: see the tracking issue #5847
+
+History (2026-11-07): the user ruled W0.
+
+Implements the 2026-11-06 revision of
 [RFC-0039](../design/0039-px4-integration-architecture.md), whose D1 states
 what "PX4 supported" means in RFC-0114 D10 status words: PX4 SITL reads
 **Verified on host (daily)**, and Pixhawk hardware reads **Boots on hardware,

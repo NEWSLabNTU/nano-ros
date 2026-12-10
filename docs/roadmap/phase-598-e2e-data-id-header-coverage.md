@@ -2,7 +2,8 @@
 
 **Tracking:** #6036
 
-**Status (2026-12-03). OPEN: the RFC amendment is ruled; no work item started.**
+Progress: see the tracking issue #6036
+
 Implements the "Data ID and header coverage" amendment of
 [RFC-0028](../design/0028-e2e-safety-protocol-integration.md) §7 (2026-12-03).
 The second of three pieces split from GitHub #5310 (E2E protection gaps for safety

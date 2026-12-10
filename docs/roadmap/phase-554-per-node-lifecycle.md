@@ -2,8 +2,9 @@
 
 **Tracking:** #5871
 
-**Status (2026-11-12). OPEN: every RFC-0128 question is ruled; no
-implementation item has started.** This phase is the work for
+Progress: see the tracking issue #5871
+
+This phase is the work for
 [RFC-0128](../design/0128-per-node-lifecycle.md): REP-2002 lifecycle as stock
 ROS 2 does it, one machine per managed node under the node's own name. Every
 question was ruled on 2026-11-12 ("Take your advice on lifecycle questions",

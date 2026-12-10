@@ -2,30 +2,20 @@
 
 **Tracking:** #5820
 
-**Status (2026-11-01, latest). W3 done (W3a + W3b).** A contract's declared
-ingress now reaches `rmw_subscription_options_t::ingress_rate_mhz` on every
-surface, through the sizing descriptor, and a nano-ros image was measured paced
-by the agent (10.34 Hz against a 100 Hz publisher). The declarative Rust
-`Component`, which first measured unpaced because it handed the backend no
-bound, is paced too since issue 2208. W1 and W2 are still deferred.
+Progress: see the tracking issue #5820
 
-**Status (2026-11-01, later). W3a done; W3b open.** The maintainer chose the
-guarded request. The agent's `max_bytes_per_second` was measured: it bounds the
-rate, it ages each sample by one period, and it stops the stream when its
-bucket is smaller than one sample. The XRCE backend now derives it from
-`rmw_subscription_options_t::ingress_rate_mhz` behind three guards. W3b
-carries a subscription's declared ingress into that field. W1 and W2 are still
-deferred.
+History (2026-11-01): the maintainer chose the guarded request for W3. The
+agent's `max_bytes_per_second` was measured: it bounds the rate, it ages each
+sample by one period, and it stops the stream when its bucket is smaller than
+one sample.
 
-**Status (2026-11-01). W4 done; W1-W3 still deferred.** The maintainer took
-W4 out of the deferral. `just xrce agent <locator | leaf[:image]>` starts the
-provisioned agent on the locator a domain or an image states, the READMEs use
-it, and `check-xrce-agent-invocations` keeps hand-typed agent commands out.
+History (2026-11-01): the maintainer took W4 out of the deferral.
 
-**Status (2026-10-26). Deferred by the maintainer; nothing started.** Every
-item waits for a reason to start: W1 for a shared router, W2 for a maintainer
-to file it, W3 and W4 for XRCE work to be prioritised. This
-phase owns the work that lands on the host-side process a device talks
+History (2026-10-26): the maintainer deferred the phase: W1 waits for a shared
+router, W2 for a maintainer to file it, W3 and W4 for XRCE work to be
+prioritised.
+
+This phase owns the work that lands on the host-side process a device talks
 through, rather than on the device: `rmw_zenohd` for zenoh and
 `MicroXRCEAgent` for XRCE. Neither is shipped by nano-ros. The router is ROS's
 own (RFC-0075) and the agent is provisioned by `nros setup --tool xrce-agent`.

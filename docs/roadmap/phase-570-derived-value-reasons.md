@@ -2,8 +2,8 @@
 
 **Tracking:** #5923
 
-**Status (2026-11-17). OPEN: W1–W4 are open, and nothing is built yet. The
-user approved the design on 2026-11-17.**
+Progress: see the tracking issue #5923
+
 Split out of [phase-569](phase-569-discoverability.md) W3 by the review of
 2026-11-17, because it changes the producers of the sizing descriptor, not
 discovery. It implements the reason column of

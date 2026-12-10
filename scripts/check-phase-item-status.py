@@ -35,6 +35,9 @@ Rules:
    W11e), carries `**Tracking:** #N` under its title, and from then on the
    tracking issue is the only live status (user ruling, 2026-12-02). So:
    - its work items carry NO `- **Status:**` line (rules 1-3 do not apply);
+   - it carries NO prose status either, bold or plain (`**Status (...)**`,
+     `Status: ...`), and exactly one `Progress: see the tracking issue #N`
+     line naming its tracking issue (manager ruling 2026-12-10);
    - its Tracking line matches docs/issues/MIGRATED.jsonl's line for its
      phase, `{"phase": N, "number": M}` (a work item's line, which also
      names an `item`, is not a phase's);
@@ -78,7 +81,7 @@ def judge_doc(text, archived):
     """(unmarked item ids, hard errors)."""
     unmarked, errors = [], []
     if phase_doc.is_mapped(text):
-        return unmarked, phase_doc.mapped_item_errors(text)
+        return unmarked, phase_doc.mapped_item_errors(text) + phase_doc.mapped_doc_errors(text)
     for wid, body in items(text):
         lines = STATUS_RE.findall(body)
         if not lines:
@@ -163,6 +166,7 @@ def judge(root, mirror="load"):
 
 
 def self_test():
+    PTR = lambda n: phase_doc.PROGRESS_LINE.format(n=n)  # noqa: E731
     def tree(files):
         d = tempfile.mkdtemp(prefix="phase-status-selftest-")
         for rel, text in files.items():
@@ -201,7 +205,8 @@ def self_test():
         ("line outside any item", {active: doc.format(a=ok, b="text")}, 1),
     ]
     # Rule 4: a mapped doc (phase-596 W11e).
-    mapped = "# Phase 901\n\n**Tracking:** #7\n\n### W1 -- a\n\n{a}\n### W2 -- b\n\ntext\n"
+    mapped = ("# Phase 901\n\n**Tracking:** #7\n\n" + PTR(7) + "\n\n"
+              "### W1 -- a\n\n{a}\n### W2 -- b\n\ntext\n")
     mig = os.path.join("docs", "issues", "MIGRATED.jsonl")
     line7 = '{"phase": 901, "number": 7, "title": "t"}\n'
     item8 = '{"phase": 901, "item": "W1", "number": 8, "title": "w"}\n'
@@ -219,6 +224,24 @@ def self_test():
          {active: mapped.format(a="x"), mig: item8}, 1),
         ("MIGRATED maps a phase no doc carries", {active: doc.format(a=ok, b=ok), mig: line7}, 1),
         ("archived mapped doc", {archived: mapped.format(a="x"), mig: line7}, 0),
+        # The doc-level rule (manager ruling 2026-12-10).
+        ("mapped, a bold dated status paragraph",
+         {active: mapped.format(a="x").replace("Progress:", "**Status (2026-12-01). OPEN.**\n\nProgress:"),
+          mig: line7}, 1),
+        ("mapped, a bold status field",
+         {active: mapped.format(a="**Status**: In progress"), mig: line7}, 1),
+        ("mapped, a plain status line in an item",
+         {active: mapped.format(a="Status: written (2026-11-12). The text."), mig: line7}, 1),
+        ("mapped, no Progress line",
+         {active: mapped.format(a="x").replace(PTR(7) + "\n\n", ""),
+          mig: line7}, 1),
+        ("mapped, the Progress line names another issue",
+         {active: mapped.format(a="x").replace(PTR(7), PTR(9)), mig: line7}, 1),
+        ("mapped, a History note and a word starting with Status mid-line",
+         {active: mapped.format(a="History (2026-11-06): the user ruled B. Status quo."),
+          mig: line7}, 0),
+        ("an unmapped doc may keep its prose status",
+         {active: doc.format(a=ok, b=ok).replace("# Phase 901\n", "# Phase 901\n\n**Status (x). y.**\n")}, 0),
     ]
 
     class FakeMirror:

@@ -2,7 +2,9 @@
 
 **Tracking:** #5828
 
-**Status (2026-11-03). OPEN — W0 done (fallback not taken), W1 landed (with W9 step 1), W2 landed, W3 landed, W4 landed, W5 landed (the NuttX make road is a guest road, Ruling R36), W6 landed (every hooked road re-takes its census in the build, issue 2237 resolved).** Implements
+Progress: see the tracking issue #5828
+
+Implements
 [RFC-0120](../design/0120-nros-configure-one-resolver.md) D1 to D7, D9 and
 the driven and hooked rows of D8. Meets
 [RFC-0094](../design/0094-resolve-before-configure.md) A3 as originally

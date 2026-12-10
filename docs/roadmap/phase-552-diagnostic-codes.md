@@ -2,8 +2,9 @@
 
 **Tracking:** #5868
 
-**Status (2026-11-18). IN PROGRESS: W1, W2, W3 and W4 done; W5 started (six codes on
-the first-build paths); W6 open.** Work for
+Progress: see the tracking issue #5868
+
+Work for
 [RFC-0129](../design/0129-diagnostic-codes.md).
 
 The user rulings of 2026-11-12, relayed by the manager session:

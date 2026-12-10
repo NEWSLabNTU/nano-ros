@@ -2,18 +2,15 @@
 
 **Tracking:** #5839
 
-**Status (2026-11-12): W8 ruled.** Linux, Zephyr native_sim and ThreadX Linux
-are `cadence = "daily"`; `merge-runtime.yml` is a dispatch-only measurement
-tool. W8 items 1, 6 and the cadence gate have landed, and 2 to 5 are open
-(see W8).
+Progress: see the tracking issue #5839
 
-**Status (2026-11-06). W3 done; W4 next.** W0 answered (issue 2253 fixed on
-the way, #3106). W1 merged (#3107). W0.b done: C (#3112), C++ (#3120), Rust
-(#3124). W2 merged (#3125). W3: the pilot (#3129) moves the FreeRTOS pairs.
-After the builder fan-out (#3142) and the shared jobserver pool (#3159), the
-final re-measure is -7.7 % wall clock and -20 % CPU. That is under the 10 %
-bar, and the maintainer had ruled (2026-11-05) that the phase proceeds after
-one re-measure whatever it shows.
+History (2026-11-12): W8 ruled: Linux, Zephyr native_sim and ThreadX Linux are
+`cadence = "daily"`; `merge-runtime.yml` is a dispatch-only measurement tool.
+
+History (2026-11-05): the maintainer ruled that the phase proceeds after one
+re-measure whatever it shows; the re-measure read -7.7 % wall clock and
+-20 % CPU, under the 10 % bar.
+
 Implements [RFC-0122](../design/0122-behaviour-bringups-road-witnesses-cadence-backed-ci.md)
 D1 to D9, with its amendments to RFC-0026, RFC-0051, RFC-0061, RFC-0066,
 RFC-0114 and RFC-0121 D8.
@@ -803,7 +800,7 @@ cadence gate, the header fixes and the `merge` lane; merge-runtime.yml is
 dropped or made dispatch-only." The coordinator picked dispatch-only, so the
 workflow stays as a re-measurement tool.
 
-**Status (2026-11-13), #3665 (merged; replaced the closed #3594).** Items 1 (as dispatch-only), 6 and the cadence
+Items 1 (as dispatch-only), 6 and the cadence
 gate landed. Items 2 to 5 are open.
 
 - **1 (landed, dispatch-only).** `.github/workflows/merge-runtime.yml`, job
@@ -875,7 +872,7 @@ gate landed. Items 2 to 5 are open.
   Linux are `cadence = "daily"`. The Linux row needs no `nightly_token`: its
   daily lane is run-matrix.yml's tier 1.
 
-**Status (2026-11-13): the Zephyr template copy-out is daily.** User ruling,
+User ruling,
 verbatim: "Do Zephyr template check daily". `gate.yml`'s
 `check-template-copy-out-zephyr` (the `zephyr` part, issue 2219) runs on
 `schedule` (02:00 UTC daily) and `workflow_dispatch`, not `merge_group`. The

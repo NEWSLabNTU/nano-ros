@@ -2,8 +2,9 @@
 
 **Tracking:** #5977
 
-**Status (2026-11-18). OPEN: design in review; no item started. Owner: nros
-241.** Implements [RFC-0139](../design/0139-device-ports.md): accelerators,
+Progress: see the tracking issue #5977
+
+Implements [RFC-0139](../design/0139-device-ports.md): accelerators,
 cameras and other job devices as executor event sources, behind a C port ABI
 that board packages implement and an opt-in companion package that node
 authors use. The ROS-counterpart user API is unchanged.

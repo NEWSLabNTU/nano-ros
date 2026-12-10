@@ -2,13 +2,8 @@
 
 **Tracking:** #5830
 
-**Status (2026-11-05). OPEN — W1 (the measurement), W2 (the gates and the
-sync warning), W3 (the generated launch file) and W4 (the workspace scaffold
-and the node rung) done; W5 step 1 (the design: the generated entry drops its
-selection package, an owned entry keeps a renamed adapter) done; W5 step 2
-(its implementation, with section sizes measured identical) in review; W5
-step 3 measured (finding 3 already holds on the workspace road; finding 4
-open).**
+Progress: see the tracking issue #5830
+
 Implements [RFC-0121](../design/0121-workspace-first-project-layout.md) D1 to
 D8, with its amendments to RFC-0098, RFC-0116 D6, RFC-0026/0066, RFC-0100,
 RFC-0118 D2, RFC-0120, and RFC-0004 (W7 step 10).
@@ -978,8 +973,6 @@ replacement.
 
 **Acceptance:** W1's table has every row marked deleted or kept-with-reason;
 `just ci gate` and `just ci matrix` green after the last step.
-
-**Status (2026-12-02): steps 1, 2 and 3 done.**
 
 - **Step 1 (done).** Re-measured before deleting: `git grep
   'metadata\.nros\.deploy' -- '*Cargo.toml'` finds no tracked manifest, and

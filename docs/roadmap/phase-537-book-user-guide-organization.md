@@ -2,7 +2,8 @@
 
 **Tracking:** #5844
 
-**Status (2026-11-05). OPEN — W0 (the charter's tooling) first.**
+Progress: see the tracking issue #5844
+
 Implements [RFC-0124](../design/0124-book-user-guide-organization.md): its
 fifteen Principles, four Topic levels, D1 to D12 and the table of contents in
 its Appendix A. Follows [phase-532](phase-532-two-books-by-audience.md), whose

@@ -2,13 +2,9 @@
 
 **Tracking:** #5854
 
-**Status (2026-11-10). OPEN. W1 done; W2 reaches `nsh>` with the UART DMA
-of the console and two telemetry ports off (one Renode DMA defect); the whole
-spike is now scripted (see "Reproducing the spike"). W3: the `mm_free` fault is
-confirmed as the module's main-task stack (issue 2398) and gone with both
-thread stacks raised; nano-ros publishes and stock PX4 reads it, and since
-issue 2403's fix (a uORB subscription held by pointer, not by a per-task-group
-fd) the subscription half receives `vehicle_status` too.** A time-boxed spike (about
+Progress: see the tracking issue #5854
+
+A time-boxed spike (about
 three working days). It decides the board and emulator for first-class PX4
 support. It writes no RFC and changes no shipped code: the RFC amendment and
 the implementation phase are drafted from its findings, after the maintainer

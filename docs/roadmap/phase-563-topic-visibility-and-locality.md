@@ -2,10 +2,7 @@
 
 **Tracking:** #5912
 
-**Status (2026-12-04). OPEN.** W0 DONE; W2 (Tier 1, opt-in per image) IN
-PROGRESS: zenoh, XRCE and `from_intra_process` done, Cyclone DDS next; W1, W3
-and W4 BLOCKED on the rlm release that ships `visibility`, `closed` and
-`locality()`.
+Progress: see the tracking issue #5912
 
 Implements [RFC-0125](../design/0125-topic-visibility-and-locality.md).
 Opened by phase-555 W3: the RFC had decisions and W0 done but no phase. Tier 1

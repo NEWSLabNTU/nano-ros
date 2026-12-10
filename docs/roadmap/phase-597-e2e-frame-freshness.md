@@ -2,7 +2,9 @@
 
 **Tracking:** #6031
 
-**Status (2026-12-03). OPEN: W1, W2 and W2b in review; W3 not started.** Implements the
+Progress: see the tracking issue #6031
+
+Implements the
 "Per-frame freshness" amendment of
 [RFC-0028](../design/0028-e2e-safety-protocol-integration.md) §7 (2026-12-03). The first
 of three pieces split from GitHub #5310 (E2E protection gaps for safety consumers);

@@ -2,8 +2,7 @@
 
 **Tracking:** #5896
 
-**Status (2026-11-17). OPEN: W1 to W6 done; W7 (Zephyr's second board)
-and W8 (a derived `nightly_token`) open.**
+Progress: see the tracking issue #5896
 
 User ruling, 2026-11-13, verbatim: "Have results per board instead of per
 platform family".

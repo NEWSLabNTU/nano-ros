@@ -2,7 +2,9 @@
 
 **Tracking:** #5998
 
-**Status (2026-11-22). PROPOSED: not started, no owner.** Implements the part of
+Progress: see the tracking issue #5998
+
+Implements the part of
 [RFC-0071 D20](../design/0071-rmw-backend-descriptor.md#amendment-2026-11-20-an-owned-entry-with-several-executables-d20)
 that Zephyr does not have yet: an owned entry may build several programs, and
 the run chooses one. phase-583 gave that to the native and RTOS carrier roads.

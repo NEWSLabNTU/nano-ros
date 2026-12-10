@@ -2,8 +2,9 @@
 
 **Tracking:** #5966
 
-**Status (2026-11-18). OPEN: the user approved the phase on 2026-11-18; W1–W11
-are assigned and nothing is built yet.** Filed from a survey the user asked for on 2026-11-18: how Rust/cargo,
+Progress: see the tracking issue #5966
+
+Filed from a survey the user asked for on 2026-11-18: how Rust/cargo,
 Arduino, PlatformIO, ESP-IDF, Zephyr, Embassy/probe-rs and vendor tools (TI
 SysConfig, STM32CubeMX, nRF Connect for VS Code, Segger SystemView, Percepio
 Tracealyzer) deliver their user experience, and where nano-ros falls short.

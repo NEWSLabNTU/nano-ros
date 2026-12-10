@@ -2,27 +2,11 @@
 
 **Tracking:** #5816
 
-**Status (2026-11-10, later). H10 done; #2387 resolved and archived.** With nano-ros's fix (the parameter service sets built in place and carved one per declared node, eDMA v3 channels quiesced at boot) and a heap that holds them, the island's image with parameter services on reads VERDICT PASS on the board (`i2387-h2`, heap peak 119,648 B, main 15,164 of 16,384 B) and on the QEMU island (`i2387-q1`); native and native_sim build and boot with them. The board image cannot carry them within its own budgets (heap floor, trace buffer), so the island keeps them off there; H10 has the numbers.
+Progress: see the tracking issue #5816
 
-**Status (2026-11-10). Issue 0880 closed; H10 measured and still open.** The island's board image uses both TCMs (ITCM 18,108 B, DTCM 117,984 of 131,072 B) with SRAM at 80.25 %, so 0880 is archived with the numbers. H10's image with parameter services on does not boot on the board or the QEMU island: main overflows at 16 KiB while the services register, and on the board a larger main leaves the session unopened. Filed as #2387; the island keeps the services off.
-
-**Status (2026-11-09). Issues 1806 and 0913 closed on the S32K344.** One
-late-join act (`z1806-lj1`) and one free-form session (`w1`, Autoware's
-planning simulator, the island gateway without its liveliness ACL) on the
-island's `build-board` image (island 04fd11e, nano-ros ac23c0155b). Both
-issues are archived with their numbers; #2366 is filed for the late-joiner
-cases #1806 left out.
-
-**Status (2026-11-01). H5 closed: Orin SPE is not supported for now.** The
-maintainer closed every Orin SPE work item, so H5.1 and H5.2 are closed with no
-work done, and [phase-418](archived/phase-418-orin-safety-island-and-spe.md) is
-archived. H1-H4 still wait on hardware.
-
-**Status (2026-10-26). Batch A done; H1-H5 blocked on hardware.** One S32K344
-board (MR-CANHUBK344) is on a bench. Batch A ("Batches", below) closed H6-H9 on
-it: H6 from existing board runs, and H7, H8 and H9 in one bench session on
-2026-10-26. Issues 1799 and 0902 are archived. The session filed 2077 and
-2078. H1-H5 still wait on hardware this bench does not have.
+History (2026-11-01): the maintainer closed every Orin SPE work item, so H5
+(H5.1 and H5.2) closed with no work done, and
+[phase-418](archived/phase-418-orin-safety-island-and-spe.md) is archived.
 
 Each item is a measurement whose code has landed and whose host or emulator
 evidence is recorded in the phase it came from. Only the silicon number is

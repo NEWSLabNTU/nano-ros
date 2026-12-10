@@ -2,9 +2,9 @@
 
 **Tracking:** #5991
 
-**Status (2026-11-22). OPEN: design ruled by the user (all four
-[RFC-0114 D13](../design/0114-board-support-registry-primitives.md#amendment-2026-11-22-d13--a-boards-status-is-what-ran-collected-automatically)
-decisions as recommended); W1, W2 done, W3/W5 in progress. Owner: nros 243.** Implements RFC-0114 D13, whose goal
+Progress: see the tracking issue #5991
+
+Implements RFC-0114 D13, whose goal
 is the user's: no manual maintenance of board status.
 - a test's board is collected from the coordinate it resolves, with no
   annotation, into one results file per run;

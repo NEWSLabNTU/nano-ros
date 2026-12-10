@@ -2,9 +2,9 @@
 
 **Tracking:** #6012
 
-**Status (2026-12-03). OPEN: W1-W4, W3b and W6 are done (W4 under the
-reversed Q3: a sound per-cycle bound, RFC-0143 D3b, ruled 2026-12-02); W5 is
-BLOCKED (deferred on its measurement), and issue 2658 stays open with it.** Implements
+Progress: see the tracking issue #6012
+
+Implements
 [RFC-0143](../design/0143-stack-walk-precision.md). Closes
 [issue 2550](../issues/archived/2550-stack-walk-order-dependent-under-cycles.md) and
 [issue 2658](../issues/2658-stack-floor-walk-over-estimates-graph-and-param-images.md).
