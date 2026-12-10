@@ -134,6 +134,16 @@ pub struct ImageBlock {
     /// enters the SystemModel.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub framework: Option<String>,
+    /// Issue #6092 -- the Zephyr line (`3.7`, `4.4`) this image builds on, one
+    /// of its board's `[board.zephyr] lines`. `nros configure` and `nros
+    /// build` both resolve the line's store workspace (and so its SDK) from
+    /// it, so a build dir stays on one tree across the two. Absent: the line
+    /// is chosen as before (`$NROS_ZEPHYR_VERSION`, else the board's
+    /// default). A line the board does not list, a non-Zephyr board, an
+    /// exported `NROS_ZEPHYR_VERSION` on another line and a named tree on
+    /// another line are refused at planning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zephyr_line: Option<String>,
     // RFC-0144 D2.
     /// How the image is linked on a cross Linux board: `static` (the default,
     /// a self-contained ELF) or `dynamic` (against the device's C library,
@@ -627,6 +637,7 @@ impl ImageBlock {
         ImageBlock {
             board: pick(&self.board, &base.board),
             framework: pick(&self.framework, &base.framework),
+            zephyr_line: pick(&self.zephyr_line, &base.zephyr_line),
             link: self.link.or(base.link),
             // Issue 2520 -- never inherited: the reason is about THIS image's
             // declarations, and a shared one would state it for images that
@@ -802,6 +813,28 @@ mod tests {
 
     fn parse(src: &str) -> ImageBlock {
         toml::from_str(src).expect("parses")
+    }
+
+    /// Issue #6092 -- `zephyr_line` parses, and folds over `[image_defaults]`
+    /// like any scalar: the image's own replaces the base's.
+    #[test]
+    fn zephyr_line_parses_and_folds_as_a_scalar() {
+        let base = parse("zephyr_line = \"3.7\"\n");
+        assert_eq!(
+            parse("zephyr_line = \"4.4\"\n")
+                .with_base(&base)
+                .zephyr_line
+                .as_deref(),
+            Some("4.4")
+        );
+        assert_eq!(
+            parse("board = \"b\"\n")
+                .with_base(&base)
+                .zephyr_line
+                .as_deref(),
+            Some("3.7")
+        );
+        assert_eq!(parse("board = \"b\"\n").zephyr_line, None);
     }
 
     /// phase-445 W6 - the APP rung parses, and MERGES like `args` rather than
