@@ -271,6 +271,10 @@ pub fn resolve_rmw_in(scan: &ScanResult, declared: &str) -> Result<ResolvedRmwIn
         .map_err(|e| fail(format!("read {}: {e}", descriptor_path.display())))?;
     let origin = descriptor_path.display().to_string();
     let d = parse_rmw_descriptor(&text, &origin).map_err(fail)?;
+    // phase-601 W11: a malformed `[rmw.realtime]` profile stops selection here,
+    // where every backend (in-tree or not) is read, rather than surfacing
+    // later as a conformance check that cannot read its input.
+    crate::transport_profile::parse_rmw_realtime(&text, &origin).map_err(fail)?;
 
     // The same convention half `build.rs` applies to an in-tree descriptor, and
     // the same refusal of a restatement that disagrees (RFC-0087 D4).
