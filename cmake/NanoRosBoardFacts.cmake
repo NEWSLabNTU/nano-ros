@@ -34,6 +34,8 @@ include("${CMAKE_CURRENT_LIST_DIR}/NanoRosImageEnv.cmake")
 # (zephyr/CMakeLists.txt, right after nros_cargo_build.cmake), so a
 # `COMMAND nros_resolve_cli` guard would skip on exactly the lane that needs it.
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCodegenCore.cmake")
+# #6045 -- `nros_cmake_cc_rows`.
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosCrossCc.cmake")
 # issue 1263 -- the checkout this file belongs to, for `--nano-ros-path`.
 # Resolved here, at file scope: inside the function CMAKE_CURRENT_LIST_DIR
 # names the CALLER. The CLI otherwise searches upward from the entry dir, which
@@ -311,6 +313,18 @@ function(nros_board_facts_env _target)
     # rows on a board with no facts to carry.
     nros_image_env_attach("${_target}")
     nros_resolve_board_facts()
+    # #6045 -- and cc-rs's C toolchain, CMake's own, on every cross image:
+    # before the early return, because a board with no facts still has a
+    # toolchain file.
+    _nros_resolve_rust_target(_nros_cc_triple)
+    nros_cmake_cc_rows(_nros_cc_rows "${_nros_cc_triple}")
+    if(_nros_cc_rows)
+        if(NOT COMMAND corrosion_set_env_vars)
+            message(FATAL_ERROR "nros_board_facts_env(${_target}): Corrosion not loaded")
+        endif()
+        nros_corrosion_env_target("${_target}" _nros_cc_target)
+        corrosion_set_env_vars(${_nros_cc_target} ${_nros_cc_rows})
+    endif()
     if(NROS_BOARD_FACTS_ENV STREQUAL "")
         return()
     endif()
@@ -361,6 +375,81 @@ function(_nros_board_facts_flush)
     foreach(_t IN LISTS _targets)
         if(TARGET "${_t}")
             nros_board_facts_env("${_t}")
+        endif()
+    endforeach()
+endfunction()
+
+# nros_board_c_flags(<target> <INTERFACE|PUBLIC|PRIVATE>)
+#
+# #6046 -- the board's C include directories and defines, on a CMake target.
+# `nros dev image board-facts` delivers `[board.c] include_dirs` / `defines`
+# (then the project's `[board_config.<board>]` ones) as the NROS_INCLUDE_DIRS
+# and NROS_DEFINES rows, separated by ASCII 31 (a byte neither a path nor a
+# define value holds). The cc-rs half of the image reads the same two rows
+# (`nros_cc_flags::board_c_flags`), so a vendor header the kernel includes
+# resolves the same way in both halves, from one statement on the board.
+#
+# A row holding `;` never gets here: a cmake list cannot carry it, and
+# `nros_resolve_board_facts` refuses it by name (issue 2200).
+function(nros_board_c_flags _target _scope)
+    nros_resolve_board_facts()
+    nros_board_c_split("${NROS_BOARD_FACTS_ENV}" _dirs _defs)
+    if(_dirs)
+        target_include_directories(${_target} ${_scope} ${_dirs})
+        message(STATUS "nano-ros: board C include dirs -> ${_target}: ${_dirs}")
+    endif()
+    if(_defs)
+        target_compile_definitions(${_target} ${_scope} ${_defs})
+        message(STATUS "nano-ros: board C defines -> ${_target}: ${_defs}")
+    endif()
+endfunction()
+
+# nros_board_c_split(<facts rows> <out dirs> <out defines>)
+#
+# The two `[board.c]` rows of a board-facts list, as cmake lists. Pure (no
+# target), so `tests/cmake-board-c-toolchain-tests.sh` runs it in script mode.
+function(nros_board_c_split _facts _out_dirs _out_defs)
+    string(ASCII 31 _us)
+    set(_dirs "")
+    set(_defs "")
+    foreach(_row IN LISTS _facts)
+        if(_row MATCHES "^NROS_INCLUDE_DIRS=(.*)$")
+            string(REPLACE "${_us}" ";" _dirs "${CMAKE_MATCH_1}")
+            list(REMOVE_ITEM _dirs "")
+        elseif(_row MATCHES "^NROS_DEFINES=(.*)$")
+            string(REPLACE "${_us}" ";" _defs "${CMAKE_MATCH_1}")
+            list(REMOVE_ITEM _defs "")
+        endif()
+    endforeach()
+    set(${_out_dirs} "${_dirs}" PARENT_SCOPE)
+    set(${_out_defs} "${_defs}" PARENT_SCOPE)
+endfunction()
+
+# nros_board_c_flags_deferred(<target> <scope>)
+#
+# `nros_board_c_flags` at the end of the top-level scope, once per target, for
+# the reason `nros_board_facts_env_deferred` gives: the platform module runs
+# before the configure knows its deploy.
+function(nros_board_c_flags_deferred _target _scope)
+    set_property(GLOBAL APPEND PROPERTY NROS_BOARD_C_TARGETS "${_target}|${_scope}")
+    get_property(_scheduled GLOBAL PROPERTY NROS_BOARD_C_FLUSH_SCHEDULED)
+    if(_scheduled)
+        return()
+    endif()
+    set_property(GLOBAL PROPERTY NROS_BOARD_C_FLUSH_SCHEDULED TRUE)
+    cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}"
+        CALL _nros_board_c_flags_flush)
+endfunction()
+
+function(_nros_board_c_flags_flush)
+    get_property(_queued GLOBAL PROPERTY NROS_BOARD_C_TARGETS)
+    list(REMOVE_DUPLICATES _queued)
+    foreach(_q IN LISTS _queued)
+        string(REPLACE "|" ";" _q "${_q}")
+        list(GET _q 0 _t)
+        list(GET _q 1 _scope)
+        if(TARGET "${_t}")
+            nros_board_c_flags("${_t}" "${_scope}")
         endif()
     endforeach()
 endfunction()

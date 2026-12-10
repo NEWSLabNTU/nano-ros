@@ -407,21 +407,64 @@ fn resolve_one(
         let r = site.interpolate(raw, &site_section, origin, env)?;
         out.insert(format!("NROS_CONFIG_FILE_{}", env_key(role)), r.value);
     }
-    if !site.include_dirs.is_empty() {
-        let mut dirs = Vec::new();
-        for raw in &site.include_dirs {
-            dirs.push(site.interpolate(raw, &site_section, origin, env)?.value);
-        }
-        out.insert("NROS_INCLUDE_DIRS".into(), dirs.join(";"));
+    // #6046 -- the C include directories and defines every C build of the
+    // image reads its RTOS headers with: the BOARD's `[board.c]` first, then
+    // the project's site block, which can add to it. Joined with
+    // BOARD_C_LIST_SEP, a byte neither a path nor a define value holds (`:`
+    // and `;` both occur in them, and a cmake list cannot carry `;` at all,
+    // issue 2200). Read by `nros_cc_flags::board_c_flags` (every cc-rs build)
+    // and `nros_board_c_flags` (cmake). Before #6046 the site half was emitted
+    // `;`-joined and read by nothing.
+    let board = descriptor.names.first().map_or("", String::as_str);
+    let board_c = descriptor.c.clone().unwrap_or_default();
+    let mut dirs = Vec::new();
+    for raw in &board_c.include_dirs {
+        dirs.push(
+            crate::builder::cargo_config::expand_env_tokens_in_value(raw, board, env)
+                .map_err(|e| eyre!("[board.c] include_dirs: {e}"))?,
+        );
     }
-    if !site.defines.is_empty() {
-        out.insert("NROS_DEFINES".into(), site.defines.join(";"));
+    for raw in &site.include_dirs {
+        dirs.push(site.interpolate(raw, &site_section, origin, env)?.value);
+    }
+    if !dirs.is_empty() {
+        out.insert(BOARD_C_INCLUDE_DIRS.into(), join_board_c(&dirs)?);
+    }
+    let defines: Vec<String> = board_c
+        .defines
+        .iter()
+        .chain(&site.defines)
+        .cloned()
+        .collect();
+    if !defines.is_empty() {
+        out.insert(BOARD_C_DEFINES.into(), join_board_c(&defines)?);
     }
     for (key, raw) in &site.upload {
         let r = site.interpolate(raw, &site_section, origin, env)?;
         out.insert(format!("NROS_UPLOAD_{}", env_key(key)), r.value);
     }
     Ok(out)
+}
+
+/// #6046 -- the board-facts rows `[board.c]` and the site block's
+/// `include_dirs` / `defines` travel in, and their separator. The readers
+/// (`nros_cc_flags`, `cmake/NanoRosBoardFacts.cmake`) spell the same three.
+pub const BOARD_C_INCLUDE_DIRS: &str = "NROS_INCLUDE_DIRS";
+pub const BOARD_C_DEFINES: &str = "NROS_DEFINES";
+pub const BOARD_C_LIST_SEP: char = '\u{1f}';
+
+/// Join a `[board.c]` list, refusing an entry that holds the separator or
+/// a newline (one board-facts row is one line).
+fn join_board_c(items: &[String]) -> Result<String> {
+    if let Some(bad) = items
+        .iter()
+        .find(|i| i.contains(BOARD_C_LIST_SEP) || i.contains('\n') || i.is_empty())
+    {
+        return Err(eyre!(
+            "[board.c] / [board_config] entry {bad:?} is empty or holds a control character"
+        ));
+    }
+    Ok(items.join(&BOARD_C_LIST_SEP.to_string()))
 }
 
 /// `freertos_plus_tcp` / `nuttx-apps` → FREERTOS_PLUS_TCP / NUTTX_APPS.
@@ -1674,6 +1717,95 @@ FREERTOS_DIR = "${env:TI_ROOT}/freertos"
     #[test]
     fn an_unset_board_env_token_is_refused_on_the_cmake_road() {
         let (_ws, bringup) = ws_with_env_board();
+        let err =
+            resolve(&bringup, &repo_root(), None, None, &|_| None).expect_err("TI_ROOT is unset");
+        assert!(
+            format!("{err:#}").contains("`TI_ROOT` is not set"),
+            "{err:#}"
+        );
+    }
+
+    /// #6044 / #6046 -- a workspace board package stating `[board.c]` and a
+    /// `${env:NAME}` `[env]` row, with a site block adding to `[board.c]`.
+    fn ws_with_c_board(site: &str) -> (tempfile::TempDir, PathBuf) {
+        // A workspace is recognised by `src/<pkg>/system.toml`, and its own
+        // board packages sit beside the bringup.
+        let ws = tempfile::tempdir().unwrap();
+        let bringup = ws.path().join("src/bringup");
+        std::fs::create_dir_all(&bringup).unwrap();
+        std::fs::write(
+            bringup.join("system.toml"),
+            format!(
+                "[system]\nname = \"demo\"\nrmw = \"zenoh\"\ndomain_id = 0\n\n\
+                 [image.r5f]\nboard = \"outside-c\"\n\n{site}"
+            ),
+        )
+        .unwrap();
+        let dir = ws.path().join("src/nros-board-outside-c");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("nros-board.toml"),
+            r#"[[board]]
+names = ["outside-c"]
+platform = "freertos"
+toolchain = "stable"
+entry_kind = "board-run"
+supported_netstacks = []
+cargo_config = '''
+[env]
+FREERTOS_DIR = "${env:TI_ROOT}/freertos"
+'''
+[board.c]
+include_dirs = ["${board_dir}/inc", "${env:TI_ROOT}/pdk"]
+defines = ["BUILD_MCU2_0"]
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("package.xml"),
+            r#"<package format="3"><name>nros_board_outside_c</name><export><nano_ros_provides kind="board" name="outside-c"/></export></package>"#,
+        )
+        .unwrap();
+        (ws, bringup)
+    }
+
+    /// #6046 -- the board's `[board.c]` first, then the site block's, joined
+    /// with the unit separator; a define holding `:` and `;` survives. #6044
+    /// -- the board's `${env:NAME}` row reaches the cmake road expanded.
+    #[test]
+    fn board_c_and_site_c_are_one_list_board_first() {
+        let (_ws, bringup) = ws_with_c_board(
+            "[board_config.\"outside-c\"]\ninclude_dirs = [\"{env:SDK}/b\"]\n\
+             defines = [\"VER=1:2;3\"]\n",
+        );
+        let env = |k: &str| match k {
+            "TI_ROOT" => Some("/opt/ti".to_string()),
+            "SDK" => Some("/opt/sdk".to_string()),
+            _ => None,
+        };
+        let facts = resolve(&bringup, &repo_root(), None, None, &env).expect("resolves");
+        let us = BOARD_C_LIST_SEP.to_string();
+        let board_dir = std::fs::canonicalize(bringup.join("../nros-board-outside-c")).unwrap();
+        let dirs = [
+            format!("{}/inc", board_dir.display()),
+            "/opt/ti/pdk".to_string(),
+            "/opt/sdk/b".to_string(),
+        ]
+        .join(&us);
+        assert_eq!(facts.get(BOARD_C_INCLUDE_DIRS), Some(&dirs));
+        let defines = ["BUILD_MCU2_0", "VER=1:2;3"].join(&us);
+        assert_eq!(facts.get(BOARD_C_DEFINES), Some(&defines));
+        assert_eq!(
+            facts.get("FREERTOS_DIR").map(String::as_str),
+            Some("/opt/ti/freertos")
+        );
+    }
+
+    /// #6044 / #6046 -- an unset variable the board names is refused by name,
+    /// never delivered as an empty path.
+    #[test]
+    fn an_unset_board_variable_is_refused_by_name() {
+        let (_ws, bringup) = ws_with_c_board("");
         let err =
             resolve(&bringup, &repo_root(), None, None, &|_| None).expect_err("TI_ROOT is unset");
         assert!(

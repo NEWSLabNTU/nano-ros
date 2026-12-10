@@ -137,6 +137,10 @@ pub fn strict_decls(build: &mut cc::Build) -> &mut cc::Build {
     // is for bisecting a diagnostics failure, and a build that cannot pass a
     // flag its compiler rejects is broken either way.
     gcc_safe_frame_pointer(build);
+    // #6046 -- and the board's C include dirs and defines, for the same
+    // reason: this is the call every C compile already makes. Outside the
+    // escape hatch below, which is about diagnostics.
+    board_c_flags(build);
     println!("cargo:rerun-if-env-changed={DISABLE_ENV}");
     if std::env::var(DISABLE_ENV).as_deref() == Ok("0") {
         return build;
@@ -155,4 +159,71 @@ pub fn strict_decls(build: &mut cc::Build) -> &mut cc::Build {
         build.flag(flag);
     }
     build
+}
+
+/// #6046 -- the board-facts row holding the board's (then the project's) C
+/// include directories, [`BOARD_C_LIST_SEP`]-separated. Written by
+/// `nros dev image board-facts` from `[board.c] include_dirs` and
+/// `[board_config.<board>] include_dirs`.
+pub const BOARD_C_INCLUDE_DIRS_ENV: &str = "NROS_INCLUDE_DIRS";
+/// #6046 -- the same for `defines` (`NAME` or `NAME=VALUE`).
+pub const BOARD_C_DEFINES_ENV: &str = "NROS_DEFINES";
+/// #6046 -- the separator of both lists: ASCII unit separator, a byte neither
+/// a path nor a define value holds (`:` and `;` both occur in them).
+pub const BOARD_C_LIST_SEP: char = '\u{1f}';
+
+/// The defines of a [`BOARD_C_DEFINES_ENV`] value, as `(name, value)`.
+#[must_use]
+pub fn parse_board_c_defines(raw: &str) -> Vec<(String, Option<String>)> {
+    raw.split(BOARD_C_LIST_SEP)
+        .filter(|d| !d.is_empty())
+        .map(|d| match d.split_once('=') {
+            Some((k, v)) => (k.to_string(), Some(v.to_string())),
+            None => (d.to_string(), None),
+        })
+        .collect()
+}
+
+/// #6046 -- add the board's C include directories and defines to `build`, so
+/// a cc-rs compile reads the RTOS and vendor headers the way the image's
+/// CMake targets do (a vendor `portmacro.h` that includes the SDK, a
+/// `FreeRTOSConfig.h` that picks a per-core file by define). Called by
+/// [`strict_decls`], which every nano-ros C compile calls; a no-op when the
+/// board and project state none.
+///
+/// The directories go through `nros_build_paths::env_path_list_sep`, the one
+/// list reader (issue 1280's re-rooting, empty elements dropped), and are not
+/// watched by `rerun-if-env-changed`, for issue 0491's reason: they are
+/// paths. The defines are not paths, and are watched.
+pub fn board_c_flags(build: &mut cc::Build) -> &mut cc::Build {
+    for dir in nros_build_paths::env_path_list_sep(BOARD_C_INCLUDE_DIRS_ENV, BOARD_C_LIST_SEP) {
+        build.include(dir);
+    }
+    println!("cargo:rerun-if-env-changed={BOARD_C_DEFINES_ENV}");
+    if let Ok(raw) = std::env::var(BOARD_C_DEFINES_ENV) {
+        for (name, value) in parse_board_c_defines(&raw) {
+            build.define(&name, value.as_deref());
+        }
+    }
+    build
+}
+
+#[cfg(test)]
+mod board_c_tests {
+    use super::*;
+
+    /// #6046 -- a define whose value holds `:` and `;` survives the list.
+    #[test]
+    fn a_define_holding_colon_and_semicolon_survives() {
+        let raw = ["BUILD_MCU2_0", r#"VER="1:2;3""#, "SOC=j784s4"].join(&BOARD_C_LIST_SEP.to_string());
+        assert_eq!(
+            parse_board_c_defines(&raw),
+            vec![
+                ("BUILD_MCU2_0".to_string(), None),
+                ("VER".to_string(), Some(r#""1:2;3""#.to_string())),
+                ("SOC".to_string(), Some("j784s4".to_string())),
+            ]
+        );
+        assert!(parse_board_c_defines("").is_empty());
+    }
 }

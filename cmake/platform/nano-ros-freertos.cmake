@@ -301,6 +301,23 @@ add_subdirectory(
     "${CMAKE_CURRENT_LIST_DIR}/../../packages/platform/nros-platform-freertos"
     nros_platform_freertos)
 
+# #6046 -- the board's `[board.c]` include dirs and defines reach every C
+# compile that reads the kernel's headers: through the `freertos_config`
+# interface the kernel and everything linking it carry, or the kernel target
+# itself when a board's own kernel build declares no `freertos_config`.
+include("${CMAKE_CURRENT_LIST_DIR}/../NanoRosBoardFacts.cmake")
+if(TARGET freertos_config)
+    nros_board_c_flags_deferred(freertos_config INTERFACE)
+elseif(TARGET ${FREERTOS_KERNEL_TARGET})
+    get_target_property(_nros_kernel_type ${FREERTOS_KERNEL_TARGET} TYPE)
+    get_target_property(_nros_kernel_imported ${FREERTOS_KERNEL_TARGET} IMPORTED)
+    if(_nros_kernel_type STREQUAL "INTERFACE_LIBRARY" OR _nros_kernel_imported)
+        nros_board_c_flags_deferred(${FREERTOS_KERNEL_TARGET} INTERFACE)
+    else()
+        nros_board_c_flags_deferred(${FREERTOS_KERNEL_TARGET} PUBLIC)
+    endif()
+endif()
+
 # Issue 3034 -- the kernel states its static object sizes, for the link-time
 # check zenoh-pico's TUs reference. Every cmake FreeRTOS road (the boards, a
 # host project's own kernel, S32DS's IDE-built one) passes through here.
