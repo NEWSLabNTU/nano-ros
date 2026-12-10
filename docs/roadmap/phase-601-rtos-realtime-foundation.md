@@ -1,5 +1,7 @@
 # Phase 601 — RTOS real-time foundation
 
+**Tracking:** #6051
+
 **Status (2026-12-10). OPEN: the RFC is drafted (W1), the code inventory is done (W2) and S1 and S2 are written (W3, in review); W4 to W6 start once W3 is reviewed.**
 Implements [RFC-0150](../design/0150-rtos-realtime-foundation.md). Tracking issue:
 [#6051](https://github.com/NEWSLabNTU/nano-ros/issues/6051); each work item below is a sub-issue of it.
@@ -27,7 +29,6 @@ The owners are the manager's assignment of 2026-12-10.
 
 ### W1 — The RFC and this phase doc
 
-- **Status:** OPEN (in progress: drafted 2026-12-10, in review)
 - **Owner:** nros 241. **Issue:** [#6052](https://github.com/NEWSLabNTU/nano-ros/issues/6052).
 - RFC-0150: scope, goals G1 to G6, properties P1 to P5, the unit structure (paths ranked, callbacks
   dispatched), the steps S1 to S8, the composition theorem's shape and the evidence plan.
@@ -35,7 +36,6 @@ The owners are the manager's assignment of 2026-12-10.
 
 ### W2 — Code inventory against the steps
 
-- **Status:** DONE (2026-12-10): the table under "Code inventory" below; six gaps filed as #6064 to #6069.
 - **Owner:** nros 241. **Issue:** [#6053](https://github.com/NEWSLabNTU/nano-ros/issues/6053).
 - For each step, which code implements it today (`nros-orchestration-ir`: `callback_record`, `derive`,
   `mapper_input`, `levels`, `rtos_realizer`; the codegen `priority_record`; the executor), where it differs
@@ -44,7 +44,6 @@ The owners are the manager's assignment of 2026-12-10.
 
 ### W3 — S1 and S2 written in full
 
-- **Status:** OPEN (drafted 2026-12-10, in review): RFC-0150 sections 3.1 and 3.2. One proviso for W4 to confirm in the
   executor: lemma L2.3 assumes group exclusion is checked at dispatch.
 - **Owner:** nros 241. **Issue:** [#6054](https://github.com/NEWSLabNTU/nano-ros/issues/6054).
 - The rules of S1 (SystemModel to paths and callbacks with release models, and the path-to-callback map) and
@@ -54,7 +53,6 @@ The owners are the manager's assignment of 2026-12-10.
 
 ### W4 — Rule ids in code and property tests for S1 and S2
 
-- **Status:** OPEN (starts after W3)
 - **Owner:** nros wtf. **Issue:** [#6055](https://github.com/NEWSLabNTU/nano-ros/issues/6055).
 - Rule ids in the implementing code; proptest generators of SystemModels; property tests for totality,
   determinism, coverage, the projection never lowering urgency, and no hidden concurrency.
@@ -62,7 +60,6 @@ The owners are the manager's assignment of 2026-12-10.
 
 ### W5 — Golden worked examples
 
-- **Status:** OPEN (starts after W3)
 - **Owner:** nros 133. **Issue:** [#6056](https://github.com/NEWSLabNTU/nano-ros/issues/6056).
 - About ten small systems with every step's expected output: a timer chain, a chain through `sync:`, a service
   call, a path with several inputs, a callback shared by two chains, and a safety image with an unbounded input
@@ -71,7 +68,6 @@ The owners are the manager's assignment of 2026-12-10.
 
 ### W6 — S4 to S6 written and tested
 
-- **Status:** OPEN (starts after W3)
 - **Owner:** nros 139. **Issue:** [#6058](https://github.com/NEWSLabNTU/nano-ros/issues/6058).
 - S4 (path ranking to callback urgency and deadline), S5 (preemption levels and budgets), S6 (realization per
   RTOS: native, backfilled or degraded). The ranking input is already shared with play_launch (`mapper_input`
@@ -81,7 +77,6 @@ The owners are the manager's assignment of 2026-12-10.
 
 ### W7 — S7: response-time analysis for RTOS dispatch
 
-- **Status:** OPEN (after W6)
 - **Owner:** nros 241. **Issue:** [#6059](https://github.com/NEWSLabNTU/nano-ros/issues/6059).
 - Response-time analysis for fixed priority between levels and run-to-completion within a level, citing the
   published ROS 2 executor analyses. Per-callback bounds feed ros-launch-manifest's chain composition. Every
@@ -90,7 +85,6 @@ The owners are the manager's assignment of 2026-12-10.
 
 ### W8 — Predictions validated on targets
 
-- **Status:** OPEN (after W5 and W7)
 - **Owner:** nros 175. **Issue:** [#6060](https://github.com/NEWSLabNTU/nano-ros/issues/6060).
 - Run the golden examples on QEMU, and on boards where available, with tracing. Compare predicted response-time
   and chain bounds with observed maxima.
@@ -99,7 +93,6 @@ The owners are the manager's assignment of 2026-12-10.
 
 ### W9 — S8: the assurance plan
 
-- **Status:** OPEN (after W7)
 - **Owner:** nros 241. **Issue:** [#6061](https://github.com/NEWSLabNTU/nano-ros/issues/6061).
 - Every requirement gets its assurance mode (enforced by construction, enforced at run time, or monitored) with
   its mechanism and evidence. A safety image refuses a requirement with none.
@@ -107,7 +100,6 @@ The owners are the manager's assignment of 2026-12-10.
 
 ### W10 — Lean oracle for S1 and S2
 
-- **Status:** BLOCKED (on W4; parked and unassigned until it lands)
 - **Issue:** [#6062](https://github.com/NEWSLabNTU/nano-ros/issues/6062).
 - A small Lean model of S1 and S2 in a separate directory with its own CI, proving totality, determinism and
   coverage, and run as a test oracle against the Rust code.

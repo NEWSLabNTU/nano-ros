@@ -61,6 +61,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import phase_doc  # noqa: E402  the one test of "this doc has moved to GitHub"
+
 REPO_URL = "https://github.com/NEWSLabNTU/nano-ros"
 
 # frontmatter `area` value -> A- label. Keep in step with the repo's labels.
@@ -118,10 +121,9 @@ WORK_ITEM = "C-work-item"
 #                wins, and the record carries "reopen": true (an issue closed
 #                by a merge that did not finish the item).
 # An entry whose case no longer arises is reported, so the table stays true.
-HAND_ITEMS = {
-    (596, "W2"): ("own_issue", "#5199 is W1's issue (the quick tier); the rdeps() "
-                  "selection is its own item"),
-}
+# (phase-596 W2's entry left on 2026-12-10: phase-596 is mapped, so the
+# planner no longer reads its items.)
+HAND_ITEMS: dict = {}
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -411,6 +413,20 @@ def mirror_state(fetch: bool) -> tuple[dict[int, str] | None, str]:
     return {n: r.get("state", "") for n, r in m.issues.items()}, m.generated_at or ""
 
 
+def plan_file(p: str, text: str, sha: str, unmapped: list[str]) -> dict | None:
+    """One file's record: an issue file, an unmigrated phase doc, or None."""
+    if p.startswith("docs/issues/"):
+        return plan_issue(p, text, sha, unmapped)
+    if phase_doc.is_mapped(text):
+        # Migrated (W11e): its `**Tracking:** #N` issue and that issue's
+        # sub-issues are the live status, and migrate-docs stripped the item
+        # Status lines, so reading the doc again would see every item as open
+        # and plan it a second time (the 2026-12-10 sweep's first dry run
+        # planned 272 such duplicates).
+        return None
+    return plan_phase(p, text, sha)
+
+
 def build(fetch: bool = True) -> tuple[list[dict], list[str]]:
     sha = head_sha()
     files = sorted((ROOT / "docs/issues").glob("[0-9][0-9][0-9][0-9]-*.md"))
@@ -420,10 +436,7 @@ def build(fetch: bool = True) -> tuple[list[dict], list[str]]:
     unmapped: list[str] = []
     for f in files:
         p = f.relative_to(ROOT).as_posix()
-        if p.startswith("docs/issues/"):
-            rec = plan_issue(p, f.read_text(), sha, unmapped)
-        else:
-            rec = plan_phase(p, f.read_text(), sha)
+        rec = plan_file(p, f.read_text(), sha, unmapped)
         if rec and rec["kind"] == "no-items":
             unmapped.append(f"{p}: no `### Wn` work items, map by hand")
         elif rec:
@@ -543,6 +556,12 @@ def self_test() -> None:
           "### W2a — c\n\n- **Status:** BLOCKED (on W1)\n\n"
           "### W2b — d\n\n- **Status:** DONE\n\n"
           "### W3 — e\n\n- **Status:** DONE\n- **Issue:** [#78](u)\n\n## Notes\n")
+    # A migrated doc (its `**Tracking:** #N` line, Status lines stripped) is
+    # never planned again; the same doc unmigrated is.
+    migrated = ph.replace("\n", "\n\n**Tracking:** #5211\n", 1)
+    migrated = re.sub(r"^- \*\*Status:\*\* .*\n", "", migrated, flags=re.M)
+    assert plan_file("docs/roadmap/phase-9-thing.md", migrated, sha, []) is None
+    assert plan_file("docs/roadmap/phase-9-thing.md", ph, sha, []) is not None
     t = plan_phase("docs/roadmap/phase-9-thing.md", ph, sha)
     assert t is not None and t["reuse"] is None
     rep: list[str] = []

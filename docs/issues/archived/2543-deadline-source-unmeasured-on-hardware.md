@@ -1,12 +1,13 @@
 ---
 id: 2543
 title: "The smoltcp deadline source of the executor park has run only on QEMU, never on hardware"
-status: open
+status: migrated
 type: test-gap
 severity: low
 area: [executor, baremetal, smoltcp, hardware]
 related: [rfc-0106, phase-555, phase-512]
 found: 2026-11-14
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5818
 ---
 
 ## What

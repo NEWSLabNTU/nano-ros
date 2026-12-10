@@ -1,12 +1,13 @@
 ---
 id: 2845
 title: "Without `alloc`, an owned session is still shared from inside its owner, where the owner's next write disables the pointer"
-status: open
+status: migrated
 type: bug
 severity: low
 area: [executor, memory]
 related: [issue-2675, phase-573]
 found: 2026-11-23
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5929
 ---
 
 **Remaining (2026-12-05):** re-land the owned-session carve. Blocker: 7c43c7265d was reverted for nros12 (ef0adcd9d2); it re-lands after the publish.

@@ -1,19 +1,20 @@
 ---
 id: 2428
 title: "A managed node keeps publishing while `unconfigured`: its publishers do not follow its lifecycle state, and no component can see that state"
-status: open
+status: migrated
 type: bug
 severity: medium
 area: [runtime, lifecycle, book, education]
 related: [2269, phase-537, rfc-0045, rfc-0128, phase-554]
 found: 2026-11-11
+migrated_to: https://github.com/NEWSLabNTU/nano-ros/issues/5874
 ---
 
 **Remaining (2026-12-05):** the callback half: a Rust or C component cannot see its node's state or supply transition callbacks. The publisher half is accepted (e22905498c). Blocker: phase-554 phase C, W10 onward.
 
-**Home: [phase-554](../roadmap/phase-554-per-node-lifecycle.md) W6** (managed
+**Home: [phase-554](../../roadmap/phase-554-per-node-lifecycle.md) W6** (managed
 publishers follow the node's state), narrowed 2026-11-22 to defect 3 below;
-first filed under [phase-537](../roadmap/phase-537-book-user-guide-organization.md). **Blocks** the lifecycle lab of issue 2269 (phase-537 W5, absorbed from
+first filed under [phase-537](../../roadmap/phase-537-book-user-guide-organization.md). **Blocks** the lifecycle lab of issue 2269 (phase-537 W5, absorbed from
 phase-523 W1 lab 4). A lab that drives a node through REP-2002 transitions
 and shows nothing change in what the node does would teach the wrong thing.
 
@@ -110,12 +111,12 @@ so this issue states the gap and the measurements, and does not choose.
 
 User direction 2026-11-12: "I'd like to ensure the interface compatibility
 among nano-ros and stock ROS 2" -- option A, REP-2002 as stock ROS 2 does it.
-The design is [RFC-0128](../design/0128-per-node-lifecycle.md) (Draft): one
+The design is [RFC-0128](../../design/0128-per-node-lifecycle.md) (Draft): one
 machine per managed node under its own name, publisher gating, per-node
 `autostart`, five queryables per managed node, and callbacks in each language.
 Phase B (machines and gating) unblocks the issue 2269 lab; phase C adds the
 callbacks. The work is tracked in
-[phase-554](../roadmap/phase-554-per-node-lifecycle.md).
+[phase-554](../../roadmap/phase-554-per-node-lifecycle.md).
 
 ## Next
 
@@ -142,7 +143,7 @@ Defect 3 stands, and is what this issue now tracks: a managed node's
 publishers send in every state, `unconfigured` included, and a Rust or C
 component cannot see the state or supply transition callbacks. The
 exception is C++'s `LifecyclePublisher`. The book's
-[Run managed nodes](../../book/src/guide/deploy/run-managed-nodes.md) page
+[Run managed nodes](../../../book/src/guide/deploy/run-managed-nodes.md) page
 already states both limits. The publisher half is phase-554 W6, and its
 acceptance is W9's silent-until-active cell. The callback half is phase C
 (W10 onward).
