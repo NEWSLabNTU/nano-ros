@@ -17,6 +17,11 @@
 //! composition can concatenate. A claim a stage cannot back is unbounded,
 //! never zero.
 //!
+//! Each stage sees the arrival the stages before it produce, not the hop's
+//! input: its jitter is the input's plus every earlier stage's δmax − δmin,
+//! and once an earlier stage is unbounded, so is every later window that
+//! counts arrivals.
+//!
 //! | kind | δmin | δmax | curve |
 //! |---|---|---|---|
 //! | queue | 0 | 0: its wait is the next server's busy period | (∞, 0) |
@@ -273,7 +278,11 @@ pub fn hop_bound(input: &HopInput, stages: &[Stage]) -> HopBound {
         _ => None,
     });
     let has_retransmit = stages.iter().any(|s| matches!(s, Stage::Retransmit { .. }));
-    let mut out = Vec::new();
+    let mut out: Vec<StageBound> = Vec::new();
+    // The arrival each stage sees: the hop's input, spread by every earlier
+    // stage's δmax − δmin (S3.R3's rule, inside the hop). `None` once an
+    // earlier stage is unbounded.
+    let mut arrival = Some(input.arrival);
     for (i, s) in stages.iter().enumerate() {
         // The δmax of the next server: the window a queue must hold.
         let next_server = stages[i + 1..].iter().find_map(|t| match t {
@@ -293,9 +302,18 @@ pub fn hop_bound(input: &HopInput, stages: &[Stage]) -> HopBound {
                 link_loss: link_loss.flatten(),
                 has_link: link_loss.is_some(),
                 has_retransmit,
+                arrival,
             },
             next_server,
         ));
+        let b = out.last().expect("just pushed");
+        arrival = match (arrival, &b.dmax) {
+            (Some(a), Bound::Us(x)) => Some(Arrival {
+                period_us: a.period_us,
+                jitter_us: a.jitter_us + x.saturating_sub(b.dmin_us),
+            }),
+            _ => None,
+        };
     }
     let mut dmax = Bound::Us(0);
     for b in &out {
@@ -324,6 +342,9 @@ struct HopFacts<'a> {
     link_loss: Option<u64>,
     has_link: bool,
     has_retransmit: bool,
+    /// This stage's arrival: the input spread by the stages before it;
+    /// `None` when one of them is unbounded.
+    arrival: Option<Arrival>,
 }
 
 fn stage_bound(
@@ -335,6 +356,7 @@ fn stage_bound(
     let (fr, k, link_loss, has_link) = (h.frames, h.k, h.link_loss, h.has_link);
     let kind = s.kind();
     let mut findings = Vec::new();
+    const UPSTREAM: &str = "an earlier stage on the hop is unbounded, so this stage's arrivals are";
     let delay = |us: u64| {
         Some(ServiceCurve {
             rate: None,
@@ -345,10 +367,11 @@ fn stage_bound(
         Stage::Queue { on_full, depth } => {
             // The queue's own guarantee is its loss: it holds what arrives
             // while the next server is busy, η_in(δmax(server)) samples.
-            let loss = match next_server {
-                Some(Some(window)) if input.arrival.eta(window) <= *depth => Loss::None,
-                Some(Some(window)) => {
-                    let over = input.arrival.eta(window) - depth;
+            let loss = match (next_server, h.arrival) {
+                (Some(Some(_)), None) => Loss::Unbounded(UPSTREAM.into()),
+                (Some(Some(window)), Some(a)) if a.eta(window) <= *depth => Loss::None,
+                (Some(Some(window)), Some(a)) => {
+                    let over = a.eta(window) - depth;
                     match on_full {
                         OnFull::Block => {
                             findings.push(format!(
@@ -362,14 +385,16 @@ fn stage_bound(
                             why: format!(
                                 "{} sample(s) arrive while the next server is busy, against a \
                                  depth of {depth}",
-                                input.arrival.eta(window)
+                                a.eta(window)
                             ),
                         },
                     }
                 }
-                Some(None) => Loss::Unbounded("the next server's response time is unknown".into()),
+                (Some(None), _) => {
+                    Loss::Unbounded("the next server's response time is unknown".into())
+                }
                 // No server after it: the next callback's S3.R7 decides.
-                None => Loss::None,
+                (None, _) => Loss::None,
             };
             (0, Bound::Us(0), loss, delay(0))
         }
@@ -390,14 +415,15 @@ fn stage_bound(
         } => match (period_us, r_io_us) {
             (Some(p), Some(r)) => {
                 let window = p + r;
-                match drain_per_poll {
-                    Some(n) if input.arrival.eta(window) <= *n => {}
-                    Some(n) => findings.push(format!(
+                match (drain_per_poll, h.arrival) {
+                    (Some(_), None) => findings.push(format!("assumption unknown: {UPSTREAM}")),
+                    (Some(n), Some(a)) if a.eta(window) <= *n => {}
+                    (Some(n), Some(a)) => findings.push(format!(
                         "assumption fails: {} message(s) arrive within P + R(io) = {window} µs \
                              but one poll drains {n}",
-                        input.arrival.eta(window)
+                        a.eta(window)
                     )),
-                    None => findings
+                    (None, _) => findings
                         .push("assumption unstated: how many messages one poll drains".into()),
                 }
                 (*rmin_io_us, Bound::Us(window), Loss::None, delay(window))
@@ -442,11 +468,12 @@ fn stage_bound(
                     ),
                 }
             };
-            match (byte_rate, worst) {
-                (Some(b), Some(w)) => {
+            match (byte_rate, worst, h.arrival) {
+                (Some(_), Some(_), None) => (0, Bound::Unbounded(UPSTREAM.into()), loss, None),
+                (Some(b), Some(w), Some(arrival)) => {
                     let wire_worst: u64 = fr.iter().map(|p| w.wire(*p)).sum();
                     let wire_min: Option<u64> = min.map(|m| fr.iter().map(|p| m.wire(*p)).sum());
-                    let mut flows: Vec<(u64, Arrival)> = vec![(wire_worst, input.arrival)];
+                    let mut flows: Vec<(u64, Arrival)> = vec![(wire_worst, arrival)];
                     for f in others {
                         let wf = frames(f.bytes, h.payload).iter().map(|p| w.wire(*p)).sum();
                         flows.push((wf, f.arrival));
@@ -615,8 +642,12 @@ mod tests {
     // Golden: the whole XRCE reliable hop to the agent, by hand.
     // queue 0 + fragment 0 + retransmit (n = 1 lost round of 100 ms heartbeat
     // + 2 ms heartbeat frame + 1 ms processing + 2 ms ACKNACK + 59.636 ms
-    // resend = 164,636 µs) + link 59,636 + agent turnaround 2,000
-    // = 226,272 µs. The receive side is the next hop.
+    // resend = 164,636 µs) + link + agent turnaround 2,000. The link sees the
+    // samples spread by the retransmit's 164,636 µs, so its busy period from
+    // 687 wire bytes is: η(59,636) = 3, 178,907 µs; η(178,907) = 4,
+    // 238,542 µs; η(238,542) = 5, 3,435 bytes, 298,178 µs; η(298,178) = 5,
+    // done. Total 164,636 + 298,178 + 2,000 = 464,814 µs (226,272 before the
+    // earlier stages' spread was counted). The receive side is the next hop.
     #[test]
     fn golden_an_xrce_reliable_hop_to_the_agent() {
         let round = 100_000 + 2_000 + 1_000 + 2_000 + 59_636;
@@ -638,7 +669,8 @@ mod tests {
                 },
             ],
         );
-        assert_eq!(h.dmax, Bound::Us(164_636 + 59_636 + 2_000));
+        assert_eq!(h.stages[3].dmax, Bound::Us(298_178));
+        assert_eq!(h.dmax, Bound::Us(164_636 + 298_178 + 2_000));
         assert!(h.loss.iter().all(|l| *l == Loss::None));
     }
 
@@ -913,5 +945,68 @@ mod tests {
             }],
         );
         assert!(matches!(h.dmax, Bound::Unbounded(_)));
+    }
+
+    // Golden, by hand: a tx server with R = 150 ms (δmin 0) ahead of the
+    // link spreads the 100 ms samples by 150 ms of jitter, so the link sees
+    // J = 150,000. Its busy period, from the 687 wire bytes of one sample:
+    // η(59,636) = ⌈209,636 / 100,000⌉ = 3, so 2,061 bytes, 178,907 µs;
+    // η(178,907) = 4, so 2,748 bytes, 238,542 µs (238,541.67 rounded up);
+    // η(238,542) = 4, done. With the hop's own J = 0 it would be 59,636.
+    #[test]
+    fn golden_an_earlier_stage_spreads_the_arrivals_a_later_one_sees() {
+        let h = hop_bound(
+            &input(300),
+            &[
+                Stage::ServerTask {
+                    r_us: Some(150_000),
+                    rmin_us: 0,
+                },
+                Stage::Fragment { payload: 120 },
+                xrce_link(vec![], Some(1)),
+            ],
+        );
+        assert_eq!(h.stages[2].dmax, Bound::Us(238_542));
+        assert_eq!(h.dmax, Bound::Us(150_000 + 238_542));
+    }
+
+    #[test]
+    fn an_unbounded_earlier_stage_leaves_a_later_window_unbounded() {
+        let h = hop_bound(
+            &input(300),
+            &[
+                Stage::ServerTask {
+                    r_us: None,
+                    rmin_us: 0,
+                },
+                xrce_link(vec![], Some(1)),
+            ],
+        );
+        assert!(
+            matches!(&h.stages[1].dmax, Bound::Unbounded(r) if r.contains("earlier stage")),
+            "{:?}",
+            h.stages[1].dmax
+        );
+        let h = hop_bound(
+            &input(300),
+            &[
+                Stage::Relay {
+                    turnaround_us: None,
+                },
+                Stage::Queue {
+                    on_full: OnFull::OverwriteOldest,
+                    depth: 1,
+                },
+                Stage::ServerTask {
+                    r_us: Some(1_000),
+                    rmin_us: 0,
+                },
+            ],
+        );
+        assert!(
+            matches!(h.stages[1].loss, Loss::Unbounded(_)),
+            "{:?}",
+            h.stages[1].loss
+        );
     }
 }
