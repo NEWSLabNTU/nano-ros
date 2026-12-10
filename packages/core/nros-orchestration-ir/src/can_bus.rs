@@ -222,8 +222,28 @@ pub fn segmented_flow(
     period_us: u64,
     jitter_us: u64,
 ) -> BusFlow {
-    let frames = wire_bytes.div_ceil(seg.mtu).max(1);
-    let largest = wire_bytes.min(seg.mtu);
+    segmented_batches(node, id, &[wire_bytes], seg, period_us, jitter_us)
+}
+
+/// As [`segmented_flow`], for a message the transport writes as several
+/// batches (one a fragment), each cut into datagrams on its own: the frame
+/// count is the sum over the batches, never the whole cut at once, which
+/// would merge the tail of one batch into the next and count too few.
+pub fn segmented_batches(
+    node: &str,
+    id: u32,
+    batches: &[u64],
+    seg: Segmentation,
+    period_us: u64,
+    jitter_us: u64,
+) -> BusFlow {
+    let mtu = seg.mtu.max(1);
+    let frames = batches
+        .iter()
+        .map(|b| b.div_ceil(mtu).max(1))
+        .sum::<u64>()
+        .max(1);
+    let largest = batches.iter().map(|b| (*b).min(mtu)).max().unwrap_or(0);
     BusFlow {
         name: format!("{node}/0x{id:x}"),
         node: node.into(),
@@ -233,6 +253,37 @@ pub fn segmented_flow(
         period_us,
         jitter_us,
     }
+}
+
+/// In single-shot mode, the most messages in a row of one flow that bus
+/// errors can destroy; `None` is unbounded.
+///
+/// An error destroys at most one frame, and one lost frame loses its
+/// message, so n messages in a row are lost only if n errors land between
+/// the first one's release and the last one's completion: a span of
+/// (n − 1)·T + J + R for a flow of period T, jitter J and delay bound R.
+/// With retransmission (not single-shot) the controller resends, so an
+/// error costs time, which the delay bound already counts, and no message.
+pub fn consecutive_lost_messages(
+    bus: &BusTable,
+    period_us: u64,
+    jitter_us: u64,
+    response_us: u64,
+) -> Option<u64> {
+    let errors = bus.errors?;
+    if !bus.single_shot {
+        return Some(0);
+    }
+    const CAP: u64 = 10_000;
+    let mut lost = 0;
+    for n in 1..=CAP {
+        let span = (n - 1) * period_us.max(1) + jitter_us + response_us;
+        if errors.n_err(span) < n {
+            return Some(lost);
+        }
+        lost = n;
+    }
+    None
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -263,6 +314,32 @@ fn unbounded(why: String) -> BusVerdict {
 /// Refuses a bus on which two controllers transmit one identifier: they
 /// would arbitrate as one sender and collide in the data field.
 pub fn message_bound(bus: &BusTable, flows: &[BusFlow], id: u32) -> Result<BusVerdict, String> {
+    message_bound_resending(bus, flows, id, None)
+}
+
+/// A protocol above a single-shot bus that resends a whole message when one
+/// of its frames is lost: `frames` frames of `frame_bytes` each, at most
+/// `lag_us` after the error that lost it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProtocolResend {
+    pub frames: u64,
+    pub frame_bytes: u64,
+    pub lag_us: u64,
+}
+
+/// As [`message_bound`], with the resends of a protocol above the bus as
+/// load. On a single-shot bus each error destroys at most one frame, so it
+/// causes at most one resend, which lands within `lag_us` of it: the resends
+/// in a window of t are at most the errors in t + `lag_us`, each one whole
+/// message. That holds however many messages in a row are lost, so the
+/// load does not depend on the loss it causes. A bus that retransmits its
+/// own frames loses no message, so a protocol above it resends nothing.
+pub fn message_bound_resending(
+    bus: &BusTable,
+    flows: &[BusFlow],
+    id: u32,
+    resend: Option<ProtocolResend>,
+) -> Result<BusVerdict, String> {
     const HORIZON_US: u64 = 3_600_000_000;
     let background: &[BusFlow] = bus.background.as_deref().unwrap_or(&[]);
     let all: Vec<&BusFlow> = flows.iter().chain(background.iter()).collect();
@@ -332,6 +409,12 @@ pub fn message_bound(bus: &BusTable, flows: &[BusFlow], id: u32) -> Result<BusVe
             .unwrap_or(0)
     };
     let per_error = bus.nominal_us(ERROR_FRAME_BITS) + retransmit;
+    let resent = |t: u64| match resend {
+        Some(r) if bus.single_shot => {
+            errors.n_err(t + r.lag_us) * r.frames * bus.frame_us(r.frame_bytes)
+        }
+        _ => 0,
+    };
     let tau = bus.bit_us();
     let mut t: u64 = blocking + hep.iter().map(|(c, ..)| c).sum::<u64>();
     for _ in 0..10_000 {
@@ -340,7 +423,8 @@ pub fn message_bound(bus: &BusTable, flows: &[BusFlow], id: u32) -> Result<BusVe
                 .iter()
                 .map(|(c, p, j)| (t + j + tau).div_ceil(*p) * c)
                 .sum::<u64>()
-            + errors.n_err(t + tau) * per_error;
+            + errors.n_err(t + tau) * per_error
+            + resent(t + tau);
         if need <= t {
             return Ok(BusVerdict {
                 delay: BusBound::Us(t),
