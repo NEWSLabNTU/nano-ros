@@ -338,9 +338,9 @@ impl Overlay {
         }
         if let Some(sw) = self.node_interfaces {
             out.push_str(&format!(
-                "{} = {:?}\n",
+                "{} = {}\n",
                 crate::node_interfaces::KEY,
-                sw.as_str()
+                sw.to_toml()
             ));
         }
         if let Some(a) = &self.lifecycle_autostart {
@@ -359,9 +359,9 @@ impl Overlay {
             }
             if let Some(sw) = self.image_node_interfaces.get(id) {
                 out.push_str(&format!(
-                    "{} = {:?}\n",
+                    "{} = {}\n",
                     crate::node_interfaces::KEY,
-                    sw.as_str()
+                    sw.to_toml()
                 ));
             }
         }
@@ -1033,6 +1033,37 @@ mod tests {
             ov.features_for_image("b"),
             vec!["param_services", "rosout", "sim_time"],
             "image over defaults"
+        );
+    }
+
+    /// Issue #6102 -- the list form, per table, survives the overlay's
+    /// render/parse round trip, and an unknown axis is refused naming the
+    /// table.
+    #[test]
+    fn a_node_interface_list_reaches_the_image_and_round_trips() {
+        let ov = o("[system]\nname = \"t\"\nnode_interfaces = [\"rosout\"]\n\
+                    [image.a]\nboard = \"x\"\n\
+                    [image.b]\nboard = \"x\"\nnode_interfaces = [\"param_services\", \"sim_time\"]\n\
+                    [image.c]\nboard = \"x\"\nfeatures = [\"param_services\", \"lifecycle\"]\n");
+        assert_eq!(ov.system_features(), vec!["rosout"]);
+        assert_eq!(ov.features_for_image("a"), vec!["rosout"]);
+        assert_eq!(
+            ov.features_for_image("b"),
+            vec!["param_services", "sim_time"]
+        );
+        assert_eq!(ov.features_for_image("c"), vec!["lifecycle", "rosout"]);
+        let text = ov.render();
+        assert!(text.contains("node_interfaces = [\"rosout\"]\n"), "{text}");
+        let back = Overlay::parse(&text, Path::new("overlay.toml")).unwrap();
+        assert_eq!(back, ov);
+        let e = Overlay::from_system_toml_str(
+            "[image.a]\nboard = \"x\"\nnode_interfaces = [\"parameters\"]\n",
+            Path::new("system.toml"),
+        )
+        .unwrap_err();
+        assert!(
+            e.contains("[image.a]") && e.contains("\"param_services\""),
+            "{e}"
         );
     }
 

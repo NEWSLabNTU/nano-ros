@@ -13,7 +13,8 @@
 //! ([`DEFAULT_NODE_INTERFACES`]). `check-node-interface-readers` refuses a
 //! read of the declared key that bypasses it.
 //!
-//! The per-image switch is `node_interfaces = "stock" | "none"`, stated in
+//! The per-image switch is `node_interfaces = "stock" | "none" | [<axis>, ...]`
+//! (the list keeps exactly the named stock axes), stated in
 //! `[system]`, `[image_defaults]` or `[image.<id>]`; the most specific one
 //! wins ([`resolve`]). It has no environment carrier: it travels only as the
 //! effective feature list the carriers above already hold.
@@ -29,40 +30,164 @@ pub const STOCK: &[&str] = &["param_services", "rosout", "sim_time"];
 pub const KEY: &str = "node_interfaces";
 
 /// The per-image switch.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NodeInterfaces {
     /// The stock set is added to whatever the image declares.
     Stock,
     /// The stock set is removed, even where a broader table declared it.
     None,
+    /// `node_interfaces = ["rosout", ...]`: exactly the named stock axes are
+    /// kept (added if undeclared), every other stock axis is removed, even
+    /// where a broader table declared it. Axes outside [`STOCK`] are untouched.
+    Only(StockAxes),
+}
+
+/// A subset of [`STOCK`], bit `i` standing for `STOCK[i]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct StockAxes(u8);
+
+impl StockAxes {
+    /// Whether `axis` is in the set (a non-stock axis never is).
+    pub fn contains(self, axis: &str) -> bool {
+        STOCK
+            .iter()
+            .position(|s| *s == axis)
+            .is_some_and(|i| self.0 & (1 << i) != 0)
+    }
+
+    /// The axes in the set, in [`STOCK`] order.
+    pub fn names(self) -> Vec<&'static str> {
+        STOCK
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| self.0 & (1 << i) != 0)
+            .map(|(_, s)| *s)
+            .collect()
+    }
+
+    /// Parse the list form. An axis outside [`STOCK`] is refused with the
+    /// remedy; so is `sim_time` without `param_services`, because
+    /// `use_sim_time` is a parameter: with no parameter services nothing can
+    /// set it, and the `/clock` subscription it reserves would never open.
+    pub fn parse<S: AsRef<str>>(names: &[S]) -> Result<Self, String> {
+        let mut bits = 0u8;
+        for n in names {
+            let n = n.as_ref();
+            let Some(i) = STOCK.iter().position(|s| *s == n) else {
+                return Err(format!(
+                    "`{KEY}` names \"{n}\", which is not a node interface. The axes are {}; \
+                     name a subset of them, or write \"stock\" (all) or \"none\". A capability \
+                     that is not a node interface goes in `features`",
+                    quoted(STOCK)
+                ));
+            };
+            bits |= 1 << i;
+        }
+        let set = StockAxes(bits);
+        if set.contains("sim_time") && !set.contains("param_services") {
+            return Err(format!(
+                "`{KEY}` keeps \"sim_time\" without \"param_services\": `use_sim_time` is a \
+                 parameter, so without the parameter services nothing can set it and the \
+                 `/clock` subscription it reserves never opens. Add \"param_services\" or \
+                 drop \"sim_time\""
+            ));
+        }
+        Ok(set)
+    }
+}
+
+fn quoted(names: &[&str]) -> String {
+    names
+        .iter()
+        .map(|n| format!("\"{n}\""))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// What an image that states no switch gets: the stock set, as on stock ROS 2.
 ///
 /// Every image on every board serves the six parameter services and
-/// publishes `/rosout` unless it opts out with `node_interfaces = "none"`.
+/// publishes `/rosout` unless it opts out with `node_interfaces = "none"`
+/// (or keeps a subset, `node_interfaces = ["rosout"]`).
 /// `None` here would mean "as declared": no stock interface added or removed.
 pub const DEFAULT_NODE_INTERFACES: Option<NodeInterfaces> = Some(NodeInterfaces::Stock);
 
 impl NodeInterfaces {
-    /// The spelling in `system.toml` and in the overlay.
-    pub fn as_str(self) -> &'static str {
+    /// Whether a stock axis is kept by this switch.
+    pub fn keeps(self, axis: &str) -> bool {
         match self {
-            NodeInterfaces::Stock => "stock",
-            NodeInterfaces::None => "none",
+            NodeInterfaces::Stock => true,
+            NodeInterfaces::None => false,
+            NodeInterfaces::Only(set) => set.contains(axis),
         }
     }
 
-    /// Parse the spelling; anything else is an error naming both.
+    /// The value as written in `system.toml` and in the overlay: `"stock"`,
+    /// `"none"` or a TOML array of axis names.
+    pub fn to_toml(self) -> String {
+        match self {
+            NodeInterfaces::Stock => "\"stock\"".to_string(),
+            NodeInterfaces::None => "\"none\"".to_string(),
+            NodeInterfaces::Only(set) => format!("[{}]", quoted(&set.names())),
+        }
+    }
+
+    /// Parse the string spelling; anything else is an error naming every form.
     pub fn parse(s: &str) -> Result<Self, String> {
         match s {
             "stock" => Ok(NodeInterfaces::Stock),
             "none" => Ok(NodeInterfaces::None),
             other => Err(format!(
-                "`{KEY} = \"{other}\"` is not one of \"stock\", \"none\""
+                "`{KEY} = \"{other}\"` is not one of \"stock\", \"none\" or a list of the \
+                 node interfaces to keep (a subset of {})",
+                quoted(STOCK)
             )),
         }
+    }
+
+    /// Parse the list spelling, `["rosout", ...]`.
+    pub fn parse_list<S: AsRef<str>>(names: &[S]) -> Result<Self, String> {
+        StockAxes::parse(names).map(NodeInterfaces::Only)
+    }
+}
+
+impl Serialize for NodeInterfaces {
+    fn serialize<S: serde::Serializer>(&self, ser: S) -> Result<S::Ok, S::Error> {
+        match self {
+            NodeInterfaces::Stock => ser.serialize_str("stock"),
+            NodeInterfaces::None => ser.serialize_str("none"),
+            NodeInterfaces::Only(set) => set.names().serialize(ser),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for NodeInterfaces {
+    fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = NodeInterfaces;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                write!(
+                    f,
+                    "\"stock\", \"none\" or a list of node interfaces (a subset of {})",
+                    quoted(STOCK)
+                )
+            }
+            fn visit_str<E: serde::de::Error>(self, s: &str) -> Result<NodeInterfaces, E> {
+                NodeInterfaces::parse(s).map_err(E::custom)
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<NodeInterfaces, A::Error> {
+                let mut names: Vec<String> = Vec::new();
+                while let Some(n) = seq.next_element::<String>()? {
+                    names.push(n);
+                }
+                NodeInterfaces::parse_list(&names).map_err(serde::de::Error::custom)
+            }
+        }
+        de.deserialize_any(V)
     }
 }
 
@@ -73,8 +198,9 @@ impl NodeInterfaces {
 ///
 /// `Stock` appends each stock axis the declaration lacks; `None` removes every
 /// stock axis, declared or not, so an image can opt out of a set a broader
-/// table (`[system]`) declared for every image. Order is preserved, the first
-/// spelling kept.
+/// table (`[system]`) declared for every image; `Only` keeps (appending if
+/// undeclared) exactly its axes and removes the other stock ones. Order is
+/// preserved, the first spelling kept.
 pub fn effective_features<S: AsRef<str>>(
     declared: &[S],
     switch: Option<NodeInterfaces>,
@@ -86,16 +212,13 @@ pub fn effective_features<S: AsRef<str>>(
             out.push(f.to_string());
         }
     }
-    match switch.or(DEFAULT_NODE_INTERFACES) {
-        None => {}
-        Some(NodeInterfaces::Stock) => {
-            for s in STOCK {
-                if !out.iter().any(|o| o == s) {
-                    out.push((*s).to_string());
-                }
+    if let Some(sw) = switch.or(DEFAULT_NODE_INTERFACES) {
+        out.retain(|f| !STOCK.contains(&f.as_str()) || sw.keeps(f));
+        for s in STOCK {
+            if sw.keeps(s) && !out.iter().any(|o| o == s) {
+                out.push((*s).to_string());
             }
         }
-        Some(NodeInterfaces::None) => out.retain(|f| !STOCK.contains(&f.as_str())),
     }
     out
 }
@@ -169,12 +292,25 @@ pub fn from_table(t: Option<&toml::Value>, what: &str) -> Result<Option<NodeInte
     let Some(v) = t.and_then(|t| t.get(KEY)) else {
         return Ok(None);
     };
-    let s = v
-        .as_str()
-        .ok_or_else(|| format!("`{what} {KEY}` must be a string, \"stock\" or \"none\""))?;
-    NodeInterfaces::parse(s)
-        .map(Some)
-        .map_err(|e| format!("`{what}`: {e}"))
+    let parsed = if let Some(s) = v.as_str() {
+        NodeInterfaces::parse(s)
+    } else if let Some(list) = v.as_array() {
+        list.iter()
+            .map(|n| {
+                n.as_str().ok_or_else(|| {
+                    format!("`{KEY}` lists {n}, which is not a string: name each axis in quotes")
+                })
+            })
+            .collect::<Result<Vec<&str>, String>>()
+            .and_then(|names| NodeInterfaces::parse_list(&names))
+    } else {
+        return Err(format!(
+            "`{what} {KEY}` must be \"stock\", \"none\" or a list of node interfaces \
+             (a subset of {})",
+            quoted(STOCK)
+        ));
+    };
+    parsed.map(Some).map_err(|e| format!("`{what}`: {e}"))
 }
 
 #[cfg(test)]
@@ -293,6 +429,93 @@ mod tests {
             Some(NodeInterfaces::Stock)
         );
         assert_eq!(from_table(None, "[system]").unwrap(), None);
+    }
+
+    /// Issue #6102 -- the list form keeps exactly the named stock axes: added
+    /// when undeclared, the other stock axes removed even where a broader
+    /// table declared them; a non-stock axis is untouched.
+    #[test]
+    fn a_list_keeps_exactly_the_named_stock_axes() {
+        let rosout = NodeInterfaces::parse_list(&["rosout"]).unwrap();
+        let none: [&str; 0] = [];
+        assert_eq!(effective_features(&none, Some(rosout)), vec!["rosout"]);
+        assert_eq!(
+            effective_features(
+                &["param_services", "lifecycle", "sim_time", "safety"],
+                Some(rosout)
+            ),
+            vec!["lifecycle", "safety", "rosout"]
+        );
+        let params = NodeInterfaces::parse_list(&["sim_time", "param_services"]).unwrap();
+        assert_eq!(
+            effective_features(&["rosout"], Some(params)),
+            vec!["param_services", "sim_time"]
+        );
+        // The full list is the stock set, the empty list is `none`.
+        let all = NodeInterfaces::parse_list(STOCK).unwrap();
+        let empty = NodeInterfaces::parse_list(&none).unwrap();
+        for declared in [&["lifecycle", "rosout"][..], &[][..]] {
+            assert_eq!(
+                effective_features(declared, Some(all)),
+                effective_features(declared, Some(NodeInterfaces::Stock))
+            );
+            assert_eq!(
+                effective_features(declared, Some(empty)),
+                effective_features(declared, Some(NodeInterfaces::None))
+            );
+        }
+        // Duplicates fold; the spelling is STOCK order.
+        let dup = NodeInterfaces::parse_list(&["rosout", "rosout"]).unwrap();
+        assert_eq!(dup, rosout);
+        assert_eq!(rosout.to_toml(), "[\"rosout\"]");
+        assert_eq!(NodeInterfaces::Stock.to_toml(), "\"stock\"");
+        assert_eq!(NodeInterfaces::None.to_toml(), "\"none\"");
+    }
+
+    #[test]
+    fn a_list_refuses_an_unknown_axis_and_sim_time_without_parameters() {
+        let e = NodeInterfaces::parse_list(&["rosout", "parameters"]).unwrap_err();
+        assert!(e.contains("\"parameters\""), "{e}");
+        assert!(
+            e.contains("\"param_services\", \"rosout\", \"sim_time\""),
+            "the remedy names every axis: {e}"
+        );
+        let e = NodeInterfaces::parse_list(&["lifecycle"]).unwrap_err();
+        assert!(e.contains("`features`"), "{e}");
+        let e = NodeInterfaces::parse_list(&["sim_time"]).unwrap_err();
+        assert!(e.contains("Add \"param_services\""), "{e}");
+        assert!(NodeInterfaces::parse_list(&["rosout", "sim_time"]).is_err());
+    }
+
+    #[test]
+    fn the_key_reads_the_list_form_from_a_table_and_from_serde() {
+        let t: toml::Value = toml::from_str("node_interfaces = [\"rosout\"]").unwrap();
+        let sw = from_table(Some(&t), "[image.a]").unwrap().unwrap();
+        assert_eq!(sw, NodeInterfaces::parse_list(&["rosout"]).unwrap());
+        let t: toml::Value = toml::from_str("node_interfaces = [\"rosout\", 1]").unwrap();
+        assert!(from_table(Some(&t), "[image.a]").is_err());
+        let t: toml::Value = toml::from_str("node_interfaces = [\"bogus\"]").unwrap();
+        let e = from_table(Some(&t), "[image.a]").unwrap_err();
+        assert!(e.contains("[image.a]") && e.contains("\"bogus\""), "{e}");
+
+        #[derive(Deserialize, Serialize, Debug, PartialEq)]
+        struct T {
+            node_interfaces: NodeInterfaces,
+        }
+        for (text, want) in [
+            ("node_interfaces = \"stock\"\n", NodeInterfaces::Stock),
+            ("node_interfaces = \"none\"\n", NodeInterfaces::None),
+            ("node_interfaces = [\"rosout\"]\n", sw),
+        ] {
+            let t: T = toml::from_str(text).unwrap();
+            assert_eq!(t.node_interfaces, want);
+            assert_eq!(toml::to_string(&t).unwrap(), text);
+            assert_eq!(format!("node_interfaces = {}\n", want.to_toml()), text);
+        }
+        let e = toml::from_str::<T>("node_interfaces = [\"params\"]").unwrap_err();
+        assert!(e.to_string().contains("\"params\""), "{e}");
+        assert!(toml::from_str::<T>("node_interfaces = \"some\"").is_err());
+        assert!(toml::from_str::<T>("node_interfaces = 3").is_err());
     }
 
     /// Issue 2772 -- an entry that registers none of the runtime's node

@@ -9879,6 +9879,71 @@ structure:
         );
     }
 
+    /// Issue #6102 -- `node_interfaces = ["rosout"]` keeps `/rosout` and gives
+    /// back what the parameter services and `sim_time` would claim: the six
+    /// queryables per node, the `/clock` subscription and its callback slot,
+    /// the parameter store, and their liveliness tokens. The zenoh pthread
+    /// condvar floor is `subscribers + queryables` plus a constant, so it falls
+    /// with them; `/rosout` itself claims no subscriber and no queryable.
+    #[test]
+    fn a_rosout_only_list_sizes_rosout_and_drops_the_other_stock_axes() {
+        use nros_orchestration_ir::node_interfaces::NodeInterfaces;
+        let with = |sw: NodeInterfaces| {
+            let mut m = infra_model("");
+            m.overlay.node_interfaces = Some(sw);
+            m
+        };
+        let knobs = |m: &nros_orchestration_ir::overlay::LoadedModel| {
+            EntityInventory::from_model("t", m)
+                .expect("model describes wiring")
+                .derive()
+                .knobs()
+                .expect("derived")
+                .clone()
+        };
+        let rosout_only = with(NodeInterfaces::parse_list(&["rosout"]).unwrap());
+        let infra = InfraServices::from_model(&rosout_only);
+        assert_eq!(
+            infra.families(),
+            nros_sizing_descriptor::InfraFamilies::Rosout
+        );
+        assert!(!infra.param_services && !infra.sim_time && !infra.param_store);
+        assert_eq!(infra.rosout_nodes(1), 2);
+        assert_eq!(infra.queryables(1), 0);
+
+        let stock = knobs(&with(NodeInterfaces::Stock));
+        let rosout = knobs(&rosout_only);
+        let none = knobs(&with(NodeInterfaces::None));
+        // The parameter services and `/clock` are gone ...
+        assert_eq!(
+            stock.max_queryables - rosout.max_queryables,
+            PARAM_SERVICE_QUERYABLES * stock.param_service_nodes
+        );
+        assert_eq!(rosout.param_service_nodes, 0);
+        assert_eq!(
+            stock.max_subscribers - rosout.max_subscribers,
+            CLOCK_SUBSCRIPTIONS
+        );
+        assert!(rosout.max_cbs < stock.max_cbs);
+        assert!(rosout.max_liveliness < stock.max_liveliness);
+        // ... so the condvar floor (subscribers + queryables) is `none`'s.
+        assert_eq!(rosout.max_queryables, none.max_queryables);
+        assert_eq!(rosout.max_subscribers, none.max_subscribers);
+        assert_eq!(rosout.max_cbs, none.max_cbs);
+        // `/rosout` still pays one liveliness token per node (on demand, no
+        // publisher slot -- issue 2956).
+        assert_eq!(rosout.max_publishers, none.max_publishers);
+        assert_eq!(
+            rosout.max_liveliness - none.max_liveliness,
+            ROSOUT_PUBLISHERS * 2
+        );
+        // A non-stock axis in `features` is untouched by the list.
+        let mut store = infra_model("params");
+        store.overlay.node_interfaces = Some(NodeInterfaces::parse_list(&["rosout"]).unwrap());
+        let infra = InfraServices::from_model(&store);
+        assert!(infra.param_store && infra.rosout && !infra.param_services);
+    }
+
     /// phase-556 W11 -- `sim_time` reserves the `/clock` subscription ONCE PER
     /// EXECUTOR (the fixture model has two nodes, still one): a subscriber
     /// slot, a callback slot and a liveliness token, no publisher, no

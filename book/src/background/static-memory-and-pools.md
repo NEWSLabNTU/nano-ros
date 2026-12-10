@@ -107,7 +107,14 @@ node_interfaces = "none"    # this image keeps none of them, even if declared ab
 ```
 
 `"stock"` (the default) adds all three axes to whatever the image declares
-in `features`, and `"none"` removes all three. It can be stated in
+in `features`, and `"none"` removes all three. A list keeps exactly the axes
+it names and removes the others: `node_interfaces = ["rosout"]` keeps the
+`/rosout` writers (one liveliness token per node, no publisher slot, no
+subscriber, no queryable) and gives back the six queryables per node, the
+`/clock` subscription and the parameter store. On zenoh the POSIX condition
+variable pool is the subscriber count plus the queryable count plus a fixed
+part, so such an image needs as many as a `"none"` image. `"sim_time"` is
+refused without `"param_services"`. It can be stated in
 `[system]`, `[image_defaults]` or `[image.<id>]`, and the most specific table
 wins. The pools, the sizing descriptor's `infra_families` and the C/C++ and
 Zephyr capability settings all follow the result, so turning the interfaces
