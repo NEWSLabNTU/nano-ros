@@ -10838,6 +10838,89 @@ mod retire_generated_root_tests {
 // RFC-0104 D5 / issue 1780 — the generated-crate record and `nros build`'s check
 // =============================================================================
 
+// =============================================================================
+// #6231 — the CMake runtime umbrella's patch table names its members' crates
+// =============================================================================
+
+#[cfg(test)]
+mod umbrella_patch_tests {
+    use super::*;
+    use std::fs;
+
+    fn krate(root: &Path, sub: &str, name: &str) {
+        let d = root.join(sub);
+        fs::create_dir_all(&d).unwrap();
+        fs::write(
+            d.join("Cargo.toml"),
+            format!("[package]\nname = \"{name}\"\nversion = \"0.0.0\"\n"),
+        )
+        .unwrap();
+    }
+
+    /// A checkout holding the trio plus the crates a member may name.
+    fn checkout(root: &Path) -> PathBuf {
+        let nrp = root.join("nano-ros");
+        krate(&nrp, "packages/api/nros", "nros");
+        krate(&nrp, "packages/core/nros-core", "nros-core");
+        krate(&nrp, "packages/core/nros-serdes", "nros-serdes");
+        krate(&nrp, "packages/core/nros-log", "nros-log");
+        krate(&nrp, "packages/core/nros-node", "nros-node");
+        krate(&nrp, "packages/boards/nros-board-demo", "nros-board-demo");
+        nrp
+    }
+
+    #[test]
+    fn the_umbrella_table_names_every_nano_ros_crate_its_members_name() {
+        let t = tempfile::tempdir().unwrap();
+        let nrp = checkout(t.path());
+        let ws = t.path().join("ws/src");
+        // The member names nros-log and a board by version, and reaches a
+        // workspace library by path that names nros-node by version.
+        fs::create_dir_all(ws.join("node")).unwrap();
+        fs::write(
+            ws.join("node/Cargo.toml"),
+            "[package]\nname = \"node\"\nversion = \"0.1.0\"\n[dependencies]\n\
+             nros = { version = \"*\" }\nnros-log = { version = \"*\" }\n\
+             nros-board-demo = \"*\"\nhelper = { path = \"../helper\" }\n",
+        )
+        .unwrap();
+        fs::create_dir_all(ws.join("helper")).unwrap();
+        fs::write(
+            ws.join("helper/Cargo.toml"),
+            "[package]\nname = \"helper\"\nversion = \"0.1.0\"\n[dependencies]\n\
+             nros-node = { version = \"*\" }\n",
+        )
+        .unwrap();
+        let body = umbrella_patch_body(&nrp, &[ws.join("node")]).unwrap();
+        let nrp_c = nrp.canonicalize().unwrap();
+        for (name, sub) in [
+            ("nros", "packages/api/nros"),
+            ("nros-core", "packages/core/nros-core"),
+            ("nros-serdes", "packages/core/nros-serdes"),
+            ("nros-log", "packages/core/nros-log"),
+            ("nros-node", "packages/core/nros-node"),
+            ("nros-board-demo", "packages/boards/nros-board-demo"),
+        ] {
+            let row = format!("{name} = {{ path = \"{}\" }}", nrp_c.join(sub).display());
+            assert!(body.contains(&row), "missing `{row}`:\n{body}");
+        }
+        // One row per crate: the trio is not repeated.
+        assert_eq!(body.matches("\nnros = ").count(), 1, "{body}");
+    }
+
+    #[test]
+    fn with_no_members_the_umbrella_table_is_the_central_one() {
+        // Negative control: nothing named, nothing added.
+        let t = tempfile::tempdir().unwrap();
+        let nrp = checkout(t.path());
+        let nrp_c = nrp.canonicalize().unwrap();
+        assert_eq!(
+            umbrella_patch_body(&nrp, &[]).unwrap(),
+            central_patch_body(&nrp_c)
+        );
+    }
+}
+
 #[cfg(test)]
 mod generated_freshness_tests {
     use super::*;
@@ -12179,88 +12262,5 @@ mod interface_search_roots_tests {
         assert_eq!(join_search_path_cmake(&["a", "b"]), "a;b");
         assert_eq!(join_search_path_shell(&["a"]), "a");
         assert_eq!(join_search_path_shell(&["a", "b"]), "a:b");
-    }
-}
-
-// =============================================================================
-// #6231 — the CMake runtime umbrella's patch table names its members' crates
-// =============================================================================
-
-#[cfg(test)]
-mod umbrella_patch_tests {
-    use super::*;
-    use std::fs;
-
-    fn krate(root: &Path, sub: &str, name: &str) {
-        let d = root.join(sub);
-        fs::create_dir_all(&d).unwrap();
-        fs::write(
-            d.join("Cargo.toml"),
-            format!("[package]\nname = \"{name}\"\nversion = \"0.0.0\"\n"),
-        )
-        .unwrap();
-    }
-
-    /// A checkout holding the trio plus the crates a member may name.
-    fn checkout(root: &Path) -> PathBuf {
-        let nrp = root.join("nano-ros");
-        krate(&nrp, "packages/api/nros", "nros");
-        krate(&nrp, "packages/core/nros-core", "nros-core");
-        krate(&nrp, "packages/core/nros-serdes", "nros-serdes");
-        krate(&nrp, "packages/core/nros-log", "nros-log");
-        krate(&nrp, "packages/core/nros-node", "nros-node");
-        krate(&nrp, "packages/boards/nros-board-demo", "nros-board-demo");
-        nrp
-    }
-
-    #[test]
-    fn the_umbrella_table_names_every_nano_ros_crate_its_members_name() {
-        let t = tempfile::tempdir().unwrap();
-        let nrp = checkout(t.path());
-        let ws = t.path().join("ws/src");
-        // The member names nros-log and a board by version, and reaches a
-        // workspace library by path that names nros-node by version.
-        fs::create_dir_all(ws.join("node")).unwrap();
-        fs::write(
-            ws.join("node/Cargo.toml"),
-            "[package]\nname = \"node\"\nversion = \"0.1.0\"\n[dependencies]\n\
-             nros = { version = \"*\" }\nnros-log = { version = \"*\" }\n\
-             nros-board-demo = \"*\"\nhelper = { path = \"../helper\" }\n",
-        )
-        .unwrap();
-        fs::create_dir_all(ws.join("helper")).unwrap();
-        fs::write(
-            ws.join("helper/Cargo.toml"),
-            "[package]\nname = \"helper\"\nversion = \"0.1.0\"\n[dependencies]\n\
-             nros-node = { version = \"*\" }\n",
-        )
-        .unwrap();
-        let body = umbrella_patch_body(&nrp, &[ws.join("node")]).unwrap();
-        let nrp_c = nrp.canonicalize().unwrap();
-        for (name, sub) in [
-            ("nros", "packages/api/nros"),
-            ("nros-core", "packages/core/nros-core"),
-            ("nros-serdes", "packages/core/nros-serdes"),
-            ("nros-log", "packages/core/nros-log"),
-            ("nros-node", "packages/core/nros-node"),
-            ("nros-board-demo", "packages/boards/nros-board-demo"),
-        ] {
-            let row = format!("{name} = {{ path = \"{}\" }}", nrp_c.join(sub).display());
-            assert!(body.contains(&row), "missing `{row}`:\n{body}");
-        }
-        // One row per crate: the trio is not repeated.
-        assert_eq!(body.matches("\nnros = ").count(), 1, "{body}");
-    }
-
-    #[test]
-    fn with_no_members_the_umbrella_table_is_the_central_one() {
-        // Negative control: nothing named, nothing added.
-        let t = tempfile::tempdir().unwrap();
-        let nrp = checkout(t.path());
-        let nrp_c = nrp.canonicalize().unwrap();
-        assert_eq!(
-            umbrella_patch_body(&nrp, &[]).unwrap(),
-            central_patch_body(&nrp_c)
-        );
     }
 }
