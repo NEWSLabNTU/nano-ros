@@ -9944,6 +9944,41 @@ structure:
         assert!(infra.param_store && infra.rosout && !infra.param_services);
     }
 
+    /// Issue #6102 -- `node_interfaces = ["sim_time"]` beside the `params`
+    /// store (a launch override fixes `use_sim_time`, no services served):
+    /// the `/clock` subscription is sized, the parameter queryables are not.
+    #[test]
+    fn a_sim_time_only_list_sizes_the_clock_subscription_and_no_param_services() {
+        use nros_orchestration_ir::node_interfaces::NodeInterfaces;
+        let knobs = |m: &nros_orchestration_ir::overlay::LoadedModel| {
+            EntityInventory::from_model("t", m)
+                .expect("model describes wiring")
+                .derive()
+                .knobs()
+                .expect("derived")
+                .clone()
+        };
+        let mut sim = infra_model("params");
+        sim.overlay.node_interfaces = Some(NodeInterfaces::parse_list(&["sim_time"]).unwrap());
+        assert_eq!(sim.features(), vec!["params", "sim_time"]);
+        let infra = InfraServices::from_model(&sim);
+        assert_eq!(
+            infra.families(),
+            nros_sizing_descriptor::InfraFamilies::Clock
+        );
+        assert!(infra.sim_time && infra.param_store && !infra.param_services && !infra.rosout);
+        let mut none = infra_model("params");
+        none.overlay.node_interfaces = Some(NodeInterfaces::None);
+        let (sim, none) = (knobs(&sim), knobs(&none));
+        assert_eq!(sim.param_service_nodes, 0);
+        assert_eq!(sim.max_queryables, none.max_queryables);
+        assert_eq!(
+            sim.max_subscribers - none.max_subscribers,
+            CLOCK_SUBSCRIPTIONS
+        );
+        assert_eq!(sim.max_cbs - none.max_cbs, CLOCK_SUBSCRIPTIONS);
+    }
+
     /// phase-556 W11 -- `sim_time` reserves the `/clock` subscription ONCE PER
     /// EXECUTOR (the fixture model has two nodes, still one): a subscriber
     /// slot, a callback slot and a liveliness token, no publisher, no
