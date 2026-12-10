@@ -157,9 +157,9 @@ your RTOS yet, [add the platform](add-a-platform.md) first.
    project(my_app LANGUAGES CXX)
    ```
 
-   The call sets `BOARD` and the default RMW, merges the board's `prj.conf`
-   and Kconfig fragments ahead of your own (so yours override them), and
-   adds its devicetree overlay. It
+   The call sets `BOARD`, the default RMW and the board's devicetree
+   overlay, and merges its `prj.conf` and Kconfig fragments first, so yours
+   win. It
    comes from nano-ros's Zephyr module, which `nros build` passes for you; a
    `west build` you run yourself names it with
    `ZEPHYR_EXTRA_MODULES="$(nros locate nano-ros)"`.
