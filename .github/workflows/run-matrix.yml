@@ -554,6 +554,17 @@ jobs:
       - name: Collect this run's junit and logs
         if: always()
         run: scripts/ci/fixture-tree.sh reports "${{ runner.temp }}/nros-run-reports"
+      # #6178 -- what the sizes-probe family cost this run, and how much of it
+      # was one layout built under several keys: every probe's key inputs, its
+      # size, build wall time, size table and the env its build scripts watch.
+      # Read before the post-job sweep evicts the tree; rides in the artifact
+      # below. Both roots a probe can land in (the build-root kind, and a bare
+      # cargo's `build/sizes-probe`). Diagnostic only: exits 0 whatever it finds.
+      - name: "Diagnostic: sizes-probe spread (#6178)"
+        if: always()
+        run: |
+          kind_root="$(bash -c 'source scripts/build/build-root.sh && nros_build_dir "$NROS_KIND_SIZES_PROBE"' 2>/dev/null || true)"
+          python3 scripts/ci/sizes-probe-spread.py "${{ runner.temp }}/nros-run-reports/sizes-probe-spread" ${kind_root:+"$kind_root"} build/sizes-probe || true
       - name: Upload junit and logs
         if: always()
         uses: actions/upload-artifact@v4
