@@ -216,6 +216,85 @@ Each step is written in seven parts: input, output, rules, totality, properties,
 
 **Code.** `nros-orchestration-ir::callback_record` (`callback_records`, `check_model`, `unanalysable_degradations`). Today the carry relation is implicit in the D and C computation; W4 makes it an output so the lemmas can be tested directly.
 
+#### S1 input: the endpoint inventory (ruled 2026-12-10)
+
+S1 reads each node's endpoints from M0, and the rest of the derivation is sound only if those are the endpoints the image creates. The code creates them through the standard ROS API: a topic is a run-time string, QoS a run-time value, and a call may sit in a callback, a branch or a loop. So the endpoints are not read from the source. They are declared in the contract, observed by the metadata probe (which runs the node's code against a recording backend), joined at build time, and held at run time.
+
+The user ruled that a nano-ros image carries the full real-time property: every endpoint is bounded, and a case that cannot be bounded is refused, on every image whose contract declares endpoints. An image with no contract declares nothing and claims no real-time property; nothing here applies to it.
+
+**The declaration.** For each node instance n, the contract declares a finite inventory I(n). Each entry is one of:
+
+```
+d ::= Endpoint(kind, type, topic, qos, when, count)        when ∈ { init, deferred },  count ∈ ℕ≥1
+    | OneOf(select, [Endpoint, ...])                        1 ≤ select ≤ number of members
+```
+
+- `when: init` (the default): created before the executor's first spin, which is where ROS code normally creates endpoints (in the node's constructor).
+- `when: deferred`: created later, for example lazily inside a callback. The probe does not run callbacks, so it cannot see these.
+- `count`: the most instances of this endpoint the node creates (default 1); for `init`, exactly that many.
+- `OneOf`: a choice the code makes at run time from a finite set, for example reading `camera_info` and then subscribing to the image topic, and type, that matches a supported encoding (image_transport's raw and compressed transports have this shape). At most `select` members are created.
+
+A topic is a RESOLVED name. There is no pattern and no unbounded count: an endpoint whose name or number is not fixed by the declaration has no entry, so S1.R13 and S1.R16 refuse it.
+
+**Name resolution.** A probe row carries the name as the source spells it. It is resolved per node instance by ROS's rule: expand against the instance's namespace and node name (`nros_core::names::expand_name`), then apply the instance's remaps in order, the first whose source matches the expanded name. Both inputs are in the resolved SystemModel, so the result is a function of the row and the instance. A component that runs as several instances has its probe rows resolved once per instance.
+
+**Rules: at build time.** Let Rows(n) be the probe's rows for instance n after resolution, each with (kind, type, topic, qos).
+
+```
+  r ∈ Rows(n),  no entry of I(n) and no member of a OneOf in I(n) has r's (kind, type, topic)
+ ───────────────────────────────────────────────────────  [S1.R11]
+  refuse: "n creates an endpoint the contract does not declare", naming r
+
+  d = Endpoint(…, when = init, count = c) ∈ I(n),  |{ r ∈ Rows(n) : r matches d }| ≠ c
+ ───────────────────────────────────────────────────────  [S1.R12]
+  refuse: "n declares c, creates k", naming d   (k = 0 is "declared but not created")
+
+  d = Endpoint(…, when = deferred, count = c),  more than c rows match d;
+  or  g = OneOf(select = s, …),  rows match more than s members of g
+ ───────────────────────────────────────────────────────  [S1.R13]
+  refuse, naming d or g and the rows
+
+  r matches d,  r.qos is not compatible with d.qos (the request-offered rule of section 6.4)
+ ───────────────────────────────────────────────────────  [S1.R14]
+  refuse, naming the policy
+```
+
+Every resolved row matches at most one entry, because the declaration may not list one (kind, type, topic) twice; a contract that does is refused when read.
+
+**Rules: what S1 builds from it.** S1.R2 builds a callback for every input entry, `init` and `deferred` alike, and for a OneOf:
+
+```
+  g = OneOf(select = s, members m_1 … m_k) ∈ I(n),  the m_i are inputs
+ ───────────────────────────────────────────────────────  [S1.R15]
+  build s callbacks κ_g,1 … κ_g,s;  each carries the paths of every member,
+  with ρ the most frequent member release (the least T, Tmin or P),
+  C the largest member cost, and every buffer sized for the largest member type
+```
+
+A deferred endpoint is analysed as if it existed from the first release. That is conservative: more work never shortens a response time (sustainability, L7.2).
+
+**Rules: at run time.** The executor embeds I(n) (it already embeds the declared QoS table) and checks every registration against it. The first spin seals the init phase.
+
+```
+  a registration (kind, type, topic, qos) by n,  and any of:
+    no entry or member of I(n) has its (kind, type, topic);
+    its entry is init and the seal has passed;
+    it would exceed its entry's count, or its OneOf's select;
+    its qos is not compatible with the entry's (depth, reliability, durability, deadline, liveliness, lifespan)
+ ───────────────────────────────────────────────────────  [S1.R16]
+  the registration fails with an error naming the entry and the reason; nothing is created
+
+  the first spin of n's executor,  an init entry of I(n) with fewer registrations than its count
+ ───────────────────────────────────────────────────────  [S1.R17]
+  the spin fails with an error naming the entry
+```
+
+**Lemma L1.5 (inventory).** On a running image whose build passed S1.R11 to S1.R14, every endpoint that exists is an instance of an entry of I(n), within its count and its OneOf's select; and after the first spin every init entry has exactly its count. So the callbacks S1 built are the callbacks that can run: none is missing (S1.R12, S1.R17) and none is extra (S1.R11, S1.R16).
+
+**Evidence.** S1.R11 to S1.R14: tests over probe rows and contracts, including a remapped multi-instance component, a deferred publisher, and a OneOf pair. S1.R16 and S1.R17: executor tests that register an undeclared endpoint, a late init endpoint, one instance too many and two OneOf members, and see each fail. L1.5 then follows from the rules.
+
+**Code today.** The join is `nros-cli-core::contract_join`. It matches on (kind, type, resolved topic) but refuses rows behind a remap or a relative name on a multi-instance component, and an unmatched row only raises `undeclared_endpoints`, which turns sizing to its worst case and never fails the build. Nothing detects a declared endpoint that is never created. The run-time half is `nros-node::declared_qos`: every registration already looks up its declared row, but checks only depth, reliability and durability, and lets a registration with no row through.
+
 ### 3.2 S2 — From callbacks to the dispatch structure
 
 **Input.** M1, the callback groups each node's code declares (with their type, mutually exclusive or reentrant, and their task binding), the model's group-to-task bindings, the authored sched tasks, and the target's capability record (`SchedCaps`).
@@ -500,8 +579,9 @@ S7.R1 decides this per callback from those facts, and adds the pass only where o
 - **A2.** Every external input honours its release keys (`min_interarrival`, `max_rate`, a reservation), and every transport delay δ used bounds the real one.
 - **A3.** Every construct S6 relies on is Native or Backfill, and behaves as its row in G5 says.
 - **P-group and P-lock** (section 3.2): every mutually exclusive group lies in one level on one core, and the executor lock is held for one callback at a time.
+- **P-inventory** (section 3.1): every endpoint the image creates is an instance of its declared inventory, within its count. It is not assumed: S1.R16 and S1.R17 enforce it at run time, so it holds on every image the build accepted (L1.5).
 
-**Theorem.** If S1 to S8 satisfy their lemmas, and A1 to A3, P-group and P-lock hold, then on the running image:
+**Theorem.** If S1 to S8 satisfy their lemmas, and A1 to A3, P-group, P-lock and P-inventory hold, then on the running image:
 1. every callback with verdict Meets(R) completes every job within R ≤ D of its release (L7.1);
 2. every chain whose bound rlm composes from S7's step facts meets that bound (L7.4);
 3. every requirement in mode Construction holds; every requirement in mode Runtime holds up to the sacrifice its mechanism names; and every requirement in mode Monitored has each violation detected within its detection time (L8.2);
@@ -900,3 +980,19 @@ These three are designed now, so the step that needs them can be taken without r
 ### 9.17 Deferred
 
 **Offset-aware analysis** for chain jitter (tighter than the holistic fixed point of 9.6). It needs correlated event models across the chain, and is large. It is deferred until a worked example shows the holistic bound refusing a chain that offsets would admit. Option B removes most of the need for chains that adopt it.
+
+### 9.18 The endpoint inventory: a declared, finite envelope, joined at build time
+
+**Chosen.** The contract declares a finite inventory per node instance, including endpoints created after the first spin (`deferred`), how many instances (`count`), and run-time choices from a finite set (`OneOf`). The build joins the probe's rows against it in both directions, and the executor refuses any registration outside it (S1, ruled 2026-12-10).
+
+**Alternatives.** (a) Trust the probe's rows as the inventory. (b) Check only at run time, sealing the set at the first spin. (c) Read endpoints from the source. (d) Drive the probe through every branch with scripted inputs. (e) Require generated, typed endpoint handles instead of the ROS API.
+
+**Argument.**
+1. *Against (a).* The probe runs the code up to the first spin. A publisher created in a callback, and an image subscription chosen after `camera_info` arrives, are never seen, so the analysis would miss their callbacks and the theorem's coverage lemma would fail silently.
+2. *Against (b).* It is sound but late: a mismatch shows up on the target, after flashing, for every endpoint the build could have checked. The build-time join answers before the image exists for everything the probe reaches, and the run-time check is left only what the probe cannot reach.
+3. *Against (c).* The standard API takes run-time strings and values, often built in helper functions, loops or from parameters, and launch remaps rename them afterwards. Reading source finds call sites, not endpoints.
+4. *Against (d).* Every node would need a scenario per branch, nobody can show the scenarios are complete, and the declaration is shorter than the scenarios.
+5. *Against (e).* It gives a compile-time answer, but only by leaving the standard ROS API, which every node written for ROS 2 uses. It remains possible as an opt-in on top of this.
+6. *Why the envelope is enough.* The analysis needs a finite, known set of callbacks with bounded releases and costs. A finite inventory, with deferred endpoints analysed from the start and a OneOf analysed at its worst member, gives exactly that, and the run-time check makes it an invariant rather than a hope. An endpoint that cannot be declared finitely (a name read from data, a count read from a parameter) cannot be analysed either, so refusing it loses no image the analysis could have accepted.
+
+**Cost accepted.** An author must declare what the probe cannot see. A OneOf is analysed at its worst member, which over-reserves when the cheap member is chosen. A registration outside the inventory fails at run time with an error the node must handle, which is the enforcement's stated sacrifice.
