@@ -36,6 +36,11 @@ pub struct NewArgs {
     /// meaningful on, `--platform zephyr`.
     #[arg(long)]
     pub west_board: Option<String>,
+    /// A Zephyr line this board builds on (`3.7`, `4.4`); repeat for more.
+    /// Only with `--platform zephyr`. Without it the descriptor carries an
+    /// unset `lines = []` that `nros check` refuses until it is filled in.
+    #[arg(long = "line", value_name = "LINE")]
+    pub lines: Vec<String>,
     /// Write the package outside the nano-ros tree. The board is then reached
     /// through `$NROS_EXTRA_BOARD_PATH`, which this prints.
     #[arg(long)]
@@ -49,7 +54,7 @@ pub struct NewArgs {
     pub dry_run: bool,
 }
 
-/// Board key → the package name a `package.xml` declares.
+/// Board key -> the package name a `package.xml` declares.
 fn package_name(board: &str) -> String {
     format!("nros_board_{}", board.replace(['-', '.'], "_"))
 }
@@ -78,6 +83,17 @@ pub fn run(args: NewArgs) -> Result<()> {
     }
     if args.platform != "zephyr" && args.west_board.is_some() {
         bail!("--west-board is only meaningful with --platform zephyr");
+    }
+    if args.platform != "zephyr" && !args.lines.is_empty() {
+        bail!("--line is only meaningful with --platform zephyr");
+    }
+    // Issue #6103 -- the scaffold wrote `lines = ["3.7"]` for every board, a
+    // claim nobody made. A line is now the author's statement or nothing.
+    if let Some(bad) = args.lines.iter().find(|l| !is_zephyr_line(l)) {
+        bail!(
+            "--line {bad}: not a Zephyr line nano-ros pins a manifest for ({})",
+            known_zephyr_lines().join(", ")
+        );
     }
 
     // Issue 2291 -- only the in-tree arm writes into a checkout, so only it
@@ -139,6 +155,37 @@ pub fn run(args: NewArgs) -> Result<()> {
     Ok(())
 }
 
+/// The Zephyr lines nano-ros pins a manifest for, from the SDK index's one
+/// spelling of them.
+fn known_zephyr_lines() -> Vec<&'static str> {
+    crate::orchestration::sdk_index::ZEPHYR_MANIFEST_LINES
+        .iter()
+        .map(|(line, _)| *line)
+        .collect()
+}
+
+fn is_zephyr_line(line: &str) -> bool {
+    known_zephyr_lines().contains(&line)
+}
+
+/// The `[board.zephyr] lines` row. The lines `--line` named, or, when it named
+/// none, an empty list marked unset: `nros check` refuses a Zephyr board with
+/// no line, so the placeholder cannot reach a build unnoticed.
+fn render_lines(args: &NewArgs, name: &str) -> String {
+    if args.lines.is_empty() {
+        return format!(
+            "# UNSET: name the Zephyr lines this board builds on ({known}),\n\
+             # e.g. lines = [\"{first}\"]. `nros check {name}` refuses the board\n\
+             # until it names one; `nros board new --line <line>` writes it.\n\
+             lines = []\n",
+            known = known_zephyr_lines().join(", "),
+            first = known_zephyr_lines().last().copied().unwrap_or_default(),
+        );
+    }
+    let quoted: Vec<String> = args.lines.iter().map(|l| format!("\"{l}\"")).collect();
+    format!("lines = [{}]\n", quoted.join(", "))
+}
+
 fn render_descriptor(args: &NewArgs) -> String {
     // History: issue 2310 -- `platform_feature = "platform-<platform>"` was
     // written here and named no real feature for threadx-linux (family
@@ -149,7 +196,7 @@ fn render_descriptor(args: &NewArgs) -> String {
          #\n\
          # A board is a PACKAGE: this file says what the board\n\
          # lowers to, and the `package.xml` beside it announces that the board\n\
-         # exists. Both are required — a descriptor with no announcement is\n\
+         # exists. Both are required -- a descriptor with no announcement is\n\
          # refused, because it would resolve here and be invisible to every\n\
          # consumer that reaches providers through `provider_scan`.\n\
          \n\
@@ -201,11 +248,12 @@ fn render_descriptor(args: &NewArgs) -> String {
              west_board = \"{wb}\"\n\
              # The Zephyr lines this board is meant to build on. A leaf for\n\
              # it is skipped on any other line, and fails on these if broken.\n\
-             lines = [\"3.7\"]\n\
+             {lines}\
              # Derived, so absent on purpose: prj.conf and\n\
              # `boards/<west_board, / as _, no @revision>.{{conf,overlay}}`,\n\
              # present-if-exists. Zephyr's own board definition selects the\n\
-             # emulator `west build -t run` drives.\n"
+             # emulator `west build -t run` drives.\n",
+            lines = render_lines(args, &args.name),
         ));
     }
     // phase-528 W2 (RFC-0118 D4) — how the board runs is stated ONCE, in
@@ -268,7 +316,7 @@ fn render_package_xml(args: &NewArgs) -> String {
          <build_type>{build_type}</build_type>\n    \
          <!--\n      \
          Provision, NOT consumption: this package IS a board. Must equal the\n      \
-         descriptor's `names`, canonical first — `check-provider-announcements`\n      \
+         descriptor's `names`, canonical first -- `check-provider-announcements`\n      \
          compares them, because two spellings of one fact drift.\n    \
          -->\n    \
          <nano_ros_provides kind=\"board\" name=\"{name}\"/>\n  \
@@ -387,6 +435,11 @@ mod tests {
             name: "acme".into(),
             platform: platform.into(),
             west_board: west_board.map(Into::into),
+            lines: if platform == "zephyr" {
+                vec!["4.4".into()]
+            } else {
+                Vec::new()
+            },
             out_of_tree: out_of_tree.map(Path::to_path_buf),
             workspace: None,
             dry_run: false,
@@ -480,5 +533,91 @@ mod tests {
                 "{err}"
             );
         }
+    }
+
+    /// Issue #6103 -- everything the scaffold writes is keyboard ASCII, so a
+    /// project with an ASCII-only rule takes it unedited. Every platform, with
+    /// and without `--line`.
+    #[test]
+    fn the_scaffold_writes_ascii_only() {
+        for (platform, wb, lines) in [
+            ("freertos", None, vec![]),
+            ("posix", None, vec![]),
+            ("zephyr", Some("acme_board/acme_soc"), vec![]),
+            (
+                "zephyr",
+                Some("acme_board/acme_soc"),
+                vec!["3.7".to_string()],
+            ),
+        ] {
+            let mut a = args(platform, wb, Some(Path::new("/x")));
+            a.lines = lines;
+            for (what, text) in [
+                ("nros-board.toml", render_descriptor(&a)),
+                ("package.xml", render_package_xml(&a)),
+            ] {
+                if let Some((i, c)) = text.char_indices().find(|(_, c)| !c.is_ascii()) {
+                    panic!("{platform} {what}: non-ASCII {c:?} at byte {i}:\n{text}");
+                }
+            }
+        }
+    }
+
+    /// Issue #6103 -- `lines` is what `--line` says, never a hardcoded `3.7`;
+    /// without it the descriptor carries a marked, empty `lines` that
+    /// `nros check` refuses until the author states one.
+    #[test]
+    fn the_lines_come_from_the_flag_or_stay_unset_and_refused() {
+        use crate::orchestration::board_descriptor::BoardCatalog;
+        let mut a = args("zephyr", Some("acme_board/acme_soc"), None);
+        a.lines = vec!["3.7".into(), "4.4".into()];
+        assert!(render_descriptor(&a).contains("\nlines = [\"3.7\", \"4.4\"]\n"));
+
+        a.lines = Vec::new();
+        let unset = render_descriptor(&a);
+        assert!(unset.contains("# UNSET: name the Zephyr lines"), "{unset}");
+        assert!(unset.contains("\nlines = []\n"), "{unset}");
+        assert!(!unset.contains("\"3.7\"]\n"), "{unset}");
+
+        let tmp = tempfile::tempdir().unwrap();
+        let sdk = tmp.path().join("sdk");
+        std::fs::create_dir_all(sdk.join("packages/boards")).unwrap();
+        let base = tmp.path().join("boards");
+        let dir = base.join("nros-board-acme");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("nros-board.toml"), &unset).unwrap();
+        std::fs::write(dir.join("package.xml"), render_package_xml(&a)).unwrap();
+        let catalog = BoardCatalog::load_with_extra(&sdk, std::slice::from_ref(&base)).unwrap();
+        let err = crate::cmd::board::board_check_in(&catalog, &sdk, "acme")
+            .expect_err("an unset `lines` is refused")
+            .to_string();
+        assert!(err.contains("names no Zephyr line"), "{err}");
+
+        let bogus = unset.replace("\nlines = []\n", "\nlines = [\"9.9\"]\n");
+        std::fs::write(dir.join("nros-board.toml"), bogus).unwrap();
+        let catalog = BoardCatalog::load_with_extra(&sdk, std::slice::from_ref(&base)).unwrap();
+        let err = crate::cmd::board::board_check_in(&catalog, &sdk, "acme")
+            .expect_err("an unknown line is refused")
+            .to_string();
+        assert!(err.contains("`9.9`"), "{err}");
+    }
+
+    /// Issue #6103 -- `--line` takes only a line nano-ros pins, and only on
+    /// Zephyr.
+    #[test]
+    fn a_bad_line_flag_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut a = args("zephyr", Some("acme_board/acme_soc"), Some(tmp.path()));
+        a.lines = vec!["9.9".into()];
+        let err = run(a).unwrap_err().to_string();
+        assert!(err.contains("--line 9.9") && err.contains("4.4"), "{err}");
+        let mut a = args("freertos", None, Some(tmp.path()));
+        a.lines = vec!["4.4".into()];
+        let err = run(a).unwrap_err().to_string();
+        assert!(
+            err.contains("only meaningful with --platform zephyr"),
+            "{err}"
+        );
+        assert!(!tmp.path().join("nros-board-acme").exists());
     }
 }

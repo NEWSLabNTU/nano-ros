@@ -843,7 +843,35 @@ pub(crate) fn board_check_in(catalog: &BoardCatalog, root: &Path, name: &str) ->
         format!("ip {} gateway {}", dotted(&n.ip), dotted(&n.gateway)),
     );
 
-    if board.zephyr.is_some() {
+    if let Some(z) = &board.zephyr {
+        // Issue #6103 -- a board's Zephyr lines are stated, never derived
+        // (issue 2804), and an empty list builds on whatever line the
+        // environment asks for. `nros board new` without `--line` writes that
+        // empty list as the unset placeholder; refused here, by the check the
+        // scaffold's next steps name, as `check-zephyr-board-lines` refuses it
+        // in tree.
+        let known: Vec<&str> = crate::orchestration::sdk_index::ZEPHYR_MANIFEST_LINES
+            .iter()
+            .map(|(line, _)| *line)
+            .collect();
+        if z.lines.is_empty() {
+            eyre::bail!(
+                "{}: `[board.zephyr] lines` names no Zephyr line. State the lines this \
+                 board builds on, e.g. `lines = [\"{}\"]` (nano-ros pins {}).",
+                descriptor.display(),
+                known.last().copied().unwrap_or_default(),
+                known.join(", ")
+            );
+        }
+        if let Some(bad) = z.lines.iter().find(|l| !known.contains(&l.as_str())) {
+            eyre::bail!(
+                "{}: `[board.zephyr] lines` names `{bad}`, which is not a Zephyr line \
+                 nano-ros pins ({})",
+                descriptor.display(),
+                known.join(", ")
+            );
+        }
+        say("lines", format!("Zephyr {}", z.lines.join(", ")));
         let module_dir = dir.join("<build-dir>/nros-board-rust-support");
         board_projection::project(board, &dir, &module_dir)?;
         say("project", "cmake variables for nano_ros_use_board()".into());
@@ -1602,6 +1630,7 @@ fn main() -> ! {"""
             name: "acme-r5f".into(),
             platform: "freertos".into(),
             west_board: None,
+            lines: Vec::new(),
             out_of_tree: Some(boards.clone()),
             workspace: None,
             dry_run: false,

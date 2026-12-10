@@ -399,7 +399,7 @@ pub fn render_spec(spec: &PinSpec) -> String {
     };
     // RFC-0095 D9; `self update` moves no pin: D7.
     format!(
-        "# nano-ros toolchain pin — written by `nros build` on the first build\n\
+        "# nano-ros toolchain pin -- written by `nros build` on the first build\n\
          # of this project. It names the nano-ros that builds it,\n\
          # the way `rust-toolchain.toml` names a Rust.\n\
          #\n\
@@ -702,6 +702,25 @@ pub fn describe(outcome: &PinOutcome) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Issue #6103 -- the pin is a file the user commits, so it is keyboard
+    /// ASCII in every form: a project with an ASCII-only rule takes it as is.
+    #[test]
+    fn every_pin_form_renders_ascii_only() {
+        for spec in [
+            PinSpec::Release("0.5.0-nros1".into()),
+            PinSpec::Git {
+                url: DEFAULT_GIT_URL.into(),
+                rev: "0123456789abcdef0123456789abcdef01234567".into(),
+            },
+            PinSpec::Path("../nano-ros".into()),
+        ] {
+            let text = render_spec(&spec);
+            if let Some((i, c)) = text.char_indices().find(|(_, c)| !c.is_ascii()) {
+                panic!("{spec:?}: non-ASCII {c:?} at byte {i}:\n{text}");
+            }
+        }
+    }
 
     #[test]
     fn render_round_trips_through_load() {
