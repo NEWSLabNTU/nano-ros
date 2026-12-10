@@ -1103,7 +1103,7 @@ help = '''
 The image's cap on preemption levels. The sched_task derivation reads it from this image's
 .config (the entry codegen, and nros::main! through DOTCONFIG): one level per distinct contract rank, merged from the
 least urgent end until the count fits, every member that loses its
-rank reported as a `level-budget` degradation in
+rank reported as a `level-cap` degradation in
 nros_priority_plan.json. Authored sched_tasks are pins and count toward
 the cap. The Zephyr runner spawns one worker thread per level, so this also bounds the image's level threads.
 '''

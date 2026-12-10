@@ -83,6 +83,9 @@ pub struct DerivedSchedule {
     /// The realizer binds each node at its least u
     /// ([`crate::callback_rank::runtime_bound_ranks`]).
     pub callback_ranks: Vec<crate::callback_rank::CallbackRank>,
+    /// β(κ) of every callback of M1, in callback id order (RFC-0150
+    /// S5.R13 to S5.R15): the only per-callback budget.
+    pub budget_requests: Vec<crate::budget_request::CallbackBudget>,
     /// The preemption levels, one plan per
     /// core: the derived nodes banded under the image's cap, the authored
     /// sched tasks as pins. The realizer's core placement partitions the nodes
@@ -483,17 +486,16 @@ fn derive_sched_tasks_with_caps(
     let ranked = chain_aware_rank(input);
     // RFC-0150 S4: the callbacks' urgency, projected from the path ranking,
     // and the one rank per node the runtime binds today.
-    let callback_ranks = crate::callback_rank::callback_ranks(
-        &ranked,
-        input,
-        &crate::callback_record::s1(model, wcet),
-    );
+    let m1 = crate::callback_record::s1(model, wcet);
+    let callback_ranks = crate::callback_rank::callback_ranks(&ranked, input, &m1);
+    let budget_requests = crate::budget_request::budget_requests(&m1, model);
     let node_ranks = crate::callback_rank::runtime_bound_ranks(&callback_ranks);
     if node_ranks.is_empty() {
         return DerivedSchedule {
             degradations: unanalysable,
             callback_records,
             callback_ranks,
+            budget_requests,
             ..Default::default()
         };
     }
@@ -581,6 +583,7 @@ fn derive_sched_tasks_with_caps(
         supervisor_priority,
         callback_records,
         callback_ranks,
+        budget_requests,
         ..Default::default()
     };
 
@@ -1637,7 +1640,7 @@ mod tests {
         let budget: Vec<&str> = d
             .degradations
             .iter()
-            .filter(|x| x.dim == "level-budget")
+            .filter(|x| x.dim == "level-cap")
             .map(|x| x.node.as_str())
             .collect();
         // The forced merge names the deadline it adds blocking to, and the
