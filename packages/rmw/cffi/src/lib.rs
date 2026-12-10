@@ -64,6 +64,11 @@ use entity_wake::{WakerSlot, runtime_entity_wake};
 mod status_report;
 use status_report::{StatusSite, status_ok};
 
+// The written spelling of an endpoint name, carried past the vtable to the
+// recording backend; see the module.
+pub mod written_name;
+pub use written_name::WrittenNameScope;
+
 // Phase 249 P4b.1 — `.init_array` ctor self-registration
 // (`nros_rmw_register_backend!` macro lives here).
 pub mod section;
@@ -3223,6 +3228,9 @@ impl Session for CffiSession {
         // at it.
         let mut session_view = self.make_view();
         let node_view = self.node_slot(topic.node_name, topic.namespace, &mut session_view)?;
+        // The written spelling, for a recording backend behind the vtable; see
+        // `written_name`. Staged only for the call.
+        let _written = WrittenNameScope::enter_if(topic.source_name, topic.name);
         let ret = unsafe {
             (self
                 .vtable
@@ -3401,6 +3409,9 @@ impl Session for CffiSession {
         // at it.
         let mut session_view = self.make_view();
         let node_view = self.node_slot(topic.node_name, topic.namespace, &mut session_view)?;
+        // The written spelling, for a recording backend behind the vtable; see
+        // `written_name`. Staged only for the call.
+        let _written = WrittenNameScope::enter_if(topic.source_name, topic.name);
         let ret = unsafe {
             (self
                 .vtable
@@ -3516,6 +3527,9 @@ impl Session for CffiSession {
         // Phase 376 W5/B1 — see `create_publisher`.
         let mut session_view = self.make_view();
         let node_view = self.node_slot(service.node_name, service.namespace, &mut session_view)?;
+        // The written spelling, for a recording backend behind the vtable; see
+        // `written_name`. Staged only for the call.
+        let _written = WrittenNameScope::enter_if(service.source_name, service.name);
         let ret = unsafe {
             (self
                 .vtable
@@ -3618,6 +3632,9 @@ impl Session for CffiSession {
         // Phase 376 W5/B1 — see `create_publisher`.
         let mut session_view = self.make_view();
         let node_view = self.node_slot(service.node_name, service.namespace, &mut session_view)?;
+        // The written spelling, for a recording backend behind the vtable; see
+        // `written_name`. Staged only for the call.
+        let _written = WrittenNameScope::enter_if(service.source_name, service.name);
         let ret = unsafe {
             (self
                 .vtable

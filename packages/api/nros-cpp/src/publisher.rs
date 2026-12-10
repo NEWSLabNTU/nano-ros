@@ -175,7 +175,10 @@ pub(crate) unsafe fn publisher_create(
 
     let topic_info = TopicInfo::new(resolved_topic.as_str(), type_str, hash_str)
         .with_domain(ctx.domain_id)
-        .with_namespace(ns_str);
+        .with_namespace(ns_str)
+        // The name as written, for a recording backend; the wire name is the
+        // resolved one.
+        .with_source_name(topic_str);
     let topic_info = match node_name_str {
         Some(name) if !name.is_empty() => topic_info.with_node_name(name),
         _ => topic_info,

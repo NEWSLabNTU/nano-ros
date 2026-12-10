@@ -645,7 +645,10 @@ pub unsafe extern "C" fn rclc_polling_service_init(
         let info = ServiceInfo::new(_resolved_name.as_str(), type_str, type_hash_str)
             .with_domain(domain_id)
             .with_node_name(node_name_str)
-            .with_namespace(namespace_str);
+            .with_namespace(namespace_str)
+            // The name as written, for a recording backend; the wire name is
+            // the resolved one.
+            .with_source_name(core::str::from_utf8_unchecked(&name_buf[..name_len]));
 
         match session.create_service(&info, nros_node::QoSProfile::services_default()) {
             Ok(handle) => {
@@ -1658,7 +1661,10 @@ pub unsafe extern "C" fn rclc_polling_client_init(
         let info = ServiceInfo::new(_resolved_name.as_str(), type_str, type_hash_str)
             .with_domain(domain_id)
             .with_node_name(node_name_str)
-            .with_namespace(namespace_str);
+            .with_namespace(namespace_str)
+            // The name as written, for a recording backend; the wire name is
+            // the resolved one.
+            .with_source_name(core::str::from_utf8_unchecked(&name_buf[..name_len]));
 
         match session.create_client(&info, nros_node::QoSProfile::services_default()) {
             Ok(handle) => {

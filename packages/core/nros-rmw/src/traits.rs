@@ -54,6 +54,15 @@ pub struct TopicInfo<'a> {
     /// writer as usual, which `publish_on_demand`'s default body publishes
     /// through. Ignored by subscriptions.
     pub on_demand: bool,
+    /// The name as the code WROTE it, before expansion and remapping
+    /// (`chatter`, `~/x`), when the caller still has it. `None` means the
+    /// caller states no other spelling than [`Self::name`].
+    ///
+    /// Read by the recording backend only, which reports what a component
+    /// declares and so must keep a relative or private spelling relative or
+    /// private. Every transport ignores it: the wire name is always
+    /// [`Self::name`].
+    pub source_name: Option<&'a str>,
 }
 
 impl<'a> TopicInfo<'a> {
@@ -70,6 +79,7 @@ impl<'a> TopicInfo<'a> {
             arrival_rate_mhz: 0,
             tx_express: false,
             on_demand: false,
+            source_name: None,
         }
     }
 
@@ -119,6 +129,12 @@ impl<'a> TopicInfo<'a> {
         self.namespace = namespace;
         self
     }
+
+    /// State the name as the code wrote it: see [`Self::source_name`].
+    pub const fn with_source_name(mut self, source_name: &'a str) -> Self {
+        self.source_name = Some(source_name);
+        self
+    }
 }
 
 /// Service information for service client/server
@@ -138,6 +154,15 @@ pub struct ServiceInfo<'a> {
     /// Node namespace for liveliness token generation (default: "/").
     /// In ROS 2, "/" is the root namespace and the standard default.
     pub namespace: &'a str,
+    /// The name as the code WROTE it, before expansion and remapping
+    /// (`chatter`, `~/x`), when the caller still has it. `None` means the
+    /// caller states no other spelling than [`Self::name`].
+    ///
+    /// Read by the recording backend only, which reports what a component
+    /// declares and so must keep a relative or private spelling relative or
+    /// private. Every transport ignores it: the wire name is always
+    /// [`Self::name`].
+    pub source_name: Option<&'a str>,
 }
 
 /// The REP-2011 hash each of an action's five endpoints is keyed
@@ -276,6 +301,7 @@ impl<'a> ServiceInfo<'a> {
             domain_id: 0,
             node_name: None,
             namespace: "/",
+            source_name: None,
         }
     }
 
@@ -294,6 +320,12 @@ impl<'a> ServiceInfo<'a> {
     /// Set the node namespace for liveliness token generation
     pub const fn with_namespace(mut self, namespace: &'a str) -> Self {
         self.namespace = namespace;
+        self
+    }
+
+    /// State the name as the code wrote it: see [`Self::source_name`].
+    pub const fn with_source_name(mut self, source_name: &'a str) -> Self {
+        self.source_name = Some(source_name);
         self
     }
 }
