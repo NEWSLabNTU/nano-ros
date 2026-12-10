@@ -145,21 +145,56 @@ if [ "$only" != "images" ]; then
         pids=()
         names=()
         failed=()
+        # Consecutive `wait -n` returns that reaped nothing; see `reap`.
+        empty_waits=0
+        fake_empty_waits="${NROS_CENSUS_PREPASS_FAKE_EMPTY_WAITS:-0}"
         reap() {
             # Wait for whichever take finishes first (bash 5.1 `wait -n -p`);
             # record it if it failed, and drop it from the running set.
-            local rc=0 done_pid="" i
-            wait -n -p done_pid "${pids[@]}" || rc=$?
-            # `wait -p` UNSETS its variable before it assigns (bash manual), so
-            # a wait that reaps nothing leaves it unset, and under `set -u` the
-            # bare `$done_pid` killed the pre-pass with "done_pid: unbound
-            # variable" instead of reaching this diagnostic (issue 3157).
-            if [ -z "${done_pid:-}" ]; then
-                # Nothing was reaped (no such child, or a signal interrupted
-                # the wait): looping would wait forever on the same set.
-                echo "census-prepass: \`wait -n -p\` reaped no take (exit $rc) while ${#pids[@]} ran: ${names[*]}" >&2
-                exit 1
+            local rc=0 done_pid="" i p running
+            if [ "$fake_empty_waits" -gt 0 ]; then
+                # Test seam (tests/census-prepass-parallel-tests.sh): a wait
+                # that returns without reaping, as one did once under load
+                # (issue 3157). `wait -p` UNSETS its variable before it
+                # assigns, so that is an unset `done_pid`.
+                # Each one sleeps briefly, as a wait that returns does after
+                # time has passed, so short takes finish while it is in force.
+                sleep 0.05
+                fake_empty_waits=$((fake_empty_waits - 1))
+                unset done_pid
+                rc=127
+            else
+                wait -n -p done_pid "${pids[@]}" || rc=$?
             fi
+            if [ -z "${done_pid:-}" ]; then
+                # Nothing was reaped (issue 3157: seen once under load, cause
+                # unknown; a signal interrupting the wait is one). Ask bash's
+                # OWN job table which takes have finished -- never the kernel
+                # (`kill -0`), which says "running" for a zombie and for a pid
+                # reused after bash reaped the take. A finished take's status
+                # is still bash's to give: `wait <pid>` returns it.
+                running=" $(jobs -rp | tr '\n' ' ') "
+                for p in "${pids[@]}"; do
+                    if [[ "$running" != *" $p "* ]]; then
+                        rc=0
+                        wait "$p" || rc=$?
+                        done_pid="$p"
+                        break
+                    fi
+                done
+            fi
+            if [ -z "${done_pid:-}" ]; then
+                # Every take still runs: the wait was interrupted. Wait again,
+                # but a wait that never blocks must not spin forever, so give
+                # up after 50 such returns in a row.
+                empty_waits=$((empty_waits + 1))
+                if [ "$empty_waits" -ge 50 ]; then
+                    echo "census-prepass: \`wait -n -p\` reaped no take $empty_waits times in a row (last exit $rc) while ${#pids[@]} ran: ${names[*]}" >&2
+                    exit 1
+                fi
+                return
+            fi
+            empty_waits=0
             for i in "${!pids[@]}"; do
                 if [ "${pids[$i]}" = "$done_pid" ]; then
                     if [ "$rc" -ne 0 ]; then
