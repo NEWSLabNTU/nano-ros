@@ -208,6 +208,10 @@ mod timer;
 // executor to other threads.
 #[cfg(all(test, feature = "rmw-cffi", feature = "alloc", unix))]
 mod tests_wait_lock;
+// #6077 -- a scheduler with more than one level, and a worker level, refuse
+// an executor with no lock or a lock without the thread identity.
+#[cfg(all(test, feature = "rmw-cffi", feature = "alloc", unix))]
+mod tests_level_lock;
 
 // ── Action module (alloc-free — caller provides inline storage) ──
 #[cfg(feature = "rmw-cffi")]
@@ -8352,6 +8356,31 @@ unsafe fn scheduler_init(
     Some(backing)
 }
 
+/// #6077 -- why `owner`'s executor is not ready for a second level, or
+/// `None` when it is (or is not an executor at all, which the caller's own
+/// checks refuse). Levels share one executor, so it needs a lock, and the
+/// lock needs the thread identity: without it a pass holds the lock across
+/// every callback it runs, and a more urgent level waits a whole pass, not
+/// one critical section (the blocking bound `exec_lock` documents).
+#[cfg(feature = "rmw-cffi")]
+unsafe fn levels_lock_refusal(owner: *mut c_void) -> Option<&'static str> {
+    // SAFETY: the caller's contract on `owner`; the lock (if any) is taken
+    // before the reference exists and dropped before this returns.
+    let cpp = unsafe { cpp_ctx_checked(owner) }?;
+    match cpp.executor.exec_lock() {
+        None => Some(
+            "no executor lock is installed: call nros_cpp_executor_set_lock, then \
+             nros_cpp_executor_set_thread_id, before a second level opens",
+        ),
+        Some(l) if !l.has_thread_identity() => Some(
+            "the executor lock has no thread identity: call \
+             nros_cpp_executor_set_thread_id after nros_cpp_executor_set_lock, or a pass \
+             holds the lock across every callback it runs",
+        ),
+        Some(_) => None,
+    }
+}
+
 /// Open core
 /// `core`'s scheduler in `backing` (`bytes`, 8-aligned, at least
 /// [`nros_cpp_scheduler_backing_size`]`(n_levels)`), over the executor
@@ -8362,7 +8391,9 @@ unsafe fn scheduler_init(
 /// when anything is refused.
 ///
 /// P9b item 4: every level works on `owner`'s executor. Install its lock
-/// (`nros_cpp_executor_set_lock`, `_set_thread_id`) before a level opens.
+/// (`nros_cpp_executor_set_lock`, `_set_thread_id`) before a level opens:
+/// with more than one level, a scheduler over an executor with no lock, or a
+/// lock without the thread identity, is refused (NULL).
 ///
 /// # Safety
 /// `owner` is a live executor handle from this ABI, or NULL; `backing` points
@@ -8376,6 +8407,12 @@ pub unsafe extern "C" fn nros_cpp_scheduler_open(
     backing: *mut c_void,
     bytes: usize,
 ) -> *mut c_void {
+    if n_levels > 1
+        && let Some(why) = unsafe { levels_lock_refusal(owner) }
+    {
+        cpp_diag!("nros: scheduler for core {core} refused ({n_levels} levels): {why}");
+        return core::ptr::null_mut();
+    }
     let session = unsafe { nros_cpp_executor_session_handle(owner) };
     let domain_id = unsafe { cpp_ctx_checked(owner) }.map_or(0, |c| c.domain_id as u8);
     let Some(handle) =
@@ -8470,6 +8507,10 @@ pub unsafe extern "C" fn nros_cpp_level_adopt(
 /// [`nros_cpp_scheduler_level_stack_bytes`]. A level costs its seat and its
 /// stack; no executor, no backing.
 ///
+/// `NROS_CPP_RET_BAD_SEQUENCE` when the owner's executor has no lock, or a lock without
+/// the thread identity (`nros_cpp_executor_set_lock`, `_set_thread_id`): a
+/// worker level is a second thread on that executor.
+///
 /// # Safety
 /// `scheduler` is a handle from [`nros_cpp_scheduler_open`] or NULL; `name`
 /// NULL or a NUL-terminated string that outlives the scheduler.
@@ -8485,6 +8526,12 @@ pub unsafe extern "C" fn nros_cpp_level_open(
         return NROS_CPP_RET_INVALID_ARGUMENT;
     };
     let owner = head.owner;
+    // #6077 -- checked before the seat is taken, so a refused open leaves the
+    // scheduler as it was.
+    if let Some(why) = unsafe { levels_lock_refusal(owner) } {
+        cpp_diag!("nros: level {level} refused: {why}");
+        return NROS_CPP_RET_BAD_SEQUENCE;
+    }
     let ret = seat_level(seats, level, owner, stack_bytes, name);
     if ret != NROS_CPP_RET_OK {
         return ret;

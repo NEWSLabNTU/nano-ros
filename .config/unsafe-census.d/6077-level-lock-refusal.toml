@@ -1,0 +1,16 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-cpp"
+kind = "block"
+from = 1190
+delta = 13
+reason = "#6077: levels_lock_refusal (an unsafe fn under cpp_ctx_checked's handle contract, called from nros_cpp_scheduler_open and nros_cpp_level_open), and the FFI calls of the new tests_level_lock module over the stub backend."
+
+[[change]]
+crate = "nros-cpp"
+kind = "fn"
+from = 51
+delta = 1
+reason = "#6077: levels_lock_refusal (an unsafe fn under cpp_ctx_checked's handle contract, called from nros_cpp_scheduler_open and nros_cpp_level_open), and the FFI calls of the new tests_level_lock module over the stub backend."
