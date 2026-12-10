@@ -125,9 +125,9 @@ pub mod px4;
 pub mod rtos_realizer;
 pub mod sidecar_slots;
 // RFC-0079's table - a sched task's spin period, derived from its members' releases.
-/// Each callback's budget request, β(κ) (RFC-0150 S5).
+/// Each callback's budget request, β(κ) (S5).
 pub mod budget_request;
-/// Callback urgency projected from the path ranking (RFC-0150 S4).
+/// Callback urgency projected from the path ranking (S4).
 pub mod callback_rank;
 /// The callback record per callback, and the
 /// refusal of an unanalysable input on a safety image.

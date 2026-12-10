@@ -437,7 +437,7 @@ pub fn realize_rtos(
 }
 
 /// [`realize_rtos`] over stated node ranks: the runtime-bound rank of each
-/// node (RFC-0150 S4, [`crate::callback_rank::runtime_bound_ranks`]),
+/// node (S4, [`crate::callback_rank::runtime_bound_ranks`]),
 /// dense, 0 the most urgent. A node with no entry gets no derived task.
 pub fn realize_rtos_ranked(
     node_rank: &BTreeMap<String, usize>,

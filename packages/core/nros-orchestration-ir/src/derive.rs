@@ -77,14 +77,14 @@ pub struct DerivedSchedule {
     /// on one that supervises a deadline it is refused before this runs
     /// ([`crate::callback_record::check_model`]).
     pub callback_records: Vec<crate::callback_record::CallbackRecord>,
-    /// u(κ) of every callback of S1's M1, in callback id order (RFC-0150
-    /// S4): `callback_records` and the `once` / `aperiodic` callbacks it
+    /// u(κ) of every callback of S1's M1, in callback id order
+    /// (S4): `callback_records` and the `once` / `aperiodic` callbacks it
     /// leaves out, which are background unless a ranked path runs on them.
     /// The realizer binds each node at its least u
     /// ([`crate::callback_rank::runtime_bound_ranks`]).
     pub callback_ranks: Vec<crate::callback_rank::CallbackRank>,
-    /// β(κ) of every callback of M1, in callback id order (RFC-0150
-    /// S5.R13 to S5.R15): the only per-callback budget.
+    /// β(κ) of every callback of M1, in callback id order
+    /// (S5.R13 to S5.R15): the only per-callback budget.
     pub budget_requests: Vec<crate::budget_request::CallbackBudget>,
     /// The preemption levels, one plan per
     /// core: the derived nodes banded under the image's cap, the authored
