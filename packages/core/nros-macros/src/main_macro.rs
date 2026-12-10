@@ -1407,6 +1407,17 @@ fn build_main(mut args: MainArgs) -> MacroResult<proc_macro2::TokenStream> {
                     &rtic_priority_plan(&spec),
                 );
             }
+            // A safety image whose schedule cannot back its guarantee does
+            // not expand.
+            if !derived.refusals.is_empty() {
+                return Err(syn::Error::new(
+                    model_lit.span(),
+                    nros_orchestration_ir::derive::refusal_message(
+                        "nros::main!",
+                        &derived.refusals,
+                    ),
+                ));
+            }
             // Fail-loud: surface every recorded weakening at expansion time
             // (build stderr) — the macro has no runtime channel for these.
             for d in &derived.degradations {
