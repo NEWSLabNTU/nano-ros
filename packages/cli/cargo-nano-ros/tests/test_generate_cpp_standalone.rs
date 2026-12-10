@@ -135,3 +135,81 @@ fn standalone_cpp_is_byte_identical_to_the_args_file_road() {
         );
     }
 }
+
+/// A workspace interface package at `dir`, with the given depends and
+/// message files.
+fn ws_msg_pkg(dir: &Path, name: &str, deps: &[&str], msgs: &[(&str, &str)]) {
+    fs::create_dir_all(dir.join("msg")).unwrap();
+    let depends: String = deps
+        .iter()
+        .map(|d| format!("  <depend>{d}</depend>\n"))
+        .collect();
+    fs::write(
+        dir.join("package.xml"),
+        format!(
+            "<?xml version=\"1.0\"?>\n<package format=\"3\">\n  <name>{name}</name>\n  \
+             <version>0.1.0</version>\n  <description>d</description>\n  \
+             <maintainer email=\"dev@example.com\">dev</maintainer>\n  \
+             <license>MIT</license>\n{depends}  \
+             <member_of_group>rosidl_interface_packages</member_of_group>\n</package>\n"
+        ),
+    )
+    .unwrap();
+    for (file, body) in msgs {
+        fs::write(dir.join("msg").join(file), body).unwrap();
+    }
+}
+
+/// #5793 -- an in-process caller hands the generator its workspace's search
+/// path (`nros-cli-core`'s message-bound seed does), and a message that nests
+/// a type from ANOTHER of the workspace's own message packages is bounded.
+/// The nested-type lookup read a process-wide index built from the
+/// environment, which `nros configure` never exports, so the nested type read
+/// as unresolved and the message got no bound.
+#[test]
+fn a_nested_type_from_another_workspace_package_is_bounded_through_the_given_search_path() {
+    let tmp = TempDir::new().unwrap();
+    let ws = tmp.path().join("ws");
+    ws_msg_pkg(
+        &ws.join("w5793_inner_msgs"),
+        "w5793_inner_msgs",
+        &[],
+        &[("Inner.msg", "int32 x\nint32 y\n")],
+    );
+    ws_msg_pkg(
+        &ws.join("w5793_outer_msgs"),
+        "w5793_outer_msgs",
+        &["w5793_inner_msgs"],
+        &[("Outer.msg", "w5793_inner_msgs/Inner inner\nint32 z\n")],
+    );
+    let leaf = tmp.path().join("leaf");
+    fs::create_dir_all(&leaf).unwrap();
+    write_manifest(&leaf, &["w5793_outer_msgs"]);
+    let out = tmp.path().join("generated");
+    generate_cpp_from_package_xml(GenerateCStandaloneConfig {
+        manifest_path: leaf.join("package.xml"),
+        output_dir: out.clone(),
+        force: true,
+        verbose: false,
+        ros_edition: "humble".to_string(),
+        codegen_config: None,
+        interface_search_path: Some(ws.display().to_string()),
+    })
+    .expect("standalone C++ generation over the workspace");
+
+    let inv: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(out.join("w5793_outer_msgs/nros_message_bounds.json")).unwrap(),
+    )
+    .unwrap();
+    let outer = inv["types"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["type_name"] == "w5793_outer_msgs/msg/Outer")
+        .unwrap_or_else(|| panic!("Outer in the inventory: {inv:#}"));
+    assert_eq!(outer["state"], "bounded", "{outer:#}");
+    assert!(
+        outer["tx_max_serialized_size"].as_u64().unwrap() >= 12,
+        "{outer:#}"
+    );
+}
