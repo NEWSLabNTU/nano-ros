@@ -1,80 +1,76 @@
-//! phase-454 W12 (RFC-0100 D3) — joining the CONTRACT's QoS onto the rows the
-//! metadata probe found.
+//! phase-454 W12 (RFC-0100 D3), RFC-0150 S1.R11 to S1.R14 -- the build-time
+//! ENDPOINT JOIN between the rows the metadata probe recorded and the
+//! endpoints the contract declares, resolved per NODE INSTANCE.
 //!
-//! # The gap this closes
-//!
-//! RFC-0100 D3 says the contract file is the single declaration surface, and
-//! phase-454 W11 measured that the gap was open in both directions at once:
-//!
-//! > *"the road that carries contracts (a workspace bringup) writes no
-//! > descriptor, and the road that writes descriptors reads no contract."*
-//!
-//! `EntityInventory::from_model` has resolved all four QoS policies out of a
-//! `*.contract.yaml` since W3, and a synced leaf has had a resolved SystemModel
-//! beside its probe output for as long. Nothing joined them, so the descriptor
-//! `nros sync` writes carried the PROBE's rows: the `topic` column held the
-//! callback name, no row stated a `depth`, and `undeclared_endpoints` came out
-//! non-zero — which is the guard that switches every per-endpoint consumer off
-//! (D6: absence is not zero).
-//!
-//! # THE KEY, and why it is safe
+//! # What it joins
 //!
 //! The two inventories key their rows differently and neither key is the
 //! other's:
 //!
 //! | side | row identity |
 //! | --- | --- |
-//! | probe | `(kind, type, id)` — and `id` is the CALLBACK name for a subscription |
-//! | contract | `(kind, type, RESOLVED topic)` |
+//! | probe | `(kind, type, id)` per COMPONENT -- `id` is the callback name for a subscription, and the topic travels beside it AS THE SOURCE WROTE IT ([`EntityDecl::source_topic`]) |
+//! | contract | `(kind, type, RESOLVED topic)` per NODE INSTANCE of the resolved SystemModel |
 //!
-//! Joining on `id` would attribute `/chatter`'s declared depth to whatever row
-//! happened to sort first, and a depth published against the wrong endpoint is
-//! an **UNDER-size** — the direction that ships `NodeError::BufferTooSmall`
-//! rather than wasted bytes. So the join needs a key both sides can state, and
-//! there is exactly one: **the topic**.
+//! The probe runs a component's code once, with no launch description, so no
+//! namespace and no remap reaches it. Resolution is therefore this module's
+//! job, and it is done ONCE PER INSTANCE: for every node in the model that runs
+//! the component, each row's written name is expanded against that instance's
+//! namespace and node name and then put through that instance's remaps, in
+//! order, the first whose source matches the expanded name winning
+//! ([`nros_core::names::resolve_name`], the runtime's own rule). A row's
+//! identity is then `(kind, type, resolved name)`, which is the contract's.
 //!
-//! The probe records it. [`EntityDecl::source_topic`] carries the
-//! `unresolved_topic` / `unresolved_name` the harness writes — the name AS THE
-//! SOURCE SPELLS IT. That is not automatically the name the contract states,
-//! because a contract states the RESOLVED name, and resolution applies two
-//! things this reader must not guess at:
+//! # What refuses, and how
 //!
-//! * **the node's namespace**, which turns `chatter` into `/ns/chatter`;
-//! * **the launch remappings**, which can turn any name into any other.
+//! Where the contract declares endpoints at all, the join is EXACT, in both
+//! directions, and a mismatch fails the build (the caller reads
+//! [`Joined::refusals`]). Each refusal names the node instance, the contract
+//! entry and the probe row:
 //!
-//! So the join is certain in exactly one case and refuses in every other:
-//!
-//! | probe row | what happens |
+//! | rule | refused |
 //! | --- | --- |
-//! | the node declares NO remaps, the written name is ABSOLUTE, and `(kind, type, name)` picks out ONE row on each side | attributed |
-//! | the node declares any remap | REFUSED — a remap can rename this endpoint and the model does not say which endpoint it applied to |
-//! | the written name is relative (`chatter`) or private (`~/chatter`), on a node with no remaps that is the only node running its component | RESOLVED against that node's namespace and name (`nros_core::names::expand_name`, the runtime's rule), then keyed like an absolute name (issue 2927) |
-//! | the written name is relative or private, and the component runs as several nodes or as none | REFUSED — there is no single namespace to resolve it against |
-//! | the key picks out zero, or more than one, on EITHER side | REFUSED, naming the row and what the contract does describe |
+//! | S1.R11 | a probe row no contract entry of its instance declares |
+//! | S1.R12 | an `init` entry created a number of times other than its count -- including zero, "declared but never created" |
+//! | S1.R13 | a `deferred` entry created more often than its count |
+//! | S1.R14 | a row whose QoS the declared-QoS rule refuses against its entry ([`nros_orchestration_ir::qos_override::declared_qos_rule`], the rule the executor applies at registration) |
+//! | inventory | a contract that lists one `(kind, type, topic)` twice for one node |
 //!
-//! **Both sides, not just the contract's.** Two registrations on one topic and
-//! one contract endpoint is an under-description: attributing the declaration
-//! to whichever registration the probe listed first and refusing the other
-//! publishes a depth for a registration nobody declared. The count has to be
-//! one on each side or neither row is attributed.
+//! A row the join attributes takes its entry's QoS and the RESOLVED name, so
+//! with the join exact no accepted row counts toward `undeclared_endpoints`
+//! for want of an attribution.
 //!
-//! A refusal is per ROW and per FACT (D6). It never widens the basis, never
-//! floors anything, and never degrades another row: the refused row's four QoS
-//! policies become `Fact::Refused` with the reason, it keeps counting toward
-//! `undeclared_endpoints`, and every consumer that needs per-endpoint
-//! attribution therefore keeps its worst case — which is the whole point of
-//! that guard.
+//! # What it cannot check yet, and leaves soft
+//!
+//! Some rows cannot be resolved with certainty. They are not attributed: the
+//! row keeps its probe values, carries the reason in `contract_refusal`, keeps
+//! counting toward `undeclared_endpoints` (so every consumer keeps its worst
+//! case), and raises neither S1.R11 nor S1.R12 -- and S1.R12 is not checked for
+//! any instance of a component that has one, since the missing endpoint could
+//! be among them:
+//!
+//! * a row whose sidecar records a RESOLVED name instead of the written one
+//!   ([`probe_records_written_names`]);
+//! * a row with no written name or no type (a declared stand-in, an old
+//!   sidecar);
+//! * a row of a component no node in the model runs.
 //!
 //! # And when no contract was authored at all
 //!
 //! Nothing here runs. `EntityInventory::from_model` returns `None` when the
-//! model describes no wiring, and this module then hands the probe inventory
-//! back untouched — so a leaf with no contract produces the same rows, the same
-//! descriptor and the same image it did before this wave. "Nobody said"
+//! model describes no contract, and this module then hands the probe inventory
+//! back untouched -- so a leaf with no contract produces the same rows, the
+//! same descriptor and the same image it did before. "Nobody said"
 //! (`Fact::Absent`) and "I looked and could not tell" (`Fact::Refused`) are
-//! different statements and only the second one is this module's to make.
+//! different statements and only the second one is this module's to make. A
+//! contract that declares parameters or paths but no endpoint keeps the soft
+//! per-row refusals above for every row and refuses nothing.
 
 use std::collections::{BTreeMap, BTreeSet};
+
+use nros_orchestration_ir::qos_override::declared_qos_rule::{
+    PolicyVerdict, Role, depth_refused, durability_rank, policy_verdict, reliability_rank,
+};
 
 use crate::entity_inventory::{
     ComponentEntities, Declaration, EntityDecl, EntityInventory, EntityKind,
@@ -82,9 +78,11 @@ use crate::entity_inventory::{
 
 /// What [`join`] produced.
 pub struct Joined {
-    /// The probe's rows, with contract QoS attributed where it could be.
+    /// The probe's rows, with contract QoS attributed where it could be. A
+    /// component the model runs as several nodes contributes one component row
+    /// PER INSTANCE, each resolved against its own node.
     pub inventory: EntityInventory,
-    /// Did the model describe any wiring at all — i.e. was a contract
+    /// Did the model describe any contract at all -- i.e. was a contract
     /// authored for this image?
     ///
     /// `false` means this join did nothing, which is a different state from
@@ -92,18 +90,162 @@ pub struct Joined {
     /// same line.
     pub contract_seen: bool,
     /// One line per row that could not be attributed, and per contract
-    /// endpoint that matched no row. For the caller to PRINT: a refusal the
-    /// user cannot read is a refusal they work around.
+    /// endpoint the join could not check. For the caller to PRINT: a refusal
+    /// the user cannot read is a refusal they work around.
     pub notes: Vec<String>,
+    /// RFC-0150 S1.R11 to S1.R14: every disagreement between what the code
+    /// creates and what the contract declares. Non-empty fails the build
+    /// ([`Joined::check`]).
+    pub refusals: Vec<String>,
+}
+
+impl Joined {
+    /// `Err` naming every refusal, or `Ok` when the join refused nothing.
+    pub fn check(&self) -> eyre::Result<()> {
+        if self.refusals.is_empty() {
+            return Ok(());
+        }
+        eyre::bail!(
+            "the endpoints the code creates do not match the contract ({} refusal(s)):\n  - {}",
+            self.refusals.len(),
+            self.refusals.join("\n  - ")
+        )
+    }
 }
 
 /// The join key: the kind, the ROS type, and the RESOLVED endpoint name.
 type Key = (EntityKind, String, String);
 
-/// Join a contract's per-endpoint QoS onto a probe-derived inventory.
+/// Does the probe that wrote this row record the name AS THE SOURCE WROTE IT?
 ///
-/// See the module docs for the key and for what refuses. `probe` is returned
-/// unchanged when the model describes no wiring.
+/// Only such a name can be resolved per node instance. The C and C++ probes
+/// record the name already RESOLVED against the probe's own node, which is not
+/// the launch instance's, so their rows are left unattributed (and never raise
+/// S1.R11 or S1.R12) until those probes record written names. This predicate
+/// is removed then: it is the one place that rule lives.
+pub fn probe_records_written_names(language: Option<nros_lang::Language>) -> bool {
+    !matches!(
+        language,
+        Some(nros_lang::Language::C | nros_lang::Language::Cpp)
+    )
+}
+
+/// When an entry's endpoints are created. The contract cannot state this yet,
+/// so every entry is [`When::Init`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum When {
+    /// Created before the executor's first spin: exactly `count` times.
+    Init,
+    /// Created later, for example inside a callback: at most `count` times.
+    /// The probe never spins, so it sees at most the ones created at init.
+    #[cfg_attr(not(test), allow(dead_code))]
+    Deferred,
+}
+
+/// How many endpoints one contract entry stands for, and when they are made.
+///
+/// A OneOf (a choice among several entries, at most `select` of them made)
+/// is a GROUP of entries and would sit beside this, checked after the per-entry
+/// counts; the contract cannot state one yet, so no entry belongs to a group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Cardinality {
+    when: When,
+    count: usize,
+}
+
+impl Cardinality {
+    /// What every entry is until the contract can state otherwise.
+    const INTERIM: Self = Self {
+        when: When::Init,
+        count: 1,
+    };
+}
+
+/// One endpoint a contract declares for one node instance.
+#[derive(Debug, Clone)]
+struct Entry {
+    key: Key,
+    /// The contract's row, with the QoS and rates the join attributes.
+    decl: EntityDecl,
+    shape: Cardinality,
+}
+
+/// One node of the model, as the join resolves names against it.
+#[derive(Debug, Clone)]
+struct Instance {
+    fqn: String,
+    namespace: String,
+    name: String,
+    remaps: Vec<(String, String)>,
+    /// The `(resolved topic, role code, policy code)` triples a launch
+    /// `qos_overrides.*` parameter sets on this node. The runtime applies an
+    /// override in place of the code's value, and `qos_agreement` already
+    /// requires it to equal the contract's, so the code's value for that
+    /// policy is not compared. `None` when the parameters do not lower: that
+    /// is refused where they are lowered, and this node's QoS goes unchecked.
+    overrides: Option<BTreeSet<(String, u8, u8)>>,
+}
+
+impl Instance {
+    fn of(fqn: &str, node: &ros_launch_manifest_model::NodeInstance) -> Self {
+        let (ns, name) = fqn.rsplit_once('/').unwrap_or(("", fqn));
+        let params: Vec<(String, String)> = node
+            .params
+            .iter()
+            .map(|(k, v)| (k.clone(), v.to_bake_string()))
+            .collect();
+        let overrides = nros_orchestration_ir::qos_override::lower_all(
+            params.iter().map(|(k, v)| (k.as_str(), v.as_str())),
+        )
+        .ok()
+        .map(|all| {
+            all.into_iter()
+                .map(|o| (o.topic, o.role, o.policy))
+                .collect()
+        });
+        Self {
+            fqn: fqn.to_string(),
+            namespace: ns.to_string(),
+            name: name.to_string(),
+            remaps: node
+                .remaps
+                .iter()
+                .map(|r| (r.from.clone(), r.to.clone()))
+                .collect(),
+            overrides,
+        }
+    }
+
+    /// The RESOLVED name a written name registers on in this instance: the
+    /// runtime's expansion, then this instance's remaps.
+    fn resolve(&self, written: &str) -> Result<String, String> {
+        nros_core::names::resolve_name(
+            written,
+            &self.name,
+            &self.namespace,
+            self.remaps.iter().map(|(f, t)| (f.as_str(), t.as_str())),
+        )
+        .map(|n| n.as_str().to_string())
+        .map_err(|()| {
+            format!(
+                "`{written}` on node `{}` does not resolve to a ROS name of at most {} bytes",
+                self.fqn,
+                nros_core::names::MAX_RESOLVED_NAME_LEN
+            )
+        })
+    }
+
+    fn overrides(&self, topic: &str, role: u8, policy: u8) -> bool {
+        self.overrides
+            .as_ref()
+            .is_some_and(|o| o.contains(&(topic.to_string(), role, policy)))
+    }
+}
+
+/// Join a contract's per-endpoint declarations onto a probe-derived inventory.
+///
+/// See the module docs for the resolution and for what refuses. `probe` is
+/// returned unchanged when the model describes no contract.
 #[must_use]
 pub fn join(
     probe: &EntityInventory,
@@ -114,102 +256,98 @@ pub fn join(
             inventory: probe.clone(),
             contract_seen: false,
             notes: Vec::new(),
+            refusals: Vec::new(),
         };
     };
-
-    // Which components the model applies name REMAPPINGS to. Keyed by the last
-    // segment of the node FQN, which is the same string `from_model` uses as a
-    // component name and the same one `nano_ros_node_register(NAME ...)` gives
-    // (RFC-0057 requires them equal).
-    let remapped: BTreeSet<String> = model
-        .structure
-        .nodes
-        .iter()
-        .filter(|(_, n)| !n.remaps.is_empty())
-        .map(|(fqn, _)| component_of(fqn))
-        .collect();
-
-    // Issue 2927 -- each component's node, as `(namespace, node name)`, from
-    // the model's node FQNs: what a WRITTEN relative or private name resolves
-    // against. A component two nodes run is ambiguous and resolves nothing.
-    let nodes = NodeNames {
-        remapped,
-        by_component: nodes_by_component(model),
-    };
-
-    // The contract's rows, per component, indexed by the join key. `Vec` and
-    // not a single value because a duplicate key is the ambiguity this join
-    // refuses on, and a map that silently kept the last one would be the
-    // mis-attribution wearing a lookup's clothes.
-    let mut declared: BTreeMap<String, BTreeMap<Key, Vec<EntityDecl>>> = BTreeMap::new();
-    for c in contract.components() {
-        let per_component = declared.entry(c.component.clone()).or_default();
-        for e in c.declaration.entities() {
-            if let Some(k) = key_of(e, e.name.as_deref()) {
-                per_component.entry(k).or_default().push(e.clone());
-            }
-        }
-    }
 
     let mut notes: Vec<String> = Vec::new();
-    let mut claimed: BTreeSet<(String, Key)> = BTreeSet::new();
-    let mut rows_out: Vec<ComponentEntities> = Vec::new();
+    let mut refusals: Vec<String> = Vec::new();
 
-    for c in probe.components() {
-        let Declaration::Stated(rows) = &c.declaration else {
-            rows_out.push((*c).clone());
-            continue;
-        };
-        // How many registrations THIS image makes under each key. The second
-        // half of the uniqueness rule.
-        let mut registrations: BTreeMap<Key, usize> = BTreeMap::new();
-        for r in rows {
-            let resolved = resolve_written(r, &c.component, &nodes).ok();
-            if let Some(k) = key_of(r, resolved.as_deref()) {
-                *registrations.entry(k).or_default() += 1;
-            }
-        }
-        let empty = BTreeMap::new();
-        let per_component = declared.get(&c.component).unwrap_or(&empty);
-        let joined: Vec<EntityDecl> = rows
-            .iter()
-            .map(|row| {
-                attribute(
-                    row,
-                    &c.component,
-                    &nodes,
-                    per_component,
-                    &registrations,
-                    &mut claimed,
-                    &mut notes,
-                )
-            })
-            .collect();
-        rows_out.push(ComponentEntities {
-            declaration: Declaration::Stated(joined),
-            ..(*c).clone()
-        });
+    // Each component's node instances, keyed by the last segment of the node
+    // FQN: the same string `from_model` uses as a component name and the same
+    // one `nano_ros_node_register(NAME ...)` gives (RFC-0057 requires them
+    // equal).
+    let mut instances: BTreeMap<String, Vec<Instance>> = BTreeMap::new();
+    for (fqn, node) in &model.structure.nodes {
+        instances
+            .entry(component_of(fqn))
+            .or_default()
+            .push(Instance::of(fqn, node));
     }
 
-    // Contract endpoints nothing claimed. Not a refusal — every row that IS
-    // priced was priced from a key unique on both sides, so a leftover cannot
-    // have made one of those wrong. It is still a disagreement between what the
-    // contract describes and what the code creates, and saying so is how a
-    // contract stops rotting.
-    for (component, per_component) in &declared {
-        for (k, eps) in per_component {
-            if claimed.contains(&(component.clone(), k.clone())) {
+    let entries = contract_entries(&contract, model, &mut refusals);
+    // The exact join applies where the contract declares endpoints at all.
+    let exact = entries.values().any(|v| !v.is_empty());
+    // Instances whose entries this join checked, or could not check.
+    let mut examined: BTreeSet<String> = BTreeSet::new();
+
+    let mut rows_out: Vec<ComponentEntities> = Vec::new();
+    for c in probe.components() {
+        let rows: &[EntityDecl] = match &c.declaration {
+            Declaration::Stated(rows) => rows,
+            // The probe ran and found nothing: zero rows is evidence too.
+            Declaration::None => &[],
+            Declaration::Absent | Declaration::NotLaunched => {
+                rows_out.push((*c).clone());
                 continue;
             }
-            for e in eps {
-                notes.push(format!(
-                    "the contract declares a {} of `{}` on `{}` for component `{component}`, and \
-                     the code creates no such endpoint -- its declaration prices nothing",
-                    e.kind.tag(),
-                    e.type_name.as_deref().unwrap_or("<untyped>"),
-                    e.name.as_deref().unwrap_or("<unnamed>"),
-                ));
-            }
+        };
+        let Some(insts) = instances.get(&c.component).filter(|v| !v.is_empty()) else {
+            let joined = rows
+                .iter()
+                .map(|row| {
+                    if !is_endpoint(row.kind) {
+                        return row.clone();
+                    }
+                    refused(
+                        row,
+                        format!(
+                            "no node in the launch description runs component `{}`, so there is \
+                             no node instance to resolve this {} against",
+                            c.component,
+                            row.kind.tag()
+                        ),
+                        &mut notes,
+                    )
+                })
+                .collect();
+            rows_out.push(with_rows(c, joined));
+            continue;
+        };
+        // S1.R12 needs every row resolved: an unattributable one could be the
+        // endpoint an entry is missing.
+        let complete = rows
+            .iter()
+            .filter(|r| is_endpoint(r.kind))
+            .all(|r| unattributable(r).is_none());
+        for inst in insts {
+            examined.insert(inst.fqn.clone());
+            let empty = Vec::new();
+            let joined = join_instance(
+                rows,
+                inst,
+                entries.get(&inst.fqn).unwrap_or(&empty),
+                exact,
+                complete,
+                &mut notes,
+                &mut refusals,
+            );
+            rows_out.push(with_rows(c, joined));
+        }
+    }
+
+    // Contract endpoints of nodes the probe recorded nothing for. Not a
+    // refusal: no row says what that node's code creates.
+    for (fqn, list) in &entries {
+        if examined.contains(fqn) {
+            continue;
+        }
+        for e in list {
+            notes.push(format!(
+                "the contract declares {} for node `{fqn}`, and no probe sidecar describes that \
+                 node's component, so whether its code creates it is not checked",
+                describe_entry(e),
+            ));
         }
     }
 
@@ -222,7 +360,330 @@ pub fn join(
         inventory,
         contract_seen: true,
         notes,
+        refusals,
     }
+}
+
+/// `c` with its rows replaced, keeping "the probe found nothing" as it was.
+fn with_rows(c: &ComponentEntities, rows: Vec<EntityDecl>) -> ComponentEntities {
+    let declaration = match (&c.declaration, rows.is_empty()) {
+        (Declaration::None, true) => Declaration::None,
+        _ => Declaration::Stated(rows),
+    };
+    ComponentEntities {
+        declaration,
+        ..c.clone()
+    }
+}
+
+/// The contract's endpoints, per node instance, keyed by FQN. A node that
+/// lists one `(kind, type, topic)` twice is refused here, when the contract is
+/// read: every resolved row must match at most one entry.
+fn contract_entries(
+    contract: &EntityInventory,
+    model: &nros_orchestration_ir::overlay::LoadedModel,
+    refusals: &mut Vec<String>,
+) -> BTreeMap<String, Vec<Entry>> {
+    let mut out: BTreeMap<String, Vec<Entry>> = BTreeMap::new();
+    for c in contract.components() {
+        // `from_model` keys a component row by the node FQN in `pkg`.
+        if !model.structure.nodes.contains_key(&c.pkg) {
+            continue;
+        }
+        let list = out.entry(c.pkg.clone()).or_default();
+        let mut twice: BTreeSet<Key> = BTreeSet::new();
+        for e in c.declaration.entities() {
+            if !is_endpoint(e.kind) {
+                continue;
+            }
+            let (Some(ty), Some(name)) = (e.type_name.as_deref(), e.name.as_deref()) else {
+                continue;
+            };
+            let key: Key = (e.kind, ty.to_string(), name.to_string());
+            if list.iter().any(|x| x.key == key) {
+                if twice.insert(key.clone()) {
+                    refusals.push(format!(
+                        "node `{}`: the contract declares the {} of `{ty}` on `{name}` more than \
+                         once; each (kind, type, topic) is one entry, so a resolved endpoint \
+                         matches at most one. Merge them into one entry",
+                        c.pkg,
+                        e.kind.tag()
+                    ));
+                }
+                continue;
+            }
+            list.push(Entry {
+                key,
+                decl: e.clone(),
+                shape: Cardinality::INTERIM,
+            });
+        }
+    }
+    out
+}
+
+/// Why a probe row cannot be resolved per instance, or `None` when it can.
+fn unattributable(row: &EntityDecl) -> Option<String> {
+    if row.kind == EntityKind::Device {
+        return Some(
+            "a device registration has no topic, and a contract cannot declare one".to_string(),
+        );
+    }
+    let language = row.probe.and_then(|p| p.language);
+    if !probe_records_written_names(language) {
+        return Some(format!(
+            "this {} comes from a {} probe sidecar, which records the name already resolved \
+             against the probe's own node rather than as the source writes it, so it cannot be \
+             resolved per node instance",
+            row.kind.tag(),
+            language.map_or("C/C++", nros_lang::Language::as_str),
+        ));
+    }
+    if row.source_topic.is_none() {
+        return Some(format!(
+            "this {} carries no written topic in the leaf's `metadata/` probe, so there is \
+             nothing to resolve against the node instances",
+            row.kind.tag()
+        ));
+    }
+    if row.type_name.is_none() {
+        return Some(format!(
+            "this {} carries no type in the leaf's `metadata/` probe",
+            row.kind.tag()
+        ));
+    }
+    None
+}
+
+/// Join one component's probe rows against ONE node instance's entries.
+#[allow(clippy::too_many_arguments)]
+fn join_instance(
+    rows: &[EntityDecl],
+    inst: &Instance,
+    entries: &[Entry],
+    exact: bool,
+    complete: bool,
+    notes: &mut Vec<String>,
+    refusals: &mut Vec<String>,
+) -> Vec<EntityDecl> {
+    let mut matched: Vec<Vec<usize>> = vec![Vec::new(); entries.len()];
+    let mut out: Vec<EntityDecl> = Vec::with_capacity(rows.len());
+    for (i, row) in rows.iter().enumerate() {
+        if !is_endpoint(row.kind) {
+            out.push(row.clone());
+            continue;
+        }
+        if !exact {
+            out.push(refused(
+                row,
+                format!(
+                    "the contract for this image declares no endpoints, so there is no \
+                     endpoint to attribute this {} to. Declare it under `nodes.<node>.{}` in \
+                     the contract sidecar and wire it in `topics:` / `services:` / `actions:`",
+                    row.kind.tag(),
+                    contract_block(row.kind),
+                ),
+                notes,
+            ));
+            continue;
+        }
+        if let Some(why) = unattributable(row) {
+            out.push(refused(row, why, notes));
+            continue;
+        }
+        let (Some(source), Some(ty)) = (row.source_topic.as_deref(), row.type_name.as_deref())
+        else {
+            unreachable!("`unattributable` requires both");
+        };
+        let resolved = match inst.resolve(source) {
+            Ok(r) => r,
+            Err(why) => {
+                refusals.push(format!(
+                    "node `{}`: probe row {}: {why}",
+                    inst.fqn,
+                    row_id(row)
+                ));
+                out.push(marked(row, why));
+                continue;
+            }
+        };
+        let key: Key = (row.kind, ty.to_string(), resolved.clone());
+        let Some(ei) = entries.iter().position(|e| e.key == key) else {
+            // RFC-0150 S1.R11: a created endpoint the contract does not declare.
+            let why = format!(
+                "node `{}` creates a {} of `{ty}` on `{resolved}` (probe row {}), and its \
+                 contract declares no such endpoint. The contract declares \
+                 for this node: {}",
+                inst.fqn,
+                row.kind.tag(),
+                row_id(row),
+                describe_entries(entries),
+            );
+            refusals.push(why.clone());
+            out.push(marked(row, why));
+            continue;
+        };
+        matched[ei].push(i);
+        let entry = &entries[ei];
+        refusals.extend(qos_refusals(row, entry, inst, &resolved));
+        let c = &entry.decl;
+        out.push(EntityDecl {
+            // The RESOLVED name wins from here on, in both fields: it is the
+            // name the registration hands the runtime (a component resolves
+            // every name through the same rule before it registers), and so
+            // what every topic-keyed consumer of this row means by `topic`.
+            name: c.name.clone(),
+            source_topic: Some(resolved),
+            depth: c.depth,
+            reliability: c.reliability,
+            durability: c.durability,
+            history: c.history,
+            buffer: c.buffer,
+            publish_rate: c.publish_rate,
+            drain_rate: c.drain_rate,
+            arrival_rate: c.arrival_rate,
+            contract_refusal: None,
+            ..row.clone()
+        });
+    }
+
+    for (e, hits) in entries.iter().zip(&matched) {
+        let created = hits.len();
+        let count = e.shape.count;
+        let named = || {
+            hits.iter()
+                .map(|&i| row_id(&rows[i]))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let refusal = match e.shape.when {
+            // Too many is visible whatever else the component created.
+            // RFC-0150 S1.R12, the over-count.
+            When::Init if created > count => Some(format!(
+                "node `{}`: the contract declares {} created {count} time(s) before the first \
+                 spin, and the code creates it {created} time(s): probe rows {}",
+                inst.fqn,
+                describe_entry(e),
+                named(),
+            )),
+            // Too few needs every row resolved: an unresolved one could be it.
+            When::Init if created < count && !complete => {
+                notes.push(format!(
+                    "node `{}`: {} -- the probe recorded {created} matching row(s) of {count}, \
+                     and the shortfall is not checked because some of this component's rows \
+                     could not be resolved",
+                    inst.fqn,
+                    describe_entry(e)
+                ));
+                None
+            }
+            // RFC-0150 S1.R12, the under-count (zero: declared, never created).
+            When::Init if created < count => Some(format!(
+                "node `{}`: the contract declares {} created {count} time(s) before the first \
+                 spin, and the code creates it {created} time(s){}",
+                inst.fqn,
+                describe_entry(e),
+                if hits.is_empty() {
+                    ": it is declared but never created".to_string()
+                } else {
+                    format!(": probe rows {}", named())
+                },
+            )),
+            // RFC-0150 S1.R13.
+            When::Deferred if created > count => Some(format!(
+                "node `{}`: the contract declares {} created at most {count} time(s), and the \
+                 code creates it {created} time(s) before the first spin alone: probe rows {}",
+                inst.fqn,
+                describe_entry(e),
+                named(),
+            )),
+            When::Init | When::Deferred => None,
+        };
+        let Some(why) = refusal else { continue };
+        // No row of an entry the count refuses takes its declaration: which of
+        // them it would govern is exactly what the count leaves open.
+        for &i in hits {
+            out[i] = marked(&rows[i], why.clone());
+        }
+        refusals.push(why);
+    }
+    out
+}
+
+/// S1.R14: the declared-QoS rule the executor applies at registration, over
+/// the QoS the probe recorded for `row` and the QoS its entry declares. A
+/// policy a launch `qos_overrides.*` parameter sets on this instance is not
+/// compared: the override, not the code, is what registers.
+fn qos_refusals(row: &EntityDecl, entry: &Entry, inst: &Instance, topic: &str) -> Vec<String> {
+    use nros_orchestration_ir::qos_override::{
+        durability_spelling, policy, reliability_spelling, role,
+    };
+    let (side, side_code) = match row.kind {
+        EntityKind::Publisher => (Role::Publisher, role::PUBLISHER),
+        EntityKind::Subscription => (Role::Subscription, role::SUBSCRIPTION),
+        _ => return Vec::new(),
+    };
+    let Some(asked) = row.probe.and_then(|p| p.qos) else {
+        return Vec::new();
+    };
+    let d = &entry.decl;
+    let head = || {
+        format!(
+            "node `{}`: the {} of `{}` on `{topic}` (probe row {})",
+            inst.fqn,
+            side.noun(),
+            entry.key.1,
+            row_id(row)
+        )
+    };
+    let mut out = Vec::new();
+    if let Some(declared) = d.depth
+        && !inst.overrides(topic, side_code, policy::DEPTH)
+        && depth_refused(asked.depth, declared)
+    {
+        out.push(format!(
+            "{} asks KEEP_LAST({}) and the contract declares depth {declared}, DEEPER: taking it \
+             would widen a queue the code narrowed. Fix the contract entry or \
+             the call site",
+            head(),
+            asked.depth,
+        ));
+    }
+    if let Some(declared) = d.reliability
+        && !inst.overrides(topic, side_code, policy::RELIABILITY)
+        && policy_verdict(
+            side,
+            reliability_rank(asked.reliability),
+            reliability_rank(declared),
+        ) == PolicyVerdict::Refuse
+    {
+        out.push(format!(
+            "{} asks reliability {} and the contract declares {}: taking it would {}. \
+             Fix the contract entry or the call site",
+            head(),
+            reliability_spelling(asked.reliability),
+            reliability_spelling(declared),
+            side.refusal_reason(),
+        ));
+    }
+    if let Some(declared) = d.durability
+        && !inst.overrides(topic, side_code, policy::DURABILITY)
+        && policy_verdict(
+            side,
+            durability_rank(asked.durability),
+            durability_rank(declared),
+        ) == PolicyVerdict::Refuse
+    {
+        out.push(format!(
+            "{} asks durability {} and the contract declares {}: taking it would {}. \
+             Fix the contract entry or the call site",
+            head(),
+            durability_spelling(asked.durability),
+            durability_spelling(declared),
+            side.refusal_reason(),
+        ));
+    }
+    out
 }
 
 /// `/ns/listener` -> `listener`; the component name both inventories use.
@@ -230,12 +691,11 @@ fn component_of(node_fqn: &str) -> String {
     node_fqn.rsplit('/').next().unwrap_or(node_fqn).to_string()
 }
 
-/// The join key for a row, or `None` when the row cannot carry one.
+/// The join key for a row whose name is already RESOLVED (an attributed row,
+/// or a contract row), or `None` when the row cannot carry one.
 ///
 /// `None` for a kind with no endpoint identity (a timer subscribes to nothing),
-/// for a row with no type, and for a name that is not ABSOLUTE — the last
-/// because a contract states resolved names and a relative or private spelling
-/// is not one.
+/// for a row with no type, and for a name that is not ABSOLUTE.
 fn key_of(row: &EntityDecl, name: Option<&str>) -> Option<Key> {
     if !is_endpoint(row.kind) {
         return None;
@@ -248,78 +708,6 @@ fn key_of(row: &EntityDecl, name: Option<&str>) -> Option<Key> {
     Some((row.kind, ty.to_string(), name.to_string()))
 }
 
-/// Issue 2927 -- what a WRITTEN name is resolved against: which components'
-/// nodes the launch description remaps, and each component's node(s).
-struct NodeNames {
-    remapped: BTreeSet<String>,
-    by_component: BTreeMap<String, Vec<(String, String)>>,
-}
-
-/// Issue 2927 -- each component's node(s), as `(namespace, node name)`, from
-/// the model's node FQNs (`/sensor/sensor_node` -> `("/sensor", "sensor_node")`).
-fn nodes_by_component(
-    model: &nros_orchestration_ir::overlay::LoadedModel,
-) -> BTreeMap<String, Vec<(String, String)>> {
-    let mut out: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
-    for fqn in model.structure.nodes.keys() {
-        let (ns, name) = fqn.rsplit_once('/').unwrap_or(("", fqn.as_str()));
-        out.entry(component_of(fqn))
-            .or_default()
-            .push((ns.to_string(), name.to_string()));
-    }
-    out
-}
-
-/// Issue 2927 -- the RESOLVED name a probe row registers on: its written name
-/// expanded against its node's namespace and name
-/// (`nros_core::names::expand_name`, the runtime's own rule). An absolute name
-/// is itself. Refused, with the reason, when the row carries no written name,
-/// when its node is remapped, or when the component is not run by exactly one
-/// node: each of those leaves more than one possible answer.
-fn resolve_written(row: &EntityDecl, component: &str, nodes: &NodeNames) -> Result<String, String> {
-    let Some(source) = row.source_topic.as_deref() else {
-        return Err(format!(
-            "this {} carries no written topic in the leaf's `metadata/` probe, so there is \
-             nothing to compare with the resolved name the contract states",
-            row.kind.tag()
-        ));
-    };
-    if source.starts_with('/') {
-        return Ok(source.to_string());
-    }
-    if nodes.remapped.contains(component) {
-        return Err(format!(
-            "this {} registers on `{source}`, a relative name, on node `{component}`, which the \
-             launch description remaps, so the name it resolves to is not known",
-            row.kind.tag()
-        ));
-    }
-    match nodes.by_component.get(component).map(Vec::as_slice) {
-        Some([(ns, name)]) => nros_core::names::expand_name(source, name, ns)
-            .map(|n| n.as_str().to_string())
-            .map_err(|()| {
-                format!(
-                    "`{source}` on node `{name}` in namespace `{ns}` does not expand to a ROS \
-                     name of at most {} bytes",
-                    nros_core::names::MAX_RESOLVED_NAME_LEN
-                )
-            }),
-        Some(many) if many.len() > 1 => Err(format!(
-            "this {} registers on `{source}`, a relative name, and component `{component}` runs \
-             as {} nodes in different namespaces, so which one this registration belongs to is \
-             ambiguous",
-            row.kind.tag(),
-            many.len()
-        )),
-        _ => Err(format!(
-            "this {} registers on `{source}`, a relative name, and no node in the launch \
-             description runs component `{component}`, so there is no namespace to resolve it \
-             against",
-            row.kind.tag()
-        )),
-    }
-}
-
 /// Does this kind name an endpoint a contract can describe?
 ///
 /// `EntityKind::carries_qos_depth` draws the same line for the depth table; a
@@ -327,133 +715,6 @@ fn resolve_written(row: &EntityDecl, component: &str, nodes: &NodeNames) -> Resu
 /// identity this join could key on and no QoS to gain.
 fn is_endpoint(kind: EntityKind) -> bool {
     !matches!(kind, EntityKind::Timer | EntityKind::GuardCondition)
-}
-
-/// Attribute ONE probe row to a contract endpoint, or refuse it by name.
-fn attribute(
-    row: &EntityDecl,
-    component: &str,
-    nodes: &NodeNames,
-    declared: &BTreeMap<Key, Vec<EntityDecl>>,
-    registrations: &BTreeMap<Key, usize>,
-    claimed: &mut BTreeSet<(String, Key)>,
-    notes: &mut Vec<String>,
-) -> EntityDecl {
-    if !is_endpoint(row.kind) {
-        return row.clone();
-    }
-
-    let of_kind: Vec<&EntityDecl> = declared
-        .iter()
-        .filter(|((k, _, _), _)| *k == row.kind)
-        .flat_map(|(_, v)| v.iter())
-        .collect();
-    if of_kind.is_empty() {
-        // The contract describes no endpoint of this kind for this component.
-        // Still a REFUSAL and not an absence: a contract WAS authored for this
-        // image, so this reader looked and the answer is "it does not say".
-        return refused(
-            row,
-            format!(
-                "the contract for this image describes no {} for component `{component}`, so \
-                 there is no endpoint to attribute this one to. Declare it under \
-                 `nodes.{component}.{}` in the contract sidecar and wire it in `topics:` / \
-                 `services:` / `actions:`",
-                row.kind.tag(),
-                contract_block(row.kind),
-            ),
-            notes,
-        );
-    }
-
-    if nodes.remapped.contains(component) {
-        // RFC-0100 D6.
-        return refused(
-            row,
-            format!(
-                "the launch description applies name REMAPPINGS to node `{component}`, so the \
-                 name this endpoint registers under is not the name its source writes, and the \
-                 model does not say which endpoint each remap renamed. Attributing a declared \
-                 depth to the wrong endpoint is an UNDER-size, so it is refused rather than \
-                 guessed"
-            ),
-            notes,
-        );
-    }
-
-    let Some(source) = row.source_topic.as_deref() else {
-        return refused(
-            row,
-            format!(
-                "this {} carries no written topic in the leaf's `metadata/` probe, so there is \
-                 nothing to compare with the resolved name the contract states",
-                row.kind.tag()
-            ),
-            notes,
-        );
-    };
-
-    // Issue 2927 -- a relative or private written name is RESOLVED against the
-    // node's namespace and name, with the one expansion the runtime uses. Safe
-    // here because the two things that would make it wrong are already
-    // refusals: a remapped node (above) and a component no single node runs.
-    let resolved = match resolve_written(row, component, nodes) {
-        Ok(r) => r,
-        Err(why) => return refused(row, why, notes),
-    };
-    let Some(key) = key_of(row, Some(&resolved)) else {
-        return refused(
-            row,
-            format!(
-                "this {} registers on `{source}`, which resolves to no ROS name",
-                row.kind.tag()
-            ),
-            notes,
-        );
-    };
-
-    let matches = declared.get(&key).map_or(0, Vec::len);
-    let registered = registrations.get(&key).copied().unwrap_or(0);
-    if matches != 1 || registered != 1 {
-        let why = if matches == 0 {
-            format!(
-                "no {} in this image's contract carries type `{}` on `{resolved}` (written \
-                 `{source}`). The contract describes: {}",
-                row.kind.tag(),
-                key.1,
-                describe(&of_kind),
-            )
-        } else {
-            // RFC-0100 D6.
-            format!(
-                "`{}` on `{source}` is declared by {matches} contract endpoint(s) and registered \
-                 {registered} time(s) by component `{component}`, so which declaration governs \
-                 THIS registration is ambiguous. A depth published against the wrong endpoint is \
-                 an UNDER-size, so the match is refused rather than picked",
-                key.1,
-            )
-        };
-        return refused(row, why, notes);
-    }
-
-    claimed.insert((component.to_string(), key.clone()));
-    let c = &declared[&key][0];
-    EntityDecl {
-        // The contract's own spelling of the name wins from here on: it is the
-        // RESOLVED name, which is what every consumer of this row means by
-        // `topic`.
-        name: c.name.clone(),
-        depth: c.depth,
-        reliability: c.reliability,
-        durability: c.durability,
-        history: c.history,
-        buffer: c.buffer,
-        publish_rate: c.publish_rate,
-        drain_rate: c.drain_rate,
-        arrival_rate: c.arrival_rate,
-        contract_refusal: None,
-        ..row.clone()
-    }
 }
 
 /// The contract key a kind is declared under, for the remedy line.
@@ -467,19 +728,27 @@ fn contract_block(kind: EntityKind) -> &'static str {
     }
 }
 
-fn describe(candidates: &[&EntityDecl]) -> String {
-    if candidates.is_empty() {
-        return "nothing of this kind".to_string();
+/// A probe row, as a reader finds it in the sidecar: its id and the name the
+/// source wrote.
+fn row_id(row: &EntityDecl) -> String {
+    format!(
+        "`{}` (written `{}`)",
+        row.name.as_deref().unwrap_or("<unnamed>"),
+        row.source_topic.as_deref().unwrap_or("<none>")
+    )
+}
+
+fn describe_entry(e: &Entry) -> String {
+    format!("the {} of `{}` on `{}`", e.key.0.tag(), e.key.1, e.key.2)
+}
+
+fn describe_entries(entries: &[Entry]) -> String {
+    if entries.is_empty() {
+        return "nothing".to_string();
     }
-    candidates
+    entries
         .iter()
-        .map(|c| {
-            format!(
-                "`{}` on `{}`",
-                c.type_name.as_deref().unwrap_or("<untyped>"),
-                c.name.as_deref().unwrap_or("<unnamed>")
-            )
-        })
+        .map(|e| format!("{} `{}` on `{}`", e.key.0.tag(), e.key.1, e.key.2))
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -498,6 +767,12 @@ fn refused(row: &EntityDecl, why: String, notes: &mut Vec<String>) -> EntityDecl
             .or(row.name.as_deref())
             .unwrap_or("<unnamed>"),
     ));
+    marked(row, why)
+}
+
+/// [`refused`] without the note: for a row whose refusal is already one of
+/// [`Joined::refusals`], which the caller prints.
+fn marked(row: &EntityDecl, why: String) -> EntityDecl {
     EntityDecl {
         contract_refusal: Some(why),
         ..row.clone()
@@ -514,6 +789,10 @@ pub struct Observed {
     /// Subscription rows that did not, and so keep refusing their
     /// `registration_path` on an in-place backend.
     pub unobserved: usize,
+    /// The join's S1.R11 to S1.R14 refusals ([`Joined::refusals`]). On this
+    /// road they are REPORTED, not fatal: the observation is a lender of one
+    /// fact, and a failed join must not cost the descriptor every other one.
+    pub refusals: Vec<String>,
 }
 
 /// Issue 1594 — carry the metadata probe's per-subscription REGISTRATION
@@ -525,9 +804,9 @@ pub struct Observed {
 /// problem [`join`] already solved for QoS — the sidecar keys a subscription by
 /// its CALLBACK id with the WRITTEN topic beside it, the model by the RESOLVED
 /// topic — so this runs THAT join, never a second rule: `probe` is attributed to
-/// the contract in `model` exactly as the leaf road attributes it (no remaps on
-/// the node, an absolute written name, `(kind, type, name)` unique on BOTH
-/// sides), and only a row the join attributed lends its observation.
+/// the contract in `model` exactly as the leaf road attributes it (resolved per
+/// node instance, matched on `(kind, type, resolved name)`), and only a row the
+/// join attributed lends its observation.
 ///
 /// The attributed key then has to pick out exactly one subscription row of the
 /// same component in `target`, or nothing is written: `target` may be a
@@ -654,6 +933,7 @@ pub fn observe_registrations(
         inventory: target.with_components(rows_out),
         observed,
         unobserved,
+        refusals: joined.refusals,
     }
 }
 
@@ -718,6 +998,9 @@ pub fn observe_workspace_registrations(
         nano_ros.as_deref(),
     )?;
     let observed = observe_registrations(target, &probe, model);
+    for r in &observed.refusals {
+        notes.push(format!("the contract join refuses: {r}"));
+    }
     notes.push(format!(
         "registration observed for {} of {} subscription row(s), from {} fresh probe sidecar(s)",
         observed.observed,
@@ -881,14 +1164,61 @@ mod tests {
         assert!(j.inventory.rx_arrival().is_empty());
     }
 
-    /// MUTATION CONTROL for the key: a probe row whose written topic is NOT the
-    /// contract's REFUSES, named, rather than taking the only candidate.
-    ///
-    /// This is the test that reds if the key regresses to "one kind, one
-    /// candidate, take it" — which is exactly the mis-attribution that
-    /// publishes a depth against the wrong endpoint.
+    fn loaded(m: &SystemModel) -> nros_orchestration_ir::overlay::LoadedModel {
+        nros_orchestration_ir::overlay::LoadedModel::bare(m.clone())
+    }
+
+    /// A probe row as the Rust probe writes it: a language and the QoS the call
+    /// site asked for.
+    fn rust_sub(callback: &str, written: &str, qos: ProbeQosAsked) -> EntityDecl {
+        with_probe(
+            probe_sub("std_msgs/msg/String", callback, Some(written)),
+            Some(nros_lang::Language::Rust),
+            Some(qos.0),
+        )
+    }
+
+    fn with_probe(
+        row: EntityDecl,
+        language: Option<nros_lang::Language>,
+        qos: Option<crate::entity_inventory::ProbeQos>,
+    ) -> EntityDecl {
+        EntityDecl {
+            probe: Some(crate::entity_inventory::ProbeFacts { language, qos }),
+            ..row
+        }
+    }
+
+    /// The QoS a call site asked for, by its three compared columns.
+    struct ProbeQosAsked(crate::entity_inventory::ProbeQos);
+
+    fn asked(
+        reliability: nros_orchestration_ir::qos_override::QoSReliabilityPolicy,
+        durability: nros_orchestration_ir::qos_override::QoSDurabilityPolicy,
+        depth: u32,
+    ) -> ProbeQosAsked {
+        ProbeQosAsked(crate::entity_inventory::ProbeQos {
+            reliability,
+            durability,
+            depth,
+        })
+    }
+
+    /// `QoSProfile::default()`: reliable, volatile, KEEP_LAST(10).
+    fn default_qos() -> ProbeQosAsked {
+        asked(
+            nros_orchestration_ir::qos_override::QoSReliabilityPolicy::Reliable,
+            nros_orchestration_ir::qos_override::QoSDurabilityPolicy::Volatile,
+            10,
+        )
+    }
+
+    /// S1.R11, MUTATION CONTROL for the key: a probe row whose resolved topic
+    /// is NOT the contract's REFUSES, naming the node, the row and what the
+    /// contract does declare, rather than taking the only candidate. The
+    /// contract's own `/chatter` is then never created, which is S1.R12.
     #[test]
-    fn a_row_on_a_different_topic_refuses_rather_than_taking_the_lone_candidate() {
+    fn an_undeclared_row_refuses_the_build_naming_node_row_and_contract() {
         let m = model_yaml("listener", "/chatter", "std_msgs/msg/String", "");
         let p = probe(
             "listener",
@@ -898,28 +1228,32 @@ mod tests {
                 Some("/status"),
             )],
         );
-        let j = join(
-            &p,
-            &nros_orchestration_ir::overlay::LoadedModel::bare(m.clone()),
-        );
+        let j = join(&p, &loaded(&m));
         let row = &rows_of(&j.inventory)[0];
         assert_eq!(row.depth, None, "no depth may be attributed");
-        let why = row.contract_refusal.clone().expect("refused");
-        assert!(why.contains("/status"), "{why}");
+        assert!(row.contract_refusal.is_some(), "the row says why");
+        let r11 = j
+            .refusals
+            .iter()
+            .find(|r| r.contains("declares no such endpoint"))
+            .unwrap_or_else(|| panic!("{:?}", j.refusals));
+        for needle in ["`/listener`", "`on_status`", "/status", "/chatter"] {
+            assert!(r11.contains(needle), "{needle} in {r11}");
+        }
         assert!(
-            why.contains("/chatter"),
-            "names what the contract HAS: {why}"
-        );
-        assert!(
-            j.notes.iter().any(|n| n.contains("/status")),
+            j.refusals.iter().any(
+                |r| r.contains("before the first spin, and the code creates it")
+                    && r.contains("never created")
+            ),
             "{:?}",
-            j.notes
+            j.refusals
         );
+        assert!(j.check().is_err(), "the build fails");
     }
 
     /// The same for the TYPE half of the key.
     #[test]
-    fn a_row_of_a_different_type_refuses_rather_than_matching_on_topic_alone() {
+    fn a_row_of_a_different_type_is_an_undeclared_endpoint() {
         let m = model_yaml("listener", "/chatter", "std_msgs/msg/String", "");
         let p = probe(
             "listener",
@@ -929,23 +1263,19 @@ mod tests {
                 Some("/chatter"),
             )],
         );
-        let j = join(
-            &p,
-            &nros_orchestration_ir::overlay::LoadedModel::bare(m.clone()),
-        );
-        let row = &rows_of(&j.inventory)[0];
-        assert_eq!(row.depth, None);
+        let j = join(&p, &loaded(&m));
+        assert_eq!(rows_of(&j.inventory)[0].depth, None);
         assert!(
-            row.contract_refusal
-                .clone()
-                .unwrap()
-                .contains("std_msgs/msg/Int32")
+            j.refusals.iter().any(
+                |r| r.contains("declares no such endpoint") && r.contains("std_msgs/msg/Int32")
+            ),
+            "{:?}",
+            j.refusals
         );
     }
 
-    /// Issue 2927 -- a relative spelling IS resolved, against the namespace and
-    /// name of the one node that runs the component, so `chatter` in the root
-    /// namespace joins `/chatter`.
+    /// A relative spelling is resolved against the node's namespace, so
+    /// `chatter` in the root namespace joins `/chatter`.
     #[test]
     fn a_relative_topic_resolves_against_its_nodes_namespace() {
         let m = model_yaml("listener", "/chatter", "std_msgs/msg/String", "");
@@ -957,19 +1287,22 @@ mod tests {
                 Some("chatter"),
             )],
         );
-        let j = join(
-            &p,
-            &nros_orchestration_ir::overlay::LoadedModel::bare(m.clone()),
-        );
+        let j = join(&p, &loaded(&m));
         let row = &rows_of(&j.inventory)[0];
         assert_eq!(row.depth, Some(1), "{:?}", row.contract_refusal);
         assert_eq!(row.name.as_deref(), Some("/chatter"));
+        assert_eq!(
+            row.topic(),
+            Some("/chatter"),
+            "the row names what it registers on"
+        );
+        assert!(j.refusals.is_empty(), "{:?}", j.refusals);
     }
 
-    /// Issue 2927 -- the tutorial's shape: node `sensor_node` in `/sensor`,
-    /// subscription written `reading`, contract naming `/sensor/reading`. The
-    /// QoS joins, and so does the probe's registration observation, which is
-    /// what the model row's `registration_path` was missing.
+    /// The tutorial's shape: node `sensor_node` in `/sensor`, subscription
+    /// written `reading`, contract naming `/sensor/reading`. The QoS joins,
+    /// and so does the probe's registration observation, which is what the
+    /// model row's `registration_path` was missing.
     #[test]
     fn a_namespaced_relative_subscription_joins_and_lends_its_observation() {
         let text = "meta:\n\
@@ -1007,7 +1340,7 @@ mod tests {
         assert_eq!((o.observed, o.unobserved), (1, 0));
 
         // A private name resolves under the node: `~/reading` is
-        // `/sensor/sensor_node/reading`, which this contract does not name.
+        // `/sensor/sensor_node/reading`, which this contract does not declare.
         let private = probe(
             "sensor_node",
             vec![probe_sub(
@@ -1016,77 +1349,113 @@ mod tests {
                 Some("~/reading"),
             )],
         );
-        let why = rows_of(&join(&private, &loaded).inventory)[0]
-            .contract_refusal
-            .clone()
-            .expect("a different endpoint");
-        assert!(why.contains("/sensor/sensor_node/reading"), "{why}");
-    }
-
-    /// Issue 2927 -- a relative name resolves only when ONE node runs the
-    /// component; several, or none, leave no single namespace, and say so.
-    #[test]
-    fn a_relative_name_needs_exactly_one_node_for_its_component() {
-        let row = probe_sub("std_msgs/msg/String", "on_x", Some("x"));
-        let mut nodes = NodeNames {
-            remapped: BTreeSet::new(),
-            by_component: BTreeMap::new(),
-        };
-        nodes
-            .by_component
-            .insert("c".into(), vec![("/a".into(), "c".into())]);
-        assert_eq!(resolve_written(&row, "c", &nodes).unwrap(), "/a/x");
-        nodes
-            .by_component
-            .get_mut("c")
-            .unwrap()
-            .push(("/b".into(), "c".into()));
-        let why = resolve_written(&row, "c", &nodes).unwrap_err();
-        assert!(why.contains("ambiguous"), "{why}");
-        let why = resolve_written(&row, "d", &nodes).unwrap_err();
-        assert!(why.contains("no node"), "{why}");
-        nodes.remapped.insert("c".into());
-        let why = resolve_written(&row, "c", &nodes).unwrap_err();
-        assert!(why.contains("remaps"), "{why}");
-    }
-
-    /// A node the launch description REMAPS refuses every one of its rows,
-    /// absolute spellings included: a remap can rename any name, and the model
-    /// does not say which endpoint it applied to.
-    #[test]
-    fn a_remapped_node_refuses_even_an_absolute_topic() {
-        let m = model_yaml(
-            "listener",
-            "/chatter",
-            "std_msgs/msg/String",
-            "      remaps:\n      - from: /chatter\n        to: /other\n",
+        let j = join(&private, &loaded);
+        assert!(
+            j.refusals
+                .iter()
+                .any(|r| r.contains("declares no such endpoint")
+                    && r.contains("/sensor/sensor_node/reading")),
+            "{:?}",
+            j.refusals
         );
+    }
+
+    /// Two node instances in different namespaces, each launched by the same
+    /// component: `/left/talker` remaps `chatter` to `/left_out`,
+    /// `/right/talker` does not. The component's ONE probe row, written
+    /// `chatter`, resolves per instance -- through the remap on one and the
+    /// namespace on the other -- and joins both instances' contract entries.
+    /// MUTATION CONTROL for the per-instance resolution: dropping the remaps
+    /// resolves the left row to `/left/chatter`, which no entry declares.
+    #[test]
+    fn a_remapped_component_run_as_two_instances_joins_each_instance() {
+        let text = "meta:\n\
+             \x20 version: 1\n\
+             structure:\n\
+             \x20 nodes:\n\
+             \x20   /left/talker:\n\
+             \x20     scope: system.launch.xml\n\
+             \x20     pkg: demo\n\
+             \x20     exec: talker\n\
+             \x20     remaps:\n\
+             \x20     - from: chatter\n\
+             \x20       to: /left_out\n\
+             \x20   /right/talker:\n\
+             \x20     scope: system.launch.xml\n\
+             \x20     pkg: demo\n\
+             \x20     exec: talker\n\
+             \x20 topics:\n\
+             \x20   /left_out:\n\
+             \x20     type: std_msgs/msg/String\n\
+             \x20     pub:\n\
+             \x20     - /left/talker/out\n\
+             \x20   /right/chatter:\n\
+             \x20     type: std_msgs/msg/String\n\
+             \x20     pub:\n\
+             \x20     - /right/talker/out\n\
+             contracts:\n\
+             \x20 pub_endpoints:\n\
+             \x20   /left/talker/out:\n\
+             \x20     qos:\n\
+             \x20       depth: 3\n\
+             \x20   /right/talker/out:\n\
+             \x20     qos:\n\
+             \x20       depth: 4\n";
+        let m = SystemModel::from_yaml_str(text).expect("parses");
         let p = probe(
-            "listener",
-            vec![probe_sub(
-                "std_msgs/msg/String",
-                "on_chatter",
-                Some("/chatter"),
+            "talker",
+            vec![with_probe(
+                EntityDecl {
+                    source_topic: Some("chatter".into()),
+                    ..EntityDecl::bare(
+                        EntityKind::Publisher,
+                        Some("std_msgs/msg/String".into()),
+                        Some("chatter".into()),
+                    )
+                },
+                Some(nros_lang::Language::Rust),
+                Some(default_qos().0),
             )],
         );
-        let j = join(
-            &p,
-            &nros_orchestration_ir::overlay::LoadedModel::bare(m.clone()),
+        let j = join(&p, &loaded(&m));
+        assert!(j.refusals.is_empty(), "{:?}", j.refusals);
+        let by_topic: BTreeMap<String, Option<u32>> = j
+            .inventory
+            .components()
+            .iter()
+            .flat_map(|c| c.declaration.entities().iter())
+            .map(|r| (r.name.clone().unwrap(), r.depth))
+            .collect();
+        assert_eq!(
+            by_topic,
+            BTreeMap::from([
+                ("/left_out".to_string(), Some(3)),
+                ("/right/chatter".to_string(), Some(4)),
+            ]),
+            "one row per instance, each with its own entry's QoS"
         );
-        let row = &rows_of(&j.inventory)[0];
-        assert_eq!(row.depth, None);
-        assert!(row.contract_refusal.clone().unwrap().contains("REMAPPINGS"));
     }
 
-    /// Two registrations on one topic against one contract endpoint: BOTH
-    /// refuse.
-    ///
-    /// The under-description case. Attributing the declaration to whichever
-    /// registration the probe listed first would publish a depth for a
-    /// registration nobody declared, which is why the uniqueness rule counts
-    /// BOTH sides and not just the contract's.
+    /// S1.R12, the under-count: an entry the code never creates.
     #[test]
-    fn two_registrations_against_one_declaration_both_refuse() {
+    fn a_declared_entry_never_created_refuses() {
+        let m = model_yaml("listener", "/chatter", "std_msgs/msg/String", "");
+        let j = join(&probe("listener", vec![]), &loaded(&m));
+        let r12 = j
+            .refusals
+            .iter()
+            .find(|r| r.contains("before the first spin, and the code creates it"))
+            .unwrap_or_else(|| panic!("{:?}", j.refusals));
+        for needle in ["`/listener`", "/chatter", "never created"] {
+            assert!(r12.contains(needle), "{needle} in {r12}");
+        }
+    }
+
+    /// S1.R12, the over-count: two registrations of a count-1 entry. Neither
+    /// row takes the declaration -- which one it would govern is what the
+    /// count leaves open -- and the build fails naming both.
+    #[test]
+    fn two_rows_for_a_count_one_entry_refuse() {
         let m = model_yaml("listener", "/chatter", "std_msgs/msg/String", "");
         let p = probe(
             "listener",
@@ -1095,16 +1464,227 @@ mod tests {
                 probe_sub("std_msgs/msg/String", "b", Some("/chatter")),
             ],
         );
-        let j = join(
-            &p,
-            &nros_orchestration_ir::overlay::LoadedModel::bare(m.clone()),
-        );
-        let rows = rows_of(&j.inventory);
-        assert_eq!(rows.len(), 2);
-        for r in &rows {
+        let j = join(&p, &loaded(&m));
+        for r in rows_of(&j.inventory) {
             assert_eq!(r.depth, None, "neither row may claim the declaration");
-            assert!(r.contract_refusal.clone().unwrap().contains("ambiguous"));
+            assert!(r.contract_refusal.is_some());
         }
+        let r12 = j
+            .refusals
+            .iter()
+            .find(|r| r.contains("before the first spin, and the code creates it"))
+            .unwrap_or_else(|| panic!("{:?}", j.refusals));
+        assert!(
+            r12.contains("`a`") && r12.contains("`b`") && r12.contains("2 time(s)"),
+            "{r12}"
+        );
+    }
+
+    /// S1.R14: the declared-QoS rule the executor applies at registration,
+    /// over the probe's recorded QoS. A subscription the contract declares
+    /// DEEPER than the code asks, or `reliable` where the code asked
+    /// `best_effort`, is refused; one the contract NARROWS is taken, which is
+    /// the executor's rule too.
+    #[test]
+    fn an_incompatible_qos_refuses_and_a_narrowing_one_is_taken() {
+        use nros_orchestration_ir::qos_override::{QoSDurabilityPolicy, QoSReliabilityPolicy};
+        let qos = "      qos:\n        depth: 5\n        reliability: reliable";
+        let m = model_yaml_qos("listener", "/chatter", "std_msgs/msg/String", "", qos);
+        let join_asking = |a: ProbeQosAsked| {
+            join(
+                &probe("listener", vec![rust_sub("on_chatter", "/chatter", a)]),
+                &loaded(&m),
+            )
+        };
+
+        let j = join_asking(asked(
+            QoSReliabilityPolicy::BestEffort,
+            QoSDurabilityPolicy::Volatile,
+            1,
+        ));
+        let r14: Vec<&String> = j
+            .refusals
+            .iter()
+            .filter(|r| r.contains("taking it would"))
+            .collect();
+        assert_eq!(r14.len(), 2, "depth and reliability: {:?}", j.refusals);
+        assert!(r14.iter().any(|r| r.contains("KEEP_LAST(1)")), "{r14:?}");
+        assert!(r14.iter().any(|r| r.contains("best_effort")), "{r14:?}");
+        assert!(r14.iter().all(|r| r.contains("`/listener`")), "{r14:?}");
+
+        // KEEP_LAST(10) reliable against a declared 5, reliable: taken.
+        let j = join_asking(default_qos());
+        assert!(j.refusals.is_empty(), "{:?}", j.refusals);
+        assert_eq!(rows_of(&j.inventory)[0].depth, Some(5));
+    }
+
+    /// A policy a launch `qos_overrides.*` parameter sets on the instance is
+    /// what registers, not the code's value, so the code's value is not
+    /// compared for it (the override's agreement with the contract is checked
+    /// where the overrides are lowered).
+    #[test]
+    fn a_policy_the_instance_overrides_is_not_compared() {
+        use nros_orchestration_ir::qos_override::{QoSDurabilityPolicy, QoSReliabilityPolicy};
+        let qos = "      qos:\n        reliability: reliable";
+        let params =
+            "      params:\n        qos_overrides./chatter.subscription.reliability: reliable\n";
+        let m = model_yaml_qos("listener", "/chatter", "std_msgs/msg/String", params, qos);
+        let row = rust_sub(
+            "on_chatter",
+            "/chatter",
+            asked(
+                QoSReliabilityPolicy::BestEffort,
+                QoSDurabilityPolicy::Volatile,
+                10,
+            ),
+        );
+        let j = join(&probe("listener", vec![row.clone()]), &loaded(&m));
+        assert!(j.refusals.is_empty(), "{:?}", j.refusals);
+        // Negative control: the same row on the same contract with no override.
+        let bare = model_yaml_qos("listener", "/chatter", "std_msgs/msg/String", "", qos);
+        let j = join(&probe("listener", vec![row]), &loaded(&bare));
+        assert!(
+            j.refusals.iter().any(|r| r.contains("taking it would")),
+            "{:?}",
+            j.refusals
+        );
+    }
+
+    /// A contract that lists one `(kind, type, topic)` twice for one node is
+    /// refused when it is read: a resolved row must match at most one entry.
+    #[test]
+    fn a_duplicate_contract_entry_refuses() {
+        let text = "meta:\n\
+             \x20 version: 1\n\
+             structure:\n\
+             \x20 nodes:\n\
+             \x20   /listener:\n\
+             \x20     scope: system.launch.xml\n\
+             \x20     pkg: demo\n\
+             \x20     exec: listener\n\
+             \x20 topics:\n\
+             \x20   /chatter:\n\
+             \x20     type: std_msgs/msg/String\n\
+             \x20     sub:\n\
+             \x20     - /listener/a\n\
+             \x20     - /listener/b\n";
+        let m = SystemModel::from_yaml_str(text).expect("parses");
+        let p = probe(
+            "listener",
+            vec![probe_sub("std_msgs/msg/String", "a", Some("/chatter"))],
+        );
+        let j = join(&p, &loaded(&m));
+        assert!(
+            j.refusals
+                .iter()
+                .any(|r| r.contains("more than once") && r.contains("`/listener`")),
+            "{:?}",
+            j.refusals
+        );
+    }
+
+    /// A row from a C or C++ sidecar records a RESOLVED name, so it is left
+    /// unattributed: it carries the reason, keeps counting toward
+    /// `undeclared_endpoints`, and raises neither S1.R11 (although its name is
+    /// on no entry) nor S1.R12 (although the entry has no other match).
+    #[test]
+    fn a_c_or_cpp_row_is_left_unattributed_and_refuses_nothing() {
+        let m = model_yaml("listener", "/chatter", "std_msgs/msg/String", "");
+        for language in [nros_lang::Language::C, nros_lang::Language::Cpp] {
+            for written in ["/chatter", "/elsewhere"] {
+                let row = with_probe(
+                    probe_sub("std_msgs/msg/String", "on_chatter", Some(written)),
+                    Some(language),
+                    Some(default_qos().0),
+                );
+                let j = join(&probe("listener", vec![row]), &loaded(&m));
+                assert!(
+                    j.refusals.is_empty(),
+                    "{language:?} {written}: {:?}",
+                    j.refusals
+                );
+                let out = &rows_of(&j.inventory)[0];
+                assert_eq!(out.depth, None, "{language:?} {written}");
+                assert!(
+                    out.contract_refusal
+                        .as_deref()
+                        .is_some_and(|w| w.contains(language.as_str())),
+                    "{out:?}"
+                );
+            }
+        }
+        // And the predicate is the one place the rule lives.
+        assert!(probe_records_written_names(Some(nros_lang::Language::Rust)));
+        assert!(probe_records_written_names(None));
+        assert!(!probe_records_written_names(Some(nros_lang::Language::C)));
+        assert!(!probe_records_written_names(Some(nros_lang::Language::Cpp)));
+    }
+
+    /// S1.R13 for a `deferred` entry. The contract cannot state `deferred` yet
+    /// (its key is not in the manifest), so the entry is built here directly;
+    /// what is tested is the rule the entry is checked by. A deferred entry
+    /// the probe never saw is not "never created" (the probe does not spin),
+    /// one it saw once is within its count, and two over a count of 1 refuse.
+    ///
+    /// A OneOf pair is not written: a OneOf is a group of entries the contract
+    /// cannot express yet, and this join has no group to check.
+    #[test]
+    fn a_deferred_entry_refuses_only_over_its_count() {
+        let inst = Instance {
+            fqn: "/talker".into(),
+            namespace: String::new(),
+            name: "talker".into(),
+            remaps: Vec::new(),
+            overrides: Some(BTreeSet::new()),
+        };
+        let decl = EntityDecl::bare(
+            EntityKind::Publisher,
+            Some("std_msgs/msg/String".into()),
+            Some("/late".into()),
+        );
+        let entry = Entry {
+            key: (
+                EntityKind::Publisher,
+                "std_msgs/msg/String".into(),
+                "/late".into(),
+            ),
+            decl,
+            shape: Cardinality {
+                when: When::Deferred,
+                count: 1,
+            },
+        };
+        let row = |id: &str| EntityDecl {
+            source_topic: Some("/late".into()),
+            ..EntityDecl::bare(
+                EntityKind::Publisher,
+                Some("std_msgs/msg/String".into()),
+                Some(id.into()),
+            )
+        };
+        let run = |rows: Vec<EntityDecl>| {
+            let (mut notes, mut refusals) = (Vec::new(), Vec::new());
+            join_instance(
+                &rows,
+                &inst,
+                std::slice::from_ref(&entry),
+                true,
+                true,
+                &mut notes,
+                &mut refusals,
+            );
+            refusals
+        };
+        assert!(
+            run(vec![]).is_empty(),
+            "the probe never sees a deferred one"
+        );
+        assert!(run(vec![row("a")]).is_empty(), "one is within the count");
+        let r = run(vec![row("a"), row("b")]);
+        assert!(
+            r.len() == 1 && r[0].contains("at most 1 time(s)") && r[0].contains("`b`"),
+            "{r:?}"
+        );
     }
 
     /// NO CONTRACT: nothing happens, and that is the byte-identity acceptance.
@@ -1124,33 +1704,11 @@ mod tests {
                 Some("/chatter"),
             )],
         );
-        let j = join(
-            &p,
-            &nros_orchestration_ir::overlay::LoadedModel::bare(m.clone()),
-        );
+        let j = join(&p, &loaded(&m));
         assert!(!j.contract_seen);
         assert_eq!(j.inventory, p, "untouched, row for row");
         assert!(j.notes.is_empty());
-    }
-
-    /// A contract endpoint the code does not create is REPORTED and refuses
-    /// nothing: every attributed row was attributed from a key unique on both
-    /// sides, so a leftover cannot have made one of them wrong.
-    #[test]
-    fn a_contract_endpoint_with_no_registration_is_reported_not_refused() {
-        let m = model_yaml("listener", "/chatter", "std_msgs/msg/String", "");
-        let p = probe("listener", vec![]);
-        let j = join(
-            &p,
-            &nros_orchestration_ir::overlay::LoadedModel::bare(m.clone()),
-        );
-        assert!(
-            j.notes
-                .iter()
-                .any(|n| n.contains("creates no such endpoint")),
-            "{:?}",
-            j.notes
-        );
+        assert!(j.refusals.is_empty());
     }
 
     /// A TIMER passes straight through: it subscribes to nothing, so it has no

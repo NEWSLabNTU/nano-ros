@@ -570,13 +570,12 @@ pub struct EntityDecl {
     /// `None` on every producer but the probe: the `ENTITIES` grammar and
     /// `from_model` both put the topic in `name` already, so there is nothing
     /// to carry twice. WRITTEN, not resolved -- a relative or private spelling
-    /// arrives here verbatim. [`crate::contract_join`] resolves it against the
-    /// node's namespace and name from the model (issue 2927), with the
-    /// runtime's own expansion (`nros_core::names::expand_name`). It needs the
-    /// namespace AND the remappings, and both are settled before it resolves:
-    /// a remapped node is refused outright, and a component no single node runs
-    /// is refused as ambiguous, since a wrong answer attributes a depth to the
-    /// wrong endpoint.
+    /// arrives here verbatim. On a row the join ATTRIBUTED it is replaced by
+    /// the RESOLVED name the row registers on. [`crate::contract_join`]
+    /// resolves it once per
+    /// node instance that runs the component, against that instance's
+    /// namespace, node name and remaps, with the runtime's own rule
+    /// (`nros_core::names::resolve_name`).
     pub source_topic: Option<String>,
     /// phase-454 W12 -- why this row carries no contract QoS.
     ///
@@ -623,6 +622,36 @@ pub struct EntityDecl {
     /// 1319's table shows is a proxy (a C/C++ site with no hint takes `RX_BUF`
     /// exactly like a Rust generic one).
     pub observed_buffered_row: Option<ObservedBufferedRow>,
+    /// What the metadata PROBE recorded about this row beyond its name: the
+    /// language of the sidecar it came from and the QoS the call site asked
+    /// for. `None` on every other producer.
+    ///
+    /// The endpoint join reads both: the language decides whether the row's
+    /// name is the one the source WROTE (and so can be resolved per node
+    /// instance), and the QoS is what the contract's declared QoS is checked
+    /// against (RFC-0150 S1.R14).
+    pub probe: Option<ProbeFacts>,
+}
+
+/// What the metadata probe recorded about one endpoint row, beside its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProbeFacts {
+    /// The sidecar's `language`. `None` when the document did not say.
+    pub language: Option<nros_lang::Language>,
+    /// The QoS the call site asked for, when the row carried one.
+    pub qos: Option<ProbeQos>,
+}
+
+/// The QoS one probe row recorded: what the CODE asked for, before any
+/// contract had its say.
+///
+/// `SystemDefault` is a real value here (the call site stated no opinion),
+/// unlike in a contract, where no spelling of it is accepted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProbeQos {
+    pub reliability: QoSReliabilityPolicy,
+    pub durability: QoSDurabilityPolicy,
+    pub depth: u32,
 }
 
 /// Issue 1648 -- the buffered registration row a probe observed: the receive
@@ -658,10 +687,9 @@ impl EntityDecl {
     /// [`Self::source_topic`], so that wins where it was stated; every other
     /// producer leaves it `None` and already puts the topic in `name`.
     ///
-    /// A row the contract join ATTRIBUTED has `name` rewritten to the
-    /// contract's resolved spelling, and the join attributes only an absolute
-    /// written name with no remaps, so the two agree there by construction.
-    /// An unattributed probe row reports what the source WROTE, which may be
+    /// A row the contract join ATTRIBUTED has `name` and `source_topic` both
+    /// rewritten to the RESOLVED name, so the two agree by construction. An
+    /// unattributed probe row reports what the source WROTE, which may be
     /// relative: still the endpoint's own name, never the callback's.
     pub fn topic(&self) -> Option<&str> {
         self.source_topic.as_deref().or(self.name.as_deref())
@@ -696,6 +724,7 @@ impl EntityDecl {
             in_place_capable: None,
             // Issue 1648 -- same rule, same producer.
             observed_buffered_row: None,
+            probe: None,
         }
     }
 

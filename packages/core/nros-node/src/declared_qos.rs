@@ -100,7 +100,10 @@
 //! instead refuses the registration and the image exits naming the topic.
 
 use crate::executor::NodeError;
-use nros_rmw::{QoSDurabilityPolicy, QoSProfile, QoSReliabilityPolicy};
+use nros_rmw::{
+    QoSDurabilityPolicy, QoSProfile, QoSReliabilityPolicy,
+    declared_qos_rule::{PolicyVerdict, Role, durability_rank, policy_verdict, reliability_rank},
+};
 
 /// One subscription this image's contract declares something about.
 ///
@@ -238,32 +241,6 @@ fn durability_spelling(d: QoSDurabilityPolicy) -> &'static str {
         QoSDurabilityPolicy::SystemDefault => "system_default",
         QoSDurabilityPolicy::Unknown => "unknown",
         QoSDurabilityPolicy::BestAvailable => "best_available",
-    }
-}
-
-/// How much a reliability ASKS FOR: the order [`honour`] reads "stronger" in.
-/// `None` is "states no opinion" -- `SystemDefault` hands the choice to the
-/// middleware and `Unknown` is a read-back sentinel nobody requests.
-/// `BestAvailable` (issue 1973) defers to the graph at creation, which is no
-/// fixed opinion either, so a declared value is free to settle it.
-fn reliability_rank(r: QoSReliabilityPolicy) -> Option<u8> {
-    match r {
-        QoSReliabilityPolicy::BestEffort => Some(0),
-        QoSReliabilityPolicy::Reliable => Some(1),
-        QoSReliabilityPolicy::SystemDefault
-        | QoSReliabilityPolicy::Unknown
-        | QoSReliabilityPolicy::BestAvailable => None,
-    }
-}
-
-/// How much a durability ASKS FOR. See [`reliability_rank`].
-fn durability_rank(d: QoSDurabilityPolicy) -> Option<u8> {
-    match d {
-        QoSDurabilityPolicy::Volatile => Some(0),
-        QoSDurabilityPolicy::TransientLocal => Some(1),
-        QoSDurabilityPolicy::SystemDefault
-        | QoSDurabilityPolicy::Unknown
-        | QoSDurabilityPolicy::BestAvailable => None,
     }
 }
 
@@ -463,85 +440,6 @@ fn honour_in(
     honour_role_in(rows, type_name, topic, qos, Role::Subscription)
 }
 
-/// Which side of a match an endpoint is on -- issue 1608.
-///
-/// It decides ONE thing: which direction of a POLICY disagreement
-/// [`honour_role_in`] may take. Depth is not a matched policy and is treated
-/// the same on both sides. Reliability and durability are request-vs-offered
-/// (RxO) matched, and the tolerant direction is OPPOSITE for the two roles: a
-/// reader may ask for LESS than a writer offers, a writer may offer MORE than a
-/// reader asks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Role {
-    Subscription,
-    Publisher,
-}
-
-impl Role {
-    fn noun(self) -> &'static str {
-        match self {
-            Role::Subscription => "subscription",
-            Role::Publisher => "publisher",
-        }
-    }
-
-    /// Why a [`PolicyVerdict::Refuse`] refuses, in the log line's words.
-    fn refusal_reason(self) -> &'static str {
-        match self {
-            Role::Subscription => "widen what the code narrowed",
-            Role::Publisher => {
-                "weaken the offer below the call site's, and a reader asking for it stops matching"
-            }
-        }
-    }
-}
-
-/// What [`honour_role_in`] does with one POLICY column that disagrees.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PolicyVerdict {
-    /// Take the declaration and report the divergence.
-    Take,
-    /// Take the declaration silently: the call site stated no opinion.
-    TakeSilently,
-    /// Refuse the registration.
-    Refuse,
-}
-
-/// THE rule for a policy disagreement, for both roles, in rank space (`None`
-/// is "no opinion" -- see [`reliability_rank`]).
-///
-/// * **Subscription** -- refuse when the code asked for LESS than was declared
-///   (taking would widen what the code narrowed); otherwise take, which lowers
-///   the request into what the build reserved and is the direction RxO
-///   tolerates for a reader.
-/// * **Publisher** -- refuse when the code asked for MORE than was declared.
-///   Taking would WEAKEN the offer below what the code asked, so a reader that
-///   requests what the code offered stops matching -- an incompatible-QoS pair
-///   never delivers -- while keeping the ask rides storage the build did not
-///   reserve: a `transient_local` writer is a zenoh queryable slot plus its
-///   retained samples, and a `reliable` one is XRCE's reliable stream history,
-///   both counted from the declaration. Otherwise take: RAISING a writer's
-///   offer keeps every reader that matched the lower one, and it is what the
-///   build reserved.
-///
-/// So the two roles share the asymmetry's REASON -- never ride storage the
-/// build did not reserve, never silently break a match -- and get opposite
-/// directions from it, because RxO is directional.
-fn policy_verdict(role: Role, asked: Option<u8>, declared: Option<u8>) -> PolicyVerdict {
-    let (Some(asked), Some(declared)) = (asked, declared) else {
-        return PolicyVerdict::TakeSilently;
-    };
-    let refuse = match role {
-        Role::Subscription => asked < declared,
-        Role::Publisher => asked > declared,
-    };
-    if refuse {
-        PolicyVerdict::Refuse
-    } else {
-        PolicyVerdict::Take
-    }
-}
-
 /// [`honour`] / [`honour_publisher`] for either [`Role`].
 fn honour_role_in(
     rows: &[DeclaredEndpoint],
@@ -561,7 +459,7 @@ fn honour_role_in(
     if let Some(declared) = row.depth
         && declared != qos.depth
     {
-        if declared > qos.depth {
+        if nros_rmw::declared_qos_rule::depth_refused(qos.depth, declared) {
             nros_log::log_error!(
                 nros_log::get_logger("nros_node"),
                 "declared depth: {} `{}` registers KEEP_LAST({}) and the contract declares {} \
