@@ -16,6 +16,7 @@ copy, naming its age. It never falls back to docs/issues/ by itself.
     scripts/issues.py --remaining 596  # phase 596's items not Done (W11l)
     scripts/issues.py --status "In review"   # a board Status, or open|closed
     scripts/issues.py --phase 596      # every item of phase 596
+    scripts/issues.py --untriaged      # open issues awaiting triage (W12)
     scripts/issues.py --ledger ...     # the OLD reader over docs/issues/,
                                        # until W11g retires it
 
@@ -156,6 +157,11 @@ def status_of(r, board):
     return "open" if r["state"] == "OPEN" else "closed"
 
 
+# Applied by the issue forms and by issue-triage.yml (phase-596 W12); a
+# maintainer's triage removes it.
+TRIAGE_LABEL = "needs-triage"
+
+
 def select(m, a):
     """(rows, error) for the mirror filters; an error is a usage refusal."""
     rows = list(m.issues.values())
@@ -195,6 +201,11 @@ def select(m, a):
         rows = [r for r in rows if r["state"] == a.status.upper()]
     elif not a.all and not a.id and a.phase is None and a.remaining is None:
         rows = [r for r in rows if r["state"] == "OPEN"]
+    if getattr(a, "untriaged", False):
+        # The triage queue (phase-596 W12): open issues still labelled
+        # `needs-triage`. Open only, whatever --all says: a closed issue
+        # needs no first reply.
+        rows = [r for r in rows if r["state"] == "OPEN" and TRIAGE_LABEL in r["labels"]]
     if a.area:
         rows = [r for r in rows if any(lb.startswith("A-") and a.area.lower() in lb.lower()
                                        for lb in r["labels"])]
@@ -264,7 +275,7 @@ def self_test(quiet=False):
     few milliseconds and prints only on a failure."""
     import argparse as _ap
     import issues_mirror
-    head2 = ('{"board": {"number": 1, "owner": "o", "title": "nano-ros work"}, "count": 6, '
+    head2 = ('{"board": {"number": 1, "owner": "o", "title": "nano-ros work"}, "count": 8, '
              '"generatedAt": "2026-12-05T00:00:00Z", "mirror": 2, "repo": "o/r"}')
     def row(n, title, state="OPEN", labels=(), fields=None, parent=None):
         import json
@@ -283,6 +294,8 @@ def self_test(quiet=False):
         row(5301, "phase-578 W3 — other", labels=["C-work-item"],
             fields={"Status": "Held", "Phase": 578, "Release": "nros13", "Owner": "nros 139"}),
         row(5400, "a bug off the board", labels=["C-bug", "A-ci"]),
+        row(5500, "an outside report", labels=["needs-triage"]),
+        row(5501, "an outside report, closed", state="CLOSED", labels=["needs-triage"]),
     ]
     m2 = issues_mirror.parse("\n".join([head2, *rows]) + "\n")
     m1 = issues_mirror.parse("\n".join([head2.replace('"mirror": 2', '"mirror": 1')
@@ -292,7 +305,7 @@ def self_test(quiet=False):
 
     def q(m, **kw):
         ns = _ap.Namespace(id=None, status=None, phase=None, remaining=None, all=False,
-                           area=None, terms=[])
+                           area=None, terms=[], untriaged=False)
         for k, v in kw.items():
             setattr(ns, k, v)
         got, err = select(m, ns)
@@ -304,14 +317,17 @@ def self_test(quiet=False):
         ("--phase 596: every item, Done included", q(m2, phase=596) == [5204, 5210, 5300]),
         ("--status 'in review' (any case)", q(m2, status="in review") == [5204]),
         ("--status Held across phases", q(m2, status="Held") == [5301]),
-        ("--status open is the issue state", q(m2, status="open") == [5204, 5211, 5300, 5301, 5400]),
+        ("--status open is the issue state", q(m2, status="open") == [5204, 5211, 5300, 5301, 5400, 5500]),
         ("an unknown --status is refused", isinstance(q(m2, status="Review"), str)),
         ("a board Status without board fields is refused, not answered empty",
          isinstance(q(m1, status="Todo"), str)),
         ("--remaining without the board falls back to open, by title",
          q(m1, remaining=596) == [5204, 5300]),
-        ("the default is open issues", q(m2) == [5204, 5211, 5300, 5301, 5400]),
+        ("the default is open issues", q(m2) == [5204, 5211, 5300, 5301, 5400, 5500]),
         ("--area still matches A- labels", q(m2, area="ci") == [5400]),
+        ("--untriaged: open needs-triage issues only", q(m2, untriaged=True) == [5500]),
+        ("--untriaged ignores --all (a closed issue needs no reply)",
+         q(m2, untriaged=True, all=True) == [5500]),
     ]
     out2 = "\n".join(render([m2.get(5204), m2.get(5400)], board=True))
     out1 = "\n".join(render([m1.get(5204)], board=False))
@@ -345,6 +361,8 @@ def main():
                     help="phase N's items whose Status is not Done (the mirror)")
     ap.add_argument("--self-test", action="store_true", help="the mirror filters, offline")
     ap.add_argument("--area", help="substring match on area")
+    ap.add_argument("--untriaged", action="store_true",
+                    help="open issues labelled needs-triage: the triage queue (the mirror)")
     ap.add_argument("--purpose", choices=PURPOSES,
                     help="adoption-probe stops of one purpose (RFC-0116 D9)")
     ap.add_argument("--id", help="a single issue number")
@@ -360,8 +378,9 @@ def main():
     if self_test(quiet=True):
         print("issues: the mirror filters fail their own self-test; not answering", file=sys.stderr)
         return 2
-    if a.ledger and (a.phase is not None or a.remaining is not None):
-        print("issues: --phase/--remaining read the mirror, not the ledger", file=sys.stderr)
+    if a.ledger and (a.phase is not None or a.remaining is not None or a.untriaged):
+        print("issues: --phase/--remaining/--untriaged read the mirror, not the ledger",
+              file=sys.stderr)
         return 2
     if not a.ledger:
         return mirror_main(a)

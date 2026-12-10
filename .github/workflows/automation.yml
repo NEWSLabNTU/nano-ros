@@ -327,10 +327,10 @@ on:
   # `claim` only: `/claim` and `/release` comments on an issue.
   issue_comment:
     types: [created]
-  # `board-status` only: an issue's Status follows its labels, assignees and
-  # state (phase-596 W11k).
+  # `board-status`: an issue's Status follows its labels, assignees and
+  # state (phase-596 W11k). `needs-triage`: `opened` (phase-596 W12).
   issues:
-    types: [labeled, unlabeled, assigned, unassigned, closed, reopened]
+    types: [opened, labeled, unlabeled, assigned, unassigned, closed, reopened]
   schedule:
     - cron: "*/10 * * * *"  # arm: a pull request readied after its checks went green; orphans
     - cron: "0 9 * * *"   # sweep
@@ -1044,6 +1044,28 @@ jobs:
           else
             python3 scripts/ci/board-status.py --repo "$GITHUB_REPOSITORY" --sweep
           fi
+
+  # phase-596 W12: a blank issue from someone without write access, with no
+  # A-/C- label, joins the triage queue (`just issues --untriaged`). The issue
+  # forms apply the label themselves; this covers the blank-issue path.
+  # GITHUB_TOKEN suffices: it only adds a repository label.
+  needs-triage:
+    if: ${{ github.event_name == 'issues' && github.event.action == 'opened' }}
+    permissions:
+      contents: read
+      issues: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci
+      - name: Label an untriaged issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/ci/issue-needs-triage.py --event "$GITHUB_EVENT_PATH" --repo "$GITHUB_REPOSITORY"
 
   # phase-405 / check-interlock-visibility: board-status is interlocked on
   # vars.NROS_BOARD_NUMBER (no board until W11j creates one). Say so in the
