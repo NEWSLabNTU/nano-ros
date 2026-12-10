@@ -10,7 +10,10 @@ A red is never re-rolled into a green. The solo re-run that
     (the batch is still ejected), and within the hour the test gets a
     `.config/flake-quarantine.toml` entry, so it stops blocking the next batch
     while the race is fixed. The solo pass IS the entry's evidence, which is
-    what that file asks of an entry.
+    what that file asks of an entry. PASSED SOLO means "not reproduced
+    alone", never "harmless": GitHub #6090 passed solo every time and was a
+    real bash `wait -n` race, 1 in 2,400 rounds under 8-way load. A test that
+    touches processes or timing gets a loaded repro before it is quarantined.
   * NOT RE-RUN       — the solo run has no result for it (a build failure, a
     filter that matched nothing). No classification; read the log.
 
@@ -96,7 +99,10 @@ def report(rows, lane: str, run: str, today: datetime.date) -> str:
         exp = today + datetime.timedelta(days=EXPIRY_DAYS)
         where = f" in {lane}" if lane else ""
         at = f" ({run})" if run else ""
-        lines += ["", f"{len(flakes)} FLAKE(S): passed solo. Within the hour, put the "
+        lines += ["", f"{len(flakes)} FLAKE(S): passed solo, which means not reproduced alone, "
+                  "not harmless: a test that touches processes or timing gets a loaded "
+                  "repro (many copies in parallel) before it is quarantined. Within the "
+                  "hour, put the "
                   "GitHub issue's number in `issue` (the lane triage's issue, or open "
                   "one), and land these entries in `.config/flake-quarantine.toml`. Then fix the race: the 2026-11-02 "
                   "ruling is to fix it, never re-roll it.", "", "```toml"]
