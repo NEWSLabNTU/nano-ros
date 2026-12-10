@@ -5709,6 +5709,7 @@ fn rtic_priority_plan(spec: &RticBoardSpec) -> nros_orchestration_ir::priority_p
             "the RTIC board's dispatchers and NVIC priorities (nros-macros `rtic_board_spec_for`)"
                 .into(),
         max_levels: Some(levels as u16),
+        cores: Default::default(),
     }
 }
 

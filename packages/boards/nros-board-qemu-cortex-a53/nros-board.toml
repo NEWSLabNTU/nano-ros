@@ -72,6 +72,12 @@ cpu = "cortex-a53"
 smp = "cpus=2"
 nic_model = "e1000"
 
+# The cores one image's kernel schedules, for the schedule derivation.
+# The SMP variant's own count (its defconfig sets CONFIG_MP_MAX_NUM_CPUS=2,
+# and `[board.run.qemu] smp` offers the same two).
+[board.sched]
+cores = 2
+
 [board.capabilities]
 heap = true
 atomics = true

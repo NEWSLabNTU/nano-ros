@@ -32,6 +32,7 @@ pub mod completions;
 pub mod config;
 /// phase-530 W1 — `nros configure` (RFC-0120 D2).
 pub mod configure;
+pub mod core_count;
 pub mod dev;
 pub mod doctor;
 pub mod doctor_west_pin;
