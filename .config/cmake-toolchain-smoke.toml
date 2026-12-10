@@ -1,0 +1,52 @@
+# #5779 -- the CMake-road smoke of `just ci matrix build` (tier 2's build
+# depth): one cheap C or C++ image per cross toolchain file, configured, built
+# and linked, so a change under `cmake/` is linked at tier-2 build depth.
+# Read by scripts/ci/cmake-toolchain-smoke.py.
+#
+# The SET of toolchain files is derived: every `cmake/toolchain/*.cmake`. This
+# file only says how each one is smoked, and `check cmake-toolchain-smoke`
+# holds both directions: every toolchain file has exactly one entry here, and
+# every entry names a file that exists. A new toolchain file with no entry
+# fails that gate.
+#
+# Each entry is exactly one of:
+#   row    = a `[[workspace_fixture]]` id in examples/fixtures.toml, built with
+#            `workspace-fixtures-build.sh <its platform> --id <row>`. When the
+#            row's board states a `toolchain_file`, the gate checks it is this
+#            file, so a row cannot be credited with a toolchain it does not use.
+#   checks = `just check <name>` recipes that build through this file (for a
+#            toolchain with no board row).
+#   none   = why this file needs no smoke of its own. Every `none` is a
+#            reason, never a deferral.
+#
+# Seed: the set #4928 needed (issue 2990's ruling, 2026-11-27).
+
+["arm-freertos-armcm3.cmake"]
+row = "freertos-c-zenoh-talker"
+
+["arm-freertos-armcr52.cmake"]
+row = "workspace-cpp-mps3-an536-freertos"
+
+["arm-freertos-armcr5f.cmake"]
+checks = ["r5f-hard-float-abi", "out-of-tree-board-images"]
+
+["armv7a-nuttx-eabihf.cmake"]
+row = "workspace-c-nuttx"
+
+["riscv32imac-nuttx-elf.cmake"]
+row = "workspace-c-nuttx-riscv-realtime"
+
+["riscv64-threadx.cmake"]
+row = "workspace-c-threadx-riscv64"
+
+["armv7a-nuttx-eabi.cmake"]
+none = "a one-line forward to armv7a-nuttx-eabihf.cmake, kept for build dirs configured before the rename (.config/cmake-toolchain-paths.txt); smoked through that file"
+
+["NanoRosCrossToolchain.cmake"]
+none = "the shared helper every cross toolchain file includes, not a toolchain itself; each row above includes it"
+
+["arm-freertos-tiarmclang-cr5f.cmake"]
+none = "TI Arm Clang is licensed and is not provisioned on any CI runner or gate host; no in-tree board builds with it"
+
+["aarch64-linux-musl.cmake"]
+none = "its one board, linux-aarch64-musl, has only Rust examples, which build on the cargo road and never load a CMake toolchain file"

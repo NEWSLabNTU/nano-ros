@@ -267,6 +267,17 @@ jobs:
           rm -f "$NROS_LANE_STEP_RECORD"
           source ./activate.sh
           just ci matrix
+      # #5779 -- the CMake-road smoke of tier 2's build depth: one image per
+      # cross toolchain file. The merge queue runs `ci l3` alone, so this
+      # scheduled job is where a `cmake/toolchain/*.cmake` change is linked
+      # after it merges. Its rows share this job's fixture tree, so most are
+      # warm here. It builds its own rows, so it runs whatever the fixture
+      # build and the cells said.
+      - name: just ci cmake-smoke
+        if: ${{ !cancelled() }}
+        run: |
+          source ./activate.sh
+          just ci cmake-smoke
       # THE PER-MODULE BUILD LOGS TOO — issue 1158's reporting half.
       #
       # Twelve consecutive runs stopped in `just build tier2`, and the job log

@@ -197,7 +197,7 @@ selftest() {
     else
         echo "  FAIL  MAIN first red / last green: $got"; fails=$((fails + 1))
     fi
-    [ "$(step_kind 'just ci matrix build')" = build ] && [ "$(step_kind 'just setup tier2')" = setup ] \
+    [ "$(step_kind 'just ci l3')" = build ] && [ "$(step_kind 'just setup tier2')" = setup ] \
         && [ "$(step_kind 'Set up job')" = setup ] \
         || { echo "  FAIL  step_kind"; fails=$((fails + 1)); }
     [ "$fails" -eq 0 ] || { echo "queue-triage selftest: FAILED"; return 1; }

@@ -208,15 +208,17 @@ jobs:
       - name: Verify this runner's labels are true
         run: ./scripts/ci/runner-doctor.sh nros-queue,nros-sdk-zephyr,nros-big
 
-      # `ci matrix build` — the (breadth, depth) pair, not a lane letter.
-      # phase-410 W4: `l3` survives as the implementation; this spelling says
-      # WHICH breadth at WHICH depth, which is what the file is for. It is the
-      # same recipe (`_matrix-build`'s body IS `l3`), now with one spelling
-      # across the repo instead of two.
-      - name: just ci matrix build
+      # `ci l3` — the cargo-road cross build + link + symbol checks, at its
+      # measured 46 s per merge group. Until #5779 this step was spelled
+      # `ci matrix build`, whose body was `l3` alone. Tier 2's build depth now
+      # also runs the CMake-road smoke (`ci cmake-smoke`, one image per cross
+      # toolchain file), which is priced for a local run and the scheduled
+      # `run-matrix`, not per merge (manager ruling 2026-12-10, option c). So
+      # the queue's depth is `l3`, and says so.
+      - name: just ci l3
         run: |
           source ./activate.sh
-          just ci matrix build
+          just ci l3
       # phase-559 W9 (user ruling 2026-11-14, option B) — a per-merge Zephyr
       # BUILD + LINK. Since #3710 moved the Zephyr template copy-out to the
       # daily schedule, no per-merge lane linked a Zephyr image. These three
@@ -224,7 +226,7 @@ jobs:
       # (Cortex-M3), on the 3.7 line this runner's `just setup tier2` already
       # provisions. The 4.4 line and the rest of the example matrix stay
       # nightly. Each image is its own step, so a red names the image, and
-      # `!cancelled()` runs each one even when `just ci matrix build` failed:
+      # `!cancelled()` runs each one even when `just ci l3` failed:
       # they are independent signals. Measured 2026-11-14 on host 118: 77 s +
       # 83 s + 39 s cold (what this lane sees, since the sweep deletes the
       # build dirs), 14 + 22 + 11 s warm.

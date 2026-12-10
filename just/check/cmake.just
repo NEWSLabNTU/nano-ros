@@ -1226,3 +1226,14 @@ interface-files:
         exit 0
     fi
     ./tests/cmake-interface-files-tests.sh
+
+# #5779 -- every cross toolchain file under cmake/toolchain/ has a CMake-road
+# smoke in `just ci matrix build` (a workspace row that builds through it, or
+# `just check` recipes that do), or a written reason it needs none
+# (`.config/cmake-toolchain-smoke.toml`). The file set is derived, so a new
+# toolchain file with no entry fails here; a row whose board states another
+# toolchain file fails too. Buildless; `--check` runs the self-test first.
+# guideline: none -- a coverage table for one CI lane, not a code convention
+[private]
+cmake-toolchain-smoke:
+    @python3 scripts/ci/cmake-toolchain-smoke.py --check
