@@ -1795,14 +1795,12 @@ mod rust_entry_tests {
         }
         refused.sort();
         // Measured on 2026-11-29 (`nros::main!: unknown board`). A board
-        // gaining a Rust entry leaves this list (`mps3-an536-freertos`, #6203);
+        // gaining a Rust entry leaves this set (`mps3-an536-freertos`, #6203);
         // one losing it joins.
-        for want in ["s32z270-freertos"] {
-            assert!(
-                refused.iter().any(|r| r == want),
-                "{want} not refused: {refused:?}"
-            );
-        }
+        assert!(
+            refused.iter().any(|r| r == "s32z270-freertos"),
+            "s32z270-freertos not refused: {refused:?}"
+        );
         for host in [
             "linux",
             "mps2-an385-freertos",
