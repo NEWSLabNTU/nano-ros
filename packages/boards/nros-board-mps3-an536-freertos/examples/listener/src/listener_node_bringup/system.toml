@@ -17,4 +17,4 @@ name = "listener_node"
 board = "mps3-an536-freertos"
 # The stack allowance this image is measured under: the
 # template it was made from. Remove it once the image no longer is one.
-stack_floor_image = "listener/cpp/zenoh@mps3-an536-freertos"
+stack_floor_image = "listener/rust/zenoh@mps3-an536-freertos"
