@@ -19477,6 +19477,152 @@ mod p9b_windows {
         drop(executor);
     }
 
+    /// Two 1 ms timers on one node (its default callback group, mutually
+    /// exclusive): `a` logs its entry and exit; `b`, the first time it runs,
+    /// spins `inner` -- a worker of level 0 only, on another thread -- for
+    /// 20 passes inside its own window. Then the level-1 worker spins until
+    /// `b` has run and, unless `a` was moved, `a` has run too. Returns the
+    /// log.
+    ///
+    /// When `move_a` is set, `a` is first bound to a Critical sched context,
+    /// which moves it to level 0, the inner worker's band.
+    fn exclusive_pair_log(move_a: bool) -> Vec<&'static str> {
+        use crate::executor::sched_context::{Priority, SchedClass, SchedContext};
+
+        let mut executor = executor_with_clock(MockSession::new());
+        install_lock(&mut executor);
+        let log = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+        let shared = Shared(&mut executor);
+        let inner_band = Band::new(0, 0).unwrap();
+        executor.bind_node_rank("n", "/", 0).unwrap(); // level 1
+        let nid = executor.node_builder("n").build().unwrap();
+        let l = log.clone();
+        let a = executor
+            .node_mut(nid)
+            .create_timer_with_info(
+                TimerDuration::from_millis(1),
+                crate::executor::TimerClockSource::Steady,
+                true,
+                move |_| {
+                    l.lock().unwrap().push("a-enter");
+                    std::thread::sleep(std::time::Duration::from_micros(200));
+                    l.lock().unwrap().push("a-exit");
+                },
+            )
+            .unwrap();
+        let l = log.clone();
+        let nested = Arc::new(AtomicUsize::new(0));
+        let n = nested.clone();
+        executor
+            .node_mut(nid)
+            .create_timer_with_info(
+                TimerDuration::from_millis(1),
+                crate::executor::TimerClockSource::Steady,
+                true,
+                move |_| {
+                    l.lock().unwrap().push("b-enter");
+                    if n.fetch_add(1, Ordering::SeqCst) == 0 {
+                        std::thread::scope(|sc| {
+                            sc.spawn(move || {
+                                let mut inner = BandWorker::new(0, inner_band);
+                                for _ in 0..20 {
+                                    shared.spin_band(&mut inner);
+                                    std::thread::sleep(std::time::Duration::from_micros(300));
+                                }
+                            });
+                        });
+                    }
+                    l.lock().unwrap().push("b-exit");
+                },
+            )
+            .unwrap();
+        if move_a {
+            let sc = executor
+                .create_sched_context(SchedContext {
+                    class: SchedClass::Fifo,
+                    priority: Priority::Critical,
+                    ..Default::default()
+                })
+                .unwrap();
+            executor.bind_handle_to_sched_context(a, sc).unwrap();
+        }
+        let mut outer = BandWorker::new(1, Band::new(1, 31).unwrap());
+        for _ in 0..200 {
+            shared.spin_band(&mut outer);
+            {
+                let got = log.lock().unwrap();
+                if got.contains(&"b-exit") && (move_a || got.contains(&"a-exit")) {
+                    break;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_micros(1_500));
+        }
+        let got = log.lock().unwrap().clone();
+        drop(executor);
+        got
+    }
+
+    /// The window of `b`'s first run, `(enter, exit)` positions in `log`.
+    fn b_window(log: &[&'static str]) -> (usize, usize) {
+        let enter = log
+            .iter()
+            .position(|e| *e == "b-enter")
+            .unwrap_or_else(|| panic!("b never ran: {log:?}"));
+        let exit = enter
+            + log[enter..]
+                .iter()
+                .position(|e| *e == "b-exit")
+                .unwrap_or_else(|| panic!("b never finished: {log:?}"));
+        (enter, exit)
+    }
+
+    /// Two members of one mutually exclusive group, at the level their node
+    /// binds: while one runs, a worker of another level never starts the
+    /// other. The executor does not check the group at dispatch; what keeps
+    /// them apart is that they share one level, and so one worker.
+    #[test]
+    fn exclusive_group_members_on_one_level_never_overlap() {
+        let log = exclusive_pair_log(false);
+        let (enter, exit) = b_window(&log);
+        assert!(
+            !log[enter..exit].contains(&"a-enter"),
+            "a started while its group sibling b ran: {log:?}"
+        );
+        assert!(log.contains(&"a-exit"), "a ran, on its own level: {log:?}");
+        // Every run of a is whole and outside every run of b.
+        let mut open = false;
+        for e in &log {
+            match *e {
+                "a-enter" => {
+                    assert!(!open, "a overlapped itself: {log:?}");
+                    open = true;
+                }
+                "a-exit" => open = false,
+                "b-enter" | "b-exit" => assert!(!open, "a and b overlapped: {log:?}"),
+                _ => {}
+            }
+        }
+    }
+
+    /// Binding one member of a mutually exclusive group to a sched context
+    /// of another level lets it run while its sibling runs: that level's
+    /// worker starts it inside the sibling's window.
+    #[test]
+    fn a_group_member_moved_to_another_level_overlaps_its_sibling() {
+        // This asserts the CURRENT, defective behaviour (#6076):
+        // `bind_handle_to_sched_context` moves one member of a mutually
+        // exclusive group to another level and nothing refuses it, so the
+        // group's exclusion no longer holds. When that is fixed (the bind is
+        // refused, or dispatch checks the group), flip this to assert that
+        // `a` never starts inside `b`'s window.
+        let log = exclusive_pair_log(true);
+        let (enter, exit) = b_window(&log);
+        assert!(
+            log[enter..exit].contains(&"a-enter"),
+            "the moved member ran inside its sibling's window: {log:?}"
+        );
+    }
+
     /// A band filter is not a slot filter by registration: with no lock, an
     /// owned `spin_once` still runs every band (the one-level worker).
     #[test]
