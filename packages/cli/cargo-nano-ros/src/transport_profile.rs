@@ -165,7 +165,13 @@ pub enum Drive {
     ExecutorPolled,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+/// The level a claim is held to (RFC-0150 §6.7). A profile states it per
+/// CLAIM, in its `[evidence]` table keyed by the claim's id (see
+/// [`realtime_claims`], [`link_claims`]); a claim the table does not name is
+/// `declared`. A level above `declared` counts only when a conformance-kit
+/// record with the same claim id and the same [`RealtimeProfile::digest`]
+/// passed (phase-601 W12).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Evidence {
     Declared,
@@ -191,8 +197,6 @@ pub enum Component {
         /// The cost of one release, for `drive = "executor-polled"`.
         #[serde(default)]
         cost: Option<Param>,
-        #[serde(default)]
-        evidence: Option<Evidence>,
     },
     /// The image's link: its facts come from the link profile.
     Link {},
@@ -215,16 +219,12 @@ pub enum Component {
         /// Absent: unbounded (§6.5).
         #[serde(default)]
         turnaround: Option<Param>,
-        #[serde(default)]
-        evidence: Option<Evidence>,
     },
     BlackBox {
         #[serde(default)]
         delay_min: Option<Param>,
         #[serde(default)]
         delay_max: Option<Param>,
-        #[serde(default)]
-        evidence: Option<Evidence>,
     },
 }
 
@@ -359,6 +359,15 @@ pub struct RealtimeProfile {
     /// `<policy key>` -> `<link class>` -> row.
     #[serde(default)]
     pub lowering: BTreeMap<String, BTreeMap<String, LoweringRow>>,
+    /// Claim id (relative: `tx/0.server.cost`, `lowering/<policy>/<class>`)
+    /// -> the level the author claims. Every key must name a claim of this
+    /// profile ([`realtime_claims`]), so a reorder that orphans a level is a
+    /// parse error rather than a level silently following another component.
+    #[serde(default)]
+    pub evidence: BTreeMap<String, Evidence>,
+    /// [`digest`] of this table, set by [`parse_rmw_realtime`].
+    #[serde(skip)]
+    pub digest: String,
 }
 
 // ------------------------------------------------------------ link profile
@@ -403,6 +412,13 @@ pub struct LinkProfile {
     pub max_consecutive_loss: Option<Param>,
     #[serde(default)]
     pub tasks: Vec<TaskRow>,
+    /// Claim id (`max_consecutive_loss`, `bandwidth`, `overhead.worst`,
+    /// `overhead.min`) -> the level claimed; see [`RealtimeProfile::evidence`].
+    #[serde(default)]
+    pub evidence: BTreeMap<String, Evidence>,
+    /// [`digest`] of this table, set by [`parse_link_profile`].
+    #[serde(skip)]
+    pub digest: String,
 }
 
 // ------------------------------------------------------------ parsing
@@ -427,18 +443,121 @@ struct LinkFile {
 /// table is absent.
 pub fn parse_rmw_realtime(text: &str, origin: &str) -> Result<Option<RealtimeProfile>, String> {
     let f: RmwFile = toml::from_str(text).map_err(|e| format!("{origin}: [rmw.realtime]: {e}"))?;
-    let Some(p) = f.rmw.and_then(|r| r.realtime) else {
+    let Some(mut p) = f.rmw.and_then(|r| r.realtime) else {
         return Ok(None);
     };
     validate_realtime(&p).map_err(|e| format!("{origin}: [rmw.realtime]: {e}"))?;
+    let raw: toml::Value = toml::from_str(text).map_err(|e| format!("{origin}: {e}"))?;
+    p.digest = digest(raw.get("rmw").and_then(|r| r.get("realtime")));
     Ok(Some(p))
 }
 
 /// The `[link]` of an `nros-link.toml`, validated.
 pub fn parse_link_profile(text: &str, origin: &str) -> Result<LinkProfile, String> {
     let f: LinkFile = toml::from_str(text).map_err(|e| format!("{origin}: {e}"))?;
-    validate_link(&f.link).map_err(|e| format!("{origin}: [link]: {e}"))?;
-    Ok(f.link)
+    let mut l = f.link;
+    validate_link(&l).map_err(|e| format!("{origin}: [link]: {e}"))?;
+    let raw: toml::Value = toml::from_str(text).map_err(|e| format!("{origin}: {e}"))?;
+    l.digest = digest(raw.get("link"));
+    Ok(l)
+}
+
+/// The ONE digest of a profile table (phase-601 W12's evidence records carry
+/// it, and the conformance check compares it): sha256 over the PARSED table
+/// with its `[evidence]` removed, serialised canonically (sorted keys, no
+/// whitespace or comments), so an edit to what a claim says invalidates old
+/// evidence while raising a claim's LEVEL, or reformatting, does not. Hex.
+pub fn digest(table: Option<&toml::Value>) -> String {
+    use sha2::{Digest, Sha256};
+    let mut t = table
+        .cloned()
+        .unwrap_or(toml::Value::Table(Default::default()));
+    if let toml::Value::Table(m) = &mut t {
+        m.remove("evidence");
+    }
+    // serde_json's Map is ordered by key (no `preserve_order`), so this is
+    // canonical whatever order the file wrote the keys in.
+    let canon = serde_json::to_string(&t).unwrap_or_default();
+    Sha256::digest(canon.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// The claim ids of a `[rmw.realtime]` profile, RELATIVE to it (a kit
+/// record prefixes `rmw/<rmw>/`): `<dir>/<i>.<kind>.<field>` for each STATED
+/// timing claim of a component in hop order (`tx/0.server.cost`,
+/// `rx/5.relay.turnaround`, `tx/2.black-box.delay_max`), and
+/// `lowering/<policy>/<class>` for each lowering row. The kind is part of the
+/// id so a reorder that swaps two components fails to resolve instead of
+/// pointing a level at the other one.
+pub fn realtime_claims(p: &RealtimeProfile) -> Vec<String> {
+    let mut out = Vec::new();
+    for (dir, list) in [("tx", &p.tx), ("rx", &p.rx)] {
+        for (i, c) in list.iter().enumerate() {
+            let stated: Vec<&str> = match c {
+                Component::Server { cost, .. } => cost.iter().map(|_| "cost").collect(),
+                Component::Relay { turnaround, .. } => {
+                    turnaround.iter().map(|_| "turnaround").collect()
+                }
+                Component::BlackBox {
+                    delay_min,
+                    delay_max,
+                } => delay_min
+                    .iter()
+                    .map(|_| "delay_min")
+                    .chain(delay_max.iter().map(|_| "delay_max"))
+                    .collect(),
+                _ => Vec::new(),
+            };
+            for field in stated {
+                out.push(format!("{dir}/{i}.{}.{field}", c.kind()));
+            }
+        }
+    }
+    for (policy, rows) in &p.lowering {
+        for class in rows.keys() {
+            out.push(format!("lowering/{policy}/{class}"));
+        }
+    }
+    out
+}
+
+/// The claim ids of a link profile, relative to it (`link/<link>.` prefixes
+/// them in a record): each STATED one of `bandwidth`, `overhead.worst`,
+/// `overhead.min`, `max_consecutive_loss`. `mtu` is configuration, not a
+/// claim about the medium.
+pub fn link_claims(l: &LinkProfile) -> Vec<String> {
+    let mut out = Vec::new();
+    if l.bandwidth.is_some() {
+        out.push("bandwidth".to_string());
+    }
+    if let Some(o) = &l.overhead {
+        out.push("overhead.worst".to_string());
+        if o.min.is_some() {
+            out.push("overhead.min".to_string());
+        }
+    }
+    if l.max_consecutive_loss.is_some() {
+        out.push("max_consecutive_loss".to_string());
+    }
+    out
+}
+
+/// Every `[evidence]` key names a claim of its profile.
+fn check_evidence_keys(
+    evidence: &BTreeMap<String, Evidence>,
+    claims: &[String],
+) -> Result<(), String> {
+    for k in evidence.keys() {
+        if !claims.iter().any(|c| c == k) {
+            return Err(format!(
+                "evidence: {k:?} names no claim of this profile (its claims: {claims:?}); \
+                 a component moved or a field is no longer stated"
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn validate_realtime(p: &RealtimeProfile) -> Result<(), String> {
@@ -514,10 +633,11 @@ fn validate_realtime(p: &RealtimeProfile) -> Result<(), String> {
             }
         }
     }
-    Ok(())
+    check_evidence_keys(&p.evidence, &realtime_claims(p))
 }
 
 fn validate_link(l: &LinkProfile) -> Result<(), String> {
+    check_evidence_keys(&l.evidence, &link_claims(l))?;
     if !LINK_CLASSES.contains(&l.class.as_str()) {
         return Err(format!(
             "unknown link class {:?} (one of {LINK_CLASSES:?})",
@@ -868,7 +988,6 @@ status = "profiled"
 kind = "server"
 drive = "executor-polled"
 cost = { board = "xrce.drive_io_cost" }
-evidence = "measured"
 
 [[rmw.realtime.tx]]
 kind = "queue"
@@ -897,6 +1016,10 @@ frame = { status = "unsupported" }
 
 [rmw.realtime.lowering."history.keep_all"]
 serial = { status = "approximated", semantics = "KEEP_LAST(pool size) under static pools" }
+
+[rmw.realtime.evidence]
+"tx/0.server.cost" = "measured"
+"lowering/reliability.reliable/serial" = "tested"
 "#;
 
     #[test]
@@ -1070,6 +1193,73 @@ serial = { status = "approximated", semantics = "KEEP_LAST(pool size) under stat
             let err = link(bad).unwrap_err();
             assert!(err.contains("dotted key"), "{bad}: {err}");
         }
+    }
+
+    #[test]
+    fn a_level_is_keyed_by_the_claim_it_is_about() {
+        let p = parse_rmw_realtime(XRCE, "x").unwrap().unwrap();
+        assert_eq!(
+            realtime_claims(&p),
+            [
+                "tx/0.server.cost",
+                "lowering/history.keep_all/serial",
+                "lowering/reliability.reliable/frame",
+                "lowering/reliability.reliable/serial",
+            ]
+        );
+        assert_eq!(p.evidence["tx/0.server.cost"], Evidence::Measured);
+        assert_eq!(
+            p.evidence["lowering/reliability.reliable/serial"],
+            Evidence::Tested
+        );
+        // An id whose index or kind no longer matches (index 1 is the queue,
+        // which states no timing claim) does not resolve.
+        let moved = XRCE.replace("\"tx/0.server.cost\"", "\"tx/1.server.cost\"");
+        refused(&moved, "names no claim");
+        // The level is not a field of a component any more.
+        let inline = XRCE.replace(
+            "cost = { board = \"xrce.drive_io_cost\" }\n",
+            "cost = { board = \"xrce.drive_io_cost\" }\nevidence = \"measured\"\n",
+        );
+        assert!(parse_rmw_realtime(&inline, "x").is_err());
+    }
+
+    #[test]
+    fn the_digest_pins_what_a_profile_claims_not_its_levels_or_layout() {
+        let d = |t: &str| parse_rmw_realtime(t, "x").unwrap().unwrap().digest;
+        let base = d(XRCE);
+        assert_eq!(base.len(), 64);
+        // Raising a level leaves the digest: the record that justified it holds.
+        assert_eq!(base, d(&XRCE.replace("= \"tested\"", "= \"measured\"")));
+        // Comments and the [rmw] table around it are not the profile.
+        assert_eq!(
+            base,
+            d(&format!(
+                "# a comment\n{}",
+                XRCE.replace("cpp_define = \"X\"", "cpp_define = \"Y\"")
+            ))
+        );
+        // What a claim SAYS is.
+        assert_ne!(
+            base,
+            d(&XRCE.replace("xrce.drive_io_cost", "xrce.drive_io_cost_v2"))
+        );
+        let link = |t: &str| parse_link_profile(t, "x").unwrap().digest;
+        let l = "[link]\nclass = \"serial\"\nmedium = \"point-to-point\"\nmax_consecutive_loss = { board = \"uart.loss\" }\n";
+        assert_eq!(
+            link(l),
+            link(&format!(
+                "{l}[link.evidence]\nmax_consecutive_loss = \"measured\"\n"
+            ))
+        );
+        assert!(
+            parse_link_profile(
+                &format!("{l}[link.evidence]\nbandwidth = \"measured\"\n"),
+                "x"
+            )
+            .unwrap_err()
+            .contains("names no claim")
+        );
     }
 
     #[test]
