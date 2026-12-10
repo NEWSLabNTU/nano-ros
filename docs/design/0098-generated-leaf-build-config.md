@@ -311,7 +311,9 @@ measured the first draft's leaf helper unable to locate nano-ros on a plain
 DECIDED for it the same day — option "A". This text states the decided form.)
 
 - Zephyr builds `.config` inside `find_package(Zephyr)` by merging, last value
-  wins: board defconfig, `CONF_FILE`, `EXTRA_CONF_FILE`, `-DCONFIG_*`
+  wins: board defconfig, the board package's fragments (put AHEAD of
+  `CONF_FILE` by the nano-ros module since #6107, so the application
+  overrides its board), `CONF_FILE`, `EXTRA_CONF_FILE`, `-DCONFIG_*`
   command-line values, then any `*.conf` at the TOP of the build directory. The
   rendered fragment joins at the END of `EXTRA_CONF_FILE`: after the leaf's own
   conf files, the image's `conf` fragments and any snippet, before the per-run

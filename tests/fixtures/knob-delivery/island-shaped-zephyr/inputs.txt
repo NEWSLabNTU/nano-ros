@@ -114,6 +114,8 @@ packages/rmw/zenoh/zpico-sys/zenoh-sources.txt
 zephyr/CMakeLists.txt
 zephyr/Kconfig
 zephyr/cmake/nano_ros_use_board.cmake
+zephyr/cmake/nros_board_conf_first.cmake
+zephyr/cmake/nros_board_conf_first_apply.cmake
 zephyr/cmake/nros_cargo_build.cmake
 zephyr/cmake/nros_checkout_guard.cmake
 zephyr/cmake/nros_cyclonedds_typesupport.cmake

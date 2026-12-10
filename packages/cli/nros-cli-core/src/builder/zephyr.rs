@@ -66,6 +66,13 @@ pub struct ZephyrOverlays {
     /// `-DEXTRA_CONF_FILE=…` — the image's own fragments, in order.
     /// **Never `CONF_FILE`**; see the module docs.
     pub extra_conf_file: Vec<PathBuf>,
+    /// `-DNROS_BOARD_CONF_FILE=…` — the board package's own fragments
+    /// (`prj.conf`, `boards/<flat>.conf`), in order. The nano-ros module
+    /// merges these AHEAD of the application's `CONF_FILE`
+    /// (`zephyr/cmake/nros_board_conf_first.cmake`), so the application's
+    /// `prj.conf` and `boards/<board>.conf` override its board. As extras they
+    /// merged after the application and won.
+    pub board_conf_file: Vec<PathBuf>,
     /// `-DEXTRA_DTC_OVERLAY_FILE=…` — devicetree overlays, in order.
     pub extra_dtc_overlay_file: Vec<PathBuf>,
     /// `-DFILE_SUFFIX=…` from the image's `variant`, which drives Zephyr's own
@@ -277,6 +284,12 @@ pub fn west_args(o: &ZephyrOverlays) -> Vec<String> {
     let mut a = Vec::new();
     if let Some(dir) = &o.application_config_dir {
         a.push(format!("-DAPPLICATION_CONFIG_DIR={}", dir.display()));
+    }
+    if !o.board_conf_file.is_empty() {
+        a.push(format!(
+            "-DNROS_BOARD_CONF_FILE={}",
+            join_semi(&o.board_conf_file)
+        ));
     }
     if !o.extra_conf_file.is_empty() {
         a.push(format!(
@@ -984,10 +997,12 @@ mod tests {
     }
 
     /// Issue 2679 -- the image's rendered network fragment is LAST in
-    /// `EXTRA_CONF_FILE`: after the board package's base fragment (put ahead
-    /// of the image's by `nros build`) and the image's own, so its
-    /// `NET_CONFIG_*` is what Kconfig ends on. The board network file itself
-    /// (`.toml`) never reaches Zephyr.
+    /// `EXTRA_CONF_FILE`, after the image's own fragments, so its
+    /// `NET_CONFIG_*` is what Kconfig ends on. The board package's base
+    /// fragment is not an extra at all: it rides
+    /// `NROS_BOARD_CONF_FILE` and merges ahead of the application's
+    /// CONF_FILE. The board network file itself (`.toml`) never reaches
+    /// Zephyr.
     #[test]
     fn the_network_fragment_is_last_in_extra_conf_file() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1004,9 +1019,10 @@ mod tests {
             vec![b.join("boards/fvp_aemv8r_smp/prj-fvp-tap.conf")],
             "the board network file is not a Kconfig fragment"
         );
-        // What `nros build` does next: the board package's files ahead.
+        // What `nros build` does next: the board package's files, on their
+        // own variable.
         let board_conf = b.join("board/prj.conf");
-        o.extra_conf_file.insert(0, board_conf.clone());
+        o.board_conf_file = vec![board_conf.clone()];
         let net = b.join("build/nros/net/fvp-tap.conf");
         o.append_net_fragment(net.clone());
         let args = west_args(&o);
@@ -1015,9 +1031,17 @@ mod tests {
             .find_map(|a| a.strip_prefix("-DEXTRA_CONF_FILE="))
             .expect("EXTRA_CONF_FILE");
         let parts: Vec<&str> = extra.split(';').collect();
-        assert_eq!(parts.len(), 3, "{extra}");
-        assert_eq!(parts[0], board_conf.display().to_string());
-        assert_eq!(parts[2], net.display().to_string(), "{extra}");
+        assert_eq!(parts.len(), 2, "{extra}");
+        assert!(
+            !extra.contains(&board_conf.display().to_string()),
+            "{extra}"
+        );
+        assert_eq!(parts[1], net.display().to_string(), "{extra}");
+        let board = args
+            .iter()
+            .find_map(|a| a.strip_prefix("-DNROS_BOARD_CONF_FILE="))
+            .expect("NROS_BOARD_CONF_FILE");
+        assert_eq!(board, board_conf.display().to_string());
     }
 
     #[test]

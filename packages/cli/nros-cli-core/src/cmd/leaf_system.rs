@@ -48,7 +48,7 @@ pub struct LeafSystemArgs {
     ///
     /// That is `west build -b`, the module hook's `BOARD`. The image's board
     /// package contributes its snippets and conf files (`NROS_LEAF_SNIPPET`,
-    /// the head of `NROS_LEAF_CONF`) only when it describes this board
+    /// `NROS_LEAF_BOARD_CONF`) only when it describes this board
     /// (`BoardDescriptor::builds_west_board`); otherwise both are empty and
     /// `NROS_LEAF_BOARD_NOT_APPLIED=<its west board>` says why. Omitted, the
     /// package is assumed to describe the build.
@@ -388,9 +388,10 @@ pub fn leaf_conf_paths(leaf: &LeafSystem) -> Result<Vec<PathBuf>, String> {
 
 /// Issue 1782 -- the Kconfig fragments the leaf's BOARD PACKAGE carries
 /// (`prj.conf`, `boards/<flat>.conf` beside its `nros-board.toml`), as
-/// absolute paths. They lead `NROS_LEAF_CONF`, ahead of the image's own
-/// fragments: the order `nros build` gives a generated application (issue
-/// 1288), so an image fragment still overrides its board.
+/// absolute paths, printed as `NROS_LEAF_BOARD_CONF`. The module merges them
+/// ahead of the application's own conf files, so the leaf's
+/// `prj.conf`, its `boards/<board>.conf` and the image's fragments all
+/// override its board -- the order `nros build` gives a generated application.
 ///
 /// Before this, a single-package Zephyr leaf got nothing from its board: the
 /// rule (`board_projection::board_files`) reached a generated workspace
@@ -915,15 +916,18 @@ pub fn run(args: LeafSystemArgs) -> Result<()> {
     // the row says which board they were for.
     let not_applied = board_not_applied(catalog.as_ref(), &board, args.west_board.as_deref());
     let board_applies = args.board.is_none() && not_applied.is_none();
-    // Issue 1782 -- the board package's fragments first, then the image's.
-    // Not under `--board`: that answers for ANOTHER board (the host census),
-    // whose build is not a Zephyr one.
-    let mut conf = if board_applies {
+    // Issue 1782 -- the board package's fragments. Not under `--board`: that
+    // answers for ANOTHER board (the host census), whose build is not a Zephyr
+    // one. #6107 -- their own row, `NROS_LEAF_BOARD_CONF`: the module
+    // merges them AHEAD of the application's CONF_FILE, so the leaf's
+    // `prj.conf` and `boards/<board>.conf` override its board, while the
+    // image's fragments (`NROS_LEAF_CONF`) stay extras that override both.
+    let board_conf = if board_applies {
         board_conf_paths(&leaf, catalog.as_ref(), root.as_deref(), &board)
     } else {
         Vec::new()
     };
-    conf.extend(leaf_conf_paths(&leaf).map_err(|e| eyre!(e))?);
+    let mut conf = leaf_conf_paths(&leaf).map_err(|e| eyre!(e))?;
     // phase-524 W3 -- and the board package's devicetree overlay, on the same
     // condition.
     let overlays = if board_applies {
@@ -1000,6 +1004,11 @@ pub fn run(args: LeafSystemArgs) -> Result<()> {
         println!("NROS_LEAF_BUILD_DIR={}", b.display());
     }
     println!("NROS_LEAF_CMAKE_BOARD={cmake_board}");
+    let board_conf: Vec<String> = board_conf.iter().map(|p| p.display().to_string()).collect();
+    println!(
+        "NROS_LEAF_BOARD_CONF={}",
+        cmake_list_row("NROS_LEAF_BOARD_CONF", &board_conf).map_err(|e| eyre!(e))?
+    );
     let conf: Vec<String> = conf.iter().map(|p| p.display().to_string()).collect();
     println!(
         "NROS_LEAF_CONF={}",
@@ -1737,7 +1746,9 @@ mod tests {
     /// Issue 2200 -- the in-tree pair `check cmake-cli-rows` reads: the
     /// `mps2-an385-zephyr` board package carries a `prj.conf` AND the
     /// `cpp-port-minimal-publisher/zephyr` leaf names an `os_config` fragment,
-    /// so its `NROS_LEAF_CONF` holds two `;`-joined paths, board first. If
+    /// so a two-item `;`-joined list of both is the shape that lost a conf
+    /// file. (They print as two rows now, `NROS_LEAF_BOARD_CONF` and
+    /// `NROS_LEAF_CONF`; the gate still reads a two-item list.) If
     /// either side stops carrying its file, that gate stops exercising the
     /// shape that lost a conf file, and this says so.
     #[test]

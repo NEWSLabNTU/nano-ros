@@ -114,9 +114,12 @@ module bits common to every consumer of this board (irrespective of
 hwv2 SoC variant).
 
 - Format: absolute path. Use `${CMAKE_CURRENT_LIST_DIR}/prj.conf`.
-- Consumed by: `nano_ros_use_board()` step 5 — `list(APPEND
-  EXTRA_CONF_FILE …)` so Zephyr layers it on top of the consumer's
-  own `prj.conf`.
+- Consumed by: `nano_ros_use_board()` step 5 — added to
+  `NROS_BOARD_CONF_FILE`, which the nano-ros Zephyr module merges AHEAD of
+  the consumer's own `prj.conf` and `boards/<board>.conf`
+  (`zephyr/cmake/nros_board_conf_first.cmake`), so the consumer overrides
+  the board. `nros build` and a standalone leaf pass the same files the same
+  way.
 
 ### `NROS_BOARD_BOARD_CONF`
 
@@ -127,8 +130,10 @@ crate's `boards/` directory.
   `${CMAKE_CURRENT_LIST_DIR}/boards/<hwv2-id>.conf`.
 - The `<hwv2-id>` format is the slash-flattened Zephyr board id with
   `/` replaced by `_` (e.g. `fvp_baser_aemv8r_fvp_aemv8r_aarch64_smp`).
-- Consumed by: `nano_ros_use_board()` step 5 — appended alongside
-  `NROS_BOARD_PRJ_CONF` so the hwv2-specific deltas land on top.
+- Consumed by: `nano_ros_use_board()` step 5 — after
+  `NROS_BOARD_PRJ_CONF` in `NROS_BOARD_CONF_FILE`, so the hwv2-specific
+  deltas override the board's base file, and the consumer's own conf files
+  override both.
 
 ### `NROS_BOARD_BOARD_OVERLAY`
 

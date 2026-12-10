@@ -3216,20 +3216,21 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                         path.display()
                     );
                 }
-                // Issue 2679 D4 -- the image's OWN fragments, before the
-                // board's are put ahead of them: a fragment that sets a symbol
-                // the board network file renders is refused.
+                // Issue 2679 D4 -- the image's OWN fragments: a fragment that
+                // sets a symbol the board network file renders is refused.
                 let image_fragments = overlays.extra_conf_file.clone();
                 // Issue 1288 — the board package's own Zephyr files (base
                 // `prj.conf`, `boards/<flat>.{conf,overlay}`) reach a
                 // GENERATED application here, by the rule
                 // `nano_ros_use_board()` applies to a hand-written one
                 // (`board_projection::board_files`, one derivation for both).
-                // Same position too: ahead of the image's own fragments, so a
-                // `conf` fragment overrides the board; the bringup's
-                // `prj.conf` is Zephyr's CONF_FILE and merges BEFORE every
-                // extra, so a value that must beat the board is listed in
-                // `conf`.
+                // Same position too. #6107: they go as
+                // `-DNROS_BOARD_CONF_FILE`, which the nano-ros module merges
+                // AHEAD of the application's CONF_FILE, so the bringup's
+                // `prj.conf` and `boards/<board>.conf` override the board, and
+                // the image's `conf` fragments (extras) override both. As the
+                // head of EXTRA_CONF_FILE they merged after the application's
+                // own files and won over them.
                 //
                 // Issue 2177 — a HAND-WRITTEN workspace application gets them
                 // too, unless its own `CMakeLists.txt` calls
@@ -3249,9 +3250,7 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                     }) {
                         let files =
                             crate::orchestration::board_projection::board_files(&west_board, &dir);
-                        let mut confs = files.conf_files();
-                        confs.append(&mut overlays.extra_conf_file);
-                        overlays.extra_conf_file = confs;
+                        overlays.board_conf_file = files.conf_files();
                         if let Some(o) = files.board_overlay {
                             overlays.extra_dtc_overlay_file.insert(0, o);
                         }

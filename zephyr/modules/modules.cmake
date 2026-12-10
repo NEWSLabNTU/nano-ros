@@ -30,3 +30,10 @@ nros_image_kconfig_hook()
 # resolved (or refused) here, before dts.cmake hands it to find_package.
 include("${CMAKE_CURRENT_LIST_DIR}/../cmake/nros_zephyr_sdk_dir.cmake")
 nros_zephyr_sdk_dir_check()
+# #6107 -- the board package's conf files (NROS_BOARD_CONF_FILE, which the
+# hook above sets for a standalone leaf) merge AHEAD of the application's
+# CONF_FILE, so the application overrides its board. Zephyr has no variable
+# for that position; this takes its `pre_dt_board` step, which runs between
+# configuration_files.cmake and kconfig.cmake.
+include("${CMAKE_CURRENT_LIST_DIR}/../cmake/nros_board_conf_first.cmake")
+nros_board_conf_first_install()

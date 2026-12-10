@@ -1,7 +1,7 @@
 # Phase 215.B — nano_ros_use_board(<name>)
 #
 # Layer a board crate's `board.cmake` sidecar manifest into the
-# downstream Zephyr app build. Replaces hand-curated EXTRA_CONF_FILE /
+# downstream Zephyr app build. Replaces hand-curated conf-file /
 # DTC_OVERLAY_FILE / BOARD wiring on the consumer side. See
 # `docs/roadmap/phase-215-board-crate-as-importable-unit.md` §215.B.
 #
@@ -22,8 +22,21 @@ if(NOT DEFINED NROS_REPO_DIR)
         "nano-ros repo root (parent of zephyr/ module dir)")
 endif()
 
+# #6107 -- run at the end of the top-level directory: the board's conf
+# files must have reached CONF_FILE through the nano-ros module.
+function(_nano_ros_use_board_check_merged)
+    get_property(NAME GLOBAL PROPERTY NROS_USE_BOARD_NAME)
+    get_property(_applied GLOBAL PROPERTY NROS_BOARD_CONF_FIRST_APPLIED SET)
+    if(NOT _applied)
+        message(FATAL_ERROR
+            "nano_ros_use_board(${NAME}): the board's conf files were not merged -- "
+            "the nano-ros Zephyr module is not in this build. Add it to "
+            "ZEPHYR_EXTRA_MODULES (or the west manifest).")
+    endif()
+endfunction()
+
 function(nano_ros_use_board NAME)
-    # 215.B.3 — call-order guard. EXTRA_CONF_FILE / BOARD / DTC_OVERLAY_FILE
+    # 215.B.3 — call-order guard. NROS_BOARD_CONF_FILE / BOARD / DTC_OVERLAY_FILE
     # must propagate BEFORE Zephyr's board-resolution phase. If
     # find_package(Zephyr) already ran (ZEPHYR_VERSION is set as a
     # side-effect), the variables we set here are ignored and the build
@@ -31,8 +44,8 @@ function(nano_ros_use_board NAME)
     if(DEFINED ZEPHYR_VERSION)
         message(FATAL_ERROR
             "nano_ros_use_board(${NAME}) called AFTER find_package(Zephyr). "
-            "Move the call ABOVE find_package(Zephyr) so BOARD / "
-            "EXTRA_CONF_FILE / DTC_OVERLAY_FILE land before Zephyr's "
+            "Move the call ABOVE find_package(Zephyr) so BOARD, "
+            "the board's conf files and DTC_OVERLAY_FILE land before Zephyr's "
             "board-resolution phase.")
     endif()
 
@@ -109,11 +122,24 @@ function(nano_ros_use_board NAME)
             "with the user value; per-board overlays may not apply.")
     endif()
 
-    # 5. EXTRA_CONF_FILE — append base prj.conf + per-board hwv2 fragment.
-    list(APPEND EXTRA_CONF_FILE
-        "${NROS_BOARD_PRJ_CONF}"
-        "${NROS_BOARD_BOARD_CONF}")
-    set(EXTRA_CONF_FILE "${EXTRA_CONF_FILE}" PARENT_SCOPE)
+    # 5. The board's base prj.conf + per-board hwv2 fragment, merged AHEAD of
+    # the application's own conf files (#6107), so the application
+    # overrides its board. Not EXTRA_CONF_FILE: that merges after the
+    # application's CONF_FILE, and the board won. The nano-ros module puts
+    # NROS_BOARD_CONF_FILE in front of CONF_FILE (cmake/nros_board_conf_first.cmake).
+    foreach(_nros_bc "${NROS_BOARD_PRJ_CONF}" "${NROS_BOARD_BOARD_CONF}")
+        if(NOT "${_nros_bc}" STREQUAL "" AND NOT _nros_bc IN_LIST NROS_BOARD_CONF_FILE)
+            list(APPEND NROS_BOARD_CONF_FILE "${_nros_bc}")
+        endif()
+    endforeach()
+    set(NROS_BOARD_CONF_FILE "${NROS_BOARD_CONF_FILE}" PARENT_SCOPE)
+    # Without the nano-ros module nothing merges them; say so after the
+    # top-level directory is read, rather than build an image without its board.
+    # The name travels by a GLOBAL property: DEFER expands CALL arguments when
+    # the call runs, after this function's locals are gone.
+    set_property(GLOBAL PROPERTY NROS_USE_BOARD_NAME "${NAME}")
+    cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}"
+        CALL _nano_ros_use_board_check_merged)
 
     # 6. DTC_OVERLAY_FILE — append per-board DTS overlay.
     #

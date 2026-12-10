@@ -63,8 +63,9 @@ os_config = ["prj-cyclonedds.conf"]
 # cell boots (`tests/zephyr_renode_twin.rs`). The `[image.twin]` the
 # `renode-nucleo` probe track adds to a scaffold (board-support.toml's
 # `twin_locator`): zenoh over USART3, which is the board's base Kconfig
-# (`packages/boards/nros-board-nucleo-f767zi-zephyr/prj.conf`, merged after
-# this leaf's `prj.conf`, turns the IP stack off). No `os_config` and no knobs:
+# (`packages/boards/nros-board-nucleo-f767zi-zephyr/prj.conf`, which turns the
+# IP stack off; it merges ahead of this leaf's `prj.conf`, which states no
+# network lines for this board). No `os_config` and no knobs:
 # the board's RAM budget is its descriptor's `[knobs]` (issue 2194).
 [image.nucleo_serial]
 board = "nucleo-f767zi-zephyr"
