@@ -26,9 +26,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
-from issue_roles import ROLES  # noqa: E402
+from issue_roles import ROLES, defaults_in  # noqa: E402
 
-LABEL = ROLES.triage
 # GitHub's author_association values for people with write access here.
 MAINTAINERS = {"OWNER", "MEMBER", "COLLABORATOR"}
 
@@ -38,8 +37,8 @@ def wants_label(issue: dict) -> tuple[bool, str]:
     labels = [lb["name"] if isinstance(lb, dict) else lb for lb in issue.get("labels") or []]
     if issue.get("pull_request"):
         return False, "a pull request, not an issue"
-    if LABEL in labels:
-        return False, f"already labelled {LABEL}"
+    if ROLES.triage in labels:
+        return False, f"already labelled {ROLES.triage}"
     if (issue.get("user") or {}).get("type") == "Bot":
         return False, "opened by a bot"
     assoc = issue.get("author_association", "NONE")
@@ -53,6 +52,11 @@ def wants_label(issue: dict) -> tuple[bool, str]:
 
 
 def self_test() -> int:
+    with defaults_in(globals()):
+        return _self_test()
+
+
+def _self_test() -> int:
     def issue(assoc="NONE", labels=(), bot=False, pr=False):
         d = {"number": 1, "author_association": assoc,
              "labels": [{"name": n} for n in labels],
@@ -109,7 +113,7 @@ def main(argv: list[str]) -> int:
     print(f"issue-needs-triage: #{n}: {'label' if label else 'leave'} ({why})")
     if label and not a.dry_run:
         subprocess.run(["gh", "issue", "edit", str(n), "--repo", a.repo,
-                        "--add-label", LABEL], check=True)
+                        "--add-label", ROLES.triage], check=True)
     return 0
 
 
