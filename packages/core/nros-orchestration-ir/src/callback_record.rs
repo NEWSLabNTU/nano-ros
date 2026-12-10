@@ -108,6 +108,8 @@ pub enum Rule {
     S2R10,
     #[serde(rename = "S2.R11")]
     S2R11,
+    #[serde(rename = "S2.R12")]
+    S2R12,
 }
 
 impl Rule {
@@ -135,6 +137,7 @@ impl Rule {
             Rule::S2R9 => "S2.R9",
             Rule::S2R10 => "S2.R10",
             Rule::S2R11 => "S2.R11",
+            Rule::S2R12 => "S2.R12",
         }
     }
 }
