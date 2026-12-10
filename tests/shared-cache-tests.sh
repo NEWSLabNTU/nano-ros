@@ -175,7 +175,13 @@ env -u SCCACHE_DIR PATH="$t/slow:$t/idle:$PATH" XDG_CONFIG_HOME="$t/cfg" \
     bash "$here/scripts/build/shared-cache.sh" pull 2>"$t/err"
 dt=$(( $(date +%s) - s0 ))
 check "a pull out of time keeps its finished chunks and reads PARTIAL, not FAILED" 'has "$t/err" "pull PARTIAL: 1 of 3" && [ "$(find "$t/g/n" -type f | wc -l)" -eq 1 ]'
-check "and stays inside its budget (${dt}s <= 25s)" '[ $dt -le 25 ]'
+# #6259 -- the wall time bounds only what the HOST cannot stretch into a
+# false red. The PARTIAL line above proves the pull stopped at a chunk
+# boundary; the lower bound proves the deadline (18 s) is what stopped it,
+# and the upper one that it returned instead of waiting out the stub's 60 s
+# hang. A tight `<= 25` measured the host: 26 and 28 s on gates at load 14
+# and 35, solo green both times.
+check "and the deadline, not a hang, ended it (17 <= ${dt}s < 60)" '[ $dt -ge 17 ] && [ $dt -lt 60 ]'
 # The push is chunked the same way, each chunk with its own manifest, so a
 # push cut short keeps what it sent and the next one sends only the rest.
 mkdir -p "$t/remote4" "$t/h/p" "$t/stop"
