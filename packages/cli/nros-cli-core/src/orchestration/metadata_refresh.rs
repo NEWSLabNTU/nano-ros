@@ -1677,6 +1677,27 @@ fn stamp_probe_from(
 /// positive cache uses, so a fix (or a board becoming host-buildable) that
 /// changes no example source still retries — because the marker is cleared on
 /// any successful probe below.
+/// #5499 -- forget every recorded probe failure in the workspace, so the next
+/// refresh probes those components again (`nros sync --reprobe`).
+///
+/// A failure is keyed on what this module can fingerprint ([`negative_key`]):
+/// the package sources, the probe closure and the runtime. A cause outside all
+/// of them -- a host ament package, a toolchain, an environment variable --
+/// changes nothing it watches, so the marker keeps answering for a probe that
+/// would now pass. This is the user's way to say so. Returns the markers
+/// removed.
+pub fn forget_recorded_failures(ws_root: &Path) -> Result<Vec<PathBuf>> {
+    let workspace = Workspace::discover(ws_root)?;
+    let mut removed = Vec::new();
+    for decl in workspace.component_declarations()? {
+        let marker = unprobeable_marker(&decl.source_metadata_path());
+        if std::fs::remove_file(&marker).is_ok() {
+            removed.push(marker);
+        }
+    }
+    Ok(removed)
+}
+
 fn unprobeable_marker(sidecar: &Path) -> PathBuf {
     PathBuf::from(format!("{}.unprobeable", sidecar.display()))
 }
@@ -4351,5 +4372,52 @@ mod tests {
         let mut again = RefreshReport::default();
         prune_undeclared_sidecars(std::slice::from_ref(&decl), &mut again);
         assert!(again.pruned.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod reprobe_tests {
+    use super::*;
+
+    /// #5499 -- `nros sync --reprobe` forgets a recorded failure, so the next
+    /// refresh plans a probe instead of replaying the marker.
+    #[test]
+    fn forgetting_removes_a_recorded_failure_and_only_that() {
+        let t = tempfile::tempdir().unwrap();
+        let pkg = t.path().join("src/demo_pkg");
+        std::fs::create_dir_all(&pkg).unwrap();
+        std::fs::write(
+            pkg.join("package.xml"),
+            "<?xml version=\"1.0\"?>\n<package format=\"3\"><name>demo_pkg</name>\
+             <version>0.0.0</version><description>t</description>\
+             <maintainer email=\"a@b.c\">a</maintainer><license>MIT</license></package>",
+        )
+        .unwrap();
+        std::fs::write(
+            pkg.join("nros.toml"),
+            "[component]\nversion = 1\npackage = \"demo_pkg\"\ncomponent = \"talker\"\n\
+             language = \"cpp\"\n[component.linkage]\nexecutable = \"talker\"\n\
+             [component.metadata]\nsource_metadata = \"metadata/talker.json\"\n",
+        )
+        .unwrap();
+        let decls = Workspace::discover(t.path())
+            .unwrap()
+            .component_declarations()
+            .unwrap();
+        assert_eq!(decls.len(), 1);
+        let sidecar = decls[0].source_metadata_path();
+        std::fs::create_dir_all(sidecar.parent().unwrap()).unwrap();
+        let marker = unprobeable_marker(&sidecar);
+        std::fs::write(&marker, "key\nroot: /x\nwhy\n").unwrap();
+        // A sibling that is not a declared component's marker stays.
+        let stranger = sidecar.parent().unwrap().join("other.json.unprobeable");
+        std::fs::write(&stranger, "k\n").unwrap();
+
+        let removed = forget_recorded_failures(t.path()).unwrap();
+        assert_eq!(removed, vec![marker.clone()]);
+        assert!(!marker.exists());
+        assert!(stranger.exists());
+        // Nothing left to forget: a second run is a no-op, never an error.
+        assert!(forget_recorded_failures(t.path()).unwrap().is_empty());
     }
 }
