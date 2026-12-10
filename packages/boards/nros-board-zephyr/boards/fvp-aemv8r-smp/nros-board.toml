@@ -80,6 +80,11 @@ rmw_source = "cyclonedds-src"
 # reports whether ARMFVP_BIN_PATH / ARM_FVP_DIR / PATH finds the model
 # (`[board.run] emulator` above is what marks this board as an FVP one).
 
+# The cores one image's kernel schedules, for the schedule derivation.
+# The SMP variant's own count (its defconfig sets CONFIG_MP_MAX_NUM_CPUS=4).
+[board.sched]
+cores = 4
+
 [board.capabilities]
 heap = true
 atomics = true

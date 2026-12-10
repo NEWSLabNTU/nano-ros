@@ -382,6 +382,37 @@ landed), Phase 139 (already landed), Phase 136 (already landed —
 provides the manifest parser to reuse). No new infrastructure
 needed; this phase is restructuring + documentation.
 
+## Board descriptor: scheduling facts, `[board.sched]` (2026-12-10)
+
+`nros-board.toml` states what the schedule derivation (RFC-0150) needs to
+know about the board's processors in one table:
+
+```toml
+[board.sched]
+cores = 2
+```
+
+- **`cores`** is the number of cores in the SMP domain that ONE image's
+  kernel schedules, not the chip's total. A lockstep pair is one core. Cores
+  another image runs on, under an AMP split, are not this image's. A positive
+  integer; absent means not stated, and the derivation places nothing.
+- **The build configuration wins** (RFC-0150 section 6.6): an image may be
+  built for fewer cores, and then its own count is used with no finding. An
+  image built for MORE cores than the board states is refused by
+  `nros build`, on any image: the kernel would wait at boot for, or schedule
+  on, cores that do not exist. The refusal names the descriptor key and the
+  build symbol (`CONFIG_MP_MAX_NUM_CPUS` on Zephyr), and both fixes. Only
+  Zephyr's count is read today; NuttX (`CONFIG_SMP_NCPUS`), FreeRTOS SMP
+  (`configNUMBER_OF_CORES`) and ThreadX SMP (`TX_THREAD_SMP_MAX_CORES`) are
+  not read yet.
+- **An emulator's run facts are never a source.** `[board.run.qemu] smp` and
+  `[board.run.fvp]` describe the emulator; a catalog test refuses an in-tree
+  board whose emulator offers fewer cores than `cores`, because a run on it
+  would not exercise the placement.
+
+Stated today by `qemu-cortex-a53` (2), `fvp-aemv8r-smp` (4) and
+`s32z270-rtu0` (1), each equal to its Zephyr board's defconfig.
+
 ## Open questions
 
 1. **Should generic board crates ship in nano-ros's main repo or

@@ -119,6 +119,10 @@ pub struct PriorityPlan {
     /// `.config`. `None` takes the platform's default
     /// ([`crate::levels::default_max_levels`]).
     pub max_levels: Option<u16>,
+    /// The cores the image's kernel schedules: the board descriptor's
+    /// `[board.sched] cores` (set by the caller that read the descriptor)
+    /// and the build's own count, read from the `.config` here.
+    pub cores: crate::cores::Cores,
 }
 
 /// Why an image's `.config` yields no plan.
@@ -224,6 +228,7 @@ pub fn zephyr_plan(
         app: Band::new(app_lo, num_preempt - 1),
         source: source.into(),
         max_levels: None,
+        cores: crate::cores::Cores::default(),
     }
 }
 
@@ -298,6 +303,7 @@ impl PriorityPlan {
                 app: band(1, 3),
                 source: "packages/platform/nros-platform-freertos/nros-platform.toml".into(),
                 max_levels: None,
+                cores: crate::cores::Cores::default(),
             },
             // packages/boards/nros-board-threadx-linux/nros-board.toml.
             "threadx" => PriorityPlan {
@@ -316,6 +322,7 @@ impl PriorityPlan {
                 app: band(15, 30),
                 source: "packages/boards/nros-board-threadx-linux/nros-board.toml".into(),
                 max_levels: None,
+                cores: crate::cores::Cores::default(),
             },
             // packages/boards/nros-board-nuttx-qemu/nros-board.toml.
             "nuttx" => PriorityPlan {
@@ -332,6 +339,7 @@ impl PriorityPlan {
                 app: band(1, 99),
                 source: "packages/boards/nros-board-nuttx-qemu/nros-board.toml".into(),
                 max_levels: None,
+                cores: crate::cores::Cores::default(),
             },
             // packages/boards/linux/nros-board.toml. RFC-0079 records POSIX as
             // HALF-SOLVED: the sched tasks are SCHED_FIFO and the transport is
@@ -346,6 +354,7 @@ impl PriorityPlan {
                 app: band(1, 89),
                 source: "packages/boards/linux/nros-board.toml".into(),
                 max_levels: None,
+                cores: crate::cores::Cores::default(),
             },
             _ => PriorityPlan {
                 direction: Direction::BiggerIsUrgent,
@@ -354,6 +363,7 @@ impl PriorityPlan {
                 app: band(0, 0),
                 source: format!("no priority plan for sched task key {target:?}"),
                 max_levels: None,
+                cores: crate::cores::Cores::default(),
             },
         }
     }
@@ -374,6 +384,7 @@ impl PriorityPlan {
             app: Band::new(0, hi),
             source: "the board's whole priority range (no plan)".into(),
             max_levels: None,
+            cores: crate::cores::Cores::default(),
         }
     }
 
@@ -428,6 +439,10 @@ impl PriorityPlan {
         );
         plan.max_levels = cfg
             .get("CONFIG_NROS_EXECUTOR_MAX_LEVELS")
+            .and_then(|n| u16::try_from(*n).ok())
+            .filter(|n| *n > 0);
+        plan.cores.build = cfg
+            .get("CONFIG_MP_MAX_NUM_CPUS")
             .and_then(|n| u16::try_from(*n).ok())
             .filter(|n| *n > 0);
         Ok(plan)
@@ -596,6 +611,22 @@ mod tests {
 
     /// The island's image, from its Kconfig: 15 preemptive priorities, the
     /// transport band at the platform default.
+    #[test]
+    fn the_build_core_count_is_read_from_the_dotconfig() {
+        let one = PriorityPlan::from_zephyr_dotconfig(&island_dotconfig(), &[]).expect("plan");
+        assert_eq!(
+            one.cores.build, None,
+            "a .config without the symbol states nothing"
+        );
+        let smp = format!("{}CONFIG_MP_MAX_NUM_CPUS=2\n", island_dotconfig());
+        let plan = PriorityPlan::from_zephyr_dotconfig(&smp, &[]).expect("plan");
+        assert_eq!(plan.cores.build, Some(2));
+        assert_eq!(
+            plan.cores.board, None,
+            "the descriptor's count is the caller's"
+        );
+    }
+
     fn island_dotconfig() -> String {
         "CONFIG_NUM_PREEMPT_PRIORITIES=15\n\
          CONFIG_NUM_COOP_PRIORITIES=16\n\

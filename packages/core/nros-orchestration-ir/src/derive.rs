@@ -86,6 +86,10 @@ pub struct DerivedSchedule {
     /// β(κ) of every callback of M1, in callback id order
     /// (S5.R13 to S5.R15): the only per-callback budget.
     pub budget_requests: Vec<crate::budget_request::CallbackBudget>,
+    /// The core count the image's kernel schedules, resolved from the
+    /// board descriptor and the build (`crate::cores`). Reported only: the
+    /// placement reads it once it is gated by the analysis.
+    pub cores: crate::cores::ResolvedCores,
     /// The preemption levels, one plan per
     /// core: the derived nodes banded under the image's cap, the authored
     /// sched tasks as pins. The realizer's core placement partitions the nodes
@@ -709,6 +713,14 @@ fn derive_sched_tasks_with_caps(
             ps.max()
         }
     };
+    // The image's core count: the build's, never more than the board's,
+    // and a pin it cannot check is a finding (`crate::cores`).
+    let pinned_cores: Vec<u32> = pins.values().filter_map(|(_, core, _)| *core).collect();
+    out.cores = priority_plan.cores.resolve();
+    out.degradations.extend(crate::cores::core_findings(
+        priority_plan.cores,
+        &pinned_cores,
+    ));
     let mut cores: std::collections::BTreeSet<Option<u32>> =
         free.iter().map(|(n, _)| n.core).collect();
     if !cores.contains(&None) {
@@ -1843,6 +1855,7 @@ mod tests {
             app: crate::priority_plan::Band::new(1, 3),
             source: "test".into(),
             max_levels: None,
+            cores: Default::default(),
         };
         let mut nodes = vec![realized("/a", 3), realized("/b", 2), realized("/c", 1)];
         let mut deg = Vec::new();

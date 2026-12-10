@@ -432,6 +432,7 @@ mod tests {
             app: Band::new(5, 14),
             source: "build/zephyr/.config".to_string(),
             max_levels: None,
+            cores: Default::default(),
         }
     }
 

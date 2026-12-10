@@ -574,6 +574,19 @@ impl BoardCapabilities {
 /// `priority_plan` below is the reason this could not simply be switched on:
 /// six boards declare `[board.priority_plan]` and no field modelled it, so a
 /// naive `deny_unknown_fields` would have rejected every one of them.
+/// `[board.sched]`: what the schedule derivation needs to know about the
+/// board's processors.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BoardSched {
+    /// The cores in the SMP domain ONE image's kernel schedules: not the
+    /// chip's total. A lockstep pair is one core, and cores another image
+    /// runs on (an AMP split) are not this image's. The image's own build
+    /// configuration may use fewer, and wins when it does; one stating more
+    /// is a finding. Absent: not stated, and the derivation places nothing.
+    pub cores: Option<std::num::NonZeroU16>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BoardDescriptor {
@@ -808,6 +821,9 @@ pub struct BoardDescriptor {
     /// checked, and the image is byte-identical to before the table existed.
     #[serde(default)]
     pub rx: Option<crate::entity_inventory::RxFrameCost>,
+    /// `[board.sched]` -- the board's scheduling facts. Absent: none stated.
+    #[serde(default)]
+    pub sched: Option<BoardSched>,
     /// `[board.run]` — how the board's image is launched when it is not
     /// flashed: an emulator, or the host itself (RFC-0118 D1/D4, phase-528
     /// W2). The ONE place a launch is stated; the build's printed next step,
@@ -2975,6 +2991,67 @@ mod tests {
         }
     }
 
+    /// `[board.sched] cores` is a positive count; zero is refused at parse.
+    #[test]
+    fn a_board_states_its_scheduling_cores() {
+        let sched: BoardSched = toml::from_str("cores = 2").expect("parse");
+        assert_eq!(sched.cores.map(|c| c.get()), Some(2));
+        assert!(toml::from_str::<BoardSched>("cores = 0").is_err());
+        assert!(
+            toml::from_str::<BoardSched>("core = 2").is_err(),
+            "deny_unknown_fields"
+        );
+        let cat = BoardCatalog::load(&repo_root_for_tests()).expect("load catalog");
+        let stated: Vec<(String, u16)> = cat
+            .descriptors()
+            .iter()
+            .filter_map(|d| {
+                let n = d.sched.and_then(|s| s.cores)?.get();
+                Some((d.names.first().cloned().unwrap_or_default(), n))
+            })
+            .collect();
+        for (board, want) in [("qemu-cortex-a53", 2), ("fvp-aemv8r-smp", 4)] {
+            assert!(
+                stated.iter().any(|(b, n)| b == board && *n == want),
+                "{board} should state {want} cores: {stated:?}"
+            );
+        }
+    }
+
+    /// An emulator's core count is never a source of the scheduling count,
+    /// only a check on it: an in-tree board whose emulator offers fewer cores
+    /// than `[board.sched] cores` would run images on fewer cores than they
+    /// were placed for.
+    #[test]
+    fn no_in_tree_emulator_offers_fewer_cores_than_its_board() {
+        let cat = BoardCatalog::load(&repo_root_for_tests()).expect("load catalog");
+        for d in cat.descriptors().iter() {
+            let board = d.sched.and_then(|s| s.cores).map(|c| c.get());
+            let emulator = d
+                .run
+                .as_ref()
+                .and_then(|r| r.qemu.as_ref())
+                .and_then(|q| q.smp.as_deref())
+                .and_then(qemu_smp_cpus);
+            if let Some(why) = nros_orchestration_ir::cores::emulator_offers_fewer(board, emulator)
+            {
+                panic!("{}: {why}", d.source.as_deref().unwrap_or("?"));
+            }
+        }
+        assert_eq!(qemu_smp_cpus("cpus=2"), Some(2));
+        assert_eq!(qemu_smp_cpus("4,sockets=1"), Some(4));
+        assert_eq!(qemu_smp_cpus("sockets=1"), None);
+    }
+
+    /// The CPU count of a QEMU `-smp` value: `N`, or `cpus=N` among its
+    /// options.
+    fn qemu_smp_cpus(smp: &str) -> Option<u16> {
+        smp.split(',').find_map(|part| {
+            let v = part.strip_prefix("cpus=").unwrap_or(part);
+            v.parse().ok()
+        })
+    }
+
     #[test]
     fn a_board_name_matches_whatever_its_case() {
         let catalog = BoardCatalog::load(&repo_root_for_tests()).expect("load catalog");
@@ -3733,6 +3810,7 @@ signature = "#[nros_board_stm32f4::entry]\nfn main() -> !"
             board_features: vec![],
             priority_plan: None,
             rx: None,
+            sched: None,
             run: None,
             console: None,
             flash: None,
@@ -4013,6 +4091,7 @@ signature = "#[nros_board_stm32f4::entry]\nfn main() -> !"
             board_features: vec![],
             priority_plan: None,
             rx: None,
+            sched: None,
             run: None,
             console: None,
             flash: None,
