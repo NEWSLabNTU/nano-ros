@@ -19883,7 +19883,23 @@ mod p9b_windows {
     /// Returns what the bind answered and the log.
     fn group_move_refused_pair_log() -> (Result<(), NodeError>, Vec<&'static str>) {
         use crate::executor::sched_context::{Priority, SchedClass, SchedContext};
+        group_pair_log(|executor, a, _b| {
+            let sc = executor
+                .create_sched_context(SchedContext {
+                    class: SchedClass::Fifo,
+                    priority: Priority::Critical,
+                    ..Default::default()
+                })
+                .unwrap();
+            executor.bind_handle_to_sched_context(a, sc)
+        })
+    }
 
+    /// The pair of [`group_move_refused_pair_log`], with `mv` making the move
+    /// (given the executor and the two timers' handles) before any spin.
+    fn group_pair_log(
+        mv: impl FnOnce(&mut Executor<'static>, HandleId, HandleId) -> Result<(), NodeError>,
+    ) -> (Result<(), NodeError>, Vec<&'static str>) {
         let mut executor = executor_with_clock(MockSession::new());
         install_lock(&mut executor);
         let log = Arc::new(Mutex::new(Vec::<&'static str>::new()));
@@ -19908,7 +19924,7 @@ mod p9b_windows {
         let l = log.clone();
         let nested = Arc::new(AtomicUsize::new(0));
         let n = nested.clone();
-        executor
+        let b = executor
             .node_mut(nid)
             .create_timer_with_info(
                 TimerDuration::from_millis(1),
@@ -19931,14 +19947,7 @@ mod p9b_windows {
                 },
             )
             .unwrap();
-        let sc = executor
-            .create_sched_context(SchedContext {
-                class: SchedClass::Fifo,
-                priority: Priority::Critical,
-                ..Default::default()
-            })
-            .unwrap();
-        let bound = executor.bind_handle_to_sched_context(a, sc);
+        let bound = mv(&mut executor, a, b);
         let mut outer = BandWorker::new(1, Band::new(1, 31).unwrap());
         for _ in 0..200 {
             shared.spin_band(&mut outer);
@@ -19987,6 +19996,103 @@ mod p9b_windows {
                 _ => {}
             }
         }
+    }
+
+    /// `a` and `b` each ran, and neither started while the other was running.
+    fn assert_pair_never_overlapped(log: &[&'static str]) {
+        assert!(log.contains(&"b-exit"), "b ran: {log:?}");
+        assert!(log.contains(&"a-exit"), "a ran: {log:?}");
+        let (mut a_open, mut b_open) = (false, false);
+        for e in log {
+            match *e {
+                "a-enter" => {
+                    assert!(!a_open && !b_open, "a started inside a run: {log:?}");
+                    a_open = true;
+                }
+                "a-exit" => a_open = false,
+                "b-enter" => {
+                    assert!(!a_open && !b_open, "b started inside a run: {log:?}");
+                    b_open = true;
+                }
+                "b-exit" => b_open = false,
+                _ => {}
+            }
+        }
+    }
+
+    /// #6145 -- two members of one group on two different contexts of the
+    /// same level (`b` on an EDF context, `a` on the default): changing the
+    /// default context's priority IN PLACE would move `a` alone to level 0,
+    /// the inner worker's band. It is refused, the default context keeps its
+    /// priority, and the pair never overlaps.
+    #[test]
+    fn changing_a_context_in_place_that_would_split_a_group_is_refused() {
+        use crate::executor::sched_context::{OptUs, Priority, SchedClass, SchedContext};
+        let (moved, log) = group_pair_log(|executor, _a, b| {
+            let edf = executor
+                .create_sched_context(SchedContext {
+                    class: SchedClass::Edf,
+                    priority: Priority::Normal,
+                    deadline_us: OptUs::from_us(5_000),
+                    ..Default::default()
+                })
+                .unwrap();
+            executor
+                .bind_handle_to_sched_context(b, edf)
+                .expect("another context of the same level is accepted");
+            let r = executor.set_default_sched_context(SchedContext {
+                class: SchedClass::Fifo,
+                priority: Priority::Critical,
+                ..Default::default()
+            });
+            assert_eq!(
+                executor
+                    .sched_context(executor.default_sched_context_id())
+                    .map(|sc| sc.priority),
+                Some(Priority::Normal),
+                "the refused change left the default context as it was"
+            );
+            r
+        });
+        assert!(
+            matches!(moved, Err(NodeError::CallbackGroupSplit { .. })),
+            "the in-place change that would split the group is refused: {moved:?}"
+        );
+        assert_pair_never_overlapped(&log);
+    }
+
+    /// #6145 -- the whole group on the default context: changing its priority
+    /// in place moves both members together, so it is accepted.
+    #[test]
+    fn changing_a_context_in_place_that_moves_a_whole_group_is_accepted() {
+        use crate::executor::sched_context::{Priority, SchedClass, SchedContext};
+        let mut executor = executor_with_clock(MockSession::new());
+        executor.bind_node_rank("n", "/", 0).unwrap();
+        let nid = executor.node_builder("n").build().unwrap();
+        let mut timer = || {
+            executor
+                .node_mut(nid)
+                .create_timer_with_info(
+                    TimerDuration::from_millis(1),
+                    crate::executor::TimerClockSource::Steady,
+                    true,
+                    |_| {},
+                )
+                .unwrap()
+        };
+        let (a, b) = (timer(), timer());
+        executor
+            .set_default_sched_context(SchedContext {
+                class: SchedClass::Fifo,
+                priority: Priority::Critical,
+                ..Default::default()
+            })
+            .expect("the whole group moves");
+        let (la, lb) = (
+            executor.slot_level(executor.live_slot(a)),
+            executor.slot_level(executor.live_slot(b)),
+        );
+        assert_eq!((la, lb), (0, 0), "both members moved to the Critical level");
     }
 
     /// A band filter is not a slot filter by registration: with no lock, an
