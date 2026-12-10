@@ -49,8 +49,16 @@ TITLE = "Advisory CI jobs: red streaks (posted once per change)"
 STREAK = 2
 WALK_CAP = 40
 MARK_RE = re.compile(
-    r'<!-- advisory-streak workflow=(?P<wf>\S+) job="(?P<job>[^"]*)" state=(?P<state>red|green) run=(?P<run>\d+) -->'
+    r'<!-- advisory-streak workflow=(?P<wf>\S+) job="(?P<job>[^"]*)" state=(?P<state>red|green) '
+    r'run=(?P<run>\d+)(?: assignee=(?P<who>\S*))? -->'
 )
+# On a red post the issue is put where a person sees it: `C-tracking` (set at
+# creation) makes the board auto-add it, and the red adds PRIORITY and assigns
+# the author of the PR whose merge group went red first, which is GitHub's own
+# notification. board-status then reads it as "In progress" (assigned); a
+# recovery drops both, so it reads "Todo" with nothing urgent on it.
+PRIORITY = "P-high"
+TRACKING_LABELS = (LABEL, "C-tracking")
 PR_RE = re.compile(r"/pr-(\d+)-")
 
 
@@ -104,12 +112,24 @@ def decide(runs: list[dict], states: dict[str, str]) -> list[dict]:
 
 def issue_states(comments: list[str], workflow: str) -> dict[str, str]:
     """job -> the state its latest marker on the issue records."""
-    states: dict[str, str] = {}
+    return {job: st for job, (st, _who) in issue_marks(comments, workflow).items()}
+
+
+def issue_marks(comments: list[str], workflow: str) -> dict[str, tuple[str, str]]:
+    """job -> (state, assignee) of its latest marker on the issue."""
+    marks: dict[str, tuple[str, str]] = {}
     for body in comments:
         for m in MARK_RE.finditer(body):
             if m["wf"] == workflow:
-                states[m["job"]] = m["state"]
-    return states
+                marks[m["job"]] = (m["state"], m["who"] or "")
+    return marks
+
+
+def assignable(login: str | None) -> str:
+    """A PR author a red can be assigned to: a person, never a bot."""
+    if not login or login.endswith("[bot]") or login.startswith("app/"):
+        return ""
+    return login
 
 
 def pr_of(head_branch: str) -> str | None:
@@ -134,8 +154,9 @@ def error_lines(printed: str, keep: int = 5) -> str:
 
 
 def comment(workflow: str, t: dict, run_url: str, errors: str) -> str:
+    who = t.get("assignee", "")
     mark = (f'<!-- advisory-streak workflow={workflow} job="{t["job"]}" '
-            f'state={t["state"]} run={t["run"]} -->')
+            f'state={t["state"]} run={t["run"]}{f" assignee={who}" if who else ""} -->')
     pr = pr_of(t.get("head_branch", ""))
     if t["state"] == "green":
         lines = [mark, f"**Recovered:** `{t['job']}` (`{workflow}`) is green again "
@@ -214,7 +235,8 @@ def tracking_issue(dry_run: bool) -> tuple[int | None, list[str]]:
         return n, [text]
     if dry_run:
         return None, []
-    url = gh("issue", "create", "--repo", REPO, "--label", LABEL, "--title", TITLE, "--body",
+    labels = [x for lab in TRACKING_LABELS for x in ("--label", lab)]
+    url = gh("issue", "create", "--repo", REPO, *labels, "--title", TITLE, "--body",
              "One comment here per state change of an advisory CI job: when it has been "
              "red on two consecutive completed runs, and when it is green again "
              "(`scripts/ci/advisory-streak.py`, #6158). Keep this issue open and pinned; "
@@ -231,6 +253,7 @@ def main_github(workflow: str, dry_run: bool) -> int:
         return 0
     issue, comments = tracking_issue(dry_run)
     states = issue_states(comments, workflow)
+    marks = issue_marks(comments, workflow)
     runs = []
     for i, r in enumerate(listed):
         runs.append({"id": r["id"], "head_branch": r.get("head_branch", ""),
@@ -247,14 +270,49 @@ def main_github(workflow: str, dry_run: bool) -> int:
         return 0
     urls = {r["id"]: r["url"] for r in runs}
     for t in transitions:
-        errors = first_errors(t["run"], t["job"]) if t["state"] == "red" else ""
+        errors = ""
+        if t["state"] == "red":
+            errors = first_errors(t["run"], t["job"])
+            t["assignee"] = pr_author(pr_of(t.get("head_branch", "")))
+        else:
+            t["assignee"] = marks.get(t["job"], ("", ""))[1]
         body = comment(workflow, t, urls.get(t["run"], ""), errors)
+        edit = issue_edit(t)
         if dry_run or issue is None:
-            print(f"--- would post to #{issue}:\n{body}")
+            print(f"--- would post to #{issue}:\n{body}--- then: gh issue edit {' '.join(edit)}")
             continue
         gh("issue", "comment", str(issue), "--repo", REPO, "--body", body)
         print(f"advisory-streak: posted {t['state']} for `{t['job']}` to #{issue}")
+        try:
+            gh("issue", "edit", str(issue), "--repo", REPO, *edit)
+        except RuntimeError as e:
+            # An author who cannot be assigned (no repository access) must not
+            # lose the post; the label half is what the board reads.
+            print(f"::warning::advisory-streak: #{issue} edit failed ({e}); retrying without the assignee")
+            gh("issue", "edit", str(issue), "--repo", REPO,
+               *[a for a in issue_edit({**t, "assignee": ""})])
     return 0
+
+
+def pr_author(pr: str | None) -> str:
+    if not pr:
+        return ""
+    try:
+        return assignable(gh("pr", "view", pr, "--repo", REPO, "--json", "author",
+                             "--jq", ".author.login").strip())
+    except RuntimeError:
+        return ""
+
+
+def issue_edit(t: dict) -> list[str]:
+    """The ONE issue edit a transition makes, beside its comment: a red adds
+    PRIORITY and assigns the first red group's author; a recovery removes
+    both."""
+    flag = "--add" if t["state"] == "red" else "--remove"
+    args = [f"{flag}-label", PRIORITY]
+    if t.get("assignee"):
+        args += [f"{flag}-assignee", t["assignee"]]
+    return args
 
 
 # ---------------------------------------------------------------- self-test
@@ -313,6 +371,24 @@ def self_test() -> int:
                "  7022:collect2: error: ld returned 1 exit status\n")
     case("error lines drop the header and a step's echoed script",
          error_lines(printed), "collect2: error: ld returned 1 exit status")
+    case("a bot author is never assigned", [assignable(x) for x in
+                                              ("dependabot[bot]", "app/x", "", None, "alice")],
+         ["", "", "", "", "alice"])
+    red_t = {"job": "L3", "state": "red", "run": 8, "count": 2,
+             "head_branch": "q/pr-5705-a", "assignee": "alice"}
+    marks2 = [comment("queue.yml", red_t, "u", "")]
+    case("a red marker records whom it assigned",
+         issue_marks(marks2, "queue.yml"), {"L3": ("red", "alice")})
+    case("a red edit adds the priority and the assignee",
+         issue_edit(red_t), ["--add-label", "P-high", "--add-assignee", "alice"])
+    case("a recovery removes both",
+         issue_edit({"job": "L3", "state": "green", "run": 9, "assignee": "alice"}),
+         ["--remove-label", "P-high", "--remove-assignee", "alice"])
+    case("no assignable author: the edit is the label alone",
+         issue_edit({**red_t, "assignee": ""}), ["--add-label", "P-high"])
+    case("an old marker with no assignee still parses",
+         issue_marks(['<!-- advisory-streak workflow=queue.yml job="L3" state=red run=8 -->'],
+                     "queue.yml"), {"L3": ("red", "")})
     print(f"advisory-streak self-test: {'OK' if not fails else 'FAILED'}")
     return 1 if fails else 0
 
