@@ -66,6 +66,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 WF = ROOT / ".github" / "workflows"
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+from issue_roles import ROLES  # noqa: E402
 
 
 def _load(name, path):
@@ -302,17 +304,17 @@ def issue_body(lane, job, kind, why, run, attempt, release=True, legs=None, solo
 # A FLAKE (the job's red tests all passed when re-run solo) is labelled C-flake,
 # so phase-596 W7's flakes-per-week count can read it off the issues; a DEFECT,
 # and a verdict red with no solo report, stay C-bug.
-FLAKE_LABEL = ("C-flake", "c5def5",
+FLAKE_LABEL = (ROLES.flake, "c5def5",
                "Category: flaky test (failed under load, passed when re-run solo)")
 
 
 def labels_for(kind, why="", solo=""):
     """`solo` is solo_class() of the job's reports: 'flake', 'defect' or ''."""
     if kind == "no-verdict" and not preflight(kind, why):
-        return ["A-ci", "A-infra"]
+        return [ROLES.ci, ROLES.infra]
     if kind == "verdict" and solo == "flake":
-        return ["A-ci", FLAKE_LABEL[0]]
-    return ["A-ci", "C-bug"]
+        return [ROLES.ci, FLAKE_LABEL[0]]
+    return [ROLES.ci, ROLES.bug]
 
 
 def ensure_label(repo, label, dry):

@@ -115,6 +115,15 @@ repository, tracking issues and bug reports on GitHub.
       blocker, so `S-blocked` does not refuse a claim;
   - `P-` priority;
   - `R-` release: `R-blocker`, `R-nrosN`.
+
+  These names are nano-ros's, and every tool reads them by ROLE through
+  `scripts/lib/issue_roles.py` (#6210). A repository with other conventions
+  maps the roles it changes in `.github/issue-labels.toml` (area and class
+  prefixes, the hold lists, the triage, tracking and lane-triage labels, the
+  Release pattern), and an unknown role is refused. Its board may also belong
+  to another account than the repository: `NROS_BOARD_OWNER` names it, and
+  since GitHub's Auto-add serves only the board owner's repositories, the
+  Status reconciler then adds issues carrying a `board_add` label itself.
 - **The claim is the GitHub assignee**, set by a `/claim` command, run by a bot
   or an Action (#5229):
   - it takes a claim only from an OWNER, MEMBER or COLLABORATOR;

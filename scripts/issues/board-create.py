@@ -42,7 +42,10 @@ scope, so without the variable `--apply` refuses.
     board-create.py --apply               # create what is missing on an existing board
     board-create.py --verify              # read the board back, probe a no-op write; exit 1 if anything is off
     board-create.py --self-test
-    (--owner NEWSLabNTU --repo nano-ros --title "nano-ros work" are the defaults)
+    (--owner NEWSLabNTU --repo nano-ros --title "nano-ros work" are the defaults;
+     --owner is the BOARD's owner, a user or an organization, and --repo-owner,
+     default --owner, the repository's: when they differ the board is created
+     unlinked, #6210)
 
 Creating the board itself takes `--create` too, so a lagging title search
 can never make a second one. The moment it is created it prints the board's NUMBER: set it as the
@@ -181,18 +184,19 @@ PROJECT = """
 """
 # Found by title: a SEARCH, whose index can lag a board just created.
 READ = ("""
-query($owner: String!, $repo: String!, $title: String!) {
-  organization(login: $owner) { id projectsV2(first: 20, query: $title) { nodes {"""
-        + PROJECT + """} } }
-  repository(owner: $owner, name: $repo) { id }
+query($owner: String!, $repoOwner: String!, $repo: String!, $title: String!) {
+  repositoryOwner(login: $owner) { id ... on ProjectV2Owner {
+    projectsV2(first: 20, query: $title) { nodes {"""
+        + PROJECT + """} } } }
+  repository(owner: $repoOwner, name: $repo) { id }
 }
 """)
 # Found by number: exact, so a board once created is never searched for again.
 READ_NUMBER = ("""
-query($owner: String!, $repo: String!, $number: Int!) {
-  organization(login: $owner) { id projectV2(number: $number) {"""
-               + PROJECT + """} }
-  repository(owner: $owner, name: $repo) { id }
+query($owner: String!, $repoOwner: String!, $repo: String!, $number: Int!) {
+  repositoryOwner(login: $owner) { id ... on ProjectV2Owner { projectV2(number: $number) {"""
+               + PROJECT + """} } }
+  repository(owner: $repoOwner, name: $repo) { id }
 }
 """)
 SEARCH_TRIES, SEARCH_WAIT_S = 3, 5.0
@@ -206,17 +210,18 @@ mutation($project: ID!, $title: String!) {
 
 
 def read(owner: str, repo: str, title: str, number: int | None = None,
-         sleep=time.sleep) -> tuple[dict, dict | None, dict]:
+         sleep=time.sleep, repo_owner: str | None = None) -> tuple[dict, dict | None, dict]:
     """(ids, state, raw project) where state is plan()'s input, None for no board.
 
     With a number (NROS_BOARD_NUMBER, or the one createProjectV2 returned) the
     board is read exactly. Without one it is searched by title, and an empty
     answer is asked again SEARCH_TRIES times before it counts: the search index
     lags a board just created, and "no board" is what plans a second one."""
+    repo_owner = repo_owner or owner
     if number is not None:
-        d = gql(READ_NUMBER, owner=owner, repo=repo, number=number)
-        ids = {"owner": d["organization"]["id"], "repo": d["repository"]["id"]}
-        p = d["organization"].get("projectV2")
+        d = gql(READ_NUMBER, owner=owner, repoOwner=repo_owner, repo=repo, number=number)
+        ids = _ids(d, owner, repo_owner)
+        p = d["repositoryOwner"].get("projectV2")
         if not p:
             raise SystemExit(f"board-create: board {number} is not visible to this token; "
                              f"{PERMISSION_HINT}")
@@ -225,9 +230,9 @@ def read(owner: str, repo: str, title: str, number: int | None = None,
                              f"not {title!r}; check NROS_BOARD_NUMBER")
         return (ids, *_state(ids, p))
     for attempt in range(SEARCH_TRIES):
-        d = gql(READ, owner=owner, repo=repo, title=title)
-        ids = {"owner": d["organization"]["id"], "repo": d["repository"]["id"]}
-        projects = [p for p in d["organization"]["projectsV2"]["nodes"] if p["title"] == title]
+        d = gql(READ, owner=owner, repoOwner=repo_owner, repo=repo, title=title)
+        ids = _ids(d, owner, repo_owner)
+        projects = [p for p in d["repositoryOwner"]["projectsV2"]["nodes"] if p["title"] == title]
         if projects or attempt == SEARCH_TRIES - 1:
             break
         sleep(SEARCH_WAIT_S)
@@ -237,6 +242,17 @@ def read(owner: str, repo: str, title: str, number: int | None = None,
     if not projects:
         return ids, None, {}
     return (ids, *_state(ids, projects[0]))
+
+
+def _ids(d: dict, owner: str, repo_owner: str) -> dict:
+    """The node ids `apply` needs. `cross` is a board owned by another account
+    than the repository (#6210): GitHub links a board only to its own owner's
+    repositories, so such a board is created unlinked, and its items come from
+    board-status's `board_add` labels instead of Auto-add."""
+    if d.get("repositoryOwner") is None:
+        raise SystemExit(f"board-create: no account `{owner}`")
+    return {"owner": d["repositoryOwner"]["id"], "repo": d["repository"]["id"],
+            "cross": owner.casefold() != repo_owner.casefold(), "repo_owner": repo_owner}
 
 
 def _state(ids: dict, p: dict) -> tuple[dict, dict]:
@@ -284,16 +300,25 @@ def apply(acts, ids, state, owner, repo, title, pause: float = 1.0):
     created = False
     for a in acts:
         kind = a[0]
+        if kind == "link-repo" and ids.get("cross"):
+            print("board-create: link-repo: skipped, the board's owner is not the "
+                  "repository's (add items with board-status's `board_add` labels)")
+            continue
         if kind == "link-repo" and created:
             # createProjectV2(repositoryId:) linked it; asking again could stop
             # the first --apply halfway on an "already linked" answer
             print("board-create: link-repo: done by create-board")
             continue
         print(f"board-create: {' '.join(str(x) for x in a if not isinstance(x, tuple))}")
-        if kind == "create-board":
+        if kind == "create-board" and ids.get("cross"):
+            d = gql("""mutation($o: ID!, $t: String!) {
+                createProjectV2(input: {ownerId: $o, title: $t}) {
+                  projectV2 { id number } } }""", o=ids["owner"], t=title)
+        elif kind == "create-board":
             d = gql("""mutation($o: ID!, $t: String!, $r: ID!) {
                 createProjectV2(input: {ownerId: $o, title: $t, repositoryId: $r}) {
                   projectV2 { id number } } }""", o=ids["owner"], t=title, r=ids["repo"])
+        if kind == "create-board":
             ids["project"] = d["createProjectV2"]["projectV2"]["id"]
             ids["number"] = d["createProjectV2"]["projectV2"]["number"]
             created = True
@@ -303,7 +328,8 @@ def apply(acts, ids, state, owner, repo, title, pause: float = 1.0):
                   f"NROS_BOARD_NUMBER={ids['number']}; every later run reads the board by it.",
                   flush=True)
             # by the number it was given, never by a search that may not see it yet
-            _, state, _ = read(owner, repo, title, number=ids["number"])
+            _, state, _ = read(owner, repo, title, number=ids["number"],
+                               repo_owner=ids.get("repo_owner"))
         elif kind == "link-repo":
             gql("""mutation($p: ID!, $r: ID!) { linkProjectV2ToRepository(
                 input: {projectId: $p, repositoryId: $r}) { repository { id } } }""",
@@ -374,7 +400,7 @@ def _self_test_reads() -> list[tuple[str, bool]]:
     def fake(query, **v):
         org = {"id": "O"}
         if "createProjectV2(" in query:
-            calls.append("create")
+            calls.append("create" + ("+repo" if "repositoryId" in query else ""))
             return {"createProjectV2": {"projectV2": {"id": "P", "number": 9}}}
         if "linkProjectV2ToRepository" in query:
             calls.append("link")
@@ -387,7 +413,7 @@ def _self_test_reads() -> list[tuple[str, bool]]:
             seen["search"] += 1
             # the index sees the board only from the third ask
             org["projectsV2"] = {"nodes": [board] if seen["search"] >= 3 else []}
-        return {"organization": org, "repository": {"id": "R"}}
+        return {"repositoryOwner": org, "repository": {"id": "R"}}
     gql = fake
     try:
         _, st_lag, _ = read("o", "r", TITLE, sleep=lambda s: None)
@@ -399,6 +425,13 @@ def _self_test_reads() -> list[tuple[str, bool]]:
         ids = {"owner": "O", "repo": "R"}
         apply([("create-board",), ("link-repo",)], ids, None, "o", "r", TITLE, pause=0)
         apply_calls = list(calls)
+        calls.clear()
+        _, _, _ = read("o", "r", TITLE, number=9, repo_owner="other")
+        cross_ids = _ids({"repositoryOwner": {"id": "O"}, "repository": {"id": "R"}},
+                         "o", "other")
+        calls.clear()
+        apply([("create-board",), ("link-repo",)], cross_ids, None, "o", "r", TITLE, pause=0)
+        cross_calls = list(calls)
     finally:
         gql = real
     import io
@@ -425,7 +458,12 @@ def _self_test_reads() -> list[tuple[str, bool]]:
         ("with a stored number the board is read exactly, never searched",
          st_num is not None and num_calls == ["by-number 9"]),
         ("after create-board the board is read back by its number, and not linked twice",
-         apply_calls == ["create", "by-number 9"]),
+         apply_calls == ["create+repo", "by-number 9"]),
+        ("a board owned by another account than the repository is created unlinked",
+         cross_ids["cross"] and cross_calls == ["create", "by-number 9"]),
+        ("the same owner spelled in another case is not another account",
+         not _ids({"repositoryOwner": {"id": "O"}, "repository": {"id": "R"}},
+                  "NEWSLabNTU", "newslabntu")["cross"]),
     ]
 
 
@@ -494,7 +532,7 @@ def main(argv: list[str]) -> int:
         return self_test()
     if self_test() != 0:
         return 1
-    opts = {"--owner": OWNER, "--repo": REPO, "--title": TITLE}
+    opts = {"--owner": OWNER, "--repo": REPO, "--title": TITLE, "--repo-owner": ""}
     flags, it = set(), iter(argv)
     for a in it:
         if a in opts:
@@ -505,13 +543,15 @@ def main(argv: list[str]) -> int:
             print(__doc__, file=sys.stderr)
             return 2
     owner, repo, title = opts["--owner"], opts["--repo"], opts["--title"]
+    repo_owner = opts["--repo-owner"] or owner
     if not os.environ.get("BOARD_GH_TOKEN"):
         print("board-create: BOARD_GH_TOKEN is not set, so this is the plan for a board "
               "that does not exist yet.\n")
         report(*plan(None))
         return 0 if not flags else 2
     stored = os.environ.get("NROS_BOARD_NUMBER")
-    ids, state, _ = read(owner, repo, title, number=int(stored) if stored else None)
+    ids, state, _ = read(owner, repo, title, number=int(stored) if stored else None,
+                         repo_owner=repo_owner)
     acts, checklist, problems = plan(state)
     refusal = create_refusal(acts, flags)
     if refusal:
@@ -519,7 +559,8 @@ def main(argv: list[str]) -> int:
         return 1
     if "--apply" in flags:
         apply(acts, ids, state, owner, repo, title)
-        ids, state, _ = read(owner, repo, title, number=ids.get("number"))
+        ids, state, _ = read(owner, repo, title, number=ids.get("number"),
+                             repo_owner=repo_owner)
         acts, checklist, problems = plan(state)
     report(acts, checklist, problems, ids.get("number"))
     if "--verify" in flags:
