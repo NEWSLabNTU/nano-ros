@@ -222,8 +222,28 @@ pub fn segmented_flow(
     period_us: u64,
     jitter_us: u64,
 ) -> BusFlow {
-    let frames = wire_bytes.div_ceil(seg.mtu).max(1);
-    let largest = wire_bytes.min(seg.mtu);
+    segmented_batches(node, id, &[wire_bytes], seg, period_us, jitter_us)
+}
+
+/// As [`segmented_flow`], for a message the transport writes as several
+/// batches (one a fragment), each cut into datagrams on its own: the frame
+/// count is the sum over the batches, never the whole cut at once, which
+/// would merge the tail of one batch into the next and count too few.
+pub fn segmented_batches(
+    node: &str,
+    id: u32,
+    batches: &[u64],
+    seg: Segmentation,
+    period_us: u64,
+    jitter_us: u64,
+) -> BusFlow {
+    let mtu = seg.mtu.max(1);
+    let frames = batches
+        .iter()
+        .map(|b| b.div_ceil(mtu).max(1))
+        .sum::<u64>()
+        .max(1);
+    let largest = batches.iter().map(|b| (*b).min(mtu)).max().unwrap_or(0);
     BusFlow {
         name: format!("{node}/0x{id:x}"),
         node: node.into(),
@@ -233,6 +253,37 @@ pub fn segmented_flow(
         period_us,
         jitter_us,
     }
+}
+
+/// In single-shot mode, the most messages in a row of one flow that bus
+/// errors can destroy; `None` is unbounded.
+///
+/// An error destroys at most one frame, and one lost frame loses its
+/// message, so n messages in a row are lost only if n errors land between
+/// the first one's release and the last one's completion: a span of
+/// (n − 1)·T + J + R for a flow of period T, jitter J and delay bound R.
+/// With retransmission (not single-shot) the controller resends, so an
+/// error costs time, which the delay bound already counts, and no message.
+pub fn consecutive_lost_messages(
+    bus: &BusTable,
+    period_us: u64,
+    jitter_us: u64,
+    response_us: u64,
+) -> Option<u64> {
+    let errors = bus.errors?;
+    if !bus.single_shot {
+        return Some(0);
+    }
+    const CAP: u64 = 10_000;
+    let mut lost = 0;
+    for n in 1..=CAP {
+        let span = (n - 1) * period_us.max(1) + jitter_us + response_us;
+        if errors.n_err(span) < n {
+            return Some(lost);
+        }
+        lost = n;
+    }
+    None
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -24,13 +24,16 @@
 //! | server, executor-polled | Rmin(io) | P + R(io) | (∞, P + R(io)) |
 //! | fragment | 0 | 0: it sets the frame count k | (∞, 0) |
 //! | link, point-to-point | least wire bytes / B | FIFO busy period over every flow on the link | sole flow only |
+//! | link, CAN bus | 0 | the level-`id` busy period over every flow on the bus, all images | none |
 //! | retransmit | 0 | Σ of the lost rounds' times (the final attempt is the link stage) | (∞, δmax) |
 //! | relay | 0 | stated turnaround under load | (∞, turnaround) |
 //! | black box | stated min | stated max | (∞, max) |
 //!
 //! Loss is zero except: best effort over a link that states
 //! `max_consecutive_loss` n > 0 (lossy, n frames, so at most n messages), or
-//! that states none (unbounded); a retransmit whose round limit is below n;
+//! that states none (unbounded); best effort over a single-shot CAN bus, which
+//! loses what its stated errors can destroy; a retransmit whose round limit
+//! is below n;
 //! and a queue that overflows (overwrite-oldest or refuse-write). A blocking
 //! queue never loses, and instead reports the publisher's blocking.
 
@@ -146,6 +149,23 @@ pub enum Stage {
         /// control frames. Empty: this hop is the link's sole flow.
         others: Vec<Flow>,
     },
+    /// A shared CAN bus (§6.5): one resource across images, analysed by
+    /// identifier priority in [`crate::can_bus`]. This hop's own flow is
+    /// derived here from the message, so it cannot disagree with the hop.
+    CanBus {
+        bus: crate::can_bus::BusTable,
+        /// The node that transmits this hop's frames, and its identifier.
+        node: String,
+        id: u32,
+        /// How the transport cuts each batch into datagrams.
+        seg: crate::can_bus::Segmentation,
+        /// The most bytes the transport writes for a batch of a given
+        /// payload, its headers included; one batch per fragment.
+        worst: Option<Framing>,
+        /// Every OTHER flow the system declares on this bus, from every
+        /// image; the table's background traffic is added to them.
+        others: Vec<crate::can_bus::BusFlow>,
+    },
     Retransmit {
         round: RoundTime,
         /// The most rounds before the protocol gives up; `None`: no limit.
@@ -169,6 +189,7 @@ impl Stage {
             Stage::ServerPolled { .. } => "server (executor-polled)",
             Stage::Fragment { .. } => "fragment",
             Stage::Link { .. } => "link",
+            Stage::CanBus { .. } => "link (CAN bus)",
             Stage::Retransmit { .. } => "retransmit",
             Stage::Relay { .. } => "relay",
             Stage::BlackBox { .. } => "black box",
@@ -264,12 +285,14 @@ pub fn hop_bound(input: &HopInput, stages: &[Stage]) -> HopBound {
     });
     let fr = frames(input.bytes, payload);
     let k = fr.len() as u64;
-    // n: the link's stated loss, which a retransmit stage reads.
+    // n: the link's loss, which a retransmit stage reads: stated for a
+    // point-to-point link, derived from the error model for a CAN bus.
     let link_loss = stages.iter().find_map(|s| match s {
         Stage::Link {
             max_consecutive_loss,
             ..
         } => Some(*max_consecutive_loss),
+        Stage::CanBus { .. } => Some(can_hop(input, &fr, s).ok().and_then(|c| c.lost_in_a_row)),
         _ => None,
     });
     let has_retransmit = stages.iter().any(|s| matches!(s, Stage::Retransmit { .. }));
@@ -324,6 +347,65 @@ struct HopFacts<'a> {
     link_loss: Option<u64>,
     has_link: bool,
     has_retransmit: bool,
+}
+
+/// What a CAN bus stage gives this hop.
+struct CanHop {
+    dmax: Bound,
+    /// The messages in a row the bus's errors can destroy; `None`: unbounded
+    /// or unknown.
+    lost_in_a_row: Option<u64>,
+}
+
+/// The CAN bus analysis of this hop: its own flow, derived from the message
+/// and its frames, against every other flow on the bus. `Err` is a bus the
+/// analysis refuses (one identifier on two transmitters).
+fn can_hop(input: &HopInput, fr: &[u64], s: &Stage) -> Result<CanHop, String> {
+    use crate::can_bus::{BusBound, consecutive_lost_messages, message_bound, segmented_batches};
+    let Stage::CanBus {
+        bus,
+        node,
+        id,
+        seg,
+        worst,
+        others,
+    } = s
+    else {
+        unreachable!("can_hop is asked only of a CAN bus stage")
+    };
+    let Some(w) = worst else {
+        return Ok(CanHop {
+            dmax: Bound::Unbounded("the transport states no worst overhead a batch".into()),
+            lost_in_a_row: None,
+        });
+    };
+    let batches: Vec<u64> = fr.iter().map(|p| w.wire(*p)).collect();
+    let own = segmented_batches(
+        node,
+        *id,
+        &batches,
+        *seg,
+        input.arrival.period_us,
+        input.arrival.jitter_us,
+    );
+    let mut flows = vec![own];
+    flows.extend(others.iter().cloned());
+    let verdict = message_bound(bus, &flows, *id)?;
+    Ok(match verdict.delay {
+        BusBound::Us(t) => CanHop {
+            dmax: Bound::Us(t),
+            lost_in_a_row: consecutive_lost_messages(
+                bus,
+                input.arrival.period_us,
+                input.arrival.jitter_us,
+                t,
+            ),
+        },
+        BusBound::Unbounded(r) => CanHop {
+            dmax: Bound::Unbounded(r),
+            lost_in_a_row: None,
+        },
+    })
 }
 
 fn stage_bound(
@@ -477,6 +559,45 @@ fn stage_bound(
                     loss,
                     None,
                 ),
+            }
+        }
+        Stage::CanBus { .. } => {
+            if input.reliable && !h.has_retransmit {
+                findings.push(
+                    "a reliable endpoint, but no retransmit stage serves this hop: \
+                     its loss is the bus's, as for best effort"
+                        .into(),
+                );
+            }
+            match can_hop(input, fr, s) {
+                Err(e) => {
+                    findings.push(format!("refused: {e}"));
+                    (0, Bound::Unbounded(e), Loss::None, None)
+                }
+                Ok(c) => {
+                    let loss = if input.reliable && h.has_retransmit {
+                        Loss::None
+                    } else {
+                        match c.lost_in_a_row {
+                            Some(0) => Loss::None,
+                            Some(m) => Loss::Lossy {
+                                messages: m,
+                                why: format!(
+                                    "best effort over a single-shot bus whose errors can \
+                                     destroy {m} message(s) in a row"
+                                ),
+                            },
+                            None => Loss::Unbounded(
+                                "best effort over a single-shot bus whose errors can destroy \
+                                 every message"
+                                    .into(),
+                            ),
+                        }
+                    };
+                    // No service curve: the bound is the bus's, over every
+                    // flow on it, so the hop keeps the per-stage sum.
+                    (0, c.dmax, loss, None)
+                }
             }
         }
         Stage::Retransmit { round, limit } => {
@@ -913,5 +1034,192 @@ mod tests {
             }],
         );
         assert!(matches!(h.dmax, Bound::Unbounded(_)));
+    }
+
+    // The CAN bus of the can_bus goldens: 500 kbit/s / 2 Mbit/s, priority
+    // queues, a 10 ms vehicle signal on 0x050 as background, and the Orin's
+    // odometry on 0x100 (189 wire bytes every 50 ms) as the other flow.
+    const CAN_SEG: crate::can_bus::Segmentation = crate::can_bus::Segmentation {
+        mtu: 63,
+        prefix_bytes: 1,
+    };
+
+    fn can_bus_table() -> crate::can_bus::BusTable {
+        use crate::can_bus::*;
+        BusTable {
+            nominal_bitrate: 500_000,
+            data_bitrate: 2_000_000,
+            extended_id: false,
+            tx_queue: Some(TxQueue::Priority),
+            errors: Some(ErrorModel::None),
+            single_shot: false,
+            background: Some(vec![BusFlow {
+                name: "vehicle-speed".into(),
+                node: "ecu".into(),
+                id: 0x050,
+                frame_bytes: 8,
+                frames: 1,
+                period_us: 10_000,
+                jitter_us: 0,
+            }]),
+        }
+    }
+
+    /// The island's stop command on 0x080: 12 message bytes behind 8 bytes
+    /// of transport header, so 20 wire bytes, every 20 ms.
+    fn island_stage(bus: crate::can_bus::BusTable) -> Stage {
+        Stage::CanBus {
+            bus,
+            node: "island".into(),
+            id: 0x080,
+            seg: CAN_SEG,
+            worst: Some(Framing { w: 1, c: 8 }),
+            others: vec![crate::can_bus::segmented_flow(
+                "orin", 0x100, 189, CAN_SEG, 50_000, 0,
+            )],
+        }
+    }
+
+    fn island_input(reliable: bool) -> HopInput {
+        HopInput {
+            bytes: 12,
+            arrival: Arrival {
+                period_us: 20_000,
+                jitter_us: 0,
+            },
+            reliable,
+        }
+    }
+
+    // Golden: the hop derives the same flow the can_bus golden states by hand
+    // (20 wire bytes on 0x080), so its bound is that golden's 739 µs.
+    #[test]
+    fn golden_a_can_bus_hop_takes_the_bus_bound() {
+        let h = hop_bound(&island_input(false), &[island_stage(can_bus_table())]);
+        assert_eq!(h.dmax, Bound::Us(739));
+        assert_eq!(h.dmin_us, 0);
+        assert_eq!(
+            h.loss,
+            vec![Loss::None],
+            "a retransmitting bus loses nothing"
+        );
+        assert_eq!(h.stages[0].kind, "link (CAN bus)");
+        assert_eq!(h.stages[0].curve, None);
+    }
+
+    // Golden: single-shot, an error every 50 ms. The bound is the can_bus
+    // golden's 801 µs (the error frame, no retransmission). One error lands
+    // within 801 µs, so one message can be lost; two in a row need two
+    // errors within 20,000 + 801 µs, and 50 ms apart only one fits: m = 1.
+    // A reliable endpoint with a retransmit stage resends it: one 5 ms round.
+    #[test]
+    fn golden_a_single_shot_bus_loses_what_its_errors_can_destroy() {
+        use crate::can_bus::ErrorModel;
+        let mut bus = can_bus_table();
+        bus.single_shot = true;
+        bus.errors = Some(ErrorModel::Sporadic {
+            min_interarrival_us: 50_000,
+            burst: 0,
+        });
+        let h = hop_bound(&island_input(false), &[island_stage(bus.clone())]);
+        assert_eq!(h.dmax, Bound::Us(801));
+        assert!(
+            matches!(h.loss[0], Loss::Lossy { messages: 1, .. }),
+            "{:?}",
+            h.loss
+        );
+
+        let h = hop_bound(
+            &island_input(true),
+            &[
+                Stage::Retransmit {
+                    round: RoundTime::Constant(5_000),
+                    limit: None,
+                },
+                island_stage(bus.clone()),
+            ],
+        );
+        assert_eq!(h.dmax, Bound::Us(5_000 + 801));
+        assert!(h.loss.iter().all(|l| *l == Loss::None), "{:?}", h.loss);
+
+        // An error every 10 ms can hit every 20 ms message: no bound.
+        bus.errors = Some(ErrorModel::Sporadic {
+            min_interarrival_us: 10_000,
+            burst: 0,
+        });
+        let h = hop_bound(&island_input(false), &[island_stage(bus)]);
+        assert_eq!(h.dmax, Bound::Us(801));
+        assert!(matches!(h.loss[0], Loss::Unbounded(_)), "{:?}", h.loss);
+    }
+
+    // Each fragment is its own batch on the bus: three batches of 48, 48 and
+    // 28 wire bytes are three frames, where cutting their 124 bytes as one
+    // stream would count two.
+    #[test]
+    fn each_fragment_is_cut_into_frames_on_its_own() {
+        use crate::can_bus::{segmented_batches, segmented_flow};
+        let f = segmented_batches("island", 0x080, &[48, 48, 28], CAN_SEG, 20_000, 0);
+        assert_eq!((f.frames, f.frame_bytes), (3, 64));
+        assert_eq!(
+            segmented_flow("island", 0x080, 124, CAN_SEG, 20_000, 0).frames,
+            2
+        );
+
+        let mut input = island_input(false);
+        input.bytes = 100;
+        let fragmented = hop_bound(
+            &input,
+            &[
+                Stage::Fragment { payload: 40 },
+                island_stage(can_bus_table()),
+            ],
+        );
+        let as_one = hop_bound(&input, &[island_stage(can_bus_table())]);
+        let (Bound::Us(a), Bound::Us(b)) = (&fragmented.dmax, &as_one.dmax) else {
+            panic!("both bounded: {fragmented:?} {as_one:?}");
+        };
+        assert!(a > b, "three frames wait longer than two: {a} vs {b}");
+    }
+
+    #[test]
+    fn a_can_bus_hop_without_its_facts_is_unbounded_or_refused() {
+        let mut stage = island_stage(can_bus_table());
+        if let Stage::CanBus { worst, .. } = &mut stage {
+            *worst = None;
+        }
+        let h = hop_bound(&island_input(false), &[stage]);
+        assert!(matches!(&h.dmax, Bound::Unbounded(r) if r.contains("worst overhead")));
+
+        let mut bus = can_bus_table();
+        bus.background = None;
+        let h = hop_bound(&island_input(false), &[island_stage(bus)]);
+        assert!(matches!(&h.dmax, Bound::Unbounded(r) if r.contains("background")));
+
+        // The Orin also sends on 0x080: one identifier, two transmitters.
+        let mut stage = island_stage(can_bus_table());
+        if let Stage::CanBus { others, .. } = &mut stage {
+            others.push(crate::can_bus::segmented_flow(
+                "orin", 0x080, 20, CAN_SEG, 20_000, 0,
+            ));
+        }
+        let h = hop_bound(&island_input(false), &[stage]);
+        assert!(matches!(h.dmax, Bound::Unbounded(_)));
+        assert!(
+            h.stages[0]
+                .findings
+                .iter()
+                .any(|f| f.starts_with("refused"))
+        );
+    }
+
+    #[test]
+    fn a_reliable_can_hop_with_no_retransmit_stage_is_a_finding() {
+        let h = hop_bound(&island_input(true), &[island_stage(can_bus_table())]);
+        assert!(
+            h.stages[0]
+                .findings
+                .iter()
+                .any(|f| f.contains("no retransmit stage"))
+        );
     }
 }
