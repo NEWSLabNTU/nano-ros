@@ -28,6 +28,27 @@ pub use nros_core::names::{
     MAX_RESOLVED_NAME_LEN, ResolvedName, expand_name, fully_qualified_name,
 };
 
+/// Stage the name an endpoint was WRITTEN as while a registration creates it
+/// under its resolved name, so a recording backend behind the RMW vtable files
+/// the code's own spelling. Held across the call that creates the endpoint;
+/// see `nros_rmw_cffi::written_name`. A no-op without the cffi runtime.
+#[cfg(feature = "rmw-cffi")]
+pub use nros_rmw_cffi::WrittenNameScope;
+
+/// See the `rmw-cffi` form: without the cffi runtime there is no vtable for a
+/// spelling to cross, so staging does nothing.
+#[cfg(not(feature = "rmw-cffi"))]
+#[must_use = "the written name is staged only while the scope is alive"]
+pub struct WrittenNameScope;
+
+#[cfg(not(feature = "rmw-cffi"))]
+impl WrittenNameScope {
+    /// Stages nothing.
+    pub fn enter(_written: &str, _resolved: &str) -> Self {
+        Self
+    }
+}
+
 /// The first rule in `rules` whose expanded `from` equals `expanded`, as its
 /// expanded `to`. A rule whose `from`/`to` fails to expand is skipped (never
 /// masks the name expansion itself).

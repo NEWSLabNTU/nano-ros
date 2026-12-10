@@ -900,8 +900,10 @@ unsafe extern "C" fn create_publisher_trampoline<R: RustBackend>(
     };
     let node_name = unsafe { node_name_of(node) };
     let namespace = unsafe { node_namespace_of(node) };
+    let name = unsafe { cstr_to_str(topic_name) };
+    let mut written_buf = [0u8; crate::written_name::LOOKUP_LEN];
     let topic = TopicInfo {
-        name: unsafe { cstr_to_str(topic_name) },
+        name,
         type_name: unsafe { cstr_to_str(type_name) },
         type_hash: unsafe { cstr_to_str(type_hash) },
         domain_id,
@@ -915,6 +917,9 @@ unsafe extern "C" fn create_publisher_trampoline<R: RustBackend>(
         tx_express: unsafe { options.as_ref() }.is_some_and(|o| o.tx_express != 0),
         // Issue 2956 -- the on-demand request, same struct.
         on_demand: unsafe { options.as_ref() }.is_some_and(|o| o.on_demand != 0),
+        // The written spelling a binding staged, for a recording backend;
+        // see `written_name`.
+        source_name: crate::written_name::lookup(name, &mut written_buf),
     };
     let qos_settings = qos_from_cffi(unsafe { &*qos });
     match Session::create_publisher(s, &topic, qos_settings) {
@@ -1040,8 +1045,10 @@ unsafe extern "C" fn create_subscription_trampoline<R: RustBackend>(
     let namespace = unsafe { node_namespace_of(node) };
     // The NULLable options struct, read once for both of its fields.
     let opts = unsafe { options.as_ref() };
+    let name = unsafe { cstr_to_str(topic_name) };
+    let mut written_buf = [0u8; crate::written_name::LOOKUP_LEN];
     let topic = TopicInfo {
-        name: unsafe { cstr_to_str(topic_name) },
+        name,
         type_name: unsafe { cstr_to_str(type_name) },
         type_hash: unsafe { cstr_to_str(type_hash) },
         domain_id,
@@ -1056,6 +1063,9 @@ unsafe extern "C" fn create_subscription_trampoline<R: RustBackend>(
         // Subscription side — express is a publisher-only hint.
         tx_express: false,
         on_demand: false,
+        // The written spelling a binding staged, for a recording backend;
+        // see `written_name`.
+        source_name: crate::written_name::lookup(name, &mut written_buf),
     };
     let qos_settings = qos_from_cffi(unsafe { &*qos });
     match Session::create_subscription(s, &topic, qos_settings) {
@@ -1325,13 +1335,17 @@ unsafe extern "C" fn create_service_trampoline<R: RustBackend>(
     };
     let node_name = unsafe { node_name_of(node) };
     let namespace = unsafe { node_namespace_of(node) };
+    let name = unsafe { cstr_to_str(service_name) };
+    let mut written_buf = [0u8; crate::written_name::LOOKUP_LEN];
     let info = nros_rmw::ServiceInfo {
-        name: unsafe { cstr_to_str(service_name) },
+        name,
         type_name: unsafe { cstr_to_str(type_name) },
         type_hash: unsafe { cstr_to_str(type_hash) },
         domain_id,
         node_name,
         namespace,
+        // See `create_publisher_trampoline`.
+        source_name: crate::written_name::lookup(name, &mut written_buf),
     };
     let qos_settings = qos_from_cffi(unsafe { &*qos });
     match Session::create_service(s, &info, qos_settings) {
@@ -1499,13 +1513,17 @@ unsafe extern "C" fn create_client_trampoline<R: RustBackend>(
     };
     let node_name = unsafe { node_name_of(node) };
     let namespace = unsafe { node_namespace_of(node) };
+    let name = unsafe { cstr_to_str(service_name) };
+    let mut written_buf = [0u8; crate::written_name::LOOKUP_LEN];
     let info = nros_rmw::ServiceInfo {
-        name: unsafe { cstr_to_str(service_name) },
+        name,
         type_name: unsafe { cstr_to_str(type_name) },
         type_hash: unsafe { cstr_to_str(type_hash) },
         domain_id,
         node_name,
         namespace,
+        // See `create_publisher_trampoline`.
+        source_name: crate::written_name::lookup(name, &mut written_buf),
     };
     let qos_settings = qos_from_cffi(unsafe { &*qos });
     match Session::create_client(s, &info, qos_settings) {

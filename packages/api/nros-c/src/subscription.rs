@@ -717,7 +717,10 @@ pub unsafe extern "C" fn rclc_polling_subscription_init_with_qos(
         let topic_info = TopicInfo::new(_resolved_topic.as_str(), type_str, type_hash_str)
             .with_domain(domain_id)
             .with_node_name(node_name_str)
-            .with_namespace(namespace_str);
+            .with_namespace(namespace_str)
+            // The name as written, for a recording backend; the wire name is
+            // the resolved one.
+            .with_source_name(topic_str);
 
         // Phase 211.H (issue 0052) — fold any plan qos_overrides for this
         // topic + subscription role into the profile before create, mirroring

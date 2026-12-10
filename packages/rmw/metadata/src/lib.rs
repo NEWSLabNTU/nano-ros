@@ -105,6 +105,13 @@ impl Rmw for MetadataRmw {
 
 /// Record or fail loudly.
 ///
+/// `name` is the spelling the code WROTE when the caller stated one
+/// (`TopicInfo::source_name`), and the resolved name otherwise. The sidecar
+/// classifies a name as relative, private or absolute from its spelling, so the
+/// resolved `/ns/chatter` of a relative `chatter` would be filed as absolute,
+/// and a consumer that re-resolves it against a remap or namespace would get it
+/// wrong.
+///
 /// A refused record means the recorder is full or no node is open, and either
 /// way the sidecar would under-count. Under-counting is the failure this
 /// mechanism exists to prevent (issue 0257: an executor sized too small dies at
@@ -160,7 +167,7 @@ impl Session for MetadataSession {
     ) -> Result<Self::PublisherHandle, Self::Error> {
         record(
             EntityKind::Publisher,
-            topic.name,
+            topic.source_name.unwrap_or(topic.name),
             topic.type_name,
             qos,
             topic.node_name,
@@ -175,7 +182,7 @@ impl Session for MetadataSession {
     ) -> Result<Self::SubscriptionHandle, Self::Error> {
         record(
             EntityKind::Subscription,
-            topic.name,
+            topic.source_name.unwrap_or(topic.name),
             topic.type_name,
             qos,
             topic.node_name,
@@ -190,7 +197,7 @@ impl Session for MetadataSession {
     ) -> Result<Self::ServiceHandle, Self::Error> {
         record(
             EntityKind::ServiceServer,
-            service.name,
+            service.source_name.unwrap_or(service.name),
             service.type_name,
             qos,
             service.node_name,
@@ -205,7 +212,7 @@ impl Session for MetadataSession {
     ) -> Result<Self::ClientHandle, Self::Error> {
         record(
             EntityKind::ServiceClient,
-            service.name,
+            service.source_name.unwrap_or(service.name),
             service.type_name,
             qos,
             service.node_name,
@@ -426,6 +433,68 @@ mod tests {
             );
         }
         nros::metadata_mode::reset();
+    }
+
+    /// The staging slot this backend's spelling crosses the vtable through.
+    /// Lives here because this crate is what turns the slot on
+    /// (`nros-rmw-cffi/recorder-slot`); without it staging is a no-op.
+    #[test]
+    fn a_staged_name_answers_for_its_resolved_name_and_its_action_endpoints() {
+        use nros_rmw_cffi::written_name::{LOOKUP_LEN, WrittenNameScope, lookup};
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut buf = [0u8; LOOKUP_LEN];
+        assert_eq!(lookup("/ns/chatter", &mut buf), None, "nothing staged");
+        {
+            let _scope = WrittenNameScope::enter("chatter", "/ns/chatter");
+            assert_eq!(lookup("/ns/chatter", &mut buf), Some("chatter"));
+            assert_eq!(lookup("/ns/other", &mut buf), None);
+            assert_eq!(
+                lookup("/ns/chatter/_action/send_goal", &mut buf),
+                Some("chatter/_action/send_goal")
+            );
+            // A second scope while the slot is held stages nothing, and its
+            // drop must not clear the first.
+            drop(WrittenNameScope::enter("x", "/ns/x"));
+            assert_eq!(lookup("/ns/chatter", &mut buf), Some("chatter"));
+        }
+        assert_eq!(lookup("/ns/chatter", &mut buf), None, "cleared on drop");
+    }
+
+    /// The name the caller says the code WROTE is the one recorded, so the
+    /// sidecar classifies it by that spelling; with none stated, the name the
+    /// session was handed is recorded, as it always was.
+    #[test]
+    fn the_written_name_is_recorded_when_one_is_stated() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        nros::metadata_mode::reset();
+        assert!(nros::metadata_mode::begin_node("talker", "/ns", 0));
+
+        let mut session = MetadataRmw.open(&RmwConfig::default()).expect("open");
+        let written =
+            TopicInfo::new("/ns/chatter", "std_msgs/msg/Int32", "").with_source_name("chatter");
+        session
+            .create_publisher(&written, Default::default())
+            .expect("pub");
+        let private = ServiceInfo::new("/ns/talker/reset", "std_srvs/srv/Empty", "")
+            .with_source_name("~/reset");
+        session
+            .create_service(&private, Default::default())
+            .expect("srv");
+        let unstated = TopicInfo::new("/ns/heard", "std_msgs/msg/Int32", "");
+        session
+            .create_subscription(&unstated, Default::default())
+            .expect("sub");
+
+        let export = nros::node_metadata::SourceMetadataExport::new("pkg", "talker").language("c");
+        let json = nros::metadata_mode::to_json(&export).expect("serialize");
+        nros::metadata_mode::reset();
+        for needle in [
+            "\"unresolved_topic\":{\"value\":\"chatter\",\"kind\":\"relative\"}",
+            "\"unresolved_name\":{\"value\":\"~/reset\",\"kind\":\"private\"}",
+            "\"unresolved_topic\":{\"value\":\"/ns/heard\",\"kind\":\"absolute\"}",
+        ] {
+            assert!(json.contains(needle), "{needle} missing: {json}");
+        }
     }
 
     /// Recording into no open node must FAIL the create, not silently drop the

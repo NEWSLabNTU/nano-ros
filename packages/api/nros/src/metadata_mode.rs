@@ -473,12 +473,20 @@ pub fn listen_for_registrations() {
         // fails every time: it logged one warning per subscription on every
         // boot of every host image. The join is still attempted (a harness
         // that drives the recorder directly reads its answer).
-        if !record_subscription_registration(
-            reg.topic,
-            reg.type_name,
-            reg.in_place_capable,
-            buffered,
-        ) && crate::census_hooks::recording_run()
+        // The registration reports the RESOLVED topic; the row the recording
+        // backend filed for it carries the name as the code wrote it when the
+        // binding staged one (`nros_rmw_cffi::written_name`), so the join keys
+        // on that spelling. The observer runs inside the registration, while
+        // the spelling is still staged.
+        #[cfg(feature = "rmw-cffi")]
+        let mut written_buf = [0u8; nros_rmw_cffi::written_name::LOOKUP_LEN];
+        #[cfg(feature = "rmw-cffi")]
+        let topic =
+            nros_rmw_cffi::written_name::lookup(reg.topic, &mut written_buf).unwrap_or(reg.topic);
+        #[cfg(not(feature = "rmw-cffi"))]
+        let topic = reg.topic;
+        if !record_subscription_registration(topic, reg.type_name, reg.in_place_capable, buffered)
+            && crate::census_hooks::recording_run()
         {
             nros_log::log_warn!(
                 nros_log::get_logger("nros::metadata_mode"),

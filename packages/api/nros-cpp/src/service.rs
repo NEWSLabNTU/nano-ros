@@ -116,11 +116,14 @@ pub unsafe extern "C" fn nros_cpp_service_server_create(
         Ok(r) => r,
         Err(()) => return NROS_CPP_RET_INVALID_ARGUMENT,
     };
-    let svc_str = resolved_svc.as_str();
+    let (written_svc, svc_str) = (svc_str, resolved_svc.as_str());
 
     let mut svc_info = ServiceInfo::new(svc_str, type_str, hash_str)
         .with_domain(ctx.domain_id)
-        .with_namespace(ns_str);
+        .with_namespace(ns_str)
+        // The name as written, for a recording backend; the wire name is the
+        // resolved one.
+        .with_source_name(written_svc);
     if let Some(name) = node_name_str
         && !name.is_empty()
     {
@@ -370,6 +373,9 @@ unsafe fn service_server_register_impl(
         Ok(r) => r,
         Err(()) => return NROS_CPP_RET_INVALID_ARGUMENT,
     };
+    // The name as written, staged for a recording backend while the
+    // registration creates the endpoint under its resolved name.
+    let _written = nros_node::names::WrittenNameScope::enter(svc_str, resolved_svc.as_str());
     let svc_str = resolved_svc.as_str();
 
     use nros_node::config::DEFAULT_RX_BUF_SIZE as BUF;
@@ -626,11 +632,14 @@ pub unsafe extern "C" fn nros_cpp_service_client_create(
         Ok(r) => r,
         Err(()) => return NROS_CPP_RET_INVALID_ARGUMENT,
     };
-    let svc_str = resolved_svc.as_str();
+    let (written_svc, svc_str) = (svc_str, resolved_svc.as_str());
 
     let mut svc_info = ServiceInfo::new(svc_str, type_str, hash_str)
         .with_domain(ctx.domain_id)
-        .with_namespace(ns_str);
+        .with_namespace(ns_str)
+        // The name as written, for a recording backend; the wire name is the
+        // resolved one.
+        .with_source_name(written_svc);
     if let Some(name) = node_name_str
         && !name.is_empty()
     {
@@ -797,6 +806,9 @@ pub unsafe extern "C" fn nros_cpp_service_client_register(
         Ok(r) => r,
         Err(()) => return NROS_CPP_RET_INVALID_ARGUMENT,
     };
+    // The name as written, staged for a recording backend while the
+    // registration creates the endpoint under its resolved name.
+    let _written = nros_node::names::WrittenNameScope::enter(svc_str, resolved_svc.as_str());
     let svc_str = resolved_svc.as_str();
 
     use nros_node::config::DEFAULT_RX_BUF_SIZE as BUF;
