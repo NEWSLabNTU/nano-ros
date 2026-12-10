@@ -278,6 +278,11 @@ def self_test():
     expect("placeholder", "// each `Node::create_X<T>` and `foo_pkg`\n", 0)
     expect("string literal is not a comment", 'let s = "// `gone_fn`";\n', 0)
     expect("literal does not open a comment", 'let g = "/**"; let h = `gone_fn`;\n', 0)
+    # A raw string's quotes are not escaped: read as plain strings they pair
+    # with the next literal and swallow the comment between (#6270).
+    expect("raw string does not swallow a comment",
+           'let r = r#"one " quote"#;\n// `gone_fn`\nlet s = "x";\n', 1)
+    expect("raw string is not a comment", 'let r = r"// `gone_fn`";\n', 0)
     kc = ('config NROS_LIVE\n    int\n\nconfig NROS_OLD\n'
           '    int "Retired -- setting it stops the configure"\n    default -1\n')
     if live_kconfig_symbols(kc) != {"NROS_LIVE"}:

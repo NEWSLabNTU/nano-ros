@@ -1236,7 +1236,7 @@ impl BoardDescriptor {
     /// id (issue 0606), an `[image.*] board` never does
     /// ([`crate::orchestration::image::refuse_framework_board`]).
     ///
-    /// It also replaces what `attach_bundle_aliases` used to do by reading a
+    /// It also replaces what ~~`attach_bundle_aliases`~~ used to do by reading a
     /// bundle's `board.cmake` and pushing its `NROS_BOARD_ZEPHYR_ID` onto
     /// ANOTHER board's descriptor as an alias. That file is gone; this is the
     /// same capability, taken from the board's own descriptor.
@@ -2280,7 +2280,7 @@ impl BoardCatalog {
     ///
     /// * A BUNDLE board could not own a descriptor. `fvp-aemv8r-smp` lives at
     ///   `nros-board-zephyr/boards/fvp-aemv8r-smp/`, one level too deep, and
-    ///   resolved only because `attach_bundle_aliases` read its `board.cmake`
+    ///   resolved only because ~~`attach_bundle_aliases`~~ read its `board.cmake`
     ///   and pushed the bundle name onto the `zephyr` descriptor as an ALIAS.
     ///   The FVP board therefore had no descriptor at all — it borrowed one.
     ///   RFC-0064 R5 D4 deletes `board.cmake`, so the depth is a prerequisite.
@@ -3387,7 +3387,7 @@ mod tests {
     ///
     /// The depth is the point: before RFC-0064 R5 D2 this descriptor was
     /// invisible, and `fvp-aemv8r-smp` only resolved because
-    /// `attach_bundle_aliases` read its `board.cmake` and pushed the name onto
+    /// ~~`attach_bundle_aliases`~~ read its `board.cmake` and pushed the name onto
     /// the family descriptor as an alias.
     #[test]
     fn a_bundle_board_one_level_deeper_is_found() {
@@ -3625,7 +3625,7 @@ signature = "#[nros_board_stm32f4::entry]\nfn main() -> !"
                     assert_eq!(d.platform, PlatformKind::Zephyr);
                     // RFC-0064 R5: it lands on the FVP's OWN descriptor now.
                     // It used to land on the `zephyr` (native_sim) descriptor,
-                    // because `attach_bundle_aliases` read the bundle's
+                    // because ~~`attach_bundle_aliases`~~ read the bundle's
                     // `board.cmake` and pushed both these tokens onto it as
                     // aliases -- so the FVP board had no descriptor and
                     // borrowed one, and every fact about it that the borrowed

@@ -1778,9 +1778,13 @@ KNOWN_NAME_EXTS = (".h", ".hpp", ".c", ".cpp", ".rs", ".py", ".toml", ".cmake", 
 CODE_COMMENT_EXTS = (".h", ".hpp", ".c", ".cpp", ".rs")
 # String and character literals are matched FIRST, so a `/**` glob or a `//`
 # URL inside one does not open a comment: a literal `"/**"` in ros_args.rs
-# once swallowed 840 lines of code, hiding every test name below it.
+# once swallowed 840 lines of code, hiding every test name below it. A Rust
+# raw string (`r"…"`, `r#"…"#`, `br#"…"#`) is its own alternative, ahead of the
+# plain one: its quotes are not escaped, so read as plain strings they pair up
+# wrongly and a comment below reads as code (#6270's synthetic Cargo.lock did).
 CODE_COMMENT_RE = re.compile(
-    r"(\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\\n])')|//[^\n]*|/\*.*?\*/", re.S)
+    r"((?<![A-Za-z0-9_])b?r(#*)\".*?\"\2|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\\n])')"
+    r"|//[^\n]*|/\*.*?\*/", re.S)
 
 # A whole-line `#` comment in a recipe, manifest or cmake file. A trailing one
 # is left alone: telling it from a `#` inside a string needs that file's lexer.
