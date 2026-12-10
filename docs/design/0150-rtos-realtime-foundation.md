@@ -283,7 +283,7 @@ S2.R12 is how exclusion is enforced. The executor does not check group exclusion
 **Lemmas.**
 
 - **L2.1 One home.** Every callback has exactly one group, one task and one core (the last possibly through a reported degradation).
-Both lemmas below have two preconditions. **(P-group)** every mutually exclusive group lies in one level on one core (S2.R12). **(P-lock)** an executor-wide lock is held for one callback at a time, never across a whole dispatch pass. Where P-lock fails, blocking is a pass, not one callback (#6077).
+Both lemmas below have two preconditions. **(P-group)** every mutually exclusive group lies in one level on one core (S2.R12). **(P-lock)** an executor-wide lock is held for one callback at a time, never across a whole dispatch pass. Where P-lock fails, blocking is a pass, not one callback (#6077). W4 confirmed that every shipped runner (the FreeRTOS, NuttX and Zephyr runners and the Rust levels) sets the thread identity, and every multi-thread path holds the lock per callback, so P-lock holds for shipped images; #6077 applies only to a runner outside the tree.
 
 - **L2.2 No hidden concurrency.** Under P-group, two callbacks run at the same time only if they are on different cores, or at different levels on one core with one preempting the other, and they are not related by excl.
 - **L2.3 Single blocking.** Under P-group and P-lock, and fixed-priority preemption between levels on one core, a release of κ is blocked by at most one release of a callback κ' with NP(κ, κ') and κ' less urgent. So its blocking is at most B(κ) = max { C(κ') : NP(κ, κ'), κ' less urgent }. Under P-group, every excl pair shares a level, so the group part of NP is contained in the worker part, and the bound is preemption-threshold blocking.
@@ -412,7 +412,13 @@ Written by phase-601 W6 (S4: path ranking to callback urgency; S5: preemption le
 
 S7.R6 is the line between this document and rlm. rlm owns the composition of a chain: how reaction time and data age add up over input-triggered and timer-triggered steps (for timer boundaries the standard result is a period plus a response time per step: Davare et al. 2007; Dürr et al. 2019). nano-ros supplies only the per-step facts, measured on the RTOS. Becker et al. 2016 give the same terms for data age.
 
-**Executor read points.** A message that arrives just after a level's worker has collected its ready work waits for the next collection. If the nano-ros executor collects ready work once per pass, as the rclcpp executor does, then each step adds up to one pass of that level (Casini et al. 2019; Tang et al. 2020). Which semantics the executor has is a fact W4 confirms in the executor, the same way it answered the group-exclusion question. Until then S7.R1 assumes the pessimistic one and adds the pass.
+**Executor read points.** A message that arrives just after a level's worker has collected its ready work may wait for the next collection (Casini et al. 2019; Tang et al. 2020). W4 confirmed the nano-ros semantics in the executor (#6055). Under the defaults (direct semantics, trigger "any"), the worker re-picks after each callback, so an attributed arrival joins the pass it arrives in, and no extra pass is added. A step adds one pass of its level when the arrival cannot join mid-pass:
+- an XRCE or uORB slot, unless `reprobe_each_callback` is on (default off);
+- logical-execution-time semantics, or a narrow trigger;
+- a slot already run in this pass (each entry runs at most once per pass);
+- a gated slot (a sporadic budget, or a time-triggered window).
+
+S7.R1 decides this per callback from those facts, and adds the pass only where one applies.
 
 **Totality.** Every callback with a deadline reaches exactly one of S7.R1 to S7.R3 or S7.R5, then S7.R4 if a bound was computed. Every chain reaches S7.R6 or S7.R7. Every miss and drop requirement reaches S7.R8 or S7.R9.
 
