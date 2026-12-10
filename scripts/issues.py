@@ -49,7 +49,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts", "lib"))
 from issue_purpose import PURPOSES, purposes  # noqa: E402
-from issue_roles import ROLES  # noqa: E402
+from issue_roles import ROLES, defaults_in  # noqa: E402
 
 DIRS = [os.path.join(ROOT, "docs", "issues"),
         os.path.join(ROOT, "docs", "issues", "archived")]
@@ -160,7 +160,6 @@ def status_of(r, board):
 
 # Applied by the issue forms and by issue-triage.yml (phase-596 W12); a
 # maintainer's triage removes it.
-TRIAGE_LABEL = ROLES.triage
 
 
 def select(m, a):
@@ -206,7 +205,7 @@ def select(m, a):
         # The triage queue (phase-596 W12): open issues still labelled
         # `needs-triage`. Open only, whatever --all says: a closed issue
         # needs no first reply.
-        rows = [r for r in rows if r["state"] == "OPEN" and TRIAGE_LABEL in r["labels"]]
+        rows = [r for r in rows if r["state"] == "OPEN" and ROLES.triage in r["labels"]]
     if a.area:
         rows = [r for r in rows if any(ROLES.is_area(lb) and a.area.lower() in lb.lower()
                                        for lb in r["labels"])]
@@ -269,6 +268,11 @@ def mirror_main(a):
 
 
 def self_test(quiet=False):
+    with defaults_in(globals()):
+        return _self_test(quiet)
+
+
+def _self_test(quiet=False):
     """The mirror filters over a fixture mirror (phase-596 W11l), offline.
 
     Also run, quietly, before every query (check-gate-selftests): a filter
