@@ -1,0 +1,843 @@
+// RFC-0150 §6.3 and §6.5, phase-601 W13; S3.R8 (#6154) composes the curves.
+// Reviewed by the RFC owner on 2026-12-10, with §6.5 as the user ruled it.
+
+//! One delay and loss rule per transport component kind, and a hop's bound
+//! as the sum of its stages.
+//!
+//! A hop is the ordered stages a message meets from the publishing call to
+//! the subscriber's queue: the sender's `tx` components, the link, the
+//! receiver's `rx` components. The caller resolves every parameter first:
+//! knob values from the build, board facts, the link profile, and the
+//! response times the schedulability analysis computes. This module only
+//! applies the rules, so it holds no I/O and reads no profile.
+//!
+//! Each stage gives a delay interval `[δmin, δmax]` (or unbounded, with the
+//! reason), a loss, and, where its kind has one, a rate-latency service curve
+//! `β(t) = R·max(0, t − L)` (Le Boudec and Thiran 2001) that a hop-level
+//! composition can concatenate. A claim a stage cannot back is unbounded,
+//! never zero.
+//!
+//! | kind | δmin | δmax | curve |
+//! |---|---|---|---|
+//! | queue | 0 | 0: its wait is the next server's busy period | (∞, 0) |
+//! | server, task | Rmin | R | (∞, R) |
+//! | server, executor-polled | Rmin(io) | P + R(io) | (∞, P + R(io)) |
+//! | fragment | 0 | 0: it sets the frame count k | (∞, 0) |
+//! | link, point-to-point | typical wire bytes / B | FIFO busy period over every flow on the link | sole flow only |
+//! | retransmit | 0 | Σ of the lost rounds' times (the final attempt is the link stage) | (∞, δmax) |
+//! | relay | 0 | stated turnaround under load | (∞, turnaround) |
+//! | black box | stated min | stated max | (∞, max) |
+//!
+//! Loss is zero except: best effort over a link that states
+//! `max_consecutive_loss` n > 0 (lossy, n frames, so at most n messages), or
+//! that states none (unbounded); a retransmit whose round limit is below n;
+//! and a queue that overflows (overwrite-oldest or refuse-write). A blocking
+//! queue never loses, and instead reports the publisher's blocking.
+
+/// The time a byte count takes at `byte_rate` bytes a second, in µs,
+/// rounded up so a bound is never shortened by rounding.
+fn wire_us(bytes: u64, byte_rate: u64) -> u64 {
+    (bytes as u128 * 1_000_000).div_ceil(byte_rate as u128) as u64
+}
+
+/// A periodic or sporadic flow's arrival: at most `⌈(Δ + J) / T⌉` messages in
+/// any window of length Δ (S3's η).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Arrival {
+    pub period_us: u64,
+    pub jitter_us: u64,
+}
+
+impl Arrival {
+    pub fn eta(&self, window_us: u64) -> u64 {
+        (window_us + self.jitter_us).div_ceil(self.period_us.max(1))
+    }
+}
+
+/// Wire bytes per frame: `w · payload + c` (the link profile's `overhead`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Framing {
+    pub w: u64,
+    pub c: u64,
+}
+
+impl Framing {
+    pub fn wire(&self, payload: u64) -> u64 {
+        self.w * payload + self.c
+    }
+}
+
+/// The payload of each frame a message of `bytes` is cut into: `payload`
+/// bytes each but the last, or one frame when nothing fragments.
+pub fn frames(bytes: u64, payload: Option<u64>) -> Vec<u64> {
+    match payload {
+        Some(p) if p > 0 && bytes > p => {
+            let mut v = vec![p; (bytes / p) as usize];
+            if !bytes.is_multiple_of(p) {
+                v.push(bytes % p);
+            }
+            v
+        }
+        _ => vec![bytes],
+    }
+}
+
+/// A message stream on a link: its size and arrival.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Flow {
+    pub bytes: u64,
+    pub arrival: Arrival,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnFull {
+    OverwriteOldest,
+    RefuseWrite,
+    Block,
+}
+
+/// The time a lost round costs before the next attempt starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RoundTime {
+    /// The same every round: for XRCE, the heartbeat period plus the
+    /// heartbeat frame forward, the receiver's processing, the ACKNACK frame
+    /// back, and the resend.
+    Constant(u64),
+    /// Round i's time, growing (TCP's retransmission timeout backoff).
+    Backoff(Vec<u64>),
+}
+
+/// One stage, every parameter resolved. `None` is a fact nobody stated.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stage {
+    Queue {
+        on_full: OnFull,
+        depth: u64,
+    },
+    ServerTask {
+        r_us: Option<u64>,
+        rmin_us: u64,
+    },
+    ServerPolled {
+        /// The executor's spin period P.
+        period_us: Option<u64>,
+        /// The io pseudo-callback's S7 response time, from its periodic release.
+        r_io_us: Option<u64>,
+        rmin_io_us: u64,
+        /// The most messages one poll drains, n.
+        drain_per_poll: Option<u64>,
+    },
+    Fragment {
+        /// Message bytes a frame carries (`fragment.payload`).
+        payload: u64,
+    },
+    Link {
+        /// Payload-free byte rate B: bandwidth over the bits a byte costs.
+        byte_rate: Option<u64>,
+        worst: Option<Framing>,
+        typical: Option<Framing>,
+        /// The most consecutive frames the link loses; `None`: unstated.
+        max_consecutive_loss: Option<u64>,
+        /// Every OTHER flow on the link: the session's other topics and its
+        /// control frames. Empty: this hop is the link's sole flow.
+        others: Vec<Flow>,
+    },
+    Retransmit {
+        round: RoundTime,
+        /// The most rounds before the protocol gives up; `None`: no limit.
+        limit: Option<u64>,
+    },
+    Relay {
+        /// Its turnaround under its stated load; `None`: unbounded (§6.5).
+        turnaround_us: Option<u64>,
+    },
+    BlackBox {
+        min_us: u64,
+        max_us: Option<u64>,
+    },
+}
+
+impl Stage {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Stage::Queue { .. } => "queue",
+            Stage::ServerTask { .. } => "server (task)",
+            Stage::ServerPolled { .. } => "server (executor-polled)",
+            Stage::Fragment { .. } => "fragment",
+            Stage::Link { .. } => "link",
+            Stage::Retransmit { .. } => "retransmit",
+            Stage::Relay { .. } => "relay",
+            Stage::BlackBox { .. } => "black box",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Bound {
+    Us(u64),
+    Unbounded(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Loss {
+    None,
+    /// At most `messages` lost in a row (`m` of §6.5's (m, K)), and why.
+    Lossy {
+        messages: u64,
+        why: String,
+    },
+    Unbounded(String),
+}
+
+/// A rate-latency service curve: `rate` payload bytes a second after
+/// `latency_us`. `rate = None` is unlimited (a pure delay).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ServiceCurve {
+    pub rate: Option<f64>,
+    pub latency_us: u64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StageBound {
+    pub kind: &'static str,
+    pub dmin_us: u64,
+    pub dmax: Bound,
+    pub loss: Loss,
+    pub curve: Option<ServiceCurve>,
+    /// Preconditions the bound rests on, and any that fail (a finding).
+    pub findings: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct HopBound {
+    pub stages: Vec<StageBound>,
+    pub dmin_us: u64,
+    /// Σ δmax over the stages (S3), or the first stage's reason.
+    pub dmax: Bound,
+    /// Lossless only if every stage is.
+    pub loss: Vec<Loss>,
+}
+
+/// The message this hop carries, and how it arrives (S3.R1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HopInput {
+    pub bytes: u64,
+    pub arrival: Arrival,
+    /// True when the endpoint is reliable (a retransmit stage serves it).
+    pub reliable: bool,
+}
+
+/// The FIFO busy period of every flow on a link, in µs: the least t with
+/// `Σ_f η_f(t)·W_f / B ≤ t`. Every message queued in it is sent within it.
+fn busy_period_us(flows: &[(u64, Arrival)], byte_rate: u64) -> Option<u64> {
+    const HORIZON_US: u64 = 3_600_000_000;
+    let mut t: u64 = flows.iter().map(|(w, _)| wire_us(*w, byte_rate)).sum();
+    for _ in 0..10_000 {
+        let need = wire_us(
+            flows.iter().map(|(w, a)| a.eta(t).max(1) * w).sum(),
+            byte_rate,
+        );
+        if need <= t {
+            return Some(t);
+        }
+        if need > HORIZON_US {
+            return None;
+        }
+        t = need;
+    }
+    None
+}
+
+/// The bound of a hop: each stage's rule, summed in order (S3).
+pub fn hop_bound(input: &HopInput, stages: &[Stage]) -> HopBound {
+    // k: the frames this message is cut into, from the fragment stage.
+    let payload = stages.iter().find_map(|s| match s {
+        Stage::Fragment { payload } => Some(*payload),
+        _ => None,
+    });
+    let fr = frames(input.bytes, payload);
+    let k = fr.len() as u64;
+    // n: the link's stated loss, which a retransmit stage reads.
+    let link_loss = stages.iter().find_map(|s| match s {
+        Stage::Link {
+            max_consecutive_loss,
+            ..
+        } => Some(*max_consecutive_loss),
+        _ => None,
+    });
+    let mut out = Vec::new();
+    for (i, s) in stages.iter().enumerate() {
+        // The δmax of the next server: the window a queue must hold.
+        let next_server = stages[i + 1..].iter().find_map(|t| match t {
+            Stage::ServerTask { r_us, .. } => Some(*r_us),
+            Stage::ServerPolled {
+                period_us, r_io_us, ..
+            } => Some(period_us.zip(*r_io_us).map(|(p, r)| p + r)),
+            _ => None,
+        });
+        out.push(stage_bound(
+            input,
+            s,
+            &fr,
+            k,
+            link_loss.flatten(),
+            link_loss.is_some(),
+            next_server,
+        ));
+    }
+    let mut dmax = Bound::Us(0);
+    for b in &out {
+        dmax = match (dmax, &b.dmax) {
+            (Bound::Us(a), Bound::Us(x)) => Bound::Us(a + x),
+            (Bound::Unbounded(r), _) => Bound::Unbounded(r),
+            (_, Bound::Unbounded(r)) => Bound::Unbounded(format!("{}: {r}", b.kind)),
+        };
+    }
+    HopBound {
+        dmin_us: out.iter().map(|b| b.dmin_us).sum(),
+        dmax,
+        loss: out.iter().map(|b| b.loss.clone()).collect(),
+        stages: out,
+    }
+}
+
+fn stage_bound(
+    input: &HopInput,
+    s: &Stage,
+    fr: &[u64],
+    k: u64,
+    link_loss: Option<u64>,
+    has_link: bool,
+    next_server: Option<Option<u64>>,
+) -> StageBound {
+    let kind = s.kind();
+    let mut findings = Vec::new();
+    let delay = |us: u64| {
+        Some(ServiceCurve {
+            rate: None,
+            latency_us: us,
+        })
+    };
+    let (dmin_us, dmax, loss, curve) = match s {
+        Stage::Queue { on_full, depth } => {
+            // The queue's own guarantee is its loss: it holds what arrives
+            // while the next server is busy, η_in(δmax(server)) samples.
+            let loss = match next_server {
+                Some(Some(window)) if input.arrival.eta(window) <= *depth => Loss::None,
+                Some(Some(window)) => {
+                    let over = input.arrival.eta(window) - depth;
+                    match on_full {
+                        OnFull::Block => {
+                            findings.push(format!(
+                                "a full queue blocks the publisher: up to {over} sample(s) \
+                                 wait in the publishing call (a blocking term in its S7 R)"
+                            ));
+                            Loss::None
+                        }
+                        _ => Loss::Lossy {
+                            messages: over,
+                            why: format!(
+                                "{} sample(s) arrive while the next server is busy, against a \
+                                 depth of {depth}",
+                                input.arrival.eta(window)
+                            ),
+                        },
+                    }
+                }
+                Some(None) => Loss::Unbounded("the next server's response time is unknown".into()),
+                // No server after it: the next callback's S3.R7 decides.
+                None => Loss::None,
+            };
+            (0, Bound::Us(0), loss, delay(0))
+        }
+        Stage::ServerTask { r_us, rmin_us } => match r_us {
+            Some(r) => (*rmin_us, Bound::Us(*r), Loss::None, delay(*r)),
+            None => (
+                0,
+                Bound::Unbounded("S7 gives the task no response time".into()),
+                Loss::None,
+                None,
+            ),
+        },
+        Stage::ServerPolled {
+            period_us,
+            r_io_us,
+            rmin_io_us,
+            drain_per_poll,
+        } => match (period_us, r_io_us) {
+            (Some(p), Some(r)) => {
+                let window = p + r;
+                match drain_per_poll {
+                    Some(n) if input.arrival.eta(window) <= *n => {}
+                    Some(n) => findings.push(format!(
+                        "assumption fails: {} message(s) arrive within P + R(io) = {window} µs \
+                             but one poll drains {n}",
+                        input.arrival.eta(window)
+                    )),
+                    None => findings
+                        .push("assumption unstated: how many messages one poll drains".into()),
+                }
+                (*rmin_io_us, Bound::Us(window), Loss::None, delay(window))
+            }
+            _ => (
+                0,
+                Bound::Unbounded("the spin period or the io response time is unknown".into()),
+                Loss::None,
+                None,
+            ),
+        },
+        Stage::Fragment { .. } => (0, Bound::Us(0), Loss::None, delay(0)),
+        Stage::Link {
+            byte_rate,
+            worst,
+            typical,
+            max_consecutive_loss,
+            others,
+        } => {
+            let loss = if input.reliable {
+                // A retransmit stage answers for it.
+                Loss::None
+            } else {
+                match max_consecutive_loss {
+                    Some(0) => Loss::None,
+                    Some(n) => Loss::Lossy {
+                        messages: *n,
+                        why: format!(
+                            "best effort over a link that loses up to {n} frame(s) in a row; \
+                             one lost frame of the {k} loses its message"
+                        ),
+                    },
+                    None => Loss::Unbounded(
+                        "best effort over a link that states no max_consecutive_loss".into(),
+                    ),
+                }
+            };
+            match (byte_rate, worst) {
+                (Some(b), Some(w)) => {
+                    let wire_worst: u64 = fr.iter().map(|p| w.wire(*p)).sum();
+                    let wire_typ: u64 = fr.iter().map(|p| typical.unwrap_or(*w).wire(*p)).sum();
+                    let mut flows: Vec<(u64, Arrival)> = vec![(wire_worst, input.arrival)];
+                    for f in others {
+                        let wf = frames(f.bytes, if k > 1 { Some(fr[0]) } else { None })
+                            .iter()
+                            .map(|p| w.wire(*p))
+                            .sum();
+                        flows.push((wf, f.arrival));
+                    }
+                    let dmax = match busy_period_us(&flows, *b) {
+                        Some(t) => Bound::Us(t),
+                        None => Bound::Unbounded(
+                            "the flows on this link need more than it carries".into(),
+                        ),
+                    };
+                    // The service curve holds for this flow alone; with other
+                    // flows the hop keeps the per-stage sum.
+                    let curve = others.is_empty().then(|| {
+                        let p_max = fr.iter().copied().max().unwrap_or(0);
+                        ServiceCurve {
+                            rate: Some(
+                                *b as f64 * input.bytes as f64
+                                    / (w.w * input.bytes + k * w.c) as f64,
+                            ),
+                            latency_us: wire_us(w.wire(p_max), *b),
+                        }
+                    });
+                    (wire_us(wire_typ, *b), dmax, loss, curve)
+                }
+                _ => (
+                    0,
+                    Bound::Unbounded("the link states no bandwidth or no worst overhead".into()),
+                    loss,
+                    None,
+                ),
+            }
+        }
+        Stage::Retransmit { round, limit } => {
+            if !has_link {
+                findings.push("a retransmit stage with no link after it".into());
+            }
+            match link_loss {
+                None => (
+                    0,
+                    Bound::Unbounded(
+                        "the link states no max_consecutive_loss, so a reliable message is \
+                         eventually delivered, not delivered in time"
+                            .into(),
+                    ),
+                    Loss::None,
+                    None,
+                ),
+                Some(n) => {
+                    let rounds = limit.map_or(n, |r| n.min(r));
+                    let us = match round {
+                        RoundTime::Constant(t) => Some(rounds * t),
+                        RoundTime::Backoff(v) if v.len() as u64 >= rounds => {
+                            Some(v[..rounds as usize].iter().sum())
+                        }
+                        RoundTime::Backoff(_) => None,
+                    };
+                    let loss = match limit {
+                        Some(r) if n > *r => Loss::Lossy {
+                            messages: n - r,
+                            why: format!(
+                                "the link loses up to {n} frame(s) in a row and the protocol \
+                                 gives up after {r} round(s)"
+                            ),
+                        },
+                        _ => Loss::None,
+                    };
+                    match us {
+                        Some(us) => (0, Bound::Us(us), loss, delay(us)),
+                        None => (
+                            0,
+                            Bound::Unbounded(format!(
+                                "the backoff states fewer than {rounds} rounds"
+                            )),
+                            loss,
+                            None,
+                        ),
+                    }
+                }
+            }
+        }
+        Stage::Relay { turnaround_us } => match turnaround_us {
+            Some(t) => (0, Bound::Us(*t), Loss::None, delay(*t)),
+            None => (
+                0,
+                Bound::Unbounded("the relay states no turnaround under load".into()),
+                Loss::None,
+                None,
+            ),
+        },
+        Stage::BlackBox { min_us, max_us } => match max_us {
+            Some(m) => (*min_us, Bound::Us(*m), Loss::None, delay(*m)),
+            None => (
+                *min_us,
+                Bound::Unbounded("the component states no delay_max".into()),
+                Loss::None,
+                None,
+            ),
+        },
+    };
+    StageBound {
+        kind,
+        dmin_us,
+        dmax,
+        loss,
+        curve,
+        findings,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const B_115200_8N1: u64 = 11_520; // 115200 baud, 10 bits a byte
+    // The XRCE stream-framed serial link: worst 2p + 29, typical p + 15
+    // (8 bytes of message header and FRAGMENT subheader in c).
+    const XRCE_WORST: Framing = Framing { w: 2, c: 29 };
+    const XRCE_TYPICAL: Framing = Framing { w: 1, c: 15 };
+
+    fn xrce_link(others: Vec<Flow>, loss: Option<u64>) -> Stage {
+        Stage::Link {
+            byte_rate: Some(B_115200_8N1),
+            worst: Some(XRCE_WORST),
+            typical: Some(XRCE_TYPICAL),
+            max_consecutive_loss: loss,
+            others,
+        }
+    }
+
+    fn input(bytes: u64) -> HopInput {
+        HopInput {
+            bytes,
+            arrival: Arrival {
+                period_us: 100_000,
+                jitter_us: 0,
+            },
+            reliable: true,
+        }
+    }
+
+    #[test]
+    fn a_message_is_cut_into_payload_sized_frames() {
+        assert_eq!(frames(300, Some(120)), [120, 120, 60]);
+        assert_eq!(frames(240, Some(120)), [120, 120]);
+        assert_eq!(frames(100, Some(120)), [100]);
+        assert_eq!(frames(300, None), [300]);
+    }
+
+    // Golden, computed by hand: one 300-byte sample over XRCE's framed serial
+    // at 115200 8N1, MTU 128, so 120 payload bytes a frame: k = 3 frames of
+    // 120, 120, 60. Worst wire bytes 269 + 269 + 149 = 687, at 11,520 B/s
+    // 59,636 µs (687 / 11520 s = 59.6354 ms, rounded up). Typical
+    // 135 + 135 + 75 = 345 bytes, 29,948 µs.
+    #[test]
+    fn golden_the_link_stage_of_one_xrce_sample() {
+        let h = hop_bound(
+            &input(300),
+            &[Stage::Fragment { payload: 120 }, xrce_link(vec![], Some(1))],
+        );
+        let link = &h.stages[1];
+        assert_eq!(link.dmax, Bound::Us(59_636));
+        assert_eq!(link.dmin_us, 29_948);
+        assert_eq!(h.dmax, Bound::Us(59_636));
+    }
+
+    // Golden: the whole XRCE reliable hop to the agent, by hand.
+    // queue 0 + fragment 0 + retransmit (n = 1 lost round of 100 ms heartbeat
+    // + 2 ms heartbeat frame + 1 ms processing + 2 ms ACKNACK + 59.636 ms
+    // resend = 164,636 µs) + link 59,636 + agent turnaround 2,000
+    // = 226,272 µs. The receive side is the next hop.
+    #[test]
+    fn golden_an_xrce_reliable_hop_to_the_agent() {
+        let round = 100_000 + 2_000 + 1_000 + 2_000 + 59_636;
+        let h = hop_bound(
+            &input(300),
+            &[
+                Stage::Queue {
+                    on_full: OnFull::RefuseWrite,
+                    depth: 16,
+                },
+                Stage::Fragment { payload: 120 },
+                Stage::Retransmit {
+                    round: RoundTime::Constant(round),
+                    limit: None,
+                },
+                xrce_link(vec![], Some(1)),
+                Stage::Relay {
+                    turnaround_us: Some(2_000),
+                },
+            ],
+        );
+        assert_eq!(h.dmax, Bound::Us(164_636 + 59_636 + 2_000));
+        assert!(h.loss.iter().all(|l| *l == Loss::None));
+    }
+
+    #[test]
+    fn a_reliable_hop_over_a_link_with_no_loss_fact_is_unbounded() {
+        let h = hop_bound(
+            &input(300),
+            &[
+                Stage::Retransmit {
+                    round: RoundTime::Constant(100_000),
+                    limit: None,
+                },
+                xrce_link(vec![], None),
+            ],
+        );
+        assert!(matches!(h.dmax, Bound::Unbounded(ref r) if r.contains("max_consecutive_loss")));
+    }
+
+    #[test]
+    fn a_round_limit_below_the_link_loss_is_lossy() {
+        let h = hop_bound(
+            &input(10),
+            &[
+                Stage::Retransmit {
+                    round: RoundTime::Constant(10),
+                    limit: Some(2),
+                },
+                xrce_link(vec![], Some(5)),
+            ],
+        );
+        assert_eq!(h.stages[0].dmax, Bound::Us(20));
+        assert!(matches!(h.loss[0], Loss::Lossy { messages: 3, .. }));
+    }
+
+    #[test]
+    fn backoff_sums_the_lost_rounds() {
+        let h = hop_bound(
+            &input(10),
+            &[
+                Stage::Retransmit {
+                    round: RoundTime::Backoff(vec![200, 400, 800]),
+                    limit: None,
+                },
+                xrce_link(vec![], Some(2)),
+            ],
+        );
+        assert_eq!(h.stages[0].dmax, Bound::Us(600));
+    }
+
+    #[test]
+    fn best_effort_loss_follows_the_link() {
+        let be = HopInput {
+            reliable: false,
+            ..input(300)
+        };
+        let lossy = hop_bound(&be, &[xrce_link(vec![], Some(2))]);
+        assert!(matches!(lossy.loss[0], Loss::Lossy { messages: 2, .. }));
+        let clean = hop_bound(&be, &[xrce_link(vec![], Some(0))]);
+        assert_eq!(clean.loss[0], Loss::None);
+        let unknown = hop_bound(&be, &[xrce_link(vec![], None)]);
+        assert!(matches!(unknown.loss[0], Loss::Unbounded(_)));
+    }
+
+    // The link is shared by every flow of the session: a sample waits behind
+    // the others' frames. This topic at 10 Hz plus another 300-byte topic at
+    // 1 Hz, by hand: the busy period starts at 59,636 x 2 = 119,272 µs; in it
+    // arrive 2 of ours and 1 of the other, 3 x 687 = 2,061 wire bytes =
+    // 178,907 µs; in that window still 2 and 1, so the busy period is
+    // 178,907 µs, three times one sample's 59,636.
+    #[test]
+    fn a_link_bound_covers_every_flow_on_the_session() {
+        let other = Flow {
+            bytes: 300,
+            arrival: Arrival {
+                period_us: 1_000_000,
+                jitter_us: 0,
+            },
+        };
+        let h = hop_bound(
+            &input(300),
+            &[
+                Stage::Fragment { payload: 120 },
+                xrce_link(vec![other], Some(1)),
+            ],
+        );
+        assert_eq!(h.stages[1].dmax, Bound::Us(178_907));
+        assert_eq!(
+            h.stages[1].curve, None,
+            "a shared link offers no per-flow curve"
+        );
+    }
+
+    #[test]
+    fn an_overloaded_link_is_unbounded() {
+        let fast = Arrival {
+            period_us: 10_000,
+            jitter_us: 0,
+        };
+        let h = hop_bound(
+            &HopInput {
+                arrival: fast,
+                ..input(300)
+            },
+            &[Stage::Fragment { payload: 120 }, xrce_link(vec![], Some(1))],
+        );
+        assert!(
+            matches!(h.dmax, Bound::Unbounded(_)),
+            "687 B every 10 ms is 68,700 B/s against 11,520"
+        );
+    }
+
+    // RFC owner's soundness check (2026-12-10): the curve charges framing per
+    // MESSAGE, so a burst of N messages is never served sooner than the wire
+    // allows. A two-message burst: σ = 2b; the curve's bound σ/R + L must be at
+    // least the time to send both on the wire.
+    #[test]
+    fn the_link_curve_bounds_a_two_message_burst() {
+        let h = hop_bound(
+            &input(300),
+            &[Stage::Fragment { payload: 120 }, xrce_link(vec![], Some(1))],
+        );
+        let c = h.stages[1].curve.unwrap();
+        let rate = c.rate.unwrap();
+        for n in 1..=4u64 {
+            let sigma = (n * 300) as f64;
+            let curve_bound_us = sigma / rate * 1e6 + c.latency_us as f64;
+            let wire_us = (n * 687) as f64 / B_115200_8N1 as f64 * 1e6;
+            assert!(
+                curve_bound_us >= wire_us,
+                "n = {n}: {curve_bound_us} < {wire_us}"
+            );
+        }
+        // R = B·b / (w·b + k·c) = 11520·300 / (600 + 87) payload B/s.
+        assert!((rate - 11_520.0 * 300.0 / 687.0).abs() < 1e-6);
+        // L = one worst frame, 269 B.
+        assert_eq!(c.latency_us, 23_351);
+    }
+
+    #[test]
+    fn an_executor_polled_server_waits_a_spin_and_its_response() {
+        let polled = |n| Stage::ServerPolled {
+            period_us: Some(10_000),
+            r_io_us: Some(1_500),
+            rmin_io_us: 500,
+            drain_per_poll: Some(n),
+        };
+        let ok = hop_bound(&input(10), &[polled(1)]);
+        assert_eq!(ok.dmax, Bound::Us(11_500));
+        assert_eq!(ok.dmin_us, 500);
+        assert!(ok.stages[0].findings.is_empty());
+        let burst = HopInput {
+            arrival: Arrival {
+                period_us: 1_000,
+                jitter_us: 0,
+            },
+            ..input(10)
+        };
+        let over = hop_bound(&burst, &[polled(1)]);
+        assert!(over.stages[0].findings[0].contains("assumption fails"));
+    }
+
+    #[test]
+    fn a_queue_loses_what_its_server_cannot_drain_in_time() {
+        let fast = HopInput {
+            arrival: Arrival {
+                period_us: 1_000,
+                jitter_us: 0,
+            },
+            ..input(10)
+        };
+        let server = Stage::ServerTask {
+            r_us: Some(5_000),
+            rmin_us: 0,
+        };
+        let shallow = hop_bound(
+            &fast,
+            &[
+                Stage::Queue {
+                    on_full: OnFull::OverwriteOldest,
+                    depth: 2,
+                },
+                server.clone(),
+            ],
+        );
+        assert!(matches!(shallow.loss[0], Loss::Lossy { messages: 3, .. }));
+        let deep = hop_bound(
+            &fast,
+            &[
+                Stage::Queue {
+                    on_full: OnFull::RefuseWrite,
+                    depth: 5,
+                },
+                server.clone(),
+            ],
+        );
+        assert_eq!(deep.loss[0], Loss::None);
+        let block = hop_bound(
+            &fast,
+            &[
+                Stage::Queue {
+                    on_full: OnFull::Block,
+                    depth: 2,
+                },
+                server,
+            ],
+        );
+        assert_eq!(block.loss[0], Loss::None);
+        assert!(block.stages[0].findings[0].contains("blocks the publisher"));
+    }
+
+    #[test]
+    fn an_unstated_relay_or_black_box_is_unbounded_never_zero() {
+        let h = hop_bound(
+            &input(10),
+            &[Stage::Relay {
+                turnaround_us: None,
+            }],
+        );
+        assert!(matches!(h.dmax, Bound::Unbounded(_)));
+        let h = hop_bound(
+            &input(10),
+            &[Stage::BlackBox {
+                min_us: 1,
+                max_us: None,
+            }],
+        );
+        assert!(matches!(h.dmax, Bound::Unbounded(_)));
+    }
+}

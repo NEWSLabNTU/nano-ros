@@ -765,8 +765,8 @@ This extends what exists: each backend already states the policies it honours (`
 ### 6.5 Shared media, relays and loss (ruled)
 
 - **A shared medium is one resource.** A CAN bus or an Ethernet segment carries many hops, some from other images, and their frames interfere. The link component takes its kind's arbitration analysis (for CAN, response-time analysis over every frame identifier, Davis, Burns, Bril and Lukkien 2007; for switched Ethernet, network calculus) over every flow the system declares on that medium, plus background traffic the integrator states as an arrival curve. With no statement of background traffic, the medium is unbounded. So transport analysis runs at system scope, across images, which the system build already resolves.
-- **Relays are unbounded unless stated.** The zenoh router and the XRCE agent are outside the analysis; a hop through one is bounded only when the deployment states the relay's facts.
-- **Loss is (m, K) everywhere**, so lost messages and deadline misses compose by one rule (weakly-hard constraints, Bernat, Burns and Llamosí 2001; a lost packet is a miss in networked control). A reliable stage gives zero loss only when the link states its most consecutive losses and that is within the retransmission rounds; its delay then grows by up to that many timeouts. Without that fact, "reliable" means eventually delivered, not delivered in time, and the profile says so. The delivered rate of a topic is at least the publisher's rate times 1 − m/K, composed over the hops.
+- **Relays are unbounded unless stated.** The zenoh router and the XRCE agent are outside the analysis; a hop through one is bounded only when the deployment states the relay's turnaround, and that turnaround must hold under the relay's stated load, since a relay serves every client.
+- **Loss is (m, K) everywhere**, so lost messages and deadline misses compose by one rule (weakly-hard constraints, Bernat, Burns and Llamosí 2001; a lost packet is a miss in networked control). A reliable stage gives zero loss only when the link states its most consecutive losses and that is within the retransmission rounds; its delay then grows by up to that many timeouts. Without that fact, "reliable" means eventually delivered, not delivered in time, and the profile says so. Best effort is lossless only over a link that states n = 0; over a link that states n > 0 it is lossy by up to n frames in a row, and one lost frame loses its message, so frame loss (n, K_f) is at best message loss (n, ⌊K_f/k⌋) for a message of k frames. The delivered rate of a topic is at least the publisher's rate times 1 − m/K, composed over the hops.
 
 ### 6.6 Below QoS: system configuration, read from the build (ruled)
 
@@ -775,6 +775,24 @@ What lies below QoS (heartbeat period, retransmission rounds, batching, history 
 ### 6.7 Evidence and conformance tests (accepted for now)
 
 Every claim in a profile carries its evidence: **declared** (the author states it), **tested** (a conformance test passes on QEMU) or **measured** (checked on the target board). One generic harness drives any component through its interface: it measures the largest delay under load, the loss under injected link loss, and each task's cost. User transports earn evidence the same way shipped ones do. A safety image accepts only tested or measured claims; elsewhere a declared claim is used and every verdict resting on it is tagged (P3).
+
+### 6.7a The rule for each component kind (W13)
+
+Each white-box kind of 6.3 has one rule from a message of b bytes arriving as η (S3.R1) to a delay interval, a loss and, where it has one, a rate-latency service curve β(t) = R·max(0, t − L) for S3.R8. A message is cut into k = ⌈b / payload⌉ frames, payload being the message bytes a frame carries after the protocol's own header (`fragment.payload`). B is the link's byte rate: its bandwidth over the bits a byte costs on the wire (10 on an 8N1 UART). Code: `nros-orchestration-ir::transport_delay`, with hand-computed goldens.
+
+| Kind | δmin | δmax | Curve (R, L) | Unbounded when |
+|---|---|---|---|---|
+| queue | 0 | 0: its wait is the next server's busy period, so its guarantee is its loss: η_in(δmax(server)) ≤ depth, else overwrite-oldest and refuse-write lose the excess and block pushes back on the publisher (a blocking term in its S7 R) | (∞, 0) | the next server's δmax is |
+| server, task | Rmin | R from S7, which covers its own backlog through the busy period | (∞, R) | S7 gives no R |
+| server, executor-polled | Rmin(io) | P + R(io): a message landing just after a poll waits a spin period P, then the io pseudo-callback's response, measured from its periodic release. Assumes η_in(P + R(io)) ≤ n, the messages one poll drains | (∞, P + R(io)) | P or R(io) is unknown |
+| fragment | 0 | 0: it sets k | (∞, 0) | – |
+| link, point-to-point | typical wire bytes / B | the FIFO busy period over every flow the link carries: the session's other topics and its control frames, not this hop alone | sole flow only: R = B·b / (w·b + k·c), L = (w·p_max + c) / B, for worst wire bytes w·p + c a frame | bandwidth or worst overhead is unstated, or the flows need more than B |
+| link, shared | the medium's analysis (6.5) | | none: the hop keeps the per-stage sum | no background traffic is stated |
+| retransmit | 0 | the lost rounds' time: n rounds of the round time (the timeout or heartbeat period, the control frames each way, the receiver's processing and the resend), or Σ_{i<n} RTO_i under backoff; the final, successful attempt is the link stage, listed after it once | (∞, δmax) | the link states no max_consecutive_loss n |
+| relay | 0 | its stated turnaround under load | (∞, turnaround) | the turnaround is unstated |
+| black box | stated δmin | stated δmax | (∞, δmax) | δmax is unstated |
+
+The link's curve charges the framing per message, so a burst of several messages is never served faster than the wire carries it. The hop's δmax is the stages' sum (S3); S3.R8 composes their curves when every stage states one.
 
 ### 6.8 How the derivation uses it
 
