@@ -610,6 +610,15 @@ pub struct SyncArgs {
     #[arg(long)]
     pub no_metadata: bool,
 
+    /// Probe again every component whose probe failed on an earlier sync.
+    ///
+    /// A failure is remembered (`<node>.json.unprobeable` beside the sidecar)
+    /// until the package, the runtime or the CLI changes. Use this when the
+    /// cause was elsewhere, such as an installed ROS package or the toolchain.
+    // #5499.
+    #[arg(long, conflicts_with = "no_metadata")]
+    pub reprobe: bool,
+
     /// The nano-ros SDK root the probes and board lookups read.
     ///
     /// Defaults to a walk-up from the workspace, then this `nros` binary's own
@@ -4895,6 +4904,7 @@ pub fn run_sync(args: SyncArgs) -> Result<()> {
             &ws_root,
             nano_ros_for_probes,
             no_metadata,
+            args.reprobe,
             verbose,
             args.model_dir.as_deref(),
         )?;
@@ -5073,6 +5083,7 @@ pub fn run_sync(args: SyncArgs) -> Result<()> {
         &ws_root,
         nano_ros_path.clone(),
         no_metadata,
+        args.reprobe,
         verbose,
         args.model_dir.as_deref(),
     )?;
@@ -5242,6 +5253,7 @@ fn refresh_source_metadata(
     ws_root: &Path,
     nano_ros_path: Option<PathBuf>,
     no_metadata: bool,
+    reprobe: bool,
     verbose: bool,
     model_dir: Option<&Path>,
 ) -> Result<crate::orchestration::metadata_refresh::RefreshReport> {
@@ -5261,6 +5273,11 @@ fn refresh_source_metadata(
     }
     if no_metadata {
         return Ok(Default::default());
+    }
+    if reprobe {
+        for marker in crate::orchestration::metadata_refresh::forget_recorded_failures(ws_root)? {
+            println!("sync: --reprobe: forgot {}", marker.display());
+        }
     }
     let report = crate::orchestration::metadata_refresh::refresh_stale_sidecars(
         ws_root,

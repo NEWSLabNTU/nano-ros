@@ -637,6 +637,11 @@ Options:
           
           The refresh compiles a host probe per Node pkg, which is the slow part of a cold sync; skipping it leaves any existing sidecars untouched and makes bakes fall back to the SystemModel's entity lower bound.
 
+      --reprobe
+          Probe again every component whose probe failed on an earlier sync.
+          
+          A failure is remembered (`<node>.json.unprobeable` beside the sidecar) until the package, the runtime or the CLI changes. Use this when the cause was elsewhere, such as an installed ROS package or the toolchain.
+
       --nano-ros-path <NANO_ROS_PATH>
           The nano-ros SDK root the probes and board lookups read.
           

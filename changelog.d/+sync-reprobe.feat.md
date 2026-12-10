@@ -1,0 +1,1 @@
+`nros sync --reprobe` probes again every component whose metadata probe failed on an earlier sync. A failure is remembered until the package, the runtime or the CLI changes. When the cause was elsewhere, such as an installed ROS package or the toolchain, a sync used to keep reporting the old failure until the marker file was deleted by hand.
