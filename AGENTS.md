@@ -385,6 +385,11 @@ files from before the migration, frozen: never write a new one.
   - **Owner**, the session name `/claim <session name>` wrote; `/release`
     clears it.
 
+  Board Status moves only through the automation, which needs no project
+  scope: `/claim` sets In progress, a PR whose body says `Closes #N` sets In
+  review within one 10-minute sweep, and the merge sets Done. A hand-set
+  Status is overwritten by the next sweep.
+
   The board is created once, by a maintainer, with
   `scripts/issues/board-create.py --apply --create`. It prints the board's
   number at once: set it as the repository variable `NROS_BOARD_NUMBER`, and
