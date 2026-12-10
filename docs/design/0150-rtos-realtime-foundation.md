@@ -686,7 +686,7 @@ Each decision below states what was chosen, the alternatives, the argument that 
 3. *Against (b).* Treating a node as one group is sound but over-serialises: a node that declares a reentrant group, or two exclusive groups, for independent work loses the concurrency its author asked for, and every callback of the node blocks every other. It is strictly more pessimistic than modelling the declared groups.
 4. *Against (c), for now.* A lock per group checked at dispatch lets members sit on different levels, but a lock shared across priority levels needs a resource protocol to bound blocking and avoid priority inversion: the stack resource policy (Baker 1991) or priority ceilings. The executor implements neither (W4 confirmed it never checks exclusion at dispatch, #6055). Keeping a group on one level gets exclusion with no new mechanism, because one worker runs a level and runs callbacks to completion. Its blocking term is exactly the preemption-threshold one, which is already analysed. So S2.R12 is the smallest construction that is correct today.
 
-**Cost accepted.** All members of a group run at its most urgent member's rank, which promotes the less urgent members and adds interference to other work. (c) with a ceiling protocol would remove that cost, at the price of implementing the protocol in the executor; it is the natural refinement if measurements show the promotion matters.
+**Cost accepted.** All members of a group run at its most urgent member's rank, which promotes the less urgent members and adds interference to other work. (c) with a ceiling protocol removes that cost at the price of an executor mechanism; it is designed as Option A (9.16) and adopted when a worked example shows the promotion causing a miss.
 
 ### 9.3 Preemption levels: preemption threshold, not one task per callback or one task for all
 
@@ -788,13 +788,107 @@ Each decision below states what was chosen, the alternatives, the argument that 
 
 **Argument.** Global fixed-priority analysis is far more pessimistic and less mature, and nano-ros runs one executor per core (RFC-0108 D5) on kernels whose multicore support is per-task affinity. Partitioning matches the construct and reduces analysis to the uniprocessor case, which is exact.
 
-**Cost accepted.** Partitioning can waste capacity. **There is no placement algorithm yet**: S2 takes placement from the authored task's core. A bin-packing heuristic guided by the analysis is open work.
+**Cost accepted.** Partitioning can waste capacity, and placing callbacks well is bin packing, which no fast rule solves optimally. S2.R13 (9.15) derives placement with an analysis-gated heuristic; a unit it cannot place is reported as not found, not as infeasible.
 
 ### 9.14 Where the argument is weakest
 
-1. **The order comes from a heuristic.** rlm's chain-aware ranking is a heuristic, not an optimal priority assignment. S5 merges levels for feasibility but never reorders them, so a set that some other order could schedule may be reported as missing. A search over priority orders (Audsley's optimal priority assignment, where the test permits it) when the chain-aware order fails would close this gap.
-2. **Promotion by group (9.2)** costs interference that a ceiling protocol could avoid.
-3. **Holistic jitter (9.6)** and **summing hop delays** (6.8) are pessimistic.
-4. **EDF levels have no verdict (9.4)**, and **placement is authored, not derived (9.13)**.
+1. **The order comes from a heuristic.** rlm's chain-aware ranking is not an optimal priority assignment, and S5 merges levels but never reorders them. Closed by S5.R12 (9.15).
+2. **Promotion by group (9.2)** costs interference that a ceiling protocol could avoid. Designed as Option A (9.16).
+3. **Holistic jitter (9.6)** and **summing hop delays** (6.8) are pessimistic. Hop delays are closed by S3.R8 (9.15); chain jitter is deferred (9.17), and Option B removes it for chains that adopt logical execution time.
+4. **EDF levels have no verdict (9.4)**: still open.
+5. **Placement was authored, not derived (9.13).** Closed by S2.R13 (9.15).
+6. **Everything rests on measured execution times (A1).** Run-time budgets and monitoring cover an underestimate today; Option C (9.16) makes the "by construction" verdict itself survive one.
 
 Each of these is a loss of optimality, never of soundness: the design refuses or over-estimates, and never under-estimates.
+
+### 9.15 Adopted refinements (ruled 2026-12-10)
+
+Three of the weaknesses in 9.14 have a better design that costs little, and the user adopted them. Each is a rule of its step. S5.R12 joins section 3.5 when W6 writes S4 to S6 there.
+
+#### S5.R12 — Search for a feasible level order when the chain-aware order fails
+
+```
+  S7 reports a miss with the chain-aware level order
+ ───────────────────────────────────────────────────────  [S5.R12]
+  order the levels by Audsley's assignment, lowest priority first:
+    at each position, among the unplaced levels whose members all meet their deadlines
+    with every other unplaced level above them, place the one the chain-aware order ranks least urgent;
+  if some position has no candidate, the set is unschedulable for these levels: S7's misses stand
+```
+
+**Why it is optimal.** Audsley's assignment finds a feasible priority order whenever one exists, provided the schedulability test of a unit depends only on the *sets* of units above and below it, not on their order (Audsley 2001; Davis and Burns 2011). Here the unit is a level. A level's response times depend on the interference from the set of more urgent levels (a sum, which does not depend on their order) and on blocking that comes from its own members and, through the executor lock, from the set of less urgent levels (a maximum, which does not depend on their order either). So the test is compatible, and the search is optimal for the given level membership.
+
+**Why it keeps the chain order where it can.** Audsley's assignment stays optimal whichever feasible candidate it picks at each position. Picking the one the chain-aware order ranks least urgent therefore costs no feasibility, and reproduces the chain-aware order exactly when that order is feasible.
+
+**Interaction with merging.** S5 merges bands assuming an order. When S5.R12 reorders, S5 runs once more on the new order: merging can only reduce the number of levels, and the reordered set was already feasible, so the result stays feasible.
+
+**Cost.** Build-time search over at most `max_levels` positions, run only when the default order misses. A reordering can lengthen a chain; S7 re-checks every chain, and the report names each level that moved and the chains it lengthened.
+
+#### S3.R8 — Compose a hop's stages before bounding its delay
+
+```
+  every stage of hop h states a rate-latency service curve (rate R_i, latency T_i),
+  and the input to h has a token-bucket arrival curve (burst σ, rate ρ ≤ min_i R_i)
+ ───────────────────────────────────────────────────────  [S3.R8]
+  δmax(h) = Σ_i T_i + σ / min_i R_i                       (the stages' curves concatenated: pay the burst once)
+  otherwise:  δmax(h) = Σ_i δmax(stage i)                 (the per-stage sum of S3)
+```
+
+**Why it is tighter, and still sound.** Bounding each stage separately charges the input burst at every stage, and each stage's output burst grows by its own delay, so the sum counts the burst once per stage. Concatenating the stages' service curves first gives one service curve for the whole hop, rate min R_i and latency Σ T_i, which is itself a valid service curve for the hop, and the burst is charged once (Le Boudec and Thiran 2001, "pay bursts only once"). The bound is never worse than the sum and is equally sound.
+
+**Arrival curve.** A sporadic or periodic publisher of messages of at most b bytes, period T and jitter J has the token bucket σ = b·(1 + ⌈J/T⌉), ρ = b/T. A stage that states no service curve keeps the hop on the per-stage sum, so nothing is assumed.
+
+**Cost.** A component kind states its service curve, where it has one (6.3). That is a profile field, not a mechanism.
+
+#### S2.R13 — Derive placement on multicore targets
+
+```
+  a callback, or a whole mutually exclusive group, has no authored core,  the target has n_cores > 1
+ ───────────────────────────────────────────────────────  [S2.R13]
+  place the authored units first; then the rest, most urgent first and, at equal urgency, largest C/T first:
+    try the cores from least to most utilised;  accept the first core on which S7 still passes
+    for every unit already placed there;
+  if no core accepts a unit:  finding "no placement found", naming it
+```
+
+**Why this rule.** Partitioned placement is bin packing, which is NP-hard, so no fast rule is optimal. Ordering by urgency places the units whose deadlines are tightest while every core still has slack, and choosing the least-utilised core first leaves each core room for later units. Accepting a core only when the response-time analysis still passes makes every accepted placement schedulable by construction, not just within a utilisation bound. Analysis-gated decreasing-order heuristics are the established approach for partitioned fixed priority (surveyed by Davis and Burns 2011). Keeping an exclusive group whole is required by S2.R12.
+
+**What a failure means.** The finding says no placement was *found*. It does not say none exists, because the heuristic is not complete. The report gives the unit and each core's reason, so an integrator can pin a unit by hand.
+
+**Cost.** One incremental S7 run per unit and core tried. `SchedCaps.n_cores` must be read from the board, which W6 already lists.
+
+### 9.16 Designed options, adopted when their trigger fires
+
+These three are designed now, so the step that needs them can be taken without rework. Each is adopted only when its trigger is met.
+
+#### Option A — A ceiling protocol for exclusive groups
+
+**Trigger.** A worked example (W5) or a target trace (W8) where S2.R12's promotion makes a callback miss, and the ceiling protocol would meet it.
+
+**Design.** Each mutually exclusive group is a resource whose ceiling is the level of its most urgent member. Each member runs at its own level. Each core keeps a system ceiling: the highest ceiling of any group with a member running. A job may start only if its level is above the system ceiling (the stack resource policy, Baker 1991). S2.R12 becomes: a group is one resource with its ceiling, and members may sit on different levels of one core. A group is still never split across cores.
+
+**What it changes in the analysis.** A long, less urgent member's cost to mid-level work changes from interference, charged on every release in the busy period, to blocking, charged at most once. The blocking term becomes B(κ) = max C over members of groups whose ceiling is at or above κ's level, from less urgent levels. Mid-level work is still blocked while the member runs, because its critical section is the whole callback, so the gain is real only when the member is long and frequent relative to mid-level deadlines.
+
+**Cost.** System-ceiling tracking per core in the executor, with a proof that it composes with the level workers.
+
+#### Option B — Logical execution time for chains that need determinism
+
+**Trigger.** A chain with a data-age requirement, or a stated need for deterministic timing, on a safety image. The contract needs a key to say it, which is a proposal to rlm.
+
+**Design.** Each path on such a chain runs under logical-execution-time semantics: it reads its inputs at its release and publishes at its release plus a fixed interval Λ, at least its response-time bound R. The executor already provides these semantics.
+
+**What it changes in the analysis.** Each step's output is released at fixed instants, so its output jitter is zero. S3's fixed point then has nothing to iterate on that chain, and its data age is exact: the sum of the intervals plus the sampling delays. It is also immune to response-time variation, since an early finish changes nothing observable. This is the standard answer for cause-effect chains in automotive software.
+
+**Cost.** Higher average latency, since every step takes its full interval Λ. Missing Λ becomes a deadline miss, which S8 must assure like any other.
+
+#### Option C — Mixed criticality, for execution times that may be underestimated
+
+**Trigger.** A safety case that needs the "by construction" verdict to survive an execution time above its measured bound, beyond what a run-time budget and monitoring already give.
+
+**Design.** A high-integrity callback states two execution times: C_LO, the measured one, and C_HI, a conservative one. The system starts in LO mode. If any high-integrity job runs past C_LO, the executor switches to HI mode and stops releasing low-integrity callbacks. S7 uses adaptive mixed-criticality response-time analysis (Baruah, Burns and Davis 2011), and S8 records the switch as a run-time enforcement with a stated sacrifice: the low-integrity work.
+
+**Cost.** A mode switch in the executor, a second execution-time figure per high-integrity callback, and a new analysis.
+
+### 9.17 Deferred
+
+**Offset-aware analysis** for chain jitter (tighter than the holistic fixed point of 9.6). It needs correlated event models across the chain, and is large. It is deferred until a worked example shows the holistic bound refusing a chain that offsets would admit. Option B removes most of the need for chains that adopt it.
