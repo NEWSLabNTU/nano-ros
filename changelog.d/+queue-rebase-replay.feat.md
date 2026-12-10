@@ -1,0 +1,1 @@
+A gate host can now check, before spending a gate, that the merge queue will be able to apply a branch: `just ci rebase-replay <head>` replays it commit by commit and names the first commit that conflicts.

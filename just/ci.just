@@ -187,6 +187,14 @@ l1: gate
 # parent's own files are in the diff. <base> must be an ancestor of HEAD
 # (else `full`), and it is the caller's claim that <base> itself already
 # passed its gate: the diff below it is not looked at.
+# Would the merge queue be able to apply <head>? The queue REBASES commit by
+# commit, a gate MERGES in one step, so a branch whose intermediate commit
+# conflicts passes a gate and then sits unmergeable in the queue. Run this
+# before gating somebody's head: CLEAN, or CONFLICT naming the commit and file.
+[group("main")]
+rebase-replay head base="origin/main":
+    @bash scripts/ci/queue-rebase-replay.sh "{{ head }}" "{{ base }}"
+
 # Diff-chosen pre-push tier: docs, quick (rdeps) or the full gate.
 [group("main")]
 quick base="":
