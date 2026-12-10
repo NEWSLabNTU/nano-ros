@@ -525,16 +525,19 @@ Written by phase-601 W6 (S4: path ranking to callback urgency; S5: preemption le
          I_os(t) = the kernel overhead per release, for every release counted above
   examining every job of the busy period, not only the first                (non-preemptive work is not sustainable otherwise)
 
-  κ served alone by a kernel server:  ρ(κ) = Served(Q, P),  realized Native
+  κ served alone by a kernel server:  ρ(κ) = Served(Q, P),  realized Native,
+  the server, as the periodic task (Q, P) with D = P, meets its deadline by S7.R1 against everything ahead of κ
  ───────────────────────────────────────────────────────  [S7.R2]
-  R(κ) = 2(P − Q) + ⌈C(κ)/Q⌉ · P                                            (the server's worst supply delay plus its service)
+  R(κ) = 2(P − Q) + ⌈C(κ)/Q⌉ · P + J(κ)                                     (the server's worst supply delay, its service, its release jitter)
   and, to every other callback, κ is the periodic task (Q, P)
 
-  κ served alone by the executor's cooperative server:  ρ(κ) = Served(Q, P),  realized Backfill
+  κ served alone by the executor's cooperative server:  ρ(κ) = Served(Q, P),  realized Backfill,
+  the server, as the periodic task (Q, P) with D = P, meets its deadline by S7.R1 against everything ahead of κ,
+      its own level's more urgent work included                             (a cooperative server runs only when its worker picks it)
  ───────────────────────────────────────────────────────  [S7.R2b]
   to every other callback:  in any k periods κ consumes at most k·Q + C(κ)
       — the periodic task (Q, P) plus one carried-in job of C(κ)
-  R(κ) ≤ P + ⌈C(κ)/Q⌉ · P + C(κ),  plus S7.R1's interference from more urgent levels while it runs
+  R(κ) ≤ P + ⌈C(κ)/Q⌉ · P + C(κ) + B(κ) + J(κ),  plus S7.R1's interference from more urgent levels while it waits and runs
 
   κ at a level dispatched by EDF (Native or Backfill deadline order)
  ───────────────────────────────────────────────────────  [S7.R3]
@@ -572,6 +575,8 @@ Written by phase-601 W6 (S4: path ranking to callback urgency; S5: preemption le
 
 S7.R2b is the bound the executor's server enforces. A cooperative server cannot stop a callback mid-run, so a dispatch may cost more than the budget left; the server records the excess as debt and repays it from later refills before it restores any budget, and a refill credits every period that has passed. A dispatch starts only while budget remains, so over any k periods the total can exceed k·Q by at most the one callback that crossed the budget: that is the C(κ) term. κ's own bound waits out a previous job's debt (at most ⌈C(κ)/Q⌉ periods of repayment, after up to one period to the next refill) and then runs C(κ). Before the debt rule an overrun was forgiven at the next refill, and no bound of this shape held: an 80 ms callback on a 2 ms per 10 ms server ran on every release.
 
+History (2026-12-11): S7.R2 and S7.R2b gained the premise that the server itself is schedulable, and J(κ) in the bound; the extra pass (below) moved into the start of the job. A review of the first implementation found that each omission admitted a response time that was not a bound.
+
 S7.R6 is the line between this document and rlm. rlm owns the composition of a chain: how reaction time and data age add up over input-triggered and timer-triggered steps (for timer boundaries the standard result is a period plus a response time per step: Davare et al. 2007; Dürr et al. 2019). nano-ros supplies only the per-step facts, measured on the RTOS. Becker et al. 2016 give the same terms for data age.
 
 **Executor read points.** A message that arrives just after a level's worker has collected its ready work may wait for the next collection (Casini et al. 2019; Tang et al. 2020). W4 confirmed the nano-ros semantics in the executor (#6055). Under the defaults (direct semantics, trigger "any"), the worker re-picks after each callback, so an attributed arrival joins the pass it arrives in, and no extra pass is added. A step adds one pass of its level when the arrival cannot join mid-pass:
@@ -580,7 +585,7 @@ S7.R6 is the line between this document and rlm. rlm owns the composition of a c
 - a slot already run in this pass (each entry runs at most once per pass);
 - a gated slot (a sporadic budget, or a time-triggered window).
 
-S7.R1 decides this per callback from those facts, and adds the pass only where one applies.
+S7.R1 decides this per callback from those facts, and adds the pass only where one applies. The pass is work that runs before κ's job starts (every other member of the level, once), so it sits beside B(κ) in the start of the job and more urgent levels preempt it; added after the response time, it would miss that preemption. A callback behind a kernel server that waits a pass has no rule yet, and is unanalysable (S7.R5).
 
 **Totality.** Every callback with a deadline reaches exactly one of S7.R1, S7.R2, S7.R2b, S7.R3 or S7.R5, then S7.R4 if a bound was computed. Every chain reaches S7.R6 or S7.R7. Every miss and drop requirement reaches S7.R8 or S7.R9.
 
