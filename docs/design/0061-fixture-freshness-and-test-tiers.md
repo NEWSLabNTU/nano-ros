@@ -443,8 +443,12 @@ just ci <tier> build          build + link only at that breadth
 ```
 
 `l1` was never a rung — it selects no platform and boots no QEMU, so it has no
-breadth at all. It is the GATE. `l3` is a depth on a breadth, and survives as
-the implementation of `ci matrix build`.
+breadth at all. It is the GATE. `l3` is a depth on a breadth: the cargo-road
+half of `ci matrix build`. The other half is the CMake-road smoke
+(`ci cmake-smoke`, #5779): one C or C++ image per cross toolchain file, so a
+change under `cmake/` is linked at this depth. The merge queue runs `ci l3`
+alone and the smoke runs in the scheduled `run-matrix`, so the per-merge cost
+is `l3`'s (amended 2026-12-10).
 
 The argument is POSITIONAL, and that is forced rather than chosen: `just` does
 not parse `name=value` for a recipe inside a MODULE — `just ci matrix
