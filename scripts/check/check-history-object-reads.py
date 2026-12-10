@@ -74,6 +74,16 @@ EXEMPT = {
         "reads `main:<file>` in a scratch clone the gate itself just built "
         "and committed into, so every object is local (the non-tip "
         "rehearsal's negative control, phase-567 W3c)",
+    (".github/workflows/release-nightly.yml", "show"):
+        "the publish job reads `$SHA:<file>` after its own step fetched "
+        "`$SHA` with `--depth=1` and no `--filter`, on a checkout with no "
+        "`filter:`, so that commit's whole tree is local and nothing is "
+        "fetched lazily (issue 3166)",
+    (".github/workflows/release-nros.yml", "log"):
+        "`log -1 -- nros-sdk-index.toml` in the build job, whose checkout is "
+        "depth 1 with no `filter:` and no later fetch: shallow, not partial, so "
+        "the walk reads only local objects, and the line falls back to HEAD's "
+        "date when the shallow answer is empty (issue 3166)",
     ("scripts/probe/run-bootstrap-probe.sh", "show"):
         "not a gate: `show <under_test>:<file>` reads the commit under test, "
         "which is HEAD by SHA (phase-567 W3c) and so present in any clone, "
@@ -182,17 +192,10 @@ WORKFLOWS = ".github/workflows/"
 
 
 def classify_for(rel: str, args: list[str]) -> tuple[str, str] | None:
-    """`classify`, except that a workflow is held to the fetch rule only.
-
-    Workflows were read first for issue 3158's filtered unshallow. The old-tree
-    reads they already make (a release job's `git log -- <path>` over a full
-    clone, for one) were never triaged against issue 2442's rule, and that is
-    its own change: issue 3166.
-    """
-    hit = classify(args)
-    if hit and rel.startswith(WORKFLOWS) and hit[0] != "fetch":
-        return None
-    return hit
+    """`classify`. Workflows are held to the whole rule, like scripts and
+    recipes: until issue 3166 they were held to the fetch rule only, because
+    their old-tree reads had not been triaged."""
+    return classify(args)
 
 
 # --- Python: through ast -----------------------------------------------------
@@ -252,8 +255,42 @@ SH_GIT = re.compile(r"(?:^|\$\(|<\(|\||;|&&|\|\||\bthen\b|\bdo\b|\bif\b|!|\()\s*
                     r"git\s+(.*)")
 
 
+def _sh_command(rest: str) -> str:
+    """`rest` up to the end of this git invocation: the first `;`, `&`, `|`
+    or `)` that is not quoted and not inside a `$(...)` among its arguments.
+
+    The operator need not have spaces round it: `git diff --quiet; then` ends
+    at the `;` (issue 3166 -- the old split wanted whitespace on both sides,
+    so it took `then` as a revision)."""
+    quote, depth, i = "", 0, 0
+    while i < len(rest):
+        c = rest[i]
+        if c == "\\" and quote != "'":
+            i += 2
+            continue
+        if quote:
+            if c == quote:
+                quote = ""
+            elif c == "$" and quote == '"' and rest[i + 1:i + 2] == "(":
+                depth += 1
+                i += 1
+            elif c == ")" and quote == '"' and depth:
+                depth -= 1
+        elif c in "'\"":
+            quote = c
+        elif c == "$" and rest[i + 1:i + 2] == "(":
+            depth += 1
+            i += 1
+        elif c == ")" and depth:
+            depth -= 1
+        elif c in ";&|)":
+            return rest[:i]
+        i += 1
+    return rest
+
+
 def _sh_tokens(rest: str) -> list[str]:
-    rest = re.split(r"\s(?:\||;|&&|\|\|)\s|\)\s*$|\)\s*\|", rest)[0]
+    rest = _sh_command(rest)
     try:
         toks = shlex.split(rest, comments=True, posix=True)
     except ValueError:
@@ -335,12 +372,18 @@ def self_test() -> int:
         ("plain unshallow", 'git -C "$path" fetch --no-tags --quiet --unshallow 2>/dev/null', False),
         ("filtered fetch, not unshallow", 'git -C "$p" fetch --quiet --filter=tree:0 "$url" "$sha"', False),
         ("base history helper", 'nros_fetch_base_history main tree:0 300', False),
+        ("`;` with no space before it", 'if git diff --cached --quiet; then', False),
+        ("`&&` with no spaces", 'git diff --quiet HEAD&&echo same', False),
+        ("a read before a bare `;`", 'git diff --name-only "$a" "$b";echo', True),
+        ("a quoted `;` is an argument", "git log -1 --format='%H;%s' \"$old\"", False),
+        ("a substitution among the arguments", 'git ls-tree -r "$(cat base)" -- x', True),
         ("behind a deadline", '        "${NROS_DEADLINE[@]}" 300 git fetch --no-tags --quiet --filter=tree:0 --unshallow \\', True),
     ]
     wf = [
         ("workflow: filtered unshallow", '          git fetch --no-tags --filter=blob:none --unshallow origin \\', True),
         ("workflow: helper", '              nros_fetch_base_history main blob:none 240', False),
-        ("workflow: a path walk is not this rule here", '          git log --format=%H -- docs/', False),
+        ("workflow: a path walk", '          git log --format=%H -- docs/', True),
+        ("workflow: index diff before `; then`", '          if git diff --cached --quiet; then', False),
     ]
     bad = 0
     for kind, cases in (("x.py", py), ("x.sh", sh), (WORKFLOWS + "x.yml", wf)):
