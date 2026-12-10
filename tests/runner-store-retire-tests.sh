@@ -9,6 +9,8 @@
 # engine.
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=scripts/lib/grep-q.sh
+. "$here/scripts/lib/grep-q.sh"
 t="$(mktemp -d)"
 trap 'rm -rf "$t"' EXIT
 fail=0
@@ -150,7 +152,7 @@ store --drop-job done >/dev/null
 reaped_line=$'^[^\t]+\tdone\.[^\t]+\t[0-9]+\t[0-9]+\tremoved$'
 for _ in $(seq 300); do
     [ -z "$(find "$root/trash" -mindepth 1 -maxdepth 1 -type d -print -quit 2>/dev/null)" ] \
-        && grep -qE "$reaped_line" "$t/reap.tsv" 2>/dev/null && break
+        && [ -f "$t/reap.tsv" ] && nros_grep_q -E "$reaped_line" "$t/reap.tsv" && break
     sleep 0.1
 done
 [ -z "$(find "$root/trash" -mindepth 1 -maxdepth 1 -type d -print -quit 2>/dev/null)" ] \
