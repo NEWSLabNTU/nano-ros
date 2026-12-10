@@ -102,8 +102,9 @@ The owners are the manager's assignment of 2026-12-10.
   verdict carries its evidence (execution times measured or missing).
 - S3 (arrival models propagated along topics, and the hop model, #6066) is written and implemented here too: S3
   needs S7's response times for output jitter, and S7 needs S3's arrival curves (holistic analysis).
-- Two executor facts for W4 to confirm, as with group exclusion: whether a level collects ready work once per pass
-  (S7 adds one pass per step until confirmed), and whether the executor lock is held per callback (#6077).
+- Two executor facts W4 confirmed (#6055): a level joins attributed arrivals mid-pass under the defaults, so S7 adds
+  a pass only for the listed cases (XRCE/uORB slots, LET semantics or a narrow trigger, a slot already run, a gated
+  slot); and every shipped runner holds the lock per callback, so P-lock holds (#6077 is for out-of-tree runners).
 - **Acceptance:** the analysis is implemented with its lemmas cited and tested, and its verdicts carry evidence.
 
 ### W8 — Predictions validated on targets
