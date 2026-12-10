@@ -223,6 +223,9 @@ config NROS_XRCE_CUSTOM_TRANSPORT_MTU
 config NROS_XRCE_GRAPH_RESYNC_MS
     int "Graph re-sync period (ms)"
 
+config NROS_XRCE_HEARTBEAT_MS
+    int "Reliable stream heartbeat period (ms)"
+
 config NROS_XRCE_MAX_SERVICE_CLIENTS
     int "Maximum concurrent service clients"
 

@@ -208,7 +208,13 @@ pub enum Component {
         rounds: Option<Param>,
     },
     Fragment {
+        /// The size of one frame the protocol hands the link.
         mtu: Param,
+        /// The protocol's own bytes in every frame (its message header and
+        /// fragment subheader), so a frame carries `mtu - header` bytes of the
+        /// message (phase-601 W13). Absent: 0, the whole frame is payload.
+        #[serde(default)]
+        header: Option<Param>,
     },
     Relay {
         name: String,
@@ -263,7 +269,12 @@ impl Component {
                     v.push(("rounds", r));
                 }
             }
-            Component::Fragment { mtu } => v.push(("mtu", mtu)),
+            Component::Fragment { mtu, header } => {
+                v.push(("mtu", mtu));
+                if let Some(h) = header {
+                    v.push(("header", h));
+                }
+            }
             Component::Relay { turnaround, .. } => {
                 if let Some(t) = turnaround {
                     v.push(("turnaround", t));
@@ -343,11 +354,50 @@ pub enum ProfileStatus {
     Profiled,
 }
 
+/// The code a profile describes, when that code is a submodule (phase-601
+/// W13): its path and the commit the profile was checked against. A white-box
+/// profile restates a topology a reviewer read in that code, so a pin move
+/// that changes the code must be re-read. `just check
+/// transport-profile-pins` refuses a `pin` that is not the submodule's
+/// gitlink.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Describes {
+    /// The submodule's path, from the repository root.
+    pub submodule: String,
+    /// The full commit id the profile was checked against.
+    pub pin: String,
+}
+
+fn validate_describes(d: &Describes) -> Result<(), String> {
+    if d.submodule.is_empty() || d.submodule.starts_with('/') || d.submodule.contains("..") {
+        return Err(format!(
+            "describes.submodule {:?} is a path from the repository root",
+            d.submodule
+        ));
+    }
+    if d.pin.len() != 40
+        || !d
+            .pin
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    {
+        return Err(format!(
+            "describes.pin {:?} is a full 40-character commit id",
+            d.pin
+        ));
+    }
+    Ok(())
+}
+
 /// `[rmw.realtime]`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RealtimeProfile {
     pub status: ProfileStatus,
+    /// The submodule this profile's components were read from, if any.
+    #[serde(default)]
+    pub describes: Option<Describes>,
     #[serde(default)]
     pub tx: Vec<Component>,
     #[serde(default)]
@@ -384,6 +434,9 @@ pub struct Overhead {
 #[serde(deny_unknown_fields)]
 pub struct LinkProfile {
     pub class: String,
+    /// The submodule this link's driver lives in, if any.
+    #[serde(default)]
+    pub describes: Option<Describes>,
     pub medium: Medium,
     /// For `medium = "shared"`: the bus facts table (phase-601 W13).
     #[serde(default)]
@@ -446,6 +499,9 @@ fn validate_realtime(p: &RealtimeProfile) -> Result<(), String> {
                     say `profiled` once they are written"
                 .into(),
         );
+    }
+    if let Some(d) = &p.describes {
+        validate_describes(d)?;
     }
     let tasks: Vec<&str> = p.tasks.iter().map(|t| t.name.as_str()).collect();
     for (dir, list) in [("tx", &p.tx), ("rx", &p.rx)] {
@@ -514,6 +570,9 @@ fn validate_realtime(p: &RealtimeProfile) -> Result<(), String> {
 }
 
 fn validate_link(l: &LinkProfile) -> Result<(), String> {
+    if let Some(d) = &l.describes {
+        validate_describes(d)?;
+    }
     if !LINK_CLASSES.contains(&l.class.as_str()) {
         return Err(format!(
             "unknown link class {:?} (one of {LINK_CLASSES:?})",
@@ -1100,6 +1159,151 @@ serial = { status = "approximated", semantics = "KEEP_LAST(pool size) under stat
             .unwrap_err()
             .contains("never a value")
         );
+    }
+
+    #[test]
+    fn describes_names_a_submodule_and_a_full_commit() {
+        let pin = "0123456789abcdef0123456789abcdef01234567";
+        let ok = format!(
+            "[link]\nclass = \"serial\"\nmedium = \"point-to-point\"\n\
+             describes = {{ submodule = \"third-party/x\", pin = \"{pin}\" }}\n"
+        );
+        let l = parse_link_profile(&ok, "x").unwrap();
+        assert_eq!(l.describes.unwrap().submodule, "third-party/x");
+        let rt = format!(
+            "[rmw.realtime]\nstatus = \"unprofiled\"\n\
+             describes = {{ submodule = \"a/b\", pin = \"{pin}\" }}\n"
+        );
+        assert!(
+            parse_rmw_realtime(&rt, "x")
+                .unwrap()
+                .unwrap()
+                .describes
+                .is_some()
+        );
+        for (bad, needle) in [
+            (
+                "describes = { submodule = \"a/b\", pin = \"0123abc\" }",
+                "40-character",
+            ),
+            (
+                "describes = { submodule = \"/abs\", pin = \"0123456789abcdef0123456789abcdef01234567\" }",
+                "repository root",
+            ),
+            (
+                "describes = { submodule = \"a/b\", pin = \"0123456789ABCDEF0123456789abcdef01234567\" }",
+                "40-character",
+            ),
+            ("describes = { submodule = \"a/b\" }", "pin"),
+        ] {
+            let t = format!("[link]\nclass = \"serial\"\nmedium = \"point-to-point\"\n{bad}\n");
+            let e = parse_link_profile(&t, "x").unwrap_err();
+            assert!(e.contains(needle), "{bad}: {e}");
+        }
+    }
+
+    /// Every knob key the XRCE profile can name: the shared `knobs.toml` and
+    /// the backend's own `nros-knobs.toml` (`key = "..."` under `[[knob]]`).
+    fn registry_knob_keys() -> std::collections::BTreeSet<String> {
+        let pkgs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut keys = std::collections::BTreeSet::new();
+        for rel in [
+            "tooling/nros-zephyr-build/knobs.toml",
+            "rmw/xrce/nros-rmw-xrce/nros-knobs.toml",
+        ] {
+            let doc: toml::Value =
+                toml::from_str(&std::fs::read_to_string(pkgs.join(rel)).unwrap()).unwrap();
+            for row in doc
+                .get("knob")
+                .and_then(|k| k.as_array())
+                .into_iter()
+                .flatten()
+            {
+                if let Some(k) = row.get("key").and_then(|k| k.as_str()) {
+                    keys.insert(k.to_string());
+                }
+            }
+        }
+        assert!(
+            keys.len() > 50,
+            "the registry read found {} knobs",
+            keys.len()
+        );
+        keys
+    }
+
+    // phase-601 W13: XRCE over serial, as the backend's descriptor states it.
+    #[test]
+    fn the_xrce_profile_is_written_in_hop_order_and_names_real_knobs() {
+        let pkg =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rmw/xrce/nros-rmw-xrce");
+        let text = std::fs::read_to_string(pkg.join("nros-rmw.toml")).unwrap();
+        let p = parse_rmw_realtime(&text, "xrce").unwrap().unwrap();
+        assert_eq!(p.status, ProfileStatus::Profiled);
+        let tx: Vec<_> = p.tx.iter().map(Component::kind).collect();
+        assert_eq!(tx, ["queue", "fragment", "retransmit", "link", "relay"]);
+        let rx: Vec<_> = p.rx.iter().map(Component::kind).collect();
+        assert_eq!(rx, ["link", "server", "queue"]);
+        assert!(p.locks.iter().any(|l| l.shared_with_callbacks));
+        let known = registry_knob_keys();
+        let refs = knob_refs(&p);
+        assert!(refs.iter().any(|(k, _)| k == "xrce.heartbeat_ms"));
+        for (k, at) in &refs {
+            assert!(known.contains(k), "{at}: knob {k:?} is not in the registry");
+        }
+        // Every QoS policy has a serial row.
+        for policy in POLICIES {
+            assert!(
+                p.lowering
+                    .get(*policy)
+                    .and_then(|r| r.get("serial"))
+                    .is_some(),
+                "no serial row for {policy}"
+            );
+        }
+        let link = std::fs::read_to_string(pkg.join("nros-link.toml")).unwrap();
+        let l = parse_link_profile(&link, "xrce link").unwrap();
+        assert_eq!(l.class, "serial");
+        assert_eq!(l.medium, Medium::PointToPoint);
+        if let Some(Param::Knob(k)) = &l.mtu {
+            assert!(
+                known.contains(k),
+                "link mtu knob {k:?} is not in the registry"
+            );
+        } else {
+            panic!("the link's mtu names a knob");
+        }
+        assert_eq!(
+            p.describes.as_ref().map(|d| &d.submodule),
+            l.describes.as_ref().map(|d| &d.submodule)
+        );
+    }
+
+    // The framing arithmetic the link profile states, checked against the
+    // client's own encoder rules: a worst-case frame escapes every byte but
+    // the BEGIN flag.
+    #[test]
+    fn the_xrce_framing_overhead_matches_the_encoder() {
+        let pkg =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rmw/xrce/nros-rmw-xrce");
+        let l = parse_link_profile(
+            &std::fs::read_to_string(pkg.join("nros-link.toml")).unwrap(),
+            "xrce link",
+        )
+        .unwrap();
+        let o = l.overhead.unwrap();
+        let eval = |p: &Param, payload: f64| match p {
+            Param::Expr(e) => e
+                .value(&|f| (f == "frame.payload").then_some(payload))
+                .unwrap(),
+            _ => panic!("overhead is an expression"),
+        };
+        for payload in [0.0, 1.0, 120.0, 504.0] {
+            // flag + (src, dst, len 2, header 8 + payload, crc 2)
+            let inner = 1.0 + 1.0 + 2.0 + (payload + 8.0) + 2.0;
+            assert_eq!(eval(&o.worst, payload), 1.0 + 2.0 * inner);
+            assert_eq!(eval(o.typical.as_ref().unwrap(), payload), 1.0 + inner);
+        }
     }
 
     // Acceptance (#6112): every in-tree backend's descriptor parses and
