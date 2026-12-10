@@ -718,10 +718,11 @@ mod relay_tests {
 
     #[test]
     fn a_relay_with_nothing_to_reach_fails_naming_the_address() {
-        let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let to = l.local_addr().unwrap().to_string();
-        drop(l);
-        let e = relay(&to, std::io::empty(), std::io::sink()).unwrap_err();
-        assert!(format!("{e:#}").contains(&to), "{e:#}");
+        // Port 0, which nothing can listen on, so the connect is refused at
+        // once. A port freed by dropping a listener is a race: a parallel
+        // test may bind it before the connect, which then succeeds (#6281).
+        let to = "127.0.0.1:0";
+        let e = relay(to, std::io::empty(), std::io::sink()).unwrap_err();
+        assert!(format!("{e:#}").contains(to), "{e:#}");
     }
 }

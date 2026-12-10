@@ -935,14 +935,17 @@ mod tests {
         assert!(matches!(got, Err(TestError::PortTaken(_))), "got {got:?}");
 
         // Negative control: the same stand-in with nothing listening is the
-        // old verdict, a router that exited before it listened.
+        // old verdict, a router that exited before it listened. It probes
+        // port 0, which nothing can listen on: the stranger's port, once
+        // dropped, may be bound by a parallel test before the probe, which
+        // would read as PortTaken again (#6281).
         drop(stranger);
         let mut fake = std::process::Command::new("sleep")
             .arg("1")
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        let got = wait_for_router_ready(&mut fake, &format!("tcp/127.0.0.1:{port}"), port);
+        let got = wait_for_router_ready(&mut fake, "tcp/127.0.0.1:0", 0);
         assert!(
             matches!(got, Err(TestError::ProcessFailed(_))),
             "got {got:?}"
