@@ -22,6 +22,11 @@
 //! and once an earlier stage is unbounded, so is every later window that
 //! counts arrivals.
 //!
+//! A hop served by a retransmit stage puts each message on the link up to
+//! 1 + r times, r = min(n, the round limit): its own delay counts the resends
+//! in the retransmit stage, and the link's load counts every copy. The other
+//! flows on a link are the caller's, resends included.
+//!
 //! | kind | δmin | δmax | curve |
 //! |---|---|---|---|
 //! | queue | 0 | 0: its wait is the next server's busy period | (∞, 0) |
@@ -148,7 +153,9 @@ pub enum Stage {
         /// The most consecutive frames the link loses; `None`: unstated.
         max_consecutive_loss: Option<u64>,
         /// Every OTHER flow on the link: the session's other topics and its
-        /// control frames. Empty: this hop is the link's sole flow.
+        /// control frames. Empty: this hop is the link's sole flow. Their
+        /// resends are the caller's to include in each flow's size or rate;
+        /// this hop's own are charged here.
         others: Vec<Flow>,
     },
     Retransmit {
@@ -278,6 +285,18 @@ pub fn hop_bound(input: &HopInput, stages: &[Stage]) -> HopBound {
         _ => None,
     });
     let has_retransmit = stages.iter().any(|s| matches!(s, Stage::Retransmit { .. }));
+    // r: the resends one message can put on the link, min(n, limit), each a
+    // full copy of its frames; `None` when a retransmit stage serves the hop
+    // and n has no bound.
+    let limit = stages.iter().find_map(|s| match s {
+        Stage::Retransmit { limit, .. } => Some(*limit),
+        _ => None,
+    });
+    let resends = match (limit, link_loss.flatten()) {
+        (None, _) => Some(0),
+        (Some(l), Some(n)) => Some(l.map_or(n, |l| n.min(l))),
+        (Some(_), None) => None,
+    };
     let mut out: Vec<StageBound> = Vec::new();
     // The arrival each stage sees: the hop's input, spread by every earlier
     // stage's δmax − δmin (S3.R3's rule, inside the hop). `None` once an
@@ -302,6 +321,7 @@ pub fn hop_bound(input: &HopInput, stages: &[Stage]) -> HopBound {
                 link_loss: link_loss.flatten(),
                 has_link: link_loss.is_some(),
                 has_retransmit,
+                resends,
                 arrival,
             },
             next_server,
@@ -345,6 +365,8 @@ struct HopFacts<'a> {
     /// This stage's arrival: the input spread by the stages before it;
     /// `None` when one of them is unbounded.
     arrival: Option<Arrival>,
+    /// The resends of this message the link carries (r); `None`: no bound.
+    resends: Option<u64>,
 }
 
 fn stage_bound(
@@ -468,10 +490,25 @@ fn stage_bound(
                     ),
                 }
             };
-            match (byte_rate, worst, h.arrival) {
-                (Some(_), Some(_), None) => (0, Bound::Unbounded(UPSTREAM.into()), loss, None),
-                (Some(b), Some(w), Some(arrival)) => {
-                    let wire_worst: u64 = fr.iter().map(|p| w.wire(*p)).sum();
+            match (byte_rate, worst, h.arrival, h.resends) {
+                (Some(_), Some(_), None, _) => (0, Bound::Unbounded(UPSTREAM.into()), loss, None),
+                (Some(_), Some(_), Some(_), None) => (
+                    0,
+                    Bound::Unbounded(
+                        "a retransmit stage serves this hop and the link's loss has no bound, \
+                         so neither have the resends it carries"
+                            .into(),
+                    ),
+                    loss,
+                    None,
+                ),
+                (Some(b), Some(w), Some(arrival), Some(r)) => {
+                    let wire_once: u64 = fr.iter().map(|p| w.wire(*p)).sum();
+                    // Each lost attempt is on the wire too: the message's own
+                    // delay counts its resends in the retransmit stage, but the
+                    // link's load counts them here, for later messages and for
+                    // every other flow.
+                    let wire_worst = (1 + r) * wire_once;
                     let wire_min: Option<u64> = min.map(|m| fr.iter().map(|p| m.wire(*p)).sum());
                     let mut flows: Vec<(u64, Arrival)> = vec![(wire_worst, arrival)];
                     for f in others {
@@ -491,7 +528,7 @@ fn stage_bound(
                         ServiceCurve {
                             rate: Some(
                                 *b as f64 * input.bytes as f64
-                                    / (w.w * input.bytes + k * w.c) as f64,
+                                    / ((1 + r) * (w.w * input.bytes + k * w.c)) as f64,
                             ),
                             latency_us: wire_us(w.wire(p_max), *b),
                         }
@@ -639,39 +676,47 @@ mod tests {
         assert_eq!(h.dmax, Bound::Us(59_636));
     }
 
-    // Golden: the whole XRCE reliable hop to the agent, by hand.
-    // queue 0 + fragment 0 + retransmit (n = 1 lost round of 100 ms heartbeat
-    // + 2 ms heartbeat frame + 1 ms processing + 2 ms ACKNACK + 59.636 ms
-    // resend = 164,636 µs) + link + agent turnaround 2,000. The link sees the
-    // samples spread by the retransmit's 164,636 µs, so its busy period from
-    // 687 wire bytes is: η(59,636) = 3, 178,907 µs; η(178,907) = 4,
-    // 238,542 µs; η(238,542) = 5, 3,435 bytes, 298,178 µs; η(298,178) = 5,
-    // done. Total 164,636 + 298,178 + 2,000 = 464,814 µs (226,272 before the
-    // earlier stages' spread was counted). The receive side is the next hop.
+    // Golden: the whole XRCE reliable hop to the agent, by hand, one 300-byte
+    // sample every 300 ms. queue 0 + fragment 0 + retransmit (n = 1 lost
+    // round of 100 ms heartbeat + 2 ms heartbeat frame + 1 ms processing +
+    // 2 ms ACKNACK + 59.636 ms resend = 164,636 µs) + link + agent
+    // turnaround 2,000. On the link each sample is on the wire 1 + n = 2
+    // times, 2 x 687 = 1,374 bytes, 119,271 µs (119,270.83 rounded up), and
+    // with the retransmit's spread η(119,271) = ⌈283,907 / 300,000⌉ = 1, so
+    // the link is 119,271. Total 164,636 + 119,271 + 2,000 = 285,907 µs.
+    // Every 100 ms instead, the two copies need 13,740 B/s of an 11,520 B/s
+    // link: overloaded, so unbounded. The receive side is the next hop.
     #[test]
     fn golden_an_xrce_reliable_hop_to_the_agent() {
         let round = 100_000 + 2_000 + 1_000 + 2_000 + 59_636;
-        let h = hop_bound(
-            &input(300),
-            &[
-                Stage::Queue {
-                    on_full: OnFull::RefuseWrite,
-                    depth: 16,
-                },
-                Stage::Fragment { payload: 120 },
-                Stage::Retransmit {
-                    round: RoundTime::Constant(round),
-                    limit: None,
-                },
-                xrce_link(vec![], Some(1)),
-                Stage::Relay {
-                    turnaround_us: Some(2_000),
-                },
-            ],
-        );
-        assert_eq!(h.stages[3].dmax, Bound::Us(298_178));
-        assert_eq!(h.dmax, Bound::Us(164_636 + 298_178 + 2_000));
+        let stages = [
+            Stage::Queue {
+                on_full: OnFull::RefuseWrite,
+                depth: 16,
+            },
+            Stage::Fragment { payload: 120 },
+            Stage::Retransmit {
+                round: RoundTime::Constant(round),
+                limit: None,
+            },
+            xrce_link(vec![], Some(1)),
+            Stage::Relay {
+                turnaround_us: Some(2_000),
+            },
+        ];
+        let mut every_300_ms = input(300);
+        every_300_ms.arrival.period_us = 300_000;
+        let h = hop_bound(&every_300_ms, &stages);
+        assert_eq!(h.stages[3].dmax, Bound::Us(119_271));
+        assert_eq!(h.dmax, Bound::Us(164_636 + 119_271 + 2_000));
         assert!(h.loss.iter().all(|l| *l == Loss::None));
+
+        let h = hop_bound(&input(300), &stages);
+        assert!(
+            matches!(&h.stages[3].dmax, Bound::Unbounded(r) if r.contains("more than it carries")),
+            "{:?}",
+            h.stages[3].dmax
+        );
     }
 
     #[test]
