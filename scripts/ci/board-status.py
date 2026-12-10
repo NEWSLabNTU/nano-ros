@@ -8,7 +8,7 @@ already pass:
   | the item is added to the board                     | Todo                     |
   | `/claim` assigns it                                | In progress              |
   | a PR that closes it is opened, draft or not        | In review                |
-  | `S-held`, `S-parked` or `S-blocked` is added       | Held                     |
+  | a `held` label is added (scripts/lib/issue_roles.py) | Held                   |
   | that label is removed                              | In progress if assigned, |
   |                                                    | otherwise Todo           |
   | the issue closes                                   | Done                     |
@@ -60,8 +60,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 from board_gql import board_gql  # noqa: E402
+from issue_roles import HELD  # noqa: E402
 
-HOLD = ("S-held", "S-parked", "S-blocked")
+# RFC-0149 D3's `held` role (scripts/lib/issue_roles.py, #6210).
+HOLD = HELD
 RELEASE = re.compile(r"^R-(nros\d+)$")
 OWNER_MAX = 64
 
@@ -283,15 +285,18 @@ def self_test() -> int:
          want(st(assignees=["a"], open_prs=1))["Status"] == "In review"),
         ("an unassigned item with an open PR is In review too",
          want(st(open_prs=1))["Status"] == "In review"),
-        ("S-held, S-parked or S-blocked: Held, whatever else holds",
+        # Spelled out rather than read from HOLD, so dropping one fails a case.
+        ("each held label: Held, whatever else holds",
          all(want(st(labels=[h], assignees=["a"], open_prs=1))["Status"] == "Held"
-             for h in HOLD)),
+             for h in ("S-held", "S-parked", "S-deferred", "S-needs-ruling", "S-blocked"))),
         ("a hold label matches case-insensitively", want(st(labels=["s-HELD"]))["Status"] == "Held"),
         ("the label removed: In progress if assigned, else Todo",
          want(st(assignees=["a"]))["Status"] == "In progress" and want(st())["Status"] == "Todo"),
         ("closed: Done, over a hold label and an open PR",
          want(st(state="CLOSED", labels=["S-held"], open_prs=1))["Status"] == "Done"),
-        ("S-needs-ruling is not a hold for the board", want(st(labels=["S-needs-ruling"]))["Status"] == "Todo"),
+        ("S-deferred is Held (user ruling 2026-12-10)",
+         want(st(labels=["S-deferred"]))["Status"] == "Held"),
+        ("an unrelated S- label is not a hold", want(st(labels=["S-ready"]))["Status"] == "Todo"),
         ("Release follows R-nrosN, the highest of several",
          want(st(labels=["R-nros13", "R-blocker", "R-nros14"]))["Release"] == "nros14"),
         ("no R-nrosN: Release cleared", want(st(labels=["R-blocker"]))["Release"] is None),
