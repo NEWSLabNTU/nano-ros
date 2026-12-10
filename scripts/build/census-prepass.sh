@@ -155,7 +155,7 @@ if [ "$only" != "images" ]; then
             if [ "$fake_empty_waits" -gt 0 ]; then
                 # Test seam (tests/census-prepass-parallel-tests.sh): a wait
                 # that returns without reaping, as one did once under load
-                # (issue 3157). `wait -p` UNSETS its variable before it
+                # (#6090). `wait -p` UNSETS its variable before it
                 # assigns, so that is an unset `done_pid`.
                 # Each one sleeps briefly, as a wait that returns does after
                 # time has passed, so short takes finish while it is in force.
@@ -167,7 +167,7 @@ if [ "$only" != "images" ]; then
                 wait -n -p done_pid "${pids[@]}" || rc=$?
             fi
             if [ -z "${done_pid:-}" ]; then
-                # Nothing was reaped (issue 3157: seen once under load, cause
+                # Nothing was reaped (#6090: seen once under load, cause
                 # unknown; a signal interrupting the wait is one). Ask bash's
                 # OWN job table which takes have finished -- never the kernel
                 # (`kill -0`), which says "running" for a zombie and for a pid
