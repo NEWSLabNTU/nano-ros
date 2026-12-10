@@ -7,6 +7,7 @@
 # this list disagrees with the dep-info of a fresh release build.
 #
 # Regenerate: just setup-cli && python3 scripts/gen-cli-embedded-files.py
+data/trace-markers.json
 examples/templates/multi-node-workspace-cpp/.colcon_workspace
 examples/templates/multi-node-workspace-cpp/.gitignore
 examples/templates/multi-node-workspace-cpp/README.md
