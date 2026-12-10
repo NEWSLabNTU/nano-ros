@@ -299,6 +299,8 @@ A deferred endpoint is analysed as if it existed from the first release. That is
 
 **Input.** M1, the callback groups each node's code declares (with their type, mutually exclusive or reentrant, and their task binding), the model's group-to-task bindings, the authored sched tasks, and the target's capability record (`SchedCaps`).
 
+**The core count.** `SchedCaps.n_cores` is the number of cores in the SMP domain that one image's kernel schedules; a lockstep pair counts as one. Two sources state it. The board descriptor states `[board.sched] cores`. The image's resolved kernel configuration states it too (`CONFIG_MP_MAX_NUM_CPUS` on Zephyr), and that value wins, because the build is what runs (6.6). A build count below the board's is legitimate: the image uses fewer cores, and there is no finding. A build count above the board's refuses the build on any image, naming both sources, because such an image is defective, not merely unanalysable: its kernel waits for cores that do not exist. With neither source stated, `n_cores` is unknown, and an authored core pin on that image is a finding, since nothing can check it. An emulator's core count is never a source; it is checked against the descriptor, so that a run that cannot exercise the placement is reported.
+
 **Output M2.** For every callback κ: its group g(κ), the group's type, its sched task t(κ) and the task's core c(κ); the exclusion relation excl ⊆ K × K; and the non-preemption relation NP, defined once S5 has assigned levels.
 
 **Rules.**
@@ -943,7 +945,7 @@ Three of the weaknesses in 9.14 have a better design that costs little, and the 
 
 **What a failure means.** The finding says no placement was *found*. It does not say none exists, because the heuristic is not complete. The report gives the unit and each core's reason, so an integrator can pin a unit by hand.
 
-**Cost.** One incremental S7 run per unit and core tried. `SchedCaps.n_cores` must be read from the board, which W6 already lists.
+**Cost.** One incremental S7 run per unit and core tried. `SchedCaps.n_cores` comes from the board descriptor and the image's kernel configuration (S2's input).
 
 ### 9.16 Designed options, adopted when their trigger fires
 
