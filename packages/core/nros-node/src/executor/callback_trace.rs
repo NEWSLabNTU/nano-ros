@@ -118,49 +118,22 @@ use core::{
 };
 
 use super::arena::{EntryKind, TraceName};
+// The register event's `kind` byte, defined beside the marker ids it ships with.
+use super::trace_marker::wire_kind;
 
-/// nros_callback_register(handle, kind, name) — once, at registration.
-pub const MARKER_REGISTER: u32 = 16;
-/// Legacy untagged name chunk: 4 bytes, bound to the register event it
-/// FOLLOWED. Never emitted any more, and reserved rather than reused so a
-/// decoder can still read a capture taken before names carried their handle.
-#[allow(dead_code)]
-pub const MARKER_NAME_LEGACY: u32 = 17;
-/// Name chunk, `handle << 24 | 3 bytes`.
-///
-/// A NEW id rather than a new payload under the old one. Redefining what 17
-/// means would silently reinterpret every capture already taken with it —
-/// precisely the failure this instrumentation exists to prevent, and the same
-/// reason the application marker enum reserves its retired values.
-pub const MARKER_NAME: u32 = 20;
-/// callback_start(handle) — immediately before the callback is invoked.
-pub const MARKER_START: u32 = 18;
-/// callback_end(handle) — immediately after it returns.
-pub const MARKER_END: u32 = 19;
-
-// phase-474 I1 -- the violation markers. Defined beside the rule table in
-// `monitor` (which builds without this feature, so the encoding is tested in
-// every lane) and re-exported here with their siblings.
-pub use super::monitor::{
-    MARKER_VIOLATION, MARKER_VIOLATION_DECLARED, MARKER_VIOLATION_FQN, MARKER_VIOLATION_MEASURED,
+// The executor's marker ids live in `trace_marker`, which builds without this
+// feature, so the shipped marker table (`data/trace-markers.json`, #6097) is
+// checked against them in every lane. Re-exported here with their emitter.
+pub use super::{
+    monitor::{
+        MARKER_VIOLATION, MARKER_VIOLATION_DECLARED, MARKER_VIOLATION_FQN,
+        MARKER_VIOLATION_MEASURED,
+    },
+    trace_marker::{
+        MARKER_END, MARKER_NAME, MARKER_NAME_LEGACY, MARKER_REGISTER, MARKER_START, MARKER_TAKE,
+        MARKER_TAKE_STAMP_NSEC, MARKER_TAKE_STAMP_SEC, NAME_MAX,
+    },
 };
-
-/// One sample taken for a subscription:
-/// `handle << 24 | take seq` (seq image-wide, low 24 bits).
-pub const MARKER_TAKE: u32 = 25;
-/// The taken sample's `stamp.sec`, after a [`MARKER_TAKE`].
-pub const MARKER_TAKE_STAMP_SEC: u32 = 26;
-/// The taken sample's `stamp.nanosec`, after a
-/// [`MARKER_TAKE_STAMP_SEC`].
-pub const MARKER_TAKE_STAMP_NSEC: u32 = 27;
-
-// issue 2641 -- the application's block sits below every id above.
-const _: () = assert!(super::trace_marker::APP_MARKER_LAST < MARKER_REGISTER);
-
-/// Names longer than this are truncated. Matches the decoder's CB_NAME_MAX;
-/// both sides must agree or the tail of a long name is read as a chunk of
-/// the next registration's.
-pub const NAME_MAX: usize = 64;
 
 /// The trace sink, installed at app startup.
 ///
@@ -255,33 +228,6 @@ fn emit(sink: TraceSink, marker_id: u32, arg: u32) {
     // `set_trace_sink`, whose contract (see [`TraceSink`]) covers being called
     // from the dispatch path on any executor thread.
     unsafe { sink(marker_id, arg) }
-}
-
-/// Wire `kind` for the register event.
-///
-/// The design's table is `0` timer, `1` subscription, `2` service, `3`
-/// action. `EntryKind` has SEVEN variants, not four: clients fold onto their
-/// server's kind (a service client is still service traffic, an action client
-/// still action traffic), which loses nothing the handle does not already
-/// distinguish.
-///
-/// `GuardCondition` is the one that does not fit — the design's four-kind
-/// framing omits it. It gets `4` rather than being squeezed into a wrong
-/// bucket or dropped from the registration sweep; the decoder's kind table
-/// falls back to a literal `kind 4` label for anything outside `0..=3`, so
-/// this degrades to a readable row rather than a misattribution.
-#[inline]
-fn wire_kind(kind: EntryKind) -> u32 {
-    match kind {
-        EntryKind::Timer => 0,
-        EntryKind::Subscription => 1,
-        EntryKind::Service | EntryKind::ServiceClient => 2,
-        EntryKind::ActionServer | EntryKind::ActionClient => 3,
-        EntryKind::GuardCondition => 4,
-        // A device's continuation (phase 579). Appended after the guard, and
-        // read the same way by a decoder that predates it: `kind 5`.
-        EntryKind::Device => 5,
-    }
 }
 
 /// Stream a name as 3-byte chunks TAGGED WITH THE HANDLE, NUL-padded,

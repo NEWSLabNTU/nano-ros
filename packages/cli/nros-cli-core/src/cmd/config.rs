@@ -133,6 +133,7 @@ fn explain(args: ExplainArgs) -> Result<()> {
         platform: Some(args.platform.clone()),
         board_toml: args.board_toml.clone(),
         workspace: args.workspace.clone(),
+        all: false,
     };
     crate::cmd::knob::list_resolved(&list, Some(ladder))?;
     for w in &warnings {

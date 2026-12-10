@@ -371,6 +371,9 @@ nros-platform-cffi = { path = "../../platform/nros-platform-cffi", features = ["
 # descriptor pricing (`build/sub_arena.rs`) over a parsed descriptor. Already a
 # build-dependency, so the lock gains nothing.
 nros-sizing-descriptor = { path = "../../tooling/nros-sizing-descriptor" }
+# #6097 -- the unit test that holds the shipped marker and rule table
+# (`data/trace-markers.json`) to the consts reads it as JSON.
+serde_json = "1"
 # Phase 248 (C2) — the `nros-rmw-cyclonedds[bridge-stub]` dev-dep was
 # removed along with the cyclone smoke test. That test moved into the
 # Cyclone crate itself (`nros-rmw-cyclonedds::seam_tests`), which
