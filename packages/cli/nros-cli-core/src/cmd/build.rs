@@ -3640,7 +3640,45 @@ fn plan_for(args: &Args, planning: Planning, stale: StaleModel) -> Result<Vec<Re
                 // exactly what `west-fixtures.sh` does and what makes a
                 // freestanding application work. No cwd gymnastics: the
                 // application path is absolute.
-                let h = Handoff::new("west", a).in_dir(&root);
+                // #6093 -- the interpreter west runs under, by the shell
+                // road's rule (`nros_zephyr_python`): the workspace's own venv
+                // when it is usable at the tree's Python floor, never whichever
+                // `west` comes first on PATH. Run as `<python> -m west`, so
+                // west hands that interpreter to CMake as `WEST_PYTHON`; the
+                // user's PATH is not changed, so tools that need the system
+                // python still get it.
+                let west_py = zbase
+                    .as_deref()
+                    .map(|z| crate::builder::zephyr::west_python(z, nano_ros_root.as_deref()));
+                if let (Some(crate::builder::zephyr::WestPython::Unusable { floor, venv }), false) =
+                    (&west_py, args.dry_run)
+                {
+                    let floor = floor.as_deref().unwrap_or("its floor");
+                    eyre::bail!(
+                        "no Python can build `{image_id}`: this Zephyr tree needs \
+                         Python {floor} or newer with west installed, and none was \
+                         found.\n\n    \
+                         checked: $NROS_PYTHON, {}/bin/python3, the checkout's \
+                         scripts/zephyr/.venv, python3 on PATH\n\n\
+                         nano-ros does not create Python environments. Make the \
+                         workspace's venv, then build again:\n\n    \
+                         uv venv --python {floor} {venv}\n    \
+                         {venv}/bin/python -m pip install west pyelftools PyYAML \
+                         pykwalify packaging jsonschema anytree\n\n\
+                         or point NROS_PYTHON at an interpreter that has them.",
+                        venv.display(),
+                        venv = venv.display(),
+                    );
+                }
+                let h = match &west_py {
+                    Some(crate::builder::zephyr::WestPython::Interpreter(py)) => {
+                        let mut v = vec!["-m".to_string(), "west".to_string()];
+                        v.extend(a);
+                        Handoff::new(py.as_os_str(), v)
+                    }
+                    _ => Handoff::new("west", a),
+                }
+                .in_dir(&root);
                 let mut h = match &zbase {
                     Some(z) => h.with_env("ZEPHYR_BASE", z.as_os_str()),
                     None => h,

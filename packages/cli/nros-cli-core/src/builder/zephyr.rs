@@ -1539,6 +1539,105 @@ mod configure_once_tests {
     }
 }
 
+/// The venv a Zephyr workspace carries for its own line, whether or not it
+/// exists: `<workspace>/.venv312` (`scripts/build/zephyr-python.sh`'s
+/// `nros_zephyr_workspace_venv`, one spelling).
+pub fn workspace_venv(workspace: &Path) -> PathBuf {
+    workspace.join(".venv312")
+}
+
+/// The oldest Python the tree at `zephyr_base` accepts: the
+/// `PYTHON_MINIMUM_REQUIRED` its `cmake/modules/python.cmake` sets (3.10 on
+/// the 3.7 line, 3.12 on 4.4). Read, never authored. `None` when the tree
+/// states none.
+pub fn python_floor(zephyr_base: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(zephyr_base.join("cmake/modules/python.cmake")).ok()?;
+    text.lines().find_map(|l| {
+        let rest = l.trim().strip_prefix("set(PYTHON_MINIMUM_REQUIRED")?;
+        let v = rest.trim().trim_end_matches(')').trim();
+        (!v.is_empty() && v.chars().all(|c| c.is_ascii_digit() || c == '.')).then(|| v.to_string())
+    })
+}
+
+/// The interpreter a `west build` against `zephyr_base` runs under.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WestPython {
+    /// Run west as `<python> -m west`, so west hands this interpreter to
+    /// CMake as `WEST_PYTHON`: `NROS_PYTHON`, the workspace's venv, or the
+    /// checkout's `scripts/zephyr/.venv`.
+    Interpreter(PathBuf),
+    /// The user's own `python3` on PATH is usable: run `west` by name, as
+    /// before.
+    Path,
+    /// Nothing usable: no candidate imports west at the tree's floor.
+    Unusable {
+        floor: Option<String>,
+        venv: PathBuf,
+    },
+}
+
+/// #6093 -- `scripts/build/zephyr-python.sh`'s `nros_zephyr_python`, for the
+/// `nros build` road. Order: `NROS_PYTHON` (wins, usable or not, as in the
+/// shell), the workspace's `.venv312`, the checkout's `scripts/zephyr/.venv`,
+/// then `python3` on PATH. A candidate is taken only when it imports west AND
+/// is at least the tree's floor ([`python_floor`]): usability, never
+/// presence. The floor is what serves both lines: a 3.10 system python3 that
+/// imports west is passed over for the 4.4 tree and taken on 3.7.
+///
+/// Before this the road ran `west` by name, so whichever west came first on
+/// PATH picked its interpreter: the system 3.10 on a 4.4 workspace, which
+/// stopped at `find_package(Python3)` while the workspace's venv sat unused.
+pub fn west_python(zephyr_base: &Path, nano_ros_root: Option<&Path>) -> WestPython {
+    west_python_with(
+        zephyr_base,
+        nano_ros_root,
+        std::env::var_os("NROS_PYTHON"),
+        Path::new("python3"),
+    )
+}
+
+/// [`west_python`] with its two environment reads as arguments: the
+/// `NROS_PYTHON` value and the PATH `python3` to ask last.
+fn west_python_with(
+    zephyr_base: &Path,
+    nano_ros_root: Option<&Path>,
+    nros_python: Option<std::ffi::OsString>,
+    path_python: &Path,
+) -> WestPython {
+    if let Some(py) = nros_python.filter(|v| !v.is_empty()) {
+        return WestPython::Interpreter(PathBuf::from(py));
+    }
+    let workspace = zephyr_base.parent().unwrap_or(zephyr_base);
+    let venv = workspace_venv(workspace);
+    let floor = python_floor(zephyr_base);
+    let usable = |py: &Path| python_is_usable(py, floor.as_deref());
+    let mut owned = vec![venv.join("bin/python3")];
+    if let Some(root) = nano_ros_root {
+        owned.push(root.join("scripts/zephyr/.venv/bin/python3"));
+    }
+    if let Some(py) = owned.into_iter().find(|p| p.is_file() && usable(p)) {
+        return WestPython::Interpreter(py);
+    }
+    if usable(path_python) {
+        return WestPython::Path;
+    }
+    WestPython::Unusable { floor, venv }
+}
+
+/// Does `python` import west, at `floor` or newer?
+fn python_is_usable(python: &Path, floor: Option<&str>) -> bool {
+    const PROBE: &str = "import sys\nimport west\nfloor = sys.argv[1]\n\
+        if floor:\n    want = tuple(int(x) for x in floor.split('.'))\n    \
+        sys.exit(0 if sys.version_info[:len(want)] >= want else 1)\n";
+    std::process::Command::new(python)
+        .args(["-c", PROBE, floor.unwrap_or("")])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
 /// Where a west workspace holds zephyr-lang-rust: the `path:` nano-ros's own
 /// manifests and the book's give it, and the one directory
 /// `scripts/zephyr/cargo-features-patch.sh` edits. `nros setup board` asks it
@@ -1696,5 +1795,100 @@ mod lang_rust_entry_tests {
         assert!(err.contains("west.yml"), "{err}");
         let remedy = lang_rust_module_remedy(empty.path(), "3.7");
         assert!(remedy.contains("zephyr-lang-rust") && remedy.contains("modules/lang/rust"));
+    }
+}
+
+#[cfg(test)]
+mod west_python_tests {
+    //! #6093 -- the interpreter the `nros build` road runs west under.
+    use super::*;
+
+    /// A Zephyr tree whose `python.cmake` states `floor`.
+    fn tree(ws: &Path, floor: &str) -> PathBuf {
+        let z = ws.join("zephyr");
+        std::fs::create_dir_all(z.join("cmake/modules")).unwrap();
+        std::fs::write(
+            z.join("cmake/modules/python.cmake"),
+            format!("# comment\nset(PYTHON_MINIMUM_REQUIRED {floor})\n"),
+        )
+        .unwrap();
+        z
+    }
+
+    /// A fake interpreter at `path`: it answers the usability probe with the
+    /// given exit status, whatever it is asked.
+    fn interpreter(path: &Path, usable: bool) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        crate::test_support::write_executable_stub(
+            path,
+            &format!("#!/bin/sh\nexit {}\n", u8::from(!usable)),
+        );
+    }
+
+    #[test]
+    fn the_floor_is_read_from_the_tree() {
+        let t = tempfile::tempdir().unwrap();
+        assert_eq!(
+            python_floor(&tree(t.path(), "3.12")).as_deref(),
+            Some("3.12")
+        );
+        assert_eq!(python_floor(&t.path().join("nowhere")), None);
+    }
+
+    #[test]
+    fn a_usable_workspace_venv_wins_over_the_path_python() {
+        let t = tempfile::tempdir().unwrap();
+        let z = tree(t.path(), "3.12");
+        let venv_py = workspace_venv(t.path()).join("bin/python3");
+        interpreter(&venv_py, true);
+        let path_py = t.path().join("sys/python3");
+        interpreter(&path_py, true);
+        assert_eq!(
+            west_python_with(&z, None, None, &path_py),
+            WestPython::Interpreter(venv_py)
+        );
+    }
+
+    #[test]
+    fn without_a_usable_venv_a_usable_path_python_runs_west_by_name() {
+        // The 3.7 line: no venv, the system python meets the floor.
+        let t = tempfile::tempdir().unwrap();
+        let z = tree(t.path(), "3.10");
+        interpreter(&workspace_venv(t.path()).join("bin/python3"), false);
+        let path_py = t.path().join("sys/python3");
+        interpreter(&path_py, true);
+        assert_eq!(west_python_with(&z, None, None, &path_py), WestPython::Path);
+    }
+
+    #[test]
+    fn nothing_usable_at_the_floor_is_reported_with_the_venv_to_make() {
+        // The issue's host: a 4.4 tree, no venv, a system python below 3.12.
+        let t = tempfile::tempdir().unwrap();
+        let z = tree(t.path(), "3.12");
+        let path_py = t.path().join("sys/python3");
+        interpreter(&path_py, false);
+        assert_eq!(
+            west_python_with(&z, None, None, &path_py),
+            WestPython::Unusable {
+                floor: Some("3.12".into()),
+                venv: workspace_venv(t.path()),
+            }
+        );
+    }
+
+    #[test]
+    fn nros_python_wins_unasked() {
+        let t = tempfile::tempdir().unwrap();
+        let z = tree(t.path(), "3.12");
+        interpreter(&workspace_venv(t.path()).join("bin/python3"), true);
+        assert_eq!(
+            west_python_with(
+                &z,
+                None,
+                Some("/opt/py/bin/python3".into()),
+                Path::new("python3")
+            ),
+            WestPython::Interpreter("/opt/py/bin/python3".into())
+        );
     }
 }
