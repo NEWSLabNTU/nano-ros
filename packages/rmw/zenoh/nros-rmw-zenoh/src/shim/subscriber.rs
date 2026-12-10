@@ -84,6 +84,16 @@ pub(super) struct SubscriberBuffer {
     pub(super) session_index: portable_atomic::AtomicI32,
 }
 
+/// Issue 3097 (GitHub #5790) — whether a ring slot keeps the first
+/// `SUBSCRIBER_ATTACHMENT_BUF_SIZE` bytes of a longer attachment (the C
+/// producer's `att_keep_prefix`). Without `safety-e2e` the slot is the 33-byte
+/// RMW header, and a safety publisher's 37-byte attachment is that header plus
+/// a CRC: keeping the prefix is what lets this receiver read the sequence
+/// number and source timestamp of a safety frame. With `safety-e2e` a longer
+/// attachment carries a tail this build does not know, and must read as
+/// unchecked rather than have its first four tail bytes parsed as the CRC.
+const ATT_KEEP_PREFIX: bool = !cfg!(feature = "safety-e2e");
+
 impl SubscriberBuffer {
     pub(super) const fn new() -> Self {
         Self {
@@ -109,6 +119,7 @@ impl SubscriberBuffer {
                 full_drops: core::ptr::null_mut(),
                 lock_session: core::ptr::null_mut(),
                 recv_ns: core::ptr::null_mut(),
+                att_keep_prefix: ATT_KEEP_PREFIX,
             },
             waker: AtomicWaker::new(),
             session_index: portable_atomic::AtomicI32::new(-1),
@@ -170,6 +181,7 @@ impl SubscriberBuffer {
             // produces into.
             lock_session: core::ptr::null_mut(),
             recv_ns: self.ring_recv_ns.as_mut_ptr(),
+            att_keep_prefix: ATT_KEEP_PREFIX,
         };
     }
 
@@ -2121,6 +2133,33 @@ pub(super) mod tests {
         let _ = unsafe { zpico_sys::zpico_ring_push_bytes(desc, payload.as_ptr(), payload.len()) };
     }
 
+    /// `simulate_subscription_callback` with an attachment, through the C
+    /// producer's attachment rule (`zpico_ring_push_sample_bytes`).
+    pub(in crate::shim) fn simulate_subscription_with_attachment(
+        slot: usize,
+        payload: &[u8],
+        attachment: &[u8],
+    ) {
+        let mut buf_ref = SubscriberBufferRef::new(slot);
+        let buffer = buf_ref.get_mut();
+        if buffer.ring_desc.payload_base.is_null() {
+            let base = unsafe { (&raw mut SMALL_PAYLOADS[slot]) as *mut u8 };
+            buffer.init_ring_desc(base, SUBSCRIBER_BUFFER_SIZE);
+        }
+        let desc: *mut zpico_ring_desc_t = &mut buffer.ring_desc;
+        // Safety: as in `simulate_subscription_callback`; the attachment is
+        // read for `attachment.len()` bytes and never written.
+        let _ = unsafe {
+            zpico_sys::zpico_ring_push_sample_bytes(
+                desc,
+                payload.as_ptr(),
+                payload.len(),
+                attachment.as_ptr(),
+                attachment.len(),
+            )
+        };
+    }
+
     /// Reset a subscriber ring to the empty state.
     ///
     /// Returns the slot's TEST LOCK, which the caller holds for the rest of
@@ -2757,5 +2796,104 @@ pub(super) mod tests {
         assert_eq!(super::ring_occupancy(0, 1, 8, &lens), (1, 8));
         // Counter wrap at the top of the address space is still one message.
         assert_eq!(super::ring_occupancy(usize::MAX, 0, 1024, &lens), (1, 40));
+    }
+
+    // ========================================================================
+    // Issue 3097 (GitHub #5790): an attachment longer than the ring's slot
+    // ========================================================================
+
+    /// The attachment a SAFETY publisher sends: the 33-byte RMW header
+    /// (`seq`, `ts`, the GID) followed by `tail` (a CRC-32, four bytes, today).
+    fn safety_frame_attachment(seq: i64, ts: i64, tail: &[u8]) -> alloc::vec::Vec<u8> {
+        let mut header = [0u8; RMW_ATTACHMENT_SIZE];
+        super::super::RmwAttachment {
+            sequence_number: seq,
+            timestamp: ts,
+            rmw_gid: [0xA5; super::super::RMW_GID_SIZE],
+        }
+        .serialize(&mut header);
+        let mut att = header.to_vec();
+        att.extend_from_slice(tail);
+        att
+    }
+
+    /// A receiver built WITHOUT safety keeps the 33-byte header of a safety
+    /// publisher's 37-byte attachment, so the frame's sequence number and
+    /// source timestamp reach its message info. Before the fix the slot
+    /// recorded length 0 and both were lost, with no error.
+    #[cfg(not(feature = "safety-e2e"))]
+    #[test]
+    fn receiver_without_safety_keeps_the_header_of_a_safety_frame() {
+        let slot = 2;
+        let _slot = reset_subscriber_buffer(slot);
+        let ts = 1_765_000_000_123_456_789;
+        let att = safety_frame_attachment(42, ts, &[0xDE, 0xAD, 0xBE, 0xEF]);
+        assert_eq!(att.len(), RMW_ATTACHMENT_SIZE + 4);
+
+        simulate_subscription_with_attachment(slot, &[0x00, 0x01, 0x00, 0x00, 7], &att);
+
+        let buffer = SubscriberBufferRef::new(slot).get();
+        let s = buffer.peek_head_slot().expect("the sample was pushed");
+        assert_eq!(
+            buffer.ring_att_len[s], RMW_ATTACHMENT_SIZE,
+            "the slot keeps exactly the 33-byte header"
+        );
+        let info = buffer
+            .slot_info(s)
+            .expect("a safety frame's header reaches a receiver without safety");
+        assert_eq!(info.sequence_number, 42);
+        assert_eq!(info.timestamp_ns, ts);
+        assert_eq!(info.publisher_gid, [0xA5; super::super::RMW_GID_SIZE]);
+        buffer.consume_head();
+    }
+
+    /// An attachment that fits is kept whole, as before (a plain publisher's
+    /// 33 bytes into a 33-byte slot).
+    #[cfg(not(feature = "safety-e2e"))]
+    #[test]
+    fn receiver_without_safety_keeps_a_fitting_attachment_whole() {
+        let slot = 2;
+        let _slot = reset_subscriber_buffer(slot);
+        let att = safety_frame_attachment(7, 99, &[]);
+        simulate_subscription_with_attachment(slot, &[0x00, 0x01, 0x00, 0x00, 7], &att);
+        let buffer = SubscriberBufferRef::new(slot).get();
+        let s = buffer.peek_head_slot().expect("the sample was pushed");
+        assert_eq!(buffer.ring_att_len[s], RMW_ATTACHMENT_SIZE);
+        assert_eq!(buffer.slot_info(s).map(|i| i.sequence_number), Some(7));
+        buffer.consume_head();
+    }
+
+    /// A SAFETY receiver keeps the drop: an attachment one byte longer than
+    /// its 37-byte slot (a CRC-input version it does not know) reads as none,
+    /// so validation reports the frame unchecked instead of parsing the
+    /// unknown tail as the CRC it knows. A 37-byte one is still kept whole.
+    #[cfg(feature = "safety-e2e")]
+    #[test]
+    fn safety_receiver_drops_an_attachment_longer_than_its_slot() {
+        use super::super::SAFETY_CRC_SIZE;
+        let slot = 2;
+        let _slot = reset_subscriber_buffer(slot);
+        let payload = [0x00, 0x01, 0x00, 0x00, 7];
+
+        let longer = safety_frame_attachment(5, 6, &[1, 2, 3, 4, 5]);
+        assert_eq!(longer.len(), RMW_ATTACHMENT_SIZE + SAFETY_CRC_SIZE + 1);
+        simulate_subscription_with_attachment(slot, &payload, &longer);
+        let buffer = SubscriberBufferRef::new(slot).get();
+        let s = buffer.peek_head_slot().expect("the sample was pushed");
+        assert_eq!(
+            buffer.ring_att_len[s], 0,
+            "an unknown tail reads as no attachment"
+        );
+        assert!(buffer.slot_info(s).is_none());
+        buffer.consume_head();
+
+        let known = safety_frame_attachment(5, 6, &[1, 2, 3, 4]);
+        simulate_subscription_with_attachment(slot, &payload, &known);
+        let s = buffer.peek_head_slot().expect("the sample was pushed");
+        assert_eq!(
+            buffer.ring_att_len[s],
+            RMW_ATTACHMENT_SIZE + SAFETY_CRC_SIZE
+        );
+        buffer.consume_head();
     }
 }

@@ -42,7 +42,7 @@
 
 use log::{error, info};
 use nros::prelude::*;
-use std_msgs::msg::String as StringMsg;
+use std_msgs::msg::{Int32, String as StringMsg};
 
 fn main() {
     env_logger::init();
@@ -66,59 +66,76 @@ fn main() {
         _ => "/chatter",
     };
 
-    executor
-        .node_mut(nid)
-        .subscription(topic)
-        .typed::<StringMsg>()
-        // The whole point of this bin: the rclrs-shaped callback that receives
-        // per-message `MessageInfo` alongside the payload.
-        .message_info()
-        .build(move |msg: &StringMsg, info: Option<&nros::MessageInfo>| {
-            match info {
-                Some(mi) => {
-                    let gid = mi
-                        .publisher_gid()
-                        .iter()
-                        .map(|b| format!("{b:02x}"))
-                        .collect::<std::string::String>();
-                    // TWO lines per message, on purpose. `I heard:` is the
-                    // standard chatter-delivery marker
-                    // (`nros_tests::output::LISTENER_LOG_PREFIX`) that the
-                    // plain delivery assertions count, so this bin is a drop-in
-                    // for a listener; `seq=` carries what only the
-                    // MessageInfo-shaped callback can see
-                    // (`nros_tests::output::MESSAGE_INFO_LOG_PREFIX`).
-                    info!("I heard: [{}]", msg.data);
-                    // `rx` (issue 2135) — when the backend RECEIVED it,
-                    // wall-clock ns; 0 when the backend did not stamp it.
-                    info!(
-                        "seq={} gid={} ts={} rx={}",
-                        mi.publication_sequence_number(),
-                        gid,
-                        mi.source_timestamp().to_nanos(),
-                        mi.received_timestamp().to_nanos(),
-                    );
-                }
-                // Fail LOUD rather than printing a line the test would parse as
-                // a successful observation. A `None` here means the receive
-                // path delivered no attachment, which is exactly the regression
-                // this bin exists to catch — and a silent skip would read as
-                // "no messages" (issue 0441's own failure mode).
-                None => {
-                    error!(
-                        "MessageInfo ABSENT for a message on {topic} — the receive path \
-                         delivered no attachment (payload=[{}])",
-                        msg.data
-                    );
-                }
-            }
-        })
-        .expect("Failed to add subscription");
+    // Issue 3097 (GitHub #5790) — `NROS_OBSERVE_INT32=1` subscribes
+    // `std_msgs/Int32` instead, so the observer can pair with the SAFETY
+    // talker (`safety-chatter-talker`, Int32 on /chatter) and show what a
+    // receiver built WITHOUT safety reads from a safety publisher's frames.
+    let int32 = std::env::var("NROS_OBSERVE_INT32").is_ok_and(|v| v == "1");
+    let mut node = executor.node_mut(nid);
+    let sub = node.subscription(topic);
+    if int32 {
+        sub.typed::<Int32>()
+            .message_info()
+            .build(move |msg: &Int32, info: Option<&nros::MessageInfo>| {
+                report(topic, &msg.data, info)
+            })
+            .map(|_| ())
+    } else {
+        sub.typed::<StringMsg>()
+            // The whole point of this bin: the rclrs-shaped callback that
+            // receives per-message `MessageInfo` alongside the payload.
+            .message_info()
+            .build(move |msg: &StringMsg, info: Option<&nros::MessageInfo>| {
+                report(topic, &msg.data, info)
+            })
+            .map(|_| ())
+    }
+    .expect("Failed to add subscription");
 
     info!("Subscriber created for topic: {topic}");
     info!("Waiting for messages with MessageInfo on {topic}...");
 
     if let Err(e) = executor.spin(SpinOptions::default()) {
         error!("Spin error: {:?}", e);
+    }
+}
+
+/// One received message: the delivery line, then what its `MessageInfo` says.
+fn report(topic: &str, data: &dyn core::fmt::Display, info: Option<&nros::MessageInfo>) {
+    match info {
+        Some(mi) => {
+            let gid = mi
+                .publisher_gid()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<std::string::String>();
+            // TWO lines per message, on purpose. `I heard:` is the standard
+            // chatter-delivery marker (`nros_tests::output::LISTENER_LOG_PREFIX`)
+            // that the plain delivery assertions count, so this bin is a
+            // drop-in for a listener; `seq=` carries what only the
+            // MessageInfo-shaped callback can see
+            // (`nros_tests::output::MESSAGE_INFO_LOG_PREFIX`).
+            info!("I heard: [{data}]");
+            // `rx` (issue 2135) — when the backend RECEIVED it, wall-clock
+            // ns; 0 when the backend did not stamp it.
+            info!(
+                "seq={} gid={} ts={} rx={}",
+                mi.publication_sequence_number(),
+                gid,
+                mi.source_timestamp().to_nanos(),
+                mi.received_timestamp().to_nanos(),
+            );
+        }
+        // Fail LOUD rather than printing a line the test would parse as a
+        // successful observation. A `None` here means the receive path
+        // delivered no attachment, which is exactly the regression this bin
+        // exists to catch — and a silent skip would read as "no messages"
+        // (issue 0441's own failure mode).
+        None => {
+            error!(
+                "MessageInfo ABSENT for a message on {topic} — the receive path \
+                 delivered no attachment (payload=[{data}])"
+            );
+        }
     }
 }

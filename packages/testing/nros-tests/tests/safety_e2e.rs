@@ -6,9 +6,10 @@
 //! - Backward compatibility (safety publisher → standard listener)
 
 use nros_tests::fixtures::{
-    ManagedProcess, RequireFixture, Rmw, ZenohRouter, build_int32_sink, build_native_c_example_rmw,
-    build_native_cpp_example_rmw, build_native_declarative_safety_listener,
-    build_native_listener_safety, build_native_talker_safety, require_zenohd, zenohd_unique,
+    ManagedProcess, RequireFixture, Rmw, ZenohRouter, build_message_info_observer,
+    build_native_c_example_rmw, build_native_cpp_example_rmw,
+    build_native_declarative_safety_listener, build_native_listener_safety,
+    build_native_talker_safety, require_zenohd, zenohd_unique,
 };
 use rstest::rstest;
 use std::time::Duration;
@@ -96,37 +97,42 @@ fn test_safety_e2e_talker_listener(zenohd_unique: ZenohRouter) {
 // Mixed Mode: safety talker + standard listener
 // =============================================================================
 
-/// Test backward compatibility: safety-e2e talker → standard listener.
+/// Mixed peers: a safety-e2e talker → a receiver built WITHOUT safety.
 ///
-/// The standard listener (without safety-e2e) should still receive messages
-/// normally. The extra 4 CRC bytes in the attachment are ignored by the
-/// standard subscriber path.
+/// Issue 3097 (GitHub #5790). The receiver must not merely receive the
+/// messages, it must read each frame's RMW header: the safety publisher's
+/// attachment is that 33-byte header plus a 4-byte CRC, and the receiver's
+/// ring slot is 33 bytes. Until the fix the slot dropped the whole
+/// attachment, so the sequence number and source timestamp were lost with no
+/// error, and the message count alone (what this test used to assert, through
+/// `int32-sink`) stayed green. The receiver is the `message-info-observer`
+/// in its Int32 mode, which prints each message's `MessageInfo` and says
+/// `MessageInfo ABSENT` when there is none.
 #[rstest]
 fn test_safety_talker_standard_listener(zenohd_unique: ZenohRouter) {
+    use nros_tests::output::{LISTENER_READY_MARKER, MESSAGE_INFO_ABSENT, MESSAGE_INFO_LOG_PREFIX};
     use std::process::Command;
 
     require_zenohd();
 
     let talker_path = build_native_talker_safety().require("safety talker");
-    let listener_path = build_int32_sink().require("standard listener");
+    let listener_path =
+        build_message_info_observer().require("the MessageInfo observer (no safety)");
     let locator = zenohd_unique.locator();
 
-    // Start standard listener first
+    // Receiver without safety first.
     let mut listener_cmd = Command::new(listener_path);
     listener_cmd
         .env("NROS_LOCATOR", &locator)
+        .env("NROS_OBSERVE_INT32", "1")
         .env("RUST_LOG", "info");
-    let mut listener = ManagedProcess::spawn_image(listener_cmd, "std-listener")
-        .expect("Failed to start standard listener");
-
+    let mut listener = ManagedProcess::spawn_image(listener_cmd, "std-observer")
+        .expect("Failed to start the observer");
     listener
-        .wait_for_output_pattern(
-            nros_tests::output::INT32_SINK_READY_MARKER,
-            Duration::from_secs(10),
-        )
-        .expect("Standard listener did not start");
+        .wait_for_output_pattern(LISTENER_READY_MARKER, Duration::from_secs(10))
+        .expect("the observer never created its subscription");
 
-    // Start safety-e2e talker
+    // Safety talker: Int32 on /chatter, header + CRC attached.
     let mut talker_cmd = Command::new(talker_path);
     talker_cmd
         .env("NROS_LOCATOR", &locator)
@@ -135,26 +141,39 @@ fn test_safety_talker_standard_listener(zenohd_unique: ZenohRouter) {
         .expect("Failed to start safety talker");
 
     let output = listener
-        .wait_for_output_count(
-            nros_tests::output::INT32_LISTENER_LOG_PREFIX,
-            2,
-            Duration::from_secs(30),
-        )
-        .expect("standard listener did not receive 2 messages");
+        .wait_for_output_count(MESSAGE_INFO_LOG_PREFIX, 3, Duration::from_secs(30))
+        .unwrap_or_else(|e| {
+            panic!(
+                "the receiver without safety reported no MessageInfo for a safety \
+                 publisher's frames (issue 3097): {e}"
+            )
+        });
 
-    let received_count = output
-        .matches(nros_tests::output::INT32_LISTENER_LOG_PREFIX)
-        .count();
-
-    eprintln!(
-        "mixed-mode: standard listener received {} messages",
-        received_count
+    assert!(
+        !output.contains(MESSAGE_INFO_ABSENT),
+        "a safety frame reached the receiver without its header:\n{output}"
+    );
+    // `seq=<n> gid=<hex> ts=<t> rx=<r>`: the header's sequence number and
+    // source timestamp, read from the frame.
+    let field = |line: &str, key: &str| -> i64 {
+        line.split_whitespace()
+            .find_map(|w| w.strip_prefix(key))
+            .and_then(|v| v.parse().ok())
+            .unwrap_or_else(|| panic!("no `{key}` in observer line {line:?}"))
+    };
+    let infos: Vec<(i64, i64)> = output
+        .lines()
+        .filter_map(|l| l.find(MESSAGE_INFO_LOG_PREFIX).map(|at| &l[at..]))
+        .map(|l| (field(l, "seq="), field(l, "ts=")))
+        .collect();
+    assert!(infos.len() >= 3, "expected 3 MessageInfo lines:\n{output}");
+    assert!(
+        infos.windows(2).all(|w| w[1].0 > w[0].0),
+        "the sequence numbers a safety publisher sent must increase: {infos:?}"
     );
     assert!(
-        received_count >= 2,
-        "Expected at least 2 messages, got {}. Output:\n{}",
-        received_count,
-        output
+        infos.iter().all(|&(_, ts)| ts > 0),
+        "every frame carries the publisher's source timestamp: {infos:?}"
     );
 }
 

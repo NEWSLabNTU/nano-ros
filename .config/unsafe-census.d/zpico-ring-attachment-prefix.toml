@@ -1,0 +1,9 @@
+# The unsafe census moved in this change (scripts/check-unsafe-census.py).
+# Folded into .config/unsafe-census-baseline.txt at release.
+
+[[change]]
+crate = "nros-rmw-zenoh"
+kind = "block"
+from = 148
+delta = 2
+reason = "issue 3097: the ring tests push an attachment through the C producer (zpico_ring_push_sample_bytes), one FFI call, plus the cast of SMALL_PAYLOADS for its descriptor, the same two sites simulate_subscription_callback has"
