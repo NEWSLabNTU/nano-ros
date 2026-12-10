@@ -1242,3 +1242,12 @@ lane-triage:
 build-gate-shards:
     @python3 scripts/build/gate-shard.py --self-test
     @python3 scripts/ci/build-gate-weights.py --self-test
+
+# #6158 -- the advisory red-streak reporter's rule: a streak is 2 consecutive
+# completed runs, posted once per state change, the latest marker per job is
+# the tracking issue's state, a recovery re-arms it. Its self-test runs on the
+# normal path too; this is the buildless, network-free half.
+# guideline: none -- a CI notifier's own rule, not a code convention
+[private]
+advisory-streak:
+    @python3 scripts/ci/advisory-streak.py --self-test
