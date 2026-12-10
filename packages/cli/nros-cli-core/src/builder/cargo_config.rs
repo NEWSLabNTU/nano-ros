@@ -517,6 +517,26 @@ fn expand_env_tokens(
     board: &str,
     lookup: impl Fn(&str) -> Option<String>,
 ) -> Result<String, String> {
+    expand_env_tokens_as(text, board, lookup, true)
+}
+
+/// [`expand_env_tokens`] for a value already read OUT of the TOML (the cmake
+/// road's `[env]` rows, `nros dev image board-facts`): the variable's value
+/// is inserted as it is, with no TOML escaping.
+pub(crate) fn expand_env_tokens_in_value(
+    value: &str,
+    board: &str,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> Result<String, String> {
+    expand_env_tokens_as(value, board, lookup, false)
+}
+
+fn expand_env_tokens_as(
+    text: &str,
+    board: &str,
+    lookup: impl Fn(&str) -> Option<String>,
+    toml_escape: bool,
+) -> Result<String, String> {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find(ENV_TOKEN_PREFIX) {
@@ -542,7 +562,10 @@ fn expand_env_tokens(
             ));
         }
         match lookup(name).filter(|v| !v.is_empty()) {
-            Some(value) => out.push_str(&value.replace('\\', "\\\\").replace('"', "\\\"")),
+            Some(value) if toml_escape => {
+                out.push_str(&value.replace('\\', "\\\\").replace('"', "\\\""));
+            }
+            Some(value) => out.push_str(&value),
             None => {
                 return Err(format!(
                     "board `{board}`: its descriptor's `cargo_config` names `${{env:{name}}}`, \

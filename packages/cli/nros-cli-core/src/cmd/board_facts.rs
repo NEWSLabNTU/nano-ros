@@ -345,7 +345,9 @@ fn resolve_one(
     // the cmake road, so a board states them once and both roads deliver them.
     // Before, the cmake road had only `just/sdk-env.just`'s one repo-wide
     // export, which was the right answer for exactly one board.
-    for (key, value) in descriptor_env_rows(descriptor, nano_ros_root) {
+    for (key, value) in
+        descriptor_env_rows(descriptor, nano_ros_root, env).map_err(|e| eyre!("{e}"))?
+    {
         out.entry(key).or_insert(value);
     }
 
@@ -492,10 +494,21 @@ fn board_crate_type(descriptor: &BoardDescriptor, _nano_ros_root: &Path) -> Opti
 fn descriptor_env_rows(
     descriptor: &BoardDescriptor,
     nano_ros_root: &Path,
-) -> Vec<(String, String)> {
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<Vec<(String, String)>, String> {
+    // #6044 -- a `${env:NAME}` in a row is expanded here exactly as the cargo
+    // road's `cargo_config::render` expands it, and refused the same way when
+    // unset, so both roads deliver one value.
+    let board = descriptor.names.first().map_or("", String::as_str);
     descriptor_env_rows_with(descriptor, nano_ros_root, |k| {
-        std::env::var_os(k).is_some_and(|v| !v.is_empty())
+        env(k).is_some_and(|v| !v.is_empty())
     })
+    .into_iter()
+    .map(|(k, v)| {
+        let v = crate::builder::cargo_config::expand_env_tokens_in_value(&v, board, env)?;
+        Ok((k, v))
+    })
+    .collect()
 }
 
 fn descriptor_env_rows_with(
@@ -1602,6 +1615,71 @@ sdk = { freertos = "{env:FREERTOS_DIR}", lwip = "{env:LWIP_DIR}" }
         };
         let facts = resolve(ws.path(), &repo_root(), None, None, &env).expect("resolves");
         assert_eq!(facts.get("NROS_PLATFORMS_DIR"), None);
+    }
+
+    /// #6044 -- a workspace board package whose `cargo_config` `[env]` row
+    /// names `${env:TI_ROOT}`.
+    fn ws_with_env_board() -> (tempfile::TempDir, PathBuf) {
+        // A workspace is recognised by `src/<pkg>/system.toml`, and its own
+        // board packages sit beside the bringup.
+        let ws = tempfile::tempdir().unwrap();
+        let bringup = ws.path().join("src/bringup");
+        std::fs::create_dir_all(&bringup).unwrap();
+        std::fs::write(
+            bringup.join("system.toml"),
+            "[system]\nname = \"demo\"\nrmw = \"zenoh\"\ndomain_id = 0\n\n\
+             [image.r5f]\nboard = \"outside-env\"\n",
+        )
+        .unwrap();
+        let dir = ws.path().join("src/nros-board-outside-env");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("nros-board.toml"),
+            r#"[[board]]
+names = ["outside-env"]
+platform = "freertos"
+toolchain = "stable"
+entry_kind = "board-run"
+supported_netstacks = []
+cargo_config = '''
+[env]
+FREERTOS_DIR = "${env:TI_ROOT}/freertos"
+'''
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("package.xml"),
+            r#"<package format="3"><name>nros_board_outside_env</name><export><nano_ros_provides kind="board" name="outside-env"/></export></package>"#,
+        )
+        .unwrap();
+        (ws, bringup)
+    }
+
+    /// #6044 -- the cmake road carries the board's `[env]` rows too (board
+    /// facts), so `${env:NAME}` is expanded there as on the cargo road, with
+    /// no TOML escaping of a value already read out of the TOML.
+    #[test]
+    fn a_board_env_token_reaches_the_cmake_road_expanded() {
+        let (_ws, bringup) = ws_with_env_board();
+        let env = |k: &str| (k == "TI_ROOT").then(|| r"/opt/ti\sdk".to_string());
+        let facts = resolve(&bringup, &repo_root(), None, None, &env).expect("resolves");
+        assert_eq!(
+            facts.get("FREERTOS_DIR").map(String::as_str),
+            Some(r"/opt/ti\sdk/freertos")
+        );
+    }
+
+    /// #6044 -- and an unset variable is refused there by name.
+    #[test]
+    fn an_unset_board_env_token_is_refused_on_the_cmake_road() {
+        let (_ws, bringup) = ws_with_env_board();
+        let err =
+            resolve(&bringup, &repo_root(), None, None, &|_| None).expect_err("TI_ROOT is unset");
+        assert!(
+            format!("{err:#}").contains("`TI_ROOT` is not set"),
+            "{err:#}"
+        );
     }
 
     /// The whole point of the wave: one call, both halves, in the shape a
