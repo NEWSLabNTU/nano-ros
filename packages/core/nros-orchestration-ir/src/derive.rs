@@ -2005,7 +2005,6 @@ mod tests {
             deadline_us: None,
             budget_us: None,
             core: None,
-            blocking_us: None,
             deadline_real: NotRequested,
             budget_real: NotRequested,
             placement_real: NotRequested,

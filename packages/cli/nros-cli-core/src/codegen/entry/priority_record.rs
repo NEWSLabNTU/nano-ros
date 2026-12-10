@@ -464,7 +464,6 @@ mod tests {
             deadline_us: None,
             budget_us: None,
             core: None,
-            blocking_us: None,
             deadline_real: DimRealization::NotRequested,
             budget_real: DimRealization::NotRequested,
             placement_real: DimRealization::NotRequested,
