@@ -13,7 +13,10 @@
 #   3. a bash without `wait -p` (< 5.1) -> refused up front with a clear
 #      message (`BASH_VERSINFO` is read-only, so the script reads its version
 #      through `NROS_CENSUS_PREPASS_FAKE_BASH`, a test seam, when set);
-#   4. all leaves pass -> exit 0.
+#   4. all leaves pass -> exit 0;
+#   6. a `wait -n -p` that reaps nothing (issue 3157) -> the takes are reaped
+#      from bash's job table, each with its real status;
+#   7. ... and if every take still runs, 50 such returns -> a refusal.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # Hermetic: every case states its own ledger. `just build <lane>` runs this
@@ -50,6 +53,7 @@ leaf="${@: -1}"
 for i in $(seq 1 30); do echo "noise line $i of $(basename "$leaf")"; done
 case "$(basename "$leaf")" in
     bad*) echo "LAST-LINE-OF-$(basename "$leaf")"; exit 7 ;;
+    slow*) sleep 5 ;;
 esac
 SH
 chmod +x "$fake/bin/nros"
@@ -91,6 +95,28 @@ expect 5 "2 leaf census(es) FAILED"
 [ "$(grep -c '^census-prepass leaf: ' "$ledger")" = 2 ] \
     || { echo "FAIL [5]: ledger does not hold both failed leaves:"; sed 's/^/    /' "$ledger"; fail=1; }
 
+# 6. issue 3157 -- `wait -n -p` returns without reaping, EVERY time
+#    (`NROS_CENSUS_PREPASS_FAKE_EMPTY_WAITS`, a test seam): the takes are
+#    reaped from bash's own job table instead, each with its real status, so
+#    the failing ones are still named with theirs. Without that fallback all
+#    60 waits come back empty and the pre-pass gives up after 50.
+out="$(env NROS_BUILD_LOG_DIR=logs FAKE_LEAVES=bad1,ok1,bad2,ok2 NROS_CENSUS_PREPASS_FAKE_EMPTY_WAITS=60 bash "$fake/scripts/build/census-prepass.sh" --only leaves 2>&1)" && rc=0 || rc=$?
+[ "$rc" = 1 ] || { echo "FAIL [6]: exit $rc, want 1 (two failed leaves)"; fail=1; }
+expect 6 "2 leaf census(es) FAILED"
+expect 6 "bad1 (exit 7;"
+expect 6 "bad2 (exit 7;"
+if [[ "$out" == *"reaped no take"* ]]; then
+    echo "FAIL [6]: gave up instead of reaping from the job table:"; echo "$out" | sed 's/^/    /'; fail=1
+fi
+
+# 7. ... and when every take really is still running, a wait that never
+#    blocks does not spin forever: 50 empty returns in a row, then a refusal
+#    naming the takes.
+out="$(env NROS_BUILD_LOG_DIR=logs FAKE_LEAVES=slow1,slow2 NROS_CENSUS_PREPASS_FAKE_EMPTY_WAITS=60 bash "$fake/scripts/build/census-prepass.sh" --only leaves 2>&1)" && rc=0 || rc=$?
+[ "$rc" = 1 ] || { echo "FAIL [7]: exit $rc, want 1"; fail=1; }
+expect 7 "reaped no take 50 times in a row"
+expect 7 "slow1 slow2"
+
 # 4. all pass.
 out="$(env NROS_BUILD_LOG_DIR=logs FAKE_LEAVES=ok1,ok2,ok3 bash "$fake/scripts/build/census-prepass.sh" --only leaves 2>&1)" && rc=0 || rc=$?
 [ "$rc" = 0 ] || { echo "FAIL [4]: exit $rc, want 0"; echo "$out"; fail=1; }
@@ -98,4 +124,4 @@ out="$(env NROS_BUILD_LOG_DIR=logs FAKE_LEAVES=ok1,ok2,ok3 bash "$fake/scripts/b
 if [ "$fail" -ne 0 ]; then
     exit 1
 fi
-echo "census-prepass-parallel-tests: OK (failures named with log tails, width failure and old bash refused, a keep-going lane records failed leaves and goes on)"
+echo "census-prepass-parallel-tests: OK (failures named with log tails, width failure and old bash refused, a keep-going lane records failed leaves and goes on, an empty wait reaps from the job table and gives up only after 50)"
