@@ -576,6 +576,8 @@ KNOB_CLASS = {
     "NROS_MODEL_DIR": ("infra", "path"),
     "NROS_WORKSPACE": ("infra", "path"),
     "NROS_WORKSPACE_ROOT": ("infra", "path"),
+    # #6202: the nano-ros tree, for a build script outside any checkout.
+    "NROS_SOURCE_DIR": ("infra", "path"),
     # phase-581 W3: the merged configuration catalog the knob ladder falls
     # through to for an out-of-tree package's knob.
     "NROS_KNOB_CATALOG": ("infra", "path"),

@@ -292,6 +292,13 @@ pub fn render(spec: &CargoConfigSpec, config_path: &Path) -> Result<String, Stri
     ws.insert("value", rel(&spec.workspace)?.into());
     ws.insert("relative", true.into());
     env.insert("NROS_WORKSPACE_ROOT", Item::Value(Value::InlineTable(ws)));
+    // #6202 — the nano-ros tree this image builds against, for a build
+    // script that cannot find it by walking up: an out-of-tree board crate in
+    // the user's repository (`nros_build_paths::try_repo_root`).
+    let mut src = InlineTable::new();
+    src.insert("value", rel(&spec.nano_ros_root)?.into());
+    src.insert("relative", true.into());
+    env.insert("NROS_SOURCE_DIR", Item::Value(Value::InlineTable(src)));
     // phase-581 W3 (RFC-0140 D5) — the merged configuration catalog `nros
     // configure` wrote for this workspace, so the knob ladder answers an
     // out-of-tree package's knob. A path, hence `relative = true`, and never a
@@ -884,6 +891,20 @@ build-std = ["core", "alloc"]
         assert_eq!(
             v["env"]["NROS_WORKSPACE_ROOT"]["relative"].as_bool(),
             Some(true)
+        );
+    }
+
+    /// #6202 — every entry names the nano-ros tree, so a board crate
+    /// outside it (a user's board package) finds it from its build script.
+    #[test]
+    fn the_nano_ros_tree_is_named_for_out_of_tree_crates() {
+        let v = parsed(&render(&spec(), &cfg_path()).unwrap());
+        let row = &v["env"]["NROS_SOURCE_DIR"];
+        assert_eq!(row["relative"].as_bool(), Some(true));
+        let base = cfg_path().parent().unwrap().parent().unwrap().to_path_buf();
+        assert_eq!(
+            crate::builder::paths::lexical_normalize(&base.join(row["value"].as_str().unwrap())),
+            spec().nano_ros_root
         );
     }
 

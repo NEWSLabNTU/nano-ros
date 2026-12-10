@@ -677,6 +677,11 @@ reason = "a resource location (RFC-0103 D6), not a setting: the virtio-net NetX 
 
 [[exempt]]
 list = "read"
+name = "NROS_SOURCE_DIR"
+reason = "a resource location (RFC-0103 D6), not a setting: the nano-ros tree an image builds against, a `relative = true` row of the generated cargo settings, read only when a build script's crate sits outside any checkout (an out-of-tree board crate, #6202); it names a path nano-ros does not provision through `nros-sdk-index.toml` (a checkout or an installed SDK root), so it is no resource row of the index"
+
+[[exempt]]
+list = "read"
 name = "NROS_WORKSPACE_ROOT"
 reason = "a resource location (RFC-0103 D6), not a setting: the workspace a leaf belongs to, a `relative = true` row of the generated cargo settings; it names a path nano-ros does not provision through `nros-sdk-index.toml` (its in-tree default, or a tree the user supplies), so it is no resource row of the index"
 

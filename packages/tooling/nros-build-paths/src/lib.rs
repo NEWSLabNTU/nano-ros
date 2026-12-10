@@ -16,18 +16,20 @@
 
 use std::path::PathBuf;
 
-/// Walk up from `CARGO_MANIFEST_DIR` until `nros-sdk-index.toml` is
-/// found. Panics if no such ancestor exists (out-of-tree consumer
-/// without a vendored nano-ros checkout — they must set the relevant
-/// env vars themselves).
+/// The nano-ros tree this build script builds against: the checkout above
+/// `CARGO_MANIFEST_DIR`, else the tree [`SOURCE_DIR_ENV`] names (see
+/// [`try_repo_root`]). Panics when there is neither.
 pub fn repo_root() -> PathBuf {
     let start = std::env::var("CARGO_MANIFEST_DIR").expect(
         "nros-build-paths: CARGO_MANIFEST_DIR not set (must be called from a build script)",
     );
     try_repo_root().unwrap_or_else(|| {
         panic!(
-            "nros-build-paths: could not locate a nano-ros root ({CHECKOUT_MARKER}) walking up from {start}. \
-             Out-of-tree consumer? Set the relevant NROS_PLATFORM_* env vars explicitly."
+            "nros-build-paths: could not locate a nano-ros root ({CHECKOUT_MARKER}) walking up from {start}, \
+             and ${SOURCE_DIR_ENV} names none. A crate outside the nano-ros tree (an out-of-tree board \
+             crate) is built through `nros build`, whose cargo settings set ${SOURCE_DIR_ENV}; a bare \
+             `cargo build` must set it to the nano-ros tree (a checkout or an installed SDK's \
+             share/nano-ros)."
         )
     })
 }
@@ -40,9 +42,31 @@ pub fn repo_root() -> PathBuf {
 /// walk in the caller would be a second spelling of "where is the repo" — the
 /// R3 drift this repo keeps paying for (a private `project_root()` in
 /// `qemu.rs` was deleted for exactly this reason).
+///
+/// #6202 — a crate outside the nano-ros tree has no checkout above it: an
+/// out-of-tree board crate (RFC-0135 D2) sits in the user's repository, like a
+/// colcon package. Its build script still needs the tree (the FreeRTOS
+/// family's config dir, the C API's headers), so when the walk finds nothing
+/// the tree comes from [`SOURCE_DIR_ENV`], which `nros build` writes into
+/// every entry's cargo settings. The walk goes first, so a crate inside a
+/// checkout keeps resolving to its own checkout whatever the variable says.
 pub fn try_repo_root() -> Option<PathBuf> {
     let start = std::env::var("CARGO_MANIFEST_DIR").ok()?;
-    let mut dir = PathBuf::from(start);
+    let source_dir = std::env::var_os(SOURCE_DIR_ENV).filter(|v| !v.is_empty());
+    root_from(
+        std::path::Path::new(&start),
+        source_dir.as_deref().map(std::path::Path::new),
+    )
+}
+
+/// The variable naming the nano-ros tree for a crate outside it (#6202).
+/// The same name, with the same meaning, as the CMake road's `NROS_SOURCE_DIR`.
+pub const SOURCE_DIR_ENV: &str = "NROS_SOURCE_DIR";
+
+/// [`try_repo_root`]'s rule, without the environment: the checkout above
+/// `start`, else `source_dir` when it holds the [`CHECKOUT_MARKER`].
+fn root_from(start: &std::path::Path, source_dir: Option<&std::path::Path>) -> Option<PathBuf> {
+    let mut dir = start.to_path_buf();
     loop {
         // The ONE marker (RFC-0103 D6) — the same predicate
         // `checkout_root_of`, the launcher and the shell/cmake walks use.
@@ -50,9 +74,13 @@ pub fn try_repo_root() -> Option<PathBuf> {
             return Some(dir);
         }
         if !dir.pop() {
-            return None;
+            break;
         }
     }
+    let root = source_dir?;
+    root.join(CHECKOUT_MARKER)
+        .is_file()
+        .then(|| root.to_path_buf())
 }
 
 /// The file whose presence marks a nano-ros source tree.
@@ -2725,6 +2753,39 @@ mod reroot_tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    /// #6202 — a board crate in the user's repository finds the nano-ros
+    /// tree through the variable `nros build` sets, not by walking up.
+    #[test]
+    fn a_crate_outside_any_checkout_takes_the_named_tree() {
+        let s = Scratch::new("oot");
+        let sdk = s.checkout("sdk");
+        let board = s.0.join("user/boards/nros-board-x");
+        std::fs::create_dir_all(&board).unwrap();
+        assert_eq!(root_from(&board, Some(&sdk)), Some(sdk));
+        assert_eq!(root_from(&board, None), None);
+    }
+
+    /// The walk goes first: a crate inside a checkout keeps its own checkout
+    /// even when the variable names another tree.
+    #[test]
+    fn a_crate_inside_a_checkout_keeps_its_own_checkout() {
+        let s = Scratch::new("inside");
+        let here = s.checkout("here");
+        let other = s.checkout("other");
+        let krate = here.join("packages/boards/nros-board-x");
+        std::fs::create_dir_all(&krate).unwrap();
+        assert_eq!(root_from(&krate, Some(&other)), Some(here));
+    }
+
+    /// A variable naming something that is not a nano-ros tree is no answer.
+    #[test]
+    fn a_named_dir_without_the_marker_is_refused() {
+        let s = Scratch::new("nomarker");
+        let board = s.0.join("user/boards/nros-board-x");
+        std::fs::create_dir_all(&board).unwrap();
+        assert_eq!(root_from(&board, Some(&s.0.join("user"))), None);
     }
 
     /// The bug: an inherited SDK path from ANOTHER checkout is re-rooted here,
