@@ -220,6 +220,16 @@ mod cbindgen_stubs {
         /// slot's sample, upstream `rmw_message_info_t::received_timestamp`.
         /// 0 when the platform has no wall clock. NULL: not recorded.
         pub recv_ns: *mut i64,
+        // Issue 3097 (GitHub #5790).
+        /// What the producer does with an attachment LONGER than `att_stride`.
+        /// `false`: drop it, so the slot reads as
+        /// carrying no attachment. `true`: keep its first `att_stride` bytes.
+        /// A receiver built without `safety-e2e` sets `true`: its slot is the
+        /// 33-byte RMW header, and a safety publisher's attachment is that header
+        /// plus a CRC it has no use for. A receiver WITH `safety-e2e` sets
+        /// `false`, because a tail it does not know (a later CRC-input version)
+        /// must read as unchecked, never be parsed as the old CRC.
+        pub att_keep_prefix: bool,
     }
 
     /// Initialize zenoh configuration with client mode and connect locator.
@@ -556,6 +566,25 @@ mod cbindgen_stubs {
         _desc: *mut zpico_ring_desc_t,
         _payload: *const u8,
         _len: usize,
+    ) -> i32 {
+        0
+    }
+
+    /// `zpico_ring_push_bytes` with an attachment, which takes the
+    /// producer's attachment rule: kept whole when it fits a slot, cut to
+    /// its first `att_stride` bytes when it does not and the ring's
+    /// `att_keep_prefix` is set, dropped otherwise. For a ring no session
+    /// produces into (unit tests).
+    ///
+    /// # Returns
+    /// 0 when the sample was written, a negative error code when it was not.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn zpico_ring_push_sample_bytes(
+        _desc: *mut zpico_ring_desc_t,
+        _payload: *const u8,
+        _len: usize,
+        _attachment: *const u8,
+        _attachment_len: usize,
     ) -> i32 {
         0
     }

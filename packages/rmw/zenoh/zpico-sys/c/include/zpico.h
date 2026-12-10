@@ -235,6 +235,17 @@ typedef struct zpico_ring_desc_t {
    * 0 when the platform has no wall clock. NULL: not recorded.
    */
   int64_t *recv_ns;
+  /**
+   * What the producer does with an attachment LONGER than `att_stride`.
+   * `false`: drop it, so the slot reads as
+   * carrying no attachment. `true`: keep its first `att_stride` bytes.
+   * A receiver built without `safety-e2e` sets `true`: its slot is the
+   * 33-byte RMW header, and a safety publisher's attachment is that header
+   * plus a CRC it has no use for. A receiver WITH `safety-e2e` sets
+   * `false`, because a tail it does not know (a later CRC-input version)
+   * must read as unchecked, never be parsed as the old CRC.
+   */
+  bool att_keep_prefix;
 } zpico_ring_desc_t;
 
 /**
@@ -316,6 +327,10 @@ typedef void (*ZpicoQueryCallback)(const char *keyexpr,
  */
 /**
  * Push bytes through the C producer (unit tests).
+ */
+/**
+ * `zpico_ring_push_bytes`, with an attachment, through the producer's
+ * attachment rule (unit tests).
  */
 /**
  * Transient-local, the subscriber half: the history query on `keyexpr`
@@ -783,6 +798,22 @@ void zpico_ring_consume_head(struct zpico_ring_desc_t *_desc);
 int32_t zpico_ring_push_bytes(struct zpico_ring_desc_t *_desc,
                               const uint8_t *_payload,
                               size_t _len);
+
+/**
+ * `zpico_ring_push_bytes` with an attachment, which takes the
+ * producer's attachment rule: kept whole when it fits a slot, cut to
+ * its first `att_stride` bytes when it does not and the ring's
+ * `att_keep_prefix` is set, dropped otherwise. For a ring no session
+ * produces into (unit tests).
+ *
+ * # Returns
+ * 0 when the sample was written, a negative error code when it was not.
+ */
+int32_t zpico_ring_push_sample_bytes(struct zpico_ring_desc_t *_desc,
+                                     const uint8_t *_payload,
+                                     size_t _len,
+                                     const uint8_t *_attachment,
+                                     size_t _attachment_len);
 
 /**
  * The SUBSCRIBER half of transient-local durability: the history query on

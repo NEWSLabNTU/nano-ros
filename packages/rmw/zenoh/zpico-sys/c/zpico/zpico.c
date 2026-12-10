@@ -1712,7 +1712,34 @@ static void _zpico_ring_stamp(zpico_ring_desc_t* r, intptr_t slot) {
     }
 }
 
+/* Issue 3097 (GitHub #5790) -- how many bytes of an `att_len`-byte attachment
+ * a slot keeps: all of it when it fits, else the slot's first `att_stride`
+ * bytes when the ring keeps a prefix, else none. The ONE rule both producers
+ * apply, so the unit tests exercise the code a zenoh sample takes.
+ *
+ * Why a prefix: a receiver built without safety has a 33-byte slot (the RMW
+ * header) and a safety publisher sends 37 (the header and a CRC). Dropping
+ * the whole attachment there threw away the sequence number and source
+ * timestamp of every frame, silently, and the age monitor saw nothing. The
+ * header is a fixed prefix of every longer attachment, so its first 33 bytes
+ * are the header whatever follows.
+ *
+ * Why not always: a safety receiver must not parse an unknown tail (a later
+ * CRC-input version) as the CRC it knows, so it keeps the drop and the frame
+ * reads as unchecked. */
+static size_t _zpico_ring_att_keep(const zpico_ring_desc_t* r, size_t att_len) {
+    if (att_len <= r->att_stride) {
+        return att_len;
+    }
+    return r->att_keep_prefix ? r->att_stride : 0;
+}
+
 int32_t zpico_ring_push_bytes(zpico_ring_desc_t* r, const uint8_t* payload, size_t len) {
+    return zpico_ring_push_sample_bytes(r, payload, len, NULL, 0);
+}
+
+int32_t zpico_ring_push_sample_bytes(zpico_ring_desc_t* r, const uint8_t* payload, size_t len,
+                                     const uint8_t* attachment, size_t attachment_len) {
     if (r == NULL || r->head == NULL || len == 0) {
         return ZPICO_ERR_INVALID;
     }
@@ -1728,7 +1755,12 @@ int32_t zpico_ring_push_bytes(zpico_ring_desc_t* r, const uint8_t* payload, size
     }
     memcpy(r->payload_base + (size_t)slot * r->payload_stride, payload, len);
     r->payload_len[slot] = len;
-    r->att_len[slot] = 0;
+    size_t att_keep = 0;
+    if (attachment != NULL && r->att_stride > 0) {
+        att_keep = _zpico_ring_att_keep(r, attachment_len);
+        memcpy(r->att_base + (size_t)slot * r->att_stride, attachment, att_keep);
+    }
+    r->att_len[slot] = att_keep;
     _zpico_ring_stamp(r, slot);
     _zpico_ring_commit(r, advance);
     _zpico_ring_unlock(r);
@@ -1811,11 +1843,11 @@ static void _zpico_ring_push(struct zpico_session* s, subscriber_entry_t* entry,
     // Attachment into the parallel per-slot array.
     size_t att_written = 0;
     if (attachment != NULL && r->att_stride > 0) {
-        size_t att_len = z_bytes_len(attachment);
-        if (att_len <= r->att_stride) {
+        size_t att_keep = _zpico_ring_att_keep(r, z_bytes_len(attachment));
+        if (att_keep > 0) {
             z_bytes_reader_t att_reader = z_bytes_get_reader(attachment);
-            att_written =
-                z_bytes_reader_read(&att_reader, r->att_base + (size_t)slot * r->att_stride, att_len);
+            att_written = z_bytes_reader_read(&att_reader,
+                                              r->att_base + (size_t)slot * r->att_stride, att_keep);
         }
     }
     r->att_len[slot] = att_written;

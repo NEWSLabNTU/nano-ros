@@ -136,6 +136,16 @@ pub struct zpico_ring_desc_t {
     /// slot's sample, upstream `rmw_message_info_t::received_timestamp`.
     /// 0 when the platform has no wall clock. NULL: not recorded.
     pub recv_ns: *mut i64,
+    // Issue 3097 (GitHub #5790).
+    /// What the producer does with an attachment LONGER than `att_stride`.
+    /// `false`: drop it, so the slot reads as
+    /// carrying no attachment. `true`: keep its first `att_stride` bytes.
+    /// A receiver built without `safety-e2e` sets `true`: its slot is the
+    /// 33-byte RMW header, and a safety publisher's attachment is that header
+    /// plus a CRC it has no use for. A receiver WITH `safety-e2e` sets
+    /// `false`, because a tail it does not know (a later CRC-input version)
+    /// must read as unchecked, never be parsed as the old CRC.
+    pub att_keep_prefix: bool,
 }
 
 // These extern declarations import the zpico C functions.
@@ -326,6 +336,15 @@ unsafe extern "C" {
         desc: *mut zpico_ring_desc_t,
         payload: *const u8,
         len: usize,
+    ) -> i32;
+    /// `zpico_ring_push_bytes`, with an attachment, through the producer's
+    /// attachment rule (unit tests).
+    pub fn zpico_ring_push_sample_bytes(
+        desc: *mut zpico_ring_desc_t,
+        payload: *const u8,
+        len: usize,
+        attachment: *const u8,
+        attachment_len: usize,
     ) -> i32;
     pub fn zpico_subscribe_zero_copy(
         session: *mut zpico_session_t,
