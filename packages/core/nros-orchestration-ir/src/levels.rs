@@ -276,6 +276,31 @@ fn job_of(t: &CallbackRecord, rank: usize) -> Option<Job> {
     })
 }
 
+/// The callbacks `jobs[i]` cannot preempt once they have started, when its
+/// band covers the ranks `top..=bottom`: every other member of the band
+/// (they share one worker, and a started callback runs to completion). A
+/// mutually exclusive group lies in one level on one core, so its members are
+/// in the band too, and this is the whole relation, for both causes.
+pub fn np_set(jobs: &[Job], i: usize, top: usize, bottom: usize) -> impl Iterator<Item = &Job> {
+    jobs.iter()
+        .enumerate()
+        .filter(move |(k, j)| *k != i && (top..=bottom).contains(&j.rank))
+        .map(|(_, j)| j)
+}
+
+/// The blocking `jobs[i]` suffers in its band `top..=bottom`: the largest C
+/// of a less urgent callback it cannot preempt ([`np_set`]), 0 when there is
+/// none. One release of one such callback at most, under one worker per
+/// level and the executor lock held per callback.
+pub fn blocking(jobs: &[Job], i: usize, top: usize, bottom: usize) -> u64 {
+    let me = jobs[i].rank;
+    np_set(jobs, i, top, bottom)
+        .filter(|j| j.rank > me)
+        .map(|j| j.c)
+        .max()
+        .unwrap_or(0)
+}
+
 /// Most busy-period jobs examined before the analysis gives up (and calls
 /// the band infeasible: it could not prove the deadline).
 const MAX_JOBS: u64 = 100_000;
@@ -286,19 +311,14 @@ const MAX_JOBS: u64 = 100_000;
 /// examined). `None` when it cannot be bounded within the
 /// job's deadline (the band misses it).
 ///
-/// - Blocking `B` is the largest C of a less urgent member of the band (a
-///   started callback runs to completion).
+/// - Blocking `B` is [`blocking`]: the largest C of a less urgent member of
+///   the band (a started callback runs to completion).
 /// - Before the job starts, every other job of equal or more urgent rank
 ///   interferes (equal ranks are FIFO, so one released first goes first).
 /// - Once it runs, only bands more urgent than its own preempt it.
 pub fn response_time(jobs: &[Job], i: usize, top: usize, bottom: usize) -> Option<u64> {
     let me = &jobs[i];
-    let blocking = jobs
-        .iter()
-        .filter(|j| j.rank > me.rank && j.rank <= bottom)
-        .map(|j| j.c)
-        .max()
-        .unwrap_or(0);
+    let blocking = blocking(jobs, i, top, bottom);
     let hp: Vec<&Job> = jobs
         .iter()
         .enumerate()
@@ -762,6 +782,46 @@ pub fn derive_levels(input: &LevelInput<'_>) -> LevelPlan {
         l.index = k;
     }
 
+    // A necessary condition on every analysable callback of the final
+    // levels: C + B <= D, B its level's blocking. Interference only adds,
+    // so a callback that fails it misses its deadline under any priorities,
+    // pin or threshold. A member whose C is unknown blocks nothing here,
+    // which biases the check toward silence: it stops nothing, it reports.
+    for l in &levels {
+        let nodes: BTreeMap<&str, u8> = l
+            .members
+            .iter()
+            .map(|m| (m.node.as_str(), m.rank))
+            .collect();
+        let jobs: Vec<Job> = input
+            .callback_records
+            .iter()
+            .filter_map(|t| job_of(t, usize::from(*nodes.get(t.node.as_str())?)))
+            .collect();
+        let (Some(top), Some(bottom)) = (
+            jobs.iter().map(|j| j.rank).min(),
+            jobs.iter().map(|j| j.rank).max(),
+        ) else {
+            continue;
+        };
+        for (i, j) in jobs.iter().enumerate() {
+            let b = blocking(&jobs, i, top, bottom);
+            if j.c.saturating_add(b) > j.d {
+                degradations.push(Degradation {
+                    node: j.callback.clone(),
+                    dim: "feasibility",
+                    reason: format!(
+                        "execution + blocking exceeds the deadline before any \
+                         interference is considered: C={}us + B={b}us > D={}us, B the \
+                         longest less urgent callback of its level. No priority, core \
+                         pin or preemption threshold can recover this.",
+                        j.c, j.d
+                    ),
+                });
+            }
+        }
+    }
+
     // Unanalysable callbacks go to the least urgent rank of their level.
     for l in &mut levels {
         let floor = l.members.iter().map(|m| m.rank).max().unwrap_or(0);
@@ -1120,5 +1180,103 @@ mod tests {
         assert_eq!(default_max_levels("threadx", &t), t.app.width() as u16);
         assert!(time_slices_equal_priorities("freertos"));
         assert!(!time_slices_equal_priorities("zephyr"));
+    }
+
+    fn job(callback: &str, rank: usize, c: u64) -> Job {
+        Job {
+            callback: callback.to_string(),
+            rank,
+            c,
+            t: 100_000,
+            d: 100_000,
+        }
+    }
+
+    /// The NP set is the rest of the band; blocking is its largest less
+    /// urgent C. Neither reaches outside the band, nor counts the callback
+    /// itself or an equal or more urgent one.
+    #[test]
+    fn blocking_is_the_largest_less_urgent_c_of_the_band() {
+        let jobs = [
+            job("a", 0, 9),
+            job("b", 1, 2),
+            job("b2", 1, 7),
+            job("c", 2, 5),
+            job("d", 3, 40),
+        ];
+        let np: Vec<&str> = np_set(&jobs, 1, 0, 2)
+            .map(|j| j.callback.as_str())
+            .collect();
+        assert_eq!(np, ["a", "b2", "c"]);
+        assert_eq!(
+            blocking(&jobs, 1, 0, 2),
+            5,
+            "c only: a is more urgent, b2 equal, d outside"
+        );
+        assert_eq!(blocking(&jobs, 0, 0, 2), 7);
+        assert_eq!(blocking(&jobs, 3, 2, 2), 0, "out of its own band: no one");
+        assert_eq!(blocking(&jobs, 4, 3, 3), 0, "alone in its band");
+    }
+
+    fn timed(node: &str, c: u64, d: u64) -> CallbackRecord {
+        let mut r = timer(node, Some(c), 50_000);
+        r.deadline_us = Some(d);
+        r
+    }
+
+    fn feasibility(plan: &LevelPlan) -> Vec<(&str, &str)> {
+        plan.degradations
+            .iter()
+            .filter(|d| d.dim == "feasibility")
+            .map(|d| (d.node.as_str(), d.reason.as_str()))
+            .collect()
+    }
+
+    /// A level's less urgent member turns a callback that fits on its own
+    /// into one that cannot: 6 ms plus a 5 ms blocker exceeds 10 ms, under
+    /// any priorities. Without the merge there is no blocker, and nothing is
+    /// reported.
+    #[test]
+    fn a_less_urgent_member_of_the_level_can_make_a_callback_infeasible() {
+        let free = [node("/hi", 5), node("/lo", 6)];
+        // A pin keeps the analysed merge off, so the cap decides the bands.
+        let records = [timed("/hi", 6_000, 10_000), timed("/lo", 5_000, 50_000)];
+        let merged = derive_levels(&LevelInput {
+            floating_interference: true,
+            ..input(&free, &[], &records, 1)
+        });
+        let found = feasibility(&merged);
+        assert_eq!(found.len(), 1, "{:?}", merged.degradations);
+        assert_eq!(found[0].0, "/hi/tick");
+        assert!(
+            found[0].1.contains("C=6000us + B=5000us > D=10000us"),
+            "{}",
+            found[0].1
+        );
+
+        let apart = derive_levels(&LevelInput {
+            floating_interference: true,
+            ..input(&free, &[], &records, 8)
+        });
+        assert!(feasibility(&apart).is_empty(), "{:?}", apart.degradations);
+    }
+
+    /// A callback whose own C exceeds D is infeasible with nothing to block
+    /// it; a callback with no deadline or no C gets no verdict.
+    #[test]
+    fn an_overrunning_callback_is_reported_with_no_blocker() {
+        let free = [node("/n", 5)];
+        let over = [timed("/n", 9_000, 4_000)];
+        let plan = derive_levels(&LevelInput {
+            floating_interference: true,
+            ..input(&free, &[], &over, 8)
+        });
+        let found = feasibility(&plan);
+        assert_eq!(found.len(), 1, "{:?}", plan.degradations);
+        assert!(found[0].1.contains("B=0us"), "{}", found[0].1);
+
+        let unknown = [timer("/n", None, 1_000)];
+        let plan = derive_levels(&input(&free, &[], &unknown, 8));
+        assert!(feasibility(&plan).is_empty(), "{:?}", plan.degradations);
     }
 }

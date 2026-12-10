@@ -29,7 +29,8 @@
 //!
 //! Why priority-inheriting: a less urgent worker holding the lock for a
 //! bookkeeping step must run at the waiter's priority, so a more urgent
-//! level's blocking is bounded by ONE critical section (the blocking term `B_i`).
+//! level's blocking is bounded by ONE critical section (the blocking term the level
+//! analysis charges, `levels::blocking` in the orchestration IR).
 //!
 //! Interrupt handlers never take it: arrivals go through the scheduler's
 //! lock-free ready word and the wake object, exactly as before.

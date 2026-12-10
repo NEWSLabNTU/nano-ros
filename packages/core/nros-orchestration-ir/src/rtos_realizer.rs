@@ -91,16 +91,15 @@ pub struct RealizedNode {
     /// Timer activation period, µs (periodic paths only).
     pub period_us: Option<u64>,
     pub deadline_us: Option<u64>,
+    /// The runtime budget this node's sched task is given, µs: the largest
+    /// execution time over its paths, lowered into a Sporadic scheduling
+    /// context. It is what the executor enforces today, not what the analysis
+    /// reads: the analysis reads each callback's own request
+    /// ([`crate::budget_request::budget_requests`]) and blocking
+    /// ([`crate::levels::blocking`]). It retires when the per-callback
+    /// requests are lowered to the runtime.
     pub budget_us: Option<u64>,
     pub core: Option<u32>,
-    /// The derived BLOCKING term `B_i`, µs: the longest a callback
-    /// on this node can be made to wait for a mutually-exclusive sibling.
-    ///
-    /// Derived, never authored. `None` means "not derivable" — fewer than two
-    /// callbacks carry a WCET — and specifically NOT "no blocking". A
-    /// feasibility check that reads `None` as zero is the optimism of an absent number counted as zero;
-    /// one that reads it as unknown is correct.
-    pub blocking_us: Option<u64>,
     pub deadline_real: DimRealization,
     pub budget_real: DimRealization,
     pub placement_real: DimRealization,
@@ -239,21 +238,6 @@ struct NodeFacts {
     /// Timer period (ms) when the node has a periodic path; `None` when the
     /// node is purely event-driven.
     period_ms: Option<f64>,
-    /// Issue 0259 — the BLOCKING term `B_i`: the longest WCET among this node's
-    /// OTHER callbacks.
-    ///
-    /// A node's callbacks are mutually exclusive within their sched task (that
-    /// is what `CallbackGroupDecl { type: "MutuallyExclusive" }` means, and v1
-    /// treats every group that way), so a callback that becomes ready while a
-    /// sibling is executing waits for that sibling to finish. The longest
-    /// sibling is the worst case, and it is exactly the term a feasibility
-    /// check must add to a response time.
-    ///
-    /// `None` when the node has fewer than two callbacks carrying a WCET —
-    /// there is then no sibling to wait for, or no measurement of one. NOT
-    /// zero: absent blocking and zero blocking are different claims, and
-    /// issue 0259 is what happens when they are conflated.
-    blocking_ms: Option<f64>,
 }
 
 fn node_facts(input: &MapperInput) -> BTreeMap<&str, NodeFacts> {
@@ -264,18 +248,12 @@ fn node_facts(input: &MapperInput) -> BTreeMap<&str, NodeFacts> {
         let mut path_deadline_ms: Option<f64> = None;
         let mut budget_ms: Option<f64> = None;
         let mut path_period_ms: Option<f64> = None;
-        // Every declared WCET on this node, so the blocking term can name the
-        // longest one that is NOT the callback being blocked. Collected rather
-        // than folded because `B_i` is a max over a set with one element
-        // removed, which a running max cannot express.
-        let mut execs: Vec<f64> = Vec::new();
         for p in &node.paths {
             if let Some(d) = p.max_latency_ms {
                 path_deadline_ms = Some(path_deadline_ms.map_or(d, |cur: f64| cur.min(d)));
             }
             if let Some(b) = p.exec_ms {
                 budget_ms = Some(budget_ms.map_or(b, |cur: f64| cur.max(b)));
-                execs.push(b);
             }
             if let EffectiveTrigger::Timer { rate_hz } = &p.effective_trigger
                 && *rate_hz > 0.0
@@ -284,13 +262,6 @@ fn node_facts(input: &MapperInput) -> BTreeMap<&str, NodeFacts> {
                 path_period_ms = Some(path_period_ms.map_or(per, |cur: f64| cur.min(per)));
             }
         }
-        // `B_i` for the WORST-placed callback on this node: the longest
-        // sibling any one of them can be made to wait for. With every callback
-        // in one mutually-exclusive group, that is the longest WCET among the
-        // others — i.e. the second-largest overall, since the largest cannot
-        // block itself.
-        execs.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
-        let blocking_ms = execs.get(1).copied();
 
         // phase-495 W4 -- the SHARED fold first. `MapperNode.deadline_us` is
         // `ros-launch-manifest-derive`'s min over the node's paths'
@@ -341,7 +312,6 @@ fn node_facts(input: &MapperInput) -> BTreeMap<&str, NodeFacts> {
                 deadline_ms,
                 budget_ms,
                 period_ms,
-                blocking_ms,
             },
         );
     }
@@ -551,62 +521,12 @@ pub fn realize_rtos_ranked(
             }
         };
 
-        // Issue 0259 — the blocking term IS derivable now that callbacks can
-        // carry WCETs (RFC-0078). `B_i` is the longest mutually-exclusive
-        // sibling; the executor serialises a node's callbacks within their sched task
-        // task, so a ready callback waits for whichever sibling is running.
-        let blocking_us = f
-            .and_then(|f| f.blocking_ms)
-            .map(|ms| (ms * 1000.0).round().max(0.0) as u64);
-
         // Placement is derived below, over the whole plan. The preemption
         // threshold is not a realizer dim: RFC-0108 derives it per level
         // (`levels.rs`, phase-509 P5), so the realizer's always-`None`
         // threshold and always-`NotRequested` record were deleted rather than
         // derived a second time (issue 0259).
         let placement_real = DimRealization::NotRequested;
-
-        // Issue 0259 — the first CONSUMER of `B_i`: a necessary-condition
-        // schedulability check.
-        //
-        // If a node's own worst callback plus the longest sibling it can wait
-        // for already exceeds its deadline, no priority assignment, core pin or
-        // preemption threshold can rescue it — interference from other nodes
-        // only adds. So this reports a fact about the declaration rather than
-        // about the schedule, which is why it is sound without a taskset model.
-        //
-        // Deliberately NOT full response-time analysis. RTA needs
-        // `Σ over higher-priority tasks ceil(R/T)*C`, and with most callbacks
-        // carrying no WCET that sum would be missing terms — an optimistic
-        // number presented as an upper bound, which is the exact shape of
-        // issue 0259. A necessary condition can only ever MISS an infeasible
-        // node; it cannot invent one.
-        //
-        // `B` unknown is treated as 0 HERE and only here: it biases toward
-        // silence, so the check stays free of false alarms. That is the safe
-        // direction for something that stops a build; the unsafe direction is
-        // the one `blocking_us: None` refuses everywhere else.
-        if let (Some(c_us), Some(d_us)) = (budget_us, deadline_us) {
-            let b_us = blocking_us.unwrap_or(0);
-            if c_us.saturating_add(b_us) > d_us {
-                let b_shown = match blocking_us {
-                    Some(b) => format!("{b}us"),
-                    None => "unknown (counted as 0)".to_string(),
-                };
-                degradations.push(Degradation {
-                    node: (*name).to_string(),
-                    dim: "feasibility",
-                    // issue 0259.
-                    reason: format!(
-                        "execution + blocking exceeds the deadline before any \
-                         interference is considered: C={c_us}us + B={b_shown} > \
-                         D={d_us}us. No priority, core pin or preemption \
-                         threshold can recover this; the declaration itself is \
-                         infeasible."
-                    ),
-                });
-            }
-        }
 
         nodes.push(RealizedNode {
             name: (*name).to_string(),
@@ -616,7 +536,6 @@ pub fn realize_rtos_ranked(
             deadline_us,
             budget_us,
             core: None,
-            blocking_us,
             deadline_real,
             budget_real,
             placement_real,
@@ -1323,191 +1242,6 @@ mod tests {
                 .iter()
                 .any(|d| d.node == "/hi" && d.dim == "deadline")
         );
-    }
-
-    // ---- issue 0259: the derived blocking term `B_i` -----------------------
-
-    fn node_with_execs(name: &str, execs: &[Option<f64>]) -> MapperNode {
-        MapperNode {
-            name: name.to_string(),
-            scope: "/".to_string(),
-            criticality: Some(Criticality::High),
-            paths: execs
-                .iter()
-                .enumerate()
-                .map(|(i, e)| timer_path(&format!("p{i}"), 50.0, Some(10.0), *e))
-                .collect(),
-            ..Default::default()
-        }
-    }
-
-    fn realize_one(node: MapperNode) -> RealizedNode {
-        let input = MapperInput {
-            nodes: vec![node],
-            chains: vec![],
-        };
-        let ranked = chain_aware_rank(&input);
-        let plan = realize_rtos(
-            &ranked,
-            &input,
-            &caps(false, false, false),
-            &plan_for(&caps(false, false, false)),
-        );
-        plan.nodes.into_iter().next().expect("one node realized")
-    }
-
-    /// `B_i` is the longest OTHER callback — the second largest overall, since
-    /// the longest cannot block itself.
-    #[test]
-    fn blocking_is_the_longest_sibling_not_the_longest_callback() {
-        let n = realize_one(node_with_execs("/n", &[Some(3.0), Some(9.0), Some(5.0)]));
-        assert_eq!(n.budget_us, Some(9_000), "budget is this node's own worst");
-        assert_eq!(
-            n.blocking_us,
-            Some(5_000),
-            "B_i must be the longest SIBLING (5ms), not the longest callback (9ms)"
-        );
-    }
-
-    /// One callback cannot be blocked by a sibling it does not have. Absent,
-    /// not zero — a feasibility check reading `None` as 0 is exactly the
-    /// optimism issue 0259 is about.
-    #[test]
-    fn a_single_callback_has_no_blocking_term() {
-        let n = realize_one(node_with_execs("/n", &[Some(4.0)]));
-        assert_eq!(n.budget_us, Some(4_000));
-        assert_eq!(n.blocking_us, None, "no sibling means no blocking term");
-    }
-
-    /// Undeclared WCETs yield no blocking term. The siblings exist; what is
-    /// missing is any measurement of them, and inventing 0 would claim a
-    /// callback waits for nothing.
-    #[test]
-    fn siblings_without_wcets_yield_no_blocking_term() {
-        let n = realize_one(node_with_execs("/n", &[None, None, None]));
-        assert_eq!(n.blocking_us, None);
-        assert_eq!(n.budget_us, None);
-    }
-
-    /// A partially-measured node reports blocking only when TWO callbacks carry
-    /// a WCET — one measured sibling is not a bound on the others.
-    #[test]
-    fn one_measured_callback_among_many_is_not_a_blocking_term() {
-        let n = realize_one(node_with_execs("/n", &[Some(7.0), None, None]));
-        assert_eq!(n.budget_us, Some(7_000));
-        assert_eq!(
-            n.blocking_us, None,
-            "a lone measurement says nothing about how long the others run"
-        );
-    }
-
-    // ---- issue 0259: B_i's first consumer, the feasibility check -----------
-
-    fn realize_one_plan(node: MapperNode) -> RtosPlan {
-        let input = MapperInput {
-            nodes: vec![node],
-            chains: vec![],
-        };
-        let ranked = chain_aware_rank(&input);
-        realize_rtos(
-            &ranked,
-            &input,
-            &caps(false, false, false),
-            &plan_for(&caps(false, false, false)),
-        )
-    }
-
-    fn node_with(name: &str, deadline_ms: f64, execs: &[f64]) -> MapperNode {
-        MapperNode {
-            name: name.to_string(),
-            scope: "/".to_string(),
-            criticality: Some(Criticality::High),
-            paths: execs
-                .iter()
-                .enumerate()
-                .map(|(i, e)| timer_path(&format!("p{i}"), 50.0, Some(deadline_ms), Some(*e)))
-                .collect(),
-            ..Default::default()
-        }
-    }
-
-    /// The blocking term CHANGES the verdict: 6ms of work fits a 10ms deadline,
-    /// but 6ms plus a 5ms sibling does not. Without `B_i` this node would look
-    /// schedulable — which is what issue 0259 is about.
-    #[test]
-    fn blocking_turns_a_fitting_node_into_an_infeasible_one() {
-        let plan = realize_one_plan(node_with("/n", 10.0, &[6.0, 5.0]));
-        let d = plan
-            .degradations
-            .iter()
-            .find(|d| d.dim == "feasibility")
-            .expect("C+B exceeds D, so the check must fire");
-        assert_eq!(d.node, "/n");
-        assert!(d.reason.contains("C=6000us"), "{}", d.reason);
-        assert!(d.reason.contains("B=5000us"), "{}", d.reason);
-        assert!(d.reason.contains("D=10000us"), "{}", d.reason);
-    }
-
-    /// The same work under a deadline that accommodates it stays silent.
-    #[test]
-    fn work_that_fits_within_the_deadline_is_not_reported() {
-        let plan = realize_one_plan(node_with("/n", 20.0, &[6.0, 5.0]));
-        assert!(
-            !plan.degradations.iter().any(|d| d.dim == "feasibility"),
-            "11ms of work fits a 20ms deadline: {:?}",
-            plan.degradations
-        );
-    }
-
-    /// A node whose own callback already exceeds the deadline is infeasible
-    /// with no sibling at all — and the reason says the blocking term was
-    /// unknown rather than implying it was measured as zero.
-    #[test]
-    fn a_single_overrunning_callback_reports_unknown_blocking() {
-        let plan = realize_one_plan(node_with("/n", 4.0, &[9.0]));
-        let d = plan
-            .degradations
-            .iter()
-            .find(|d| d.dim == "feasibility")
-            .expect("C alone exceeds D");
-        assert!(
-            d.reason.contains("unknown (counted as 0)"),
-            "the report must not present an absent B as a measured 0: {}",
-            d.reason
-        );
-    }
-
-    /// No WCET means no verdict. Silence here is correct: the check reports on
-    /// declarations, and an undeclared execution time is not a claim that the
-    /// node fits.
-    #[test]
-    fn a_node_without_wcets_gets_no_feasibility_verdict() {
-        let n = MapperNode {
-            name: "/n".to_string(),
-            scope: "/".to_string(),
-            criticality: Some(Criticality::High),
-            paths: vec![timer_path("p", 50.0, Some(1.0), None)],
-            ..Default::default()
-        };
-        let plan = realize_one_plan(n);
-        assert!(
-            !plan.degradations.iter().any(|d| d.dim == "feasibility"),
-            "an undeclared WCET must not produce a verdict either way"
-        );
-    }
-
-    /// No deadline means no verdict — there is nothing to exceed.
-    #[test]
-    fn a_node_without_a_deadline_gets_no_feasibility_verdict() {
-        let n = MapperNode {
-            name: "/n".to_string(),
-            scope: "/".to_string(),
-            criticality: Some(Criticality::High),
-            paths: vec![timer_path("p", 50.0, None, Some(900.0))],
-            ..Default::default()
-        };
-        let plan = realize_one_plan(n);
-        assert!(!plan.degradations.iter().any(|d| d.dim == "feasibility"));
     }
 
     // ---- issue 0259: system utilisation ------------------------------------
