@@ -1,0 +1,14 @@
+# The board's platform file: the supervision terms of every supervised budget
+# in bringup.contract.yaml. No posix platform file exists, so a host resolve of
+# the same launch knows no tick; the host image is the census producer and
+# borrows these terms.
+target: zephyr
+priority_assignment: manual
+supervision: { tick: 1ms, switch: 0.05ms }
+
+realization:
+  nodes:
+    handler:
+      supervise: { paths.call_mrm.max_latency: { mechanism: timer } }
+    planner:
+      supervise: { paths.follow.max_latency: { mechanism: executor } }
