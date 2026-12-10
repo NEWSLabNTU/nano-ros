@@ -286,8 +286,9 @@ image = "linux_talker_cyclonedds"
 codegen_out = "build-workspace-codegen/pubsub_bringup"
 target_dir = "target-fixtures-cyclonedds"
 
-# Also the host listener the Zephyr Rust cells and the Nucleo-F767ZI Renode
-# twin (`zephyr_renode_twin`) observe through, so the lanes that build them
+# Also the host listener the Zephyr Rust cells, the Nucleo-F767ZI Renode
+# twin (`zephyr_renode_twin`) and the riscv NuttX C talker
+# (`c_riscv_nuttx_e2e`, #5780) observe through, so the lanes that build them
 # build it too (`serves`).
 [[workspace_fixture]]
 id = "workspace-rust-native-listener"
@@ -298,7 +299,7 @@ dir = "examples/workspaces/rust"
 bringup = "src/pubsub_bringup"
 image = "linux_listener"
 target_dir = "target-fixtures"
-serves = ["zephyr,rust,zenoh", "zephyr-nucleo-f767zi,c,zenoh"]
+serves = ["zephyr,rust,zenoh", "zephyr-nucleo-f767zi,c,zenoh", "nuttx-riscv,c,zenoh"]
 
 [[workspace_fixture]]
 id = "workspace-rust-native-listener-xrce"

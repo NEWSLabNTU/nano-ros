@@ -524,15 +524,15 @@ test verbose="": build-fixtures-arm
     # `realtime_sched_tasks_e2e` holds both boards' realtime rows
     # (`workspace-*-nuttx{,-riscv}-realtime`, phase-466 W5), which no NuttX job
     # selected before. The scope deselects the sibling board's rows.
-    # `nuttx_nsh_env` (phase-581 W10, the arm board's NSH env-probe boot) is
-    # reached the same way, as a consumer of the board's cells.
     # Issue 2997 -- the module's targets are DERIVED: every consumer of a
     # Runtime cell of its platforms (`matrix::consumer_of`), never a hand
     # list, which ran a subset of the cells. No name filter: the run is scoped
     # to this board's coordinates, so a sibling platform's cell in a shared
     # target lane-skips by coordinate. Gate: `check platform-lane-cells`.
+    # `nuttx_nsh_env` (phase-581 W10) is the arm board's NSH env-probe boot: a
+    # probe (`NonCell::Probe`), not a cell's consumer, so it is a side target.
     if ! bins="$(bash scripts/test/module-consumers.sh nuttx)"; then exit 1; fi
-    just _nextest-platform "$bins" '{{verbose}}' '' ''
+    just _nextest-platform "$bins nuttx_nsh_env" '{{verbose}}' '' ''
 
 # Run all NuttX tests including networked E2E
 [group("full-matrix")]
