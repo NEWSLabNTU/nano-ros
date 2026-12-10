@@ -10694,6 +10694,23 @@ impl<'s> Executor<'s> {
         F: FnMut(&TimerCallInfo) + 'static,
         M: FnOnce(*mut core::ffi::c_void) -> F,
     {
+        // #5778 -- the census hears every timer here, before the table answers,
+        // whatever route reached this primitive.
+        #[cfg(any(
+            feature = "registration-observer",
+            all(any(has_rmw, test), feature = "profile-mode")
+        ))]
+        let slot_seq = next_callback_slot_seq();
+        #[cfg(feature = "registration-observer")]
+        super::registration_observer::observe_callback_slot(
+            super::registration_observer::ObservedCallbackSlot {
+                kind: super::registration_observer::CallbackSlotKind::of_timer(
+                    source, oneshot, group,
+                ),
+                period_ms: Some(period.as_millis()),
+                seq: slot_seq,
+            },
+        );
         let slot = self.next_entry_slot()?;
         let capture_len = Self::capture_trailing_len(capture);
         // No capture keeps the exact pre-W2 allocation, so a timer that captures
@@ -10743,6 +10760,9 @@ impl<'s> Executor<'s> {
             drop_fn: drop_entry::<TimerEntry<F>>,
         };
         self.emplace_entry(slot, meta, TraceName::TimerPeriod(period.as_micros()));
+        // The host profile names the row as the census does, so the two join.
+        #[cfg(all(any(has_rmw, test), feature = "profile-mode"))]
+        super::profile::label_last(&alloc::format!("timer{slot_seq}"));
         // Phase 273 — apply group sched binding (group > node default > SC 0).
         self.apply_node_default_sched(slot, node_id, group);
         Ok(self.handle_for(slot))
@@ -12353,6 +12373,21 @@ impl<'s> Executor<'s> {
     where
         F: FnMut() + 'static,
     {
+        // #5778 -- the census hears every guard condition here, as every timer
+        // in `register_timer_entry_with`.
+        #[cfg(any(
+            feature = "registration-observer",
+            all(any(has_rmw, test), feature = "profile-mode")
+        ))]
+        let slot_seq = next_callback_slot_seq();
+        #[cfg(feature = "registration-observer")]
+        super::registration_observer::observe_callback_slot(
+            super::registration_observer::ObservedCallbackSlot {
+                kind: super::registration_observer::CallbackSlotKind::GuardCondition,
+                period_ms: None,
+                seq: slot_seq,
+            },
+        );
         let slot = self.next_entry_slot()?;
         let offset = self.arena_alloc::<GuardConditionEntry<F>>()?;
 
@@ -12400,6 +12435,8 @@ impl<'s> Executor<'s> {
                 drop_fn: drop_entry::<GuardConditionEntry<F>>,
             };
             self.emplace_entry(slot, meta, TraceName::Slot("guard", slot));
+            #[cfg(all(any(has_rmw, test), feature = "profile-mode"))]
+            super::profile::label_last(&alloc::format!("guard{slot_seq}"));
             self.apply_node_default_sched(slot, node_id, None);
 
             Ok((self.handle_for(slot), guard_handle))
@@ -20403,4 +20440,16 @@ mod band_wake_routing_tests {
         assert_eq!(ctx.ready.take(), SlotMask::bit(HIGH));
         drop(waker);
     }
+}
+
+/// #5778 -- the number of the next timer or guard condition this process
+/// registers. One sequence for both kinds, so a census row id (`timer<n>`,
+/// `guard<n>`) and the host profile's label for the same slot agree.
+#[cfg(all(
+    any(has_rmw, test),
+    any(feature = "registration-observer", feature = "profile-mode")
+))]
+fn next_callback_slot_seq() -> usize {
+    static SEQ: portable_atomic::AtomicUsize = portable_atomic::AtomicUsize::new(0);
+    SEQ.fetch_add(1, portable_atomic::Ordering::Relaxed)
 }

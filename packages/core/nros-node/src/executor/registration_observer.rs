@@ -254,22 +254,20 @@ pub enum CallbackSlotKind {
     GuardCondition,
 }
 
-/// A timer or guard condition created through a Rust `Node` method.
+// #5778 -- the two slot writers report here; the per-route hooks are gone.
+/// One timer or guard condition the executor is about to take a callback slot
+/// for.
 ///
 /// Timers and guard conditions never reach the RMW, so the census counts them
-/// only when a hook reports them. `nros::census_hooks::on_timer_create` and
-/// `on_guard_condition_create` are called by the C, C++ and declarative Rust
-/// routes. The imperative Rust routes -- `Node::create_guard_condition` and
-/// the `Node::create_timer_*` family -- live in this crate, below `nros`, so
-/// they reported nothing, and a census of Rust code that created a guard or a
-/// timer that way (a component reaching its executor through
-/// `NodeRuntime::executor_mut`) was one callback slot short for each: an
-/// `ExecutorFull` at boot on an image sized from it.
-///
-/// Only those `Node` methods report here. The `Executor::register_*`
-/// primitives they forward to are also what the C and C++ shims and the
-/// declarative route call, and those record through their own hook; observing
-/// there would count each of their slots twice.
+/// only when something reports them. The two executor primitives that write a
+/// timer or a guard-condition slot -- `register_timer_entry_with` and
+/// `register_guard_condition_on` -- report here, and nothing else does:
+/// every route reaches one of them (the C and C++ shims, the
+/// declarative sink, the Rust `Node` methods and a Rust caller of the public
+/// `Executor::register_*` forms), so each slot is counted once, in one place.
+/// Before, each route recorded at its own call site, and a Rust caller of the
+/// public primitive was counted by none: an `ExecutorFull` at boot on an image
+/// sized from that census.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ObservedCallbackSlot {
     /// The kind of slot.
@@ -277,6 +275,27 @@ pub struct ObservedCallbackSlot {
     /// A timer's period in milliseconds, as the code passed it; `None` for a
     /// guard condition.
     pub period_ms: Option<u64>,
+    /// This slot's number among every timer and guard condition the process
+    /// registered. The census names the row from it (`timer<seq>` /
+    /// `guard<seq>`) and the host profile labels its row the same way, so the
+    /// two join.
+    pub seq: usize,
+}
+
+impl CallbackSlotKind {
+    /// The kind of a timer, from what its primitive was handed: a one-shot
+    /// first, then a named group, then the clock.
+    pub fn of_timer(source: super::TimerClockSource, oneshot: bool, group: Option<&str>) -> Self {
+        if oneshot {
+            Self::Oneshot
+        } else if group.is_some() {
+            Self::InGroup
+        } else if matches!(source, super::TimerClockSource::Steady) {
+            Self::Wall
+        } else {
+            Self::Clock
+        }
+    }
 }
 
 /// A sink a metadata probe installs to hear every imperative Rust timer and
@@ -302,8 +321,8 @@ pub fn clear_callback_slot_observer() {
 /// Called BEFORE the executor answers, like `observe_node_create`: a slot the
 /// full callback table refuses is exactly the one the census must count.
 ///
-/// Gated like [`observe`]: its only callers are `Node` methods, which exist
-/// only with an RMW seam.
+/// Its only callers are the two slot primitives, which exist only with an RMW
+/// seam.
 #[cfg(any(has_rmw, test))]
 pub(crate) fn observe_callback_slot(reg: ObservedCallbackSlot) {
     // Released before the sink runs, as in `observe`.

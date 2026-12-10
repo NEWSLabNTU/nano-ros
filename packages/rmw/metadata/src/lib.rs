@@ -91,6 +91,14 @@ impl Rmw for MetadataRmw {
         // No node is opened here. The session's config names ONE node, but a
         // component may declare several, and the ABI's `nros_cpp_node_create*`
         // hook is what opens each — see `nros::metadata_mode::begin_node`.
+        //
+        // #5778 -- but the observers are armed here, not only when the first
+        // node opens: a timer or guard condition is reported by the executor
+        // primitive that writes its slot, and C may create a timer before any
+        // node (`rclc_timer_init_default` takes no node). Every executor over
+        // this backend opens this session before it has a slot, so nothing
+        // it registers is missed.
+        nros::metadata_mode::listen_for_registrations();
         Ok(MetadataSession)
     }
 }
