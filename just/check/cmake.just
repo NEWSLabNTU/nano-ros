@@ -598,6 +598,24 @@ image-knob-readers:
     fi
     ./tests/cmake-image-knob-readers-tests.sh
 
+# #6045 / #6046 -- the cmake half of an image and its cc-rs half compile C the
+# same way: every cross cmake road hands cc-rs CMake's compiler and archiver
+# (and never a `CFLAGS_<triple>` row, the arch profile's alone, issue 2692),
+# and a board's `[board.c]` rows split back into cmake lists with a `:` in a
+# define intact. Script mode, cmake only, ~1 s.
+# guideline: none -- a behaviour test for #6045/#6046; no guideline states the one-C-toolchain rule yet
+[group('needs:cmake')]
+board-c-toolchain:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if ! command -v cmake >/dev/null 2>&1; then
+        # shellcheck source=scripts/build/check-skip.sh
+        source scripts/build/check-skip.sh
+        nros_check_skip board-c-toolchain "missing host tool: cmake"
+        exit 0
+    fi
+    ./tests/cmake-board-c-toolchain-tests.sh
+
 # issue 1261 -- a workspace whose bringup declares a capability must pass it as
 # SYSTEM. Without it `nano_ros_workspace()` resolves no capability axes, so the
 # C/C++ libraries build without them while codegen (which reads the bringup

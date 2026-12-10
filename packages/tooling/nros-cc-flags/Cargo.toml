@@ -20,3 +20,5 @@ path = "src/lib.rs"
 
 [dependencies]
 cc = "1"
+# #6046 -- `env_path_list_sep`, the one path-list reader.
+nros-build-paths = { path = "../nros-build-paths" }

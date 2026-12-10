@@ -56,6 +56,31 @@ and names it; `nros board info` still loads the board. A project's
 Nothing from the SDK is copied into the board package, so the same package
 builds wherever each user installed the SDK.
 
+## Give every C compile the SDK's headers
+
+A vendor kernel's headers often need more of the SDK than the kernel's own
+include directory: a `portmacro.h` that includes the SDK's OS layer, or a
+`FreeRTOSConfig.h` that picks a per-core file by a define. List those once,
+in the descriptor:
+
+```toml
+[board.c]
+include_dirs = ["${env:TI_PSDK_RTOS_ROOT}/pdk/packages", "${board_dir}/config"]
+defines      = ["BUILD_MCU2_0"]
+```
+
+Every C compile of the image uses them: the CMake targets that read the
+kernel's headers, and the C that cargo compiles, such as zenoh-pico. A
+project adds its own entries in `[board_config.<board>]` with `include_dirs`
+and `defines`, after the board's. A define whose value holds a `;` works for
+the C that cargo compiles, and is refused when CMake drives the build,
+because a CMake list cannot hold one.
+
+When CMake drives the build (a C or C++ image), the C that cargo compiles
+uses the compiler and archiver your board's CMake toolchain file sets, so
+an SDK compiler such as TI Arm Clang builds the whole image and the board
+does not restate it.
+
 ## Check it worked
 
 `nros build` for an image on your board finishes, with the SDK read only

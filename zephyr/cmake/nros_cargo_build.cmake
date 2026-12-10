@@ -2410,11 +2410,15 @@ function(nros_cross_cc_env out triple)
             list(GET _gcc_glob 0 _cc_path)
         endif()
         if(_cc_path)
-            list(APPEND _env
-                CC_${_cc_triple}=${_cc_path}
-                CFLAGS_${_cc_triple}=--sysroot=${SYSROOT_DIR}
-                AR_${_cc_triple}=${CMAKE_AR}
-            )
+            # #6045 -- CC_/CXX_/AR_ from the shared rule every cmake road uses;
+            # the sysroot CFLAGS row is Zephyr's own.
+            if(CMAKE_C_COMPILER)
+                nros_cmake_cc_rows(_cc_rows "${triple}")
+                list(APPEND _env ${_cc_rows})
+            else()
+                list(APPEND _env CC_${_cc_triple}=${_cc_path} AR_${_cc_triple}=${CMAKE_AR})
+            endif()
+            list(APPEND _env CFLAGS_${_cc_triple}=--sysroot=${SYSROOT_DIR})
         endif()
     endif()
     set(${out} "${_env}" PARENT_SCOPE)

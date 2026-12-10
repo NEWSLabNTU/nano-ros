@@ -744,6 +744,13 @@ pub struct BoardDescriptor {
     /// toolchain file — their preset carries only `nano_ros_ROOT`.
     #[serde(default)]
     pub cmake: Option<BoardCmake>,
+    /// `[board.c]` -- include directories and defines every C build of this
+    /// board's images needs to read its RTOS and vendor headers (#6046). A
+    /// vendor kernel's `portmacro.h` / `FreeRTOSConfig.h` can reach into the
+    /// vendor SDK and pick a per-core file by define, and nothing else on
+    /// the board states that. `None`: the board needs none.
+    #[serde(default)]
+    pub c: Option<BoardC>,
     /// `[board.linux]` -- what a cross Linux board's DYNAMIC image needs
     /// (RFC-0144 D2). `None`: the board builds static images only, and an
     /// image stating `link` is refused on it.
@@ -1047,6 +1054,28 @@ pub struct BoardCmake {
     /// `cmake/toolchain/armv7a-nuttx-eabihf.cmake`. `nros setup` resolves it against
     /// the repo root and emits it as the preset's `toolchainFile`.
     pub toolchain_file: String,
+}
+
+/// `[board.c]` (#6046) -- what a C compile needs to read this board's RTOS
+/// and vendor headers. `nros dev image board-facts` delivers it, followed by a
+/// project's own `[board_config.<board>]` `include_dirs` / `defines`, to the
+/// image's CMake targets (`nros_board_c_flags`, on the kernel's config
+/// interface) and to every cc-rs build (`nros_cc_flags::board_c_flags`), so
+/// the board states it once and both halves of an image read the same headers
+/// the same way.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BoardC {
+    /// Include directories, in order. `${board_dir}` names the board
+    /// package's directory and `${env:NAME}` a variable the user sets (a
+    /// vendor SDK they installed); an unset variable stops the build.
+    #[serde(default)]
+    pub include_dirs: Vec<String>,
+    /// Preprocessor defines, `NAME` or `NAME=VALUE`, e.g. `BUILD_MCU2_0`. A
+    /// value holding `;` reaches cc-rs and is refused on the cmake road,
+    /// whose board-facts rows are a cmake list (issue 2200).
+    #[serde(default)]
+    pub defines: Vec<String>,
 }
 
 /// `[board.linux]` -- a cross Linux board's facts for an image stating
@@ -1556,6 +1585,13 @@ fn resolve_board_dir(
     {
         let abs = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
         *text = text.replace("${board_dir}", &path_for_template(&abs));
+    }
+    // #6046 -- `[board.c] include_dirs` may name the board's own directory.
+    if let Some(c) = b.c.as_mut() {
+        let abs = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        for d in &mut c.include_dirs {
+            *d = d.replace("${board_dir}", &abs.display().to_string());
+        }
     }
     // A `{ path }` module is the descriptor's own: anchor it to the
     // descriptor's directory now, so no later step resolves it against a cwd.
@@ -3744,6 +3780,7 @@ signature = "#[nros_board_stm32f4::entry]\nfn main() -> !"
             sdk: None,
             root: None,
             cmake: None,
+            c: None,
             linux: None,
             source: None,
             zephyr: None,
@@ -4024,6 +4061,7 @@ signature = "#[nros_board_stm32f4::entry]\nfn main() -> !"
             sdk: None,
             root: None,
             cmake: None,
+            c: None,
             linux: None,
             source: None,
             zephyr: None,

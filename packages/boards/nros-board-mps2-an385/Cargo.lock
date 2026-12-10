@@ -458,6 +458,7 @@ name = "nros-cc-flags"
 version = "0.6.0"
 dependencies = [
  "cc",
+ "nros-build-paths",
 ]
 
 [[package]]
