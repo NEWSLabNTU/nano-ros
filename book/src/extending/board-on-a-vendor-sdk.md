@@ -7,8 +7,7 @@
 Your board's RTOS, compiler or drivers come from a vendor SDK that each user
 installs, such as TI's Processor SDK RTOS, not from nano-ros. By the end of
 this page, an image builds against that SDK with no copy of it in your board
-package. Later sections cover the SDK's headers, an older vendor kernel and
-the vendor's bring-up.
+package.
 
 ## Before you start
 
@@ -26,6 +25,9 @@ Say which environment variable holds the SDK's root, in the board's
 [board.sdk]
 root_env = "TI_PSDK_RTOS_ROOT"
 ```
+
+If the vendor's own tools already read a variable for the SDK's root, use
+that name, so users set it once.
 
 Every build of an image for the board then checks it first. If the variable
 is unset, or names no directory, the build stops before compiling anything
