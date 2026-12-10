@@ -702,6 +702,43 @@ function(_nros_carrier_claim _var _road _target)
         "class `${_NRC_CLASS}`")
 endfunction()
 
+# #6131 -- `RCLC_C_COMPONENT` (rclc/component.h) emits
+# `__nros_c_component_<pkg>_create` / `_configure`, keyed on NROS_PKG_NAME,
+# and the generated entry calls each C class through that pair. A package
+# with two C component classes therefore defines the pair twice, once in each
+# component's static library: the linker takes the first definition it meets
+# and never reports the second, so the image runs the first class twice and
+# never the other. Refused here, at configure, naming both classes.
+#
+# Keyed on the package symbol (the seam's own key) and compared by CLASS: the
+# same class registered again (a second carrier for one node) is the same
+# component and passes. A C++ component's seam is keyed on its class, so only
+# C components are counted.
+function(_nros_refuse_second_c_component name class)
+    nros_package_symbol(_pkg_sym)
+    get_property(_prev GLOBAL PROPERTY "_NROS_C_COMPONENT_OF_${_pkg_sym}")
+    if(NOT _prev)
+        set_property(GLOBAL PROPERTY "_NROS_C_COMPONENT_OF_${_pkg_sym}"
+            "${class};${name}")
+        return()
+    endif()
+    list(GET _prev 0 _prev_class)
+    list(GET _prev 1 _prev_name)
+    if(_prev_class STREQUAL class)
+        return()
+    endif()
+    message(FATAL_ERROR
+        "nano-ros: package `${PROJECT_NAME}` registers two C components, "
+        "`${_prev_class}` (node `${_prev_name}`) and `${class}` (node `${name}`). "
+        "A C component's entry points are named after its PACKAGE "
+        "(__nros_c_component_${_pkg_sym}_create / _configure, from "
+        "RCLC_C_COMPONENT), so both would define the same symbols and the image "
+        "would run `${_prev_class}` twice and `${class}` never. "
+        "Put each C component in its own package (its own package.xml and "
+        "CMakeLists.txt); a C++ component is not affected, its entry points are "
+        "named after its class.")
+endfunction()
+
 function(nano_ros_node_register)
     cmake_parse_arguments(_NRC "TYPED" "NAME;CLASS;LANGUAGE;HEADER;SHAPE;EXISTING_TARGET;PANIC;PACKAGE;PACKAGE_DIR" "SOURCES;DEPLOY;CALLBACK_GROUPS" ${ARGN})
     _nros_entities_retired("nano_ros_node_register(${_NRC_NAME})" ${ARGN})
@@ -852,6 +889,11 @@ function(nano_ros_node_register)
         if(_NRC_PACKAGE_DIR)
             get_filename_component(_nrc_pkg_dir "${_NRC_PACKAGE_DIR}" ABSOLUTE)
         endif()
+    endif()
+    # #6131 -- a C component's seam is keyed on the PACKAGE, so a package
+    # holds one C component class at most.
+    if(_nrc_lang STREQUAL "C")
+        _nros_refuse_second_c_component("${_NRC_NAME}" "${_NRC_CLASS}")
     endif()
     # RFC-0057 D2 — the Phase 212.L.4 class-prefix rule is RETIRED: the pkg
     # is written explicitly into the metadata row below (`"pkg":

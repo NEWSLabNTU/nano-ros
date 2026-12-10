@@ -386,3 +386,43 @@ fn a_component_executable_configures_with_another_clock_source() -> TestResult<(
     );
     Ok(())
 }
+
+/// #6131 -- a C component's entry points are named after its PACKAGE
+/// (`RCLC_C_COMPONENT` emits `__nros_c_component_<pkg>_create` /
+/// `_configure`), so two C component classes in one package defined the same
+/// two symbols in two static libraries. The linker took the first and said
+/// nothing, and the image ran the first class twice. The second class is now
+/// refused at configure, naming both classes and the fix.
+#[test]
+fn a_second_c_component_class_in_one_package_is_refused() -> TestResult<()> {
+    let out = outcome("cmake_c_component_two_classes_refused")?;
+    assert!(
+        !out.success(),
+        "expected the configure to refuse a second C component class:\n{}",
+        out.stderr
+    );
+    // CMake re-wraps a message at its own width.
+    let err = out.stderr.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        err.contains("`r5f_chatter::Talker`")
+            && err.contains("`r5f_chatter::Listener`")
+            && err.contains("__nros_c_component_r5f_chatter_create")
+            && err.contains("its own package"),
+        "the refusal must name both classes, the shared symbol and the fix:\n{err}"
+    );
+    Ok(())
+}
+
+/// Negative control for the test above: the refusal compares CLASSES, so one
+/// C class registered twice in its package passes.
+#[test]
+fn one_c_component_class_registered_twice_is_not_refused() -> TestResult<()> {
+    let out = outcome("cmake_c_component_same_class_twice_builds")?;
+    assert!(
+        out.success() && out.stdout.contains("one C class registered twice passed"),
+        "one C class registered twice must pass:\n{}\n{}",
+        out.stdout,
+        out.stderr
+    );
+    Ok(())
+}
