@@ -3467,7 +3467,9 @@ size_t nros_cpp_scheduler_backing_size(uint8_t n_levels);
  * when anything is refused.
  *
  * P9b item 4: every level works on `owner`'s executor. Install its lock
- * (`nros_cpp_executor_set_lock`, `_set_thread_id`) before a level opens.
+ * (`nros_cpp_executor_set_lock`, `_set_thread_id`) before a level opens:
+ * with more than one level, a scheduler over an executor with no lock, or a
+ * lock without the thread identity, is refused (NULL).
  *
  * # Safety
  * `owner` is a live executor handle from this ABI, or NULL; `backing` points
@@ -3513,6 +3515,10 @@ nros_cpp_ret_t nros_cpp_level_adopt(void *scheduler,
  * thread was created with, recorded for
  * [`nros_cpp_scheduler_level_stack_bytes`]. A level costs its seat and its
  * stack; no executor, no backing.
+ *
+ * `NROS_CPP_RET_BAD_SEQUENCE` when the owner's executor has no lock, or a lock without
+ * the thread identity (`nros_cpp_executor_set_lock`, `_set_thread_id`): a
+ * worker level is a second thread on that executor.
  *
  * # Safety
  * `scheduler` is a handle from [`nros_cpp_scheduler_open`] or NULL; `name`
