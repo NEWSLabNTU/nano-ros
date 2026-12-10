@@ -145,6 +145,18 @@ your RTOS yet, [add the platform](add-a-platform.md) first.
    strong definitions that attach your MAC driver to lwIP, or leave them out
    and reach the router over a serial locator.
 
+   On FreeRTOS, the board's CMake module
+   (`cmake/nano-ros-board-my-board.cmake`) usually builds the kernel with
+   `nros_freertos_build_kernel(PORT <port>)`. That call uses the kernel's own
+   CMake and needs FreeRTOS-Kernel V11 or later: the `freertos_config`
+   target and the `A_CUSTOM_PORT` hook. A vendor SDK that ships an older
+   kernel (V10.5.x asks for `FREERTOS_CONFIG_FILE_DIRECTORY` instead) is
+   refused with a message that says so. On such an SDK, build the kernel and
+   its port in the board module yourself, as a library target named
+   `freertos_kernel` (and a `freertos_config` INTERFACE target carrying the
+   `FreeRTOSConfig.h` directory), and leave `nros_freertos_build_kernel` out.
+   The platform links whatever `freertos_kernel` the board declares.
+
    A board that knows the time of day can be the image's wall clock on
    Linux, FreeRTOS and bare metal: define `nros_board_wall_clock_ns` and
    select it with `[knobs.clock] source = "board"`. See
