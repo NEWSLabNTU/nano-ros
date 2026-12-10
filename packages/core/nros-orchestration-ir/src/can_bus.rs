@@ -97,6 +97,12 @@ pub enum TxQueue {
 }
 
 /// The errors the bus can suffer, as the integrator states them.
+///
+/// It covers transient errors that a controller recovers from by its own
+/// retransmission (or loses, in single-shot mode). It does NOT cover bus-off:
+/// a controller whose error counter passes 255 leaves the bus until it
+/// recovers, and every frame it would send meanwhile is lost; that is a fault
+/// the deployment handles, never a delay this bound includes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum ErrorModel {
