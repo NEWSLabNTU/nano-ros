@@ -71,13 +71,37 @@ pub const FACT_SCOPES: &[&str] = &[
 /// One parameter: always a reference, never a value (RFC-0150 §6.6).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Param {
-    /// A knob, by its registry name (`knobs.toml` or a package's own rows).
+    /// A knob, by its registry KEY, `<owner>.<name>` (`xrce.stream_history`):
+    /// the one authored spelling of a `knobs.toml` or package `nros-knobs.toml`
+    /// row, never a derived id or env name.
     Knob(String),
-    /// A fact of the board descriptor, by key.
+    /// A board fact, by dotted key `<group>.<name>` (`serial.baudrate`). The
+    /// namespace is open; a key no resolver states leaves its condition unmet.
     Board(String),
     /// An expression over facts and protocol constants, e.g.
     /// `2 * frame.payload + 4`.
     Expr(Expr),
+}
+
+/// A knob or board key is `<word>.<name>[.<name>…]`, lowercase: the
+/// registry key's shape. An id (`XRCE_MTU`) or env name is refused here, so a
+/// profile cannot reach a knob by a spelling the registry derives.
+fn dotted_key(k: &str, what: &str) -> Result<(), String> {
+    let ok = k.split('.').count() >= 2
+        && k.split('.').all(|w| {
+            !w.is_empty()
+                && w.starts_with(|c: char| c.is_ascii_lowercase())
+                && w.chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        });
+    if ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "`{what} = \"{k}\"`: a {what} is named by its dotted key, \
+             `<owner>.<name>` in lowercase (e.g. `xrce.stream_history`)"
+        ))
+    }
 }
 
 #[derive(Deserialize)]
@@ -106,8 +130,12 @@ impl<'de> Deserialize<'de> for Param {
                  {{ board = \"<key>\" }} or {{ expr = \"...\" }}"
             ))),
             RawParam::Ref(RefTable { knob, board, expr }) => match (knob, board, expr) {
-                (Some(k), None, None) => Ok(Param::Knob(k)),
-                (None, Some(b), None) => Ok(Param::Board(b)),
+                (Some(k), None, None) => dotted_key(&k, "knob")
+                    .map(|()| Param::Knob(k))
+                    .map_err(D::Error::custom),
+                (None, Some(b), None) => dotted_key(&b, "board")
+                    .map(|()| Param::Board(b))
+                    .map_err(D::Error::custom),
                 (None, None, Some(e)) => Expr::parse(&e).map(Param::Expr).map_err(D::Error::custom),
                 _ => Err(D::Error::custom(
                     "a parameter names exactly one of `knob`, `board` or `expr`",
@@ -840,17 +868,17 @@ evidence = "measured"
 
 [[rmw.realtime.tx]]
 kind = "queue"
-depth = { knob = "XRCE_STREAM_HISTORY" }
-slot = { knob = "XRCE_MTU" }
+depth = { knob = "xrce.stream_history" }
+slot = { knob = "xrce.transport_mtu" }
 on_full = "refuse-write"
 
 [[rmw.realtime.tx]]
 kind = "fragment"
-mtu = { knob = "XRCE_MTU" }
+mtu = { knob = "xrce.transport_mtu" }
 
 [[rmw.realtime.tx]]
 kind = "retransmit"
-period = { knob = "XRCE_HEARTBEAT_PERIOD" }
+period = { knob = "xrce.heartbeat_ms" }
 
 [[rmw.realtime.tx]]
 kind = "link"
@@ -879,10 +907,10 @@ serial = { status = "approximated", semantics = "KEEP_LAST(pool size) under stat
         assert_eq!(
             knobs,
             [
-                "XRCE_STREAM_HISTORY",
-                "XRCE_MTU",
-                "XRCE_MTU",
-                "XRCE_HEARTBEAT_PERIOD"
+                "xrce.stream_history",
+                "xrce.transport_mtu",
+                "xrce.transport_mtu",
+                "xrce.heartbeat_ms"
             ]
         );
         assert_eq!(
@@ -983,7 +1011,7 @@ serial = { status = "approximated", semantics = "KEEP_LAST(pool size) under stat
             "no task of its own",
         );
         let ok = format!(
-            "{base}drive = \"task\"\ntask = \"rx\"\n[[rmw.realtime.tasks]]\nname = \"rx\"\npriority = {{ knob = \"P\" }}\n"
+            "{base}drive = \"task\"\ntask = \"rx\"\n[[rmw.realtime.tasks]]\nname = \"rx\"\npriority = {{ knob = \"test.priority\" }}\n"
         );
         assert!(parse_rmw_realtime(&ok, "x").is_ok());
     }
@@ -1019,8 +1047,30 @@ serial = { status = "approximated", semantics = "KEEP_LAST(pool size) under stat
     }
 
     #[test]
+    fn a_reference_names_a_dotted_key() {
+        let link = |p: &str| {
+            parse_link_profile(
+                &format!(
+                    "[link]\nclass = \"serial\"\nmedium = \"point-to-point\"\nbandwidth = {p}\n"
+                ),
+                "x",
+            )
+        };
+        assert!(link("{ board = \"serial.baudrate\" }").is_ok());
+        for bad in [
+            "{ board = \"baud\" }",
+            "{ knob = \"XRCE_MTU\" }",
+            "{ knob = \"NROS_XRCE_MTU\" }",
+            "{ knob = \"xrce.\" }",
+        ] {
+            let err = link(bad).unwrap_err();
+            assert!(err.contains("dotted key"), "{bad}: {err}");
+        }
+    }
+
+    #[test]
     fn link_profiles() {
-        let serial = "[link]\nclass = \"serial\"\nmedium = \"point-to-point\"\nbandwidth = { board = \"serial.baud\" }\noverhead = { worst = { expr = \"2 * frame.payload + 4\" } }\n";
+        let serial = "[link]\nclass = \"serial\"\nmedium = \"point-to-point\"\nbandwidth = { board = \"serial.baudrate\" }\noverhead = { worst = { expr = \"2 * frame.payload + 4\" } }\n";
         let l = parse_link_profile(serial, "x").unwrap();
         assert_eq!(l.class, "serial");
         assert!(l.max_consecutive_loss.is_none());
