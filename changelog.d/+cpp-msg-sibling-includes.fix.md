@@ -1,0 +1,1 @@
+A package that depends on `rcl_interfaces` no longer breaks the metadata probe of every C++ node: generated C++ message headers now include their same-package siblings by a path relative to themselves, so they resolve with any include path.
