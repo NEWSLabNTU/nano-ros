@@ -600,6 +600,9 @@ KNOB_CLASS = {
     "NROS_VERBOSE": ("infra", "verbose-output flag"),
     "NROS_NO_AUTO_SETUP": ("infra", "policy flag"),
     "NROS_SKIP_STALE_CHECK": ("infra", "policy flag"),
+    # The gate harness's host temp dir: where a cross-process lockfile goes
+    # when each gate has a private TMPDIR (nros-build-helpers).
+    "NROS_HOST_TMPDIR": ("infra", "shared lockfile location"),
     "NROS_SUPPRESS_DEPRECATION": ("infra", "policy flag"),
     "NROS_DEBUG_BRINGUP_RESOLVER": ("infra", "debug flag"),
     "NROS_TRACE_ABI_GUARD": ("infra", "debug flag"),
