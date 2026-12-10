@@ -12241,7 +12241,11 @@ mod interface_group_folder_tests {
         assert!(ws_pkg.is_msg_pkg);
         let out = t.path().join("generated");
         let scan = vec![ws_pkg.clone()];
-        codegen_workspace_pkg(&ws_pkg, &scan, None, &out, RosEdition::Humble, false).unwrap();
+        let dest = CodegenDest {
+            build_root: &out,
+            ws_root: t.path(),
+        };
+        codegen_workspace_pkg(&ws_pkg, &scan, None, dest, RosEdition::Humble, false).unwrap();
 
         let crate_root = out.join("grouped_msgs");
         let foo = crate_root.join("src/msg/foo.rs");
