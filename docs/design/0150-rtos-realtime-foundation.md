@@ -198,8 +198,12 @@ Each step is written in seven parts: input, output, rules, totality, properties,
        = T, Tmin or P                                                                 otherwise, for Periodic, Sporadic, Served (an implicit deadline)
        = undefined                                                                    otherwise
 
-  C(κ) = Σ_{p ∈ carried(κ)} C(p)        when C(p) is known for every p ∈ carried(κ); undefined otherwise
+  C(κ) = Σ_{p ∈ carried(κ)} C(p)        when carried(κ) is non-empty and C(p) is known for every p ∈ carried(κ)
+       = undefined                     otherwise
 ```
+
+An empty carried(κ) gives an undefined C(κ), not a zero one: a callback that runs no path states no cost, and an
+empty sum would claim it costs nothing.
 
 **The refusal.** On a safety image (one whose contract supervises a deadline: a path carrying `supervise:`), a callback with ρ = Unanalysable refuses the build, naming the callback and the keys that would bound it. On any other image it is reported as a degradation.
 
@@ -371,6 +375,74 @@ Both lemmas below have two preconditions. **(P-group)** every mutually exclusive
 **Evidence.** L2.1 and L2.2: property tests over generated group, task and core configurations (W4). L2.3: preemption-threshold scheduling (Wang and Saksena 1999) for the worker part, and the stack resource policy (Baker 1991) for the group part, which bound blocking to one lower-priority critical section; the ROS 2 executor analyses (Casini et al. 2019) for run-to-completion dispatch. W4 confirmed against the executor that exclusion holds only through the shared level, not through a dispatch-time check (#6055). That is why S2.R12 and P-group exist. W4's no-hidden-concurrency property checks that every group's members map to one level. Where P-lock fails (#6077), S7 charges a whole pass as blocking until it is fixed.
 
 **Code.** Groups and bindings: `nros-orchestration-ir::entry_groups` (one map for the three build roads) and `CallbackGroupDecl`; tasks: `derive` and the sched task table; placement: `rtos_realizer` (`SchedCaps`); the two blocking terms today: `RealizedNode::blocking_us` and `levels::response_time`.
+
+### 3.2a Worked examples of S1 and S2
+
+Each example below is a test. Its fixture is a named constructor in
+`packages/core/nros-orchestration-ir/tests/rtf/fixtures.rs`, and its whole S1 then S2 outcome is the golden
+file `tests/rtf/golden/<name>.yaml`, compared byte for byte (`NROS_BLESS=1` rewrites it, and a missing file
+fails). The tables quote the outcome; times are in milliseconds. "Default group" is the node's default group
+(S2.R2), and "derived" is S5's task (S2.R4).
+
+**`timer_chain`: a timer chain.** A camera timer feeds a detector, and the detector feeds a planner.
+
+| callback | rule | ρ | D | C | group, task |
+| --- | --- | --- | ---: | ---: | --- |
+| `/camera/grab` | S1.R1 | Periodic(33.3, J 2) | 10 (stated) | 0.8 | `cam`, derived |
+| `/detect/img` | S1.R2, S1.R4 | Sporadic(33), from `min_interarrival` | 40 (stated) | 9 | `vision`, derived |
+| `/plan/det` | S1.R2, S1.R5 | Sporadic(33.3), from the topic's rate | 60 (stated) | 4 | default group, default task (S2.R5, reported) |
+
+The planner's code declares no group, so it falls to its node's default group. The derivation does not
+cover that group, so S2.R5 degrades it to the default task and reports it.
+
+**`sync_chain`: a sync chain.** One `sync:` path fuses a lidar and an IMU, and its output feeds a controller.
+
+| callback | rule | ρ | D | C | group |
+| --- | --- | --- | ---: | ---: | --- |
+| `/fuse/lidar` | S1.R2, S1.R5 | Sporadic(100), the topic's rate | 50 | 3 | `sensors` (reentrant) |
+| `/fuse/imu` | S1.R2, S1.R5 | Sporadic(10), its own `max_rate` over the topic's 200 Hz | 50 | 3 | `sensors` (reentrant) |
+| `/ctrl/pose` | S1.R2, S1.R4 | Sporadic(100) | 20 | 0.7 | `loop` |
+
+Both inputs carry the fused path, so each one's cost is the whole path. A `max_rate` is the input's own
+bound, so it wins over the topic's rate. The reentrant group still makes the two exclusive within their
+task (S2.R9).
+
+**`service_round_trip`: a service.** A 5 Hz timer issues requests on a client to a router's server.
+
+| callback | rule | ρ | D | C |
+| --- | --- | --- | ---: | ---: |
+| `/mission/tick` | S1.R1 | Periodic(200, J 0) | 200 (implicit) | 0.15 |
+| `/mission/ask` | S1.R7 | Inherited({`/mission/tick`}), period 200 | 200 (implicit) | undefined |
+| `/router/route` | S1.R2, S1.R4 | Sporadic(200) | 25, its `max_response` under the path's 80 | 6 |
+
+The response callback carries no path, so carried(κ) is empty and C is undefined (see C(κ) above). The tick
+and the response share the `mission` group, so they exclude each other (S2.R8).
+
+**`orphan_client`: a client nothing issues.** No path of `/probe` names the client among its outputs, so the
+inherited set is empty and S1.R7 gives `Unanalysable("no path issues its requests")`. Nothing on the image is
+supervised, so this is a reported degradation, not a refusal.
+
+**`multi_input_no_sync`: several inputs, no `sync:` (7.2).** One `select` path (`max_latency` 10) is released
+by two inputs. `/mux/auto` is Sporadic(20) (S1.R4). `/mux/teleop` states no bound, so it is Unanalysable
+(S1.R6). Both carry the path, so both get D 10 and C 0.12. Only the unbounded one is degraded.
+
+**`shared_callback_two_chains`: one callback in two chains (7.1).** `/hub/state` (Sporadic(10)) runs a
+`steer` path (`max_latency` 10, C 0.4) and a `log` path (`max_latency` 100, C 0.2). It is one callback
+carrying both paths: D = min(10, 100) = 10 (L1.3), and C = 0.4 + 0.2 = 0.6, because one release runs both
+(L1.4).
+
+**`safety_refusal` and `safety_refusal_unsupervised`: the refusal.** The same node, with a timer path and an
+input `/guard/cmd` that states no bound. With `supervise:` on the timer path, the image is a safety image and
+the outcome is `refused`. It names `/guard/cmd` (S1.R6) and the keys that would bound it,
+`arrival_curve.min_interarrival` and `max_rate`. Without `supervise:`, the same input is a degradation and the
+outcome is `ok`.
+
+**`safety_refusal_every_callback`: every refusal at once.** A supervised image with three unanalysable
+callbacks: an unbounded input (S1.R6), an action server (S1.R8) and an aperiodic path (S1.R10). The refusal
+lists all three, each with its rule. A refusal never stops at the first.
+
+The goldens `timer_fan_out` (S2.R3, S2.R6, a client inheriting a timer) and `mixed_releases` (every release
+kind; S2.R7 and S2.R9 on a target without affinity) complete the set.
 
 ### 3.3 S3 — Arrival models along topics, and the hop model
 
