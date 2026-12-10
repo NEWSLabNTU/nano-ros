@@ -34,7 +34,11 @@ import comments  # noqa: E402
 
 # `file(GLOB …)` / `file(GLOB_RECURSE …)` up to the closing paren, one line.
 GLOB = re.compile(r"file\s*\(\s*GLOB(?:_RECURSE)?\b([^)]*)\)", re.IGNORECASE)
-INTERFACE_EXT = re.compile(r"\*\.(msg|srv|action)\b")
+# `*.${kind}` is the shared helper's own glob (`cmake/NanoRosInterfaceFiles.cmake`,
+# #6218): every road's interface discovery goes through it, so the gate must
+# keep seeing it — and must never pass having seen no interface glob at all.
+INTERFACE_EXT = re.compile(r"\*\.(?:(?:msg|srv|action)\b|\$\{kind\})")
+HELPER = "cmake/NanoRosInterfaceFiles.cmake"
 
 
 def main() -> int:
@@ -46,6 +50,7 @@ def main() -> int:
 
     offenders: list[tuple[str, int, str]] = []
     checked = 0
+    helper_seen = False
     for rel in listing:
         if rel.startswith("third-party/"):
             continue
@@ -63,9 +68,16 @@ def main() -> int:
             if not INTERFACE_EXT.search(body):
                 continue
             checked += 1
+            helper_seen |= rel == HELPER
             if "CONFIGURE_DEPENDS" not in body.upper():
                 n = code.count("\n", 0, m.start()) + 1
                 offenders.append((rel, n, " ".join(m.group(0).split())[:100]))
+
+    if not helper_seen:
+        print(f"[FAIL] check-interface-glob-configure-depends: no interface glob seen in "
+              f"{HELPER} — the shared discovery helper moved or its glob changed shape, "
+              "so this gate no longer reaches the one glob every road uses.")
+        return 1
 
     if offenders:
         print("[FAIL] interface glob without CONFIGURE_DEPENDS (phase-363 / W2):")

@@ -7,8 +7,12 @@
 
 use eyre::{Result, WrapErr, eyre};
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
+};
+
+pub use rosidl_codegen::interface_files::{
+    InterfaceFile, InterfaceFormat, InterfaceKind, has_interface_files, interface_files,
 };
 
 /// Represents a ROS 2 package discovered in the ament index
@@ -22,27 +26,34 @@ pub struct Package {
     pub share_dir: PathBuf,
     /// Interface files found in the package
     pub interfaces: InterfaceFiles,
+    /// Where each interface file really is (#6218): a source package may keep
+    /// `system/msg/Foo.msg` rather than `msg/Foo.msg`. A name absent here is
+    /// looked up in the flat `share_dir/<kind>/` layout.
+    pub paths: BTreeMap<(InterfaceKind, InterfaceFormat, String), PathBuf>,
 }
 
-/// Interface files discovered in a package
+/// Interface files discovered in a package, by type name. Each kind is found
+/// in any folder of that name in the package (`msg/`, `system/msg/`, …).
 #[derive(Debug, Clone, Default)]
 pub struct InterfaceFiles {
-    /// .msg files (relative to share_dir/msg/)
+    /// .msg files
     pub messages: Vec<String>,
-    /// .srv files (relative to share_dir/srv/)
+    /// .srv files
     pub services: Vec<String>,
-    /// .action files (relative to share_dir/action/)
+    /// .action files
     pub actions: Vec<String>,
-    /// .idl files in msg/ (relative to share_dir/msg/)
+    /// hand-written .idl files in a msg/ folder
     pub idl_messages: Vec<String>,
-    /// .idl files in srv/ (relative to share_dir/srv/)
+    /// hand-written .idl files in a srv/ folder
     pub idl_services: Vec<String>,
-    /// .idl files in action/ (relative to share_dir/action/)
+    /// hand-written .idl files in an action/ folder
     pub idl_actions: Vec<String>,
 }
 
 impl Package {
-    /// Create a new package from a share directory path
+    /// Create a new package from a share directory path — an installed share
+    /// dir or a source package dir; both layouts are read by the one rule in
+    /// [`interface_files`] (#6218).
     pub fn from_share_dir(share_dir: PathBuf) -> Result<Self> {
         let name = share_dir
             .file_name()
@@ -54,26 +65,21 @@ impl Package {
         let version = parse_package_version(&share_dir);
 
         let mut interfaces = InterfaceFiles::default();
-
-        // Discover .msg files
-        let msg_dir = share_dir.join("msg");
-        if msg_dir.exists() {
-            interfaces.messages = discover_interface_files(&msg_dir, "msg")?;
-            interfaces.idl_messages = discover_interface_files(&msg_dir, "idl")?;
-        }
-
-        // Discover .srv files
-        let srv_dir = share_dir.join("srv");
-        if srv_dir.exists() {
-            interfaces.services = discover_interface_files(&srv_dir, "srv")?;
-            interfaces.idl_services = discover_interface_files(&srv_dir, "idl")?;
-        }
-
-        // Discover .action files
-        let action_dir = share_dir.join("action");
-        if action_dir.exists() {
-            interfaces.actions = discover_interface_files(&action_dir, "action")?;
-            interfaces.idl_actions = discover_interface_files(&action_dir, "idl")?;
+        let mut paths = BTreeMap::new();
+        let found = interface_files(&share_dir).wrap_err_with(|| {
+            format!("Failed to read interface files of {}", share_dir.display())
+        })?;
+        for file in found {
+            let list = match (file.kind, file.format) {
+                (InterfaceKind::Msg, InterfaceFormat::Native) => &mut interfaces.messages,
+                (InterfaceKind::Srv, InterfaceFormat::Native) => &mut interfaces.services,
+                (InterfaceKind::Action, InterfaceFormat::Native) => &mut interfaces.actions,
+                (InterfaceKind::Msg, InterfaceFormat::Idl) => &mut interfaces.idl_messages,
+                (InterfaceKind::Srv, InterfaceFormat::Idl) => &mut interfaces.idl_services,
+                (InterfaceKind::Action, InterfaceFormat::Idl) => &mut interfaces.idl_actions,
+            };
+            list.push(file.name.clone());
+            paths.insert((file.kind, file.format, file.name), file.path);
         }
 
         Ok(Package {
@@ -81,39 +87,58 @@ impl Package {
             version,
             share_dir,
             interfaces,
+            paths,
         })
+    }
+
+    /// The real path of interface `name` of `kind` in `format`, falling back
+    /// to the flat `share_dir/<kind>/<name>.<ext>` layout.
+    pub fn interface_path(
+        &self,
+        kind: InterfaceKind,
+        format: InterfaceFormat,
+        name: &str,
+    ) -> PathBuf {
+        if let Some(p) = self.paths.get(&(kind, format, name.to_string())) {
+            return p.clone();
+        }
+        let ext = match format {
+            InterfaceFormat::Native => kind.dir_name(),
+            InterfaceFormat::Idl => "idl",
+        };
+        self.share_dir
+            .join(kind.dir_name())
+            .join(format!("{name}.{ext}"))
     }
 
     /// Get the absolute path to a message file
     pub fn get_message_path(&self, name: &str) -> PathBuf {
-        self.share_dir.join("msg").join(format!("{}.msg", name))
+        self.interface_path(InterfaceKind::Msg, InterfaceFormat::Native, name)
     }
 
     /// Get the absolute path to a service file
     pub fn get_service_path(&self, name: &str) -> PathBuf {
-        self.share_dir.join("srv").join(format!("{}.srv", name))
+        self.interface_path(InterfaceKind::Srv, InterfaceFormat::Native, name)
     }
 
     /// Get the absolute path to an action file
     pub fn get_action_path(&self, name: &str) -> PathBuf {
-        self.share_dir
-            .join("action")
-            .join(format!("{}.action", name))
+        self.interface_path(InterfaceKind::Action, InterfaceFormat::Native, name)
     }
 
     /// Get the absolute path to an IDL message file
     pub fn get_idl_message_path(&self, name: &str) -> PathBuf {
-        self.share_dir.join("msg").join(format!("{}.idl", name))
+        self.interface_path(InterfaceKind::Msg, InterfaceFormat::Idl, name)
     }
 
     /// Get the absolute path to an IDL service file
     pub fn get_idl_service_path(&self, name: &str) -> PathBuf {
-        self.share_dir.join("srv").join(format!("{}.idl", name))
+        self.interface_path(InterfaceKind::Srv, InterfaceFormat::Idl, name)
     }
 
     /// Get the absolute path to an IDL action file
     pub fn get_idl_action_path(&self, name: &str) -> PathBuf {
-        self.share_dir.join("action").join(format!("{}.idl", name))
+        self.interface_path(InterfaceKind::Action, InterfaceFormat::Idl, name)
     }
 
     /// Check if package has any interface files
@@ -125,44 +150,6 @@ impl Package {
             || !self.interfaces.idl_services.is_empty()
             || !self.interfaces.idl_actions.is_empty()
     }
-}
-
-/// Discover interface files in a directory with a specific extension
-fn discover_interface_files(dir: &Path, extension: &str) -> Result<Vec<String>> {
-    let mut files = Vec::new();
-
-    if !dir.exists() {
-        return Ok(files);
-    }
-
-    for entry in std::fs::read_dir(dir)
-        .wrap_err_with(|| format!("Failed to read directory: {}", dir.display()))?
-    {
-        let entry = entry?;
-        let path = entry.path();
-
-        if path.is_file()
-            && let Some(ext) = path.extension()
-            && ext == extension
-        {
-            // Skip auto-generated .idl files (they're generated from .msg files)
-            if extension == "idl"
-                && let Ok(content) = std::fs::read_to_string(&path)
-                && content
-                    .trim_start()
-                    .starts_with("// generated from rosidl_adapter")
-            {
-                continue;
-            }
-
-            if let Some(name) = path.file_stem() {
-                files.push(name.to_string_lossy().to_string());
-            }
-        }
-    }
-
-    files.sort();
-    Ok(files)
 }
 
 /// Parse package version from package.xml
@@ -596,5 +583,83 @@ mod tests {
         assert_eq!(package.name, "test_msgs");
         assert_eq!(package.version, "3.4.5");
         assert_eq!(package.interfaces.messages.len(), 1);
+    }
+
+    /// #6218 — the issue's minimal repro: `rosidl_generate_interfaces(
+    /// ${PROJECT_NAME} system/msg/Foo.msg)`. rosidl names it
+    /// `grouped_msgs/msg/Foo`; the package must read as holding it, at its
+    /// real path.
+    fn grouped_msgs(root: &Path) -> PathBuf {
+        let pkg = root.join("grouped_msgs");
+        fs::create_dir_all(pkg.join("system/msg")).unwrap();
+        fs::write(
+            pkg.join("package.xml"),
+            "<?xml version=\"1.0\"?>\n<package format=\"3\">\n  <name>grouped_msgs</name>\n  \
+             <version>1.0.0</version>\n  \
+             <member_of_group>rosidl_interface_packages</member_of_group>\n</package>\n",
+        )
+        .unwrap();
+        fs::write(
+            pkg.join("CMakeLists.txt"),
+            "rosidl_generate_interfaces(${PROJECT_NAME} system/msg/Foo.msg)\n",
+        )
+        .unwrap();
+        fs::write(pkg.join("system/msg/Foo.msg"), "uint8 state\n").unwrap();
+        pkg
+    }
+
+    #[test]
+    fn a_message_in_a_group_folder_is_found_at_its_real_path() {
+        let t = tempfile::tempdir().unwrap();
+        let pkg = grouped_msgs(t.path());
+        let package = Package::from_share_dir(pkg.clone()).unwrap();
+        assert_eq!(package.interfaces.messages, vec!["Foo".to_string()]);
+        assert!(package.has_interfaces());
+        assert_eq!(
+            package.get_message_path("Foo"),
+            pkg.join("system/msg/Foo.msg")
+        );
+        // ...and a source tree of such packages indexes it.
+        let index = AmentIndex::from_directory(t.path()).unwrap();
+        assert!(index.find_package("grouped_msgs").is_some());
+    }
+
+    #[test]
+    fn one_name_in_two_group_folders_is_refused_naming_both() {
+        let t = tempfile::tempdir().unwrap();
+        let pkg = grouped_msgs(t.path());
+        fs::create_dir_all(pkg.join("operation/msg")).unwrap();
+        fs::write(pkg.join("operation/msg/Foo.msg"), "uint8 other\n").unwrap();
+        let err = format!("{:#}", Package::from_share_dir(pkg).unwrap_err());
+        assert!(err.contains("system/msg/Foo.msg"), "{err}");
+        assert!(err.contains("operation/msg/Foo.msg"), "{err}");
+    }
+
+    #[test]
+    fn a_nested_package_is_not_read_as_part_of_its_parent() {
+        let t = tempfile::tempdir().unwrap();
+        let pkg = grouped_msgs(t.path());
+        let inner = pkg.join("vendor/inner_msgs");
+        fs::create_dir_all(inner.join("msg")).unwrap();
+        fs::write(inner.join("package.xml"), "<package format=\"3\"/>").unwrap();
+        fs::write(inner.join("msg/Bar.msg"), "uint8 a\n").unwrap();
+        let package = Package::from_share_dir(pkg).unwrap();
+        assert_eq!(package.interfaces.messages, vec!["Foo".to_string()]);
+    }
+
+    /// The flat layout keeps its old answer, including the path a getter
+    /// gives for a name the scan never saw.
+    #[test]
+    fn a_flat_package_keeps_its_paths() {
+        let t = tempfile::tempdir().unwrap();
+        let share = t.path().join("flat_msgs");
+        fs::create_dir_all(share.join("msg")).unwrap();
+        fs::write(share.join("msg/Point.msg"), "float64 x\n").unwrap();
+        let package = Package::from_share_dir(share.clone()).unwrap();
+        assert_eq!(
+            package.get_message_path("Point"),
+            share.join("msg/Point.msg")
+        );
+        assert_eq!(package.get_service_path("Nope"), share.join("srv/Nope.srv"));
     }
 }

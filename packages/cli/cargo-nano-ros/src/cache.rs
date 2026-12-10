@@ -138,40 +138,15 @@ impl Default for Cache {
 pub fn calculate_package_checksum(package_share_dir: &Path) -> Result<String> {
     let mut all_content = Vec::new();
 
-    // Collect all .msg files
-    if let Ok(msg_dir) = fs::read_dir(package_share_dir.join("msg")) {
-        for entry in msg_dir.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|s| s.to_str()) == Some("msg") {
-                let content = fs::read(&path)
-                    .wrap_err_with(|| format!("Failed to read {}", path.display()))?;
-                all_content.extend_from_slice(&content);
-            }
+    // Every native definition, wherever the package keeps it (#6218), in the
+    // helper's sorted order.
+    for file in rosidl_codegen::interface_files::interface_files(package_share_dir)? {
+        if file.format != rosidl_codegen::interface_files::InterfaceFormat::Native {
+            continue;
         }
-    }
-
-    // Collect all .srv files
-    if let Ok(srv_dir) = fs::read_dir(package_share_dir.join("srv")) {
-        for entry in srv_dir.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|s| s.to_str()) == Some("srv") {
-                let content = fs::read(&path)
-                    .wrap_err_with(|| format!("Failed to read {}", path.display()))?;
-                all_content.extend_from_slice(&content);
-            }
-        }
-    }
-
-    // Collect all .action files
-    if let Ok(action_dir) = fs::read_dir(package_share_dir.join("action")) {
-        for entry in action_dir.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|s| s.to_str()) == Some("action") {
-                let content = fs::read(&path)
-                    .wrap_err_with(|| format!("Failed to read {}", path.display()))?;
-                all_content.extend_from_slice(&content);
-            }
-        }
+        let content = fs::read(&file.path)
+            .wrap_err_with(|| format!("Failed to read {}", file.path.display()))?;
+        all_content.extend_from_slice(&content);
     }
 
     // Calculate SHA256 of all content

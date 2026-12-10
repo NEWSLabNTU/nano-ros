@@ -208,8 +208,8 @@ function(nros_runtime_interface_types features)
                 "${_pkg} discoverable (source ROS 2's setup.bash so "
                 "AMENT_PREFIX_PATH names it), ${_out}.")
         endif()
-        file(GLOB _files CONFIGURE_DEPENDS
-            "${_root}/msg/*.msg" "${_root}/srv/*.srv" "${_root}/action/*.action")
+        # #6218 — the one interface-file rule (any msg/srv/action folder).
+        _nros_package_interface_files("${_root}" _files)
         list(SORT _files)
         if(NOT _files)
             # issue 2304.

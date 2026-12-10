@@ -41,6 +41,7 @@ cmake/NanoRosImageAgreement.cmake
 cmake/NanoRosImageCrate.cmake
 cmake/NanoRosImageEnv.cmake
 cmake/NanoRosImageRmw.cmake
+cmake/NanoRosInterfaceFiles.cmake
 cmake/NanoRosKnobEnv.cmake
 cmake/NanoRosKnobPackages.cmake
 cmake/NanoRosKnobRegistry.cmake

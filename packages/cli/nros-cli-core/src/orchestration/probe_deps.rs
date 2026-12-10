@@ -397,6 +397,9 @@ mod tests {
             true,
         );
         std::fs::create_dir_all(msgs.join("msg")).unwrap();
+        // A definition, not just the folder: an interface package is one that
+        // holds a `.msg` (#6218's rule), and an empty `msg/` holds none.
+        std::fs::write(msgs.join("msg/Reading.msg"), "int32 value\n").unwrap();
         package(&src, "py_helper", "py_helper", &[], false);
         package(&src, "run_only_lib", "run_only_lib", &[], true);
         package(&src, "behind_msgs", "behind_msgs", &[], true);

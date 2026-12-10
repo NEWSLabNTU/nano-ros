@@ -69,6 +69,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/NanoRosStackFloor.cmake")  # issue 2400 W2
 # `nros_read_package_xml_body()` — regex reads of a package.xml must not see
 # commented-out elements (phase-348 W1).
 include("${CMAKE_CURRENT_LIST_DIR}/NanoRosPackageXml.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/NanoRosInterfaceFiles.cmake")  # #6218
 # phase-439 W4 — this file CALLS `nros_rmw_dispatch()` (the per-message codegen
 # hook) and never included the module that defines it, relying entirely on a
 # transitive include from whoever pulled it in. `include_guard(GLOBAL)` makes
@@ -218,11 +219,10 @@ function(nros_generate_interfaces target)
     # stale list is a museum artifact — the class phase-360 exists for. The
     # tree already used CONFIGURE_DEPENDS in 26 other places; these were
     # missed.
-    # 1. Local directories
-    file(GLOB _local_msg CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/msg/*.msg")
-    file(GLOB _local_srv CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/srv/*.srv")
-    file(GLOB _local_action CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/action/*.action")
-    list(APPEND _interface_files ${_local_msg} ${_local_srv} ${_local_action})
+    # 1. Local directories — every `msg`/`srv`/`action` folder, grouped
+    #    (`system/msg/`) or not (#6218, `_nros_package_interface_files`).
+    _nros_package_interface_files("${CMAKE_CURRENT_SOURCE_DIR}" _local_files)
+    list(APPEND _interface_files ${_local_files})
 
     # 2. Ament index — the FIRST prefix that has the package, as in ament
     #    (issue 1781). Appending every prefix's files gave a package present
@@ -230,10 +230,8 @@ function(nros_generate_interfaces target)
     if(NOT _interface_files AND DEFINED ENV{AMENT_PREFIX_PATH})
       string(REPLACE ":" ";" _ament_paths "$ENV{AMENT_PREFIX_PATH}")
       foreach(_prefix ${_ament_paths})
-        file(GLOB _ament_msg CONFIGURE_DEPENDS "${_prefix}/share/${target}/msg/*.msg")
-        file(GLOB _ament_srv CONFIGURE_DEPENDS "${_prefix}/share/${target}/srv/*.srv")
-        file(GLOB _ament_action CONFIGURE_DEPENDS "${_prefix}/share/${target}/action/*.action")
-        list(APPEND _interface_files ${_ament_msg} ${_ament_srv} ${_ament_action})
+        _nros_package_interface_files("${_prefix}/share/${target}" _ament_files)
+        list(APPEND _interface_files ${_ament_files})
         if(_interface_files)
           break()
         endif()
@@ -242,10 +240,8 @@ function(nros_generate_interfaces target)
 
     # 3. Bundled interfaces
     if(NOT _interface_files)
-      file(GLOB _bundled_msg CONFIGURE_DEPENDS "${_NANO_ROS_PREFIX}/share/nano-ros/interfaces/${target}/msg/*.msg")
-      file(GLOB _bundled_srv CONFIGURE_DEPENDS "${_NANO_ROS_PREFIX}/share/nano-ros/interfaces/${target}/srv/*.srv")
-      file(GLOB _bundled_action CONFIGURE_DEPENDS "${_NANO_ROS_PREFIX}/share/nano-ros/interfaces/${target}/action/*.action")
-      list(APPEND _interface_files ${_bundled_msg} ${_bundled_srv} ${_bundled_action})
+      _nros_package_interface_files("${_NANO_ROS_PREFIX}/share/nano-ros/interfaces/${target}" _bundled_files)
+      list(APPEND _interface_files ${_bundled_files})
     endif()
 
     # 4. Source tree — issue 0663. Same fact as tier 3, different layout: the
@@ -254,10 +250,8 @@ function(nros_generate_interfaces target)
     # found no `std_msgs` at all, and the error listed three paths none of which
     # was the one holding the file.
     if(NOT _interface_files)
-      file(GLOB _src_msg CONFIGURE_DEPENDS "${_NANO_ROS_PREFIX}/packages/cli/interfaces/${target}/msg/*.msg")
-      file(GLOB _src_srv CONFIGURE_DEPENDS "${_NANO_ROS_PREFIX}/packages/cli/interfaces/${target}/srv/*.srv")
-      file(GLOB _src_action CONFIGURE_DEPENDS "${_NANO_ROS_PREFIX}/packages/cli/interfaces/${target}/action/*.action")
-      list(APPEND _interface_files ${_src_msg} ${_src_srv} ${_src_action})
+      _nros_package_interface_files("${_NANO_ROS_PREFIX}/packages/cli/interfaces/${target}" _src_files)
+      list(APPEND _interface_files ${_src_files})
     endif()
 
     if(NOT _interface_files)
@@ -1203,8 +1197,9 @@ function(nros_workspace_interfaces)
       set(_is_msg FALSE)
       if(_pxbody MATCHES "<member_of_group>[ \t\r\n]*rosidl_interface_packages[ \t\r\n]*</member_of_group>")
         set(_is_msg TRUE)
-      elseif(IS_DIRECTORY "${_pxdir}/msg" OR IS_DIRECTORY "${_pxdir}/srv" OR IS_DIRECTORY "${_pxdir}/action")
-        set(_is_msg TRUE)
+      else()
+        # #6218 — definitions in any `msg`/`srv`/`action` folder, grouped or not.
+        _nros_dir_has_interfaces("${_pxdir}" _is_msg)
       endif()
       if(NOT _is_msg)
         continue()

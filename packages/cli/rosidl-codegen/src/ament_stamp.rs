@@ -52,11 +52,10 @@ pub const STAMP_FILE: &str = "nros-generated.toml";
 /// old rule reads as moved rather than as a false match.
 const SCHEME: &str = "nros-ament-fingerprint/1";
 
-/// The subdirectories of a package that hold interface definitions.
-const INTERFACE_DIRS: [&str; 3] = ["msg", "srv", "action"];
-
-/// The inputs one package contributes: `package.xml` and every file under
-/// `msg/`, `srv/`, `action/`, keyed by their path RELATIVE to the package root.
+/// The inputs one package contributes: `package.xml` and every file in each
+/// of its interface folders — `msg/`, `srv/`, `action/`, at whatever depth the
+/// package groups them (#6218, `crate::interface_files`) — keyed by their path
+/// RELATIVE to the package root.
 ///
 /// Relative, so a byte-identical copy of a package in another prefix
 /// fingerprints the same: what is compared is what codegen reads, not where it
@@ -67,12 +66,15 @@ fn package_inputs(share_dir: &Path) -> io::Result<Vec<(String, PathBuf)>> {
     if pxml.is_file() {
         out.push(("package.xml".to_string(), pxml));
     }
-    for sub in INTERFACE_DIRS {
-        let dir = share_dir.join(sub);
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for e in entries {
+    for (_, dir) in crate::interface_files::interface_dirs(share_dir)? {
+        let sub = dir
+            .strip_prefix(share_dir)
+            .unwrap_or(&dir)
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/");
+        for e in std::fs::read_dir(&dir)? {
             let e = e?;
             let p = e.path();
             if p.is_file() {

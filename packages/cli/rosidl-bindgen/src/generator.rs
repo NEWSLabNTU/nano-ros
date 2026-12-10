@@ -1004,6 +1004,7 @@ fn stage_px4_msgs(
             idl_services: Vec::new(),
             idl_actions: Vec::new(),
         },
+        paths: Default::default(),
     };
     Ok((stage, package))
 }
