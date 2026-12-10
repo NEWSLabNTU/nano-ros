@@ -511,10 +511,17 @@ build_checkout() {
 # runner cancels names no probe at all, which is what issue 2669 measured.
 PROBE_TIMEOUT="${NROS_HOOK_PROBE_TIMEOUT:-120}"
 GATE_BUDGET="${NROS_HOOK_GATE_BUDGET:-900}"
+# Every scratch file and directory below, and every one a probed script or
+# the self-test's offenders make, lands under one root that the EXIT trap
+# removes. Several are made in subshells or by probes that are killed, so no
+# per-site cleanup could reach them all, and the gate harness fails a gate
+# that leaves anything in its TMPDIR.
+HOOK_GATE_SCRATCH="$(mktemp -d)"
+export TMPDIR="$HOOK_GATE_SCRATCH"
 PROBE_LOG="$(mktemp)"
 PROBE_RC_FILE="$(mktemp)"
 PROBE_TIME_FILE="$(mktemp)"
-trap 'rm -f "$PROBE_LOG" "$PROBE_RC_FILE" "$PROBE_TIME_FILE"' EXIT
+trap 'rm -f "$PROBE_LOG" "$PROBE_RC_FILE" "$PROBE_TIME_FILE"; rm -rf "$HOOK_GATE_SCRATCH"' EXIT
 
 # now_ms — wall clock in milliseconds. `EPOCHREALTIME` is bash 5; the `date`
 # arm keeps an older bash working.

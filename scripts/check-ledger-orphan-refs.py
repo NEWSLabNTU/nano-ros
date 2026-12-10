@@ -211,7 +211,9 @@ def self_test(basenames, crates):
     assert crates.get("nros-rmw-cffi") == "packages/rmw/cffi", "self-test: the crate-relative control moved"
     assert "nros-gone-crate" not in crates, "self-test: the planted dead crate exists"
 
-    d = pathlib.Path(tempfile.mkdtemp())
+    # Removed when collected, at the end of the self-test.
+    scratch = tempfile.TemporaryDirectory()
+    d = pathlib.Path(scratch.name)
     ledger_files.write_rows(
         str(d), "other",
         {

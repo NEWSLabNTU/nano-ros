@@ -76,3 +76,51 @@ pub fn write_executable_stub(path: &Path, script: &str) {
     copy_executable(&src, path);
     let _ = std::fs::remove_file(&src);
 }
+
+/// Delete `path` (a directory tree) when this PROCESS exits.
+///
+/// A test binary has no teardown hook of its own: libtest runs every test on a
+/// thread and then leaves `main`, so a scratch root keyed on the pid (the shape
+/// issue 0455 settled on, because the pid is what separates two concurrent runs)
+/// outlived every run that made it. One host collected 44,920 such entries in
+/// its `TMPDIR`, enough to exhaust the volume's btrfs metadata while `df` still
+/// showed free space; `nros-cli-core-tests-<pid>` alone was 12,995 of them.
+///
+/// `atexit` runs on both ways a test binary ends: returning from `main` (all
+/// passed) and `std::process::exit(101)` (something failed), so a red run
+/// cleans up too. A binary killed by a signal still leaks, which is what the
+/// gate harness's per-gate `TMPDIR` check reports (`nros-gates`).
+///
+/// Register a ROOT once, not each directory under it: registration takes a
+/// lock, and the sweep removes the whole tree.
+pub fn remove_at_exit(path: std::path::PathBuf) {
+    use std::sync::Once;
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        // SAFETY: `atexit` is the C library's; `sweep` is a plain `extern "C"`
+        // function with no arguments and it never unwinds (every error is
+        // ignored), which is all the C contract asks.
+        unsafe {
+            atexit(sweep);
+        }
+    });
+    at_exit_paths().push(path);
+}
+
+fn at_exit_paths() -> std::sync::MutexGuard<'static, Vec<std::path::PathBuf>> {
+    static PATHS: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+    // A test that panicked while holding the lock poisons it; the list is
+    // still a list of paths, so take it either way.
+    PATHS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+extern "C" fn sweep() {
+    let paths = std::mem::take(&mut *at_exit_paths());
+    for p in paths {
+        let _ = std::fs::remove_dir_all(&p);
+    }
+}
+
+unsafe extern "C" {
+    fn atexit(cb: extern "C" fn()) -> core::ffi::c_int;
+}

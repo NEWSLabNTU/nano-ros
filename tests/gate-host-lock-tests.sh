@@ -20,6 +20,9 @@ here="$PWD"
 . scripts/lib/deadline.sh
 lock_sh="$here/scripts/ci/gate-host-lock.sh"
 tmp="$(mktemp -d)"
+# The lock script makes its own scratch dir; a probe this test SIGKILLs cannot
+# remove it, so put it where `cleanup` will.
+export TMPDIR="$tmp"
 pids=()
 cleanup() {
     for p in "${pids[@]}"; do kill -9 "$p" 2>/dev/null; done

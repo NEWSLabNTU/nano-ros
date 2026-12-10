@@ -208,7 +208,8 @@ def cli_items(cli):
 
     A scratch directory and a scrubbed environment, so neither the generating
     machine's workspace nor an `NROS_*` variable can reach the page."""
-    tmp = tempfile.mkdtemp(prefix="nros-knobs-")
+    scratch = tempfile.TemporaryDirectory(prefix="nros-knobs-")  # removed on return
+    tmp = scratch.name
     env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": tmp,
            "NO_COLOR": "1", "LANG": "C", "LC_ALL": "C"}
     r = subprocess.run([cli, "knob", "list", "--json", "--workspace", tmp], cwd=tmp, env=env,

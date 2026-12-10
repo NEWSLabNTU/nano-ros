@@ -20,6 +20,7 @@ three times, by the same person in the same file.
     check-knob-resolved-once.py [files...]
     check-knob-resolved-once.py --self-test
 """
+import os
 import re
 import sys
 import tempfile
@@ -140,7 +141,10 @@ def self_test(quiet=False):
         with tempfile.NamedTemporaryFile("w", suffix=".cmake", delete=False) as fh:
             fh.write(text)
             path = fh.name
-        got = len(check([path]))
+        try:
+            got = len(check([path]))
+        finally:
+            os.unlink(path)
         ok = (got >= 1) if want else (got == 0)
         if not ok:
             print("  self-test FAIL: %s -- got %d, want %s"
