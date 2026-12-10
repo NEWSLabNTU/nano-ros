@@ -72,7 +72,11 @@ run_refused() { # <name> <script> <needle>
         sed 's/^/       /' "$log" >&2
         return
     fi
-    nros_grep_q -F -- "$3" "$log"
+    # CMake wraps a message at word boundaries that move with the length of
+    # the paths in it (a CI checkout's is longer), so match the needle
+    # against the log with every run of whitespace folded to one space.
+    tr -s ' \t\n' '   ' <"$log" >"$log.flat"
+    nros_grep_q -F -- "$3" "$log.flat"
     case $? in
         0) pass "$1" ;;
         1) bad "$1 (stopped, but without naming \`$3\`)"; sed 's/^/       /' "$log" >&2 ;;
