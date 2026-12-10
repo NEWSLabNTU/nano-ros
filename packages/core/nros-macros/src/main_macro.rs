@@ -4549,15 +4549,12 @@ mod image_plan_tests {
                          CONFIG_POSIX_PRIORITY_SCHEDULING=y\n\
                          CONFIG_PREEMPT_ENABLED=y\n";
 
-    fn dotconfig(name: &str, body: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "nros_macros_image_plan_{name}_{}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
+    /// The `.config`, and the scratch that holds it: keep both for the test.
+    fn dotconfig(name: &str, body: &str) -> (crate::test_scratch::Scratch, PathBuf) {
+        let dir = crate::test_scratch::Scratch::new(&format!("image-plan-{name}"));
         let p = dir.join(".config");
         std::fs::write(&p, body).unwrap();
-        p
+        (dir, p)
     }
 
     fn plan_for(
@@ -4602,7 +4599,7 @@ mod image_plan_tests {
                 Band::new(10, 14),
             ),
         ] {
-            let p = dotconfig(name, &body);
+            let (_dir, p) = dotconfig(name, &body);
             let (r, tracked, env) = plan_for("zephyr", Some(&p));
             let plan = r.expect("resolves").expect("a zephyr image plan");
             // The projection's most urgent address is inside/above this
@@ -4627,7 +4624,7 @@ mod image_plan_tests {
     /// equal plans is pinned by `derive::the_default_image_derives_what_the_projection_does`).
     #[test]
     fn a_default_band_image_resolves_exactly_the_projection() {
-        let p = dotconfig(
+        let (_dir, p) = dotconfig(
             "default",
             &format!("CONFIG_NUM_PREEMPT_PRIORITIES=15\n{GATES}"),
         );
@@ -4645,7 +4642,7 @@ mod image_plan_tests {
         assert!(r.unwrap().is_none());
         assert!(tracked.is_empty());
         assert!(env, "an UNSET $DOTCONFIG must still be an env-dep");
-        let p = dotconfig("freertos", "CONFIG_NUM_PREEMPT_PRIORITIES=32\n");
+        let (_dir, p) = dotconfig("freertos", "CONFIG_NUM_PREEMPT_PRIORITIES=32\n");
         let (r, tracked, env) = plan_for("freertos", Some(&p));
         assert!(r.unwrap().is_none());
         assert!(tracked.is_empty() && !env);
@@ -4653,9 +4650,9 @@ mod image_plan_tests {
 
     #[test]
     fn an_unapplied_image_keeps_the_projection_and_a_bad_file_is_refused() {
-        let p = dotconfig("unapplied", "CONFIG_NUM_PREEMPT_PRIORITIES=15\n");
+        let (_dir, p) = dotconfig("unapplied", "CONFIG_NUM_PREEMPT_PRIORITIES=15\n");
         assert!(plan_for("zephyr", Some(&p)).0.unwrap().is_none());
-        let p = dotconfig("bogus", "FOO=1\n");
+        let (_dir, p) = dotconfig("bogus", "FOO=1\n");
         let err = plan_for("zephyr", Some(&p)).0.unwrap_err().to_string();
         assert!(err.contains("CONFIG_NUM_PREEMPT_PRIORITIES"), "{err}");
         let missing = p.with_file_name("absent");
@@ -6767,21 +6764,21 @@ mod entry_sizing_tests {
     use super::read_entry_executor_sizing;
     use std::io::Write;
 
-    fn write_tmp(name: &str, body: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("nros_macros_entry_sizing_{name}"));
-        std::fs::create_dir_all(&dir).unwrap();
+    /// The manifest, and the scratch that holds it: keep both for the test.
+    fn write_tmp(name: &str, body: &str) -> (crate::test_scratch::Scratch, std::path::PathBuf) {
+        let dir = crate::test_scratch::Scratch::new(&format!("entry-sizing-{name}"));
         let p = dir.join("Cargo.toml");
         std::fs::File::create(&p)
             .unwrap()
             .write_all(body.as_bytes())
             .unwrap();
-        p
+        (dir, p)
     }
 
     #[test]
     fn absent_max_callbacks_is_none() {
         // No knob → macro emits the default `run_with_deploy` (byte-identical).
-        let p = write_tmp(
+        let (_dir, p) = write_tmp(
             "absent",
             "[package.metadata.nros.entry]\ndeploy = \"native\"\n",
         );
@@ -6791,7 +6788,7 @@ mod entry_sizing_tests {
     #[test]
     fn max_callbacks_only_defaults_sc_to_zero() {
         // `0` sched-contexts means "board uses the build default".
-        let p = write_tmp(
+        let (_dir, p) = write_tmp(
             "cbs_only",
             "[package.metadata.nros.entry]\nmax_callbacks = 12\n",
         );
@@ -6800,7 +6797,7 @@ mod entry_sizing_tests {
 
     #[test]
     fn max_callbacks_and_sched_contexts() {
-        let p = write_tmp(
+        let (_dir, p) = write_tmp(
             "both",
             "[package.metadata.nros.entry]\nmax_callbacks = 8\nmax_sched_contexts = 5\n",
         );
@@ -6809,7 +6806,7 @@ mod entry_sizing_tests {
 
     #[test]
     fn nonpositive_max_callbacks_is_none() {
-        let p = write_tmp("zero", "[package.metadata.nros.entry]\nmax_callbacks = 0\n");
+        let (_dir, p) = write_tmp("zero", "[package.metadata.nros.entry]\nmax_callbacks = 0\n");
         assert_eq!(read_entry_executor_sizing(&p), None);
     }
 }
